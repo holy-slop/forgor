@@ -1,6 +1,5 @@
 import {
   Button,
-  ContextMenu,
   Group,
   HStack,
   Image,
@@ -31,7 +30,6 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { memo } from 'react';
 
-import { taskDraggable, taskDropTarget } from '../../modules/ui-extras';
 import { dueDate, isAllDay, isOverdue, type VisibleRow } from '../model';
 import { EditableTitle } from './EditableTitle';
 
@@ -68,14 +66,6 @@ export interface RowActions {
   backspaceEmpty: (uid: string) => void;
   /** The list's colour: filled completion circle (Reminders uses the list colour). */
   accent: string;
-  /** Wrap rows in a ContextMenu (it claims the long-press, which blocks List drag-to-reorder). */
-  contextMenu: boolean;
-  /** Drop `dragged` onto `target`: it becomes target's last subtask (custom Swift modifier). */
-  nest: (dragged: string, target: string) => void;
-  /** When true, rows use the custom draggable/dropDestination modifiers. */
-  nestMode: boolean;
-  /** Put the cursor at the end of the title when editing starts (`TextField.setSelection`). */
-  cursorAtEnd: boolean;
   /** Read-only list (anything but the test list): no swipe actions. */
   readOnly: boolean;
   drafts: Map<string, string>;
@@ -97,7 +87,7 @@ function formatDue(due: string): string {
 
 /**
  * One Reminders-style row: completion circle, title (tap to edit), optional notes/due line,
- * flag, disclosure chevron. Swipe actions and the context menu wrap the whole row.
+ * flag, disclosure chevron. Swipe actions wrap the whole row.
  */
 export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, actions }: TaskRowProps) {
   const { task, uid, depth, hasChildren, isCollapsed } = row;
@@ -108,15 +98,7 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, action
     <HStack
       alignment="firstTextBaseline"
       spacing={12}
-      modifiers={[
-        padding({ leading: depth * INDENT, vertical: 2 }),
-        ...(actions.nestMode
-          ? [
-              taskDraggable(uid),
-              taskDropTarget(uid, (e) => actions.nest(e.dragged, e.target)),
-            ]
-          : []),
-      ]}>
+      modifiers={[padding({ leading: depth * INDENT, vertical: 2 })]}>
       <Button
         testID={`check-${uid}`}
         onPress={() => actions.toggleCompleted(uid, !completed)}
@@ -155,7 +137,6 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, action
             onBlurTitle={actions.blurTitle}
             onFocusTitle={actions.focusTitle}
             onBackspaceEmpty={actions.backspaceEmpty}
-            cursorAtEnd={actions.cursorAtEnd}
           />
         ) : (
           <Text
@@ -227,36 +208,7 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, action
   // every element inside it, which would hide the title-/check-/disclosure- ids below.
   return (
     <SwipeActions modifiers={rowChrome}>
-      {actions.contextMenu ? (
-        <ContextMenu>
-          <ContextMenu.Items>
-            <Button
-              label="Indent"
-              systemImage="increase.indent"
-              onPress={() => actions.indent(uid)}
-            />
-            <Button
-              label="Outdent"
-              systemImage="decrease.indent"
-              onPress={() => actions.outdent(uid)}
-            />
-            <Button
-              label={flagged ? 'Unflag' : 'Flag'}
-              systemImage={flagged ? 'flag.slash' : 'flag'}
-              onPress={() => actions.toggleFlag(uid)}
-            />
-            <Button
-              label="Delete"
-              systemImage="trash"
-              role="destructive"
-              onPress={() => actions.remove(uid)}
-            />
-          </ContextMenu.Items>
-          <ContextMenu.Trigger>{content}</ContextMenu.Trigger>
-        </ContextMenu>
-      ) : (
-        content
-      )}
+      {content}
 
       {canIndent || depth > 0 ? (
         // Swipe right, like Reminders. No full swipe: a long swipe should not re-nest a task.

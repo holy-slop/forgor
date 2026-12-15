@@ -15,7 +15,6 @@ import {
   accessibilityLabel,
   buttonBorderShape,
   buttonStyle,
-  environment,
   font,
   foregroundStyle,
   frame,
@@ -45,9 +44,6 @@ import type { TaskListController } from '../data/taskListController';
 import { applyFlatMove, flattenVisible, indentTargets, reparent, type VisibleRow } from '../model';
 import { ACCENT, ROW_SIDE_INSET, type RowActions, TaskRow } from './TaskRow';
 
-
-type DropMode = 'sameParent' | 'reparent';
-
 const keyExtractor = (row: VisibleRow) => row.uid;
 
 /**
@@ -76,9 +72,6 @@ export function TaskListScreen({
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const state = snap.ui;
   const dispatch = controller.dispatch;
-
-  const [editMode, setEditMode] = useState(false);
-  const [dropMode, setDropMode] = useState<DropMode>('reparent');
 
   useEffect(() => {
     controller.refresh().catch(() => {});
@@ -168,13 +161,6 @@ export function TaskListScreen({
         if (prev && prev !== uid) setRetiringUid(prev);
         dispatch({ type: 'startEditing', uid });
       },
-      nestMode: false,
-      contextMenu: false,
-      cursorAtEnd: true,
-      nest(dragged, target) {
-        const tasks = reparent(stateRef.current.tasks, dragged, target, Number.MAX_SAFE_INTEGER);
-        if (tasks !== stateRef.current.tasks) dispatch({ type: 'setTasks', tasks });
-      },
       indent(uid) {
         // Under the nearest *visible* sibling above (the model's indent would pick a hidden
         // completed one and the row would vanish); last among its subtasks, like Reminders.
@@ -241,6 +227,9 @@ export function TaskListScreen({
     [state.editingUid, retiringUid, actions, indentable]
   );
 
+  // Drag reorder. SwiftUI reports only the gap between two rows; the 'reparent' rule maps it to a
+  // parent (a drop between a task and its first subtask nests it there; next to a top-level task
+  // it outdents). See applyFlatMove in CONTRACT.md.
   const onMove = useCallback(
     (sourceIndices: number[], destination: number) => {
       const tasks = applyFlatMove(
@@ -248,11 +237,11 @@ export function TaskListScreen({
         rowsRef.current,
         sourceIndices[0],
         destination,
-        dropMode
+        'reparent'
       );
       dispatch({ type: 'setTasks', tasks });
     },
-    [dispatch, dropMode]
+    [dispatch]
   );
 
   const onDelete = useCallback(
@@ -284,7 +273,6 @@ export function TaskListScreen({
           modifiers={[
             listStyle('plain'),
             scrollDismissesKeyboard('interactively'),
-            environment('editMode', editMode ? 'active' : 'inactive'),
             refreshable(async () => {
               await controller.flush();
               await controller.refresh().catch(() => {});
@@ -361,18 +349,6 @@ export function TaskListScreen({
               isOn={state.showCompleted}
               onIsOnChange={(value) => dispatch({ type: 'setShowCompleted', value })}
             />
-            <Toggle
-              label="Drop Can Reparent"
-              systemImage="arrow.turn.down.right"
-              isOn={dropMode === 'reparent'}
-              onIsOnChange={(v) => setDropMode(v ? 'reparent' : 'sameParent')}
-            />
-            <Toggle
-              label="Edit Mode (reorder handles)"
-              systemImage="arrow.up.arrow.down"
-              isOn={editMode}
-              onIsOnChange={setEditMode}
-            />
             <Button
               label="Refresh"
               systemImage="arrow.clockwise"
@@ -382,11 +358,6 @@ export function TaskListScreen({
             />
           </Menu>
         </ToolbarItem>
-        {editMode ? (
-          <ToolbarItem placement="topBarTrailing">
-            <Button label="Done" onPress={() => setEditMode(false)} testID="edit-done" />
-          </ToolbarItem>
-        ) : null}
         <ToolbarItem placement="bottomBar">
           <Text
             testID="sync-status"

@@ -52,12 +52,5 @@ app, so avoid renumbering when a gap exists).
 When a task is indented under a collapsed parent, expand that parent (remove from `collapsed`) so the task stays visible.
 `initialState(tasks)` helper.
 
-## `mock.ts`
-
-`generateMockTasks(count, seed = 42)` → `TaskMap`: deterministic (seeded PRNG, no `Math.random`), mixed depth 0..3
-(roughly 50% top level, 30% depth 1, 15% depth 2, 5% depth 3), ~20% completed, some with `due`/`notes`/priority,
-realistic short English titles. `count` exactly. Also `sampleTasks()` → a small hand-written list (~12 tasks, 3+ levels)
-for screenshots.
-
 ## `index.ts`
 Re-exports everything.

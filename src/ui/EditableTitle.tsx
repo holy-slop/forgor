@@ -13,8 +13,6 @@ export interface EditableTitleProps {
   onFocusTitle: (uid: string) => void;
   /** Backspace in an empty field (Reminders deletes the row and edits the previous one). */
   onBackspaceEmpty: (uid: string) => void;
-  /** Move the cursor to the end on focus (otherwise CI typing landed after the first character). */
-  cursorAtEnd: boolean;
 }
 
 /**
@@ -48,7 +46,6 @@ export const EditableTitle = memo(function EditableTitle({
   onBlurTitle,
   onFocusTitle,
   onBackspaceEmpty,
-  cursorAtEnd,
 }: EditableTitleProps) {
   const text = useNativeState(initialTitle === '' ? ZWSP : initialTitle);
   const submitted = useRef(false);
@@ -111,11 +108,10 @@ export const EditableTitle = memo(function EditableTitle({
           return;
         }
         if (focused) {
-          // Native side clamps to the text length (counted in Characters), so this is "the end".
-          if (cursorAtEnd) {
-            const end = text.value.length;
-            field.current?.setSelection(end, end).catch(() => {});
-          }
+          // Cursor at the end (otherwise CI typing landed after the first character). The native
+          // side clamps to the text length (counted in Characters), so this is "the end".
+          const end = text.value.length;
+          field.current?.setSelection(end, end).catch(() => {});
           onFocusTitle(uid);
         } else onBlurTitle(uid, current());
       }}
