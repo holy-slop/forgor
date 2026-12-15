@@ -37,6 +37,7 @@
     "nc:login": "tsx scripts/nc-login.ts",
     "nc:setup": "tsx scripts/nc-setup.ts",
     "nc:fixtures": "tsx scripts/nc-fixtures.ts",
+    "nc:lists-integration": "tsx scripts/lists-integration.ts",
     "nc:integration": "tsx scripts/integration.ts"
   },
   "private": true,
