@@ -8,6 +8,8 @@ export interface NextcloudAccount {
   server: string;
   loginName: string;
   appPassword: string;
+  /** In-memory observer attached only to a mounted session. */
+  report?: (error: unknown) => void;
 }
 
 export { HttpError } from './errors';

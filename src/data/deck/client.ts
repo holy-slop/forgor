@@ -1,3 +1,4 @@
+import { accountFetch } from '../session';
 import { authHeader, HttpError, type NextcloudAccount } from '../account';
 
 /**
@@ -43,7 +44,7 @@ interface RawStack {
 }
 
 async function deckGet<T>(account: NextcloudAccount, path: string): Promise<T> {
-  const res = await fetch(`${account.server}/index.php/apps/deck/api/v1.0${path}`, {
+  const res = await accountFetch(account)(`${account.server}/index.php/apps/deck/api/v1.0${path}`, {
     headers: {
       Authorization: authHeader(account),
       'OCS-APIRequest': 'true',

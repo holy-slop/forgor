@@ -31,14 +31,16 @@ import { pollLoginFlow, startLoginFlow } from '../../data/loginFlow';
  * grants access; the app only ever receives an app password. No password field in the app.
  */
 export function LoginScreen({
+  initialServer = '',
   onSignedIn,
   onDemo,
 }: {
+  initialServer?: string;
   onSignedIn: (account: NextcloudAccount) => void;
-  /** Opens the in-memory demo list (no server). */
+  /** Opens the in-memory demo lists (no server). */
   onDemo: () => void;
 }) {
-  const server = useNativeState('');
+  const server = useNativeState(initialServer);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -62,7 +64,7 @@ export function LoginScreen({
       });
       const account = await granted;
       await WebBrowser.dismissBrowser().catch(() => {});
-      onSignedIn(account);
+      await onSignedIn(account);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

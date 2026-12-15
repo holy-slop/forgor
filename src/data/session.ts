@@ -1,0 +1,20 @@
+import type { NextcloudAccount } from './account';
+import { AuthError, toAppError } from './errors';
+
+export function sessionAction(error: unknown) {
+  return toAppError(error) instanceof AuthError ? 'sign-in' : 'continue';
+}
+
+/** Only signed-in requests use this transport. tsdav may otherwise consume the HTTP status. */
+export function accountFetch(account: NextcloudAccount, request = globalThis.fetch): typeof fetch {
+  return async (input, init) => {
+    try {
+      const response = await request(input, init);
+      if (response.status === 401) throw new AuthError();
+      return response;
+    } catch (error) {
+      account.report?.(error);
+      throw error;
+    }
+  };
+}

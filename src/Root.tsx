@@ -1,4 +1,5 @@
 import { Host, NavigationDestination, NavigationStack, ProgressView } from '@expo/ui/swift-ui';
+import { ExpiredSession } from './features/auth/ExpiredSession';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { authHeader, redact, type NextcloudAccount } from './data/account';
@@ -6,6 +7,7 @@ import { type CalDavCollections, createCalDav, type TodoStore } from './data/cal
 import { fetchBoards } from './data/deck';
 import { createDemoStore, DEMO_LISTS } from './data/demo';
 import { revokeAppPassword } from './data/loginFlow';
+import { sessionAction } from './data/session';
 import { TaskListController } from './data/taskListController';
 import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
 import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
@@ -13,7 +15,8 @@ import { HomeScreen, type HomeData } from './features/home/HomeScreen';
 import { LoginScreen } from './features/auth/LoginScreen';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
 
-type Session = { kind: 'nextcloud'; account: NextcloudAccount } | { kind: 'demo' };
+type Session = { kind: 'nextcloud'; account: NextcloudAccount } | { kind: 'demo' }
+  | { kind: 'expired'; server: string };
 
 /** Signed out -> Login Flow v2 (or demo); signed in -> lists -> (task list | Deck board). */
 export function Root() {
@@ -30,6 +33,12 @@ export function Root() {
     setSession({ kind: 'nextcloud', account });
   }, []);
 
+  const expire = useCallback((account: NextcloudAccount) => {
+    setSession(current => current?.kind === 'nextcloud' && current.account === account
+      ? { kind: 'expired', server: account.server }
+      : current);
+  }, []);
+
   const signOut = useCallback(async () => {
     if (session?.kind === 'nextcloud') {
       const { account } = session;
@@ -43,18 +52,30 @@ export function Root() {
     <Host style={{ flex: 1 }}>
       {session === undefined ? (
         <ProgressView />
+      ) : session?.kind === 'expired' ? (
+        <ExpiredSession server={session.server} onSignedIn={signIn} onDemo={() => setSession({ kind: 'demo' })} />
       ) : session === null ? (
         <LoginScreen onSignedIn={signIn} onDemo={() => setSession({ kind: 'demo' })} />
       ) : session.kind === 'demo' ? (
         <Demo onLeave={signOut} />
       ) : (
-        <Nextcloud key={session.account.appPassword} account={session.account} onSignOut={signOut} />
+        <Nextcloud onExpired={expire} account={session.account} onSignOut={signOut} />
       )}
     </Host>
   );
 }
 
-function Nextcloud({ account, onSignOut }: { account: NextcloudAccount; onSignOut: () => void }) {
+function Nextcloud({ account: stored, onSignOut, onExpired }: {
+  account: NextcloudAccount;
+  onSignOut: () => void;
+  onExpired: (account: NextcloudAccount) => void;
+}) {
+  const account = useMemo(() => ({
+    ...stored,
+    report(error: unknown) {
+      if (sessionAction(error) === 'sign-in') onExpired(stored);
+    },
+  }), [stored, onExpired]);
   const caldav = useMemo(() => createCalDav(account), [account]);
   const load = useCallback(() => fetchHome(caldav.lists, account), [caldav, account]);
   return <SignedIn store={caldav.todos} load={load} account={account} signOutLabel="Sign out" onSignOut={onSignOut} />;

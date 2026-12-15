@@ -47,6 +47,7 @@ export class CalDavTodoStore implements TodoStore {
       useMultiGet: false,
       urlFilter: (u) => !u.endsWith('/'),
       headers: this.client.headers,
+      fetch: this.client.fetch,
     });
     return objects
       .filter((o) => typeof o.data === 'string' && o.data.includes('BEGIN:VTODO'))
@@ -54,7 +55,7 @@ export class CalDavTodoStore implements TodoStore {
   }
 
   async getTodo(url: string): Promise<TodoObject | null> {
-    const res = await fetch(url, { headers: { Authorization: this.client.authorization, Accept: 'text/calendar' } });
+    const res = await this.client.fetch(url, { headers: { Authorization: this.client.authorization, Accept: 'text/calendar' } });
     if (res.status === 404) return null;
     if (!res.ok) throw new HttpError(`GET task failed (HTTP ${res.status})`, res.status);
     return { url, etag: res.headers.get('etag') ?? '', ics: await res.text() };
@@ -62,7 +63,7 @@ export class CalDavTodoStore implements TodoStore {
 
   async createTodo(listUrl: string, uid: string, ics: string): Promise<{ url: string; etag?: string }> {
     const url = new URL(`${encodeURIComponent(uid)}.ics`, withSlash(listUrl)).href;
-    const res = await fetch(url, {
+    const res = await this.client.fetch(url, {
       method: 'PUT',
       headers: {
         Authorization: this.client.authorization,
@@ -78,7 +79,7 @@ export class CalDavTodoStore implements TodoStore {
 
   async updateTodo(obj: { url: string; etag: string }, ics: string): Promise<{ etag?: string }> {
     if (!obj.etag) throw new Error('Refusing an unconditional update: no ETag');
-    const res = await fetch(obj.url, {
+    const res = await this.client.fetch(obj.url, {
       method: 'PUT',
       headers: {
         Authorization: this.client.authorization,
@@ -94,7 +95,7 @@ export class CalDavTodoStore implements TodoStore {
 
   async deleteTodo(obj: { url: string; etag: string }): Promise<void> {
     if (!obj.etag) throw new Error('Refusing an unconditional delete: no ETag');
-    const res = await fetch(obj.url, {
+    const res = await this.client.fetch(obj.url, {
       method: 'DELETE',
       headers: { Authorization: this.client.authorization, 'If-Match': obj.etag },
     });

@@ -180,7 +180,7 @@ export class CalDavCollections implements ListCollections {
 
   private async request(method: string, url: string, body?: string) {
     try {
-      const response = await fetch(url, {
+      const response = await this.client.fetch(url, {
         method, body, redirect: 'error',
         headers: {
           ...this.client.headers,
