@@ -1,5 +1,8 @@
 appId: dev.spike.remindersui
 ---
+# Indent/outdent via the (opt-in) row context menu. The context menu is off by default because it
+# claims the long-press that List.ForEach onMove needs for drag-to-reorder; drag-based indent/outdent
+# is covered by the XCUITest drag driver (Maestro cannot hold a long press before dragging).
 - launchApp:
     clearState: true
     stopApp: true
@@ -7,6 +10,13 @@ appId: dev.spike.remindersui
     visible:
       id: "title-trip"
     timeout: 30000
+- tapOn:
+    id: "more-menu"
+    optional: true
+- tapOn:
+    text: "Row Context Menu"
+    optional: true
+- waitForAnimationToEnd
 - longPressOn:
     id: "title-groceries-coffee"
     optional: true
@@ -17,22 +27,21 @@ appId: dev.spike.remindersui
     optional: true
 - waitForAnimationToEnd
 - takeScreenshot: 05b-indented-via-context-menu
-- tapOn:
+- longPressOn:
     id: "title-groceries-coffee"
     optional: true
 - waitForAnimationToEnd
 - tapOn:
-    id: "kb-outdent"
+    text: "Outdent"
     optional: true
 - waitForAnimationToEnd
-- takeScreenshot: 05c-outdented-via-keyboard-toolbar
+- takeScreenshot: 05c-outdented-via-context-menu
+- longPressOn:
+    id: "title-groceries-coffee"
+    optional: true
+- waitForAnimationToEnd
 - tapOn:
-    id: "kb-outdent"
+    text: "Outdent"
     optional: true
 - waitForAnimationToEnd
 - takeScreenshot: 05d-outdented-to-top-level
-- tapOn:
-    id: "kb-indent"
-    optional: true
-- waitForAnimationToEnd
-- takeScreenshot: 05e-indented-via-keyboard-toolbar

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 /** Wall-clock helper available in Hermes. */
 export const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -13,9 +13,11 @@ export interface PerfSample {
 
 /**
  * Measures dispatch -> commit latency. Call `mark(action)` right before dispatching; the
- * returned sample is filled in by the layout effect of the next render.
+ * sample is filled in by the layout effect of the commit in which `committed` changes
+ * (pass the reducer state). `mark` and `addCompute` are stable, so callbacks that depend on
+ * them do not change identity on every render (which would defeat memoised rows).
  */
-export function useCommitTimer() {
+export function useCommitTimer(committed: unknown) {
   const pending = useRef<{ action: string; t0: number; compute: number } | null>(null);
   const [last, setLast] = useState<PerfSample | null>(null);
 
@@ -24,18 +26,16 @@ export function useCommitTimer() {
     if (!p) return;
     pending.current = null;
     setLast({ action: p.action, compute: p.compute, commit: now() - p.t0 });
-  });
+  }, [committed]);
 
-  const fns = useRef({
-    mark(action: string) {
-      pending.current = { action, t0: now(), compute: 0 };
-    },
-    addCompute(ms: number) {
-      if (pending.current) pending.current.compute += ms;
-    },
-  }).current;
+  const mark = useCallback((action: string) => {
+    pending.current = { action, t0: now(), compute: 0 };
+  }, []);
+  const addCompute = useCallback((ms: number) => {
+    if (pending.current) pending.current.compute += ms;
+  }, []);
 
-  return { last, ...fns };
+  return { last, mark, addCompute };
 }
 
 /**
@@ -45,7 +45,7 @@ export function useCommitTimer() {
  * as blank placeholder rows.
  */
 export function useJsFps(enabled: boolean) {
-  const [fps, setFps] = useState({ current: 0, min: 0 });
+  const [fps, setFps] = useState({ fps: 0, min: 0 });
   useEffect(() => {
     if (!enabled) return;
     let frames = 0;
@@ -58,7 +58,7 @@ export function useJsFps(enabled: boolean) {
       if (t - windowStart >= 1000) {
         const current = Math.round((frames * 1000) / (t - windowStart));
         min = Math.min(min, current);
-        setFps({ current, min });
+        setFps({ fps: current, min });
         frames = 0;
         windowStart = t;
       }

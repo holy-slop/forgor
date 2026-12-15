@@ -1,12 +1,10 @@
 import {
   Button,
   Host,
-  HStack,
   Label,
   List,
   Menu,
   NavigationStack,
-  Spacer,
   Text,
   Toggle,
   Toolbar,
@@ -22,7 +20,15 @@ import {
   navigationTitle,
   scrollDismissesKeyboard,
 } from '@expo/ui/swift-ui/modifiers';
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { Keyboard } from 'react-native';
 
 import { type FrameStats, FrameMonitor } from '../../modules/ui-extras';
@@ -61,6 +67,8 @@ export function TaskListScreen() {
   const [dropMode, setDropMode] = useState<DropMode>('reparent');
   const [hud, setHud] = useState(true);
   const [nestMode, setNestMode] = useState(false);
+  // Off by default: a row ContextMenu claims the long-press that List drag-to-reorder needs.
+  const [contextMenu, setContextMenu] = useState(false);
   const [frames, setFrames] = useState<FrameStats | null>(null);
   // Counts UIKit keyboard show/hide notifications: a "bounce" on Return shows up as a hide.
   const [kb, setKb] = useState({ show: 0, hide: 0 });
@@ -78,7 +86,23 @@ export function TaskListScreen() {
   }, []);
   // Completed while "show completed" is off: stay visible briefly, like Reminders.
   const [lingering, setLingering] = useState<ReadonlySet<string>>(new Set());
-  const timer = useCommitTimer();
+  // After Return, the previous row keeps its (focused) TextField mounted until the new row's
+  // field reports focus, so first responder moves field-to-field and the keyboard stays up.
+  const [drafts] = useState(() => new Map<string, string>());
+  const [retiringUid, setRetiringUid] = useState<string | undefined>();
+  useEffect(() => {
+    if (!retiringUid) return;
+    const id = setTimeout(() => {
+      const draft = drafts.get(retiringUid);
+      if (draft !== undefined) {
+        drafts.delete(retiringUid);
+        rawDispatch({ type: 'blurEdit', uid: retiringUid, title: draft });
+      }
+      setRetiringUid(undefined);
+    }, 800);
+    return () => clearTimeout(id);
+  }, [retiringUid, drafts]);
+  const { last: lastSample, mark, addCompute } = useCommitTimer(state);
   const fps = useJsFps(hud);
 
   // Main-thread frame pacing from the custom Swift FrameMonitor (CADisplayLink).
@@ -91,32 +115,33 @@ export function TaskListScreen() {
       FrameMonitor.stop();
     };
   }, [hud]);
-  const drafts = useRef(new Map<string, string>()).current;
-
-  const stateRef = useRef(state);
-  stateRef.current = state;
 
   const dispatch = useCallback(
     (action: Action) => {
-      timer.mark(action.type);
+      mark(action.type);
       rawDispatch(action);
     },
-    [timer]
+    [mark]
   );
 
-  const flattenMs = useRef(0);
-  const rows = useMemo(() => {
+  const { rows, flattenMs } = useMemo(() => {
     const t0 = now();
     const r = flattenVisible(state.tasks, {
       collapsed: state.collapsed,
       showCompleted: state.showCompleted,
       keepVisible: lingering,
     });
-    flattenMs.current = now() - t0;
-    return r;
+    return { rows: r, flattenMs: now() - t0 };
   }, [state.tasks, state.collapsed, state.showCompleted, lingering]);
+
+  // Latest state/rows for event handlers, so the handlers (and thus the memoised rows) keep a
+  // stable identity across renders.
+  const stateRef = useRef(state);
   const rowsRef = useRef(rows);
-  rowsRef.current = rows;
+  useLayoutEffect(() => {
+    stateRef.current = state;
+    rowsRef.current = rows;
+  }, [state, rows]);
 
   const actions: RowActions = useMemo(
     () => ({
@@ -138,15 +163,14 @@ export function TaskListScreen() {
       toggleCollapsed: (uid) => dispatch({ type: 'toggleCollapsed', uid }),
       remove: (uid) => dispatch({ type: 'delete', uid }),
       startEditing(uid) {
+        // Same hand-off as Return: keep the focused field mounted until the tapped row's field
+        // takes first responder; its blur then commits it (blurTitle).
         const prev = stateRef.current.editingUid;
-        if (prev && prev !== uid) {
-          const title = drafts.get(prev) ?? stateRef.current.tasks[prev]?.title ?? '';
-          drafts.delete(prev);
-          dispatch({ type: 'blurEdit', uid: prev, title });
-        }
+        if (prev && prev !== uid) setRetiringUid(prev);
         dispatch({ type: 'startEditing', uid });
       },
       nestMode,
+      contextMenu,
       nest(dragged, target) {
         const tasks = reparent(stateRef.current.tasks, dragged, target, Number.MAX_SAFE_INTEGER);
         if (tasks !== stateRef.current.tasks) dispatch({ type: 'setTasks', tasks });
@@ -155,21 +179,30 @@ export function TaskListScreen() {
       outdent: (uid) => dispatch({ type: 'outdent', uid }),
       submitTitle(uid, title) {
         drafts.delete(uid);
+        if (title.trim() !== '') setRetiringUid(uid);
         dispatch({ type: 'submitEdit', uid, title });
       },
       blurTitle(uid, title) {
         drafts.delete(uid);
+        setRetiringUid((r) => (r === uid ? undefined : r));
         dispatch({ type: 'blurEdit', uid, title });
       },
+      focusTitle(uid) {
+        setRetiringUid((r) => (r !== undefined && r !== uid ? undefined : r));
+      },
     }),
-    [dispatch, drafts, nestMode]
+    [dispatch, drafts, nestMode, contextMenu]
   );
 
   const renderRow = useCallback(
     ({ item }: { item: VisibleRow }) => (
-      <TaskRow row={item} isEditing={item.uid === state.editingUid} actions={actions} />
+      <TaskRow
+        row={item}
+        isEditing={item.uid === state.editingUid || item.uid === retiringUid}
+        actions={actions}
+      />
     ),
-    [state.editingUid, actions]
+    [state.editingUid, retiringUid, actions]
   );
 
   const onMove = useCallback(
@@ -182,10 +215,10 @@ export function TaskListScreen() {
         destination,
         dropMode
       );
-      timer.addCompute(now() - t0);
+      addCompute(now() - t0);
       dispatch({ type: 'setTasks', tasks });
     },
-    [dispatch, dropMode, timer]
+    [dispatch, dropMode, addCompute]
   );
 
   const onDelete = useCallback(
@@ -199,15 +232,14 @@ export function TaskListScreen() {
   );
 
   const load = (tasks: ReturnType<typeof sampleTasks>) => dispatch({ type: 'load', tasks });
-  const editingUid = state.editingUid;
 
   const uiText = frames
     ? ` · UI ${frames.fps.toFixed(0)} fps, ${frames.hitches} hitches, worst ${frames.worstFrameMs.toFixed(0)} ms`
     : '';
   const kbText = ` · kb show ${kb.show}/hide ${kb.hide}`;
-  const hudText = (timer.last
-    ? `${rows.length} rows · ${timer.last.action}: reducer ${lastReducerMs.toFixed(1)} ms, flatten ${flattenMs.current.toFixed(1)} ms, commit ${timer.last.commit.toFixed(0)} ms · JS ${fps.current} fps (min ${fps.min})${uiText}`
-    : `${rows.length} rows · flatten ${flattenMs.current.toFixed(1)} ms · JS ${fps.current} fps${uiText}`) + kbText;
+  const hudText = (lastSample
+    ? `${rows.length} rows · ${lastSample.action}: reducer ${lastReducerMs.toFixed(1)} ms, flatten ${flattenMs.toFixed(1)} ms, commit ${lastSample.commit.toFixed(0)} ms · JS ${fps.fps} fps (min ${fps.min})${uiText}`
+    : `${rows.length} rows · flatten ${flattenMs.toFixed(1)} ms · JS ${fps.fps} fps${uiText}`) + kbText;
 
   return (
     <Host style={{ flex: 1 }}>
@@ -257,6 +289,12 @@ export function TaskListScreen() {
                   onIsOnChange={(v) => setDropMode(v ? 'reparent' : 'sameParent')}
                 />
                 <Toggle
+                  label="Row Context Menu"
+                  systemImage="contextualmenu.and.cursorarrow"
+                  isOn={contextMenu}
+                  onIsOnChange={setContextMenu}
+                />
+                <Toggle
                   label="Drag Onto Row Nests (custom)"
                   systemImage="arrow.down.right.and.arrow.up.left"
                   isOn={nestMode}
@@ -285,23 +323,6 @@ export function TaskListScreen() {
                 <Button label="Done" onPress={() => setEditMode(false)} testID="edit-done" />
               </ToolbarItem>
             ) : null}
-            <ToolbarItem placement="keyboard">
-              <HStack spacing={20}>
-                <Button
-                  testID="kb-outdent"
-                  label="Outdent"
-                  systemImage="decrease.indent"
-                  onPress={() => editingUid && actions.outdent(editingUid)}
-                />
-                <Button
-                  testID="kb-indent"
-                  label="Indent"
-                  systemImage="increase.indent"
-                  onPress={() => editingUid && actions.indent(editingUid)}
-                />
-                <Spacer />
-              </HStack>
-            </ToolbarItem>
             {hud ? (
               <ToolbarItem placement="bottomBar">
                 <Text

@@ -41,6 +41,9 @@ jobs:
       - name: Typecheck
         run: npx tsc --noEmit
 
+      - name: Lint
+        run: npx expo lint
+
       - name: Select Xcode 26 and show toolchain
         run: scripts/ci/select-xcode.sh
 

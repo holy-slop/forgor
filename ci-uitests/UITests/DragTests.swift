@@ -53,6 +53,17 @@ final class DragTests: XCTestCase {
     shot("06f-after-drag-between-rows-reparent")
   }
 
+  /// Outdent by dragging: a depth-3 subtask dropped among top-level rows becomes top-level.
+  func test2b_longPressDragOutdentsToTopLevel() {
+    launchFresh()
+    let policy = element("title-trip-hotel-compare-policy")
+    let dentist = element("title-dentist")
+    XCTAssertTrue(policy.waitForExistence(timeout: 5))
+    policy.press(forDuration: 1.0, thenDragTo: dentist, withVelocity: .slow, thenHoldForDuration: 0.8)
+    sleep(1)
+    shot("06g-after-drag-outdent-to-top-level")
+  }
+
   /// Custom Swift modifiers (draggable + dropDestination): drop onto a row = make it a subtask.
   func test3_dropOntoRowNests() {
     launchFresh()

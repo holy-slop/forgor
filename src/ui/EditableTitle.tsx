@@ -1,11 +1,6 @@
 import { TextField, useNativeState } from '@expo/ui/swift-ui';
-import {
-  frame,
-  onSubmit,
-  submitLabel,
-  textFieldStyle,
-} from '@expo/ui/swift-ui/modifiers';
-import { memo } from 'react';
+import { frame, textFieldStyle } from '@expo/ui/swift-ui/modifiers';
+import { memo, useRef } from 'react';
 
 export interface EditableTitleProps {
   uid: string;
@@ -14,11 +9,20 @@ export interface EditableTitleProps {
   drafts: Map<string, string>;
   onSubmitTitle: (uid: string, title: string) => void;
   onBlurTitle: (uid: string, title: string) => void;
+  /** Called when this field actually became first responder. */
+  onFocusTitle: (uid: string) => void;
 }
 
 /**
  * The in-place editor. Mounted (keyed by uid) only for the row being edited, so the
  * other 499 rows stay as cheap `Text` views.
+ *
+ * Keyboard-dip workaround (pure Expo UI): a single-line SwiftUI TextField resigns first
+ * responder on Return, and the next row's field can only take focus after a JS round trip,
+ * so the keyboard starts to hide in between. A vertical-axis field inserts "\n" on Return
+ * instead of resigning; we strip it in `onTextChange` and treat it as submit. The screen
+ * keeps this field mounted (still focused) until the new row's field reports focus, so
+ * UIKit hands first responder over directly and the keyboard stays up.
  */
 export const EditableTitle = memo(function EditableTitle({
   uid,
@@ -26,13 +30,15 @@ export const EditableTitle = memo(function EditableTitle({
   drafts,
   onSubmitTitle,
   onBlurTitle,
+  onFocusTitle,
 }: EditableTitleProps) {
   const text = useNativeState(initialTitle);
+  const submitted = useRef(false);
 
   // `text.value` is the native-side truth; `drafts` is the JS mirror used after unmount.
   const current = () => {
     try {
-      return text.value;
+      return text.value.replace(/\n/g, '');
     } catch {
       return drafts.get(uid) ?? initialTitle;
     }
@@ -42,20 +48,28 @@ export const EditableTitle = memo(function EditableTitle({
     <TextField
       testID={`title-input-${uid}`}
       text={text}
+      axis="vertical"
       autoFocus
       placeholder=""
       onTextChange={(value) => {
+        if (value.includes('\n')) {
+          const title = value.replace(/\n/g, '');
+          text.value = title;
+          drafts.set(uid, title);
+          if (!submitted.current) {
+            submitted.current = true;
+            onSubmitTitle(uid, title);
+          }
+          return;
+        }
+        submitted.current = false;
         drafts.set(uid, value);
       }}
       onFocusChange={(focused) => {
-        if (!focused) onBlurTitle(uid, current());
+        if (focused) onFocusTitle(uid);
+        else onBlurTitle(uid, current());
       }}
-      modifiers={[
-        textFieldStyle('plain'),
-        submitLabel('return'),
-        onSubmit(() => onSubmitTitle(uid, current())),
-        frame({ maxWidth: Infinity, alignment: 'leading' }),
-      ]}
+      modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity, alignment: 'leading' })]}
     />
   );
 });

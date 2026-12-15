@@ -43,6 +43,9 @@ export interface RowActions {
   outdent: (uid: string) => void;
   submitTitle: (uid: string, title: string) => void;
   blurTitle: (uid: string, title: string) => void;
+  focusTitle: (uid: string) => void;
+  /** Wrap rows in a ContextMenu (it claims the long-press, which blocks List drag-to-reorder). */
+  contextMenu: boolean;
   /** Drop `dragged` onto `target`: it becomes target's last subtask (custom Swift modifier). */
   nest: (dragged: string, target: string) => void;
   /** When true, rows use the custom draggable/dropDestination modifiers. */
@@ -70,133 +73,140 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRo
   const flagged = task.priority > 0;
   const completed = task.completed;
 
+  const content = (
+    <HStack
+      alignment="firstTextBaseline"
+      spacing={12}
+      modifiers={[
+        padding({ leading: depth * INDENT, vertical: 2 }),
+        ...(actions.nestMode
+          ? [
+              taskDraggable(uid),
+              taskDropTarget(uid, (e) => actions.nest(e.dragged, e.target)),
+            ]
+          : []),
+      ]}>
+      <Button
+        testID={`check-${uid}`}
+        onPress={() => actions.toggleCompleted(uid, !completed)}
+        modifiers={[buttonStyle('borderless')]}>
+        <Image
+          systemName={completed ? 'largecircle.fill.circle' : 'circle'}
+          size={22}
+          color={completed ? ACCENT : '#C7C7CC'}
+          modifiers={[
+            contentTransition('symbolEffect', {
+              symbolEffect: { effect: 'replace', direction: 'downUp' },
+            }),
+            animation(Animation.snappy(), completed),
+          ]}
+        />
+      </Button>
+      <VStack
+        alignment="leading"
+        spacing={2}
+        modifiers={[
+          frame({ maxWidth: Infinity, alignment: 'leading' }),
+          contentShape(shapes.rectangle()),
+          ...(isEditing ? [] : [onTapGesture(() => actions.startEditing(uid))]),
+        ]}>
+        {isEditing ? (
+          <EditableTitle
+            key={uid}
+            uid={uid}
+            initialTitle={actions.drafts.get(uid) ?? task.title}
+            drafts={actions.drafts}
+            onSubmitTitle={actions.submitTitle}
+            onBlurTitle={actions.blurTitle}
+            onFocusTitle={actions.focusTitle}
+          />
+        ) : (
+          <Text
+            testID={`title-${uid}`}
+            modifiers={[
+              foregroundStyle(
+                completed ? { type: 'hierarchical', style: 'secondary' } : 'primary'
+              ),
+              animation(Animation.easeInOut({ duration: 0.25 }), completed),
+            ]}>
+            {task.title || ' '}
+          </Text>
+        )}
+        {task.notes ? (
+          <Text
+            modifiers={[
+              font({ size: 15 }),
+              foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
+              lineLimit(1),
+            ]}>
+            {task.notes}
+          </Text>
+        ) : null}
+        {task.due ? (
+          <Text
+            modifiers={[
+              font({ size: 15 }),
+              foregroundStyle(completed ? { type: 'hierarchical', style: 'secondary' } : 'red'),
+            ]}>
+            {formatDue(task.due)}
+          </Text>
+        ) : null}
+      </VStack>
+      {flagged ? <Image systemName="flag.fill" size={14} color="#FF9500" /> : null}
+      {hasChildren ? (
+        <Button
+          testID={`disclosure-${uid}`}
+          onPress={() => actions.toggleCollapsed(uid)}
+          modifiers={[buttonStyle('borderless')]}>
+          <Image
+            systemName="chevron.right"
+            size={14}
+            color="#8E8E93"
+            modifiers={[
+              rotationEffect(isCollapsed ? 0 : 90),
+              animation(Animation.snappy(), isCollapsed),
+              frame({ width: 28, height: 28 }),
+            ]}
+          />
+        </Button>
+      ) : (
+        <Spacer modifiers={[frame({ width: 0 })]} />
+      )}
+    </HStack>
+  );
+
   return (
     <SwipeActions testID={`row-${uid}`}>
-      <ContextMenu>
-        <ContextMenu.Items>
-          <Button
-            label="Indent"
-            systemImage="increase.indent"
-            onPress={() => actions.indent(uid)}
-          />
-          <Button
-            label="Outdent"
-            systemImage="decrease.indent"
-            onPress={() => actions.outdent(uid)}
-          />
-          <Button
-            label={flagged ? 'Unflag' : 'Flag'}
-            systemImage={flagged ? 'flag.slash' : 'flag'}
-            onPress={() => actions.toggleFlag(uid)}
-          />
-          <Button
-            label="Delete"
-            systemImage="trash"
-            role="destructive"
-            onPress={() => actions.remove(uid)}
-          />
-        </ContextMenu.Items>
-        <ContextMenu.Trigger>
-          <HStack
-            alignment="firstTextBaseline"
-            spacing={12}
-            modifiers={[
-              padding({ leading: depth * INDENT, vertical: 2 }),
-              ...(actions.nestMode
-                ? [
-                    taskDraggable(uid),
-                    taskDropTarget(uid, (e) => actions.nest(e.dragged, e.target)),
-                  ]
-                : []),
-            ]}>
+      {actions.contextMenu ? (
+        <ContextMenu>
+          <ContextMenu.Items>
             <Button
-              testID={`check-${uid}`}
-              onPress={() => actions.toggleCompleted(uid, !completed)}
-              modifiers={[buttonStyle('borderless')]}>
-              <Image
-                systemName={completed ? 'largecircle.fill.circle' : 'circle'}
-                size={22}
-                color={completed ? ACCENT : '#C7C7CC'}
-                modifiers={[
-                  contentTransition('symbolEffect', {
-                    symbolEffect: { effect: 'replace', direction: 'downUp' },
-                  }),
-                  animation(Animation.snappy(), completed),
-                ]}
-              />
-            </Button>
-            <VStack
-              alignment="leading"
-              spacing={2}
-              modifiers={[
-                frame({ maxWidth: Infinity, alignment: 'leading' }),
-                contentShape(shapes.rectangle()),
-                ...(isEditing ? [] : [onTapGesture(() => actions.startEditing(uid))]),
-              ]}>
-              {isEditing ? (
-                <EditableTitle
-                  key={uid}
-                  uid={uid}
-                  initialTitle={actions.drafts.get(uid) ?? task.title}
-                  drafts={actions.drafts}
-                  onSubmitTitle={actions.submitTitle}
-                  onBlurTitle={actions.blurTitle}
-                />
-              ) : (
-                <Text
-                  testID={`title-${uid}`}
-                  modifiers={[
-                    foregroundStyle(
-                      completed ? { type: 'hierarchical', style: 'secondary' } : 'primary'
-                    ),
-                    animation(Animation.easeInOut({ duration: 0.25 }), completed),
-                  ]}>
-                  {task.title || ' '}
-                </Text>
-              )}
-              {task.notes ? (
-                <Text
-                  modifiers={[
-                    font({ size: 15 }),
-                    foregroundStyle({ type: 'hierarchical', style: 'secondary' }),
-                    lineLimit(1),
-                  ]}>
-                  {task.notes}
-                </Text>
-              ) : null}
-              {task.due ? (
-                <Text
-                  modifiers={[
-                    font({ size: 15 }),
-                    foregroundStyle(completed ? { type: 'hierarchical', style: 'secondary' } : 'red'),
-                  ]}>
-                  {formatDue(task.due)}
-                </Text>
-              ) : null}
-            </VStack>
-            {flagged ? <Image systemName="flag.fill" size={14} color="#FF9500" /> : null}
-            {hasChildren ? (
-              <Button
-                testID={`disclosure-${uid}`}
-                onPress={() => actions.toggleCollapsed(uid)}
-                modifiers={[buttonStyle('borderless')]}>
-                <Image
-                  systemName="chevron.right"
-                  size={14}
-                  color="#8E8E93"
-                  modifiers={[
-                    rotationEffect(isCollapsed ? 0 : 90),
-                    animation(Animation.snappy(), isCollapsed),
-                    frame({ width: 28, height: 28 }),
-                  ]}
-                />
-              </Button>
-            ) : (
-              <Spacer modifiers={[frame({ width: 0 })]} />
-            )}
-          </HStack>
-        </ContextMenu.Trigger>
-      </ContextMenu>
+              label="Indent"
+              systemImage="increase.indent"
+              onPress={() => actions.indent(uid)}
+            />
+            <Button
+              label="Outdent"
+              systemImage="decrease.indent"
+              onPress={() => actions.outdent(uid)}
+            />
+            <Button
+              label={flagged ? 'Unflag' : 'Flag'}
+              systemImage={flagged ? 'flag.slash' : 'flag'}
+              onPress={() => actions.toggleFlag(uid)}
+            />
+            <Button
+              label="Delete"
+              systemImage="trash"
+              role="destructive"
+              onPress={() => actions.remove(uid)}
+            />
+          </ContextMenu.Items>
+          <ContextMenu.Trigger>{content}</ContextMenu.Trigger>
+        </ContextMenu>
+      ) : (
+        content
+      )}
 
       <SwipeActions.Actions edge="leading" allowsFullSwipe>
         <Button
