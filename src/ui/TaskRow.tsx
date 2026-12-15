@@ -175,8 +175,10 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRo
     </HStack>
   );
 
+  // No testID on the row container: SwiftUI propagates an outer accessibilityIdentifier to
+  // every element inside it, which would hide the title-/check-/disclosure- ids below.
   return (
-    <SwipeActions testID={`row-${uid}`}>
+    <SwipeActions>
       {actions.contextMenu ? (
         <ContextMenu>
           <ContextMenu.Items>
