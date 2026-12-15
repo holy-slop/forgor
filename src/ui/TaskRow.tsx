@@ -9,6 +9,7 @@ import {
   VStack,
 } from '@expo/ui/swift-ui';
 import {
+  accessibilityLabel,
   Animation,
   animation,
   buttonStyle,
@@ -27,7 +28,7 @@ import {
 import { memo } from 'react';
 
 import { taskDraggable, taskDropTarget } from '../../modules/ui-extras';
-import type { VisibleRow } from '../model';
+import { dueDate, isAllDay, isOverdue, type VisibleRow } from '../model';
 import { EditableTitle } from './EditableTitle';
 
 export const INDENT = 30;
@@ -64,8 +65,9 @@ interface TaskRowProps {
 }
 
 function formatDue(due: string): string {
-  const d = new Date(due);
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const d = dueDate(due);
+  const day = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return isAllDay(due) ? day : `${day}, ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
 }
 
 /**
@@ -93,7 +95,11 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRo
       <Button
         testID={`check-${uid}`}
         onPress={() => actions.toggleCompleted(uid, !completed)}
-        modifiers={[buttonStyle('borderless')]}>
+        // VoiceOver would otherwise read the SF Symbol name ("Circle").
+        modifiers={[
+          buttonStyle('borderless'),
+          accessibilityLabel(completed ? `Mark “${task.title}” as not completed` : `Complete “${task.title}”`),
+        ]}>
         <Image
           systemName={completed ? 'largecircle.fill.circle' : 'circle'}
           size={22}
@@ -151,7 +157,13 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRo
           <Text
             modifiers={[
               font({ size: 15 }),
-              foregroundStyle(completed ? { type: 'hierarchical', style: 'secondary' } : 'red'),
+              // Reminders: red only when overdue. Evaluated at render; a list left open over
+              // midnight updates on its next render.
+              foregroundStyle(
+                !completed && isOverdue(task.due, new Date())
+                  ? 'red'
+                  : { type: 'hierarchical', style: 'secondary' }
+              ),
             ]}>
             {formatDue(task.due)}
           </Text>
@@ -162,7 +174,10 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRo
         <Button
           testID={`disclosure-${uid}`}
           onPress={() => actions.toggleCollapsed(uid)}
-          modifiers={[buttonStyle('borderless')]}>
+          modifiers={[
+            buttonStyle('borderless'),
+            accessibilityLabel(isCollapsed ? `Show subtasks of “${task.title}”` : `Hide subtasks of “${task.title}”`),
+          ]}>
           <Image
             systemName="chevron.right"
             size={14}

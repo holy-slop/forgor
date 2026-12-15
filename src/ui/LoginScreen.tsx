@@ -30,7 +30,14 @@ import { pollLoginFlow, startLoginFlow } from '../data/loginFlow';
  * Login Flow v2: the user signs in on their Nextcloud's own page (in an in-app Safari view) and
  * grants access; the app only ever receives an app password. No password field in the app.
  */
-export function LoginScreen({ onSignedIn }: { onSignedIn: (account: NextcloudAccount) => void }) {
+export function LoginScreen({
+  onSignedIn,
+  onDemo,
+}: {
+  onSignedIn: (account: NextcloudAccount) => void;
+  /** Opens the in-memory demo list (no server). */
+  onDemo: () => void;
+}) {
   const server = useNativeState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,8 +99,15 @@ export function LoginScreen({ onSignedIn }: { onSignedIn: (account: NextcloudAcc
               label={busy ? 'Waiting for you to grant access…' : 'Sign in with Nextcloud'}
               onPress={signIn}
               modifiers={[disabled(busy)]}
+              testID="sign-in"
             />
             {busy ? <ProgressView /> : null}
+          </Section>
+          <Section
+            footer={
+              <Text>Sample tasks that stay on this phone. Closing the app or leaving the demo discards them.</Text>
+            }>
+            <Button label="Try with sample data" onPress={onDemo} modifiers={[disabled(busy)]} testID="try-demo" />
           </Section>
           {error ? (
             <Section>

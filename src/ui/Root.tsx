@@ -2,9 +2,10 @@ import { Host, NavigationDestination, NavigationStack, ProgressView } from '@exp
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { authHeader, redact, type NextcloudAccount } from '../data/account';
-import { NextcloudCalDav } from '../data/caldav';
+import { NextcloudCalDav, type TodoStore } from '../data/caldav';
 import { TEST_LIST_SLUG } from '../data/config';
 import { fetchBoards } from '../data/deck';
+import { createDemoStore, DEMO_LIST } from '../data/demo';
 import { revokeAppPassword } from '../data/loginFlow';
 import { TaskListController } from '../data/taskListController';
 import { forgetAccount, loadStoredAccount, storeAccount } from '../platform/accountStorage';
@@ -13,59 +14,99 @@ import { HomeScreen, type HomeData } from './HomeScreen';
 import { LoginScreen } from './LoginScreen';
 import { TaskListScreen } from './TaskListScreen';
 
-/** Signed out -> Login Flow v2; signed in -> lists -> (task list | Deck board). */
+type Session = { kind: 'nextcloud'; account: NextcloudAccount } | { kind: 'demo' };
+
+/** Signed out -> Login Flow v2 (or demo); signed in -> lists -> (task list | Deck board). */
 export function Root() {
-  const [account, setAccount] = useState<NextcloudAccount | null | undefined>(undefined);
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
 
   useEffect(() => {
     loadStoredAccount()
-      .then(setAccount)
-      .catch(() => setAccount(null));
+      .then((account) => setSession(account ? { kind: 'nextcloud', account } : null))
+      .catch(() => setSession(null));
   }, []);
 
-  const signIn = useCallback(async (a: NextcloudAccount) => {
-    await storeAccount(a);
-    setAccount(a);
+  const signIn = useCallback(async (account: NextcloudAccount) => {
+    await storeAccount(account);
+    setSession({ kind: 'nextcloud', account });
   }, []);
 
   const signOut = useCallback(async () => {
-    if (account) await revokeAppPassword(account, authHeader(account)).catch(() => {});
-    await forgetAccount();
-    setAccount(null);
-  }, [account]);
+    if (session?.kind === 'nextcloud') {
+      const { account } = session;
+      await revokeAppPassword(account, authHeader(account)).catch(() => {});
+      await forgetAccount();
+    }
+    setSession(null);
+  }, [session]);
 
   return (
     <Host style={{ flex: 1 }}>
-      {account === undefined ? (
+      {session === undefined ? (
         <ProgressView />
-      ) : account === null ? (
-        <LoginScreen onSignedIn={signIn} />
+      ) : session === null ? (
+        <LoginScreen onSignedIn={signIn} onDemo={() => setSession({ kind: 'demo' })} />
+      ) : session.kind === 'demo' ? (
+        <Demo onLeave={signOut} />
       ) : (
-        <SignedIn key={account.appPassword} account={account} onSignOut={signOut} />
+        <Nextcloud key={session.account.appPassword} account={session.account} onSignOut={signOut} />
       )}
     </Host>
   );
 }
 
-function SignedIn({ account, onSignOut }: { account: NextcloudAccount; onSignOut: () => void }) {
+function Nextcloud({ account, onSignOut }: { account: NextcloudAccount; onSignOut: () => void }) {
   const dav = useMemo(() => new NextcloudCalDav(account, TEST_LIST_SLUG), [account]);
+  const load = useCallback(() => fetchHome(dav, account), [dav, account]);
+  return <SignedIn store={dav} load={load} account={account} signOutLabel="Sign out" onSignOut={onSignOut} />;
+}
+
+function Demo({ onLeave }: { onLeave: () => void }) {
+  // A fresh store per demo session: leaving the demo throws every change away.
+  const store = useMemo(() => createDemoStore(), []);
+  const load = useCallback(
+    async (): Promise<HomeData> => ({
+      lists: [DEMO_LIST],
+      boards: [],
+      deckError: 'Sign in to see your Deck boards.',
+      loading: false,
+    }),
+    []
+  );
+  return <SignedIn store={store} load={load} signOutLabel="Leave demo" onSignOut={onLeave} />;
+}
+
+function SignedIn({
+  store,
+  load,
+  account,
+  signOutLabel,
+  onSignOut,
+}: {
+  store: TodoStore;
+  load: () => Promise<HomeData>;
+  /** Present for a Nextcloud session (Deck needs it); absent in the demo. */
+  account?: NextcloudAccount;
+  signOutLabel: string;
+  onSignOut: () => void;
+}) {
   const [path, setPath] = useState<string[]>([]);
   const [data, setData] = useState<HomeData>({ lists: [], boards: [], loading: true });
 
-  const load = useCallback(() => fetchHome(dav, account).then(setData), [dav, account]);
+  const refresh = useCallback(() => load().then(setData), [load]);
 
   useEffect(() => {
-    fetchHome(dav, account).then(setData);
-  }, [dav, account]);
+    load().then(setData);
+  }, [load]);
 
   const destination = (value: string) => {
     if (value.startsWith('tasks:')) {
       const url = value.slice('tasks:'.length);
       const info = data.lists.find((l) => l.url === url);
       if (!info) return null;
-      return <TaskListScreen controller={controllerFor(dav, url, info.writable)} title={info.displayName} />;
+      return <TaskListScreen controller={controllerFor(store, url, info.writable)} title={info.displayName} />;
     }
-    if (value.startsWith('deck:')) {
+    if (value.startsWith('deck:') && account) {
       const board = data.boards.find((b) => String(b.id) === value.slice('deck:'.length));
       return board ? <DeckBoardScreen account={account} board={board} /> : null;
     }
@@ -74,7 +115,7 @@ function SignedIn({ account, onSignOut }: { account: NextcloudAccount; onSignOut
 
   return (
     <NavigationStack path={path} onPathChange={setPath}>
-      <HomeScreen data={data} onRefresh={load} onSignOut={onSignOut} />
+      <HomeScreen data={data} onRefresh={refresh} signOutLabel={signOutLabel} onSignOut={onSignOut} />
       {path.map((value) => (
         <NavigationDestination key={value} value={value}>
           {destination(value)}
@@ -102,18 +143,18 @@ async function fetchHome(dav: NextcloudCalDav, account: NextcloudAccount): Promi
   };
 }
 
-/** One controller per list for the lifetime of the signed-in client (keeps state across pushes). */
-const controllers = new WeakMap<NextcloudCalDav, Map<string, TaskListController>>();
+/** One controller per list for the lifetime of the store (keeps state across pushes). */
+const controllers = new WeakMap<TodoStore, Map<string, TaskListController>>();
 
-function controllerFor(dav: NextcloudCalDav, url: string, writable: boolean): TaskListController {
-  let byUrl = controllers.get(dav);
+function controllerFor(store: TodoStore, url: string, writable: boolean): TaskListController {
+  let byUrl = controllers.get(store);
   if (!byUrl) {
     byUrl = new Map();
-    controllers.set(dav, byUrl);
+    controllers.set(store, byUrl);
   }
   let controller = byUrl.get(url);
   if (!controller) {
-    controller = new TaskListController(dav, url, { readOnly: !writable });
+    controller = new TaskListController(store, url, { readOnly: !writable });
     byUrl.set(url, controller);
   }
   return controller;

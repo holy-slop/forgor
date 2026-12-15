@@ -11,13 +11,16 @@ import {
 } from '@expo/ui/swift-ui';
 import {
   buttonStyle,
+  contentShape,
   environment,
   font,
   foregroundStyle,
+  frame,
   listStyle,
   navigationTitle,
   refreshable,
   scrollDismissesKeyboard,
+  shapes,
 } from '@expo/ui/swift-ui/modifiers';
 import {
   useCallback,
@@ -185,7 +188,7 @@ export function TaskListScreen({ controller, title }: { controller: TaskListCont
       ? `Saving ${snap.pending}…`
       : readOnly
         ? 'Read-only'
-        : `${Object.keys(state.tasks).length} tasks · saved`;
+        : `${Object.values(state.tasks).filter((t) => t.title.trim() !== '').length} tasks · saved`; // drafts don't count
   const message = snap.error ?? snap.notice;
 
   return (
@@ -221,7 +224,12 @@ export function TaskListScreen({ controller, title }: { controller: TaskListCont
                 testID="add-task"
                 onPress={() => dispatch({ type: 'addAtEnd' })}
                 modifiers={[buttonStyle('borderless')]}>
-                <Label title="New Reminder" systemImage="plus.circle.fill" />
+                {/* Full-width hit area: a borderless button only reacts on its label. */}
+                <Label
+                  title="New Reminder"
+                  systemImage="plus.circle.fill"
+                  modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), contentShape(shapes.rectangle())]}
+                />
               </Button>
             )}
           </List>

@@ -1,0 +1,75 @@
+name: E2E (iOS, Expo Simulators)
+
+# Runs e2e/demo-smoke.sh against the demo mode on a cloud iOS Simulator (Expo Simulators).
+# The demo needs no server and no credentials, and its screenshots hold no personal data.
+# The native build is reused while the fingerprint is unchanged; `repack` puts the current
+# JavaScript into it.
+on:
+  push:
+    branches: ['main']
+  pull_request:
+    branches: ['main']
+
+jobs:
+  fingerprint:
+    type: fingerprint
+    environment: preview
+
+  get_build:
+    type: get-build
+    needs: [fingerprint]
+    params:
+      platform: ios
+      profile: preview
+      simulator: true
+      fingerprint_hash: ${{ needs.fingerprint.outputs.ios_fingerprint_hash }}
+      wait_for_in_progress: true
+
+  build:
+    type: build
+    needs: [get_build]
+    if: ${{ !needs.get_build.outputs.build_id }}
+    params:
+      platform: ios
+      profile: preview
+
+  repack:
+    type: repack
+    needs: [get_build]
+    if: ${{ needs.get_build.outputs.build_id }}
+    params:
+      build_id: ${{ needs.get_build.outputs.build_id }}
+      profile: preview
+
+  e2e:
+    name: Demo smoke test on a remote iOS Simulator
+    needs: [get_build]
+    after: [build, repack]
+    environment: preview
+    env:
+      BUILD_ID: ${{ after.build.outputs.build_id || after.repack.outputs.build_id }}
+    outputs:
+      session_url: ${{ steps.e2e.outputs.session_url }}
+    steps:
+      - uses: eas/checkout
+      - id: e2e
+        name: Run e2e/demo-smoke.sh
+        run: |
+          set -euo pipefail
+          test -n "$BUILD_ID" || { echo "No build to test" >&2; exit 1; }
+          npx --yes eas-cli@latest simulator:availability --json \
+            | node -e 'process.exit(JSON.parse(require("fs").readFileSync(0, "utf8")).available ? 0 : 1)'
+          npx --yes eas-cli@latest simulator:start --platform ios --type agent-device \
+            --build-id "$BUILD_ID" --name "E2E demo smoke" --tag ci \
+            --max-duration-minutes 20 --max-idle-time-minutes 5 --json --non-interactive > /tmp/session.json
+          # Always stop the session: a CI job that ends does not stop it.
+          trap 'npx --yes eas-cli@latest simulator:stop --non-interactive > /dev/null 2>&1 || true' EXIT
+          set-output session_url "$(node -p 'require("/tmp/session.json").deviceRunSessionUrl')"
+          bash e2e/demo-smoke.sh dev.spike.remindersui e2e-output
+      - uses: eas/upload_artifact
+        if: ${{ always() }}
+        with:
+          type: other
+          name: e2e-screenshots
+          path: e2e-output/**/*
+          ignore_error: true

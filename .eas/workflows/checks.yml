@@ -1,0 +1,21 @@
+name: Checks
+
+# Unit tests (model, VTODO codec, controller, demo), typecheck and lint on a Linux worker.
+on:
+  push:
+    branches: ['*']
+  pull_request:
+    branches: ['main']
+
+jobs:
+  checks:
+    name: Jest, tsc, lint
+    steps:
+      - uses: eas/checkout
+      - uses: eas/install_node_modules
+      - name: Unit tests
+        run: npx jest --ci
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Lint
+        run: npx expo lint

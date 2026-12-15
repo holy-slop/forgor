@@ -43,10 +43,12 @@ function Row({ title, color, detail, icon }: { title: string; color?: string; de
 export function HomeScreen({
   data,
   onRefresh,
+  signOutLabel,
   onSignOut,
 }: {
   data: HomeData;
   onRefresh: () => Promise<void>;
+  signOutLabel: string;
   onSignOut: () => void;
 }) {
   return (
@@ -78,7 +80,7 @@ export function HomeScreen({
           ))}
         </Section>
         <Section>
-          <Button label="Sign out" role="destructive" onPress={onSignOut} />
+          <Button label={signOutLabel} role="destructive" onPress={onSignOut} testID="sign-out" />
         </Section>
       </List>
     </Toolbar>

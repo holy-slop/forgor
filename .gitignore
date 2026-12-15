@@ -43,3 +43,7 @@ yarn-error.*
 # Nextcloud credentials / server config must never be committed (public repo).
 # The integration scripts read them from ~/.config/nc-tasks-spike/ instead.
 .nc-credentials*
+
+# Expo Simulators: session tokens (never commit or upload) and local E2E output
+.env.eas-simulator
+e2e-output/
