@@ -1,4 +1,4 @@
-import { createTodoIcs, PRIORITY_HIGH, SORT_ORDER_STEP, type Task } from '../model';
+import { createTodoIcs, SORT_ORDER_STEP, type Task } from '../model';
 import type { TaskListInfo } from './caldav';
 import { MemoryTodoStore } from './memoryStore';
 
@@ -36,7 +36,7 @@ export function demoTasks(now: Date): Task[] {
   const day = 24 * 60 * 60 * 1000;
   const inDays = (n: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + n);
   const t = DEMO_TASKS;
-  const base = { completed: false, priority: 0 };
+  const base = { completed: false };
   const order = (i: number) => (i + 1) * SORT_ORDER_STEP;
   return [
     { ...base, uid: t.planTrip, title: 'Plan trip', sortOrder: order(0) },
@@ -47,7 +47,6 @@ export function demoTasks(now: Date): Task[] {
       ...base,
       uid: t.payRent,
       title: 'Pay rent',
-      priority: PRIORITY_HIGH,
       due: isoDate(inDays(1)),
       sortOrder: order(1),
     },

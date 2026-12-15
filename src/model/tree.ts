@@ -1,4 +1,4 @@
-import { Task, TaskMap, PRIORITY_HIGH, PRIORITY_NONE, SORT_ORDER_STEP } from './types';
+import { Task, TaskMap, SORT_ORDER_STEP } from './types';
 
 // ---------------------------------------------------------------------------
 // uid generation
@@ -120,7 +120,6 @@ function makeTask(uid: string, parentUid: string | undefined, init: Partial<Task
   return {
     title: '',
     completed: false,
-    priority: PRIORITY_NONE,
     sortOrder: 0,
     ...init,
     uid,
@@ -244,14 +243,6 @@ export function setCompleted(
   }
 
   return changed ? next : tasks;
-}
-
-/** Toggle the "flag" (priority): any non-zero -> 0, zero -> PRIORITY_HIGH. */
-export function toggleFlag(tasks: TaskMap, uid: string): TaskMap {
-  const t = tasks[uid];
-  if (!t) return tasks;
-  const priority = t.priority !== PRIORITY_NONE ? PRIORITY_NONE : PRIORITY_HIGH;
-  return { ...tasks, [uid]: { ...t, priority } };
 }
 
 // ---------------------------------------------------------------------------

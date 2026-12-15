@@ -16,7 +16,8 @@ import type { Task } from './types';
  * - Every write also updates LAST-MODIFIED and DTSTAMP (the web does the same).
  *
  * Writes touch only the properties whose model field changed; everything else in the resource
- * (unknown X- properties, VALARMs, VTIMEZONEs, recurrence exceptions) is left exactly as parsed.
+ * (unknown X- properties, PRIORITY, VALARMs, VTIMEZONEs, recurrence exceptions) is left exactly as
+ * parsed. The app has no flag or priority, so PRIORITY is never read or written.
  *
  * No UI or platform imports: this runs in the app, in Jest and in the Node scripts.
  */
@@ -33,7 +34,6 @@ export interface ParsedTodo {
 export type ChangedField =
   | 'SUMMARY'
   | 'DESCRIPTION'
-  | 'PRIORITY'
   | 'STATUS'
   | 'DUE'
   | 'RELATED-TO'
@@ -99,7 +99,6 @@ function readTask(todo: ICAL.Component): Task {
   const completedTime = timeValue(todo, 'completed');
   const sortRaw = todo.getFirstPropertyValue('x-apple-sort-order');
   const sortParsed = sortRaw === null ? NaN : parseInt(String(sortRaw), 10);
-  const priority = Number(todo.getFirstPropertyValue('priority') ?? 0);
   const notes = todo.getFirstPropertyValue('description');
   const due = timeValue(todo, 'due');
   const parent = parentProperty(todo)?.getFirstValue();
@@ -108,7 +107,6 @@ function readTask(todo: ICAL.Component): Task {
     uid: String(todo.getFirstPropertyValue('uid') ?? ''),
     title: String(todo.getFirstPropertyValue('summary') ?? ''),
     completed: completedTime !== null || status === 'COMPLETED' || status === 'CANCELLED',
-    priority: Number.isFinite(priority) ? priority : 0,
     sortOrder: Number.isFinite(sortParsed) ? sortParsed : defaultSortOrder(todo),
   };
   if (typeof parent === 'string' && parent !== '') task.parentUid = parent;
@@ -125,8 +123,8 @@ export function parseTodo(ics: string): ParsedTodo | null {
   return { task: readTask(todo), recurring: todo.hasProperty('rrule') };
 }
 
-function setOrRemove(todo: ICAL.Component, name: string, value: string | number | undefined) {
-  if (value === undefined || value === '' || value === 0) todo.removeAllProperties(name);
+function setOrRemove(todo: ICAL.Component, name: string, value: string | undefined) {
+  if (value === undefined || value === '') todo.removeAllProperties(name);
   else todo.updatePropertyWithValue(name, value);
 }
 
@@ -153,10 +151,6 @@ function applyFields(
     todo.removeAllProperties('x-alt-desc');
     setOrRemove(todo, 'description', next.notes);
     changed.push('DESCRIPTION');
-  }
-  if (base.priority !== next.priority) {
-    setOrRemove(todo, 'priority', next.priority);
-    changed.push('PRIORITY');
   }
   if (base.completed !== next.completed) {
     if (next.completed) {
@@ -230,7 +224,6 @@ export function createTodoIcs(task: Task, now: Date = new Date()): string {
     uid: task.uid,
     title: '',
     completed: false,
-    priority: 0,
     sortOrder: Number.NaN, // never equal: always written
   };
   applyFields(todo, empty, task, now);

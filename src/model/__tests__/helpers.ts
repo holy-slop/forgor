@@ -6,7 +6,6 @@ export function mk(uid: string, over: Partial<Task> = {}): Task {
     uid,
     title: uid,
     completed: false,
-    priority: 0,
     sortOrder: 0,
     ...over,
   };

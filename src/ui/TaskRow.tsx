@@ -53,7 +53,6 @@ const rowChrome = [
 
 export interface RowActions {
   toggleCompleted: (uid: string, completed: boolean) => void;
-  toggleFlag: (uid: string) => void;
   toggleCollapsed: (uid: string) => void;
   remove: (uid: string) => void;
   startEditing: (uid: string) => void;
@@ -87,11 +86,10 @@ function formatDue(due: string): string {
 
 /**
  * One Reminders-style row: completion circle, title (tap to edit), optional notes/due line,
- * flag, disclosure chevron. Swipe actions wrap the whole row.
+ * disclosure chevron. Swipe actions wrap the whole row.
  */
 export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, actions }: TaskRowProps) {
   const { task, uid, depth, hasChildren, isCollapsed } = row;
-  const flagged = task.priority > 0;
   const completed = task.completed;
 
   const content = (
@@ -176,7 +174,6 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, action
           </Text>
         ) : null}
       </VStack>
-      {flagged ? <Image systemName="flag.fill" size={14} color="#FF9500" /> : null}
       {hasChildren ? (
         <Button
           testID={`disclosure-${uid}`}
@@ -237,12 +234,6 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, action
           systemImage="trash"
           role="destructive"
           onPress={() => actions.remove(uid)}
-        />
-        <Button
-          label={flagged ? 'Unflag' : 'Flag'}
-          systemImage={flagged ? 'flag.slash.fill' : 'flag.fill'}
-          onPress={() => actions.toggleFlag(uid)}
-          modifiers={[tint('#FF9500')]}
         />
       </SwipeActions.Actions>
     </SwipeActions>

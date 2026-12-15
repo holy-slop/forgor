@@ -6,7 +6,6 @@ import {
   insertAfter,
   outdent,
   setCompleted,
-  toggleFlag,
   updateTask,
 } from './tree';
 import type { DropMode, TaskMap, VisibleRow } from './types';
@@ -24,7 +23,6 @@ export type Action =
   | { type: 'toggleCollapsed'; uid: string }
   | { type: 'setShowCompleted'; value: boolean }
   | { type: 'setCompleted'; uid: string; completed: boolean; nowIso: string }
-  | { type: 'toggleFlag'; uid: string }
   | { type: 'delete'; uid: string }
   | { type: 'rename'; uid: string; title: string }
   | { type: 'startEditing'; uid: string }
@@ -72,8 +70,6 @@ export function reducer(state: State, action: Action): State {
         ...state,
         tasks: setCompleted(state.tasks, action.uid, action.completed, action.nowIso),
       };
-    case 'toggleFlag':
-      return { ...state, tasks: toggleFlag(state.tasks, action.uid) };
     case 'delete': {
       const tasks = deleteTask(state.tasks, action.uid);
       const editingUid = state.editingUid && tasks[state.editingUid] ? state.editingUid : undefined;

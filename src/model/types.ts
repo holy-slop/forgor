@@ -1,5 +1,5 @@
 /**
- * Task data model. Shaped after a CalDAV VTODO so the real app can map it 1:1:
+ * Task data model. Shaped after a CalDAV VTODO so the codec (vtodo.ts) can map it 1:1:
  *
  *   uid          -> UID
  *   parentUid    -> RELATED-TO;RELTYPE=PARENT:<uid>
@@ -8,8 +8,10 @@
  *   completed    -> STATUS:COMPLETED (vs NEEDS-ACTION)
  *   completedAt  -> COMPLETED (ISO 8601 UTC)
  *   due          -> DUE (ISO 8601 date or date-time)
- *   priority     -> PRIORITY (0 = undefined, 1..4 high, 5 medium, 6..9 low)
  *   sortOrder    -> X-APPLE-SORT-ORDER (integer, ascending within one parent)
+ *
+ * There is no flag and no priority (product decision): the codec never reads or writes PRIORITY,
+ * so a value set by another client survives every write untouched.
  *
  * No UI imports are allowed anywhere in src/model/.
  */
@@ -21,7 +23,6 @@ export interface Task {
   completed: boolean;
   completedAt?: string;
   due?: string;
-  priority: number;
   sortOrder: number;
 }
 
@@ -50,10 +51,6 @@ export interface FlattenOptions {
 }
 
 export type DropMode = 'sameParent' | 'reparent';
-
-/** iCalendar PRIORITY used as the "flag" in this spike (Nextcloud Tasks shows it as a star). */
-export const PRIORITY_NONE = 0;
-export const PRIORITY_HIGH = 1;
 
 /** Gap between consecutive sortOrder values when (re)numbering siblings. */
 export const SORT_ORDER_STEP = 1024;

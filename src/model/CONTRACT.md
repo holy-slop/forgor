@@ -7,18 +7,20 @@ Unknown uids are a no-op (return the same map), never a throw.
 
 Sibling order = ascending `sortOrder`, ties broken by `uid` (string compare).
 
+`Task` has no flag and no priority (product decision). The VTODO codec (`vtodo.ts`) never reads or
+writes `PRIORITY`; a value set by another client survives every write untouched (tested).
+
 ## `tree.ts`
 
 | Function | Semantics |
 |---|---|
 | `childrenOf(tasks, parentUid?)` → `Task[]` | Direct children in sibling order. `parentUid` undefined = top level. A task whose `parentUid` points to a missing task counts as top level. |
 | `descendantsOf(tasks, uid)` → `string[]` | All descendant uids (depth-first, sibling order), not including `uid`. |
-| `insertAfter(tasks, afterUid, init)` → `{ tasks, uid }` | Creates a new task (fields from `init: Partial<Task>`, `uid` generated if absent, `completed:false`, `priority:0`, `title:''` defaults) as a **sibling** of `afterUid`, placed immediately after it in sibling order (so it renders below `afterUid`'s subtree). |
+| `insertAfter(tasks, afterUid, init)` → `{ tasks, uid }` | Creates a new task (fields from `init: Partial<Task>`, `uid` generated if absent, `completed:false`, `title:''` defaults) as a **sibling** of `afterUid`, placed immediately after it in sibling order (so it renders below `afterUid`'s subtree). |
 | `appendChild(tasks, parentUid | undefined, init)` → `{ tasks, uid }` | New task as the last child of `parentUid` (or last top-level task). Used by the "Add task" row. |
 | `deleteTask(tasks, uid)` → `TaskMap` | Removes `uid` **and all its descendants**. |
-| `updateTask(tasks, uid, patch)` → `TaskMap` | Shallow patch (title, notes, due, priority…). Must not change `uid`/`parentUid`/`sortOrder` via patch (ignore those keys). |
+| `updateTask(tasks, uid, patch)` → `TaskMap` | Shallow patch (title, notes, due…). Must not change `uid`/`parentUid`/`sortOrder` via patch (ignore those keys). |
 | `setCompleted(tasks, uid, completed, nowIso)` → `TaskMap` | `true`: sets `completed` + `completedAt=nowIso` on the task **and all descendants** that are not already completed. `false`: clears `completed`/`completedAt` on the task **and all its completed ancestors** (a parent can't stay done with an open child). |
-| `toggleFlag(tasks, uid)` → `TaskMap` | `priority` toggles between `PRIORITY_HIGH` (1) and `PRIORITY_NONE` (0). Any non-zero priority counts as flagged and toggles to 0. |
 | `indent(tasks, uid)` → `TaskMap` | Task becomes the **last child of its previous sibling**. No-op if it has no previous sibling. Its own children move with it (they stay its children). |
 | `outdent(tasks, uid)` → `TaskMap` | Task becomes a sibling of its current parent, placed **immediately after the parent**. No-op for top-level tasks. Its own children move with it. Later siblings stay under the old parent. |
 | `moveWithinParent(tasks, uid, toIndex)` → `TaskMap` | Reorders among siblings. `toIndex` is the final index in the sibling list after the move (clamped to `[0, siblings-1]`). |
@@ -42,7 +44,7 @@ app, so avoid renumbering when a gap exists).
 `State = { tasks: TaskMap; collapsed: ReadonlySet<string>; showCompleted: boolean; editingUid?: string }`.
 
 `reducer(state, action)` with actions:
-`toggleCollapsed {uid}`, `setShowCompleted {value}`, `setCompleted {uid, completed, nowIso}`, `toggleFlag {uid}`,
+`toggleCollapsed {uid}`, `setShowCompleted {value}`, `setCompleted {uid, completed, nowIso}`,
 `delete {uid}`, `rename {uid, title}`, `startEditing {uid}`, `stopEditing`,
 `submitEdit {uid, title}` (Reminders "Return": if `title.trim()` is empty → delete the task and stop editing; else rename it, `insertAfter` a new empty sibling and set `editingUid` to the new uid),
 `blurEdit {uid, title}` (empty title → delete; else rename; stop editing if `editingUid === uid`),

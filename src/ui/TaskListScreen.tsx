@@ -153,7 +153,6 @@ export function TaskListScreen({
           }, 1500);
         }
       },
-      toggleFlag: (uid) => dispatch({ type: 'toggleFlag', uid }),
       toggleCollapsed: (uid) => dispatch({ type: 'toggleCollapsed', uid }),
       remove: (uid) => dispatch({ type: 'delete', uid }),
       startEditing(uid) {

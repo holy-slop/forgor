@@ -8,7 +8,7 @@ const SEEDED = new Date('2026-12-15T11:00:00Z');
 const NOW = new Date('2026-12-15T12:00:00Z');
 
 function task(uid: string, title: string, sortOrder: number, extra: Partial<Task> = {}): Task {
-  return { uid, title, completed: false, priority: 0, sortOrder, ...extra };
+  return { uid, title, completed: false, sortOrder, ...extra };
 }
 
 async function setup(readOnly = false) {
@@ -159,6 +159,20 @@ describe('TaskListController', () => {
     await c.flush();
     expect(store.calls).toEqual([]);
     expect(c.getSnapshot().ui.tasks.milk.completed).toBe(false);
+  });
+
+  it('a PRIORITY set by another client survives edits made in the app', async () => {
+    const { store, c } = await setup();
+    store.tamper(`${store.listUrl}milk.ics`, (ics) => ics.replace('SUMMARY:Milk', 'SUMMARY:Milk\r\nPRIORITY:1'));
+    await c.refresh();
+    store.calls.length = 0;
+    c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat milk' });
+    await c.flush();
+    c.dispatch({ type: 'setCompleted', uid: 'milk', completed: true, nowIso: NOW.toISOString() });
+    await c.flush();
+    expect(store.calls).toEqual(['PUT milk.ics', 'PUT milk.ics']);
+    expect(store.icsOf('milk')).toMatch(/^PRIORITY:1\r?$/m);
+    expect(c.getSnapshot().ui.tasks.milk).not.toHaveProperty('priority');
   });
 
   it('refresh keeps unsynced local edits and picks up remote ones', async () => {

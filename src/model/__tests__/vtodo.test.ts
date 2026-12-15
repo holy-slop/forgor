@@ -39,7 +39,6 @@ describe('parseTodo (synthetic Nextcloud-shaped fixtures)', () => {
       uid: '9b3c2f4e-1111-4a5b-9c1d-000000000001',
       title: 'Plan weekend trip',
       completed: false,
-      priority: 0,
       sortOrder: (Date.UTC(2026, 11, 10, 8, 15) - Date.UTC(2001, 0, 1)) / 1000,
     });
     expect(recurring).toBe(false);
@@ -51,11 +50,11 @@ describe('parseTodo (synthetic Nextcloud-shaped fixtures)', () => {
     expect(task.sortOrder).toBe(7);
   });
 
-  it('reads notes, priority, and a TZID due date as UTC', () => {
+  it('reads notes and a TZID due date as UTC; PRIORITY is not part of the model', () => {
     const { task } = parseTodo(fixture('03-due-tz-priority-notes-alarm.ics'))!;
     expect(task.notes).toBe('Use the blue folder.\nReceipt is in the drawer.');
-    expect(task.priority).toBe(5);
     expect(task.due).toBe('2026-12-18T16:00:00.000Z'); // 17:00 CET
+    expect(task).not.toHaveProperty('priority');
   });
 
   it('recurring: parses the master, not the RECURRENCE-ID exception', () => {
@@ -165,11 +164,6 @@ describe('updateTodoIcs: write rules', () => {
     expect(out.ics).toContain('TRIGGER;RELATED=END:-PT1H');
   });
 
-  it('priority 0 removes PRIORITY', () => {
-    const out = edit(fixture('03-due-tz-priority-notes-alarm.ics'), { priority: 0 });
-    expect(out.ics).not.toContain('PRIORITY');
-  });
-
   it('a due-date edit replaces the TZID property instead of keeping a stale TZID', () => {
     const out = edit(fixture('03-due-tz-priority-notes-alarm.ics'), { due: '2026-12-24' });
     expect(out.ics).toContain('DUE;VALUE=DATE:20261224');
@@ -184,6 +178,45 @@ describe('updateTodoIcs: write rules', () => {
   });
 });
 
+describe('PRIORITY: not in the model, preserved on every write', () => {
+  const ics = fixture('03-due-tz-priority-notes-alarm.ics'); // PRIORITY:5
+
+  const keepsPriority = (out: { ics: string; changed: string[] }) => {
+    expect(out.changed).not.toContain('PRIORITY');
+    expect(changedNames(ics, out.ics)).not.toContain('PRIORITY');
+    expect(out.ics).toMatch(/^PRIORITY:5\r?$/m);
+  };
+
+  it.each<[string, Partial<Task>]>([
+    ['title', { title: 'Pay the bill' }],
+    ['notes', { notes: 'Changed' }],
+    ['completion', { completed: true, completedAt: NOW.toISOString() }],
+    ['due', { due: '2026-12-24' }],
+    ['parent', { parentUid: 'p9' }],
+    ['sort order', { sortOrder: 99 }],
+  ])('a %s edit keeps PRIORITY untouched', (_, patch) => {
+    keepsPriority(edit(ics, patch));
+  });
+
+  it('a write from a task built by the app (no priority field) keeps PRIORITY', () => {
+    const base = parseTodo(ics)!.task;
+    const next: Task = {
+      uid: base.uid,
+      title: 'Pay the bill',
+      notes: base.notes,
+      due: base.due,
+      completed: base.completed,
+      sortOrder: base.sortOrder,
+    };
+    keepsPriority(updateTodoIcs(ics, base, next, NOW));
+  });
+
+  it('a new resource has no PRIORITY', () => {
+    const ics = createTodoIcs({ uid: 'n', title: 'New', completed: false, sortOrder: 1024 }, NOW);
+    expect(ics).not.toContain('PRIORITY');
+  });
+});
+
 describe('createTodoIcs', () => {
   it('creates a resource that parses back to the same task', () => {
     const task: Task = {
@@ -192,7 +225,6 @@ describe('createTodoIcs', () => {
       title: 'Buy milk',
       notes: 'Oat',
       completed: false,
-      priority: 1,
       sortOrder: 2048,
       due: '2026-12-20',
     };

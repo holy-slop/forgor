@@ -94,10 +94,8 @@ describe('reducer', () => {
     expect(Object.keys(s.tasks)).toEqual(['y']);
   });
 
-  test('setCompleted and toggleFlag delegate to the tree operations', () => {
-    let s = reducer(base(), { type: 'setCompleted', uid: 'a', completed: true, nowIso: '2026-12-15T00:00:00Z' });
+  test('setCompleted delegates to the tree operation', () => {
+    const s = reducer(base(), { type: 'setCompleted', uid: 'a', completed: true, nowIso: '2026-12-15T00:00:00Z' });
     expect(s.tasks['a1'].completed).toBe(true);
-    s = reducer(s, { type: 'toggleFlag', uid: 'b' });
-    expect(s.tasks['b'].priority).toBe(1);
   });
 });

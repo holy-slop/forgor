@@ -6,13 +6,12 @@ import {
   deleteTask,
   updateTask,
   setCompleted,
-  toggleFlag,
   indent,
   outdent,
   moveWithinParent,
   reparent,
 } from '../tree';
-import { PRIORITY_HIGH, PRIORITY_NONE, SORT_ORDER_STEP } from '../types';
+import { SORT_ORDER_STEP } from '../types';
 import { mk, map, seqUid } from './helpers';
 
 const S = SORT_ORDER_STEP;
@@ -49,7 +48,7 @@ describe('insertAfter', () => {
     expect(childrenOf(next).map((t) => t.uid)).toEqual(['a', uid, 'b']);
     // defaults
     expect(next[uid].completed).toBe(false);
-    expect(next[uid].priority).toBe(0);
+    expect(next[uid]).not.toHaveProperty('priority');
     expect(next[uid].title).toBe('x');
   });
 
@@ -169,20 +168,6 @@ describe('setCompleted', () => {
     expect(next['a1x'].completedAt).toBeUndefined();
     expect(next['a1'].completed).toBe(false);
     expect(next['a'].completed).toBe(false);
-  });
-});
-
-describe('toggleFlag', () => {
-  test('toggles between none and high', () => {
-    const t = map(mk('a', { priority: PRIORITY_NONE }));
-    const once = toggleFlag(t, 'a');
-    expect(once['a'].priority).toBe(PRIORITY_HIGH);
-    expect(toggleFlag(once, 'a')['a'].priority).toBe(PRIORITY_NONE);
-  });
-
-  test('any non-zero priority toggles to zero', () => {
-    const t = map(mk('a', { priority: 5 }));
-    expect(toggleFlag(t, 'a')['a'].priority).toBe(PRIORITY_NONE);
   });
 });
 

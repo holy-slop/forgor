@@ -323,7 +323,6 @@ function sameFields(a: Task, b: Task): boolean {
     a.title === b.title &&
     (a.notes ?? '') === (b.notes ?? '') &&
     a.completed === b.completed &&
-    a.priority === b.priority &&
     (a.due ?? '') === (b.due ?? '') &&
     (a.parentUid ?? '') === (b.parentUid ?? '') &&
     a.sortOrder === b.sortOrder
