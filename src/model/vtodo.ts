@@ -106,6 +106,7 @@ function readTask(todo: ICAL.Component): Task {
   const task: Task = {
     uid: String(todo.getFirstPropertyValue('uid') ?? ''),
     title: String(todo.getFirstPropertyValue('summary') ?? ''),
+    tags: [],
     completed: completedTime !== null || status === 'COMPLETED' || status === 'CANCELLED',
     sortOrder: Number.isFinite(sortParsed) ? sortParsed : defaultSortOrder(todo),
   };
@@ -223,6 +224,7 @@ export function createTodoIcs(task: Task, now: Date = new Date()): string {
   const empty: Task = {
     uid: task.uid,
     title: '',
+    tags: [],
     completed: false,
     sortOrder: Number.NaN, // never equal: always written
   };

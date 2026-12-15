@@ -122,6 +122,7 @@ function makeTask(uid: string, parentUid: string | undefined, init: Partial<Task
     completed: false,
     sortOrder: 0,
     ...init,
+    tags: init.tags ?? [],
     uid,
     parentUid,
   };

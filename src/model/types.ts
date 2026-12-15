@@ -23,6 +23,12 @@ export interface Task {
   completed: boolean;
   completedAt?: string;
   due?: string;
+  start?: string;
+  tags: string[];
+  url?: string;
+  recurrence?: Recurrence;
+  createdAt?: string;
+  modifiedAt?: string;
   sortOrder: number;
 }
 
@@ -54,3 +60,18 @@ export type DropMode = 'sameParent' | 'reparent';
 
 /** Gap between consecutive sortOrder values when (re)numbering siblings. */
 export const SORT_ORDER_STEP = 1024;
+
+export type Weekday = 'MO' | 'TU' | 'WE' | 'TH' | 'FR' | 'SA' | 'SU';
+
+/** Preserve the original RRULE value until edited. Unsupported rules display as Custom. */
+export type Recurrence =
+  | { kind: 'custom'; raw: string }
+  | ({
+      kind: 'structured';
+      raw?: string;
+      interval: number;
+      end: { kind: 'never' } | { kind: 'onDate'; date: string } | { kind: 'after'; count: number };
+    } & (
+      | { frequency: 'weekly'; weekdays?: Weekday[] }
+      | { frequency: 'daily' | 'monthly' | 'yearly' }
+    ));

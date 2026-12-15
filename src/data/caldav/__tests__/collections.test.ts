@@ -14,6 +14,7 @@ describe('taskListInfoOf', () => {
       url: `${HOME}tasks/`,
       displayName: 'Spike Test',
       serverDisplayName: 'Spike Test',
+      readOnly: false,
       color: '#FF9500',
       ctag: 'c1',
     });
@@ -42,4 +43,9 @@ describe('taskListInfoOf', () => {
   it('shows a slug that is not valid percent-encoding as it is', () => {
     expect(taskListInfoOf(calendar(`${HOME}bad%E0%A4%A/`, undefined)).displayName).toBe('bad%E0%A4%A');
   });
+});
+
+it('normalizes calendar RGB and drops alpha', () => {
+  const cal = calendar(HOME, 'List');
+  expect(taskListInfoOf({ ...cal, calendarColor: '#abcdef80' }).color).toBe('#ABCDEF');
 });

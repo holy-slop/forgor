@@ -48,6 +48,7 @@ describe('insertAfter', () => {
     expect(childrenOf(next).map((t) => t.uid)).toEqual(['a', uid, 'b']);
     // defaults
     expect(next[uid].completed).toBe(false);
+    expect(next[uid].tags).toEqual([]);
     expect(next[uid]).not.toHaveProperty('priority');
     expect(next[uid].title).toBe('x');
   });

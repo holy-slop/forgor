@@ -3,6 +3,7 @@ import type { TaskListInfo } from '../caldav';
 
 /** The demo's one task list (sample data; `createDemoStore` seeds it). */
 export const DEMO_LIST: TaskListInfo = {
+  readOnly: false,
   url: 'memory://demo/tasks/',
   displayName: 'Demo',
   color: '#FF9500',
@@ -30,24 +31,24 @@ export function demoTasks(now: Date): Task[] {
   const day = 24 * 60 * 60 * 1000;
   const inDays = (n: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + n);
   const t = DEMO_TASKS;
-  const base = { completed: false };
+  const base = () => ({ completed: false, tags: [] });
   const order = (i: number) => (i + 1) * SORT_ORDER_STEP;
   return [
-    { ...base, uid: t.planTrip, title: 'Plan trip', sortOrder: order(0) },
-    { ...base, uid: t.bookHotel, parentUid: t.planTrip, title: 'Book hotel', sortOrder: order(0) },
-    { ...base, uid: t.comparePrices, parentUid: t.bookHotel, title: 'Compare prices', sortOrder: order(0) },
-    { ...base, uid: t.packBags, parentUid: t.planTrip, title: 'Pack bags', sortOrder: order(1) },
+    { ...base(), uid: t.planTrip, title: 'Plan trip', sortOrder: order(0) },
+    { ...base(), uid: t.bookHotel, parentUid: t.planTrip, title: 'Book hotel', sortOrder: order(0) },
+    { ...base(), uid: t.comparePrices, parentUid: t.bookHotel, title: 'Compare prices', sortOrder: order(0) },
+    { ...base(), uid: t.packBags, parentUid: t.planTrip, title: 'Pack bags', sortOrder: order(1) },
     {
-      ...base,
+      ...base(),
       uid: t.payRent,
       title: 'Pay rent',
       due: isoDate(inDays(1)),
       sortOrder: order(1),
     },
-    { ...base, uid: t.groceries, title: 'Groceries', notes: 'Milk\nEggs\nBread', sortOrder: order(2) },
-    { ...base, uid: t.callDentist, title: 'Call dentist', due: isoDate(inDays(3)), sortOrder: order(3) },
+    { ...base(), uid: t.groceries, title: 'Groceries', notes: 'Milk\nEggs\nBread', sortOrder: order(2) },
+    { ...base(), uid: t.callDentist, title: 'Call dentist', due: isoDate(inDays(3)), sortOrder: order(3) },
     {
-      ...base,
+      ...base(),
       uid: t.oldTask,
       title: 'Old task',
       completed: true,

@@ -19,11 +19,11 @@ const NAMELESS = `${HOME}Spike%20Test/`;
 const BLANK = `${HOME}Spike%20Test%2042/`;
 
 const LISTS: TaskListInfo[] = [
-  { url: TEST, displayName: 'Spike Test', serverDisplayName: 'Spike Test' },
-  { url: THROWAWAY, displayName: 'Spike Test 42', serverDisplayName: 'Spike Test 42' },
-  { url: PERSONAL, displayName: 'Personal', serverDisplayName: 'Personal' },
-  { url: NAMELESS, displayName: 'Spike Test' },
-  { url: BLANK, displayName: 'Spike Test 42', serverDisplayName: '   ' },
+  { readOnly: false, url: TEST, displayName: 'Spike Test', serverDisplayName: 'Spike Test' },
+  { readOnly: false, url: THROWAWAY, displayName: 'Spike Test 42', serverDisplayName: 'Spike Test 42' },
+  { readOnly: false, url: PERSONAL, displayName: 'Personal', serverDisplayName: 'Personal' },
+  { readOnly: false, url: NAMELESS, displayName: 'Spike Test' },
+  { readOnly: false, url: BLANK, displayName: 'Spike Test 42', serverDisplayName: '   ' },
 ];
 
 /** A store that records the exact arguments the guard forwards. */
@@ -207,7 +207,7 @@ describe('testScopedStore', () => {
 
   it('looks the name up on every write: a list renamed away from "Spike Test" is refused', async () => {
     let name = 'Spike Test';
-    const { inner, store } = setup(() => [{ url: TEST, displayName: name, serverDisplayName: name }]);
+    const { inner, store } = setup(() => [{ readOnly: false, url: TEST, displayName: name, serverDisplayName: name }]);
     await store.createTodo(TEST, 'a', 'ICS');
     name = 'Groceries';
     await expect(store.createTodo(TEST, 'b', 'ICS')).rejects.toBeInstanceOf(OutsideTestScopeError);

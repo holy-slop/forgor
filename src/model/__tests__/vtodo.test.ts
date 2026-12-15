@@ -38,6 +38,7 @@ describe('parseTodo (synthetic Nextcloud-shaped fixtures)', () => {
     expect(task).toEqual({
       uid: '9b3c2f4e-1111-4a5b-9c1d-000000000001',
       title: 'Plan weekend trip',
+      tags: [],
       completed: false,
       sortOrder: (Date.UTC(2026, 11, 10, 8, 15) - Date.UTC(2001, 0, 1)) / 1000,
     });
@@ -54,6 +55,7 @@ describe('parseTodo (synthetic Nextcloud-shaped fixtures)', () => {
     const { task } = parseTodo(fixture('03-due-tz-priority-notes-alarm.ics'))!;
     expect(task.notes).toBe('Use the blue folder.\nReceipt is in the drawer.');
     expect(task.due).toBe('2026-12-18T16:00:00.000Z'); // 17:00 CET
+    expect(task.tags).toEqual([]);
     expect(task).not.toHaveProperty('priority');
   });
 
@@ -205,6 +207,7 @@ describe('PRIORITY: not in the model, preserved on every write', () => {
       title: 'Pay the bill',
       notes: base.notes,
       due: base.due,
+      tags: [],
       completed: base.completed,
       sortOrder: base.sortOrder,
     };
@@ -212,7 +215,7 @@ describe('PRIORITY: not in the model, preserved on every write', () => {
   });
 
   it('a new resource has no PRIORITY', () => {
-    const ics = createTodoIcs({ uid: 'n', title: 'New', completed: false, sortOrder: 1024 }, NOW);
+    const ics = createTodoIcs({ uid: 'n', title: 'New', tags: [], completed: false, sortOrder: 1024 }, NOW);
     expect(ics).not.toContain('PRIORITY');
   });
 });
@@ -224,6 +227,7 @@ describe('createTodoIcs', () => {
       parentUid: 'p1',
       title: 'Buy milk',
       notes: 'Oat',
+      tags: [],
       completed: false,
       sortOrder: 2048,
       due: '2026-12-20',
@@ -236,7 +240,7 @@ describe('createTodoIcs', () => {
   });
 
   it("names the app in PRODID", () => {
-    const ics = createTodoIcs({ uid: 'n', title: 'New', completed: false, sortOrder: 1024 }, NOW);
+    const ics = createTodoIcs({ uid: 'n', title: 'New', tags: [], completed: false, sortOrder: 1024 }, NOW);
     expect(ics).toMatch(/^PRODID:-\/\/Forgor\/\/Forgor for iOS\/\/EN\r?$/m);
   });
 });

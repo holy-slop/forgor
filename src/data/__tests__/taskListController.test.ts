@@ -7,7 +7,7 @@ const SEEDED = new Date('2026-12-15T11:00:00Z');
 const NOW = new Date('2026-12-15T12:00:00Z');
 
 function task(uid: string, title: string, sortOrder: number, extra: Partial<Task> = {}): Task {
-  return { uid, title, completed: false, sortOrder, ...extra };
+  return { uid, title, tags: [], completed: false, sortOrder, ...extra };
 }
 
 const LIST_URL = 'https://cloud.test/remote.php/dav/calendars/u/tasks/';

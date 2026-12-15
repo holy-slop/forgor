@@ -56,3 +56,19 @@ When a task is indented under a collapsed parent, expand that parent (remove fro
 
 ## `index.ts`
 Re-exports everything.
+
+## VTODO ownership
+
+The codec maps uid, parentUid, title, notes, completed, completedAt, due and sortOrder
+as documented in types.ts. It manages creation and modification stamps on writes.
+D1 owns mapping start (DTSTART), ordered tags (CATEGORIES), url (URL), recurrence
+(RRULE), createdAt (CREATED) and modifiedAt (LAST-MODIFIED). Until then parseTodo
+returns empty tags and omits the other new fields. New tasks default to fresh empty tags.
+
+Start and due use YYYY-MM-DD for all-day dates and UTC ISO instants ending in Z
+for timed dates. Creation and modification use UTC ISO instants.
+Structured recurrence uses positive intervals and counts, an inclusive YYYY-MM-DD
+end date when specified, and RFC weekday codes. Weekdays is weekly MO through FR,
+biweekly is weekly interval 2, and quarterly and half-yearly use monthly intervals
+3 and 6. Preserve raw RRULE values until edited. Use the raw-only Custom variant
+when structured fields cannot represent the entire rule. Preserve unrelated properties.

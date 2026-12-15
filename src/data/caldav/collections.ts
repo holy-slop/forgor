@@ -3,19 +3,8 @@ import { fetchCalendars, makeCalendar, type DAVCalendar } from 'tsdav';
 import { HttpError } from '../account';
 import type { CalDavClient } from './client';
 
-/** A task list: a CalDAV calendar whose supported components include VTODO. */
-export interface TaskListInfo {
-  url: string;
-  /**
-   * What the UI shows: the server's display name, or the URL's last segment when the server has
-   * none. Never use it to decide what a script may write to; use `serverDisplayName`.
-   */
-  displayName: string;
-  /** The DAV displayname exactly as the server sent it; undefined when it is missing or blank. */
-  serverDisplayName?: string;
-  color?: string;
-  ctag?: string;
-}
+import type { TaskListInfo } from './types';
+export type { TaskListInfo, ListCollections } from './types';
 
 /** The displayname property as text (tsdav gives a string, or `{ _cdata }` for CDATA). */
 function rawDisplayName(cal: DAVCalendar): string | undefined {
@@ -41,11 +30,13 @@ function slugOf(url: string): string {
 export function taskListInfoOf(cal: DAVCalendar): TaskListInfo {
   const name = rawDisplayName(cal);
   const serverDisplayName = name !== undefined && name.trim() !== '' ? name : undefined;
+  const rgb = /^#?([a-f\d]{6})(?:[a-f\d]{2})?$/i.exec(cal.calendarColor ?? '');
   return {
     url: cal.url,
     displayName: serverDisplayName ?? slugOf(cal.url),
     serverDisplayName,
-    color: cal.calendarColor,
+    readOnly: false, // D3 will discover DAV privileges.
+    color: rgb ? '#' + rgb[1].toUpperCase() : undefined,
     ctag: cal.ctag,
   };
 }
