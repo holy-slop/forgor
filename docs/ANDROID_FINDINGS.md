@@ -14,6 +14,8 @@
   assembleRelease` (debug-signed, **721 s**), then `reactivecircus/android-emulator-runner` (API 35,
   google_apis, x86_64, pixel_6), then the Maestro flows in `maestro/android/` and `adb` screenshots.
 - First run: https://github.com/oskardotglobal/expo-ui-reminders-spike/actions/runs/49555783598.
+- Rerun with fixed flows: https://github.com/oskardotglobal/expo-ui-reminders-spike/actions/runs/49561651257
+  (`assembleRelease` 481 s).
 
 ## Per-interaction results
 
@@ -23,11 +25,11 @@
 | Completion | SF Symbol circle + symbol transition | Material `Checkbox`; completed rows leave the list, and "Done" reveals them dimmed | **works**, but Material checkbox, no animation choice |
 | Swipe actions | `SwipeActions` (leading + trailing, full swipe) | **none in the universal layer** → per-row ✕ button | **substitute** |
 | Context menu | `ContextMenu` | **none** → per-row buttons | **substitute** |
-| Inline edit, Return → sibling | `TextField` + newline intercept + focus hand-off | `TextInput` `onSubmitEditing` → `submitEdit` | **inconclusive.** The first run's flow tapped twice (see caveats); rerun pending |
+| Inline edit, Return → sibling | `TextField` + newline intercept + focus hand-off | `TextInput` (`autoFocus`) `onSubmitEditing` → `submitEdit` | **broken.** The editor mounts and blurs at once (HUD: `startEditing` → `blurEdit`); focus jumps to the header checkbox. Not debugged (time-box) |
 | Indent / outdent | drag (`onMove`) or opt-in context menu | per-row `⇥`/`⇤` text `Button`s | **substitute; works** (indent reducer 0.4 ms) |
 | Reorder / reparent by drag | `List.ForEach onMove` (long-press lift, no edit mode) | **impossible**: universal `List.ForEach` has no `onMove` | **impossible in the universal layer** |
-| Add task | "New Reminder" row in the list | header "+ Task" `Button` → `addAtEnd` | **inconclusive** (same double tap); rerun pending |
-| 500 tasks | `List.ForEach` recycling | `List.ForEach recycling` | **works**: load commit 159 ms, flatten 1.5 ms, no blank rows in mid-fling screenshots; JS 34–50 fps (min 14) on the software-rendered CI emulator, which says little about a device |
+| Add task | "New Reminder" row in the list | header "+ Task" `Button` → `addAtEnd` | **broken by the same focus bug.** The row is added, its editor blurs while empty, and the empty row is deleted |
+| 500 tasks | `List.ForEach` recycling | `List.ForEach recycling` | **works**: load commit 117–159 ms, flatten 0.5–1.5 ms, no blank rows in mid-fling screenshots. JS fps fell to 14–19 at its lowest during flings, on a software-rendered CI emulator that says little about a device |
 | Look | iOS 26 Liquid Glass for free | Material 3 controls with hand-built chrome; busy rows (4 inline buttons); no dark-mode handling (the port hard-codes colours) | **does not look like Reminders, nor like a polished Android app** |
 
 ## Universal API gaps hit
@@ -69,13 +71,16 @@ this spike.
 ## Caveats
 
 - **Double taps in the first run.** Its flows tapped each control by id **and then** by a text
-  fallback, and both taps landed. Collapse therefore also collapsed "Buy groceries". The inline editor
-  opened and then closed (HUD shows `blurEdit`), after which the typed Return toggled the focused
-  "Done" checkbox. "+ Task" added and then removed a row. The fallbacks were removed after that run;
-  edit and add are re-verified in the rerun below.
-- **Show Completed.** Maestro's tap on the labelled "Done" `Checkbox` reported success but did not
-  toggle it in `02-completion`, although the keyboard toggled it in `04`. Likely the tap landed on the
-  non-clickable label part. Not investigated.
+  fallback, and both taps landed (collapse also collapsed "Buy groceries"). The rerun taps once, by id.
+- **Inline edit with a single tap still fails.** The `TextInput` mounts with `autoFocus`, reports
+  blur straight away (`blurEdit`), and focus moves to the header "Done" `Checkbox`; the Return that
+  Maestro types then toggles that checkbox. Likely causes: a focus request issued before the
+  LazyColumn item is attached, or the item recomposing when `editingUid` changes. The universal
+  `TextInput` has `autoFocus`, `onFocus`/`onBlur` and a ref with `focus()`/`blur()`, but no declarative
+  focus binding. A retry (re-focus via the ref after mount) might work around it; that was not tried.
+- **Show Completed.** In both runs Maestro's tap on the labelled "Done" `Checkbox` reported success
+  but did not toggle it, while a keyboard Return toggled it. The tap most likely landed on the label,
+  which does not seem to be clickable. Not investigated further.
 - **Emulator fps.** The emulator is x86_64 with software rendering on a shared CI runner. Its JS fps
   says nothing about device performance.
 

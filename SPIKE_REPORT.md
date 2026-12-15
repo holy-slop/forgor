@@ -42,9 +42,12 @@ Custom Swift was written only for **optional** extras:
 
 The extension point (`ViewModifierRegistry`) is small and worked the first time it compiled in CI.
 
-The **universal** `@expo/ui` layer is not enough to share this screen with Android: no swipe actions,
-no context menu, no reorder, no toolbar. Plan for a separate Jetpack Compose screen (or the
-`@expo/ui/jetpack-compose` layer) if Android matters. See section 3 and `docs/ANDROID_FINDINGS.md`.
+The **universal** `@expo/ui` layer cannot carry this screen to Android: no swipe actions, no context
+menu, no reorder, no toolbar, no nav title. The port compiled and ran on an API 35 emulator, and the
+nested list, collapse, checkboxes, indent/outdent buttons and 500-task scrolling work. Inline
+editing does not: the `TextInput` in a list row loses focus the moment it mounts, which also breaks
+"add task". It looks like a Material form, not like Reminders. If Android matters, plan a second screen on
+`@expo/ui/jetpack-compose` that shares only `src/model/`. See `docs/ANDROID_FINDINGS.md`.
 
 Performance with 500 tasks: <!-- TODO(ci): fill from release HUD numbers --> see section 5.
 
@@ -135,6 +138,12 @@ The module is `modules/ui-extras/`: a local Expo module, iOS only, autolinked. I
 - Expo Go on SDK 58 requires an Expo login on both the CLI and the phone for tunnelled projects.
   `--go` is needed once `expo-dev-client` is installed.
 - `testID` maps to `accessibilityIdentifier`, so Maestro and XCUITest can target SwiftUI rows directly.
+  This includes SwiftUI's propagation rule: a `testID` on a container (here `SwipeActions`) is applied
+  to **every** element inside it and hides the children's own ids. Every first-run flow failed on that.
+- On iOS 26 a `Text` in a `bottomBar` `ToolbarItem` is drawn as a small Liquid Glass pill and
+  truncated. The full text is still in the accessibility tree, which is where the CI perf numbers come from.
+- A live HUD that redraws every second makes Maestro's `waitForAnimationToEnd` wait out its full
+  timeout on every call. Cap it with `timeout:`.
 - Maestro's iOS `swipe` cannot long-press-then-drag, so drag gestures are driven by XCUITest
   `press(forDuration:thenDragTo:)`.
 
