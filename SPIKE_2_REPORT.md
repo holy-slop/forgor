@@ -13,8 +13,9 @@ read-only. Writes are minimal and keep unknown properties. The caveats:
    Nextcloud Tasks web app* and the manual check in both directions (screenshots of both sides)
    are still open.
 2. **Drag-to-nest needs native code.** Making a task a subtask by dropping it *onto* a row needs a
-   drop handler that `@expo/ui` does not offer and that Expo Go cannot load. Until then, nesting by
-   drag works only between a parent and its children. See "Next spike".
+   drop handler that `@expo/ui` does not offer and that Expo Go cannot load. Drag nests only
+   between a task and its first subtask, so it cannot make a first subtask. Swipe right
+   (Indent/Outdent) covers that for now. See "Next spike".
 3. **The list UI needed far more polish than the data layer.** One session on the phone produced
    about 20 findings. All are fixed except drag-to-nest (see "Effort").
 
@@ -48,7 +49,7 @@ What the evidence is:
 | Edit title | **Yes**: phone, Node | **Yes**: only `SUMMARY`, `LAST-MODIFIED` and `DTSTAMP` change (integration check) | `PUT If-Match`. |
 | Complete / un-complete | **Yes**: phone, Node, sim | **Yes** (fixtures) | Writes and removes the web's trio: `COMPLETED`, `PERCENT-COMPLETE`, `STATUS`. Cascades to subtasks like the web. |
 | Delete | **Yes**: phone, Node | **Yes** | `DELETE If-Match`. Cascades to subtasks like the web. A `404` counts as done. |
-| Indent / outdent | **Data: yes** (Node). **UI: partial** | **Yes**: `RELATED-TO;RELTYPE=PARENT` (integration check) | By drag only between a parent and its children; dropping onto a row needs native code. The swipe Indent/Outdent was removed at the user's request. |
+| Indent / outdent | **Yes**: Node, unit; swipe right (Indent/Outdent) on the phone | **Yes**: `RELATED-TO;RELTYPE=PARENT` (integration check) | Swipe right: Indent under the nearest visible sibling, Outdent after the parent. Drag nests only between a parent and its first subtask; dropping *onto* a row needs native code. |
 | Reorder | **Yes**: Node, sim, and the phone (server shows `X-APPLE-SORT-ORDER` 512 and 768 from drags) | **Yes**, but the web shows it only in its *Manual* sort mode | Integer midpoints. Renumbering happens only without a gap. The user reported "order not persisted" (open question, see Quirks). |
 | Conflict (`412`) | **Yes**: Node, unit | n/a | Refetch, show the server version, tell the user. No merge, which is the web's behaviour too. |
 | Notes, due, priority, alarms, categories, unknown `X-` | **Preserved** | **Yes** (fixtures) | Read and shown (due, notes, flag = any priority). Not editable yet. |

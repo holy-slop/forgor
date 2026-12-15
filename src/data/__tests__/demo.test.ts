@@ -1,4 +1,4 @@
-import { flattenVisible, parseTodo } from '../../model';
+import { applyFlatMove, flattenVisible, parseTodo } from '../../model';
 import { createDemoStore, DEMO_LIST, DEMO_TASKS } from '../demo';
 import { TaskListController } from '../taskListController';
 
@@ -39,6 +39,37 @@ describe('demo mode', () => {
     expect(store.calls).toContain(`PUT ${DEMO_TASKS.groceries}.ics`);
     expect(parseTodo(store.icsOf(DEMO_TASKS.groceries)!)!.task.completed).toBe(true);
     expect(c.getSnapshot().notice).toBeUndefined();
+  });
+
+  // The UI's onMove path: SwiftUI reports (source row, gap) over the visible rows; the
+  // Spike 1 rule ("Drop Can Reparent", on by default) turns the gap into a parent.
+  const drag = async (c: TaskListController, source: number, gap: number) => {
+    const ui = c.getSnapshot().ui;
+    const visible = flattenVisible(ui.tasks, { collapsed: new Set(), showCompleted: false });
+    c.dispatch({ type: 'setTasks', tasks: applyFlatMove(ui.tasks, visible, source, gap, 'reparent') });
+    await c.flush();
+  };
+  const parentOf = (store: ReturnType<typeof createDemoStore>, uid: string) =>
+    parseTodo(store.icsOf(uid)!)!.task.parentUid;
+
+  it('nests by drag: a drop between a parent and its first child', async () => {
+    const { store, c } = await setup();
+    await drag(c, 6, 1); // Call dentist -> gap Plan trip | Book hotel
+    expect(rows(c, false).slice(0, 2)).toEqual(['Plan trip', '  Call dentist']);
+    expect(parentOf(store, DEMO_TASKS.callDentist)).toBe(DEMO_TASKS.planTrip);
+  });
+
+  it('outdents by drag: a drop next to a top-level row', async () => {
+    const { store, c } = await setup();
+    await drag(c, 3, 5); // Pack bags -> gap Pay rent | Groceries
+    expect(rows(c, false)).toContain('Pack bags');
+    expect(parentOf(store, DEMO_TASKS.packBags)).toBeUndefined();
+  });
+
+  it('cannot nest under a task without subtasks by drag (gap-only onMove)', async () => {
+    const { store, c } = await setup();
+    await drag(c, 6, 5); // Call dentist -> gap Pay rent | Groceries: a sibling, never a child
+    expect(parentOf(store, DEMO_TASKS.callDentist)).toBeUndefined();
   });
 
   it('gives every demo session its own data', () => {

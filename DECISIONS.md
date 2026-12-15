@@ -298,6 +298,15 @@ Each item is a user finding and what was done about it.
     `List`, it never appeared.
 - **No separators anywhere**: task rows, the heading, home rows and Deck cards all use
   `listRowSeparator('hidden')`.
+  - A plain `List` also draws a line above its first row: the section separator, which
+    `listRowSeparator` does not touch. `@expo/ui` has no `listSectionSeparator`.
+    `listRowSeparatorTint('clear')` on the rows hides it, so the list stays `plain`.
+  - Compared on the cloud simulator and on the phone: inset-grouped also hides the line, but it
+    moves the content about 35 pt down and 16 pt right; grouped, inset and zero section margins
+    all still showed it.
+- **Tighter rows.** iOS 26's default list row insets make a one-line row about 60 pt tall. Rows
+  use `listRowInsets` (10 pt top and bottom, 16 pt left and right), and the heading uses the
+  same side inset so they line up.
 - **Home screen:**
   - the section headings are "My Lists" and "My Decks", in primary colour, title2 bold;
   - the list icons are 25% larger (25 pt), and the rows grow with them.
@@ -316,14 +325,23 @@ Each item is a user finding and what was done about it.
     being removed is marked retiring, so it never takes focus back.
 - **Leaving a list ends editing.** The draft is saved, or discarded if it is blank. A list never
   reopens in edit mode.
-- **Swipe actions: trailing only.**
-  - Delete (full swipe) and Flag remain.
-  - Swipe-to-indent/outdent was removed at the user's request: nesting should be drag and drop.
+- **Swipe actions.**
+  - Trailing: Delete (full swipe) and Flag.
+  - Leading (swipe right, like Reminders): **Indent** and **Outdent**. They were removed in
+    favour of drag and drop, then **added back** once it was clear that drag cannot make the
+    first subtask of a task (next item).
+  - Indent puts the row last under its nearest *visible* sibling above (`indentTargets` in
+    `src/model/flatten.ts`), so it never goes under a hidden completed task and vanish; a
+    collapsed target expands. Indent shows only where such a sibling exists, and Outdent only on
+    subtasks. No full swipe on this side, so a long swipe cannot re-nest a task by accident.
 - **Drag-to-nest is deferred to a development build.**
   - `@expo/ui` has no drop target modifier. `List.ForEach onMove` reports only the gap between two
     rows.
-  - Today the only nesting by drag is a drop between a parent and its first child (or among a
-    parent's children), which makes the row a child.
+  - Spike 1's rule is unchanged and still on ("Drop Can Reparent"): a drop between a task and its
+    first subtask nests the dragged task there, and a drop next to a top-level task outdents it
+    (tests in `src/data/__tests__/demo.test.ts`). It cannot make the *first* subtask of a task or
+    change a task's level in place, which is why it looked like "no subtask support" in a flat
+    list.
   - "Drop onto a row → becomes its subtask" needs a native drop handler (`modules/ui-extras`).
     Expo Go cannot load it.
   - This is Spike 3. The data layer already writes the parent change: `indent` is tested in the
@@ -351,3 +369,16 @@ Each item is a user finding and what was done about it.
   `e2e/demo-smoke.sh` retries the first tap (`tap_until`).
   - CI runs the release simulator build, not Expo Go, so this should not affect it. Expo Go
     sessions are for quick checks only.
+- **Fast Refresh over the tunnel.** Live updates did not reach Expo Go on the phone or on the
+  cloud simulator for a while, although full loads showed new code.
+  - Expo Go turns an `exp://` link into plain HTTP. The tunnel (`*.on.expo.app`) answers plain
+    HTTP with `301` to HTTPS. Normal requests follow it; the Fast Refresh websocket (`/hot`)
+    cannot follow a redirect, so it never connects. Over HTTPS the upgrade works (`101`).
+  - Opening the project with `exps://<tunnel host>`, or from Expo Go's "Development servers"
+    list (signed in with the same Expo account), worked on the phone after a Metro restart.
+  - A restart of `npx expo start --tunnel` gives a new tunnel host.
+- **Expo MCP, local mode.** `expo-mcp` is a dev dependency, and Metro runs with
+  `EXPO_UNSTABLE_MCP_SERVER=1`, which connects it to `mcp.expo.dev` with the Expo CLI login. The
+  `expo` MCP server (`https://mcp.expo.dev/mcp`) is registered in the local Claude Code config,
+  not in the repo; it needs a one-time OAuth sign-in (`/mcp`). Its simulator tools tap, type,
+  scroll and take screenshots, but have no drag gesture, so drag tests still use agent-device.

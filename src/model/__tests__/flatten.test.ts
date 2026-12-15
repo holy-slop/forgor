@@ -1,4 +1,4 @@
-import { flattenVisible, applyFlatMove } from '../flatten';
+import { flattenVisible, applyFlatMove, indentTargets } from '../flatten';
 import { childrenOf } from '../tree';
 import { SORT_ORDER_STEP, VisibleRow } from '../types';
 import { mk, map } from './helpers';
@@ -179,5 +179,37 @@ describe('applyFlatMove - hidden siblings', () => {
     const next = applyFlatMove(t, rows, 1, 4, 'sameParent');
     expect(next['a1'].parentUid).toBe('a');
     expect(childrenOf(next, 'a').map((x) => x.uid)).toEqual(['a2', 'a1']);
+  });
+});
+
+describe('indentTargets (swipe Indent)', () => {
+  const all = { collapsed: new Set<string>(), showCompleted: true };
+
+  test('a row goes under its nearest visible sibling above; first children have none', () => {
+    const targets = indentTargets(flattenVisible(tree, all));
+    expect(Object.fromEntries(targets)).toEqual({ a2: 'a1', b: 'a' });
+  });
+
+  test('a flat list: every row but the first can be indented', () => {
+    const flat = map(mk('x', { sortOrder: S }), mk('y', { sortOrder: 2 * S }), mk('z', { sortOrder: 3 * S }));
+    expect(Object.fromEntries(indentTargets(flattenVisible(flat, all)))).toEqual({ y: 'x', z: 'y' });
+  });
+
+  test('skips hidden completed siblings and does not reach into other subtrees', () => {
+    const t = map(
+      mk('p', { sortOrder: 1 * S }),
+      mk('p1', { parentUid: 'p', sortOrder: 1 * S }),
+      mk('done', { sortOrder: 2 * S, completed: true }),
+      mk('q', { sortOrder: 3 * S }),
+      mk('q1', { parentUid: 'q', sortOrder: 1 * S }),
+    );
+    const targets = indentTargets(flattenVisible(t, { collapsed: new Set(), showCompleted: false }));
+    expect(targets.get('q')).toBe('p'); // not the hidden "done"
+    expect(targets.has('q1')).toBe(false); // p1 is in another subtree
+  });
+
+  test('a collapsed row is still a target (its children are hidden, it is not)', () => {
+    const targets = indentTargets(flattenVisible(tree, { collapsed: new Set(['a']), showCompleted: true }));
+    expect(targets.get('b')).toBe('a');
   });
 });

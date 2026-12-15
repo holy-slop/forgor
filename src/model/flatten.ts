@@ -109,3 +109,21 @@ export function applyFlatMove(
   const siblings = childrenOf(tasks, newParent);
   return reparent(tasks, src.uid, newParent, indexAfter(siblings, src.uid, above.uid));
 }
+
+/**
+ * For every visible row that can be indented, the uid of the row it would go under: its
+ * nearest visible sibling above it (Reminders' swipe "Indent"). A first child has none.
+ * Hidden tasks (completed ones while Show Completed is off) are never targets, so an indented
+ * row stays in view.
+ */
+export function indentTargets(rows: readonly VisibleRow[]): Map<string, string> {
+  const targets = new Map<string, string>();
+  const lastAtDepth: string[] = [];
+  for (const row of rows) {
+    lastAtDepth.length = Math.min(lastAtDepth.length, row.depth + 1); // leave deeper subtrees
+    const previousSibling = lastAtDepth[row.depth];
+    if (previousSibling) targets.set(row.uid, previousSibling);
+    lastAtDepth[row.depth] = row.uid;
+  }
+  return targets;
+}

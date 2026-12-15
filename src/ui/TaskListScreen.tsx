@@ -19,7 +19,9 @@ import {
   font,
   foregroundStyle,
   frame,
+  listRowInsets,
   listRowSeparator,
+  listRowSeparatorTint,
   listStyle,
   navigationTitle,
   onGeometryChange,
@@ -40,8 +42,9 @@ import {
 } from 'react';
 
 import type { TaskListController } from '../data/taskListController';
-import { applyFlatMove, flattenVisible, reparent, type VisibleRow } from '../model';
-import { ACCENT, type RowActions, TaskRow } from './TaskRow';
+import { applyFlatMove, flattenVisible, indentTargets, reparent, type VisibleRow } from '../model';
+import { ACCENT, ROW_SIDE_INSET, type RowActions, TaskRow } from './TaskRow';
+
 
 type DropMode = 'sameParent' | 'reparent';
 
@@ -172,7 +175,16 @@ export function TaskListScreen({
         const tasks = reparent(stateRef.current.tasks, dragged, target, Number.MAX_SAFE_INTEGER);
         if (tasks !== stateRef.current.tasks) dispatch({ type: 'setTasks', tasks });
       },
-      indent: (uid) => dispatch({ type: 'indent', uid }),
+      indent(uid) {
+        // Under the nearest *visible* sibling above (the model's indent would pick a hidden
+        // completed one and the row would vanish); last among its subtasks, like Reminders.
+        const target = indentTargets(rowsRef.current).get(uid);
+        if (!target) return;
+        const tasks = reparent(stateRef.current.tasks, uid, target, Number.MAX_SAFE_INTEGER);
+        if (tasks === stateRef.current.tasks) return;
+        dispatch({ type: 'setTasks', tasks });
+        if (stateRef.current.collapsed.has(target)) dispatch({ type: 'toggleCollapsed', uid: target });
+      },
       outdent: (uid) => dispatch({ type: 'outdent', uid }),
       submitTitle(uid, title) {
         drafts.delete(uid);
@@ -215,15 +227,18 @@ export function TaskListScreen({
     [dispatch, drafts, readOnly, controller, accent]
   );
 
+  const indentable = useMemo(() => indentTargets(rows), [rows]);
+
   const renderRow = useCallback(
     ({ item }: { item: VisibleRow }) => (
       <TaskRow
         row={item}
         isEditing={item.uid === state.editingUid || item.uid === retiringUid}
+        canIndent={indentable.has(item.uid)}
         actions={actions}
       />
     ),
-    [state.editingUid, retiringUid, actions]
+    [state.editingUid, retiringUid, actions, indentable]
   );
 
   const onMove = useCallback(
@@ -280,7 +295,10 @@ export function TaskListScreen({
             modifiers={[
               font({ textStyle: 'largeTitle', weight: 'bold' }),
               foregroundStyle(accent),
+              // Same chrome as the task rows: no separator lines, same side inset.
               listRowSeparator('hidden'),
+              listRowSeparatorTint('clear'),
+              listRowInsets({ top: 8, bottom: 8, leading: ROW_SIDE_INSET, trailing: ROW_SIDE_INSET }),
               accessibilityAddTraits(['isHeader']),
               onGeometryChange(onHeadingGeometry),
             ]}>

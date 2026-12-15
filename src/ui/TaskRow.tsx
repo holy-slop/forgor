@@ -20,7 +20,9 @@ import {
   foregroundStyle,
   frame,
   lineLimit,
+  listRowInsets,
   listRowSeparator,
+  listRowSeparatorTint,
   onTapGesture,
   padding,
   rotationEffect,
@@ -36,8 +38,20 @@ import { EditableTitle } from './EditableTitle';
 export const INDENT = 30;
 export const ACCENT = '#007AFF';
 
-/** No lines between rows anywhere in the list (Reminders has none). */
-const noSeparator = listRowSeparator('hidden');
+/** Left/right inset of list rows; the heading row uses the same so they line up. */
+export const ROW_SIDE_INSET = 16;
+
+/**
+ * No lines anywhere in the list (Reminders has none). `listRowSeparator('hidden')` hides the
+ * lines between rows; the clear tint also hides the line a plain list draws above its first row,
+ * which `@expo/ui` has no `listSectionSeparator` for. The insets make rows tighter than the
+ * iOS 26 default (about 60 pt for a one-line row).
+ */
+const rowChrome = [
+  listRowSeparator('hidden'),
+  listRowSeparatorTint('clear'),
+  listRowInsets({ top: 10, bottom: 10, leading: ROW_SIDE_INSET, trailing: ROW_SIDE_INSET }),
+];
 
 export interface RowActions {
   toggleCompleted: (uid: string, completed: boolean) => void;
@@ -70,6 +84,8 @@ export interface RowActions {
 interface TaskRowProps {
   row: VisibleRow;
   isEditing: boolean;
+  /** A visible sibling sits above this row, so swipe "Indent" can nest it there. */
+  canIndent: boolean;
   actions: RowActions;
 }
 
@@ -83,7 +99,7 @@ function formatDue(due: string): string {
  * One Reminders-style row: completion circle, title (tap to edit), optional notes/due line,
  * flag, disclosure chevron. Swipe actions and the context menu wrap the whole row.
  */
-export const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRowProps) {
+export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, actions }: TaskRowProps) {
   const { task, uid, depth, hasChildren, isCollapsed } = row;
   const flagged = task.priority > 0;
   const completed = task.completed;
@@ -205,12 +221,12 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRo
     </HStack>
   );
 
-  if (actions.readOnly) return <Group modifiers={[noSeparator]}>{content}</Group>;
+  if (actions.readOnly) return <Group modifiers={rowChrome}>{content}</Group>;
 
   // No testID on the row container: SwiftUI propagates an outer accessibilityIdentifier to
   // every element inside it, which would hide the title-/check-/disclosure- ids below.
   return (
-    <SwipeActions modifiers={[noSeparator]}>
+    <SwipeActions modifiers={rowChrome}>
       {actions.contextMenu ? (
         <ContextMenu>
           <ContextMenu.Items>
@@ -242,6 +258,27 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRo
         content
       )}
 
+      {canIndent || depth > 0 ? (
+        // Swipe right, like Reminders. No full swipe: a long swipe should not re-nest a task.
+        <SwipeActions.Actions edge="leading" allowsFullSwipe={false}>
+          {canIndent ? (
+            <Button
+              label="Indent"
+              systemImage="increase.indent"
+              onPress={() => actions.indent(uid)}
+              modifiers={[tint('#8E8E93')]}
+            />
+          ) : null}
+          {depth > 0 ? (
+            <Button
+              label="Outdent"
+              systemImage="decrease.indent"
+              onPress={() => actions.outdent(uid)}
+              modifiers={[tint('#636366')]}
+            />
+          ) : null}
+        </SwipeActions.Actions>
+      ) : null}
       <SwipeActions.Actions edge="trailing" allowsFullSwipe>
         <Button
           label="Delete"
