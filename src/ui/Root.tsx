@@ -9,6 +9,7 @@ import { createDemoStore, DEMO_LIST } from '../data/demo';
 import { revokeAppPassword } from '../data/loginFlow';
 import { TaskListController } from '../data/taskListController';
 import { forgetAccount, loadStoredAccount, storeAccount } from '../platform/accountStorage';
+import { EditorSpikeRoute } from '../spikes/r1-editor/EditorSpikeScreen';
 import { DeckBoardScreen } from './DeckBoardScreen';
 import { HomeScreen, type HomeData } from './HomeScreen';
 import { LoginScreen } from './LoginScreen';
@@ -100,6 +101,8 @@ function SignedIn({
   }, [load]);
 
   const destination = (value: string) => {
+    // R1 spike (throwaway branch): rich-text editor prototype, demo mode only.
+    if (value.startsWith('r1:') && !account) return <EditorSpikeRoute value={value} />;
     if (value.startsWith('tasks:')) {
       const url = value.slice('tasks:'.length);
       const info = data.lists.find((l) => l.url === url);
@@ -121,7 +124,13 @@ function SignedIn({
 
   return (
     <NavigationStack path={path} onPathChange={setPath}>
-      <HomeScreen data={data} onRefresh={refresh} signOutLabel={signOutLabel} onSignOut={onSignOut} />
+      <HomeScreen
+        data={data}
+        onRefresh={refresh}
+        signOutLabel={signOutLabel}
+        onSignOut={onSignOut}
+        showSpikes={!account}
+      />
       {path.map((value) => (
         <NavigationDestination key={value} value={value}>
           {destination(value)}

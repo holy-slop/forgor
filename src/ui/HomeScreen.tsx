@@ -58,11 +58,14 @@ export function HomeScreen({
   onRefresh,
   signOutLabel,
   onSignOut,
+  showSpikes = false,
 }: {
   data: HomeData;
   onRefresh: () => Promise<void>;
   signOutLabel: string;
   onSignOut: () => void;
+  /** R1 spike entry (demo mode only, throwaway branch). */
+  showSpikes?: boolean;
 }) {
   return (
     <Toolbar modifiers={[navigationTitle('Lists')]}>
@@ -97,6 +100,13 @@ export function HomeScreen({
             </NavigationLink>
           ))}
         </Section>
+        {showSpikes ? (
+          <Section header={<Heading>Spikes</Heading>}>
+            <NavigationLink value="r1:editor">
+              <Row title="Rich-text editor (R1)" icon="textformat" detail="demo" />
+            </NavigationLink>
+          </Section>
+        ) : null}
         <Section>
           <Button label={signOutLabel} role="destructive" onPress={onSignOut} testID="sign-out" />
         </Section>
