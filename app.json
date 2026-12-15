@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Reminders Spike",
-    "slug": "expo-ui-reminders-spike",
+    "slug": "reminders",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -31,8 +31,16 @@
             "deploymentTarget": "26.0"
           }
         }
-      ]
+      ],
+      "expo-secure-store",
+      "expo-web-browser"
     ],
-    "scheme": "remindersspike"
+    "scheme": "remindersspike",
+    "extra": {
+      "eas": {
+        "projectId": "224e2d31-e2c0-449c-b1d7-ade9bb023f51"
+      }
+    },
+    "owner": "oskardotglobal"
   }
 }

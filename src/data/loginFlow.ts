@@ -1,0 +1,80 @@
+import { HttpError, normalizeServer, type NextcloudAccount } from './account';
+
+/**
+ * Nextcloud Login Flow v2 (https://docs.nextcloud.com/server/latest/developer_manual/client_apis/LoginFlow/).
+ *
+ * 1. POST <server>/index.php/login/v2 -> { login, poll: { token, endpoint } }
+ * 2. The user opens `login` in a browser, signs in there and grants access. The app never sees the
+ *    user's password.
+ * 3. Poll POST <endpoint> with token=<token>: 404 until granted, then 200
+ *    { server, loginName, appPassword }. The token expires after 20 minutes.
+ *
+ * The User-Agent of step 1 becomes the app password's name under Settings -> Security.
+ */
+
+export interface LoginFlowStart {
+  server: string;
+  loginUrl: string;
+  pollEndpoint: string;
+  pollToken: string;
+}
+
+export async function startLoginFlow(serverInput: string, userAgent: string): Promise<LoginFlowStart> {
+  const server = normalizeServer(serverInput);
+  const res = await fetch(`${server}/index.php/login/v2`, {
+    method: 'POST',
+    headers: { 'User-Agent': userAgent, Accept: 'application/json' },
+  });
+  if (!res.ok) throw new HttpError(`Login flow could not start (HTTP ${res.status})`, res.status);
+  const body = (await res.json()) as { login?: string; poll?: { token?: string; endpoint?: string } };
+  if (!body.login || !body.poll?.token || !body.poll.endpoint) {
+    throw new Error('Login flow: unexpected response (is this a Nextcloud server?)');
+  }
+  return { server, loginUrl: body.login, pollEndpoint: body.poll.endpoint, pollToken: body.poll.token };
+}
+
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const id = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => {
+      clearTimeout(id);
+      reject(new Error('Login cancelled'));
+    });
+  });
+
+/**
+ * Polls until the user granted access. Uses the server the user typed (not the one in the poll
+ * answer): a misconfigured `overwrite.cli.url` can make Nextcloud report http://localhost there.
+ */
+export async function pollLoginFlow(
+  start: LoginFlowStart,
+  options: { intervalMs?: number; timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<NextcloudAccount> {
+  const { intervalMs = 2000, timeoutMs = 20 * 60 * 1000, signal } = options;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (signal?.aborted) throw new Error('Login cancelled');
+    const res = await fetch(start.pollEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: `token=${encodeURIComponent(start.pollToken)}`,
+    });
+    if (res.status === 200) {
+      const body = (await res.json()) as { loginName?: string; appPassword?: string };
+      if (!body.loginName || !body.appPassword) throw new Error('Login flow: incomplete credentials');
+      return { server: start.server, loginName: body.loginName, appPassword: body.appPassword };
+    }
+    if (res.status !== 404) throw new HttpError(`Login flow poll failed (HTTP ${res.status})`, res.status);
+    await sleep(intervalMs, signal);
+  }
+  throw new Error('Login flow timed out (20 minutes)');
+}
+
+/** Deletes the app password on the server (sign out). */
+export async function revokeAppPassword(account: NextcloudAccount, authorization: string): Promise<void> {
+  const res = await fetch(`${account.server}/ocs/v2.php/core/apppassword`, {
+    method: 'DELETE',
+    headers: { Authorization: authorization, 'OCS-APIRequest': 'true' },
+  });
+  if (!res.ok && res.status !== 401) throw new HttpError(`Revoking the app password failed (HTTP ${res.status})`, res.status);
+}

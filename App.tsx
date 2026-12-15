@@ -1,5 +1,5 @@
-import { TaskListScreen } from './src/ui/TaskListScreen';
+import { Root } from './src/ui/Root';
 
 export default function App() {
-  return <TaskListScreen />;
+  return <Root />;
 }

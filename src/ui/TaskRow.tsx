@@ -52,6 +52,8 @@ export interface RowActions {
   nestMode: boolean;
   /** Put the cursor at the end of the title when editing starts (`TextField.setSelection`). */
   cursorAtEnd: boolean;
+  /** Read-only list (anything but the test list): no swipe actions. */
+  readOnly: boolean;
   drafts: Map<string, string>;
 }
 
@@ -177,6 +179,8 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRo
       )}
     </HStack>
   );
+
+  if (actions.readOnly) return content;
 
   // No testID on the row container: SwiftUI propagates an outer accessibilityIdentifier to
   // every element inside it, which would hide the title-/check-/disclosure- ids below.

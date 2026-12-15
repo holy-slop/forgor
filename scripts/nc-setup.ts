@@ -1,0 +1,36 @@
+/**
+ * Lists the account's task lists (names only) and, with --create, creates the one test list
+ * "Spike Test" (MKCALENDAR, VTODO only) if it does not exist yet. Never touches other lists.
+ *
+ *   npm run nc:setup              # show task lists, mark the writable one
+ *   npm run nc:setup -- --create  # create "Spike Test" if missing
+ */
+import { NextcloudCalDav } from '../src/data/caldav';
+import { TEST_LIST_NAME, TEST_LIST_SLUG } from '../src/data/config';
+import { loadAccount } from './lib/localConfig';
+
+async function main() {
+  const dav = new NextcloudCalDav(loadAccount(), TEST_LIST_SLUG);
+  let lists = await dav.listTaskLists();
+  console.log(`Task lists (calendars with VTODO): ${lists.length}`);
+  for (const l of lists) console.log(`  - ${l.displayName}${l.writable ? '   <- writable test list' : ''}`);
+
+  if (lists.some((l) => l.writable)) {
+    console.log(`"${TEST_LIST_NAME}" exists.`);
+    return;
+  }
+  if (!process.argv.includes('--create')) {
+    console.log(`"${TEST_LIST_NAME}" does not exist. Run with --create to create it.`);
+    return;
+  }
+  await dav.createTestList(TEST_LIST_NAME);
+  lists = await dav.listTaskLists();
+  const created = lists.find((l) => l.writable);
+  if (!created) throw new Error('MKCALENDAR succeeded but the list is not listed as a VTODO calendar');
+  console.log(`Created "${created.displayName}" (tasks only).`);
+}
+
+main().catch((err: unknown) => {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
+});
