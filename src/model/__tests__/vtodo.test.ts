@@ -38,6 +38,7 @@ describe('parseTodo (synthetic Nextcloud-shaped fixtures)', () => {
     expect(task).toEqual({
       uid: '9b3c2f4e-1111-4a5b-9c1d-000000000001',
       title: 'Plan weekend trip',
+      createdAt: '2026-12-10T08:15:00.000Z', modifiedAt: '2026-12-10T08:15:00.000Z',
       tags: [],
       completed: false,
       sortOrder: (Date.UTC(2026, 11, 10, 8, 15) - Date.UTC(2001, 0, 1)) / 1000,
@@ -233,7 +234,7 @@ describe('createTodoIcs', () => {
       due: '2026-12-20',
     };
     const ics = createTodoIcs(task, NOW);
-    expect(parseTodo(ics)!.task).toEqual(task);
+    expect(parseTodo(ics)!.task).toEqual({ ...task, createdAt: NOW.toISOString(), modifiedAt: NOW.toISOString() });
     expect(ics).toContain('RELATED-TO;RELTYPE=PARENT:p1');
     expect(ics).toContain('X-APPLE-SORT-ORDER:2048');
     expect(ics).toContain('CREATED:20261215T120000Z');

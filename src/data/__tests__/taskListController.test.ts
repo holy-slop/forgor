@@ -151,14 +151,15 @@ describe('TaskListController', () => {
     expect(c.getSnapshot().notice).toBe('This list is read-only.');
   });
 
-  it('completing a recurring task is refused (Nextcloud completes one occurrence instead)', async () => {
+  it('completing a recurring task advances the master', async () => {
     const { store, c } = await setup();
-    store.tamper(`${store.listUrl}milk.ics`, (ics) => ics.replace('SUMMARY:Milk', 'SUMMARY:Milk\r\nRRULE:FREQ=WEEKLY'));
+    store.tamper(`${store.listUrl}milk.ics`, (ics) => ics.replace('SUMMARY:Milk', 'SUMMARY:Milk\r\nDUE;VALUE=DATE:20260101\r\nRRULE:FREQ=WEEKLY'));
     await c.refresh();
     store.calls.length = 0;
     c.dispatch({ type: 'setCompleted', uid: 'milk', completed: true, nowIso: NOW.toISOString() });
     await c.flush();
-    expect(store.calls).toEqual([]);
+    expect(store.calls).toEqual(['PUT milk.ics']);
+    expect(store.icsOf('milk')).toContain('DUE;VALUE=DATE:20260108');
     expect(c.getSnapshot().ui.tasks.milk.completed).toBe(false);
   });
 
