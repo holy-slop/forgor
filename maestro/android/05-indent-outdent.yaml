@@ -1,12 +1,6 @@
 appId: dev.spike.remindersui
 ---
-- launchApp:
-    clearState: true
-    stopApp: true
-- extendedWaitUntil:
-    visible:
-      text: "Plan weekend trip"
-    timeout: 40000
+- runFlow: subflows/launch.yaml
 - takeScreenshot: 05a-before-indent
 # Indent "Buy groceries" so it becomes the last child of "Plan weekend trip"
 # (its previous sibling). Substitute for swipe/context-menu indent.

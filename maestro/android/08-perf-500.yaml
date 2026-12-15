@@ -1,13 +1,7 @@
 # record
 appId: dev.spike.remindersui
 ---
-- launchApp:
-    clearState: true
-    stopApp: true
-- extendedWaitUntil:
-    visible:
-      text: "Plan weekend trip"
-    timeout: 40000
+- runFlow: subflows/launch.yaml
 # Load 500 generated tasks.
 - tapOn:
     id: "load-500"

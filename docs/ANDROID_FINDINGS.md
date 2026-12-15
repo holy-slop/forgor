@@ -117,7 +117,14 @@ when a flow fails. Check `flows-summary.txt` and the individual Maestro logs alo
   `07-add-task--final.png` in that run's artifacts.
 - [49571227331](https://github.com/oskardotglobal/expo-ui-reminders-spike/actions/runs/49571227331)
   built `9ddf00c` in 686 s. The job succeeded and all six flows exited 0 with the same assertions.
-  The table below links the saved Maestro screenshots from this run.
+- [49576017801](https://github.com/oskardotglobal/expo-ui-reminders-spike/actions/runs/49576017801)
+  built the same app after the documentation push. The job succeeded but all six flows timed out
+  at startup. The initial screenshot (`00-launch.png`) and every final hierarchy showed a Pixel
+  Launcher error dialog covering the app. The shared Android launch flow now captures and closes
+  only that specific dialog. A failure in the app still blocks the test. The runner also emits a
+  workflow warning for each failed flow.
+
+The following screenshots come from the passing run 49571227331.
 
 | Flow | Evidence |
 |---|---|

@@ -58,6 +58,9 @@ for flow in "${ROOT}"/maestro/android/*.yaml; do
   fi
   maestro hierarchy > "${OUT}/maestro/${name}.hierarchy.json" 2>/dev/null || true
   echo "${name} exit=${status} seconds=$((end - start))" | tee -a "${summary}"
+  if (( status != 0 )); then
+    echo "::warning::${name} exited with status ${status}. See maestro/${name}.log in the Android artifacts."
+  fi
   tail -25 "${OUT}/maestro/${name}.log" || true
   echo "::endgroup::"
 done

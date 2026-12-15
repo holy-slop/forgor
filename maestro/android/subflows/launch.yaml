@@ -1,0 +1,21 @@
+appId: dev.spike.remindersui
+---
+- launchApp:
+    clearState: true
+    stopApp: true
+# A stalled emulator launcher can cover the entire app across restarts.
+# Only dismiss that system dialog. An ANR in Reminders must still fail.
+- runFlow:
+    when:
+      visible:
+        id: "android:id/alertTitle"
+        text: "Pixel Launcher isn't responding"
+    commands:
+      - takeScreenshot: pixel-launcher-anr
+      - tapOn:
+          id: "android:id/aerr_close"
+          text: "Close app"
+- extendedWaitUntil:
+    visible:
+      text: "Plan weekend trip"
+    timeout: 40000

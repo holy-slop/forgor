@@ -1,13 +1,7 @@
 # record
 appId: dev.spike.remindersui
 ---
-- launchApp:
-    clearState: true
-    stopApp: true
-- extendedWaitUntil:
-    visible:
-      text: "Plan weekend trip"
-    timeout: 40000
+- runFlow: subflows/launch.yaml
 # Tap a title to start inline editing (TextInput mounts with autoFocus).
 - tapOn:
     id: "title-groceries-coffee"

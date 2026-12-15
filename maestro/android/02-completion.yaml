@@ -1,12 +1,6 @@
 appId: dev.spike.remindersui
 ---
-- launchApp:
-    clearState: true
-    stopApp: true
-- extendedWaitUntil:
-    visible:
-      text: "Plan weekend trip"
-    timeout: 40000
+- runFlow: subflows/launch.yaml
 - takeScreenshot: 02a-before-complete
 # Complete a leaf task via its Material checkbox.
 - tapOn:
