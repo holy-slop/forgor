@@ -11,21 +11,35 @@ appId: dev.spike.remindersui
 # Tap a title to start inline editing (TextInput mounts with autoFocus).
 - tapOn:
     id: "title-groceries-coffee"
-    optional: true
 - extendedWaitUntil:
     visible:
       id: "title-input-groceries-coffee"
     timeout: 5000
-    optional: true
 - takeScreenshot: 04a-editing
-- inputText: " (ground)"
+- inputText: " ground"
+- assertVisible: "Coffee beans ground"
 - takeScreenshot: 04b-typed
 # Return submits and creates a new empty sibling below, focused.
 - pressKey: Enter
+- assertVisible:
+    id: "title-groceries-coffee"
+    text: "Coffee beans ground"
+- assertVisible:
+    id: "title-input-.*"
+- assertVisible: "12 rows.*"
 - takeScreenshot: 04c-return-new-sibling
 - inputText: "Oat milk"
+- assertVisible: "Oat milk"
 - pressKey: Enter
+- assertVisible: "13 rows.*"
+- assertVisible:
+    id: "title-input-.*"
 - takeScreenshot: 04d-second-sibling
 # Return on an empty new row deletes it and ends editing.
 - pressKey: Enter
+- assertNotVisible:
+    id: "title-input-.*"
+- assertVisible: "12 rows.*"
+- assertVisible: "Oat milk"
+- assertVisible: "Coffee beans ground"
 - takeScreenshot: 04e-empty-return-deleted

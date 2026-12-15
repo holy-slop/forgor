@@ -11,17 +11,21 @@ appId: dev.spike.remindersui
 # Complete a leaf task via its Material checkbox.
 - tapOn:
     id: "check-dentist"
-    optional: true
 - takeScreenshot: 02b-just-checked
 # With "Done" off it lingers briefly then disappears.
 - extendedWaitUntil:
     notVisible:
       text: "Call the dentist"
     timeout: 4000
-    optional: true
 - takeScreenshot: 02c-after-linger
-# Turn on "Done" to reveal completed tasks again.
+# Test the label separately from the box. Bread was already complete at launch.
+- tapOn:
+    id: "show-completed-label"
+- assertVisible: "Bread"
+- assertVisible: "Call the dentist"
+- takeScreenshot: 02d-show-completed-on
 - tapOn:
     id: "show-completed"
-    optional: true
-- takeScreenshot: 02d-show-completed-on
+- assertNotVisible: "Bread"
+- assertNotVisible: "Call the dentist"
+- takeScreenshot: 02e-show-completed-off

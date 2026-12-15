@@ -11,8 +11,22 @@ appId: dev.spike.remindersui
 # "+ Task" appends a new empty top-level task and starts editing it.
 - tapOn:
     id: "add-task"
-    optional: true
+- assertVisible:
+    id: "title-input-.*"
+- assertVisible: "12 rows.*"
 - takeScreenshot: 07b-added-editing
 - inputText: "Submit expense report"
+- assertVisible: "Submit expense report"
+- takeScreenshot: 07b-typed
 - pressKey: Enter
+- assertVisible: "13 rows.*"
+- assertVisible: "Submit expense report"
+- assertVisible:
+    id: "title-input-.*"
 - takeScreenshot: 07c-added-committed
+- pressKey: Enter
+- assertNotVisible:
+    id: "title-input-.*"
+- assertVisible: "12 rows.*"
+- assertVisible: "Submit expense report"
+- takeScreenshot: 07d-empty-return-deleted

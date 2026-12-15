@@ -8,6 +8,7 @@ import {
   Spacer,
   Text,
   TextInput,
+  useNativeState,
 } from '@expo/ui';
 import {
   memo,
@@ -64,7 +65,7 @@ interface RowActions {
   toggleCollapsed: (uid: string) => void;
   startEditing: (uid: string) => void;
   submitTitle: (uid: string, title: string) => void;
-  blurTitle: (uid: string, title: string) => void;
+  blurTitle: (uid: string) => void;
   indent: (uid: string) => void;
   outdent: (uid: string) => void;
   remove: (uid: string) => void;
@@ -74,6 +75,43 @@ interface TaskRowProps {
   row: VisibleRow;
   isEditing: boolean;
   actions: RowActions;
+}
+
+// Key the entire session by uid so a recycled slot never inherits focus or selection.
+function TitleEditor({ row, actions }: Pick<TaskRowProps, 'row' | 'actions'>) {
+  const { uid, task } = row;
+  const title = actions.drafts.get(uid) ?? task.title;
+  const selection = useNativeState({ start: title.length, end: title.length });
+  const phase = useRef<'mounting' | 'focused' | 'finished'>('mounting');
+
+  return (
+    <TextInput
+      testID={`title-input-${uid}`}
+      autoFocus
+      defaultValue={title}
+      selection={selection}
+      // Compose performs Next (focus traversal) before reporting the text to JS.
+      // Let submitEdit choose the next field instead.
+      returnKeyType="done"
+      onFocus={() => {
+        if (phase.current === 'mounting') phase.current = 'focused';
+      }}
+      onChangeText={(text) => actions.drafts.set(uid, text)}
+      onSubmitEditing={(text) => {
+        if (phase.current === 'finished') return;
+        phase.current = 'finished';
+        actions.submitTitle(uid, text);
+      }}
+      onBlur={() => {
+        // Expo also forwards Compose's initial unfocused state as a blur.
+        if (phase.current !== 'focused') return;
+        phase.current = 'finished';
+        actions.blurTitle(uid);
+      }}
+      textStyle={{ fontSize: 17, color: '#111111' }}
+      style={{ width: '60%' }}
+    />
+  );
 }
 
 const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRowProps) {
@@ -93,18 +131,7 @@ const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRowProps)
         onValueChange={(v) => actions.toggleCompleted(uid, v)}
       />
       {isEditing ? (
-        // key={uid} forces a remount so a recycled row never shows a stale editor.
-        <TextInput
-          key={uid}
-          testID={`title-input-${uid}`}
-          autoFocus
-          defaultValue={task.title}
-          returnKeyType="next"
-          onChangeText={(t) => actions.drafts.set(uid, t)}
-          onSubmitEditing={(t) => actions.submitTitle(uid, t)}
-          onBlur={() => actions.blurTitle(uid, actions.drafts.get(uid) ?? task.title)}
-          style={{ width: '60%' }}
-        />
+        <TitleEditor key={uid} row={row} actions={actions} />
       ) : (
         <Text
           testID={`title-${uid}`}
@@ -183,6 +210,14 @@ export function UniversalTaskListScreen() {
     return { rows: r, flattenMs: now() - t0 };
   }, [state.tasks, state.collapsed, state.showCompleted, lingering]);
 
+  const blurTitle = useCallback((uid: string) => {
+    const current = stateRef.current;
+    if (current.editingUid !== uid) return;
+    const title = drafts.get(uid) ?? current.tasks[uid]?.title ?? '';
+    drafts.delete(uid);
+    dispatch({ type: 'blurEdit', uid, title });
+  }, [dispatch, drafts]);
+
   const actions: RowActions = useMemo(
     () => ({
       drafts,
@@ -202,26 +237,19 @@ export function UniversalTaskListScreen() {
       toggleCollapsed: (uid) => dispatch({ type: 'toggleCollapsed', uid }),
       startEditing(uid) {
         const prev = stateRef.current.editingUid;
-        if (prev && prev !== uid) {
-          const title = drafts.get(prev) ?? stateRef.current.tasks[prev]?.title ?? '';
-          drafts.delete(prev);
-          dispatch({ type: 'blurEdit', uid: prev, title });
-        }
+        if (prev && prev !== uid) blurTitle(prev);
         dispatch({ type: 'startEditing', uid });
       },
       submitTitle(uid, title) {
         drafts.delete(uid);
         dispatch({ type: 'submitEdit', uid, title });
       },
-      blurTitle(uid, title) {
-        drafts.delete(uid);
-        dispatch({ type: 'blurEdit', uid, title });
-      },
+      blurTitle,
       indent: (uid) => dispatch({ type: 'indent', uid }),
       outdent: (uid) => dispatch({ type: 'outdent', uid }),
       remove: (uid) => dispatch({ type: 'delete', uid }),
     }),
-    [dispatch, drafts]
+    [blurTitle, dispatch, drafts]
   );
 
   const renderRow = useCallback(
@@ -231,7 +259,15 @@ export function UniversalTaskListScreen() {
     [state.editingUid, actions]
   );
 
-  const load = (tasks: ReturnType<typeof sampleTasks>) => dispatch({ type: 'load', tasks });
+  const addTask = () => {
+    if (state.editingUid) blurTitle(state.editingUid);
+    dispatch({ type: 'addAtEnd' });
+  };
+  const load = (tasks: ReturnType<typeof sampleTasks>) => {
+    drafts.clear();
+    dispatch({ type: 'load', tasks });
+  };
+  const showCompleted = (value: boolean) => dispatch({ type: 'setShowCompleted', value });
 
   const hudText = lastSample
     ? `${rows.length} rows · ${lastSample.action}: reducer ${lastReducerMs.toFixed(1)}ms, flatten ${flattenMs.toFixed(1)}ms, commit ${lastSample.commit.toFixed(0)}ms · JS ${fps.fps}fps (min ${fps.min})`
@@ -248,12 +284,17 @@ export function UniversalTaskListScreen() {
             <Checkbox
               testID="show-completed"
               value={state.showCompleted}
-              label="Done"
-              onValueChange={(v) => dispatch({ type: 'setShowCompleted', value: v })}
+              onValueChange={showCompleted}
             />
+            <Text
+              testID="show-completed-label"
+              onPress={() => showCompleted(!state.showCompleted)}
+              style={{ paddingVertical: 14, paddingHorizontal: 6 }}>
+              Done
+            </Text>
           </Row>
           <Row alignment="center" spacing={8} style={{ width: '100%' }}>
-            <Button testID="add-task" variant="outlined" label="+ Task" onPress={() => dispatch({ type: 'addAtEnd' })} />
+            <Button testID="add-task" variant="outlined" label="+ Task" onPress={addTask} />
             <Button testID="load-sample" variant="outlined" label="Sample" onPress={() => load(sampleTasks())} />
             <Button testID="load-500" variant="outlined" label="Load 500" onPress={() => load(generateMockTasks(500))} />
             <Button testID="toggle-hud" variant="text" label="HUD" onPress={() => setHud((h) => !h)} />
