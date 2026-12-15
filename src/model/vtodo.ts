@@ -1,5 +1,6 @@
 import ICAL from 'ical.js';
 
+import { advancedTo, normalizeDates, parseRule, ruleValue, type AdvancedTask } from './recurrence';
 import type { Task } from './types';
 
 /**
@@ -35,6 +36,10 @@ export type ChangedField =
   | 'SUMMARY'
   | 'DESCRIPTION'
   | 'STATUS'
+  | 'DTSTART'
+  | 'URL'
+  | 'CATEGORIES'
+  | 'RRULE'
   | 'DUE'
   | 'RELATED-TO'
   | 'X-APPLE-SORT-ORDER';
@@ -44,21 +49,14 @@ const APPLE_EPOCH = () =>
   ICAL.Time.fromData({ year: 2001, month: 1, day: 1, hour: 0, minute: 0, second: 0, isDate: false });
 
 function parseCalendar(ics: string): ICAL.Component {
-  const vcal = new ICAL.Component(ICAL.parse(ics));
-  // Register the resource's own VTIMEZONEs so TZID-qualified times convert correctly.
-  for (const vtz of vcal.getAllSubcomponents('vtimezone')) {
-    const tzid = vtz.getFirstPropertyValue('tzid');
-    if (typeof tzid === 'string' && !ICAL.TimezoneService.has(tzid)) {
-      ICAL.TimezoneService.register(vtz);
-    }
-  }
-  return vcal;
+  // ical.js resolves embedded VTIMEZONEs through the component tree.
+  return new ICAL.Component(ICAL.parse(ics));
 }
 
 /** The master VTODO: the one without RECURRENCE-ID (exceptions share its UID). */
 function masterTodo(vcal: ICAL.Component): ICAL.Component | null {
   const todos = vcal.getAllSubcomponents('vtodo');
-  return todos.find((t) => !t.hasProperty('recurrence-id')) ?? todos[0] ?? null;
+  return todos.find((t) => !t.hasProperty('recurrence-id')) ?? null;
 }
 
 function parentProperty(todo: ICAL.Component): ICAL.Property | undefined {
@@ -81,6 +79,32 @@ function pad(n: number, width = 2): string {
 function timeToIso(t: ICAL.Time): string {
   if (t.isDate) return `${pad(t.year, 4)}-${pad(t.month)}-${pad(t.day)}`;
   return t.toJSDate().toISOString();
+}
+
+// Some clients omit VTIMEZONE for IANA identifiers. Resolve the wall clock
+// with Intl, refining the offset in case the estimate crossed a DST change.
+function taskDate(todo: ICAL.Component, name: string, t: ICAL.Time): string {
+  const timeZone = todo.getFirstProperty(name)?.getFirstParameter('tzid');
+  if (!timeZone || t.isDate || t.zone !== ICAL.Timezone.localTimezone) return timeToIso(t);
+  try {
+    const format = new Intl.DateTimeFormat('en-US', {
+      timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric',
+      hour: 'numeric', minute: 'numeric', second: 'numeric',
+    });
+    const wall = Date.UTC(t.year, t.month - 1, t.day, t.hour, t.minute, t.second);
+    let instant = wall;
+    for (let i = 0; i < 3; i++) {
+      const p: Record<string, number> = Object.fromEntries(
+        format.formatToParts(instant).map(part => [part.type, Number(part.value)]),
+      );
+      const delta = wall - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+      if (!delta) break;
+      instant += delta;
+    }
+    return new Date(instant).toISOString();
+  } catch {
+    return timeToIso(t); // Unknown zone, use the device clock.
+  }
 }
 
 function isoToTime(iso: string): ICAL.Time {
@@ -106,25 +130,51 @@ function readTask(todo: ICAL.Component): Task {
   const task: Task = {
     uid: String(todo.getFirstPropertyValue('uid') ?? ''),
     title: String(todo.getFirstPropertyValue('summary') ?? ''),
-    tags: [],
+    tags: todo.getAllProperties('categories').flatMap(p => p.getValues().map(String)),
     completed: completedTime !== null || status === 'COMPLETED' || status === 'CANCELLED',
     sortOrder: Number.isFinite(sortParsed) ? sortParsed : defaultSortOrder(todo),
   };
   if (typeof parent === 'string' && parent !== '') task.parentUid = parent;
   if (typeof notes === 'string' && notes !== '') task.notes = notes;
   if (completedTime) task.completedAt = timeToIso(completedTime);
-  if (due) task.due = timeToIso(due);
+  if (due) task.due = taskDate(todo, 'due', due);
+  for (const [key, name] of [['start', 'dtstart'], ['createdAt', 'created'], ['modifiedAt', 'last-modified']] as const) {
+    const value = timeValue(todo, name);
+    if (value) task[key] = taskDate(todo, name, value);
+  }
+  const url = todo.getFirstPropertyValue('url');
+  if (typeof url === 'string') task.url = url;
   return task;
+}
+
+// ical.js canonicalizes RRULE (including dropping INTERVAL=1). Keep its lexical form too.
+const todoBlock = /^BEGIN:VTODO\r?\n[\s\S]*?^END:VTODO/im;
+const ruleLine = /^(RRULE(?:;[^:\r\n]*)?:)([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)/im;
+
+function masterBlock(ics: string) {
+  return ics.match(new RegExp(todoBlock, 'gim'))?.find(block => !/^RECURRENCE-ID[;:]/im.test(block));
+}
+
+function serialize(vcal: ICAL.Component, raw?: string) {
+  const text = vcal.toString();
+  const master = raw && masterBlock(text);
+  if (raw && /[\r\n]/.test(raw)) throw new Error('Invalid RRULE');
+  if (!master || !raw) return text;
+  return text.replace(master, () => master.replace(ruleLine, (_, prefix) => ICAL.helpers.foldline(prefix + raw)));
 }
 
 /** Parses one CalDAV resource. Returns null if it holds no VTODO. */
 export function parseTodo(ics: string): ParsedTodo | null {
   const todo = masterTodo(parseCalendar(ics));
   if (!todo) return null;
-  return { task: readTask(todo), recurring: todo.hasProperty('rrule') };
+  const task = readTask(todo);
+  const raw = masterBlock(ics)?.match(ruleLine)?.[2].replace(/\r?\n[ \t]/g, '');
+  if (raw) task.recurrence = parseRule(raw);
+  return { task, recurring: !!raw };
 }
 
 function setOrRemove(todo: ICAL.Component, name: string, value: string | undefined) {
+  if (name === 'url' && value && /[\r\n]/.test(value)) throw new Error('Invalid URL');
   if (value === undefined || value === '') todo.removeAllProperties(name);
   else todo.updatePropertyWithValue(name, value);
 }
@@ -135,6 +185,27 @@ function setTime(todo: ICAL.Component, name: string, iso: string | undefined) {
   if (iso !== undefined) todo.addPropertyWithValue(name, isoToTime(iso));
 }
 
+function writeTags(todo: ICAL.Component, tags: string[]) {
+  const props = todo.getAllProperties('categories');
+  if (!tags.length) return todo.removeAllProperties('categories');
+  if (!props.length) {
+    const prop = new ICAL.Property('categories');
+    prop.setValues(tags);
+    todo.addProperty(prop);
+  } else if (props.length === 1) {
+    props[0].setValues(tags);
+  } else {
+    const existing = new Set(props.flatMap(p => p.getValues()));
+    const added = tags.filter(t => !existing.has(t));
+    for (const [i, prop] of props.entries()) {
+      const kept = prop.getValues().map(String).filter(t => tags.includes(t));
+      if (!i) kept.push(...added);
+      if (kept.length) prop.setValues(kept);
+      else todo.removeProperty(prop);
+    }
+  }
+}
+
 function applyFields(
   todo: ICAL.Component,
   base: Task,
@@ -143,6 +214,25 @@ function applyFields(
 ): ChangedField[] {
   const changed: ChangedField[] = [];
 
+  next = normalizeDates(base, next, now.toISOString());
+  if (base.start !== next.start) {
+    setTime(todo, 'dtstart', next.start);
+    changed.push('DTSTART');
+  }
+  if (base.url !== next.url) {
+    setOrRemove(todo, 'url', next.url);
+    changed.push('URL');
+  }
+  if (JSON.stringify(base.tags) !== JSON.stringify(next.tags)) {
+    writeTags(todo, next.tags);
+    changed.push('CATEGORIES');
+  }
+  const raw = ruleValue(next.recurrence);
+  if (ruleValue(base.recurrence) !== raw) {
+    todo.removeAllProperties('rrule');
+    if (raw) todo.addPropertyWithValue('rrule', ICAL.Recur.fromString(raw));
+    changed.push('RRULE');
+  }
   if (base.title !== next.title) {
     todo.updatePropertyWithValue('summary', next.title);
     changed.push('SUMMARY');
@@ -150,10 +240,15 @@ function applyFields(
   if ((base.notes ?? '') !== (next.notes ?? '')) {
     // Like the web: a plain-text edit invalidates the HTML alternative.
     todo.removeAllProperties('x-alt-desc');
+    todo.removeAllProperties('description');
     setOrRemove(todo, 'description', next.notes);
     changed.push('DESCRIPTION');
   }
-  if (base.completed !== next.completed) {
+  const target = (next as AdvancedTask)[advancedTo];
+  if (target && target === (next.due ?? next.start) && target !== (base.due ?? base.start) && !next.completed) {
+    for (const field of ['status', 'completed', 'percent-complete']) todo.removeAllProperties(field);
+    changed.push('STATUS');
+  } else if (base.completed !== next.completed) {
     if (next.completed) {
       setTime(todo, 'completed', next.completedAt ?? now.toISOString());
       todo.updatePropertyWithValue('percent-complete', 100);
@@ -208,7 +303,7 @@ export function updateTodoIcs(
   const todo = masterTodo(vcal);
   if (!todo) throw new Error('updateTodoIcs: resource has no VTODO');
   const changed = applyFields(todo, base, next, now);
-  return { ics: changed.length > 0 ? vcal.toString() : ics, changed };
+  return { ics: changed.length > 0 ? serialize(vcal, ruleValue(next.recurrence)) : ics, changed };
 }
 
 /** A new resource for `task`. Writes X-APPLE-SORT-ORDER, because the model placed it by sortOrder. */
@@ -229,5 +324,5 @@ export function createTodoIcs(task: Task, now: Date = new Date()): string {
     sortOrder: Number.NaN, // never equal: always written
   };
   applyFields(todo, empty, task, now);
-  return vcal.toString();
+  return serialize(vcal, ruleValue(task.recurrence));
 }

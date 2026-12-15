@@ -63,3 +63,64 @@ test('custom raw survives unrelated edits', () => {
   expect(read(src).recurrence).toEqual({ kind: 'custom', raw });
   expect(edit(src, { title: 'new' })).toContain(raw);
 });
+
+test('IANA TZID without embedded definitions and timed span through DST', () => {
+  const src = fixture('DTSTART;TZID=America/Chicago:20260306T080000',
+    'DUE;TZID=America/Chicago:20260306T090000', 'RRULE:FREQ=WEEKLY');
+  const a = read(src);
+  expect(a.due).toBe('2026-03-06T15:00:00.000Z');
+  const next = setCompleted({ a }, 'a', true, now.toISOString()).a;
+  const out = updateTodoIcs(src, a, next, now).ics;
+  expect(out).not.toContain('TZID');
+  expect(Date.parse(next.due!) - Date.parse(next.start!)).toBe(3600000);
+  expect(new Date(next.due!).getHours()).toBe(new Date(a.due!).getHours());
+});
+
+test('exception alone is never treated as an editable master', () => {
+  expect(parseTodo(fixture('RECURRENCE-ID;VALUE=DATE:20260101'))).toBeNull();
+});
+
+test('a structured edit supersedes stale raw and a manual move retains progress', () => {
+  const src = fixture('RRULE:FREQ=DAILY', 'DUE;VALUE=DATE:20260101', 'PERCENT-COMPLETE:20');
+  const recurrence = read(src).recurrence;
+  if (recurrence?.kind !== 'structured') throw Error('missing daily rule');
+  const out = edit(src, { recurrence: { ...recurrence, interval: 3 }, due: '2026-01-02' });
+  expect(out).toContain('RRULE:FREQ=DAILY;INTERVAL=3');
+  expect(out).toContain('PERCENT-COMPLETE:20');
+});
+
+test('off-pattern instance moves to first matching day and preserves exceptions', () => {
+  const src = fixture('DUE;VALUE=DATE:20260104', 'RRULE:FREQ=WEEKLY;BYDAY=MO')
+    .replace('END:VCALENDAR', 'BEGIN:VTODO\r\nUID:a\r\nRECURRENCE-ID;VALUE=DATE:20251229\r\nEND:VTODO\r\nEND:VCALENDAR');
+  const a = read(src);
+  const next = setCompleted({ a }, 'a', true, now.toISOString()).a;
+  const out = updateTodoIcs(src, a, next, now).ics;
+  expect(out).toContain('DUE;VALUE=DATE:20260105');
+  expect(out.match(/RECURRENCE-ID/g)).toHaveLength(1);
+});
+
+test('exhausted UTC UNTIL completes normally and retains the original rule', () => {
+  const src = fixture('DUE:20260104T120000Z', 'RRULE:FREQ=DAILY;UNTIL=20260104T120000Z');
+  const a = read(src);
+  const next = setCompleted({ a }, 'a', true, now.toISOString()).a;
+  const out = updateTodoIcs(src, a, next, now).ics;
+  expect(out).toContain('STATUS:COMPLETED');
+  expect(out).toContain('PERCENT-COMPLETE:100');
+  expect(out).toContain('COMPLETED:20260101T100000Z');
+  expect(out).toContain('RRULE:FREQ=DAILY;UNTIL=20260104T120000Z');
+});
+
+test('new dates clamp to the edited endpoint, URL writes and last-date removal', () => {
+  const src = fixture('DTSTART;VALUE=DATE:20260110','RRULE:FREQ=DAILY');
+  const out = edit(src, { due: '2026-01-08', url: 'https://example.org/a' });
+  expect(read(out)).toMatchObject({ start: '2026-01-08', url: 'https://example.org/a' });
+  expect(edit(src, { start: undefined })).not.toContain('RRULE');
+});
+
+test('a calendar day toggle converts both dates in the model', () => {
+  const a = read(fixture('DTSTART:20260101T090000', 'DUE:20260102T100000'));
+  const day = updateTask({ a }, 'a', { due: '2026-01-02' }).a;
+  expect(day.start).toBe('2026-01-01');
+  const timed = updateTask({ a: day }, 'a', { due: new Date(2026,0,2).toISOString() }).a;
+  expect(timed.start).toBe(new Date(2026,0,1).toISOString());
+});

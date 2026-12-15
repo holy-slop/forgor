@@ -1,3 +1,4 @@
+import { advance, normalizeDates } from './recurrence';
 import { Task, TaskMap, SORT_ORDER_STEP } from './types';
 
 // ---------------------------------------------------------------------------
@@ -188,7 +189,7 @@ export function deleteTask(tasks: TaskMap, uid: string): TaskMap {
 const PROTECTED_KEYS = new Set(['uid', 'parentUid', 'sortOrder']);
 
 /** Shallow patch; uid/parentUid/sortOrder are never changed through here. */
-export function updateTask(tasks: TaskMap, uid: string, patch: Partial<Task>): TaskMap {
+export function updateTask(tasks: TaskMap, uid: string, patch: Partial<Task>, nowIso = new Date().toISOString()): TaskMap {
   const t = tasks[uid];
   if (!t) return tasks;
   const clean: Partial<Task> = {};
@@ -197,7 +198,7 @@ export function updateTask(tasks: TaskMap, uid: string, patch: Partial<Task>): T
       (clean as Record<string, unknown>)[key] = (patch as Record<string, unknown>)[key];
     }
   }
-  return { ...tasks, [uid]: { ...t, ...clean } };
+  return { ...tasks, [uid]: normalizeDates(t, { ...t, ...clean }, nowIso, true) };
 }
 
 /**
@@ -216,11 +217,11 @@ export function setCompleted(
   let changed = false;
 
   if (completed) {
-    const targets = [uid, ...descendantsOf(tasks, uid)];
+    const targets = [...descendantsOf(tasks, uid), uid];
     for (const id of targets) {
       const t = next[id];
       if (!t.completed) {
-        next[id] = { ...t, completed: true, completedAt: nowIso };
+        next[id] = (id === uid ? advance(t) : undefined) ?? { ...t, completed: true, completedAt: nowIso };
         changed = true;
       }
     }

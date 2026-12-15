@@ -1,5 +1,4 @@
 import {
-  descendantsOf,
   initialState,
   parseTodo,
   reducer,
@@ -55,8 +54,6 @@ export interface ControllerOptions {
 }
 
 const READ_ONLY_NOTICE = 'This list is read-only.';
-const RECURRING_NOTICE =
-  'Completing recurring tasks is not supported yet (Nextcloud completes one occurrence and moves the due date).';
 
 function depthOf(tasks: TaskMap, uid: string): number {
   let depth = 0;
@@ -180,13 +177,6 @@ export class TaskListController {
     if (this.options.readOnly && action.type === 'startEditing') {
       this.set({ notice: READ_ONLY_NOTICE });
       return;
-    }
-    if (action.type === 'setCompleted' && action.completed) {
-      const affected = [action.uid, ...descendantsOf(prev.tasks, action.uid)];
-      if (affected.some((uid) => this.isRecurring(uid))) {
-        this.set({ notice: RECURRING_NOTICE });
-        return;
-      }
     }
 
     const next = reducer(prev, action);
@@ -318,13 +308,18 @@ export class TaskListController {
   }
 }
 
-/** Equal for every field the codec writes (completedAt is ignored: the server rounds it to seconds). */
+/** Equal for every field the codec writes (completedAt uses server precision). */
 function sameFields(a: Task, b: Task): boolean {
   return (
     a.title === b.title &&
     (a.notes ?? '') === (b.notes ?? '') &&
     a.completed === b.completed &&
     (a.due ?? '') === (b.due ?? '') &&
+    a.start === b.start && a.url === b.url &&
+    a.createdAt === b.createdAt && a.modifiedAt === b.modifiedAt &&
+    a.completedAt?.slice(0, 19) === b.completedAt?.slice(0, 19) &&
+    JSON.stringify(a.tags) === JSON.stringify(b.tags) &&
+    JSON.stringify(a.recurrence) === JSON.stringify(b.recurrence) &&
     (a.parentUid ?? '') === (b.parentUid ?? '') &&
     a.sortOrder === b.sortOrder
   );

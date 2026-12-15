@@ -56,7 +56,8 @@ describe('parseTodo (synthetic Nextcloud-shaped fixtures)', () => {
     const { task } = parseTodo(fixture('03-due-tz-priority-notes-alarm.ics'))!;
     expect(task.notes).toBe('Use the blue folder.\nReceipt is in the drawer.');
     expect(task.due).toBe('2026-12-18T16:00:00.000Z'); // 17:00 CET
-    expect(task.tags).toEqual([]);
+    expect(task.tags).toEqual(['Home', 'Bills']);
+    expect(task.start).toBe('2026-12-16T08:00:00.000Z');
     expect(task).not.toHaveProperty('priority');
   });
 
