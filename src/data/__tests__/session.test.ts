@@ -1,9 +1,10 @@
-import { accountFetch, sessionAction } from '../session';
+import { type SessionAction, accountFetch, sessionAction } from '../session';
 import { AuthError, HttpError, OfflineError } from '../errors';
 
 it('requires sign-in only for an expired account', () => {
   for (const error of [new AuthError(), new HttpError('', 401)]) {
-    expect(sessionAction(error)).toBe('sign-in');
+    const action: SessionAction = sessionAction(error);
+    expect(action).toBe('sign-in');
   }
   for (const error of [new OfflineError(), new HttpError('', 403), new Error('401')]) {
     expect(sessionAction(error)).toBe('continue');

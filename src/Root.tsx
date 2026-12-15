@@ -1,6 +1,6 @@
 import { Host, NavigationDestination, NavigationStack } from '@expo/ui/swift-ui';
 import { ExpiredSession } from './features/auth/ExpiredSession';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { authHeader, redact, type NextcloudAccount } from './data/account';
 import { type CalDavCollections, createCalDav, type TodoStore } from './data/caldav';
@@ -16,23 +16,29 @@ import { LoginScreen } from './features/auth/LoginScreen';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
 import { LoadingState } from './ui/components/States';
 
-type Session = { kind: 'nextcloud'; account: NextcloudAccount } | { kind: 'demo' }
+type Session = { kind: 'nextcloud'; generation: number; account: NextcloudAccount } | { kind: 'demo' }
   | { kind: 'expired'; server: string };
 
 /** Signed out -> Login Flow v2 (or demo); signed in -> lists -> (task list | Deck board). */
 export function Root() {
+  const generation = useRef(0);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
+
+  const startSession = useCallback((account: NextcloudAccount) => {
+    // A fresh object also scopes expire's identity check to this sign-in.
+    setSession({ kind: 'nextcloud', generation: ++generation.current, account: { ...account } });
+  }, []);
 
   useEffect(() => {
     loadStoredAccount()
-      .then((account) => setSession(account ? { kind: 'nextcloud', account } : null))
+      .then((account) => account ? startSession(account) : setSession(null))
       .catch(() => setSession(null));
-  }, []);
+  }, [startSession]);
 
   const signIn = useCallback(async (account: NextcloudAccount) => {
     await storeAccount(account);
-    setSession({ kind: 'nextcloud', account });
-  }, []);
+    startSession(account);
+  }, [startSession]);
 
   const expire = useCallback((account: NextcloudAccount) => {
     setSession(current => current?.kind === 'nextcloud' && current.account === account
@@ -60,7 +66,7 @@ export function Root() {
       ) : session.kind === 'demo' ? (
         <Demo onLeave={signOut} />
       ) : (
-        <Nextcloud onExpired={expire} account={session.account} onSignOut={signOut} />
+        <Nextcloud key={session.generation} onExpired={expire} account={session.account} onSignOut={signOut} />
       )}
     </Host>
   );

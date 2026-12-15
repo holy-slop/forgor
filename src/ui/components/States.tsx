@@ -26,9 +26,9 @@ export function EmptyState({ symbol, title, message, action, color = DEFAULT_LIS
   );
 }
 
-type RetryProps = Accent & { onRetry: () => void };
+type RetryProps = Accent & { testID?: string; onRetry: () => void };
 
-function Banner({ message, kind, onRetry, onDismiss, color = DEFAULT_LIST_COLOR }: RetryProps & {
+function Banner({ message, kind, testID = kind, onRetry, onDismiss, color = DEFAULT_LIST_COLOR }: RetryProps & {
   message: string;
   kind: 'error' | 'offline';
   onDismiss?: () => void;
@@ -36,10 +36,10 @@ function Banner({ message, kind, onRetry, onDismiss, color = DEFAULT_LIST_COLOR 
   return (
     <HStack spacing={12} modifiers={[...rowChrome(10), tint(color), buttonStyle('borderless')]}>
       <Text>{message}</Text>
-      <Button label="Retry" testID={kind + '-retry'} onPress={onRetry}
+      <Button label="Retry" testID={testID + '-retry'} onPress={onRetry}
         modifiers={[accessibilityLabel(kind === 'offline' ? 'Retry connection' : 'Retry failed action')]} />
       {onDismiss && (
-        <Button label="Dismiss" testID="error-dismiss" onPress={onDismiss}
+        <Button label="Dismiss" testID={testID + '-dismiss'} onPress={onDismiss}
           modifiers={[accessibilityLabel('Dismiss message')]} />
       )}
     </HStack>

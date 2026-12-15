@@ -1,7 +1,9 @@
 import type { NextcloudAccount } from './account';
 import { AuthError, toAppError } from './errors';
 
-export function sessionAction(error: unknown) {
+export type SessionAction = 'sign-in' | 'continue';
+
+export function sessionAction(error: unknown): SessionAction {
   return toAppError(error) instanceof AuthError ? 'sign-in' : 'continue';
 }
 

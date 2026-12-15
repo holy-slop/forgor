@@ -8,7 +8,7 @@ import { DEMO_LIST, DEMO_LISTS, demoTasks, seedExtras } from './sampleTasks';
  */
 export function createDemoStore(now = new Date()): MemoryTodoStore {
   const store = new MemoryTodoStore(DEMO_LIST.url, DEMO_LISTS.slice(1).map(l => l.url));
-  for (const task of demoTasks(now)) store.seed(task.uid, createTodoIcs(task, now));
+  for (const task of demoTasks(now)) store.seed(task.uid, createTodoIcs(task, task.completedAt ? new Date(task.completedAt) : now));
   seedExtras(now, store.seed.bind(store));
   return store;
 }

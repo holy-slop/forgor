@@ -67,15 +67,17 @@ export const DEMO_LISTS: TaskListInfo[] = [DEMO_LIST, GROCERIES, WORK, HOME];
 export function seedExtras(now: Date, seed: (name: string, ics: string, listUrl: string) => void) {
   const local = (days: number, hour = 12) =>
     new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, hour);
-  const utc = (date: Date) => date.toISOString().replace(/[-:]/g, '').replace('.000', '');
+  const utc = (date: Date) => date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
   const date = (days: number) => isoDate(local(days)).replace(/-/g, '');
   const stamp = utc(now);
+  const created = utc(local(-3));
   let order = 0;
   function add(list: TaskListInfo, id: string, title: string, ...fields: string[]) {
     const uid = 'demo-' + id;
     seed(uid, [
       'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Forgor//Demo//EN', 'BEGIN:VTODO',
-      'UID:' + uid, 'DTSTAMP:' + stamp, 'SUMMARY:' + title,
+      'UID:' + uid, 'SUMMARY:' + title,
+      'CREATED:' + created, 'LAST-MODIFIED:' + stamp, 'DTSTAMP:' + stamp,
       'X-APPLE-SORT-ORDER:' + (++order * SORT_ORDER_STEP),
       ...fields, 'END:VTODO', 'END:VCALENDAR', '',
     ].join('\r\n'), list.url);

@@ -1,4 +1,5 @@
-import { applyFlatMove, flattenVisible, parseTodo } from '../../../model';
+import { type Task, createTodoIcs, SORT_ORDER_STEP, applyFlatMove, flattenVisible, parseTodo } from '../../../model';
+import { demoTasks } from '../sampleTasks';
 import { TaskListController } from '../../taskListController';
 import { createDemoStore, DEMO_LIST, DEMO_LISTS, DEMO_TASKS } from '..';
 
@@ -97,5 +98,53 @@ it('seeds four distinct calendars across a local year boundary', async () => {
   for (const hour of [9, 14, 19]) {
     const utc = new Date(2027, 0, 1, hour).toISOString().replace(/[-:]/g, '').replace('.000', '');
     expect(groceries + work).toContain('DUE:' + utc);
+  }
+});
+
+it('round-trips every seeded task through the VTODO codec', async () => {
+  const now = new Date(2026, 11, 15, 12);
+  const timed = (hour: number) => new Date(2026, 11, 15, hour).toISOString();
+  const store = createDemoStore(now);
+  const resources = (await Promise.all(DEMO_LISTS.map(list => store.listTodos(list.url)))).flat();
+  const expected = [
+    ...demoTasks(now),
+    ...[
+      { uid: 'demo-pears', title: 'Pears', due: '2026-12-15' },
+      { uid: 'demo-basil', title: 'Fresh basil', due: timed(19) },
+      { uid: 'demo-pasta', title: 'Spaghetti', completed: true },
+      { uid: 'demo-launch', title: 'Prepare launch', due: timed(14), notes: 'Share **draft** with the team' },
+      { uid: 'demo-slides', title: 'Review slides', due: timed(9), parentUid: 'demo-launch' },
+      { uid: 'demo-copy', title: 'Proofread announcement', due: '2026-12-14', parentUid: 'demo-launch' },
+      { uid: 'demo-expenses', title: 'Submit expenses', due: '2026-12-13' },
+      { uid: 'demo-plants', title: 'Water plants', due: '2026-12-15' },
+      { uid: 'demo-filter', title: 'Replace water filter', due: '2026-12-20' },
+      { uid: 'demo-lunch', title: 'Pack lunch', due: '2026-12-15' },
+    ].map((task, i) => ({ completed: false, sortOrder: (i + 1) * SORT_ORDER_STEP, ...task })),
+  ];
+  const parsed = resources.map(({ ics }) => parseTodo(ics)!.task);
+  const fields = ({ uid, title, due, completed, parentUid, sortOrder, notes }: Omit<Task, 'tags'>) =>
+    ({ uid, title, due, completed, parentUid, sortOrder, notes });
+  expect(parsed.map(fields)).toEqual(expected.map(fields));
+  for (const task of parsed) {
+    expect(parseTodo(createTodoIcs(task, now))!.task).toEqual(task);
+  }
+  // Extend parsed assertions to tags, URL and recurrence when D1 lands.
+  const lines = resources.flatMap(({ ics }) => ics.split('\r\n'));
+  expect(lines).toEqual(expect.arrayContaining([
+    'CATEGORIES:produce,snacks', 'URL:https://example.org/launch', 'RRULE:FREQ=WEEKLY',
+    'RRULE:FREQ=MONTHLY', 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR',
+  ]));
+});
+
+it('timestamps every demo VTODO in UTC at whole-second precision', async () => {
+  const store = createDemoStore(new Date('2026-12-15T12:00:00.123Z'));
+  for (const list of DEMO_LISTS) {
+    for (const { ics } of await store.listTodos(list.url)) {
+      const created = /^CREATED:(\d{8}T\d{6}Z)$/m.exec(ics)?.[1];
+      const modified = /^LAST-MODIFIED:(\d{8}T\d{6}Z)$/m.exec(ics)?.[1];
+      expect(created).toBeDefined();
+      expect(modified).toBeDefined();
+      expect(created! <= modified! && modified! <= '20261215T120000Z').toBe(true);
+    }
   }
 });
