@@ -1,4 +1,4 @@
-import { Host, NavigationDestination, NavigationStack, ProgressView } from '@expo/ui/swift-ui';
+import { Host, NavigationDestination, NavigationStack } from '@expo/ui/swift-ui';
 import { ExpiredSession } from './features/auth/ExpiredSession';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -14,6 +14,7 @@ import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeData } from './features/home/HomeScreen';
 import { LoginScreen } from './features/auth/LoginScreen';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
+import { LoadingState } from './ui/components/States';
 
 type Session = { kind: 'nextcloud'; account: NextcloudAccount } | { kind: 'demo' }
   | { kind: 'expired'; server: string };
@@ -51,7 +52,7 @@ export function Root() {
   return (
     <Host style={{ flex: 1 }}>
       {session === undefined ? (
-        <ProgressView />
+        <LoadingState />
       ) : session?.kind === 'expired' ? (
         <ExpiredSession server={session.server} onSignedIn={signIn} onDemo={() => setSession({ kind: 'demo' })} />
       ) : session === null ? (
