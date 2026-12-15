@@ -5,7 +5,7 @@ appId: dev.spike.remindersui
     stopApp: true
 - extendedWaitUntil:
     visible:
-      id: "title-trip"
+      text: "Plan weekend trip"
     timeout: 30000
 - takeScreenshot: 01a-nested-expanded
 - tapOn:

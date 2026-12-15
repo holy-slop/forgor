@@ -6,14 +6,14 @@ appId: dev.spike.remindersui
     stopApp: true
 - extendedWaitUntil:
     visible:
-      id: "title-trip"
+      text: "Plan weekend trip"
     timeout: 30000
 - tapOn:
-    id: "title-groceries-coffee"
+    text: "Coffee beans"
     optional: true
 - waitForAnimationToEnd:
     timeout: 2000
-- takeScreenshot: 04a-editing-keyboard-toolbar
+- takeScreenshot: 04a-editing
 - inputText: " (whole)"
 - takeScreenshot: 04b-typed
 - pressKey: Enter
@@ -32,11 +32,11 @@ appId: dev.spike.remindersui
 - takeScreenshot: 04e-empty-return-deleted
 # Blur with an empty title deletes the task.
 - tapOn:
-    id: "title-trip-pack"
+    text: "Pack bags"
     optional: true
 - eraseText: 30
 - tapOn:
-    id: "title-trip"
+    text: "Plan weekend trip"
     optional: true
 - waitForAnimationToEnd:
     timeout: 2000

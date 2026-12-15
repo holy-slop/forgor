@@ -5,18 +5,18 @@ appId: dev.spike.remindersui
     stopApp: true
 - extendedWaitUntil:
     visible:
-      id: "title-trip"
+      text: "Plan weekend trip"
     timeout: 30000
 # Partial swipe from the trailing edge: reveals Delete.
 - swipe:
     from:
-      id: "title-passport"
+      text: "Renew passport"
     direction: LEFT
     duration: 1500
     optional: true
 - takeScreenshot: 03a-trailing-revealed
 - tapOn:
-    id: "title-trip"
+    text: "Plan weekend trip"
     optional: true
 - waitForAnimationToEnd:
     timeout: 2000
@@ -32,7 +32,7 @@ appId: dev.spike.remindersui
 # Partial swipe from the leading edge: Complete + Flag.
 - swipe:
     from:
-      id: "title-groceries-milk"
+      text: "Milk"
     direction: RIGHT
     duration: 1500
     optional: true

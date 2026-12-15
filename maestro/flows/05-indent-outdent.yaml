@@ -8,7 +8,7 @@ appId: dev.spike.remindersui
     stopApp: true
 - extendedWaitUntil:
     visible:
-      id: "title-trip"
+      text: "Plan weekend trip"
     timeout: 30000
 - tapOn:
     id: "more-menu"
@@ -19,7 +19,7 @@ appId: dev.spike.remindersui
 - waitForAnimationToEnd:
     timeout: 2000
 - longPressOn:
-    id: "title-groceries-coffee"
+    text: "Coffee beans"
     optional: true
 - waitForAnimationToEnd:
     timeout: 2000
@@ -31,7 +31,7 @@ appId: dev.spike.remindersui
     timeout: 2000
 - takeScreenshot: 05b-indented-via-context-menu
 - longPressOn:
-    id: "title-groceries-coffee"
+    text: "Coffee beans"
     optional: true
 - waitForAnimationToEnd:
     timeout: 2000
@@ -42,7 +42,7 @@ appId: dev.spike.remindersui
     timeout: 2000
 - takeScreenshot: 05c-outdented-via-context-menu
 - longPressOn:
-    id: "title-groceries-coffee"
+    text: "Coffee beans"
     optional: true
 - waitForAnimationToEnd:
     timeout: 2000

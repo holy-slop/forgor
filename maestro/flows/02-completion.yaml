@@ -5,7 +5,7 @@ appId: dev.spike.remindersui
     stopApp: true
 - extendedWaitUntil:
     visible:
-      id: "title-trip"
+      text: "Plan weekend trip"
     timeout: 30000
 - tapOn:
     id: "check-dentist"
@@ -13,7 +13,7 @@ appId: dev.spike.remindersui
 - takeScreenshot: 02a-just-completed-lingers
 - extendedWaitUntil:
     notVisible:
-      id: "title-dentist"
+      text: "Call the dentist"
     timeout: 5000
     optional: true
 - takeScreenshot: 02b-hidden-after-delay
