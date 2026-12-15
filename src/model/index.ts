@@ -4,3 +4,4 @@ export * from './flatten';
 export * from './reducer';
 export * from './vtodo';
 export * from './due';
+export * from './queries';

@@ -39,6 +39,29 @@ app, so avoid renumbering when a gap exists).
 | `flattenVisible(tasks, { collapsed, showCompleted })` → `VisibleRow[]` | Pre-order walk in sibling order. Children of a uid in `collapsed` are omitted (the collapsed row itself is shown with `isCollapsed: true`). When `showCompleted` is false, a completed task **and its whole subtree** are omitted. `hasChildren` reflects children that would be visible under the current `showCompleted` setting (ignoring collapse). `depth` 0 = top level. |
 | `applyFlatMove(tasks, rows, sourceIndex, destination, mode)` → `TaskMap` | Maps a SwiftUI `List.onMove` on the flattened rows to a tree operation. `rows` are the rows the user saw; `destination` follows SwiftUI semantics (index **before** removal, may equal `rows.length`). The moved block is the source row **plus its visible descendants** (the rows after it with greater depth). Compute `above` = last row before the drop point that is not part of the moved block, `below` = first row at/after the drop point that is not part of the moved block. **`mode: 'sameParent'`**: only reorder among the source's siblings: target index = number of source siblings (excluding source) that appear before the drop point; result via `moveWithinParent`. **`mode: 'reparent'`**: if no `above` → top level, index 0. Else if `below` exists and `below.depth > above.depth` → becomes **first child of `above`**. Else → sibling of `above`, placed immediately after `above` (parent = `above.task.parentUid`). Cycle-safe via `reparent`. A no-op drop (destination === sourceIndex or sourceIndex+1 in sameParent with no change) returns the same map. |
 
+## `queries.ts` (smart lists, search, tags)
+
+Pure functions over `ListTask { listUrl, task }` items from many lists. No clock, no implicit zone:
+`QueryContext { now, timeZone? }` (default `deviceTimeZone`; tests use `fixedOffsetTimeZone` /
+`ianaTimeZone`). Input order is significant: list groups appear in order of their first task and ties
+keep input order (the account store passes lists in display order, each in tree pre-order).
+Every result has `count` = number of items; home tiles use `homeCounts`, which calls the same functions.
+Items are `TaskItem` (`key = taskKey(listUrl, uid)`, UIDs are unique only per list) or, in Today and
+Scheduled only, `DeckItem` (`kind: 'deck'`, the caller's `DueItem` as `card`, `key = deck:<cardId>`).
+
+| Function | Semantics |
+|---|---|
+| `dueInfo(due, ctx)` | All-day `YYYY-MM-DD` names a day, overdue from the next day on. Timed (ISO instant): local day and minutes in the zone, overdue once `instant <= now`. Unparseable → `undefined`. |
+| `deckDueInfo(due, ctx)` | Like a timed due, except a local time of exactly 23:59 (any seconds) counts as all-day on that day (doc D.3). |
+| `todayList(tasks, cards, ctx)` | Open tasks / open cards (`done === null`) whose local day ≤ today. Groups in this order, empty ones omitted: `overdue` (earlier days), `allDay`, `morning` (< 12:00), `afternoon` (12:00–16:59), `tonight` (≥ 17:00). A timed item earlier today stays in its part of the day with `due.overdue = true`. Sorted by day, all-day before timed, then time. |
+| `scheduledList(tasks, cards, ctx)` | All open dated items: one `overdue` group (days before today), then one group per day ascending (`kind` `today` / `tomorrow` / `day`, `day` = YYYY-MM-DD). Same sort. |
+| `allList(tasks)` | Open tasks by list, each list as `flattenVisible(…, { showCompleted: false })` shows it (completed subtrees hidden, `depth`, `hasChildren`). Lists without open tasks are omitted. |
+| `completedList(tasks, ctx, 'date' \| 'list')` | Completed tasks, newest `completedAt` first (missing last). `'date'`: one group per local completion day, newest day first, then `undated`. `'list'`: one group per list. |
+| `evaluateSmartList(filter, tasks, ctx)` | `SmartListFilter` (same shape as `SmartListDefinition['filter']`). All criteria must hold; missing criteria and **empty** tag/list selections impose nothing. Tags `any`/`all`, case-insensitive. Date: `today` (local day = today), `overdue` (open and overdue), `scheduled` (has a due), `hasTime` (timed), `range` (local day within both dates, inclusive). Reminders only. Grouped by list, flat (`depth` 0). |
+| `tagIndex(tasks)` | Every tag on any task, identity case-insensitive (first spelling wins), `count` = open tasks carrying it (0 if only on completed ones), sorted by `foldText`. |
+| `searchTasks(tasks, query)` | Words of `foldText(query)` must all match (AND) in title, notes, URL or a tag; a word starting with `#` matches tags only. `{ open, completed }`, each in input order. Empty query → nothing. |
+| `foldText(text)` | Lower case, NFD diacritics removed, plus ß→ss, æ→ae, œ→oe, ø→o, ł→l, đ/ð→d, þ→th, ı→i. |
+
 ## `reducer.ts`
 
 `State = { tasks: TaskMap; collapsed: ReadonlySet<string>; showCompleted: boolean; editingUid?: string }`.
