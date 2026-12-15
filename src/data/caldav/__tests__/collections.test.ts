@@ -1,6 +1,8 @@
 import type { DAVCalendar } from 'tsdav';
 
-import { taskListInfoOf } from '../collections';
+import { MemoryListCollections } from '../../demo/collections';
+import { CalDavClient } from '../client';
+import { taskListInfoOf, CalDavCollections, listSlug } from '../collections';
 
 const HOME = 'https://cloud.test/remote.php/dav/calendars/u/';
 
@@ -48,4 +50,85 @@ describe('taskListInfoOf', () => {
 it('normalizes calendar RGB and drops alpha', () => {
   const cal = calendar(HOME, 'List');
   expect(taskListInfoOf({ ...cal, calendarColor: '#abcdef80' }).color).toBe('#ABCDEF');
+});
+
+// Sanitized Sabre response shapes from B.0 and E.1/E.7.
+const multi = (rows: string) => `<d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav"
+ xmlns:cs="http://calendarserver.org/ns/" xmlns:f="http://oskar.global/ns/forgor">${rows}</d:multistatus>`;
+const stat = (props: string, code = 200) =>
+  `<d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 ${code} Result</d:status></d:propstat>`;
+const row = (slug: string, privilege = '') => `<d:response><d:href>${HOME}${slug}/</d:href>${stat(`
+ <d:resourcetype><d:collection/><cal:calendar/></d:resourcetype>
+ <d:displayname><![CDATA[A & B]]></d:displayname>
+ <cal:supported-calendar-component-set><cal:comp name="VEVENT"/><cal:comp name="VTODO"/></cal:supported-calendar-component-set>
+ <x:calendar-color xmlns:x="http://apple.com/ns/ical/">#ff9500CC</x:calendar-color>
+ <x:calendar-order xmlns:x="http://apple.com/ns/ical/">7</x:calendar-order>
+ <cs:getctag>sync/98</cs:getctag><d:current-user-privilege-set><d:privilege>${privilege}</d:privilege></d:current-user-privilege-set>
+`)}${stat('<f:list-icon>star</f:list-icon>', privilege ? 200 : 404)}</d:response>`;
+const client = new CalDavClient({ server: new URL(HOME).origin, loginName: 'u', appPassword: 'fake' });
+client.homeUrl = async () => HOME;
+const lists = new CalDavCollections(client);
+const original = global.fetch;
+const send = jest.fn();
+beforeEach(() => { global.fetch = send.mockReset(); });
+afterEach(() => { global.fetch = original; });
+const reply = (body: string, status = 207) => new Response(body || null, { status });
+
+it('discovers active task calendars and privileges in one request', async () => {
+  send.mockResolvedValue(reply(multi(row('shared') + row('tasks', '<d:write-content/>') +
+    row('app-generated--deck') + row('events').replace('VTODO', 'VEVENT') +
+    row('trash').replace('cal:calendar', 'd:deleted-calendar'))));
+  const result = await lists.listTaskLists();
+  expect(result).toHaveLength(2);
+  expect(result[0].readOnly).toBe(true);
+  expect(result[0].icon).toBeUndefined();
+  expect(result[1]).toMatchObject({ displayName: 'A & B', readOnly: false, icon: 'star',
+    color: '#FF9500', order: 7, ctag: 'sync/98' });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][1].headers).toMatchObject({ Depth: '1', authorization: client.authorization });
+  expect(send.mock.calls[0][1].body).toContain('f:list-icon');
+});
+
+it('creates after the last order with escaped text and unique safe slugs', async () => {
+  expect(listSlug('☀')).toMatch(/^list-[a-z0-9]+$/);
+  expect(listSlug('Same')).not.toBe(listSlug('Same'));
+  send.mockResolvedValueOnce(reply(multi(row('old')))).mockResolvedValueOnce(reply('', 201))
+    .mockImplementation(() => reply(multi(row(send.mock.calls[1][0].slice(HOME.length, -1), '<d:write/>'))));
+  const list = await lists.createList({ displayName: 'A & <B>', color: '#abcdef', icon: 'star' });
+  expect(list.url.slice(HOME.length)).toMatch(/^a-b-[a-z0-9]+\/$/);
+  const { body, method } = send.mock.calls[1][1];
+  expect(method).toBe('MKCALENDAR');
+  for (const value of ['A &amp; &lt;B&gt;', '#ABCDEFFF', 'name="VTODO"', '>8<', '>star<']) expect(body).toContain(value);
+});
+
+it('patches only given fields, checks every status, and deletes normally', async () => {
+  const url = HOME + 'tasks/';
+  send.mockResolvedValueOnce(reply(multi('<d:response>' + stat('<d:displayname/>') +
+    stat('<f:list-icon/>', 403) + '</d:response>'))).mockResolvedValueOnce(reply('', 204));
+  await expect(lists.updateList(url, { displayName: 'new', icon: undefined })).rejects.toMatchObject({status:403});
+  const patch = send.mock.calls[0][1];
+  expect(patch.method).toBe('PROPPATCH');
+  expect(patch.body).toContain('<d:remove><d:prop><f:list-icon/>');
+  expect(patch.body).not.toContain('calendar-color');
+  await lists.deleteList(url);
+  expect(send.mock.calls[1][1]).toMatchObject({ method: 'DELETE', headers: client.headers });
+  expect(JSON.stringify(send.mock.calls[1])).not.toContain('No-Trashbin');
+});
+
+it('rejects unsafe targets and maps authentication errors', async () => {
+  await expect(lists.deleteList(HOME + '../')).rejects.toThrow();
+  expect(send).not.toHaveBeenCalled();
+  send.mockResolvedValue(reply('', 401));
+  await expect(lists.listTaskLists()).rejects.toMatchObject({ name: 'AuthError' });
+});
+
+it('keeps demo lists isolated, sortable and editable', async () => {
+  const demo = new MemoryListCollections([{url: HOME, displayName:'Shared', readOnly:true, order:3}]);
+  const list = await demo.createList({displayName:'New', icon:'star', color:'#abcdef'});
+  expect(list).toMatchObject({order:4, color:'#ABCDEF'});
+  await demo.updateList(list.url, {order:0, displayName:'First', icon:undefined});
+  expect((await demo.listTaskLists())[0]).toMatchObject({displayName:'First', icon:undefined});
+  await expect(demo.deleteList(HOME)).rejects.toMatchObject({status:403});
+  await demo.deleteList(list.url);
+  expect(await demo.listTaskLists()).toHaveLength(1);
 });

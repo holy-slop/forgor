@@ -5,3 +5,4 @@
  */
 export * from './sampleTasks';
 export * from './store';
+export * from './collections';
