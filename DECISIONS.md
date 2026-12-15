@@ -179,4 +179,104 @@ a pre-fix, so **no fix was needed before Spike 2**. Logged for later:
 
 ### Fresh CI run `49607233337`
 
-_Pending — results are added below when the run finishes._
+Cancelled before it finished, when GitHub Actions was switched off (see "CI moves to Expo
+Workflows" below). The review relies on run `49594903811` and on the screenshots of `3e4459c`.
+
+## Spike 2 decisions (2026-12-15)
+
+### Libraries
+
+- **CalDAV: tsdav** (discovery, `PROPFIND`/`REPORT`, `MKCALENDAR`). Writes use plain `fetch`, so
+  `If-Match`/`If-None-Match` and `412` handling are explicit and the request body is exactly the
+  ICS the codec produced.
+- **Not ts-caldav.** Its `updateItem` rebuilds the whole ICS from its own model, which drops
+  unknown properties. It also pulls in `uuid`, `crypto` and `new URL` polyfills.
+- **iCalendar: ical.js.** It parses into a component tree that keeps unknown properties and
+  parameters, so the codec can change only the properties that changed.
+- **Deck: plain `fetch`** against the Deck REST API v1.0. Read-only.
+- **Login: Login Flow v2** with `expo-web-browser` (`openBrowserAsync`, an in-app Safari view).
+  The app polls while the sheet is open and closes it when access is granted. Cancelling the sheet
+  stops the polling. There is no password field anywhere in the app.
+- **Secrets: `expo-secure-store`**, key `nextcloud.account.v1`, accessibility
+  `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`. It is not in backups and not on other devices. Signing
+  out revokes the app password on the server, then deletes the key.
+
+### Data layer
+
+- **Mapping rules live in the codec (`src/model/vtodo.ts`), not in the model.** These are the
+  item 6 rules above:
+  - completion writes and removes the same trio as the web app;
+  - the parent is the first `RELATED-TO` with `RELTYPE=PARENT` or no `RELTYPE`, and other links
+    are kept;
+  - a missing `X-APPLE-SORT-ORDER` reads as the web's default (seconds from 2001-01-01 to
+    `CREATED`);
+  - only changed properties are rewritten, plus `LAST-MODIFIED` and `DTSTAMP`.
+- **Write guard.** The client writes only below `<calendar-home>/spike-test/`. Any other URL
+  throws `WriteNotAllowedError` before a request is made, and so does a write without an ETag.
+  Other lists open read-only in the UI.
+- **Sync: one sequential worker.** Create is `PUT If-None-Match: *`, update is `PUT If-Match`,
+  delete is `DELETE If-Match`. Parents go before children, then deletes.
+- **Conflicts.** On `412` the client refetches the task, shows the server version, and tells the
+  user. There is no merge: the last server state wins locally, which is the web's behaviour too.
+- **Blank tasks are never sent.** A row created with Return reaches the server only once it has a
+  title, so Return no longer costs a PUT plus a DELETE.
+- **Completing a recurring task is refused** with a notice. The web completes one occurrence, by
+  creating a `RECURRENCE-ID` exception and advancing `DUE`. Doing that right is out of scope for
+  this spike.
+- **Platform code lives in `src/platform/`**, not `src/app/`, which AGENTS.md reserves for
+  Expo Router. The spike keeps the `NavigationStack` from Spike 1 and does not add Expo Router.
+- **Android keeps the Spike 1 mock screen** (`Root.android.tsx`). Android is out of scope for v1.
+- **Node scripts (`tsx`)** run the same data layer against the real server: login, setup,
+  fixtures and integration. Their credentials live in `~/.config/nc-tasks-spike/` with mode
+  `0600`, outside the repo.
+
+### CI moves to Expo Workflows + Expo Simulators
+
+The account moved to the Expo Starter plan, which includes Expo Simulators.
+
+- **GitHub Actions is off.**
+  - `.github/` is deleted, and the remaining workflow is disabled on GitHub
+    (`disabled_manually`).
+  - The repo-wide switch (Settings → Actions → "Disable actions") needs a repo admin. The CLI
+    token got `403`. Branch `android-universal` still holds `android-emulator.yml` until that
+    switch is flipped.
+- **`.eas/workflows/checks.yml`:** jest, tsc and lint on every push, on a Linux worker.
+- **`.eas/workflows/e2e-ios.yml`:**
+  - runs `e2e/demo-smoke.sh` on an Expo Simulators iOS session, on pushes and PRs to `main`, or
+    by hand with `eas workflow:run`;
+  - reuses the native build while the fingerprint is unchanged and `repack`s the current JS
+    into it;
+  - always stops the session (`trap … EXIT`, max 20 min, idle 5 min);
+  - uploads the screenshots as workflow artifacts.
+- **`eas.json` `preview` profile = iOS Simulator build.** It needs no Apple credentials, and the
+  same build opens in a browser from expo.dev (Expo Simulators). A build for the physical iPhone
+  would need an Apple Developer account and device registration. For now, the iPhone uses Expo
+  Go.
+- **No EAS Update yet.** Updates need `expo-updates` in a build. Expo Go is not an update target
+  in the current docs. Add it once a device build exists.
+- **CI never sees Nextcloud credentials.**
+  - The E2E test runs against a **demo mode** ("Try with sample data" on the sign-in screen): an
+    in-memory store that implements the same `TodoStore` interface, with ETags and `412` like
+    the server, seeded through the real codec.
+  - Its screenshots therefore hold no server URL and no personal data, which matters in a public
+    repo.
+  - The real-server checks stay local: `npm run nc:integration` plus the manual check on the
+    phone.
+- **agent-device is pinned (`0.22.4`).** The script drives the app with
+  `eas simulator:exec agent-device …` and uses button IDs (`check-<uid>`) and accessibility
+  labels. `Text` testIDs do not reach the iOS accessibility tree.
+
+### Found by running the demo on Expo Simulators (fixed)
+
+The cloud simulator runs in US Pacific time and at a different tap precision than a finger. That
+surfaced these bugs:
+
+- **All-day due dates showed one day early west of UTC.** `new Date("2026-12-16")` is UTC
+  midnight. Fixed in `src/model/due.ts` and tested in three time zones.
+- **Every due date was red.** Now a due date is red only when overdue, and timed due dates show
+  the time.
+- **"New Reminder" reacted only on its label**, not on the whole row. This is how a borderless
+  SwiftUI button behaves. The row is now full width.
+- **VoiceOver read the completion button as "Circle"** and the chevron as "Forward". They now
+  read "Complete “…”" and "Hide subtasks of “…”".
+- **The status bar counted a blank draft row as a task.**

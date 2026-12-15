@@ -1,5 +1,12 @@
 import { HStack, Image, List, ProgressView, Section, Text, Toolbar, VStack } from '@expo/ui/swift-ui';
-import { font, foregroundStyle, lineLimit, navigationTitle, refreshable } from '@expo/ui/swift-ui/modifiers';
+import {
+  font,
+  foregroundStyle,
+  lineLimit,
+  listRowSeparator,
+  navigationTitle,
+  refreshable,
+} from '@expo/ui/swift-ui/modifiers';
 import { useCallback, useEffect, useState } from 'react';
 
 import type { NextcloudAccount } from '../data/account';
@@ -41,7 +48,11 @@ export function DeckBoardScreen({ account, board }: { account: NextcloudAccount;
           <Section key={stack.id} title={`${stack.title} (${stack.cards.length})`}>
             {stack.cards.length === 0 ? <Text modifiers={[secondary]}>No cards</Text> : null}
             {stack.cards.map((card) => (
-              <HStack key={card.id} spacing={12} alignment="firstTextBaseline">
+              <HStack
+                key={card.id}
+                spacing={12}
+                alignment="firstTextBaseline"
+                modifiers={[listRowSeparator('hidden')]}>
                 <Image
                   systemName={card.done ? 'checkmark.circle.fill' : 'circle'}
                   size={20}
@@ -50,7 +61,8 @@ export function DeckBoardScreen({ account, board }: { account: NextcloudAccount;
                 <VStack alignment="leading" spacing={2}>
                   <Text>{card.title}</Text>
                   {card.description ? (
-                    <Text modifiers={[font({ size: 15 }), secondary, lineLimit(1)]}>{card.description}</Text>
+                    // Deck descriptions are often several lines (Markdown); cut off only long ones.
+                    <Text modifiers={[font({ size: 15 }), secondary, lineLimit(12)]}>{card.description}</Text>
                   ) : null}
                   {card.duedate || card.labels.length > 0 ? (
                     <Text modifiers={[font({ size: 15 }), secondary]}>

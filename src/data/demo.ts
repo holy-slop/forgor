@@ -7,7 +7,12 @@ import { MemoryTodoStore } from './memoryStore';
  * anywhere and nothing is persisted. CI (Expo Simulators) runs against this, so it needs no
  * Nextcloud credentials and its screenshots hold no personal data.
  */
-export const DEMO_LIST: TaskListInfo = { url: 'memory://demo/tasks/', displayName: 'Demo', writable: true };
+export const DEMO_LIST: TaskListInfo = {
+  url: 'memory://demo/tasks/',
+  displayName: 'Demo',
+  color: '#FF9500',
+  writable: true,
+};
 
 /** Stable uids so UI tests can address rows by testID (check-<uid>, title-<uid>). */
 export const DEMO_TASKS = {

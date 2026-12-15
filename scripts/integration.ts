@@ -1,12 +1,12 @@
 /**
  * Manual integration run against the real "Spike Test" list (never any other list):
- * create -> edit -> indent -> complete -> conflict (412) -> delete, each checked with a fresh
+ * create -> reorder -> edit -> indent -> complete -> conflict (412) -> delete, each checked with a fresh
  * REPORT through a second, independent controller. Uses the same TaskListController + codec as the
  * app. Every task it creates is titled "[it <run id>] ..." and is deleted at the end (also on failure).
  *
  *   npm run nc:integration
  */
-import { parseTodo, type Task } from '../src/model';
+import { applyFlatMove, childrenOf, flattenVisible, parseTodo, type Task } from '../src/model';
 import { changedNames } from '../src/model/__tests__/icsDiff';
 import { redact } from '../src/data/account';
 import { NextcloudCalDav } from '../src/data/caldav';
@@ -55,6 +55,28 @@ async function main() {
   check('create: both are top level', !f.tasks[parentUid]?.parentUid && !f.tasks[childUid]?.parentUid);
   const etagEvents = events.filter((e) => e.includes('no ETag')).length;
   check('create: PUT responses carried an ETag', etagEvents === 0, `${etagEvents} refetches`);
+
+  // 1b. reorder like the list's onMove: add a third task, drag it above the parent
+  app.dispatch({ type: 'addAtEnd' });
+  const thirdUid = app.getSnapshot().ui.editingUid!;
+  app.dispatch({ type: 'blurEdit', uid: thirdUid, title: `${prefix} third` });
+  await app.flush();
+  const ui = app.getSnapshot().ui;
+  const rows = flattenVisible(ui.tasks, { collapsed: ui.collapsed, showCompleted: ui.showCompleted });
+  const from = rows.findIndex((r) => r.uid === thirdUid);
+  const to = rows.findIndex((r) => r.uid === parentUid);
+  app.dispatch({ type: 'setTasks', tasks: applyFlatMove(ui.tasks, rows, from, to, 'sameParent') });
+  await app.flush();
+  f = await fresh(listUrl);
+  const ours = (tasks: Record<string, Task>) =>
+    childrenOf(tasks, undefined)
+      .filter((t) => t.title.startsWith(prefix))
+      .map((t) => t.title.slice(prefix.length + 1));
+  check('reorder: server order is third, parent, child', ours(f.tasks).join(',') === 'third,parent,child', ours(f.tasks).join(','));
+  const thirdRaw = (await dav.getTodo(f.c.serverEntry(thirdUid)!.url))!.ics;
+  check('reorder: X-APPLE-SORT-ORDER written', /^X-APPLE-SORT-ORDER:-?\d+\r?$/m.test(thirdRaw), thirdRaw.match(/^X-APPLE-SORT-ORDER:.*$/m)?.[0] ?? 'missing');
+  app.dispatch({ type: 'delete', uid: thirdUid });
+  await app.flush();
 
   // 2. edit the title: only SUMMARY (+ timestamps) may change in the stored resource
   const before = (await dav.getTodo(f.c.serverEntry(childUid)!.url))!;

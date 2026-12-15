@@ -1,26 +1,33 @@
 import {
   Alert,
   Button,
-  Label,
+  Image,
   List,
   Menu,
   Text,
   Toggle,
   Toolbar,
   ToolbarItem,
+  ZStack,
 } from '@expo/ui/swift-ui';
 import {
+  accessibilityAddTraits,
+  accessibilityLabel,
+  buttonBorderShape,
   buttonStyle,
-  contentShape,
   environment,
   font,
   foregroundStyle,
   frame,
+  listRowSeparator,
   listStyle,
   navigationTitle,
+  onGeometryChange,
+  padding,
   refreshable,
   scrollDismissesKeyboard,
-  shapes,
+  tint,
+  toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
 import {
   useCallback,
@@ -41,11 +48,28 @@ type DropMode = 'sameParent' | 'reparent';
 const keyExtractor = (row: VisibleRow) => row.uid;
 
 /**
- * The Spike 1 Reminders-style list, now backed by a CalDAV task list through
- * TaskListController (load, create, rename, complete, delete, indent/outdent, reorder).
- * Interaction code (Return hand-off, lingering completed rows, drag mapping) is unchanged.
+ * Geometry handler for the heading row: reports whether it has scrolled up past where it rests
+ * (its first reported position, just below the bar).
  */
-export function TaskListScreen({ controller, title }: { controller: TaskListController; title: string }) {
+function headingTracker(onChange: (scrolledAway: boolean) => void) {
+  let restY: number | undefined;
+  return (frame: { y: number; height: number }) => {
+    if (restY === undefined) restY = frame.y;
+    onChange(frame.y + frame.height < restY);
+  };
+}
+
+export function TaskListScreen({
+  controller,
+  title,
+  color,
+}: {
+  controller: TaskListController;
+  title: string;
+  /** The list's colour (CalDAV calendar-color): heading, + button, completed circles. */
+  color?: string;
+}) {
+  const accent = color || ACCENT;
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const state = snap.ui;
   const dispatch = controller.dispatch;
@@ -57,11 +81,25 @@ export function TaskListScreen({ controller, title }: { controller: TaskListCont
     controller.refresh().catch(() => {});
   }, [controller]);
 
+
   // Completed while "show completed" is off: stay visible briefly, like Reminders.
   const [lingering, setLingering] = useState<ReadonlySet<string>>(new Set());
   // After Return, the previous row keeps its (focused) TextField mounted until the new row's
   // field reports focus, so first responder moves field-to-field and the keyboard stays up.
   const [drafts] = useState(() => new Map<string, string>());
+
+  // Leaving the list ends editing: the typed text is kept (a blank row goes), and the list
+  // does not reopen with a row in edit mode (the controller outlives this screen).
+  useEffect(
+    () => () => {
+      const { editingUid, tasks } = controller.getSnapshot().ui;
+      if (!editingUid) return;
+      const draft = drafts.get(editingUid);
+      drafts.delete(editingUid);
+      controller.dispatch({ type: 'blurEdit', uid: editingUid, title: draft ?? tasks[editingUid]?.title ?? '' });
+    },
+    [controller, drafts]
+  );
   const [retiringUid, setRetiringUid] = useState<string | undefined>();
   useEffect(() => {
     if (!retiringUid) return;
@@ -87,6 +125,11 @@ export function TaskListScreen({ controller, title }: { controller: TaskListCont
   );
 
   // Latest state/rows for event handlers, so handlers (and the memoised rows) stay stable.
+  /** Title in the bar once the heading row has scrolled up under it. */
+  const [titleInBar, setTitleInBar] = useState(false);
+  const [onHeadingGeometry] = useState(() => headingTracker(setTitleInBar));
+  /** Row emptied with Backspace, deleted when the row above reports focus. */
+  const removingRef = useRef<string | undefined>(undefined);
   const stateRef = useRef(state);
   const rowsRef = useRef(rows);
   useLayoutEffect(() => {
@@ -100,6 +143,7 @@ export function TaskListScreen({ controller, title }: { controller: TaskListCont
     () => ({
       drafts,
       readOnly,
+      accent,
       toggleCompleted(uid, completed) {
         dispatch({ type: 'setCompleted', uid, completed, nowIso: new Date().toISOString() });
         if (completed && !stateRef.current.showCompleted && controller.getSnapshot().ui.tasks[uid]?.completed) {
@@ -142,9 +186,33 @@ export function TaskListScreen({ controller, title }: { controller: TaskListCont
       },
       focusTitle(uid) {
         setRetiringUid((r) => (r !== undefined && r !== uid ? undefined : r));
+        // A row emptied with Backspace goes once the row above holds the keyboard.
+        const removing = removingRef.current;
+        if (removing && removing !== uid) {
+          removingRef.current = undefined;
+          drafts.delete(removing);
+          dispatch({ type: 'blurEdit', uid: removing, title: '' }); // a blank title deletes the row
+        }
+      },
+      backspaceEmpty(uid) {
+        // Like Reminders: the empty row goes, the cursor moves to the end of the row above.
+        // Same hand-off as Return: this (empty) field stays mounted and focused until the row
+        // above takes focus, so first responder moves directly and the keyboard does not dip.
+        const rows = rowsRef.current;
+        const i = rows.findIndex((r) => r.uid === uid);
+        const previous = i > 0 ? rows[i - 1].uid : undefined;
+        if (!previous) {
+          drafts.delete(uid);
+          dispatch({ type: 'blurEdit', uid, title: '' });
+          return;
+        }
+        removingRef.current = uid;
+        drafts.set(uid, ''); // the retiring timer's fallback deletes it too
+        setRetiringUid(uid);
+        dispatch({ type: 'startEditing', uid: previous });
       },
     }),
-    [dispatch, drafts, readOnly, controller]
+    [dispatch, drafts, readOnly, controller, accent]
   );
 
   const renderRow = useCallback(
@@ -192,55 +260,80 @@ export function TaskListScreen({ controller, title }: { controller: TaskListCont
   const message = snap.error ?? snap.notice;
 
   return (
-    <Toolbar modifiers={[navigationTitle(title)]}>
-      <Alert
-        title={snap.error ? 'Could not sync' : 'Note'}
-        isPresented={message !== undefined}
-        onIsPresentedChange={(shown) => {
-          if (!shown) controller.clearNotice();
-        }}>
-        <Alert.Trigger>
-          <List
-            testID="task-list"
+    // The heading is the list's first row (left-aligned, in view on open, scrolls with the
+    // content), like Reminders. The bar shows the title only once that row has scrolled away.
+    <Toolbar modifiers={[navigationTitle(titleInBar ? title : ''), toolbarTitleDisplayMode('inline')]}>
+      <ZStack alignment="bottomTrailing">
+        <List
+          testID="task-list"
+          modifiers={[
+            listStyle('plain'),
+            scrollDismissesKeyboard('interactively'),
+            environment('editMode', editMode ? 'active' : 'inactive'),
+            refreshable(async () => {
+              await controller.flush();
+              await controller.refresh().catch(() => {});
+            }),
+          ]}>
+          <Text
+            testID="list-heading"
             modifiers={[
-              listStyle('plain'),
-              scrollDismissesKeyboard('interactively'),
-              environment('editMode', editMode ? 'active' : 'inactive'),
-              refreshable(async () => {
-                await controller.flush();
-                await controller.refresh().catch(() => {});
-              }),
+              font({ textStyle: 'largeTitle', weight: 'bold' }),
+              foregroundStyle(accent),
+              listRowSeparator('hidden'),
+              accessibilityAddTraits(['isHeader']),
+              onGeometryChange(onHeadingGeometry),
             ]}>
-            <List.ForEach
-              data={rows}
-              keyExtractor={keyExtractor}
-              estimatedItemSize={30}
-              onMove={readOnly ? undefined : onMove}
-              onDelete={readOnly ? undefined : onDelete}>
-              {renderRow}
-            </List.ForEach>
-            {readOnly ? null : (
-              <Button
-                testID="add-task"
-                onPress={() => dispatch({ type: 'addAtEnd' })}
-                modifiers={[buttonStyle('borderless')]}>
-                {/* Full-width hit area: a borderless button only reacts on its label. */}
-                <Label
-                  title="New Reminder"
-                  systemImage="plus.circle.fill"
-                  modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), contentShape(shapes.rectangle())]}
-                />
-              </Button>
-            )}
-          </List>
-        </Alert.Trigger>
-        <Alert.Message>
-          <Text>{message ?? ''}</Text>
-        </Alert.Message>
-        <Alert.Actions>
-          <Button label="OK" onPress={() => controller.clearNotice()} />
-        </Alert.Actions>
-      </Alert>
+            {title}
+          </Text>
+          <List.ForEach
+            data={rows}
+            keyExtractor={keyExtractor}
+            estimatedItemSize={30}
+            onMove={readOnly ? undefined : onMove}
+            onDelete={readOnly ? undefined : onDelete}>
+            {renderRow}
+          </List.ForEach>
+        </List>
+        <Alert
+          title={snap.error ? 'Could not sync' : 'Note'}
+          isPresented={message !== undefined}
+          onIsPresentedChange={(shown) => {
+            if (!shown) controller.clearNotice();
+          }}>
+          {/* Anchor only. The Alert must not wrap the List: a List nested in it loses the large title. */}
+          <Alert.Trigger>
+            <Text>{''}</Text>
+          </Alert.Trigger>
+          <Alert.Message>
+            <Text>{message ?? ''}</Text>
+          </Alert.Message>
+          <Alert.Actions>
+            <Button label="OK" onPress={() => controller.clearNotice()} />
+          </Alert.Actions>
+        </Alert>
+        {readOnly ? null : (
+          // Reminders' + button: adds an empty row at the end and starts editing it.
+          <Button
+            testID="add-task"
+            onPress={() => {
+              // Hand-off like Return: the row being edited keeps the keyboard until the new
+              // row's field takes it, instead of the keyboard dipping in between.
+              const editing = stateRef.current.editingUid;
+              if (editing) setRetiringUid(editing);
+              dispatch({ type: 'addAtEnd' });
+            }}
+            modifiers={[
+              buttonStyle('glassProminent'),
+              buttonBorderShape('circle'),
+              tint(accent),
+              accessibilityLabel('New Reminder'),
+              padding({ trailing: 20, bottom: 12 }),
+            ]}>
+            <Image systemName="plus" size={24} color="white" modifiers={[frame({ width: 40, height: 40 })]} />
+          </Button>
+        )}
+      </ZStack>
       <Toolbar.Content>
         <ToolbarItem placement="topBarTrailing">
           <Menu label="More" systemImage="ellipsis" testID="more-menu">

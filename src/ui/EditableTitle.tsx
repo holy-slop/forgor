@@ -1,5 +1,5 @@
 import { TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
-import { frame, textFieldStyle } from '@expo/ui/swift-ui/modifiers';
+import { frame, textFieldStyle, textInputAutocapitalization } from '@expo/ui/swift-ui/modifiers';
 import { memo, useRef } from 'react';
 
 export interface EditableTitleProps {
@@ -11,9 +11,23 @@ export interface EditableTitleProps {
   onBlurTitle: (uid: string, title: string) => void;
   /** Called when this field actually became first responder. */
   onFocusTitle: (uid: string) => void;
+  /** Backspace in an empty field (Reminders deletes the row and edits the previous one). */
+  onBackspaceEmpty: (uid: string) => void;
   /** Move the cursor to the end on focus (otherwise CI typing landed after the first character). */
   cursorAtEnd: boolean;
 }
+
+/**
+ * Zero-width space kept in an otherwise empty field:
+ * - an empty vertical-axis field has no first text baseline, so in the baseline-aligned row its
+ *   caret sat one line too low until the first keystroke;
+ * - Backspace in an empty UITextView sends no change event, so "delete the empty row" could not be
+ *   detected. With the placeholder character, that Backspace deletes it, which we can see.
+ * It never leaves this component: every value reported upwards is stripped.
+ * Autocapitalisation is off (product decision), so the character before the caret changes nothing.
+ */
+const ZWSP = '​';
+const clean = (value: string) => value.replace(/[\n​]/g, '');
 
 /**
  * The in-place editor. Mounted (keyed by uid) only for the row being edited, so the
@@ -33,16 +47,18 @@ export const EditableTitle = memo(function EditableTitle({
   onSubmitTitle,
   onBlurTitle,
   onFocusTitle,
+  onBackspaceEmpty,
   cursorAtEnd,
 }: EditableTitleProps) {
-  const text = useNativeState(initialTitle);
+  const text = useNativeState(initialTitle === '' ? ZWSP : initialTitle);
   const submitted = useRef(false);
+  const removed = useRef(false);
   const field = useRef<TextFieldRef>(null);
 
   // `text.value` is the native-side truth; `drafts` is the JS mirror used after unmount.
   const current = () => {
     try {
-      return text.value.replace(/\n/g, '');
+      return clean(text.value);
     } catch {
       return drafts.get(uid) ?? initialTitle;
     }
@@ -55,11 +71,15 @@ export const EditableTitle = memo(function EditableTitle({
       text={text}
       axis="vertical"
       autoFocus
-      placeholder=""
+      // A blank (not empty) placeholder gives the field a text line even when it is truly empty:
+      // for the moment between Backspace removing the zero-width space and the row going away,
+      // the caret stays on its line instead of dropping one.
+      placeholder=" "
       onTextChange={(value) => {
+        if (removed.current) return;
         if (value.includes('\n')) {
-          const title = value.replace(/\n/g, '');
-          text.value = title;
+          const title = clean(value);
+          text.value = title === '' ? ZWSP : title;
           drafts.set(uid, title);
           if (!submitted.current) {
             submitted.current = true;
@@ -68,19 +88,42 @@ export const EditableTitle = memo(function EditableTitle({
           return;
         }
         submitted.current = false;
-        drafts.set(uid, value);
+        const wasEmpty = drafts.get(uid) === '' || (initialTitle === '' && !drafts.has(uid));
+        if (value === '') {
+          if (wasEmpty) {
+            // Only the placeholder character was there: Backspace on an empty row. Put the
+            // placeholder back at once so the caret stays on its line (an empty field drops it
+            // a line) while the screen hands focus to the previous row and removes this one.
+            removed.current = true;
+            text.value = ZWSP;
+            drafts.set(uid, '');
+            onBackspaceEmpty(uid);
+            return;
+          }
+          // The last real character was deleted: put the placeholder back for the next Backspace.
+          text.value = ZWSP;
+        }
+        drafts.set(uid, clean(value));
       }}
       onFocusChange={(focused) => {
+        if (removed.current) {
+          if (!focused) onBlurTitle(uid, ''); // a blank title deletes the row
+          return;
+        }
         if (focused) {
           // Native side clamps to the text length (counted in Characters), so this is "the end".
           if (cursorAtEnd) {
-            const end = current().length;
+            const end = text.value.length;
             field.current?.setSelection(end, end).catch(() => {});
           }
           onFocusTitle(uid);
         } else onBlurTitle(uid, current());
       }}
-      modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity, alignment: 'leading' })]}
+      modifiers={[
+        textFieldStyle('plain'),
+        textInputAutocapitalization('never'),
+        frame({ maxWidth: Infinity, alignment: 'leading' }),
+      ]}
     />
   );
 });

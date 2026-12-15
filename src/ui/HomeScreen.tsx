@@ -10,7 +10,14 @@ import {
   Text,
   Toolbar,
 } from '@expo/ui/swift-ui';
-import { font, foregroundStyle, navigationTitle, refreshable } from '@expo/ui/swift-ui/modifiers';
+import {
+  font,
+  foregroundStyle,
+  listRowSeparator,
+  navigationTitle,
+  padding,
+  refreshable,
+} from '@expo/ui/swift-ui/modifiers';
 import type { ComponentProps } from 'react';
 
 import type { TaskListInfo } from '../data/caldav';
@@ -26,12 +33,18 @@ export interface HomeData {
 
 const secondary = foregroundStyle({ type: 'hierarchical', style: 'secondary' });
 
+/** Reminders-style section heading: large, bold, primary colour (white in dark mode). */
+function Heading({ children }: { children: string }) {
+  return <Text modifiers={[font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle('primary')]}>{children}</Text>;
+}
+
 type SymbolName = NonNullable<ComponentProps<typeof Image>['systemName']>;
 
 function Row({ title, color, detail, icon }: { title: string; color?: string; detail?: string; icon: SymbolName }) {
   return (
-    <HStack spacing={12}>
-      <Image systemName={icon} size={20} color={color || '#007AFF'} />
+    // Icon 25 pt (was 20); the row grows with it.
+    <HStack spacing={14} modifiers={[padding({ vertical: 4 }), listRowSeparator('hidden')]}>
+      <Image systemName={icon} size={25} color={color || '#007AFF'} />
       <Text>{title}</Text>
       <Spacer />
       {detail ? <Text modifiers={[font({ size: 15 }), secondary]}>{detail}</Text> : null}
@@ -54,7 +67,7 @@ export function HomeScreen({
   return (
     <Toolbar modifiers={[navigationTitle('Lists')]}>
       <List modifiers={[refreshable(onRefresh)]}>
-        <Section title="Task lists">
+        <Section header={<Heading>My Lists</Heading>}>
           {data.loading && data.lists.length === 0 ? <ProgressView /> : null}
           {data.listsError ? <Text modifiers={[foregroundStyle('red')]}>{data.listsError}</Text> : null}
           {data.lists.map((l) => (
@@ -68,14 +81,19 @@ export function HomeScreen({
             </NavigationLink>
           ))}
         </Section>
-        <Section title="Deck boards (read-only)">
+        <Section header={<Heading>My Decks</Heading>}>
           {data.deckError ? <Text modifiers={[secondary]}>{data.deckError}</Text> : null}
           {!data.loading && !data.deckError && data.boards.length === 0 ? (
             <Text modifiers={[secondary]}>No boards</Text>
           ) : null}
           {data.boards.map((b) => (
             <NavigationLink key={b.id} value={`deck:${b.id}`}>
-              <Row title={b.title} color={b.color ? `#${b.color}` : undefined} icon="rectangle.stack.fill" />
+              <Row
+                title={b.title}
+                color={b.color ? `#${b.color}` : undefined}
+                icon="rectangle.stack.fill"
+                detail="read-only"
+              />
             </NavigationLink>
           ))}
         </Section>

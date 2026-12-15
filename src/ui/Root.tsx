@@ -104,7 +104,13 @@ function SignedIn({
       const url = value.slice('tasks:'.length);
       const info = data.lists.find((l) => l.url === url);
       if (!info) return null;
-      return <TaskListScreen controller={controllerFor(store, url, info.writable)} title={info.displayName} />;
+      return (
+        <TaskListScreen
+          controller={controllerFor(store, url, info.writable)}
+          title={info.displayName}
+          color={info.color}
+        />
+      );
     }
     if (value.startsWith('deck:') && account) {
       const board = data.boards.find((b) => String(b.id) === value.slice('deck:'.length));

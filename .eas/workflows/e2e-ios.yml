@@ -52,6 +52,8 @@ jobs:
       session_url: ${{ steps.e2e.outputs.session_url }}
     steps:
       - uses: eas/checkout
+      # EAS CLI evaluates app.json, whose config plugins come from node_modules.
+      - uses: eas/install_node_modules
       - id: e2e
         name: Run e2e/demo-smoke.sh
         run: |

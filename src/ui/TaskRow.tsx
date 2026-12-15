@@ -1,6 +1,7 @@
 import {
   Button,
   ContextMenu,
+  Group,
   HStack,
   Image,
   Spacer,
@@ -19,6 +20,7 @@ import {
   foregroundStyle,
   frame,
   lineLimit,
+  listRowSeparator,
   onTapGesture,
   padding,
   rotationEffect,
@@ -34,6 +36,9 @@ import { EditableTitle } from './EditableTitle';
 export const INDENT = 30;
 export const ACCENT = '#007AFF';
 
+/** No lines between rows anywhere in the list (Reminders has none). */
+const noSeparator = listRowSeparator('hidden');
+
 export interface RowActions {
   toggleCompleted: (uid: string, completed: boolean) => void;
   toggleFlag: (uid: string) => void;
@@ -45,6 +50,10 @@ export interface RowActions {
   submitTitle: (uid: string, title: string) => void;
   blurTitle: (uid: string, title: string) => void;
   focusTitle: (uid: string) => void;
+  /** Backspace in an empty title: delete the row, continue editing the previous one. */
+  backspaceEmpty: (uid: string) => void;
+  /** The list's colour: filled completion circle (Reminders uses the list colour). */
+  accent: string;
   /** Wrap rows in a ContextMenu (it claims the long-press, which blocks List drag-to-reorder). */
   contextMenu: boolean;
   /** Drop `dragged` onto `target`: it becomes target's last subtask (custom Swift modifier). */
@@ -103,7 +112,7 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRo
         <Image
           systemName={completed ? 'largecircle.fill.circle' : 'circle'}
           size={22}
-          color={completed ? ACCENT : '#C7C7CC'}
+          color={completed ? actions.accent : '#C7C7CC'}
           modifiers={[
             contentTransition('symbolEffect', {
               symbolEffect: { effect: 'replace', direction: 'downUp' },
@@ -129,6 +138,7 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRo
             onSubmitTitle={actions.submitTitle}
             onBlurTitle={actions.blurTitle}
             onFocusTitle={actions.focusTitle}
+            onBackspaceEmpty={actions.backspaceEmpty}
             cursorAtEnd={actions.cursorAtEnd}
           />
         ) : (
@@ -195,12 +205,12 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRo
     </HStack>
   );
 
-  if (actions.readOnly) return content;
+  if (actions.readOnly) return <Group modifiers={[noSeparator]}>{content}</Group>;
 
   // No testID on the row container: SwiftUI propagates an outer accessibilityIdentifier to
   // every element inside it, which would hide the title-/check-/disclosure- ids below.
   return (
-    <SwipeActions>
+    <SwipeActions modifiers={[noSeparator]}>
       {actions.contextMenu ? (
         <ContextMenu>
           <ContextMenu.Items>
@@ -232,26 +242,18 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRo
         content
       )}
 
-      <SwipeActions.Actions edge="leading" allowsFullSwipe>
-        <Button
-          label={completed ? 'Incomplete' : 'Complete'}
-          systemImage={completed ? 'circle' : 'checkmark.circle'}
-          onPress={() => actions.toggleCompleted(uid, !completed)}
-          modifiers={[tint('#34C759')]}
-        />
-        <Button
-          label={flagged ? 'Unflag' : 'Flag'}
-          systemImage={flagged ? 'flag.slash.fill' : 'flag.fill'}
-          onPress={() => actions.toggleFlag(uid)}
-          modifiers={[tint('#FF9500')]}
-        />
-      </SwipeActions.Actions>
       <SwipeActions.Actions edge="trailing" allowsFullSwipe>
         <Button
           label="Delete"
           systemImage="trash"
           role="destructive"
           onPress={() => actions.remove(uid)}
+        />
+        <Button
+          label={flagged ? 'Unflag' : 'Flag'}
+          systemImage={flagged ? 'flag.slash.fill' : 'flag.fill'}
+          onPress={() => actions.toggleFlag(uid)}
+          modifiers={[tint('#FF9500')]}
         />
       </SwipeActions.Actions>
     </SwipeActions>
