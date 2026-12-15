@@ -9,7 +9,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { parseTodo } from '../src/model';
-import { NextcloudCalDav } from '../src/data/caldav';
+import { createCalDav } from '../src/data/caldav';
 import { loadAccount } from './lib/localConfig';
 import { findTestList, testScopedStore } from './lib/testScope';
 
@@ -21,9 +21,9 @@ function slug(s: string) {
 
 async function main() {
   const account = loadAccount();
-  const caldav = new NextcloudCalDav(account);
-  const dav = testScopedStore(caldav, () => caldav.listTaskLists()); // reads only, guarded anyway
-  const test = findTestList(await caldav.listTaskLists());
+  const caldav = createCalDav(account);
+  const dav = testScopedStore(caldav.todos, () => caldav.lists.listTaskLists()); // reads only, guarded anyway
+  const test = findTestList(await caldav.lists.listTaskLists());
   if (!test) throw new Error('No "Spike Test" list');
   const host = new URL(account.server).host.toLowerCase();
 

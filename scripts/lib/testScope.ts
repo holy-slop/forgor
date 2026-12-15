@@ -10,7 +10,7 @@
  * Every check throws before a write request is sent. Error messages never repeat the refused name
  * or URL: list names can be personal and URLs carry the server host.
  */
-import type { NextcloudCalDav, TaskListInfo, TodoStore } from '../../src/data/caldav';
+import type { CalDavCollections, TaskListInfo, TodoStore } from '../../src/data/caldav';
 
 /** Every name a script may write under starts with this. */
 export const TEST_PREFIX = 'Spike Test';
@@ -40,7 +40,7 @@ export function assertTestName(name: string): void {
   if (!isTestName(name)) throw new OutsideTestScopeError('the name does not start with the test prefix');
 }
 
-/** The account's task lists, e.g. `() => dav.listTaskLists()`. Called on every guarded write. */
+/** The account's task lists, e.g. `() => caldav.lists.listTaskLists()`. Called on every guarded write. */
 export type TaskListLookup = () => Promise<TaskListInfo[]>;
 
 /** Absolute URL with a trailing slash; throws OutsideTestScopeError for anything unparsable. */
@@ -103,10 +103,10 @@ export function testScopedStore(store: TodoStore, lookup: TaskListLookup): TodoS
 
 /** MKCALENDAR for a test list. Refuses any name outside the test scope before a request. */
 export async function createTestList(
-  dav: Pick<NextcloudCalDav, 'createTaskList'>,
+  lists: Pick<CalDavCollections, 'createTaskList'>,
   displayName: string,
   slug: string,
 ): Promise<string> {
   assertTestName(displayName);
-  return dav.createTaskList(displayName, slug);
+  return lists.createTaskList(displayName, slug);
 }

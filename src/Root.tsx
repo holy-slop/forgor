@@ -2,7 +2,7 @@ import { Host, NavigationDestination, NavigationStack, ProgressView } from '@exp
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { authHeader, redact, type NextcloudAccount } from './data/account';
-import { NextcloudCalDav, type TodoStore } from './data/caldav';
+import { type CalDavCollections, createCalDav, type TodoStore } from './data/caldav';
 import { fetchBoards } from './data/deck';
 import { createDemoStore, DEMO_LIST } from './data/demo';
 import { revokeAppPassword } from './data/loginFlow';
@@ -55,9 +55,9 @@ export function Root() {
 }
 
 function Nextcloud({ account, onSignOut }: { account: NextcloudAccount; onSignOut: () => void }) {
-  const dav = useMemo(() => new NextcloudCalDav(account), [account]);
-  const load = useCallback(() => fetchHome(dav, account), [dav, account]);
-  return <SignedIn store={dav} load={load} account={account} signOutLabel="Sign out" onSignOut={onSignOut} />;
+  const caldav = useMemo(() => createCalDav(account), [account]);
+  const load = useCallback(() => fetchHome(caldav.lists, account), [caldav, account]);
+  return <SignedIn store={caldav.todos} load={load} account={account} signOutLabel="Sign out" onSignOut={onSignOut} />;
 }
 
 function Demo({ onLeave }: { onLeave: () => void }) {
@@ -130,8 +130,8 @@ function SignedIn({
   );
 }
 
-async function fetchHome(dav: NextcloudCalDav, account: NextcloudAccount): Promise<HomeData> {
-  const [lists, boards] = await Promise.allSettled([dav.listTaskLists(), fetchBoards(account)]);
+async function fetchHome(collections: CalDavCollections, account: NextcloudAccount): Promise<HomeData> {
+  const [lists, boards] = await Promise.allSettled([collections.listTaskLists(), fetchBoards(account)]);
   const message = (r: PromiseRejectedResult) =>
     redact(r.reason instanceof Error ? r.reason.message : String(r.reason), account);
   return {

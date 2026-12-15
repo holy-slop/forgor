@@ -10,14 +10,14 @@
 import { applyFlatMove, childrenOf, flattenVisible, parseTodo, type Task } from '../src/model';
 import { changedNames } from '../src/model/__tests__/icsDiff';
 import { redact } from '../src/data/account';
-import { NextcloudCalDav } from '../src/data/caldav';
+import { createCalDav } from '../src/data/caldav';
 import { TaskListController } from '../src/data/taskListController';
 import { loadAccount } from './lib/localConfig';
 import { findTestList, testScopedStore } from './lib/testScope';
 
 const account = loadAccount();
-const caldav = new NextcloudCalDav(account);
-const dav = testScopedStore(caldav, () => caldav.listTaskLists());
+const caldav = createCalDav(account);
+const dav = testScopedStore(caldav.todos, () => caldav.lists.listTaskLists());
 const runId = Date.now().toString(36);
 const prefix = `[it ${runId}]`;
 const results: { step: string; ok: boolean; detail: string }[] = [];
@@ -37,7 +37,7 @@ async function fresh(listUrl: string): Promise<{ tasks: Record<string, Task>; c:
 const byTitle = (tasks: Record<string, Task>, title: string) => Object.values(tasks).find((t) => t.title === title);
 
 async function main() {
-  const test = findTestList(await caldav.listTaskLists());
+  const test = findTestList(await caldav.lists.listTaskLists());
   if (!test) throw new Error('The "Spike Test" list does not exist: run `npm run nc:setup -- --create`');
   const listUrl = test.url;
 
@@ -135,7 +135,7 @@ async function main() {
 
 async function cleanup() {
   // Remove anything this run left behind (only "[it <runId>]" tasks in the test list).
-  const test = findTestList(await caldav.listTaskLists());
+  const test = findTestList(await caldav.lists.listTaskLists());
   if (!test) return;
   for (const obj of await dav.listTodos(test.url)) {
     const t = parseTodo(obj.ics)?.task;

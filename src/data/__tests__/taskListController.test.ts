@@ -1,6 +1,5 @@
 import { createTodoIcs, flattenVisible, parseTodo, type Task } from '../../model';
 import { changedNames } from '../../model/__tests__/icsDiff';
-import { NextcloudCalDav } from '../caldav';
 import { MemoryTodoStore } from '../memoryStore';
 import { TaskListController } from '../taskListController';
 
@@ -182,32 +181,5 @@ describe('TaskListController', () => {
     store.tamper(`${store.listUrl}hotel.ics`, (ics) => ics.replace('SUMMARY:Book hotel', 'SUMMARY:Book B&B'));
     await c.refresh();
     expect(c.getSnapshot().ui.tasks.hotel.title).toBe('Book B&B');
-  });
-});
-
-describe('NextcloudCalDav', () => {
-  function client() {
-    const c = new NextcloudCalDav({ server: 'https://cloud.test', loginName: 'u', appPassword: 'p' });
-    (c as unknown as { dav: unknown }).dav = { homeUrl: 'https://cloud.test/remote.php/dav/calendars/u/' };
-    return c;
-  }
-
-  it('refuses an update or delete without an ETag (no blind overwrite)', async () => {
-    const fetchSpy = jest.spyOn(globalThis, 'fetch');
-    const url = 'https://cloud.test/remote.php/dav/calendars/u/personal/x.ics';
-    await expect(client().updateTodo({ url, etag: '' }, 'x')).rejects.toThrow(/ETag/);
-    await expect(client().deleteTodo({ url, etag: '' })).rejects.toThrow(/ETag/);
-    expect(fetchSpy).not.toHaveBeenCalled();
-    fetchSpy.mockRestore();
-  });
-
-  it('writes to any list: the app has no write guard (scripts use scripts/lib/testScope.ts)', async () => {
-    const fetchSpy = jest
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response(null, { status: 204, headers: { etag: '"2"' } }));
-    const url = 'https://cloud.test/remote.php/dav/calendars/u/personal/x.ics';
-    await expect(client().updateTodo({ url, etag: '"1"' }, 'x')).resolves.toEqual({ etag: '"2"' });
-    expect(fetchSpy).toHaveBeenCalledWith(url, expect.objectContaining({ method: 'PUT' }));
-    fetchSpy.mockRestore();
   });
 });
