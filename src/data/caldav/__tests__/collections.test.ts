@@ -54,7 +54,7 @@ it('normalizes calendar RGB and drops alpha', () => {
 
 // Sanitized Sabre response shapes from B.0 and E.1/E.7.
 const multi = (rows: string) => `<d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav"
- xmlns:cs="http://calendarserver.org/ns/" xmlns:f="http://oskar.global/ns/forgor">${rows}</d:multistatus>`;
+ xmlns:cs="http://calendarserver.org/ns/" xmlns:f="urn:forgor">${rows}</d:multistatus>`;
 const stat = (props: string, code = 200) =>
   `<d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 ${code} Result</d:status></d:propstat>`;
 const row = (slug: string, privilege = '') => `<d:response><d:href>${HOME}${slug}/</d:href>${stat(`
@@ -89,16 +89,30 @@ it('discovers active task calendars and privileges in one request', async () => 
   expect(send.mock.calls[0][1].body).toContain('f:list-icon');
 });
 
+it('skips invalid and out-of-home hrefs without dropping valid calendars', async () => {
+  send.mockResolvedValue(reply(multi(row('../other/tasks') + row('bad%2fpath') +
+    row('foreign').replace(HOME, 'https://other.test/') + row('tasks'))));
+  expect((await lists.listTaskLists()).map(list => list.url)).toEqual([HOME + 'tasks/']);
+});
+
 it('creates after the last order with escaped text and unique safe slugs', async () => {
   expect(listSlug('☀')).toMatch(/^list-[a-z0-9]+$/);
   expect(listSlug('Same')).not.toBe(listSlug('Same'));
   send.mockResolvedValueOnce(reply(multi(row('old')))).mockResolvedValueOnce(reply('', 201))
+    .mockResolvedValueOnce(reply('', 204))
     .mockImplementation(() => reply(multi(row(send.mock.calls[1][0].slice(HOME.length, -1), '<d:write/>'))));
-  const list = await lists.createList({ displayName: 'A & <B>', color: '#abcdef', icon: 'star' });
+  const list = await lists.createList({ displayName: 'A & <B>\u0001', color: '#abcdef', icon: 'star' });
   expect(list.url.slice(HOME.length)).toMatch(/^a-b-[a-z0-9]+\/$/);
+  expect(list.icon).toBe('star');
+  expect(send.mock.calls[2][0]).toBe(list.url);
+  const patch = send.mock.calls[2][1];
+  expect(patch.method).toBe('PROPPATCH');
+  expect(patch.body).toContain('xmlns:f="urn:forgor"');
+  expect(patch.body).toContain('<f:list-icon>star</f:list-icon>');
+  expect(patch.body).not.toContain('displayname');
   const { body, method } = send.mock.calls[1][1];
   expect(method).toBe('MKCALENDAR');
-  for (const value of ['A &amp; &lt;B&gt;', '#ABCDEFFF', 'name="VTODO"', '>8<', '>star<']) expect(body).toContain(value);
+  for (const value of ['<d:displayname>A &amp; &lt;B&gt;</d:displayname>', '#ABCDEFFF', 'name="VTODO"', '>8<', '>star<']) expect(body).toContain(value);
 });
 
 it('patches only given fields, checks every status, and deletes normally', async () => {
@@ -123,12 +137,13 @@ it('rejects unsafe targets and maps authentication errors', async () => {
 });
 
 it('keeps demo lists isolated, sortable and editable', async () => {
-  const demo = new MemoryListCollections([{url: HOME, displayName:'Shared', readOnly:true, order:3}]);
-  const list = await demo.createList({displayName:'New', icon:'star', color:'#abcdef'});
-  expect(list).toMatchObject({order:4, color:'#ABCDEF'});
-  await demo.updateList(list.url, {order:0, displayName:'First', icon:undefined});
-  expect((await demo.listTaskLists())[0]).toMatchObject({displayName:'First', icon:undefined});
-  await expect(demo.deleteList(HOME)).rejects.toMatchObject({status:403});
+  const demo = new MemoryListCollections([{ url: HOME, displayName: 'Shared', readOnly: true, order: 3 }]);
+  const list = await demo.createList({ displayName: 'New', icon: 'star', color: '#abcdef' });
+  expect(list).toMatchObject({ order: 4, icon: 'star', color: '#ABCDEF' });
+  await demo.updateList(list.url, { order: 0, displayName: 'First', icon: undefined });
+  expect((await demo.listTaskLists())[0]).toMatchObject({ displayName: 'First', icon: undefined });
+  await expect(demo.updateList(HOME, { icon: 'star' })).rejects.toMatchObject({ status: 403 });
+  await expect(demo.deleteList(HOME)).rejects.toMatchObject({ status: 403 });
   await demo.deleteList(list.url);
   expect(await demo.listTaskLists()).toHaveLength(1);
 });

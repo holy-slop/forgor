@@ -65,11 +65,13 @@ export function nextOrder(lists: TaskListInfo[]) {
 
 const ns = {
   d: 'DAV:', c: 'urn:ietf:params:xml:ns:caldav', a: 'http://apple.com/ns/ical/',
-  cs: 'http://calendarserver.org/ns/', f: 'http://oskar.global/ns/forgor',
+  cs: 'http://calendarserver.org/ns/', f: 'urn:forgor',
 };
 const declarations = Object.entries(ns).map(([key, uri]) => `xmlns:${key}="${uri}"`).join(' ');
 const xml = (tag: string, body: string) => `<${tag} ${declarations}>${body}</${tag}>`;
-const escapeText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escapeText = (s: string) => s
+  .replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const findLists = xml('d:propfind', `<d:prop><d:resourcetype/><d:displayname/>
   <c:supported-calendar-component-set/><a:calendar-color/><a:calendar-order/>
   <cs:getctag/><f:list-icon/><d:current-user-privilege-set/></d:prop>`);
@@ -135,6 +137,13 @@ function collectionUrl(home: string, href: string) {
 }
 
 function parseList(row: Element, home: string): TaskListInfo[] {
+  let url: string;
+  try {
+    url = collectionUrl(home, value(children(row, 'd:href')[0]) ?? '');
+  } catch {
+    // Ignore unrelated or malformed discovery rows. Writes still reject unsafe targets.
+    return [];
+  }
   const props = children(row, 'd:propstat').flatMap(stat => {
     const status = children(stat, 'd:status')[0];
     if (value(status)?.match(/^\s*HTTP\/\S+\s+404\b/)) return [];
@@ -144,7 +153,6 @@ function parseList(row: Element, home: string): TaskListInfo[] {
   const get = (name: string) => props.flatMap(p => children(p, name))[0];
   if (!children(get('d:resourcetype'), 'c:calendar').length ||
       !children(get('c:supported-calendar-component-set'), 'c:comp').some(c => c.attributes?.name === 'VTODO')) return [];
-  const url = collectionUrl(home, value(children(row, 'd:href')[0]) ?? '');
   if (slugOf(url).startsWith('app-generated--')) return [];
   const privileges = children(get('d:current-user-privilege-set'), 'd:privilege');
   const order = value(get('a:calendar-order'))?.trim();
@@ -164,7 +172,7 @@ export class CalDavCollections implements ListCollections {
     try {
       const home = await this.client.homeUrl();
       if (new URL(home).origin !== new URL(this.client.account.server).origin) throw invalid();
-      return home;
+      return new URL(home).href;
     } catch (error) {
       throw toAppError(error);
     }
@@ -220,7 +228,9 @@ export class CalDavCollections implements ListCollections {
 
   async createList(input: Input) {
     const order = nextOrder(await this.listTaskLists());
-    return this.readBack(await this.make(listSlug(input.displayName), { ...input, order }));
+    const url = await this.make(listSlug(input.displayName), { ...input, order });
+    // Nextcloud can accept MKCALENDAR while silently dropping dead properties.
+    return input.icon ? this.updateList(url, { icon: input.icon }) : this.readBack(url);
   }
 
   async updateList(url: string, patch: Patch) {

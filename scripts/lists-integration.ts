@@ -40,8 +40,8 @@ async function main() {
 
   try {
     assertTestName(name);
-    url = (await lists.createList({ displayName: name, color: '#FF9500' })).url;
-    await verify({ serverDisplayName: name, color: '#FF9500', order, readOnly: false });
+    url = (await lists.createList({ displayName: name, color: '#FF9500', icon: 'star' })).url;
+    await verify({ serverDisplayName: name, color: '#FF9500', icon: 'star', order, readOnly: false });
     await change('rename', { displayName: renamed });
     await change('recolour', { color: '#34C759' });
     await change('set icon', { icon: 'checklist' });
@@ -50,8 +50,10 @@ async function main() {
   } catch {
     console.error(`Failed at ${stage}`);
     process.exitCode = 1;
-  } finally {
-    // Creation may have succeeded even if its follow-up PROPFIND failed.
+  }
+
+  try {
+    // Creation may have succeeded even if its follow-up PROPPATCH or PROPFIND failed.
     if (!url) {
       const matches = (await lookup()).filter(item => item.serverDisplayName === name &&
         !before.some(old => old.url === item.url));
@@ -67,6 +69,9 @@ async function main() {
       throw new Error('Cleanup failed');
     }
     console.log('Permanent cleanup passed');
+  } catch {
+    console.error('Failed at permanent cleanup. Check the throwaway list.');
+    process.exitCode = 1;
   }
 }
 
