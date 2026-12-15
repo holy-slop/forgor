@@ -22,6 +22,7 @@ import type { ComponentProps } from 'react';
 
 import type { TaskListInfo } from '../../data/caldav';
 import type { DeckBoard } from '../../data/deck';
+import { DEFAULT_LIST_COLOR, secondaryText as secondary } from '../../ui/theme';
 
 export interface HomeData {
   lists: TaskListInfo[];
@@ -30,8 +31,6 @@ export interface HomeData {
   deckError?: string;
   loading: boolean;
 }
-
-const secondary = foregroundStyle({ type: 'hierarchical', style: 'secondary' });
 
 /** Reminders-style section heading: large, bold, primary colour (white in dark mode). */
 function Heading({ children }: { children: string }) {
@@ -44,7 +43,7 @@ function Row({ title, color, detail, icon }: { title: string; color?: string; de
   return (
     // Icon 25 pt (was 20); the row grows with it.
     <HStack spacing={14} modifiers={[padding({ vertical: 4 }), listRowSeparator('hidden')]}>
-      <Image systemName={icon} size={25} color={color || '#007AFF'} />
+      <Image systemName={icon} size={25} color={color || DEFAULT_LIST_COLOR} />
       <Text>{title}</Text>
       <Spacer />
       {detail ? <Text modifiers={[font({ size: 15 }), secondary]}>{detail}</Text> : null}

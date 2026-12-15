@@ -1,0 +1,73 @@
+import { useMemo } from 'react';
+
+import type { TaskListController } from '../../data/taskListController';
+import { indentTargets, reparent } from '../../model';
+import type { LatestList, TitleEditing } from './useKeyboardHandoff';
+
+/** Everything a task row can do; one stable object per screen, so memoised rows don't re-render. */
+export interface RowActions extends Omit<TitleEditing, 'handOffToNewRow'> {
+  toggleCompleted: (uid: string, completed: boolean) => void;
+  toggleCollapsed: (uid: string) => void;
+  remove: (uid: string) => void;
+  indent: (uid: string) => void;
+  outdent: (uid: string) => void;
+  /** The list's colour: filled completion circle (Reminders uses the list colour). */
+  accent: string;
+  /** Read-only list: no swipe actions. */
+  readOnly: boolean;
+  drafts: Map<string, string>;
+}
+
+export function useRowActions({
+  controller,
+  latest,
+  editing,
+  drafts,
+  linger,
+  readOnly,
+  accent,
+}: {
+  controller: TaskListController;
+  latest: LatestList;
+  editing: TitleEditing;
+  drafts: Map<string, string>;
+  /** Keep a just-completed row visible for a moment (useLingeringCompletion). */
+  linger: (uid: string) => void;
+  readOnly: boolean;
+  accent: string;
+}): RowActions {
+  const dispatch = controller.dispatch;
+  return useMemo(
+    () => ({
+      drafts,
+      readOnly,
+      accent,
+      startEditing: editing.startEditing,
+      submitTitle: editing.submitTitle,
+      blurTitle: editing.blurTitle,
+      focusTitle: editing.focusTitle,
+      backspaceEmpty: editing.backspaceEmpty,
+      toggleCompleted(uid, completed) {
+        dispatch({ type: 'setCompleted', uid, completed, nowIso: new Date().toISOString() });
+        if (completed && !latest.current.state.showCompleted && controller.getSnapshot().ui.tasks[uid]?.completed) {
+          linger(uid);
+        }
+      },
+      toggleCollapsed: (uid) => dispatch({ type: 'toggleCollapsed', uid }),
+      remove: (uid) => dispatch({ type: 'delete', uid }),
+      indent(uid) {
+        // Under the nearest *visible* sibling above (the model's indent would pick a hidden
+        // completed one and the row would vanish); last among its subtasks, like Reminders.
+        const { state, rows } = latest.current;
+        const target = indentTargets(rows).get(uid);
+        if (!target) return;
+        const tasks = reparent(state.tasks, uid, target, Number.MAX_SAFE_INTEGER);
+        if (tasks === state.tasks) return;
+        dispatch({ type: 'setTasks', tasks });
+        if (state.collapsed.has(target)) dispatch({ type: 'toggleCollapsed', uid: target });
+      },
+      outdent: (uid) => dispatch({ type: 'outdent', uid }),
+    }),
+    [controller, dispatch, latest, editing, drafts, linger, readOnly, accent]
+  );
+}

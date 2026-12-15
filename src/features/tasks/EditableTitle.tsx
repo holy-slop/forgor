@@ -28,8 +28,8 @@ const ZWSP = '​';
 const clean = (value: string) => value.replace(/[\n​]/g, '');
 
 /**
- * The in-place editor. Mounted (keyed by uid) only for the row being edited, so the
- * other 499 rows stay as cheap `Text` views.
+ * The in-place editor. Mounted (keyed by uid) only for the row being edited (and a retiring one),
+ * so every other row stays a cheap `Text` view.
  *
  * Keyboard-dip workaround (pure Expo UI): a single-line SwiftUI TextField resigns first
  * responder on Return, and the next row's field can only take focus after a JS round trip,

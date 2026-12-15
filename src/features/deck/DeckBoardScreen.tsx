@@ -11,8 +11,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { NextcloudAccount } from '../../data/account';
 import { fetchStacks, type DeckBoard, type DeckStack } from '../../data/deck';
-
-const secondary = foregroundStyle({ type: 'hierarchical', style: 'secondary' });
+import { secondaryText as secondary } from '../../ui/theme';
 
 function formatDue(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
