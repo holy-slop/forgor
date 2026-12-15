@@ -20,7 +20,7 @@ writes `PRIORITY`; a value set by another client survives every write untouched 
 | `appendChild(tasks, parentUid | undefined, init)` → `{ tasks, uid }` | New task as the last child of `parentUid` (or last top-level task). Used by the "Add task" row. |
 | `deleteTask(tasks, uid)` → `TaskMap` | Removes `uid` **and all its descendants**. |
 | `updateTask(tasks, uid, patch)` → `TaskMap` | Shallow patch (title, notes, due…). Must not change `uid`/`parentUid`/`sortOrder` via patch (ignore those keys). |
-| `setCompleted(tasks, uid, completed, nowIso)` → `TaskMap` | `true`: sets `completed` + `completedAt=nowIso` on the task **and all descendants** that are not already completed. `false`: clears `completed`/`completedAt` on the task **and all its completed ancestors** (a parent can't stay done with an open child). |
+| `setCompleted(tasks, uid, completed, nowIso)` → `TaskMap` | `true`: sets `completed` + `completedAt=nowIso` on the task **and all descendants** (see Series for recurring targets) that are not already completed. `false`: clears `completed`/`completedAt` on the task **and all its completed ancestors** (a parent can't stay done with an open child). |
 | `indent(tasks, uid)` → `TaskMap` | Task becomes the **last child of its previous sibling**. No-op if it has no previous sibling. Its own children move with it (they stay its children). |
 | `outdent(tasks, uid)` → `TaskMap` | Task becomes a sibling of its current parent, placed **immediately after the parent**. No-op for top-level tasks. Its own children move with it. Later siblings stay under the old parent. |
 | `moveWithinParent(tasks, uid, toIndex)` → `TaskMap` | Reorders among siblings. `toIndex` is the final index in the sibling list after the move (clamped to `[0, siblings-1]`). |
@@ -61,14 +61,50 @@ Re-exports everything.
 
 The codec maps uid, parentUid, title, notes, completed, completedAt, due and sortOrder
 as documented in types.ts. It manages creation and modification stamps on writes.
-D1 owns mapping start (DTSTART), ordered tags (CATEGORIES), url (URL), recurrence
-(RRULE), createdAt (CREATED) and modifiedAt (LAST-MODIFIED). Until then parseTodo
-returns empty tags and omits the other new fields. New tasks default to fresh empty tags.
+CREATED and LAST-MODIFIED supply read-only createdAt and modifiedAt in UTC.
+Writes stamp LAST-MODIFIED and DTSTAMP. New resources also stamp CREATED.
+Notes retain Markdown text and whitespace. Editing notes replaces DESCRIPTION
+and drops X-ALT-DESC. Clearing url removes URL.
 
-Start and due use YYYY-MM-DD for all-day dates and UTC ISO instants ending in Z
-for timed dates. Creation and modification use UTC ISO instants.
-Structured recurrence uses positive intervals and counts, an inclusive YYYY-MM-DD
-end date when specified, and RFC weekday codes. Weekdays is weekly MO through FR,
-biweekly is weekly interval 2, and quarterly and half-yearly use monthly intervals
-3 and 6. Preserve raw RRULE values until edited. Use the raw-only Custom variant
-when structured fields cannot represent the entire rule. Preserve unrelated properties.
+Tags default to a fresh empty array. Read all CATEGORIES values in wire order.
+Write one comma-separated property for zero or one existing group. With several,
+retain surviving tags in their original groups, append additions to the first
+and remove empty groups. Clearing tags removes all groups.
+
+### Dates
+
+Start (DTSTART) and due (DUE) use YYYY-MM-DD or UTC ISO instants. Floating
+times use device local time. Embedded time zones take precedence, with Intl
+for standalone IANA names and local time for unknown names. Edited dates use
+VALUE=DATE or UTC Z. The codec leaves unchanged TZID properties alone.
+In updateTask, switching an endpoint between date and time converts its
+partner using the device calendar day or local midnight.
+
+Loading does not repair dates. Moving an endpoint past the other shifts the
+other by the same delta, or sets both equal if the edited endpoint was absent.
+Removing the last date clears recurrence. Adding recurrence without either
+date sets start to now. updateTask accepts an optional fourth nowIso argument
+for deterministic edits. Creation and direct codec edits use their supplied now.
+
+### Series
+
+Structured RRULEs support daily, weekly, monthly and yearly frequencies,
+positive intervals, weekly weekday codes, positive COUNT or inclusive date
+UNTIL. Weekdays use MO through FR, biweekly uses weekly interval 2, quarterly
+and half-yearly use monthly intervals 3 and 6. Other rules including instant
+UNTIL stay custom. Preserve the unfolded raw value until edited.
+
+setCompleted(true) closes open descendants first. For an open recurring target
+iterate from due or, if absent, start in local wall time. Skip the instance day.
+Advance the existing endpoint(s), preserving elapsed timed spans or calendar
+day spans. Decrement COUNT once. The open master carries an internal symbol
+through immutable edits so the codec removes STATUS, COMPLETED and
+PERCENT-COMPLETE on advancement. Manual moves retain partial progress.
+Pass the reducer result directly to the codec before JSON serialization.
+
+No date, COUNT at most one or exhausted iteration means plain completion
+with the dates and rule retained. This deliberately fixes the web app's
+UNTIL bug where the final instance stays open. Reopening follows ordinary
+ancestor rules. Never create exceptions. Preserve other clients' exceptions
+and skip resources containing only exceptions. Other properties and nested
+components survive ical.js reserialization, which can normalize wire formatting.
