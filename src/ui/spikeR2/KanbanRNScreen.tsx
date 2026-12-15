@@ -18,7 +18,7 @@ export function KanbanRNScreen() {
     },
     [width]
   );
-  const { stacks, stackRefs, moveId, setMoveId, follow, setFollow, actions } = useBoard(setPage);
+  const { stacks, stackRefs, moveId, setMoveId, follow, setFollow, actions, refreshes } = useBoard(setPage);
   const onEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) =>
     setPageState(Math.round(e.nativeEvent.contentOffset.x / width));
 
@@ -27,7 +27,7 @@ export function KanbanRNScreen() {
       <RNHostView>
         <View style={{ flex: 1 }}>
           <Host matchContents={{ vertical: true }} style={{ width }}>
-            <PageHeader stacks={stacks} page={page} onPage={setPage} />
+            <PageHeader stacks={stacks} page={page} onPage={setPage} refreshes={refreshes} />
           </Host>
           <ScrollView
             ref={scroller}

@@ -136,10 +136,12 @@ export function PageHeader({
   stacks,
   page,
   onPage,
+  refreshes = 0,
 }: {
   stacks: FakeStack[];
   page: number;
   onPage: (i: number) => void;
+  refreshes?: number;
 }) {
   const stack = stacks[page];
   return (
@@ -175,7 +177,7 @@ export function PageHeader({
         ))}
         <Spacer />
         <Text testID="render-stats" modifiers={[font({ size: 11 }), secondary]}>
-          {`renders c${renderStats.cards} p${renderStats.pages}`}
+          {`renders c${renderStats.cards} p${renderStats.pages} r${refreshes}`}
         </Text>
       </HStack>
     </VStack>
@@ -235,6 +237,9 @@ export function useBoard(onPage: (index: number) => void) {
   const [stacks, dispatch] = useReducer(boardReducer, undefined, () => makeBoard());
   const [moveId, setMoveId] = useState<string | null>(null);
   const [follow, setFollow] = useState(true);
+  const [refreshes, setRefreshes] = useState(0);
+  // Stack ids/titles never change here, so the list is created once (stable identity keeps memoised pages quiet).
+  const [stackRefs] = useState(() => stacks.map((s) => ({ id: s.id, title: s.title })));
   const actions = useMemo<BoardActions>(
     () => ({
       add: (stackId) => dispatch({ type: 'add', stackId, title: `New card ${Math.floor(Math.random() * 1000)}` }),
@@ -246,10 +251,15 @@ export function useBoard(onPage: (index: number) => void) {
         if (follow) onPage(Number(stackId.slice(1))); // ids are "s<index>" in the fake board
       },
       reorder: (stackId, from, to) => dispatch({ type: 'reorder', stackId, from, to }),
-      refresh: () => new Promise<void>((r) => setTimeout(r, 800)),
+      refresh: () =>
+        new Promise<void>((r) =>
+          setTimeout(() => {
+            setRefreshes((n) => n + 1);
+            r();
+          }, 2500)
+        ),
     }),
     [follow, onPage]
   );
-  const stackRefs = useMemo(() => stacks.map((s) => ({ id: s.id, title: s.title })), [stacks]);
-  return { stacks, stackRefs, moveId, setMoveId, follow, setFollow, actions };
+  return { stacks, stackRefs, moveId, setMoveId, follow, setFollow, actions, refreshes };
 }

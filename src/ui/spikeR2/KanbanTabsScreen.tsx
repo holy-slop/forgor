@@ -16,14 +16,15 @@ import { AddBubble, CardRow, MoveSheet, PageHeader, StackList, useBoard } from '
 export function KanbanTabsScreen() {
   const [view, setView] = useState<'list' | 'columns'>('columns');
   const [page, setPage] = useState(0);
-  const { stacks, stackRefs, moveId, setMoveId, follow, setFollow, actions } = useBoard(setPage);
+  const [largeTitle, setLargeTitle] = useState(false);
+  const { stacks, stackRefs, moveId, setMoveId, follow, setFollow, actions, refreshes } = useBoard(setPage);
 
   return (
-    <Toolbar modifiers={[navigationTitle('Spike Board'), toolbarTitleDisplayMode('inline')]}>
+    <Toolbar modifiers={[navigationTitle('Spike Board'), toolbarTitleDisplayMode(largeTitle ? 'large' : 'inline')]}>
       <ZStack alignment="bottomTrailing">
         {view === 'columns' ? (
           <VStack spacing={0}>
-            <PageHeader stacks={stacks} page={page} onPage={setPage} />
+            <PageHeader stacks={stacks} page={page} onPage={setPage} refreshes={refreshes} />
             <TabView
               testID="pager"
               selection={String(page)}
@@ -63,6 +64,7 @@ export function KanbanTabsScreen() {
         </ToolbarItem>
         <ToolbarItem placement="topBarTrailing">
           <Menu label="More" systemImage="ellipsis" testID="more-menu">
+            <Toggle label="Large title" isOn={largeTitle} onIsOnChange={setLargeTitle} />
             <Toggle label="Follow moved card" isOn={follow} onIsOnChange={setFollow} />
             <Button label="Jump to last stack" onPress={() => setPage(stacks.length - 1)} />
           </Menu>
