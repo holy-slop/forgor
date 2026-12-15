@@ -25,6 +25,14 @@ export interface TodoStore {
   createTodo(listUrl: string, uid: string, ics: string): Promise<{ url: string; etag?: string }>;
   updateTodo(obj: { url: string; etag: string }, ics: string): Promise<{ etag?: string }>;
   deleteTodo(obj: { url: string; etag: string }): Promise<void>;
+  /**
+   * Moves the object, unchanged, into another list of the same account under the same file name
+   * (WebDAV MOVE, `Overwrite: F`). The UID, data and ETag stay the same (doc E.2), so the result
+   * echoes the known ETag (undefined when none was known: then GET the new URL).
+   * Throws PreconditionFailedError when the target URL is taken, HttpError 409 when the target list
+   * already holds the UID (or does not exist), HttpError 404 when the object is gone.
+   */
+  moveTodo(obj: { url: string; etag: string }, targetListUrl: string): Promise<{ url: string; etag?: string }>;
 }
 
 const VTODO_FILTER = [
@@ -102,5 +110,21 @@ export class CalDavTodoStore implements TodoStore {
     if (res.status === 412) throw new PreconditionFailedError(obj.url);
     if (res.status === 404) return; // already gone: same end state
     if (!res.ok) throw new HttpError(`Deleting the task failed (HTTP ${res.status})`, res.status);
+  }
+
+  /**
+   * No If-Match: a MOVE never overwrites content (Overwrite: F), and this is the request the Tasks
+   * web app sends and R4 verified live (201, ETag kept, old URL 404).
+   */
+  async moveTodo(obj: { url: string; etag: string }, targetListUrl: string): Promise<{ url: string; etag?: string }> {
+    const name = obj.url.slice(obj.url.lastIndexOf('/') + 1);
+    const destination = new URL(name, withSlash(targetListUrl)).href;
+    const res = await this.client.fetch(obj.url, {
+      method: 'MOVE',
+      headers: { Authorization: this.client.authorization, Destination: destination, Overwrite: 'F' },
+    });
+    if (res.status === 412) throw new PreconditionFailedError(destination);
+    if (!res.ok) throw new HttpError(`Moving the task failed (HTTP ${res.status})`, res.status);
+    return { url: destination, etag: obj.etag || undefined };
   }
 }

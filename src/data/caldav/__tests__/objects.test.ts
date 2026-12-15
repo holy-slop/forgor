@@ -1,4 +1,4 @@
-import { CalDavClient } from '../client';
+import { CalDavClient, PreconditionFailedError } from '../client';
 import { CalDavTodoStore } from '../objects';
 
 function store() {
@@ -28,5 +28,49 @@ describe('CalDavTodoStore', () => {
       expect.objectContaining({ method: 'PUT', headers: expect.objectContaining({ 'If-Match': '"1"' }) })
     );
     fetchSpy.mockRestore();
+  });
+});
+
+describe('CalDavTodoStore.moveTodo (WebDAV MOVE, doc B.5 / E.2)', () => {
+  const HOME = 'https://cloud.test/remote.php/dav/calendars/u/';
+  const SOURCE = `${HOME}personal/task%201.ics`;
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('sends MOVE with an absolute Destination in the target list, keeping the file name, Overwrite: F', async () => {
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 201 }));
+    const res = await store().moveTodo({ url: SOURCE, etag: '"7"' }, `${HOME}work`);
+    expect(res).toEqual({ url: `${HOME}work/task%201.ics`, etag: '"7"' }); // the ETag survives a MOVE (E.2)
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe(SOURCE);
+    expect(init).toMatchObject({
+      method: 'MOVE',
+      headers: { Authorization: expect.stringMatching(/^Basic /), Destination: `${HOME}work/task%201.ics`, Overwrite: 'F' },
+    });
+  });
+
+  it('without a known ETag it returns none (the caller refetches)', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }));
+    await expect(store().moveTodo({ url: SOURCE, etag: '' }, `${HOME}work/`)).resolves.toEqual({
+      url: `${HOME}work/task%201.ics`,
+      etag: undefined,
+    });
+  });
+
+  it('maps failures: 412 (target exists) to PreconditionFailedError, 401 to AuthError, others to HttpError with the status', async () => {
+    const fetchSpy = jest.spyOn(globalThis, 'fetch');
+    fetchSpy.mockResolvedValueOnce(new Response(null, { status: 412 }));
+    await expect(store().moveTodo({ url: SOURCE, etag: '"7"' }, `${HOME}work/`)).rejects.toBeInstanceOf(
+      PreconditionFailedError
+    );
+    for (const status of [401, 404, 409, 500]) {
+      fetchSpy.mockResolvedValueOnce(new Response('<d:error/>', { status }));
+      await expect(store().moveTodo({ url: SOURCE, etag: '"7"' }, `${HOME}work/`)).rejects.toMatchObject({
+        name: status === 401 ? 'AuthError' : 'HttpError', // the account transport maps 401
+        status,
+        message: expect.not.stringContaining('cloud.test'),
+      });
+    }
   });
 });

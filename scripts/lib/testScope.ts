@@ -127,7 +127,7 @@ export async function assertTestList(
 }
 
 /**
- * Wraps a TodoStore so that reads pass through and every write (create, update, delete) is refused
+ * Wraps a TodoStore so that reads pass through and every write (create, update, delete, move) is refused
  * unless the target list's server display name starts with "Spike Test". The name is looked up
  * fresh for each write, so a list renamed in the meantime is caught too. Writes go to the checked,
  * canonical URL.
@@ -150,6 +150,13 @@ export function testScopedStore(store: TodoStore, lookup: TaskListLookup): TodoS
       const { collection, object } = splitObjectUrl(obj.url);
       await assertTestList(lookup, collection);
       return store.deleteTodo({ ...obj, url: object });
+    },
+    /** A move writes to both lists: the source and the target must both be test lists. */
+    async moveTodo(obj, targetListUrl) {
+      const { collection, object } = splitObjectUrl(obj.url);
+      await assertTestList(lookup, collection);
+      const target = await assertTestList(lookup, targetListUrl);
+      return store.moveTodo({ ...obj, url: object }, target.url);
     },
   };
 }

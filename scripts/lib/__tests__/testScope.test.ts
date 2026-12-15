@@ -43,12 +43,16 @@ function recordingStore() {
     deleteTodo: async (obj) => {
       forwarded.push(['delete', obj.url, obj.etag]);
     },
+    moveTodo: async (obj, targetListUrl) => {
+      forwarded.push(['move', obj.url, obj.etag, targetListUrl]);
+      return { url: `${targetListUrl}${obj.url.split('/').pop()}`, etag: obj.etag };
+    },
   };
   return { forwarded, store: testScopedStore(store, async () => LISTS) };
 }
 
 function setup(lists: () => TaskListInfo[] = () => LISTS) {
-  const inner = new MemoryTodoStore(TEST);
+  const inner = new MemoryTodoStore(TEST, [THROWAWAY, PERSONAL]);
   const lookups: number[] = [];
   const store = testScopedStore(inner, async () => {
     lookups.push(1);
@@ -203,6 +207,31 @@ describe('testScopedStore', () => {
       ['update', `${TEST}x.ics`, '"1"', 'ICS'],
       ['delete', `${TEST}y.ics`, '"2"'],
     ]);
+  });
+
+  it('passes a move between two "Spike Test" lists through', async () => {
+    const { inner, store } = setup();
+    const url = inner.seed('m', 'ICS');
+    await expect(store.moveTodo({ url, etag: '"1"' }, THROWAWAY)).resolves.toMatchObject({ url: `${THROWAWAY}m.ics` });
+    expect(inner.calls).toEqual(['MOVE m.ics']);
+  });
+
+  it.each([
+    ['out of a test list into another list', `${TEST}m.ics`, PERSONAL],
+    ['out of another list into a test list', `${PERSONAL}m.ics`, TEST],
+    ['into a collection without a server display name', `${TEST}m.ics`, NAMELESS],
+    ['into a target URL with a query', `${TEST}m.ics`, `${THROWAWAY}?q`],
+    ['an object URL with an encoded slash', `${TEST}..%2Fpersonal%2Fm.ics`, THROWAWAY],
+  ])('refuses a move %s, before any request', async (_, url, target) => {
+    const { inner, store } = setup();
+    await expect(store.moveTodo({ url, etag: '"1"' }, target)).rejects.toBeInstanceOf(OutsideTestScopeError);
+    expect(inner.calls).toEqual([]);
+  });
+
+  it('forwards the checked, canonical object and target URLs to move', async () => {
+    const { forwarded, store } = recordingStore();
+    await store.moveTodo({ url: `${HOME}personal/../spike-test/x.ics`, etag: '"1"' }, THROWAWAY.slice(0, -1));
+    expect(forwarded).toEqual([['move', `${TEST}x.ics`, '"1"', THROWAWAY]]);
   });
 
   it('looks the name up on every write: a list renamed away from "Spike Test" is refused', async () => {
