@@ -10,8 +10,8 @@ import { authHeader, HttpError, type NextcloudAccount } from './account';
  * explicit (tsdav silently drops If-Match when the ETag is empty, which would turn an update
  * into a blind overwrite; this class refuses that instead).
  *
- * Safety: every write (PUT / DELETE) must target the one writable list given to the constructor;
- * anything else throws WriteNotAllowedError before a request is made.
+ * No write guard here: the app writes to every list. The agents' Node scripts wrap this store in
+ * scripts/lib/testScope.ts, which refuses writes outside "Spike Test" lists.
  */
 
 export interface TaskListInfo {
@@ -19,7 +19,6 @@ export interface TaskListInfo {
   displayName: string;
   color?: string;
   ctag?: string;
-  writable: boolean;
 }
 
 export interface TodoObject {
@@ -32,13 +31,6 @@ export class PreconditionFailedError extends Error {
   constructor(readonly url: string) {
     super('The task was changed on the server (HTTP 412)');
     this.name = 'PreconditionFailedError';
-  }
-}
-
-export class WriteNotAllowedError extends Error {
-  constructor() {
-    super('Refused: writes are only allowed in the test task list');
-    this.name = 'WriteNotAllowedError';
   }
 }
 
@@ -75,14 +67,7 @@ export class NextcloudCalDav implements TodoStore {
   private dav?: DAVAccount;
   private readonly auth: string;
 
-  /**
-   * @param writableListSlug the last path segment of the only list this client may write to,
-   *   e.g. "spike-test" for <calendar-home>/spike-test/.
-   */
-  constructor(
-    readonly account: NextcloudAccount,
-    private readonly writableListSlug: string,
-  ) {
+  constructor(readonly account: NextcloudAccount) {
     this.auth = authHeader(account);
   }
 
@@ -105,22 +90,9 @@ export class NextcloudCalDav implements TodoStore {
     return this.dav;
   }
 
-  /** Absolute URL of the writable test list (may not exist yet). */
-  async writableListUrl(): Promise<string> {
-    const dav = await this.connect();
-    return new URL(`${this.writableListSlug}/`, withSlash(dav.homeUrl!)).href;
-  }
-
-  private async assertWritable(url: string): Promise<void> {
-    const allowed = await this.writableListUrl();
-    const target = new URL(url, allowed).href;
-    if (!target.startsWith(allowed)) throw new WriteNotAllowedError();
-  }
-
   /** Calendars whose supported-calendar-component-set includes VTODO. */
   async listTaskLists(): Promise<TaskListInfo[]> {
     const dav = await this.connect();
-    const writable = await this.writableListUrl();
     const calendars = await fetchCalendars({ account: dav, headers: this.headers });
     return calendars
       .filter((c) => (c.components ?? []).includes('VTODO'))
@@ -129,7 +101,6 @@ export class NextcloudCalDav implements TodoStore {
         displayName: displayNameOf(c),
         color: c.calendarColor,
         ctag: c.ctag,
-        writable: withSlash(c.url) === writable,
       }));
   }
 
@@ -155,7 +126,6 @@ export class NextcloudCalDav implements TodoStore {
   }
 
   async createTodo(listUrl: string, uid: string, ics: string): Promise<{ url: string; etag?: string }> {
-    await this.assertWritable(listUrl);
     const url = new URL(`${encodeURIComponent(uid)}.ics`, withSlash(listUrl)).href;
     const res = await fetch(url, {
       method: 'PUT',
@@ -172,7 +142,6 @@ export class NextcloudCalDav implements TodoStore {
   }
 
   async updateTodo(obj: { url: string; etag: string }, ics: string): Promise<{ etag?: string }> {
-    await this.assertWritable(obj.url);
     if (!obj.etag) throw new Error('Refusing an unconditional update: no ETag');
     const res = await fetch(obj.url, {
       method: 'PUT',
@@ -189,7 +158,6 @@ export class NextcloudCalDav implements TodoStore {
   }
 
   async deleteTodo(obj: { url: string; etag: string }): Promise<void> {
-    await this.assertWritable(obj.url);
     if (!obj.etag) throw new Error('Refusing an unconditional delete: no ETag');
     const res = await fetch(obj.url, {
       method: 'DELETE',
@@ -201,11 +169,12 @@ export class NextcloudCalDav implements TodoStore {
   }
 
   /**
-   * MKCALENDAR for the test list: tasks only (VTODO). Only the setup script calls this, after the
-   * user agreed to it. Refuses any slug other than the writable one.
+   * MKCALENDAR for a new task list (VTODO only) at <calendar-home>/<slug>/. Returns its URL.
+   * Not used by the app yet; the setup script creates the "Spike Test" list with it.
    */
-  async createTestList(displayName: string): Promise<string> {
-    const url = await this.writableListUrl();
+  async createTaskList(displayName: string, slug: string): Promise<string> {
+    const dav = await this.connect();
+    const url = new URL(`${encodeURIComponent(slug)}/`, withSlash(dav.homeUrl!)).href;
     const responses = await makeCalendar({
       url,
       // tsdav wraps these in <c:mkcalendar><d:set><d:prop>.

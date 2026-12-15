@@ -65,7 +65,7 @@ export interface RowActions {
   backspaceEmpty: (uid: string) => void;
   /** The list's colour: filled completion circle (Reminders uses the list colour). */
   accent: string;
-  /** Read-only list (anything but the test list): no swipe actions. */
+  /** Read-only list: no swipe actions. */
   readOnly: boolean;
   drafts: Map<string, string>;
 }

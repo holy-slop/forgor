@@ -3,6 +3,7 @@
  * create -> reorder -> edit -> indent -> complete -> conflict (412) -> delete, each checked with a fresh
  * REPORT through a second, independent controller. Uses the same TaskListController + codec as the
  * app. Every task it creates is titled "[it <run id>] ..." and is deleted at the end (also on failure).
+ * All writes go through scripts/lib/testScope.ts, which refuses anything outside "Spike Test" lists.
  *
  *   npm run nc:integration
  */
@@ -10,12 +11,13 @@ import { applyFlatMove, childrenOf, flattenVisible, parseTodo, type Task } from 
 import { changedNames } from '../src/model/__tests__/icsDiff';
 import { redact } from '../src/data/account';
 import { NextcloudCalDav } from '../src/data/caldav';
-import { TEST_LIST_SLUG } from '../src/data/config';
 import { TaskListController } from '../src/data/taskListController';
 import { loadAccount } from './lib/localConfig';
+import { findTestList, testScopedStore } from './lib/testScope';
 
 const account = loadAccount();
-const dav = new NextcloudCalDav(account, TEST_LIST_SLUG);
+const caldav = new NextcloudCalDav(account);
+const dav = testScopedStore(caldav, () => caldav.listTaskLists());
 const runId = Date.now().toString(36);
 const prefix = `[it ${runId}]`;
 const results: { step: string; ok: boolean; detail: string }[] = [];
@@ -35,12 +37,11 @@ async function fresh(listUrl: string): Promise<{ tasks: Record<string, Task>; c:
 const byTitle = (tasks: Record<string, Task>, title: string) => Object.values(tasks).find((t) => t.title === title);
 
 async function main() {
-  const lists = await dav.listTaskLists();
-  const test = lists.find((l) => l.writable);
+  const test = findTestList(await caldav.listTaskLists());
   if (!test) throw new Error('The "Spike Test" list does not exist: run `npm run nc:setup -- --create`');
   const listUrl = test.url;
 
-  const app = new TaskListController(dav, listUrl, { readOnly: false, log: (m) => events.push(m) });
+  const app = new TaskListController(dav, listUrl, { log: (m) => events.push(m) });
   await app.refresh();
 
   // 1. create a parent and a second top-level task (Return-style: empty row first, then a title)
@@ -134,8 +135,7 @@ async function main() {
 
 async function cleanup() {
   // Remove anything this run left behind (only "[it <runId>]" tasks in the test list).
-  const lists = await dav.listTaskLists();
-  const test = lists.find((l) => l.writable);
+  const test = findTestList(await caldav.listTaskLists());
   if (!test) return;
   for (const obj of await dav.listTodos(test.url)) {
     const t = parseTodo(obj.ics)?.task;

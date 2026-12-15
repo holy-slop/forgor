@@ -1,21 +1,23 @@
 /**
  * Lists the account's task lists (names only) and, with --create, creates the one test list
- * "Spike Test" (MKCALENDAR, VTODO only) if it does not exist yet. Never touches other lists.
+ * "Spike Test" (MKCALENDAR, VTODO only) if it does not exist yet. Never touches other lists
+ * (scripts/lib/testScope.ts refuses any other name).
  *
- *   npm run nc:setup              # show task lists, mark the writable one
+ *   npm run nc:setup              # show task lists, mark the test list
  *   npm run nc:setup -- --create  # create "Spike Test" if missing
  */
 import { NextcloudCalDav } from '../src/data/caldav';
-import { TEST_LIST_NAME, TEST_LIST_SLUG } from '../src/data/config';
 import { loadAccount } from './lib/localConfig';
+import { createTestList, findTestList, TEST_LIST_NAME, TEST_LIST_SLUG } from './lib/testScope';
 
 async function main() {
-  const dav = new NextcloudCalDav(loadAccount(), TEST_LIST_SLUG);
+  const dav = new NextcloudCalDav(loadAccount());
   let lists = await dav.listTaskLists();
+  const test = findTestList(lists);
   console.log(`Task lists (calendars with VTODO): ${lists.length}`);
-  for (const l of lists) console.log(`  - ${l.displayName}${l.writable ? '   <- writable test list' : ''}`);
+  for (const l of lists) console.log(`  - ${l.displayName}${l === test ? '   <- test list (scripts write only here)' : ''}`);
 
-  if (lists.some((l) => l.writable)) {
+  if (test) {
     console.log(`"${TEST_LIST_NAME}" exists.`);
     return;
   }
@@ -23,9 +25,9 @@ async function main() {
     console.log(`"${TEST_LIST_NAME}" does not exist. Run with --create to create it.`);
     return;
   }
-  await dav.createTestList(TEST_LIST_NAME);
+  await createTestList(dav, TEST_LIST_NAME, TEST_LIST_SLUG);
   lists = await dav.listTaskLists();
-  const created = lists.find((l) => l.writable);
+  const created = findTestList(lists);
   if (!created) throw new Error('MKCALENDAR succeeded but the list is not listed as a VTODO calendar');
   console.log(`Created "${created.displayName}" (tasks only).`);
 }

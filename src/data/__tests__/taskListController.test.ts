@@ -1,8 +1,8 @@
 import { createTodoIcs, flattenVisible, parseTodo, type Task } from '../../model';
 import { changedNames } from '../../model/__tests__/icsDiff';
-import { NextcloudCalDav, WriteNotAllowedError } from '../caldav';
+import { NextcloudCalDav } from '../caldav';
+import { MemoryTodoStore } from '../memoryStore';
 import { TaskListController } from '../taskListController';
-import { FakeStore } from './fakeStore';
 
 const SEEDED = new Date('2026-12-15T11:00:00Z');
 const NOW = new Date('2026-12-15T12:00:00Z');
@@ -11,8 +11,10 @@ function task(uid: string, title: string, sortOrder: number, extra: Partial<Task
   return { uid, title, completed: false, sortOrder, ...extra };
 }
 
+const LIST_URL = 'https://cloud.test/remote.php/dav/calendars/u/tasks/';
+
 async function setup(readOnly = false) {
-  const store = new FakeStore();
+  const store = new MemoryTodoStore(LIST_URL);
   store.seed('trip', createTodoIcs(task('trip', 'Plan trip', 1024), SEEDED));
   store.seed('hotel', createTodoIcs(task('hotel', 'Book hotel', 1024, { parentUid: 'trip' }), SEEDED));
   store.seed('bags', createTodoIcs(task('bags', 'Pack bags', 2048, { parentUid: 'trip' }), SEEDED));
@@ -147,7 +149,7 @@ describe('TaskListController', () => {
     await c.flush();
     expect(store.calls).toEqual([]);
     expect(c.getSnapshot().ui.tasks.milk.title).toBe('Milk');
-    expect(c.getSnapshot().notice).toMatch(/read-only/);
+    expect(c.getSnapshot().notice).toBe('This list is read-only.');
   });
 
   it('completing a recurring task is refused (Nextcloud completes one occurrence instead)', async () => {
@@ -183,29 +185,29 @@ describe('TaskListController', () => {
   });
 });
 
-describe('NextcloudCalDav write guard', () => {
+describe('NextcloudCalDav', () => {
   function client() {
-    const c = new NextcloudCalDav({ server: 'https://cloud.test', loginName: 'u', appPassword: 'p' }, 'spike-test');
+    const c = new NextcloudCalDav({ server: 'https://cloud.test', loginName: 'u', appPassword: 'p' });
     (c as unknown as { dav: unknown }).dav = { homeUrl: 'https://cloud.test/remote.php/dav/calendars/u/' };
     return c;
   }
 
-  it.each([
-    'https://cloud.test/remote.php/dav/calendars/u/personal/x.ics',
-    'https://cloud.test/remote.php/dav/calendars/u/spike-test-other/x.ics',
-    'https://cloud.test/remote.php/dav/calendars/u/spike-test/../personal/x.ics',
-    'https://evil.test/remote.php/dav/calendars/u/spike-test/x.ics',
-  ])('refuses writes to %s', async (url) => {
+  it('refuses an update or delete without an ETag (no blind overwrite)', async () => {
     const fetchSpy = jest.spyOn(globalThis, 'fetch');
-    await expect(client().updateTodo({ url, etag: '"1"' }, 'x')).rejects.toBeInstanceOf(WriteNotAllowedError);
-    await expect(client().deleteTodo({ url, etag: '"1"' })).rejects.toBeInstanceOf(WriteNotAllowedError);
+    const url = 'https://cloud.test/remote.php/dav/calendars/u/personal/x.ics';
+    await expect(client().updateTodo({ url, etag: '' }, 'x')).rejects.toThrow(/ETag/);
+    await expect(client().deleteTodo({ url, etag: '' })).rejects.toThrow(/ETag/);
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
   });
 
-  it('refuses an update or delete without an ETag (no blind overwrite)', async () => {
-    const url = 'https://cloud.test/remote.php/dav/calendars/u/spike-test/x.ics';
-    await expect(client().updateTodo({ url, etag: '' }, 'x')).rejects.toThrow(/ETag/);
-    await expect(client().deleteTodo({ url, etag: '' })).rejects.toThrow(/ETag/);
+  it('writes to any list: the app has no write guard (scripts use scripts/lib/testScope.ts)', async () => {
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 204, headers: { etag: '"2"' } }));
+    const url = 'https://cloud.test/remote.php/dav/calendars/u/personal/x.ics';
+    await expect(client().updateTodo({ url, etag: '"1"' }, 'x')).resolves.toEqual({ etag: '"2"' });
+    expect(fetchSpy).toHaveBeenCalledWith(url, expect.objectContaining({ method: 'PUT' }));
+    fetchSpy.mockRestore();
   });
 });

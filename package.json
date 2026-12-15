@@ -43,7 +43,8 @@
   "jest": {
     "preset": "jest-expo",
     "testMatch": [
-      "<rootDir>/src/**/*.test.ts?(x)"
+      "<rootDir>/src/**/*.test.ts?(x)",
+      "<rootDir>/scripts/**/*.test.ts"
     ]
   }
 }

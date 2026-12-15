@@ -10,8 +10,8 @@ import { join } from 'node:path';
 
 import { parseTodo } from '../src/model';
 import { NextcloudCalDav } from '../src/data/caldav';
-import { TEST_LIST_SLUG } from '../src/data/config';
 import { loadAccount } from './lib/localConfig';
+import { findTestList, testScopedStore } from './lib/testScope';
 
 const OUT = join(__dirname, '..', 'src', 'model', '__tests__', 'fixtures', 'nextcloud');
 
@@ -21,8 +21,9 @@ function slug(s: string) {
 
 async function main() {
   const account = loadAccount();
-  const dav = new NextcloudCalDav(account, TEST_LIST_SLUG);
-  const test = (await dav.listTaskLists()).find((l) => l.writable);
+  const caldav = new NextcloudCalDav(account);
+  const dav = testScopedStore(caldav, () => caldav.listTaskLists()); // reads only, guarded anyway
+  const test = findTestList(await caldav.listTaskLists());
   if (!test) throw new Error('No "Spike Test" list');
   const host = new URL(account.server).host.toLowerCase();
 

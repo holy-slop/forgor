@@ -6,7 +6,7 @@ const NOW = new Date('2026-12-15T12:00:00Z');
 
 async function setup() {
   const store = createDemoStore(NOW);
-  const c = new TaskListController(store, DEMO_LIST.url, { readOnly: false, now: () => NOW });
+  const c = new TaskListController(store, DEMO_LIST.url, { now: () => NOW });
   await c.refresh();
   return { store, c };
 }
@@ -42,7 +42,7 @@ describe('demo mode', () => {
   });
 
   // The UI's onMove path: SwiftUI reports (source row, gap) over the visible rows; the
-  // Spike 1 rule ("Drop Can Reparent", on by default) turns the gap into a parent.
+  // 'reparent' rule (the only one the list uses) turns the gap into a parent.
   const drag = async (c: TaskListController, source: number, gap: number) => {
     const ui = c.getSnapshot().ui;
     const visible = flattenVisible(ui.tasks, { collapsed: new Set(), showCompleted: false });

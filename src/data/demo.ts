@@ -11,7 +11,6 @@ export const DEMO_LIST: TaskListInfo = {
   url: 'memory://demo/tasks/',
   displayName: 'Demo',
   color: '#FF9500',
-  writable: true,
 };
 
 /** Stable uids so UI tests can address rows by testID (check-<uid>, title-<uid>). */

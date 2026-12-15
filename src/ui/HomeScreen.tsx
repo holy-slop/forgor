@@ -72,12 +72,7 @@ export function HomeScreen({
           {data.listsError ? <Text modifiers={[foregroundStyle('red')]}>{data.listsError}</Text> : null}
           {data.lists.map((l) => (
             <NavigationLink key={l.url} value={`tasks:${l.url}`}>
-              <Row
-                title={l.displayName}
-                color={l.color}
-                icon="list.bullet.circle.fill"
-                detail={l.writable ? 'editable' : 'read-only'}
-              />
+              <Row title={l.displayName} color={l.color} icon="list.bullet.circle.fill" />
             </NavigationLink>
           ))}
         </Section>

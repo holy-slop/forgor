@@ -47,13 +47,14 @@ export interface ControllerSnapshot {
 }
 
 export interface ControllerOptions {
-  readOnly: boolean;
+  /** The list cannot be edited (e.g. read-only on the server). Default false. */
+  readOnly?: boolean;
   now?: () => Date;
   /** Called with a message for logs; never receives task contents or credentials. */
   log?: (message: string) => void;
 }
 
-const READ_ONLY_NOTICE = 'This list is read-only in the spike: only "Spike Test" can be edited.';
+const READ_ONLY_NOTICE = 'This list is read-only.';
 const RECURRING_NOTICE =
   'Completing recurring tasks is not supported yet (Nextcloud completes one occurrence and moves the due date).';
 
@@ -81,14 +82,14 @@ export class TaskListController {
   constructor(
     private readonly store: TodoStore,
     readonly listUrl: string,
-    private readonly options: ControllerOptions,
+    private readonly options: ControllerOptions = {},
   ) {
     this.now = options.now ?? (() => new Date());
     this.snapshot = {
       ui: initialState({}),
       loading: false,
       pending: 0,
-      readOnly: options.readOnly,
+      readOnly: options.readOnly ?? false,
       loadedOnce: false,
     };
   }

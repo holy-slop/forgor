@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { authHeader, redact, type NextcloudAccount } from '../data/account';
 import { NextcloudCalDav, type TodoStore } from '../data/caldav';
-import { TEST_LIST_SLUG } from '../data/config';
 import { fetchBoards } from '../data/deck';
 import { createDemoStore, DEMO_LIST } from '../data/demo';
 import { revokeAppPassword } from '../data/loginFlow';
@@ -56,7 +55,7 @@ export function Root() {
 }
 
 function Nextcloud({ account, onSignOut }: { account: NextcloudAccount; onSignOut: () => void }) {
-  const dav = useMemo(() => new NextcloudCalDav(account, TEST_LIST_SLUG), [account]);
+  const dav = useMemo(() => new NextcloudCalDav(account), [account]);
   const load = useCallback(() => fetchHome(dav, account), [dav, account]);
   return <SignedIn store={dav} load={load} account={account} signOutLabel="Sign out" onSignOut={onSignOut} />;
 }
@@ -106,7 +105,7 @@ function SignedIn({
       if (!info) return null;
       return (
         <TaskListScreen
-          controller={controllerFor(store, url, info.writable)}
+          controller={controllerFor(store, url)}
           title={info.displayName}
           color={info.color}
         />
@@ -137,11 +136,7 @@ async function fetchHome(dav: NextcloudCalDav, account: NextcloudAccount): Promi
     redact(r.reason instanceof Error ? r.reason.message : String(r.reason), account);
   return {
     lists:
-      lists.status === 'fulfilled'
-        ? [...lists.value].sort(
-            (a, b) => Number(b.writable) - Number(a.writable) || a.displayName.localeCompare(b.displayName)
-          )
-        : [],
+      lists.status === 'fulfilled' ? [...lists.value].sort((a, b) => a.displayName.localeCompare(b.displayName)) : [],
     listsError: lists.status === 'rejected' ? message(lists) : undefined,
     boards: boards.status === 'fulfilled' ? boards.value : [],
     deckError: boards.status === 'rejected' ? message(boards) : undefined,
@@ -152,7 +147,7 @@ async function fetchHome(dav: NextcloudCalDav, account: NextcloudAccount): Promi
 /** One controller per list for the lifetime of the store (keeps state across pushes). */
 const controllers = new WeakMap<TodoStore, Map<string, TaskListController>>();
 
-function controllerFor(store: TodoStore, url: string, writable: boolean): TaskListController {
+function controllerFor(store: TodoStore, url: string): TaskListController {
   let byUrl = controllers.get(store);
   if (!byUrl) {
     byUrl = new Map();
@@ -160,7 +155,7 @@ function controllerFor(store: TodoStore, url: string, writable: boolean): TaskLi
   }
   let controller = byUrl.get(url);
   if (!controller) {
-    controller = new TaskListController(store, url, { readOnly: !writable });
+    controller = new TaskListController(store, url);
     byUrl.set(url, controller);
   }
   return controller;
