@@ -69,6 +69,7 @@ export function TaskListScreen() {
   const [nestMode, setNestMode] = useState(false);
   // Off by default: a row ContextMenu claims the long-press that List drag-to-reorder needs.
   const [contextMenu, setContextMenu] = useState(false);
+  const [cursorAtEnd, setCursorAtEnd] = useState(true);
   const [frames, setFrames] = useState<FrameStats | null>(null);
   // Counts UIKit keyboard show/hide notifications: a "bounce" on Return shows up as a hide.
   const [kb, setKb] = useState({ show: 0, hide: 0 });
@@ -171,6 +172,7 @@ export function TaskListScreen() {
       },
       nestMode,
       contextMenu,
+      cursorAtEnd,
       nest(dragged, target) {
         const tasks = reparent(stateRef.current.tasks, dragged, target, Number.MAX_SAFE_INTEGER);
         if (tasks !== stateRef.current.tasks) dispatch({ type: 'setTasks', tasks });
@@ -191,7 +193,7 @@ export function TaskListScreen() {
         setRetiringUid((r) => (r !== undefined && r !== uid ? undefined : r));
       },
     }),
-    [dispatch, drafts, nestMode, contextMenu]
+    [dispatch, drafts, nestMode, contextMenu, cursorAtEnd]
   );
 
   const renderRow = useCallback(
@@ -299,6 +301,12 @@ export function TaskListScreen() {
                   systemImage="arrow.down.right.and.arrow.up.left"
                   isOn={nestMode}
                   onIsOnChange={setNestMode}
+                />
+                <Toggle
+                  label="Cursor At End (fix)"
+                  systemImage="text.cursor"
+                  isOn={cursorAtEnd}
+                  onIsOnChange={setCursorAtEnd}
                 />
                 <Toggle
                   label="Perf HUD"

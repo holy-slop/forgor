@@ -139,4 +139,24 @@ final class DragTests: XCTestCase {
     shot("08i-xcui-500-back-up")
     note("perf-500-hud", lines.joined(separator: "\n"))
   }
+
+  /// Where does typing go when an existing title is opened for editing? Measured without and with
+  /// the "Cursor At End (fix)" toggle (TextField ref.setSelection on focus; on by default).
+  func test5_editCursorPosition() {
+    var lines: [String] = []
+    for withFix in [false, true] {
+      launchFresh()
+      if !withFix { chooseFromMenu("Cursor At End") }
+      title("Coffee beans").tap()
+      sleep(1)
+      app.typeText("X")
+      sleep(1)
+      let byId = element("title-input-groceries-coffee")
+      let field = byId.exists ? byId : app.textViews.firstMatch
+      let value = field.exists ? (field.value as? String ?? "(no value)") : "(field not found)"
+      lines.append("\(withFix ? "with fix" : "without fix"): \(value)")
+      shot(withFix ? "04h-xcui-typed-with-fix" : "04g-xcui-typed-without-fix")
+    }
+    note("edit-cursor", lines.joined(separator: "\n"))
+  }
 }

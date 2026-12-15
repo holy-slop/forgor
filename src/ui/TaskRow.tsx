@@ -50,6 +50,8 @@ export interface RowActions {
   nest: (dragged: string, target: string) => void;
   /** When true, rows use the custom draggable/dropDestination modifiers. */
   nestMode: boolean;
+  /** Put the cursor at the end of the title when editing starts (`TextField.setSelection`). */
+  cursorAtEnd: boolean;
   drafts: Map<string, string>;
 }
 
@@ -119,6 +121,7 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRo
             onSubmitTitle={actions.submitTitle}
             onBlurTitle={actions.blurTitle}
             onFocusTitle={actions.focusTitle}
+            cursorAtEnd={actions.cursorAtEnd}
           />
         ) : (
           <Text

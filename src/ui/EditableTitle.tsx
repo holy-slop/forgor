@@ -1,4 +1,4 @@
-import { TextField, useNativeState } from '@expo/ui/swift-ui';
+import { TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
 import { frame, textFieldStyle } from '@expo/ui/swift-ui/modifiers';
 import { memo, useRef } from 'react';
 
@@ -11,6 +11,8 @@ export interface EditableTitleProps {
   onBlurTitle: (uid: string, title: string) => void;
   /** Called when this field actually became first responder. */
   onFocusTitle: (uid: string) => void;
+  /** Move the cursor to the end on focus (otherwise CI typing landed after the first character). */
+  cursorAtEnd: boolean;
 }
 
 /**
@@ -31,9 +33,11 @@ export const EditableTitle = memo(function EditableTitle({
   onSubmitTitle,
   onBlurTitle,
   onFocusTitle,
+  cursorAtEnd,
 }: EditableTitleProps) {
   const text = useNativeState(initialTitle);
   const submitted = useRef(false);
+  const field = useRef<TextFieldRef>(null);
 
   // `text.value` is the native-side truth; `drafts` is the JS mirror used after unmount.
   const current = () => {
@@ -46,6 +50,7 @@ export const EditableTitle = memo(function EditableTitle({
 
   return (
     <TextField
+      ref={field}
       testID={`title-input-${uid}`}
       text={text}
       axis="vertical"
@@ -66,8 +71,14 @@ export const EditableTitle = memo(function EditableTitle({
         drafts.set(uid, value);
       }}
       onFocusChange={(focused) => {
-        if (focused) onFocusTitle(uid);
-        else onBlurTitle(uid, current());
+        if (focused) {
+          // Native side clamps to the text length (counted in Characters), so this is "the end".
+          if (cursorAtEnd) {
+            const end = current().length;
+            field.current?.setSelection(end, end).catch(() => {});
+          }
+          onFocusTitle(uid);
+        } else onBlurTitle(uid, current());
       }}
       modifiers={[textFieldStyle('plain'), frame({ maxWidth: Infinity, alignment: 'leading' })]}
     />
