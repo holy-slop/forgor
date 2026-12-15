@@ -42,4 +42,5 @@ yarn-error.*
 
 # CI outputs
 /artifacts
+/artifacts-android
 /build

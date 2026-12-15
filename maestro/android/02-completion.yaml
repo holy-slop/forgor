@@ -1,0 +1,30 @@
+appId: dev.spike.remindersui
+---
+- launchApp:
+    clearState: true
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      text: "Plan weekend trip"
+    timeout: 40000
+- takeScreenshot: 02a-before-complete
+# Complete a leaf task via its Material checkbox.
+- tapOn:
+    id: "check-dentist"
+    optional: true
+- takeScreenshot: 02b-just-checked
+# With "Done" off it lingers briefly then disappears.
+- extendedWaitUntil:
+    notVisible:
+      text: "Call the dentist"
+    timeout: 4000
+    optional: true
+- takeScreenshot: 02c-after-linger
+# Turn on "Done" to reveal completed tasks again.
+- tapOn:
+    id: "show-completed"
+    optional: true
+- tapOn:
+    text: "Done"
+    optional: true
+- takeScreenshot: 02d-show-completed-on

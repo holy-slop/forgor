@@ -1,0 +1,21 @@
+appId: dev.spike.remindersui
+---
+- launchApp:
+    clearState: true
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      text: "Plan weekend trip"
+    timeout: 40000
+- takeScreenshot: 07a-before-add
+# "+ Task" appends a new empty top-level task and starts editing it.
+- tapOn:
+    id: "add-task"
+    optional: true
+- tapOn:
+    text: "+ Task"
+    optional: true
+- takeScreenshot: 07b-added-editing
+- inputText: "Submit expense report"
+- pressKey: Enter
+- takeScreenshot: 07c-added-committed

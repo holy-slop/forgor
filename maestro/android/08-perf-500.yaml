@@ -1,0 +1,46 @@
+# record
+appId: dev.spike.remindersui
+---
+- launchApp:
+    clearState: true
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      text: "Plan weekend trip"
+    timeout: 40000
+# Load 500 generated tasks.
+- tapOn:
+    id: "load-500"
+    optional: true
+- tapOn:
+    text: "Load 500"
+    optional: true
+- takeScreenshot: 08a-500-loaded
+# Several fast flings down to exercise List.ForEach recycling.
+- repeat:
+    times: 12
+    commands:
+      - swipe:
+          start: "50%, 80%"
+          end: "50%, 20%"
+          duration: 120
+- takeScreenshot: 08b-mid-fling
+- swipe:
+    start: "50%, 80%"
+    end: "50%, 20%"
+    duration: 120
+- takeScreenshot: 08c-mid-fling-2
+- swipe:
+    start: "50%, 75%"
+    end: "50%, 55%"
+    duration: 600
+- takeScreenshot: 08d-hud-after-fling
+# Fling back to the top.
+- repeat:
+    times: 14
+    commands:
+      - swipe:
+          start: "50%, 20%"
+          end: "50%, 80%"
+          duration: 120
+- takeScreenshot: 08e-back-at-top
