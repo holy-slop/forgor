@@ -1,0 +1,275 @@
+import {
+  Button,
+  Checkbox,
+  Column,
+  Host,
+  List,
+  Row,
+  Spacer,
+  Text,
+  TextInput,
+} from '@expo/ui';
+import { memo, useCallback, useMemo, useReducer, useRef, useState } from 'react';
+import { View } from 'react-native';
+
+import {
+  type Action,
+  flattenVisible,
+  generateMockTasks,
+  initialState,
+  reducer,
+  sampleTasks,
+  type VisibleRow,
+} from '../../model';
+import { now, useCommitTimer, useJsFps } from '../perf';
+
+/**
+ * Android / universal (`@expo/ui`, Jetpack Compose) port of the iOS SwiftUI
+ * TaskListScreen. Deliberately built with the UNIVERSAL layer only — no
+ * '@expo/ui/swift-ui' imports — to find out what the cross-platform surface
+ * can and cannot do. See docs/ANDROID_FINDINGS.md.
+ *
+ * Substitutes for things the universal layer has no equivalent of:
+ *  - swipe actions / context menu  -> per-row text Buttons (indent/outdent/delete)
+ *  - keyboard toolbar indent/outdent -> the same per-row Buttons
+ *  - reorder (List.onMove)          -> none (indent/outdent is the only re-tree)
+ *  - SF-symbol completion circle    -> universal <Checkbox> (Material checkbox)
+ *  - chevron disclosure Icon        -> text-glyph Button (no @expo/material-symbols)
+ */
+
+const INDENT = 22;
+const ACCENT = '#007AFF';
+
+let lastReducerMs = 0;
+function timedReducer(...args: Parameters<typeof reducer>) {
+  const t0 = now();
+  const next = reducer(...args);
+  lastReducerMs = now() - t0;
+  return next;
+}
+
+const keyExtractor = (row: VisibleRow) => row.uid;
+
+interface RowActions {
+  drafts: Map<string, string>;
+  toggleCompleted: (uid: string, completed: boolean) => void;
+  toggleCollapsed: (uid: string) => void;
+  startEditing: (uid: string) => void;
+  submitTitle: (uid: string, title: string) => void;
+  blurTitle: (uid: string, title: string) => void;
+  indent: (uid: string) => void;
+  outdent: (uid: string) => void;
+  remove: (uid: string) => void;
+}
+
+interface TaskRowProps {
+  row: VisibleRow;
+  isEditing: boolean;
+  actions: RowActions;
+}
+
+const TaskRow = memo(function TaskRow({ row, isEditing, actions }: TaskRowProps) {
+  const { task, uid, depth, hasChildren, isCollapsed } = row;
+  const flagged = task.priority > 0;
+  const completed = task.completed;
+
+  return (
+    <Row
+      testID={`row-${uid}`}
+      alignment="center"
+      spacing={6}
+      style={{ paddingLeft: depth * INDENT, paddingVertical: 2, paddingRight: 4 }}>
+      <Checkbox
+        testID={`check-${uid}`}
+        value={completed}
+        onValueChange={(v) => actions.toggleCompleted(uid, v)}
+      />
+      {isEditing ? (
+        // key={uid} forces a remount so a recycled row never shows a stale editor.
+        <TextInput
+          key={uid}
+          testID={`title-input-${uid}`}
+          autoFocus
+          defaultValue={task.title}
+          returnKeyType="next"
+          onChangeText={(t) => actions.drafts.set(uid, t)}
+          onSubmitEditing={(t) => actions.submitTitle(uid, t)}
+          onBlur={() => actions.blurTitle(uid, actions.drafts.get(uid) ?? task.title)}
+          style={{ width: '60%' }}
+        />
+      ) : (
+        <Text
+          testID={`title-${uid}`}
+          numberOfLines={1}
+          onPress={() => actions.startEditing(uid)}
+          textStyle={{
+            fontSize: 17,
+            color: completed ? '#9A9A9F' : '#111111',
+          }}>
+          {task.title || ' '}
+        </Text>
+      )}
+      <Spacer flexible />
+      {flagged ? <Text testID={`flag-${uid}`} textStyle={{ color: '#FF9500' }}>{'⚑'}</Text> : null}
+      <Button
+        testID={`indent-${uid}`}
+        variant="text"
+        label={'⇥'}
+        onPress={() => actions.indent(uid)}
+      />
+      <Button
+        testID={`outdent-${uid}`}
+        variant="text"
+        label={'⇤'}
+        onPress={() => actions.outdent(uid)}
+      />
+      <Button
+        testID={`delete-${uid}`}
+        variant="text"
+        label={'✕'}
+        onPress={() => actions.remove(uid)}
+      />
+      {hasChildren ? (
+        <Button
+          testID={`disclosure-${uid}`}
+          variant="text"
+          label={isCollapsed ? '▸' : '▾'}
+          onPress={() => actions.toggleCollapsed(uid)}
+        />
+      ) : null}
+    </Row>
+  );
+});
+
+export function UniversalTaskListScreen() {
+  const [state, rawDispatch] = useReducer(timedReducer, undefined, () =>
+    initialState(sampleTasks())
+  );
+  const [hud, setHud] = useState(true);
+  const [lingering, setLingering] = useState<ReadonlySet<string>>(new Set());
+  const timer = useCommitTimer();
+  const fps = useJsFps(hud);
+  const drafts = useRef(new Map<string, string>()).current;
+
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const dispatch = useCallback(
+    (action: Action) => {
+      timer.mark(action.type);
+      rawDispatch(action);
+    },
+    [timer]
+  );
+
+  const flattenMs = useRef(0);
+  const rows = useMemo(() => {
+    const t0 = now();
+    const r = flattenVisible(state.tasks, {
+      collapsed: state.collapsed,
+      showCompleted: state.showCompleted,
+      keepVisible: lingering,
+    });
+    flattenMs.current = now() - t0;
+    return r;
+  }, [state.tasks, state.collapsed, state.showCompleted, lingering]);
+
+  const actions: RowActions = useMemo(
+    () => ({
+      drafts,
+      toggleCompleted(uid, completed) {
+        dispatch({ type: 'setCompleted', uid, completed, nowIso: new Date().toISOString() });
+        if (completed && !stateRef.current.showCompleted) {
+          setLingering((s) => new Set(s).add(uid));
+          setTimeout(() => {
+            setLingering((s) => {
+              const next = new Set(s);
+              next.delete(uid);
+              return next;
+            });
+          }, 1500);
+        }
+      },
+      toggleCollapsed: (uid) => dispatch({ type: 'toggleCollapsed', uid }),
+      startEditing(uid) {
+        const prev = stateRef.current.editingUid;
+        if (prev && prev !== uid) {
+          const title = drafts.get(prev) ?? stateRef.current.tasks[prev]?.title ?? '';
+          drafts.delete(prev);
+          dispatch({ type: 'blurEdit', uid: prev, title });
+        }
+        dispatch({ type: 'startEditing', uid });
+      },
+      submitTitle(uid, title) {
+        drafts.delete(uid);
+        dispatch({ type: 'submitEdit', uid, title });
+      },
+      blurTitle(uid, title) {
+        drafts.delete(uid);
+        dispatch({ type: 'blurEdit', uid, title });
+      },
+      indent: (uid) => dispatch({ type: 'indent', uid }),
+      outdent: (uid) => dispatch({ type: 'outdent', uid }),
+      remove: (uid) => dispatch({ type: 'delete', uid }),
+    }),
+    [dispatch, drafts]
+  );
+
+  const renderRow = useCallback(
+    ({ item }: { item: VisibleRow }) => (
+      <TaskRow row={item} isEditing={item.uid === state.editingUid} actions={actions} />
+    ),
+    [state.editingUid, actions]
+  );
+
+  const load = (tasks: ReturnType<typeof sampleTasks>) => dispatch({ type: 'load', tasks });
+
+  const hudText = timer.last
+    ? `${rows.length} rows · ${timer.last.action}: reducer ${lastReducerMs.toFixed(1)}ms, flatten ${flattenMs.current.toFixed(1)}ms, commit ${timer.last.commit.toFixed(0)}ms · JS ${fps.current}fps (min ${fps.min})`
+    : `${rows.length} rows · flatten ${flattenMs.current.toFixed(1)}ms · JS ${fps.current}fps`;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: '#FFFFFF' }}>
+      {/* Header host sizes to its content; the list host below gets the rest via flex:1. */}
+      <Host style={{ paddingTop: 44 }} matchContents>
+        <Column spacing={6} style={{ width: '100%', padding: 12 }}>
+          <Row alignment="center" spacing={8} style={{ width: '100%' }}>
+            <Text textStyle={{ fontSize: 24, fontWeight: '700', color: ACCENT }}>Reminders</Text>
+            <Spacer flexible />
+            <Checkbox
+              testID="show-completed"
+              value={state.showCompleted}
+              label="Done"
+              onValueChange={(v) => dispatch({ type: 'setShowCompleted', value: v })}
+            />
+          </Row>
+          <Row alignment="center" spacing={8} style={{ width: '100%' }}>
+            <Button testID="add-task" variant="outlined" label="+ Task" onPress={() => dispatch({ type: 'addAtEnd' })} />
+            <Button testID="load-sample" variant="outlined" label="Sample" onPress={() => load(sampleTasks())} />
+            <Button testID="load-500" variant="outlined" label="Load 500" onPress={() => load(generateMockTasks(500))} />
+            <Button testID="toggle-hud" variant="text" label="HUD" onPress={() => setHud((h) => !h)} />
+          </Row>
+          {hud ? (
+            <Text testID="perf-hud" numberOfLines={2} textStyle={{ fontSize: 11, color: '#666666' }}>
+              {hudText}
+            </Text>
+          ) : null}
+        </Column>
+      </Host>
+
+      <Host style={{ flex: 1 }}>
+        <List testID="task-list">
+          <List.ForEach
+            data={rows}
+            keyExtractor={keyExtractor}
+            estimatedItemSize={44}
+            recycling>
+            {renderRow}
+          </List.ForEach>
+        </List>
+      </Host>
+    </View>
+  );
+}
+
+export { ACCENT };
