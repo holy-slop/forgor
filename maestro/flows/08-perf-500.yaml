@@ -1,4 +1,6 @@
 # record
+# Maestro's iOS driver has died mid-fling here (the app kept running); flings are optional so the
+# rest of the flow still runs. XCUITest test4_scroll500Tasks is the reliable 500-task measurement.
 appId: dev.spike.remindersui
 ---
 - launchApp:
@@ -22,11 +24,13 @@ appId: dev.spike.remindersui
           start: "50%, 85%"
           end: "50%, 20%"
           duration: 120
+          optional: true
 - takeScreenshot: 08b-mid-fling
 - swipe:
     start: "50%, 85%"
     end: "50%, 20%"
     duration: 120
+    optional: true
 - takeScreenshot: 08c-mid-fling-2
 - swipe:
     start: "50%, 75%"
@@ -59,4 +63,5 @@ appId: dev.spike.remindersui
           start: "50%, 20%"
           end: "50%, 85%"
           duration: 120
+          optional: true
 - takeScreenshot: 08f-back-at-top
