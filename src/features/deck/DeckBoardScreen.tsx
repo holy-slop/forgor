@@ -11,10 +11,12 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { NextcloudAccount } from '../../data/account';
 import { fetchStacks, type DeckBoard, type DeckStack } from '../../data/deck';
+import { dueDate } from '../../model';
 import { secondaryText as secondary } from '../../ui/theme';
 
-function formatDue(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+/** Deck dues are "YYYY-MM-DD" (no time) or a UTC instant, like task dues. */
+function formatDue(due: string): string {
+  return dueDate(due).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 /** A Deck board as a plain list: one section per stack, one row per card. Read-only. */

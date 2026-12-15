@@ -1,0 +1,709 @@
+/**
+ * An in-memory Deck server: answers the client's REST and OCS requests (transport.ts) with the
+ * behaviour measured on Deck 1.19.3 (R3 Part A, live results in Part E), so the real client code
+ * runs unchanged in the demo mode and in tests:
+ * - card PUT is a full overwrite: omitted description/order/duedate/startdate/done are wiped,
+ *   archived is kept, title/type/owner are required (E.3); the URL stack becomes the card's stack;
+ * - dates keep the digits of an offset and drop the offset (E.5);
+ * - REST reorder takes the target stack from the URL and ignores a body stackId, OCS reorder takes
+ *   it from the body (E.4); the target stack is renumbered (order.ts), done columns set/clear done;
+ * - assigning a label twice duplicates it, one remove removes both (E.6);
+ * - unknown ids answer 403, unknown comments 404, writes on an archived board 500;
+ * - comments are listed newest first with limit (max 200) and offset; only authors edit/delete.
+ * Every write bumps `lastModified` (strictly increasing seconds here, so tests see each change).
+ */
+import { HttpError, OfflineError } from '../errors';
+import { reorderValues } from './order';
+import type { RawBoard, RawCard, RawComment, RawLabel, RawStack } from './raw';
+import { deckHttpError, type DeckRequest, type DeckTransport } from './transport';
+
+export interface MemoryDeckUser {
+  uid: string;
+  displayName: string;
+}
+
+export interface MemoryDeckOptions {
+  /** The signed-in user (card owner, comment author). */
+  user?: MemoryDeckUser;
+  now?: () => Date;
+}
+
+interface Board {
+  id: number;
+  title: string;
+  color: string;
+  archived: boolean;
+  deletedAt: number;
+  lastModified: number;
+  owner: string;
+}
+
+interface Label {
+  id: number;
+  boardId: number;
+  title: string;
+  color: string;
+  lastModified: number;
+}
+
+interface Stack {
+  id: number;
+  boardId: number;
+  title: string;
+  order: number;
+  deletedAt: number;
+  lastModified: number;
+  isDoneColumn: boolean;
+}
+
+interface Card {
+  id: number;
+  stackId: number;
+  title: string;
+  description: string;
+  type: string;
+  order: number;
+  duedate: string | null;
+  startdate: string | null;
+  done: string | null;
+  archived: boolean;
+  deletedAt: number;
+  lastModified: number;
+  createdAt: number;
+  owner: string;
+  /** In assignment order; Deck allows duplicates. */
+  labelIds: number[];
+}
+
+interface Comment {
+  id: number;
+  cardId: number;
+  message: string;
+  actorId: string;
+  created: string;
+  parentId: number;
+}
+
+type Body = Record<string, unknown>;
+type Handler = (params: number[], body: Body, query: URLSearchParams) => unknown;
+
+const DEFAULT_LABELS: [string, string][] = [
+  ['Finished', '31CC7C'],
+  ['To review', '317CCC'],
+  ['Action needed', 'FF7A66'],
+  ['Later', 'F1DB50'],
+];
+
+const DECK_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/;
+
+const bad = () => deckHttpError(400);
+const forbidden = () => deckHttpError(403);
+const notAllowed = () => deckHttpError(500);
+
+function requireString(body: Body, key: string, max: number): string {
+  const v = body[key];
+  if (typeof v !== 'string' || v.trim() === '' || v.length > max) throw bad();
+  return v;
+}
+
+function requireInt(body: Body, key: string): number {
+  const v = body[key];
+  if (typeof v !== 'number' || !Number.isInteger(v)) throw bad();
+  return v;
+}
+
+/** Deck stores the wall-clock digits and drops the offset (E.5); responses carry +00:00. */
+function storeDate(value: unknown): string | null {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value !== 'string') throw bad();
+  const m = DECK_DATE.exec(value);
+  if (!m) throw bad();
+  return `${m[1]}-${m[2]}-${m[3]}T${m[4] ?? '00'}:${m[5] ?? '00'}:${m[6] ?? '00'}+00:00`;
+}
+
+const clone = <T>(value: T): T => (value === undefined ? value : JSON.parse(JSON.stringify(value)));
+
+export class MemoryDeckServer {
+  /** "METHOD path" of every request, OCS paths prefixed with "ocs:". */
+  readonly calls: string[] = [];
+  readonly user: MemoryDeckUser;
+  readonly now: () => Date;
+  private readonly users = new Map<string, string>();
+  private readonly boards = new Map<number, Board>();
+  private readonly labels = new Map<number, Label>();
+  private readonly stacks = new Map<number, Stack>();
+  private readonly cards = new Map<number, Card>();
+  private readonly comments = new Map<number, Comment>();
+  private nextId = 1;
+  private clock = 0;
+  private failures: { status: number | 'offline'; method?: string; path?: RegExp }[] = [];
+  private gate: { promise: Promise<void>; open: () => void } | null = null;
+  private readonly routes: [DeckRequest['api'], DeckRequest['method'], RegExp, Handler][];
+
+  constructor(options: MemoryDeckOptions = {}) {
+    this.user = options.user ?? { uid: 'demo', displayName: 'You' };
+    this.users.set(this.user.uid, this.user.displayName);
+    this.now = options.now ?? (() => new Date());
+    const n = '(\\d+)';
+    const card = `^/boards/${n}/stacks/${n}/cards/${n}`;
+    const ocs = '^/apps/deck/api/v1.0';
+    this.routes = [
+      ['rest', 'GET', /^\/boards(?:\?(.*))?$/, (_p, _b, q) => this.listBoards(q.get('details') === 'true')],
+      ['rest', 'POST', /^\/boards$/, (_p, b) => this.createBoard(b)],
+      ['rest', 'GET', new RegExp(`^/boards/${n}$`), ([b]) => this.boardJson(this.liveBoard(b), true)],
+      ['rest', 'PUT', new RegExp(`^/boards/${n}$`), ([b], body) => this.updateBoard(b, body)],
+      ['rest', 'DELETE', new RegExp(`^/boards/${n}$`), ([b]) => this.deleteBoard(b)],
+      ['rest', 'GET', new RegExp(`^/boards/${n}/stacks$`), ([b]) => this.listStacks(b)],
+      ['rest', 'POST', new RegExp(`^/boards/${n}/stacks$`), ([b], body) => this.createStack(b, body)],
+      ['rest', 'GET', new RegExp(`^/boards/${n}/stacks/${n}$`), ([b, s]) => this.stackJson(this.liveStack(b, s))],
+      ['rest', 'PUT', new RegExp(`^/boards/${n}/stacks/${n}$`), ([b, s], body) => this.updateStack(b, s, body)],
+      ['rest', 'DELETE', new RegExp(`^/boards/${n}/stacks/${n}$`), ([b, s]) => this.deleteStack(b, s)],
+      ['rest', 'POST', new RegExp(`^/boards/${n}/labels$`), ([b], body) => this.createLabel(b, body)],
+      ['rest', 'GET', new RegExp(`^/boards/${n}/labels/${n}$`), ([b, l]) => this.labelJson(this.boardLabel(b, l), null)],
+      ['rest', 'PUT', new RegExp(`^/boards/${n}/labels/${n}$`), ([b, l], body) => this.updateLabel(b, l, body)],
+      ['rest', 'DELETE', new RegExp(`^/boards/${n}/labels/${n}$`), ([b, l]) => this.deleteLabel(b, l)],
+      ['rest', 'POST', new RegExp(`^/boards/${n}/stacks/${n}/cards$`), ([b, s], body) => this.createCard(b, s, body)],
+      ['rest', 'GET', new RegExp(`${card}$`), ([, , c]) => this.cardJson(this.anyCard(c))],
+      ['rest', 'PUT', new RegExp(`${card}$`), ([b, s, c], body) => this.updateCard(b, s, c, body)],
+      ['rest', 'DELETE', new RegExp(`${card}$`), ([, , c]) => this.deleteCard(c)],
+      ['rest', 'PUT', new RegExp(`${card}/archive$`), ([, , c]) => this.setArchived(c, true)],
+      ['rest', 'PUT', new RegExp(`${card}/unarchive$`), ([, , c]) => this.setArchived(c, false)],
+      ['rest', 'PUT', new RegExp(`${card}/assignLabel$`), ([, , c], body) => this.assignLabel(c, body)],
+      ['rest', 'PUT', new RegExp(`${card}/removeLabel$`), ([, , c], body) => this.removeLabel(c, body)],
+      // REST reorder: the URL stack is the target, a body stackId is ignored (E.4).
+      ['rest', 'PUT', new RegExp(`${card}/reorder$`), ([, s, c], body) => this.reorder(c, s, requireInt(body, 'order'))],
+      ['ocs', 'PUT', new RegExp(`${ocs}/cards/${n}/reorder$`), ([c], body) =>
+        this.reorder(c, requireInt(body, 'stackId'), requireInt(body, 'order'))],
+      ['ocs', 'GET', new RegExp(`${ocs}/cards/${n}/comments(?:\\?(.*))?$`), ([c], _b, q) => this.listComments(c, q)],
+      ['ocs', 'POST', new RegExp(`${ocs}/cards/${n}/comments$`), ([c], body) => this.createComment(c, body)],
+      ['ocs', 'PUT', new RegExp(`${ocs}/cards/${n}/comments/${n}$`), ([c, id], body) => this.updateComment(c, id, body)],
+      ['ocs', 'DELETE', new RegExp(`${ocs}/cards/${n}/comments/${n}$`), ([c, id]) => this.deleteComment(c, id)],
+      ['ocs', 'GET', new RegExp(`${ocs}/overview/upcoming$`), () => this.upcoming()],
+      ['ocs', 'GET', /^\/cloud\/user$/, () => ({ id: this.user.uid, displayname: this.user.displayName })],
+    ];
+  }
+
+  // -- transport -------------------------------------------------------------------------------
+
+  readonly transport: DeckTransport = async (req) => {
+    if (this.gate) await this.gate.promise;
+    else await Promise.resolve();
+    this.calls.push(`${req.method} ${req.api === 'ocs' ? 'ocs:' : ''}${req.path}`);
+    const failure = this.failures.findIndex(
+      (f) => (!f.method || f.method === req.method) && (!f.path || f.path.test(req.path))
+    );
+    if (failure >= 0) {
+      const [{ status }] = this.failures.splice(failure, 1);
+      throw status === 'offline' ? new OfflineError() : deckHttpError(status);
+    }
+    const [path, search = ''] = req.path.split('?');
+    for (const [api, method, pattern, handler] of this.routes) {
+      if (api !== req.api || method !== req.method) continue;
+      const m = pattern.exec(req.path);
+      if (!m) continue;
+      const params = m.slice(1).filter((v) => v !== undefined && /^\d+$/.test(v)).map(Number);
+      const body = (req.body ?? {}) as Body;
+      return clone(handler(params, typeof body === 'object' && body !== null ? body : {}, new URLSearchParams(search)));
+    }
+    throw new HttpError(`No such route (HTTP 404): ${req.method} ${path}`, 404);
+  };
+
+  /** Fails the next request that matches with this HTTP status (or as offline), once. */
+  failNext(status: number | 'offline', match: { method?: string; path?: RegExp } = {}): void {
+    this.failures.push({ status, ...match });
+  }
+
+  /** Holds every request until `release()` (to observe optimistic state while a write is in flight). */
+  hold(): void {
+    if (this.gate) return;
+    let open = () => {};
+    const promise = new Promise<void>((resolve) => (open = resolve));
+    this.gate = { promise, open };
+  }
+
+  release(): void {
+    const gate = this.gate;
+    this.gate = null;
+    gate?.open();
+  }
+
+  // -- seeding and inspection (no request) -----------------------------------------------------
+
+  addBoard(input: { title: string; color: string; labels?: { title: string; color: string }[]; archived?: boolean }): number {
+    const board: Board = {
+      id: this.id(), title: input.title, color: input.color, archived: !!input.archived, deletedAt: 0,
+      lastModified: this.tick(), owner: this.user.uid,
+    };
+    this.boards.set(board.id, board);
+    for (const [title, color] of input.labels?.map((l) => [l.title, l.color] as const) ?? DEFAULT_LABELS) {
+      const label: Label = { id: this.id(), boardId: board.id, title, color, lastModified: 0 };
+      this.labels.set(label.id, label);
+    }
+    return board.id;
+  }
+
+  addStack(boardId: number, input: { title: string; order: number; isDoneColumn?: boolean }): number {
+    const stack: Stack = {
+      id: this.id(), boardId, title: input.title, order: input.order, deletedAt: 0, lastModified: this.tick(),
+      isDoneColumn: !!input.isDoneColumn,
+    };
+    this.stacks.set(stack.id, stack);
+    return stack.id;
+  }
+
+  /** Dates in Deck's stored form, e.g. "2026-03-01T09:00:00+00:00". `order` defaults to the end. */
+  addCard(stackId: number, input: {
+    title: string; description?: string; order?: number; duedate?: string | null; startdate?: string | null;
+    done?: string | null; archived?: boolean; labelIds?: number[]; owner?: string;
+  }): number {
+    const siblings = [...this.cards.values()].filter((c) => c.stackId === stackId);
+    const at = this.tick();
+    const card: Card = {
+      id: this.id(), stackId, title: input.title, description: input.description ?? '', type: 'plain',
+      order: input.order ?? (siblings.length ? Math.max(...siblings.map((c) => c.order)) + 1 : 0),
+      duedate: storeDate(input.duedate), startdate: storeDate(input.startdate), done: storeDate(input.done),
+      archived: !!input.archived, deletedAt: 0, lastModified: at, createdAt: at, owner: input.owner ?? this.user.uid,
+      labelIds: [...(input.labelIds ?? [])],
+    };
+    this.cards.set(card.id, card);
+    return card.id;
+  }
+
+  /** A comment by anyone (default: the signed-in user). `created` is an ISO instant. */
+  addComment(cardId: number, input: { message: string; actorId?: string; actorDisplayName?: string; created?: string; parentId?: number }): number {
+    const actorId = input.actorId ?? this.user.uid;
+    if (input.actorDisplayName) this.users.set(actorId, input.actorDisplayName);
+    const comment: Comment = {
+      id: this.id(), cardId, message: input.message, actorId, parentId: input.parentId ?? 0,
+      created: storeDate(input.created) ?? this.nowIso(),
+    };
+    this.comments.set(comment.id, comment);
+    return comment.id;
+  }
+
+  board(id: number): (Board & { labels: Label[] }) | undefined {
+    const board = this.boards.get(id);
+    return board && clone({ ...board, labels: this.boardLabels(id) });
+  }
+
+  card(id: number): (Card & { boardId: number }) | undefined {
+    const card = this.cards.get(id);
+    return card && clone({ ...card, boardId: this.stacks.get(card.stackId)?.boardId ?? 0 });
+  }
+
+  /** An edit made by another client (e.g. the Deck web UI). */
+  tamper(cardId: number, patch: Partial<Pick<Card, 'title' | 'description' | 'duedate' | 'done' | 'order'>>): void {
+    const card = this.cards.get(cardId);
+    if (!card) throw new Error(`No card ${cardId}`);
+    Object.assign(card, patch, { lastModified: this.tick() });
+  }
+
+  // -- helpers ---------------------------------------------------------------------------------
+
+  private id(): number {
+    return this.nextId++;
+  }
+
+  private tick(): number {
+    this.clock = Math.max(this.clock + 1, Math.floor(this.now().getTime() / 1000));
+    return this.clock;
+  }
+
+  private nowIso(): string {
+    return `${this.now().toISOString().slice(0, 19)}+00:00`;
+  }
+
+  private etag(lastModified: number): string {
+    return `${lastModified.toString(16).padStart(8, '0')}${'0'.repeat(24)}`;
+  }
+
+  private liveBoard(id: number): Board {
+    const board = this.boards.get(id);
+    if (!board || board.deletedAt) throw forbidden();
+    return board;
+  }
+
+  private writableBoard(id: number): Board {
+    const board = this.liveBoard(id);
+    if (board.archived) throw notAllowed();
+    return board;
+  }
+
+  private liveStack(boardId: number, stackId: number): Stack {
+    const stack = this.stacks.get(stackId);
+    if (!stack || stack.deletedAt || stack.boardId !== boardId) throw forbidden();
+    this.liveBoard(boardId);
+    return stack;
+  }
+
+  /** Card routes check the card (and its board), not the board/stack in the URL. */
+  private anyCard(id: number): Card {
+    const card = this.cards.get(id);
+    if (!card) throw forbidden();
+    this.liveBoard(this.stacks.get(card.stackId)!.boardId);
+    return card;
+  }
+
+  private writableCard(id: number): Card {
+    const card = this.anyCard(id);
+    this.writableBoard(this.boardIdOf(card));
+    return card;
+  }
+
+  private boardIdOf(card: Card): number {
+    return this.stacks.get(card.stackId)!.boardId;
+  }
+
+  private boardLabels(boardId: number): Label[] {
+    return [...this.labels.values()].filter((l) => l.boardId === boardId);
+  }
+
+  private boardLabel(boardId: number, labelId: number): Label {
+    this.liveBoard(boardId);
+    const label = this.labels.get(labelId);
+    if (!label || label.boardId !== boardId) throw forbidden();
+    return label;
+  }
+
+  private touchBoard(boardId: number) {
+    const board = this.boards.get(boardId);
+    if (board) board.lastModified = this.tick();
+  }
+
+  private stackCards(stackId: number): Card[] {
+    return [...this.cards.values()]
+      .filter((c) => c.stackId === stackId && !c.archived && !c.deletedAt)
+      .sort((a, b) => a.order - b.order || a.id - b.id);
+  }
+
+  // -- JSON shapes (Deck 1.19.3) -----------------------------------------------------------------
+
+  private labelJson(label: Label, cardId: number | null): RawLabel {
+    return {
+      id: label.id, title: label.title, color: label.color, boardId: label.boardId, cardId,
+      lastModified: label.lastModified, ETag: this.etag(label.lastModified),
+    };
+  }
+
+  private ownerJson(uid: string) {
+    return { primaryKey: uid, uid, displayname: this.users.get(uid) ?? uid, type: 0 };
+  }
+
+  private boardJson(board: Board, details: boolean): RawBoard & Record<string, unknown> {
+    const json: RawBoard & Record<string, unknown> = {
+      id: board.id, title: board.title, owner: this.ownerJson(board.owner), color: board.color,
+      archived: board.archived, acl: [], permissions: {
+        PERMISSION_READ: true, PERMISSION_EDIT: true, PERMISSION_MANAGE: true, PERMISSION_SHARE: true,
+      }, users: [], shared: 0, deletedAt: board.deletedAt, lastModified: board.lastModified,
+      ETag: this.etag(board.lastModified),
+    };
+    if (details) json.labels = this.boardLabels(board.id).map((l) => this.labelJson(l, null));
+    return json;
+  }
+
+  private cardJson(card: Card, enriched = true): RawCard & Record<string, unknown> {
+    const json: RawCard & Record<string, unknown> = {
+      id: card.id, title: card.title, description: card.description, stackId: card.stackId, type: card.type,
+      lastModified: card.lastModified, lastEditor: null, createdAt: card.createdAt,
+      owner: enriched ? this.ownerJson(card.owner) : card.owner,
+      order: card.order, archived: card.archived, done: card.done, duedate: card.duedate, startdate: card.startdate,
+      deletedAt: card.deletedAt, commentsUnread: 0,
+      commentsCount: [...this.comments.values()].filter((c) => c.cardId === card.id).length,
+      ETag: this.etag(card.lastModified),
+    };
+    if (enriched) {
+      json.labels = card.labelIds.map((id) => this.labels.get(id)).filter((l): l is Label => !!l)
+        .map((l) => this.labelJson(l, card.id));
+      json.assignedUsers = [];
+      json.attachments = null;
+    }
+    return json;
+  }
+
+  private stackJson(stack: Stack): RawStack & Record<string, unknown> {
+    const json: RawStack & Record<string, unknown> = {
+      id: stack.id, title: stack.title, boardId: stack.boardId, deletedAt: stack.deletedAt,
+      lastModified: stack.lastModified, order: stack.order, isDoneColumn: stack.isDoneColumn,
+      ETag: this.etag(stack.lastModified),
+    };
+    const cards = this.stackCards(stack.id);
+    if (cards.length > 0) json.cards = cards.map((c) => this.cardJson(c));
+    return json;
+  }
+
+  private commentJson(comment: Comment, withReply = true): RawComment & Record<string, unknown> {
+    const json: RawComment & Record<string, unknown> = {
+      id: comment.id, objectId: comment.cardId, message: comment.message, actorId: comment.actorId,
+      actorType: 'users', actorDisplayName: this.users.get(comment.actorId) ?? comment.actorId,
+      creationDateTime: comment.created, mentions: [],
+    };
+    const parent = comment.parentId ? this.comments.get(comment.parentId) : undefined;
+    if (withReply && parent) json.replyTo = this.commentJson(parent, false);
+    return json;
+  }
+
+  // -- boards ----------------------------------------------------------------------------------
+
+  private listBoards(details: boolean) {
+    return [...this.boards.values()].filter((b) => !b.deletedAt).map((b) => this.boardJson(b, details));
+  }
+
+  private createBoard(body: Body) {
+    const title = requireString(body, 'title', 100);
+    const color = requireString(body, 'color', 6);
+    return this.boardJson(this.boards.get(this.addBoard({ title, color }))!, true);
+  }
+
+  private updateBoard(id: number, body: Body) {
+    const board = this.liveBoard(id);
+    board.title = requireString(body, 'title', 100);
+    board.color = requireString(body, 'color', 6);
+    board.archived = body.archived === true; // omitted means false (A.1)
+    board.lastModified = this.tick();
+    return this.boardJson(board, true);
+  }
+
+  private deleteBoard(id: number) {
+    const board = this.boards.get(id);
+    if (!board) throw forbidden();
+    if (board.deletedAt) throw bad();
+    board.deletedAt = Math.floor(this.now().getTime() / 1000);
+    return this.boardJson(board, true);
+  }
+
+  // -- stacks ----------------------------------------------------------------------------------
+
+  private listStacks(boardId: number) {
+    this.liveBoard(boardId);
+    return [...this.stacks.values()]
+      .filter((s) => s.boardId === boardId && !s.deletedAt)
+      .sort((a, b) => a.order - b.order || a.id - b.id)
+      .map((s) => this.stackJson(s));
+  }
+
+  private createStack(boardId: number, body: Body) {
+    this.writableBoard(boardId);
+    const id = this.addStack(boardId, { title: requireString(body, 'title', 100), order: requireInt(body, 'order') });
+    this.touchBoard(boardId);
+    return this.stackJson(this.stacks.get(id)!);
+  }
+
+  private updateStack(boardId: number, stackId: number, body: Body) {
+    this.writableBoard(boardId);
+    const stack = this.stacks.get(stackId);
+    if (!stack || stack.boardId !== boardId) throw forbidden();
+    stack.title = requireString(body, 'title', 100);
+    stack.order = requireInt(body, 'order');
+    stack.deletedAt = 0;
+    stack.lastModified = this.tick();
+    this.touchBoard(boardId);
+    return this.stackJson(stack);
+  }
+
+  private deleteStack(boardId: number, stackId: number) {
+    this.writableBoard(boardId);
+    const stack = this.liveStack(boardId, stackId);
+    stack.deletedAt = Math.floor(this.now().getTime() / 1000);
+    stack.lastModified = this.tick();
+    this.touchBoard(boardId);
+    return this.stackJson(stack);
+  }
+
+  // -- labels ----------------------------------------------------------------------------------
+
+  private labelInput(boardId: number, body: Body, exceptId?: number) {
+    const title = requireString(body, 'title', 100);
+    const color = requireString(body, 'color', 6);
+    if (!/^[0-9a-f]{6}$/i.test(color)) throw bad();
+    if (this.boardLabels(boardId).some((l) => l.title === title && l.id !== exceptId)) throw bad();
+    return { title, color };
+  }
+
+  private createLabel(boardId: number, body: Body) {
+    this.writableBoard(boardId);
+    const label: Label = { id: this.id(), boardId, ...this.labelInput(boardId, body), lastModified: this.tick() };
+    this.labels.set(label.id, label);
+    this.touchBoard(boardId);
+    return this.labelJson(label, null);
+  }
+
+  private updateLabel(boardId: number, labelId: number, body: Body) {
+    this.writableBoard(boardId);
+    const label = this.boardLabel(boardId, labelId);
+    Object.assign(label, this.labelInput(boardId, body, labelId), { lastModified: this.tick() });
+    this.touchBoard(boardId);
+    return this.labelJson(label, null);
+  }
+
+  private deleteLabel(boardId: number, labelId: number) {
+    this.writableBoard(boardId);
+    const label = this.boardLabel(boardId, labelId);
+    this.labels.delete(labelId);
+    for (const card of this.cards.values()) card.labelIds = card.labelIds.filter((id) => id !== labelId);
+    this.touchBoard(boardId);
+    return this.labelJson(label, null);
+  }
+
+  private assignLabel(cardId: number, body: Body) {
+    const card = this.writableCard(cardId);
+    const label = this.labels.get(requireInt(body, 'labelId'));
+    if (!label || label.boardId !== this.boardIdOf(card)) throw notAllowed();
+    card.labelIds.push(label.id); // not guarded: a second assign duplicates (E.6)
+    card.lastModified = this.tick();
+    this.touchBoard(label.boardId);
+    return null;
+  }
+
+  private removeLabel(cardId: number, body: Body) {
+    const card = this.writableCard(cardId);
+    const labelId = requireInt(body, 'labelId');
+    card.labelIds = card.labelIds.filter((id) => id !== labelId);
+    card.lastModified = this.tick();
+    this.touchBoard(this.boardIdOf(card));
+    return null;
+  }
+
+  // -- cards -----------------------------------------------------------------------------------
+
+  private createCard(boardId: number, stackId: number, body: Body) {
+    this.writableBoard(boardId);
+    this.liveStack(boardId, stackId);
+    const title = requireString(body, 'title', 255);
+    const labelIds = Array.isArray(body.labels) ? body.labels.filter((id): id is number => typeof id === 'number') : [];
+    const id = this.addCard(stackId, {
+      title,
+      description: typeof body.description === 'string' ? body.description : '',
+      order: typeof body.order === 'number' ? body.order : 999,
+      duedate: storeDate(body.duedate),
+      labelIds,
+    });
+    this.touchBoard(boardId);
+    return this.cardJson(this.cards.get(id)!);
+  }
+
+  /** Full overwrite (E.3). The URL stack becomes the card's stack (A.4.3). */
+  private updateCard(boardId: number, stackId: number, cardId: number, body: Body) {
+    const card = this.writableCard(cardId);
+    const target = this.liveStack(boardId, stackId);
+    if (target.boardId !== this.boardIdOf(card)) throw notAllowed();
+    const title = requireString(body, 'title', 255);
+    const type = requireString(body, 'type', 50);
+    requireString(body, 'owner', 64);
+    if (body.archived === true && card.archived) throw notAllowed();
+    Object.assign(card, {
+      title,
+      type,
+      stackId,
+      description: typeof body.description === 'string' ? body.description : '',
+      order: typeof body.order === 'number' ? body.order : 0,
+      duedate: storeDate(body.duedate),
+      startdate: storeDate(body.startdate),
+      done: 'done' in body ? storeDate(body.done) : null,
+      archived: typeof body.archived === 'boolean' ? body.archived : card.archived,
+      deletedAt: 0,
+      lastModified: this.tick(),
+    });
+    this.touchBoard(boardId);
+    return this.cardJson(card, false);
+  }
+
+  private setArchived(cardId: number, archived: boolean) {
+    const card = this.writableCard(cardId);
+    card.archived = archived;
+    card.lastModified = this.tick();
+    this.touchBoard(this.boardIdOf(card));
+    return this.cardJson(card);
+  }
+
+  private deleteCard(cardId: number) {
+    const card = this.writableCard(cardId);
+    card.deletedAt = Math.floor(this.now().getTime() / 1000);
+    card.lastModified = this.tick();
+    this.touchBoard(this.boardIdOf(card));
+    return this.cardJson(card);
+  }
+
+  private reorder(cardId: number, stackId: number, order: number) {
+    const card = this.writableCard(cardId);
+    if (card.archived) throw notAllowed();
+    const boardId = this.boardIdOf(card);
+    const target = this.liveStack(boardId, stackId);
+    const from = this.stacks.get(card.stackId)!;
+    if (from.id !== target.id) {
+      if (target.isDoneColumn) card.done = this.nowIso();
+      else if (from.isDoneColumn) card.done = null;
+    }
+    card.stackId = target.id;
+    const cards = this.stackCards(target.id);
+    const values = reorderValues(cards, card.id, order);
+    for (const c of cards) {
+      c.order = values.get(c.id) ?? c.order;
+      c.lastModified = this.tick();
+    }
+    this.touchBoard(boardId);
+    return this.stackCards(target.id).map((c) => this.cardJson(c, false));
+  }
+
+  // -- comments --------------------------------------------------------------------------------
+
+  private listComments(cardId: number, query: URLSearchParams) {
+    this.anyCard(cardId);
+    const limit = Math.min(200, Math.max(1, Number(query.get('limit') ?? 20) || 20));
+    const offset = Math.max(0, Number(query.get('offset') ?? 0) || 0);
+    return [...this.comments.values()]
+      .filter((c) => c.cardId === cardId)
+      .sort((a, b) => b.id - a.id)
+      .slice(offset, offset + limit)
+      .map((c) => this.commentJson(c));
+  }
+
+  private createComment(cardId: number, body: Body) {
+    this.anyCard(cardId);
+    const message = requireString(body, 'message', 1000);
+    const parentId = typeof body.parentId === 'number' ? body.parentId : 0;
+    if (parentId && this.comments.get(parentId)?.cardId !== cardId) throw bad();
+    const id = this.addComment(cardId, { message, parentId });
+    return this.commentJson(this.comments.get(id)!);
+  }
+
+  private authoredComment(cardId: number, commentId: number): Comment {
+    this.anyCard(cardId);
+    const comment = this.comments.get(commentId);
+    if (!comment || comment.cardId !== cardId) throw deckHttpError(404);
+    if (comment.actorId !== this.user.uid) throw forbidden();
+    return comment;
+  }
+
+  private updateComment(cardId: number, commentId: number, body: Body) {
+    const comment = this.authoredComment(cardId, commentId);
+    comment.message = requireString(body, 'message', 1000);
+    return this.commentJson(comment);
+  }
+
+  private deleteComment(cardId: number, commentId: number) {
+    this.authoredComment(cardId, commentId);
+    this.comments.delete(commentId);
+    return [];
+  }
+
+  // -- overview --------------------------------------------------------------------------------
+
+  /** Open cards of live boards in buckets relative to the server's (UTC) day (A.7). */
+  private upcoming() {
+    const day = (iso: string) => Math.floor(Date.parse(iso.slice(0, 10)) / 86_400_000);
+    const today = day(this.now().toISOString());
+    const buckets: Record<string, RawCard[]> = {};
+    for (const card of this.cards.values()) {
+      const stack = this.stacks.get(card.stackId)!;
+      const board = this.boards.get(stack.boardId)!;
+      if (card.archived || card.deletedAt || card.done || stack.deletedAt || board.deletedAt || board.archived) continue;
+      let key = 'nodue';
+      if (card.duedate) {
+        const d = day(card.duedate) - today;
+        key = d < 0 ? 'overdue' : d === 0 ? 'today' : d === 1 ? 'tomorrow' : d <= 7 ? 'nextSevenDays' : 'later';
+      }
+      (buckets[key] ??= []).push({ ...this.cardJson(card), boardId: board.id, board: { id: board.id, title: board.title } });
+    }
+    return buckets;
+  }
+}
