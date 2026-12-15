@@ -234,4 +234,9 @@ describe('createTodoIcs', () => {
     expect(ics).toContain('X-APPLE-SORT-ORDER:2048');
     expect(ics).toContain('CREATED:20261215T120000Z');
   });
+
+  it("names the app in PRODID", () => {
+    const ics = createTodoIcs({ uid: 'n', title: 'New', completed: false, sortOrder: 1024 }, NOW);
+    expect(ics).toMatch(/^PRODID:-\/\/Forgor\/\/Forgor for iOS\/\/EN\r?$/m);
+  });
 });

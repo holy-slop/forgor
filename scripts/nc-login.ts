@@ -5,13 +5,13 @@
  *   npm run nc:login
  *
  * Open the printed URL in a browser, sign in, grant access. The app password then shows up as
- * "Tasks Spike scripts" under Settings -> Security and can be revoked there.
+ * "Forgor scripts (Node)" under Settings -> Security and can be revoked there.
  */
 import { pollLoginFlow, startLoginFlow } from '../src/data/loginFlow';
 import { configuredServer, saveAccount } from './lib/localConfig';
 
 async function main() {
-  const start = await startLoginFlow(configuredServer(), 'Tasks Spike scripts (Node)');
+  const start = await startLoginFlow(configuredServer(), 'Forgor scripts (Node)');
   console.log('Open this URL in your browser, sign in and grant access (valid 20 min):');
   console.log(start.loginUrl);
   const account = await pollLoginFlow(start);

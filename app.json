@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Reminders Spike",
+    "name": "Forgor",
     "slug": "reminders",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -8,7 +8,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "dev.spike.remindersui"
+      "bundleIdentifier": "global.oskar.reminders"
     },
     "android": {
       "adaptiveIcon": {
@@ -18,7 +18,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "dev.spike.remindersui"
+      "package": "global.oskar.reminders"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -35,7 +35,7 @@
       "expo-secure-store",
       "expo-web-browser"
     ],
-    "scheme": "remindersspike",
+    "scheme": "forgor",
     "extra": {
       "eas": {
         "projectId": "224e2d31-e2c0-449c-b1d7-ade9bb023f51"

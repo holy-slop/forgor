@@ -22,7 +22,7 @@ import type { Task } from './types';
  * No UI or platform imports: this runs in the app, in Jest and in the Node scripts.
  */
 
-export const PRODID = '-//Nextcloud Tasks Spike//Expo UI//EN';
+export const PRODID = '-//Forgor//Forgor for iOS//EN';
 
 export interface ParsedTodo {
   task: Task;
