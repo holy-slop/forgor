@@ -3,12 +3,12 @@ import { ExpiredSession } from './features/auth/ExpiredSession';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { authHeader, redact, type NextcloudAccount } from './data/account';
-import { type CalDavCollections, createCalDav, type TodoStore } from './data/caldav';
-import { fetchBoards } from './data/deck';
+import { AccountStore } from './data/accountStore';
+import { createCalDav } from './data/caldav';
+import { createDeckClient, DeckDueItemsSource, fetchBoards } from './data/deck';
 import { createDemoStore, DEMO_LISTS } from './data/demo';
 import { revokeAppPassword } from './data/loginFlow';
 import { sessionAction } from './data/session';
-import { TaskListController } from './data/taskListController';
 import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
 import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeData } from './features/home/HomeScreen';
@@ -83,23 +83,33 @@ function Nextcloud({ account: stored, onSignOut, onExpired }: {
       if (sessionAction(error) === 'sign-in') onExpired(stored);
     },
   }), [stored, onExpired]);
-  const caldav = useMemo(() => createCalDav(account), [account]);
-  const load = useCallback(() => fetchHome(caldav.lists, account), [caldav, account]);
-  return <SignedIn store={caldav.todos} load={load} account={account} signOutLabel="Sign out" onSignOut={onSignOut} />;
+  const store = useMemo(() => {
+    const caldav = createCalDav(account);
+    return new AccountStore({
+      todos: caldav.todos,
+      lists: caldav.lists,
+      dueItems: new DeckDueItemsSource(createDeckClient(account)),
+    });
+  }, [account]);
+  const load = useCallback(() => fetchHome(store, account), [store, account]);
+  return <SignedIn store={store} load={load} account={account} signOutLabel="Sign out" onSignOut={onSignOut} />;
 }
 
 function Demo({ onLeave }: { onLeave: () => void }) {
   // A fresh store per demo session: leaving the demo throws every change away.
-  const store = useMemo(() => createDemoStore(), []);
-  const load = useCallback(
-    async (): Promise<HomeData> => ({
-      lists: DEMO_LISTS,
+  const store = useMemo(
+    () => new AccountStore({ todos: createDemoStore(), lists: { listTaskLists: async () => DEMO_LISTS } }),
+    []
+  );
+  const load = useCallback(async (): Promise<HomeData> => {
+    await store.refresh();
+    return {
+      lists: [...store.getSnapshot().lists],
       boards: [],
       deckError: 'Sign in to see your Deck boards.',
       loading: false,
-    }),
-    []
-  );
+    };
+  }, [store]);
   return <SignedIn store={store} load={load} signOutLabel="Leave demo" onSignOut={onLeave} />;
 }
 
@@ -110,7 +120,7 @@ function SignedIn({
   signOutLabel,
   onSignOut,
 }: {
-  store: TodoStore;
+  store: AccountStore;
   load: () => Promise<HomeData>;
   /** Present for a Nextcloud session (Deck needs it); absent in the demo. */
   account?: NextcloudAccount;
@@ -133,7 +143,7 @@ function SignedIn({
       if (!info) return null;
       return (
         <TaskListScreen
-          controller={controllerFor(store, url)}
+          controller={store.controllerFor(url)}
           title={info.displayName}
           color={info.color}
         />
@@ -158,33 +168,17 @@ function SignedIn({
   );
 }
 
-async function fetchHome(collections: CalDavCollections, account: NextcloudAccount): Promise<HomeData> {
-  const [lists, boards] = await Promise.allSettled([collections.listTaskLists(), fetchBoards(account)]);
+/** The account store loads every list (tasks included, in parallel); Deck boards alongside. */
+async function fetchHome(store: AccountStore, account: NextcloudAccount): Promise<HomeData> {
+  const [, boards] = await Promise.allSettled([store.refresh(), fetchBoards(account)]);
+  const { lists, error } = store.getSnapshot();
   const message = (r: PromiseRejectedResult) =>
     redact(r.reason instanceof Error ? r.reason.message : String(r.reason), account);
   return {
-    lists:
-      lists.status === 'fulfilled' ? [...lists.value].sort((a, b) => a.displayName.localeCompare(b.displayName)) : [],
-    listsError: lists.status === 'rejected' ? message(lists) : undefined,
+    lists: [...lists],
+    listsError: error ? redact(error, account) : undefined,
     boards: boards.status === 'fulfilled' ? boards.value : [],
     deckError: boards.status === 'rejected' ? message(boards) : undefined,
     loading: false,
   };
-}
-
-/** One controller per list for the lifetime of the store (keeps state across pushes). */
-const controllers = new WeakMap<TodoStore, Map<string, TaskListController>>();
-
-function controllerFor(store: TodoStore, url: string): TaskListController {
-  let byUrl = controllers.get(store);
-  if (!byUrl) {
-    byUrl = new Map();
-    controllers.set(store, byUrl);
-  }
-  let controller = byUrl.get(url);
-  if (!controller) {
-    controller = new TaskListController(store, url);
-    byUrl.set(url, controller);
-  }
-  return controller;
 }
