@@ -12,6 +12,9 @@ appId: dev.spike.remindersui
       id: "add-task"
     direction: DOWN
     optional: true
+# A tap during scroll momentum only stops the scroll, so let it settle first.
+- waitForAnimationToEnd:
+    timeout: 2000
 - tapOn:
     id: "add-task"
     optional: true

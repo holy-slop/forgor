@@ -159,4 +159,25 @@ final class DragTests: XCTestCase {
     }
     note("edit-cursor", lines.joined(separator: "\n"))
   }
+
+  /// Add-task row: tap "New Reminder", type, Return creates the next row, Return on the empty row drops it.
+  func test6_addTaskRow() {
+    launchFresh()
+    let add = element("add-task")
+    var tries = 0
+    while !(add.exists && add.isHittable) && tries < 5 {
+      app.swipeUp()
+      tries += 1
+    }
+    sleep(2)  // let scrolling settle: a tap during momentum only stops the scroll
+    add.tap()
+    sleep(1)
+    app.typeText("Added from the bottom row\n")
+    sleep(1)
+    shot("07d-xcui-added-and-next-row")
+    app.typeText("\n")
+    sleep(1)
+    XCTAssertTrue(title("Added from the bottom row").waitForExistence(timeout: 3), "new task was not added")
+    shot("07e-xcui-empty-dropped")
+  }
 }
