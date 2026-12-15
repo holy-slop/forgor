@@ -1,0 +1,38 @@
+# record
+appId: dev.spike.remindersui
+---
+- launchApp:
+    clearState: true
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      id: "title-trip"
+    timeout: 30000
+- tapOn:
+    id: "title-groceries-coffee"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 04a-editing-keyboard-toolbar
+- inputText: " (whole)"
+- takeScreenshot: 04b-typed
+- pressKey: Enter
+- waitForAnimationToEnd
+- takeScreenshot: 04c-return-new-sibling-focused
+- inputText: "Oat milk"
+- pressKey: Enter
+- waitForAnimationToEnd
+- takeScreenshot: 04d-second-sibling
+# Return on an empty new row deletes it and ends editing.
+- pressKey: Enter
+- waitForAnimationToEnd
+- takeScreenshot: 04e-empty-return-deleted
+# Blur with an empty title deletes the task.
+- tapOn:
+    id: "title-trip-pack"
+    optional: true
+- eraseText: 30
+- tapOn:
+    id: "title-trip"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 04f-empty-blur-deleted

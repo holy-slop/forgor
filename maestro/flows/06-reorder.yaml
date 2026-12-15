@@ -1,0 +1,30 @@
+appId: dev.spike.remindersui
+---
+- launchApp:
+    clearState: true
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      id: "title-trip"
+    timeout: 30000
+- tapOn:
+    id: "more-menu"
+    optional: true
+- tapOn:
+    text: "Edit Mode (reorder handles)"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 06a-edit-mode-handles
+# Drag the reorder handle of the 9th visible row up by ~2 rows (coordinates tuned from hierarchy dump).
+- swipe:
+    start: "94%, 62%"
+    end: "94%, 52%"
+    duration: 2500
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 06b-after-handle-drag
+- tapOn:
+    id: "edit-done"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 06c-done

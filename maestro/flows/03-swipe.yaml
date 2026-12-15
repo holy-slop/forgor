@@ -1,0 +1,42 @@
+appId: dev.spike.remindersui
+---
+- launchApp:
+    clearState: true
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      id: "title-trip"
+    timeout: 30000
+# Partial swipe from the trailing edge: reveals Delete.
+- swipe:
+    from:
+      id: "title-passport"
+    direction: LEFT
+    duration: 1500
+    optional: true
+- takeScreenshot: 03a-trailing-revealed
+- tapOn:
+    id: "title-trip"
+    optional: true
+- waitForAnimationToEnd
+# Full, fast swipe: triggers the first trailing action (Delete).
+- swipe:
+    start: "95%, 50%"
+    end: "2%, 50%"
+    duration: 250
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 03b-full-swipe-left
+# Partial swipe from the leading edge: Complete + Flag.
+- swipe:
+    from:
+      id: "title-groceries-milk"
+    direction: RIGHT
+    duration: 1500
+    optional: true
+- takeScreenshot: 03c-leading-revealed
+- tapOn:
+    text: "Flag"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 03d-flagged

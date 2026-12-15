@@ -1,0 +1,15 @@
+appId: dev.spike.remindersui
+---
+- launchApp:
+    clearState: true
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      id: "title-trip"
+    timeout: 30000
+- tapOn:
+    id: "more-menu"
+- tapOn:
+    text: "Drag Onto Row Nests (custom)"
+- waitForAnimationToEnd
+- takeScreenshot: 10a-nest-mode-on

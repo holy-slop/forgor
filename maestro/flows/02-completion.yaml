@@ -1,0 +1,33 @@
+appId: dev.spike.remindersui
+---
+- launchApp:
+    clearState: true
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      id: "title-trip"
+    timeout: 30000
+- tapOn:
+    id: "check-dentist"
+    optional: true
+- takeScreenshot: 02a-just-completed-lingers
+- extendedWaitUntil:
+    notVisible:
+      id: "title-dentist"
+    timeout: 5000
+    optional: true
+- takeScreenshot: 02b-hidden-after-delay
+- tapOn:
+    id: "more-menu"
+    optional: true
+- takeScreenshot: 02c-menu-open
+- tapOn:
+    text: "Show Completed"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 02d-show-completed-dimmed
+- tapOn:
+    id: "check-plants"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 02e-uncompleted

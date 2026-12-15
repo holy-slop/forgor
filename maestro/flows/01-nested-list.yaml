@@ -1,0 +1,26 @@
+appId: dev.spike.remindersui
+---
+- launchApp:
+    clearState: true
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      id: "title-trip"
+    timeout: 30000
+- takeScreenshot: 01a-nested-expanded
+- tapOn:
+    id: "disclosure-trip-hotel"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 01b-hotel-collapsed
+- tapOn:
+    id: "disclosure-trip"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 01c-trip-collapsed
+- tapOn:
+    id: "disclosure-trip"
+    optional: true
+- waitForAnimationToEnd
+# Collapse state is per task: "Book hotel" must still be collapsed.
+- takeScreenshot: 01d-trip-reexpanded-hotel-still-collapsed

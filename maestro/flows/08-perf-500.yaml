@@ -1,0 +1,57 @@
+# record
+appId: dev.spike.remindersui
+---
+- launchApp:
+    clearState: true
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      id: "title-trip"
+    timeout: 30000
+- tapOn:
+    id: "more-menu"
+- tapOn:
+    text: "Load 500 Tasks"
+- waitForAnimationToEnd
+- takeScreenshot: 08a-500-loaded
+- repeat:
+    times: 12
+    commands:
+      - swipe:
+          start: "50%, 85%"
+          end: "50%, 20%"
+          duration: 120
+- takeScreenshot: 08b-mid-fling
+- swipe:
+    start: "50%, 85%"
+    end: "50%, 20%"
+    duration: 120
+- takeScreenshot: 08c-mid-fling-2
+- swipe:
+    start: "50%, 75%"
+    end: "50%, 55%"
+    duration: 600
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible:
+      text: ".*UI .*fps.*"
+    timeout: 4000
+    optional: true
+- takeScreenshot: 08d-hud-after-fling
+- tapOn:
+    point: "45%, 45%"
+- waitForAnimationToEnd
+- inputText: " edited"
+- pressKey: Enter
+- waitForAnimationToEnd
+- takeScreenshot: 08e-edit-in-500
+- pressKey: Enter
+- waitForAnimationToEnd
+- repeat:
+    times: 14
+    commands:
+      - swipe:
+          start: "50%, 20%"
+          end: "50%, 85%"
+          duration: 120
+- takeScreenshot: 08f-back-at-top

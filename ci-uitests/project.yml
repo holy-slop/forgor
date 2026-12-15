@@ -1,0 +1,39 @@
+# XcodeGen spec for a tiny UI-test bundle that drives the spike app by bundle id.
+# Only used on CI for gestures Maestro cannot synthesize (long-press-then-drag).
+name: DragDriver
+options:
+  bundleIdPrefix: dev.spike
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGN_IDENTITY: ""
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  DragHost:
+    type: application
+    platform: iOS
+    sources: [Host]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.spike.draghost
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  DragDriverUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: DragHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.spike.dragdriver
+        TEST_TARGET_NAME: DragHost
+schemes:
+  DragDriverUITests:
+    build:
+      targets:
+        DragHost: all
+        DragDriverUITests: [test]
+    test:
+      targets: [DragDriverUITests]

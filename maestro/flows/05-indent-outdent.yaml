@@ -1,0 +1,38 @@
+appId: dev.spike.remindersui
+---
+- launchApp:
+    clearState: true
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      id: "title-trip"
+    timeout: 30000
+- longPressOn:
+    id: "title-groceries-coffee"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 05a-context-menu
+- tapOn:
+    text: "Indent"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 05b-indented-via-context-menu
+- tapOn:
+    id: "title-groceries-coffee"
+    optional: true
+- waitForAnimationToEnd
+- tapOn:
+    id: "kb-outdent"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 05c-outdented-via-keyboard-toolbar
+- tapOn:
+    id: "kb-outdent"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 05d-outdented-to-top-level
+- tapOn:
+    id: "kb-indent"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 05e-indented-via-keyboard-toolbar

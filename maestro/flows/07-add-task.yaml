@@ -1,0 +1,26 @@
+appId: dev.spike.remindersui
+---
+- launchApp:
+    clearState: true
+    stopApp: true
+- extendedWaitUntil:
+    visible:
+      id: "title-trip"
+    timeout: 30000
+- scrollUntilVisible:
+    element:
+      id: "add-task"
+    direction: DOWN
+    optional: true
+- tapOn:
+    id: "add-task"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: 07a-add-row-tapped
+- inputText: "Added from the bottom row"
+- pressKey: Enter
+- waitForAnimationToEnd
+- takeScreenshot: 07b-added-and-next-row
+- pressKey: Enter
+- waitForAnimationToEnd
+- takeScreenshot: 07c-empty-dropped
