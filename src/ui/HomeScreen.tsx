@@ -97,6 +97,14 @@ export function HomeScreen({
             </NavigationLink>
           ))}
         </Section>
+        <Section header={<Heading>R2 spike</Heading>}>
+          <NavigationLink value="r2:tabs">
+            <Row title="Kanban: TabView pages" icon="rectangle.split.3x1" />
+          </NavigationLink>
+          <NavigationLink value="r2:rn">
+            <Row title="Kanban: RN pager (fallback)" icon="rectangle.split.3x1" />
+          </NavigationLink>
+        </Section>
         <Section>
           <Button label={signOutLabel} role="destructive" onPress={onSignOut} testID="sign-out" />
         </Section>

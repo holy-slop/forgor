@@ -11,6 +11,8 @@ import { TaskListController } from '../data/taskListController';
 import { forgetAccount, loadStoredAccount, storeAccount } from '../platform/accountStorage';
 import { DeckBoardScreen } from './DeckBoardScreen';
 import { HomeScreen, type HomeData } from './HomeScreen';
+import { KanbanRNScreen } from './spikeR2/KanbanRNScreen';
+import { KanbanTabsScreen } from './spikeR2/KanbanTabsScreen';
 import { LoginScreen } from './LoginScreen';
 import { TaskListScreen } from './TaskListScreen';
 
@@ -100,6 +102,8 @@ function SignedIn({
   }, [load]);
 
   const destination = (value: string) => {
+    if (value === 'r2:tabs') return <KanbanTabsScreen />;
+    if (value === 'r2:rn') return <KanbanRNScreen />;
     if (value.startsWith('tasks:')) {
       const url = value.slice('tasks:'.length);
       const info = data.lists.find((l) => l.url === url);
