@@ -1,0 +1,182 @@
+# Decisions log
+
+Newest section first. Each decision says **what** and **why**, so the next session can pick up
+without re-deriving it.
+
+---
+
+## Repo cleanup before Spike 2 (2026-12-15)
+
+The user asked to delete CI that isn't useful and to remove old docs and screenshots.
+
+| Removed | Why |
+|---|---|
+| `.github/workflows/ios-simulator.yml`, `scripts/ci/`, `maestro/`, `ci-uitests/` | About 50 min per push to `main` on `macos-26`. Testing on the user's iPhone through Expo Go is much faster, and Spike 2 is verified on the phone plus the Nextcloud web app. |
+| `.github/workflows/android-emulator.yml` (on `main`) | Android is not in v1. The `android-universal` branch still has its own copy, left alone because it belongs to the parallel Android work. |
+| `SPIKE_REPORT.md`, `docs/` (Android findings, handoff prompt, all screenshots), local `artifacts/` (378 MB of CI downloads) | Old docs and screenshots. Everything is still in git history at `3e4459c`. The findings that still matter are condensed below. |
+
+- **Added `checks.yml`:** a Linux-only check (jest, tsc, lint), about 2 minutes. It is the cheap,
+  useful part of the old iOS workflow. It must never talk to a Nextcloud server, because the repo
+  is **public**.
+- **Server URL and credentials:** they live only in `~/.config/nc-tasks-spike/` (mode `0700`/`0600`),
+  never in the repo. `.gitignore` also ignores `.nc-credentials*`.
+
+### Spike 1 findings still in force
+
+Condensed from the deleted `SPIKE_REPORT.md`, plus this review.
+
+- **Stack.** Expo SDK 58.1.3, `@expo/ui` 58.1.2 (`@expo/ui/swift-ui`), RN 0.88.2, React 19.3,
+  TS 6.0, iOS deployment target 26.0.
+- **Expo Go.** `expo-dev-client` is installed, so start with `npx expo start --go` (plus
+  `--tunnel` for the phone; this needs an Expo login on both CLI and phone).
+  `modules/ui-extras` is a no-op in Expo Go.
+- **List rendering.**
+  - `List` + `List.ForEach` (with `onMove`/`onDelete`) renders a flattened pre-order row array.
+  - Recycling is JS-driven: keep rows memoised with stable callbacks, or scrolling janks.
+  - Key the inline editor by uid.
+- **Long-press conflict.** A row `ContextMenu` takes the long-press that drag-to-reorder needs.
+  Long-press = drag. Row actions live in swipe actions or the toolbar.
+- **No focus binding** (`.focused`/`FocusState`).
+  - The Return → next row hand-off is a JS workaround in `EditableTitle.tsx`: a vertical-axis
+    `TextField` intercepts `"\n"`, and the old field stays mounted until the new one reports focus.
+  - `setSelection(end, end)` on focus fixes the cursor landing after the first character.
+- **Missing from Expo UI:** `draggable`/`dropDestination`, `onKeyPress`, `.transition`,
+  `sensoryFeedback`.
+  - The custom drop-onto-row modifier in `modules/ui-extras` compiles but **does not work**:
+    `List` reorder takes the gesture.
+- **`testID` is unreliable on SwiftUI `Text`.** An id on a container propagates to every child.
+  Put ids on buttons.
+- **Universal (Android) layer:** no swipe, context menu, reorder or toolbar, and inline editing
+  loses focus. Android needs its own `jetpack-compose` screen that shares `src/model/`.
+
+---
+
+## Review of Spike 1 (2026-12-15)
+
+### How it was checked
+
+- **Locally (Linux, no Xcode):** `jest` 58/58 pass, `tsc --noEmit` clean, `expo lint` clean.
+- **iOS 26 simulator:** this machine cannot run Xcode, so (like Spike 1) the simulator runs in
+  GitHub Actions on `macos-26`:
+  - a fresh `workflow_dispatch` run on `main@3e4459c` (run `49607233337`, see "Fresh CI run" below);
+  - plus run `49594903811`, which ran on the same commit *after* the report was written. The
+    report does not use it.
+- **Code read:** `src/model/*`, `src/ui/*`, `modules/ui-extras/*`, `scripts/ci/*`,
+  `ci-uitests/UITests/DragTests.swift`.
+- **Screenshots:** every screenshot cited in the report, compared with its caption. (The
+  screenshots were removed in the cleanup above and are in git history at `3e4459c`,
+  `docs/screenshots/ios/`.)
+- **Model vs. Nextcloud:** compared the model with the Nextcloud Tasks web app source
+  (`nextcloud/tasks` master @ `73886db`, 2026-12-12): `src/models/task.js`,
+  `src/store/tasks.js`, `src/store/storeHelper.js`, `src/components/TaskDragContainer.vue`.
+
+### Confirmed
+
+- **Model.** The pure TS model (`src/model/`) has no UI imports and does what `CONTRACT.md` says.
+  The 58 tests pass.
+- **No native code on the product path.** `modules/ui-extras` is loaded with
+  `requireOptionalNativeModule` and becomes a no-op without the module.
+- **Nested list, collapse, completion circle, add row, inline edit with the Return hand-off,
+  same-parent drag reorder.** All visible in the simulator screenshots of both runs and consistent
+  with the code.
+- **Cursor-at-end fix.** Visible in the screenshots: `CXoffee beans` without it, `Coffee beansX`
+  with it.
+- **Drop-onto-row custom modifier does not work.** Confirmed: the row lands as a sibling (`10b`).
+- **Full-swipe delete fired once in CI.** This happened by accident: the flow's full-width swipe
+  at mid-screen removed "Reserve room" in run `49594903811`. The swipe *buttons* are still
+  confirmed only on the developer's device.
+
+### What the report got wrong or glossed over
+
+1. **A green CI run is not evidence of anything.**
+   - `run-flows.sh` always exits 0, and the XCUITest step is `continue-on-error`.
+   - The XCUITests barely assert anything: `test1`, `test2b` and `test3` "pass" whether or not the
+     row moved. `test3` is the drop-onto-row feature that the report itself says is broken.
+   - Every iOS run so far ended with `uitests exit=65`, meaning at least one failing test.
+   - The real verification was by screenshot, which is fine, but the ✓ on the Actions page means
+     nothing.
+2. **The app stopped running once, right after a tap started editing a title.** This happened in
+   run `49594903811` (`test5_editCursorPosition`, first iteration, cursor fix toggled off):
+   - the tap on "Coffee beans" was followed by "Unable to monitor event loop", then "Application
+     is not running";
+   - the screen recording shows the app going dark and never entering edit mode;
+   - no crash log was exported.
+
+   The report predates this run, so it couldn't mention it. It is not explained.
+3. **Two screenshot captions don't match their images.**
+   - `04c-return-new-sibling-focused.png` shows the *cursor bug* ("C (whole)offee beans"), because
+     it was taken before the fix. Its caption doesn't say so.
+   - `02a-completed-lingers.png` is captioned "filled circle". The circle in the image is empty and
+     faded, half under the bottom-bar glass.
+4. **The performance figures are single samples, and the next run gave different numbers.**
+
+   | Run | Load 500 | Flatten | Commit | UI fps | Hitches per window |
+   |---|---|---|---|---|---|
+   | Report | — | 3.1 ms | 85 ms | — | — |
+   | `49594903811` (same code) | — | 20.3 ms | 128 ms | 50–60 | up to 8 |
+
+   The conclusion ("JS thread is not the bottleneck") still holds: JS stayed at 60 fps in both.
+   The spread is large, though, so treat every number as a rough order of magnitude.
+5. **Several "works" claims rest on one developer session in Expo Go with dev-mode JS.** These are
+   drag-to-reparent, outdent by drag, swipe actions and the keyboard hand-off. CI never showed a
+   reparent or outdent by drag: `06g` is unchanged after the drag. The report does say this, but
+   the matrix still marks them "Yes".
+6. **The model does not map 1:1 onto Nextcloud VTODOs**, contrary to the `types.ts` header. The
+   report doesn't cover any of these:
+   - **Flag ↔ priority.**
+     - Nextcloud has no flag. The model treats *any* non-zero `PRIORITY` as flagged, so a low (9)
+       or medium (5) priority task from Nextcloud shows a flag.
+     - "Unflag" sets the priority to 0, which drops the original priority.
+   - **Completion.**
+     - Nextcloud counts a task as completed if `COMPLETED` is set *or* `STATUS:COMPLETED`.
+       Completing writes `COMPLETED` + `PERCENT-COMPLETE:100` + `STATUS:COMPLETED`.
+       Un-completing removes `COMPLETED` and `PERCENT-COMPLETE` and sets `STATUS:NEEDS-ACTION`.
+     - `STATUS:CANCELLED` counts as "closed" for the cascade.
+     - The model has only `completed: boolean`, so the codec has to own this mapping.
+   - **Sort order.**
+     - The web app never writes `X-APPLE-SORT-ORDER` when it creates a task.
+     - A missing value means "seconds from 2001-01-01 to `CREATED`", or 0 without `CREATED`. That
+       is about 8.2 × 10⁸ for tasks created now.
+     - "Manual" is only one of the web's sort modes. The default sorts by
+       pinned/completed/due/priority/start/title.
+     - Web drags use ±1 steps, so gaps are often 1. The model's midpoint strategy will then often
+       fall back to renumbering a whole sibling list, which means one PUT per sibling.
+   - **Recurring tasks.**
+     - The current web app completes *one occurrence*: it creates a `RECURRENCE-ID` exception and
+       moves `DUE` to the next date.
+     - The model's `setCompleted` would complete the whole series.
+   - **The reducer assumes local, free writes.**
+     - Return creates an empty task, and an empty Return deletes it. Against a server that is a
+       PUT and a DELETE per Return.
+     - Completing or deleting a parent cascades to N writes.
+
+   None of these are model bugs. They are mapping rules the data layer has to own.
+
+### Open risks (carried forward)
+
+- **The unexplained termination at edit start** (item 2). If it recurs, it would hit Spike 2's
+  "edit title" path.
+- **Long-press conflict.** Long-press can be either the context menu or drag, not both. This is a
+  product decision, unchanged.
+- **Device-only claims have not been re-verified:** swipe buttons, drag-reparent, keyboard
+  hand-off, device performance.
+- **CI is slow and costly, and its logs are public.**
+  - Each push to `main` runs a ~50-minute `macos-26` job, and the repo is **public**.
+  - Never put server URLs or secrets into CI or into committed files or screenshots.
+- **Android universal layer:** not in scope for v1, unchanged.
+
+### Verdict: **Go with caveats**
+
+The UI claims that matter for Spike 2 hold up in the simulator: list, nesting, inline edit, add,
+same-parent reorder and completion. The caveats are about evidence quality (items 1, 3, 4 and 5)
+and about Nextcloud mapping rules (item 6). The mapping rules belong in the Spike 2 codec, not in
+a pre-fix, so **no fix was needed before Spike 2**. Logged for later:
+
+- make CI fail on real failures and add assertions to the XCUITests;
+- recapture or re-caption `04c` and `02a`;
+- repeat the performance measurement N times and report the spread;
+- decide flag vs. priority as a product question.
+
+### Fresh CI run `49607233337`
+
+_Pending — results are added below when the run finishes._
