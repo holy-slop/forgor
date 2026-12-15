@@ -30,7 +30,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { memo } from 'react';
 
-import { dueDate, isAllDay, isOverdue, type VisibleRow } from '../model';
+import { dueDate, isAllDay, isOverdue, type VisibleRow } from '../../model';
 import { EditableTitle } from './EditableTitle';
 
 export const INDENT = 30;

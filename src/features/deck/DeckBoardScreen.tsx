@@ -9,8 +9,8 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { useCallback, useEffect, useState } from 'react';
 
-import type { NextcloudAccount } from '../data/account';
-import { fetchStacks, type DeckBoard, type DeckStack } from '../data/deck';
+import type { NextcloudAccount } from '../../data/account';
+import { fetchStacks, type DeckBoard, type DeckStack } from '../../data/deck';
 
 const secondary = foregroundStyle({ type: 'hierarchical', style: 'secondary' });
 

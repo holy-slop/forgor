@@ -40,8 +40,8 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { TaskListController } from '../data/taskListController';
-import { applyFlatMove, flattenVisible, indentTargets, reparent, type VisibleRow } from '../model';
+import type { TaskListController } from '../../data/taskListController';
+import { applyFlatMove, flattenVisible, indentTargets, reparent, type VisibleRow } from '../../model';
 import { ACCENT, ROW_SIDE_INSET, type RowActions, TaskRow } from './TaskRow';
 
 const keyExtractor = (row: VisibleRow) => row.uid;

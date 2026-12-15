@@ -1,12 +1,7 @@
-import { createTodoIcs, SORT_ORDER_STEP, type Task } from '../model';
-import type { TaskListInfo } from './caldav';
-import { MemoryTodoStore } from './memoryStore';
+import { SORT_ORDER_STEP, type Task } from '../../model';
+import type { TaskListInfo } from '../caldav';
 
-/**
- * Demo mode: one editable list in memory, seeded through the real VTODO codec. Nothing is sent
- * anywhere and nothing is persisted. CI (Expo Simulators) runs against this, so it needs no
- * Nextcloud credentials and its screenshots hold no personal data.
- */
+/** The demo's one task list (sample data; `createDemoStore` seeds it). */
 export const DEMO_LIST: TaskListInfo = {
   url: 'memory://demo/tasks/',
   displayName: 'Demo',
@@ -60,10 +55,4 @@ export function demoTasks(now: Date): Task[] {
       sortOrder: order(4),
     },
   ];
-}
-
-export function createDemoStore(now = new Date()): MemoryTodoStore {
-  const store = new MemoryTodoStore(DEMO_LIST.url);
-  for (const task of demoTasks(now)) store.seed(task.uid, createTodoIcs(task, now));
-  return store;
 }

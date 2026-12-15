@@ -1,4 +1,4 @@
-import { authHeader, HttpError, type NextcloudAccount } from './account';
+import { authHeader, HttpError, type NextcloudAccount } from '../account';
 
 /**
  * Nextcloud Deck, read-only, via the REST API v1.0

@@ -1,6 +1,6 @@
-import { applyFlatMove, flattenVisible, parseTodo } from '../../model';
-import { createDemoStore, DEMO_LIST, DEMO_TASKS } from '../demo';
-import { TaskListController } from '../taskListController';
+import { applyFlatMove, flattenVisible, parseTodo } from '../../../model';
+import { TaskListController } from '../../taskListController';
+import { createDemoStore, DEMO_LIST, DEMO_TASKS } from '..';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
 

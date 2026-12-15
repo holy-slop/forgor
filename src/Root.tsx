@@ -1,17 +1,17 @@
 import { Host, NavigationDestination, NavigationStack, ProgressView } from '@expo/ui/swift-ui';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { authHeader, redact, type NextcloudAccount } from '../data/account';
-import { NextcloudCalDav, type TodoStore } from '../data/caldav';
-import { fetchBoards } from '../data/deck';
-import { createDemoStore, DEMO_LIST } from '../data/demo';
-import { revokeAppPassword } from '../data/loginFlow';
-import { TaskListController } from '../data/taskListController';
-import { forgetAccount, loadStoredAccount, storeAccount } from '../platform/accountStorage';
-import { DeckBoardScreen } from './DeckBoardScreen';
-import { HomeScreen, type HomeData } from './HomeScreen';
-import { LoginScreen } from './LoginScreen';
-import { TaskListScreen } from './TaskListScreen';
+import { authHeader, redact, type NextcloudAccount } from './data/account';
+import { NextcloudCalDav, type TodoStore } from './data/caldav';
+import { fetchBoards } from './data/deck';
+import { createDemoStore, DEMO_LIST } from './data/demo';
+import { revokeAppPassword } from './data/loginFlow';
+import { TaskListController } from './data/taskListController';
+import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
+import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
+import { HomeScreen, type HomeData } from './features/home/HomeScreen';
+import { LoginScreen } from './features/auth/LoginScreen';
+import { TaskListScreen } from './features/tasks/TaskListScreen';
 
 type Session = { kind: 'nextcloud'; account: NextcloudAccount } | { kind: 'demo' };
 

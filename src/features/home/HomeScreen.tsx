@@ -20,8 +20,8 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import type { ComponentProps } from 'react';
 
-import type { TaskListInfo } from '../data/caldav';
-import type { DeckBoard } from '../data/deck';
+import type { TaskListInfo } from '../../data/caldav';
+import type { DeckBoard } from '../../data/deck';
 
 export interface HomeData {
   lists: TaskListInfo[];

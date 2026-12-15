@@ -22,9 +22,9 @@ import {
 import * as WebBrowser from 'expo-web-browser';
 import { useRef, useState } from 'react';
 
-import type { NextcloudAccount } from '../data/account';
-import { APP_USER_AGENT } from '../data/config';
-import { pollLoginFlow, startLoginFlow } from '../data/loginFlow';
+import type { NextcloudAccount } from '../../data/account';
+import { APP_USER_AGENT } from '../../data/config';
+import { pollLoginFlow, startLoginFlow } from '../../data/loginFlow';
 
 /**
  * Login Flow v2: the user signs in on their Nextcloud's own page (in an in-app Safari view) and
