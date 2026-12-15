@@ -6,38 +6,14 @@ import { authHeader, HttpError, type NextcloudAccount } from '../account';
  * Shown in the app as plain lists: board = list, stack = section, card = row.
  */
 
-export interface DeckLabel {
-  title: string;
-  color: string;
-}
-
-export interface DeckCard {
-  id: number;
-  title: string;
-  description: string;
-  duedate: string | null;
-  done: string | null;
-  order: number;
-  labels: DeckLabel[];
-}
-
-export interface DeckStack {
-  id: number;
-  title: string;
-  order: number;
-  cards: DeckCard[];
-}
-
-export interface DeckBoard {
-  id: number;
-  title: string;
-  color: string;
-}
+import type { DeckBoard, DeckLabel, DeckStack } from './types';
+export type * from './types';
 
 interface RawBoard {
   id: number;
   title: string;
   color?: string;
+  labels?: DeckLabel[] | null;
   archived?: boolean;
   deletedAt?: number;
 }
@@ -51,7 +27,11 @@ interface RawCard {
   order?: number;
   archived?: boolean;
   deletedAt?: number;
-  labels?: { title: string; color: string }[] | null;
+  labels?: DeckLabel[] | null;
+  owner: { uid: string };
+  lastModified: number;
+  commentsCount: number;
+  ETag?: string;
 }
 
 interface RawStack {
@@ -80,7 +60,7 @@ export async function fetchBoards(account: NextcloudAccount): Promise<DeckBoard[
   const raw = await deckGet<RawBoard[]>(account, '/boards');
   return raw
     .filter((b) => !b.archived && !b.deletedAt)
-    .map((b) => ({ id: b.id, title: b.title, color: b.color ?? '' }))
+    .map((b) => ({ id: b.id, title: b.title, color: b.color ?? '', archived: false, labels: b.labels ?? [] }))
     .sort((a, b) => a.title.localeCompare(b.title));
 }
 
@@ -104,7 +84,13 @@ export async function fetchStacks(account: NextcloudAccount, boardId: number): P
           duedate: c.duedate ?? null,
           done: c.done ?? null,
           order: c.order ?? 0,
-          labels: (c.labels ?? []).map((l) => ({ title: l.title, color: l.color })),
+          labels: c.labels ?? [],
+          stackId: s.id,
+          archived: false,
+          commentsCount: c.commentsCount,
+          lastModified: c.lastModified,
+          etag: c.ETag,
+          ownerUid: c.owner?.uid ?? '',
         })),
     }));
 }
