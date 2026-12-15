@@ -8,10 +8,10 @@ export function sessionAction(error: unknown): SessionAction {
 }
 
 /** Only signed-in requests use this transport. tsdav may otherwise consume the HTTP status. */
-export function accountFetch(account: NextcloudAccount, request = globalThis.fetch): typeof fetch {
+export function accountFetch(account: NextcloudAccount, request?: typeof fetch): typeof fetch {
   return async (input, init) => {
     try {
-      const response = await request(input, init);
+      const response = await (request ?? globalThis.fetch)(input, init);
       if (response.status === 401) throw new AuthError();
       return response;
     } catch (error) {
