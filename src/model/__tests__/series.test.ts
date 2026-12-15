@@ -1,3 +1,4 @@
+/** @jest-environment ./src/model/__tests__/newYork.cjs */
 import { createTodoIcs, parseTodo, updateTodoIcs, setCompleted, updateTask, type Task } from '..';
 
 const now = new Date('2026-01-01T10:00:00Z');
@@ -29,7 +30,7 @@ test('date bounds shift and removing both clears the rule', () => {
 });
 
 test.each(['DAILY','WEEKLY;INTERVAL=2','MONTHLY;INTERVAL=3','MONTHLY;INTERVAL=6','YEARLY',
-  'WEEKLY;BYDAY=MO,TU,WE,TH,FR','DAILY;UNTIL=20260131'])('preset %s', rule => {
+  'WEEKLY;BYDAY=MO,TU,WE,TH,FR'])('preset %s', rule => {
   const task = read(fixture('RRULE:FREQ=' + rule));
   expect(task.recurrence?.kind).toBe('structured');
   const src = createTodoIcs({ ...task, recurrence: { ...task.recurrence!, raw: undefined } as Task['recurrence'] }, now);
@@ -51,9 +52,9 @@ test('monthly skips February, resets progress and completes children', () => {
 });
 
 test('weekdays preserve local time across March DST and stop at inclusive UNTIL', () => {
-  const a = read(fixture('DTSTART:20260306T090000','RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20260309'));
+  const a = read(fixture('DTSTART:20260306T090000','RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20260310T035959Z'));
   const next = setCompleted({ a }, 'a', true, now.toISOString()).a;
-  expect(next.start).toBe(new Date(2026,2,9,9).toISOString());
+  expect(next.start).toBe('2026-03-09T13:00:00.000Z');
   expect(setCompleted({ a: next }, 'a', true, now.toISOString()).a.completed).toBe(true);
 });
 
@@ -123,4 +124,48 @@ test('a calendar day toggle converts both dates in the model', () => {
   expect(day.start).toBe('2026-01-01');
   const timed = updateTask({ a: day }, 'a', { due: new Date(2026,0,2).toISOString() }).a;
   expect(timed.start).toBe(new Date(2026,0,1).toISOString());
+});
+
+
+test('onDate writes the local end of day for timed series and DATE for all-day', () => {
+  const recurrence: Task['recurrence'] = {
+    kind: 'structured', frequency: 'daily', interval: 1, end: { kind: 'onDate', date: '2026-03-08' },
+  };
+  const out = edit(fixture('DUE:20260307T120000Z'), { recurrence });
+  expect(out).toContain('UNTIL=20260309T035959Z');
+  expect(read(out).recurrence).toMatchObject(recurrence);
+  expect(edit(fixture('DUE;VALUE=DATE:20260307'), { recurrence })).toContain('UNTIL=20260308\r\n');
+});
+
+test('DATE UNTIL on a timed task stops at local midnight', () => {
+  const a = read(fixture('DTSTART:20260306T090000','RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20260309'));
+  expect(setCompleted({ a }, 'a', true, now.toISOString()).a.completed).toBe(true);
+});
+
+test.each(['BYDAY=MO', 'FREQ=HOURLY'])('unusable rule %s completes normally', rule => {
+  const a = read(fixture('DUE;VALUE=DATE:20260105', 'RRULE:' + rule));
+  expect(setCompleted({ a }, 'a', true, now.toISOString()).a.completed).toBe(true);
+});
+
+test('completing a parent advances its weekly child and closes a plain grandchild', () => {
+  const a = read(fixture());
+  const b = { ...read(fixture('DUE;VALUE=DATE:20260105','RRULE:FREQ=WEEKLY')), uid: 'b', parentUid: 'a' };
+  const c = { ...a, uid: 'c', parentUid: 'b' };
+  const result = setCompleted({ a, b, c }, 'a', true, now.toISOString());
+  expect(result.b).toMatchObject({ completed: false, due: '2026-01-12' });
+  expect(result.a.completed && result.c.completed).toBe(true);
+});
+
+test('mixed endpoints shift seven calendar days over a 167-hour week', () => {
+  const a = read(fixture('DTSTART;VALUE=DATE:20260306','DUE:20260306T150000Z','RRULE:FREQ=WEEKLY'));
+  expect(setCompleted({ a }, 'a', true, now.toISOString()).a)
+    .toMatchObject({ start: '2026-03-13', due: '2026-03-13T14:00:00.000Z' });
+});
+
+test('empty categories produce no badge', () => {
+  expect(read(fixture('CATEGORIES:')).tags).toEqual([]);
+});
+
+test('IANA midnight resolves to the same calendar day in Chicago', () => {
+  expect(read(fixture('DUE;TZID=America/Chicago:20260306T000000')).due).toBe('2026-03-06T06:00:00.000Z');
 });
