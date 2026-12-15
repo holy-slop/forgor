@@ -1,3 +1,4 @@
+import { ConflictError } from '../errors';
 import { createAccount, type DAVAccount } from 'tsdav';
 
 import { authHeader, type NextcloudAccount } from '../account';
@@ -51,7 +52,7 @@ export class CalDavClient {
   }
 }
 
-export class PreconditionFailedError extends Error {
+export class PreconditionFailedError extends ConflictError {
   constructor(readonly url: string) {
     super('The task was changed on the server (HTTP 412)');
     this.name = 'PreconditionFailedError';

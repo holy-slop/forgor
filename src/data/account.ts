@@ -10,15 +10,7 @@ export interface NextcloudAccount {
   appPassword: string;
 }
 
-export class HttpError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-    this.name = 'HttpError';
-  }
-}
+export { HttpError } from './errors';
 
 /** "cloud.example.com/" -> "https://cloud.example.com"; strips a trailing /index.php and slashes. */
 export function normalizeServer(input: string): string {
