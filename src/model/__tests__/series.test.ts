@@ -137,8 +137,8 @@ test('onDate writes the local end of day for timed series and DATE for all-day',
   expect(edit(fixture('DUE;VALUE=DATE:20260307'), { recurrence })).toContain('UNTIL=20260308\r\n');
 });
 
-test('DATE UNTIL on a timed task stops at local midnight', () => {
-  const a = read(fixture('DTSTART:20260306T090000','RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20260309'));
+test.each(['090000', '000000'])('DATE UNTIL excludes timed occurrences from midnight (%s)', time => {
+  const a = read(fixture('DTSTART:20260306T' + time,'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20260309'));
   expect(setCompleted({ a }, 'a', true, now.toISOString()).a.completed).toBe(true);
 });
 

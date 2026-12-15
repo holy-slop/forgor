@@ -130,7 +130,9 @@ function nextOccurrence(task: Task): AdvancedTask | undefined {
   while (candidate && candidate.toString().slice(0, 10) <= current) candidate = iterator.next();
   if (!candidate) return;
   const date = candidate.toString().slice(0, 10);
-  if (until && (until.isDate && day ? date > until.toString() : candidate.toJSDate() > until.toJSDate())) return;
+  if (until?.isDate) {
+    if (day ? date > until.toString() : date >= until.toString()) return;
+  } else if (until && candidate.toJSDate() > until.toJSDate()) return;
   const next = day ? date : candidate.toJSDate().toISOString();
   const recurrence = rule.count
     ? parseRule(raw.replace(/COUNT=\d+/i, 'COUNT=' + (rule.count - 1)))
