@@ -9,7 +9,15 @@ import {
   Text,
   TextInput,
 } from '@expo/ui';
-import { memo, useCallback, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { View } from 'react-native';
 
 import {
@@ -147,31 +155,32 @@ export function UniversalTaskListScreen() {
   );
   const [hud, setHud] = useState(true);
   const [lingering, setLingering] = useState<ReadonlySet<string>>(new Set());
-  const timer = useCommitTimer();
+  const { last: lastSample, mark } = useCommitTimer(state);
   const fps = useJsFps(hud);
-  const drafts = useRef(new Map<string, string>()).current;
+  const [drafts] = useState(() => new Map<string, string>());
 
+  // Latest state for event handlers, so the handlers (and the memoised rows) stay stable.
   const stateRef = useRef(state);
-  stateRef.current = state;
+  useLayoutEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   const dispatch = useCallback(
     (action: Action) => {
-      timer.mark(action.type);
+      mark(action.type);
       rawDispatch(action);
     },
-    [timer]
+    [mark]
   );
 
-  const flattenMs = useRef(0);
-  const rows = useMemo(() => {
+  const { rows, flattenMs } = useMemo(() => {
     const t0 = now();
     const r = flattenVisible(state.tasks, {
       collapsed: state.collapsed,
       showCompleted: state.showCompleted,
       keepVisible: lingering,
     });
-    flattenMs.current = now() - t0;
-    return r;
+    return { rows: r, flattenMs: now() - t0 };
   }, [state.tasks, state.collapsed, state.showCompleted, lingering]);
 
   const actions: RowActions = useMemo(
@@ -224,9 +233,9 @@ export function UniversalTaskListScreen() {
 
   const load = (tasks: ReturnType<typeof sampleTasks>) => dispatch({ type: 'load', tasks });
 
-  const hudText = timer.last
-    ? `${rows.length} rows · ${timer.last.action}: reducer ${lastReducerMs.toFixed(1)}ms, flatten ${flattenMs.current.toFixed(1)}ms, commit ${timer.last.commit.toFixed(0)}ms · JS ${fps.current}fps (min ${fps.min})`
-    : `${rows.length} rows · flatten ${flattenMs.current.toFixed(1)}ms · JS ${fps.current}fps`;
+  const hudText = lastSample
+    ? `${rows.length} rows · ${lastSample.action}: reducer ${lastReducerMs.toFixed(1)}ms, flatten ${flattenMs.toFixed(1)}ms, commit ${lastSample.commit.toFixed(0)}ms · JS ${fps.fps}fps (min ${fps.min})`
+    : `${rows.length} rows · flatten ${flattenMs.toFixed(1)}ms · JS ${fps.fps}fps`;
 
   return (
     <View style={{ flex: 1, backgroundColor: '#FFFFFF' }}>

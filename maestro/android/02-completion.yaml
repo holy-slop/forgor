@@ -24,7 +24,4 @@ appId: dev.spike.remindersui
 - tapOn:
     id: "show-completed"
     optional: true
-- tapOn:
-    text: "Done"
-    optional: true
 - takeScreenshot: 02d-show-completed-on

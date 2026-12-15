@@ -12,9 +12,6 @@ appId: dev.spike.remindersui
 - tapOn:
     id: "load-500"
     optional: true
-- tapOn:
-    text: "Load 500"
-    optional: true
 - takeScreenshot: 08a-500-loaded
 # Several fast flings down to exercise List.ForEach recycling.
 - repeat:

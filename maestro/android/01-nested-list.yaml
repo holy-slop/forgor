@@ -12,15 +12,9 @@ appId: dev.spike.remindersui
 - tapOn:
     id: "disclosure-trip"
     optional: true
-- tapOn:
-    text: "▾"
-    optional: true
 - takeScreenshot: 01b-trip-collapsed
 # Re-expand.
 - tapOn:
     id: "disclosure-trip"
-    optional: true
-- tapOn:
-    text: "▸"
     optional: true
 - takeScreenshot: 01c-trip-reexpanded

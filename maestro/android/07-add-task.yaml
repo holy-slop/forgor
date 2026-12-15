@@ -12,9 +12,6 @@ appId: dev.spike.remindersui
 - tapOn:
     id: "add-task"
     optional: true
-- tapOn:
-    text: "+ Task"
-    optional: true
 - takeScreenshot: 07b-added-editing
 - inputText: "Submit expense report"
 - pressKey: Enter

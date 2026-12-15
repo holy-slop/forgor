@@ -12,8 +12,10 @@ appId: dev.spike.remindersui
 - tapOn:
     id: "title-groceries-coffee"
     optional: true
-- tapOn:
-    text: "Coffee beans"
+- extendedWaitUntil:
+    visible:
+      id: "title-input-groceries-coffee"
+    timeout: 5000
     optional: true
 - takeScreenshot: 04a-editing
 - inputText: " (ground)"
