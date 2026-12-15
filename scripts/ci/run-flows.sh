@@ -37,7 +37,9 @@ for flow in "${list[@]}"; do
     sleep 1
   fi
   start=$(date +%s)
-  (cd "${SHOTS}" && maestro --device "${UDID}" test \
+  # Bound every flow (macOS has no GNU timeout; perl's alarm survives exec).
+  (cd "${SHOTS}" && perl -e 'alarm shift; exec @ARGV' "${FLOW_TIMEOUT:-420}" \
+      maestro --device "${UDID}" test \
       --test-output-dir "${OUT}/maestro/${name}" \
       "${flow}") > "${OUT}/maestro/${name}.log" 2>&1
   status=$?
@@ -45,7 +47,8 @@ for flow in "${list[@]}"; do
   xcrun simctl io "${UDID}" screenshot "${SHOTS}/${name}--final.png" >/dev/null 2>&1 || true
   if [[ -n "${rec_pid}" ]]; then kill -INT "${rec_pid}" 2>/dev/null; wait "${rec_pid}" 2>/dev/null; fi
   # Hierarchy at the end of each flow (debugging selectors).
-  (cd "${SHOTS}" && maestro --device "${UDID}" hierarchy > "${OUT}/maestro/${name}.hierarchy.json" 2>/dev/null) || true
+  (cd "${SHOTS}" && perl -e 'alarm shift; exec @ARGV' 90 \
+      maestro --device "${UDID}" hierarchy > "${OUT}/maestro/${name}.hierarchy.json" 2>/dev/null) || true
   echo "${name} exit=${status} seconds=$((end - start))" | tee -a "${summary}"
   tail -25 "${OUT}/maestro/${name}.log"
   echo "::endgroup::"

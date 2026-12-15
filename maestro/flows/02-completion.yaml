@@ -24,10 +24,12 @@ appId: dev.spike.remindersui
 - tapOn:
     text: "Show Completed"
     optional: true
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 02d-show-completed-dimmed
 - tapOn:
     id: "check-plants"
     optional: true
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 02e-uncompleted

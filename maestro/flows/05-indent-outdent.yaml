@@ -16,32 +16,39 @@ appId: dev.spike.remindersui
 - tapOn:
     text: "Row Context Menu"
     optional: true
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - longPressOn:
     id: "title-groceries-coffee"
     optional: true
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 05a-context-menu
 - tapOn:
     text: "Indent"
     optional: true
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 05b-indented-via-context-menu
 - longPressOn:
     id: "title-groceries-coffee"
     optional: true
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - tapOn:
     text: "Outdent"
     optional: true
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 05c-outdented-via-context-menu
 - longPressOn:
     id: "title-groceries-coffee"
     optional: true
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - tapOn:
     text: "Outdent"
     optional: true
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 05d-outdented-to-top-level

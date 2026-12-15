@@ -11,5 +11,6 @@ appId: dev.spike.remindersui
     id: "more-menu"
 - tapOn:
     text: "Drag Onto Row Nests (custom)"
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 10a-nest-mode-on

@@ -18,14 +18,16 @@ appId: dev.spike.remindersui
 - tapOn:
     id: "title-trip"
     optional: true
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 # Full, fast swipe: triggers the first trailing action (Delete).
 - swipe:
     start: "95%, 50%"
     end: "2%, 50%"
     duration: 250
     optional: true
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 03b-full-swipe-left
 # Partial swipe from the leading edge: Complete + Flag.
 - swipe:
@@ -38,5 +40,6 @@ appId: dev.spike.remindersui
 - tapOn:
     text: "Flag"
     optional: true
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 03d-flagged

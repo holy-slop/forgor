@@ -15,12 +15,15 @@ appId: dev.spike.remindersui
 - tapOn:
     id: "add-task"
     optional: true
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 07a-add-row-tapped
 - inputText: "Added from the bottom row"
 - pressKey: Enter
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 07b-added-and-next-row
 - pressKey: Enter
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 07c-empty-dropped

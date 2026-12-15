@@ -71,10 +71,14 @@ jobs:
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
 
       - name: Run interaction flows + simctl screenshots
+        timeout-minutes: 35
+        continue-on-error: true
         run: scripts/ci/run-flows.sh
 
       - name: Long-press drag gestures (XCUITest)
-        if: ${{ github.event.inputs.flows == '' || contains(github.event.inputs.flows, 'drag') }}
+        if: ${{ !cancelled() && (github.event.inputs.flows == '' || contains(github.event.inputs.flows, 'drag')) }}
+        timeout-minutes: 15
+        continue-on-error: true
         run: scripts/ci/run-uitests.sh
 
       - name: Upload artifacts

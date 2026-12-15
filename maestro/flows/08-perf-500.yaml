@@ -12,7 +12,8 @@ appId: dev.spike.remindersui
     id: "more-menu"
 - tapOn:
     text: "Load 500 Tasks"
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 08a-500-loaded
 - repeat:
     times: 12
@@ -31,7 +32,8 @@ appId: dev.spike.remindersui
     start: "50%, 75%"
     end: "50%, 55%"
     duration: 600
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - extendedWaitUntil:
     visible:
       text: ".*UI .*fps.*"
@@ -40,13 +42,16 @@ appId: dev.spike.remindersui
 - takeScreenshot: 08d-hud-after-fling
 - tapOn:
     point: "45%, 45%"
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - inputText: " edited"
 - pressKey: Enter
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - takeScreenshot: 08e-edit-in-500
 - pressKey: Enter
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 2000
 - repeat:
     times: 14
     commands:
