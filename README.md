@@ -69,12 +69,15 @@ The server address and credentials live **outside the repo** in `~/.config/nc-ta
 **Safety scope.** The app has no write guard: it writes to every list. The scripts do: every store
 they use is wrapped by `scripts/lib/testScope.ts`, which refuses any write (before the request)
 unless the target is the list "Spike Test" or a throwaway list/board/column whose name starts with
-"Spike Test" (which the script deletes again). Everything else on the server is read-only for
+"Spike Test" (which the script deletes again). Only the name the server reports counts (a list
+without one never qualifies), and target URLs with a query or fragment are refused. Everything else on the server is read-only for
 scripts and for the agents that run them.
 
-**Before every `git push`**, run `scripts/leak-check.sh`. It fails if the server host, the app
-password or the login name appears in what the push would publish, in the staged or unstaged
-diff, or in the new commit messages.
+**Before every `git push`**, run `scripts/leak-check.sh`. It fails (exit 1) if the server host,
+the app password or the login name appears in what the push would publish, in the staged or
+unstaged diff, in file names or in the new commit messages, and exits 2 if it cannot run (bad
+config, unknown base ref). It never prints a secret. The only exception: the login name inside
+one of the app's public identifiers from `app.json` (EAS owner, bundle id), as a whole identifier.
 
 ## Layout
 
