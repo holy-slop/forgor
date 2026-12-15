@@ -2,6 +2,7 @@ import {
   initialState,
   parseTodo,
   reducer,
+  reparent,
   createTodoIcs,
   updateTodoIcs,
   type Action,
@@ -50,6 +51,8 @@ export interface ControllerOptions {
   now?: () => Date;
   /** Called with a message for logs; never receives task contents or credentials. */
   log?: (message: string) => void;
+  /** Every failed refresh or write, as thrown by the store (the account store classifies them). */
+  onError?: (err: unknown) => void;
 }
 
 const READ_ONLY_NOTICE = 'This list is read-only.';
@@ -116,6 +119,47 @@ export class TaskListController {
     return this.server.get(uid);
   }
 
+  /** The task has a local change that is not on the server yet (e.g. after a failed write). */
+  isDirty(uid: string): boolean {
+    return this.dirty.has(uid);
+  }
+
+  // -- moving between lists (the account store drives these) ------------------------------------
+
+  /** The tasks were moved to another list: forget them here without any request. */
+  release(uids: readonly string[]): void {
+    const tasks: Record<string, Task> = { ...this.snapshot.ui.tasks };
+    for (const uid of uids) {
+      delete tasks[uid];
+      this.server.delete(uid);
+      this.dirty.delete(uid);
+    }
+    let ui = reducer(this.snapshot.ui, { type: 'setTasks', tasks });
+    if (ui.editingUid && !tasks[ui.editingUid]) ui = { ...ui, editingUid: undefined };
+    this.set({ ui });
+  }
+
+  /**
+   * Objects that were moved into this list: take them as the server has them (no request). With
+   * `placeAtEnd`, that task becomes the last top-level task (written like any other edit).
+   */
+  adopt(objects: readonly TodoObject[], placeAtEnd?: string): void {
+    const tasks: Record<string, Task> = { ...this.snapshot.ui.tasks };
+    for (const obj of objects) {
+      const entry = this.entryFrom(obj);
+      if (!entry) continue;
+      this.server.set(entry.task.uid, entry);
+      this.dirty.delete(entry.task.uid);
+      tasks[entry.task.uid] = entry.task;
+    }
+    this.set({ ui: reducer(this.snapshot.ui, { type: 'setTasks', tasks }) });
+    if (placeAtEnd === undefined || !tasks[placeAtEnd] || this.options.readOnly) return;
+    const placed = reparent(tasks, placeAtEnd, undefined, Number.MAX_SAFE_INTEGER);
+    for (const uid in placed) if (placed[uid] !== tasks[uid]) this.dirty.add(uid);
+    this.set({ ui: reducer(this.snapshot.ui, { type: 'setTasks', tasks: placed }) });
+    void this.flush();
+  }
+
   // -- loading ---------------------------------------------------------------------------------
 
   /** Fetches the whole list. Local tasks with unsynced changes are kept. */
@@ -154,6 +198,7 @@ export class TaskListController {
       this.log(`refresh: ${fresh.size} tasks`);
     } catch (err) {
       this.set({ loading: false, error: errorMessage(err) });
+      this.options.onError?.(err);
       throw err;
     }
   }
@@ -221,6 +266,7 @@ export class TaskListController {
         this.inFlight--;
         this.set({ error: errorMessage(err) });
         this.log(`write failed: ${errorMessage(err)}`);
+        this.options.onError?.(err);
         return;
       }
       this.inFlight--;
