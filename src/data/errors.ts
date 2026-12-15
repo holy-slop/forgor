@@ -39,8 +39,12 @@ export function toAppError(err: unknown): Error {
     return err instanceof HttpError ? err : new HttpError(`Request failed (HTTP ${err.status})`, err.status);
   }
   if (err instanceof Error) {
-    if (err.name === 'TimeoutError' || err.name === 'AbortError' ||
-        /network|fetch failed|failed to fetch|timed? ?out|ENOTFOUND|EAI_AGAIN|ECONN|DNS/i.test(err.message)) {
+    if (err.name === 'AbortError') return err;
+    const transportCode = 'code' in err && typeof err.code === 'string' &&
+      /^(ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH)$/.test(err.code);
+    const fetchFailure = err instanceof TypeError &&
+      /network|fetch failed|failed to fetch|timed? ?out|ENOTFOUND|EAI_AGAIN|ECONN|DNS/i.test(err.message);
+    if (err.name === 'TimeoutError' || err.name === 'NetworkError' || transportCode || fetchFailure) {
       return new OfflineError();
     }
     return err;

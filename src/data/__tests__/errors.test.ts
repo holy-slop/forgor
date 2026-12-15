@@ -17,7 +17,8 @@ it('retains existing conflict details', () => {
   expect(toAppError(error)).toBe(error);
 });
 
-it.each([new TypeError('fetch failed'), new Error('Network request failed'),
+it.each([new TypeError('fetch failed'), new TypeError('Network request failed'),
+  Object.assign(new Error(), { code: 'ECONNRESET' }),
   Object.assign(new Error(), { name: 'TimeoutError' })])('recognizes transport failures', error => {
   expect(toAppError(error)).toBeInstanceOf(OfflineError);
 });
@@ -26,4 +27,11 @@ it('preserves unrelated errors and safely wraps unknown values', () => {
   const error = new TypeError('invalid data');
   expect(toAppError(error)).toBe(error);
   expect(toAppError(null)).toBeInstanceOf(Error);
+});
+
+it.each([
+  new Error('invalid network configuration'),
+  Object.assign(new TypeError('Network request failed'), { name: 'AbortError' }),
+])('preserves %s without reporting offline', error => {
+  expect(toAppError(error)).toBe(error);
 });

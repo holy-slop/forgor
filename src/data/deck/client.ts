@@ -57,10 +57,13 @@ async function deckGet<T>(account: NextcloudAccount, path: string): Promise<T> {
 
 /** Active boards (not archived, not deleted), sorted by title. */
 export async function fetchBoards(account: NextcloudAccount): Promise<DeckBoard[]> {
-  const raw = await deckGet<RawBoard[]>(account, '/boards');
+  const raw = await deckGet<RawBoard[]>(account, '/boards?details=true');
   return raw
     .filter((b) => !b.archived && !b.deletedAt)
-    .map((b) => ({ id: b.id, title: b.title, color: b.color ?? '', archived: false, labels: b.labels ?? [] }))
+    .map((b) => {
+      if (!Array.isArray(b.labels)) throw new Error('Deck board details missing labels');
+      return { id: b.id, title: b.title, color: b.color ?? '', archived: false, labels: b.labels };
+    })
     .sort((a, b) => a.title.localeCompare(b.title));
 }
 

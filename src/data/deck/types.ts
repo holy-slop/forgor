@@ -57,6 +57,7 @@ export interface CardRef {
 
 /** Shared by the HTTP and demo clients. Colors are six hex digits without #. */
 export interface DeckApi {
+  /** Request board details (?details=true) so labels are loaded even when empty. */
   listBoards(): Promise<DeckBoard[]>;
   createBoard(input: NamedColor): Promise<DeckBoard>;
   updateBoard(boardId: number, patch: Partial<NamedColor & { archived: boolean }>): Promise<DeckBoard>;

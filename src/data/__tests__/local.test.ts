@@ -50,3 +50,22 @@ it('versions each entry and ignores broken or unknown envelopes', async () => {
     expect(await local.getGroups()).toEqual([]);
   }
 });
+
+it('removes only the deleted list and board keys', async () => {
+  const kv = new MemoryKeyValueStore();
+  const local = new LocalMeta(kv);
+  await local.setSections('a', [{ id: 's', name: 'Section', order: 0 }]);
+  await local.setMembership('a', { uid: 's' });
+  await local.setListPrefs('a', { sort: 'due', showCompleted: true });
+  await local.setIcon('a', 'star');
+  await local.setIcon('b', 'heart');
+  await local.setBoardPrefs(1, { view: 'columns' });
+  await local.setBoardPrefs(2, { view: 'list' });
+  await local.forgetList('a');
+  await local.forgetBoard(1);
+  for (const key of ['sections:a', 'membership:a', 'list:a', 'icon:a', 'board:1']) {
+    expect(await kv.get(key)).toBeNull();
+  }
+  expect(await local.getIcon('b')).toBe('heart');
+  expect(await local.getBoardPrefs(2)).toEqual({ view: 'list' });
+});

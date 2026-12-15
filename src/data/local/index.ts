@@ -94,4 +94,13 @@ export class LocalMeta {
   setIcon(url: string, icon: string | null) {
     return icon === null ? this.store.remove(`icon:${url}`) : this.write(`icon:${url}`, icon);
   }
+
+  /** Remove list-scoped keys, leaving shared groups and smart filters intact. */
+  async forgetList(url: string) {
+    await Promise.all(['sections', 'membership', 'list', 'icon'].map(
+      prefix => this.store.remove(`${prefix}:${url}`),
+    ));
+  }
+
+  forgetBoard(id: number) { return this.store.remove(`board:${id}`); }
 }

@@ -20,3 +20,18 @@ it('keeps active Deck results and maps card metadata', async () => {
     mock.mockRestore();
   }
 });
+
+it('requests board details and distinguishes empty labels from missing labels', async () => {
+  const account = { server: 'https://cloud.test', loginName: '', appPassword: '' };
+  const board = { id: 1, title: 'Board' };
+  const mock = jest.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json([{ ...board, labels: [] }]))
+    .mockResolvedValueOnce(Response.json([board]));
+  try {
+    expect(await fetchBoards(account)).toMatchObject([{ labels: [] }]);
+    expect(mock.mock.calls[0][0]).toContain('/boards?details=true');
+    await expect(fetchBoards(account)).rejects.toThrow(/labels/);
+  } finally {
+    mock.mockRestore();
+  }
+});
