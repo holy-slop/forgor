@@ -4,11 +4,7 @@ name: E2E (iOS, Expo Simulators)
 # The demo needs no server and no credentials, and its screenshots hold no personal data.
 # The native build is reused while the fingerprint is unchanged; `repack` puts the current
 # JavaScript into it.
-on:
-  push:
-    branches: ['main']
-  pull_request:
-    branches: ['main']
+# No `on:` trigger: runs only by hand (`eas workflow:run`); the push/PR triggers are re-enabled by task E1.
 
 jobs:
   fingerprint:
