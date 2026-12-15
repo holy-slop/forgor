@@ -55,15 +55,15 @@ shot 03-demo-list
 
 step "Add a task with the + button; Return opens the next row; Backspace removes it"
 ad press 'id="add-task"' --settle > /dev/null
-ad type "buy stamps" # the first letter is capitalised like iOS sentence case
+ad type "buy stamps" # typed as is: no autocapitalisation
 ad keyboard enter
 ad wait text "9 tasks · saved" 5000 # the new empty row is a draft and not counted
 shot 04-added
-ad press 'label="delete"' --settle > /dev/null # Backspace on the empty row: row goes, "Buy stamps" edits
+ad press 'label="delete"' --settle > /dev/null # Backspace on the empty row: row goes, "buy stamps" edits
 shot 05-backspace
-ad keyboard enter # Return at the end of "Buy stamps": a new empty row again
+ad keyboard enter # Return at the end of "buy stamps": a new empty row again
 ad keyboard enter # Return on the empty row ends editing
-ad wait 'text="Buy stamps"' 5000
+ad wait 'text="buy stamps"' 5000
 ad wait text "9 tasks · saved" 5000
 
 step "Complete a task: it lingers, then hides"

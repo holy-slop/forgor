@@ -280,3 +280,74 @@ surfaced these bugs:
 - **VoiceOver read the completion button as "Circle"** and the chevron as "Forward". They now
   read "Complete “…”" and "Hide subtasks of “…”".
 - **The status bar counted a blank draft row as a task.**
+
+### UI decisions from the phone test (Expo Go on the user's iPhone)
+
+Each item is a user finding and what was done about it.
+
+- **Adding a task is a + bubble, bottom right**, not a "New Reminder" row. It is a
+  `glassProminent` circle button in the list colour (`testID="add-task"`, VoiceOver "New
+  Reminder"). A tap adds one empty row at the end and puts the cursor in it. If a row is being
+  edited, editing hands over to the new row, so the keyboard stays up.
+- **The list colour** (the calendar's colour; `#007AFF` if it has none) is used for the heading,
+  the + bubble and the filled completion circles.
+- **The list title is a left-aligned heading** in the list's first row. It is in view when the
+  list opens. Once it scrolls out from under the bar, the title appears inline in the navigation
+  bar (`onGeometryChange` on the heading).
+  - The toolbar's `largeTitle` placement was dropped: with the Alert and the bubble around the
+    `List`, it never appeared.
+- **No separators anywhere**: task rows, the heading, home rows and Deck cards all use
+  `listRowSeparator('hidden')`.
+- **Home screen:**
+  - the section headings are "My Lists" and "My Decks", in primary colour, title2 bold;
+  - the list icons are 25% larger (25 pt), and the rows grow with them.
+- **Deck card descriptions show up to 12 lines** instead of one.
+- **No autocapitalisation** in task titles (`textInputAutocapitalization('never')`). An earlier
+  first-letter capitalisation was removed.
+- **Editing keeps the keyboard up between rows.**
+  - Return on a non-empty row opens a new row below. Return on an empty row ends editing.
+  - **Backspace on an empty row** removes it and moves the cursor to the end of the row above.
+    With no row above, it ends editing.
+  - To make Backspace detectable, an empty title field holds a zero-width space (U+200B). It is
+    stripped from every value read. The placeholder is a single space, so the caret sits on the
+    text line from the start.
+  - These fixed "cursor on the wrong line", "Backspace does nothing", the keyboard dip on
+    Backspace and on +, and the cursor jumping down before an emptied row went away. The row
+    being removed is marked retiring, so it never takes focus back.
+- **Leaving a list ends editing.** The draft is saved, or discarded if it is blank. A list never
+  reopens in edit mode.
+- **Swipe actions: trailing only.**
+  - Delete (full swipe) and Flag remain.
+  - Swipe-to-indent/outdent was removed at the user's request: nesting should be drag and drop.
+- **Drag-to-nest is deferred to a development build.**
+  - `@expo/ui` has no drop target modifier. `List.ForEach onMove` reports only the gap between two
+    rows.
+  - Today the only nesting by drag is a drop between a parent and its first child (or among a
+    parent's children), which makes the row a child.
+  - "Drop onto a row → becomes its subtask" needs a native drop handler (`modules/ui-extras`).
+    Expo Go cannot load it.
+  - This is Spike 3. The data layer already writes the parent change: `indent` is tested in the
+    integration script.
+- **"Order is not persisted" — open.** Reorders do reach the server:
+  - the integration script's reorder step passes;
+  - drags in the demo persist;
+  - the server holds `X-APPLE-SORT-ORDER` values that only drags write (512, 768, in the
+    fixtures).
+
+  The Nextcloud Tasks web app shows this order only in its *Manual* sort mode, and its default
+  is another mode. Apple Reminders keeps its own order. To be checked with the user: where the
+  order looked lost.
+
+### Testing notes
+
+- **Real-server fixtures:** `src/model/__tests__/fixtures/nextcloud/` holds 8 resources fetched
+  from "Spike Test" (`npm run nc:fixtures`).
+  - 7 were written by this app. 1 was rewritten by Apple Reminders on iOS 27.2.1: its own
+    `PRODID` and `CALSCALE`; `UID` and `X-APPLE-SORT-ORDER` kept.
+  - All round-trip unchanged through the codec. They hold no personal data.
+  - Tasks created in the Nextcloud web app are still to come.
+- **Expo Go on a cloud simulator is flaky right after launch.** In 3 of about 8 sessions, the JS
+  did not react to taps on the first screen, even though the same code passed in other sessions.
+  `e2e/demo-smoke.sh` retries the first tap (`tap_until`).
+  - CI runs the release simulator build, not Expo Go, so this should not affect it. Expo Go
+    sessions are for quick checks only.
