@@ -1,16 +1,16 @@
 import {
-  addDays,
+  shiftDay,
   allList,
   completedList,
   deckDueInfo,
   deviceTimeZone,
-  dueInfo,
+  taskDueInfo,
   evaluateSmartList,
   fixedOffsetTimeZone,
   foldText,
   homeCounts,
   ianaTimeZone,
-  localDay,
+  localDayOf,
   scheduledList,
   searchTasks,
   tagIndex,
@@ -53,14 +53,14 @@ describe('time zones and days', () => {
       hour: 0,
       minute: 30,
     });
-    expect(localDay(new Date('2026-12-14T23:30:00Z'), zone)).toBe('2026-12-15');
-    expect(localDay(new Date('2026-12-14T23:30:00Z'), fixedOffsetTimeZone(0))).toBe('2026-12-14');
+    expect(localDayOf(new Date('2026-12-14T23:30:00Z'), zone)).toBe('2026-12-15');
+    expect(localDayOf(new Date('2026-12-14T23:30:00Z'), fixedOffsetTimeZone(0))).toBe('2026-12-14');
   });
 
   it('IANA zones follow daylight saving time', () => {
     const la = ianaTimeZone('America/Los_Angeles');
     // DST started on 2026-03-08: 07:30Z is 00:30 PDT on the 9th (it would be 23:30 PST on the 8th).
-    expect(localDay(new Date('2026-03-09T07:30:00Z'), la)).toBe('2026-03-09');
+    expect(localDayOf(new Date('2026-03-09T07:30:00Z'), la)).toBe('2026-03-09');
     expect(la.parts(new Date('2026-01-09T07:30:00Z')).hour).toBe(23);
     expect(la.parts(new Date('2026-12-15T08:00:00Z')).hour).toBe(0); // midnight is 0, not 24
   });
@@ -74,27 +74,27 @@ describe('time zones and days', () => {
       hour: d.getHours(),
       minute: d.getMinutes(),
     });
-    expect(dueInfo('2026-06-01T12:34:00Z', { now: d })?.day).toBe(localDay(d, deviceTimeZone));
+    expect(taskDueInfo('2026-06-01T12:34:00Z', { now: d })?.day).toBe(localDayOf(d, deviceTimeZone));
   });
 
   it('adds calendar days across month and year ends', () => {
-    expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
-    expect(addDays('2026-03-01', -1)).toBe('2026-02-28');
-    expect(addDays('2028-02-28', 1)).toBe('2028-02-29');
+    expect(shiftDay('2026-12-31', 1)).toBe('2027-01-01');
+    expect(shiftDay('2026-03-01', -1)).toBe('2026-02-28');
+    expect(shiftDay('2028-02-28', 1)).toBe('2028-02-29');
   });
 
-  it('dueInfo: all-day dates name a day; timed dates use the local day and time', () => {
-    expect(dueInfo('2026-12-14', CTX)).toEqual({ day: '2026-12-14', allDay: true, overdue: true });
-    expect(dueInfo('2026-12-15', CTX)).toEqual({ day: '2026-12-15', allDay: true, overdue: false });
-    expect(dueInfo('2026-12-15T07:00:00Z', CTX)).toEqual({
+  it('taskDueInfo: all-day dates name a day; timed dates use the local day and time', () => {
+    expect(taskDueInfo('2026-12-14', CTX)).toEqual({ day: '2026-12-14', allDay: true, overdue: true });
+    expect(taskDueInfo('2026-12-15', CTX)).toEqual({ day: '2026-12-15', allDay: true, overdue: false });
+    expect(taskDueInfo('2026-12-15T07:00:00Z', CTX)).toEqual({
       day: '2026-12-15',
       allDay: false,
       overdue: true, // 08:00 local, it is 11:30
       minutes: 8 * 60,
       instant: Date.parse('2026-12-15T07:00:00Z'),
     });
-    expect(dueInfo('2026-12-15T11:00:00Z', CTX)?.overdue).toBe(false);
-    expect(dueInfo('not a date', CTX)).toBeUndefined();
+    expect(taskDueInfo('2026-12-15T11:00:00Z', CTX)?.overdue).toBe(false);
+    expect(taskDueInfo('not a date', CTX)).toBeUndefined();
   });
 
   it('a Deck due at local 23:59 counts as date-only (doc D.3)', () => {
@@ -107,6 +107,12 @@ describe('time zones and days', () => {
     expect(deckDueInfo('2026-12-15T22:58:00+00:00', CTX)?.allDay).toBe(false);
     // 23:59 UTC is 00:59 local the next day: timed, not date-only.
     expect(deckDueInfo('2026-12-15T23:59:00+00:00', CTX)).toMatchObject({ day: '2026-12-16', allDay: false });
+  });
+
+  it('a Deck due already mapped to the task format (YYYY-MM-DD, see src/data/deck) is all-day', () => {
+    expect(deckDueInfo('2026-12-15', CTX)).toEqual({ day: '2026-12-15', allDay: true, overdue: false });
+    expect(deckDueInfo('2026-12-14', CTX)).toEqual({ day: '2026-12-14', allDay: true, overdue: true });
+    expect(deckDueInfo('2026-12-15T13:00:00Z', CTX)).toMatchObject({ day: '2026-12-15', allDay: false, minutes: 14 * 60 });
   });
 });
 
@@ -129,18 +135,19 @@ describe('Today', () => {
     deck(9, '2026-12-15T09:00:00+00:00', '2026-12-15T09:30:00+00:00'), // done
     deck(10, '2026-12-20T09:00:00+00:00'),
     deck(11, '2026-12-01T09:00:00+00:00'), // overdue
+    deck(12, '2026-12-15'), // date-only, as src/data/deck maps a local 23:59 due
   ];
 
   it('groups open tasks due today or overdue like Reminders, with Deck cards merged in', () => {
     const today = todayList(tasks, cards, CTX);
     expect(today.groups.map((g) => [g.id, g.items.map(label)])).toEqual([
       ['overdue', ['deck:11', 'last week 16:59', 'yesterday all-day']],
-      ['allDay', ['today all-day', 'deck:7']],
+      ['allDay', ['today all-day', 'deck:7', 'deck:12']],
       ['morning', ['00:30', '08:00']],
       ['afternoon', ['12:00', 'deck:8']],
       ['tonight', ['17:00']],
     ]);
-    expect(today.count).toBe(10);
+    expect(today.count).toBe(11);
   });
 
   it('marks Deck items and keeps the owning list on task items', () => {

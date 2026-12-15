@@ -27,14 +27,14 @@ export interface LocalParts {
   minute: number;
 }
 
-export interface TimeZone {
+export interface QueryTimeZone {
   parts(instant: Date): LocalParts;
 }
 
 export interface QueryContext {
   now: Date;
   /** Defaults to the device's time zone. */
-  timeZone?: TimeZone;
+  timeZone?: QueryTimeZone;
 }
 
 /**
@@ -44,7 +44,7 @@ export interface QueryContext {
 export interface DeckDue {
   cardId: number;
   title: string;
-  /** ISO instant. */
+  /** ISO instant, or YYYY-MM-DD for a date without a time. */
   due: string;
   /** Completion instant; null while open. */
   done: string | null;
@@ -154,7 +154,7 @@ export interface HomeCounts {
 
 // -- time zones and days -------------------------------------------------------------------------
 
-export const deviceTimeZone: TimeZone = {
+export const deviceTimeZone: QueryTimeZone = {
   parts: (d) => ({
     year: d.getFullYear(),
     month: d.getMonth() + 1,
@@ -165,7 +165,7 @@ export const deviceTimeZone: TimeZone = {
 };
 
 /** A zone with a constant UTC offset in minutes (east positive). */
-export function fixedOffsetTimeZone(offsetMinutes: number): TimeZone {
+export function fixedOffsetTimeZone(offsetMinutes: number): QueryTimeZone {
   return {
     parts(instant) {
       const d = new Date(instant.getTime() + offsetMinutes * 60_000);
@@ -181,7 +181,7 @@ export function fixedOffsetTimeZone(offsetMinutes: number): TimeZone {
 }
 
 /** An IANA zone through Intl (Node and tests; the app uses `deviceTimeZone`). */
-export function ianaTimeZone(name: string): TimeZone {
+export function ianaTimeZone(name: string): QueryTimeZone {
   const format = new Intl.DateTimeFormat('en-US', {
     timeZone: name,
     hourCycle: 'h23',
@@ -209,19 +209,19 @@ function dayOf(p: Pick<LocalParts, 'year' | 'month' | 'day'>): string {
 }
 
 /** The local calendar day (YYYY-MM-DD) of an instant. */
-export function localDay(instant: Date, zone: TimeZone = deviceTimeZone): string {
+export function localDayOf(instant: Date, zone: QueryTimeZone = deviceTimeZone): string {
   return dayOf(zone.parts(instant));
 }
 
 /** Calendar arithmetic on YYYY-MM-DD (no time zone involved). */
-export function addDays(day: string, n: number): string {
+export function shiftDay(day: string, n: number): string {
   const [y, m, d] = day.split('-').map(Number);
   const t = new Date(Date.UTC(y, m - 1, d + n));
   return dayOf({ year: t.getUTCFullYear(), month: t.getUTCMonth() + 1, day: t.getUTCDate() });
 }
 
 const zoneOf = (ctx: QueryContext) => ctx.timeZone ?? deviceTimeZone;
-const todayOf = (ctx: QueryContext) => localDay(ctx.now, zoneOf(ctx));
+const todayOf = (ctx: QueryContext) => localDayOf(ctx.now, zoneOf(ctx));
 
 function timedInfo(instant: number, ctx: QueryContext, p: LocalParts): DueInfo {
   return {
@@ -234,7 +234,7 @@ function timedInfo(instant: number, ctx: QueryContext, p: LocalParts): DueInfo {
 }
 
 /** Day, kind and overdue state of a task's `due` (YYYY-MM-DD or an ISO instant). */
-export function dueInfo(due: string, ctx: QueryContext): DueInfo | undefined {
+export function taskDueInfo(due: string, ctx: QueryContext): DueInfo | undefined {
   if (isAllDay(due)) return { day: due, allDay: true, overdue: due < todayOf(ctx) };
   const instant = Date.parse(due);
   if (Number.isNaN(instant)) return undefined;
@@ -243,9 +243,11 @@ export function dueInfo(due: string, ctx: QueryContext): DueInfo | undefined {
 
 /**
  * Deck has no all-day dues: the web UI stores a date-only choice as local end of day, so a due
- * at local 23:59 counts as date-only on that day (doc D.3).
+ * at local 23:59 counts as date-only on that day (doc D.3). A due already in the task format
+ * (YYYY-MM-DD, how src/data/deck maps such dues) is all-day as it is.
  */
 export function deckDueInfo(due: string, ctx: QueryContext): DueInfo | undefined {
+  if (isAllDay(due)) return taskDueInfo(due, ctx);
   const instant = Date.parse(due);
   if (Number.isNaN(instant)) return undefined;
   const p = zoneOf(ctx).parts(new Date(instant));
@@ -283,7 +285,7 @@ function datedItems<D extends DeckDue>(
   const out: (SmartItem<D> & { due: DueInfo })[] = [];
   for (const t of tasks) {
     if (t.task.completed || !t.task.due) continue;
-    const due = dueInfo(t.task.due, ctx);
+    const due = taskDueInfo(t.task.due, ctx);
     if (due) out.push({ ...taskItem(t), due });
   }
   for (const card of cards) {
@@ -341,7 +343,7 @@ export function scheduledList<D extends DeckDue = DeckDue>(
   ctx: QueryContext
 ): SmartListResult<ScheduledGroup<D>> {
   const today = todayOf(ctx);
-  const tomorrow = addDays(today, 1);
+  const tomorrow = shiftDay(today, 1);
   const items = datedItems(tasks, cards, ctx);
   const groups: ScheduledGroup<D>[] = [];
   for (const [key, list] of groupBy(items, (i) => (i.due.day < today ? 'overdue' : i.due.day))) {
@@ -415,7 +417,7 @@ export function completedList(
   const groups: CompletedDayGroup[] = [];
   for (const [key, list] of groupBy(items, (i) => {
     const t = completedAtOf(i.task);
-    return t === undefined ? 'undated' : localDay(new Date(t), zone);
+    return t === undefined ? 'undated' : localDayOf(new Date(t), zone);
   })) {
     groups.push(key === 'undated' ? { id: key, items: list } : { id: key, day: key, items: list });
   }
@@ -440,7 +442,7 @@ function matchesFilter(t: ListTask, filter: SmartListFilter, ctx: QueryContext):
   }
 
   if (filter.date) {
-    const due = task.due ? dueInfo(task.due, ctx) : undefined;
+    const due = task.due ? taskDueInfo(task.due, ctx) : undefined;
     if (!due) return false;
     switch (filter.date.kind) {
       case 'today':

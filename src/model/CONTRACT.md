@@ -51,8 +51,8 @@ Scheduled only, `DeckItem` (`kind: 'deck'`, the caller's `DueItem` as `card`, `k
 
 | Function | Semantics |
 |---|---|
-| `dueInfo(due, ctx)` | All-day `YYYY-MM-DD` names a day, overdue from the next day on. Timed (ISO instant): local day and minutes in the zone, overdue once `instant <= now`. Unparseable → `undefined`. |
-| `deckDueInfo(due, ctx)` | Like a timed due, except a local time of exactly 23:59 (any seconds) counts as all-day on that day (doc D.3). |
+| `taskDueInfo(due, ctx)` | All-day `YYYY-MM-DD` names a day, overdue from the next day on. Timed (ISO instant): local day and minutes in the zone, overdue once `instant <= now`. Unparseable → `undefined`. |
+| `deckDueInfo(due, ctx)` | `YYYY-MM-DD` (src/data/deck's mapping of a local 23:59 due) is all-day. An instant is a timed due, except a local time of exactly 23:59 (any seconds) counts as all-day on that day (doc D.3). |
 | `todayList(tasks, cards, ctx)` | Open tasks / open cards (`done === null`) whose local day ≤ today. Groups in this order, empty ones omitted: `overdue` (earlier days), `allDay`, `morning` (< 12:00), `afternoon` (12:00–16:59), `tonight` (≥ 17:00). A timed item earlier today stays in its part of the day with `due.overdue = true`. Sorted by day, all-day before timed, then time. |
 | `scheduledList(tasks, cards, ctx)` | All open dated items: one `overdue` group (days before today), then one group per day ascending (`kind` `today` / `tomorrow` / `day`, `day` = YYYY-MM-DD). Same sort. |
 | `allList(tasks)` | Open tasks by list, each list as `flattenVisible(…, { showCompleted: false })` shows it (completed subtrees hidden, `depth`, `hasChildren`). Lists without open tasks are omitted. |
