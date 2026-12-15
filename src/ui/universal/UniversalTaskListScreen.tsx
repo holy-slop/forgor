@@ -5,6 +5,7 @@ import {
   Host,
   List,
   Row,
+  ScrollView,
   Spacer,
   Text,
   TextInput,
@@ -19,7 +20,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { View } from 'react-native';
+import { KeyboardAvoidingView, StatusBar } from 'react-native';
 
 import {
   type Action,
@@ -48,6 +49,7 @@ import { now, useCommitTimer, useJsFps } from '../perf';
 
 const INDENT = 22;
 const ACCENT = '#007AFF';
+const EAGER_ROW_LIMIT = 32;
 
 let lastReducerMs = 0;
 function timedReducer(...args: Parameters<typeof reducer>) {
@@ -89,6 +91,7 @@ function TitleEditor({ row, actions }: Pick<TaskRowProps, 'row' | 'actions'>) {
       testID={`title-input-${uid}`}
       autoFocus
       defaultValue={title}
+      placeholder="New task"
       selection={selection}
       // Compose performs Next (focus traversal) before reporting the text to JS.
       // Let submitEdit choose the next field instead.
@@ -274,9 +277,11 @@ export function UniversalTaskListScreen() {
     : `${rows.length} rows · flatten ${flattenMs.toFixed(1)}ms · JS ${fps.fps}fps`;
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#FFFFFF' }}>
-      {/* Header host sizes to its content; the list host below gets the rest via flex:1. */}
-      <Host style={{ paddingTop: 44 }} matchContents>
+    <KeyboardAvoidingView
+      behavior="padding"
+      style={{ flex: 1, backgroundColor: '#FFFFFF', paddingTop: StatusBar.currentHeight }}>
+      {/* Keep the header below system touch targets. Host measures its Compose content. */}
+      <Host matchContents={{ vertical: true }} style={{ width: '100%' }}>
         <Column spacing={6} style={{ width: '100%', padding: 12 }}>
           <Row alignment="center" spacing={8} style={{ width: '100%' }}>
             <Text textStyle={{ fontSize: 24, fontWeight: '700', color: ACCENT }}>Reminders</Text>
@@ -308,17 +313,32 @@ export function UniversalTaskListScreen() {
       </Host>
 
       <Host style={{ flex: 1 }}>
-        <List testID="task-list">
-          <List.ForEach
-            data={rows}
-            keyExtractor={keyExtractor}
-            estimatedItemSize={44}
-            recycling>
-            {renderRow}
-          </List.ForEach>
-        </List>
+        {/* Compose can scroll a focused field into view only once it exists.
+            Keep short lists mounted so Return also works at the keyboard edge. */}
+        {rows.length <= EAGER_ROW_LIMIT ? (
+          <ScrollView testID="task-list">
+            {rows.map((row) => (
+              <TaskRow
+                key={row.uid}
+                row={row}
+                isEditing={row.uid === state.editingUid}
+                actions={actions}
+              />
+            ))}
+          </ScrollView>
+        ) : (
+          <List testID="task-list">
+            <List.ForEach
+              data={rows}
+              keyExtractor={keyExtractor}
+              estimatedItemSize={44}
+              recycling>
+              {renderRow}
+            </List.ForEach>
+          </List>
+        )}
       </Host>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
