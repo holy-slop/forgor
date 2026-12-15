@@ -2,7 +2,7 @@ import { PreconditionFailedError, type TodoObject, type TodoStore } from './cald
 
 /**
  * In-memory CalDAV collection with Sabre-like ETag / If-Match / If-None-Match behaviour.
- * Backs the demo mode (and, via FakeStore, the controller tests), so both run the real
+ * Backs the demo mode and the controller and script-guard tests, so they run the real
  * controller and VTODO codec without a server.
  */
 export class MemoryTodoStore implements TodoStore {

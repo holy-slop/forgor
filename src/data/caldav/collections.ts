@@ -6,18 +6,48 @@ import type { CalDavClient } from './client';
 /** A task list: a CalDAV calendar whose supported components include VTODO. */
 export interface TaskListInfo {
   url: string;
+  /**
+   * What the UI shows: the server's display name, or the URL's last segment when the server has
+   * none. Never use it to decide what a script may write to; use `serverDisplayName`.
+   */
   displayName: string;
+  /** The DAV displayname exactly as the server sent it; undefined when it is missing or blank. */
+  serverDisplayName?: string;
   color?: string;
   ctag?: string;
 }
 
-function displayNameOf(cal: DAVCalendar): string {
-  const raw = cal.displayName;
-  if (typeof raw === 'string' && raw.trim()) return raw;
+/** The displayname property as text (tsdav gives a string, or `{ _cdata }` for CDATA). */
+function rawDisplayName(cal: DAVCalendar): string | undefined {
+  const raw: unknown = cal.displayName;
+  if (typeof raw === 'string') return raw;
   if (raw && typeof raw === 'object' && typeof (raw as { _cdata?: unknown })._cdata === 'string') {
     return (raw as { _cdata: string })._cdata;
   }
-  return decodeURIComponent(cal.url.replace(/\/$/, '').split('/').pop() ?? cal.url);
+  return undefined;
+}
+
+/** The URL's last path segment, decoded when it is valid percent-encoding. */
+function slugOf(url: string): string {
+  const segment = url.replace(/\/$/, '').split('/').pop() || url;
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+/** Maps one tsdav calendar to a TaskListInfo (exported for tests). */
+export function taskListInfoOf(cal: DAVCalendar): TaskListInfo {
+  const name = rawDisplayName(cal);
+  const serverDisplayName = name !== undefined && name.trim() !== '' ? name : undefined;
+  return {
+    url: cal.url,
+    displayName: serverDisplayName ?? slugOf(cal.url),
+    serverDisplayName,
+    color: cal.calendarColor,
+    ctag: cal.ctag,
+  };
 }
 
 /** The account's task lists (the collections themselves, not the tasks in them). */
@@ -28,14 +58,7 @@ export class CalDavCollections {
   async listTaskLists(): Promise<TaskListInfo[]> {
     const dav = await this.client.connect();
     const calendars = await fetchCalendars({ account: dav, headers: this.client.headers });
-    return calendars
-      .filter((c) => (c.components ?? []).includes('VTODO'))
-      .map((c) => ({
-        url: c.url,
-        displayName: displayNameOf(c),
-        color: c.calendarColor,
-        ctag: c.ctag,
-      }));
+    return calendars.filter((c) => (c.components ?? []).includes('VTODO')).map(taskListInfoOf);
   }
 
   /**

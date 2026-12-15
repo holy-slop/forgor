@@ -1,9 +1,10 @@
-import type { TaskListInfo } from '../../../src/data/caldav';
+import type { TaskListInfo, TodoStore } from '../../../src/data/caldav';
 import { MemoryTodoStore } from '../../../src/data/memoryStore';
 import {
   assertTestList,
   assertTestName,
   createTestList,
+  findTestList,
   OutsideTestScopeError,
   testScopedStore,
 } from '../testScope';
@@ -13,11 +14,38 @@ const TEST = `${HOME}spike-test/`;
 const THROWAWAY = `${HOME}spike-test-tmp/`;
 const PERSONAL = `${HOME}personal/`;
 
+/** Collections without a server display name; `displayName` is the slug fallback for the UI. */
+const NAMELESS = `${HOME}Spike%20Test/`;
+const BLANK = `${HOME}Spike%20Test%2042/`;
+
 const LISTS: TaskListInfo[] = [
-  { url: TEST, displayName: 'Spike Test' },
-  { url: THROWAWAY, displayName: 'Spike Test 42' },
-  { url: PERSONAL, displayName: 'Personal' },
+  { url: TEST, displayName: 'Spike Test', serverDisplayName: 'Spike Test' },
+  { url: THROWAWAY, displayName: 'Spike Test 42', serverDisplayName: 'Spike Test 42' },
+  { url: PERSONAL, displayName: 'Personal', serverDisplayName: 'Personal' },
+  { url: NAMELESS, displayName: 'Spike Test' },
+  { url: BLANK, displayName: 'Spike Test 42', serverDisplayName: '   ' },
 ];
+
+/** A store that records the exact arguments the guard forwards. */
+function recordingStore() {
+  const forwarded: unknown[][] = [];
+  const store: TodoStore = {
+    listTodos: async () => [],
+    getTodo: async () => null,
+    createTodo: async (listUrl, uid, ics) => {
+      forwarded.push(['create', listUrl, uid, ics]);
+      return { url: `${listUrl}${uid}.ics`, etag: '"1"' };
+    },
+    updateTodo: async (obj, ics) => {
+      forwarded.push(['update', obj.url, obj.etag, ics]);
+      return { etag: '"2"' };
+    },
+    deleteTodo: async (obj) => {
+      forwarded.push(['delete', obj.url, obj.etag]);
+    },
+  };
+  return { forwarded, store: testScopedStore(store, async () => LISTS) };
+}
 
 function setup(lists: () => TaskListInfo[] = () => LISTS) {
   const inner = new MemoryTodoStore(TEST);
@@ -43,6 +71,16 @@ describe('assertTestName', () => {
   });
 });
 
+describe('findTestList', () => {
+  it('finds the list whose server display name is "Spike Test"', () => {
+    expect(findTestList(LISTS)?.url).toBe(TEST);
+  });
+
+  it('ignores a collection without a server display name, even if its slug reads "Spike Test"', () => {
+    expect(findTestList([LISTS[3], LISTS[4]])).toBeUndefined();
+  });
+});
+
 describe('assertTestList', () => {
   const lookup = async () => LISTS;
 
@@ -57,6 +95,11 @@ describe('assertTestList', () => {
     ['a path that climbs out of the test list', `${TEST}../personal/`],
     ['the same path on another host', 'https://evil.test/remote.php/dav/calendars/u/spike-test/'],
     ['a relative URL', 'spike-test/'],
+    ['a collection without a server display name (slug "Spike%20Test")', NAMELESS],
+    ['a collection with a blank server display name', BLANK],
+    ['the test list URL with a query', `${TEST}?q`],
+    ['the test list URL with an empty query', `${TEST}?`],
+    ['the test list URL with a fragment', `${TEST}#f`],
   ])('refuses %s', async (_, url) => {
     await expect(assertTestList(lookup, url)).rejects.toBeInstanceOf(OutsideTestScopeError);
   });
@@ -102,15 +145,69 @@ describe('testScopedStore', () => {
     expect(inner.calls).toEqual([]);
   });
 
-  it('refuses to create in another list, before any request', async () => {
+  it.each([
+    ['another list', PERSONAL],
+    ['a collection without a server display name', NAMELESS],
+    ['a collection with a blank server display name', BLANK],
+    // Without the trailing slash the store would resolve "<uid>.ics" against the parent: a PUT
+    // outside the test list.
+    ['the test list with a query and no trailing slash', `${TEST.slice(0, -1)}?q`],
+    ['the test list with a query', `${TEST}?q`],
+    ['the test list with an empty query', `${TEST.slice(0, -1)}?`],
+    ['the test list with a fragment and no trailing slash', `${TEST.slice(0, -1)}#f`],
+    ['the test list with a fragment', `${TEST}#f`],
+  ])('refuses to create in %s, before any request', async (_, listUrl) => {
     const { inner, store } = setup();
-    await expect(store.createTodo(PERSONAL, 'a', 'ICS')).rejects.toBeInstanceOf(OutsideTestScopeError);
+    await expect(store.createTodo(listUrl, 'a', 'ICS')).rejects.toBeInstanceOf(OutsideTestScopeError);
     expect(inner.calls).toEqual([]);
+  });
+
+  it.each([
+    ['a query', `${TEST}x.ics?q`],
+    ['a query that looks like a path', `${TEST}x.ics?/../../personal/x.ics`],
+    ['an empty query', `${TEST}x.ics?`],
+    ['a fragment', `${TEST}x.ics#f`],
+    ['an encoded slash in the object name', `${TEST}..%2Fpersonal%2Fx.ics`],
+    ['an encoded backslash in the object name', `${TEST}..%5Cpersonal%5Cx.ics`],
+    ['encoded dot segments', `${TEST}%2e%2e/personal/x.ics`],
+    ['no object name', TEST],
+    ['an object in a collection without a server display name', `${NAMELESS}x.ics`],
+  ])('refuses to update or delete an object URL with %s, before any request', async (_, url) => {
+    const { inner, store } = setup();
+    await expect(store.updateTodo({ url, etag: '"1"' }, 'ICS')).rejects.toBeInstanceOf(OutsideTestScopeError);
+    await expect(store.deleteTodo({ url, etag: '"1"' })).rejects.toBeInstanceOf(OutsideTestScopeError);
+    expect(inner.calls).toEqual([]);
+  });
+
+  it.each(['a/b', 'a\\b', '../personal/x', ''])('refuses to create with the uid %p, before any request', async (uid) => {
+    const { inner, store } = setup();
+    await expect(store.createTodo(TEST, uid, 'ICS')).rejects.toBeInstanceOf(OutsideTestScopeError);
+    expect(inner.calls).toEqual([]);
+  });
+
+  it('forwards the checked, canonical collection URL to create (trailing slash added)', async () => {
+    const { forwarded, store } = recordingStore();
+    await store.createTodo(TEST.slice(0, -1), 'a', 'ICS');
+    await store.createTodo(`${HOME}personal/../spike-test`, 'b', 'ICS');
+    expect(forwarded).toEqual([
+      ['create', TEST, 'a', 'ICS'],
+      ['create', TEST, 'b', 'ICS'],
+    ]);
+  });
+
+  it('forwards the checked, canonical object URL to update and delete', async () => {
+    const { forwarded, store } = recordingStore();
+    await store.updateTodo({ url: `${HOME}personal/../spike-test/x.ics`, etag: '"1"' }, 'ICS');
+    await store.deleteTodo({ url: `${TEST}y.ics`, etag: '"2"' });
+    expect(forwarded).toEqual([
+      ['update', `${TEST}x.ics`, '"1"', 'ICS'],
+      ['delete', `${TEST}y.ics`, '"2"'],
+    ]);
   });
 
   it('looks the name up on every write: a list renamed away from "Spike Test" is refused', async () => {
     let name = 'Spike Test';
-    const { inner, store } = setup(() => [{ url: TEST, displayName: name }]);
+    const { inner, store } = setup(() => [{ url: TEST, displayName: name, serverDisplayName: name }]);
     await store.createTodo(TEST, 'a', 'ICS');
     name = 'Groceries';
     await expect(store.createTodo(TEST, 'b', 'ICS')).rejects.toBeInstanceOf(OutsideTestScopeError);

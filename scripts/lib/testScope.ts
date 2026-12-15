@@ -9,6 +9,11 @@
  *
  * Every check throws before a write request is sent. Error messages never repeat the refused name
  * or URL: list names can be personal and URLs carry the server host.
+ *
+ * Only the server's own display name counts (`TaskListInfo.serverDisplayName`): a collection
+ * without one is never in scope, even if its URL slug reads "Spike Test". Target URLs with a query
+ * or fragment are refused, and the store is handed the checked, canonical URL rather than the
+ * caller's string, so what was checked is exactly what gets written to.
  */
 import type { CalDavCollections, TaskListInfo, TodoStore } from '../../src/data/caldav';
 
@@ -26,9 +31,9 @@ export class OutsideTestScopeError extends Error {
   }
 }
 
-/** The standing "Spike Test" list among the account's lists, if it exists. */
+/** The standing "Spike Test" list among the account's lists (by its server display name). */
 export function findTestList(lists: TaskListInfo[]): TaskListInfo | undefined {
-  return lists.find((l) => l.displayName === TEST_LIST_NAME);
+  return lists.find((l) => l.serverDisplayName === TEST_LIST_NAME);
 }
 
 export function isTestName(name: string): boolean {
@@ -43,60 +48,108 @@ export function assertTestName(name: string): void {
 /** The account's task lists, e.g. `() => caldav.lists.listTaskLists()`. Called on every guarded write. */
 export type TaskListLookup = () => Promise<TaskListInfo[]>;
 
-/** Absolute URL with a trailing slash; throws OutsideTestScopeError for anything unparsable. */
-function collectionKey(url: string): string {
-  let parsed: URL;
+/**
+ * Parses a write target: an absolute URL without a query or a fragment (checked on the raw string,
+ * so a bare "?" or "#" counts too). Throws OutsideTestScopeError otherwise.
+ */
+function parseTarget(url: string): URL {
+  if (url.includes('?') || url.includes('#')) throw new OutsideTestScopeError('the target URL has a query or fragment');
   try {
-    parsed = new URL(url);
+    return new URL(url);
   } catch {
     throw new OutsideTestScopeError('the target is not an absolute URL');
   }
-  parsed.search = '';
-  parsed.hash = '';
-  return parsed.href.endsWith('/') ? parsed.href : `${parsed.href}/`;
 }
 
-/** The collection (list) URL an object URL belongs to: its parent path. `..` is resolved first. */
-export function collectionOf(objectUrl: string): string {
+const withSlash = (href: string) => (href.endsWith('/') ? href : `${href}/`);
+
+/** Canonical collection URL (parsed, dot segments resolved, trailing slash). */
+function collectionKey(url: string): string {
+  return withSlash(parseTarget(url).href);
+}
+
+/** Same as collectionKey for a URL the server reported; undefined if it can't be compared. */
+function serverCollectionKey(url: string): string | undefined {
   try {
-    return new URL('./', objectUrl).href;
+    return collectionKey(url);
   } catch {
-    throw new OutsideTestScopeError('the target is not an absolute URL');
+    return undefined;
   }
 }
 
 /**
- * Throws unless `listUrl` is one of the account's task lists and its display name starts with
- * "Spike Test". Use before any write to a list itself (rename, recolour, delete, …).
+ * Throws unless `name` (an object URL's last path segment) is one plain segment: not empty, not
+ * "." or "..", and no "/" or "\\", also not percent-encoded (servers decode them).
  */
-export async function assertTestList(lookup: TaskListLookup, listUrl: string): Promise<TaskListInfo> {
+function assertPlainSegment(name: string): void {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(name);
+  } catch {
+    throw new OutsideTestScopeError('the object name is not valid percent-encoding');
+  }
+  if (decoded === '' || decoded === '.' || decoded === '..' || /[/\\]/.test(decoded)) {
+    throw new OutsideTestScopeError('the object name is not a single path segment');
+  }
+}
+
+/** Throws unless the store's object name "<uid>.ics" is one plain segment (it percent-encodes uid). */
+function assertPlainUid(uid: string): void {
+  if (uid === '' || /[/\\]/.test(uid)) throw new OutsideTestScopeError('the uid would not make a single path segment');
+}
+
+/**
+ * Splits an object URL into its canonical form and its collection (the parent path, after `..` is
+ * resolved); the object name must be one plain segment.
+ */
+function splitObjectUrl(objectUrl: string): { collection: string; object: string } {
+  const object = parseTarget(objectUrl).href;
+  const collection = new URL('./', object).href;
+  assertPlainSegment(object.slice(collection.length));
+  return { collection, object };
+}
+
+/**
+ * Throws unless `listUrl` is one of the account's task lists and its server display name starts
+ * with "Spike Test". Use before any write to a list itself (rename, recolour, delete, …), and send
+ * that write to the returned `url` (the checked, canonical collection URL), not to `listUrl`.
+ */
+export async function assertTestList(
+  lookup: TaskListLookup,
+  listUrl: string,
+): Promise<TaskListInfo> {
   const target = collectionKey(listUrl);
-  const list = (await lookup()).find((l) => collectionKey(l.url) === target);
+  const list = (await lookup()).find((l) => serverCollectionKey(l.url) === target);
   if (!list) throw new OutsideTestScopeError('the target is not one of the account\'s task lists');
-  assertTestName(list.displayName);
-  return list;
+  if (list.serverDisplayName === undefined) throw new OutsideTestScopeError('the target list has no server display name');
+  assertTestName(list.serverDisplayName);
+  return { ...list, url: target };
 }
 
 /**
  * Wraps a TodoStore so that reads pass through and every write (create, update, delete) is refused
- * unless the target list's display name starts with "Spike Test". The name is looked up fresh for
- * each write, so a list renamed in the meantime is caught too.
+ * unless the target list's server display name starts with "Spike Test". The name is looked up
+ * fresh for each write, so a list renamed in the meantime is caught too. Writes go to the checked,
+ * canonical URL.
  */
 export function testScopedStore(store: TodoStore, lookup: TaskListLookup): TodoStore {
   return {
     listTodos: (listUrl) => store.listTodos(listUrl),
     getTodo: (url) => store.getTodo(url),
     async createTodo(listUrl, uid, ics) {
-      await assertTestList(lookup, listUrl);
-      return store.createTodo(listUrl, uid, ics);
+      assertPlainUid(uid);
+      const list = await assertTestList(lookup, listUrl);
+      return store.createTodo(list.url, uid, ics);
     },
     async updateTodo(obj, ics) {
-      await assertTestList(lookup, collectionOf(obj.url));
-      return store.updateTodo(obj, ics);
+      const { collection, object } = splitObjectUrl(obj.url);
+      await assertTestList(lookup, collection);
+      return store.updateTodo({ ...obj, url: object }, ics);
     },
     async deleteTodo(obj) {
-      await assertTestList(lookup, collectionOf(obj.url));
-      return store.deleteTodo(obj);
+      const { collection, object } = splitObjectUrl(obj.url);
+      await assertTestList(lookup, collection);
+      return store.deleteTodo({ ...obj, url: object });
     },
   };
 }
