@@ -229,22 +229,25 @@ export class MemoryDeckServer {
 
   // -- seeding and inspection (no request) -----------------------------------------------------
 
-  addBoard(input: { title: string; color: string; labels?: { title: string; color: string }[]; archived?: boolean }): number {
+  /** Seeding takes optional explicit ids (stable ids for the demo's UI tests). */
+  addBoard(input: {
+    id?: number; title: string; color: string; labels?: { id?: number; title: string; color: string }[]; archived?: boolean;
+  }): number {
     const board: Board = {
-      id: this.id(), title: input.title, color: input.color, archived: !!input.archived, deletedAt: 0,
+      id: this.id(input.id), title: input.title, color: input.color, archived: !!input.archived, deletedAt: 0,
       lastModified: this.tick(), owner: this.user.uid,
     };
     this.boards.set(board.id, board);
-    for (const [title, color] of input.labels?.map((l) => [l.title, l.color] as const) ?? DEFAULT_LABELS) {
-      const label: Label = { id: this.id(), boardId: board.id, title, color, lastModified: 0 };
+    for (const l of input.labels ?? DEFAULT_LABELS.map(([title, color]) => ({ id: undefined, title, color }))) {
+      const label: Label = { id: this.id(l.id), boardId: board.id, title: l.title, color: l.color, lastModified: 0 };
       this.labels.set(label.id, label);
     }
     return board.id;
   }
 
-  addStack(boardId: number, input: { title: string; order: number; isDoneColumn?: boolean }): number {
+  addStack(boardId: number, input: { id?: number; title: string; order: number; isDoneColumn?: boolean }): number {
     const stack: Stack = {
-      id: this.id(), boardId, title: input.title, order: input.order, deletedAt: 0, lastModified: this.tick(),
+      id: this.id(input.id), boardId, title: input.title, order: input.order, deletedAt: 0, lastModified: this.tick(),
       isDoneColumn: !!input.isDoneColumn,
     };
     this.stacks.set(stack.id, stack);
@@ -253,13 +256,13 @@ export class MemoryDeckServer {
 
   /** Dates in Deck's stored form, e.g. "2026-03-01T09:00:00+00:00". `order` defaults to the end. */
   addCard(stackId: number, input: {
-    title: string; description?: string; order?: number; duedate?: string | null; startdate?: string | null;
+    id?: number; title: string; description?: string; order?: number; duedate?: string | null; startdate?: string | null;
     done?: string | null; archived?: boolean; labelIds?: number[]; owner?: string;
   }): number {
     const siblings = [...this.cards.values()].filter((c) => c.stackId === stackId);
     const at = this.tick();
     const card: Card = {
-      id: this.id(), stackId, title: input.title, description: input.description ?? '', type: 'plain',
+      id: this.id(input.id), stackId, title: input.title, description: input.description ?? '', type: 'plain',
       order: input.order ?? (siblings.length ? Math.max(...siblings.map((c) => c.order)) + 1 : 0),
       duedate: storeDate(input.duedate), startdate: storeDate(input.startdate), done: storeDate(input.done),
       archived: !!input.archived, deletedAt: 0, lastModified: at, createdAt: at, owner: input.owner ?? this.user.uid,
@@ -270,11 +273,13 @@ export class MemoryDeckServer {
   }
 
   /** A comment by anyone (default: the signed-in user). `created` is an ISO instant. */
-  addComment(cardId: number, input: { message: string; actorId?: string; actorDisplayName?: string; created?: string; parentId?: number }): number {
+  addComment(cardId: number, input: {
+    id?: number; message: string; actorId?: string; actorDisplayName?: string; created?: string; parentId?: number;
+  }): number {
     const actorId = input.actorId ?? this.user.uid;
     if (input.actorDisplayName) this.users.set(actorId, input.actorDisplayName);
     const comment: Comment = {
-      id: this.id(), cardId, message: input.message, actorId, parentId: input.parentId ?? 0,
+      id: this.id(input.id), cardId, message: input.message, actorId, parentId: input.parentId ?? 0,
       created: storeDate(input.created) ?? this.nowIso(),
     };
     this.comments.set(comment.id, comment);
@@ -300,8 +305,10 @@ export class MemoryDeckServer {
 
   // -- helpers ---------------------------------------------------------------------------------
 
-  private id(): number {
-    return this.nextId++;
+  private id(explicit?: number): number {
+    if (explicit === undefined) return this.nextId++;
+    this.nextId = Math.max(this.nextId, explicit + 1);
+    return explicit;
   }
 
   private tick(): number {
