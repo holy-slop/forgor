@@ -69,7 +69,9 @@ you found, and move on.
 - Push **only** with `git push origin android-universal`. No force-pushes, rebases of pushed commits,
   or new branches. Do not push, merge into, or check out `main`, and do not open pull requests. The
   handoff owner merges your branch later.
-- Do not merge `main` into your branch unless asked.
+- Do not merge `main` into your branch unless asked. Your branch starts out ahead of
+  `origin/android-universal` with commits from the local `main`; that is expected, and your first push
+  publishes them on your branch only.
 - Stage files **by explicit path**. Never use `git add -A`, `git add .` or `git commit -a`.
 - Never use `git stash`: the stash is shared with the iOS checkout. Do not change git config, hooks
   or `.git/info/exclude`.
@@ -92,8 +94,9 @@ you found, and move on.
 
 **Dependencies**
 - Do not add, remove or upgrade packages. `npx expo install`, `npm install <pkg>` and similar are out.
-- The worktree has its own `node_modules`, installed with `npm ci`. If it breaks, run `npm ci` in the
-  worktree again; nothing else.
+- The worktree has its own `node_modules` directory: a hard-linked copy of the iOS checkout's, so never
+  edit files inside it. If it breaks, run `npm ci` in the worktree (that replaces the directory and
+  leaves the iOS checkout alone); nothing else.
 
 **CI**
 - In `android-emulator.yml`, keep the trigger limited to `push` on `android-universal` plus
