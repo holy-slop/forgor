@@ -1,0 +1,31 @@
+{
+  "ocs": {
+    "meta": { "status": "ok", "statuscode": 200, "message": "OK" },
+    "data": {
+      "overdue": [
+        { "id": 601, "title": "Overdue card", "description": "", "stackId": 81, "type": "plain", "lastModified": 1765800000,
+          "labels": [], "owner": { "primaryKey": "alice", "uid": "alice", "displayname": "Alice Example", "type": 0 },
+          "order": 0, "archived": false, "done": null, "duedate": "2026-12-10T09:00:00+00:00", "startdate": null,
+          "deletedAt": 0, "commentsCount": 0, "ETag": "e601", "boardId": 45, "board": { "id": 45, "title": "Board A" } }
+      ],
+      "today": [
+        { "id": 602, "title": "Today card", "description": "", "stackId": 82, "type": "plain", "lastModified": 1765800000,
+          "labels": [], "owner": { "primaryKey": "alice", "uid": "alice", "displayname": "Alice Example", "type": 0 },
+          "order": 1, "archived": false, "done": null, "duedate": "2026-12-15T16:00:00+00:00", "startdate": null,
+          "deletedAt": 0, "commentsCount": 0, "ETag": "e602", "boardId": 46, "board": { "id": 46, "title": "Board B" } }
+      ],
+      "later": [
+        { "id": 603, "title": "Later card", "description": "", "stackId": 81, "type": "plain", "lastModified": 1765800000,
+          "labels": [], "owner": { "primaryKey": "alice", "uid": "alice", "displayname": "Alice Example", "type": 0 },
+          "order": 2, "archived": false, "done": null, "duedate": "2027-02-01T09:00:00+00:00", "startdate": null,
+          "deletedAt": 0, "commentsCount": 0, "ETag": "e603", "boardId": 45, "board": { "id": 45, "title": "Board A" } }
+      ],
+      "nodue": [
+        { "id": 604, "title": "No due", "description": "", "stackId": 81, "type": "plain", "lastModified": 1765800000,
+          "labels": [], "owner": { "primaryKey": "alice", "uid": "alice", "displayname": "Alice Example", "type": 0 },
+          "order": 3, "archived": false, "done": null, "duedate": null, "startdate": null,
+          "deletedAt": 0, "commentsCount": 0, "ETag": "e604", "boardId": 45, "board": { "id": 45, "title": "Board A" } }
+      ]
+    }
+  }
+}

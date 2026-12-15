@@ -1,0 +1,13 @@
+{
+  "ocs": {
+    "meta": { "status": "ok", "statuscode": 200, "message": "OK" },
+    "data": [
+      { "id": 6195, "objectId": 501, "message": "Reply", "actorId": "bob", "actorType": "users",
+        "actorDisplayName": "Bob Example", "creationDateTime": "2026-12-15T22:51:10+00:00", "mentions": [],
+        "replyTo": { "id": 6194, "objectId": 501, "message": "First", "actorId": "alice", "actorType": "users",
+          "actorDisplayName": "Alice Example", "creationDateTime": "2026-12-15T22:50:57+00:00", "mentions": [] } },
+      { "id": 6194, "objectId": 501, "message": "First", "actorId": "alice", "actorType": "users",
+        "actorDisplayName": "Alice Example", "creationDateTime": "2026-12-15T22:50:57+00:00", "mentions": [] }
+    ]
+  }
+}

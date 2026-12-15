@@ -1,0 +1,30 @@
+{
+  "id": 501,
+  "title": "Write the release notes",
+  "description": "## Notes\n\n- [ ] draft\n- [x] outline",
+  "stackId": 71,
+  "type": "plain",
+  "lastModified": 1765843200,
+  "lastEditor": null,
+  "createdAt": 1765800000,
+  "labels": [
+    { "id": 193, "title": "Action needed", "color": "FF7A66", "boardId": 45, "cardId": 501, "lastModified": 0, "ETag": "cfcd208495d565ef66e7dff9f98764da" },
+    { "id": 193, "title": "Action needed", "color": "FF7A66", "boardId": 45, "cardId": 501, "lastModified": 0, "ETag": "cfcd208495d565ef66e7dff9f98764da" }
+  ],
+  "assignedUsers": [],
+  "attachments": null,
+  "attachmentCount": null,
+  "owner": { "primaryKey": "alice", "uid": "alice", "displayname": "Alice Example", "type": 0 },
+  "order": 4,
+  "archived": false,
+  "done": "2026-03-02T08:15:00+00:00",
+  "duedate": "2026-03-01T09:00:00+00:00",
+  "startdate": "2026-02-27T07:00:00+00:00",
+  "deletedAt": 0,
+  "commentsUnread": 0,
+  "commentsCount": 2,
+  "dependentCards": [],
+  "ETag": "9b2d5c1f0e3a4b6c8d7e6f5a4b3c2d1e",
+  "overdue": 3,
+  "referenceData": null
+}

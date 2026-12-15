@@ -1,0 +1,193 @@
+/**
+ * Deck's wire shapes (Deck 1.19.3, R3 A.1-A.5) and their mapping to the app's types.
+ * Write responses are not always enriched (owner as a plain uid, no labels), so the mappers take
+ * fallbacks from the card that was read before the write.
+ */
+import { fromDeckDate, toDeckDate, toUtcInstant } from './dates';
+import { byOrder } from './order';
+import type { DeckBoard, DeckCard, DeckComment, DeckLabel, DeckStack } from './types';
+
+export interface RawLabel {
+  id: number;
+  title: string;
+  color: string;
+  boardId?: number;
+  cardId?: number | null;
+  lastModified?: number;
+  ETag?: string;
+}
+
+export interface RawCard {
+  id: number;
+  title: string;
+  description?: string | null;
+  type?: string;
+  stackId?: number;
+  order?: number;
+  duedate?: string | null;
+  startdate?: string | null;
+  done?: string | null;
+  archived?: boolean;
+  deletedAt?: number;
+  labels?: RawLabel[] | null;
+  owner?: { uid: string; displayname?: string } | string | null;
+  lastModified: number;
+  commentsCount?: number;
+  ETag?: string;
+  /** overview/upcoming items only */
+  boardId?: number;
+  board?: { id: number; title: string };
+}
+
+export interface RawStack {
+  id: number;
+  title: string;
+  boardId?: number;
+  order?: number;
+  deletedAt?: number;
+  isDoneColumn?: boolean;
+  cards?: RawCard[] | null;
+}
+
+export interface RawBoard {
+  id: number;
+  title: string;
+  color?: string;
+  archived?: boolean;
+  deletedAt?: number;
+  labels?: RawLabel[] | null;
+}
+
+export interface RawComment {
+  id: number;
+  objectId?: number | string;
+  message: string;
+  actorId: string;
+  actorType?: string;
+  actorDisplayName?: string;
+  creationDateTime: string;
+}
+
+/** The PUT body of a card: every key Deck 1.19.3 would otherwise wipe (E.3). */
+export interface CardPutBody {
+  title: string;
+  type: string;
+  owner: string;
+  description: string;
+  order: number;
+  duedate: string | null;
+  startdate: string | null;
+  done: string | null;
+}
+
+/** Card fields an edit can change. Dates use the model's format; done is an instant. */
+export interface CardPatch {
+  title?: string;
+  description?: string;
+  duedate?: string | null;
+  done?: string | null;
+}
+
+export function mapLabel(raw: RawLabel): DeckLabel {
+  return { id: raw.id, title: raw.title, color: raw.color };
+}
+
+/** A label assigned twice (Deck allows it, E.6) is shown once. */
+function mapLabels(raw: readonly RawLabel[]): DeckLabel[] {
+  const seen = new Set<number>();
+  return raw.filter((l) => !seen.has(l.id) && seen.add(l.id)).map(mapLabel);
+}
+
+export function ownerUid(raw: Pick<RawCard, 'owner'>): string {
+  if (typeof raw.owner === 'string') return raw.owner;
+  return raw.owner?.uid ?? '';
+}
+
+export interface CardFallback {
+  stackId?: number;
+  labels?: DeckLabel[];
+  commentsCount?: number;
+}
+
+export function mapCard(raw: RawCard, fallback: CardFallback = {}): DeckCard {
+  const card: DeckCard = {
+    id: raw.id,
+    title: raw.title,
+    description: raw.description ?? '',
+    stackId: raw.stackId ?? fallback.stackId ?? 0,
+    order: raw.order ?? 0,
+    duedate: fromDeckDate(raw.duedate),
+    done: toUtcInstant(raw.done),
+    archived: !!raw.archived,
+    labels: Array.isArray(raw.labels) ? mapLabels(raw.labels) : (fallback.labels ?? []),
+    commentsCount: raw.commentsCount ?? fallback.commentsCount ?? 0,
+    lastModified: raw.lastModified,
+    ownerUid: ownerUid(raw),
+  };
+  if (raw.ETag !== undefined) card.etag = raw.ETag;
+  return card;
+}
+
+export function mapStack(raw: RawStack): DeckStack {
+  const stack: DeckStack = {
+    id: raw.id,
+    title: raw.title,
+    order: raw.order ?? 0,
+    cards: (raw.cards ?? [])
+      .filter((c) => !c.archived && !c.deletedAt)
+      .map((c) => mapCard(c, { stackId: raw.id }))
+      .sort(byOrder),
+  };
+  if (raw.isDoneColumn !== undefined) stack.isDoneColumn = raw.isDoneColumn;
+  return stack;
+}
+
+/** Live stacks in board order, each with its active cards in card order. */
+export function mapStacks(raw: readonly RawStack[]): DeckStack[] {
+  return raw.filter((s) => !s.deletedAt).map(mapStack).sort(byOrder);
+}
+
+export function mapBoard(raw: RawBoard, fallbackLabels: DeckLabel[] = []): DeckBoard {
+  return {
+    id: raw.id,
+    title: raw.title,
+    color: raw.color ?? '',
+    archived: !!raw.archived,
+    labels: Array.isArray(raw.labels) ? raw.labels.map(mapLabel) : fallbackLabels,
+  };
+}
+
+/** `ownUid`: the signed-in user's id, when known, to mark the comments they may edit. */
+export function mapComment(raw: RawComment, ownUid?: string): DeckComment {
+  const comment: DeckComment = {
+    id: raw.id,
+    message: raw.message,
+    authorId: raw.actorId,
+    authorDisplayName: raw.actorDisplayName || raw.actorId,
+    created: toUtcInstant(raw.creationDateTime) ?? raw.creationDateTime,
+  };
+  if (ownUid !== undefined) comment.isOwn = (raw.actorType ?? 'users') === 'users' && raw.actorId === ownUid;
+  return comment;
+}
+
+/**
+ * The full PUT body for a card: the freshly read card with the patch applied. Deck 1.19.3 wipes
+ * description, order, duedate, startdate and done when they are missing (E.3), so all of them are
+ * always sent, in UTC with Z. `archived` is left out on purpose: omitted it stays unchanged, while
+ * sending `true` for an archived card is refused (500); archiving has its own endpoints.
+ */
+export function buildCardPutBody(fresh: RawCard, patch: CardPatch): CardPutBody {
+  return {
+    title: patch.title ?? fresh.title,
+    type: fresh.type ?? 'plain',
+    owner: ownerUid(fresh),
+    description: patch.description ?? fresh.description ?? '',
+    order: fresh.order ?? 0,
+    duedate:
+      patch.duedate !== undefined
+        ? patch.duedate === null ? null : toDeckDate(patch.duedate)
+        : toUtcInstant(fresh.duedate),
+    startdate: toUtcInstant(fresh.startdate),
+    done: patch.done !== undefined ? toUtcInstant(patch.done) : toUtcInstant(fresh.done),
+  };
+}

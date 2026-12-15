@@ -17,9 +17,15 @@ export interface DeckStack {
   title: string;
   order: number;
   cards: DeckCard[];
+  /** Deck >= 1.18: moving a card into this stack marks it done on the server. */
+  isDoneColumn?: boolean;
 }
 
-/** Description is Markdown. Dates are ISO instants, lastModified is Unix seconds. */
+/**
+ * Description is Markdown. `duedate` uses the task model's due format (src/model/due.ts):
+ * "YYYY-MM-DD" for a date without a time (Deck stores local 23:59 as a UTC instant), otherwise a
+ * UTC ISO instant ending in Z. `done` is a UTC ISO instant. lastModified is Unix seconds.
+ */
 export interface DeckCard {
   id: number;
   title: string;
@@ -55,6 +61,15 @@ export interface CardRef {
   cardId: number;
 }
 
+/** The version of a card an edit was based on (from the last read or write). */
+export type CardVersion = Pick<DeckCard, 'lastModified' | 'etag'>;
+
+/**
+ * A card write's result. `changedOnServer`: the card had changed on the server since `basedOn`;
+ * the edit was still applied on top of the latest version (fields not in the patch kept).
+ */
+export type CardWriteResult = DeckCard & { changedOnServer: boolean };
+
 /** Shared by the HTTP and demo clients. Colors are six hex digits without #. */
 export interface DeckApi {
   /** Request board details (?details=true) so labels are loaded even when empty. */
@@ -74,14 +89,18 @@ export interface DeckApi {
   updateStack(boardId: number, stackId: number, patch: Partial<Pick<DeckStack, 'title' | 'order'>>): Promise<DeckStack>;
   deleteStack(boardId: number, stackId: number): Promise<void>;
 
+  /** One card, also when archived. */
+  getCard(card: CardRef): Promise<DeckCard>;
   createCard(boardId: number, stackId: number, input: { title: string; order: number } & Partial<CardFields>): Promise<DeckCard>;
   /** Merge with the current full server representation before PUT, preserving owner, dates and done. */
-  updateCard(card: CardRef, patch: Partial<CardFields>): Promise<DeckCard>;
-  setDone(card: CardRef, done: boolean): Promise<DeckCard>;
+  updateCard(card: CardRef, patch: Partial<CardFields>, basedOn?: CardVersion): Promise<CardWriteResult>;
+  setDone(card: CardRef, done: boolean, basedOn?: CardVersion): Promise<CardWriteResult>;
   setArchived(card: CardRef, archived: boolean): Promise<DeckCard>;
   deleteCard(card: CardRef): Promise<void>;
+  /** `order` is the card's index in the target stack (Deck renumbers that stack around it). */
   moveCard(card: CardRef, target: { stackId: number; order: number }): Promise<void>;
 
+  /** All comments of the card, newest first (the server's order). */
   listComments(card: CardRef): Promise<DeckComment[]>;
   createComment(card: CardRef, message: string): Promise<DeckComment>;
   updateComment(card: CardRef, commentId: number, message: string): Promise<DeckComment>;

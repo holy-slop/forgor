@@ -1,4 +1,4 @@
-/** Deck timestamps are ISO instants. A null completion time means open. */
+/** `due` uses the task model's due format (YYYY-MM-DD or a UTC instant). A null completion time means open. */
 export interface DueItem {
   kind: 'deckCard';
   boardId: number;

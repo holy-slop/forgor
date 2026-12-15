@@ -1,0 +1,22 @@
+[
+  {
+    "id": 72, "title": "Doing", "boardId": 45, "deletedAt": 0, "lastModified": 1765843000, "order": 1,
+    "isDoneColumn": false, "ETag": "a1",
+    "cards": [
+      { "id": 511, "title": "Second", "description": "", "stackId": 72, "type": "plain", "lastModified": 1765843000,
+        "labels": [], "owner": { "primaryKey": "alice", "uid": "alice", "displayname": "Alice Example", "type": 0 },
+        "order": 2, "archived": false, "done": null, "duedate": null, "startdate": null, "deletedAt": 0,
+        "commentsCount": 0, "ETag": "e511" },
+      { "id": 510, "title": "First", "description": null, "stackId": 72, "type": "plain", "lastModified": 1765843000,
+        "labels": null, "owner": { "primaryKey": "alice", "uid": "alice", "displayname": "Alice Example", "type": 0 },
+        "order": -1, "archived": false, "done": null, "duedate": null, "startdate": null, "deletedAt": 0,
+        "commentsCount": 1, "ETag": "e510" },
+      { "id": 512, "title": "Archived", "description": "", "stackId": 72, "type": "plain", "lastModified": 1765843000,
+        "labels": [], "owner": { "primaryKey": "alice", "uid": "alice", "displayname": "Alice Example", "type": 0 },
+        "order": 0, "archived": true, "done": null, "duedate": null, "startdate": null, "deletedAt": 0,
+        "commentsCount": 0, "ETag": "e512" }
+    ]
+  },
+  { "id": 71, "title": "To do", "boardId": 45, "deletedAt": 0, "lastModified": 1765843000, "order": 0, "isDoneColumn": false, "ETag": "a0" },
+  { "id": 73, "title": "Gone", "boardId": 45, "deletedAt": 1765843001, "lastModified": 1765843001, "order": 2, "ETag": "a2", "cards": [] }
+]
