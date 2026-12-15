@@ -1,12 +1,12 @@
 import { SORT_ORDER_STEP, type Task } from '../../model';
 import type { TaskListInfo } from '../caldav';
 
-/** The demo's one task list (sample data; `createDemoStore` seeds it). */
+/** First list keeps the smoke test hierarchy. */
 export const DEMO_LIST: TaskListInfo = {
   readOnly: false,
   url: 'memory://demo/tasks/',
-  displayName: 'Demo',
-  color: '#FF9500',
+  displayName: 'Reminders',
+  color: '#007AFF',
 };
 
 /** Stable uids so UI tests can address rows by testID (check-<uid>, title-<uid>). */
@@ -56,4 +56,49 @@ export function demoTasks(now: Date): Task[] {
       sortOrder: order(4),
     },
   ];
+}
+
+export const GROCERIES = { ...DEMO_LIST, displayName: 'Groceries', url: 'memory://demo/groceries/', color: '#34C759' };
+export const WORK = { ...DEMO_LIST, displayName: 'Work', url: 'memory://demo/work/', color: '#FF9500' };
+export const HOME = { ...DEMO_LIST, displayName: 'Home', url: 'memory://demo/home/', color: '#AF52DE' };
+export const DEMO_LISTS: TaskListInfo[] = [DEMO_LIST, GROCERIES, WORK, HOME];
+
+/** Literal iCalendar properties exercise fields the current codec only preserves. */
+export function seedExtras(now: Date, seed: (name: string, ics: string, listUrl: string) => void) {
+  const local = (days: number, hour = 12) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, hour);
+  const utc = (date: Date) => date.toISOString().replace(/[-:]/g, '').replace('.000', '');
+  const date = (days: number) => isoDate(local(days)).replace(/-/g, '');
+  const stamp = utc(now);
+  let order = 0;
+  function add(list: TaskListInfo, id: string, title: string, ...fields: string[]) {
+    const uid = 'demo-' + id;
+    seed(uid, [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Forgor//Demo//EN', 'BEGIN:VTODO',
+      'UID:' + uid, 'DTSTAMP:' + stamp, 'SUMMARY:' + title,
+      'X-APPLE-SORT-ORDER:' + (++order * SORT_ORDER_STEP),
+      ...fields, 'END:VTODO', 'END:VCALENDAR', '',
+    ].join('\r\n'), list.url);
+  }
+
+  add(GROCERIES, 'pears', 'Pears', 'CATEGORIES:produce,snacks', 'DUE;VALUE=DATE:' + date(0));
+  add(GROCERIES, 'basil', 'Fresh basil', 'CATEGORIES:produce', 'DUE:' + utc(local(0, 19)));
+  add(GROCERIES, 'pasta', 'Spaghetti', 'CATEGORIES:pantry', 'STATUS:COMPLETED', 'PERCENT-COMPLETE:100', 'COMPLETED:' + stamp);
+
+  add(WORK, 'launch', 'Prepare launch', 'DESCRIPTION:Share **draft** with the team',
+    'URL:https://example.org/launch', 'DUE:' + utc(local(0, 14)));
+  add(WORK, 'slides', 'Review slides', 'RELATED-TO;RELTYPE=PARENT:demo-launch',
+    'URL:https://example.org/slides', 'DUE:' + utc(local(0, 9)));
+  add(WORK, 'copy', 'Proofread announcement', 'RELATED-TO;RELTYPE=PARENT:demo-launch',
+    'DUE;VALUE=DATE:' + date(-1));
+  add(WORK, 'expenses', 'Submit expenses', 'DUE;VALUE=DATE:' + date(-2));
+
+  const weekday = now.getDay();
+  function repeat(id: string, title: string, offset: number, rule: string) {
+    add(HOME, id, title, 'DTSTART;VALUE=DATE:' + date(offset - 1),
+      'DUE;VALUE=DATE:' + date(offset), 'RRULE:FREQ=' + rule);
+  }
+  repeat('plants', 'Water plants', 0, 'WEEKLY');
+  repeat('filter', 'Replace water filter', 5, 'MONTHLY');
+  repeat('lunch', 'Pack lunch', [2, 1, 0, 0, 0, 0, 3][weekday], 'WEEKLY;BYDAY=MO,TU,WE,TH,FR');
 }

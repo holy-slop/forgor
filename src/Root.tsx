@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { authHeader, redact, type NextcloudAccount } from './data/account';
 import { type CalDavCollections, createCalDav, type TodoStore } from './data/caldav';
 import { fetchBoards } from './data/deck';
-import { createDemoStore, DEMO_LIST } from './data/demo';
+import { createDemoStore, DEMO_LISTS } from './data/demo';
 import { revokeAppPassword } from './data/loginFlow';
 import { TaskListController } from './data/taskListController';
 import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
@@ -65,7 +65,7 @@ function Demo({ onLeave }: { onLeave: () => void }) {
   const store = useMemo(() => createDemoStore(), []);
   const load = useCallback(
     async (): Promise<HomeData> => ({
-      lists: [DEMO_LIST],
+      lists: DEMO_LISTS,
       boards: [],
       deckError: 'Sign in to see your Deck boards.',
       loading: false,

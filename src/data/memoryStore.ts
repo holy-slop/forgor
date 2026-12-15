@@ -12,14 +12,14 @@ export class MemoryTodoStore implements TodoStore {
   returnEtags = true;
   private counter = 0;
 
-  constructor(readonly listUrl: string) {}
+  constructor(readonly listUrl: string, private readonly additionalLists: string[] = []) {}
 
   private etag() {
     return `"e${++this.counter}"`;
   }
 
-  seed(name: string, ics: string): string {
-    const url = `${this.listUrl}${name}.ics`;
+  seed(name: string, ics: string, listUrl = this.listUrl): string {
+    const url = `${listUrl}${name}.ics`;
     this.objects.set(url, { etag: this.etag(), ics });
     return url;
   }
@@ -37,8 +37,10 @@ export class MemoryTodoStore implements TodoStore {
 
   async listTodos(listUrl: string): Promise<TodoObject[]> {
     this.calls.push('REPORT');
-    if (listUrl !== this.listUrl) throw new Error(`Unknown list ${listUrl}`);
-    return [...this.objects].map(([url, o]) => ({ url, etag: o.etag, ics: o.ics }));
+    if (listUrl !== this.listUrl && !this.additionalLists.includes(listUrl)) throw new Error(`Unknown list ${listUrl}`);
+    return [...this.objects]
+      .filter(([url]) => url.slice(0, url.lastIndexOf('/') + 1) === listUrl)
+      .map(([url, o]) => ({ url, etag: o.etag, ics: o.ics }));
   }
 
   async getTodo(url: string): Promise<TodoObject | null> {

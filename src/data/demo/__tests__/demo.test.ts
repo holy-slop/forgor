@@ -1,6 +1,6 @@
 import { applyFlatMove, flattenVisible, parseTodo } from '../../../model';
 import { TaskListController } from '../../taskListController';
-import { createDemoStore, DEMO_LIST, DEMO_TASKS } from '..';
+import { createDemoStore, DEMO_LIST, DEMO_LISTS, DEMO_TASKS } from '..';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
 
@@ -76,6 +76,26 @@ describe('demo mode', () => {
     const a = createDemoStore(NOW);
     const b = createDemoStore(NOW);
     a.objects.clear();
-    expect(b.objects.size).toBe(Object.keys(DEMO_TASKS).length);
+    expect(b.objects.size).toBeGreaterThan(Object.keys(DEMO_TASKS).length);
   });
+});
+
+it('seeds four distinct calendars across a local year boundary', async () => {
+  const store = createDemoStore(new Date(2027, 0, 1, 12));
+  expect(DEMO_LISTS.map(l => l.displayName)).toEqual(['Reminders', 'Groceries', 'Work', 'Home']);
+  const lists = await Promise.all(DEMO_LISTS.map(l => store.listTodos(l.url)));
+  const ids = lists.flat().map(o => parseTodo(o.ics)!.task.uid);
+  expect(new Set(ids).size).toBe(ids.length);
+  const [, groceries, work, home] = lists.map(objects => objects.map(o => o.ics).join('\n'));
+  expect(groceries).toContain('CATEGORIES:produce');
+  expect(work).toContain('RELATED-TO;RELTYPE=PARENT:');
+  expect(work).toContain('URL:https://');
+  expect(work).toContain('DUE;VALUE=DATE:20261231');
+  expect(home).toContain('RRULE:FREQ=WEEKLY');
+  expect(home).toContain('FREQ=MONTHLY');
+  expect(home).toContain('BYDAY=MO,TU,WE,TH,FR');
+  for (const hour of [9, 14, 19]) {
+    const utc = new Date(2027, 0, 1, hour).toISOString().replace(/[-:]/g, '').replace('.000', '');
+    expect(groceries + work).toContain('DUE:' + utc);
+  }
 });

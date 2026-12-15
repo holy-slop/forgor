@@ -39,12 +39,12 @@ ad wait 'id="try-demo"' 60000
 shot 01-login
 
 step "Open the demo"
-tap_until 'id="try-demo"' 'label="Demo"'
+tap_until 'id="try-demo"' 'label="Reminders"'
 visible 'text="Sign in to see your Deck boards."'
 shot 02-lists
 
 step "Nested list renders"
-ad press 'label="Demo"' --settle > /dev/null
+ad press 'label="Reminders"' --settle > /dev/null
 # Rows are addressed by their complete buttons (check-<uid>); Text testIDs don't reach the AX tree.
 ad wait 'id="check-demo-compare-prices"' 10000
 for uid in plan-trip book-hotel pack-bags pay-rent groceries call-dentist; do visible "id=\"check-demo-$uid\""; done
