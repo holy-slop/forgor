@@ -287,4 +287,16 @@ describe('test hooks', () => {
     await p;
     expect(done).toBe(true);
   });
+
+  it('hold(match) only holds matching requests', async () => {
+    const { send, server, boardId } = setup();
+    server.hold({ method: 'PUT' });
+    let put = false;
+    const p = send({ api: 'rest', method: 'PUT', path: `/boards/${boardId}`, body: { title: 'B', color: '000000' } }).then(() => (put = true));
+    await send({ api: 'rest', method: 'GET', path: '/boards' });
+    expect(put).toBe(false);
+    server.release();
+    await p;
+    expect(put).toBe(true);
+  });
 });

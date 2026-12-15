@@ -137,7 +137,7 @@ export class MemoryDeckServer {
   private nextId = 1;
   private clock = 0;
   private failures: { status: number | 'offline'; method?: string; path?: RegExp }[] = [];
-  private gate: { promise: Promise<void>; open: () => void } | null = null;
+  private gate: { promise: Promise<void>; open: () => void; method?: string; path?: RegExp } | null = null;
   private readonly routes: [DeckRequest['api'], DeckRequest['method'], RegExp, Handler][];
 
   constructor(options: MemoryDeckOptions = {}) {
@@ -186,7 +186,8 @@ export class MemoryDeckServer {
   // -- transport -------------------------------------------------------------------------------
 
   readonly transport: DeckTransport = async (req) => {
-    if (this.gate) await this.gate.promise;
+    const gate = this.gate;
+    if (gate && (!gate.method || gate.method === req.method) && (!gate.path || gate.path.test(req.path))) await gate.promise;
     else await Promise.resolve();
     this.calls.push(`${req.method} ${req.api === 'ocs' ? 'ocs:' : ''}${req.path}`);
     const failure = this.failures.findIndex(
@@ -213,12 +214,15 @@ export class MemoryDeckServer {
     this.failures.push({ status, ...match });
   }
 
-  /** Holds every request until `release()` (to observe optimistic state while a write is in flight). */
-  hold(): void {
+  /**
+   * Holds every request (or the matching ones) until `release()`, to observe optimistic state
+   * while a write is in flight.
+   */
+  hold(match: { method?: string; path?: RegExp } = {}): void {
     if (this.gate) return;
     let open = () => {};
     const promise = new Promise<void>((resolve) => (open = resolve));
-    this.gate = { promise, open };
+    this.gate = { promise, open, ...match };
   }
 
   release(): void {

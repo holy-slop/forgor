@@ -1,0 +1,566 @@
+import { normalizeColor } from './dates';
+import { byOrder, endIndex, moveInList, nextOrder, reorderValues } from './order';
+import type { CardRef, DeckApi, DeckBoard, DeckCard, DeckStack } from './types';
+
+/**
+ * One Deck board: stacks, cards and labels. UI-agnostic: the screen subscribes with
+ * useSyncExternalStore (same protocol as TaskListController); scripts drive it directly.
+ *
+ * State = the last confirmed server state + the queue of pending writes. Each write has an
+ * optimistic effect (`apply`) that is replayed on top of the confirmed state, so the snapshot
+ * shows every queued edit at once. One sequential worker sends the writes in order. A write that
+ * succeeds folds the server's answer into the confirmed state; a write that fails is dropped
+ * (which rolls back exactly its effect), sets a notice, and the board is refetched once the queue
+ * is empty. A refresh replaces the confirmed state; pending writes stay visible on top of it.
+ *
+ * New cards, stacks and labels get a negative temporary id until the server answers; every
+ * method accepts the temporary id, also afterwards (`resolveId`). Writes that refer to an item
+ * whose creation failed are dropped silently (the failed creation already showed a notice).
+ *
+ * Card edits go through `DeckApi.updateCard` (re-GET + full PUT) with the confirmed version as
+ * `basedOn`; a card that changed on the server meanwhile is still written (on top of the latest
+ * version) and a notice says so. Moves refetch the stacks afterwards, because Deck renumbers the
+ * whole target stack and bumps the version of every card in it.
+ */
+
+export interface DeckBoardSnapshot {
+  board: DeckBoard;
+  /** Stacks in board order, each with its cards in order, including pending edits. */
+  stacks: DeckStack[];
+  loading: boolean;
+  loadedOnce: boolean;
+  /** Queued + in-flight writes. */
+  pending: number;
+  /** Last user-facing message (failed write, change made elsewhere); cleared by `clearNotice`. */
+  notice?: string;
+  /** Loading failed, or the board is gone. */
+  error?: string;
+}
+
+export interface DeckBoardControllerOptions {
+  now?: () => Date;
+  /** Called with a message for logs; never receives card contents or credentials. */
+  log?: (message: string) => void;
+}
+
+export type CardEdit = Partial<Pick<DeckCard, 'title' | 'description' | 'duedate'>>;
+
+interface BoardState {
+  board: DeckBoard;
+  stacks: DeckStack[];
+}
+
+type Commit = (state: BoardState) => BoardState;
+
+interface Op {
+  /** For the failure notice, e.g. `save "Title"`. */
+  what: string;
+  apply: (state: BoardState) => BoardState;
+  /** Sends the write; resolves with how to fold the server's answer into the confirmed state. */
+  run: () => Promise<Commit>;
+}
+
+/** The op refers to an item whose creation failed: drop it without a notice. */
+class SkipOp extends Error {}
+
+// -- pure state helpers ------------------------------------------------------------------------
+
+function findCard(state: BoardState, id: number): DeckCard | undefined {
+  for (const stack of state.stacks) {
+    const card = stack.cards.find((c) => c.id === id);
+    if (card) return card;
+  }
+  return undefined;
+}
+
+function sortStacks(stacks: DeckStack[]): DeckStack[] {
+  return [...stacks].sort(byOrder);
+}
+
+/** Replaces one card (same object for every other card); `null` removes it. */
+function withCard(state: BoardState, id: number, fn: (card: DeckCard) => DeckCard | null): BoardState {
+  const card = findCard(state, id);
+  if (!card) return state;
+  const next = fn(card);
+  if (next === card) return state;
+  return {
+    ...state,
+    stacks: state.stacks.map((s) => {
+      if (!s.cards.includes(card)) return s;
+      const cards = next ? s.cards.map((c) => (c === card ? next : c)) : s.cards.filter((c) => c !== card);
+      return { ...s, cards: cards.sort(byOrder) };
+    }),
+  };
+}
+
+/** Puts the card into its stack (replacing a card with the same id anywhere). */
+function placeCard(state: BoardState, card: DeckCard): BoardState {
+  const removed = withCard(state, card.id, () => null);
+  if (card.archived) return removed;
+  return {
+    ...removed,
+    stacks: removed.stacks.map((s) => (s.id === card.stackId ? { ...s, cards: [...s.cards, card].sort(byOrder) } : s)),
+  };
+}
+
+/** Deck's reorder, predicted: the target stack is renumbered around the card, the source keeps its gap. */
+function moveCardState(
+  state: BoardState,
+  cardId: number,
+  stackId: number,
+  index: (cards: DeckCard[], cardId: number) => number,
+): BoardState {
+  const card = findCard(state, cardId);
+  const target = state.stacks.find((s) => s.id === stackId);
+  if (!card || !target) return state;
+  const values = reorderValues(target.cards, cardId, index(target.cards, cardId));
+  const renumber = (c: DeckCard) => {
+    const order = values.get(c.id);
+    return order === undefined || order === c.order ? c : { ...c, order };
+  };
+  return {
+    ...state,
+    stacks: state.stacks.map((s) => {
+      if (s.id === stackId) {
+        const cards = [...s.cards.filter((c) => c.id !== cardId), { ...card, stackId }];
+        return { ...s, cards: cards.map(renumber).sort(byOrder) };
+      }
+      if (s.id === card.stackId) return { ...s, cards: s.cards.filter((c) => c.id !== cardId) };
+      return s;
+    }),
+  };
+}
+
+function withoutUndefined<T extends object>(patch: T): Partial<T> {
+  return Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// -- controller --------------------------------------------------------------------------------
+
+export class DeckBoardController {
+  private confirmed: BoardState;
+  private snapshot: DeckBoardSnapshot;
+  private readonly listeners = new Set<() => void>();
+  private readonly queue: Op[] = [];
+  private working: Promise<void> | null = null;
+  private needsRefresh = false;
+  /** Successful writes so far: a refresh that overlapped one is repeated. */
+  private commits = 0;
+  private readonly idMap = new Map<number, number>();
+  private nextTemp = -1;
+  private readonly now: () => Date;
+
+  constructor(
+    private readonly api: DeckApi,
+    board: DeckBoard,
+    private readonly options: DeckBoardControllerOptions = {},
+  ) {
+    this.now = options.now ?? (() => new Date());
+    this.confirmed = { board, stacks: [] };
+    this.snapshot = { board, stacks: [], loading: false, loadedOnce: false, pending: 0 };
+  }
+
+  get boardId(): number {
+    return this.confirmed.board.id;
+  }
+
+  // -- store protocol (useSyncExternalStore) ---------------------------------------------------
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getSnapshot = (): DeckBoardSnapshot => this.snapshot;
+
+  private publish(patch: Partial<DeckBoardSnapshot> = {}) {
+    let view = this.confirmed;
+    for (const op of this.queue) view = op.apply(view);
+    this.snapshot = { ...this.snapshot, ...patch, board: view.board, stacks: view.stacks, pending: this.queue.length };
+    for (const l of this.listeners) l();
+  }
+
+  private log(message: string) {
+    this.options.log?.(message);
+  }
+
+  clearNotice() {
+    this.publish({ notice: undefined });
+  }
+
+  /** The server id for a temporary id once it is known (otherwise the id itself). */
+  resolveId(id: number): number {
+    return id < 0 ? (this.idMap.get(id) ?? id) : id;
+  }
+
+  /** A card of the current snapshot (temporary ids accepted). */
+  card(id: number): DeckCard | undefined {
+    return findCard(this.snapshot, this.resolveId(id));
+  }
+
+  cardsOf(stackId: number): DeckCard[] {
+    return this.snapshot.stacks.find((s) => s.id === this.resolveId(stackId))?.cards ?? [];
+  }
+
+  // -- loading ---------------------------------------------------------------------------------
+
+  /** Fetches the board's stacks, cards and labels (pull to refresh). Pending writes stay on top. */
+  async refresh(): Promise<void> {
+    this.publish({ loading: true });
+    for (let attempt = 0; ; attempt++) {
+      const commits = this.commits;
+      let boards: DeckBoard[];
+      let stacks: DeckStack[];
+      try {
+        [boards, stacks] = await Promise.all([this.api.listBoards(), this.api.listStacks(this.boardId)]);
+      } catch (err) {
+        this.publish({ loading: false, error: errorMessage(err) });
+        throw err;
+      }
+      // A write finished meanwhile: this answer may predate it, so ask again.
+      if (this.commits !== commits && attempt < 3) continue;
+      const board = boards.find((b) => b.id === this.boardId);
+      this.confirmed = { board: board ?? this.confirmed.board, stacks: sortStacks(stacks) };
+      this.publish({
+        loading: false,
+        loadedOnce: true,
+        error: board ? undefined : 'This board was archived or deleted.',
+      });
+      this.log(`refresh: ${stacks.length} stacks`);
+      return;
+    }
+  }
+
+  /** Resolves when every queued write has been sent (and the follow-up refetch, if any, is done). */
+  async flush(): Promise<void> {
+    while (this.working) await this.working;
+  }
+
+  // -- worker ----------------------------------------------------------------------------------
+
+  private enqueue(op: Op) {
+    this.queue.push(op);
+    this.publish();
+    this.kick();
+  }
+
+  private kick() {
+    if (this.working) return;
+    this.working = this.work().finally(() => {
+      this.working = null;
+      if (this.queue.length > 0 || this.needsRefresh) this.kick();
+    });
+  }
+
+  private async work(): Promise<void> {
+    for (;;) {
+      const op = this.queue[0];
+      if (op) {
+        let notice: string | undefined;
+        try {
+          const commit = await op.run();
+          this.confirmed = commit(this.confirmed);
+          this.commits++;
+        } catch (err) {
+          if (!(err instanceof SkipOp)) {
+            notice = `Couldn't ${op.what}. ${errorMessage(err)}`;
+            this.needsRefresh = true;
+            this.log(`write failed: ${errorMessage(err)}`);
+          }
+        }
+        this.queue.shift();
+        this.publish(notice ? { notice } : {});
+        continue;
+      }
+      if (this.needsRefresh) {
+        this.needsRefresh = false;
+        await this.refresh().catch(() => undefined);
+        continue;
+      }
+      return;
+    }
+  }
+
+  /** At run time: the server id (the creation ran before), or skip if the creation failed. */
+  private realId(id: number): number {
+    const real = this.resolveId(id);
+    if (real < 0) throw new SkipOp();
+    return real;
+  }
+
+  private ref(cardId: number): CardRef {
+    const id = this.realId(cardId);
+    const card = findCard(this.confirmed, id);
+    if (!card) throw new Error('The card no longer exists.');
+    return { boardId: this.boardId, stackId: card.stackId, cardId: id };
+  }
+
+  private version(cardId: number) {
+    const card = findCard(this.confirmed, cardId);
+    return card && { lastModified: card.lastModified, etag: card.etag };
+  }
+
+  private changedElsewhere(title: string) {
+    this.publish({ notice: `"${title}" was changed elsewhere too. Your change was saved on top of the latest version.` });
+  }
+
+  // -- cards -----------------------------------------------------------------------------------
+
+  /** Adds a card at the bottom of the stack. Returns its temporary id. */
+  createCard(stackId: number, title: string, fields: Pick<CardEdit, 'description' | 'duedate'> = {}): number {
+    const temp = this.nextTemp--;
+    const extra = withoutUndefined(fields);
+    this.enqueue({
+      what: `add "${title}"`,
+      apply: (s) => {
+        const sid = this.resolveId(stackId);
+        const stack = s.stacks.find((x) => x.id === sid);
+        if (!stack) return s;
+        return placeCard(s, {
+          id: temp, title, description: extra.description ?? '', stackId: sid, order: nextOrder(stack.cards),
+          duedate: extra.duedate ?? null, done: null, archived: false, labels: [], commentsCount: 0, lastModified: 0,
+          ownerUid: '',
+        });
+      },
+      run: async () => {
+        const sid = this.realId(stackId);
+        const stack = this.confirmed.stacks.find((x) => x.id === sid);
+        if (!stack) throw new Error('The list no longer exists.');
+        const created = await this.api.createCard(this.boardId, sid, { title, order: nextOrder(stack.cards), ...extra });
+        this.idMap.set(temp, created.id);
+        return (s) => placeCard(s, created);
+      },
+    });
+    return temp;
+  }
+
+  /** Title, description (Markdown) and due ("YYYY-MM-DD", a UTC instant, or null). */
+  updateCard(cardId: number, patch: CardEdit): void {
+    const card = this.card(cardId);
+    const edit = withoutUndefined(patch);
+    if (!card || Object.keys(edit).length === 0) return;
+    this.enqueue({
+      what: `save "${edit.title ?? card.title}"`,
+      apply: (s) => withCard(s, this.resolveId(cardId), (c) => ({ ...c, ...edit })),
+      run: async () => {
+        const ref = this.ref(cardId);
+        const { changedOnServer, ...saved } = await this.api.updateCard(ref, edit, this.version(ref.cardId));
+        if (changedOnServer) this.changedElsewhere(saved.title);
+        return (s) => placeCard(s, saved);
+      },
+    });
+  }
+
+  setDone(cardId: number, done: boolean): void {
+    const card = this.card(cardId);
+    if (!card) return;
+    const at = this.now().toISOString();
+    this.enqueue({
+      what: `${done ? 'complete' : 'reopen'} "${card.title}"`,
+      apply: (s) => withCard(s, this.resolveId(cardId), (c) => ({ ...c, done: done ? (c.done ?? at) : null })),
+      run: async () => {
+        const ref = this.ref(cardId);
+        const { changedOnServer, ...saved } = await this.api.setDone(ref, done, this.version(ref.cardId));
+        if (changedOnServer) this.changedElsewhere(saved.title);
+        return (s) => placeCard(s, saved);
+      },
+    });
+  }
+
+  archiveCard(cardId: number): void {
+    this.removeCard(cardId, 'archive', (ref) => this.api.setArchived(ref, true));
+  }
+
+  deleteCard(cardId: number): void {
+    this.removeCard(cardId, 'delete', (ref) => this.api.deleteCard(ref));
+  }
+
+  private removeCard(cardId: number, verb: string, write: (ref: CardRef) => Promise<unknown>) {
+    const card = this.card(cardId);
+    if (!card) return;
+    this.enqueue({
+      what: `${verb} "${card.title}"`,
+      apply: (s) => withCard(s, this.resolveId(cardId), () => null),
+      run: async () => {
+        const ref = this.ref(cardId);
+        await write(ref);
+        return (s) => withCard(s, ref.cardId, () => null);
+      },
+    });
+  }
+
+  /** Moves a card to final index `index` of a stack (its own stack to reorder). */
+  moveCard(cardId: number, stackId: number, index: number): void {
+    this.enqueueMove(cardId, stackId, () => Math.max(0, index));
+  }
+
+  moveCardToStackEnd(cardId: number, stackId: number): void {
+    this.enqueueMove(cardId, stackId, endIndex);
+  }
+
+  private enqueueMove(cardId: number, stackId: number, index: (cards: DeckCard[], cardId: number) => number) {
+    const card = this.card(cardId);
+    if (!card) return;
+    this.enqueue({
+      what: `move "${card.title}"`,
+      apply: (s) => moveCardState(s, this.resolveId(cardId), this.resolveId(stackId), index),
+      run: async () => {
+        const ref = this.ref(cardId);
+        const sid = this.realId(stackId);
+        const target = this.confirmed.stacks.find((x) => x.id === sid);
+        if (!target) throw new Error('The list no longer exists.');
+        await this.api.moveCard(ref, { stackId: sid, order: index(target.cards, ref.cardId) });
+        // Deck renumbered the target stack and bumped every card in it: take its answer.
+        const stacks = await this.api.listStacks(this.boardId);
+        return (s) => ({ ...s, stacks: sortStacks(stacks) });
+      },
+    });
+  }
+
+  // -- stacks ----------------------------------------------------------------------------------
+
+  /** Adds a stack at the end. Returns its temporary id. */
+  createStack(title: string): number {
+    const temp = this.nextTemp--;
+    this.enqueue({
+      what: `add the list "${title}"`,
+      apply: (s) => ({
+        ...s,
+        stacks: sortStacks([...s.stacks, { id: temp, title, order: nextOrder(s.stacks), cards: [] }]),
+      }),
+      run: async () => {
+        const created = await this.api.createStack(this.boardId, title, nextOrder(this.confirmed.stacks));
+        this.idMap.set(temp, created.id);
+        return (s) => ({ ...s, stacks: sortStacks([...s.stacks.filter((x) => x.id !== created.id), created]) });
+      },
+    });
+    return temp;
+  }
+
+  renameStack(stackId: number, title: string): void {
+    const stack = this.snapshot.stacks.find((s) => s.id === this.resolveId(stackId));
+    if (!stack || stack.title === title) return;
+    const rename = (s: BoardState, id: number) => ({
+      ...s,
+      stacks: s.stacks.map((x) => (x.id === id ? { ...x, title } : x)),
+    });
+    this.enqueue({
+      what: `rename the list "${stack.title}"`,
+      apply: (s) => rename(s, this.resolveId(stackId)),
+      run: async () => {
+        const id = this.realId(stackId);
+        await this.api.updateStack(this.boardId, id, { title });
+        return (s) => rename(s, id);
+      },
+    });
+  }
+
+  deleteStack(stackId: number): void {
+    const stack = this.snapshot.stacks.find((s) => s.id === this.resolveId(stackId));
+    if (!stack) return;
+    const remove = (s: BoardState, id: number) => ({ ...s, stacks: s.stacks.filter((x) => x.id !== id) });
+    this.enqueue({
+      what: `delete the list "${stack.title}"`,
+      apply: (s) => remove(s, this.resolveId(stackId)),
+      run: async () => {
+        const id = this.realId(stackId);
+        await this.api.deleteStack(this.boardId, id);
+        return (s) => remove(s, id);
+      },
+    });
+  }
+
+  /** Moves a stack to final index `toIndex`; only the stacks whose order changes are written. */
+  moveStack(stackId: number, toIndex: number): void {
+    const stack = this.snapshot.stacks.find((s) => s.id === this.resolveId(stackId));
+    if (!stack) return;
+    const reordered = (stacks: DeckStack[], id: number) =>
+      moveInList(sortStacks(stacks), id, toIndex).map((x, i) => (x.order === i ? x : { ...x, order: i }));
+    this.enqueue({
+      what: `move the list "${stack.title}"`,
+      apply: (s) => ({ ...s, stacks: reordered(s.stacks, this.resolveId(stackId)) }),
+      run: async () => {
+        const id = this.realId(stackId);
+        const before = new Map(this.confirmed.stacks.map((x) => [x.id, x.order]));
+        const changed = reordered(this.confirmed.stacks, id).filter((x) => before.get(x.id) !== x.order);
+        for (const x of changed) await this.api.updateStack(this.boardId, x.id, { order: x.order });
+        const orders = new Map(changed.map((x) => [x.id, x.order]));
+        return (s) => ({
+          ...s,
+          stacks: sortStacks(s.stacks.map((x) => (orders.has(x.id) ? { ...x, order: orders.get(x.id)! } : x))),
+        });
+      },
+    });
+  }
+
+  // -- labels ----------------------------------------------------------------------------------
+
+  /** Adds a board label. Returns its temporary id, or undefined (with a notice) when refused. */
+  createLabel(title: string, color: string): number | undefined {
+    if (this.snapshot.board.labels.some((l) => l.title === title)) {
+      this.publish({ notice: `A label named "${title}" already exists.` });
+      return undefined;
+    }
+    let hex: string;
+    try {
+      hex = normalizeColor(color);
+    } catch (err) {
+      this.publish({ notice: errorMessage(err) });
+      return undefined;
+    }
+    const temp = this.nextTemp--;
+    this.enqueue({
+      what: `add the label "${title}"`,
+      apply: (s) => ({ ...s, board: { ...s.board, labels: [...s.board.labels, { id: temp, title, color: hex }] } }),
+      run: async () => {
+        const label = await this.api.createLabel(this.boardId, { title, color: hex });
+        this.idMap.set(temp, label.id);
+        return (s) => ({
+          ...s,
+          board: { ...s.board, labels: [...s.board.labels.filter((l) => l.id !== label.id), label] },
+        });
+      },
+    });
+    return temp;
+  }
+
+  /** Assigns a board label to a card, unless the card already has it. */
+  assignLabel(cardId: number, labelId: number): void {
+    const card = this.card(cardId);
+    if (!card || card.labels.some((l) => l.id === this.resolveId(labelId))) return;
+    this.enqueueLabel(card, cardId, labelId, true);
+  }
+
+  unassignLabel(cardId: number, labelId: number): void {
+    const card = this.card(cardId);
+    if (!card || !card.labels.some((l) => l.id === this.resolveId(labelId))) return;
+    this.enqueueLabel(card, cardId, labelId, false);
+  }
+
+  private enqueueLabel(card: DeckCard, cardId: number, labelId: number, assign: boolean) {
+    this.enqueue({
+      what: `change the labels of "${card.title}"`,
+      apply: (s) => {
+        const lid = this.resolveId(labelId);
+        const label = s.board.labels.find((l) => l.id === lid);
+        return withCard(s, this.resolveId(cardId), (c) => {
+          const has = c.labels.some((l) => l.id === lid);
+          if (assign) return has || !label ? c : { ...c, labels: [...c.labels, label] };
+          return has ? { ...c, labels: c.labels.filter((l) => l.id !== lid) } : c;
+        });
+      },
+      run: async () => {
+        const ref = this.ref(cardId);
+        const lid = this.realId(labelId);
+        await (assign ? this.api.assignLabel(ref, lid) : this.api.removeLabel(ref, lid));
+        // Label changes bump the card's version: read it back so later edits are not flagged.
+        const fresh = await this.api.getCard(ref);
+        return (s) => placeCard(s, fresh);
+      },
+    });
+  }
+}

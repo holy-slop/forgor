@@ -1,0 +1,307 @@
+import { DeckBoardController } from '../boardController';
+import { MemoryDeckServer } from '../memoryServer';
+import { MemoryDeckStore } from '../memoryStore';
+import type { DeckStack } from '../types';
+
+const NOW = new Date('2026-12-15T12:00:00Z');
+
+async function setup() {
+  const server = new MemoryDeckServer({ user: { uid: 'alice', displayName: 'Alice' }, now: () => NOW });
+  const boardId = server.addBoard({ title: 'Board', color: '0082C9' });
+  const todo = server.addStack(boardId, { title: 'To do', order: 0 });
+  const doing = server.addStack(boardId, { title: 'Doing', order: 1 });
+  const a = server.addCard(todo, { title: 'a', order: 0, description: 'A desc' });
+  const b = server.addCard(todo, { title: 'b', order: 1 });
+  const c = server.addCard(todo, { title: 'c', order: 2 });
+  const u = server.addCard(doing, { title: 'u', order: 0 });
+  const deck = new MemoryDeckStore(server);
+  const [board] = await deck.listBoards();
+  const log: string[] = [];
+  const ctl = new DeckBoardController(deck, board, { log: (m) => log.push(m), now: () => NOW });
+  await ctl.refresh();
+  const labels = server.board(boardId)!.labels;
+  return { server, deck, ctl, boardId, todo, doing, a, b, c, u, labels, log };
+}
+
+/** "stack: card card | stack: card" from stacks (titles), to compare views and server. */
+const shape = (stacks: DeckStack[]) =>
+  stacks.map((s) => `${s.title}: ${s.cards.map((c) => c.title).join(' ')}`).join(' | ');
+/** Including order values: the optimistic view must predict the server exactly. */
+const orders = (stacks: DeckStack[]) =>
+  stacks.map((s) => s.cards.map((c) => `${c.id}@${s.id}:${c.order}`).join(',')).join(' | ');
+
+describe('loading', () => {
+  it('loads stacks and cards in order and the board labels', async () => {
+    const { ctl, labels } = await setup();
+    const snap = ctl.getSnapshot();
+    expect(snap.loadedOnce).toBe(true);
+    expect(snap.loading).toBe(false);
+    expect(shape(snap.stacks)).toBe('To do: a b c | Doing: u');
+    expect(snap.board.labels.map((l) => l.id)).toEqual(labels.map((l) => l.id));
+  });
+
+  it('notifies subscribers and keeps unchanged cards identical across edits', async () => {
+    const { ctl, a, b } = await setup();
+    const seen: number[] = [];
+    const unsubscribe = ctl.subscribe(() => seen.push(ctl.getSnapshot().pending));
+    const before = ctl.card(b);
+    ctl.updateCard(a, { title: 'a2' });
+    expect(ctl.card(b)).toBe(before);
+    await ctl.flush();
+    unsubscribe();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(ctl.getSnapshot().pending).toBe(0);
+  });
+
+  it('reports a failed refresh as an error and keeps the data', async () => {
+    const { ctl, server } = await setup();
+    server.failNext(500, { path: /\/stacks$/ });
+    await expect(ctl.refresh()).rejects.toMatchObject({ status: 500 });
+    expect(ctl.getSnapshot().error).toMatch(/500/);
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a b c | Doing: u');
+  });
+});
+
+describe('optimistic edits through one sequential worker', () => {
+  it('shows an edit at once and writes it (full PUT: the description survives)', async () => {
+    const { ctl, server, a } = await setup();
+    server.hold({ method: 'PUT' });
+    ctl.updateCard(a, { title: 'renamed' });
+    expect(ctl.card(a)?.title).toBe('renamed');
+    expect(ctl.getSnapshot().pending).toBe(1);
+    server.release();
+    await ctl.flush();
+    expect(server.card(a)).toMatchObject({ title: 'renamed', description: 'A desc' });
+    expect(ctl.getSnapshot().pending).toBe(0);
+  });
+
+  it('runs writes one at a time, in order', async () => {
+    const { ctl, server, a } = await setup();
+    ctl.updateCard(a, { title: 'one' });
+    ctl.updateCard(a, { description: 'two' });
+    ctl.updateCard(a, { duedate: '2026-12-24' });
+    await ctl.flush();
+    expect(server.card(a)).toMatchObject({ title: 'one', description: 'two' });
+    expect(ctl.card(a)).toMatchObject({ title: 'one', description: 'two', duedate: '2026-12-24' });
+    const puts = server.calls.filter((c) => c.startsWith('PUT'));
+    expect(puts).toHaveLength(3);
+  });
+
+  it('rolls back a failed write, sets a notice and refetches', async () => {
+    const { ctl, server, a, log } = await setup();
+    server.failNext(500, { method: 'PUT' });
+    ctl.updateCard(a, { title: 'lost' });
+    expect(ctl.card(a)?.title).toBe('lost');
+    await ctl.flush();
+    expect(ctl.card(a)?.title).toBe('a');
+    expect(ctl.getSnapshot().notice).toMatch(/Couldn't save "lost"/);
+    expect(server.calls.at(-1)).toMatch(/\/stacks$/);
+    expect(log.join('\n')).not.toMatch(/lost/);
+    ctl.clearNotice();
+    expect(ctl.getSnapshot().notice).toBeUndefined();
+  });
+
+  it('only the failed write rolls back; later writes still happen', async () => {
+    const { ctl, server, a, b } = await setup();
+    server.failNext(500, { method: 'PUT' });
+    ctl.updateCard(a, { title: 'lost' });
+    ctl.updateCard(b, { title: 'kept' });
+    await ctl.flush();
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a kept c | Doing: u');
+    expect(server.card(b)!.title).toBe('kept');
+  });
+
+  it('a refresh while a write is pending keeps the optimistic edit (and shows other changes)', async () => {
+    const { ctl, server, a, b } = await setup();
+    server.hold({ method: 'PUT' });
+    ctl.updateCard(a, { title: 'mine' });
+    server.tamper(b, { title: 'theirs' });
+    await ctl.refresh();
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: mine theirs c | Doing: u');
+    server.release();
+    await ctl.flush();
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: mine theirs c | Doing: u');
+  });
+
+  it('says so when a card was changed elsewhere, and shows the merged card', async () => {
+    const { ctl, server, a } = await setup();
+    server.tamper(a, { title: 'theirs' });
+    ctl.updateCard(a, { description: 'mine' });
+    await ctl.flush();
+    expect(ctl.card(a)).toMatchObject({ title: 'theirs', description: 'mine' });
+    expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
+  });
+
+  it('does not flag its own earlier writes as changes elsewhere', async () => {
+    const { ctl, a } = await setup();
+    ctl.updateCard(a, { title: '1' });
+    ctl.setDone(a, true);
+    ctl.assignLabel(a, ctl.getSnapshot().board.labels[0].id);
+    ctl.moveCardToStackEnd(a, ctl.getSnapshot().stacks[1].id);
+    ctl.updateCard(a, { description: '2' });
+    await ctl.flush();
+    expect(ctl.getSnapshot().notice).toBeUndefined();
+  });
+
+  it('ignores edits of unknown cards', async () => {
+    const { ctl, server } = await setup();
+    const calls = server.calls.length;
+    ctl.updateCard(99999, { title: 'x' });
+    await ctl.flush();
+    expect(server.calls.length).toBe(calls);
+  });
+});
+
+describe('cards', () => {
+  it('creates a card at the bottom with a temporary id, then swaps in the server id', async () => {
+    const { ctl, server, todo } = await setup();
+    server.hold({ method: 'POST' });
+    const temp = ctl.createCard(todo, 'new', { description: '- [ ] x', duedate: '2026-12-20' });
+    expect(temp).toBeLessThan(0);
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a b c new | Doing: u');
+    ctl.updateCard(temp, { title: 'new, edited' }); // edits before the create finished
+    server.release();
+    await ctl.flush();
+    const real = ctl.resolveId(temp);
+    expect(real).toBeGreaterThan(0);
+    expect(ctl.card(temp)?.id).toBe(real);
+    expect(server.card(real)).toMatchObject({ title: 'new, edited', description: '- [ ] x', order: 3 });
+    expect(orders(ctl.getSnapshot().stacks)).toBe(orders(await new MemoryDeckStore(server).listStacks(server.card(real)!.boardId)));
+  });
+
+  it('drops follow-up edits of a card whose creation failed, with one notice', async () => {
+    const { ctl, server, todo } = await setup();
+    server.failNext(500, { method: 'POST' });
+    const temp = ctl.createCard(todo, 'doomed');
+    ctl.updateCard(temp, { title: 'doomed 2' });
+    ctl.setDone(temp, true);
+    await ctl.flush();
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a b c | Doing: u');
+    expect(ctl.getSnapshot().notice).toMatch(/Couldn't add "doomed"/);
+    expect(server.calls.filter((c) => c.startsWith('PUT'))).toEqual([]);
+  });
+
+  it('completes, un-completes, archives and deletes', async () => {
+    const { ctl, server, a, b, c } = await setup();
+    ctl.setDone(a, true);
+    expect(ctl.card(a)?.done).toBe(NOW.toISOString());
+    await ctl.flush();
+    expect(server.card(a)!.done).toBe('2026-12-15T12:00:00+00:00');
+    ctl.setDone(a, false);
+    ctl.archiveCard(b);
+    ctl.deleteCard(c);
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a | Doing: u');
+    await ctl.flush();
+    expect(server.card(a)!.done).toBeNull();
+    expect(server.card(b)!.archived).toBe(true);
+    expect(server.card(c)!.deletedAt).toBeGreaterThan(0);
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a | Doing: u');
+  });
+});
+
+describe('moving cards', () => {
+  it('moves a card to the end of another stack, predicting the server order', async () => {
+    const { ctl, server, deck, boardId, a, doing } = await setup();
+    ctl.moveCardToStackEnd(a, doing);
+    const predicted = orders(ctl.getSnapshot().stacks);
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: b c | Doing: u a');
+    await ctl.flush();
+    expect(orders(await deck.listStacks(boardId))).toBe(predicted);
+    expect(server.card(a)!.stackId).toBe(doing);
+  });
+
+  it('reorders within a stack by index', async () => {
+    const { ctl, deck, boardId, c, a } = await setup();
+    ctl.moveCard(c, ctl.card(c)!.stackId, 0);
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: c a b | Doing: u');
+    ctl.moveCard(a, ctl.card(a)!.stackId, 2);
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: c b a | Doing: u');
+    const predicted = orders(ctl.getSnapshot().stacks);
+    await ctl.flush();
+    expect(orders(await deck.listStacks(boardId))).toBe(predicted);
+  });
+
+  it('moves into another stack at an index', async () => {
+    const { ctl, deck, boardId, b, doing } = await setup();
+    ctl.moveCard(b, doing, 0);
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a c | Doing: b u');
+    await ctl.flush();
+    expect(shape(await deck.listStacks(boardId))).toBe('To do: a c | Doing: b u');
+  });
+
+  it('rolls a failed move back', async () => {
+    const { ctl, server, a, doing } = await setup();
+    server.failNext(500, { path: /reorder$/ });
+    ctl.moveCardToStackEnd(a, doing);
+    await ctl.flush();
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a b c | Doing: u');
+    expect(ctl.getSnapshot().notice).toMatch(/Couldn't move "a"/);
+  });
+});
+
+describe('stacks', () => {
+  it('creates, renames, reorders and deletes stacks', async () => {
+    const { ctl, deck, boardId, todo, doing } = await setup();
+    const temp = ctl.createStack('Later');
+    expect(ctl.getSnapshot().stacks.map((s) => s.title)).toEqual(['To do', 'Doing', 'Later']);
+    ctl.createCard(temp, 'in later');
+    ctl.renameStack(doing, 'In progress');
+    ctl.moveStack(temp, 0);
+    expect(ctl.getSnapshot().stacks.map((s) => s.title)).toEqual(['Later', 'To do', 'In progress']);
+    await ctl.flush();
+    const server = await deck.listStacks(boardId);
+    expect(shape(server)).toBe('Later: in later | To do: a b c | In progress: u');
+    expect(shape(ctl.getSnapshot().stacks)).toBe(shape(server));
+    ctl.deleteStack(todo);
+    await ctl.flush();
+    expect((await deck.listStacks(boardId)).map((s) => s.title)).toEqual(['Later', 'In progress']);
+  });
+
+  it('only writes the stacks whose order changes', async () => {
+    const { ctl, server, boardId, todo, doing } = await setup();
+    const third = server.addStack(boardId, { title: 'Third', order: 2 });
+    await ctl.refresh();
+    ctl.moveStack(third, 1);
+    await ctl.flush();
+    const puts = server.calls.filter((c) => /^PUT \/boards\/\d+\/stacks\/\d+$/.test(c));
+    expect(puts.sort()).toEqual([`PUT /boards/${boardId}/stacks/${doing}`, `PUT /boards/${boardId}/stacks/${third}`].sort());
+    expect(puts).not.toContain(`PUT /boards/${boardId}/stacks/${todo}`);
+    expect(ctl.getSnapshot().stacks.map((s) => s.title)).toEqual(['To do', 'Third', 'Doing']);
+  });
+});
+
+describe('labels', () => {
+  it('assigns and unassigns, never twice', async () => {
+    const { ctl, server, a, labels } = await setup();
+    ctl.assignLabel(a, labels[0].id);
+    ctl.assignLabel(a, labels[0].id);
+    expect(ctl.card(a)?.labels.map((l) => l.id)).toEqual([labels[0].id]);
+    await ctl.flush();
+    expect(server.card(a)!.labelIds).toEqual([labels[0].id]);
+    ctl.unassignLabel(a, labels[0].id);
+    expect(ctl.card(a)?.labels).toEqual([]);
+    await ctl.flush();
+    expect(server.card(a)!.labelIds).toEqual([]);
+  });
+
+  it('creates a label and assigns it before the server answered', async () => {
+    const { ctl, server, a, boardId } = await setup();
+    const temp = ctl.createLabel('Urgent', '#ff3b30')!;
+    expect(temp).toBeLessThan(0);
+    ctl.assignLabel(a, temp);
+    expect(ctl.card(a)?.labels.map((l) => l.title)).toEqual(['Urgent']);
+    await ctl.flush();
+    const created = server.board(boardId)!.labels.find((l) => l.title === 'Urgent')!;
+    expect(created.color).toBe('FF3B30');
+    expect(server.card(a)!.labelIds).toEqual([created.id]);
+    expect(ctl.getSnapshot().board.labels.map((l) => l.id)).toContain(created.id);
+  });
+
+  it('refuses a duplicate label title with a notice and no request', async () => {
+    const { ctl, server, labels } = await setup();
+    const calls = server.calls.length;
+    expect(ctl.createLabel(labels[0].title, '000000')).toBeUndefined();
+    expect(ctl.getSnapshot().notice).toMatch(/already/);
+    expect(server.calls.length).toBe(calls);
+  });
+});
