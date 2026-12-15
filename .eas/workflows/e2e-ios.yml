@@ -63,7 +63,7 @@ jobs:
           # Always stop the session: a CI job that ends does not stop it.
           trap 'npx --yes eas-cli@latest simulator:stop --non-interactive > /dev/null 2>&1 || true' EXIT
           set-output session_url "$(node -p 'require("/tmp/session.json").deviceRunSessionUrl')"
-          bash e2e/demo-smoke.sh global.oskar.reminders e2e-output
+          bash e2e/demo-smoke.sh "$(node -p 'require("./app.json").expo.ios.bundleIdentifier')" e2e-output
       - uses: eas/upload_artifact
         if: ${{ always() }}
         with:

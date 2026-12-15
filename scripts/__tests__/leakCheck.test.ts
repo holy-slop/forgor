@@ -14,6 +14,8 @@ const HOST = 'cloud.fake-host.test';
 const LOGIN = 'fakeuser';
 const PASSWORD = 'Fake-AppPass-12345';
 
+const OK = 'leak-check: OK (base...HEAD, staged, unstaged, commit messages)\n';
+
 const APP_JSON = {
   expo: {
     name: 'App',
@@ -44,13 +46,23 @@ function writeConfig(name: string, content: string) {
   writeFileSync(join(cfg, name), content);
 }
 
+function writeAppJson(expo: Record<string, unknown>) {
+  write('app.json', `${JSON.stringify({ expo }, null, 2)}\n`);
+}
+
+/** 1-based line of the first line of app.json that contains `needle`. */
+function appJsonLine(needle: string): number {
+  const lines = git('show', ':app.json').split('\n');
+  return lines.findIndex((l) => l.includes(needle)) + 1;
+}
+
 function commit(message: string) {
   git('add', '-A');
   git('commit', '-q', '--allow-empty', '-m', message);
 }
 
-function run(extraEnv: Record<string, string> = {}) {
-  const r = spawnSync('bash', [SCRIPT], { cwd: repo, env: { ...env, ...extraEnv }, encoding: 'utf8' });
+function run(extraEnv: Record<string, string> = {}, cwd = repo) {
+  const r = spawnSync('bash', [SCRIPT], { cwd, env: { ...env, ...extraEnv }, encoding: 'utf8' });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
@@ -109,9 +121,7 @@ describe('leak-check.sh', () => {
   it('passes a clean branch: OK on stdout, nothing on stderr', () => {
     write('src/a.ts', 'export const a = 1;\n');
     commit('Add a');
-    const out = run();
-    expect(out).toMatchObject({ status: 0, stderr: '' });
-    expect(out.stdout).toMatch(/^leak-check: OK/);
+    expect(run()).toEqual({ status: 0, stdout: OK, stderr: '' });
   });
 
   it('finds the host, the app password and the login name in committed lines, by file:line only', () => {
@@ -121,9 +131,9 @@ describe('leak-check.sh', () => {
     expect(out.status).toBe(1);
     expect(out.stdout).toBe('');
     expect(found(out.stderr)).toEqual([
-      'origin/main...HEAD: server host at src/a.ts:2',
-      'origin/main...HEAD: app password at src/a.ts:3',
-      'origin/main...HEAD: login name at src/a.ts:4',
+      'base...HEAD: server host at src/a.ts:2',
+      'base...HEAD: app password at src/a.ts:3',
+      'base...HEAD: login name at src/a.ts:4',
     ]);
     expectNoSecrets(out);
   });
@@ -147,10 +157,10 @@ describe('leak-check.sh', () => {
     expect(out.status).toBe(1);
     expect(found(out.stderr).sort()).toEqual(
       [
-        'origin/main...HEAD: login name in the name of file #1',
-        'origin/main...HEAD: server host in the name of file #2',
-        'origin/main...HEAD: login name in the name of file #3',
-        'origin/main...HEAD: app password at file #3 (name withheld):1',
+        'base...HEAD: login name in the name of file #1',
+        'base...HEAD: server host in the name of file #2',
+        'base...HEAD: login name in the name of file #3',
+        'base...HEAD: app password at file #3 (name withheld):1',
       ].sort()
     );
     expectNoSecrets(out);
@@ -161,69 +171,118 @@ describe('leak-check.sh', () => {
     commit('Add a');
     const out = run();
     expect(out.status).toBe(1);
-    expect(found(out.stderr)).toEqual(['origin/main...HEAD: login name at a.txt:1']);
+    expect(found(out.stderr)).toEqual(['base...HEAD: login name at a.txt:1']);
     expectNoSecrets(out);
   });
 
-  it('reports commit messages by commit and line only', () => {
-    commit(`Deploy to ${HOST}\n\nas ${LOGIN}`);
-    const sha = git('rev-parse', 'HEAD').slice(0, 10);
+  it('reports commit messages by commit number (newest first) and line only', () => {
+    commit(`Deploy to ${HOST}`);
+    commit(`Clean subject\n\nas ${LOGIN}`);
     const out = run();
     expect(out.status).toBe(1);
     expect(found(out.stderr)).toEqual([
-      `commit ${sha}: server host in message line 1`,
-      `commit ${sha}: login name in message line 3`,
+      'commit #1: login name in message line 3',
+      'commit #2: server host in message line 1',
     ]);
     expectNoSecrets(out);
   });
 
-  it('allows the public app ids (bundle id, package, EAS owner) as whole identifiers', () => {
-    write('.eas/workflows/e2e.yml', 'run: bash e2e/demo-smoke.sh global.fakeuser.app out\n');
-    write('docs/notes.md', 'The bundle id is global.fakeuser.app.\nBuilt by fakeuserdev, see (`global.fakeuser.app`).\n');
-    commit('Rename the app to global.fakeuser.app.\n\nEAS owner fakeuserdev.');
-    const out = run();
-    expect(out).toMatchObject({ status: 0, stderr: '' });
-  });
+  it('never prints the base ref or branch names, even when they hold secrets', () => {
+    const base = `${LOGIN}-${HOST}`;
+    git('branch', base, 'HEAD');
+    git('checkout', '-q', '-b', `${LOGIN}/${HOST}`);
+    write('src/a.ts', 'export const a = 1;\n');
+    commit('Add a');
+    expect(run({ LEAK_CHECK_BASE: base })).toEqual({ status: 0, stdout: OK, stderr: '' });
 
-  it('still finds the login next to a public id, in files and in commit messages', () => {
-    write('src/a.ts', `const loginName = '${LOGIN}'; // global.fakeuser.app\n`);
-    write('src/b.ts', `const id = 'global.fakeuser.app.${LOGIN}';\n`); // not the whole public id
-    commit(`Sign in as ${LOGIN} for global.fakeuser.app`);
-    const sha = git('rev-parse', 'HEAD').slice(0, 10);
-    const out = run();
+    write('src/a.ts', `export const a = '${PASSWORD}';\n`);
+    commit('Change a');
+    const out = run({ LEAK_CHECK_BASE: base });
     expect(out.status).toBe(1);
-    expect(found(out.stderr)).toEqual([
-      'origin/main...HEAD: login name at src/a.ts:1',
-      'origin/main...HEAD: login name at src/b.ts:1',
-      `commit ${sha}: login name in message line 1`,
-    ]);
+    expect(found(out.stderr)).toEqual(['base...HEAD: app password at src/a.ts:1']);
     expectNoSecrets(out);
   });
 
-  it('a login equal to the EAS owner is excused only in the owner field of app.json', () => {
-    write('app.json', `${JSON.stringify({ expo: { ...APP_JSON.expo, owner: LOGIN } }, null, 2)}\n`);
-    write('src/a.ts', `const loginName = '${LOGIN}';\n`);
-    write('other.json', `{\n  "owner": "${LOGIN}"\n}\n`);
-    commit(`Owner ${LOGIN}`);
-    const sha = git('rev-parse', 'HEAD').slice(0, 10);
-    const out = run();
-    expect(out.status).toBe(1);
-    expect(found(out.stderr)).toEqual([
-      'origin/main...HEAD: login name at other.json:2',
-      'origin/main...HEAD: login name at src/a.ts:1',
-      `commit ${sha}: login name in message line 1`,
-    ]);
-    expectNoSecrets(out);
-  });
+  describe('the login is exempt only inside expo.owner, expo.ios.bundleIdentifier and expo.android.package of app.json', () => {
+    it('passes changes to exactly those values (here the owner equals the login)', () => {
+      writeAppJson({
+        ...APP_JSON.expo,
+        owner: LOGIN,
+        ios: { bundleIdentifier: 'global.fakeuser.next' },
+        android: { package: 'global.fakeuser.next' },
+      });
+      commit('New public ids');
+      expect(run()).toEqual({ status: 0, stdout: OK, stderr: '' });
+    });
 
-  it('never excuses the server host, even inside a public id', () => {
-    const appJson = { expo: { ...APP_JSON.expo, android: { package: `${HOST}.app` } } };
-    write('app.json', `${JSON.stringify(appJson, null, 2)}\n`);
-    commit('Change the package');
-    const out = run();
-    expect(out.status).toBe(1);
-    expect(found(out.stderr)).toEqual([expect.stringMatching(/^origin\/main\.\.\.HEAD: server host at app\.json:\d+$/)]);
-    expectNoSecrets(out);
+    it('uses the staged app.json for the staged diff and the working tree for the unstaged one', () => {
+      writeAppJson({ ...APP_JSON.expo, owner: LOGIN });
+      git('add', 'app.json');
+      writeAppJson({ ...APP_JSON.expo, owner: LOGIN, android: { package: 'global.fakeuser.next' } });
+      expect(run()).toEqual({ status: 0, stdout: OK, stderr: '' });
+    });
+
+    it('flags the same values anywhere else: other files, other app.json fields, commit messages', () => {
+      write('.eas/workflows/e2e.yml', 'run: bash e2e/demo-smoke.sh global.fakeuser.app out\n');
+      write('docs/notes.md', 'Built by fakeuserdev.\n');
+      writeAppJson({ ...APP_JSON.expo, slug: 'global.fakeuser.app' });
+      commit('Rename the app to global.fakeuser.app');
+      const out = run();
+      expect(out.status).toBe(1);
+      expect(found(out.stderr)).toEqual([
+        'base...HEAD: login name at .eas/workflows/e2e.yml:1',
+        `base...HEAD: login name at app.json:${appJsonLine('"slug"')}`,
+        'base...HEAD: login name at docs/notes.md:1',
+        'commit #1: login name in message line 1',
+      ]);
+      expectNoSecrets(out);
+    });
+
+    it('flags a nested duplicate key (expo.extra.owner) equal to the login, on its own line', () => {
+      writeAppJson({ ...APP_JSON.expo, owner: LOGIN, extra: { owner: LOGIN } });
+      commit('Add extra');
+      const lines = git('show', ':app.json').split('\n');
+      const nested = lines.findIndex((l, i) => i > 0 && l.includes(`"owner": "${LOGIN}"`) && lines[i - 1].includes('"extra"')) + 1;
+      const out = run();
+      expect(out.status).toBe(1);
+      expect(found(out.stderr)).toEqual([`base...HEAD: login name at app.json:${nested}`]);
+      expectNoSecrets(out);
+    });
+
+    it('flags the login elsewhere on the line of an exempt value', () => {
+      write('app.json', `{\n  "expo": {\n    "owner": "fakeuserdev", "description": "by ${LOGIN}"\n  }\n}\n`);
+      commit('Describe');
+      const out = run();
+      expect(out.status).toBe(1);
+      expect(found(out.stderr)).toEqual(['base...HEAD: login name at app.json:3']);
+      expectNoSecrets(out);
+    });
+
+    it('exempts nothing in an app.json with a duplicate key or invalid JSON', () => {
+      write('app.json', `{\n  "expo": {\n    "owner": "${LOGIN}",\n    "owner": "fakeuserdev"\n  }\n}\n`);
+      commit('Duplicate key');
+      let out = run();
+      expect(out.status).toBe(1);
+      expect(found(out.stderr)).toEqual(['base...HEAD: login name at app.json:3', 'base...HEAD: login name at app.json:4']);
+      expect(out.stderr).toMatch(/app\.json \(base\.\.\.HEAD\): unreadable, invalid JSON or a duplicate key/);
+      expectNoSecrets(out);
+
+      write('app.json', `{\n  "expo": {\n    "owner": "${LOGIN}",\n`);
+      commit('Break app.json');
+      out = run();
+      expect(out.status).toBe(1);
+      expect(found(out.stderr)).toEqual(['base...HEAD: login name at app.json:3']);
+      expectNoSecrets(out);
+    });
+
+    it('never exempts the server host, even at those paths', () => {
+      writeAppJson({ ...APP_JSON.expo, android: { package: `${HOST}.app` } });
+      commit('Change the package');
+      const out = run();
+      expect(out.status).toBe(1);
+      expect(found(out.stderr)).toEqual([`base...HEAD: server host at app.json:${appJsonLine('"package"')}`]);
+      expectNoSecrets(out);
+    });
   });
 
   describe('malformed input: a fixed error, exit 2, nothing echoed', () => {
@@ -251,17 +310,15 @@ describe('leak-check.sh', () => {
       expect(out.stderr).not.toMatch(/fatal:/);
       expectNoSecrets(out);
     });
-  });
 
-  it('an unreadable app.json excuses nothing (and says so)', () => {
-    write('app.json', '{ not json');
-    write('docs/notes.md', 'global.fakeuser.app\n');
-    commit('Break app.json');
-    const out = run();
-    expect(out.status).toBe(1);
-    expect(out.stderr).toMatch(/app\.json could not be read/);
-    expect(found(out.stderr)).toEqual(['origin/main...HEAD: login name at docs/notes.md:1']);
-    expectNoSecrets(out);
+    it('outside a git repository (whose path holds the login)', () => {
+      const outside = join(root, `${LOGIN}-not-a-repo`);
+      mkdirSync(outside);
+      const out = run({}, outside);
+      expect(out).toMatchObject({ status: 2, stdout: '' });
+      expect(out.stderr).toBe('leak-check: ERROR: not inside a git repository\nleak-check: FAILED. Do not push.\n');
+      expectNoSecrets(out);
+    });
   });
 
   it('a missing config directory: warnings without paths, then OK', () => {

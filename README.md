@@ -76,8 +76,10 @@ scripts and for the agents that run them.
 **Before every `git push`**, run `scripts/leak-check.sh`. It fails (exit 1) if the server host,
 the app password or the login name appears in what the push would publish, in the staged or
 unstaged diff, in file names or in the new commit messages, and exits 2 if it cannot run (bad
-config, unknown base ref). It never prints a secret. The only exception: the login name inside
-one of the app's public identifiers from `app.json` (EAS owner, bundle id), as a whole identifier.
+config, unknown base ref). It never prints a secret, the base ref or commit ids. The only
+exemption: the login name inside the values of `expo.owner`, `expo.ios.bundleIdentifier` and
+`expo.android.package` in `app.json` (the public ids the user chose). Anywhere else it fails, so
+refer to the bundle id by reading `app.json` (as `.eas/workflows/e2e-ios.yml` does).
 
 ## Layout
 

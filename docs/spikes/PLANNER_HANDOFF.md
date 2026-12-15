@@ -5,7 +5,7 @@ Written 2026-12-15 at the end of Spike 2, for the agent that plans the full v1 i
 > **Historical.** Kept as written, except for links. Since then the v1 cleanup (task C1) removed
 > flag and priority, the write guard (now `scripts/lib/testScope.ts` for the agents' scripts only),
 > the developer toggles, `modules/ui-extras`, the mock data and Spike 1's Android screen, renamed
-> the app to Forgor (`global.oskar.reminders`) and moved the code: `src/ui/*` is now
+> the app to Forgor (new bundle id, see `app.json`) and moved the code: `src/ui/*` is now
 > `src/features/*`, `src/ui/components/` and `src/ui/theme.ts`; `src/data/caldav.ts` is
 > `src/data/caldav/`. See the [README](../../README.md). Sections 4 and 5 still hold, minus Flag.
 
