@@ -19,8 +19,16 @@ export function parseRule(raw: string): Recurrence {
     end = { kind: 'after', count };
   }
   if (fields.UNTIL) {
-    if (!/^\d{8}$/.test(fields.UNTIL)) return custom;
-    end = { kind: 'onDate', date: fields.UNTIL.replace(/(....)(..)(..)/, '$1-$2-$3') };
+    const match = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})Z)?$/.exec(fields.UNTIL);
+    if (!match) return custom;
+    const [, year, month, day, hour, minute, second] = match;
+    let date = [year, month, day].join('-');
+    if (hour) {
+      const instant = new Date(date + 'T' + [hour, minute, second].join(':') + 'Z');
+      if (isNaN(instant.getTime())) return custom;
+      date = localDay(instant);
+    }
+    end = { kind: 'onDate', date };
   }
   const common = { kind: 'structured' as const, raw, interval, end };
   if (!fields.BYDAY) return { ...common, frequency };
@@ -29,24 +37,33 @@ export function parseRule(raw: string): Recurrence {
   return { ...common, frequency, weekdays: weekdays as Weekday[] };
 }
 
-function canonical(r: Recurrence): string {
+function canonical(r: Recurrence, allDay: boolean): string {
   if (r.kind === 'custom') return r.raw;
   const parts = ['FREQ=' + r.frequency.toUpperCase()];
   if (r.interval !== 1) parts.push('INTERVAL=' + r.interval);
   if (r.frequency === 'weekly' && r.weekdays?.length) parts.push('BYDAY=' + r.weekdays.join(','));
   if (r.end.kind === 'after') parts.push('COUNT=' + r.end.count);
-  if (r.end.kind === 'onDate') parts.push('UNTIL=' + r.end.date.replace(/-/g, ''));
+  if (r.end.kind === 'onDate') {
+    const until = allDay ? r.end.date.replace(/-/g, '')
+      : ICAL.Time.fromJSDate(new Date(r.end.date + 'T23:59:59'), true).toICALString();
+    parts.push('UNTIL=' + until);
+  }
   return parts.join(';');
 }
 
-export function ruleValue(r?: Recurrence) {
+export function ruleValue({ recurrence: r, due, start }: Task) {
+  const allDay = isAllDay(due ?? start ?? '');
   if (!r) return undefined;
-  const value = canonical(r);
-  return r.raw && canonical(parseRule(r.raw)) === value ? r.raw : value;
+  const value = canonical(r, allDay);
+  return r.raw && canonical(parseRule(r.raw), allDay) === value ? r.raw : value;
 }
 
 // All-day spans count calendar days, timed spans count elapsed milliseconds.
 function shift(value: string, from: string, to: string) {
+  if (isAllDay(value)) {
+    from = localDay(dueDate(from));
+    to = localDay(dueDate(to));
+  }
   const date = new Date(Date.parse(value) + Date.parse(to) - Date.parse(from));
   return isAllDay(value) ? date.toISOString().slice(0, 10) : date.toISOString();
 }
@@ -59,7 +76,7 @@ export function normalizeDates(base: Task, next: Task, nowIso: string, toggleBot
   let { due, start, recurrence } = next;
   if (!due && !start) {
     if (base.start || base.due) recurrence = undefined;
-    else if (recurrence && ruleValue(recurrence) !== ruleValue(base.recurrence)) start = nowIso;
+    else if (recurrence && ruleValue(next) !== ruleValue(base)) start = nowIso;
   } else if (due && start && (due !== base.due || start !== base.start)) {
     const movingDue = due !== base.due;
     const day = isAllDay(movingDue ? due : start);
@@ -88,8 +105,17 @@ export const advancedTo = Symbol('advancedTo');
 export type AdvancedTask = Task & { [advancedTo]?: string };
 
 export function advance(task: Task): AdvancedTask | undefined {
+  try {
+    return nextOccurrence(task);
+  } catch {
+    // Invalid external rules can fail during parsing or even midway through iteration.
+    return undefined;
+  }
+}
+
+function nextOccurrence(task: Task): AdvancedTask | undefined {
   const instance = task.due ?? task.start;
-  const raw = ruleValue(task.recurrence);
+  const raw = ruleValue(task);
   if (!instance || !raw) return;
   const rule = ICAL.Recur.fromString(raw);
   if (rule.count !== null && rule.count <= 1) return;
@@ -104,7 +130,7 @@ export function advance(task: Task): AdvancedTask | undefined {
   while (candidate && candidate.toString().slice(0, 10) <= current) candidate = iterator.next();
   if (!candidate) return;
   const date = candidate.toString().slice(0, 10);
-  if (until && (until.isDate ? date > until.toString() : candidate.toJSDate() > until.toJSDate())) return;
+  if (until && (until.isDate && day ? date > until.toString() : candidate.toJSDate() > until.toJSDate())) return;
   const next = day ? date : candidate.toJSDate().toISOString();
   const recurrence = rule.count
     ? parseRule(raw.replace(/COUNT=\d+/i, 'COUNT=' + (rule.count - 1)))

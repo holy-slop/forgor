@@ -88,7 +88,7 @@ function taskDate(todo: ICAL.Component, name: string, t: ICAL.Time): string {
   if (!timeZone || t.isDate || t.zone !== ICAL.Timezone.localTimezone) return timeToIso(t);
   try {
     const format = new Intl.DateTimeFormat('en-US', {
-      timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric',
+      timeZone, hour12: false, year: 'numeric', month: 'numeric', day: 'numeric',
       hour: 'numeric', minute: 'numeric', second: 'numeric',
     });
     const wall = Date.UTC(t.year, t.month - 1, t.day, t.hour, t.minute, t.second);
@@ -97,7 +97,7 @@ function taskDate(todo: ICAL.Component, name: string, t: ICAL.Time): string {
       const p: Record<string, number> = Object.fromEntries(
         format.formatToParts(instant).map(part => [part.type, Number(part.value)]),
       );
-      const delta = wall - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+      const delta = wall - Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second);
       if (!delta) break;
       instant += delta;
     }
@@ -130,7 +130,7 @@ function readTask(todo: ICAL.Component): Task {
   const task: Task = {
     uid: String(todo.getFirstPropertyValue('uid') ?? ''),
     title: String(todo.getFirstPropertyValue('summary') ?? ''),
-    tags: todo.getAllProperties('categories').flatMap(p => p.getValues().map(String)),
+    tags: todo.getAllProperties('categories').flatMap(p => p.getValues().map(String)).filter(Boolean),
     completed: completedTime !== null || status === 'COMPLETED' || status === 'CANCELLED',
     sortOrder: Number.isFinite(sortParsed) ? sortParsed : defaultSortOrder(todo),
   };
@@ -227,8 +227,8 @@ function applyFields(
     writeTags(todo, next.tags);
     changed.push('CATEGORIES');
   }
-  const raw = ruleValue(next.recurrence);
-  if (ruleValue(base.recurrence) !== raw) {
+  const raw = ruleValue(next);
+  if (ruleValue(base) !== raw) {
     todo.removeAllProperties('rrule');
     if (raw) todo.addPropertyWithValue('rrule', ICAL.Recur.fromString(raw));
     changed.push('RRULE');
@@ -303,7 +303,7 @@ export function updateTodoIcs(
   const todo = masterTodo(vcal);
   if (!todo) throw new Error('updateTodoIcs: resource has no VTODO');
   const changed = applyFields(todo, base, next, now);
-  return { ics: changed.length > 0 ? serialize(vcal, ruleValue(next.recurrence)) : ics, changed };
+  return { ics: changed.length > 0 ? serialize(vcal, ruleValue(next)) : ics, changed };
 }
 
 /** A new resource for `task`. Writes X-APPLE-SORT-ORDER, because the model placed it by sortOrder. */
@@ -324,5 +324,5 @@ export function createTodoIcs(task: Task, now: Date = new Date()): string {
     sortOrder: Number.NaN, // never equal: always written
   };
   applyFields(todo, empty, task, now);
-  return serialize(vcal, ruleValue(task.recurrence));
+  return serialize(vcal, ruleValue(task));
 }

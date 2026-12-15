@@ -30,7 +30,6 @@ export interface ServerEntry {
   etag: string;
   ics: string;
   task: Task;
-  recurring: boolean;
 }
 
 export interface ControllerSnapshot {
@@ -113,10 +112,6 @@ export class TaskListController {
     this.set({ notice: undefined, error: undefined });
   }
 
-  isRecurring(uid: string): boolean {
-    return this.server.get(uid)?.recurring ?? false;
-  }
-
   serverEntry(uid: string): ServerEntry | undefined {
     return this.server.get(uid);
   }
@@ -166,7 +161,7 @@ export class TaskListController {
   private entryFrom(obj: TodoObject): ServerEntry | null {
     const parsed = parseTodo(obj.ics);
     if (!parsed || !parsed.task.uid) return null;
-    return { url: obj.url, etag: obj.etag, ics: obj.ics, task: parsed.task, recurring: parsed.recurring };
+    return { url: obj.url, etag: obj.etag, ics: obj.ics, task: parsed.task };
   }
 
   // -- actions ---------------------------------------------------------------------------------

@@ -20,7 +20,7 @@ writes `PRIORITY`; a value set by another client survives every write untouched 
 | `appendChild(tasks, parentUid | undefined, init)` → `{ tasks, uid }` | New task as the last child of `parentUid` (or last top-level task). Used by the "Add task" row. |
 | `deleteTask(tasks, uid)` → `TaskMap` | Removes `uid` **and all its descendants**. |
 | `updateTask(tasks, uid, patch)` → `TaskMap` | Shallow patch (title, notes, due…). Must not change `uid`/`parentUid`/`sortOrder` via patch (ignore those keys). |
-| `setCompleted(tasks, uid, completed, nowIso)` → `TaskMap` | `true`: sets `completed` + `completedAt=nowIso` on the task **and all descendants** (see Series for recurring targets) that are not already completed. `false`: clears `completed`/`completedAt` on the task **and all its completed ancestors** (a parent can't stay done with an open child). |
+| `setCompleted(tasks, uid, completed, nowIso)` → `TaskMap` | `true`: sets `completed` + `completedAt=nowIso` on the task **and all descendants** (see Series for recurring targets) that are not already completed. `false`: clears `completed`/`completedAt` on the task **and all its completed ancestors**. |
 | `indent(tasks, uid)` → `TaskMap` | Task becomes the **last child of its previous sibling**. No-op if it has no previous sibling. Its own children move with it (they stay its children). |
 | `outdent(tasks, uid)` → `TaskMap` | Task becomes a sibling of its current parent, placed **immediately after the parent**. No-op for top-level tasks. Its own children move with it. Later siblings stay under the old parent. |
 | `moveWithinParent(tasks, uid, toIndex)` → `TaskMap` | Reorders among siblings. `toIndex` is the final index in the sibling list after the move (clamped to `[0, siblings-1]`). |
@@ -66,7 +66,7 @@ Writes stamp LAST-MODIFIED and DTSTAMP. New resources also stamp CREATED.
 Notes retain Markdown text and whitespace. Editing notes replaces DESCRIPTION
 and drops X-ALT-DESC. Clearing url removes URL.
 
-Tags default to a fresh empty array. Read all CATEGORIES values in wire order.
+Tags default to a fresh empty array. Read all nonempty CATEGORIES values in wire order.
 Write one comma-separated property for zero or one existing group. With several,
 retain surviving tags in their original groups, append additions to the first
 and remove empty groups. Clearing tags removes all groups.
@@ -91,10 +91,14 @@ for deterministic edits. Creation and direct codec edits use their supplied now.
 Structured RRULEs support daily, weekly, monthly and yearly frequencies,
 positive intervals, weekly weekday codes, positive COUNT or inclusive date
 UNTIL. Weekdays use MO through FR, biweekly uses weekly interval 2, quarterly
-and half-yearly use monthly intervals 3 and 6. Other rules including instant
-UNTIL stay custom. Preserve the unfolded raw value until edited.
+and half-yearly use monthly intervals 3 and 6. Timed onDate ends use local 23:59:59 encoded in UTC.
+Display UTC limits by local date and honor their exact instant. All-day ends
+use DATE. On timed series a foreign DATE limit means local midnight.
+Other rules stay custom. Preserve the unfolded raw value until edited.
 
-setCompleted(true) closes open descendants first. For an open recurring target
+setCompleted(true) processes each open descendant first using the same completion
+rules. A recurring child with a next occurrence advances and stays open even
+when its parent closes. For an open recurring target
 iterate from due or, if absent, start in local wall time. Skip the instance day.
 Advance the existing endpoint(s), preserving elapsed timed spans or calendar
 day spans. Decrement COUNT once. The open master carries an internal symbol
@@ -102,7 +106,7 @@ through immutable edits so the codec removes STATUS, COMPLETED and
 PERCENT-COMPLETE on advancement. Manual moves retain partial progress.
 Pass the reducer result directly to the codec before JSON serialization.
 
-No date, COUNT at most one or exhausted iteration means plain completion
+No date, COUNT at most one or failed or exhausted iteration means plain completion
 with the dates and rule retained. This deliberately fixes the web app's
 UNTIL bug where the final instance stays open. Reopening follows ordinary
 ancestor rules. Never create exceptions. Preserve other clients' exceptions

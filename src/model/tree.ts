@@ -203,7 +203,7 @@ export function updateTask(tasks: TaskMap, uid: string, patch: Partial<Task>, no
 
 /**
  * Completion with the Reminders cascade rules.
- * true: mark uid + all not-yet-completed descendants done at nowIso.
+ * true: advance or complete uid and each open descendant.
  * false: clear uid + all of its completed ancestors.
  */
 export function setCompleted(
@@ -221,7 +221,7 @@ export function setCompleted(
     for (const id of targets) {
       const t = next[id];
       if (!t.completed) {
-        next[id] = (id === uid ? advance(t) : undefined) ?? { ...t, completed: true, completedAt: nowIso };
+        next[id] = advance(t) ?? { ...t, completed: true, completedAt: nowIso };
         changed = true;
       }
     }
