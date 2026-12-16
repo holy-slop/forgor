@@ -235,7 +235,7 @@ describe('TaskListController: a permanently refused write does not stall the que
     expect(c.getSnapshot().pending).toBe(0);
   });
 
-  it('a new edit of the refused task tries it again', async () => {
+  it('a new edit of the refused task clears the refusal and tries it again', async () => {
     const { store, c } = await setup(t('m'));
     store.failWhen = refusedPut('m');
     c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
@@ -490,5 +490,92 @@ describe('TaskListController: fix round 1 (FX3 review)', () => {
     c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
     await c.flush();
     expect(c.getSnapshot()).toMatchObject({ pending: 3, waiting: 2 });
+  });
+});
+
+/** Holds the next PUT of `name` until `release` is called. */
+function holdPut(store: MemoryTodoStore, name: string) {
+  const original = store.updateTodo.bind(store);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  store.updateTodo = async (obj, ics) => {
+    if (obj.url.endsWith('/' + name)) {
+      store.updateTodo = original;
+      await gate;
+    }
+    return original(obj, ics);
+  };
+  return () => release();
+}
+
+describe('TaskListController: fix round 2 (FX3 re-review 1)', () => {
+  it('Critical: Revert of an older refusal never discards an edit queued before the tap', async () => {
+    const { store, c } = await setup(t('m', { title: 'Milk' }), t('n'));
+    store.failWhen = refusedPut('m');
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Oat' });
+    await c.flush();
+    store.failWhen = undefined;
+    const release = holdPut(store, 'n.ics');
+    c.dispatch({ type: 'rename', uid: 'n', title: 'Nuts' }); // the worker is busy with n
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Soy' }); // queued, never attempted
+    // The newer edit is a new pending write: the old refusal (and its Revert) is gone.
+    expect(c.getSnapshot().refused).toEqual([]);
+    store.calls.length = 0;
+    await c.revert('m');
+    expect(store.calls.filter((call) => call === 'GET')).toEqual([]);
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('Soy');
+    expect(c.getSnapshot().pending).toBe(2);
+    release();
+    await c.flush();
+    expect(store.icsOf('m')).toContain('SUMMARY:Soy');
+    expect(c.getSnapshot().pending).toBe(0);
+  });
+
+  it('Critical: a Revert GET that returns after a newer queued edit is dropped silently', async () => {
+    const { store, c } = await setup(t('m', { title: 'Milk' }), t('n'));
+    store.failWhen = refusedPut('m');
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Oat' });
+    await c.flush();
+    store.failWhen = undefined;
+    const releaseGet = holdGet(store);
+    const reverting = c.revert('m');
+    const releasePut = holdPut(store, 'n.ics');
+    c.dispatch({ type: 'rename', uid: 'n', title: 'Nuts' });
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Soy' });
+    releaseGet();
+    await reverting;
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('Soy');
+    expect(c.getSnapshot().notice).toBeUndefined();
+    releasePut();
+    await c.flush();
+    expect(store.icsOf('m')).toContain('SUMMARY:Soy');
+  });
+
+  it('a refusal of a write that was edited while in flight is not published over the newer edit', async () => {
+    const { store, c } = await setup(t('m', { title: 'Milk' }));
+    const original = store.updateTodo.bind(store);
+    let calls = 0;
+    store.updateTodo = async (obj, ics) => {
+      if (++calls === 1) {
+        c.dispatch({ type: 'rename', uid: 'm', title: 'Soy' }); // edited during the refused PUT
+        throw new HttpError('Unsupported Media Type', 415);
+      }
+      return original(obj, ics);
+    };
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Oat' });
+    await c.flush();
+    expect(c.getSnapshot().refused).toEqual([]);
+    expect(store.icsOf('m')).toContain('SUMMARY:Soy');
+    expect(c.getSnapshot().pending).toBe(0);
+  });
+
+  it('M2: after Retry on a read-only list the refused work still waits on the user', async () => {
+    const { store, c } = await setup(t('m'));
+    store.failWhen = refusedPut('m');
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    await c.flush();
+    c.setReadOnly(true, { preservePending: true });
+    await c.sync();
+    expect(c.getSnapshot()).toMatchObject({ pending: 1, waiting: 1 });
   });
 });

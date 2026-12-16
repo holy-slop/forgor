@@ -147,8 +147,10 @@ export class TaskListController {
   private readonly refusals = new Set<string>();
   /** Refused writes the user asked to send again (`sync` or a new edit); cleared when attempted. */
   private readonly retryable = new Set<string>();
-  /** Bumped on every local change and every write attempt of a uid: a Revert is bound to it. */
-  private readonly epochs = new Map<string, number>();
+  /** Monotonic local edit revision per uid, bumped by every change of that task. */
+  private readonly revisions = new Map<string, number>();
+  /** Write attempts per uid: a Revert is void once the uid is sent again. */
+  private readonly attempts = new Map<string, number>();
   /** Errors thrown by a refused PUT/DELETE (classified where the mutation is sent). */
   private readonly refusalErrors = new WeakSet<object>();
   private readonly notices: { id: number; message: string }[] = [];
@@ -207,7 +209,8 @@ export class TaskListController {
   private set(patch: Partial<ControllerSnapshot>) {
     const writing = this.writing !== undefined && !this.discardedWrite && !this.dirty.has(this.writing);
     const refused = this.refusedList();
-    const waiting = [...this.dirty].filter((uid) => this.waitsForUser(uid)).length;
+    // Nothing is sent while the list is read-only: all of it waits on the user (Discard).
+    const waiting = this.readOnly ? this.dirty.size : [...this.dirty].filter((uid) => this.waitsForUser(uid)).length;
     this.snapshot = { ...this.snapshot, ...patch, refused, waiting, pending: this.dirty.size + Number(writing) };
     for (const l of this.listeners) l();
   }
@@ -244,19 +247,26 @@ export class TaskListController {
     return false;
   }
 
-  private epochOf(uid: string): number {
-    return this.epochs.get(uid) ?? 0;
+  private revisionOf(uid: string): number {
+    return this.revisions.get(uid) ?? 0;
   }
 
-  private bump(uid: string) {
-    this.epochs.set(uid, this.epochOf(uid) + 1);
+  private attemptsOf(uid: string): number {
+    return this.attempts.get(uid) ?? 0;
   }
 
-  /** A local change of the task: it is sent again, and a pending Revert of it is void. */
+  /**
+   * A local change of the task. It is a new pending write: an older refusal of the uid (and its
+   * Revert) no longer applies, and the edit is sent normally.
+   */
   private touch(uid: string) {
     this.dirty.add(uid);
-    this.bump(uid);
-    if (this.refusals.has(uid)) this.retryable.add(uid);
+    this.revisions.set(uid, this.revisionOf(uid) + 1);
+    if (this.refusals.delete(uid)) {
+      this.retryable.delete(uid);
+      this.failures.delete(uid);
+      this.dismissed.delete(uid);
+    }
   }
 
   /** Marks an error thrown by a PUT/DELETE as a refusal when it is a permanent 4xx. */
@@ -339,9 +349,13 @@ export class TaskListController {
    */
   async revert(uid: string): Promise<void> {
     if (!this.refusals.has(uid) || this.writing === uid) return;
-    // Bound to the refused revision: a later edit or write attempt of the uid voids it.
-    const epoch = this.epochOf(uid);
-    const current = () => this.refusals.has(uid) && this.epochOf(uid) === epoch && this.writing !== uid;
+    // Bound to the revision at the tap: a later edit (which also ends the refusal) or another
+    // write attempt of the uid voids it, and its response is dropped silently.
+    const revision = this.revisionOf(uid);
+    const attempt = this.attemptsOf(uid);
+    const current = () =>
+      this.refusals.has(uid) && this.revisionOf(uid) === revision && this.attemptsOf(uid) === attempt &&
+      this.writing !== uid;
     const srv = this.server.get(uid);
     if (srv) {
       let fresh: TodoObject | null;
@@ -355,13 +369,11 @@ export class TaskListController {
         throw err;
       }
       if (!current()) return;
-      this.bump(uid);
       this.forgetFailure(uid);
       this.takeServer(uid, fresh);
       this.set(this.errorState());
       return;
     }
-    this.bump(uid);
     this.forgetFailure(uid);
     this.dirty.delete(uid);
     const tasks: Record<string, Task> = { ...this.snapshot.ui.tasks };
@@ -665,7 +677,8 @@ export class TaskListController {
       this.dirty.delete(uid);
       this.writing = uid;
       this.discardedWrite = false;
-      this.bump(uid); // voids a pending Revert
+      this.attempts.set(uid, this.attemptsOf(uid) + 1); // voids a pending Revert
+      const revision = this.revisionOf(uid);
       const retrying = this.retryable.delete(uid);
       this.set({});
       try {
@@ -684,6 +697,8 @@ export class TaskListController {
         this.log(`write failed: ${errorCategory(err)}`);
         this.options.onError?.(err);
         if (typeof err === 'object' && err && this.refusalErrors.has(err)) {
+          // Edited while in flight: the newer revision is a new write, not this refusal.
+          if (this.revisionOf(uid) !== revision) continue;
           const local = this.snapshot.ui.tasks[uid];
           const title = local?.title || this.server.get(uid)?.task.title || 'A task';
           this.failures.set(uid, `Couldn't ${local ? 'save' : 'delete'} "${title}": the server refused it.`);
