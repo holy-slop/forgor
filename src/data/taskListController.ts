@@ -118,6 +118,7 @@ export class TaskListController {
   private currentRead: Promise<boolean> | null = null;
   /** The uid the worker is writing right now. */
   private writing: string | undefined;
+  private editDuringWrite: ControllerSnapshot['refusedEdit'];
   /** Server writes, numbered: a REPORT sent before a task's last write must not touch that task. */
   private writeSeq = 0;
   private readonly lastWrite = new Map<string, number>();
@@ -366,6 +367,7 @@ export class TaskListController {
         if (prev.tasks[uid] !== next.tasks[uid]) this.dirty.add(uid);
       }
     }
+    if ('title' in action && action.uid === this.writing) this.editDuringWrite = action;
     const reapplied = 'title' in action && this.snapshot.refusedEdit?.uid === action.uid;
     this.set({ ui: next, ...(reapplied ? { refusedEdit: undefined } : {}) });
     if (this.dirty.size > 0) void this.flush();
@@ -409,6 +411,8 @@ export class TaskListController {
         this.log(`write failed: ${errorCategory(err)}`);
         this.options.onError?.(err);
         return;
+      } finally {
+        this.editDuringWrite = undefined;
       }
       this.writing = undefined;
       this.inFlight--;
@@ -490,9 +494,11 @@ export class TaskListController {
     this.markWritten(uid);
     this.set({
       ui: reducer(this.snapshot.ui, { type: 'setTasks', tasks }),
-      notice: entry
-        ? `"${title}" was changed on the server. Showing the latest version.`
-        : `"${title}" was deleted on the server.`,
+      ...(entry
+        ? { notice: `"${title}" was changed on the server. Showing the latest version.` }
+        : this.editDuringWrite
+          ? { refusedEdit: this.editDuringWrite, notice: 'This task left the list. Your newer change was not saved.' }
+          : { notice: `"${title}" was deleted on the server.` }),
     });
     this.log('conflict: took the server version');
   }

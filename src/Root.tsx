@@ -7,9 +7,10 @@ import { AccountStore } from './data/accountStore';
 import { createCalDav } from './data/caldav';
 import { createDeckClient, DeckDueItemsSource, fetchBoards } from './data/deck';
 import { createDemoStore, DEMO_LISTS } from './data/demo';
+import { MemoryKeyValueStore } from './data/local';
 import { revokeAppPassword } from './data/loginFlow';
 import { sessionAction } from './data/session';
-import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
+import { accountLocalStore, forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
 import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeData } from './features/home/HomeScreen';
 import { LoginScreen } from './features/auth/LoginScreen';
@@ -86,6 +87,7 @@ function Nextcloud({ account: stored, onSignOut, onExpired }: {
   const store = useMemo(() => {
     const caldav = createCalDav(account);
     return new AccountStore({
+      local: accountLocalStore(account),
       todos: caldav.todos,
       lists: caldav.lists,
       dueItems: new DeckDueItemsSource(createDeckClient(account)),
@@ -98,7 +100,7 @@ function Nextcloud({ account: stored, onSignOut, onExpired }: {
 function Demo({ onLeave }: { onLeave: () => void }) {
   // A fresh store per demo session: leaving the demo throws every change away.
   const store = useMemo(
-    () => new AccountStore({ todos: createDemoStore(), lists: { listTaskLists: async () => DEMO_LISTS } }),
+    () => new AccountStore({ local: new MemoryKeyValueStore(), todos: createDemoStore(), lists: { listTaskLists: async () => DEMO_LISTS } }),
     []
   );
   const load = useCallback(async (): Promise<HomeData> => {

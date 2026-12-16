@@ -3,7 +3,7 @@ import { AccountStore } from '../accountStore';
 import { PreconditionFailedError, type TaskListInfo, type TodoStore } from '../caldav';
 import type { DueItem, DueItemsSource } from '../dueItems';
 import { AuthError, HttpError } from '../errors';
-import type { SmartListDefinition } from '../local';
+import { MemoryKeyValueStore, type SmartListDefinition } from '../local';
 import { MemoryTodoStore } from '../memoryStore';
 
 const SEEDED = new Date('2026-12-15T11:00:00Z');
@@ -74,10 +74,12 @@ function setup({
       return infos.map((l) => (withCtags ? { ...l, ctag: todos.ctag(l.url) } : l));
     },
   };
-  const store = new AccountStore({ todos, lists, dueItems, now: () => NOW, log });
+  const local = new MemoryKeyValueStore();
+  const store = new AccountStore({ local, todos, lists, dueItems, now: () => NOW, log });
   return {
     todos,
     lists,
+    local,
     store,
     setLists: (next: TaskListInfo[]) => (infos = next),
     failLists: (err: unknown) => (listsFailure = err),
@@ -938,4 +940,79 @@ it('forgets a missing destination root before its URL is reused', async () => {
   await store.refresh({ full: true });
   expect((await store.moveTask(A, 'milk', B)).failed).toBeDefined();
   expect(store.task(B, 'milk')?.parentUid).toBe('mail');
+});
+
+it('resumes a lost root MOVE after another client edits the destination title', async () => {
+  const { store, todos } = setup();
+  await store.refresh();
+  todos.failAfter = (call) => {
+    if (call !== 'MOVE trip.ics') return false;
+    todos.tamper(B + 'trip.ics', (ics) => ics.replace('Plan trip', 'Remote trip'));
+    return OFFLINE();
+  };
+  await store.moveTask(A, 'trip', B);
+  expect((await store.moveTask(A, 'trip', B)).placement).toBe('done');
+  expect(await serverTree(todos, B)).toEqual(TRIP_IN_B.map(t => t === 'Plan trip' ? 'Remote trip' : t));
+  expect(await serverTree(todos, A)).toEqual(['Milk']);
+});
+
+it('resumes a confirmed root after account recreation and forgets the completed transfer', async () => {
+  const { store, todos, lists, local } = setup();
+  await store.refresh();
+  todos.failNext = (call) => call === 'MOVE hotel.ics' && OFFLINE();
+  expect((await store.moveTask(A, 'trip', B)).placement).toBe('pending');
+  store.dispose();
+  const retry = new AccountStore({ todos, lists, local });
+  await retry.refresh();
+  expect((await retry.moveTask(A, 'trip', B)).placement).toBe('done');
+  expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
+  expect(await serverTree(todos, A)).toEqual(['Milk']);
+  const fresh = new AccountStore({ todos, lists, local });
+  await fresh.refresh();
+  expect((await fresh.moveTask(A, 'trip', B)).failed).toBeDefined();
+});
+
+it('retains a newer accepted title when another client moves the task during the PUT fallback GET', async () => {
+  const { store, todos } = setup();
+  await store.refresh();
+  todos.returnEtags = false;
+  const started = gate();
+  const resume = gate();
+  const get = todos.getTodo.bind(todos);
+  todos.getTodo = async (url) => {
+    started.open();
+    await resume.promise;
+    return get(url);
+  };
+  const update = todos.updateTodo.bind(todos);
+  todos.updateTodo = (obj, ics) => {
+    if (!obj.etag) throw new Error('Missing ETag');
+    return update(obj, ics);
+  };
+  store.dispatch(A, { type: 'rename', uid: 'milk', title: 'First' });
+  await started.promise;
+  await todos.moveTodo((await get(A + 'milk.ics'))!, B);
+  const edit = { type: 'rename', uid: 'milk', title: 'Newer' } as const;
+  expect(store.dispatch(A, edit)).toBe(true);
+  expect(store.task(A, 'milk')?.title).toBe('Newer');
+  resume.open();
+  await store.flush();
+  expect(store.controllerFor(A).getSnapshot()).toMatchObject({
+    refusedEdit: edit, notice: expect.stringMatching(/not saved/i),
+  });
+  expect(store.task(A, 'milk')).toBeUndefined();
+  expect(await serverTree(todos, B)).toContain('First');
+});
+
+it('remembers a missing planned descendant across account recreation', async () => {
+  const { store, todos, lists, local } = setup();
+  await store.refresh();
+  todos.failNext = (call) => call === 'MOVE hotel.ics' && OFFLINE();
+  expect((await store.moveTask(A, 'trip', B)).placement).toBe('pending');
+  store.dispose();
+  todos.objects.delete(A + 'prices.ics');
+  const retry = new AccountStore({ todos, lists, local });
+  await retry.refresh();
+  expect((await retry.moveTask(A, 'trip', B)).failed?.message).toMatch(/expected task/i);
+  expect(retry.task(A, 'hotel')).toBeDefined();
 });

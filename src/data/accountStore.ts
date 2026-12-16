@@ -3,6 +3,7 @@ import type { ListCollections, TaskListInfo, TodoObject, TodoStore } from './cal
 import type { DueItem, DueItemsSource } from './dueItems';
 import { AuthError, ConflictError, OfflineError, toAppError } from './errors';
 import { errorCategory, errorText } from './errorText';
+import type { KeyValueStore } from './local';
 import { TaskListController, type TransferLease } from './taskListController';
 
 /**
@@ -55,6 +56,8 @@ export interface AccountSnapshot {
 
 export interface AccountStoreOptions {
   todos: TodoStore;
+  /** Account-scoped storage shared by successive instances. */
+  local: KeyValueStore;
   lists: Pick<ListCollections, 'listTaskLists'>;
   /** Deck cards with a due date; omitted when Deck is unavailable (e.g. the demo without boards). */
   dueItems?: DueItemsSource;
@@ -113,8 +116,6 @@ export class AccountStore {
   private queuedFull: Promise<void> | null = null;
   /** Counts network failures: a refresh clears `offline` only if none happened while it ran. */
   private offlineFailures = 0;
-  /** Only unfinished transfers can resume. A lost response requires matching the original object. */
-  private readonly transfers = new Map<string, { url: string } | { ics: string }>();
   private moves: Promise<unknown> = Promise.resolve();
   private snapshot: AccountSnapshot = {
     lists: [],
@@ -157,7 +158,6 @@ export class AccountStore {
   dispose() {
     for (const e of this.entries.values()) e.unsubscribe();
     this.entries.clear();
-    this.transfers.clear();
     this.listeners.clear();
   }
 
@@ -416,19 +416,29 @@ export class AccountStore {
     const src = source.entry.controller;
     const dst = target.entry.controller;
     const sourceTasks = src.getSnapshot().ui.tasks;
-    const key = JSON.stringify([src.listUrl, uid, toListUrl]);
+    const { local } = this.options;
+    const key = 'transfer.v1.' + JSON.stringify([src.listUrl, uid, toListUrl]);
+    const raw = await local.get(key);
+    const prior: { uids: string[]; url?: string } | null = raw === null ? null : JSON.parse(raw);
+    let rootUrl = prior?.url;
     const matchesTransfer = () => {
-      const prior = this.transfers.get(key);
       const destination = dst.serverEntry(uid);
-      if (!prior || !destination) return false;
-      return 'url' in prior ? destination.url === prior.url : destination.ics === prior.ics;
+      return !!destination && (!rootUrl || destination.url === rootUrl);
     };
-    if (!sourceTasks[uid] && !matchesTransfer()) {
-      this.transfers.delete(key);
+    const plan = planMove(sourceTasks, dst.getSnapshot().ui.tasks, uid);
+    if (!plan || (plan.resumed && (!prior || !matchesTransfer()))) {
+      if (prior) await local.remove(key);
       return this.refuse(GONE);
     }
-    const plan = planMove(sourceTasks, dst.getSnapshot().ui.tasks, uid);
-    if (!plan) return this.refuse(GONE);
+    const savedPlan = plan.resumed ? prior?.uids : undefined;
+    if (savedPlan) {
+      // Only resume the planned subtree. Do not silently finish if a member disappeared.
+      const linked = new Set(plan.uids);
+      if (savedPlan.some((u) => !linked.has(u) && !dst.serverEntry(u))) {
+        return this.refuse('Partially moved: an expected task could not be found.');
+      }
+      plan.uids = savedPlan.filter((u) => linked.has(u));
+    }
     // Rows still being typed (empty title, never created on the server) are not moved.
     const isDraft = (u: string) => !src.serverEntry(u) && sourceTasks[u].title.trim() === '';
     const toMove = plan.uids.filter((u) => !isDraft(u));
@@ -437,8 +447,13 @@ export class AccountStore {
     if (toMove.some((u) => src.isDirty(u) || !src.serverEntry(u))) return this.refuse(UNSAVED);
     if (toMove.some((u) => dst.getSnapshot().ui.tasks[u])) return this.refuse(UID_TAKEN);
 
-    if (plan.resumed) this.transfers.set(key, { url: dst.serverEntry(uid)!.url });
-    else this.transfers.delete(key);
+    // Record intent before the first MOVE. Its reply can be lost even after the server commits.
+    const uids = savedPlan ?? toMove;
+    if (plan.resumed) rootUrl = dst.serverEntry(uid)!.url;
+    else {
+      rootUrl = undefined;
+      await local.set(key, JSON.stringify({ uids }));
+    }
 
     // MOVE, parents first. Stops at the first failure.
     let failure: { uid?: string; error: unknown } | undefined;
@@ -448,11 +463,10 @@ export class AccountStore {
       const entry = src.serverEntry(u)!;
       try {
         const res = await this.options.todos.moveTodo(entry, toListUrl);
-        if (u === uid) this.transfers.set(key, { url: res.url });
+        if (u === uid) rootUrl = res.url;
         confirmed.push(u);
         arrived.push({ url: res.url, etag: res.etag ?? '', ics: entry.ics });
       } catch (error) {
-        if (u === uid) this.transfers.set(key, { ics: entry.ics });
         failure = { uid: u, error };
         break;
       }
@@ -488,9 +502,8 @@ export class AccountStore {
       moved = toMove.filter((u) => inTarget[u] && !inSource[u]);
       if (failure?.uid === uid) {
         if (!inSource[uid] && matchesTransfer()) {
-          this.transfers.set(key, { url: dst.serverEntry(uid)!.url });
+          rootUrl = dst.serverEntry(uid)!.url;
         } else {
-          this.transfers.delete(key);
           moved = [];
         }
       }
@@ -524,15 +537,15 @@ export class AccountStore {
     }
 
     if (!unverified && !target.entry.reread && !matchesTransfer()) {
-      this.transfers.delete(key);
       placement = 'none';
     }
+    if (placement === 'done' || placement === 'none') await local.remove(key);
+    else if (rootUrl) await local.set(key, JSON.stringify({ uids, url: rootUrl }));
     this.log(
       `move: ${moved.length} of ${toMove.length} moved, ${remaining.length} left, placement ${placement}` +
         (failure ? ` (${errorCategory(failure.error)})` : '')
     );
     if (remaining.length === 0 && placement === 'done') {
-      this.transfers.delete(key);
       this.set({ notice: undefined });
       return { moved, remaining, placement };
     }

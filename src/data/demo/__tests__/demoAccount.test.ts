@@ -1,4 +1,5 @@
 import { homeCounts } from '../../../model';
+import { MemoryKeyValueStore } from '../../local';
 import { AccountStore } from '../../accountStore';
 import { createDemoStore, DEMO_LIST, DEMO_TASKS } from '..';
 
@@ -8,6 +9,7 @@ const NOW = new Date('2026-12-15T12:00:00Z');
 describe('demo mode on the account store', () => {
   it('loads the demo list; its controller is the one the list screen gets', async () => {
     const store = new AccountStore({
+      local: new MemoryKeyValueStore(),
       todos: createDemoStore(NOW),
       lists: { listTaskLists: async () => [DEMO_LIST] },
       now: () => NOW,
