@@ -81,6 +81,7 @@ async function setup(
   store = new AccountStore({ local, todos, lists, dueItems });
   await store.refresh();
   const services = { store, lists, deck: createDemoDeckStore(), meta: new LocalMeta(local) };
+  const boards = await services.deck.listBoards();
   const details = jest.fn();
   function Search() {
     const { alert, remove } = useResultDelete(store);
@@ -101,7 +102,7 @@ async function setup(
           active={active}
           close={jest.fn()}
           card={(item, done) => actOnCard(
-            services.deck, [], board => new DeckBoardController(services.deck, board), item, done, jest.fn(),
+            services.deck, boards, board => new DeckBoardController(services.deck, board), item, done, jest.fn(),
           )}
         />,
       ),
@@ -392,6 +393,8 @@ test('Completed Clear keeps the parent when its surviving child PUT loses a 412'
 test.each([
   ['Scheduled', 'due-card-999', 'missing card'],
   ['Today', 'check-card-999', 'missing board'],
+  ['Today', 'due-card-999', 'archived board'],
+  ['Scheduled', 'check-card-999', 'deleted board'],
   ['Today', 'due-card-999', 'offline'],
   ['Scheduled', 'check-card-999', 'offline'],
 ])('%s %s reconciles only confirmed absence (%s)', async (route, button, outcome) => {
@@ -402,7 +405,14 @@ test.each([
       boardTitle: board.title, stackId: 1, cardId: 999, title: 'Stale', due: '2001-01-01', done: null,
     }]).mockResolvedValue([]);
   const { screen, deck } = await setup(false, { listDueItems });
-  if (outcome === 'offline') jest.spyOn(deck, 'listStacks').mockRejectedValue(new Error('offline'));
+  const catalog = jest.spyOn(deck, 'listBoards');
+  if (outcome === 'archived board') {
+    catalog.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('offline'));
+  }
+  if (outcome === 'deleted board' || outcome === 'offline') {
+    jest.spyOn(deck, 'listStacks').mockRejectedValue(new Error('stacks unavailable'));
+    if (outcome === 'deleted board') catalog.mockResolvedValue([]);
+  }
   const counts = () => {
     const { tasks, dueItems } = store.getSnapshot();
     return homeCounts(tasks, dueItems, { now: new Date() });
@@ -412,6 +422,7 @@ test.each([
   await press(button);
   const offline = outcome === 'offline';
   expect(listDueItems).toHaveBeenCalledTimes(offline ? 1 : 2);
+  if (outcome === 'archived board') expect(catalog).toHaveBeenCalledTimes(1);
   expect(!!find('due-card-999')).toBe(offline);
   expect(counts()).toMatchObject({
     scheduled: before.scheduled - Number(!offline), today: before.today - Number(!offline),

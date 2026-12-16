@@ -27,7 +27,7 @@ export async function actOnCard(
   const snapshot = controller.getSnapshot();
   if (snapshot.removed) throw new DueCardUnavailable();
   if (snapshot.loading || !snapshot.loadedOnce) throw new Error('Board refresh incomplete');
-  if (snapshot.error && (await deck.listBoards()).some(matches)) throw new Error('Board refresh failed');
+  // A completed refresh sets an error when the active catalog omits this board.
   if (snapshot.error || !controller.card(item.cardId)) throw new DueCardUnavailable();
   if (done) {
     controller.setDone(item.cardId, true);
