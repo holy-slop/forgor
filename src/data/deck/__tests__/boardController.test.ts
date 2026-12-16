@@ -6,8 +6,8 @@ import type { DeckStack } from '../types';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
 
-async function setup(now = NOW) {
-  const server = new MemoryDeckServer({ user: { uid: 'alice', displayName: 'Alice' }, now: () => now });
+async function setup(now = NOW, serverNow = now) {
+  const server = new MemoryDeckServer({ user: { uid: 'alice', displayName: 'Alice' }, now: () => serverNow });
   const boardId = server.addBoard({ title: 'Board', color: '0082C9' });
   const todo = server.addStack(boardId, { title: 'To do', order: 0 });
   const doing = server.addStack(boardId, { title: 'Doing', order: 1 });
@@ -653,31 +653,28 @@ it.each(['rename', 'complete'])('drops deleted cards on %s', async mode => {
   expect(server.card(a)?.deletedAt).toBeGreaterThan(0);
 });
 
-it('recognizes a committed comment after losing the POST response', async () => {
-  const { ctl, deck, a } = await setup();
-  const post = deck.createComment.bind(deck);
-  jest.spyOn(deck, 'createComment').mockImplementationOnce(async (ref, message) => {
-    await post(ref, message);
-    throw new TypeError('Network request failed');
-  });
-  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(true);
-  expect(await ctl.listComments(a)).toHaveLength(1);
-});
-
-it('checks again before resending if the comment verification also failed', async () => {
-  const { ctl, deck, a } = await setup();
+it('warns after a lost POST even with a slow server clock and honors explicit Send', async () => {
+  const { ctl, deck, a } = await setup(NOW, new Date(NOW.getTime() - 2000));
   const post = deck.createComment.bind(deck);
   const spy = jest.spyOn(deck, 'createComment').mockImplementationOnce(async (ref, message) => {
     await post(ref, message);
-    jest.spyOn(deck, 'listComments').mockRejectedValueOnce(new OfflineError());
-    throw new OfflineError();
+    throw new TypeError('Network request failed');
   });
   const add = { kind: 'add', message: 'once' } as const;
   expect(await ctl.writeComment(a, add)).toBe(false);
-  expect(await ctl.writeComment(a, add)).toBe(true);
+  expect(ctl.getSnapshot().notice).toContain('This comment may already be posted');
   expect(spy).toHaveBeenCalledTimes(1);
-  spy.mockRejectedValueOnce(new OfflineError());
-  expect(await ctl.writeComment(a, add)).toBe(false); // older identical comment
+  expect(await ctl.listComments(a)).toHaveLength(1);
+  expect(await ctl.writeComment(a, add)).toBe(true);
+  expect(spy).toHaveBeenCalledTimes(2);
+});
+
+it('excludes an identical own comment already in the baseline', async () => {
+  const { ctl, deck, server, a } = await setup();
+  server.addComment(a, { message: 'once' });
+  jest.spyOn(deck, 'createComment').mockRejectedValueOnce(new OfflineError());
+  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(false);
+  expect(ctl.getSnapshot().notice).toContain('Could not reach');
 });
 
 it('refreshes and retries live cards after 404 without losing the queued rename', async () => {
@@ -704,9 +701,8 @@ it('keeps the draft without a second POST when author lookup fails', async () =>
   });
   const add = { kind: 'add', message: 'once' } as const;
   expect(await ctl.writeComment(a, add)).toBe(false);
-  expect(await ctl.writeComment(a, add)).toBe(false);
   expect(spy).toHaveBeenCalledTimes(1);
-  expect(ctl.getSnapshot().notice).toMatch(/may have been posted/i);
+  expect(ctl.getSnapshot().notice).not.toContain('This comment may already be posted');
 });
 
 it('does not match another device’s comment after a rejected POST', async () => {
@@ -720,90 +716,43 @@ it('does not match another device’s comment after a rejected POST', async () =
   expect(ctl.getSnapshot().notice).toMatch(/403/);
 });
 
-it.each([[59, true], [58, false]] as const)('allows one second of clock slack (second %i)', async (second, saved) => {
-  const { ctl, deck, a } = await setup(new Date(NOW.getTime() + 789));
+it('keeps the draft when an older own comment first appears after a failed POST', async () => {
+  const { ctl, deck, server, a } = await setup(NOW, new Date(NOW.getTime() - 1000));
   jest.spyOn(deck, 'createComment').mockImplementationOnce(async () => {
-    jest.spyOn(deck, 'listComments').mockResolvedValueOnce([{
-      id: 1, authorId: 'alice', authorDisplayName: 'Alice', isOwn: true,
-      created: `2026-12-15T11:59:${second}Z`, message: 'once',
-    }]);
+    server.addComment(a, { message: 'once' });
     throw new OfflineError();
   });
-  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(saved);
-});
-
-it('retains the queue across repeated ambiguous 404s until the next flush', async () => {
-  const { ctl, server, a } = await setup();
-  server.failNext(404, { path: /\/cards\/\d+$/ });
-  server.failNext(503, { path: /\/stacks$/ });
-  server.failNext(404, { path: /\/cards\/\d+$/ });
-  ctl.updateCard(a, { title: 'renamed' });
-  ctl.setDone(a, true);
-  await ctl.flush();
-  expect(ctl.getSnapshot().pending).toBe(2);
-  expect(ctl.card(a)?.title).toBe('renamed');
-  await ctl.flush();
-  expect(server.card(a)?.title).toBe('renamed');
-  expect(server.card(a)?.done).toBeTruthy();
-});
-
-it('never sends a comment later after returning false behind a paused edit', async () => {
-  const { ctl, server, a } = await setup();
-  for (let i = 0; i < 2; i++) server.failNext(404, { path: /\/cards\/\d+$/ });
-  ctl.setDone(a, true);
-  expect(await ctl.writeComment(a, { kind: 'add', message: 'draft' })).toBe(false);
-  await ctl.flush();
-  expect(await ctl.listComments(a)).toHaveLength(0);
-});
-
-it('keeps a queued description draft pending during a 404 pause', async () => {
-  const { ctl, server, a } = await setup();
-  for (let i = 0; i < 2; i++) server.failNext(404, { path: /\/cards\/\d+$/ });
-  ctl.saveDescription(a, { original: 'A desc', markdown: 'edited', plain: true });
-  await ctl.flush();
-  expect(ctl.descriptionDraft(a)?.pending).toBe(true);
-  await ctl.refresh();
-  await ctl.flush();
-  expect(ctl.descriptionDraft(a)).toBeUndefined();
-  expect(server.card(a)?.description).toBe('edited');
-});
-
-it('drains independent cards while keeping stalled edits in order', async () => {
-  const { ctl, server, a, b } = await setup();
-  for (let i = 0; i < 6; i++) server.failNext(404, { path: new RegExp('/cards/' + a + '$') });
-  ctl.updateCard(a, { title: 'first' });
-  ctl.updateCard(b, { title: 'saved' });
-  ctl.updateCard(a, { title: 'last' });
-  for (let i = 0; i < 3; i++) {
-    await ctl.flush();
-    expect(server.card(b)?.title).toBe('saved');
-    expect(server.card(a)?.title).toBe('a');
-    expect(ctl.getSnapshot().pending).toBe(2);
-    expect(ctl.getSnapshot().notice).toMatch(/pending/i);
-  }
-  await ctl.flush();
-  expect(server.card(a)?.title).toBe('last');
-  expect(ctl.getSnapshot().pending).toBe(0);
-});
-
-it('matches a lost POST at server second precision', async () => {
-  const { ctl, deck, a } = await setup(new Date(NOW.getTime() + 789));
-  const post = deck.createComment.bind(deck);
-  jest.spyOn(deck, 'createComment').mockImplementationOnce(async (ref, message) => {
-    await post(ref, message);
-    throw new OfflineError();
-  });
-  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(true);
+  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(false);
+  expect(ctl.getSnapshot().notice).toContain('This comment may already be posted');
   expect(await ctl.listComments(a)).toHaveLength(1);
 });
 
-it('checks for a late commit after an empty verification before posting again', async () => {
+it('drops only the failed edit and moves the card before deleting its source column', async () => {
+  const { ctl, server, a, todo, doing } = await setup();
+  for (let i = 0; i < 2; i++) server.failNext(404, { path: /\/cards\/\d+$/ });
+  ctl.saveDescription(a, { original: 'A desc', markdown: 'edited', plain: true });
+  ctl.moveCardToStackEnd(a, doing);
+  ctl.deleteStack(todo);
+  await ctl.flush();
+  expect(server.card(a)?.stackId).toBe(doing);
+  expect(server.card(a)?.description).toBe('A desc');
+  expect(ctl.descriptionDraft(a)).toMatchObject({ markdown: 'edited', pending: false });
+  expect(ctl.getSnapshot().notice).toContain('save "a" — the server said not found');
+  expect(ctl.getSnapshot().pending).toBe(0);
+  await ctl.refresh();
+  expect(ctl.card(a)?.stackId).toBe(doing);
+  expect(ctl.getSnapshot().stacks.map(stack => stack.id)).toEqual([doing]);
+});
+
+it('never resends automatically when a late commit follows empty verification', async () => {
   const { ctl, deck, server, a } = await setup();
   const post = jest.spyOn(deck, 'createComment').mockRejectedValueOnce(new OfflineError());
   const add = { kind: 'add', message: 'once' } as const;
   expect(await ctl.writeComment(a, add)).toBe(false);
   server.addComment(a, { message: add.message });
-  expect(await ctl.writeComment(a, add)).toBe(true);
-  expect(post).toHaveBeenCalledTimes(1);
+  await ctl.flush();
   expect(await ctl.listComments(a)).toHaveLength(1);
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(await ctl.writeComment(a, add)).toBe(true);
+  expect(post).toHaveBeenCalledTimes(2);
 });
