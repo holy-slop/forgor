@@ -2,7 +2,7 @@ import { Button, ContextMenu, HStack, ProgressView, Spacer, Text, TextField, typ
 import {
   accessibilityLabel, buttonStyle, disabled, font, padding, textFieldStyle, textInputAutocapitalization, textSelection,
 } from '@expo/ui/swift-ui/modifiers';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { errorText } from '../../data/errorText';
 import type { CommentChange, DeckBoardController, DeckComment } from '../../data/deck';
@@ -14,8 +14,11 @@ export function useDiscussion(controller: DeckBoardController, id: number, notif
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const sending = useSyncExternalStore(controller.subscribe, () => controller.sendingComment(id));
-  const onClear = useCallback((clear: (submitted: string) => void) =>
-    controller.onCommentClear(id, clear), [controller, id]);
+  const draft = useMemo(() => ({
+    read: () => controller.commentDraft(id),
+    write: (value: string) => controller.setCommentDraft(id, value),
+    subscribe: (changed: () => void) => controller.onCommentDraft(id, changed),
+  }), [controller, id]);
   const writing = useRef(false);
   const request = useRef(0);
 
@@ -51,7 +54,7 @@ export function useDiscussion(controller: DeckBoardController, id: number, notif
       setBusy(false);
     }
   }
-  return { comments, failed, reload, busy: busy || sending, send, onClear };
+  return { comments, failed, reload, busy: busy || sending, send, draft };
 }
 
 type Discussion = ReturnType<typeof useDiscussion>;
@@ -62,38 +65,63 @@ type FieldProps = {
 
 export function CommentField(props: FieldProps) {
   const [revision, setRevision] = useState(0);
-  return <NativeCommentField key={revision} {...props} initial={revision ? '' : props.initial}
-    clear={() => setRevision(previous => previous + 1)} />;
+  const replace = useCallback(() => setRevision(previous => previous + 1), []);
+  return <NativeCommentField key={revision} {...props} replace={replace} />;
 }
 
-function NativeCommentField({ discussion, editing, close, initial = '', onDraft, clear }: FieldProps & { clear: () => void }) {
+function NativeCommentField({ discussion, editing, close, initial = '', onDraft, replace }: FieldProps & { replace: () => void }) {
   const field = useRef<TextFieldRef>(null);
-  const text = useNativeState(editing?.message ?? initial);
-  const [empty, setEmpty] = useState(!editing && !initial.trim());
-  const { onClear } = discussion;
+  const draft = editing ? undefined : discussion.draft;
+  const seed = editing?.message ?? draft?.read() ?? initial;
+  const text = useNativeState(seed);
+  const [empty, setEmpty] = useState(!editing && !seed.trim());
+  const observed = useRef(seed);
+  const mounted = useRef(false);
+  const lastEvent = useRef(seed);
+  const awaitingEvent = useRef<string | null>(null);
+
+  // The event payload can lag behind native typing. Sample the live binding
+  // before accepting an external revision, on Send and at the commit boundary.
+  const capture = useCallback(() => {
+    const live = text.value;
+    if (draft && live !== observed.current) {
+      observed.current = live;
+      draft.write(live);
+    }
+    return live;
+  }, [draft, text]);
+
   useLayoutEffect(() => {
-    if (editing) return;
-    return onClear(submitted => {
-      // A native edit can precede its JS event. Never enqueue an asynchronous
-      // write into the live field, even when it still matches at this instant.
-      const live = text.value;
-      if (live === submitted) clear();
-      else {
-        setEmpty(!live.trim());
-        onDraft?.(live);
-      }
-    });
-  }, [clear, editing, onClear, onDraft, text]);
+    if (!draft) return;
+    mounted.current = true;
+    function reconcile() {
+      const live = capture();
+      if (live !== draft?.read()) replace();
+      else setEmpty(!live.trim());
+    }
+    const stop = draft.subscribe(reconcile);
+    // The outgoing field may have saved an edit after this render began.
+    reconcile();
+    return () => {
+      mounted.current = false;
+      stop();
+      capture();
+    };
+  }, [capture, draft, replace]);
 
   async function submit() {
     if (discussion.busy) return;
-    const message = text.value.trim();
+    if (draft && !mounted.current) return;
+    const live = capture();
+    if (draft && live !== draft.read()) return;
+    const message = live.trim();
     if (!message) return;
     // Dismissal can remove the native field before blur completes.
     void field.current?.blur().catch(() => {});
     if (editing) {
       if (message === editing.message || await discussion.send({ kind: 'edit', id: editing.id, message })) close?.();
     } else {
+      awaitingEvent.current = lastEvent.current === live ? null : live;
       await discussion.send({ kind: 'add', message });
     }
   }
@@ -105,7 +133,25 @@ function NativeCommentField({ discussion, editing, close, initial = '', onDraft,
         placeholder="Add a comment" axis="vertical" autoFocus={!!editing}
         modifiers={[textFieldStyle('roundedBorder'), textInputAutocapitalization('never'),
           accessibilityLabel(editing ? 'Edit comment' : 'Add a comment')]}
-        onTextChange={value => { setEmpty(!value.trim()); onDraft?.(value); }} />
+        onTextChange={value => {
+          if (draft) {
+            if (!mounted.current) return;
+            const previous = observed.current;
+            const live = capture();
+            // An intermediate event proves a delete/retype even if the live
+            // binding already reads the submitted string again. Exclude events
+            // still catching up to the value sampled by Send.
+            if (awaitingEvent.current !== null) {
+              if (value === awaitingEvent.current || live !== awaitingEvent.current) awaitingEvent.current = null;
+            } else if (value !== lastEvent.current && live === previous && live === draft.read()) {
+              draft.write(live);
+            }
+            lastEvent.current = value;
+          } else {
+            setEmpty(!value.trim());
+            onDraft?.(value);
+          }
+        }} />
       {editing ? <Button testID="cancel-comment" label="Cancel" onPress={close}
         modifiers={[accessibilityLabel('Cancel comment edit')]} /> : null}
       {!editing && discussion.busy ? <ProgressView modifiers={[accessibilityLabel('Saving comment')]} /> : null}

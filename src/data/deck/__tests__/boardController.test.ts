@@ -592,6 +592,8 @@ describe('card discussion', () => {
     const add = { kind: 'add', message: 'one' } as const;
     const clear = jest.fn();
     ctl.onCommentClear(temp, clear);
+    const revisions: string[] = [];
+    const stop = ctl.onCommentDraft(temp, () => revisions.push(ctl.commentDraft(temp)));
     const sent = ctl.writeComment(temp, add);
     await posting;
     const reopened = ctl.resolveId(temp);
@@ -609,6 +611,8 @@ describe('card discussion', () => {
     expect(await sent).toBe(true);
     expect(ctl.sendingComment(temp)).toBe(false);
     expect(ctl.commentDraft(temp)).toBe(next ?? '');
+    stop();
+    expect(revisions).toEqual(next === undefined ? [''] : ['', next]);
     expect(clear.mock.calls).toEqual(next === undefined ? [['one']] : []);
     expect(await ctl.listComments(reopened)).toHaveLength(1);
   });

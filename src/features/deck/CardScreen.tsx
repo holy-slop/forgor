@@ -137,7 +137,7 @@ export function CardScreen({ controller, id, close, openDescription }: {
             </Section>
             <Section><Comments discussion={discussion} /></Section>
           </List>
-          <CommentField key={id} discussion={discussion} initial={draft} onDraft={value => controller.setCommentDraft(id, value)} />
+          <CommentField key={id} discussion={discussion} />
         </VStack>
         {alert}
         <Alert title={(confirm ?? 'Remove') + ' card?'} isPresented={!!confirm}

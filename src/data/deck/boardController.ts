@@ -201,6 +201,16 @@ export class DeckBoardController {
   // Object identity distinguishes edits even when the user retypes the same text.
   private readonly commentDrafts = new Map<number, { text: string; sending: boolean }>();
 
+  private readonly draftListeners = new Set<(id: number) => void>();
+
+  onCommentDraft(cardId: number, changed: () => void) {
+    const listener = (id: number) => {
+      if (this.resolveId(cardId) === id) changed();
+    };
+    this.draftListeners.add(listener);
+    return () => { this.draftListeners.delete(listener); };
+  }
+
   private readonly commentClears = new Set<(id: number, submitted: string) => void>();
 
   onCommentClear(cardId: number, clear: (submitted: string) => void) {
@@ -224,6 +234,7 @@ export class DeckBoardController {
     const sending = this.sendingComment(id);
     if (text || sending) this.commentDrafts.set(id, { text, sending });
     else this.commentDrafts.delete(id);
+    for (const listener of this.draftListeners) listener(id);
   }
 
   private confirmed: BoardState;
@@ -805,6 +816,7 @@ export class DeckBoardController {
       const current = this.commentDrafts.get(id);
       if (confirmed && current === submitted && current.text.trim() === change.message) {
         this.commentDrafts.delete(id);
+        for (const listener of this.draftListeners) listener(id);
         for (const clear of this.commentClears) clear(id, submitted.text);
       } else if (!current?.text) {
         this.commentDrafts.delete(id);
