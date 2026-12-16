@@ -253,9 +253,11 @@ function applyFields(
   base: Task,
   next: Task,
   now: Date,
-): ChangedField[] {
+): { changed: ChangedField[]; next: Task } {
   const changed: ChangedField[] = [];
 
+  // The single write boundary for DUE/DTSTART value types and the RRULE UNTIL that follows them:
+  // the caller serialises the rule from the returned task, never from its own copy.
   next = normalizeDates(base, next, now.toISOString());
   if (base.start !== next.start) {
     setTime(todo, 'dtstart', next.start);
@@ -271,8 +273,14 @@ function applyFields(
   }
   const raw = ruleValue(next);
   if (ruleValue(base) !== raw) {
-    todo.removeAllProperties('rrule');
-    if (raw) todo.addPropertyWithValue('rrule', ICAL.Recur.fromString(raw));
+    const prop = todo.getFirstProperty('rrule');
+    if (prop && raw) {
+      prop.setValue(ICAL.Recur.fromString(raw)); // keeps the property's own parameters
+      todo.getAllProperties('rrule').slice(1).forEach(extra => todo.removeProperty(extra));
+    } else {
+      todo.removeAllProperties('rrule');
+      if (raw) todo.addPropertyWithValue('rrule', ICAL.Recur.fromString(raw));
+    }
     changed.push('RRULE');
   }
   if (base.title !== next.title) {
@@ -327,7 +335,7 @@ function applyFields(
     todo.updatePropertyWithValue('last-modified', stamp);
     todo.updatePropertyWithValue('dtstamp', stamp);
   }
-  return changed;
+  return { changed, next };
 }
 
 /**
@@ -344,8 +352,8 @@ export function updateTodoIcs(
   const vcal = parseCalendar(ics);
   const todo = masterTodo(vcal);
   if (!todo) throw new Error('updateTodoIcs: resource has no VTODO');
-  const changed = applyFields(todo, base, next, now);
-  return { ics: changed.length > 0 ? serialize(vcal, ruleValue(next)) : ics, changed };
+  const { changed, next: written } = applyFields(todo, base, next, now);
+  return { ics: changed.length > 0 ? serialize(vcal, ruleValue(written)) : ics, changed };
 }
 
 /** A new resource for `task`. Writes X-APPLE-SORT-ORDER, because the model placed it by sortOrder. */
@@ -365,6 +373,6 @@ export function createTodoIcs(task: Task, now: Date = new Date()): string {
     completed: false,
     sortOrder: Number.NaN, // never equal: always written
   };
-  applyFields(todo, empty, task, now);
-  return serialize(vcal, ruleValue(task));
+  const { next } = applyFields(todo, empty, task, now);
+  return serialize(vcal, ruleValue(next));
 }

@@ -101,6 +101,35 @@ describe('DUE/DTSTART value-type parity', () => {
       expect(advance(parseTodo(out)!.task)?.due).toBe('2026-07-05');
     });
 
+    it('a direct codec call (no bulkEdit/applyDraft) also writes the retargeted UNTIL', () => {
+      const ics = withRule({ start: '2026-06-05' }, 'FREQ=MONTHLY;BYMONTHDAY=5;UNTIL=20270705');
+      const parsed = parseTodo(ics)!.task;
+      const out = updateTodoIcs(ics, parsed, { ...parsed, due: '2026-06-05T12:00:00.000Z' }, NOW).ics;
+      expect(rule(out)).toBe('RRULE:FREQ=MONTHLY;BYMONTHDAY=5;UNTIL=20270706T035959Z');
+      const back = withRule({ start: '2026-06-05T12:00:00.000Z' }, 'FREQ=MONTHLY;BYMONTHDAY=5;UNTIL=20270706T035959Z');
+      const p2 = parseTodo(back)!.task;
+      expect(rule(updateTodoIcs(back, p2, { ...p2, due: '2026-06-05' }, NOW).ics))
+        .toBe('RRULE:FREQ=MONTHLY;BYMONTHDAY=5;UNTIL=20270705');
+    });
+
+    it('only the UNTIL value changes: unknown parts, their order, INTERVAL=1 and RRULE parameters survive', () => {
+      const raw = 'FREQ=MONTHLY;X-FOO=1;INTERVAL=1;BYMONTHDAY=5;UNTIL=20270705;WKST=SU;X-BAR=a,b';
+      const ics = createTodoIcs(base({ start: '2026-06-05' }), NOW)
+        .replace(/^END:VTODO/m, `RRULE;X-CLIENT=keep:${raw}\r\nEND:VTODO`);
+      const parsed = parseTodo(ics)!.task;
+      const out = updateTodoIcs(ics, parsed, { ...parsed, due: '2026-06-05T12:00:00.000Z' }, NOW).ics;
+      expect(out.replace(/\r?\n[ \t]/g, '')).toContain(
+        'RRULE;X-CLIENT=keep:FREQ=MONTHLY;X-FOO=1;INTERVAL=1;BYMONTHDAY=5;UNTIL=20270706T035959Z;WKST=SU;X-BAR=a,b');
+    });
+
+    it('a floating timed UNTIL is retargeted to a DATE on its own day', () => {
+      const ics = createTodoIcs(base({ start: '2026-06-05T12:00:00.000Z' }), NOW)
+        .replace(/^END:VTODO/m, 'RRULE:FREQ=MONTHLY;BYMONTHDAY=5;UNTIL=20270705T090000\r\nEND:VTODO');
+      const parsed = parseTodo(ics)!.task;
+      const out = updateTodoIcs(ics, parsed, { ...parsed, due: '2026-06-05' }, NOW).ics;
+      expect(rule(out)).toBe('RRULE:FREQ=MONTHLY;BYMONTHDAY=5;UNTIL=20270705');
+    });
+
     it('a rule without UNTIL, and a conversion that keeps the anchor type, are left alone', () => {
       const plain = base({ start: '2026-06-05', recurrence: { kind: 'custom', raw: 'FREQ=MONTHLY;BYMONTHDAY=5' } });
       const out = normalizeDates(plain, { ...plain, due: '2026-06-07T12:00:00.000Z' }, NOW.toISOString());

@@ -77,12 +77,13 @@ function localDay(d: Date) {
  * rule part. A stale form would end the series one occurrence early or late (RFC 5545 asks UNTIL to match DTSTART).
  */
 function retargetUntil(r: Recurrence | undefined, toAllDay: boolean): Recurrence | undefined {
-  const match = r?.raw && /(^|;)UNTIL=(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})Z)?(?=;|$)/i.exec(r.raw);
+  const match = r?.raw && /(^|;)UNTIL=(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?(?=;|$)/i.exec(r.raw);
   if (!r || !match) return r;
-  const [text, lead, year, month, day, hour, minute, second] = match;
+  const [text, lead, year, month, day, hour, minute, second, utc] = match;
   if (!!hour === !toAllDay) return r;
   let end = `${year}-${month}-${day}`;
-  if (hour) end = localDay(new Date(`${end}T${hour}:${minute}:${second}Z`));
+  // A floating UNTIL is already a local wall time; only a UTC one needs converting to the local day.
+  if (utc) end = localDay(new Date(`${end}T${hour}:${minute}:${second}Z`));
   const until = toAllDay ? end.replace(/-/g, '')
     : ICAL.Time.fromJSDate(new Date(end + 'T23:59:59'), true).toICALString();
   return { ...r, raw: r.raw!.replace(text, `${lead}UNTIL=${until}`) };
