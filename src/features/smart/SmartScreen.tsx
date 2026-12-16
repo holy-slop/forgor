@@ -1,0 +1,366 @@
+import {
+  Alert,
+  BottomSheet,
+  Button,
+  List,
+  Menu,
+  Text,
+  Toolbar,
+  ToolbarItem,
+  ZStack,
+} from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel,
+  disabled,
+  listStyle,
+  navigationTitle,
+  refreshable,
+  scrollDismissesKeyboard,
+  toolbarTitleDisplayMode,
+} from '@expo/ui/swift-ui/modifiers';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { localDayOf, tagIndex } from '../../model';
+import type { DueItem } from '../../data/dueItems';
+import type { SmartListDefinition } from '../../data/local';
+import { AddBubble } from '../../ui/components/AddBubble';
+import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
+import { NoticeAlert } from '../../ui/components/NoticeAlert';
+import { LoadingState, ErrorBanner } from '../../ui/components/States';
+import { DEFAULT_LIST_COLOR } from '../../ui/theme';
+import type { HomeServices } from '../home/useHome';
+import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
+import { bulkEdit, clearIds } from '../tasks/listLogic';
+import { ages } from '../tasks/TaskListToolbar';
+import { defaultList } from './logic';
+import { sectionsFor, type Section } from './sections';
+import { Results } from './Results';
+import { SmartEditor } from './SmartEditor';
+import { useSmartRows } from './useSmartRows';
+
+function actionGuard() {
+  let pending = false;
+  return {
+    begin() {
+      if (pending) return false;
+      pending = true;
+      return true;
+    },
+    end() {
+      pending = false;
+    },
+  };
+}
+
+export function SmartScreen({
+  services,
+  route,
+  active,
+  close,
+  card,
+}: {
+  services: HomeServices;
+  route: string;
+  active: boolean;
+  close: () => void;
+  card: (item: DueItem, done: boolean) => Promise<void>;
+}) {
+  const { store, meta } = services;
+  const account = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const [now, setNow] = useState(() => new Date());
+  const [definition, setDefinition] = useState<SmartListDefinition>();
+  const [show, setShow] = useState(false);
+  const [details, setDetails] = useState<DetailsTarget | null>(null);
+  const [editor, setEditor] = useState(false);
+  const [confirm, setConfirm] = useState<number | 'delete'>();
+  const [error, setError] = useState<string>();
+  const [dismissed, setDismissed] = useState<string>();
+  const [tags, setTags] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [guard] = useState(actionGuard);
+  const { titleInBar, onHeadingGeometry } = useTitleInBar();
+  const key = route.slice(route.indexOf(':') + 1);
+  const tag = route.startsWith('tag:');
+  const custom = route.startsWith('custom:');
+  const all = route === 'smart:All';
+  const completed = route === 'smart:Completed';
+  const today = route === 'smart:Today';
+  const scheduled = route === 'smart:Scheduled';
+  const title =
+    definition?.name ?? (custom ? 'Smart List' : tag ? [key, ...tags].map((t) => '#' + t).join(' ') : key);
+  const url = defaultList(account.lists);
+  const accent =
+    definition?.color ??
+    (scheduled ? '#FF3B30' : completed ? '#8E8E93' : all ? '#48484A' : DEFAULT_LIST_COLOR);
+  const results = useSmartRows(store, sectionsFor(route, account, now, show, definition?.filter, tags));
+  const locked = account.moving || !!details || editor || busy || !active;
+  const notice = account.lists.map((l) => store.controllerFor(l.url)).find((c) => c.getSnapshot().notice);
+  useEffect(() => {
+    if (!custom) return;
+    let current = true;
+    meta
+      .getSmartLists()
+      .then((lists) => {
+        if (!current) return;
+        const item = lists.find((l) => l.id === key);
+        if (item) setDefinition(item);
+        else close();
+      })
+      .catch(() => setError('Could not load this Smart List.'));
+    return () => {
+      current = false;
+    };
+  }, [custom, meta, key, close]);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setNow(new Date()), 60000);
+    return () => clearInterval(timer);
+  }, [active]);
+  async function refresh() {
+    if (!(await results.finish())) return;
+    setDismissed(undefined);
+    await store.flush();
+    await store.refresh({ full: true });
+    setNow(new Date());
+  }
+  async function run(action: () => Promise<void>) {
+    if (locked || !guard.begin()) return;
+    try {
+      if (!(await results.finish())) return;
+      setBusy(true);
+      await action();
+    } catch {
+      setError('Could not finish this action. Refresh and try again.');
+    } finally {
+      guard.end();
+      setBusy(false);
+    }
+  }
+  async function remove() {
+    const choice = confirm;
+    setConfirm(undefined);
+    if (choice === undefined) return;
+    await run(async () => {
+      if (choice === 'delete') {
+        const lists = await meta.getSmartLists();
+        await meta.setSmartLists(lists.filter((l) => l.id !== key));
+        close();
+        return;
+      }
+      const timestamp = new Date();
+      const writable = store
+        .getSnapshot()
+        .lists.map((l) => store.controllerFor(l.url))
+        .filter((c) => !c.getSnapshot().readOnly);
+      if (writable.some((c) => c.getSnapshot().reserved || c.getSnapshot().refusedEdit)) {
+        setError('Resolve unsaved edits before clearing reminders.');
+        return;
+      }
+      for (const controller of writable) {
+        const snap = controller.getSnapshot();
+        const ids = clearIds(snap.ui.tasks, choice, timestamp);
+        if (
+          ids.length &&
+          !store.dispatch(controller.listUrl, {
+            type: 'setTasks',
+            tasks: bulkEdit(snap.ui.tasks, ids, 'delete', timestamp),
+          })
+        )
+          throw new Error();
+      }
+    });
+  }
+  function add(section: Section) {
+    const target = section.listUrl ?? url;
+    if (!locked && target) results.add(target, section);
+  }
+  const message =
+    account.error ||
+    Object.values(account.listErrors)[0] ||
+    (today || scheduled ? account.dueItemsError : undefined);
+  const clear = show ? 'Hide Completed' : 'Show Completed';
+  const day = localDayOf(now);
+  const destructive = confirm === 'delete' ? 'Delete Smart List' : 'Clear Completed';
+  return (
+    <Toolbar modifiers={[navigationTitle(titleInBar ? title : ''), toolbarTitleDisplayMode('inline')]}>
+      {all || completed || definition || tag ? (
+        <Toolbar.Content>
+          <ToolbarItem placement="topBarTrailing">
+            <Menu
+              label="More"
+              systemImage="ellipsis"
+              testID="more-menu"
+              modifiers={[accessibilityLabel('More'), disabled(locked)]}
+            >
+              {tag
+                ? [...new Set([...tags, ...tagIndex(account.tasks).map((t) => t.tag)])]
+                    .filter((t) => t.toLowerCase() !== key.toLowerCase())
+                    .map((t, i) => {
+                      const selected = tags.includes(t);
+                      return (
+                        <Button
+                          key={t}
+                          testID={'also-tag-' + i}
+                          label={(selected ? '✓ ' : '') + '#' + t}
+                          modifiers={[accessibilityLabel((selected ? 'Remove tag ' : 'Also match tag ') + t)]}
+                          onPress={() =>
+                            void run(async () =>
+                              setTags(selected ? tags.filter((v) => v !== t) : [...tags, t]),
+                            )
+                          }
+                        />
+                      );
+                    })
+                : null}
+              {all ? (
+                <Button
+                  label={clear}
+                  testID="smart-show"
+                  modifiers={[accessibilityLabel(clear)]}
+                  onPress={() => void run(async () => setShow(!show))}
+                />
+              ) : null}
+              {completed ? (
+                <Menu
+                  label="Clear…"
+                  testID="clear-completed"
+                  modifiers={[accessibilityLabel('Clear completed reminders')]}
+                >
+                  {ages.map((label, i) => (
+                    <Button
+                      key={label}
+                      label={label}
+                      role="destructive"
+                      testID={'clear-' + i}
+                      modifiers={[accessibilityLabel(label)]}
+                      onPress={() => void run(async () => setConfirm([0, 1, 6, 12][i]))}
+                    />
+                  ))}
+                </Menu>
+              ) : null}
+              {definition ? (
+                <Button
+                  label="Edit Smart List"
+                  testID="smart-edit"
+                  modifiers={[accessibilityLabel('Edit Smart List')]}
+                  onPress={() => void run(async () => setEditor(true))}
+                />
+              ) : null}
+              {definition ? (
+                <Button
+                  label="Delete Smart List"
+                  role="destructive"
+                  testID="smart-delete"
+                  modifiers={[accessibilityLabel('Delete Smart List')]}
+                  onPress={() => void run(async () => setConfirm('delete'))}
+                />
+              ) : null}
+            </Menu>
+          </ToolbarItem>
+        </Toolbar.Content>
+      ) : null}
+      <ZStack alignment="bottomTrailing">
+        {results.bindings}
+        <List
+          modifiers={[
+            listStyle('plain'),
+            scrollDismissesKeyboard('interactively'),
+            disabled(locked),
+            refreshable(refresh),
+          ]}
+        >
+          <ListHeading title={title} color={accent} onGeometry={onHeadingGeometry} />
+          {message && message !== dismissed ? (
+            <ErrorBanner message={message} onRetry={refresh} onDismiss={() => setDismissed(message)} />
+          ) : null}
+          {account.loading || busy ? <LoadingState /> : null}
+          <Results
+            results={results}
+            services={services}
+            details={setDetails}
+            card={(item, done) => void run(() => card(item, done))}
+            add={(all || scheduled) && url ? add : undefined}
+          />
+        </List>
+        {!locked && url && (today || scheduled || all) ? (
+          <AddBubble
+            testID="smart-add"
+            color={accent}
+            label="New Reminder"
+            onPress={() =>
+              add(
+                all
+                  ? { id: url, listUrl: url, items: [] }
+                  : today
+                    ? { id: 'allDay', day, title: 'All-Day', items: [] }
+                    : { id: day, day, title: 'Today', items: [] },
+              )
+            }
+          />
+        ) : null}
+        <Alert
+          title={destructive + '?'}
+          isPresented={confirm !== undefined}
+          onIsPresentedChange={(shown) => {
+            if (!shown) setConfirm(undefined);
+          }}
+        >
+          <Alert.Trigger>
+            <Text>{''}</Text>
+          </Alert.Trigger>
+          <Alert.Message>
+            <Text>
+              {confirm === 'delete'
+                ? 'Your reminders will stay in their lists.'
+                : 'Permanently delete completed reminders in writable lists · ' +
+                  ages[[0, 1, 6, 12].indexOf(Number(confirm))]}
+            </Text>
+          </Alert.Message>
+          <Alert.Actions>
+            <Button
+              label="Cancel"
+              role="cancel"
+              testID="smart-cancel"
+              modifiers={[accessibilityLabel('Cancel')]}
+              onPress={() => setConfirm(undefined)}
+            />
+            <Button
+              label={destructive}
+              role="destructive"
+              testID="smart-confirm"
+              modifiers={[accessibilityLabel(destructive)]}
+              onPress={() => void remove()}
+            />
+          </Alert.Actions>
+        </Alert>
+        <NoticeAlert
+          title="Reminders"
+          message={details ? undefined : (error ?? notice?.getSnapshot().notice ?? account.notice)}
+          onDismiss={() => {
+            if (error) setError(undefined);
+            else if (notice) notice.clearNotice();
+            else store.clearNotice();
+          }}
+        />
+        <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} />
+        <BottomSheet
+          isPresented={editor}
+          onIsPresentedChange={(shown) => {
+            if (!shown) setEditor(false);
+          }}
+        >
+          {editor ? (
+            <SmartEditor
+              services={services}
+              item={definition}
+              close={() => setEditor(false)}
+              saved={(next) => {
+                setDefinition(next);
+                setEditor(false);
+              }}
+            />
+          ) : null}
+        </BottomSheet>
+      </ZStack>
+    </Toolbar>
+  );
+}

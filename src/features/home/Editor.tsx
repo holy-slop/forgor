@@ -50,16 +50,17 @@ export function ConfirmDelete({ kind, visible, setVisible, confirm, children }: 
   );
 }
 
-export function HomeEditor({ editor, lists, close, save, remove, blocked, retryCleanup, error }: {
+export function HomeEditor({ editor, lists, close, save, remove, blocked, retryCleanup, error, smart }: {
+  smart?: { name?: string; icon?: string; color?: string; filters: ReactNode };
   editor: Editor; lists: readonly TaskListInfo[]; close: () => void;
   save: (draft: Draft) => void; remove?: () => void; blocked: boolean; retryCleanup: boolean; error: string;
 }) {
   const { kind, item } = editor;
-  const initial = kind === 'List' ? item?.displayName : kind === 'Group' ? item?.name : item?.title;
+  const initial = smart ? smart.name : kind === 'List' ? item?.displayName : kind === 'Group' ? item?.name : item?.title;
   const [name, setName] = useState(initial ?? '');
   const field = useNativeState(initial ?? '');
-  const [icon, setIcon] = useState(kind === 'List' ? item?.icon || 'list.bullet' : 'rectangle.stack.fill');
-  const initialColor = kind === 'Group' ? undefined : item?.color;
+  const [icon, setIcon] = useState(smart ? smart.icon ?? 'list.bullet' : kind === 'List' ? item?.icon || 'list.bullet' : 'rectangle.stack.fill');
+  const initialColor = smart ? smart.color : kind === 'Group' ? undefined : item?.color;
   const [color, setColor] = useState(initialColor ? '#' + initialColor.replace(/^#/, '') : DEFAULT_LIST_COLOR);
   const [listUrls, setUrls] = useState(kind === 'Group' ? item?.listUrls ?? [] : []);
   const [confirm, setConfirm] = useState(false);
@@ -74,7 +75,8 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, retryC
       </VStack>
     );
   }
-  const title = (item ? 'Edit ' : 'New ') + kind;
+  const noun = smart ? 'Smart List' : kind;
+  const title = (item || smart?.name ? 'Edit ' : 'New ') + noun;
   return (
     <VStack spacing={0}>
       <HStack modifiers={[padding({ all: 16 })]}>
@@ -82,17 +84,18 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, retryC
         <Spacer />
         <Text modifiers={[font({ weight: 'bold' })]}>{title}</Text>
         <Spacer />
-        <Button label="Save" testID="editor-save" modifiers={[accessibilityLabel('Save ' + kind), disabled(!name.trim() || blocked)]}
+        <Button label="Save" testID="editor-save" modifiers={[accessibilityLabel('Save ' + noun), disabled(!name.trim() || blocked)]}
           onPress={() => save({ name: name.trim(), icon, color, listUrls })} />
       </HStack>
       <List modifiers={[buttonStyle('plain'), disabled(blocked)]}>
         <VStack spacing={12} modifiers={rowChrome(10)}>
           <Badge icon={kind === 'Group' ? 'folder.fill' : icon} color={color} size={72} glyphSize={40} />
-          <TextField text={field} onTextChange={setName} placeholder={kind + ' name'} testID="editor-name"
-            modifiers={[textInputAutocapitalization('never'), accessibilityLabel(kind + ' name'),
+          <TextField text={field} onTextChange={setName} placeholder={noun + ' name'} testID="editor-name"
+            modifiers={[textInputAutocapitalization('never'), accessibilityLabel(noun + ' name'),
               font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle(color)]} />
         </VStack>
         {error ? <Text modifiers={[...rowChrome(10), foregroundStyle('red')]}>{error}</Text> : null}
+        {smart?.filters}
         {kind === 'Group' ? lists.map((list, i) => {
           const checked = listUrls.includes(list.url);
           return (

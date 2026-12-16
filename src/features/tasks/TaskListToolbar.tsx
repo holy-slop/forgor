@@ -16,7 +16,7 @@ export function syncStatus(snap: ControllerSnapshot): string {
 }
 
 const sorts = { manual: 'Manual', due: 'Due Date', created: 'Creation Date', title: 'Title' } as const;
-const ages = ['All', 'Older than a Month', 'Older than 6 Months', 'Older than a Year'];
+export const ages = ['All', 'Older than a Month', 'Older than 6 Months', 'Older than a Year'];
 const buttons = [
   ['complete', 'Complete', 'checkmark.circle'],
   ['move', 'Move to List', 'folder'],

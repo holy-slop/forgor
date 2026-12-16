@@ -1,5 +1,5 @@
-import { Host, NavigationDestination, NavigationStack, Text, Toolbar, ZStack } from '@expo/ui/swift-ui';
-import { navigationTitle } from '@expo/ui/swift-ui/modifiers';
+import { Host, NavigationDestination, NavigationStack, ZStack } from '@expo/ui/swift-ui';
+import { SmartScreen } from './features/smart/SmartScreen';
 import { ExpiredSession } from './features/auth/ExpiredSession';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -133,6 +133,16 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   const [failures, setFailures] = useState<{ id: number; message: string }[]>([]);
   const failure = failures[0];
   const [controllers] = useState(() => new Map<number, DeckBoardController>());
+  // CardScreen saves its title on unmount. Wait for that controller before
+  // rebuilding the account's due feed when returning to Today or Scheduled.
+  const previousCardBoard = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const previous = previousCardBoard.current;
+    previousCardBoard.current = path[1]?.startsWith('card:') ? Number(path[1].split(':')[1]) : undefined;
+    if (previous !== undefined && path.length === 1 && path[0].startsWith('smart:')) {
+      void controllers.get(previous)?.flush().then(() => store.refreshDueItems());
+    }
+  }, [path, controllers, store]);
   const openCard = useCallback((board: number, card: number) => {
     setPath(current => [...current, `card:${board}:${card}`]);
   }, []);
@@ -143,6 +153,19 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     }
     setBoards(current => board ? current.map(b => b.id === id ? board : b) : current.filter(b => b.id !== id));
   }, [controllers]);
+
+  function boardController(board: DeckBoard) {
+    const id = board.id;
+    let controller = controllers.get(id);
+    if (!controller) {
+      controller = new DeckBoardController(deck, board, {
+        onBoardCommit: saved => updateHome(id, saved),
+        onWriteFailure: message => setFailures(queue => [...queue, { id: (queue.at(-1)?.id ?? 0) + 1, message }]),
+      });
+      controllers.set(id, controller);
+    }
+    return controller;
+  }
 
   const destination = (value: string) => {
     if (value.startsWith('tasks:')) {
@@ -162,14 +185,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
       const id = Number(value.slice(5));
       const board = boards.find(b => b.id === id);
       if (!board) return null;
-      let controller = controllers.get(id);
-      if (!controller) {
-        controller = new DeckBoardController(deck, board, {
-          onBoardCommit: saved => updateHome(id, saved),
-          onWriteFailure: message => setFailures(queue => [...queue, { id: (queue.at(-1)?.id ?? 0) + 1, message }]),
-        });
-        controllers.set(id, controller);
-      }
+      const controller = boardController(board);
       return <DeckBoardScreen controller={controller} meta={services.meta} onOpen={openCard} active={path.at(-1) === value} />;
     }
     if (value === 'description') return description.editor;
@@ -179,15 +195,23 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
       return controller ? <CardScreen openDescription={description.open} controller={controller} id={Number(id)}
         close={() => setPath(current => current.at(-1) === value ? current.slice(0, -1) : current)} /> : null;
     }
-    const key = value.slice(value.indexOf(':') + 1);
-    const title = value.startsWith('search:') ? 'Search results'
-      : value.startsWith('tag:') ? '#' + key
-      : value.startsWith('custom:') ? 'Smart List' : key;
-    return (
-      <Toolbar modifiers={[navigationTitle(title)]}>
-        <Text>{title} — coming soon</Text>
-      </Toolbar>
-    );
+    return <SmartScreen services={services} route={value} active={path.at(-1) === value}
+      close={() => setPath(current => current.at(-1) === value ? [] : current)}
+      card={async (item, done) => {
+        const board = boards.find(b => b.id === item.boardId);
+        if (!board) throw new Error();
+        const controller = boardController(board);
+        await controller.flush();
+        await controller.refresh();
+        if (!controller.card(item.cardId)) throw new Error();
+        if (done) {
+          controller.setDone(item.cardId, true);
+          await controller.flush();
+          await store.refreshDueItems();
+        } else {
+          setPath(current => current.at(-1) === value ? [...current, `card:${board.id}:${item.cardId}`] : current);
+        }
+      }} />;
   };
 
   return (

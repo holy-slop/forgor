@@ -7,7 +7,10 @@ import {
   font, foregroundStyle, frame, listRowBackground, listRowInsets, moveDisabled, navigationTitle,
   padding, refreshable, searchable, shapes, textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
-import { useEffect, useState } from 'react';
+import { SmartEditor } from '../smart/SmartEditor';
+import { SearchResults } from '../smart/Results';
+import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
+import { useState } from 'react';
 
 import type { DeckBoard } from '../../data/deck';
 import { EmptyState, ErrorBanner, LoadingState, OfflineBanner } from '../../ui/components/States';
@@ -97,16 +100,8 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
   const [dismissed, setDismissed] = useState('');
   const search = useNativeState('');
   const [query, setQuery] = useState('');
-  useEffect(() => {
-    if (!active || !query.trim()) return;
-    const timer = setTimeout(() => {
-      navigate('search:' + query);
-      setQuery('');
-      search.set('');
-    }, 650);
-    return () => clearTimeout(timer);
-  }, [active, navigate, query, search]);
-
+  const [creating, setCreating] = useState(false);
+  const [details, setDetails] = useState<DetailsTarget | null>(null);
   const message = error || snapshot.error || snapshot.dueItemsError || Object.values(snapshot.listErrors)[0];
   const retry = () => {
     setDismissed('');
@@ -135,16 +130,18 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
               <Button key={kind} label={'New ' + kind} testID={'new-' + kind.toLowerCase()}
                 modifiers={[accessibilityLabel('New ' + kind)]} onPress={() => open({ kind })} />
             ))}
+            <Button label="New Smart List" testID="new-smart" modifiers={[accessibilityLabel('New Smart List')]}
+              onPress={() => setCreating(true)} />
           </Menu>
         </ToolbarItem>
       </Toolbar.Content>
-      <BottomSheet isPresented={!!editor} onIsPresentedChange={shown => { if (!shown) setEditor(undefined); }}
+      <BottomSheet isPresented={!!editor || creating} onIsPresentedChange={shown => { if (!shown) { setEditor(undefined); setCreating(false); } }}
         anchor={
           <ConfirmDelete kind={deletion?.kind ?? 'List'} visible={!!deletion}
             setVisible={shown => { if (!shown) setDeletion(undefined); }}
             confirm={() => { if (deletion) void remove(deletion); setDeletion(undefined); }}>
             <List modifiers={[
-              refreshable(retry), environment('editMode', editing ? 'active' : 'inactive'),
+              refreshable(retry), environment('editMode', editing && !query.trim() ? 'active' : 'inactive'),
               textInputAutocapitalization('never'),
               searchable(search, { placement: 'navigationBarDrawer', prompt: 'Search', onChange: setQuery }),
             ]}>
@@ -157,6 +154,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
                 <ErrorBanner testID="move-notice" message={snapshot.notice} onRetry={retry}
                   onDismiss={() => services.store.clearNotice()} />
               ) : null}
+              {query.trim() ? <SearchResults key={query} query={query} services={services} details={setDetails} /> : <>
               <Tiles counts={home.counts} navigate={navigate} />
               <Section header={<Heading>My Lists</Heading>}>
                 {!busy && !message && !home.rows.length && !home.smart.length ? (
@@ -225,16 +223,19 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
                 <Button label={signOutLabel} role="destructive" onPress={onSignOut} testID="sign-out"
                   modifiers={[...rowChrome(10), accessibilityLabel(signOutLabel)]} />
               </Section>
+              </>}
             </List>
           </ConfirmDelete>
         }>
-        {editor ? (
+        {creating ? <SmartEditor services={services} close={() => setCreating(false)}
+          saved={() => { setCreating(false); void refresh(); }} /> : editor ? (
           <HomeEditor editor={editor} lists={calendars} blocked={blocked}
             retryCleanup={!busy && editor.kind === 'List' && !!pendingUrl && editor.item?.url === pendingUrl} error={error}
             close={() => setEditor(undefined)} save={draft => void save(editor, draft).then(finish)}
             remove={() => void remove(editor).then(finish)} />
         ) : null}
       </BottomSheet>
+      <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} />
     </Toolbar>
   );
 }
