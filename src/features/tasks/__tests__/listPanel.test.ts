@@ -44,3 +44,27 @@ test('bulk Date starts disabled and a stale Done press cannot submit', () => {
   expect(apply).not.toHaveBeenCalled();
   expect(control(panel, 'clear-due')).toBeDefined();
 });
+
+function renderPanel(ids: string[], kind: 'delete' | 'move', message?: string) {
+  return ListPanel({
+    panel: { kind },
+    ids,
+    batch: kind === 'move' ? { to: 'target', items: [{ uid: 'a', status: 'Moved' }], message } : undefined,
+    controller: { getSnapshot: () => ({ ui: { tasks: {} } }) },
+    services: { store: { getSnapshot: () => ({ lists: [] }) } },
+  } as unknown as Parameters<typeof ListPanel>[0]);
+}
+
+test('delete confirmation matches the number of reminders', () => {
+  expect(JSON.stringify(renderPanel(['a'], 'delete'))).toContain('Permanently delete 1 reminder and its subtasks?');
+  expect(JSON.stringify(renderPanel(['a', 'b'], 'delete'))).toContain('Permanently delete 2 reminders and their subtasks?');
+});
+
+test('completed moves offer only Done, but interrupted moves retain Cancel and Retry', () => {
+  const result = renderPanel(['a'], 'move');
+  expect(control(result, 'panel-cancel')).toBeUndefined();
+  expect(control(result, 'panel-done').label).toBe('Done');
+  const failed = renderPanel(['a'], 'move', 'Try again');
+  expect(control(failed, 'panel-cancel').label).toBe('Cancel');
+  expect(control(failed, 'panel-done').label).toBe('Retry');
+});

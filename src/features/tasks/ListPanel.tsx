@@ -87,7 +87,9 @@ export function ListPanel({
             ? 'Add Tags'
             : panel.kind === 'clear'
               ? 'Clear Completed'
-              : 'Delete Reminders';
+              : targets.length === 1 ? 'Delete Reminder' : 'Delete Reminders';
+  const reminderCount = targets.length === 1 ? '1 reminder' : `${targets.length} reminders`;
+  const subtasks = targets.length === 1 ? ' and its subtasks' : ' and their subtasks';
   const invalid =
     panel.kind === 'section'
       ? !name.trim()
@@ -109,7 +111,7 @@ export function ListPanel({
     setError('');
     try {
       await operation();
-      if (panel.kind === 'move' && !complete) return;
+      if (panel.kind === 'move') return;
       success.current = true;
       setPresented(false);
     } catch (e) {
@@ -123,7 +125,6 @@ export function ListPanel({
     if (panel.kind === 'section') saveSection(name.trim(), panel.section);
     else if (panel.kind === 'move') {
       if (!plan) return;
-      if (complete) return;
       await runMove(plan);
       return;
     } else if (destructive && controller.getSnapshot().ui.tasks !== snap.ui.tasks) {
@@ -181,12 +182,14 @@ export function ListPanel({
         ) : (
           <>
             <HStack modifiers={[padding({ all: 16 })]}>
-              <Button
-                label="Cancel"
-                testID="panel-cancel"
-                modifiers={[accessibilityLabel('Cancel'), disabled(locked)]}
-                onPress={close}
-              />
+              {!complete ? (
+                <Button
+                  label="Cancel"
+                  testID="panel-cancel"
+                  modifiers={[accessibilityLabel('Cancel'), disabled(locked)]}
+                  onPress={close}
+                />
+              ) : null}
               <Spacer />
               <Text modifiers={[font({ textStyle: 'headline' })]}>{title}</Text>
               <Spacer />
@@ -195,11 +198,12 @@ export function ListPanel({
                 role={destructive ? 'destructive' : undefined}
                 testID="panel-done"
                 modifiers={[
-                  accessibilityLabel(done + ' ' + title),
-                  disabled(locked || snap.readOnly || invalid),
+                  accessibilityLabel(complete ? done : done + ' ' + title),
+                  disabled(locked || (!complete && (snap.readOnly || invalid))),
                 ]}
                 onPress={() => {
-                  if (!invalid) void run(submit);
+                  if (complete) close();
+                  else if (!invalid) void run(submit);
                 }}
               />
             </HStack>
@@ -208,11 +212,7 @@ export function ListPanel({
               {destructive ? (
                 <Text>
                   {targets.length
-                    ? 'Permanently delete ' +
-                      targets.length +
-                      ' reminders' +
-                      (panel.kind === 'delete' ? ' and their subtasks' : '') +
-                      '?'
+                    ? `Permanently delete ${reminderCount}${panel.kind === 'delete' ? subtasks : ''}?`
                     : 'No eligible completed reminders.'}
                 </Text>
               ) : null}
