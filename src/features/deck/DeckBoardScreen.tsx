@@ -1,11 +1,11 @@
 import {
-  Button, HStack, Image, List, Menu, Picker, Section, Spacer, TabView, Text, Toolbar, ToolbarItem, VStack, ZStack,
+  Button, HStack, Image, List, Menu, Picker, Spacer, TabView, Text, Toolbar, ToolbarItem, VStack, ZStack,
 } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, disabled, buttonStyle, font, foregroundStyle, frame, lineLimit, listStyle, navigationTitle, padding,
+  accessibilityElement, accessibilityLabel, disabled, buttonStyle, font, foregroundStyle, frame, lineLimit, listStyle, navigationTitle, padding,
   pickerStyle, refreshable, tabViewStyle, tag, toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { DeckBoardController, DeckStack } from '../../data/deck';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
@@ -14,7 +14,7 @@ import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { EmptyState, ErrorBanner, LoadingState } from '../../ui/components/States';
 import { rowChrome, secondaryText } from '../../ui/theme';
-import { boardSelection, displayColor, loadSelection, rememberSelection } from './board';
+import { boardSelection, displayColor, loadSelection, pageDots, rememberSelection } from './board';
 import { BoardSheet, type Panel } from './BoardSheet';
 import { Cards, Column, type Actions } from './Cards';
 
@@ -27,13 +27,27 @@ interface BoardProps {
 
 type Show = (panel: Panel) => void;
 
-function Header({ stack, accent, show }: { stack: DeckStack; accent: string; show: Show }) {
+function PageDots({ count, current }: { count: number; current: number }) {
   return (
-    <HStack>
+    <HStack spacing={4} modifiers={[accessibilityElement('ignore'), accessibilityLabel(`Page ${current + 1} of ${count + 1}`)]}>
+      {pageDots(count, current).map(index => (
+        <Image key={index} systemName={index === current ? 'circle.fill' : 'circle'} size={7} />
+      ))}
+    </HStack>
+  );
+}
+
+function Header({ stack, accent, show, dots }: {
+  stack: DeckStack; accent: string; show: Show; dots?: React.ReactNode;
+}) {
+  const count = stack.cards.length;
+  return (
+    <HStack modifiers={dots ? [] : rowChrome(10)}>
       <Text modifiers={[font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle(accent), lineLimit(2)]}>
         {stack.title}
       </Text>
-      <Text modifiers={[secondaryText]}>{String(stack.cards.length)}</Text>
+      <Text modifiers={[secondaryText, accessibilityLabel(count + (count === 1 ? ' card' : ' cards'))]}>{String(count)}</Text>
+      {dots}
       <Spacer />
       <Menu label={<Image systemName="ellipsis.circle" size={22} color={accent} />} testID={`column-menu-${stack.id}`}
         modifiers={[buttonStyle('borderless'), accessibilityLabel('Column actions for ' + stack.title)]}>
@@ -72,6 +86,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   const view = prefs?.view ?? 'list';
   const selected = boardSelection(prefs?.currentStackId, stacks.map(s => s.id), id => controller.resolveId(id));
   const current = addPage ? undefined : stacks.find(s => s.id === selected);
+  const dots = <PageDots count={stacks.length} current={current ? stacks.indexOf(current) : stacks.length} />;
   const target = view === 'list' ? stacks[0] : current;
   const editing = entry === undefined ? undefined : stacks.find(s => s.id === controller.resolveId(entry));
 
@@ -152,16 +167,17 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
               <ListHeading title={board.title} color={accent} onGeometry={onHeadingGeometry} />
               {!stacks.length ? addColumn : null}
               {stacks.map(stack => (
-                <Section key={stackKey(stack)} header={<Header stack={stack} accent={accent} show={show} />}>
+                <Fragment key={stackKey(stack)}>
+                  <Header stack={stack} accent={accent} show={show} />
                   <Cards stack={stack} actions={actions} entry={editing === stack ? entry : undefined} close={closeEntry} />
-                </Section>
+                </Fragment>
               ))}
               <Text modifiers={[...rowChrome(10), frame({ height: 64 })]}>{' '}</Text>
             </List>
           ) : (
             <VStack spacing={0}>
               <HStack modifiers={[padding({ horizontal: 16, vertical: 6 })]}>
-                {current ? <Header stack={current} accent={accent} show={show} /> : <Spacer />}
+                {current ? <Header stack={current} accent={accent} show={show} dots={dots} /> : <><Spacer />{dots}<Spacer /></>}
                 <Menu label="Jump" systemImage="rectangle.stack" testID="jump-menu"
                   modifiers={[accessibilityLabel('Jump to column')]}>
                   {stacks.map(s => (

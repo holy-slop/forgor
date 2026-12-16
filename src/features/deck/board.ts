@@ -103,3 +103,10 @@ export function entryRows(controller: DeckBoardController, cards: DeckCard[], re
 
   return rows;
 }
+
+// A final page creates a column. Keep the indicator compact beside the menus.
+export function pageDots(stackCount: number, current: number) {
+  const count = Math.min(stackCount + 1, 5);
+  const start = Math.max(0, Math.min(current - 2, stackCount + 1 - count));
+  return Array.from({ length: count }, (_, index) => start + index);
+}

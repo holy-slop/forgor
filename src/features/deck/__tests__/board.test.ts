@@ -2,7 +2,7 @@ import { DeckBoardController } from '../../../data/deck';
 import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import {
-  badgeInk, boardSelection, dropIndex, dueBoundary, dueChip, entryRows, entryStillVisible, insertCard,
+  pageDots, badgeInk, boardSelection, dropIndex, dueBoundary, dueChip, entryRows, entryStillVisible, insertCard,
   loadSelection, preview, rememberSelection, saveSelection,
 } from '../board';
 
@@ -155,4 +155,11 @@ test.each(['move', 'delete'])('inline entry releases Add on remote card %s', asy
   await ctl.refresh();
   expect(rows()).not.toContain(field);
   expect(entryStillVisible(ctl, stack.id, field)).toBe(false);
+});
+
+test('page dots include Add Column and keep the active page visible on wide boards', () => {
+  expect(pageDots(2, 1)).toEqual([0, 1, 2]);
+  expect(pageDots(12, 0)).toEqual([0, 1, 2, 3, 4]);
+  expect(pageDots(12, 6)).toEqual([4, 5, 6, 7, 8]);
+  expect(pageDots(12, 12)).toEqual([8, 9, 10, 11, 12]);
 });
