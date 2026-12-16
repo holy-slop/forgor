@@ -6,6 +6,7 @@
     "@expo/metro-runtime": "~58.0.19",
     "@expo/ui": "~58.1.2",
     "@tiptap/core": "3.35.2",
+    "@tiptap/extension-code-block": "3.35.2",
     "@tiptap/extension-image": "3.35.2",
     "@tiptap/extension-link": "3.35.2",
     "@tiptap/extension-list": "3.35.2",
