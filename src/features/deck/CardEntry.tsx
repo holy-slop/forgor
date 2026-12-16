@@ -1,6 +1,6 @@
 import { Button, HStack, Image, List } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, tint } from '@expo/ui/swift-ui/modifiers';
-import { type ReactElement, useEffect, useRef, useState } from 'react';
+import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react';
 
 import type { DeckBoardController, DeckCard, DeckStack } from '../../data/deck';
 import { rowChrome } from '../../ui/theme';
@@ -9,7 +9,11 @@ import { entryRows, entryStillVisible, insertCard, type Field } from './board';
 
 function save(controller: DeckBoardController, stack: number, field: Field, text: string) {
   if (field.card === undefined) return insertCard(controller, stack, field.index, text);
-  if (text !== field.initial && entryStillVisible(controller, stack, field)) controller.updateCard(field.card, { title: text });
+  if (text !== field.initial) {
+    const card = controller.card(field.card);
+    if (!card) controller.recoverTitle(text);
+    else if (card.title !== text) controller.updateCard(field.card, { title: text });
+  }
   return field.card;
 }
 
@@ -23,10 +27,13 @@ export function CardEntry({ controller, stackId, stack, accent, close, renderCar
   renderCard: (card: DeckCard) => ReactElement;
 }) {
   const [drafts] = useState(() => new Map<string, string>());
-  const [field, setField] = useState<Field>({ uid: 'deck-0', index: stack.cards.length, initial: '' });
+  const [field, setField] = useState<Field>(() => ({
+    uid: 'deck-0', index: stack.cards.length, initial: controller.getSnapshot().recoveredTitle ?? '',
+  }));
   const active = useRef(field);
   const [retiring, setRetiring] = useState<Field>();
   const finished = useRef(false);
+  const displaced = useRef<string | null>(null);
   const sequence = useRef(0);
 
   useEffect(() => {
@@ -35,14 +42,19 @@ export function CardEntry({ controller, stackId, stack, accent, close, renderCar
     return () => clearTimeout(timeout);
   }, [retiring]);
 
-  useEffect(() => () => {
+  const saveOnDismiss = useCallback(() => {
+    if (finished.current) return;
     const current = active.current;
-    const text = drafts.get(current.uid)?.trim();
-    if (!text || finished.current) return;
+    const text = drafts.get(current.uid)?.trim() ?? '';
+    const missing = !entryStillVisible(controller, stackId, current);
+    if (!missing && !text) return;
+    if (missing) displaced.current = text;
     finished.current = true;
-    save(controller, stackId, current, text);
-    drafts.delete(current.uid);
+    if (current.card === undefined && current.initial) controller.clearRecoveredTitle();
+    if (text) save(controller, stackId, current, text);
   }, [controller, drafts, stackId]);
+
+  useEffect(() => saveOnDismiss, [saveOnDismiss]);
 
   function handoff(previous: Field, index: number, card?: DeckCard) {
     const next = { uid: 'deck-' + ++sequence.current, index, card: card?.id, initial: card?.title ?? '' };
@@ -52,10 +64,25 @@ export function CardEntry({ controller, stackId, stack, accent, close, renderCar
   }
 
   function finish(uid: string, value: string, again: boolean) {
-    drafts.delete(uid);
     const current = active.current;
-    if (finished.current || uid !== current.uid) return;
+    if (uid !== current.uid) return;
     const text = value.trim();
+    // Native blur can deliver a newer value even after refresh unmounted the field.
+    if (displaced.current !== null) {
+      if (text && text !== displaced.current) save(controller, stackId, current, text);
+      displaced.current = text;
+      return;
+    }
+    if (finished.current) return;
+    if (!entryStillVisible(controller, stackId, current)) {
+      // Blur can also race ahead of the effect with an empty or reset native field.
+      if (text && text !== current.initial) drafts.set(uid, text);
+      saveOnDismiss();
+      close();
+      return;
+    }
+    drafts.delete(uid);
+    if (current.card === undefined && current.initial) controller.clearRecoveredTitle();
     if (text) {
       const card = save(controller, stackId, current, text);
       if (again) {
@@ -74,16 +101,18 @@ export function CardEntry({ controller, stackId, stack, accent, close, renderCar
     const cards = controller.cardsOf(stackId);
     const index = current.card === undefined ? Math.min(current.index, cards.length)
       : cards.findIndex(c => c.id === controller.resolveId(current.card!));
-    if (index > 0) handoff(current, index - 1, cards[index - 1]);
-    else finish(uid, '', false);
+    if (index > 0) {
+      if (current.card === undefined && current.initial) controller.clearRecoveredTitle();
+      handoff(current, index - 1, cards[index - 1]);
+    } else finish(uid, '', false);
   }
 
   const visible = entryStillVisible(controller, stackId, field);
   useEffect(() => {
-    if (visible) return;
-    finished.current = true;
+    if (visible || finished.current || active.current !== field) return;
+    saveOnDismiss();
     close();
-  }, [visible, close]);
+  }, [visible, close, field, saveOnDismiss]);
 
   const rows = entryRows(controller, stack.cards, retiring, field);
 

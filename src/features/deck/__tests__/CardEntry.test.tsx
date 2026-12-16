@@ -1,0 +1,81 @@
+import { act } from 'react';
+import { createRoot } from 'test-renderer';
+
+import { DeckBoardController } from '../../../data/deck';
+import { createDemoDeckStore } from '../../../data/demo/deckBoard';
+import type { EditableTitleProps } from '../../tasks/EditableTitle';
+import { CardEntry } from '../CardEntry';
+
+const mockFields = new Map<string, EditableTitleProps>();
+jest.mock('../../tasks/EditableTitle', () => ({
+  EditableTitle: (props: EditableTitleProps) => { mockFields.set(props.uid, props); return null; },
+}));
+jest.mock('../../../ui/theme', () => ({ rowChrome: () => [] }));
+jest.mock('@expo/ui/swift-ui/modifiers', () => ({
+  accessibilityLabel: jest.fn(), buttonStyle: jest.fn(), tint: jest.fn(),
+}));
+jest.mock('@expo/ui/swift-ui', () => ({
+  Button: 'Button', Image: 'Image', HStack: 'HStack',
+  List: {
+    ForEach: ({ data, children, keyExtractor }: any) =>
+      data.map((item: unknown) => {
+        const { cloneElement } = jest.requireActual('react');
+        return cloneElement(children({ item }), { key: keyExtractor(item) });
+      }),
+  },
+}));
+
+test.each(['move', 'delete', 'late blur', 'newer blur', 'early blur', 'delete with blur'])('Backspace edit across refresh and %s', async action => {
+  const api = createDemoDeckStore();
+  const [board] = await api.listBoards();
+  const local = new DeckBoardController(api, board);
+  const remote = new DeckBoardController(api, board);
+  await Promise.all([local.refresh(), remote.refresh()]);
+  const [stack, other] = local.getSnapshot().stacks;
+  const card = stack.cards[stack.cards.length - 1];
+  mockFields.clear();
+  let root = createRoot();
+  const close = jest.fn();
+  const render = () => act(async () => {
+    root.render(<CardEntry controller={local} stackId={stack.id} stack={local.getSnapshot().stacks[0]}
+      accent="blue" close={close} renderCard={() => <></>} />);
+  });
+  await render();
+  const blank = mockFields.get('deck-0')!;
+  await act(async () => blank.onBackspaceEmpty(blank.uid));
+  const field = mockFields.get('deck-1')!;
+  expect(field.initialTitle).toBe(card.title);
+  if (action !== 'late blur') field.drafts.set(field.uid, 'Edited');
+  if (action.startsWith('delete')) remote.deleteCard(card.id);
+  else remote.moveCard(card.id, other.id, 0);
+  await remote.flush();
+  await local.refresh();
+  if (action === 'early blur') field.onBlurTitle(field.uid, '');
+  await render();
+  expect(close).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount());
+  const late = action.endsWith('blur') && action !== 'early blur';
+  const expected = late ? 'Final' : 'Edited';
+  if (late) field.onBlurTitle(field.uid, expected);
+  await local.flush();
+  await remote.refresh();
+  if (action.startsWith('delete')) {
+    expect(remote.card(card.id)).toBeUndefined();
+    expect(local.getSnapshot().notice).toContain('Add');
+    local.clearNotice();
+    mockFields.clear();
+    root = createRoot();
+    await render();
+    const recovered = mockFields.get('deck-0')!;
+    expect(recovered.initialTitle).toBe(expected);
+    recovered.onBlurTitle(recovered.uid, recovered.initialTitle);
+    await local.flush();
+    expect(local.getSnapshot().recoveredTitle).toBeUndefined();
+    expect(local.cardsOf(stack.id).filter(c => c.title === expected)).toHaveLength(1);
+    await act(async () => root.unmount());
+  } else {
+    expect(remote.card(card.id)).toMatchObject({
+      stackId: other.id, title: expected,
+    });
+  }
+});

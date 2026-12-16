@@ -34,6 +34,8 @@ export interface DeckBoardSnapshot {
   pending: number;
   /** Last user-facing message (failed write, change made elsewhere); cleared by `clearNotice`. */
   notice?: string;
+  /** Offered in the next Add field if the edited card disappeared. */
+  recoveredTitle?: string;
   /** Loading failed, or the board is gone. */
   error?: string;
 }
@@ -230,6 +232,17 @@ export class DeckBoardController {
 
   clearError() {
     this.publish({ error: undefined });
+  }
+
+  recoverTitle(title: string) {
+    this.publish({
+      recoveredTitle: title,
+      notice: 'This card is no longer available. Tap Add to resume your title in a new card.',
+    });
+  }
+
+  clearRecoveredTitle() {
+    this.publish({ recoveredTitle: undefined });
   }
 
   clearNotice() {
