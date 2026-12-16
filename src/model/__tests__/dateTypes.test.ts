@@ -1,8 +1,7 @@
 /** @jest-environment ./src/model/__tests__/timeZone.cjs */
 import { bulkEdit } from '../../features/tasks/listLogic';
 import { applyDraft, draftFromTask } from '../../features/tasks/details/draft';
-import { selectionDue } from '../due';
-import { advance, normalizeDates } from '../recurrence';
+import { advance, normalizeDates, parseRule } from '../recurrence';
 import type { Task } from '../types';
 import { createTodoIcs, parseTodo, updateTodoIcs } from '../vtodo';
 import { loadFixtures } from './icsDiff';
@@ -128,6 +127,45 @@ describe('DUE/DTSTART value-type parity', () => {
       const parsed = parseTodo(ics)!.task;
       const out = updateTodoIcs(ics, parsed, { ...parsed, due: '2026-06-05' }, NOW).ics;
       expect(rule(out)).toBe('RRULE:FREQ=MONTHLY;BYMONTHDAY=5;UNTIL=20270705');
+    });
+
+    describe('RRULE property parameters (quoted, folded) go through ical.js', () => {
+      const long = 'x'.repeat(75);
+      const unfold = (ics: string) => ics.replace(/\r?\n[ \t]/g, '');
+      const rrule = (ics: string) => unfold(ics).match(/^RRULE[^\r\n]*/m)![0];
+      const seed = (param: string, raw: string) =>
+        createTodoIcs(base({ start: '2026-06-05' }), NOW)
+          .replace(/^END:VTODO/m, `RRULE;X-CLIENT=${param}:${raw}\r\nEND:VTODO`);
+      const rawRule = 'FREQ=MONTHLY;X-FOO=1;INTERVAL=1;BYMONTHDAY=5;UNTIL=20270705;WKST=SU;X-BAR=a,b';
+
+      for (const [label, param] of [['quoted with colons', '"urn:client:keep"'], ['75 characters (folds before the colon)', long]] as const) {
+        it(`${label}: an UNTIL retarget keeps the parameter and every rule part, and reads back as recurring`, () => {
+          const ics = seed(param, rawRule);
+          const parsed = parseTodo(ics)!.task;
+          const out = updateTodoIcs(ics, parsed, { ...parsed, due: '2026-06-05T12:00:00.000Z' }, NOW).ics;
+          expect(rrule(out)).toBe(`RRULE;X-CLIENT=${param}:FREQ=MONTHLY;X-FOO=1;INTERVAL=1;BYMONTHDAY=5;UNTIL=20270706T035959Z;WKST=SU;X-BAR=a,b`);
+          expect(parseTodo(out)!.recurring).toBe(true);
+        });
+
+        it(`${label}: editing the repeat writes the new rule, keeps the parameter, and reads back as recurring`, () => {
+          const ics = seed(param, 'FREQ=WEEKLY;UNTIL=20270705');
+          const parsed = parseTodo(ics)!.task;
+          const out = updateTodoIcs(ics, parsed, { ...parsed, recurrence: parseRule('FREQ=DAILY') }, NOW).ics;
+          expect(rrule(out)).toBe(`RRULE;X-CLIENT=${param}:FREQ=DAILY`);
+          expect(parseTodo(out)).toMatchObject({ recurring: true, task: { recurrence: { frequency: 'daily' } } });
+        });
+      }
+
+      it('removing the repeat removes the property', () => {
+        const ics = seed('keep', rawRule);
+        const parsed = parseTodo(ics)!.task;
+        expect(updateTodoIcs(ics, parsed, { ...parsed, recurrence: undefined }, NOW).ics).not.toContain('RRULE');
+      });
+
+      it('a read of a folded or quoted header returns the rule value', () => {
+        expect(parseTodo(seed(long, 'FREQ=DAILY'))!.task.recurrence).toMatchObject({ frequency: 'daily' });
+        expect(parseTodo(seed('"urn:a:b"', 'FREQ=DAILY'))!.task.recurrence).toMatchObject({ frequency: 'daily' });
+      });
     });
 
     it('a rule without UNTIL, and a conversion that keeps the anchor type, are left alone', () => {

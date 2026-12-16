@@ -784,8 +784,11 @@ Forgor mapping: this matches the existing `src/model/vtodo.ts` (`DATE` -> `VALUE
 `TZID` or a `VTIMEZONE` component. An existing `VTIMEZONE` component is always kept. A `TZID` on a date property
 is kept only while Forgor does not rewrite that property: a user edit of the date replaces it (UTC or `DATE`), a
 day move keeps it, and the pair alignment replaces the untouched partner's `TZID` with the edited date's form.
-When the anchor changes type, only the value of `UNTIL` in `RRULE` is rewritten; every other rule part, any
-unknown or `X-` part, their order and the `RRULE` property's own parameters are kept byte for byte.
+The `RRULE` is read and written through ical.js's property model (parameters, quoting and folding are ical.js's).
+When the anchor changes type and the user did not touch the repeat, only the `UNTIL` value is rewritten; every
+other rule part, any unknown or `X-` part and their order stay as ical.js read them, and the property's
+parameters stay. When the user edits the repeat, the new rule replaces the old one and only the property's
+parameters are kept.
 
 ### C.2 Completing one occurrence of a recurring task
 

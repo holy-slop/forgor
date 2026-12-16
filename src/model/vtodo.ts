@@ -171,20 +171,38 @@ function readTask(todo: ICAL.Component): Task {
   return task;
 }
 
-// ical.js canonicalizes RRULE (including dropping INTERVAL=1). Keep its lexical form too.
-const todoBlock = /^BEGIN:VTODO\r?\n[\s\S]*?^END:VTODO/im;
-const ruleLine = /^(RRULE(?:;[^:\r\n]*)?:)([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)/im;
-
-function masterBlock(ics: string) {
-  return ics.match(new RegExp(todoBlock, 'gim'))?.find(block => !/^RECURRENCE-ID[;:]/im.test(block));
+/**
+ * The master's RRULE value as ical.js holds it. Its jCal keeps every rule part in order, unknown and X-
+ * parts and an explicit INTERVAL=1 included, so reading and writing through the property keeps them.
+ * The property's parameters are ical.js's too: folding and quoting are never handled as text here.
+ */
+function ruleText(todo: ICAL.Component): string | undefined {
+  const value = todo.getFirstProperty('rrule')?.jCal[3];
+  return value ? ICAL.stringify.value(value as never, 'recur', ICAL.design.icalendar, false) : undefined;
 }
 
-function serialize(vcal: ICAL.Component, raw?: string) {
-  const text = vcal.toString();
-  const master = raw && masterBlock(text);
-  if (raw && /[\r\n]/.test(raw)) throw new Error('Invalid RRULE');
-  if (!master || !raw) return text;
-  return text.replace(master, () => master.replace(ruleLine, (_, prefix) => ICAL.helpers.foldline(prefix + raw)));
+/**
+ * Writes the master's RRULE. Unchanged rule: nothing. A rule that only needs its UNTIL retargeted to the
+ * anchor's new value type changes just that part of the existing property. Any other change replaces the
+ * rule (as before FX4) and keeps only the property's parameters.
+ */
+function writeRule(todo: ICAL.Component, raw: string | undefined, untilOnly: boolean) {
+  const prop = todo.getFirstProperty('rrule');
+  if (!raw) return todo.removeAllProperties('rrule');
+  if (/[\r\n]/.test(raw)) throw new Error('Invalid RRULE');
+  const parts = new ICAL.Property(ICAL.parse.property('RRULE:' + raw));
+  if (prop && untilOnly) {
+    (prop.jCal[3] as Record<string, unknown>).until = (parts.jCal[3] as Record<string, unknown>).until;
+    return;
+  }
+  const params = prop ? { ...(prop.jCal[1] as object) } : {};
+  todo.removeAllProperties('rrule');
+  parts.jCal[1] = params as never;
+  todo.addProperty(parts);
+}
+
+function serialize(vcal: ICAL.Component) {
+  return vcal.toString();
 }
 
 /** Parses one CalDAV resource. Returns null if it holds no VTODO. */
@@ -192,7 +210,7 @@ export function parseTodo(ics: string): ParsedTodo | null {
   const todo = masterTodo(parseCalendar(ics));
   if (!todo) return null;
   const task = readTask(todo);
-  const raw = masterBlock(ics)?.match(ruleLine)?.[2].replace(/\r?\n[ \t]/g, '');
+  const raw = ruleText(todo);
   if (raw) task.recurrence = parseRule(raw);
   return { task, recurring: !!raw };
 }
@@ -253,11 +271,11 @@ function applyFields(
   base: Task,
   next: Task,
   now: Date,
-): { changed: ChangedField[]; next: Task } {
+): ChangedField[] {
   const changed: ChangedField[] = [];
 
-  // The single write boundary for DUE/DTSTART value types and the RRULE UNTIL that follows them:
-  // the caller serialises the rule from the returned task, never from its own copy.
+  // The single write boundary for DUE/DTSTART value types and the RRULE UNTIL that follows them.
+  const requested = next;
   next = normalizeDates(base, next, now.toISOString());
   if (base.start !== next.start) {
     setTime(todo, 'dtstart', next.start);
@@ -273,14 +291,7 @@ function applyFields(
   }
   const raw = ruleValue(next);
   if (ruleValue(base) !== raw) {
-    const prop = todo.getFirstProperty('rrule');
-    if (prop && raw) {
-      prop.setValue(ICAL.Recur.fromString(raw)); // keeps the property's own parameters
-      todo.getAllProperties('rrule').slice(1).forEach(extra => todo.removeProperty(extra));
-    } else {
-      todo.removeAllProperties('rrule');
-      if (raw) todo.addPropertyWithValue('rrule', ICAL.Recur.fromString(raw));
-    }
+    writeRule(todo, raw, ruleValue(requested) === ruleValue(base));
     changed.push('RRULE');
   }
   if (base.title !== next.title) {
@@ -335,7 +346,7 @@ function applyFields(
     todo.updatePropertyWithValue('last-modified', stamp);
     todo.updatePropertyWithValue('dtstamp', stamp);
   }
-  return { changed, next };
+  return changed;
 }
 
 /**
@@ -352,8 +363,8 @@ export function updateTodoIcs(
   const vcal = parseCalendar(ics);
   const todo = masterTodo(vcal);
   if (!todo) throw new Error('updateTodoIcs: resource has no VTODO');
-  const { changed, next: written } = applyFields(todo, base, next, now);
-  return { ics: changed.length > 0 ? serialize(vcal, ruleValue(written)) : ics, changed };
+  const changed = applyFields(todo, base, next, now);
+  return { ics: changed.length > 0 ? serialize(vcal) : ics, changed };
 }
 
 /** A new resource for `task`. Writes X-APPLE-SORT-ORDER, because the model placed it by sortOrder. */
@@ -373,6 +384,6 @@ export function createTodoIcs(task: Task, now: Date = new Date()): string {
     completed: false,
     sortOrder: Number.NaN, // never equal: always written
   };
-  const { next } = applyFields(todo, empty, task, now);
-  return serialize(vcal, ruleValue(next));
+  applyFields(todo, empty, task, now);
+  return serialize(vcal);
 }
