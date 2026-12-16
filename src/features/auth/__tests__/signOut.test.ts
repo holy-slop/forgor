@@ -16,7 +16,8 @@ it('warns for a Home POST alone, keeps it on Cancel and discards without sending
   const cleanup = jest.fn(async () => {});
   const discard = async () => { await runtime.discard(cleanup); return true; };
   const cancel = confirmDiscard(runtime, discard);
-  expect(alert.mock.calls[0][1]).toContain('1 pending change');
+  expect(alert.mock.calls[0][1]).toBe('Signing out will discard 1 pending change.');
+  expect(alert.mock.calls[0][2]![1].text).toBe('Sign out');
   alert.mock.calls[0][2]![0].onPress?.();
   expect(await cancel).toBe(false);
   expect(runtime.pendingCount()).toBe(1);

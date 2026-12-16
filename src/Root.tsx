@@ -75,7 +75,7 @@ export function Root() {
       startSession(account);
       return true;
     }
-    return previous ? confirmDiscard(previous, replace) : replace();
+    return previous ? confirmDiscard(previous, replace, 'switch') : replace();
   }, [session, startSession]);
 
   const signOut = useCallback(async () => {

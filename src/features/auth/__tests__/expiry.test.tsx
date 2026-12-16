@@ -56,7 +56,9 @@ test.each([false, true])('switching at expiry waits for discard approval (confir
   await act(async () => {
     const attempt = buttons[1].onPress?.(account.server);
     await new Promise(resolve => setImmediate(resolve));
-    expect(alert.mock.calls[0]?.[1]).toContain('2 pending changes');
+    expect(alert.mock.calls[0][0]).toBe('Switch accounts?');
+    expect(alert.mock.calls[0][1]).toBe('Discard 2 pending changes and open the other account?');
+    expect(alert.mock.calls[0][2]![1].text).toBe('Discard and switch');
     expect(storeAccount).not.toHaveBeenCalled();
     expect(previous.dispose).not.toHaveBeenCalled();
     alert.mock.calls[0][2]![confirm ? 1 : 0].onPress?.();
