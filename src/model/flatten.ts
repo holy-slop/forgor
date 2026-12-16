@@ -1,6 +1,7 @@
 import {
   childrenOf,
   compareSiblings,
+  indexChildren,
   effectiveParent,
   moveWithinParent,
   reparent,
@@ -9,33 +10,28 @@ import type { DropMode, FlattenOptions, Task, TaskMap, VisibleRow } from './type
 
 /**
  * Pre-order walk of the visible tree. Builds a parent -> children index once (O(n log n)).
- * Tasks in a parent cycle are unreachable from the root and therefore omitted.
+ * Cycles are rooted by effectiveParent.
  */
 export function flattenVisible(tasks: TaskMap, options: FlattenOptions, compare = compareSiblings): VisibleRow[] {
   const { collapsed, showCompleted, keepVisible } = options;
-  const kids = new Map<string | undefined, Task[]>();
-  for (const uid in tasks) {
-    const t = tasks[uid];
-    const parent = effectiveParent(tasks, t);
-    const list = kids.get(parent);
-    if (list) list.push(t);
-    else kids.set(parent, [t]);
-  }
-  for (const list of kids.values()) list.sort(compare);
-
+  const kids = indexChildren(tasks, compare);
   const isVisible = (t: Task) => showCompleted || !t.completed || (keepVisible?.has(t.uid) ?? false);
 
   const rows: VisibleRow[] = [];
-  const walk = (parent: string | undefined, depth: number) => {
-    for (const t of kids.get(parent) ?? []) {
-      if (!isVisible(t)) continue;
-      const hasChildren = (kids.get(t.uid) ?? []).some(isVisible);
-      const isCollapsed = collapsed.has(t.uid);
-      rows.push({ uid: t.uid, depth, hasChildren, isCollapsed, task: t });
-      if (!isCollapsed) walk(t.uid, depth + 1);
-    }
+  const pending: { task: Task; depth: number }[] = [];
+  const pushChildren = (parent: string | undefined, depth: number) => {
+    const children = kids.get(parent) ?? [];
+    for (let i = children.length - 1; i >= 0; i--) pending.push({ task: children[i], depth });
   };
-  walk(undefined, 0);
+  pushChildren(undefined, 0);
+  while (pending.length) {
+    const { task, depth } = pending.pop()!;
+    if (!isVisible(task)) continue;
+    const hasChildren = (kids.get(task.uid) ?? []).some(isVisible);
+    const isCollapsed = collapsed.has(task.uid);
+    rows.push({ uid: task.uid, depth, hasChildren, isCollapsed, task });
+    if (!isCollapsed) pushChildren(task.uid, depth + 1);
+  }
   return rows;
 }
 

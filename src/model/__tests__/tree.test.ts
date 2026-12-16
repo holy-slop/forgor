@@ -274,3 +274,16 @@ describe('reparent', () => {
     expect(childrenOf(next).map((t) => t.uid)).toContain('a1');
   });
 });
+
+test('cycles use their smallest UID as a root without mutating raw links', () => {
+  const tasks = map(mk('b', { parentUid: 'a' }), mk('a', { parentUid: 'b' }), mk('self', { parentUid: 'self' }));
+  expect(childrenOf(tasks).map(t => t.uid)).toEqual(['a', 'self']);
+  expect(descendantsOf(tasks, 'self')).toEqual([]);
+  expect(descendantsOf(tasks, 'a')).toEqual(['b']);
+  const done = setCompleted(tasks, 'a', true, 'now');
+  expect(done.b.completed).toBe(true);
+  expect(setCompleted(done, 'b', false, 'now').a.completed).toBe(false);
+  expect(deleteTask(tasks, 'self').self).toBeUndefined();
+  expect(reparent(tasks, 'a', 'b', 0)).toBe(tasks);
+  expect(tasks.a.parentUid).toBe('b');
+});

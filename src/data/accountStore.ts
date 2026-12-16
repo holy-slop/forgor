@@ -627,13 +627,8 @@ function sortLists(lists: readonly TaskListInfo[]): TaskListInfo[] {
   return [...lists].sort((a, b) => order(a) - order(b) || a.displayName.localeCompare(b.displayName));
 }
 
-/** Every task of a list in tree pre-order (completed included); tasks in a parent cycle last. */
+/** Every task of a list in tree pre-order (completed included). */
 function preorder(listUrl: string, tasks: TaskMap): ListTask[] {
   const rows = flattenVisible(tasks, { collapsed: new Set(), showCompleted: true });
-  const items = rows.map((r) => ({ listUrl, task: r.task }));
-  if (items.length < Object.keys(tasks).length) {
-    const seen = new Set(rows.map((r) => r.uid));
-    for (const uid in tasks) if (!seen.has(uid)) items.push({ listUrl, task: tasks[uid] });
-  }
-  return items;
+  return rows.map((r) => ({ listUrl, task: r.task }));
 }

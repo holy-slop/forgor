@@ -25,14 +25,37 @@ export type NewUid = () => string;
 // internal helpers
 // ---------------------------------------------------------------------------
 
-/** True when a task behaves as top level (no parent, or parent missing). */
-function isTopLevel(tasks: TaskMap, t: Task): boolean {
-  return !t.parentUid || !tasks[t.parentUid];
+// Task maps are immutable snapshots. Ignore one edge per cycle in the
+// tree view only, preserving the original RELATED-TO for the codec.
+const rootsByMap = new WeakMap<TaskMap, Set<string>>();
+
+function cycleRoots(tasks: TaskMap): Set<string> {
+  const cached = rootsByMap.get(tasks);
+  if (cached) return cached;
+  const roots = new Set<string>();
+  const visited = new Set<string>();
+  for (const uid in tasks) {
+    if (visited.has(uid)) continue;
+    const path = new Set<string>();
+    let cursor: string | undefined = uid;
+    while (cursor && tasks[cursor] && !visited.has(cursor)) {
+      visited.add(cursor);
+      path.add(cursor);
+      cursor = tasks[cursor].parentUid;
+    }
+    if (!cursor || !path.has(cursor)) continue;
+    let root = cursor;
+    for (let p = tasks[cursor].parentUid; p && p !== cursor; p = tasks[p].parentUid) {
+      if (p < root) root = p;
+    }
+    roots.add(root);
+  }
+  rootsByMap.set(tasks, roots);
+  return roots;
 }
 
-/** The effective parent key of a task (undefined for top level). */
 export function effectiveParent(tasks: TaskMap, t: Task): string | undefined {
-  return isTopLevel(tasks, t) ? undefined : t.parentUid;
+  return t.parentUid && tasks[t.parentUid] && !cycleRoots(tasks).has(t.uid) ? t.parentUid : undefined;
 }
 
 /** Stable sibling comparison: ascending sortOrder, ties broken by uid. */
@@ -54,14 +77,18 @@ export function childrenOf(tasks: TaskMap, parentUid?: string): Task[] {
 
 /** All descendant uids of uid (depth-first, sibling order), excluding uid. */
 export function descendantsOf(tasks: TaskMap, uid: string): string[] {
+  const kids = indexChildren(tasks);
   const out: string[] = [];
-  const walk = (parent: string) => {
-    for (const child of childrenOf(tasks, parent)) {
-      out.push(child.uid);
-      walk(child.uid);
-    }
-  };
-  walk(uid);
+  const pending = [uid];
+  const seen = new Set<string>();
+  while (pending.length) {
+    const id = pending.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (id !== uid) out.push(id);
+    const children = kids.get(id) ?? [];
+    for (let i = children.length - 1; i >= 0; i--) pending.push(children[i].uid);
+  }
   return out;
 }
 
@@ -240,7 +267,7 @@ export function setCompleted(
         }
       }
       first = false;
-      cursor = t.parentUid && next[t.parentUid] ? t.parentUid : undefined;
+      cursor = effectiveParent(tasks, t);
     }
   }
 
@@ -271,7 +298,8 @@ export function indent(tasks: TaskMap, uid: string): TaskMap {
 export function outdent(tasks: TaskMap, uid: string): TaskMap {
   const t = tasks[uid];
   if (!t) return tasks;
-  const parent = t.parentUid ? tasks[t.parentUid] : undefined;
+  const parentUid = effectiveParent(tasks, t);
+  const parent = parentUid ? tasks[parentUid] : undefined;
   if (!parent) return tasks; // already top level
 
   const grandParent = effectiveParent(tasks, parent);
@@ -329,4 +357,18 @@ export function reparent(
   const withMoved: Record<string, Task> = { ...tasks, [uid]: moved };
   const orders = positionOrders(ordered, clamped);
   return applyOrders(withMoved, orders);
+}
+
+export function indexChildren(tasks: TaskMap, compare = compareSiblings) {
+  const kids = new Map<string | undefined, Task[]>();
+  for (const uid in tasks) {
+    const t = tasks[uid];
+    const parent = effectiveParent(tasks, t);
+    const list = kids.get(parent);
+    if (list) list.push(t);
+    else kids.set(parent, [t]);
+  }
+  for (const list of kids.values()) list.sort(compare);
+
+  return kids;
 }
