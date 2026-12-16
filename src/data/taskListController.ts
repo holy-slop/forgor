@@ -338,12 +338,17 @@ export class TaskListController {
    * Rejects when the read fails (like `refresh`).
    */
   async sync(): Promise<boolean> {
+    await this.retry();
+    return this.refresh();
+  }
+
+  /** The write half of `sync`: sends every pending write (refused ones too), without a read. */
+  retry(): Promise<void> {
     // Refusals stay shown until the worker actually reaches them.
     for (const uid of this.refusals) this.retryable.add(uid);
     this.dismissed.clear(); // asked for: show the outcome
     this.set({});
-    await this.flush();
-    return this.refresh();
+    return this.flush();
   }
 
   /**

@@ -636,3 +636,19 @@ describe('TaskListController: fix round 3 (FX3 re-review 2)', () => {
     expect(c.getSnapshot().error).toBeUndefined();
   });
 });
+
+describe('TaskListController: retry without a read (FX6 smart refresh)', () => {
+  it('retry() sends refused writes again and does not read; sync() is retry() then a read', async () => {
+    const { store, c } = await setup(t('m'));
+    store.failWhen = refusedPut('m');
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    await c.flush();
+    expect(c.getSnapshot().refused).toHaveLength(1);
+    store.failWhen = undefined;
+    store.calls.length = 0;
+    await c.retry();
+    expect(store.calls).toEqual(['PUT m.ics']);
+    expect(c.getSnapshot().refused).toEqual([]);
+    expect(c.getSnapshot().pending).toBe(0);
+  });
+});
