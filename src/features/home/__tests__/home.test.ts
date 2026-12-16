@@ -56,3 +56,8 @@ test('calendars without orders acquire stable positions after a move', () => {
     { url: 'b', order: 0 }, { url: 'c', order: 1 }, { url: 'd', order: 2 }, { url: 'a', order: 3 },
   ]);
 });
+
+test('All counts the open child without counting its completed context', () => {
+  const child = { ...tasks[0], task: { ...tasks[0].task, parentUid: tasks[1].task.uid } };
+  expect(buildHome({ lists, tasks: [tasks[1], child], dueItems: [] }, [], [], now).counts.all).toBe(1);
+});

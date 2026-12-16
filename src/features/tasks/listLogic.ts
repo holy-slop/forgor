@@ -37,6 +37,20 @@ export interface DraftPosition {
   order?: string[];
 }
 
+// Keep only the ancestor chains needed to reach open or lingering reminders.
+export function completedContext(tasks: TaskMap, lingering?: ReadonlySet<string>) {
+  const keep = new Set(lingering);
+  for (const task of Object.values(tasks)) {
+    if (task.completed && !lingering?.has(task.uid)) continue;
+    let parent = effectiveParent(tasks, task);
+    while (parent && tasks[parent].completed && !keep.has(parent)) {
+      keep.add(parent);
+      parent = effectiveParent(tasks, tasks[parent]);
+    }
+  }
+  return keep;
+}
+
 export function groupsFor(
   tasks: TaskMap,
   options: FlattenOptions,
@@ -45,6 +59,7 @@ export function groupsFor(
   membership: Record<string, string>,
   draft?: DraftPosition,
 ) {
+  if (!options.showCompleted) options = { ...options, keepVisible: completedContext(tasks, options.keepVisible) };
   // Sorted lists must not move a fresh editor away from the retiring field during handoff.
   const sorted = (a: Task, b: Task) => compare(sort, a, b) || compareSiblings(a, b);
   const order =

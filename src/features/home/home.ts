@@ -33,7 +33,7 @@ export function buildHome({ lists, tasks, dueItems }: Pick<AccountSnapshot, 'lis
   }
   return {
     rows: roots.flatMap(row => row.kind === 'group' ? [row, ...children.get(row.group.id)!] : [row]),
-    counts: homeCounts(tasks, dueItems, { now }),
+    counts: { ...homeCounts(tasks, dueItems, { now }), all: tasks.filter(({ task }) => !task.completed).length },
     tags: tagIndex(tasks),
     smart: definitions.map(item => ({ ...item, count: evaluateSmartList(item.filter, tasks, { now }).count })),
   };

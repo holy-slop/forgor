@@ -151,3 +151,14 @@ test('Scheduled inserts a synthetic Today before future sections through handoff
   ])
     expect(groups.map((g) => g.day)).toEqual(days);
 });
+
+test('All retains completed context only in the list with the open child', () => {
+  const parent = { ...items[0].task, completed: true };
+  const tasks = [
+    { listUrl: 'a', task: parent },
+    { listUrl: 'b', task: parent },
+    { listUrl: 'b', task: { ...items[1].task, parentUid: parent.uid } },
+  ];
+  const groups = sectionsFor('smart:All', { tasks, dueItems: [] }, ctx.now, false);
+  expect(groups).toMatchObject([{ listUrl: 'b', items: [{ depth: 0 }, { depth: 1 }] }]);
+});

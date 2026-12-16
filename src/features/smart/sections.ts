@@ -11,6 +11,7 @@ import {
   type SmartItem,
   type SmartListFilter,
 } from '../../model';
+import { completedContext } from '../tasks/listLogic';
 import { dayLabel, todayLabels } from './logic';
 
 export type Item = SmartItem<DueItem>;
@@ -49,7 +50,15 @@ export function sectionsFor(
         title: g.day ? dayLabel(g.day, today) : 'Unknown Date',
       }));
     case 'smart:All': {
-      const groups = allList(tasks, show).groups;
+      const groups = allList(tasks, true).groups.flatMap(group => {
+        if (show) return [group];
+        const map = Object.fromEntries(group.items.map(({ task }) => [task.uid, task]));
+        const keep = completedContext(map);
+        const items = group.items.filter(({ task }) => !task.completed || keep.has(task.uid));
+        return items.length ? [{ ...group, items: items.map((item, i) => ({
+          ...item, hasChildren: items[i + 1]?.depth > item.depth,
+        })) }] : [];
+      });
       if (!lists) return groups;
       const byUrl = new Map(groups.map((g) => [g.listUrl, g]));
       return lists.flatMap<Section>(
