@@ -26,7 +26,7 @@ Open Forgor in Expo Go on iOS 26+ and choose **Try with sample data**. Stay in d
 - [ ] Accept the suggestion. The phrase becomes a due date and time.
 - [ ] Add notes, a link, tags, a timed date and weekly repeat in Details. Save and reopen to verify the values.
 - [ ] Tap the notes, date and tags in turn. Each starts title editing without changing the row layout.
-- [ ] Tap the link. It opens separately.
+- [ ] Tap the link. It opens in the browser and the row does not enter title editing.
 - [ ] With the keyboard down, scroll to the last row and tap (i). Details opens.
 - [ ] Indent and outdent a child, then drag siblings. Expand the parent to verify their order.
 - [ ] Add a section and try each sort mode. Manual restores your arrangement.
