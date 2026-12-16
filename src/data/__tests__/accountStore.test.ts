@@ -785,3 +785,157 @@ describe('AccountStore: move failures and recovery', () => {
     expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
   });
 });
+
+describe('AccountStore transfer regressions', () => {
+  it('unwinds both reservations if a worker rejects while acquiring one', async () => {
+    let throwing = false;
+    const { store, todos } = setup({ log(message) {
+      if (throwing && message.startsWith('write failed')) throw new Error('logger');
+    } });
+    await store.refresh();
+    todos.failWhen = (call) => call.startsWith('PUT');
+    store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Local' });
+    await store.flush();
+    throwing = true;
+    await expect(store.moveTask(A, 'milk', B)).rejects.toThrow('logger');
+    for (const url of [A, B]) expect(store.controllerFor(url).getSnapshot().reserved).toBe(false);
+    todos.failWhen = undefined;
+    await store.refresh({ full: true });
+    expect((await store.moveTask(A, 'milk', B)).placement).toBe('done');
+  });
+
+  it('wakes blocked reads even if publishing release throws', async () => {
+    const { store } = setup();
+    const src = store.controllerFor(A);
+    const lease = await src.reserve();
+    const waiting = src.refresh();
+    await tick();
+    const unsubscribe = src.subscribe(() => { throw new Error('listener'); });
+    expect(() => lease.end()).toThrow('listener');
+    unsubscribe();
+    await waiting;
+    expect(src.getSnapshot().loadedOnce).toBe(true);
+  });
+
+  it('refuses and preserves a queued title after source release', async () => {
+    const { store, todos } = setup();
+    await store.refresh();
+    const src = store.controllerFor(A);
+    src.dispatch({ type: 'startEditing', uid: 'milk' });
+    const pause = gate();
+    const update = todos.updateTodo.bind(todos);
+    todos.updateTodo = async (...args) => { await pause.promise; return update(...args); };
+    const moving = store.moveTask(A, 'milk', B);
+    await tick();
+    expect(store.task(A, 'milk')).toBeUndefined();
+    const edit = { type: 'blurEdit', uid: 'milk', title: 'Draft' } as const;
+    expect(src.dispatch(edit)).toBe(false);
+    expect(src.getSnapshot()).toMatchObject({ notice: expect.stringMatching(/mov/i), refusedEdit: edit });
+    pause.open();
+    await moving;
+    expect(store.dispatch(A, edit)).toBe(false);
+    expect(store.task(B, 'milk')?.title).toBe('Milk');
+  });
+
+  it('never promotes an unrelated same-UID subtask after external deletion', async () => {
+    const { store, todos } = setup();
+    todos.seed('milk', createTodoIcs(task('milk', 'Other', 1, { parentUid: 'mail' }), SEEDED), B);
+    await store.refresh();
+    await todos.deleteTodo(store.controllerFor(A).serverEntry('milk')!);
+    await store.refresh();
+    todos.calls.length = 0;
+    expect((await store.moveTask(A, 'milk', B)).failed).toBeDefined();
+    expect(todos.calls).toEqual([]);
+    expect(store.task(B, 'milk')?.parentUid).toBe('mail');
+  });
+
+  it('reports an unverified root after response loss and failed reads, then resumes', async () => {
+    const { store, todos } = setup();
+    await store.refresh();
+    todos.failAfter = (call) => call === 'MOVE trip.ics' && OFFLINE();
+    todos.failWhen = (call) => call === 'REPORT' && OFFLINE();
+    const result = await store.moveTask(A, 'trip', B);
+    expect(result.placement).toBe('unverified');
+    expect(result.remaining).not.toContain('trip');
+    expect(store.getSnapshot().notice).toMatch(/^Partially moved/);
+    todos.failWhen = undefined;
+    expect((await store.moveTask(A, 'trip', B)).placement).toBe('done');
+    expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
+  });
+
+  it('preserves the failure when a child disappears from both lists', async () => {
+    const { store, todos } = setup();
+    await store.refresh();
+    todos.failWhen = (call) => {
+      if (call === 'MOVE prices.ics') todos.objects.delete(A + 'prices.ics');
+      return false;
+    };
+    const result = await store.moveTask(A, 'hotel', B);
+    expect(result.failed?.uid).toBe('prices');
+    expect(result.placement).not.toBe('done');
+  });
+
+  it.each(['MOVE', 'PUT'])('reconciles both lists after a null %s fallback GET', async (operation) => {
+    const { store, todos } = setup();
+    await store.refresh();
+    todos.reports.length = 0;
+    todos.returnEtags = false;
+    todos.failWhen = (call) => {
+      if (call === 'GET' && todos.calls.at(-2) === operation + ' milk.ics') todos.objects.delete(B + 'milk.ics');
+      return false;
+    };
+    const result = await store.moveTask(A, 'milk', B);
+    expect(todos.reports).toEqual([A, B]);
+    expect(result.failed).toBeDefined();
+    expect(result.placement).not.toBe('done');
+    expect(store.task(B, 'milk')).toBeUndefined();
+  });
+
+  it('retries a REPORT skipped while the PUT response was in flight', async () => {
+    const { store, todos } = setup();
+    await store.refresh();
+    const pause = gate();
+    const update = todos.updateTodo.bind(todos);
+    todos.updateTodo = async (...args) => {
+      const result = await update(...args);
+      await pause.promise;
+      return result;
+    };
+    store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Local' });
+    await tick();
+    todos.tamper(A + 'milk.ics', (ics) => ics.replace('Local', 'Remote'));
+    await store.refresh();
+    pause.open();
+    await store.flush();
+    todos.reports.length = 0;
+    await store.refresh();
+    expect(todos.reports).toEqual([A]);
+    expect(store.task(A, 'milk')?.title).toBe('Remote');
+  });
+});
+
+it('keeps the original failure when recovery confirms the root stayed in the source', async () => {
+  const { store, todos } = setup();
+  await store.refresh();
+  todos.failNext = (call) => call === 'MOVE milk.ics' && OFFLINE();
+  expect(await store.moveTask(A, 'milk', B)).toEqual({
+    moved: [], remaining: ['milk'], placement: 'none',
+    failed: { uid: 'milk', message: 'Could not reach the server.' },
+  });
+});
+
+it('forgets a missing destination root before its URL is reused', async () => {
+  const { store, todos } = setup();
+  await store.refresh();
+  todos.returnEtags = false;
+  todos.failWhen = (call) => {
+    if (call === 'GET') todos.objects.delete(B + 'milk.ics');
+    return false;
+  };
+  await store.moveTask(A, 'milk', B);
+  todos.failWhen = undefined;
+  todos.seed('milk', createTodoIcs(task('milk', 'Other', 1, { parentUid: 'mail' }), SEEDED), B);
+  await store.refresh({ full: true });
+  expect((await store.moveTask(A, 'milk', B)).failed).toBeDefined();
+  expect(store.task(B, 'milk')?.parentUid).toBe('mail');
+});

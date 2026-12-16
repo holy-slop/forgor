@@ -50,6 +50,8 @@ export interface ControllerSnapshot {
   pending: number;
   /** Last user-facing message (conflict, refused action, error); cleared by `clearNotice`. */
   notice?: string;
+  /** Last refused title commit, available even if its editor was unmounted. */
+  refusedEdit?: Extract<Action, { title: string }>;
   /** Why the last read or write failed: safe display text (never the raw exception message). */
   error?: string;
   readOnly: boolean;
@@ -112,8 +114,8 @@ export class TaskListController {
   private readOnly: boolean;
   private reservation: { ended: Promise<void> } | null = null;
   /** Tail of the queue of reads, and the read currently running. */
-  private reads: Promise<void> = Promise.resolve();
-  private currentRead: Promise<void> | null = null;
+  private reads: Promise<unknown> = Promise.resolve();
+  private currentRead: Promise<boolean> | null = null;
   /** The uid the worker is writing right now. */
   private writing: string | undefined;
   /** Server writes, numbered: a REPORT sent before a task's last write must not touch that task. */
@@ -189,9 +191,19 @@ export class TaskListController {
     while (this.reservation) await this.reservation.ended;
     let finish!: () => void;
     this.reservation = { ended: new Promise<void>((resolve) => (finish = resolve)) };
-    this.set({ reserved: true });
-    if (this.currentRead) await this.currentRead.catch(() => {});
-    await this.flush();
+    const releaseReservation = () => {
+      this.reservation = null;
+      finish();
+      this.set({ reserved: false });
+    };
+    try {
+      this.set({ reserved: true });
+      if (this.currentRead) await this.currentRead.catch(() => {});
+      await this.flush();
+    } catch (error) {
+      releaseReservation();
+      throw error;
+    }
 
     let ended = false;
     const live = () => {
@@ -200,7 +212,7 @@ export class TaskListController {
     return {
       refresh: () => {
         live();
-        return this.read();
+        return this.read().then(() => {});
       },
       release: (uids) => {
         live();
@@ -218,9 +230,7 @@ export class TaskListController {
       end: () => {
         if (ended) return;
         ended = true;
-        this.reservation = null;
-        this.set({ reserved: false });
-        finish();
+        releaseReservation();
       },
     };
   }
@@ -263,15 +273,15 @@ export class TaskListController {
 
   /**
    * Fetches the whole list. Local tasks with unsynced changes are kept. Reads run one after another
-   * in call order; while a move holds the list they wait until it ends.
+   * in call order and wait for moves. Returns false if protected writes prevented a full merge.
    */
-  refresh(): Promise<void> {
+  refresh(): Promise<boolean> {
     const run = this.reads.then(async () => {
       while (this.reservation) await this.reservation.ended;
       const read = this.read();
       this.currentRead = read;
       try {
-        await read;
+        return await read;
       } finally {
         if (this.currentRead === read) this.currentRead = null;
       }
@@ -280,7 +290,7 @@ export class TaskListController {
     return run;
   }
 
-  private async read(): Promise<void> {
+  private async read(): Promise<boolean> {
     this.set({ loading: true, error: undefined });
     const sentAt = this.writeSeq;
     try {
@@ -311,6 +321,7 @@ export class TaskListController {
         // Brand-new local tasks (still empty, not created yet) stay.
         else if (!fresh.has(uid) && !this.server.has(uid) && current[uid].title.trim() === '') next[uid] = current[uid];
       }
+      const complete = !this.dirty.size && !this.writing && this.writeSeq === sentAt;
       for (const [uid, seq] of this.lastWrite) if (seq <= sentAt) this.lastWrite.delete(uid);
 
       const ui = this.snapshot.loadedOnce
@@ -318,6 +329,7 @@ export class TaskListController {
         : reducer(this.snapshot.ui, { type: 'load', tasks: next });
       this.set({ ui, loading: false, loadedOnce: true });
       this.log(`refresh: ${fresh.size} tasks`);
+      return complete;
     } catch (err) {
       this.set({ loading: false, error: errorText(err) });
       this.options.onError?.(err);
@@ -333,28 +345,31 @@ export class TaskListController {
 
   // -- actions ---------------------------------------------------------------------------------
 
-  dispatch = (action: Action): void => {
+  /** False means the caller should retain the edit. */
+  dispatch = (action: Action): boolean => {
     const prev = this.snapshot.ui;
     const refused = this.readOnly ? READ_ONLY_NOTICE : this.reservation ? MOVING_NOTICE : undefined;
 
-    if (refused && action.type === 'startEditing') {
-      this.set({ notice: refused });
-      return;
+    const missing = 'uid' in action && action.type !== 'toggleCollapsed' && !prev.tasks[action.uid];
+    const mutation = !['toggleCollapsed', 'setShowCompleted', 'stopEditing', 'load'].includes(action.type);
+    if (missing || (refused && mutation)) {
+      this.set({
+        notice: refused ?? 'This task is no longer in this list. Your change was not saved.',
+        ...('title' in action ? { refusedEdit: action } : {}),
+      });
+      return false;
     }
 
     const next = reducer(prev, action);
     if (next.tasks !== prev.tasks && action.type !== 'load') {
-      if (refused) {
-        const editingUid = next.editingUid && prev.tasks[next.editingUid] ? next.editingUid : undefined;
-        this.set({ ui: { ...next, tasks: prev.tasks, editingUid }, notice: refused });
-        return;
-      }
       for (const uid of new Set([...Object.keys(prev.tasks), ...Object.keys(next.tasks)])) {
         if (prev.tasks[uid] !== next.tasks[uid]) this.dirty.add(uid);
       }
     }
-    this.set({ ui: next });
+    const reapplied = 'title' in action && this.snapshot.refusedEdit?.uid === action.uid;
+    this.set({ ui: next, ...(reapplied ? { refusedEdit: undefined } : {}) });
     if (this.dirty.size > 0) void this.flush();
+    return true;
   };
 
   /** Resolves when every dirty task has been written (or failed). */
@@ -446,7 +461,8 @@ export class TaskListController {
     let obj: TodoObject = { url, etag: etag ?? '', ics: sent };
     if (!etag) {
       const fetched = await this.store.getTodo(url);
-      if (fetched) obj = fetched;
+      if (!fetched) return this.applyConflict(uid, null);
+      obj = fetched;
       this.log('write returned no ETag: refetched');
     }
     const entry = this.entryFrom(obj);
@@ -456,7 +472,10 @@ export class TaskListController {
 
   /** 412: take the server's version (or its absence) and tell the user. */
   private async resolveConflict(uid: string, url: string) {
-    const fresh = await this.store.getTodo(url);
+    this.applyConflict(uid, await this.store.getTodo(url));
+  }
+
+  private applyConflict(uid: string, fresh: TodoObject | null) {
     const tasks: Record<string, Task> = { ...this.snapshot.ui.tasks };
     const title = this.server.get(uid)?.task.title || tasks[uid]?.title || 'A task';
     const entry = fresh ? this.entryFrom(fresh) : null;
@@ -475,7 +494,7 @@ export class TaskListController {
         ? `"${title}" was changed on the server. Showing the latest version.`
         : `"${title}" was deleted on the server.`,
     });
-    this.log('conflict (412): took the server version');
+    this.log('conflict: took the server version');
   }
 }
 

@@ -71,9 +71,9 @@ export interface MoveResult {
   /**
    * The task as the last top-level task of the target list: `done` (confirmed by the server),
    * `pending` (the task reached the target but is not placed yet: move it again), `none` (the task
-   * did not reach the target, or the move was refused).
+   * did not reach the target, or the move was refused), or `unverified` (root response and recovery unavailable).
    */
-  placement: 'done' | 'pending' | 'none';
+  placement: 'done' | 'pending' | 'none' | 'unverified';
   /**
    * Why the move was refused or did not finish (display text). `uid`: the task whose MOVE failed.
    * Absent when everything moved and the task was placed.
@@ -113,6 +113,8 @@ export class AccountStore {
   private queuedFull: Promise<void> | null = null;
   /** Counts network failures: a refresh clears `offline` only if none happened while it ran. */
   private offlineFailures = 0;
+  /** Only unfinished transfers can resume. A lost response requires matching the original object. */
+  private readonly transfers = new Map<string, { url: string } | { ics: string }>();
   private moves: Promise<unknown> = Promise.resolve();
   private snapshot: AccountSnapshot = {
     lists: [],
@@ -155,6 +157,7 @@ export class AccountStore {
   dispose() {
     for (const e of this.entries.values()) e.unsubscribe();
     this.entries.clear();
+    this.transfers.clear();
     this.listeners.clear();
   }
 
@@ -198,8 +201,8 @@ export class AccountStore {
    * An edit made outside the list screen (smart list, search, tag view) goes to the owning list.
    * Refused there (with a notice on that controller) while the list is read-only or held by a move.
    */
-  dispatch(listUrl: string, action: Action): void {
-    this.controllerFor(listUrl).dispatch(action);
+  dispatch(listUrl: string, action: Action): boolean {
+    return this.controllerFor(listUrl).dispatch(action);
   }
 
   /** Resolves when every list's pending writes were sent (or failed). */
@@ -267,9 +270,9 @@ export class AccountStore {
       stale.map(async (info) => {
         const e = this.entry(info.url);
         try {
-          await e.controller.refresh();
-          // Reads of a list run one at a time, so this answer is at least as new as the listing.
-          e.loadedCtag = info.ctag;
+          // A REPORT that protected local writes may have skipped newer remote data.
+          const complete = await e.controller.refresh();
+          e.loadedCtag = complete ? info.ctag : undefined;
           e.reread = false;
         } catch {
           e.loadedCtag = undefined; // already reported through onError; retried next time
@@ -386,14 +389,21 @@ export class AccountStore {
     }
 
     this.set({ moving: true });
-    const leases: TransferLease[] = [];
+    const [src, dst] = await Promise.allSettled([source.controller.reserve(), target.controller.reserve()]);
     try {
-      const [src, dst] = await Promise.all([source.controller.reserve(), target.controller.reserve()]);
-      leases.push(src, dst);
-      return await this.transfer({ entry: source, lease: src }, uid, { entry: target, lease: dst }, toListUrl);
+      if (src.status === 'rejected') throw src.reason;
+      if (dst.status === 'rejected') throw dst.reason;
+      return await this.transfer({ entry: source, lease: src.value }, uid, { entry: target, lease: dst.value }, toListUrl);
     } finally {
-      for (const lease of leases) lease.end();
-      this.set({ moving: false });
+      try {
+        if (src.status === 'fulfilled') src.value.end();
+      } finally {
+        try {
+          if (dst.status === 'fulfilled') dst.value.end();
+        } finally {
+          this.set({ moving: false });
+        }
+      }
     }
   }
 
@@ -406,6 +416,17 @@ export class AccountStore {
     const src = source.entry.controller;
     const dst = target.entry.controller;
     const sourceTasks = src.getSnapshot().ui.tasks;
+    const key = JSON.stringify([src.listUrl, uid, toListUrl]);
+    const matchesTransfer = () => {
+      const prior = this.transfers.get(key);
+      const destination = dst.serverEntry(uid);
+      if (!prior || !destination) return false;
+      return 'url' in prior ? destination.url === prior.url : destination.ics === prior.ics;
+    };
+    if (!sourceTasks[uid] && !matchesTransfer()) {
+      this.transfers.delete(key);
+      return this.refuse(GONE);
+    }
     const plan = planMove(sourceTasks, dst.getSnapshot().ui.tasks, uid);
     if (!plan) return this.refuse(GONE);
     // Rows still being typed (empty title, never created on the server) are not moved.
@@ -416,6 +437,9 @@ export class AccountStore {
     if (toMove.some((u) => src.isDirty(u) || !src.serverEntry(u))) return this.refuse(UNSAVED);
     if (toMove.some((u) => dst.getSnapshot().ui.tasks[u])) return this.refuse(UID_TAKEN);
 
+    if (plan.resumed) this.transfers.set(key, { url: dst.serverEntry(uid)!.url });
+    else this.transfers.delete(key);
+
     // MOVE, parents first. Stops at the first failure.
     let failure: { uid?: string; error: unknown } | undefined;
     const confirmed: string[] = [];
@@ -424,9 +448,11 @@ export class AccountStore {
       const entry = src.serverEntry(u)!;
       try {
         const res = await this.options.todos.moveTodo(entry, toListUrl);
+        if (u === uid) this.transfers.set(key, { url: res.url });
         confirmed.push(u);
         arrived.push({ url: res.url, etag: res.etag ?? '', ics: entry.ics });
       } catch (error) {
+        if (u === uid) this.transfers.set(key, { ics: entry.ics });
         failure = { uid: u, error };
         break;
       }
@@ -439,7 +465,8 @@ export class AccountStore {
       else if (!failure) {
         try {
           const fetched = await this.options.todos.getTodo(obj.url);
-          if (fetched) adopted.push(fetched);
+          if (!fetched) throw new ConflictError();
+          adopted.push(fetched);
         } catch (error) {
           failure = { error };
         }
@@ -451,18 +478,28 @@ export class AccountStore {
     let reason = failure ? this.noteError(failure.error) : undefined;
     let moved = confirmed;
     let remaining = toMove.filter((u) => !confirmed.includes(u));
-    if (failure && (await this.readAgain(both)).length === 0) {
+    const recovered = failure && (await this.readAgain(both)).length === 0;
+    const unverified = failure?.uid === uid && !recovered;
+    if (unverified) remaining = remaining.filter((u) => u !== uid);
+    if (recovered) {
       // Both lists as the server has them now: a lost MOVE response shows up here.
       const inSource = src.getSnapshot().ui.tasks;
       const inTarget = dst.getSnapshot().ui.tasks;
-      moved = toMove.filter((u) => inTarget[u]);
+      moved = toMove.filter((u) => inTarget[u] && !inSource[u]);
+      if (failure?.uid === uid) {
+        if (!inSource[uid] && matchesTransfer()) {
+          this.transfers.set(key, { url: dst.serverEntry(uid)!.url });
+        } else {
+          this.transfers.delete(key);
+          moved = [];
+        }
+      }
       remaining = toMove.filter((u) => inSource[u]);
     }
 
-    const rootInTarget = () => dst.getSnapshot().ui.tasks[uid] !== undefined;
-    let placement: MoveResult['placement'] =
-      plan.resumed || confirmed.includes(uid) || rootInTarget() ? 'pending' : 'none';
-    if (remaining.length === 0 && rootInTarget() && !target.entry.reread) {
+    const rootArrived = plan.resumed || moved.includes(uid);
+    let placement: MoveResult['placement'] = unverified ? 'unverified' : rootArrived ? 'pending' : 'none';
+    if (rootArrived && moved.length === toMove.length && matchesTransfer() && !target.entry.reread) {
       target.entry.lastError = undefined;
       const placed = target.lease.placeAtEnd(uid);
       await target.lease.flush();
@@ -486,18 +523,26 @@ export class AccountStore {
       }
     }
 
+    if (!unverified && !target.entry.reread && !matchesTransfer()) {
+      this.transfers.delete(key);
+      placement = 'none';
+    }
     this.log(
       `move: ${moved.length} of ${toMove.length} moved, ${remaining.length} left, placement ${placement}` +
         (failure ? ` (${errorCategory(failure.error)})` : '')
     );
     if (remaining.length === 0 && placement === 'done') {
+      this.transfers.delete(key);
       this.set({ notice: undefined });
       return { moved, remaining, placement };
     }
     const message = reason ?? errorText(new ConflictError());
-    this.set({
-      notice: moveNotice({ moved: moved.length, total: toMove.length, remaining, resumed: plan.resumed, message }),
-    });
+    let notice = moveNotice({ moved: moved.length, total: toMove.length, remaining, resumed: plan.resumed, message });
+    if (unverified) notice = `Partially moved: could not verify the transfer. ${message} Move the task again to check.`;
+    else if (recovered && moved.length + remaining.length < toMove.length) {
+      notice = `Partially moved: an expected task could not be found. ${message}`;
+    }
+    this.set({ notice });
     const failedUid = failure?.uid;
     return { moved, remaining, placement, failed: failedUid === undefined ? { message } : { uid: failedUid, message } };
   }
