@@ -2,7 +2,7 @@ import type { TaskListInfo } from '../../../data/caldav';
 import { MemoryListCollections } from '../../../data/demo';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { resolveIcons, saveList, ListRemoval, HomeQueue } from '../operations';
-import { buildHome, placeGroups, type Group } from '../home';
+import { buildHome, placeGroups, replaceGroup, type Group } from '../home';
 
 const calendars = ['A', 'B', 'C'].map((url, order) => ({ url, displayName: url, order, readOnly: false }));
 const first = { id: 'First', name: 'First', listUrls: [], position: 1 };
@@ -141,4 +141,17 @@ test('retrying Save after local icon failure only finishes the created list icon
   expect(services.registerList.mock.calls).toEqual([[url]]);
   expect(await services.meta.getIcon(url)).toBe('star');
   expect(patch.mock.calls).toEqual([[url, { icon: 'star' }]]);
+});
+
+test('releasing a member and deleting its group restore nonalphabetical calendar order', async () => {
+  const { lists, meta } = setup();
+  await lists.updateList('C', { order: -1 });
+  const grouped = { ...first, listUrls: ['B', 'A'] };
+  await meta.setGroups([grouped]);
+  const read = async () => rows(await meta.getGroups(), await lists.listTaskLists());
+  const edited = { ...grouped, listUrls: ['B'] };
+  await meta.setGroups(placeGroups(await read(), replaceGroup(await meta.getGroups(), edited)));
+  expect((await read()).map(r => r.key)).toEqual(['list:C', 'list:A', 'group:First', 'list:B']);
+  await meta.setGroups(placeGroups(await read(), replaceGroup(await meta.getGroups(), edited, true)));
+  expect((await read()).map(r => r.key)).toEqual(['list:C', 'list:A', 'list:B']);
 });
