@@ -1,6 +1,6 @@
 import { createTodoIcs, parseTodo, todayList, type SmartListFilter, type Task } from '../../model';
 import { AccountStore } from '../accountStore';
-import type { TaskListInfo, TodoStore } from '../caldav';
+import { PreconditionFailedError, type TaskListInfo, type TodoStore } from '../caldav';
 import type { DueItem, DueItemsSource } from '../dueItems';
 import { AuthError, HttpError } from '../errors';
 import type { SmartListDefinition } from '../local';
@@ -12,23 +12,42 @@ const HOME = 'memory://test/';
 const A = `${HOME}home/`;
 const B = `${HOME}work/`;
 const RO = `${HOME}shared/`;
+const OFFLINE = () => new TypeError('Network request failed');
+const MARKER = 'SENSITIVE-MARKER';
 
 function task(uid: string, title: string, sortOrder: number, extra: Partial<Task> = {}): Task {
   return { uid, title, tags: [], completed: false, sortOrder, ...extra };
 }
 
-/** Records which list each REPORT was for. */
+function gate() {
+  let open!: () => void;
+  const promise = new Promise<void>((resolve) => (open = resolve));
+  return { promise, open };
+}
+
+/** Records which list each REPORT was for; REPORTs and single MOVEs can be held. */
 class RecordingStore extends MemoryTodoStore {
   readonly reports: string[] = [];
   gate?: Promise<void>;
+  holdMove?: { name: string; until: Promise<void> };
+  /** The answer carries the data of the moment it was sent, even when it is held. */
   override async listTodos(listUrl: string) {
     this.reports.push(listUrl);
+    const data = await super.listTodos(listUrl);
     await this.gate;
-    return super.listTodos(listUrl);
+    return data;
+  }
+  override async moveTodo(obj: { url: string; etag: string }, targetListUrl: string) {
+    if (this.holdMove && obj.url.endsWith(`/${this.holdMove.name}`)) await this.holdMove.until;
+    return super.moveTodo(obj, targetListUrl);
   }
 }
 
-function setup({ withCtags = true, dueItems }: { withCtags?: boolean; dueItems?: DueItemsSource } = {}) {
+function setup({
+  withCtags = true,
+  dueItems,
+  log,
+}: { withCtags?: boolean; dueItems?: DueItemsSource; log?: (m: string) => void } = {}) {
   const todos = new RecordingStore(A, [B, RO]);
   todos.seed('trip', createTodoIcs(task('trip', 'Plan trip', 1024, { tags: ['travel'] }), SEEDED));
   todos.seed('hotel', createTodoIcs(task('hotel', 'Book hotel', 1024, { parentUid: 'trip' }), SEEDED));
@@ -45,26 +64,49 @@ function setup({ withCtags = true, dueItems }: { withCtags?: boolean; dueItems?:
     { url: RO, displayName: 'Shared', readOnly: true, order: 3 },
   ];
   let listsFailure: unknown;
+  let listsGate: Promise<void> | undefined;
   const lists = {
     calls: 0,
     async listTaskLists() {
       lists.calls++;
+      await listsGate;
       if (listsFailure) throw listsFailure;
       return infos.map((l) => (withCtags ? { ...l, ctag: todos.ctag(l.url) } : l));
     },
   };
-  const store = new AccountStore({ todos, lists, dueItems, now: () => NOW });
+  const store = new AccountStore({ todos, lists, dueItems, now: () => NOW, log });
   return {
     todos,
     lists,
     store,
     setLists: (next: TaskListInfo[]) => (infos = next),
     failLists: (err: unknown) => (listsFailure = err),
+    holdLists: (until: Promise<void> | undefined) => (listsGate = until),
   };
 }
 
-const titlesOf = (store: AccountStore) => store.getSnapshot().tasks.map((t) => `${t.listUrl === A ? 'A' : t.listUrl === B ? 'B' : 'R'}:${t.task.title}`);
+const titlesOf = (store: AccountStore) =>
+  store.getSnapshot().tasks.map((t) => `${t.listUrl === A ? 'A' : t.listUrl === B ? 'B' : 'R'}:${t.task.title}`);
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** The persisted tree of a list: "title" per task, indented by depth, in sibling order. */
+async function serverTree(todos: MemoryTodoStore, listUrl: string): Promise<string[]> {
+  const tasks = (await todos.listTodos(listUrl)).map((o) => parseTodo(o.ics)!.task);
+  const out: string[] = [];
+  const walk = (parent: string | undefined, depth: number) => {
+    const kids = tasks
+      .filter((t) => (parent === undefined ? !t.parentUid || !tasks.some((p) => p.uid === t.parentUid) : t.parentUid === parent))
+      .sort((x, y) => x.sortOrder - y.sortOrder || (x.uid < y.uid ? -1 : 1));
+    for (const t of kids) {
+      out.push(`${'  '.repeat(depth)}${t.title}${parent === undefined && t.parentUid ? ' (dangling parent)' : ''}`);
+      walk(t.uid, depth + 1);
+    }
+  };
+  walk(undefined, 0);
+  return out;
+}
+
+const TRIP_IN_B = ['Report', 'Mail', 'Plan trip', '  Book hotel', '    Compare prices', '  Pack bags'];
 
 describe('AccountStore: loading', () => {
   it('loads every list in parallel and merges them in list order, each in tree order', async () => {
@@ -117,6 +159,41 @@ describe('AccountStore: loading', () => {
     expect(todos.reports).toEqual([A, B, RO]);
   });
 
+  it('a full refresh requested during an incremental one runs as its own pass afterwards', async () => {
+    const { todos, store, holdLists } = setup();
+    await store.refresh();
+    todos.reports.length = 0;
+    const listing = gate();
+    holdLists(listing.promise);
+    const incremental = store.refresh();
+    const full = store.refresh({ full: true });
+    holdLists(undefined);
+    listing.open();
+    await Promise.all([incremental, full]);
+    expect(todos.reports).toEqual([A, B, RO]); // the incremental pass skipped all (unchanged ctags)
+  });
+
+  it('a screen refresh and the account refresh never let an older REPORT win', async () => {
+    const { todos, store } = setup();
+    await store.refresh();
+    const slow = gate();
+    // The screen's pull to refresh takes the old data now and answers late.
+    todos.gate = slow.promise;
+    const screen = store.controllerFor(B).refresh();
+    await tick();
+    todos.gate = undefined;
+    todos.tamper(`${B}mail.ics`, (ics) => ics.replace('SUMMARY:Mail', 'SUMMARY:Mail (web)'));
+    const account = store.refresh();
+    await tick();
+    slow.open();
+    await Promise.all([screen, account]);
+    expect(titlesOf(store)).toContain('B:Mail (web)');
+    todos.reports.length = 0;
+    await store.refresh(); // unchanged ctags: nothing is fetched, and the newer data stays
+    expect(todos.reports).toEqual([]);
+    expect(titlesOf(store)).toContain('B:Mail (web)');
+  });
+
   it('without ctags every refresh refetches every list', async () => {
     const { todos, store } = setup({ withCtags: false });
     await store.refresh();
@@ -128,7 +205,7 @@ describe('AccountStore: loading', () => {
     const { todos, store } = setup();
     todos.failNext = (call) => (call === 'REPORT' ? new HttpError('Request failed (HTTP 500)', 500) : false);
     await store.refresh(); // A's REPORT fails
-    expect(store.getSnapshot().listErrors).toEqual({ [A]: 'Request failed (HTTP 500)' });
+    expect(store.getSnapshot().listErrors).toEqual({ [A]: 'The server refused the request (HTTP 500).' });
     expect(titlesOf(store).filter((t) => t.startsWith('A:'))).toEqual([]);
     todos.reports.length = 0;
     await store.refresh();
@@ -162,6 +239,33 @@ describe('AccountStore: loading', () => {
     const before = store.getSnapshot().tasks;
     store.controllerFor(A).dispatch({ type: 'toggleCollapsed', uid: 'trip' }); // UI-only change
     expect(store.getSnapshot().tasks).toBe(before);
+  });
+
+  it('applies permission changes from the listing to the existing controllers', async () => {
+    const { todos, store, setLists } = setup();
+    const home = store.controllerFor(A); // created before the first listing: writable
+    const shared = store.controllerFor(RO);
+    expect(shared.getSnapshot().readOnly).toBe(false);
+    await store.refresh();
+    expect(shared.getSnapshot().readOnly).toBe(true);
+
+    setLists([
+      { url: A, displayName: 'Home', readOnly: true, order: 1 },
+      { url: B, displayName: 'Work', readOnly: false, order: 2 },
+      { url: RO, displayName: 'Shared', readOnly: false, order: 3 },
+    ]);
+    await store.refresh();
+    expect(store.controllerFor(A)).toBe(home);
+    expect(store.controllerFor(RO)).toBe(shared);
+    todos.calls.length = 0;
+    store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Oat milk' });
+    await store.flush();
+    expect(todos.calls).toEqual([]); // now read-only: refused locally
+    expect(home.getSnapshot().ui.tasks.milk.title).toBe('Milk');
+
+    const result = await store.moveTask(B, 'report', RO); // now writable: the move places the task
+    expect(result).toMatchObject({ moved: ['report'], placement: 'done' });
+    expect(todos.calls).toEqual(['MOVE report.ics', 'PUT report.ics']);
   });
 });
 
@@ -198,27 +302,90 @@ describe('AccountStore: account-level errors', () => {
     const { store, failLists } = setup();
     failLists(new HttpError('Request failed (HTTP 401)', 401));
     await store.refresh();
-    expect(store.getSnapshot()).toMatchObject({ signedOut: true, error: 'Sign in again (HTTP 401)' });
+    expect(store.getSnapshot()).toMatchObject({ signedOut: true, error: 'Sign in again.' });
 
     const offline = setup();
-    offline.failLists(new TypeError('Network request failed'));
+    offline.failLists(OFFLINE());
     await offline.store.refresh();
-    expect(offline.store.getSnapshot()).toMatchObject({ offline: true, signedOut: false, error: 'Could not reach the server' });
+    expect(offline.store.getSnapshot()).toMatchObject({
+      offline: true,
+      signedOut: false,
+      error: 'Could not reach the server.',
+    });
     offline.failLists(undefined);
     await offline.store.refresh();
-    expect(offline.store.getSnapshot()).toMatchObject({ offline: false, error: undefined });
+    expect(offline.store.getSnapshot()).toMatchObject({ offline: false });
+    expect(offline.store.getSnapshot().error).toBeUndefined();
+  });
+
+  it('a Deck network failure in the same refresh as a successful listing leaves offline set', async () => {
+    const deck = gate();
+    let calls = 0;
+    const { store } = setup({
+      dueItems: {
+        listDueItems: async () => {
+          calls++;
+          if (calls === 1) return [];
+          await deck.promise; // rejects after the listing succeeded
+          throw OFFLINE();
+        },
+      },
+    });
+    await store.refresh();
+    const refreshing = store.refresh(); // unchanged ctags: no list is fetched
+    await tick();
+    deck.open();
+    await refreshing;
+    expect(store.getSnapshot()).toMatchObject({ offline: true, dueItemsError: 'Could not reach the server.' });
   });
 
   it('a failed write is classified too (offline flag, signed out on 401)', async () => {
     const { todos, store } = setup();
     await store.refresh();
-    todos.failNext = (call) => (call === 'PUT milk.ics' ? new TypeError('Network request failed') : false);
+    todos.failNext = (call) => (call === 'PUT milk.ics' ? OFFLINE() : false);
     store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Oat milk' });
     await store.flush();
     expect(store.getSnapshot().offline).toBe(true);
     todos.failNext = (call) => (call === 'PUT milk.ics' ? new HttpError('Saving the task failed (HTTP 401)', 401) : false);
     await store.flush();
     expect(store.getSnapshot().signedOut).toBe(true);
+  });
+
+  it('never passes raw exception messages to the logger, errors or notices', async () => {
+    const logs: string[] = [];
+    const leak = () => new Error(`https://host.example/remote.php/dav/calendars/${MARKER}/x.ics`);
+    const { todos, store, failLists } = setup({
+      log: (m) => logs.push(m),
+      dueItems: {
+        listDueItems: async () => {
+          throw leak();
+        },
+      },
+    });
+    await store.refresh();
+    todos.failNext = (call) => (call === 'PUT milk.ics' ? leak() : false);
+    store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Oat milk' });
+    await store.flush();
+    todos.failNext = (call) => (call === 'MOVE mail.ics' ? leak() : false);
+    await store.moveTask(B, 'mail', A);
+    todos.failNext = (call) => (call === 'REPORT' ? leak() : false);
+    await store.refresh({ full: true });
+    failLists(leak());
+    await store.refresh();
+
+    const snap = store.getSnapshot();
+    const shown = JSON.stringify({
+      error: snap.error,
+      listErrors: snap.listErrors,
+      dueItemsError: snap.dueItemsError,
+      notice: snap.notice,
+    });
+    expect(shown).not.toContain(MARKER);
+    expect(logs.join('\n')).not.toContain(MARKER);
+    expect(snap.error).toBe('Something went wrong.');
+    expect(snap.dueItemsError).toBe('Something went wrong.');
+    expect(Object.values(snap.listErrors)).toContain('Something went wrong.');
+    expect(logs.length).toBeGreaterThan(0);
   });
 });
 
@@ -257,7 +424,11 @@ describe('AccountStore: Deck due items', () => {
     await store.refresh();
     fail = new HttpError('Request failed (HTTP 500)', 500);
     await store.refreshDueItems();
-    expect(store.getSnapshot()).toMatchObject({ dueItems: [card], dueItemsError: 'Request failed (HTTP 500)', signedOut: false });
+    expect(store.getSnapshot()).toMatchObject({
+      dueItems: [card],
+      dueItemsError: 'The server refused the request (HTTP 500).',
+      signedOut: false,
+    });
     expect(store.getSnapshot().tasks.length).toBe(8);
     fail = new AuthError();
     await store.refreshDueItems();
@@ -280,7 +451,7 @@ describe('AccountStore: moving a task with its subtasks to another list', () => 
 
     const result = await store.moveTask(A, 'trip', B);
 
-    expect(result).toEqual({ moved: ['trip', 'hotel', 'prices', 'bags'] });
+    expect(result).toEqual({ moved: ['trip', 'hotel', 'prices', 'bags'], remaining: [], placement: 'done' });
     expect(todos.calls).toEqual(['MOVE trip.ics', 'MOVE hotel.ics', 'MOVE prices.ics', 'MOVE bags.ics', 'PUT trip.ics']);
     // Subtasks are byte-identical (RELATED-TO by UID is unaffected by the move) and kept their ETags.
     expect(todos.icsOf('hotel', B)).toBe(before.hotel);
@@ -289,6 +460,7 @@ describe('AccountStore: moving a task with its subtasks to another list', () => 
     expect(['hotel', 'prices', 'bags'].map((uid) => todos.objects.get(`${B}${uid}.ics`)!.etag)).toEqual(etags.slice(1));
     expect(parseTodo(todos.icsOf('trip', B)!)!.task.sortOrder).toBe(4096 + 1024);
     expect(todos.icsOf('trip')).toBeUndefined();
+    expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
 
     expect(titlesOf(store)).toEqual([
       'A:Milk',
@@ -331,49 +503,52 @@ describe('AccountStore: moving a task with its subtasks to another list', () => 
     expect(todos.icsOf('hotel', B)).toContain('SUMMARY:Book a hotel');
   });
 
-  it('a failure mid-way reports what moved and refetches both lists', async () => {
+  it('refuses edits to both lists while the move runs, from the account and from a list screen', async () => {
     const { todos, store } = await loaded();
-    todos.failNext = (call) => (call === 'MOVE prices.ics' ? new TypeError('Network request failed') : false);
-    todos.reports.length = 0;
+    const held = gate();
+    todos.holdMove = { name: 'prices.ics', until: held.promise };
+    const moving = store.moveTask(A, 'trip', B);
+    await tick();
+    expect(todos.calls).toEqual(['MOVE trip.ics', 'MOVE hotel.ics']); // the third MOVE is held
+    expect(store.getSnapshot().moving).toBe(true);
+    expect(store.controllerFor(A).getSnapshot().reserved).toBe(true);
+    expect(store.controllerFor(B).getSnapshot().reserved).toBe(true);
 
-    const result = await store.moveTask(A, 'trip', B);
+    store.dispatch(A, { type: 'rename', uid: 'trip', title: 'Renamed during the move' });
+    store.controllerFor(A).dispatch({ type: 'rename', uid: 'hotel', title: 'Renamed during the move' });
+    store.controllerFor(A).dispatch({ type: 'delete', uid: 'prices' });
+    store.controllerFor(A).dispatch({ type: 'startEditing', uid: 'trip' });
+    store.dispatch(B, { type: 'addAtEnd' });
+    expect(store.controllerFor(A).getSnapshot().notice).toMatch(/being moved/);
+    expect(store.controllerFor(B).getSnapshot().notice).toMatch(/being moved/);
 
-    expect(result).toEqual({
-      moved: ['trip', 'hotel'],
-      failed: { uid: 'prices', message: 'Could not reach the server' },
-    });
-    expect(todos.calls).toEqual(['MOVE trip.ics', 'MOVE hotel.ics', 'MOVE prices.ics', 'REPORT', 'REPORT']);
-    expect(todos.reports.sort()).toEqual([A, B].sort());
-    expect(titlesOf(store)).toEqual([
-      'A:Compare prices', // its parent is in the other list now: top level here
-      'A:Pack bags',
-      'A:Milk',
-      'B:Report', // same sort order as "Plan trip": the uid decides
-      'B:Plan trip',
-      'B:Book hotel',
-      'B:Mail',
-      'R:Shared',
-    ]);
-    expect(store.getSnapshot()).toMatchObject({
-      moving: false,
-      offline: true,
-      notice: 'Moved 2 of 4 tasks. Could not reach the server',
-    });
+    held.open();
+    const result = await moving;
+    expect(result).toEqual({ moved: ['trip', 'hotel', 'prices', 'bags'], remaining: [], placement: 'done' });
+    expect(todos.calls).toEqual(['MOVE trip.ics', 'MOVE hotel.ics', 'MOVE prices.ics', 'MOVE bags.ics', 'PUT trip.ics']);
+    expect(await serverTree(todos, B)).toEqual(TRIP_IN_B); // nothing renamed, deleted or left behind
+    expect(await serverTree(todos, A)).toEqual(['Milk']);
+
+    // Afterwards edits work again, against the new location.
+    todos.calls.length = 0;
+    store.dispatch(B, { type: 'rename', uid: 'hotel', title: 'Book a hotel' });
+    await store.flush();
+    expect(todos.calls).toEqual(['PUT hotel.ics']);
   });
 
   it('refuses without a request: same list, read-only lists, unknown task, UID already in the target', async () => {
     const { todos, store } = await loaded();
-    expect(await store.moveTask(A, 'trip', A)).toEqual({ moved: [] });
-    expect(await store.moveTask(A, 'trip', RO)).toEqual({ moved: [], failed: { message: 'This list is read-only.' } });
-    expect(await store.moveTask(RO, 'shared', A)).toEqual({ moved: [], failed: { message: 'This list is read-only.' } });
-    expect(await store.moveTask(A, 'nope', B)).toEqual({ moved: [], failed: { message: 'The task no longer exists.' } });
+    const refused = (message: string) => ({ moved: [], remaining: [], placement: 'none', failed: { message } });
+    expect(await store.moveTask(A, 'trip', A)).toEqual({ moved: [], remaining: [], placement: 'none' });
+    expect(await store.moveTask(A, 'trip', RO)).toEqual(refused('This list is read-only.'));
+    expect(await store.moveTask(RO, 'shared', A)).toEqual(refused('This list is read-only.'));
+    expect(await store.moveTask(A, 'nope', B)).toEqual(refused('The task no longer exists.'));
     todos.seed('hotel', createTodoIcs(task('hotel', 'Duplicate', 1024), SEEDED), B);
     await store.refresh();
     todos.calls.length = 0;
-    expect(await store.moveTask(A, 'trip', B)).toEqual({
-      moved: [],
-      failed: { message: 'The target list already has a task with the same identity.' },
-    });
+    expect(await store.moveTask(A, 'trip', B)).toEqual(
+      refused('The target list already has a task with the same identity.')
+    );
     expect(todos.calls).toEqual([]);
     expect(store.getSnapshot().notice).toBe('The target list already has a task with the same identity.');
     store.clearNotice();
@@ -382,13 +557,18 @@ describe('AccountStore: moving a task with its subtasks to another list', () => 
 
   it('refuses when an edit could not be saved first', async () => {
     const { todos, store } = await loaded();
-    const offline = (call: string) => (call === 'PUT hotel.ics' ? new TypeError('Network request failed') : false);
+    const offline = (call: string) => (call === 'PUT hotel.ics' ? OFFLINE() : false);
     todos.failNext = offline;
     store.dispatch(A, { type: 'rename', uid: 'hotel', title: 'Book a hotel' });
     await store.flush();
     todos.failNext = offline; // the move saves first (one more attempt): that fails too
     const result = await store.moveTask(A, 'trip', B);
-    expect(result).toEqual({ moved: [], failed: { message: 'Changes to this task are not saved yet. Try again.' } });
+    expect(result).toEqual({
+      moved: [],
+      remaining: [],
+      placement: 'none',
+      failed: { message: 'Changes to this task are not saved yet. Try again.' },
+    });
     expect(todos.calls.filter((c) => c.startsWith('MOVE'))).toEqual([]);
   });
 
@@ -411,5 +591,197 @@ describe('AccountStore: moving a task with its subtasks to another list', () => 
   it('works with any TodoStore implementation of moveTodo (interface check)', () => {
     const store: TodoStore = new MemoryTodoStore(A);
     expect(typeof store.moveTodo).toBe('function');
+  });
+});
+
+describe('AccountStore: move failures and recovery', () => {
+  async function loaded() {
+    const s = setup();
+    await s.store.refresh();
+    s.todos.calls.length = 0;
+    return s;
+  }
+
+  it('a failure mid-way reports what moved, reads both lists again, and a retry finishes under the moved parent', async () => {
+    const { todos, store } = await loaded();
+    todos.failNext = (call) => (call === 'MOVE prices.ics' ? OFFLINE() : false);
+
+    const result = await store.moveTask(A, 'trip', B);
+
+    expect(result).toEqual({
+      moved: ['trip', 'hotel'],
+      remaining: ['prices', 'bags'],
+      placement: 'pending',
+      failed: { uid: 'prices', message: 'Could not reach the server.' },
+    });
+    expect(todos.calls).toEqual(['MOVE trip.ics', 'MOVE hotel.ics', 'MOVE prices.ics', 'REPORT', 'REPORT']);
+    expect(store.getSnapshot()).toMatchObject({
+      moving: false,
+      offline: true,
+      notice: 'Partially moved: 2 of 4 tasks. Could not reach the server. Move the task again to finish.',
+    });
+
+    todos.calls.length = 0;
+    const retry = await store.moveTask(A, 'trip', B);
+    expect(retry).toEqual({ moved: ['prices', 'bags'], remaining: [], placement: 'done' });
+    expect(todos.calls).toEqual(['MOVE prices.ics', 'MOVE bags.ics', 'PUT trip.ics']);
+    expect(parseTodo(todos.icsOf('prices', B)!)!.task.parentUid).toBe('hotel'); // not promoted
+    expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
+    expect(await serverTree(todos, A)).toEqual(['Milk']);
+  });
+
+  it('a retry that stops part-way again reports the subtasks still left; the next retry finishes', async () => {
+    const { todos, store } = await loaded();
+    todos.failNext = (call) => (call === 'MOVE prices.ics' ? OFFLINE() : false);
+    await store.moveTask(A, 'trip', B);
+    todos.failNext = (call) => (call === 'MOVE bags.ics' ? OFFLINE() : false);
+
+    const retry = await store.moveTask(A, 'trip', B);
+
+    expect(retry).toEqual({
+      moved: ['prices'],
+      remaining: ['bags'],
+      placement: 'pending',
+      failed: { uid: 'bags', message: 'Could not reach the server.' },
+    });
+    expect(store.getSnapshot().notice).toBe(
+      'Partially moved: 1 subtask is still in the old list. Could not reach the server. Move the task again to finish.'
+    );
+    expect(await store.moveTask(A, 'trip', B)).toEqual({ moved: ['bags'], remaining: [], placement: 'done' });
+    expect(store.getSnapshot().notice).toBeUndefined();
+    expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
+  });
+
+  it('offline recovery reads: confirmed moves leave the source locally, both lists are read again before the retry', async () => {
+    const { todos, store } = await loaded();
+    let offline = false;
+    todos.failWhen = (call) => {
+      if (call === 'MOVE prices.ics') offline = true;
+      return offline ? OFFLINE() : false;
+    };
+
+    const result = await store.moveTask(A, 'trip', B);
+
+    expect(result).toEqual({
+      moved: ['trip', 'hotel'],
+      remaining: ['prices', 'bags'],
+      placement: 'pending',
+      failed: { uid: 'prices', message: 'Could not reach the server.' },
+    });
+    expect(titlesOf(store)).toEqual([
+      'A:Compare prices', // its parent moved: top level here until the move is finished
+      'A:Pack bags',
+      'A:Milk',
+      'B:Report',
+      'B:Plan trip',
+      'B:Book hotel',
+      'B:Mail',
+      'R:Shared',
+    ]);
+    expect(store.controllerFor(A).getSnapshot().ui.tasks.trip).toBeUndefined(); // no longer editable in A
+
+    todos.failWhen = undefined;
+    todos.calls.length = 0;
+    const retry = await store.moveTask(A, 'trip', B);
+    expect(todos.calls).toEqual(['REPORT', 'REPORT', 'MOVE prices.ics', 'MOVE bags.ics', 'PUT trip.ics']);
+    expect(retry).toEqual({ moved: ['prices', 'bags'], remaining: [], placement: 'done' });
+    expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
+    expect(await serverTree(todos, A)).toEqual(['Milk']);
+  });
+
+  it('a lost MOVE response: the re-read shows what really moved; the retry finishes', async () => {
+    const { todos, store } = await loaded();
+    todos.failAfter = (call) => (call === 'MOVE hotel.ics' ? OFFLINE() : false);
+
+    const result = await store.moveTask(A, 'trip', B);
+
+    expect(result).toEqual({
+      moved: ['trip', 'hotel'],
+      remaining: ['prices', 'bags'],
+      placement: 'pending',
+      failed: { uid: 'hotel', message: 'Could not reach the server.' },
+    });
+    const retry = await store.moveTask(A, 'trip', B);
+    expect(retry).toEqual({ moved: ['prices', 'bags'], remaining: [], placement: 'done' });
+    expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
+    expect(await serverTree(todos, A)).toEqual(['Milk']);
+  });
+
+  it('the GET fallback for a missing ETag fails: the lists are read again and the move completes', async () => {
+    const { todos, store } = await loaded();
+    todos.returnEtags = false;
+    todos.failNext = (call) => (call === 'GET' ? OFFLINE() : false);
+
+    const result = await store.moveTask(A, 'trip', B);
+
+    expect(result).toEqual({ moved: ['trip', 'hotel', 'prices', 'bags'], remaining: [], placement: 'done' });
+    expect(todos.calls.slice(0, 7)).toEqual([
+      'MOVE trip.ics',
+      'MOVE hotel.ics',
+      'MOVE prices.ics',
+      'MOVE bags.ics',
+      'GET',
+      'REPORT',
+      'REPORT',
+    ]);
+    expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
+  });
+
+  it('the GET fallback fails and the re-reads fail too: placement stays pending until a retry', async () => {
+    const { todos, store } = await loaded();
+    todos.returnEtags = false;
+    let offline = false;
+    todos.failWhen = (call) => {
+      if (call === 'GET') offline = true;
+      return offline ? OFFLINE() : false;
+    };
+
+    const result = await store.moveTask(A, 'trip', B);
+
+    expect(result).toEqual({
+      moved: ['trip', 'hotel', 'prices', 'bags'],
+      remaining: [],
+      placement: 'pending',
+      failed: { message: 'Could not reach the server.' },
+    });
+    expect(store.getSnapshot().notice).toBe(
+      'Partially moved: the task is not at the end of the list yet. Could not reach the server. Move the task again to finish.'
+    );
+    todos.failWhen = undefined;
+    const retry = await store.moveTask(A, 'trip', B);
+    expect(retry).toEqual({ moved: [], remaining: [], placement: 'done' });
+    expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
+  });
+
+  it.each([
+    ['offline', () => OFFLINE()],
+    ['a 412 (changed elsewhere)', () => new PreconditionFailedError(`${B}trip.ics`)],
+  ])('placement fails (%s): reported as pending, never as done; a retry places it', async (_, failure) => {
+    const { todos, store } = await loaded();
+    todos.failNext = (call) => (call === 'PUT trip.ics' ? failure() : false);
+
+    const result = await store.moveTask(A, 'trip', B);
+
+    expect(result).toMatchObject({ moved: ['trip', 'hotel', 'prices', 'bags'], remaining: [], placement: 'pending' });
+    expect(result.failed?.message).toBeDefined();
+    expect(store.getSnapshot().notice).toMatch(/^Partially moved: the task is not at the end of the list yet\./);
+    expect(parseTodo(todos.icsOf('trip', B)!)!.task.sortOrder).toBe(1024); // not placed on the server
+
+    const retry = await store.moveTask(A, 'trip', B);
+    expect(retry).toEqual({ moved: [], remaining: [], placement: 'done' });
+    expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
+  });
+
+  it('placement PUT without an ETag whose GET fails: pending; the retry confirms the written placement', async () => {
+    const { todos, store } = await loaded();
+    todos.returnEtags = false;
+    todos.failNext = (call) => (call === 'GET' && todos.calls.at(-2) === 'PUT trip.ics' ? OFFLINE() : false);
+
+    const result = await store.moveTask(A, 'trip', B);
+
+    expect(result).toMatchObject({ moved: ['trip', 'hotel', 'prices', 'bags'], remaining: [], placement: 'pending' });
+    const retry = await store.moveTask(A, 'trip', B);
+    expect(retry).toEqual({ moved: [], remaining: [], placement: 'done' });
+    expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
   });
 });

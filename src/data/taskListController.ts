@@ -11,6 +11,7 @@ import {
   type TaskMap,
 } from '../model';
 import { PreconditionFailedError, type TodoObject, type TodoStore } from './caldav';
+import { errorCategory, errorText } from './errorText';
 
 /**
  * One task list, backed by a CalDAV collection. UI-agnostic: the screen subscribes with
@@ -24,6 +25,15 @@ import { PreconditionFailedError, type TodoObject, type TodoStore } from './cald
  *   both, differing -> PUT If-Match with only the changed properties (updateTodoIcs)
  * A 412 refetches that task, replaces the local copy with the server's and shows a notice
  * (no merge yet).
+ *
+ * Reads (`refresh`) run one at a time, in call order. A REPORT never replaces the server base
+ * (ETag + text) of a task that has an unsynced edit, is being written, or was written while the
+ * REPORT was out: the local edit then meets the server's change as a 412, never as a blind
+ * overwrite, and an older answer never reverts a newer write.
+ *
+ * Moves between lists (driven by the account store) reserve the list: `reserve()` waits for the
+ * running read and drains the worker, then hands out a `TransferLease`. While reserved, edits are
+ * refused with a notice (`snapshot.reserved` lets the UI disable them) and refreshes wait.
  */
 
 export interface ServerEntry {
@@ -40,9 +50,30 @@ export interface ControllerSnapshot {
   pending: number;
   /** Last user-facing message (conflict, refused action, error); cleared by `clearNotice`. */
   notice?: string;
+  /** Why the last read or write failed: safe display text (never the raw exception message). */
   error?: string;
   readOnly: boolean;
+  /** A move between lists holds this list: edits are refused until it ends. */
+  reserved: boolean;
   loadedOnce: boolean;
+}
+
+/** Exclusive access to a reserved list for a move. Only the holder reads while it lasts. */
+export interface TransferLease {
+  /** Fetches the list now (refreshes requested by others wait for `end`). */
+  refresh(): Promise<void>;
+  /** The tasks moved away: forget them without any request. */
+  release(uids: readonly string[]): void;
+  /** Objects moved in: take them as the server has them (no request). */
+  adopt(objects: readonly TodoObject[]): void;
+  /**
+   * Makes the task the last top-level task (written by the worker). Returns the sort order it
+   * gets, or undefined when the task is missing or the list is read-only.
+   */
+  placeAtEnd(uid: string): { sortOrder: number } | undefined;
+  /** Resolves when the worker is idle. */
+  flush(): Promise<void>;
+  end(): void;
 }
 
 export interface ControllerOptions {
@@ -56,6 +87,7 @@ export interface ControllerOptions {
 }
 
 const READ_ONLY_NOTICE = 'This list is read-only.';
+const MOVING_NOTICE = 'Tasks are being moved. Try again when the move has finished.';
 
 function depthOf(tasks: TaskMap, uid: string): number {
   let depth = 0;
@@ -77,6 +109,16 @@ export class TaskListController {
   private inFlight = 0;
   private working: Promise<void> | null = null;
   private readonly now: () => Date;
+  private readOnly: boolean;
+  private reservation: { ended: Promise<void> } | null = null;
+  /** Tail of the queue of reads, and the read currently running. */
+  private reads: Promise<void> = Promise.resolve();
+  private currentRead: Promise<void> | null = null;
+  /** The uid the worker is writing right now. */
+  private writing: string | undefined;
+  /** Server writes, numbered: a REPORT sent before a task's last write must not touch that task. */
+  private writeSeq = 0;
+  private readonly lastWrite = new Map<string, number>();
 
   constructor(
     private readonly store: TodoStore,
@@ -84,11 +126,13 @@ export class TaskListController {
     private readonly options: ControllerOptions = {},
   ) {
     this.now = options.now ?? (() => new Date());
+    this.readOnly = options.readOnly ?? false;
     this.snapshot = {
       ui: initialState({}),
       loading: false,
       pending: 0,
-      readOnly: options.readOnly ?? false,
+      readOnly: this.readOnly,
+      reserved: false,
       loadedOnce: false,
     };
   }
@@ -124,10 +168,64 @@ export class TaskListController {
     return this.dirty.has(uid);
   }
 
+  /** The server's permissions changed (e.g. a share became read-only). Keeps this instance. */
+  setReadOnly(readOnly: boolean): void {
+    if (readOnly === this.readOnly) return;
+    this.readOnly = readOnly;
+    this.set({ readOnly });
+  }
+
+  private markWritten(uid: string) {
+    this.lastWrite.set(uid, ++this.writeSeq);
+  }
+
   // -- moving between lists (the account store drives these) ------------------------------------
 
-  /** The tasks were moved to another list: forget them here without any request. */
-  release(uids: readonly string[]): void {
+  /**
+   * Reserves the list for a move: edits are refused from now on, then the running read finishes
+   * and the worker is drained (a write that fails stays dirty; check `isDirty`).
+   */
+  async reserve(): Promise<TransferLease> {
+    while (this.reservation) await this.reservation.ended;
+    let finish!: () => void;
+    this.reservation = { ended: new Promise<void>((resolve) => (finish = resolve)) };
+    this.set({ reserved: true });
+    if (this.currentRead) await this.currentRead.catch(() => {});
+    await this.flush();
+
+    let ended = false;
+    const live = () => {
+      if (ended) throw new Error('The transfer lease has ended');
+    };
+    return {
+      refresh: () => {
+        live();
+        return this.read();
+      },
+      release: (uids) => {
+        live();
+        this.release(uids);
+      },
+      adopt: (objects) => {
+        live();
+        this.adopt(objects);
+      },
+      placeAtEnd: (uid) => {
+        live();
+        return this.placeAtEnd(uid);
+      },
+      flush: () => this.flush(),
+      end: () => {
+        if (ended) return;
+        ended = true;
+        this.reservation = null;
+        this.set({ reserved: false });
+        finish();
+      },
+    };
+  }
+
+  private release(uids: readonly string[]): void {
     const tasks: Record<string, Task> = { ...this.snapshot.ui.tasks };
     for (const uid of uids) {
       delete tasks[uid];
@@ -139,11 +237,7 @@ export class TaskListController {
     this.set({ ui });
   }
 
-  /**
-   * Objects that were moved into this list: take them as the server has them (no request). With
-   * `placeAtEnd`, that task becomes the last top-level task (written like any other edit).
-   */
-  adopt(objects: readonly TodoObject[], placeAtEnd?: string): void {
+  private adopt(objects: readonly TodoObject[]): void {
     const tasks: Record<string, Task> = { ...this.snapshot.ui.tasks };
     for (const obj of objects) {
       const entry = this.entryFrom(obj);
@@ -153,18 +247,42 @@ export class TaskListController {
       tasks[entry.task.uid] = entry.task;
     }
     this.set({ ui: reducer(this.snapshot.ui, { type: 'setTasks', tasks }) });
-    if (placeAtEnd === undefined || !tasks[placeAtEnd] || this.options.readOnly) return;
-    const placed = reparent(tasks, placeAtEnd, undefined, Number.MAX_SAFE_INTEGER);
-    for (const uid in placed) if (placed[uid] !== tasks[uid]) this.dirty.add(uid);
+  }
+
+  private placeAtEnd(uid: string): { sortOrder: number } | undefined {
+    const tasks = this.snapshot.ui.tasks;
+    if (!tasks[uid] || this.readOnly) return undefined;
+    const placed = reparent(tasks, uid, undefined, Number.MAX_SAFE_INTEGER);
+    for (const key in placed) if (placed[key] !== tasks[key]) this.dirty.add(key);
     this.set({ ui: reducer(this.snapshot.ui, { type: 'setTasks', tasks: placed }) });
     void this.flush();
+    return { sortOrder: placed[uid].sortOrder };
   }
 
   // -- loading ---------------------------------------------------------------------------------
 
-  /** Fetches the whole list. Local tasks with unsynced changes are kept. */
-  async refresh(): Promise<void> {
+  /**
+   * Fetches the whole list. Local tasks with unsynced changes are kept. Reads run one after another
+   * in call order; while a move holds the list they wait until it ends.
+   */
+  refresh(): Promise<void> {
+    const run = this.reads.then(async () => {
+      while (this.reservation) await this.reservation.ended;
+      const read = this.read();
+      this.currentRead = read;
+      try {
+        await read;
+      } finally {
+        if (this.currentRead === read) this.currentRead = null;
+      }
+    });
+    this.reads = run.catch(() => {});
+    return run;
+  }
+
+  private async read(): Promise<void> {
     this.set({ loading: true, error: undefined });
+    const sentAt = this.writeSeq;
     try {
       const objects = await this.store.listTodos(this.listUrl);
       const fresh = new Map<string, ServerEntry>();
@@ -172,32 +290,36 @@ export class TaskListController {
         const entry = this.entryFrom(obj);
         if (entry) fresh.set(entry.task.uid, entry);
       }
-      this.server.clear();
-      for (const [uid, e] of fresh) this.server.set(uid, e);
+      // Tasks this answer may not touch: their local state and server base stay as they are.
+      const keep = (uid: string) =>
+        this.dirty.has(uid) || this.writing === uid || (this.lastWrite.get(uid) ?? 0) > sentAt;
+
+      for (const uid of [...this.server.keys()]) if (!keep(uid)) this.server.delete(uid);
+      for (const [uid, e] of fresh) if (!keep(uid)) this.server.set(uid, e);
 
       const current = this.snapshot.ui.tasks;
       const next: Record<string, Task> = {};
       for (const [uid, e] of fresh) {
+        if (keep(uid)) continue;
         // Keep the identity of unchanged tasks so memoised rows don't re-render.
         const local = current[uid];
-        next[uid] = local && !this.dirty.has(uid) && sameFields(local, e.task) ? local : e.task;
-      }
-      for (const uid of this.dirty) {
-        // Unsynced local edits win over the fetched state until they are written.
-        if (current[uid]) next[uid] = current[uid];
-        else delete next[uid];
+        next[uid] = local && sameFields(local, e.task) ? local : e.task;
       }
       for (const uid in current) {
+        // Unsynced or just-written local state wins over this answer.
+        if (keep(uid)) next[uid] = current[uid];
         // Brand-new local tasks (still empty, not created yet) stay.
-        if (!fresh.has(uid) && !this.server.has(uid) && current[uid].title.trim() === '') next[uid] = current[uid];
+        else if (!fresh.has(uid) && !this.server.has(uid) && current[uid].title.trim() === '') next[uid] = current[uid];
       }
+      for (const [uid, seq] of this.lastWrite) if (seq <= sentAt) this.lastWrite.delete(uid);
+
       const ui = this.snapshot.loadedOnce
         ? reducer(this.snapshot.ui, { type: 'setTasks', tasks: next })
         : reducer(this.snapshot.ui, { type: 'load', tasks: next });
       this.set({ ui, loading: false, loadedOnce: true });
       this.log(`refresh: ${fresh.size} tasks`);
     } catch (err) {
-      this.set({ loading: false, error: errorMessage(err) });
+      this.set({ loading: false, error: errorText(err) });
       this.options.onError?.(err);
       throw err;
     }
@@ -213,16 +335,18 @@ export class TaskListController {
 
   dispatch = (action: Action): void => {
     const prev = this.snapshot.ui;
+    const refused = this.readOnly ? READ_ONLY_NOTICE : this.reservation ? MOVING_NOTICE : undefined;
 
-    if (this.options.readOnly && action.type === 'startEditing') {
-      this.set({ notice: READ_ONLY_NOTICE });
+    if (refused && action.type === 'startEditing') {
+      this.set({ notice: refused });
       return;
     }
 
     const next = reducer(prev, action);
     if (next.tasks !== prev.tasks && action.type !== 'load') {
-      if (this.options.readOnly) {
-        this.set({ ui: { ...next, tasks: prev.tasks }, notice: READ_ONLY_NOTICE });
+      if (refused) {
+        const editingUid = next.editingUid && prev.tasks[next.editingUid] ? next.editingUid : undefined;
+        this.set({ ui: { ...next, tasks: prev.tasks, editingUid }, notice: refused });
         return;
       }
       for (const uid of new Set([...Object.keys(prev.tasks), ...Object.keys(next.tasks)])) {
@@ -258,17 +382,20 @@ export class TaskListController {
     for (let uid = this.nextDirty(); uid !== undefined; uid = this.nextDirty()) {
       this.dirty.delete(uid);
       this.inFlight++;
+      this.writing = uid;
       this.set({});
       try {
         await this.reconcile(uid);
       } catch (err) {
         this.dirty.add(uid); // retry with the next flush (refresh, next edit)
+        this.writing = undefined;
         this.inFlight--;
-        this.set({ error: errorMessage(err) });
-        this.log(`write failed: ${errorMessage(err)}`);
+        this.set({ error: errorText(err) });
+        this.log(`write failed: ${errorCategory(err)}`);
         this.options.onError?.(err);
         return;
       }
+      this.writing = undefined;
       this.inFlight--;
       this.set({});
     }
@@ -283,6 +410,7 @@ export class TaskListController {
       try {
         await this.store.deleteTodo(srv);
         this.server.delete(uid);
+        this.markWritten(uid);
         this.log('deleted 1 task');
       } catch (err) {
         if (err instanceof PreconditionFailedError) return this.resolveConflict(uid, srv.url);
@@ -323,6 +451,7 @@ export class TaskListController {
     }
     const entry = this.entryFrom(obj);
     if (entry) this.server.set(uid, entry);
+    this.markWritten(uid);
   }
 
   /** 412: take the server's version (or its absence) and tell the user. */
@@ -339,6 +468,7 @@ export class TaskListController {
       delete tasks[uid];
     }
     this.dirty.delete(uid);
+    this.markWritten(uid);
     this.set({
       ui: reducer(this.snapshot.ui, { type: 'setTasks', tasks }),
       notice: entry
@@ -364,8 +494,4 @@ function sameFields(a: Task, b: Task): boolean {
     (a.parentUid ?? '') === (b.parentUid ?? '') &&
     a.sortOrder === b.sortOrder
   );
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

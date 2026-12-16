@@ -1,8 +1,9 @@
-import { descendantsOf, flattenVisible, type Action, type ListTask, type Task, type TaskMap } from '../model';
+import { compareSiblings, descendantsOf, flattenVisible, type Action, type ListTask, type Task, type TaskMap } from '../model';
 import type { ListCollections, TaskListInfo, TodoObject, TodoStore } from './caldav';
 import type { DueItem, DueItemsSource } from './dueItems';
-import { AuthError, OfflineError, toAppError } from './errors';
-import { TaskListController } from './taskListController';
+import { AuthError, ConflictError, OfflineError, toAppError } from './errors';
+import { errorCategory, errorText } from './errorText';
+import { TaskListController, type TransferLease } from './taskListController';
 
 /**
  * Every task list of one account. UI-agnostic, `useSyncExternalStore` protocol like
@@ -10,14 +11,19 @@ import { TaskListController } from './taskListController';
  * one list's controller (`controllerFor`).
  *
  * - One `TaskListController` per list, kept for the store's lifetime (list screens keep their
- *   state across pushes).
+ *   state across pushes; permission changes from the listing are applied to it in place).
  * - `refresh()` lists the collections, then fetches the lists in parallel. A list is fetched again
  *   only when its ctag changed since its last successful load (or it never loaded, or the server
- *   sends no ctag); `refresh({ full: true })` fetches every list.
+ *   sends no ctag); `refresh({ full: true })` fetches every list. Reads of one list never overlap
+ *   (the controller serializes them, whoever asks), so an older answer never wins.
  * - Edits made from a smart list go to the owning list's controller (`dispatch(listUrl, action)`).
- * - `moveTask` moves a task and its subtree to another list (WebDAV MOVE).
+ * - `moveTask` moves a task and its subtree to another list (WebDAV MOVE). Both lists are held for
+ *   the whole move: edits to either are refused (`moving`, `ControllerSnapshot.reserved`).
  * - Account-level failures from any request: `AuthError` sets `signedOut` (the app password is no
- *   longer valid: sign in again), `OfflineError` sets `offline` until the next successful listing.
+ *   longer valid: sign in again), `OfflineError` sets `offline` until a later listing succeeds in a
+ *   refresh without network failures.
+ * - Everything shown or logged is safe: fixed texts, error categories and HTTP status codes, never
+ *   a raw exception message (those can carry the server URL or the login name).
  */
 
 export interface AccountSnapshot {
@@ -31,15 +37,17 @@ export interface AccountSnapshot {
   loadedOnce: boolean;
   /** A request was refused with 401: the stored sign-in no longer works. */
   signedOut: boolean;
-  /** The last listing (or a later request) could not reach the server. */
+  /** The last refresh (or a later request) could not reach the server. */
   offline: boolean;
-  /** Why the list of lists could not be loaded. */
+  /** Why the list of lists could not be loaded (display text). */
   error?: string;
+  /** Why the Deck due items could not be loaded (display text). */
   dueItemsError?: string;
-  /** List URL -> the error of that list's last load or write. */
+  /** List URL -> why that list's last read or write failed (display text). */
   listErrors: Readonly<Record<string, string>>;
   /** Unsynced task writes over all lists. */
   pending: number;
+  /** A move between lists is running: its two lists refuse edits until it ends. */
   moving: boolean;
   /** Last user-facing message from a move; cleared by `clearNotice`. */
   notice?: string;
@@ -51,14 +59,25 @@ export interface AccountStoreOptions {
   /** Deck cards with a due date; omitted when Deck is unavailable (e.g. the demo without boards). */
   dueItems?: DueItemsSource;
   now?: () => Date;
-  /** Never receives task contents or credentials. */
+  /** Never receives task contents, credentials, URLs or raw error messages. */
   log?: (message: string) => void;
 }
 
 export interface MoveResult {
-  /** UIDs now in the target list, in the order they were moved (the task first, then its subtasks). */
+  /** UIDs this call put into the target list (confirmed by the server), parents before children. */
   moved: string[];
-  /** Why the move was refused or stopped (`uid`: the task that failed to move). */
+  /** UIDs of the subtree still in the source list: move the task again to finish. */
+  remaining: string[];
+  /**
+   * The task as the last top-level task of the target list: `done` (confirmed by the server),
+   * `pending` (the task reached the target but is not placed yet: move it again), `none` (the task
+   * did not reach the target, or the move was refused).
+   */
+  placement: 'done' | 'pending' | 'none';
+  /**
+   * Why the move was refused or did not finish (display text). `uid`: the task whose MOVE failed.
+   * Absent when everything moved and the task was placed.
+   */
   failed?: { uid?: string; message: string };
 }
 
@@ -72,15 +91,28 @@ interface ListEntry {
   unsubscribe: () => void;
   /** ctag of the listing that preceded the last successful load. */
   loadedCtag?: string;
+  /** A move could not read the list after a failure: it is read before the next move. */
+  reread: boolean;
+  /** The controller's last failure (a move checks it after placing the task). */
+  lastError?: unknown;
   /** Cached pre-order of the controller's tasks (by identity of its task map). */
   order?: { tasks: TaskMap; items: ListTask[] };
+}
+
+/** A list held by a move. */
+interface Held {
+  entry: ListEntry;
+  lease: TransferLease;
 }
 
 export class AccountStore {
   private readonly listeners = new Set<() => void>();
   private readonly entries = new Map<string, ListEntry>();
   private infos: TaskListInfo[] = [];
-  private refreshing: Promise<void> | null = null;
+  private refreshing: { run: Promise<void>; full: boolean } | null = null;
+  private queuedFull: Promise<void> | null = null;
+  /** Counts network failures: a refresh clears `offline` only if none happened while it ran. */
+  private offlineFailures = 0;
   private moves: Promise<unknown> = Promise.resolve();
   private snapshot: AccountSnapshot = {
     lists: [],
@@ -140,14 +172,19 @@ export class AccountStore {
   private entry(listUrl: string): ListEntry {
     let entry = this.entries.get(listUrl);
     if (!entry) {
-      const controller = new TaskListController(this.options.todos, listUrl, {
+      const created = { reread: false } as ListEntry;
+      created.controller = new TaskListController(this.options.todos, listUrl, {
         readOnly: this.listInfo(listUrl)?.readOnly ?? false,
         now: this.options.now,
         log: this.options.log,
-        onError: (err) => this.noteError(err),
+        onError: (err) => {
+          created.lastError = err;
+          this.noteError(err);
+        },
       });
-      entry = { controller, unsubscribe: controller.subscribe(() => this.set({})) };
-      this.entries.set(listUrl, entry);
+      created.unsubscribe = created.controller.subscribe(() => this.set({}));
+      this.entries.set(listUrl, created);
+      entry = created;
     }
     return entry;
   }
@@ -157,7 +194,10 @@ export class AccountStore {
     return this.entries.get(listUrl)?.controller.getSnapshot().ui.tasks[uid];
   }
 
-  /** An edit made outside the list screen (smart list, search, tag view) goes to the owning list. */
+  /**
+   * An edit made outside the list screen (smart list, search, tag view) goes to the owning list.
+   * Refused there (with a notice on that controller) while the list is read-only or held by a move.
+   */
   dispatch(listUrl: string, action: Action): void {
     this.controllerFor(listUrl).dispatch(action);
   }
@@ -169,18 +209,32 @@ export class AccountStore {
 
   // -- loading ---------------------------------------------------------------------------------
 
-  /** Concurrent calls share one run. Never rejects: failures land in the snapshot. */
+  /**
+   * Concurrent calls share one run; a full refresh asked for while an incremental one runs gets its
+   * own run afterwards. Never rejects: failures land in the snapshot.
+   */
   refresh(options: { full?: boolean } = {}): Promise<void> {
+    const full = options.full ?? false;
     if (!this.refreshing) {
-      this.refreshing = this.load(options.full ?? false).finally(() => {
+      const run = this.load(full).finally(() => {
         this.refreshing = null;
       });
+      this.refreshing = { run, full };
+      return run;
     }
-    return this.refreshing;
+    if (!full || this.refreshing.full) return this.refreshing.run;
+    if (!this.queuedFull) {
+      this.queuedFull = this.refreshing.run.then(() => {
+        this.queuedFull = null;
+        return this.refresh({ full: true });
+      });
+    }
+    return this.queuedFull;
   }
 
   private async load(full: boolean): Promise<void> {
     this.set({ loading: true });
+    const offlineBefore = this.offlineFailures;
     const [lists] = await Promise.all([this.listLists(), this.refreshDueItems()]);
     if (!lists) {
       this.set({ loading: false });
@@ -195,18 +249,28 @@ export class AccountStore {
         this.entries.delete(url);
       }
     }
-    this.set({ lists: this.infos, error: undefined, offline: false });
+    for (const info of this.infos) this.entries.get(info.url)?.controller.setReadOnly(info.readOnly);
+    // The listing worked; a network failure elsewhere in this run (e.g. Deck) still counts.
+    this.set({ lists: this.infos, error: undefined, offline: this.offlineFailures !== offlineBefore });
 
     const stale = this.infos.filter((info) => {
       const e = this.entry(info.url);
-      return full || info.ctag === undefined || e.loadedCtag !== info.ctag || !e.controller.getSnapshot().loadedOnce;
+      return (
+        full ||
+        info.ctag === undefined ||
+        e.reread ||
+        e.loadedCtag !== info.ctag ||
+        !e.controller.getSnapshot().loadedOnce
+      );
     });
     await Promise.all(
       stale.map(async (info) => {
         const e = this.entry(info.url);
         try {
           await e.controller.refresh();
+          // Reads of a list run one at a time, so this answer is at least as new as the listing.
           e.loadedCtag = info.ctag;
+          e.reread = false;
         } catch {
           e.loadedCtag = undefined; // already reported through onError; retried next time
         }
@@ -220,7 +284,8 @@ export class AccountStore {
     try {
       return await this.options.lists.listTaskLists();
     } catch (err) {
-      this.set({ error: this.noteError(err).message });
+      this.log(`listing lists failed: ${errorCategory(err)}`);
+      this.set({ error: this.noteError(err) });
       return null;
     }
   }
@@ -233,16 +298,20 @@ export class AccountStore {
       const dueItems = await source.listDueItems();
       this.set({ dueItems, dueItemsError: undefined });
     } catch (err) {
-      this.set({ dueItemsError: this.noteError(err).message });
+      this.log(`due items failed: ${errorCategory(err)}`);
+      this.set({ dueItemsError: this.noteError(err) });
     }
   }
 
-  /** Classifies a failure into the account-level flags; returns the classified error. */
-  private noteError(err: unknown): Error {
+  /** Classifies a failure into the account-level flags; returns its display text. */
+  private noteError(err: unknown): string {
     const e = toAppError(err);
     if (e instanceof AuthError && !this.snapshot.signedOut) this.set({ signedOut: true });
-    if (e instanceof OfflineError && !this.snapshot.offline) this.set({ offline: true });
-    return e;
+    if (e instanceof OfflineError) {
+      this.offlineFailures++;
+      if (!this.snapshot.offline) this.set({ offline: true });
+    }
+    return errorText(e);
   }
 
   // -- merged snapshot -------------------------------------------------------------------------
@@ -257,7 +326,7 @@ export class AccountStore {
       const snap = e.controller.getSnapshot();
       if (e.order?.tasks !== snap.ui.tasks) e.order = { tasks: snap.ui.tasks, items: preorder(url, snap.ui.tasks) };
       chunks.push(e.order.items);
-      if (snap.error) listErrors[url] = snap.error;
+      if (snap.error) listErrors[url] = snap.error; // display text (the controller never keeps raw messages)
       pending += snap.pending;
     }
     const prev = this.snapshot?.tasks;
@@ -281,11 +350,21 @@ export class AccountStore {
   // -- moving between lists --------------------------------------------------------------------
 
   /**
-   * Moves a task with all its subtasks to the end of another list's top level. Pending edits are
-   * saved first. The task moves first, then its descendants (pre-order); UIDs and RELATED-TO stay
-   * as they are, so the subtree stays intact. Then the task is made top level and last in the
-   * target (one PUT). If a MOVE fails, the rest is not attempted, both lists are fetched again and
-   * the result names what moved. Moves run one after another.
+   * Moves a task with all its subtasks to the end of another list's top level. Moves run one after
+   * another.
+   *
+   * 1. Both lists are reserved: edits to either are refused from now on, the running read finishes
+   *    and pending writes are saved (a write that fails refuses the move). Lists never loaded, or
+   *    left unread by an earlier failed move, are read.
+   * 2. The task moves first, then its descendants (pre-order); UIDs and RELATED-TO stay as they
+   *    are, so the subtree stays intact. Objects whose ETag is unknown are fetched.
+   * 3. The task is made top level and last in the target (one PUT) and checked against the
+   *    server's answer.
+   *
+   * After any failure both lists are read again (a list that cannot be read is read before the
+   * next move), the result says what really moved and a "Partially moved" notice is shown. Moving
+   * the task again finishes the job: when the task is already in the target, the call moves the
+   * rest of its subtree (under their moved parents, never promoted to top level) and places it.
    */
   moveTask(fromListUrl: string, uid: string, toListUrl: string): Promise<MoveResult> {
     const run = this.moves.then(() => this.move(fromListUrl, uid, toListUrl));
@@ -295,64 +374,193 @@ export class AccountStore {
 
   private refuse(message: string): MoveResult {
     this.set({ notice: message });
-    return { moved: [], failed: { message } };
+    return { moved: [], remaining: [], placement: 'none', failed: { message } };
   }
 
   private async move(fromListUrl: string, uid: string, toListUrl: string): Promise<MoveResult> {
-    if (fromListUrl === toListUrl) return { moved: [] };
-    if (this.listInfo(fromListUrl)?.readOnly || this.listInfo(toListUrl)?.readOnly) return this.refuse(READ_ONLY);
+    if (fromListUrl === toListUrl) return { moved: [], remaining: [], placement: 'none' };
+    const source = this.entry(fromListUrl);
+    const target = this.entry(toListUrl);
+    if (source.controller.getSnapshot().readOnly || target.controller.getSnapshot().readOnly) {
+      return this.refuse(READ_ONLY);
+    }
 
     this.set({ moving: true });
+    const leases: TransferLease[] = [];
     try {
-      const source = this.controllerFor(fromListUrl);
-      const target = this.controllerFor(toListUrl);
-      try {
-        await Promise.all(
-          [source, target].filter((c) => !c.getSnapshot().loadedOnce).map((c) => c.refresh())
-        );
-      } catch (err) {
-        return this.refuse(this.noteError(err).message);
-      }
-
-      await source.flush();
-      const tasks = source.getSnapshot().ui.tasks;
-      if (!tasks[uid]) return this.refuse(GONE);
-      const subtree = [uid, ...descendantsOf(tasks, uid)];
-      // Rows still being typed (empty title, never created on the server) are dropped.
-      const toMove = subtree.filter((u) => source.serverEntry(u) || tasks[u].title.trim() !== '');
-      if (!toMove.includes(uid) || toMove.some((u) => source.isDirty(u) || !source.serverEntry(u))) {
-        return this.refuse(UNSAVED);
-      }
-      const targetTasks = target.getSnapshot().ui.tasks;
-      if (toMove.some((u) => targetTasks[u])) return this.refuse(UID_TAKEN);
-
-      const moved: TodoObject[] = [];
-      for (const u of toMove) {
-        const entry = source.serverEntry(u)!;
-        try {
-          const res = await this.options.todos.moveTodo(entry, toListUrl);
-          moved.push({ url: res.url, etag: res.etag ?? '', ics: entry.ics });
-        } catch (err) {
-          const message = this.noteError(err).message;
-          this.log(`move: stopped after ${moved.length} of ${toMove.length} tasks`);
-          await Promise.allSettled([source.refresh(), target.refresh()]);
-          this.set({ notice: `Moved ${moved.length} of ${toMove.length} tasks. ${message}` });
-          return { moved: toMove.slice(0, moved.length), failed: { uid: u, message } };
-        }
-      }
-
-      // A MOVE response has no ETag header; when none was known, take the object as the server has it.
-      const objects: TodoObject[] = [];
-      for (const obj of moved) objects.push(obj.etag ? obj : ((await this.options.todos.getTodo(obj.url)) ?? obj));
-      source.release(subtree);
-      target.adopt(objects, uid);
-      await target.flush();
-      this.log(`move: ${toMove.length} tasks`);
-      return { moved: toMove };
+      const [src, dst] = await Promise.all([source.controller.reserve(), target.controller.reserve()]);
+      leases.push(src, dst);
+      return await this.transfer({ entry: source, lease: src }, uid, { entry: target, lease: dst }, toListUrl);
     } finally {
+      for (const lease of leases) lease.end();
       this.set({ moving: false });
     }
   }
+
+  private async transfer(source: Held, uid: string, target: Held, toListUrl: string): Promise<MoveResult> {
+    const both = [source, target];
+    const unread = both.filter((h) => h.entry.reread || !h.entry.controller.getSnapshot().loadedOnce);
+    const readFailures = await this.readAgain(unread);
+    if (readFailures.length > 0) return this.refuse(errorText(readFailures[0]));
+
+    const src = source.entry.controller;
+    const dst = target.entry.controller;
+    const sourceTasks = src.getSnapshot().ui.tasks;
+    const plan = planMove(sourceTasks, dst.getSnapshot().ui.tasks, uid);
+    if (!plan) return this.refuse(GONE);
+    // Rows still being typed (empty title, never created on the server) are not moved.
+    const isDraft = (u: string) => !src.serverEntry(u) && sourceTasks[u].title.trim() === '';
+    const toMove = plan.uids.filter((u) => !isDraft(u));
+    const drafts = plan.uids.filter(isDraft);
+    if (!plan.resumed && !toMove.includes(uid)) return this.refuse(UNSAVED);
+    if (toMove.some((u) => src.isDirty(u) || !src.serverEntry(u))) return this.refuse(UNSAVED);
+    if (toMove.some((u) => dst.getSnapshot().ui.tasks[u])) return this.refuse(UID_TAKEN);
+
+    // MOVE, parents first. Stops at the first failure.
+    let failure: { uid?: string; error: unknown } | undefined;
+    const confirmed: string[] = [];
+    const arrived: TodoObject[] = [];
+    for (const u of toMove) {
+      const entry = src.serverEntry(u)!;
+      try {
+        const res = await this.options.todos.moveTodo(entry, toListUrl);
+        confirmed.push(u);
+        arrived.push({ url: res.url, etag: res.etag ?? '', ics: entry.ics });
+      } catch (error) {
+        failure = { uid: u, error };
+        break;
+      }
+    }
+    // A MOVE response has no ETag header; when none was known, take the object as the server has
+    // it. After a failure the lists are read again instead.
+    const adopted: TodoObject[] = [];
+    for (const obj of arrived) {
+      if (obj.etag) adopted.push(obj);
+      else if (!failure) {
+        try {
+          const fetched = await this.options.todos.getTodo(obj.url);
+          if (fetched) adopted.push(fetched);
+        } catch (error) {
+          failure = { error };
+        }
+      }
+    }
+    source.lease.release(confirmed.length === toMove.length ? [...confirmed, ...drafts] : confirmed);
+    target.lease.adopt(adopted);
+
+    let reason = failure ? this.noteError(failure.error) : undefined;
+    let moved = confirmed;
+    let remaining = toMove.filter((u) => !confirmed.includes(u));
+    if (failure && (await this.readAgain(both)).length === 0) {
+      // Both lists as the server has them now: a lost MOVE response shows up here.
+      const inSource = src.getSnapshot().ui.tasks;
+      const inTarget = dst.getSnapshot().ui.tasks;
+      moved = toMove.filter((u) => inTarget[u]);
+      remaining = toMove.filter((u) => inSource[u]);
+    }
+
+    const rootInTarget = () => dst.getSnapshot().ui.tasks[uid] !== undefined;
+    let placement: MoveResult['placement'] =
+      plan.resumed || confirmed.includes(uid) || rootInTarget() ? 'pending' : 'none';
+    if (remaining.length === 0 && rootInTarget() && !target.entry.reread) {
+      target.entry.lastError = undefined;
+      const placed = target.lease.placeAtEnd(uid);
+      await target.lease.flush();
+      const srv = dst.serverEntry(uid);
+      if (
+        placed &&
+        !dst.isDirty(uid) &&
+        srv !== undefined &&
+        srv.task.parentUid === undefined &&
+        srv.task.sortOrder === placed.sortOrder
+      ) {
+        placement = 'done';
+      } else {
+        // Offline, a missing ETag whose GET failed, or (no failure reported) a 412: the controller
+        // took the server's version, changed or deleted elsewhere. Everything moved, so this is
+        // the failure to report (an earlier one was recovered from).
+        const error = target.entry.lastError ?? new ConflictError();
+        reason = errorText(error); // already classified through the controller's onError
+        failure = { error };
+        await this.readAgain(both);
+      }
+    }
+
+    this.log(
+      `move: ${moved.length} of ${toMove.length} moved, ${remaining.length} left, placement ${placement}` +
+        (failure ? ` (${errorCategory(failure.error)})` : '')
+    );
+    if (remaining.length === 0 && placement === 'done') {
+      this.set({ notice: undefined });
+      return { moved, remaining, placement };
+    }
+    const message = reason ?? errorText(new ConflictError());
+    this.set({
+      notice: moveNotice({ moved: moved.length, total: toMove.length, remaining, resumed: plan.resumed, message }),
+    });
+    const failedUid = failure?.uid;
+    return { moved, remaining, placement, failed: failedUid === undefined ? { message } : { uid: failedUid, message } };
+  }
+
+  /**
+   * Reads the held lists (in parallel). A list that cannot be read is marked to be read before the
+   * next move (and by the next refresh). Returns the failures.
+   */
+  private async readAgain(lists: readonly Held[]): Promise<unknown[]> {
+    const results = await Promise.allSettled(lists.map((h) => h.lease.refresh()));
+    const failures: unknown[] = [];
+    results.forEach((r, i) => {
+      const entry = lists[i].entry;
+      if (r.status === 'fulfilled') {
+        entry.reread = false;
+      } else {
+        entry.reread = true;
+        entry.loadedCtag = undefined;
+        failures.push(r.reason);
+      }
+    });
+    return failures;
+  }
+}
+
+/**
+ * What is left to move, parents before children. Normally the task and its subtree. When the task
+ * is already in the target (an earlier move stopped part-way), the tasks still in the source whose
+ * parent chain (through either list) leads to it, each with its subtree. Undefined: the task is in
+ * neither list.
+ */
+function planMove(source: TaskMap, target: TaskMap, uid: string): { uids: string[]; resumed: boolean } | undefined {
+  if (source[uid]) return { uids: [uid, ...descendantsOf(source, uid)], resumed: false };
+  if (!target[uid]) return undefined;
+  const leadsToTask = (start: string | undefined) => {
+    const seen = new Set<string>();
+    for (let p = start; p !== undefined && !seen.has(p); p = (source[p] ?? target[p])?.parentUid) {
+      if (p === uid) return true;
+      seen.add(p);
+    }
+    return false;
+  };
+  const tops = Object.values(source)
+    .filter((t) => !(t.parentUid && source[t.parentUid]) && leadsToTask(t.parentUid))
+    .sort(compareSiblings);
+  return { uids: tops.flatMap((t) => [t.uid, ...descendantsOf(source, t.uid)]), resumed: true };
+}
+
+function moveNotice(o: {
+  moved: number;
+  total: number;
+  remaining: readonly string[];
+  resumed: boolean;
+  message: string;
+}): string {
+  const again = 'Move the task again to finish.';
+  if (o.remaining.length === 0) return `Partially moved: the task is not at the end of the list yet. ${o.message} ${again}`;
+  if (o.resumed) {
+    const left = o.remaining.length === 1 ? '1 subtask is' : `${o.remaining.length} subtasks are`;
+    return `Partially moved: ${left} still in the old list. ${o.message} ${again}`;
+  }
+  if (o.moved === 0) return `Could not move the task. ${o.message}`;
+  return `Partially moved: ${o.moved} of ${o.total} tasks. ${o.message} ${again}`;
 }
 
 /** `order` ascending (lists without one last), then display name. */

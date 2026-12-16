@@ -20,6 +20,10 @@ export class MemoryTodoStore implements TodoStore {
    * the first match throws (the returned Error, or a generic one) and clears the hook.
    */
   failNext?: (call: string) => boolean | Error;
+  /** Like `failNext`, but stays until cleared (e.g. offline: `() => new TypeError(...)`). */
+  failWhen?: (call: string) => boolean | Error;
+  /** Like `failNext`, but the call takes effect before it fails (the response is lost). */
+  failAfter?: (call: string) => boolean | Error;
   private readonly lists = new Map<string, number>();
   private counter = 0;
 
@@ -52,10 +56,21 @@ export class MemoryTodoStore implements TodoStore {
 
   private record(call: string) {
     this.calls.push(call);
+    const persistent = this.failWhen?.(call);
+    if (persistent) throw injected(persistent, call);
     const fail = this.failNext?.(call);
     if (fail) {
       this.failNext = undefined;
-      throw fail instanceof Error ? fail : new Error(`Injected failure: ${call}`);
+      throw injected(fail, call);
+    }
+  }
+
+  /** After a call took effect: lose its response if `failAfter` says so. */
+  private answered(call: string) {
+    const fail = this.failAfter?.(call);
+    if (fail) {
+      this.failAfter = undefined;
+      throw injected(fail, call);
     }
   }
 
@@ -100,6 +115,7 @@ export class MemoryTodoStore implements TodoStore {
     const etag = this.etag();
     this.objects.set(url, { etag, ics });
     this.touch(url);
+    this.answered(`PUT-new ${uid}`);
     return { url, etag: this.returnEtags ? etag : undefined };
   }
 
@@ -110,6 +126,7 @@ export class MemoryTodoStore implements TodoStore {
     const etag = this.etag();
     this.objects.set(obj.url, { etag, ics });
     this.touch(obj.url);
+    this.answered(`PUT ${obj.url.split('/').pop()}`);
     return { etag: this.returnEtags ? etag : undefined };
   }
 
@@ -120,6 +137,7 @@ export class MemoryTodoStore implements TodoStore {
     if (cur.etag !== obj.etag) throw new PreconditionFailedError(obj.url);
     this.objects.delete(obj.url);
     this.touch(obj.url);
+    this.answered(`DELETE ${obj.url.split('/').pop()}`);
   }
 
   /** Like Sabre's MOVE with `Overwrite: F` (CalDavBackend::moveCalendarObject keeps the ETag). */
@@ -141,9 +159,13 @@ export class MemoryTodoStore implements TodoStore {
     this.objects.set(destination, cur);
     this.touch(obj.url);
     this.touch(destination);
-    return { url: destination, etag: obj.etag || undefined };
+    this.answered(`MOVE ${name}`);
+    return { url: destination, etag: this.returnEtags ? obj.etag || undefined : undefined };
   }
 }
+
+const injected = (fail: true | Error, call: string) =>
+  fail instanceof Error ? fail : new Error(`Injected failure: ${call}`);
 
 const collectionOf = (objectUrl: string) => objectUrl.slice(0, objectUrl.lastIndexOf('/') + 1);
 

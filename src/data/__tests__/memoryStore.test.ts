@@ -88,3 +88,32 @@ describe('MemoryTodoStore.moveTodo (Sabre-like MOVE, Overwrite: F)', () => {
     await expect(store.moveTodo(obj, B)).resolves.toMatchObject({ url: `${B}x.ics` });
   });
 });
+
+describe('MemoryTodoStore fault injection', () => {
+  it('failWhen fails every matching call until cleared (e.g. offline)', async () => {
+    const store = new MemoryTodoStore(A);
+    store.failWhen = () => new TypeError('Network request failed');
+    await expect(store.listTodos(A)).rejects.toThrow(TypeError);
+    await expect(store.listTodos(A)).rejects.toThrow(TypeError);
+    store.failWhen = undefined;
+    await expect(store.listTodos(A)).resolves.toEqual([]);
+  });
+
+  it('failAfter applies the call, then fails it once (a lost response)', async () => {
+    const store = new MemoryTodoStore(A, [B]);
+    store.seed('x', ics('x'));
+    const [obj] = await store.listTodos(A);
+    store.failAfter = (call) => (call === 'MOVE x.ics' ? new TypeError('Network request failed') : false);
+    await expect(store.moveTodo(obj, B)).rejects.toThrow(TypeError);
+    expect(store.objects.has(`${B}x.ics`)).toBe(true);
+    expect(store.failAfter).toBeUndefined();
+  });
+
+  it('MOVE answers without an ETag when returnEtags is false', async () => {
+    const store = new MemoryTodoStore(A, [B]);
+    store.seed('x', ics('x'));
+    const [obj] = await store.listTodos(A);
+    store.returnEtags = false;
+    await expect(store.moveTodo(obj, B)).resolves.toEqual({ url: `${B}x.ics`, etag: undefined });
+  });
+});
