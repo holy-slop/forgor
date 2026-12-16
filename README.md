@@ -56,6 +56,17 @@ Jest covers the model and codec, clients and recovery, demo stores, platform ada
 
 Run the leak check before pushing. It scans committed changes against local `origin/main`, commit messages and staged and unstaged changes. Missing local configuration skips the corresponding checks with a warning. Use sample data for UI checks and CI.
 
+### iOS demo tests
+
+With a running Expo Simulators demo session, run `e2e/run-flows.sh [filter]` for all four flows or filter by name.
+
+- `01-reminders` checks keyboard entry, due dates, daily repeat and completion.
+- `02-lists` creates, renames and deletes a list.
+- `03-today-search` finds a dated reminder in Today and search.
+- `04-deck` switches board views and columns, adds a card and edits its labels and Markdown description.
+
+**Link EAS Workflows once.** In the Expo dashboard, open the project → GitHub, install the Expo GitHub app, connect the repository and set the base directory if needed. Each push to main then triggers `e2e-ios.yml` in demo mode only. It runs the smoke test and all four flows in a paid simulator session. See [CI](HANDOFF.md#ci) for manual runs.
+
 ### Manual integration tests
 
 **These scripts write to Nextcloud.** Reserve the name prefix `Spike Test` for disposable test data. Keep script credentials only in `~/.config/nc-tasks-spike/` (see `scripts/lib/localConfig.ts`), run `npm run nc:login` privately and grant access in the browser. Keep account data out of CI, logs and screenshots.

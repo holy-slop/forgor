@@ -29,7 +29,11 @@ Run privately with an authorized account. The app has no write guard. Never sign
 
 ## CI
 
-EAS Workflows live in `.eas/workflows/`. `checks.yml` declares Jest, typecheck and lint on pushes and pull requests targeting main. At this revision `e2e-ios.yml` is manual and uses `e2e/demo-smoke.sh`. E1 is finishing the expanded demo flows and main push trigger. Verify the repository connection in EAS and confirm a run appears after a push before relying on automation.
+E1 is complete. After linking, EAS runs `checks.yml` on pushes and pull requests targeting main. On pushes to main, `.eas/workflows/e2e-ios.yml` runs the smoke test and `e2e/run-flows.sh` in one paid Expo Simulators session, in demo mode only.
+
+The four flows cover reminder entry, repeat and completion, list creation through deletion, Today and search, and Deck columns and card editing. Against a running demo session, pass a flow name substring to select one, for example `e2e/run-flows.sh today-search`. The runner continues after failures and exits nonzero if any flow failed.
+
+**One-time owner setup.** In the Expo dashboard, open the project → GitHub, install the Expo GitHub app, connect the repository and set the base directory if needed. Verify a run appears on the next push to main. Until linked, use `eas workflow:run .eas/workflows/e2e-ios.yml` for a manual run.
 
 ## Refactor backlog
 

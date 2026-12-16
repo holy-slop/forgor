@@ -4,11 +4,12 @@ Open Forgor in Expo Go on iOS 26+. Start with **Try with sample data**. Work dow
 
 ## 1. Demo essentials
 
-- [ ] Check Home counts, list colours, tags and My Decks. Tap the middle and edges of a list row.
+- [ ] Check Home counts, list colours, tags and My Decks. Check the edges of a list row.
+- [ ] Tap the middle of Home rows / Date switch / Delete List (fixed in P11 — confirm). Try Time too. Cancel the deletion.
 - [ ] Create a list. Check its position, rename it, change icon and colour, drag it and reopen it.
 - [ ] In that list, type quickly, press Return, then Backspace on the empty row and tap +. Check keyboard continuity and the caret at the end.
 - [ ] Switch rows mid-word and reopen. Check the full title survived. Tap + three times in Today and leave. Counts should stay unchanged.
-- [ ] Try + in Scheduled and All. Scroll to the last row while editing and check that + leaves the info button reachable.
+- [ ] In a long list, Today, Scheduled and All, tap the last title to edit it. Scroll to the bottom and confirm the + bubble no longer covers the last row's info button. Tap it to open details.
 - [ ] Type “Call tomorrow 5pm”. Ignore the chip once, then accept it. Only acceptance should strip the phrase. Try “3/4” and “14:30” alone for false suggestions.
 - [ ] In details add notes, URL, tags, due date, time and weekly repeat. Cancel once, then save and reopen. Check calendar and wheel values.
 - [ ] Add subtasks, swipe to indent and outdent, collapse, expand and drag siblings. Move a parent to another list and check the whole subtree.
@@ -70,9 +71,13 @@ Open Forgor in Expo Go on iOS 26+. Start with **Try with sample data**. Work dow
 - [ ] For a conflict, edit the same test task on the web before reconnecting. Check for a 412 conflict notice and the server version.
 - [ ] If the session expires (401), sign back into the same account. Verify pending work and drafts survive. Check the thread before resending a comment.
 
+## Demo automation
+
+E1 is complete. `e2e/run-flows.sh` covers reminders and repeat, list management, Today and search, and Deck card editing. For the one-time EAS Workflows setup, go to the Expo dashboard, open the project → GitHub, install the Expo GitHub app, connect the repository and set the base directory if needed. Pushes to main then run `e2e-ios.yml` in demo mode only. Each run uses a paid simulator session.
+
 ## Known gaps and parked checks
 
-- CI: E1 (demo end-to-end flows and the main push trigger) is still in progress. Until it lands the iOS end-to-end workflow runs by hand.
+- Alert buttons are missing from VoiceOver (Expo Go limitation, known).
 - Native keyboard continuity and first-responder timing after POL-B were checked in unit tests only. Verify on device.
 - Embedded-timezone reads rely on ical.js expanded UTC transitions. Recheck the DST-overlap case on an ical.js upgrade.
 
