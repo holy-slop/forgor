@@ -52,7 +52,7 @@ export function ConfirmDelete({ kind, visible, setVisible, confirm, children }: 
 
 export function HomeEditor({ editor, lists, close, save, remove, blocked, retryCleanup, error }: {
   editor: Editor; lists: readonly TaskListInfo[]; close: () => void;
-  save: (draft: Draft) => void; remove: () => void; blocked: boolean; retryCleanup: boolean; error: string;
+  save: (draft: Draft) => void; remove?: () => void; blocked: boolean; retryCleanup: boolean; error: string;
 }) {
   const { kind, item } = editor;
   const initial = kind === 'List' ? item?.displayName : kind === 'Group' ? item?.name : item?.title;
@@ -134,7 +134,7 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, retryC
             ))}
           </HStack>
         )) : null}
-        {item && kind !== 'Board' ? (
+        {remove && item && kind !== 'Board' ? (
           <ConfirmDelete kind={kind} visible={confirm} setVisible={setConfirm} confirm={remove}>
             <Button role="destructive" label={'Delete ' + kind} testID="editor-delete" onPress={() => setConfirm(true)}
               modifiers={[...rowChrome(10), foregroundStyle('red'), accessibilityLabel('Delete ' + kind)]} />

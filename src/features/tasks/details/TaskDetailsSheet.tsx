@@ -136,7 +136,7 @@ function Presentation({ env, target, onClose }: SheetProps & { target: DetailsTa
                   modifiers={[...rowChrome(10), accessibilityLabel('Retry loading sections')]}
                   onPress={() => { if (active()) void session.load(chosen); }} />
               ) : null}
-              {meta ? <SectionPicker value={section} sections={sections} accent={accent}
+              {meta && (!snap.ui.tasks[uid]?.parentUid || chosen !== f.owner) ? <SectionPicker value={section} sections={sections} accent={accent}
                 onChange={id => { if (active()) session.select(chosen, id); }} /> : null}
               <SubtaskList
                 subtasks={childrenOf(snap.ui.tasks, uid)}

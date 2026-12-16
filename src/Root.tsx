@@ -154,7 +154,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
           controller={store.controllerFor(url)}
           title={info.displayName}
           color={info.color}
-          details={{ store, meta: services.meta }}
+          key={url} services={services}
         />
       );
     }

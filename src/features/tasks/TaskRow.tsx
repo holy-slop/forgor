@@ -1,6 +1,8 @@
 import { Button, Image, Group, HStack, SwipeActions, Text, VStack } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, buttonStyle, Animation,
+  accessibilityLabel,
+  buttonStyle,
+  Animation,
   animation,
   contentShape,
   foregroundStyle,
@@ -30,7 +32,7 @@ interface TaskRowProps {
   listName?: string;
   collapsedCount?: number;
   selected?: boolean;
-  onSelect?: (uid:string)=>void;
+  onSelect?: (uid: string) => void;
   isEditing: boolean;
   /** A visible sibling sits above this row, so swipe "Indent" can nest it there. */
   canIndent: boolean;
@@ -43,7 +45,17 @@ interface TaskRowProps {
  * One Reminders-style row: completion circle, title (tap to edit), optional notes/due line,
  * disclosure chevron. Swipe actions wrap the whole row.
  */
-export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, actions, onInfo, listName, collapsedCount, selected, onSelect }: TaskRowProps) {
+export const TaskRow = memo(function TaskRow({
+  row,
+  isEditing,
+  canIndent,
+  actions,
+  onInfo,
+  listName,
+  collapsedCount,
+  selected,
+  onSelect,
+}: TaskRowProps) {
   const { task, uid, depth, hasChildren, isCollapsed } = row;
   const completed = task.completed;
 
@@ -51,24 +63,33 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, action
     <HStack
       alignment="firstTextBaseline"
       spacing={12}
-      modifiers={[padding({ leading: depth * INDENT, vertical: 2 })]}>
-      {onSelect?<Button testID={'select-'+uid} modifiers={[buttonStyle('borderless'),accessibilityLabel((selected?'Deselect ':'Select ')+task.title)]} onPress={()=>onSelect(uid)}>
-        <Image systemName={selected?'checkmark.circle.fill':'circle'} size={22} color={actions.accent}/>
-      </Button>:<CompletionCircle
-        uid={uid}
-        title={task.title}
-        completed={completed}
-        color={actions.accent}
-        onToggle={() => actions.toggleCompleted(uid, !completed)}
-      />}
+      modifiers={[padding({ leading: depth * INDENT, vertical: 2 })]}
+    >
+      {onSelect ? (
+        <Button
+          testID={'select-' + uid}
+          modifiers={[
+            buttonStyle('borderless'),
+            accessibilityLabel((selected ? 'Deselect ' : 'Select ') + task.title),
+          ]}
+          onPress={() => onSelect(uid)}
+        >
+          <Image systemName={selected ? 'checkmark.circle.fill' : 'circle'} size={22} color={actions.accent} />
+        </Button>
+      ) : (
+        <CompletionCircle
+          uid={uid}
+          title={task.title}
+          completed={completed}
+          color={actions.accent}
+          onToggle={() => actions.toggleCompleted(uid, !completed)}
+        />
+      )}
       <VStack
         alignment="leading"
         spacing={2}
-        modifiers={[
-          frame({ maxWidth: Infinity, alignment: 'leading' }),
-          contentShape(shapes.rectangle()),
-
-        ]}>
+        modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), contentShape(shapes.rectangle())]}
+      >
         {isEditing ? (
           <EditableTitle
             key={uid}
@@ -87,27 +108,39 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, action
           <Text
             testID={`title-${uid}`}
             modifiers={[
-              frame({maxWidth:Infinity,alignment:'leading'}),
+              frame({ maxWidth: Infinity, alignment: 'leading' }),
               contentShape(shapes.rectangle()),
-              ...(onSelect?[onTapGesture(()=>onSelect(uid))]:actions.readOnly?[]:[onTapGesture(()=>actions.startEditing(uid))]),
+              ...(onSelect
+                ? [onTapGesture(() => onSelect(uid))]
+                : actions.readOnly
+                  ? []
+                  : [onTapGesture(() => actions.startEditing(uid))]),
               foregroundStyle(completed ? SECONDARY : 'primary'),
               animation(Animation.easeInOut({ duration: 0.25 }), completed),
-            ]}>
+            ]}
+          >
             {task.title || ' '}
           </Text>
         )}
-        <TaskRowDetails task={task} listName={listName} count={isCollapsed?collapsedCount:undefined} selecting={!!onSelect} />
+        <TaskRowDetails
+          task={task}
+          listName={listName}
+          count={isCollapsed ? collapsedCount : undefined}
+          selecting={!!onSelect}
+        />
       </VStack>
       {(isEditing || actions.readOnly) && onInfo ? (
         <InfoButton uid={uid} title={task.title} color={actions.accent} onPress={() => onInfo(uid)} />
       ) : null}
-      {onSelect?null:<DisclosureChevron
-        uid={uid}
-        title={task.title}
-        hasChildren={hasChildren}
-        isCollapsed={isCollapsed}
-        onToggle={() => actions.toggleCollapsed(uid)}
-      />}
+      {onSelect ? null : (
+        <DisclosureChevron
+          uid={uid}
+          title={task.title}
+          hasChildren={hasChildren}
+          isCollapsed={isCollapsed}
+          onToggle={() => actions.toggleCollapsed(uid)}
+        />
+      )}
     </HStack>
   );
 

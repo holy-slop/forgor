@@ -1,11 +1,28 @@
-import * as chrono from 'chrono-node';
+import { en, de, fr, ja, pt, nl, zh, ru, es, uk, it, sv, fi, vi, id, ar } from 'chrono-node';
 import { dayString } from './details/dueLogic';
 
+const parsers: Record<string, Pick<typeof en, 'parse'>> = {
+  en,
+  de,
+  fr,
+  ja,
+  pt,
+  nl,
+  zh,
+  ru,
+  es,
+  uk,
+  it,
+  sv,
+  fi,
+  vi,
+  id,
+  ar,
+};
 export function parseDatePhrase(text: string, now: Date, locale: string) {
   const language = locale.split(/[-_]/)[0].toLowerCase();
-  const parser = chrono[language as keyof typeof chrono];
-  const local = parser && typeof parser === 'object' && 'parse' in parser ? parser : chrono.en;
-  for (const engine of new Set([local, chrono.en])) {
+  const local = /^en[-_]GB/i.test(locale) ? en.GB : (parsers[language] ?? en);
+  for (const engine of new Set([local, en])) {
     for (const result of engine.parse(text, now, { forwardDate: true })) {
       const { start, index, text: phrase } = result;
       const timed = start.isCertain('hour');

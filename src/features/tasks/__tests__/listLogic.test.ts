@@ -1,5 +1,5 @@
 import { type Task, type TaskMap } from '../../../model';
-import { groupsFor, clearIds, bulkEdit, roots } from '../listLogic';
+import { moveBatch, groupsFor, clearIds, bulkEdit, roots } from '../listLogic';
 import { parseDatePhrase } from '../parseDatePhrase';
 
 const now = new Date(2026, 0, 7, 8);
@@ -75,3 +75,25 @@ test.each([
   expect(parseDatePhrase('call ' + phrase + ' home', now, locale)).toEqual({ title: 'call home', due });
 });
 test('ignore ordinary words', () => expect(parseDatePhrase('may I call', now, 'en')).toBeUndefined());
+
+test('age cutoff clamps March 31 to February 28 at the same local time', () => {
+  const day = new Date(2026, 1, 28, 8);
+  const done = (id: string, date: Date) => task(id, { completed: true, completedAt: date.toISOString() });
+  expect(clearIds({ a: done('a', day), b: done('b', new Date(+day - 1)) }, 1, new Date(2026, 2, 31, 8))).toEqual([
+    'b',
+  ]);
+});
+test('move stops at first partial transfer and retries from the same root', async () => {
+  const move = jest.fn(async (id: string) => ({
+    placement: id === 'b' ? ('pending' as const) : ('done' as const),
+    moved: [id],
+    remaining: [],
+  }));
+  const remaining = await moveBatch(['a', 'b', 'c'], move);
+  expect(remaining).toEqual(['b', 'c']);
+  expect(move.mock.calls).toEqual([['a'], ['b']]);
+  expect(await moveBatch(remaining, async (id) => ({ placement: 'done', moved: [id], remaining: [] }))).toEqual(
+    [],
+  );
+});
+test('ignore may alone', () => expect(parseDatePhrase('may', now, 'en')).toBeUndefined());

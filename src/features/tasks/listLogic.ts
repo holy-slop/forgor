@@ -1,3 +1,4 @@
+import type { MoveResult } from '../../data/accountStore';
 import type { ListPrefs, Section } from '../../data/local';
 import {
   compareSiblings,
@@ -85,9 +86,25 @@ export function bulkEdit(tasks: TaskMap, ids: string[], action: Bulk, now: Date)
     else {
       const draft = draftFromTask(t);
       if ('tags' in action) for (const tag of action.tags) draft.tags = addTag(draft.tags, tag, true);
-      else draft.due = action.due;
+      else {
+        draft.due = action.due;
+        if (!draft.due) draft.recurrence = undefined;
+      }
       tasks = applyDraft(tasks, id, draft, iso);
     }
   }
   return tasks;
+}
+
+// A partial root may already be absent from the source. Keep its UID for D2's resume path.
+export async function moveBatch(queue: string[], move: (uid: string) => Promise<MoveResult>) {
+  for (const [index, uid] of queue.entries()) {
+    try {
+      const result = await move(uid);
+      if (result.failed || result.remaining.length || result.placement !== 'done') return queue.slice(index);
+    } catch {
+      return queue.slice(index);
+    }
+  }
+  return [];
 }

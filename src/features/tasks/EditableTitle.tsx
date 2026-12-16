@@ -1,14 +1,21 @@
 import { Button, TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
-import { accessibilityLabel, buttonStyle, controlSize, frame, textFieldStyle, textInputAutocapitalization } from '@expo/ui/swift-ui/modifiers';
+import {
+  accessibilityLabel,
+  buttonStyle,
+  controlSize,
+  frame,
+  textFieldStyle,
+  textInputAutocapitalization,
+} from '@expo/ui/swift-ui/modifiers';
 import { memo, useCallback, useRef, useState } from 'react';
 
-import {parseDatePhrase} from './parseDatePhrase';
-import {formatDue} from './TaskRowDetails';
+import { parseDatePhrase } from './parseDatePhrase';
+import { formatDue } from './TaskRowDetails';
 import type { TitleEditing } from './useKeyboardHandoff';
 
 export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked' | 'registerField'>> {
   label?: string;
-  onDue?: (uid:string,title:string,due:string)=>boolean;
+  onDue?: (uid: string, title: string, due: string) => boolean;
   uid: string;
   initialTitle: string;
   /** Latest typed text per uid, kept in JS so a commit never depends on view lifetime. */
@@ -45,7 +52,8 @@ const clean = (value: string) => value.replace(/[\n​]/g, '');
  * UIKit hands first responder over directly and the keyboard stays up.
  */
 export const EditableTitle = memo(function EditableTitle({
-  label, onDue,
+  label,
+  onDue,
   uid,
   blocked,
   registerField,
@@ -57,16 +65,19 @@ export const EditableTitle = memo(function EditableTitle({
   onBackspaceEmpty,
 }: EditableTitleProps) {
   const text = useNativeState(initialTitle === '' ? ZWSP : initialTitle);
-  const [suggestion,setSuggestion]=useState<ReturnType<typeof parseDatePhrase>>();
-  const chip=suggestion?'Set due: '+formatDue(suggestion.due):'';
+  const [suggestion, setSuggestion] = useState<{ input: string; title: string; due: string }>();
+  const chip = suggestion ? 'Set due: ' + formatDue(suggestion.due) : '';
   const submitted = useRef(false);
   const removed = useRef(false);
   const field = useRef<TextFieldRef>(null);
 
-  const attach = useCallback((native: TextFieldRef | null) => {
-    field.current = native;
-    registerField?.(uid, native);
-  }, [registerField, uid]);
+  const attach = useCallback(
+    (native: TextFieldRef | null) => {
+      field.current = native;
+      registerField?.(uid, native);
+    },
+    [registerField, uid],
+  );
 
   // `text.value` is the native-side truth; `drafts` is the JS mirror used after unmount.
   const current = () => {
@@ -78,79 +89,97 @@ export const EditableTitle = memo(function EditableTitle({
   };
 
   return (
-    <><TextField
-      ref={attach}
-      testID={`title-input-${uid}`}
-      text={text}
-      axis="vertical"
-      autoFocus
-      // A blank (not empty) placeholder gives the field a text line even when it is truly empty:
-      // for the moment between Backspace removing the zero-width space and the row going away,
-      // the caret stays on its line instead of dropping one.
-      placeholder=" "
-      onTextChange={(value) => {
-        if (blocked?.() || removed.current) return;
-        if (value.includes('\n')) {
-          const title = clean(value);
-          text.value = title === '' ? ZWSP : title;
-          drafts.set(uid, title);
-          if (!submitted.current) {
-            submitted.current = true;
-            onSubmitTitle(uid, title);
-          }
-          return;
-        }
-        submitted.current = false;
-        const wasEmpty = drafts.get(uid) === '' || (initialTitle === '' && !drafts.has(uid));
-        if (value === '') {
-          if (wasEmpty) {
-            // Only the placeholder character was there: Backspace on an empty row. Put the
-            // placeholder back at once so the caret stays on its line (an empty field drops it
-            // a line) while the screen hands focus to the previous row and removes this one.
-            removed.current = true;
-            text.value = ZWSP;
-            drafts.set(uid, '');
-            onBackspaceEmpty(uid);
+    <>
+      <TextField
+        ref={attach}
+        testID={`title-input-${uid}`}
+        text={text}
+        axis="vertical"
+        autoFocus
+        // A blank (not empty) placeholder gives the field a text line even when it is truly empty:
+        // for the moment between Backspace removing the zero-width space and the row going away,
+        // the caret stays on its line instead of dropping one.
+        placeholder=" "
+        onTextChange={(value) => {
+          if (blocked?.() || removed.current) return;
+          if (value.includes('\n')) {
+            const title = clean(value);
+            text.value = title === '' ? ZWSP : title;
+            drafts.set(uid, title);
+            if (!submitted.current) {
+              submitted.current = true;
+              onSubmitTitle(uid, title);
+            }
             return;
           }
-          // The last real character was deleted: put the placeholder back for the next Backspace.
-          text.value = ZWSP;
-        }
-        drafts.set(uid, clean(value));
-        if(onDue)setSuggestion(parseDatePhrase(clean(value),new Date(),Intl.DateTimeFormat().resolvedOptions().locale));
-      }}
-      onFocusChange={(focused) => {
-        if (blocked?.()) {
-          if (focused) field.current?.blur().catch(() => {});
-          return;
-        }
-        if (removed.current) {
-          if (!focused) onBlurTitle(uid, ''); // a blank title deletes the row
-          return;
-        }
-        if (focused) {
-          // Cursor at the end (otherwise CI typing landed after the first character). The native
-          // side clamps to the text length (counted in Characters), so this is "the end".
-          const end = text.value.length;
-          field.current?.setSelection(end, end).catch(() => {});
-          onFocusTitle(uid);
-        } else onBlurTitle(uid, current());
-      }}
-      modifiers={[
-        ...(label ? [accessibilityLabel(label)] : []),
-        textFieldStyle('plain'),
-        textInputAutocapitalization('never'),
-        frame({ maxWidth: Infinity, alignment: 'leading' }),
-      ]}
-    />
-    {onDue&&suggestion?.title?<Button label={chip} testID={'suggest-due-'+uid}
-      modifiers={[buttonStyle('bordered'),controlSize('small'),accessibilityLabel(chip)]}
-      onPress={()=>{
-       if(blocked?.()||submitted.current||removed.current||current()!==drafts.get(uid))return;
-       if(!onDue(uid,suggestion.title,suggestion.due))return;
-       drafts.set(uid,suggestion.title);
-       text.value=suggestion.title;
-       setSuggestion(undefined);
-      }}/>:null}</>
+          submitted.current = false;
+          const wasEmpty = drafts.get(uid) === '' || (initialTitle === '' && !drafts.has(uid));
+          if (value === '') {
+            if (wasEmpty) {
+              // Only the placeholder character was there: Backspace on an empty row. Put the
+              // placeholder back at once so the caret stays on its line (an empty field drops it
+              // a line) while the screen hands focus to the previous row and removes this one.
+              removed.current = true;
+              text.value = ZWSP;
+              drafts.set(uid, '');
+              onBackspaceEmpty(uid);
+              return;
+            }
+            // The last real character was deleted: put the placeholder back for the next Backspace.
+            text.value = ZWSP;
+          }
+          drafts.set(uid, clean(value));
+          if (onDue) {
+            const input = clean(value);
+            const match = parseDatePhrase(input, new Date(), Intl.DateTimeFormat().resolvedOptions().locale);
+            setSuggestion(match ? { ...match, input } : undefined);
+          }
+        }}
+        onFocusChange={(focused) => {
+          if (blocked?.()) {
+            if (focused) field.current?.blur().catch(() => {});
+            return;
+          }
+          if (removed.current) {
+            if (!focused) onBlurTitle(uid, ''); // a blank title deletes the row
+            return;
+          }
+          if (focused) {
+            // Cursor at the end (otherwise CI typing landed after the first character). The native
+            // side clamps to the text length (counted in Characters), so this is "the end".
+            const end = text.value.length;
+            field.current?.setSelection(end, end).catch(() => {});
+            onFocusTitle(uid);
+          } else onBlurTitle(uid, current());
+        }}
+        modifiers={[
+          ...(label ? [accessibilityLabel(label)] : []),
+          textFieldStyle('plain'),
+          textInputAutocapitalization('never'),
+          frame({ maxWidth: Infinity, alignment: 'leading' }),
+        ]}
+      />
+      {onDue && suggestion?.title ? (
+        <Button
+          label={chip}
+          testID={'suggest-due-' + uid}
+          modifiers={[buttonStyle('bordered'), controlSize('small'), accessibilityLabel(chip)]}
+          onPress={() => {
+            if (
+              blocked?.() ||
+              submitted.current ||
+              removed.current ||
+              current() !== suggestion.input ||
+              drafts.get(uid) !== suggestion.input
+            )
+              return;
+            if (!onDue(uid, suggestion.title, suggestion.due)) return;
+            drafts.set(uid, suggestion.title);
+            text.value = suggestion.title;
+            setSuggestion(undefined);
+          }}
+        />
+      ) : null}
+    </>
   );
 });

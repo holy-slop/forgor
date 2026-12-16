@@ -1,14 +1,13 @@
 import { bulkEdit } from './listLogic';
-import { updateTask } from '../../model';
 import { useMemo } from 'react';
 
 import type { TaskListController } from '../../data/taskListController';
-import { indentTargets, reparent } from '../../model';
+import { indentTargets, reparent, updateTask } from '../../model';
 import type { LatestList, TitleEditing } from './useKeyboardHandoff';
 
 /** Everything a task row can do; one stable object per screen, so memoised rows don't re-render. */
 export interface RowActions extends Omit<TitleEditing, 'handOffToNewRow' | 'suspend' | 'resume'> {
-  acceptDue?: (uid:string,title:string,due:string)=>boolean;
+  acceptDue?: (uid: string, title: string, due: string) => boolean;
   toggleCompleted: (uid: string, completed: boolean) => void;
   toggleCollapsed: (uid: string) => void;
   remove: (uid: string) => void;
@@ -52,16 +51,20 @@ export function useRowActions({
       blurTitle: editing.blurTitle,
       focusTitle: editing.focusTitle,
       backspaceEmpty: editing.backspaceEmpty,
-      acceptDue(uid,title,due){
-        const {tasks,editingUid}=controller.getSnapshot().ui;
-        if(editing.blocked()||editingUid!==uid||!tasks[uid])return false;
-        const dated=bulkEdit(tasks,[uid],{due},new Date());
-        return dispatch({type:'setTasks',tasks:updateTask(dated,uid,{title})});
+      acceptDue(uid, title, due) {
+        const { tasks, editingUid } = controller.getSnapshot().ui;
+        if (editing.blocked() || editingUid !== uid || !tasks[uid]) return false;
+        const dated = bulkEdit(tasks, [uid], { due }, new Date());
+        return dispatch({ type: 'setTasks', tasks: updateTask(dated, uid, { title }) });
       },
       toggleCompleted(uid, completed) {
         if (readOnly || editing.blocked()) return;
         dispatch({ type: 'setCompleted', uid, completed, nowIso: new Date().toISOString() });
-        if (completed && !latest.current.state.showCompleted && controller.getSnapshot().ui.tasks[uid]?.completed) {
+        if (
+          completed &&
+          !latest.current.state.showCompleted &&
+          controller.getSnapshot().ui.tasks[uid]?.completed
+        ) {
           linger(uid);
         }
       },
@@ -80,6 +83,6 @@ export function useRowActions({
       },
       outdent: (uid) => dispatch({ type: 'outdent', uid }),
     }),
-    [controller, dispatch, latest, editing, drafts, linger, readOnly, accent]
+    [controller, dispatch, latest, editing, drafts, linger, readOnly, accent],
   );
 }
