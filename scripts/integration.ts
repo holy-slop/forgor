@@ -137,36 +137,46 @@ async function main() {
   await dateTypeParity(listUrl);
 }
 
+/** The value type a DTSTART/DUE line carries on the wire (a VALUE=DATE parameter, or a bare 8-digit value). */
+function wireType(icsLine: string | undefined): 'DATE' | 'DATE-TIME' | 'missing' {
+  if (!icsLine) return 'missing';
+  return /;VALUE=DATE(;|:)/.test(icsLine) || /:\d{8}$/.test(icsLine) ? 'DATE' : 'DATE-TIME';
+}
+
 /**
  * FX4: DUE and DTSTART keep one value type. First writes the old mixed pair (timed DTSTART + DUE;VALUE=DATE)
  * and records whether the server refuses it, then the pair the app writes now. Both tasks are titled with
- * the run prefix, so cleanup() deletes them even if a step throws.
+ * the run prefix, so cleanup() deletes them even if a step throws. Only "accepted" and "HTTP 415" count as a
+ * conclusive answer to the mixed write; a timeout, 5xx or any other status is reported as inconclusive (a failed check).
  */
 async function dateTypeParity(listUrl: string) {
   const now = new Date();
-  const seed: Task = { uid: '', title: '', tags: [], completed: false, sortOrder: 0, start: '2027-07-05T08:00:00.000Z' };
+  // 2027-07-05 08:00 on the local calendar, so the expected dates below hold in every time zone.
+  const seed: Task = { uid: '', title: '', tags: [], completed: false, sortOrder: 0, start: new Date(2027, 6, 5, 8).toISOString() };
   const mixedUid = `it-${runId}-mixed`;
   const fixedUid = `it-${runId}-fixed`;
 
   // The pre-FX4 output: a timed DTSTART with a DATE due.
   const mixedIcs = createTodoIcs({ ...seed, uid: mixedUid, title: `${prefix} date types mixed` }, now)
     .replace(/^END:VTODO/m, 'DUE;VALUE=DATE:20270720\r\nEND:VTODO');
-  check('date types: the mixed fixture really is mixed', line(mixedIcs, 'DTSTART')[0].includes('T') && line(mixedIcs, 'DUE')[0].includes('VALUE=DATE'));
-  let mixedStatus: number | 'accepted' = 'accepted';
+  const mixedTypes = [wireType(line(mixedIcs, 'DTSTART')[0]), wireType(line(mixedIcs, 'DUE')[0])];
+  check('date types: the mixed fixture really is DATE-TIME DTSTART + DATE DUE', mixedTypes.join('+') === 'DATE-TIME+DATE', mixedTypes.join('+'));
+  let mixed = 'accepted';
   try {
     await dav.createTodo(listUrl, mixedUid, mixedIcs);
   } catch (err) {
-    mixedStatus = err instanceof HttpError ? err.status : -1;
+    mixed = err instanceof HttpError ? `HTTP ${err.status}` : 'no HTTP status';
   }
-  console.log(`INFO  date types: mixed DTSTART/DUE pair -> ${mixedStatus === 'accepted' ? 'accepted by the server' : `rejected (HTTP ${mixedStatus})`}`);
+  console.log(`INFO  date types: mixed DTSTART/DUE pair -> ${mixed}`);
+  check('date types: the mixed write gave a conclusive answer (accepted or HTTP 415)', mixed === 'accepted' || mixed === 'HTTP 415', mixed === 'accepted' || mixed === 'HTTP 415' ? mixed : `inconclusive: ${mixed}`);
 
   // What the app writes now for a bulk day move on the same DTSTART-only task.
   const fixedTask = { ...seed, uid: fixedUid, title: `${prefix} date types fixed` };
   const created = createTodoIcs(fixedTask, now);
   const parsed = parseTodo(created)!.task;
   const moved = updateTodoIcs(created, parsed, { ...parsed, due: selectionDue(parsed, '2027-07-20') }, now).ics;
-  check('date types: the app writes a DATE pair', line(moved, 'DTSTART')[0].includes('VALUE=DATE') && line(moved, 'DUE')[0].includes('VALUE=DATE'),
-    `${line(moved, 'DTSTART').length}/${line(moved, 'DUE').length} lines`);
+  const types = [wireType(line(moved, 'DTSTART')[0]), wireType(line(moved, 'DUE')[0])];
+  check('date types: the app writes a DATE pair', types.join('+') === 'DATE+DATE', types.join('+'));
   await dav.createTodo(listUrl, fixedUid, created);
   const stored = (await fresh(listUrl)).c.serverEntry(fixedUid)!;
   let fixedAccepted = true;
@@ -306,14 +316,20 @@ async function v1Codec(app: TaskListController, listUrl: string) {
   check('v1 foreign: timed dates untouched by the edit', line(fraw, 'DUE').join() === 'DUE:20270705T090000Z' && line(fraw, 'DTSTART').join() === 'DTSTART:20270705T080000Z');
 }
 
-async function cleanup() {
-  // Remove anything this run left behind (only "[it <runId>]" tasks in the test list).
+/** Deletes every "[it <runId>]" task in the test list, attempting each one. Returns how many could not be removed. */
+async function cleanup(): Promise<number> {
   const test = findTestList(await caldav.lists.listTaskLists());
-  if (!test) return;
+  if (!test) return 0;
+  let failed = 0;
   for (const obj of await dav.listTodos(test.url)) {
-    const t = parseTodo(obj.ics)?.task;
-    if (t?.title.startsWith(prefix)) await dav.deleteTodo(obj);
+    if (!parseTodo(obj.ics)?.task.title.startsWith(prefix)) continue;
+    try {
+      await dav.deleteTodo(obj);
+    } catch {
+      failed++; // never print the error: it can carry the object URL
+    }
   }
+  return failed;
 }
 
 main()
@@ -321,7 +337,8 @@ main()
     check('run', false, redact(err instanceof Error ? err.message : String(err), account));
   })
   .finally(async () => {
-    await cleanup().catch(() => {});
+    const left = await cleanup().catch(() => -1);
+    check('cleanup: every run-owned task was deleted', left === 0, left < 0 ? 'the list could not be read' : `${left} not deleted`);
     const failed = results.filter((r) => !r.ok).length;
     console.log(`\n${results.length - failed}/${results.length} checks passed. Sync events: ${events.join(' | ')}`);
     process.exit(failed ? 1 : 0);

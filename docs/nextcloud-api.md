@@ -745,14 +745,16 @@ as floating `DTSTART` (no zone, no `Z`); Apple adds `VALARM`, `X-WR-ALARMUID`, `
   The date string is taken from the browser-local date of the picked moment.
 - **Reading** accepts anything ical.js parses (floating, `TZID`, UTC, DATE); `allDay` is
   `(due || start).isDate`.
-- A property is only rewritten when the user changes that date; untouched `TZID`/`VTIMEZONE` data from
+- A property is only rewritten when the user changes that date (or date normalization changes it, see the
+  value-type rule below); untouched `TZID`/`VTIMEZONE` data from
   other clients is left in the resource (the whole component is re-serialised by ical.js, which keeps
   unknown properties and sub-components). When the user changes a date the new value is UTC or DATE,
   even if the old one had a `TZID`.
   - **Forgor differs in one case:** a multi-select day move (Date on several reminders) keeps the due's
     existing form. A `TZID` DUE stays `TZID` (same wall clock on the new day, resolved in that zone) and a
     floating DUE stays floating; a UTC DUE stays UTC; an all-day or missing DUE becomes the plain `DATE`.
-    The first-occurrence rule of RFC 5545 is kept. Do not "fix" this back to UTC/DATE. The picker and the
+    The first-occurrence rule of RFC 5545 is kept for a repeated wall time, and a wall time that does not exist
+    that day (spring-forward gap, e.g. Berlin 02:30) becomes the first valid instant after the gap (03:00). Do not "fix" this back to UTC/DATE. The picker and the
     details sheet still write UTC or `DATE`.
   - `DTSTART`, when `normalizeDates` shifts it, is always written as UTC (or `DATE`), so a day-moved
     `TZID` task can end with `DUE;TZID=...` next to a UTC `DTSTART`. That is valid.
@@ -763,7 +765,9 @@ as floating `DTSTART` (no zone, no `Z`); Apple adds `VALARM`, `X-WR-ALARMUID`, `
     task, the details Date toggle, and an all-day `DTSTART` with a timed due. Verified live on the "Spike
     Test" list: sabre refuses a timed `DTSTART` with `DUE;VALUE=DATE` (HTTP 415, matching sabre's
     "value type must be identical for DUE and DTSTART" rule), and accepts the aligned pair. A mixed pair another client wrote is left
-    alone until one of its dates is edited.
+    alone until one of its dates is edited. If the anchor (`DUE`, else `DTSTART`) changes type, a `UNTIL` in the
+    `RRULE` is rewritten to the same type (end day kept, a timed one is local 23:59:59 as UTC) so the series
+    does not end one occurrence early.
 - **Toggling all-day** converts both `DTSTART` and `DUE`: to timed = local midnight of that date as UTC;
   to all-day = the date part as seen in the browser time zone.
 - **`DTSTART <= DUE` is kept by shifting, not by refusing** (`tasks.js` mutations `setDue`/`setStart`):
