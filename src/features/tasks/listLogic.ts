@@ -22,6 +22,9 @@ import {
 } from '../../model';
 import { addTag, applyDraft, draftFromTask } from './details/draft';
 
+/** A list left the browseable inventory while a screen or sheet showed it (W8g I1). */
+export const LIST_UNAVAILABLE = 'This list was deleted or is no longer shared with you.';
+
 export type Sort = ListPrefs['sort'];
 function compare(sort: Sort, a: Task, b: Task) {
   if (sort === 'title')

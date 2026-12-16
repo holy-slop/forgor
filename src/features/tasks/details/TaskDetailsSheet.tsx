@@ -9,12 +9,13 @@ import {
   presentationDetents,
   tint,
 } from '@expo/ui/swift-ui/modifiers';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { DetailsSession, type DetailsEnv, type DetailsTarget } from './session';
 import { childrenOf, tagIndex } from '../../../model';
 import { NoticeAlert } from '../../../ui/components/NoticeAlert';
 import { DEFAULT_LIST_COLOR, rowChrome, secondaryText } from '../../../ui/theme';
+import { LIST_UNAVAILABLE } from '../listLogic';
 import type { TaskDraft } from './draft';
 import { DueDatePicker } from './DueDatePicker';
 import { FieldText } from './FieldText';
@@ -30,13 +31,20 @@ interface SheetProps {
   env: DetailsEnv;
   target: DetailsTarget | null;
   onClose: () => void;
+  /**
+   * The task's list left the browseable inventory: the sheet closes itself (its draft can't be
+   * saved) and reports why, for the screen to show.
+   */
+  onUnavailable?: (message: string) => void;
 }
 
-export function TaskDetailsSheet({ env, target, onClose }: SheetProps) {
-  return target ? <Presentation key={JSON.stringify(target)} env={env} target={target} onClose={onClose} /> : null;
+export function TaskDetailsSheet({ env, target, onClose, onUnavailable }: SheetProps) {
+  return target ? (
+    <Presentation key={JSON.stringify(target)} env={env} target={target} onClose={onClose} onUnavailable={onUnavailable} />
+  ) : null;
 }
 
-function Presentation({ env, target, onClose }: SheetProps & { target: DetailsTarget }) {
+function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { target: DetailsTarget }) {
   const [presented, setPresented] = useState(true);
   const [session] = useState(() => new DetailsSession(env, target, () => setPresented(false)));
   const f = useSyncExternalStore(session.subscribe, session.snapshot);
@@ -46,7 +54,8 @@ function Presentation({ env, target, onClose }: SheetProps & { target: DetailsTa
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const { uid, chosen, draft, sections, section, status, retry } = f;
   const locked = snap.reserved || account.moving || f.busy;
-  const disabledForm = locked || snap.readOnly || !!retry;
+  const available = account.lists.some(l => l.url === f.owner);
+  const disabledForm = locked || snap.readOnly || !!retry || !available;
   const accent = account.lists.find(l => l.url === chosen)?.color || DEFAULT_LIST_COLOR;
   // Native events can arrive after a child has replaced the displayed form.
   const active = () => session.snapshot().uid === uid;
@@ -54,6 +63,14 @@ function Presentation({ env, target, onClose }: SheetProps & { target: DetailsTa
   const cancel = () => { if (active()) session.cancel(); };
 
   useEffect(() => { void session.load(target.listUrl); }, [session, target.listUrl]);
+  // W8g I1: dismiss, once, when the owning list is deleted or unshared.
+  const reported = useRef(false);
+  useEffect(() => {
+    if (available || reported.current) return;
+    reported.current = true;
+    setPresented(false);
+    onUnavailable?.(LIST_UNAVAILABLE);
+  }, [available, onUnavailable]);
 
   return (
     <BottomSheet
@@ -80,7 +97,7 @@ function Presentation({ env, target, onClose }: SheetProps & { target: DetailsTa
                 label="Done"
                 testID="details-done"
                 onPress={() => { if (active()) void session.done(); }}
-                modifiers={[bold(), disabled(locked || snap.readOnly || status !== 'ready'), accessibilityLabel('Done')]}
+                modifiers={[bold(), disabled(locked || snap.readOnly || !available || status !== 'ready'), accessibilityLabel('Done')]}
               />
             </HStack>
             <Form modifiers={[disabled(disabledForm)]}>
@@ -151,7 +168,9 @@ function Presentation({ env, target, onClose }: SheetProps & { target: DetailsTa
                 </Section>
               ) : null}
             </Form>
-            <NoticeAlert title="Note" message={f.message} onDismiss={session.clearMessage} />
+            <NoticeAlert title="Note" message={f.message}
+              eventKey={String(f.messageId ?? 'none')}
+              onDismiss={key => session.clearMessage(Number(key))} />
           </>
         )}
       </VStack>

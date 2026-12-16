@@ -23,6 +23,8 @@ interface Frame extends DetailsTarget {
   busy: boolean;
   retry?: 'move' | 'metadata';
   message?: string;
+  /** Identity of `message`: pass it to `clearMessage` so only the shown message is acknowledged. */
+  messageId?: number;
   nested: boolean;
 }
 
@@ -32,6 +34,7 @@ export class DetailsSession {
   private parents: Frame[] = [];
   private closed = false;
   private read = 0;
+  private messages = 0;
   private listeners = new Set<() => void>();
 
   constructor(private env: DetailsEnv, target: DetailsTarget, private close: () => void) {
@@ -53,6 +56,7 @@ export class DetailsSession {
   };
 
   private update(change: Partial<Frame>) {
+    if ('message' in change) change = { ...change, messageId: change.message === undefined ? undefined : ++this.messages };
     this.current = { ...this.current, ...change };
     this.listeners.forEach(listener => listener());
   }
@@ -65,7 +69,10 @@ export class DetailsSession {
     return !this.locked && !this.current.retry && !this.controller.getSnapshot().readOnly;
   }
 
-  clearMessage = () => this.update({ message: undefined });
+  /** The message with this id (default: the current one) was seen. A stale id clears nothing. */
+  clearMessage = (id = this.current.messageId) => {
+    if (id === this.current.messageId) this.update({ message: undefined });
+  };
 
   patch(change: Partial<TaskDraft>) {
     const { draft } = this.current;

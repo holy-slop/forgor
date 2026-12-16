@@ -195,3 +195,20 @@ test('explicit Date off clears Repeat after staging a due date on a DTSTART-only
   expect(store.task(a, 'p')?.start).toBe('2026-12-10');
   expect(store.task(a, 'p')?.recurrence).toBeUndefined();
 });
+
+test('FX6: each message has an id, and clearing a stale id keeps the newer message', async () => {
+  const { s } = await setup(true);
+  await s.load(b);
+  await s.done(); // the collision is refused with a message
+  const first = s.snapshot();
+  expect(first.message).toBeDefined();
+  expect(first.messageId).toEqual(expect.any(Number));
+  await s.done(); // a second event while the first alert is still open
+  const second = s.snapshot();
+  expect(second.message).toBeDefined();
+  expect(second.messageId).not.toBe(first.messageId);
+  s.clearMessage(first.messageId);
+  expect(s.snapshot().message).toBe(second.message);
+  s.clearMessage(second.messageId);
+  expect(s.snapshot().message).toBeUndefined();
+});
