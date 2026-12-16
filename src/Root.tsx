@@ -1,3 +1,4 @@
+import { actOnCard } from './features/smart/card';
 import { Host, NavigationDestination, NavigationStack, ZStack } from '@expo/ui/swift-ui';
 import { SmartScreen } from './features/smart/SmartScreen';
 import { ExpiredSession } from './features/auth/ExpiredSession';
@@ -198,19 +199,10 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     return <SmartScreen services={services} route={value} active={path.at(-1) === value}
       close={() => setPath(current => current.at(-1) === value ? [] : current)}
       card={async (item, done) => {
-        const board = boards.find(b => b.id === item.boardId);
-        if (!board) throw new Error();
-        const controller = boardController(board);
-        await controller.flush();
-        await controller.refresh();
-        if (!controller.card(item.cardId)) throw new Error();
-        if (done) {
-          controller.setDone(item.cardId, true);
-          await controller.flush();
-          await store.refreshDueItems();
-        } else {
-          setPath(current => current.at(-1) === value ? [...current, `card:${board.id}:${item.cardId}`] : current);
-        }
+        await actOnCard(deck, boards, boardController, item, done, destination => {
+          setPath(current => current.at(-1) === value ? [...current, destination] : current);
+        });
+        if (done) await store.refreshDueItems();
       }} />;
   };
 
