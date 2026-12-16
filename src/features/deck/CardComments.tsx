@@ -1,6 +1,6 @@
 import { Button, ContextMenu, HStack, Spacer, Text, TextField, useNativeState, VStack } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, buttonStyle, disabled, font, padding, textFieldStyle, textSelection,
+  accessibilityLabel, buttonStyle, disabled, font, padding, textFieldStyle, textInputAutocapitalization, textSelection,
 } from '@expo/ui/swift-ui/modifiers';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -70,7 +70,8 @@ export function CommentField({ discussion, editing, close, onDraft }: {
       ...(editing ? rowChrome(10) : [padding({ horizontal: 16, vertical: 8 })])]}>
       <TextField text={text} testID={editing ? 'edit-comment-field' : 'add-comment-field'}
         placeholder="Add a comment" axis="vertical" autoFocus={!!editing}
-        modifiers={[textFieldStyle('roundedBorder'), accessibilityLabel(editing ? 'Edit comment' : 'Add a comment')]}
+        modifiers={[textFieldStyle('roundedBorder'), textInputAutocapitalization('never'),
+          accessibilityLabel(editing ? 'Edit comment' : 'Add a comment')]}
         onTextChange={value => { setEmpty(!value.trim()); onDraft?.(value); }} />
       {editing ? <Button testID="cancel-comment" label="Cancel" onPress={close}
         modifiers={[accessibilityLabel('Cancel comment edit')]} /> : null}

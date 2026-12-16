@@ -3,6 +3,7 @@ import {
 } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel, datePickerStyle, font, listStyle, navigationTitle, onSubmit, pickerStyle, refreshable,
+  scrollDismissesKeyboard,
   submitLabel, tag, textInputAutocapitalization, toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
 import { useEffect, useState, useSyncExternalStore } from 'react';
@@ -86,7 +87,7 @@ export function CardScreen({ controller, id, close, openDescription }: {
     <Toolbar modifiers={[navigationTitle('Card Details'), toolbarTitleDisplayMode('inline')]}>
       <ZStack>
         <VStack spacing={0}>
-          <List modifiers={[listStyle('insetGrouped'), refreshable(() => refresh())]}>
+          <List modifiers={[listStyle('insetGrouped'), scrollDismissesKeyboard('interactively'), refreshable(() => refresh())]}>
             {error ? <ErrorBanner message={error} onRetry={refresh} onDismiss={() => controller.clearError()} /> : null}
             <Section>
               <TextField testID="card-title" placeholder="Title" text={text}
