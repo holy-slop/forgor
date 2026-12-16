@@ -2,7 +2,7 @@ import { act, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { DeckBoardController, MemoryDeckServer, MemoryDeckStore } from '../../../data/deck';
-import { Comments } from '../CardComments';
+import { CommentField, Comments } from '../CardComments';
 import { CardDescription, useDescriptionNavigation } from '../CardDescription';
 
 const mockActions = new Map<string, () => void>();
@@ -12,6 +12,7 @@ const mockFields = jest.fn();
 let mockBack: () => void;
 const mockText = jest.fn();
 const mockField = jest.fn();
+const mockBlur = jest.fn();
 let mockDirty: (dirty: boolean) => void;
 
 jest.mock('../../../ui/theme', () => ({ rowChrome: () => [] }));
@@ -21,7 +22,7 @@ jest.mock('@expo/ui/swift-ui', () => {
   return {
     ContextMenu: Object.assign(passthrough, { Trigger: passthrough, Items: passthrough }),
     useNativeState: (value: string) => jest.requireActual('react').useRef({ value }).current,
-    TextField: (props: unknown) => { mockField(props); return null; },
+    TextField: (props: { ref?: { current: unknown } }) => { if (props.ref) props.ref.current = { blur: mockBlur }; mockField(props); return null; },
     Button: ({ testID, onPress, modifiers }: { modifiers: unknown[]; testID: string; onPress: () => void }) => {
       if (modifiers.includes(true)) mockActions.delete(testID);
       else mockActions.set(testID, onPress);
@@ -152,5 +153,18 @@ test('a removed comment leaves selectable draft text and unlocks other edits', a
   expect(mockText).toHaveBeenCalledWith('draft');
   await press('edit-comment-2');
   await press('dismiss-comment-1');
+  await act(async () => root.unmount());
+});
+
+test('Send releases composer focus before the discussion refreshes', async () => {
+  const root = createRoot();
+  const send = jest.fn(async () => true);
+  await act(async () => root.render(<CommentField initial="hello" discussion={{
+    comments: [], busy: false, failed: false, reload: jest.fn(), send,
+  }} />));
+  await press('send-comment');
+  expect(mockBlur).toHaveBeenCalledTimes(1);
+  expect(mockBlur.mock.invocationCallOrder[0]).toBeLessThan(send.mock.invocationCallOrder[0]);
+  expect(mockField.mock.calls.at(-1)![0].autoFocus).toBe(false);
   await act(async () => root.unmount());
 });

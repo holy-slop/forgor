@@ -1,4 +1,4 @@
-import { Button, ContextMenu, HStack, Spacer, Text, TextField, useNativeState, VStack } from '@expo/ui/swift-ui';
+import { Button, ContextMenu, HStack, Spacer, Text, TextField, type TextFieldRef, useNativeState, VStack } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel, buttonStyle, disabled, font, padding, textFieldStyle, textInputAutocapitalization, textSelection,
 } from '@expo/ui/swift-ui/modifiers';
@@ -52,11 +52,13 @@ type Discussion = ReturnType<typeof useDiscussion>;
 export function CommentField({ discussion, editing, close, initial = '', onDraft }: {
   discussion: Discussion; editing?: DeckComment; close?: () => void; initial?: string; onDraft?: (value: string) => void;
 }) {
+  const field = useRef<TextFieldRef>(null);
   const text = useNativeState(editing?.message ?? initial);
   const [empty, setEmpty] = useState(!editing && !initial.trim());
   async function submit() {
     const message = text.value.trim();
     if (!message) return;
+    void field.current?.blur();
     if (editing) {
       if (message === editing.message || await discussion.send({ kind: 'edit', id: editing.id, message })) close?.();
     } else if (await discussion.send({ kind: 'add', message })) {
@@ -69,7 +71,7 @@ export function CommentField({ discussion, editing, close, initial = '', onDraft
   return (
     <HStack modifiers={[buttonStyle('borderless'), disabled(discussion.busy),
       ...(editing ? rowChrome(10) : [padding({ horizontal: 16, vertical: 8 })])]}>
-      <TextField text={text} testID={editing ? 'edit-comment-field' : 'add-comment-field'}
+      <TextField ref={field} text={text} testID={editing ? 'edit-comment-field' : 'add-comment-field'}
         placeholder="Add a comment" axis="vertical" autoFocus={!!editing}
         modifiers={[textFieldStyle('roundedBorder'), textInputAutocapitalization('never'),
           accessibilityLabel(editing ? 'Edit comment' : 'Add a comment')]}
