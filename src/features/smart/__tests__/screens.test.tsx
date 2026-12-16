@@ -1,5 +1,5 @@
 import { actOnCard } from '../card';
-import { DeckBoardController } from '../../../data/deck';
+import { DeckBoardController, DeckDueItemsSource, type DeckBoard } from '../../../data/deck';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { createTodoIcs, homeCounts, parseTodo, descendantsOf, reparent } from '../../../model';
@@ -70,6 +70,7 @@ async function setup(
   readOnly = false,
   dueItems?: import('../../../data/dueItems').DueItemsSource,
   demo = false,
+  deck = createDemoDeckStore(),
 ) {
   view = createRoot();
   const local = new MemoryKeyValueStore();
@@ -80,8 +81,13 @@ async function setup(
   );
   store = new AccountStore({ local, todos, lists, dueItems });
   await store.refresh();
-  const services = { store, lists, deck: createDemoDeckStore(), meta: new LocalMeta(local) };
+  const services = { store, lists, deck, meta: new LocalMeta(local) };
   const boards = await services.deck.listBoards();
+  const controllers = new Map<number, DeckBoardController>();
+  function controllerFor(board: DeckBoard) {
+    if (!controllers.has(board.id)) controllers.set(board.id, new DeckBoardController(deck, board));
+    return controllers.get(board.id)!;
+  }
   const details = jest.fn();
   function Search() {
     const { alert, remove } = useResultDelete(store);
@@ -102,12 +108,12 @@ async function setup(
           active={active}
           close={jest.fn()}
           card={(item, done) => actOnCard(
-            services.deck, boards, board => new DeckBoardController(services.deck, board), item, done, jest.fn(),
+            services.deck, boards, controllerFor, item, done, jest.fn(),
           )}
         />,
       ),
     );
-  return { search, screen, details, lists, todos, deck: services.deck };
+  return { search, screen, details, lists, todos, deck, controllerFor };
 }
 async function reload() {
   await act(async () => view.unmount());
@@ -427,6 +433,61 @@ test.each([
   expect(counts()).toMatchObject({
     scheduled: before.scheduled - Number(!offline), today: before.today - Number(!offline),
   });
+  expect(view.container.queryAll(i => i.type === 'Notice')[0].props.message)
+    .toContain(offline ? 'Could not finish' : 'deleted or moved');
+});
+
+test.each(['failed', 'missing card', 'missing board'])(
+  'Scheduled keeps a live due card when a newer refresh supersedes the action (%s)',
+  async outcome => {
+    const deck = createDemoDeckStore();
+    const feed = new DeckDueItemsSource(deck);
+    const item = (await feed.listDueItems()).find(card => !card.done)!;
+    const board = (await deck.listBoards()).find(b => b.id === item.boardId)!;
+    const reads = jest.spyOn(feed, 'listDueItems');
+    const { screen, controllerFor } = await setup(false, feed, false, deck);
+    const controller = controllerFor(board);
+    await controller.refresh();
+    await screen('Scheduled');
+    const stacks = await deck.listStacks(board.id);
+    const listStacks = jest.spyOn(deck, 'listStacks').mockImplementationOnce(async () => {
+      // Hold the action's response until the newer refresh has published its result.
+      if (outcome === 'failed') {
+        listStacks.mockRejectedValueOnce(new Error('offline'));
+        await controller.refresh().catch(() => undefined);
+      } else {
+        if (outcome === 'missing card') listStacks.mockResolvedValueOnce([]);
+        else jest.spyOn(deck, 'listBoards').mockResolvedValueOnce([]);
+        await controller.refresh();
+      }
+      return stacks;
+    });
+    const row = 'due-card-' + item.cardId;
+    await press(row);
+    expect(listStacks).toHaveBeenCalledTimes(2);
+    if (outcome === 'failed') expect(controller.card(item.cardId)).toBeDefined();
+    expect(await new DeckDueItemsSource(deck).listDueItems()).toContainEqual(item);
+    expect(find(row)).toBeDefined();
+    expect(view.container.queryAll(i => i.type === 'Notice')[0].props.message).toContain('Could not finish');
+    expect(reads).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each([true, false])('a removed controller requires fresh catalog confirmation (offline %s)', async offline => {
+  const deck = createDemoDeckStore();
+  const feed = new DeckDueItemsSource(deck);
+  const item = (await feed.listDueItems()).find(card => !card.done)!;
+  const board = (await deck.listBoards()).find(b => b.id === item.boardId)!;
+  const { screen, controllerFor } = await setup(false, feed, false, deck);
+  const controller = controllerFor(board);
+  controller.archiveBoard();
+  await controller.flush();
+  expect(controller.getSnapshot().removed).toBe(true);
+  if (offline) jest.spyOn(deck, 'listBoards').mockRejectedValueOnce(new Error('offline'));
+  await screen('Scheduled');
+  const row = 'due-card-' + item.cardId;
+  await press(row);
+  expect(!!find(row)).toBe(offline);
   expect(view.container.queryAll(i => i.type === 'Notice')[0].props.message)
     .toContain(offline ? 'Could not finish' : 'deleted or moved');
 });
