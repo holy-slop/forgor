@@ -81,7 +81,7 @@ test('a failing write is a dismissible banner, and a conflict notice is still pr
   expect(get('sync-error').message).toMatch(/HTTP 503/);
   expect(get('Alert')).toMatchObject({ title: 'Note', message: expect.stringMatching(/changed on the server/) });
 
-  await act(async () => get('Alert').onDismiss());
+  await act(async () => get('Alert').onDismiss(get('Alert').eventKey));
   expect(get('Alert').message).toBeUndefined();
   expect(get('sync-error')).toBeDefined();
 
@@ -129,5 +129,49 @@ test('Retry, More → Refresh and pull-to-refresh all flush, then read', async (
   await act(async () => get('Bar').onRefresh());
   expect(todos.calls).toEqual(['PUT m.ics', 'REPORT']);
   expect(get('sync-error')).toBeUndefined();
+  await act(async () => root.unmount());
+});
+
+test('local notices queue, and dismissal acknowledges the event the alert showed', async () => {
+  const { todos, controller, root, get } = await setup();
+  todos.tamper(url + 'n.ics', (ics) => ics.replace('SUMMARY:n', 'SUMMARY:web'));
+  await act(async () => {
+    controller.dispatch({ type: 'rename', uid: 'n', title: 'Mine' });
+    await controller.flush();
+  });
+  const conflict = get('Alert').eventKey;
+  expect(get('Alert').message).toMatch(/changed on the server/);
+  // Two local settings writes fail while the conflict is open.
+  const preferences = get('Bar').preferences as (sort: string, showCompleted: boolean) => void;
+  const failing = jest.spyOn(LocalMeta.prototype, 'setListPrefs').mockRejectedValue(new Error('disk'));
+  await act(async () => {
+    preferences('title', true);
+    preferences('manual', true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  failing.mockRestore();
+  // The screen acknowledges by key: the conflict goes, both local notices stay queued.
+  await act(async () => get('Alert').onDismiss(conflict));
+  expect(controller.getSnapshot().notice).toBeUndefined();
+  const first = get('Alert');
+  expect(first.message).toBe('Could not save list settings on this device.');
+  await act(async () => first.onDismiss(first.eventKey));
+  const second = get('Alert');
+  expect(second.message).toBe('Could not save list settings on this device.');
+  expect(second.eventKey).not.toBe(first.eventKey);
+  await act(async () => second.onDismiss(second.eventKey));
+  expect(get('Alert').message).toBeUndefined();
+  await act(async () => root.unmount());
+});
+
+test('a stale acknowledgment clears nothing', async () => {
+  const { todos, controller, root, get } = await setup();
+  todos.tamper(url + 'n.ics', (ics) => ics.replace('SUMMARY:n', 'SUMMARY:web'));
+  await act(async () => {
+    controller.dispatch({ type: 'rename', uid: 'n', title: 'Mine' });
+    await controller.flush();
+  });
+  await act(async () => get('Alert').onDismiss('local:999'));
+  expect(get('Alert').message).toMatch(/changed on the server/);
   await act(async () => root.unmount());
 });

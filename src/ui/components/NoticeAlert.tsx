@@ -6,7 +6,7 @@ export const NEXT_NOTICE_DELAY_MS = 400;
 
 /**
  * An alert for a one-off message, shown while `message` is set; dismissing it calls `onDismiss`
- * once (which should clear that message). If another message follows, it is presented after the
+ * once with the shown event's key (which should clear that event). If another message follows, it is presented after the
  * closing alert has gone: the native alert only re-presents when `isPresented` changes, and both
  * OK and the native dismissal report the same tap, so the second report must not dismiss the
  * next message unseen.
@@ -17,14 +17,23 @@ export const NEXT_NOTICE_DELAY_MS = 400;
 export function NoticeAlert({
   title,
   message,
+  eventKey,
   onDismiss,
 }: {
   title: string;
   message: string | undefined;
-  onDismiss: () => void;
+  /** Identity of the event (default: the message). Passed back to `onDismiss`. */
+  eventKey?: string;
+  onDismiss: (eventKey: string) => void;
 }) {
   const [closing, setClosing] = useState(false);
-  const presented = !closing && message !== undefined;
+  // The presented event and its acknowledgment stay together until the alert closes, even if
+  // the screen meanwhile names another event first.
+  // Without `eventKey` the alert follows `message` live (callers that clear "the current" message).
+  const [latched, setLatched] = useState<{ key: string; message: string }>();
+  if (eventKey !== undefined && !closing && !latched && message !== undefined) setLatched({ key: eventKey, message });
+  const active = eventKey !== undefined ? latched : message !== undefined ? { key: message, message } : undefined;
+  const presented = !closing && active !== undefined;
   const open = useRef(false);
   useLayoutEffect(() => {
     open.current = presented;
@@ -35,10 +44,11 @@ export function NoticeAlert({
     return () => clearTimeout(timer);
   }, [closing]);
   const dismiss = () => {
-    if (!open.current) return;
+    if (!open.current || !active) return;
     open.current = false;
     setClosing(true);
-    onDismiss();
+    setLatched(undefined);
+    onDismiss(active.key);
   };
   return (
     <Alert
@@ -51,7 +61,7 @@ export function NoticeAlert({
         <Text>{''}</Text>
       </Alert.Trigger>
       <Alert.Message>
-        <Text>{message ?? ''}</Text>
+        <Text>{active?.message ?? ''}</Text>
       </Alert.Message>
       <Alert.Actions>
         <Button testID="notice-ok" label="OK" onPress={dismiss} />

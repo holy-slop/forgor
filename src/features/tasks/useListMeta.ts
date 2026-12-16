@@ -10,7 +10,15 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
   const [sections, setSections] = useState<Section[]>([]);
   const [membership, setMembership] = useState<Record<string, string>>({});
   const [sort, setSort] = useState<ListPrefs['sort']>('manual');
+  /** Blocks the screen until list settings load (Retry). */
   const [error, setError] = useState<string>();
+  /** One-off messages, oldest first; each is acknowledged by id. */
+  const [notices, setNotices] = useState<{ id: number; message: string }[]>([]);
+  const noticeSeq = useRef(0);
+  const notify = (message: string) => {
+    const id = ++noticeSeq.current;
+    setNotices((queue) => [...queue, { id, message }]);
+  };
   const [ready, setReady] = useState(false);
   const [attempt, retryLoad] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -20,7 +28,7 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
   const sectionWrites = useRef(0);
   const enqueue = (write: () => Promise<void>) => {
     const result = pending.current.then(write);
-    pending.current = result.catch(() => setError('Could not save list settings on this device.'));
+    pending.current = result.catch(() => notify('Could not save list settings on this device.'));
     return result;
   };
   // Replay outstanding edits over each acknowledgement so a slow write can
@@ -80,7 +88,11 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
     membership,
     sort,
     error,
-    setError,
+    notices,
+    notify,
+    dismissNotice(id: number) {
+      setNotices((queue) => queue.filter((n) => n.id !== id));
+    },
     ready,
     saving,
     retry() {
@@ -99,7 +111,7 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
       await pending.current;
     },
     reload() {
-      return mutate((state) => state).catch(() => setError('Could not load sections.'));
+      return mutate((state) => state).catch(() => notify('Could not load sections.'));
     },
     preferences(prefs: ListPrefs) {
       setSort(prefs.sort);

@@ -42,6 +42,16 @@ import { useListMeta } from './useListMeta';
 import { useRowActions } from './useRowActions';
 
 const keyExtractor = (row: VisibleRow) => row.uid;
+
+/** The next one-off notice to present: list-settings notices, then the controller's queue. */
+function nextNotice(
+  local: readonly { id: number; message: string }[],
+  snap: { notice?: string; noticeId?: number },
+): { message: string | undefined; eventKey?: string } {
+  if (local[0]) return { message: local[0].message, eventKey: 'local:' + local[0].id };
+  if (snap.notice !== undefined) return { message: snap.notice, eventKey: 'list:' + snap.noticeId };
+  return { message: undefined };
+}
 export function TaskListScreen({
   controller,
   title,
@@ -164,7 +174,7 @@ export function TaskListScreen({
   }
   function apply(targets: string[], action: Bulk) {
     if (action === 'clear') {
-      void clearVerified(controller, targets, local.setError);
+      void clearVerified(controller, targets, local.notify);
       return true;
     }
     const tasks = bulkEdit(controller.getSnapshot().ui.tasks, targets, action, new Date());
@@ -366,10 +376,11 @@ export function TaskListScreen({
         {/* One-off notices, one after another; sync failures are the banners above. */}
         <NoticeAlert
           title="Note"
-          message={local.error ?? snap.notice}
-          onDismiss={() => {
-            if (local.error) local.setError(undefined);
-            else controller.clearNotice();
+          {...nextNotice(local.notices, snap)}
+          onDismiss={(key) => {
+            const [source, id] = key.split(':');
+            if (source === 'local') local.dismissNotice(Number(id));
+            else if (source === 'list') controller.clearNotice(Number(id));
           }}
         />
         <TaskDetailsSheet

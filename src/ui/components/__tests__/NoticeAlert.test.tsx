@@ -43,3 +43,21 @@ test('one tap dismisses one message; the next one is presented after the alert h
   expect(alert().isPresented).toBe(false);
   await act(async () => root.unmount());
 });
+
+test('an open alert keeps its event and acknowledges that event, even if another one takes the lead', async () => {
+  const root = createRoot();
+  const dismissed: (string | undefined)[] = [];
+  const render = (message: string, eventKey: string) =>
+    root.render(<NoticeAlert title="Note" message={message} eventKey={eventKey} onDismiss={(key) => dismissed.push(key)} />);
+  await act(async () => render('conflict', 'c1'));
+  const texts = () => root.container.queryAll((i) => i.type === 'Text').map((t) => t.props.children);
+  // A local event arrives and the screen now names it first.
+  await act(async () => render('settings failed', 'l1'));
+  expect(texts()).toContain('conflict');
+  expect(texts()).not.toContain('settings failed');
+  await act(async () => root.container.queryAll((i) => i.props.testID === 'notice-ok')[0].props.onPress());
+  expect(dismissed).toEqual(['c1']);
+  await act(async () => jest.advanceTimersByTime(NEXT_NOTICE_DELAY_MS));
+  expect(texts()).toContain('settings failed');
+  await act(async () => root.unmount());
+});
