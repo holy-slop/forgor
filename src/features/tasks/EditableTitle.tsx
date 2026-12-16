@@ -4,7 +4,7 @@ import { memo, useCallback, useRef } from 'react';
 
 import type { TitleEditing } from './useKeyboardHandoff';
 
-export interface EditableTitleProps extends Pick<TitleEditing, 'blocked' | 'registerField'> {
+export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked' | 'registerField'>> {
   label?: string;
   uid: string;
   initialTitle: string;
@@ -60,7 +60,7 @@ export const EditableTitle = memo(function EditableTitle({
 
   const attach = useCallback((native: TextFieldRef | null) => {
     field.current = native;
-    registerField(uid, native);
+    registerField?.(uid, native);
   }, [registerField, uid]);
 
   // `text.value` is the native-side truth; `drafts` is the JS mirror used after unmount.
@@ -84,7 +84,7 @@ export const EditableTitle = memo(function EditableTitle({
       // the caret stays on its line instead of dropping one.
       placeholder=" "
       onTextChange={(value) => {
-        if (blocked() || removed.current) return;
+        if (blocked?.() || removed.current) return;
         if (value.includes('\n')) {
           const title = clean(value);
           text.value = title === '' ? ZWSP : title;
@@ -114,7 +114,7 @@ export const EditableTitle = memo(function EditableTitle({
         drafts.set(uid, clean(value));
       }}
       onFocusChange={(focused) => {
-        if (blocked()) {
+        if (blocked?.()) {
           if (focused) field.current?.blur().catch(() => {});
           return;
         }
