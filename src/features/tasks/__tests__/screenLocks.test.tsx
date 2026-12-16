@@ -420,3 +420,18 @@ test('empty section hints and header Add Section open a focused new name', async
   expect(get('Field').autoFocus).toBe(true);
   await act(async () => root.unmount());
 });
+
+test('the editor suggestion action applies the proposed all-day due exactly', async () => {
+  const { get, controller, root } = await setup();
+  await act(async () => {
+    const a = controller.getSnapshot().ui.tasks.a;
+    const due = new Date(2026, 0, 11, 17, 15).toISOString();
+    controller.dispatch({ type: 'setTasks', tasks: { a: { ...a, due } } });
+    controller.dispatch({ type: 'startEditing', uid: 'a' });
+  });
+  await act(async () => {
+    expect(get('Row').actions.acceptDue('a', 'Pay bill', '2026-01-12')).toBe(true);
+  });
+  expect(controller.getSnapshot().ui.tasks.a).toMatchObject({ title: 'Pay bill', due: '2026-01-12' });
+  await act(async () => root.unmount());
+});

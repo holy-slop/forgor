@@ -61,13 +61,17 @@ const press = (id: string) =>
   });
 const field = () => view.container.queryAll((i) => i.type === 'Field')[0].props;
 
-async function setup(readOnly = false, dueItems?: import('../../../data/dueItems').DueItemsSource) {
+async function setup(
+  readOnly = false,
+  dueItems?: import('../../../data/dueItems').DueItemsSource,
+  demo = false,
+) {
   view = createRoot();
   const local = new MemoryKeyValueStore();
   const todos = createDemoStore();
   todos.addList(empty.url);
   const lists = new MemoryListCollections(
-    [{ ...DEMO_LISTS[0], readOnly }, DEMO_LISTS[1], empty].map((l, order) => ({ ...l, order })),
+    demo ? DEMO_LISTS : [{ ...DEMO_LISTS[0], readOnly }, DEMO_LISTS[1], empty].map((l, order) => ({ ...l, order })),
   );
   store = new AccountStore({ local, todos, lists, dueItems });
   await store.refresh();
@@ -95,7 +99,7 @@ async function setup(readOnly = false, dueItems?: import('../../../data/dueItems
         />,
       ),
     );
-  return { search, screen, details };
+  return { search, screen, details, lists, todos };
 }
 async function reload() {
   await act(async () => view.unmount());
@@ -321,4 +325,37 @@ test('All exposes Show Completed as a toggle reflecting the current state', asyn
   expect(find('smart-show').props.isOn).toBe(false);
   await act(async () => find('smart-show').props.onIsOnChange(true));
   expect(find('smart-show').props.isOn).toBe(true);
+});
+
+test('Today + still saves in Groceries after creating and refreshing a demo calendar', async () => {
+  const { screen, lists, todos } = await setup(false, undefined, true);
+  const probe = await lists.createList({ displayName: 'Probe' });
+  todos.addList(probe.url);
+  await store.refresh({ full: true });
+  await screen('Today');
+  await press('smart-add');
+  const { uid, drafts } = field();
+  drafts.set(uid, 'Check default');
+  await reload();
+  expect(store.task(b, uid)?.title).toBe('Check default');
+});
+
+test('All keeps the completed parent until its last child finishes lingering', async () => {
+  jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'setImmediate', 'nextTick'] });
+  const { screen } = await setup();
+  const task = { tags: [], completed: false, sortOrder: 1 };
+  store.dispatch(empty.url, { type: 'setTasks', tasks: {
+    A: { ...task, uid: 'A', title: 'A', completed: true },
+    B: { ...task, uid: 'B', title: 'B', parentUid: 'A' },
+    C: { ...task, uid: 'C', title: 'C', sortOrder: 2 },
+  } });
+  await screen('All');
+  const order = () => view.container.queryAll(i => /^title-[ABC]$/.test(i.props.testID))
+    .map(i => i.props.testID);
+  expect(order()).toEqual(['title-A', 'title-B', 'title-C']);
+  await press('check-B');
+  await act(async () => { jest.advanceTimersByTime(1499); });
+  expect(order()).toEqual(['title-A', 'title-B', 'title-C']);
+  await act(async () => { jest.advanceTimersByTime(1); });
+  expect(order()).toEqual(['title-C']);
 });
