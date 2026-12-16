@@ -1,3 +1,4 @@
+import { errorCategory } from '../errorText';
 import { HttpError } from '../errors';
 import { normalizeColor } from './dates';
 import { byOrder, endIndex, moveInList, nextOrder, reorderValues } from './order';
@@ -72,6 +73,7 @@ interface BoardState {
 type Commit = (state: BoardState) => BoardState;
 
 interface Op {
+  onFailure?: () => void;
   writesCard?: number;
   labelChange?: { cardId: number; apply: (card: DeckCard, board: DeckBoard) => DeckCard };
   move?: { cardId: number; stackId: number };
@@ -201,6 +203,7 @@ export class DeckBoardController {
   private readonly queue: Op[] = [];
   private working: Promise<void> | null = null;
   private needsRefresh = false;
+  private paused = false;
   /** Successful writes so far: a refresh that overlapped one is repeated. */
   private commits = 0;
   private generation = 0;
@@ -279,7 +282,13 @@ export class DeckBoardController {
 
   /** Fetches the board's stacks, cards and labels (pull to refresh). Pending writes stay on top. */
   async refresh(): Promise<void> {
-    if (this.confirmed.removed) return;
+    await this.readBoard();
+    if (this.paused) this.kick();
+  }
+
+  /** Only a completed, current listing can confirm a missing card. */
+  private async readBoard(): Promise<boolean> {
+    if (this.confirmed.removed) return false;
     const generation = ++this.generation;
     this.publish({ loading: true });
     for (let attempt = 0; ; attempt++) {
@@ -289,17 +298,17 @@ export class DeckBoardController {
       try {
         [boards, stacks] = await Promise.all([this.api.listBoards(), this.api.listStacks(this.boardId)]);
       } catch (err) {
-        if (generation !== this.generation) return;
+        if (generation !== this.generation) return false;
         this.publish({ loading: false, error: errorMessage(err) });
         throw err;
       }
       // A write finished meanwhile: this answer may predate it, so ask again.
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) return false;
       if (this.commits !== commits) {
         if (attempt < 3) continue;
         this.needsRefresh = true;
         this.kick();
-        return;
+        return false;
       }
       const board = boards.find((b) => b.id === this.boardId);
       this.confirmed = { board: board ?? this.confirmed.board, stacks: sortStacks(stacks) };
@@ -309,12 +318,13 @@ export class DeckBoardController {
         error: board ? undefined : 'This board was archived or deleted.',
       });
       this.log(`refresh: ${stacks.length} stacks`);
-      return;
+      return true;
     }
   }
 
-  /** Resolves when every queued write has been sent (and the follow-up refetch, if any, is done). */
+  /** Drain the worker, stopping if a repeated 404 leaves changes pending. */
   async flush(): Promise<void> {
+    if (this.paused && !this.working) this.kick();
     while (this.working) await this.working;
   }
 
@@ -329,15 +339,17 @@ export class DeckBoardController {
 
   private kick() {
     if (this.working) return;
+    this.paused = false;
     // A follow-up refresh can synchronously publish and enqueue before its first await.
     // Install the worker promise before any of that code can run.
     this.working = Promise.resolve().then(() => this.work()).finally(() => {
       this.working = null;
-      if (this.queue.length > 0 || this.needsRefresh) this.kick();
+      if (!this.paused && (this.queue.length > 0 || this.needsRefresh)) this.kick();
     });
   }
 
   private async work(): Promise<void> {
+    let retried: Op | undefined;
     for (;;) {
       const op = this.queue[0];
       if (op) {
@@ -350,14 +362,25 @@ export class DeckBoardController {
           this.advanceQueuedBases(op);
         } catch (err) {
           if (op.base && op.writesCard !== undefined && err instanceof HttpError && err.status === 404) {
-            this.confirmed = withCard(this.confirmed, this.resolveId(op.writesCard), () => null);
-            this.commits++;
+            const id = this.resolveId(op.writesCard);
+            const refreshed = await this.readBoard().catch(() => false);
+            if (!refreshed || findCard(this.confirmed, id)) {
+              // Keep the optimistic queue intact. Bound retries on a stale card route.
+              this.paused = retried === op;
+              this.publish({ notice: this.paused
+                ? 'Card changes are pending. Retry when the card is available.'
+                : 'Couldn’t reach the card. Retrying your changes.' });
+              if (this.paused) return;
+              retried = op;
+              continue;
+            }
             notice = 'The card was deleted on the server. Your change was not saved.';
           } else if (!(err instanceof SkipOp)) {
             notice = `Couldn't ${op.what}. ${errorMessage(err)}`;
             this.needsRefresh = true;
             this.log(`write failed: ${errorMessage(err)}`);
           }
+          op.onFailure?.();
         }
         this.queue.shift();
         if (this.confirmed.removed) {
@@ -518,19 +541,17 @@ export class DeckBoardController {
       writesCard: cardId, base: this.editBase(card),
       what: `save "${edit.title ?? card.title}"`,
       apply: (s) => withCard(s, this.resolveId(cardId), (c) => ({ ...c, ...edit })),
+      onFailure: () => {
+        if (draft) this.drafts.set(this.resolveId(cardId), { ...draft, pending: false });
+      },
       run: async (base, conflict) => {
-        try {
-          // A comment readback or queued write can advance the version while
-          // the open editor still displays an earlier description.
-          const version = draft && base ? { ...base, openedDescription: draft.original } : base;
-          const { changedOnServer, ...saved } = await this.api.updateCard(this.ref(cardId), edit, version);
-          if (draft) this.drafts.delete(this.resolveId(cardId));
-          if (conflict || changedOnServer) this.changedElsewhere(saved.title);
-          return (s) => placeCard(s, saved);
-        } catch (error) {
-          if (draft) this.drafts.set(this.resolveId(cardId), { ...draft, pending: false });
-          throw error;
-        }
+        // A comment readback or queued write can advance the version while
+        // the open editor still displays an earlier description.
+        const version = draft && base ? { ...base, openedDescription: draft.original } : base;
+        const { changedOnServer, ...saved } = await this.api.updateCard(this.ref(cardId), edit, version);
+        if (draft) this.drafts.delete(this.resolveId(cardId));
+        if (conflict || changedOnServer) this.changedElsewhere(saved.title);
+        return (s) => placeCard(s, saved);
       },
     });
   }
@@ -714,27 +735,33 @@ export class DeckBoardController {
     });
   }
 
-  // Keep the pre-POST IDs if even the verification read fails. Check again
-  // before resending, without counting an older identical comment as success.
-  private readonly uncertainComments = new Map<string, Set<number>>();
+  // The baseline excludes older identical posts, including ones in the same second.
+  private readonly uncertainComments = new Map<string, { before: Set<number>; started: number }>();
 
   private async postComment(ref: CardRef, message: string) {
     const key = JSON.stringify([ref.cardId, message]);
     const comments = await this.api.listComments(ref);
     const previous = this.uncertainComments.get(key);
-    const matches = (ids: Set<number>, rows: typeof comments) =>
-      rows.some(c => c.isOwn && c.message === message && !ids.has(c.id));
-    this.uncertainComments.delete(key);
-    if (previous && matches(previous, comments)) return;
+    const verified = (rows: typeof comments, attempt: { before: Set<number>; started: number }) => {
+      const matches = rows.filter(c => !attempt.before.has(c.id) && c.message === message &&
+        Date.parse(c.created) >= attempt.started);
+      const own = matches.some(c => c.isOwn === true);
+      if (!own && matches.some(c => c.isOwn === undefined)) {
+        throw new Error('Your comment may have been posted — check before sending again.');
+      }
+      this.uncertainComments.delete(key);
+      return own;
+    };
+    if (previous && verified(comments, previous)) return;
 
-    const before = new Set(comments.map(c => c.id));
+    const attempt = { before: new Set(comments.map(c => c.id)), started: this.now().getTime() };
     try {
       await this.api.createComment(ref, message);
     } catch (error) {
-      this.uncertainComments.set(key, before);
-      const after = await this.api.listComments(ref).catch(() => undefined);
-      if (!after || !matches(before, after)) throw error;
-      this.uncertainComments.delete(key);
+      if (errorCategory(error) !== 'offline') throw error;
+      this.uncertainComments.set(key, attempt);
+      const after = await this.api.listComments(ref);
+      if (!verified(after, attempt)) throw error;
     }
   }
 
@@ -746,7 +773,7 @@ export class DeckBoardController {
   /** Let the composer clear only on success. Resolve temporary IDs at the head of the queue. */
   async writeComment(cardId: number, change: CommentChange): Promise<boolean> {
     let saved = false;
-    this.enqueue({
+    const op: Op = {
       what: change.kind + ' a comment',
       apply: state => state,
       run: async () => {
@@ -766,8 +793,16 @@ export class DeckBoardController {
           return state => state;
         }
       },
-    });
+    };
+    this.enqueue(op);
     await this.flush();
+    // A paused edit can leave this send unstarted. The composer keeps its
+    // draft on false, so a later flush must not also send the queued copy.
+    const queued = this.queue.indexOf(op);
+    if (queued >= 0) {
+      this.queue.splice(queued, 1);
+      this.publish();
+    }
     return saved;
   }
 

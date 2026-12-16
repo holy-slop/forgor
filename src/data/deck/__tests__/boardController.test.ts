@@ -1,3 +1,4 @@
+import { HttpError, OfflineError } from '../../errors';
 import { DeckBoardController } from '../boardController';
 import { MemoryDeckServer } from '../memoryServer';
 import { MemoryDeckStore } from '../memoryStore';
@@ -594,7 +595,7 @@ describe('card discussion', () => {
 
   it('does not invite a second POST when only the count readback fails', async () => {
     const { ctl, deck, a } = await setup();
-    jest.spyOn(deck, 'getCard').mockRejectedValueOnce(new Error('offline'));
+    jest.spyOn(deck, 'getCard').mockRejectedValueOnce(new OfflineError());
     expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(true);
     expect(await ctl.listComments(a)).toHaveLength(1);
     expect(ctl.card(a)?.commentsCount).toBe(1);
@@ -602,7 +603,7 @@ describe('card discussion', () => {
 
   it('returns failure to preserve composer text and reports through the worker', async () => {
     const { ctl, deck, a } = await setup();
-    jest.spyOn(deck, 'createComment').mockRejectedValueOnce(new Error('offline'));
+    jest.spyOn(deck, 'createComment').mockRejectedValueOnce(new OfflineError());
     expect(await ctl.writeComment(a, { kind: 'add', message: 'retry' })).toBe(false);
     expect(ctl.getSnapshot().notice).toContain('comment');
   });
@@ -641,16 +642,15 @@ it('retains a failed clear across ID resolution until explicitly discarded', asy
   expect(server.card(real)?.description).toBe('original');
 });
 
-it.each(['rename', 'complete', '404'])('drops deleted cards on %s', async mode => {
+it.each(['rename', 'complete'])('drops deleted cards on %s', async mode => {
   const { ctl, server, deck, boardId, todo, a } = await setup();
-  if (mode === '404') server.failNext(404, { method: 'GET' });
-  else await deck.deleteCard({ boardId, stackId: todo, cardId: a });
+  await deck.deleteCard({ boardId, stackId: todo, cardId: a });
   if (mode === 'rename') ctl.updateCard(a, { title: 'renamed' });
   else ctl.setDone(a, true);
   await ctl.flush();
   expect(ctl.card(a)).toBeUndefined();
   expect(ctl.getSnapshot().notice).toMatch(/deleted/i);
-  if (mode !== '404') expect(server.card(a)?.deletedAt).toBeGreaterThan(0);
+  expect(server.card(a)?.deletedAt).toBeGreaterThan(0);
 });
 
 it('recognizes a committed comment after losing the POST response', async () => {
@@ -669,23 +669,101 @@ it('checks again before resending if the comment verification also failed', asyn
   const post = deck.createComment.bind(deck);
   const spy = jest.spyOn(deck, 'createComment').mockImplementationOnce(async (ref, message) => {
     await post(ref, message);
-    jest.spyOn(deck, 'listComments').mockRejectedValueOnce(new Error('offline'));
-    throw new Error('offline');
+    jest.spyOn(deck, 'listComments').mockRejectedValueOnce(new OfflineError());
+    throw new OfflineError();
   });
   const add = { kind: 'add', message: 'once' } as const;
   expect(await ctl.writeComment(a, add)).toBe(false);
   expect(await ctl.writeComment(a, add)).toBe(true);
   expect(spy).toHaveBeenCalledTimes(1);
-  spy.mockRejectedValueOnce(new Error('offline'));
+  spy.mockRejectedValueOnce(new OfflineError());
   expect(await ctl.writeComment(a, add)).toBe(false); // older identical comment
 });
 
-it('drops queued edits after the first card 404', async () => {
+it('refreshes and retries live cards after 404 without losing the queued rename', async () => {
   const { ctl, server, a } = await setup();
+  server.calls.length = 0;
   server.failNext(404, { method: 'GET' });
   ctl.setDone(a, true);
   ctl.updateCard(a, { title: 'renamed' });
   await ctl.flush();
-  expect(ctl.card(a)).toBeUndefined();
-  expect(ctl.getSnapshot().notice).toMatch(/deleted/i);
+  expect(server.calls.some(call => call.endsWith('/stacks'))).toBe(true);
+  expect(server.card(a)?.title).toBe('renamed');
+  expect(server.card(a)?.done).toBeTruthy();
+  expect(ctl.card(a)).toBeDefined();
+  expect(ctl.getSnapshot().notice).toMatch(/retry/i);
+});
+
+it('keeps the draft without a second POST when author lookup fails', async () => {
+  const { ctl, deck, server, a } = await setup();
+  for (let i = 0; i < 5; i++) server.failNext(503, { path: /cloud\/user/ });
+  const post = deck.createComment.bind(deck);
+  const spy = jest.spyOn(deck, 'createComment').mockImplementationOnce(async (ref, message) => {
+    await post(ref, message);
+    throw new OfflineError();
+  });
+  const add = { kind: 'add', message: 'once' } as const;
+  expect(await ctl.writeComment(a, add)).toBe(false);
+  expect(await ctl.writeComment(a, add)).toBe(false);
+  expect(spy).toHaveBeenCalledTimes(1);
+  expect(ctl.getSnapshot().notice).toMatch(/may have been posted/i);
+});
+
+it('does not match another device’s comment after a rejected POST', async () => {
+  const { ctl, deck, a } = await setup();
+  const post = deck.createComment.bind(deck);
+  jest.spyOn(deck, 'createComment').mockImplementationOnce(async (ref, message) => {
+    await post(ref, message);
+    throw new HttpError('Forbidden (HTTP 403)', 403);
+  });
+  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(false);
+  expect(ctl.getSnapshot().notice).toMatch(/403/);
+});
+
+it('ignores a newly visible own comment from before the send attempt', async () => {
+  const { ctl, deck, a } = await setup();
+  jest.spyOn(deck, 'createComment').mockImplementationOnce(async () => {
+    jest.spyOn(deck, 'listComments').mockResolvedValueOnce([{
+      id: 1, authorId: 'alice', authorDisplayName: 'Alice', isOwn: true,
+      created: '2026-12-15T11:59:59Z', message: 'once',
+    }]);
+    throw new OfflineError();
+  });
+  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(false);
+});
+
+it('retains the queue across repeated ambiguous 404s until the next flush', async () => {
+  const { ctl, server, a } = await setup();
+  server.failNext(404, { path: /\/cards\/\d+$/ });
+  server.failNext(503, { path: /\/stacks$/ });
+  server.failNext(404, { path: /\/cards\/\d+$/ });
+  ctl.updateCard(a, { title: 'renamed' });
+  ctl.setDone(a, true);
+  await ctl.flush();
+  expect(ctl.getSnapshot().pending).toBe(2);
+  expect(ctl.card(a)?.title).toBe('renamed');
+  await ctl.flush();
+  expect(server.card(a)?.title).toBe('renamed');
+  expect(server.card(a)?.done).toBeTruthy();
+});
+
+it('never sends a comment later after returning false behind a paused edit', async () => {
+  const { ctl, server, a } = await setup();
+  for (let i = 0; i < 2; i++) server.failNext(404, { path: /\/cards\/\d+$/ });
+  ctl.setDone(a, true);
+  expect(await ctl.writeComment(a, { kind: 'add', message: 'draft' })).toBe(false);
+  await ctl.flush();
+  expect(await ctl.listComments(a)).toHaveLength(0);
+});
+
+it('keeps a queued description draft pending during a 404 pause', async () => {
+  const { ctl, server, a } = await setup();
+  for (let i = 0; i < 2; i++) server.failNext(404, { path: /\/cards\/\d+$/ });
+  ctl.saveDescription(a, { original: 'A desc', markdown: 'edited', plain: true });
+  await ctl.flush();
+  expect(ctl.descriptionDraft(a)?.pending).toBe(true);
+  await ctl.refresh();
+  await ctl.flush();
+  expect(ctl.descriptionDraft(a)).toBeUndefined();
+  expect(server.card(a)?.description).toBe('edited');
 });
