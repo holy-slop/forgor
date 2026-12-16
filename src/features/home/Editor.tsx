@@ -76,7 +76,8 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, retryC
     );
   }
   const noun = smart ? 'Smart List' : kind;
-  const title = (item || smart?.name ? 'Edit ' : 'New ') + noun;
+  const creating = !item && smart?.name === undefined;
+  const title = (creating ? 'New ' : 'Edit ') + noun;
   return (
     <VStack spacing={0}>
       <HStack modifiers={[padding({ all: 16 })]}>
@@ -90,7 +91,7 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, retryC
       <List modifiers={[buttonStyle('plain'), disabled(blocked)]}>
         <VStack spacing={12} modifiers={rowChrome(10)}>
           <Badge icon={kind === 'Group' ? 'folder.fill' : icon} color={color} size={72} glyphSize={40} />
-          <TextField autoFocus={!item && !smart && (kind === 'List' || kind === 'Board')} text={field} onTextChange={setName} placeholder={noun + ' name'} testID="editor-name"
+          <TextField autoFocus={creating} text={field} onTextChange={setName} placeholder={noun + ' name'} testID="editor-name"
             modifiers={[textInputAutocapitalization('never'), accessibilityLabel(noun + ' name'),
               font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle(color)]} />
         </VStack>

@@ -1,11 +1,14 @@
-import { Group, Button, Menu, Text, TextField, useNativeState } from '@expo/ui/swift-ui';
-import { accessibilityLabel, keyboardType, interactiveDismissDisabled } from '@expo/ui/swift-ui/modifiers';
+import { Group, Button, HStack, Image, Menu, Spacer, Text, TextField, useNativeState } from '@expo/ui/swift-ui';
+import {
+  accessibilityAddTraits, accessibilityHidden, accessibilityLabel, accessibilityRemoveTraits,
+  frame, interactiveDismissDisabled, keyboardType, multilineTextAlignment,
+} from '@expo/ui/swift-ui/modifiers';
 import { useState, useRef } from 'react';
 import { tagIndex } from '../../model';
 import type { SmartListDefinition } from '../../data/local';
 import { HomeEditor } from '../home/Editor';
 import type { HomeServices } from '../home/useHome';
-import { rowChrome } from '../../ui/theme';
+import { rowChrome, rowHitShape } from '../../ui/theme';
 import { filterFrom, type Filters } from './logic';
 
 function Choice<T extends string>({
@@ -74,13 +77,22 @@ export function SmartEditor({
     return (
       <Button
         key={key + value}
-        label={(selected ? '✓ ' : '') + label}
         testID={'filter-' + key + '-' + index}
-        modifiers={[...rowChrome(10), accessibilityLabel((selected ? 'Exclude ' : 'Include ') + label)]}
+        modifiers={[
+          ...rowChrome(0),
+          accessibilityLabel((selected ? 'Exclude ' : 'Include ') + label),
+          selected ? accessibilityAddTraits(['isSelected']) : accessibilityRemoveTraits(['isSelected']),
+        ]}
         onPress={() =>
           set({ ...f, [key]: selected ? f[key].filter((v) => v !== selected) : [...f[key], value] })
         }
-      />
+      >
+        <HStack modifiers={[frame({ maxWidth: Infinity, minHeight: 44 }), rowHitShape()]}>
+          <Text>{label}</Text>
+          <Spacer />
+          <Image systemName={selected ? 'checkmark.circle.fill' : 'circle'} modifiers={[accessibilityHidden()]} />
+        </HStack>
+      </Button>
     );
   }
   return (
@@ -136,17 +148,21 @@ export function SmartEditor({
                 change={(date) => set({ ...f, date })}
               />
               {f.date === 'next' ? (
-                <TextField
-                  text={days}
-                  placeholder="Days including today"
-                  testID="filter-days"
-                  onTextChange={(days) => set({ ...f, days })}
-                  modifiers={[
-                    ...rowChrome(10),
-                    accessibilityLabel('Days including today'),
-                    keyboardType('numeric'),
-                  ]}
-                />
+                <HStack modifiers={rowChrome(10)}>
+                  <Text modifiers={[accessibilityHidden()]}>Days including today</Text>
+                  <TextField
+                    text={days}
+                    placeholder="Number of days"
+                    testID="filter-days"
+                    onTextChange={(days) => set({ ...f, days })}
+                    modifiers={[
+                      accessibilityLabel('Number of days including today'),
+                      keyboardType('numeric'),
+                      multilineTextAlignment('trailing'),
+                      frame({ minWidth: 64 }),
+                    ]}
+                  />
+                </HStack>
               ) : null}
               <Choice
                 name="Time"

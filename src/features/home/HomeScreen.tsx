@@ -1,11 +1,11 @@
 import {
   BottomSheet, Button, HStack, Image, List, Menu, ScrollView, Section, Spacer, SwipeActions,
-  Text, Toolbar, ToolbarItem, VStack, useNativeState,
+  Text, Toolbar, ToolbarItem, VStack, ZStack, useNativeState,
 } from '@expo/ui/swift-ui';
 import {
-  accessibilityElement, accessibilityLabel, accessibilityRemoveTraits, accessibilityValue,
+  accessibilityElement, accessibilityHint, accessibilityLabel, accessibilityRemoveTraits, accessibilityValue,
   background, buttonStyle, disabled, environment,
-  font, foregroundStyle, frame, listRowBackground, listRowInsets, moveDisabled, navigationTitle,
+  font, foregroundStyle, frame, hidden, lineLimit, minimumScaleFactor, listRowBackground, listRowInsets, moveDisabled, navigationTitle,
   padding, refreshable, searchable, shapes, textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
 import { SmartEditor } from '../smart/SmartEditor';
@@ -29,6 +29,18 @@ const tiles = [
   ['completed', 'Completed', 'checkmark', '#8E8E93'],
 ] as const;
 
+// Reserve a full Dynamic Type line even when a long label or count scales down.
+function TileText({ children, count = false }: { children: string; count?: boolean }) {
+  return (
+    <ZStack alignment={count ? 'trailing' : 'leading'} modifiers={[
+      count ? font({ textStyle: 'title', weight: 'bold' }) : font({ textStyle: 'subheadline', weight: 'semibold' }),
+    ]}>
+      <Text modifiers={[hidden()]}>M</Text>
+      <Text modifiers={[lineLimit(1), minimumScaleFactor(0.5), ...(count ? [] : [secondaryText])]}>{children}</Text>
+    </ZStack>
+  );
+}
+
 function Tiles({ counts, navigate }: {
   counts: Record<typeof tiles[number][0], number>;
   navigate: (value: string) => void;
@@ -49,9 +61,9 @@ function Tiles({ counts, navigate }: {
                 <HStack>
                   <Badge icon={icon} color={color} size={30} glyphSize={17} />
                   <Spacer />
-                  <Text modifiers={[font({ textStyle: 'title', weight: 'bold' })]}>{String(counts[key])}</Text>
+                  <TileText count>{String(counts[key])}</TileText>
                 </HStack>
-                <Text modifiers={[font({ textStyle: 'subheadline', weight: 'semibold' }), secondaryText]}>{title}</Text>
+                <TileText>{title}</TileText>
               </VStack>
             </Button>
           ))}
@@ -73,18 +85,22 @@ function Row({ title, icon, color, count, id, action, indent, expanded, edit, in
   return (
     <Button testID={id} onPress={action} modifiers={[
       ...rowChrome(0), buttonStyle('plain'), rowHitShape(), disabled(!!inactive), moveDisabled(!!inactive),
-      accessibilityElement('combine'), accessibilityLabel((edit ? 'Edit ' : hint) + title), accessibilityValue(count === undefined ? '' : String(count)),
+      accessibilityElement('combine'), accessibilityLabel((edit ? '' : hint) + title),
+      ...(edit ? [accessibilityHint('Edit ' + title)] : []),
+      accessibilityValue(count === undefined ? '' : String(count)),
     ]}>
-      <HStack spacing={12} modifiers={[
+      <HStack spacing={edit ? 8 : 12} modifiers={[
         padding({ top: 10, bottom: 10, leading: indent ? 26 : 0 }), frame({ maxWidth: Infinity, alignment: 'leading' }),
         rowHitShape(),
       ]}>
         <Badge icon={icon} color={color} />
-        <Text>{title}</Text>
-        <Spacer />
+        <Text modifiers={edit ? [
+          lineLimit(1), minimumScaleFactor(0.5), frame({ maxWidth: Infinity, alignment: 'leading' }),
+        ] : []}>{title}</Text>
+        {!edit ? <Spacer /> : null}
         {count !== undefined ? <Text modifiers={[secondaryText]}>{String(count)}</Text> : null}
         <Image systemName={edit ? 'info.circle' : expanded ? 'chevron.down' : 'chevron.right'}
-          size={edit ? 18 : 13} modifiers={[secondaryText]} />
+          modifiers={[secondaryText, font({ textStyle: edit ? 'body' : 'footnote' })]} />
       </HStack>
     </Button>
   );
@@ -149,7 +165,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
             setVisible={shown => { if (!shown) setDeletion(undefined); }}
             confirm={() => { if (deletion) void remove(deletion); setDeletion(undefined); }}>
             <List modifiers={[
-              refreshable(retry), environment('editMode', editing && !query.trim() ? 'active' : 'inactive'),
+              refreshable(retry), font({ textStyle: 'body' }), environment('editMode', editing && !query.trim() ? 'active' : 'inactive'),
               textInputAutocapitalization('never'),
               searchable(search, { placement: 'navigationBarDrawer', prompt: 'Search', onChange: setQuery }),
             ]}>
