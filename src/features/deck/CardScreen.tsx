@@ -83,9 +83,9 @@ export function CardScreen({ controller, id, close, openDescription }: {
       else controller.deleteCard(id);
       await controller.flush();
       if (!controller.card(id)) close();
+      else setRemoving(false);
     } catch {
       setMessage('Could not confirm the card change. Refresh the board to check.');
-    } finally {
       setRemoving(false);
     }
   }
