@@ -3,6 +3,7 @@ import { createRoot } from 'test-renderer';
 import {
   accessibilityHidden, accessibilityLabel, accessibilityValue, font, labelsHidden, lineLimit, tint,
 } from '@expo/ui/swift-ui/modifiers';
+import { DetailToggle } from '../../../ui/components/DetailToggle';
 import { DueDatePicker } from '../details/DueDatePicker';
 
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({ default: () => ({ width: 390, fontScale: 2 }) }));
@@ -10,6 +11,9 @@ jest.mock('@expo/ui/swift-ui', () => ({
   Button: 'Button', DatePicker: 'DatePicker', HStack: 'HStack', Section: 'Section',
   Label: 'Label', Spacer: 'Spacer', Toggle: 'Toggle', VStack: 'VStack',
 }));
+
+// @ts-expect-error The native switch and its accessibility value require controlled state.
+void <DetailToggle label="Date" />;
 
 test('only the native switches expose Date and Time, with explicit states and tappable visual labels', async () => {
   const onChange = jest.fn();

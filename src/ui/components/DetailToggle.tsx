@@ -11,7 +11,11 @@ import type { ComponentProps } from 'react';
 
 import { rowHitShape } from '../theme';
 
-type Props = Omit<ComponentProps<typeof Toggle>, 'children'> & { label: string; tint?: string };
+type Props = Omit<ComponentProps<typeof Toggle>, 'children'> & {
+  label: string;
+  isOn: boolean;
+  tint?: string;
+};
 
 // Keep the tappable label out of the switch's accessibility subtree. Only the native
 // switch handles VoiceOver activation, even when the whole label is a tap target.
