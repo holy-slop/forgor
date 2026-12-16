@@ -7,7 +7,7 @@
  *
  *   npm run nc:integration
  */
-import { applyFlatMove, childrenOf, flattenVisible, parseTodo, type Task } from '../src/model';
+import { applyFlatMove, childrenOf, flattenVisible, parseTodo, updateTask, type Recurrence, type Task } from '../src/model';
 import { changedNames } from '../src/model/__tests__/icsDiff';
 import { redact } from '../src/data/account';
 import { createCalDav } from '../src/data/caldav';
@@ -131,6 +131,133 @@ async function main() {
   f = await fresh(listUrl);
   check('delete: parent and child are gone', !f.tasks[parentUid] && !f.tasks[childUid]);
   check('no write errors', !app.getSnapshot().error, app.getSnapshot().error ?? '');
+
+  await v1Codec(app, listUrl);
+  check('v1: no write errors', !app.getSnapshot().error, app.getSnapshot().error ?? '');
+}
+
+const sameRule = (a?: Recurrence, b?: Recurrence) => {
+  const norm = (r?: Recurrence) => JSON.stringify(Object.entries({ ...r, raw: undefined }).sort(([x], [y]) => x.localeCompare(y)));
+  return norm(a) === norm(b);
+};
+const unfold = (ics: string) => ics.replace(/\r?\n[ \t]/g, '');
+const line = (ics: string, name: string) => unfold(ics).split(/\r?\n/).filter((l) => new RegExp(`^${name}[;:]`).test(l));
+
+/** v1 codec fields, read back raw and compared with the forms the Tasks web app writes (R3 part C). */
+async function v1Codec(app: TaskListController, listUrl: string) {
+  const make = async (name: string, patch: Partial<Task>) => {
+    app.dispatch({ type: 'addAtEnd' });
+    const uid = app.getSnapshot().ui.editingUid!;
+    app.dispatch({ type: 'blurEdit', uid, title: `${prefix} v1 ${name}` });
+    await app.flush();
+    app.dispatch({ type: 'setTasks', tasks: updateTask(app.getSnapshot().ui.tasks, uid, patch) });
+    await app.flush();
+    const f = await fresh(listUrl);
+    const raw = (await dav.getTodo(f.c.serverEntry(uid)!.url))!.ics;
+    return { uid, raw, task: f.tasks[uid] as Task };
+  };
+  const structured = (frequency: 'daily' | 'weekly' | 'monthly' | 'yearly', end: Extract<Recurrence, { kind: 'structured' }>['end'], extra: object = {}) =>
+    ({ kind: 'structured', frequency, interval: 1, end, ...extra }) as Recurrence;
+
+  // Dates (July: no DST change near them in the usual zones, so "same wall clock" and "+7 days in UTC" agree).
+  const timedDue = '2027-07-05T09:00:00.000Z';
+  const timedStart = '2027-07-05T08:00:00.000Z';
+
+  const a = await make('timed', { due: timedDue, start: timedStart });
+  check('v1 timed: DUE is UTC Z, no TZID', line(a.raw, 'DUE').join() === 'DUE:20270705T090000Z', line(a.raw, 'DUE').join());
+  check('v1 timed: DTSTART is UTC Z', line(a.raw, 'DTSTART').join() === 'DTSTART:20270705T080000Z', line(a.raw, 'DTSTART').join());
+  check('v1 timed: no VTIMEZONE added', !/BEGIN:VTIMEZONE/.test(a.raw));
+  check('v1 timed: reads back', a.task.due === timedDue && a.task.start === timedStart);
+
+  const b = await make('all-day', { due: '2027-07-06', start: '2027-07-05' });
+  check('v1 all-day: DUE;VALUE=DATE', line(b.raw, 'DUE').join() === 'DUE;VALUE=DATE:20270706', line(b.raw, 'DUE').join());
+  check('v1 all-day: DTSTART;VALUE=DATE', line(b.raw, 'DTSTART').join() === 'DTSTART;VALUE=DATE:20270705', line(b.raw, 'DTSTART').join());
+  check('v1 all-day: reads back', b.task.due === '2027-07-06' && b.task.start === '2027-07-05');
+
+  const tags = ['home', 'one, two', 'errand'];
+  const c = await make('tags', { tags, url: 'https://example.com/spike?a=1' });
+  const cats = line(c.raw, 'CATEGORIES');
+  check('v1 tags: one CATEGORIES property, comma escaped', cats.length === 1 && cats[0] === 'CATEGORIES:home,one\\, two,errand', cats.join(' | '));
+  check('v1 tags: read back unchanged', JSON.stringify(c.task.tags) === JSON.stringify(tags), JSON.stringify(c.task.tags));
+  check('v1 url: single URL property', line(c.raw, 'URL').join() === 'URL:https://example.com/spike?a=1', line(c.raw, 'URL').join());
+  check('v1 url: reads back', c.task.url === 'https://example.com/spike?a=1');
+  // Removing tags and URL deletes the properties.
+  app.dispatch({ type: 'setTasks', tasks: updateTask(app.getSnapshot().ui.tasks, c.uid, { tags: [], url: undefined }) });
+  await app.flush();
+  const c2 = (await dav.getTodo((await fresh(listUrl)).c.serverEntry(c.uid)!.url))!.ics;
+  check('v1 tags/url: removed again', line(c2, 'CATEGORIES').length === 0 && line(c2, 'URL').length === 0);
+
+  // RRULE presets, timed and all-day, with end-on-date.
+  const presets: [string, Recurrence, RegExp, RegExp][] = [
+    ['daily', structured('daily', { kind: 'never' }), /^RRULE:FREQ=DAILY$/, /^RRULE:FREQ=DAILY$/],
+    ['weekly BYDAY', structured('weekly', { kind: 'never' }, { weekdays: ['MO', 'WE'] }), /^RRULE:FREQ=WEEKLY;BYDAY=MO,WE$/, /^RRULE:FREQ=WEEKLY;BYDAY=MO,WE$/],
+    ['every 2 months', structured('monthly', { kind: 'never' }, { interval: 2 }), /^RRULE:FREQ=MONTHLY;INTERVAL=2$/, /^RRULE:FREQ=MONTHLY;INTERVAL=2$/],
+    ['yearly COUNT', structured('yearly', { kind: 'after', count: 4 }), /^RRULE:FREQ=YEARLY;COUNT=4$/, /^RRULE:FREQ=YEARLY;COUNT=4$/],
+    ['weekly until', structured('weekly', { kind: 'onDate', date: '2027-12-31' }), /^RRULE:FREQ=WEEKLY;UNTIL=\d{8}T\d{6}Z$/, /^RRULE:FREQ=WEEKLY;UNTIL=20271231$/],
+  ];
+  for (const [name, recurrence, timedRe, dayRe] of presets) {
+    const t = await make(`rrule timed ${name}`, { due: timedDue, start: timedStart, recurrence });
+    check(`v1 rrule timed ${name}: wire form`, line(t.raw, 'RRULE').length === 1 && timedRe.test(line(t.raw, 'RRULE')[0]), line(t.raw, 'RRULE').join());
+    check(`v1 rrule timed ${name}: reads back structured`, t.task.recurrence?.kind === 'structured' && sameRule(t.task.recurrence, recurrence), JSON.stringify(t.task.recurrence));
+    const d = await make(`rrule all-day ${name}`, { due: '2027-07-06', recurrence });
+    check(`v1 rrule all-day ${name}: wire form`, line(d.raw, 'RRULE').length === 1 && dayRe.test(line(d.raw, 'RRULE')[0]), line(d.raw, 'RRULE').join());
+  }
+
+  // Recurring completion advances like the web app (R3 C.2): one PUT on the master, COUNT-1, no STATUS,
+  // no COMPLETED/PERCENT-COMPLETE, no RECURRENCE-ID component, DTSTART keeps its span.
+  const r = await make('recurring weekly COUNT 3', { due: timedDue, start: timedStart, recurrence: structured('weekly', { kind: 'after', count: 3 }) });
+  app.dispatch({ type: 'setCompleted', uid: r.uid, completed: true, nowIso: new Date().toISOString() });
+  await app.flush();
+  const rf = await fresh(listUrl);
+  const rraw = (await dav.getTodo(rf.c.serverEntry(r.uid)!.url))!.ics;
+  check('v1 recur: DUE advanced one week (UTC Z)', line(rraw, 'DUE').join() === 'DUE:20270712T090000Z', line(rraw, 'DUE').join());
+  check('v1 recur: DTSTART advanced, span kept', line(rraw, 'DTSTART').join() === 'DTSTART:20270712T080000Z', line(rraw, 'DTSTART').join());
+  check('v1 recur: COUNT decremented to 2', line(rraw, 'RRULE').join() === 'RRULE:FREQ=WEEKLY;COUNT=2', line(rraw, 'RRULE').join());
+  check('v1 recur: no STATUS, COMPLETED, PERCENT-COMPLETE', ['STATUS', 'COMPLETED', 'PERCENT-COMPLETE'].every((n) => line(rraw, n).length === 0));
+  check('v1 recur: still one VTODO, no RECURRENCE-ID', (rraw.match(/^BEGIN:VTODO/gm) ?? []).length === 1 && line(rraw, 'RECURRENCE-ID').length === 0);
+  check('v1 recur: task is open in the model', rf.tasks[r.uid]?.completed === false);
+
+  const rd = await make('recurring daily all-day', { due: '2027-07-06', recurrence: structured('daily', { kind: 'never' }) });
+  app.dispatch({ type: 'setCompleted', uid: rd.uid, completed: true, nowIso: new Date().toISOString() });
+  await app.flush();
+  const rdraw = (await dav.getTodo((await fresh(listUrl)).c.serverEntry(rd.uid)!.url))!.ics;
+  check('v1 recur all-day: DUE;VALUE=DATE advanced one day', line(rdraw, 'DUE').join() === 'DUE;VALUE=DATE:20270707', line(rdraw, 'DUE').join());
+  check('v1 recur all-day: open, RRULE kept', line(rdraw, 'STATUS').length === 0 && line(rdraw, 'RRULE').join() === 'RRULE:FREQ=DAILY');
+
+  const last = await make('recurring last occurrence', { due: timedDue, recurrence: structured('daily', { kind: 'after', count: 1 }) });
+  app.dispatch({ type: 'setCompleted', uid: last.uid, completed: true, nowIso: new Date().toISOString() });
+  await app.flush();
+  const lraw = (await dav.getTodo((await fresh(listUrl)).c.serverEntry(last.uid)!.url))!.ics;
+  check('v1 recur COUNT=1: completed like a one-shot, DUE and RRULE untouched',
+    line(lraw, 'STATUS').join() === 'STATUS:COMPLETED' && line(lraw, 'PERCENT-COMPLETE').join() === 'PERCENT-COMPLETE:100' &&
+      line(lraw, 'COMPLETED').length === 1 && line(lraw, 'DUE').join() === 'DUE:20270705T090000Z' && line(lraw, 'RRULE').join() === 'RRULE:FREQ=DAILY;COUNT=1',
+    [line(lraw, 'STATUS'), line(lraw, 'DUE'), line(lraw, 'RRULE')].join(' | '));
+
+  const ended = await make('recurring UNTIL passed', { due: '2027-07-06', recurrence: structured('daily', { kind: 'onDate', date: '2027-07-06' }) });
+  app.dispatch({ type: 'setCompleted', uid: ended.uid, completed: true, nowIso: new Date().toISOString() });
+  await app.flush();
+  const eraw = (await dav.getTodo((await fresh(listUrl)).c.serverEntry(ended.uid)!.url))!.ics;
+  check('v1 recur UNTIL reached: master completed (Forgor fixes the web defect)', line(eraw, 'STATUS').join() === 'STATUS:COMPLETED' && line(eraw, 'COMPLETED').length === 1, line(eraw, 'STATUS').join());
+
+  // Un-completing a plain completed task (R3 C.2): COMPLETED and PERCENT-COMPLETE removed, STATUS:NEEDS-ACTION.
+  app.dispatch({ type: 'setCompleted', uid: last.uid, completed: false, nowIso: new Date().toISOString() });
+  await app.flush();
+  const uraw = (await dav.getTodo((await fresh(listUrl)).c.serverEntry(last.uid)!.url))!.ics;
+  check('v1 un-complete: STATUS:NEEDS-ACTION, no COMPLETED/PERCENT-COMPLETE',
+    line(uraw, 'STATUS').join() === 'STATUS:NEEDS-ACTION' && line(uraw, 'COMPLETED').length === 0 && line(uraw, 'PERCENT-COMPLETE').length === 0);
+
+  // Foreign data survives: PRIORITY, an unknown X- property and a RECURRENCE-ID exception written by another client.
+  const f0 = await fresh(listUrl);
+  const entry = f0.c.serverEntry(a.uid)!;
+  const foreign = entry.ics.replace(/^END:VTODO/m, 'PRIORITY:3\r\nX-FORGOR-IT-UNKNOWN:keep;me\r\nEND:VTODO');
+  await dav.updateTodo(entry, foreign);
+  const app2 = new TaskListController(dav, listUrl);
+  await app2.refresh();
+  app2.dispatch({ type: 'rename', uid: a.uid, title: `${prefix} v1 timed, renamed` });
+  await app2.flush();
+  const fraw = (await dav.getTodo((await fresh(listUrl)).c.serverEntry(a.uid)!.url))!.ics;
+  check('v1 foreign: PRIORITY and unknown X- property survive an edit', line(fraw, 'PRIORITY').join() === 'PRIORITY:3' && line(fraw, 'X-FORGOR-IT-UNKNOWN').join() === 'X-FORGOR-IT-UNKNOWN:keep;me');
+  check('v1 foreign: timed dates untouched by the edit', line(fraw, 'DUE').join() === 'DUE:20270705T090000Z' && line(fraw, 'DTSTART').join() === 'DTSTART:20270705T080000Z');
 }
 
 async function cleanup() {
