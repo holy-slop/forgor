@@ -1,11 +1,11 @@
 const { TestEnvironment } = require('jest-environment-node');
 
 // Set TZ outside Jest's sandbox, where process.env is a copy.
-module.exports = class NewYorkEnvironment extends TestEnvironment {
+module.exports = class TimeZoneEnvironment extends TestEnvironment {
   async setup() {
     this.previousTZ = process.env.TZ;
-    process.env.TZ = 'America/New_York';
     await super.setup();
+    this.global.setTimeZone = (zone) => { process.env.TZ = zone; };
   }
 
   async teardown() {

@@ -1,5 +1,8 @@
-/** @jest-environment ./src/model/__tests__/newYork.cjs */
+/** @jest-environment ./src/model/__tests__/timeZone.cjs */
 import { createTodoIcs, parseTodo, updateTodoIcs, setCompleted, updateTask, type Task } from '..';
+
+declare function setTimeZone(zone: string): void;
+setTimeZone('America/New_York');
 
 const now = new Date('2026-01-01T10:00:00Z');
 const fixture = (...fields: string[]) => [

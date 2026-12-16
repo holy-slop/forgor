@@ -1,15 +1,17 @@
+/** @jest-environment ./src/model/__tests__/timeZone.cjs */
 import { dueDate, isAllDay, isOverdue } from '../due';
 
-// Node reads TZ on every Date call, so the zone can change between tests.
-const zones = ['America/Los_Angeles', 'Europe/Berlin', 'Pacific/Kiritimati'];
-const originalTz = process.env.TZ;
-afterAll(() => {
-  process.env.TZ = originalTz;
-});
+declare function setTimeZone(zone: string): void;
 
-describe.each(zones)('due dates in %s', (zone) => {
+const zones = [
+  ['America/Los_Angeles', 1],
+  ['Europe/Berlin', 10],
+  ['Pacific/Kiritimati', 23],
+] as const;
+
+describe.each(zones)('due dates in %s', (zone, hour) => {
   beforeEach(() => {
-    process.env.TZ = zone;
+    setTimeZone(zone);
   });
 
   it('shows an all-day date on its own calendar day', () => {
@@ -19,6 +21,7 @@ describe.each(zones)('due dates in %s', (zone) => {
 
   it('shows a date-time at its instant', () => {
     expect(dueDate('2026-12-16T09:30:00.000Z').getTime()).toBe(Date.UTC(2026, 11, 16, 9, 30));
+    expect(dueDate('2026-12-16T09:30:00.000Z').getHours()).toBe(hour);
   });
 
   it('an all-day task is due through the end of its local day', () => {
