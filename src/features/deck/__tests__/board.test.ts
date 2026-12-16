@@ -1,3 +1,5 @@
+import { DeckBoardController } from '../../../data/deck';
+import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { badgeInk, preview, dueChip, boardSelection, saveSelection, dropIndex } from '../board';
 
@@ -38,4 +40,25 @@ test('persist per board across list switch, resolve temp IDs and fall back after
 
 test('convert SwiftUI gaps to final indices, skip no-ops', () => {
   expect([0,1,2,3].map(to => dropIndex(1, to))).toEqual([0, undefined, undefined, 2]);
+});
+
+test('demo column and draft can be created together, then reopened after a move', async () => {
+  const api = createDemoDeckStore();
+  const [board] = await api.listBoards();
+  const controller = new DeckBoardController(api, board);
+  const meta = new LocalMeta(new MemoryKeyValueStore());
+  await controller.refresh();
+  const temp = controller.createStack('Review');
+  const card = controller.createCard(temp, 'first');
+  controller.updateCard(card, { title: 'second' });
+  controller.moveStack(temp, 0);
+  await controller.flush();
+  const stacks = controller.getSnapshot().stacks;
+  const id = boardSelection(temp, stacks.map(s => s.id), n => controller.resolveId(n));
+  await saveSelection(meta, board.id, 'columns', id);
+  const reopened = new DeckBoardController(api, board);
+  await reopened.refresh();
+  expect(reopened.getSnapshot().stacks[0].id).toBe(id);
+  expect(await meta.getBoardPrefs(board.id)).toEqual({ view: 'columns', currentStackId: id });
+  expect(reopened.cardsOf(id)[0].title).toBe('second');
 });
