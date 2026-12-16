@@ -1,3 +1,4 @@
+import { rowChrome } from '../../../ui/theme';
 import { Button, DatePicker, HStack, Section, Spacer, Toggle } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
@@ -14,21 +15,22 @@ import { dayString, dueParts, pickerDate, QUICK_PICKS, quickPickDay, setDay, set
 /**
  * Reminders' Date and Time rows. `value` is a `Task.due` (all-day `YYYY-MM-DD`, a UTC instant, or
  * undefined for no date); `onChange` gets the new one. Clearing the date clears the time with it
- * (the caller clears the repeat, see `applyDraft`). `now` is injectable for tests.
+ * (D1 clears repeat if no start remains). `now` is injectable for tests.
  */
 export function DueDatePicker({
   value,
   onChange,
   accent,
-  now = new Date(),
+  now,
 }: {
   value: string | undefined;
   onChange: (due: string | undefined) => void;
   accent: string;
   now?: Date;
 }) {
+  const clock = () => now ?? new Date();
   const parts = dueParts(value);
-  const date = pickerDate(value, now);
+  const date = pickerDate(value, clock());
   return (
     <>
       <Section>
@@ -37,20 +39,20 @@ export function DueDatePicker({
           label="Date"
           systemImage="calendar"
           isOn={!!parts}
-          onIsOnChange={(on) => onChange(on ? quickPickDay('today', now) : undefined)}
-          modifiers={[tint(accent), accessibilityLabel('Date')]}
+          onIsOnChange={(on) => onChange(on ? quickPickDay('today', clock()) : undefined)}
+          modifiers={[...rowChrome(10), tint(accent), accessibilityLabel('Date')]}
         />
         {parts ? (
           <>
-            <HStack spacing={8}>
+            <HStack spacing={8} modifiers={rowChrome(10)}>
               {QUICK_PICKS.map((pick) => (
                 <Button
                   key={pick.kind}
                   testID={`quick-${pick.kind}`}
                   label={pick.label}
-                  onPress={() => onChange(setDay(value, quickPickDay(pick.kind, now)))}
+                  onPress={() => onChange(setDay(value, quickPickDay(pick.kind, clock())))}
                   modifiers={[
-                    buttonStyle(parts.day === quickPickDay(pick.kind, now) ? 'borderedProminent' : 'bordered'),
+                    buttonStyle(parts.day === quickPickDay(pick.kind, clock()) ? 'borderedProminent' : 'bordered'),
                     controlSize('mini'),
                     font({ size: 12 }),
                     tint(accent),
@@ -65,7 +67,7 @@ export function DueDatePicker({
               selection={date}
               displayedComponents={['date']}
               onDateChange={(d) => onChange(setDay(value, dayString(d)))}
-              modifiers={[datePickerStyle('graphical'), tint(accent)]}
+              modifiers={[...rowChrome(10), datePickerStyle('graphical'), tint(accent)]}
             />
           </>
         ) : null}
@@ -77,11 +79,11 @@ export function DueDatePicker({
             label="Time"
             systemImage="clock"
             isOn={parts.timed}
-            onIsOnChange={(on) => onChange(toggleTime(value, on, now))}
-            modifiers={[tint(accent), accessibilityLabel('Time')]}
+            onIsOnChange={(on) => onChange(toggleTime(value, on, clock()))}
+            modifiers={[...rowChrome(10), tint(accent), accessibilityLabel('Time')]}
           />
           {parts.timed ? (
-            <HStack>
+            <HStack modifiers={rowChrome(10)}>
               <Spacer />
               <DatePicker
                 testID="due-time-picker"

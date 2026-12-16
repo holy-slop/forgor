@@ -1,3 +1,4 @@
+import { rowChrome } from '../../../ui/theme';
 import { TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
 import { useEffect, useRef } from 'react';
 import {
@@ -62,6 +63,7 @@ export function FieldText({
         onChange?.(value);
       }}
       modifiers={[
+        ...rowChrome(10),
         textFieldStyle('plain'),
         textInputAutocapitalization('never'),
         accessibilityLabel(label),

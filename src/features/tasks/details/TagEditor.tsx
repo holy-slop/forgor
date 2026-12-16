@@ -1,3 +1,4 @@
+import { rowChrome } from '../../../ui/theme';
 import { Button, HStack, ScrollView, Section, Text, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, controlSize, font, tint } from '@expo/ui/swift-ui/modifiers';
 import { useState } from 'react';
@@ -40,7 +41,7 @@ export function TagEditor({
         onSubmitText={add}
       />
       {value.length > 0 ? (
-        <ScrollView axes="horizontal" showsIndicators={false}>
+        <ScrollView modifiers={rowChrome(10)} axes="horizontal" showsIndicators={false}>
           <HStack spacing={6}>
             {value.map((tag) => (
               <Button
@@ -60,7 +61,7 @@ export function TagEditor({
         </ScrollView>
       ) : null}
       {suggestions.length > 0 ? (
-        <VStack alignment="leading" spacing={4}>
+        <VStack modifiers={rowChrome(10)} alignment="leading" spacing={4}>
           <Text modifiers={[font({ size: 13 })]}>Suggestions</Text>
           <ScrollView axes="horizontal" showsIndicators={false}>
           <HStack spacing={6}>

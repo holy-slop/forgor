@@ -1,23 +1,23 @@
-import { Button, DatePicker, HStack, Picker, Section, Stepper, Text } from '@expo/ui/swift-ui';
+import { Button, DatePicker, HStack, Menu, Section, Spacer, Text } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
   buttonStyle,
   controlSize,
   datePickerStyle,
   font,
-  pickerStyle,
-  tag,
+  disabled,
   tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { useState } from 'react';
 
 import type { Recurrence, Weekday } from '../../../model';
-import { secondaryText } from '../../../ui/theme';
+import { rowChrome, secondaryText } from '../../../ui/theme';
 import { dayString, dueParts } from './dueLogic';
 import {
   clampInterval,
   customRecurrence,
   customRuleOf,
+  endLabel,
   endOf,
   presetOf,
   recurrenceForPreset,
@@ -75,20 +75,19 @@ export function RepeatPicker({
 
   return (
     <Section>
-      <Picker
-        testID="repeat-picker"
-        label="Repeat"
-        selection={preset}
-        onSelectionChange={(selection: RepeatPreset) => choose(selection)}
-        modifiers={[pickerStyle('menu'), tint(accent), accessibilityLabel('Repeat')]}>
-        {REPEAT_PRESETS.map((p) => (
-          <Text key={p.preset} modifiers={[tag(p.preset)]}>
-            {p.label}
-          </Text>
+      <Menu modifiers={[...rowChrome(10), tint(accent)]} label={
+        <HStack testID="repeat-picker"><Text>Repeat</Text><Spacer />
+          <Text>{REPEAT_PRESETS.find(p => p.preset === preset)?.label}</Text>
+        </HStack>
+      }>
+        {REPEAT_PRESETS.map(p => (
+          <Button key={p.preset} testID={`repeat-option-${p.preset}`} label={p.label}
+            systemImage={preset === p.preset ? 'checkmark' : undefined}
+            modifiers={[accessibilityLabel(p.label)]} onPress={() => choose(p.preset)} />
         ))}
-      </Picker>
+      </Menu>
       {preset === 'custom' && value?.kind === 'custom' ? (
-        <Text modifiers={[font({ size: 13 }), secondaryText]}>
+        <Text modifiers={[...rowChrome(10), font({ size: 13 }), secondaryText]}>
           This repeat rule comes from another app and is kept as it is. Choose a preset to replace it.
         </Text>
       ) : null}
@@ -114,32 +113,23 @@ function CustomEditor({
   const days = current.weekdays ?? [];
   return (
     <>
-      <Picker
-        testID="repeat-frequency"
-        label="Frequency"
-        selection={current.frequency}
-        onSelectionChange={(frequency: RepeatFrequency) =>
-          set({ frequency, weekdays: frequency === 'weekly' ? current.weekdays ?? [] : undefined })
-        }
-        modifiers={[pickerStyle('segmented'), accessibilityLabel('Frequency')]}>
-        {FREQUENCIES.map((f) => (
-          <Text key={f.value} modifiers={[tag(f.value)]}>
-            {f.label}
-          </Text>
+      <HStack spacing={4} modifiers={rowChrome(10)}>
+        {FREQUENCIES.map(({ value: frequency, label }) => (
+          <Button key={frequency} testID={`repeat-frequency-${frequency}`} label={label}
+            onPress={() => set({ frequency, weekdays: frequency === 'weekly' ? current.weekdays ?? [] : undefined })}
+            modifiers={[buttonStyle(current.frequency === frequency ? 'borderedProminent' : 'bordered'),
+              controlSize('small'), accessibilityLabel(`Frequency: ${label}`)]} />
         ))}
-      </Picker>
-      <Stepper
+      </HStack>
+      <CountButtons
         testID="repeat-interval"
         label={current.interval === 1 ? `Every ${UNIT[current.frequency]}` : `Every ${current.interval} ${UNIT[current.frequency]}s`}
         value={current.interval}
-        min={1}
         max={99}
-        step={1}
         onValueChange={(interval) => set({ interval: clampInterval(interval) })}
-        modifiers={[accessibilityLabel('Repeat interval')]}
       />
       {current.frequency === 'weekly' ? (
-        <HStack spacing={4}>
+        <HStack spacing={4} modifiers={rowChrome(10)}>
           {WEEKDAYS.map(({ day, label, name }) => {
             const on = days.includes(day);
             return (
@@ -191,16 +181,16 @@ function EndRepeat({
   };
   return (
     <>
-      <Picker
-        testID="end-repeat-picker"
-        label="End Repeat"
-        selection={end.kind}
-        onSelectionChange={(kind: EndKind) => pick(kind)}
-        modifiers={[pickerStyle('menu'), tint(accent), accessibilityLabel('End Repeat')]}>
-        <Text modifiers={[tag('never')]}>Never</Text>
-        <Text modifiers={[tag('onDate')]}>On Date</Text>
-        <Text modifiers={[tag('after')]}>After</Text>
-      </Picker>
+      <Menu modifiers={[...rowChrome(10), tint(accent)]} label={
+        <HStack testID="end-repeat-picker"><Text>End Repeat</Text><Spacer /><Text>{endLabel(end)}</Text></HStack>
+      }>
+        {(['never', 'onDate', 'after'] as const).map(kind => {
+          const label = kind === 'never' ? 'Never' : kind === 'onDate' ? 'On Date' : 'After';
+          return <Button key={kind} testID={`end-repeat-option-${kind}`} label={label}
+            systemImage={kind === end.kind ? 'checkmark' : undefined}
+            modifiers={[accessibilityLabel(label)]} onPress={() => pick(kind)} />;
+        })}
+      </Menu>
       {end.kind === 'onDate' ? (
         <DatePicker
           testID="end-repeat-date"
@@ -209,19 +199,16 @@ function EndRepeat({
           range={{ start: new Date(dueDay + 'T00:00:00') }}
           displayedComponents={['date']}
           onDateChange={(d) => onChange(withEnd(value, { kind: 'onDate', date: dayString(d) }))}
-          modifiers={[datePickerStyle('compact'), tint(accent)]}
+          modifiers={[...rowChrome(10), datePickerStyle('compact'), tint(accent)]}
         />
       ) : null}
       {end.kind === 'after' ? (
-        <Stepper
+        <CountButtons
           testID="end-repeat-count"
           label={end.count === 1 ? 'After 1 time' : `After ${end.count} times`}
           value={end.count}
-          min={1}
           max={999}
-          step={1}
           onValueChange={(count) => onChange(withEnd(value, { kind: 'after', count }))}
-          modifiers={[accessibilityLabel('Number of repeats')]}
         />
       ) : null}
     </>
@@ -234,3 +221,22 @@ function nextMonth(day: string): string {
   return dayString(new Date(y, m, d));
 }
 
+
+function CountButtons({ testID, label, value, max, onValueChange }: {
+  testID: string;
+  label: string;
+  value: number;
+  max: number;
+  onValueChange: (value: number) => void;
+}) {
+  return (
+    <HStack modifiers={rowChrome(10)}>
+      <Text>{label}</Text>
+      <Spacer />
+      <Button testID={`${testID}-decrement`} label="−" onPress={() => onValueChange(value - 1)}
+        modifiers={[buttonStyle('bordered'), disabled(value <= 1), accessibilityLabel(`Decrease, ${label}`)]} />
+      <Button testID={`${testID}-increment`} label="+" onPress={() => onValueChange(value + 1)}
+        modifiers={[buttonStyle('bordered'), disabled(value >= max), accessibilityLabel(`Increase, ${label}`)]} />
+    </HStack>
+  );
+}

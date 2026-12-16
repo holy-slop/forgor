@@ -1,9 +1,9 @@
-import { Picker, Section as FormSection, Text } from '@expo/ui/swift-ui';
-import { accessibilityLabel, pickerStyle, tag, tint } from '@expo/ui/swift-ui/modifiers';
+import { Button, HStack, Menu, Spacer, Section as FormSection, Text } from '@expo/ui/swift-ui';
+import { accessibilityLabel, tint } from '@expo/ui/swift-ui/modifiers';
 
 import type { Section } from '../../../data/local';
 
-const NONE = '';
+import { rowChrome } from '../../../ui/theme';
 
 /**
  * The section of the task's list (sections live in LocalMeta): None or one of the list's
@@ -22,22 +22,19 @@ export function SectionPicker({
 }) {
   if (sections.length === 0) return null;
   const ordered = [...sections].sort((a, b) => a.order - b.order);
-  const selected = value && ordered.some((s) => s.id === value) ? value : NONE;
+  const selected = ordered.find(s => s.id === value);
   return (
     <FormSection>
-      <Picker
-        testID="section-picker"
-        label="Section"
-        selection={selected}
-        onSelectionChange={(id: string) => onChange(id === NONE ? undefined : id)}
-        modifiers={[pickerStyle('menu'), tint(accent), accessibilityLabel('Section')]}>
-        <Text modifiers={[tag(NONE)]}>None</Text>
-        {ordered.map((s) => (
-          <Text key={s.id} modifiers={[tag(s.id)]}>
-            {s.name}
-          </Text>
+      <Menu modifiers={[...rowChrome(10), tint(accent)]} label={
+        <HStack testID="section-picker"><Text>Section</Text><Spacer /><Text>{selected?.name ?? 'None'}</Text></HStack>
+      }>
+        <Button testID="section-option-none" label="None" onPress={() => onChange(undefined)}
+          modifiers={[accessibilityLabel('No section')]} />
+        {ordered.map((s, index) => (
+          <Button key={s.id} testID={`section-option-${index}`} label={s.name} onPress={() => onChange(s.id)}
+            modifiers={[accessibilityLabel(s.name)]} />
         ))}
-      </Picker>
+      </Menu>
     </FormSection>
   );
 }
