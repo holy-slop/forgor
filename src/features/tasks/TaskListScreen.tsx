@@ -20,6 +20,9 @@ import type { HomeServices } from '../home/useHome';
 import { TaskDetailsSheet, type DetailsTarget } from './details/TaskDetailsSheet';
 import {
   bulkEdit,
+  clearVerified,
+  blocksMove,
+  moveBatch,
   groupsFor,
   activePosition,
   visibleList,
@@ -65,6 +68,8 @@ export function TaskListScreen({
   const [selection, setSelection] = useState<Set<string>>();
   const [position, setPosition] = useState<DraftPosition>();
   const [batch, setBatch] = useState<MoveBatch>();
+  const moveOwner = useRef(false);
+  const [moving, setMoving] = useState(false);
   const latest = useRef({ state, rows: [] as VisibleRow[] });
   const { drafts, retiringUid, editing } = useKeyboardHandoff(controller, latest);
   const draft = activePosition(position, state.editingUid, retiringUid);
@@ -94,16 +99,56 @@ export function TaskListScreen({
   }, [state, rows]);
   const actions = useRowActions({ controller, latest, targets, editing, drafts, linger, readOnly, accent });
   const ids = selection ? [...selection].filter((id) => state.tasks[id]) : [];
-  const locked = !local.ready || local.saving || !!details || !!panel || snap.reserved || account.moving;
+  const locked = !local.ready || moving || !!details || !!panel || snap.reserved || account.moving;
+  async function runMove(plan: MoveBatch) {
+    if (moveOwner.current) return;
+    moveOwner.current = true;
+    setMoving(true);
+    setBatch(plan);
+    try {
+      const result = await moveBatch(
+        plan,
+        async (from, uid, to) => {
+          const current = controller.getSnapshot();
+          if (blocksMove(plan, current.ui.tasks, current.refusedEdit?.uid) || store.getSnapshot().moving)
+            return {
+              placement: 'none',
+              remaining: [uid],
+              moved: [],
+              failed: { message: 'Resolve unsaved changes before moving.' },
+            };
+          const response = await store.moveTask(from, uid, to);
+          const notice = store.getSnapshot().notice;
+          if (notice && (response.failed || response.remaining.length || response.placement !== 'done')) {
+            store.clearNotice();
+            return { ...response, failed: { message: notice } };
+          }
+          return response;
+        },
+        local.removeMoved,
+        () => controller.getSnapshot().ui.tasks,
+      );
+      setBatch(result);
+    } finally {
+      moveOwner.current = false;
+      setMoving(false);
+    }
+  }
   async function open(next: Panel) {
-    if (locked || (!selection && !(await editing.suspend()))) return;
+    if (
+      locked ||
+      moveOwner.current ||
+      (local.saving && (next.kind === 'section' || next.kind === 'move')) ||
+      (!selection && !(await editing.suspend()))
+    )
+      return;
     await local.flush();
     if (next.kind === 'info') setIcon((await meta.getIcon(url).catch(() => undefined)) ?? undefined);
     setPanel(next);
   }
   async function openDetails(uid: string) {
     const typed = drafts.get(uid) ?? latest.current.state.tasks[uid]?.title ?? '';
-    if (locked || (!snap.readOnly && !typed.trim()) || !(await editing.suspend())) return;
+    if (locked || local.saving || (!snap.readOnly && !typed.trim()) || !(await editing.suspend())) return;
     await local.flush();
     setDetails({ listUrl: url, uid });
   }
@@ -112,6 +157,10 @@ export function TaskListScreen({
     setSelection(undefined);
   }
   function apply(targets: string[], action: Bulk) {
+    if (action === 'clear') {
+      void clearVerified(controller, targets, local.setError);
+      return true;
+    }
     const tasks = bulkEdit(controller.getSnapshot().ui.tasks, targets, action, new Date());
     if (!dispatch({ type: 'setTasks', tasks })) return false;
     if (action === 'complete' && !state.showCompleted)
@@ -213,7 +262,7 @@ export function TaskListScreen({
                   <HStack modifiers={rowChrome(10)}>
                     <Text modifiers={[font({ textStyle: 'title3', weight: 'bold' })]}>{section.name}</Text>
                     <Spacer />
-                    {editable ? (
+                    {editable && !local.saving ? (
                       <Menu
                         label="Section"
                         systemImage="ellipsis"
@@ -242,7 +291,7 @@ export function TaskListScreen({
                   keyExtractor={keyExtractor}
                   estimatedItemSize={50}
                   onMove={
-                    editable && sort === 'manual'
+                    editable && !local.saving && sort === 'manual'
                       ? ([i], destination) => {
                           const current = controller.getSnapshot().ui.tasks;
                           const tasks = applyFlatMove(current, rows, i, destination, 'reparent');
@@ -306,8 +355,8 @@ export function TaskListScreen({
           <ListPanel
             panel={panel}
             batch={panel.kind === 'move' ? batch : undefined}
-            setBatch={setBatch}
-            cleanup={local.removeMoved}
+            runMove={runMove}
+            moving={moving}
             services={services}
             controller={controller}
             ids={ids}
@@ -330,12 +379,12 @@ export function TaskListScreen({
             }
             onClose={(success) => {
               setPanel(undefined);
-              if (panel.kind === 'move' && batch && !batch.message) setBatch(undefined);
+              if (panel.kind === 'move' && !moveOwner.current && batch && !batch.message) setBatch(undefined);
               if (success || !selection || (panel.kind === 'move' && batch)) finish();
             }}
           />
         ) : null}
-        {readOnly || locked || selection ? null : (
+        {readOnly || locked || local.saving || selection ? null : (
           <AddBubble
             color={accent}
             label="New Reminder"
@@ -356,7 +405,8 @@ export function TaskListScreen({
         sort={sort}
         showCompleted={state.showCompleted}
         preferences={(sort, showCompleted) => local.preferences({ sort, showCompleted })}
-        locked={locked || !local.ready}
+        locked={locked}
+        savingSections={local.saving}
         readOnly={readOnly}
         status={syncStatus(snap)}
         onRefresh={() => {

@@ -19,7 +19,7 @@ import { DueDatePicker } from './details/DueDatePicker';
 import { FieldText } from './details/FieldText';
 import { ListPicker } from './details/ListPicker';
 import { TagEditor } from './details/TagEditor';
-import { moveBatch, planMove, blocksMove, datePatch, type MoveBatch, clearIds, type Bulk } from './listLogic';
+import { planMove, blocksMove, datePatch, type MoveBatch, clearIds, type Bulk } from './listLogic';
 
 export type Panel =
   | { kind: 'clear'; months: number }
@@ -28,8 +28,8 @@ export type Panel =
 export function ListPanel({
   panel,
   batch,
-  setBatch,
-  cleanup,
+  runMove,
+  moving,
   controller,
   services,
   accent,
@@ -41,8 +41,8 @@ export function ListPanel({
 }: {
   panel: Panel;
   batch?: MoveBatch;
-  setBatch: (batch: MoveBatch | undefined) => void;
-  cleanup: (uid: string) => Promise<void>;
+  runMove: (plan: MoveBatch) => Promise<void>;
+  moving: boolean;
   controller: TaskListController;
   services: HomeServices;
   accent: string;
@@ -69,9 +69,9 @@ export function ListPanel({
   const [list, setList] = useState(url);
   const plan = panel.kind === 'move' ? (batch ?? planMove(snap.ui.tasks, ids, url, list)) : undefined;
   const refused = plan && blocksMove(plan, snap.ui.tasks, snap.refusedEdit?.uid);
-  const complete = !!batch && !batch.message;
+  const complete = !moving && !!batch && !batch.message;
   const [now] = useState(() => new Date());
-  const locked = busy || snap.reserved || account.moving;
+  const locked = moving || busy || snap.reserved || account.moving;
   const destructive = panel.kind === 'delete' || panel.kind === 'clear';
   const targets = panel.kind === 'clear' ? clearIds(snap.ui.tasks, panel.months, now) : ids;
   const title =
@@ -124,28 +124,7 @@ export function ListPanel({
     else if (panel.kind === 'move') {
       if (!plan) return;
       if (complete) return;
-      const result = await moveBatch(
-        plan,
-        async (from, uid, to) => {
-          const current = controller.getSnapshot();
-          if (blocksMove(plan, current.ui.tasks, current.refusedEdit?.uid) || store.getSnapshot().moving)
-            return {
-              placement: 'none',
-              remaining: [uid],
-              moved: [],
-              failed: { message: 'Resolve unsaved changes before moving.' },
-            };
-          const response = await store.moveTask(from, uid, to);
-          const notice = store.getSnapshot().notice;
-          if (notice && (response.failed || response.remaining.length || response.placement !== 'done')) {
-            store.clearNotice();
-            return { ...response, failed: { message: notice } };
-          }
-          return response;
-        },
-        cleanup,
-      );
-      setBatch(result);
+      await runMove(plan);
       return;
     } else if (destructive && controller.getSnapshot().ui.tasks !== snap.ui.tasks) {
       throw new Error('Reminders changed. Check the selection and try again.');

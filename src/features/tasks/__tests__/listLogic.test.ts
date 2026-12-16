@@ -225,13 +225,13 @@ test.each(['pending', 'none', 'unverified'] as const)(
   },
 );
 test('section cleanup retries without replaying a verified transfer', async () => {
-  const move = jest.fn(async () => ({ placement: 'done' as const, moved: ['a'], remaining: [] }));
+  const move = jest.fn(async () => ({ placement: 'done' as const, moved: ['a', 'c', 'd'], remaining: [] }));
   const cleanup = jest.fn().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined);
   const batch = await moveBatch(planMove(tasks, ['a'], 'from', 'to'), move, cleanup);
   expect(batch.items[0].status).toBe('Section pending');
   await moveBatch(batch, move, cleanup);
   expect(move).toHaveBeenCalledTimes(1);
-  expect(cleanup.mock.calls).toEqual([['a'], ['a']]);
+  expect(cleanup.mock.calls).toEqual([[['a', 'c', 'd']], [['a', 'c', 'd']]]);
 });
 
 test('undefined due is not an explicit clear', () => {

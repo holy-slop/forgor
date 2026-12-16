@@ -1,3 +1,4 @@
+import type { TaskListController } from '../../data/taskListController';
 import type { MoveResult } from '../../data/accountStore';
 import type { ListPrefs, Section } from '../../data/local';
 import {
@@ -116,6 +117,37 @@ function clearCompleted(tasks: TaskMap, ids: string[]) {
   return result;
 }
 
+// A flush can resolve after taking a 412 server copy or leaving a failed PUT dirty.
+// Keep the original parents live until the server confirms the surviving branches.
+export async function clearVerified(
+  controller: TaskListController,
+  ids: string[],
+  notice: (message: string) => void,
+) {
+  const before = controller.getSnapshot().ui.tasks;
+  const stop = () => notice('Clear stopped. Could not verify the reminder hierarchy. Review and try again.');
+  await controller.flush();
+  if (controller.getSnapshot().pending || controller.getSnapshot().ui.tasks !== before) return stop();
+  const result = clearCompleted(before, ids);
+  const lifted = { ...before, ...result };
+  const changed = Object.values(result).filter((task) => task.parentUid !== before[task.uid].parentUid);
+  if (changed.length) {
+    if (!controller.dispatch({ type: 'setTasks', tasks: lifted })) return stop();
+    await controller.flush();
+    const snap = controller.getSnapshot();
+    if (
+      snap.pending ||
+      snap.ui.tasks !== lifted ||
+      changed.some((task) => {
+        const entry = controller.serverEntry(task.uid);
+        return !entry || entry.task.parentUid !== task.parentUid;
+      })
+    )
+      return stop();
+  }
+  if (!controller.dispatch({ type: 'setTasks', tasks: result })) stop();
+}
+
 export function visibleList(groups: ReturnType<typeof groupsFor>, ready: boolean) {
   const rows = ready ? groups.flatMap((g) => g.rows) : [];
   return { rows, targets: indentTargets(rows) };
@@ -156,7 +188,7 @@ type MoveStatus = 'Waiting' | 'Moved' | 'Refused' | 'Partial' | 'Section pending
 export interface MoveBatch {
   from: string;
   to: string;
-  items: { uid: string; title: string; members: string[]; status: MoveStatus }[];
+  items: { uid: string; title: string; members: string[]; transferred?: string[]; status: MoveStatus }[];
   message?: string;
 }
 export function planMove(tasks: TaskMap, ids: string[], from: string, to: string): MoveBatch {
@@ -187,15 +219,26 @@ export function blocksMove(batch: MoveBatch, tasks: TaskMap, refused?: string) {
 export async function moveBatch(
   batch: MoveBatch,
   move: (from: string, uid: string, to: string) => Promise<MoveResult>,
-  cleanup: (uid: string) => Promise<void>,
+  cleanup: (uids: string[]) => Promise<void>,
+  current?: () => TaskMap,
 ): Promise<MoveBatch> {
   const { from, to } = batch;
   const items = batch.items.map((i) => ({ ...i }));
-  for (const item of items) {
+  // Finish interrupted transfers first. For fresh attempts, a former root may
+  // now belong to another selected subtree. Move that ancestor first.
+  const tasks = current?.();
+  const rank = (item: MoveBatch['items'][number]) =>
+    item.status === 'Section pending' || item.status === 'Partial'
+      ? -1
+      : tasks?.[item.uid]
+        ? ancestors(tasks, item.uid).length
+        : 0;
+  for (const item of [...items].sort((a, b) => rank(a) - rank(b))) {
     if (item.status === 'Moved') continue;
     if (item.status !== 'Section pending') {
       try {
         const result = await move(from, item.uid, to);
+        item.transferred = [...new Set([...(item.transferred ?? []), ...result.moved])];
         if (result.failed || result.remaining.length || result.placement !== 'done') {
           item.status =
             result.placement === 'none' && !result.moved.length && item.status !== 'Partial'
@@ -215,7 +258,11 @@ export async function moveBatch(
       }
     }
     try {
-      await cleanup(item.uid);
+      const moved = new Set([item.uid, ...(item.transferred ?? [])]);
+      for (const other of items) {
+        if (other !== item && moved.has(other.uid)) other.status = 'Moved';
+      }
+      await cleanup([...moved]);
       item.status = 'Moved';
     } catch {
       item.status = 'Section pending';

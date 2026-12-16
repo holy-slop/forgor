@@ -32,6 +32,7 @@ export function TaskListToolbar({
   onRefresh,
   status,
   locked,
+  savingSections,
   readOnly,
   selected,
   pendingMove,
@@ -46,6 +47,7 @@ export function TaskListToolbar({
   onRefresh: () => void;
   status: string;
   locked: boolean;
+  savingSections: boolean;
   readOnly: boolean;
   selected?: number;
   pendingMove?: boolean;
@@ -79,7 +81,9 @@ export function TaskListToolbar({
               testID={'bulk-' + kind}
               modifiers={[
                 accessibilityLabel(label),
-                disabled(!selected || locked || readOnly || (kind === 'move' && !!pendingMove)),
+                disabled(
+                  !selected || locked || readOnly || (kind === 'move' && (!!pendingMove || savingSections)),
+                ),
               ]}
               onPress={() => (kind === 'complete' ? complete() : open({ kind }))}
             >
@@ -163,7 +167,7 @@ export function TaskListToolbar({
               label="Add Section"
               testID="add-section"
               systemImage="plus"
-              modifiers={[accessibilityLabel('Add Section')]}
+              modifiers={[accessibilityLabel('Add Section'), disabled(savingSections)]}
               onPress={() => open({ kind: 'section' })}
             />
           ) : null}
