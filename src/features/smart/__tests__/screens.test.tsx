@@ -184,6 +184,7 @@ test('All shows No Reminders above writable lists when all reminders are hidden'
 test.each([true, false])('search title Button opens details with readOnly=%s', async (readOnly) => {
   const { search, details } = await setup(readOnly);
   await search();
+  expect(find('search-edit')).toBeUndefined();
   const button = find('title-' + DEMO_TASKS.planTrip);
   expect(button.type).toBe('Button');
   expect(button.props.modifiers).toContain('Open Plan trip');
@@ -312,4 +313,12 @@ test('mounted Scheduled caption turns red at the due second', async () => {
   expect(color()).toContain('secondary');
   await act(async () => { jest.advanceTimersByTime(1); });
   expect(color()).toContain('red');
+});
+
+test('All exposes Show Completed as a toggle reflecting the current state', async () => {
+  const { screen } = await setup();
+  await screen('All');
+  expect(find('smart-show').props.isOn).toBe(false);
+  await act(async () => find('smart-show').props.onIsOnChange(true));
+  expect(find('smart-show').props.isOn).toBe(true);
 });

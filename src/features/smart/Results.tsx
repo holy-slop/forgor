@@ -130,8 +130,6 @@ export function SearchResults({
   details: (target: DetailsTarget) => void;
 }) {
   const { store } = services;
-  const [inline, setInline] = useState(false);
-  const label = inline ? 'Done' : 'Edit Titles';
   const notice = store
     .getSnapshot()
     .lists.map((l) => store.controllerFor(l.url))
@@ -148,23 +146,12 @@ export function SearchResults({
           onPress={() => notice.clearNotice()}
         />
       ) : null}
-      {inline || results.groups.length ? (
-        <Button
-          label={label}
-          testID="search-edit"
-          modifiers={[...rowChrome(10), accessibilityLabel(label)]}
-          onPress={async () => {
-            if (await results.finish()) setInline(!inline);
-          }}
-        />
-      ) : null}
       <Results
         remove={remove}
         results={results}
         services={services}
         details={details}
         search
-        inline={inline}
       />
     </>
   );

@@ -1,4 +1,4 @@
-import { Button, Menu, Text, Image, Toolbar, ToolbarItem } from '@expo/ui/swift-ui';
+import { Button, Menu, Toggle, Text, Image, Toolbar, ToolbarItem } from '@expo/ui/swift-ui';
 import { accessibilityLabel, disabled, font } from '@expo/ui/swift-ui/modifiers';
 
 import type { ControllerSnapshot } from '../../data/taskListController';
@@ -115,7 +115,7 @@ export function TaskListToolbar({
             <Button
               label="Select Reminders"
               testID="select-reminders"
-              systemImage="checkmark.circle"
+              systemImage="list.bullet"
               modifiers={[accessibilityLabel('Select Reminders')]}
               onPress={() => select(true)}
             />
@@ -137,16 +137,16 @@ export function TaskListToolbar({
               />
             ))}
           </Menu>
-          <Button
-            label={showCompleted ? 'Hide Completed' : 'Show Completed'}
+          <Toggle
+            label="Show Completed"
             testID="show-completed"
-            systemImage="checkmark.circle"
-            modifiers={[accessibilityLabel(showCompleted ? 'Hide Completed' : 'Show Completed')]}
-            onPress={() => preferences(sort, !showCompleted)}
+            isOn={showCompleted}
+            onIsOnChange={(value) => preferences(sort, value)}
           />
           {!readOnly ? (
             <Menu
               label="Clear…"
+              systemImage="trash"
               testID="clear-completed"
               modifiers={[accessibilityLabel('Clear completed reminders')]}
             >

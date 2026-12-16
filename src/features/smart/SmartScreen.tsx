@@ -5,6 +5,7 @@ import {
   List,
   Menu,
   Text,
+  Toggle,
   Toolbar,
   ToolbarItem,
   ZStack,
@@ -185,7 +186,6 @@ export function SmartScreen({
     account.error ||
     Object.values(account.listErrors)[0] ||
     (today || scheduled ? account.dueItemsError : undefined);
-  const clear = show ? 'Hide Completed' : 'Show Completed';
 
   const destructive = confirm === 'delete' ? 'Delete Smart List' : 'Clear Completed';
   return (
@@ -226,16 +226,17 @@ export function SmartScreen({
                     })
                 : null}
               {all ? (
-                <Button
-                  label={clear}
+                <Toggle
+                  label="Show Completed"
                   testID="smart-show"
-                  modifiers={[accessibilityLabel(clear)]}
-                  onPress={() => void run(async () => setShow(!show))}
+                  isOn={show}
+                  onIsOnChange={(value) => void run(async () => setShow(value))}
                 />
               ) : null}
               {completed ? (
                 <Menu
                   label="Clear…"
+                  systemImage="trash"
                   testID="clear-completed"
                   modifiers={[accessibilityLabel('Clear completed reminders')]}
                 >
