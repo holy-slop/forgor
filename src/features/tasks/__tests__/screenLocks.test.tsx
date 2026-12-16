@@ -537,3 +537,45 @@ test.each(['blur', 'fallback', 'blank', 'mirror', 'release'])('reserved handoff 
     jest.useRealTimers();
   }
 });
+
+test('a detached draft can recover after a later handoff retires its outgoing editor', async () => {
+  jest.useFakeTimers();
+  try {
+    const { get, controller, root, release } = await setup();
+    release();
+    const { tasks } = controller.getSnapshot().ui;
+    await act(async () => {
+      controller.dispatch({ type: 'setTasks', tasks: {
+        ...tasks, b: { ...tasks.a, uid: 'b', title: 'B', sortOrder: 2 },
+      } });
+    });
+    await act(async () => get('Add').onPress());
+    const uid = controller.getSnapshot().ui.draftUid!;
+    const actions = get('Row').actions;
+    const field = { blur: async () => {}, current: () => undefined };
+    const editors = () => root.container.queryAll(i => i.type === 'Row' && i.props.isEditing)
+      .map(i => i.props.row.uid);
+    await act(async () => {
+      actions.registerField(uid, field);
+      actions.focusTitle(uid, field);
+      actions.startEditing('a');
+    });
+    const lease = await act(async () => controller.reserve());
+    await act(async () => actions.registerField(uid, null, field));
+    await act(async () => { jest.advanceTimersByTime(900); });
+    await act(async () => lease.end());
+    expect(editors()).toEqual(['a']);
+    await act(async () => actions.focusTitle('a'));
+    await act(async () => actions.startEditing('b'));
+    expect(editors()).toHaveLength(2);
+    await act(async () => actions.focusTitle('b'));
+    expect(editors()).toEqual(['b']);
+    expect(controller.getSnapshot().ui.draftUid).toBe(uid);
+    await act(async () => actions.blurTitle(uid, 'Final', field));
+    expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe('Final');
+    expect(editors()).toEqual(['b']);
+    await act(async () => root.unmount());
+  } finally {
+    jest.useRealTimers();
+  }
+});

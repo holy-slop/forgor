@@ -294,8 +294,8 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
           reconcile(outgoing, knownTitle(outgoing));
           drafts.delete(outgoing);
         }
-        if (draftUid && draftUid !== uid && !removingRef.current) {
-          if (detachedDraft.current?.uid === draftUid) return;
+        // A detached draft recovers independently of the current handoff.
+        if (draftUid && draftUid !== uid && !removingRef.current && detachedDraft.current?.uid !== draftUid) {
           // Destination focus can beat both the last change and outgoing blur.
           // Keep the editor mounted for blur or the deadline if no read is available.
           const native = fields.get(draftUid)?.current?.();
