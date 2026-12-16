@@ -6,7 +6,7 @@ import { MarkdownDescriptionField } from '../MarkdownDescriptionField';
 
 jest.mock('@expo/ui/swift-ui', () => ({ TextField: () => null, useNativeState: String }));
 jest.mock('@expo/ui/swift-ui/modifiers', () => ({
-  font: jest.fn(), autocorrectionDisabled: jest.fn(), textInputAutocapitalization: jest.fn(),
+  accessibilityLabel: jest.fn(), font: jest.fn(), autocorrectionDisabled: jest.fn(), textInputAutocapitalization: jest.fn(),
 }));
 
 it('publishes restored dirty state on mount and clean state for a new key', () => {

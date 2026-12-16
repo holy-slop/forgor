@@ -5,7 +5,7 @@
  * section or a `ScrollView`. The text is never normalized, so the dirty baseline is the original.
  */
 import { TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
-import { autocorrectionDisabled, font, textInputAutocapitalization } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, autocorrectionDisabled, font, textInputAutocapitalization } from '@expo/ui/swift-ui/modifiers';
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
 import { decideSave, isDirty, type SaveDecision } from './dirty';
@@ -81,6 +81,7 @@ function Field({ markdown, draft, placeholder, autoFocus, onChange, onDirtyChang
   return (
     <TextField
       ref={field}
+      testID="markdown-description"
       text={text}
       axis="vertical"
       autoFocus={autoFocus}
@@ -91,6 +92,7 @@ function Field({ markdown, draft, placeholder, autoFocus, onChange, onDirtyChang
         if (dirtyChanged) onDirtyChange?.(tracker.dirty);
       }}
       modifiers={[
+        accessibilityLabel('Markdown description'),
         font({ design: 'monospaced', size: 15 }),
         // Markdown syntax must stay as typed: no autocapitalisation (product rule), no autocorrect.
         textInputAutocapitalization('never'),
