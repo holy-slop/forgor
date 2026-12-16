@@ -80,3 +80,9 @@ describe('lossy-construct detector', () => {
     expect(found.source.endsWith('…')).toBe(true);
   });
 });
+
+it('runs the structural gate without a browser DOM', () => {
+  expect(chooseEditorMode('- text\n  \\---')).toBe('markdown');
+  expect(chooseEditorMode('> - item\n>   continuation\n>   \\---')).toBe('markdown');
+  expect(chooseEditorMode('[plan][p]\n\n[p]: https://example.com "Title"')).toBe('rich');
+});

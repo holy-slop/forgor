@@ -97,6 +97,9 @@ it.each([
   '[plan](<https://example.com/a b>)',
   '~~~\nfirst\n```\nlast\n~~~',
   'text\n\\---',
+  '- text\n  \\---',
+  '> - item\n>   continuation\n>   \\---',
+  '<details><summary>More</summary>\n\nHidden\n\n</details>',
   '| a | b |\n|---|---|\n| one | two | surplus |',
 ])('preserves %j across an unrelated edit, save and reparse', (source) => {
   const original = 'note\n\n' + source;
@@ -104,9 +107,24 @@ it.each([
   const editor = headlessEditor(original);
   appendToFirstParagraph(editor, '!');
   const rich = chooseEditorMode(original) === 'rich';
+  expect(rich).toBe(false);
   const save = decideSave(original, rich ? roundTrip(original) : original, rich ? serialize(editor, original) : edited);
   expect(save.write).toBe(true);
   expect(headlessEditor(save.markdown).getJSON()).toEqual(editor.getJSON());
   // Even the first parse discards surplus table cells.
   expect(save.markdown).toBe(edited);
+});
+
+it('keeps a titled reference link rich across edit and reparse', () => {
+  const source = 'note\n\n[plan][p]\n\n[p]: https://example.com "Title"';
+  expect(chooseEditorMode(source)).toBe('rich');
+  const editor = headlessEditor(source);
+  appendToFirstParagraph(editor, '!');
+  const saved = decideSave(source, roundTrip(source), serialize(editor, source));
+  expect(saved.markdown).toBe('note!\n\n[plan](https://example.com "Title")');
+  expect(headlessEditor(saved.markdown).getJSON()).toEqual(editor.getJSON());
+});
+
+it('preserves unused reference definitions', () => {
+  expect(chooseEditorMode('note\n\n[unused]: https://example.com')).toBe('markdown');
 });

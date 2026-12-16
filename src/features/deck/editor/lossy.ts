@@ -1,25 +1,13 @@
-/**
- * Detects Markdown that the rich editor would lose or corrupt on save, so such a description is
- * edited as plain Markdown instead ("Edit as Markdown", `MarkdownDescriptionField`).
- *
- * Lexes with `marked` (the same lexer `@tiptap/markdown` uses, GFM on), so code blocks and code
- * spans are skipped exactly as the editor skips them. What gets lost (measured in R1 and in
- * `__tests__/roundtrip.test.ts`, @tiptap/markdown 3.35.2):
- * - **HTML comments** are dropped;
- * - **HTML** with a standard or custom-element tag is parsed into the editor's schema: `<details>`
- *   is flattened, `<span>`/`<kbd>`/`<div>` are unwrapped, `<b>`/`<u>`/`<br>` are converted. Tags
- *   that are not HTML (`<the>`, `<enter foo>`) stay literal text and are fine;
- * - **footnotes** are corrupted (`Text[^1]` + `[^1]: Footnote` becomes `Text[^1](Footnote)`, or
- *   the definition is escaped to `\[^1\]: …`), so any footnote syntax counts;
- * - **named character references** other than `&amp; &lt; &gt; &quot;` stay literal and are then
- *   escaped (`&nbsp;` becomes `&amp;nbsp;`, `&copy;` becomes `&amp;copy;`).
- * - ambiguous link destinations, fences, escaped setext underlines and surplus table cells.
- *
- * Pure TypeScript, no platform imports.
+/** Source guards cover information the lexer discards and dialect features outside GFM.
+ * For other changes compare the structure before and after production serialization.
  */
+import { decodeHtmlEntities, Editor } from '@tiptap/core';
 import { Lexer, type Token, type Tokens, walkTokens } from 'marked';
 
-export type LossyKind = 'html' | 'html-comment' | 'footnote' | 'entity' | 'destination' | 'fence' | 'setext' | 'table';
+import { createExtensions } from './extensions';
+import { withOriginalTrailingNewlines } from './markdownEscape';
+
+export type LossyKind = 'html' | 'html-comment' | 'footnote' | 'entity' | 'roundtrip' | 'table';
 
 export interface LossyConstruct {
   kind: LossyKind;
@@ -75,18 +63,6 @@ function isParsedHtml(html: string): boolean {
 
 function inspect(token: Token, found: LossyConstruct[]) {
   switch (token.type) {
-    case 'link':
-    case 'image':
-      if (/\s/.test(token.href)) found.push({ kind: 'destination', source: shorten(token.raw) });
-      return;
-    case 'code':
-      // TipTap always emits three backticks, even if the body contains a closing fence.
-      if (/^[ \t]*```/m.test(token.text)) found.push({ kind: 'fence', source: shorten(token.raw) });
-      return;
-    case 'paragraph':
-    case 'heading':
-      if (/^[ \t]*\\[-=]+[ \t]*$/m.test(token.raw)) found.push({ kind: 'setext', source: shorten(token.raw) });
-      return;
     case 'table': {
       // marked truncates rows during lexing. Count separators in the source before padding.
       const width = token.header.length;
@@ -117,15 +93,119 @@ function inspect(token: Token, found: LossyConstruct[]) {
   }
 }
 
-/** The constructs in `markdown` that the rich editor would lose or corrupt, in document order. */
-export function findLossyConstructs(markdown: string): LossyConstruct[] {
-  const tokens = new Lexer({ gfm: true }).lex(markdown);
-  const found: LossyConstruct[] = [];
-  walkTokens(tokens, (token) => inspect(token, found));
-  return found;
+// Keep block boundaries and inline marks, coalescing literal text split by escapes.
+// Tight lists use block text instead of paragraphs. Checkbox placement also varies
+// with list spacing, so read checked state from the item itself.
+function structure(tokens: Token[] = []): unknown[] {
+  const result: unknown[] = [];
+  function literal(value: string) {
+    const previous = result.at(-1);
+    if (typeof previous === 'string') result[result.length - 1] = previous + value;
+    else result.push(value);
+  }
+  for (const token of tokens) {
+    const { type } = token;
+    switch (type) {
+      case 'space':
+      case 'checkbox':
+      case 'def': // resolved destinations and titles live on link/image tokens
+        break;
+      case 'text':
+        if (token.tokens) result.push(['paragraph', structure(token.tokens)]);
+        else literal(decodeHtmlEntities(token.text));
+        break;
+      case 'escape':
+        literal(token.text);
+        break;
+      case 'html':
+        // Parsed tags were rejected by inspect. Unknown names are literal in TipTap.
+        if (isParsedHtml(token.raw)) result.push([type, token.raw]);
+        else literal(token.raw);
+        break;
+      case 'list':
+        // A bullet marker change splits an unordered list in marked.
+        if (token.ordered) result.push([type, token.start, structure(token.items)]);
+        else result.push(...structure(token.items));
+        break;
+      case 'list_item':
+        result.push([type, token.checked, structure(token.tokens)]);
+        break;
+      case 'table': {
+        const row = (cells: Tokens.TableCell[]) => cells.map(cell => structure(cell.tokens));
+        result.push([type, token.align, row(token.header), token.rows.map(row)]);
+        break;
+      }
+      case 'heading':
+        result.push([type, token.depth, structure(token.tokens)]);
+        break;
+      case 'image':
+      case 'link':
+        result.push([type, token.href, token.title ?? '', structure(token.tokens)]);
+        break;
+      case 'strong':
+        // Nextcloud uses double underscores for underline, distinct from bold.
+        result.push([token.raw.startsWith('__') ? 'underline' : type, structure(token.tokens)]);
+        break;
+      case 'code':
+        result.push([type, token.lang ?? '', token.text]);
+        break;
+      case 'codespan':
+        result.push([type, token.text]);
+        break;
+      case 'hr':
+      case 'br':
+        result.push([type]);
+        break;
+      default:
+        result.push([type, 'tokens' in token && token.tokens ? structure(token.tokens) : token.raw]);
+    }
+  }
+  return result;
 }
 
-/** `markdown` when the rich editor would lose something, `rich` otherwise. */
+// Only discard a definition when a reference actually uses it. Its destination
+// and title will then be compared at the use site, including inside nested blocks.
+function hasUnusedDefinition(tokens: Token[]): boolean {
+  const definitions: string[] = [];
+  const references = new Set<string>();
+  walkTokens(tokens, token => {
+    if (token.type === 'def') definitions.push(token.tag);
+    if (token.type === 'link' || token.type === 'image') {
+      const match = /^!?\[([\s\S]+?)\](?:\[([^\]]*)\])?$/.exec(token.raw);
+      if (match) references.add((match[2] || match[1]).replace(/\s+/g, ' ').toLowerCase());
+    }
+  });
+  return definitions.some(tag => !references.delete(tag));
+}
+
+function roundTrips(markdown: string, original: Token[]): boolean {
+  if (!markdown) return true;
+  const editor = new Editor({
+    element: null, extensions: createExtensions(), content: markdown, contentType: 'markdown',
+  });
+  try {
+    const output = withOriginalTrailingNewlines(markdown, editor.getMarkdown());
+    if (output === markdown) return true;
+    if (hasUnusedDefinition(original)) return false;
+    const serialized = new Lexer({ gfm: true }).lex(output);
+    return !hasUnusedDefinition(serialized) && JSON.stringify(structure(original)) === JSON.stringify(structure(serialized));
+  } finally {
+    editor.destroy();
+  }
+}
+
+export function findLossyConstructs(markdown: string): LossyConstruct[] {
+  const found: LossyConstruct[] = [];
+  try {
+    const tokens = new Lexer({ gfm: true }).lex(markdown);
+    walkTokens(tokens, (token) => inspect(token, found));
+    if (found.length || roundTrips(markdown, tokens)) return found;
+  } catch {
+    // A parse or serialization failure must also preserve the source.
+  }
+  return [{ kind: 'roundtrip', source: shorten(markdown) }];
+}
+
 export function chooseEditorMode(markdown: string): DescriptionEditorMode {
   return findLossyConstructs(markdown).length > 0 ? 'markdown' : 'rich';
 }
