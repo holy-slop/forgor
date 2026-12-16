@@ -2,7 +2,7 @@ import { Button, Image, HStack, Text } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, font, foregroundStyle, lineLimit } from '@expo/ui/swift-ui/modifiers';
 import { dueDate, isAllDay, isOverdue, type Task } from '../../model';
 import { SECONDARY, secondaryText } from '../../ui/theme';
-import { openLinkNatively } from '../deck/editor/links';
+import { openLinkNatively } from '../../platform/openLinkNatively';
 import { dayString, quickPickDay } from './details/dueLogic';
 
 export function formatDue(due: string, now = new Date()) {
