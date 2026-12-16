@@ -19,6 +19,7 @@ import { BoardSheet, type Panel } from './BoardSheet';
 import { Cards, Column, type Actions } from './Cards';
 
 interface BoardProps {
+  active: boolean;
   controller: DeckBoardController;
   meta: LocalMeta;
   onOpen: (board: number, card: number) => void;
@@ -58,7 +59,7 @@ function BoardMenu({ show }: { show: Show }) {
   );
 }
 
-export function DeckBoardScreen({ controller, meta, onOpen }: BoardProps) {
+export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const { board, stacks, error, notice, loadedOnce, loading } = snapshot;
   const accent = displayColor(board.color);
@@ -192,7 +193,7 @@ export function DeckBoardScreen({ controller, meta, onOpen }: BoardProps) {
             onPress={() => setEntry(target.id)} />
         ) : null}
         <BoardSheet panel={panel} show={show} actions={actions} select={select} />
-        <NoticeAlert title="Deck" message={panel ? undefined : notice ?? message}
+        <NoticeAlert title="Deck" message={panel || !active ? undefined : notice ?? message}
           onDismiss={() => { if (notice) controller.clearNotice(); else setMessage(undefined); }} />
       </ZStack>
       <Toolbar.Content>
@@ -210,22 +211,6 @@ export function DeckBoardScreen({ controller, meta, onOpen }: BoardProps) {
           <BoardMenu show={show} />
         </ToolbarItem>
       </Toolbar.Content>
-    </Toolbar>
-  );
-}
-
-/** K2 replaces this destination. Keep the controller so temporary IDs stay usable. */
-export function CardScreen({ controller, id }: { controller: DeckBoardController; id: number }) {
-  useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  const card = controller.card(id);
-  return (
-    <Toolbar modifiers={[navigationTitle('Card')]}>
-      <List modifiers={[listStyle('plain')]}>
-        <Text modifiers={[...rowChrome(10), font({ textStyle: 'title2', weight: 'bold' })]}>
-          {card?.title ?? 'Card unavailable'}
-        </Text>
-        {card?.description ? <Text modifiers={rowChrome(10)}>{card.description}</Text> : null}
-      </List>
     </Toolbar>
   );
 }

@@ -13,7 +13,8 @@ import { revokeAppPassword } from './data/loginFlow';
 import { sessionAction } from './data/session';
 import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
 import { createAccountStorage } from './platform/localMeta';
-import { DeckBoardScreen, CardScreen } from './features/deck/DeckBoardScreen';
+import { CardScreen } from './features/deck/CardScreen';
+import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeServices } from './features/home/HomeScreen';
 import { LoginScreen } from './features/auth/LoginScreen';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
@@ -166,12 +167,13 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
         });
         controllers.set(id, controller);
       }
-      return <DeckBoardScreen controller={controller} meta={services.meta} onOpen={openCard} />;
+      return <DeckBoardScreen controller={controller} meta={services.meta} onOpen={openCard} active={path.at(-1) === value} />;
     }
     if (value.startsWith('card:')) {
       const [, board, id] = value.split(':');
       const controller = controllers.get(Number(board));
-      return controller ? <CardScreen controller={controller} id={Number(id)} /> : null;
+      return controller ? <CardScreen controller={controller} id={Number(id)}
+        close={() => setPath(current => current.at(-1) === value ? current.slice(0, -1) : current)} /> : null;
     }
     const key = value.slice(value.indexOf(':') + 1);
     const title = value.startsWith('search:') ? 'Search results'
