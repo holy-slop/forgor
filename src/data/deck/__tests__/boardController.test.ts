@@ -6,8 +6,8 @@ import type { DeckStack } from '../types';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
 
-async function setup() {
-  const server = new MemoryDeckServer({ user: { uid: 'alice', displayName: 'Alice' }, now: () => NOW });
+async function setup(now = NOW) {
+  const server = new MemoryDeckServer({ user: { uid: 'alice', displayName: 'Alice' }, now: () => now });
   const boardId = server.addBoard({ title: 'Board', color: '0082C9' });
   const todo = server.addStack(boardId, { title: 'To do', order: 0 });
   const doing = server.addStack(boardId, { title: 'Doing', order: 1 });
@@ -18,7 +18,7 @@ async function setup() {
   const deck = new MemoryDeckStore(server);
   const [board] = await deck.listBoards();
   const log: string[] = [];
-  const ctl = new DeckBoardController(deck, board, { log: (m) => log.push(m), now: () => NOW });
+  const ctl = new DeckBoardController(deck, board, { log: (m) => log.push(m), now: () => now });
   await ctl.refresh();
   const labels = server.board(boardId)!.labels;
   return { server, deck, ctl, boardId, todo, doing, a, b, c, u, labels, log };
@@ -720,16 +720,16 @@ it('does not match another device’s comment after a rejected POST', async () =
   expect(ctl.getSnapshot().notice).toMatch(/403/);
 });
 
-it('ignores a newly visible own comment from before the send attempt', async () => {
-  const { ctl, deck, a } = await setup();
+it.each([[59, true], [58, false]] as const)('allows one second of clock slack (second %i)', async (second, saved) => {
+  const { ctl, deck, a } = await setup(new Date(NOW.getTime() + 789));
   jest.spyOn(deck, 'createComment').mockImplementationOnce(async () => {
     jest.spyOn(deck, 'listComments').mockResolvedValueOnce([{
       id: 1, authorId: 'alice', authorDisplayName: 'Alice', isOwn: true,
-      created: '2026-12-15T11:59:59Z', message: 'once',
+      created: `2026-12-15T11:59:${second}Z`, message: 'once',
     }]);
     throw new OfflineError();
   });
-  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(false);
+  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(saved);
 });
 
 it('retains the queue across repeated ambiguous 404s until the next flush', async () => {
@@ -766,4 +766,44 @@ it('keeps a queued description draft pending during a 404 pause', async () => {
   await ctl.flush();
   expect(ctl.descriptionDraft(a)).toBeUndefined();
   expect(server.card(a)?.description).toBe('edited');
+});
+
+it('drains independent cards while keeping stalled edits in order', async () => {
+  const { ctl, server, a, b } = await setup();
+  for (let i = 0; i < 6; i++) server.failNext(404, { path: new RegExp('/cards/' + a + '$') });
+  ctl.updateCard(a, { title: 'first' });
+  ctl.updateCard(b, { title: 'saved' });
+  ctl.updateCard(a, { title: 'last' });
+  for (let i = 0; i < 3; i++) {
+    await ctl.flush();
+    expect(server.card(b)?.title).toBe('saved');
+    expect(server.card(a)?.title).toBe('a');
+    expect(ctl.getSnapshot().pending).toBe(2);
+    expect(ctl.getSnapshot().notice).toMatch(/pending/i);
+  }
+  await ctl.flush();
+  expect(server.card(a)?.title).toBe('last');
+  expect(ctl.getSnapshot().pending).toBe(0);
+});
+
+it('matches a lost POST at server second precision', async () => {
+  const { ctl, deck, a } = await setup(new Date(NOW.getTime() + 789));
+  const post = deck.createComment.bind(deck);
+  jest.spyOn(deck, 'createComment').mockImplementationOnce(async (ref, message) => {
+    await post(ref, message);
+    throw new OfflineError();
+  });
+  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(true);
+  expect(await ctl.listComments(a)).toHaveLength(1);
+});
+
+it('checks for a late commit after an empty verification before posting again', async () => {
+  const { ctl, deck, server, a } = await setup();
+  const post = jest.spyOn(deck, 'createComment').mockRejectedValueOnce(new OfflineError());
+  const add = { kind: 'add', message: 'once' } as const;
+  expect(await ctl.writeComment(a, add)).toBe(false);
+  server.addComment(a, { message: add.message });
+  expect(await ctl.writeComment(a, add)).toBe(true);
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(await ctl.listComments(a)).toHaveLength(1);
 });
