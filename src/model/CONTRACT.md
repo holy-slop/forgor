@@ -100,8 +100,9 @@ Start (DTSTART) and due (DUE) use YYYY-MM-DD or UTC ISO instants. Floating
 times use device local time. Embedded time zones take precedence, with Intl
 for standalone IANA names and local time for unknown names. Edited dates use
 VALUE=DATE or UTC Z, except multi-select day moves with Time off. These
-preserve device-local clock fields and the original UTC, floating or TZID
-form. A gap advances to the first valid instant. The codec leaves unchanged
+keep the TZID wall clock when present and the device clock otherwise,
+preserving UTC, floating or TZID form. A repeated time selects its first
+occurrence (RFC 5545 §3.3.5). A picker gap advances to the first valid instant. The codec leaves unchanged
 TZID properties alone.
 In updateTask, switching an endpoint between date and time converts its
 partner using the device calendar day or local midnight.

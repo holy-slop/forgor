@@ -1,7 +1,7 @@
 import ICAL from 'ical.js';
 
 import { advancedTo, normalizeDates, parseRule, ruleValue, type AdvancedTask } from './recurrence';
-import { movedDue, type DayMovedTask } from './due';
+import { dueZone, movedDue, resolveWall, type DayMovedTask, type ZoneClock } from './due';
 import type { Task } from './types';
 
 /**
@@ -93,24 +93,38 @@ function zoneClock(timeZone: string) {
   };
 }
 
-// Some clients omit VTIMEZONE for IANA identifiers. Resolve the wall clock
-// with Intl, refining the offset in case the estimate crossed a DST change.
-function taskDate(todo: ICAL.Component, name: string, t: ICAL.Time): string {
-  const timeZone = todo.getFirstProperty(name)?.getFirstParameter('tzid');
-  if (!timeZone || t.isDate || t.zone !== ICAL.Timezone.localTimezone) return timeToIso(t);
-  try {
-    const clock = zoneClock(timeZone);
-    const wall = Date.UTC(t.year, t.month - 1, t.day, t.hour, t.minute, t.second);
-    let instant = wall;
-    for (let i = 0; i < 3; i++) {
-      const delta = wall - clock(instant);
-      if (!delta) break;
-      instant += delta;
+// ical.js convertToZone looks up an offset using local fields, which can
+// choose the wrong side of an overlap. Embedded transitions are in UTC.
+function embeddedClock(zone: ICAL.Timezone): ZoneClock {
+  return instant => {
+    const utc = ICAL.Time.fromJSDate(new Date(instant), true);
+    zone.utcOffset(utc); // Expand recurring observances through this year.
+    const changes = zone.changes;
+    let offset = changes[0]?.prevUtcOffset ?? 0;
+    for (const change of changes) {
+      const { year, month, day, hour, minute, second } = change;
+      if (Date.UTC(year, month - 1, day, hour, minute, second) > instant) break;
+      offset = change.utcOffset;
     }
-    return new Date(instant).toISOString();
+    return instant + offset * 1000;
+  };
+}
+
+function propertyClock(todo: ICAL.Component, name: string, t: ICAL.Time) {
+  const tzid = todo.getFirstProperty(name)?.getFirstParameter('tzid');
+  if (!tzid || t.isDate) return;
+  if (t.zone !== ICAL.Timezone.localTimezone) return embeddedClock(t.zone);
+  try {
+    return zoneClock(tzid);
   } catch {
-    return timeToIso(t); // Unknown zone, use the device clock.
+    return undefined; // Unknown zone, use the device clock.
   }
+}
+
+function taskDate(t: ICAL.Time, clock?: ZoneClock): string {
+  if (!clock) return timeToIso(t);
+  const wall = Date.UTC(t.year, t.month - 1, t.day, t.hour, t.minute, t.second);
+  return new Date(resolveWall(clock, wall)).toISOString();
 }
 
 function isoToTime(iso: string): ICAL.Time {
@@ -133,7 +147,7 @@ function readTask(todo: ICAL.Component): Task {
   const due = timeValue(todo, 'due');
   const parent = parentProperty(todo)?.getFirstValue();
 
-  const task: Task = {
+  const task: DayMovedTask = {
     uid: String(todo.getFirstPropertyValue('uid') ?? ''),
     title: String(todo.getFirstPropertyValue('summary') ?? ''),
     tags: todo.getAllProperties('categories').flatMap(p => p.getValues().map(String)).filter(Boolean),
@@ -143,10 +157,14 @@ function readTask(todo: ICAL.Component): Task {
   if (typeof parent === 'string' && parent !== '') task.parentUid = parent;
   if (typeof notes === 'string' && notes !== '') task.notes = notes;
   if (completedTime) task.completedAt = timeToIso(completedTime);
-  if (due) task.due = taskDate(todo, 'due', due);
+  if (due) {
+    const clock = propertyClock(todo, 'due', due);
+    task.due = taskDate(due, clock);
+    if (clock) task[dueZone] = { due: task.due, clock };
+  }
   for (const [key, name] of [['start', 'dtstart'], ['createdAt', 'created'], ['modifiedAt', 'last-modified']] as const) {
     const value = timeValue(todo, name);
-    if (value) task[key] = taskDate(todo, name, value);
+    if (value) task[key] = taskDate(value, propertyClock(todo, name, value));
   }
   const url = todo.getFirstPropertyValue('url');
   if (typeof url === 'string') task.url = url;
@@ -200,21 +218,13 @@ function writeDue(todo: ICAL.Component, next: DayMovedTask) {
     return;
   }
   const instant = new Date(next.due);
-  const tzid = prop.getFirstParameter('tzid');
-  if (previous.zone !== ICAL.Timezone.localTimezone) {
-    prop.setValue(ICAL.Time.fromJSDate(instant, true).convertToZone(previous.zone));
-    return;
+  const clock = propertyClock(todo, 'due', previous);
+  if (clock) {
+    const wall = new Date(clock(instant.getTime()));
+    prop.setValue(ICAL.Time.fromDateTimeString(wall.toISOString().slice(0, 19)));
+  } else {
+    prop.setValue(ICAL.Time.fromJSDate(instant, previous.zone === ICAL.Timezone.utcTimezone));
   }
-  if (tzid) {
-    try {
-      const wall = new Date(zoneClock(tzid)(instant.getTime()));
-      prop.setValue(ICAL.Time.fromDateTimeString(wall.toISOString().slice(0, 19)));
-      return;
-    } catch {
-      // As on read, unknown TZIDs use the device clock.
-    }
-  }
-  prop.setValue(ICAL.Time.fromJSDate(instant, false));
 }
 
 function writeTags(todo: ICAL.Component, tags: string[]) {

@@ -27,15 +27,48 @@ export function isOverdue(due: string, now: Date): boolean {
 // Like recurrence advancement, this edit intent travels with the immutable task
 // until serialization. A subsequent change to a different instant invalidates it.
 export const movedDue = Symbol('movedDue');
-export type DayMovedTask = Task & { [movedDue]?: string };
+export const dueZone = Symbol('dueZone');
+// Represent wall fields as UTC milliseconds for arithmetic independent of the device.
+export type ZoneClock = (instant: number) => number;
+export type DayMovedTask = Task & {
+  [movedDue]?: string;
+  [dueZone]?: { due: string; clock: ZoneClock };
+};
 
-/** Multi-select Date with Time off uses the clock shown in the device calendar. */
-export function selectionDue(current: string | undefined, day: string): string {
+// RFC 5545 §3.3.5: try the pre-transition offset first in a repeated hour.
+// In a gap, reads use that offset and picker edits advance to the first valid time.
+export function resolveWall(clock: ZoneClock, wall: number, picker = false) {
+  const day = 86400000;
+  const candidate = (sample: number) => wall - (clock(sample) - sample);
+  let end = candidate(wall - day);
+  if (clock(end) === wall) return end;
+  let start = candidate(wall + day);
+  if (clock(start) === wall) return start;
+  if (picker) {
+    while (end - start > 1000) {
+      const mid = start + Math.floor((end - start) / 2000) * 1000;
+      if (clock(mid) < wall) start = mid;
+      else end = mid;
+    }
+  }
+  return end;
+}
+
+/** Time off keeps the source TZID clock, otherwise the device clock. */
+export function selectionDue(task: DayMovedTask, day: string): string {
+  const current = task.due;
   if (!current || isAllDay(current)) return day;
   const old = dueDate(current);
   const [year, month, date] = day.split('-').map(Number);
   if (old.getFullYear() === year && old.getMonth() === month - 1 && old.getDate() === date)
     return current; // In a fall-back overlap even an identical wall clock can name another instant.
+
+  const zone = task[dueZone];
+  if (zone && (zone.due === current || task[movedDue] === current)) {
+    const wall = new Date(zone.clock(old.getTime()));
+    wall.setUTCFullYear(year, month - 1, date);
+    return new Date(resolveWall(zone.clock, wall.getTime(), true)).toISOString();
+  }
 
   const clock = [old.getHours(), old.getMinutes(), old.getSeconds(), old.getMilliseconds()] as const;
   const next = new Date(year, month - 1, date, ...clock);

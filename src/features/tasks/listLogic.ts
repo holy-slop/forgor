@@ -204,7 +204,7 @@ export function bulkEdit(tasks: TaskMap, ids: string[], action: Bulk, now: Date)
       const draft = draftFromTask(t);
       if ('tags' in action) for (const tag of action.tags) draft.tags = addTag(draft.tags, tag, true);
       else if ('selectionDay' in action) {
-        draft.due = selectionDue(t.due, action.selectionDay);
+        draft.due = selectionDue(t, action.selectionDay);
         if (draft.due === t.due) continue;
       } else if (action.due || (action.due === null && t.due)) {
         draft.due = action.due ?? undefined;
