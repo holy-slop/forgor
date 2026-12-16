@@ -1,7 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 
-import type { KeyValueStore } from '../data/local';
-import { base64Utf8, type NextcloudAccount } from '../data/account';
+import type { NextcloudAccount } from '../data/account';
 
 /**
  * The signed-in account (server, login name, app password) in the iOS Keychain via
@@ -30,15 +29,4 @@ export async function storeAccount(account: NextcloudAccount): Promise<void> {
 
 export async function forgetAccount(): Promise<void> {
   await SecureStore.deleteItemAsync(KEY, OPTIONS);
-}
-
-/** Scope local keys by account and encode them for SecureStore's restricted key alphabet. */
-export function accountLocalStore({ server, loginName }: NextcloudAccount): KeyValueStore {
-  const name = (key: string) => 'local.' + base64Utf8(JSON.stringify([server, loginName, key]))
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return {
-    get: (key) => SecureStore.getItemAsync(name(key), OPTIONS),
-    set: (key, value) => SecureStore.setItemAsync(name(key), value, OPTIONS),
-    remove: (key) => SecureStore.deleteItemAsync(name(key), OPTIONS),
-  };
 }

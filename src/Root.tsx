@@ -11,7 +11,8 @@ import { createDemoStore, DEMO_LISTS, MemoryListCollections, createDemoDeckStore
 import { LocalMeta, MemoryKeyValueStore } from './data/local';
 import { revokeAppPassword } from './data/loginFlow';
 import { sessionAction } from './data/session';
-import { accountLocalStore, forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
+import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
+import { createAccountStorage } from './platform/localMeta';
 import { DeckBoardScreen, CardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeServices } from './features/home/HomeScreen';
 import { LoginScreen } from './features/auth/LoginScreen';
@@ -19,22 +20,24 @@ import { TaskListScreen } from './features/tasks/TaskListScreen';
 import { NoticeAlert } from './ui/components/NoticeAlert';
 import { LoadingState } from './ui/components/States';
 
-type Session = { kind: 'nextcloud'; generation: number; account: NextcloudAccount; meta: LocalMeta } | { kind: 'demo' }
+type AccountStorage = ReturnType<typeof createAccountStorage>;
+
+type Session = { kind: 'nextcloud'; generation: number; account: NextcloudAccount; storage: AccountStorage } | { kind: 'demo' }
   | { kind: 'expired'; server: string };
 
 /** Signed out -> Login Flow v2 (or demo); signed in -> lists -> (task list | Deck board). */
 export function Root() {
-  // F1b merge point: replace the per-account memory store with the scoped SQLite store.
-  const [accounts] = useState(() => new Map<string, LocalMeta>());
+  // One SQLite-backed storage per account, kept across sign-outs of the session (not of the app).
+  const [accounts] = useState(() => new Map<string, AccountStorage>());
   const generation = useRef(0);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
 
   const startSession = useCallback((account: NextcloudAccount) => {
     // A fresh object also scopes expire's identity check to this sign-in.
     const key = JSON.stringify([account.server, account.loginName]);
-    const meta = accounts.get(key) ?? new LocalMeta(new MemoryKeyValueStore());
-    accounts.set(key, meta);
-    setSession({ kind: 'nextcloud', meta, generation: ++generation.current, account: { ...account } });
+    const storage = accounts.get(key) ?? createAccountStorage(account);
+    accounts.set(key, storage);
+    setSession({ kind: 'nextcloud', storage, generation: ++generation.current, account: { ...account } });
   }, [accounts]);
 
   useEffect(() => {
@@ -74,14 +77,14 @@ export function Root() {
       ) : session.kind === 'demo' ? (
         <Demo onLeave={signOut} />
       ) : (
-        <Nextcloud meta={session.meta} key={session.generation} onExpired={expire} account={session.account} onSignOut={signOut} />
+        <Nextcloud storage={session.storage} key={session.generation} onExpired={expire} account={session.account} onSignOut={signOut} />
       )}
     </Host>
   );
 }
 
-function Nextcloud({ account: stored, meta, onSignOut, onExpired }: {
-  meta: LocalMeta;
+function Nextcloud({ account: stored, storage, onSignOut, onExpired }: {
+  storage: AccountStorage;
   account: NextcloudAccount;
   onSignOut: () => void;
   onExpired: (account: NextcloudAccount) => void;
@@ -95,10 +98,10 @@ function Nextcloud({ account: stored, meta, onSignOut, onExpired }: {
   const services = useMemo(() => {
     const { todos, lists } = createCalDav(account);
     const deck = createDeckClient(account);
-    const local = accountLocalStore(account);
-    const store = new AccountStore({ local, todos, lists, dueItems: new DeckDueItemsSource(deck) });
-    return { store, lists, deck, meta };
-  }, [account, meta]);
+    // Move records and LocalMeta share the account's SQLite namespace (SecureStore is too small for move records).
+    const store = new AccountStore({ local: storage.local, todos, lists, dueItems: new DeckDueItemsSource(deck) });
+    return { store, lists, deck, meta: storage.meta };
+  }, [account, storage]);
   return <SignedIn services={services} signOutLabel="Sign out" onSignOut={onSignOut} />;
 }
 
@@ -163,7 +166,6 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
         });
         controllers.set(id, controller);
       }
-      // F1b merge point: services.meta is the LocalMeta shared with Home (swap in the persistent store in Root).
       return <DeckBoardScreen controller={controller} meta={services.meta} onOpen={openCard} />;
     }
     if (value.startsWith('card:')) {

@@ -78,3 +78,17 @@ export function accountNamespace(account: Pick<NextcloudAccount, 'server' | 'log
 export function createLocalMeta(account: Pick<NextcloudAccount, 'server' | 'loginName'> | null): LocalMeta {
   return new LocalMeta(account ? new SqliteKeyValueStore(accountNamespace(account)) : new MemoryKeyValueStore());
 }
+
+/**
+ * Everything the signed-in tree keeps on the device for one account, in one SQLite namespace:
+ * `local` backs `AccountStore`'s persisted move records (too large for SecureStore) and `meta` is
+ * the `LocalMeta` over the same store (their key names never overlap). `null` (demo mode) gives
+ * memory stores, so leaving the demo forgets them.
+ */
+export function createAccountStorage(
+  account: Pick<NextcloudAccount, 'server' | 'loginName'> | null,
+  storage?: Storage
+): { local: KeyValueStore; meta: LocalMeta } {
+  const local = account ? new SqliteKeyValueStore(accountNamespace(account), storage) : new MemoryKeyValueStore();
+  return { local, meta: new LocalMeta(local) };
+}

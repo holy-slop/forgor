@@ -1,5 +1,5 @@
 import { LocalMeta } from '../../data/local';
-import { accountNamespace, createLocalMeta, SqliteKeyValueStore } from '../localMeta';
+import { accountNamespace, createAccountStorage, createLocalMeta, SqliteKeyValueStore } from '../localMeta';
 
 /** In-memory stand-in for expo-sqlite's SQLiteStorage (one instance = one database file). */
 jest.mock('expo-sqlite/kv-store', () => {
@@ -96,5 +96,28 @@ describe('createLocalMeta', () => {
     await demo.setGroups([{ id: 'g', name: 'Demo', listUrls: [] }]);
     expect(await demo.getGroups()).toHaveLength(1);
     expect(await createLocalMeta(null).getGroups()).toEqual([]);
+  });
+});
+
+describe('createAccountStorage', () => {
+  const record = 'transfer.v1.' + JSON.stringify(['/l1/', 'uid', '/l2/']);
+
+  it('keeps move records and metadata in the same account namespace, isolated per account', async () => {
+    const db = new SQLiteStorage('shared.db');
+    const first = createAccountStorage(alice, db as never);
+    await first.local.set(record, '{"uids":["uid"]}');
+    await first.meta.setGroups([{ id: 'g', name: 'Home', listUrls: [] }]);
+    const again = createAccountStorage(alice, db as never);
+    expect(await again.local.get(record)).toBe('{"uids":["uid"]}');
+    expect(await again.meta.getGroups()).toHaveLength(1);
+    expect(await createAccountStorage(bob, db as never).local.get(record)).toBeNull();
+    expect([...db.rows.keys()].every((key) => key.startsWith(accountNamespace(alice) + '/'))).toBe(true);
+  });
+
+  it('uses memory in demo mode', async () => {
+    const demo = createAccountStorage(null);
+    await demo.local.set(record, 'x');
+    expect(await demo.local.get(record)).toBe('x');
+    expect(await createAccountStorage(null).local.get(record)).toBeNull();
   });
 });
