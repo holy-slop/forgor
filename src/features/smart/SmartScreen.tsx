@@ -348,6 +348,10 @@ export function SmartScreen({
           {message && message !== dismissed ? (
             <ErrorBanner message={message} onRetry={refresh} onDismiss={() => setDismissed(message)} />
           ) : null}
+          {/* Lists with refused writes (Retry resends them; Revert is on the list screen). */}
+          {account.refusedLists.map(({ url, message: refusal }, i) => (
+            <ErrorBanner key={url} testID={'refused-list-' + i} message={refusal} onRetry={refresh} />
+          ))}
           {account.loading || busy ? <LoadingState /> : null}
           <Results
             remove={resultDelete.remove}

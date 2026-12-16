@@ -21,7 +21,7 @@ jest.mock('../useHome', () => ({
   useHome: () => ({
     home: { rows: [{ kind: 'list', key: 'a', count: 2, list: { url: 'a', displayName: 'Work' } }],
       counts: {}, smart: [{ id: 's', name: 'LongCustomSmartListName', count: 3 }], tags: [] },
-    snapshot: { listErrors: {}, blockedLists: [] }, setError: jest.fn(), calendars: [{ url: 'a', displayName: 'Work' }],
+    snapshot: { listErrors: {}, blockedLists: [], refusedLists: [] }, setError: jest.fn(), calendars: [{ url: 'a', displayName: 'Work' }],
   }),
 }));
 jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));

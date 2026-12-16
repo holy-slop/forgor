@@ -29,9 +29,9 @@ test('Home surfaces a refusal; pull-to-refresh resends it, the automatic refresh
     store.dispatch(url, { type: 'rename', uid, title: 'Refused' });
     await store.flush();
   });
-  expect(home.snapshot.listErrors[url]).toBe(
+  expect(home.snapshot.refusedLists.map((r) => r.message)).toEqual([
     `Couldn’t save 1 change in ‘${DEMO_LISTS[1].displayName}’. Open the list to retry or revert it.`,
-  );
+  ]);
   todos.failWhen = undefined;
   todos.calls.length = 0;
   // Returning to Home flushes, which leaves a refusal for the user to decide.
@@ -41,7 +41,7 @@ test('Home surfaces a refusal; pull-to-refresh resends it, the automatic refresh
   expect(todos.calls).not.toContain(`PUT ${uid}.ics`);
   await act(async () => home.refresh());
   expect(todos.calls).toContain(`PUT ${uid}.ics`);
-  expect(home.snapshot.listErrors).toEqual({});
+  expect(home.snapshot.refusedLists).toEqual([]);
   await act(async () => root.unmount());
   store.dispose();
 });

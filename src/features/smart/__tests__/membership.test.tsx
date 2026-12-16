@@ -144,7 +144,9 @@ test.each(['pull', 'menu'])('smart Refresh (%s) resends refused writes before it
   todos.failWhen = (call) => call === `PUT ${uid}.ics` && new HttpError('Forbidden', 403);
   store.dispatch(groceries.url, { type: 'rename', uid, title: 'Refused' });
   await store.flush();
-  expect(store.getSnapshot().listErrors[groceries.url]).toContain('Groceries');
+  expect(store.getSnapshot().refusedLists.map((r) => r.name)).toEqual(['Groceries']);
+  await screen('smart:Today');
+  expect(find('refused-list-0').props.message).toContain('Groceries');
   todos.failWhen = undefined;
   todos.calls.length = 0;
   await screen('smart:Today');
@@ -156,7 +158,8 @@ test.each(['pull', 'menu'])('smart Refresh (%s) resends refused writes before it
   }
   expect(todos.calls[0]).toBe(`PUT ${uid}.ics`);
   expect(todos.calls.slice(1)).toContain('REPORT');
-  expect(store.getSnapshot().listErrors).toEqual({});
+  expect(store.getSnapshot().refusedLists).toEqual([]);
+  expect(find('refused-list-0')).toBeUndefined();
 });
 
 test('the Smart notice alert acknowledges the event it showed, not a newer one', async () => {

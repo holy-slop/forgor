@@ -187,6 +187,11 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
                   <Button label="Discard" role="destructive" onPress={() => services.store.discardBlocked(url)} />
                 </VStack>
               ))}
+              {/* FX6 I4: every list with refused writes, persistent until resolved in the list. */}
+              {snapshot.refusedLists.map(({ url, name, message: refusal }, i) => (
+                <ErrorBanner key={url} testID={'refused-list-' + i} message={refusal} onRetry={retry}
+                  action={{ label: 'Open', accessibilityLabel: 'Open ' + name, onPress: () => navigate('tasks:' + url) }} />
+              ))}
               {snapshot.notice ? (
                 <ErrorBanner testID="move-notice" message={snapshot.notice} onRetry={retry}
                   onDismiss={() => services.store.clearNotice()} />

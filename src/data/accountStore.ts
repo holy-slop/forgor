@@ -56,11 +56,13 @@ export interface AccountSnapshot {
   error?: string;
   /** Why the Deck due items could not be loaded (display text). */
   dueItemsError?: string;
-  /**
-   * Browseable list URL -> why that list's last read or write failed, or that it has writes the
-   * server refused (display text).
-   */
+  /** Browseable list URL -> why that list's last read or write failed (display text). */
   listErrors: Readonly<Record<string, string>>;
+  /**
+   * Every browseable list with writes the server refused, in display order: the user opens the
+   * list to Retry or Revert them. Kept apart from errors so one can't mask another.
+   */
+  refusedLists: readonly RefusedList[];
   /** Unsynced task writes over all lists. */
   pending: number;
   blockedLists: readonly { url: string; name: string; pending: number }[];
@@ -70,6 +72,15 @@ export interface AccountSnapshot {
   notice?: string;
   /** Identity of `notice`: pass it to `clearNotice` so only that message is acknowledged. */
   noticeId?: number;
+}
+
+export interface RefusedList {
+  url: string;
+  name: string;
+  /** Refused writes in the list. */
+  count: number;
+  /** E.g. "Couldn’t save 1 change in ‘Work’. Open the list to retry or revert it." */
+  message: string;
 }
 
 export interface AccountStoreOptions {
@@ -173,6 +184,7 @@ export class AccountStore {
     signedOut: false,
     offline: false,
     listErrors: {},
+    refusedLists: [],
     pending: 0,
     blockedLists: [],
     moving: false,
@@ -421,8 +433,9 @@ export class AccountStore {
   // -- merged snapshot -------------------------------------------------------------------------
 
   /** The derived parts of the snapshot; keeps `tasks` identical while no list's tasks changed. */
-  private merged(): Pick<AccountSnapshot, 'tasks' | 'listErrors' | 'pending' | 'blockedLists'> {
+  private merged(): Pick<AccountSnapshot, 'tasks' | 'listErrors' | 'refusedLists' | 'pending' | 'blockedLists'> {
     const blockedLists = [];
+    const refusedLists: RefusedList[] = [];
     const chunks: ListTask[][] = [];
     const listErrors: Record<string, string> = {};
     let pending = 0;
@@ -439,7 +452,8 @@ export class AccountStore {
       chunks.push(e.order.items);
       // Display text (the controller never keeps raw messages).
       if (snap.error) listErrors[url] = snap.error;
-      else if (snap.refused.length) listErrors[url] = refusedText(info.displayName, snap.refused.length);
+      const count = snap.refused.length;
+      if (count) refusedLists.push({ url, name: info.displayName, count, message: refusedText(info.displayName, count) });
     }
     const prev = this.snapshot?.tasks;
     const flat = chunks.flat();
@@ -449,7 +463,13 @@ export class AccountStore {
       prevErrors &&
       Object.keys(prevErrors).length === Object.keys(listErrors).length &&
       Object.entries(listErrors).every(([k, v]) => prevErrors[k] === v);
-    return { tasks: same ? prev : flat, listErrors: errorsSame ? prevErrors : listErrors, pending, blockedLists };
+    return {
+      tasks: same ? prev : flat,
+      listErrors: errorsSame ? prevErrors : listErrors,
+      refusedLists,
+      pending,
+      blockedLists,
+    };
   }
 
   /** Listed lists in display order, then controllers for lists the listing does not know (yet). */

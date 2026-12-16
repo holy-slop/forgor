@@ -1100,17 +1100,23 @@ describe('AccountStore: the browseable inventory (FX6, W8g I1/I2)', () => {
     expect(store.getSnapshot().pending).toBe(0);
   });
 
-  it('lists with refused writes are named in listErrors until the refusal is resolved', async () => {
-    const { todos, store } = setup();
+  it('every list with refused writes is in refusedLists until its refusal is resolved (I4)', async () => {
+    const { todos, store, failLists } = setup();
     await store.refresh();
-    todos.failWhen = refused('mail');
+    todos.failWhen = (call) => (call === 'PUT mail.ics' || call === 'PUT milk.ics') && new HttpError('Forbidden', 403);
     store.dispatch(B, { type: 'rename', uid: 'mail', title: 'Post' });
+    store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Oat milk' });
     await store.flush();
-    expect(store.getSnapshot().listErrors).toEqual({
-      [B]: 'Couldn’t save 1 change in ‘Work’. Open the list to retry or revert it.',
-    });
+    failLists(OFFLINE()); // a later discovery error must not mask them
+    await store.refresh();
+    expect(store.getSnapshot().error).toBeDefined();
+    expect(store.getSnapshot().refusedLists).toEqual([
+      { url: A, name: 'Home', count: 1, message: 'Couldn’t save 1 change in ‘Home’. Open the list to retry or revert it.' },
+      { url: B, name: 'Work', count: 1, message: 'Couldn’t save 1 change in ‘Work’. Open the list to retry or revert it.' },
+    ]);
+    expect(store.getSnapshot().listErrors).toEqual({}); // read and write failures only
     await store.controllerFor(B).revert('mail');
-    expect(store.getSnapshot().listErrors).toEqual({});
+    expect(store.getSnapshot().refusedLists.map((r) => r.url)).toEqual([A]);
   });
 
   it('sync() resends refused writes first, then reads every list', async () => {
@@ -1128,7 +1134,7 @@ describe('AccountStore: the browseable inventory (FX6, W8g I1/I2)', () => {
     expect(todos.calls[0]).toBe('PUT mail.ics');
     expect([...todos.reports].sort()).toEqual([A, B, RO].sort());
     expect(todos.icsOf('mail', B)).toContain('SUMMARY:Post');
-    expect(store.getSnapshot().listErrors).toEqual({});
+    expect(store.getSnapshot().refusedLists).toEqual([]);
   });
 
   it('clearNotice(id) acknowledges only the notice that was shown', async () => {
