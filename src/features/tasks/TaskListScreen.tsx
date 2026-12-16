@@ -17,6 +17,7 @@ import { applyFlatMove, type VisibleRow } from '../../model';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
+import { ErrorBanner } from '../../ui/components/States';
 import { DEFAULT_LIST_COLOR, rowChrome, secondaryText } from '../../ui/theme';
 import type { HomeServices } from '../home/useHome';
 import { TaskDetailsSheet, type DetailsTarget } from './details/TaskDetailsSheet';
@@ -82,6 +83,8 @@ export function TaskListScreen({
   useEffect(() => {
     controller.refresh().catch(() => {});
   }, [controller]);
+  // Retry, More → Refresh and pull-to-refresh: send pending writes, then read.
+  const sync = () => controller.sync().then(() => {}, () => {});
 
   const groups = useMemo(
     () =>
@@ -204,13 +207,22 @@ export function TaskListScreen({
             disabled(locked),
             listStyle('plain'),
             scrollDismissesKeyboard('interactively'),
-            refreshable(async () => {
-              await controller.flush();
-              await controller.refresh().catch(() => {});
-            }),
+            refreshable(sync),
           ]}
         >
           <ListHeading title={name} color={accent} onGeometry={onHeadingGeometry} />
+          {snap.error ? (
+            <ErrorBanner testID="sync-error" message={snap.error} color={accent} onRetry={sync}
+              onDismiss={() => controller.dismissError()} />
+          ) : null}
+          {snap.refused.map((r) => (
+            <ErrorBanner key={r.uid} testID={'refused-' + r.uid} message={r.message} color={accent} onRetry={sync}
+              action={{
+                label: r.onServer ? 'Revert' : 'Discard',
+                accessibilityLabel: r.onServer ? 'Revert to server version' : 'Discard unsaved reminder',
+                onPress: () => void controller.revert(r.uid).catch(() => {}),
+              }} />
+          ))}
           {snap.refusedEdit ? (
             <HStack modifiers={rowChrome(10)}>
               <Text>{'Unsaved title: ' + snap.refusedEdit.title}</Text>
@@ -351,9 +363,10 @@ export function TaskListScreen({
           })}
           {showBubble ? <AddBubbleInset /> : null}
         </List>
+        {/* One-off notices, one after another; sync failures are the banners above. */}
         <NoticeAlert
-          title={snap.error ? 'Could not sync' : 'Note'}
-          message={local.error ?? snap.error ?? snap.notice}
+          title="Note"
+          message={local.error ?? snap.notice}
           onDismiss={() => {
             if (local.error) local.setError(undefined);
             else controller.clearNotice();
@@ -428,9 +441,7 @@ export function TaskListScreen({
         savingSections={local.saving}
         readOnly={readOnly}
         status={syncStatus(snap)}
-        onRefresh={() => {
-          controller.refresh().catch(() => {});
-        }}
+        onRefresh={sync}
         open={open}
         select={async (active) => {
           if (!active) finish();
