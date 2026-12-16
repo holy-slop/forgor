@@ -19,8 +19,9 @@ jest.mock('../../deck/CardScreen', () => ({}));
 jest.mock('../../deck/DeckBoardScreen', () => ({}));
 jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
 jest.mock('../../../ui/components/States', () => ({ LoadingState: 'Loading' }));
+let mockKept = 0;
 jest.mock('../../../data/accountRuntime', () => ({
-  expiryMessage: String,
+  expiryMessage: (pending: number, kept: number) => (kept ? `${pending} (${kept} kept)` : String(pending)),
   AccountRuntime: class {
     account: unknown;
     expire: () => void;
@@ -30,11 +31,13 @@ jest.mock('../../../data/accountRuntime', () => ({
     }
     resume = jest.fn(() => false);
     pendingCount = () => 2;
+    keptCount = () => mockKept;
     dispose = jest.fn();
   },
 }));
 
 afterEach(() => {
+  mockKept = 0;
   jest.restoreAllMocks();
   jest.clearAllMocks();
 });
@@ -76,5 +79,17 @@ test.each([false, true])('switching at expiry waits for discard approval (confir
     expect(prompt).toHaveBeenCalledTimes(2);
     expect(prompt.mock.calls[1][1]).toBe('2');
   }
+  await act(async () => view.unmount());
+});
+
+test('the expiry prompt names kept titles apart from changes that will sync (FX6)', async () => {
+  mockKept = 1;
+  jest.mocked(loadStoredAccount).mockResolvedValue({ server: 'https://example.test', loginName: 'one', appPassword: 'a' });
+  const prompt = jest.spyOn(Alert, 'prompt').mockImplementation(() => {});
+  const view = createRoot();
+  await act(async () => view.render(<Root />));
+  const services = view.container.queryAll(i => i.type === 'Home')[0].props.services;
+  await act(async () => services.expire());
+  expect(prompt.mock.calls[0][1]).toBe('2 (1 kept)');
   await act(async () => view.unmount());
 });

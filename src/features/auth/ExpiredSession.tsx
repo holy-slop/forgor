@@ -19,7 +19,7 @@ export function ExpiredSession({ server, runtime, onSignedIn, onSignOut }: {
     const lifetime = new AbortController();
     function prompt(title: string) {
       if (!active) return;
-      Alert.prompt(title, expiryMessage(runtime.pendingCount()), [
+      Alert.prompt(title, expiryMessage(runtime.pendingCount(), runtime.keptCount()), [
         { text: 'Sign out', style: 'destructive', onPress: async () => {
           if (!await onSignOut()) prompt(title);
         } },

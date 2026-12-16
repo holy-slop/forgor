@@ -6,10 +6,19 @@ import { AuthError } from './errors';
 import type { KeyValueStore, LocalMeta } from './local';
 import { sessionAction, WriteSession } from './session';
 
-export function expiryMessage(pending: number) {
-  return pending
-    ? `${pending} change${pending === 1 ? '' : 's'} will sync after you sign in to this account.`
+/**
+ * `pending` is all unsaved work; `kept` the part of it that is kept titles (FX6), which never
+ * sync: they are only copied or discarded, so they are named apart.
+ */
+export function expiryMessage(pending: number, kept = 0) {
+  const syncing = pending - kept;
+  const sync = syncing > 0
+    ? `${syncing} change${syncing === 1 ? '' : 's'} will sync after you sign in to this account.`
     : 'Sign in again to continue syncing.';
+  if (kept <= 0) return sync;
+  return kept === 1
+    ? `${sync} 1 unsaved title is kept on this device for copying; it won’t sync.`
+    : `${sync} ${kept} unsaved titles are kept on this device for copying; they won’t sync.`;
 }
 
 /** One mounted account. Only storage outlives sign-out. */
@@ -40,6 +49,11 @@ export class AccountRuntime {
     let count = this.store.pendingCount();
     for (const board of this.controllers.values()) count += board.getSnapshot().pending;
     return count;
+  }
+
+  /** Kept titles (part of `pendingCount`): never synced, only copied or discarded. */
+  keptCount() {
+    return this.store.keptCount();
   }
 
   private request: typeof fetch = async (input, init) => {

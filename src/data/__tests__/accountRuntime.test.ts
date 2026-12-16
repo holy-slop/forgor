@@ -464,3 +464,26 @@ it('counts placement once while verification waits for renewal', async () => {
     runtime.dispose();
   }
 });
+
+it('FX6 breaker ruling: the expiry prompt never counts kept titles as changes that will sync', async () => {
+  const { runtime, controller, add } = setup();
+  add('Queued');
+  await new Promise(resolve => setImmediate(resolve)); // its PUT got 401: waits for sign-in
+  const uid = Object.keys(controller.getSnapshot().ui.tasks)[0];
+  controller.watchInput(() => ({ [uid]: 'Typed once' }));
+  controller.setReadOnly(true, { preservePending: true }); // the list went away while typing
+  controller.stageInput();
+  controller.watchInput(() => ({ [uid]: 'Typed twice' }));
+  controller.stageInput();
+  expect(runtime.pendingCount()).toBe(3); // still unsaved work (sign-out warns about it)
+  expect(runtime.keptCount()).toBe(2);
+  expect(expiryMessage(runtime.pendingCount(), runtime.keptCount())).toBe(
+    '1 change will sync after you sign in to this account. ' +
+      '2 unsaved titles are kept on this device for copying; they won’t sync.',
+  );
+  controller.discardKept(controller.getSnapshot().kept[0].id);
+  expect(expiryMessage(1, runtime.keptCount())).toBe(
+    'Sign in again to continue syncing. 1 unsaved title is kept on this device for copying; it won’t sync.',
+  );
+  expect(expiryMessage(0, 0)).toBe('Sign in again to continue syncing.');
+});

@@ -276,6 +276,13 @@ export class AccountStore {
     return this.controllerFor(listUrl).dispatch(action);
   }
 
+  /** Kept titles over all lists (part of `pendingCount`): they are never sent. */
+  keptCount(): number {
+    let count = 0;
+    for (const { controller } of this.entries.values()) count += controller.getSnapshot().kept.length;
+    return count;
+  }
+
   /** Titles kept for Copy/Discard in this list (FX6), e.g. of a list that is gone. Creates nothing. */
   keptTitles(url: string): readonly KeptTitle[] {
     return this.entries.get(url)?.controller.getSnapshot().kept ?? [];
