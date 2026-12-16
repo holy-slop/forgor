@@ -28,16 +28,24 @@ export function EmptyState({ symbol, title, message, action, color = DEFAULT_LIS
 
 type RetryProps = Accent & { testID?: string; onRetry: () => void };
 
-function Banner({ message, kind, testID = kind, onRetry, onDismiss, color = DEFAULT_LIST_COLOR }: RetryProps & {
+/** An extra button after Retry, e.g. "Revert" for a refused write. */
+export type BannerAction = { label: string; onPress: () => void; accessibilityLabel: string };
+
+function Banner({ message, kind, testID = kind, onRetry, onDismiss, action, color = DEFAULT_LIST_COLOR }: RetryProps & {
   message: string;
   kind: 'error' | 'offline';
   onDismiss?: () => void;
+  action?: BannerAction;
 }) {
   return (
     <HStack spacing={12} modifiers={[...rowChrome(10), tint(color), buttonStyle('borderless')]}>
       <Text>{message}</Text>
       <Button label="Retry" testID={testID + '-retry'} onPress={onRetry}
         modifiers={[accessibilityLabel(kind === 'offline' ? 'Retry connection' : 'Retry failed action')]} />
+      {action && (
+        <Button label={action.label} testID={testID + '-action'} onPress={action.onPress}
+          modifiers={[accessibilityLabel(action.accessibilityLabel)]} />
+      )}
       {onDismiss && (
         <Button label="Dismiss" testID={testID + '-dismiss'} onPress={onDismiss}
           modifiers={[accessibilityLabel('Dismiss message')]} />
@@ -46,7 +54,8 @@ function Banner({ message, kind, testID = kind, onRetry, onDismiss, color = DEFA
   );
 }
 
-export function ErrorBanner(props: RetryProps & { message: string; onDismiss: () => void }) {
+/** A failure shown as state. Without `onDismiss` it stays until the failure is resolved. */
+export function ErrorBanner(props: RetryProps & { message: string; onDismiss?: () => void; action?: BannerAction }) {
   return <Banner kind="error" {...props} />;
 }
 
