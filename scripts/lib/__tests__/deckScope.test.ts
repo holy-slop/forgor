@@ -1,3 +1,5 @@
+import { DeckClient } from '../../../src/data/deck/client';
+import { trackDeckRun } from '../deckCleanup';
 import { MemoryDeckServer } from '../../../src/data/deck/memoryServer';
 import { MemoryDeckStore } from '../../../src/data/deck/memoryStore';
 import type { CardRef, DeckApi } from '../../../src/data/deck/types';
@@ -122,4 +124,56 @@ describe('testScopedDeck', () => {
     const api: DeckApi = setup().deck;
     expect(typeof api.listUpcomingCards).toBe('function');
   });
+});
+
+it.each([{ id: 7 }, { id: 8, stackId: 2 }])('rejects invalid raw validation card %j', async raw => {
+  const writes: string[] = [];
+  const deck = testScopedDeck(new DeckClient(async ({ path, method }) => {
+    if (method !== 'GET') writes.push(method);
+    if (path === '/boards?details=true') return [{ id: 1, labels: [], title: TEST_BOARD_TITLE }];
+    if (path.endsWith('/stacks')) return [{ id: 2, title: TEST_BOARD_TITLE }];
+    return raw;
+  }));
+  await refused(deck.deleteCard({ boardId: 1, stackId: 2, cardId: 7 }));
+  expect(writes).toEqual([]);
+});
+
+it.each([1,2,3,4,5,6,7,8,9])('tears down after create %i', async stop => {
+  const { deck, test, server } = setup();
+  const run = trackDeckRun(deck, test);
+  const api = run.deck;
+  let index = 0;
+  function created<T>(value: T): T {
+    if (++index === stop) throw new Error('injected');
+    return value;
+  }
+  await expect((async () => {
+    const stack = created(await api.createStack(test, 'Spike Test A', 1));
+    created(await api.createStack(test, 'Spike Test B', 2));
+    const add = () => api.createCard(test, stack.id, { title: 'c', order: 0 });
+    const first = created(await add());
+    created(await add());
+    created(await add());
+    created(await api.createLabel(test, { title: 'L', color: 'FFFFFF' }));
+    created(await add());
+    const ref = { boardId: test, stackId: stack.id, cardId: first.id };
+    created(await api.createComment(ref, 'one'));
+    created(await api.createComment(ref, 'two'));
+  })()).rejects.toThrow('injected');
+  const errors = await run.cleanup();
+  expect(errors).toEqual([]);
+  const deletes = server.calls.filter(c => c.startsWith('DELETE'));
+  expect(deletes).toHaveLength(stop);
+  for (const call of deletes.slice(0, Math.max(0, stop - 7))) expect(call).toContain('/comments/');
+});
+
+it('reports failed child cleanup even when parent deletion succeeds', async () => {
+  const { deck, test } = setup();
+  const run = trackDeckRun(deck, test);
+  const stack = await run.deck.createStack(test, 'Spike Test A', 1);
+  const card = await run.deck.createCard(test, stack.id, { title: 'c', order: 0 });
+  await run.deck.createComment({ boardId: test, stackId: stack.id, cardId: card.id }, 'one');
+  jest.spyOn(deck, 'deleteComment').mockRejectedValueOnce(new Error('failed'));
+  expect(await run.cleanup()).toMatchObject([{ kind: 'comment' }]);
+  expect((await deck.listStacks(test)).some(s => s.id === stack.id)).toBe(false);
 });

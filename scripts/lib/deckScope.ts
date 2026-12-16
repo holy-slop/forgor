@@ -48,7 +48,9 @@ export async function assertTestCard(api: Reads, ref: CardRef, alsoStack?: numbe
   if (alsoStack !== undefined && !stacks.has(alsoStack)) throw new OutsideTestScopeError('the target column is not in the test board');
   let actual: number;
   try {
-    actual = (await api.getCard(ref)).stackId;
+    const card = await api.getCard(ref);
+    if (card.id !== ref.cardId || !Number.isSafeInteger(card.stackId)) throw new Error();
+    actual = card.stackId;
   } catch {
     throw new OutsideTestScopeError('the card could not be read');
   }

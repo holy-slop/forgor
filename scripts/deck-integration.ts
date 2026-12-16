@@ -23,11 +23,11 @@ import {
 } from '../src/data/deck';
 import { buildCardPutBody, type RawCard } from '../src/data/deck/raw';
 import { loadAccount } from './lib/localConfig';
+import { trackDeckRun } from './lib/deckCleanup';
 import { assertTestCard, findTestBoard, testScopedDeck } from './lib/deckScope';
 
 const account = loadAccount();
 const client = createDeckClient(account);
-const deck = testScopedDeck(client);
 const raw = httpTransport(account);
 const runId = Date.now().toString(36);
 const prefix = `Spike Test ${runId}`;
@@ -50,15 +50,7 @@ async function main() {
   const board = findTestBoard(await client.listBoards());
   if (!board) throw new Error('There is no Deck board titled "Spike Test" (this script never creates boards)');
   const B = board.id;
-  const created = { stacks: [] as number[], cards: new Map<number, CardRef>(), labels: [] as number[] };
-  const refOf = async (cardId: number): Promise<CardRef> => {
-    const stacks = await client.listStacks(B);
-    const stack = stacks.find((s) => s.cards.some((c) => c.id === cardId));
-    const known = created.cards.get(cardId)!;
-    const ref = { boardId: B, stackId: stack?.id ?? known.stackId, cardId };
-    created.cards.set(cardId, ref);
-    return ref;
-  };
+  const { deck, refOf, cleanup } = trackDeckRun(testScopedDeck(client), B);
   const rawCard = async (ref: CardRef) =>
     (await raw({ api: 'rest', method: 'GET', path: `/boards/${ref.boardId}/stacks/${ref.stackId}/cards/${ref.cardId}` })) as RawCard;
   const ours = (stacks: DeckStack[]) => stacks.filter((s) => s.title.startsWith(prefix));
@@ -70,9 +62,7 @@ async function main() {
     const before = await client.listStacks(B);
     const base = before.length ? Math.max(...before.map((s) => s.order)) + 1 : 0;
     const sA = await deck.createStack(B, `${prefix} A`, base);
-    created.stacks.push(sA.id);
     const sB = await deck.createStack(B, `${prefix} B`, base + 1);
-    created.stacks.push(sB.id);
     check('stacks: two columns created, in order', ours(await client.listStacks(B)).map((s) => s.id).join() === `${sA.id},${sB.id}`);
     const renamed = await deck.updateStack(B, sB.id, { title: `${prefix} B2` });
     check('stacks: rename keeps the order', renamed.title === `${prefix} B2` && renamed.order === base + 1, `order ${renamed.order}`);
@@ -85,7 +75,6 @@ async function main() {
     const c1 = await deck.createCard(B, sA.id, { title: `${prefix} c1`, order: 0, description, duedate: '2026-12-24' });
     const c2 = await deck.createCard(B, sA.id, { title: `${prefix} c2`, order: 1 });
     const c3 = await deck.createCard(B, sA.id, { title: `${prefix} c3`, order: 2 });
-    for (const c of [c1, c2, c3]) created.cards.set(c.id, { boardId: B, stackId: sA.id, cardId: c.id });
     let r1 = await refOf(c1.id);
     let got = await deck.getCard(r1);
     check('create: description stored byte-exact', got.description === description);
@@ -142,7 +131,6 @@ async function main() {
 
     // 4. labels
     const label = await deck.createLabel(B, { title: `${prefix} L`, color: '#34c759' });
-    created.labels.push(label.id);
     check('labels: created with a normalised colour', label.color === '34C759', label.color);
     const beforeLabel = await deck.getCard(r1);
     await sleep(1100);
@@ -186,7 +174,6 @@ async function main() {
     ctl.renameStack(sA.id, `${prefix} A2`);
     await ctl.flush();
     const ctlId = ctl.resolveId(temp);
-    if (ctlId > 0) created.cards.set(ctlId, { boardId: B, stackId: sA.id, cardId: ctlId });
     const snap = ctl.getSnapshot();
     check('controller: no pending writes and no notice', snap.pending === 0 && !snap.notice, snap.notice ?? '');
     const serverShape = ours(await client.listStacks(B)).map((s) => `${s.title}: ${s.cards.map((c) => `${c.title}@${c.order}`).join(',')}`).join(' | ');
@@ -216,7 +203,7 @@ async function main() {
 
     // 8. Today / Scheduled
     await deck.updateCard(rc2, { duedate: localDay(1) });
-    const upcoming = await client.listUpcomingCards();
+    const upcoming = await client.listOverviewCards();
     const hit = upcoming.find((c) => c.id === c2.id);
     check('upcoming: overview lists the card with board and day', !!hit && hit.boardId === B && hit.duedate === localDay(1));
     check('upcoming: done cards are left out', !upcoming.some((c) => c.id === ctlId));
@@ -235,17 +222,10 @@ async function main() {
     // 10. delete
     const rc3 = await refOf(c3.id);
     await deck.deleteCard(rc3);
-    created.cards.delete(c3.id);
     check('delete: card gone', !(await client.listStacks(B)).some((s) => s.cards.some((c) => c.id === c3.id)));
   } finally {
-    for (const ref of created.cards.values()) {
-      await deck.deleteCard(await refOf(ref.cardId).catch(() => ref)).catch((err) => console.log(`cleanup: card ${redact(String(err), account)}`));
-    }
-    for (const id of created.labels) {
-      await deck.deleteLabel(B, id).catch((err) => console.log(`cleanup: label ${redact(String(err), account)}`));
-    }
-    for (const id of created.stacks) {
-      await deck.deleteStack(B, id).catch((err) => console.log(`cleanup: stack ${redact(String(err), account)}`));
+    for (const { kind, error } of await cleanup()) {
+      check(`cleanup: ${kind}`, false, redact(String(error), account));
     }
     const left = await client.listStacks(B);
     const boardAfter = findTestBoard(await client.listBoards());
