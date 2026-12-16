@@ -5,6 +5,7 @@ import {
   controlSize,
   datePickerStyle,
   font,
+  labelsHidden,
   tint,
 } from '@expo/ui/swift-ui/modifiers';
 
@@ -88,7 +89,7 @@ export function DueDatePicker({
                 selection={date}
                 displayedComponents={['hourAndMinute']}
                 onDateChange={(d) => onChange(setTime(parts.day, d.getHours(), d.getMinutes()))}
-                modifiers={[datePickerStyle('wheel')]}
+                modifiers={[datePickerStyle('wheel'), labelsHidden()]}
               />
               <Spacer />
             </HStack>

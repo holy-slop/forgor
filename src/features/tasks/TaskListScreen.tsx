@@ -74,11 +74,17 @@ export function TaskListScreen({
     () =>
       details
         ? (uid: string) => {
+            const { state } = latest.current;
+            const typed = drafts.get(uid) ?? state.tasks[uid]?.title ?? '';
             // A blank draft row is removed when its field loses focus: nothing to show.
-            if (latest.current.state.tasks[uid]?.title.trim()) setDetailsTarget({ listUrl: controller.listUrl, uid });
+            if (!typed.trim()) return;
+            // End the row edit first (commits the typed title), so the list's field does not keep
+            // the keyboard up under the sheet.
+            if (state.editingUid === uid) actions.blurTitle(uid, typed);
+            setDetailsTarget({ listUrl: controller.listUrl, uid });
           }
         : undefined,
-    [details, controller]
+    [details, controller, drafts, actions]
   );
 
   const renderRow = useCallback(
