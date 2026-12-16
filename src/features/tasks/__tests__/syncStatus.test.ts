@@ -1,8 +1,9 @@
+import { syncStatus } from '../TaskListToolbar';
+
 jest.mock('@expo/ui/swift-ui', () => ({}));
 jest.mock('@expo/ui/swift-ui/modifiers', () => ({}));
 jest.mock('../../../ui/theme', () => ({ secondaryText: '#999' }));
 
-import { syncStatus } from '../TaskListToolbar';
 
 const snap = (titles: string[]) =>
   ({
