@@ -108,6 +108,7 @@ export class TaskListController {
   private readonly server = new Map<string, ServerEntry>();
   private readonly dirty = new Set<string>();
   private readonly failures = new Map<string, string>();
+  private readonly acknowledged = new Map<string, Pick<ServerEntry, 'url' | 'task'>>();
   private readonly uncertain = new Map<string, Task[]>();
   private readonly filenames = new Map<string, string>();
   private inFlight = 0;
@@ -191,6 +192,7 @@ export class TaskListController {
     const pending = this.dirty.size || this.writing || this.snapshot.ui.editingUid;
     this.dirty.clear();
     this.failures.clear();
+    this.acknowledged.clear();
     this.uncertain.clear();
     this.filenames.clear();
     this.discardedWrite = !!this.writing;
@@ -435,11 +437,13 @@ export class TaskListController {
       } catch (err) {
         if (this.discardedWrite) continue;
         this.dirty.add(uid); // retry with the next flush (refresh, next edit)
-        this.failures.set(uid, errorText(err));
-        this.set({ error: errorText(err) });
+        const createConflict = err instanceof PreconditionFailedError && !this.server.has(uid);
+        const error = createConflict ? 'Could not save this task. Try again.' : errorText(err);
+        this.failures.set(uid, error);
+        this.set({ error });
         this.log(`write failed: ${errorCategory(err)}`);
         this.options.onError?.(err);
-        if (err instanceof PreconditionFailedError && this.filenames.has(uid) && !this.server.has(uid)) {
+        if (createConflict) {
           deferred.add(uid);
           continue;
         }
@@ -460,8 +464,12 @@ export class TaskListController {
     }
   }
 
-  private async reconcile(uid: string, retry = true): Promise<void> {
+  private async reconcile(uid: string, retry = true, vacancyRetries = 2): Promise<void> {
     if (this.discardedWrite || this.readOnly) return;
+    if (this.acknowledged.has(uid)) {
+      const confirmed = await this.readAcknowledged(uid);
+      if (!confirmed || this.discardedWrite || this.readOnly) return;
+    }
     const local = this.snapshot.ui.tasks[uid];
     const srv = this.server.get(uid);
     const filename = this.filenames.get(uid) ?? uid;
@@ -502,7 +510,7 @@ export class TaskListController {
         : await this.store.createTodo(this.listUrl, filename, ics);
     } catch (err) {
       if (err instanceof PreconditionFailedError && (retry || !srv)) {
-        return this.checkWrite(uid, err.url, !srv, retry);
+        return this.checkWrite(uid, err.url, !srv, retry, vacancyRetries);
       }
       if (!this.discardedWrite && errorCategory(err) === 'offline') {
         const candidates = this.uncertain.get(uid) ?? [];
@@ -518,26 +526,43 @@ export class TaskListController {
     if (result.etag) {
       this.server.set(uid, { url: result.url, etag: result.etag, task, ics });
     } else {
-      const obj = await this.store.getTodo(result.url);
-      const entry = obj && this.entryFrom(obj);
-      if (!entry || entry.task.uid !== uid || !sameFields(task, entry.task)) {
-        return this.applyConflict(uid, obj);
-      }
-      this.server.set(uid, entry);
+      this.acknowledged.set(uid, { url: result.url, task });
+      await this.readAcknowledged(uid);
+      return;
     }
     this.markWritten(uid);
   }
 
-  private async checkWrite(uid: string, url: string, creating: boolean, retry: boolean) {
+  // Keep the acknowledged payload across GET failures. Never reuse the pre-PUT ETag.
+  private async readAcknowledged(uid: string): Promise<boolean> {
+    const sent = this.acknowledged.get(uid)!;
+    const obj = await this.store.getTodo(sent.url);
+    const fresh = obj && this.entryFrom(obj);
+    this.acknowledged.delete(uid);
+    if (!fresh || fresh.task.uid !== uid || !sameFields(sent.task, fresh.task)) {
+      this.applyConflict(uid, obj);
+      return false;
+    }
+    this.server.set(uid, { ...fresh, task: sent.task });
+    this.markWritten(uid);
+    return true;
+  }
+
+  private async checkWrite(uid: string, url: string, creating: boolean, retry: boolean, vacancyRetries = 2) {
     const obj = await this.store.getTodo(url);
     if (this.discardedWrite) return;
+    if (creating && !obj) {
+      if (!this.snapshot.ui.tasks[uid]) return;
+      if (!vacancyRetries) throw new PreconditionFailedError(url);
+      return this.reconcile(uid, retry, vacancyRetries - 1);
+    }
     const fresh = obj && this.entryFrom(obj);
     if (creating && fresh && fresh.task.uid !== uid) {
       this.uncertain.delete(uid);
       if (!this.snapshot.ui.tasks[uid]) return;
       this.filenames.set(uid, defaultNewUid());
       if (!retry) throw new PreconditionFailedError(url);
-      return this.reconcile(uid, false);
+      return this.reconcile(uid, false, vacancyRetries);
     }
     if (!fresh && creating && !this.snapshot.ui.tasks[uid]) return;
     const sent = fresh && this.uncertain.get(uid)?.find(task => sameFields(task, fresh.task));

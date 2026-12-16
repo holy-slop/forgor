@@ -419,3 +419,62 @@ it('bounds repeated filename collisions and still drains unrelated edits', async
   await c.flush();
   expect(c.serverEntry(uid)?.task.title).toBe('Mine');
 });
+
+it('resolves an acknowledged update before saving the next rename', async () => {
+  const { store, c } = await setup();
+  store.returnEtags = false;
+  store.failNext = call => call === 'GET';
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'First' });
+  await c.flush();
+  expect(c.isDirty('milk')).toBe(true);
+  store.calls.length = 0;
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'Second' });
+  await c.flush();
+  expect(store.icsOf('milk')).toContain('SUMMARY:Second');
+  expect(store.calls).toEqual(['GET', 'PUT milk.ics', 'GET']);
+  expect(c.getSnapshot().notice).toBeUndefined();
+});
+
+it.each([false, true])('resolves an acknowledged create before delete (already gone %s)', async gone => {
+  const { store, c } = await setup();
+  store.returnEtags = false;
+  store.failNext = call => call === 'GET';
+  c.dispatch({ type: 'addAtEnd' });
+  const uid = c.getSnapshot().ui.editingUid!;
+  c.dispatch({ type: 'blurEdit', uid, title: 'Mine' });
+  await c.flush();
+  expect(store.icsOf(uid)).toContain('SUMMARY:Mine');
+  if (gone) store.objects.delete(LIST_URL + uid + '.ics');
+  store.calls.length = 0;
+  c.dispatch({ type: 'delete', uid });
+  await c.flush();
+  expect(store.icsOf(uid)).toBeUndefined();
+  expect(store.calls).toEqual(gone ? ['GET'] : ['GET', 'DELETE ' + uid + '.ics']);
+  if (gone) expect(c.getSnapshot().notice).toMatch(/deleted on the server/);
+  expect(c.getSnapshot().pending).toBe(0);
+});
+
+it.each([1, 3])('retains a draft through %i disappearing create collisions', async count => {
+  const { c, store } = await setup();
+  c.dispatch({ type: 'addAtEnd' });
+  const uid = c.getSnapshot().ui.editingUid!;
+  const url = LIST_URL + uid + '.ics';
+  let attempts = 0;
+  store.failWhen = call => {
+    if (call === 'PUT-new ' + uid && ++attempts <= count) store.seed(uid, createTodoIcs(task('other', 'Other', 1), NOW));
+    if (call === 'GET') store.objects.delete(url);
+    return false;
+  };
+  c.dispatch({ type: 'blurEdit', uid, title: 'Mine' });
+  await c.flush();
+  expect(c.getSnapshot().ui.tasks[uid]?.title).toBe('Mine');
+  expect(attempts).toBe(Math.min(count + 1, 3));
+  if (count === 3) {
+    await c.refresh();
+    expect(c.getSnapshot().error).toMatch(/could not save/i);
+    expect(c.isDirty(uid)).toBe(true);
+    await c.flush();
+  }
+  expect(store.icsOf(uid)).toContain('SUMMARY:Mine');
+  expect(c.getSnapshot().error).toBeUndefined();
+});
