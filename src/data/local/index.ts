@@ -75,13 +75,43 @@ export class LocalMeta {
   getSmartLists() { return this.read<SmartListDefinition[]>('smartLists', []); }
   setSmartLists(lists: SmartListDefinition[]) { return this.write('smartLists', lists); }
 
-  getSections(url: string) { return this.read<Section[]>(`sections:${url}`, []); }
-  setSections(url: string, sections: Section[]) { return this.write(`sections:${url}`, sections); }
+  // Legacy lists stored a section array and a separate membership key. The first
+  // write replaces the array with one snapshot, so a prune never needs rollback.
+  private async sectionState(url: string) {
+    type Snapshot = { sections: Section[]; membership: Record<string, string> };
+    const state = await this.read<Snapshot | Section[]>(`sections:${url}`, []);
+    if (!Array.isArray(state)) return state;
+    const membership = await this.read<Record<string, string>>(`membership:${url}`, {});
+    return { sections: state, membership };
+  }
+
+  // Both setters now read and replace the same key. Serialize them so neither
+  // can overwrite the other half of a concurrent update with an older snapshot.
+  private sectionWrites = Promise.resolve();
+  private updateSections<T>(update: () => Promise<T>) {
+    const result = this.sectionWrites.then(update);
+    this.sectionWrites = result.then(() => {}, () => {});
+    return result;
+  }
+
+  async getSections(url: string) { return (await this.sectionState(url)).sections; }
+  setSections(url: string, sections: Section[]) {
+    return this.updateSections(async () => {
+      const map = await this.getMembership(url);
+      const ids = new Set(sections.map(s => s.id));
+      const membership = Object.fromEntries(Object.entries(map).filter(([, id]) => ids.has(id)));
+      await this.write(`sections:${url}`, { sections, membership });
+      return membership;
+    });
+  }
 
   /** Task UID to section id. UIDs are unique only within a list. */
-  getMembership(url: string) { return this.read<Record<string, string>>(`membership:${url}`, {}); }
+  async getMembership(url: string) { return (await this.sectionState(url)).membership; }
   setMembership(url: string, membership: Record<string, string>) {
-    return this.write(`membership:${url}`, membership);
+    return this.updateSections(async () => {
+      const sections = await this.getSections(url);
+      await this.write(`sections:${url}`, { sections, membership });
+    });
   }
 
   getListPrefs(url: string) { return this.read<ListPrefs | null>(`list:${url}`, null); }

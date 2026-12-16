@@ -2,27 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { LocalMeta, Section, ListPrefs } from '../../data/local';
 import type { TaskListController } from '../../data/taskListController';
 
-export async function saveSections(
-  meta: LocalMeta,
-  url: string,
-  old: Section[],
-  items: Section[],
-  map: Record<string, string>,
-) {
-  const ids = new Set(items.map((item) => item.id));
-  const next = Object.fromEntries(Object.entries(map).filter(([, id]) => ids.has(id)));
-  await meta.setSections(url, items);
-  if (Object.keys(next).length !== Object.keys(map).length) {
-    try {
-      await meta.setMembership(url, next);
-    } catch (error) {
-      await meta.setSections(url, old);
-      throw error;
-    }
-  }
-  return next;
-}
-
 export function useListMeta(meta: LocalMeta, controller: TaskListController) {
   const url = controller.listUrl;
   const [sections, setSections] = useState<Section[]>([]);
@@ -33,6 +12,8 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
   const [attempt, retryLoad] = useState(0);
   const [saving, setSaving] = useState(false);
   const pending = useRef(Promise.resolve());
+  const savingSections = useRef(false);
+  const savedSections = useRef<Section[]>([]);
   const members = useRef<Record<string, string>>({});
   const enqueue = (write: () => Promise<void>) => {
     pending.current = pending.current
@@ -44,6 +25,7 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
     Promise.all([meta.getSections(url), meta.getMembership(url), meta.getListPrefs(url)])
       .then(([items, map, prefs]) => {
         if (!active) return;
+        savedSections.current = items;
         setSections(items);
         members.current = map;
         setMembership(map);
@@ -60,11 +42,6 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
       active = false;
     };
   }, [meta, url, controller, attempt]);
-  function changeMembers(map: Record<string, string>) {
-    members.current = map;
-    setMembership(map);
-    enqueue(() => meta.setMembership(url, map));
-  }
   return {
     sections,
     membership,
@@ -77,10 +54,10 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
       setError(undefined);
       retryLoad((n) => n + 1);
     },
-    async removeMoved(uid: string) {
+    async removeMoved(uids: string[]) {
       const map = { ...(await meta.getMembership(url)) };
-      if (Object.hasOwn(map, uid)) {
-        delete map[uid];
+      if (uids.some((uid) => Object.hasOwn(map, uid))) {
+        for (const uid of uids) delete map[uid];
         await meta.setMembership(url, map);
       }
       members.current = map;
@@ -104,24 +81,44 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
       enqueue(() => meta.setListPrefs(url, prefs));
     },
     save(items: Section[]) {
+      if (savingSections.current) return;
+      savingSections.current = true;
       setSaving(true);
       enqueue(async () => {
         try {
-          const map = await saveSections(meta, url, sections, items, members.current);
+          const map = await meta.setSections(url, items);
           members.current = map;
           setMembership(map);
+          savedSections.current = items;
           setSections(items);
         } finally {
+          savingSections.current = false;
           setSaving(false);
         }
       });
     },
     assign(uid: string, id?: string) {
-      if (members.current[uid] === id) return;
-      const map = { ...members.current };
-      if (id) map[uid] = id;
-      else delete map[uid];
-      changeMembers(map);
+      // Return can create a sibling while a section deletion is pending.
+      // Apply it to the committed snapshot, never to the pre-delete map.
+      const apply = () => {
+        if (members.current[uid] === id) return;
+        if (id && !savedSections.current.some((s) => s.id === id)) return;
+        const map = { ...members.current };
+        if (id) map[uid] = id;
+        else delete map[uid];
+        members.current = map;
+        setMembership(map);
+        return map;
+      };
+      if (savingSections.current) {
+        enqueue(async () => {
+          const map = apply();
+          if (map) await meta.setMembership(url, map);
+        });
+      } else {
+        const map = apply();
+        if (map) enqueue(() => meta.setMembership(url, map));
+      }
     },
   };
 }
