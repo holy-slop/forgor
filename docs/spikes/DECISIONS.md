@@ -310,7 +310,7 @@ Each item is a user finding and what was done about it.
 - **Home screen:**
   - the section headings are "My Lists" and "My Decks", in primary colour, title2 bold;
   - the list icons are 25% larger (25 pt), and the rows grow with them.
-- **Deck card descriptions show up to 12 lines** instead of one. (superseded in v1: 12 lines on rows, full description in details)
+- **Deck card descriptions show up to 12 lines** instead of one. (superseded in v1: two lines on rows, full description in details)
 - **No autocapitalisation** in task titles (`textInputAutocapitalization('never')`). An earlier
   first-letter capitalisation was removed.
 - **Editing keeps the keyboard up between rows.**
@@ -420,7 +420,9 @@ The product scope records the user's choices. The remaining sections explain the
 - Lock both lists, preflight collisions and MOVE parent first with `Overwrite: F` so identity and links survive without overwriting a destination task.
 - Reconcile both snapshots on partial transfer and credit destination UIDs before cleanup so retry resumes remaining work without pretending MOVE is atomic.
 - **Parked** — Only title edits survive the rare missing GET race after an untagged PUT. Corrupt move records stop transfer before any request to avoid guessing.
-- **Known gap** — A 401 can remount the session and lose drafts or unsynced edits. Recovery awaits the follow-up to smart-screen integration.
+- W8F limits recovery to proof of our own uncertain write. After 412, only a matching UID and parsed payload allow pending edits to continue on a fresh base. Otherwise the server wins with a notice. A general three-way merge could overwrite someone else's edit.
+- F3 treats HTTP and OCS 401 as expiry. Never replay a captured request body. Same-account renewal keeps the mounted UI and lets controllers resume from current state, including fresh Deck reads. Confirmed discard stops sends immediately.
+- Keep unsaved work visible even when access changes. Count blocked edits, offer Discard for unavailable lists and Copy for stranded comments. Drafts remain in memory only.
 
 ### Deck
 
@@ -432,7 +434,8 @@ The product scope records the user's choices. The remaining sections explain the
 - Re-read after moves and label changes because reorder responses are incomplete, done columns can change completion and repeated assignment duplicates labels.
 - Send UTC because Deck drops offsets. **Known gap** — Local 23:59 represents date-only, so that exact time is ambiguous and travel can reveal a time.
 - Regroup upcoming cards locally and apply the same assignment filter on fallback because server day boundaries can differ from the phone's.
-- Fetch comments newest first, display oldest first and check author and prior IDs before retrying a POST so an ambiguous response need not create a duplicate.
+- Keep strict FIFO per board so a move precedes a later column deletion. Refresh after an edit or completion 404, retry once if still listed, then drop only that operation with a notice so later writes can proceed.
+- Display comments oldest first. Never auto-resend a failed POST. Keep the draft and warn on a new matching own comment after a transport failure. Timestamps cannot prove authorship or delivery.
 
 ### Local storage
 
@@ -449,11 +452,12 @@ The product scope records the user's choices. The remaining sections explain the
 - Use SwiftUI NavigationStack in Root with shared controllers so Home, smart results and details edit the same objects without Expo Router.
 - Share the floating plus, list colour, scrolling heading, compact rows and hidden separators across screens to follow the phone-tested layout.
 - Keep autocapitalisation off and retain the old field through focus handoff so Return and empty Backspace work without keyboard flicker.
+- P10 uses the last known title before Return, +, Backspace, switching rows or timeout retires a draft. Check the JS mirror, captured text, last blur and available native text. Commit nonblank text even during pending focus, discard only blanks and fall back to JS if the native read fails. A late blur can finish the rename.
 - Reserve long press for manual drag and keep Indent and Outdent on swipes because a context menu consumes the drag gesture.
 - Remember a newly created calendar through icon retries to avoid creating a duplicate after a partial save.
 - Reorder groups locally and lists within siblings using calendar order so moving a group avoids rewriting every list.
 - Stage details until Done or a subtask hop so Cancel discards only the current draft. Clearing Due also clears Repeat to avoid hidden rules.
-- Remove date phrases only on chip acceptance and reject yearless numeric dates and bare clocks because false matches remove title text.
+- Remove date phrases only on chip acceptance and reject any match containing a yearless numeric date (`3/4`, `3.4`) or bare clock (`14:30`) because false matches remove title text. Keep word dates and explicit cues such as “tomorrow 5pm” and “at 14:30”.
 - Drag only within manual sections and hold a new row beside its anchor during editing so sorting cannot move the active field.
 - Select visible rows, operate on subtree roots for complete, move and delete, and apply dates and tags individually to avoid duplicate work.
 - Clear only eligible completed tasks, reparent survivors first and skip read-only lists so clearing a parent never silently removes open children.
@@ -468,7 +472,7 @@ The product scope records the user's choices. The remaining sections explain the
 ### Rich text
 
 - Use TipTap v3 in an Expo DOM component hosted by RNHostView because Deck stores Markdown and Expo Go supports the web editor.
-- Keep board previews plain and limited to 12 lines and show the full formatted description in details so long content stays accessible.
+- Keep board previews plain and limited to two lines in both board views (superseding the 12-line cap) and show the full formatted description in details so long content stays accessible.
 - Pin TipTap and marked together and test headless round trips because unsupported syntax can silently change. Offer Markdown source automatically on risky input.
 - Push a full-screen editor, freeze the initial document and save only real edits so viewing alone never reformats Markdown.
 - Flush before exit and retain failed saves for Resume Draft because the DOM bridge can deliver changes after a navigation action.
@@ -487,3 +491,5 @@ The product scope records the user's choices. The remaining sections explain the
 - Use cross-review, combine scoped rechecks with merge and bundle small CI changes with cleanup to spend review time on behavioural risks.
 - Validate research through live probes and consuming implementations, split final review at the finished data layer and consolidate report decisions once to avoid duplicate reviews and edit conflicts.
 - Prioritize stuck locks and lost edits over rare reporting discrepancies so bounded fix rounds leave explicit, reviewable gaps.
+
+- Split correctness review at `2fc11e5`. W8a covered the finished data layer and the final pass covers subsequent diffs. W8b assessed maintainability separately. Land small cleanups and timezone tests now and defer larger changes to the [refactor backlog](../../HANDOFF.md#refactor-backlog) to avoid disrupting tested flows.

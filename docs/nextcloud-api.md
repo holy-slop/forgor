@@ -865,6 +865,22 @@ Forgor preserves the original notes until edited. The codec drops `X-ALT-DESC` o
 - Represent date-only Deck dues as local 23:59 converted to UTC (E.5). Rebuild local day groups from upcoming cards (A.7).
 - Scope write tests to "Spike Test" resources. Permanently delete temporary calendars and reuse the test board (E.9).
 
+### Client recovery policy
+
+These are Forgor decisions. The server provides no guarantee that a request whose response was lost failed.
+
+**CalDAV** — Keep the original edit base across refreshes and record uncertain PUT payloads per UID. After a 412, GET the resource. Only a matching UID and parsed fields from a recorded candidate justify applying newer edits against the returned ETag. For other same-UID conflicts take the server version with a notice. After a successful PUT without an ETag, keep the URL and payload through failed GETs and verify both identity and contents before writing or deleting again.
+
+For a create collision with a different UID, choose a fresh filename. A vacant GET after a create 412 with an uncertain payload counts as deletion elsewhere. Remove the local item with a notice. Without an uncertain payload, retry the conditional create at the vacant URL twice, then keep the draft dirty and show a save error.
+
+**Deck** — Drain each board queue in strict FIFO order, including moves before later column deletes. On edit or completion 404 refresh the board. If absent, drop the edit with a deletion notice. If still listed, retry once. A second 404 drops just that operation with a named notice. Keep the description draft available.
+
+**Comments** — Never auto-resend a failed POST. Keep the draft. Report HTTP rejection directly. After transport failure re-list once and warn “This comment may already be posted” for a previously unseen ID with identical text and confirmed own authorship, regardless of timestamp. Explicit Send can duplicate a late commit.
+
+**Session** — HTTP or OCS 401 expires the session. The transport never replays requests. Same-account renewal preserves pending work and resumes controllers from current state, including GET before full card PUT. Keep removed or read-only lists with dirty changes visible in pending counts with a notice and Discard. Offer Copy for unsent text on unavailable cards. Confirming discard blocks further sends immediately.
+
+The [v1 decisions](spikes/DECISIONS.md#v1-2026-12) cover input handling and review scope. Date suggestions require acceptance and inline drafts use the last known text. The two-line board preview leaves the full Markdown intact.
+
 ## Part E. Results of the write checks (R4)
 
 **How Forgor uses this** — Treat these write results as stronger evidence than source inferences for the tested versions.
