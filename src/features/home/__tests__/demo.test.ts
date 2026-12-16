@@ -29,7 +29,7 @@ test('demo Home combines both stores and preserves a group through drag and refr
   store.dispose();
 });
 
-test('ordered demo calendars precede unordered samples in creation order', async () => {
+test('demo Home appends new calendars in creation order and keeps the Today default', async () => {
   const now = new Date();
   const lists = new MemoryListCollections(DEMO_LISTS);
   const todos = createDemoStore(now);
@@ -37,18 +37,20 @@ test('ordered demo calendars precede unordered samples in creation order', async
   await store.refresh();
   const rows = () => buildHome(store.getSnapshot(), [], [], now).rows.map(r => r.key);
   const samples = rows();
-  const expected: string[] = [];
+  const first = defaultList(store.getSnapshot().lists);
+  const expected = [...samples];
+  expect(DEMO_LISTS.map(list => list.order)).toEqual([0, 0, 0, 0]);
   for (const displayName of ['Z', 'A']) {
     const { url, order } = await lists.createList({ displayName });
-    expect(order).toBe(expected.length + 1);
+    expect(order).toBe(expected.length - samples.length + 1);
     todos.addList(url);
     expected.push('list:' + url);
   }
   await store.refresh({ full: true });
-  expected.push(...samples);
+
   expect(rows()).toEqual(expected);
   const account = store.getSnapshot().lists;
   expect(account.map(l => 'list:' + l.url)).toEqual(expected);
-  expect(defaultList(account)).toBe(expected[0].slice(5));
+  expect(defaultList(account)).toBe(first);
   store.dispose();
 });

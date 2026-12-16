@@ -4,6 +4,7 @@ import type { TaskListInfo } from '../caldav';
 /** First list keeps the smoke test hierarchy. */
 export const DEMO_LIST: TaskListInfo = {
   readOnly: false,
+  order: 0,
   url: 'memory://demo/tasks/',
   displayName: 'Reminders',
   color: '#007AFF',

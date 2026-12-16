@@ -327,8 +327,9 @@ test('All exposes Show Completed as a toggle reflecting the current state', asyn
   expect(find('smart-show').props.isOn).toBe(true);
 });
 
-test('Today + saves in Probe after creating and refreshing a demo calendar', async () => {
+test('Today + still saves in the first list after creating and refreshing a demo calendar', async () => {
   const { screen, lists, todos } = await setup(false, undefined, true);
+  const first = store.getSnapshot().lists[0].url;
   const probe = await lists.createList({ displayName: 'Probe' });
   todos.addList(probe.url);
   await store.refresh({ full: true });
@@ -337,7 +338,7 @@ test('Today + saves in Probe after creating and refreshing a demo calendar', asy
   const { uid, drafts } = field();
   drafts.set(uid, 'Check default');
   await reload();
-  expect(store.task(probe.url, uid)?.title).toBe('Check default');
+  expect(store.task(first, uid)?.title).toBe('Check default');
 });
 
 test('All keeps the completed parent until its last child finishes lingering', async () => {
