@@ -11,7 +11,7 @@ import type { DropMode, FlattenOptions, Task, TaskMap, VisibleRow } from './type
  * Pre-order walk of the visible tree. Builds a parent -> children index once (O(n log n)).
  * Tasks in a parent cycle are unreachable from the root and therefore omitted.
  */
-export function flattenVisible(tasks: TaskMap, options: FlattenOptions): VisibleRow[] {
+export function flattenVisible(tasks: TaskMap, options: FlattenOptions, compare = compareSiblings): VisibleRow[] {
   const { collapsed, showCompleted, keepVisible } = options;
   const kids = new Map<string | undefined, Task[]>();
   for (const uid in tasks) {
@@ -21,7 +21,7 @@ export function flattenVisible(tasks: TaskMap, options: FlattenOptions): Visible
     if (list) list.push(t);
     else kids.set(parent, [t]);
   }
-  for (const list of kids.values()) list.sort(compareSiblings);
+  for (const list of kids.values()) list.sort(compare);
 
   const isVisible = (t: Task) => showCompleted || !t.completed || (keepVisible?.has(t.uid) ?? false);
 
