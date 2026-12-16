@@ -652,3 +652,64 @@ describe('TaskListController: retry without a read (FX6 smart refresh)', () => {
     expect(c.getSnapshot().pending).toBe(0);
   });
 });
+
+describe('TaskListController: staged recovery titles (FX6 fix round 2)', () => {
+  it('C1: a late 412 readback for the uid never replaces the staged title', async () => {
+    const { store, c } = await setup(t('m'));
+    store.tamper(LIST_URL + 'm.ics', (ics) => ics.replace('SUMMARY:m', 'SUMMARY:web')); // 412 on PUT
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const getTodo = store.getTodo.bind(store);
+    store.getTodo = async (url: string) => {
+      await held;
+      return getTodo(url);
+    };
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Older edit' });
+    const flushing = c.flush();
+    await new Promise((resolve) => setTimeout(resolve, 0)); // the PUT got 412; its GET is waiting
+    expect(store.calls).toEqual(['PUT m.ics']);
+    c.watchInput(() => ({ m: 'Typed later' }));
+    c.setReadOnly(true, { preservePending: true }); // the list left the inventory
+    c.stageInput();
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('Typed later');
+    release();
+    await flushing;
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('Typed later');
+    expect(c.getSnapshot().pending).toBe(1);
+    await c.refresh(); // any later server answer
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('Typed later');
+    expect(c.getSnapshot().pending).toBe(1);
+    expect(store.calls.filter((call) => call.startsWith('PUT'))).toEqual(['PUT m.ics']);
+    c.discardPending(); // Discard ends it
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('web');
+    expect(c.getSnapshot().pending).toBe(0);
+  });
+
+  it('a staged title becomes an ordinary edit when the list is writable again', async () => {
+    const { store, c } = await setup(t('m'));
+    c.watchInput(() => ({ m: 'Typed' }));
+    c.setReadOnly(true, { preservePending: true });
+    c.stageInput();
+    c.setReadOnly(false);
+    await c.flush();
+    expect(store.icsOf('m')).toContain('SUMMARY:Typed');
+    expect(c.getSnapshot().pending).toBe(0);
+  });
+
+  it('I2: discardBlankDraft drops a blank never-written draft locally, keeping older work', async () => {
+    const { store, c } = await setup(t('m'));
+    store.failWhen = refusedPut('m');
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Refused' });
+    await c.flush();
+    c.dispatch({ type: 'addAtEnd' });
+    const draft = c.getSnapshot().ui.draftUid!;
+    c.setReadOnly(true, { preservePending: true });
+    store.calls.length = 0;
+    expect(c.discardBlankDraft()).toBe(true);
+    expect(c.getSnapshot().ui.tasks[draft]).toBeUndefined();
+    expect(c.getSnapshot().ui.draftUid).toBeUndefined();
+    await c.flush(); // a worker pass that had picked up the blank draft ends without a request
+    expect(c.getSnapshot().pending).toBe(1);
+    expect(store.calls).toEqual([]);
+  });
+});

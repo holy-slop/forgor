@@ -134,3 +134,38 @@ test.each([false, true])('C1: a title typed but not committed survives removal a
   await act(async () => root.unmount());
   store.dispose();
 });
+
+test.each(['blank', 'typed'])('I2: a never-mounted %s draft at removal is discarded or staged, never sent', async (kind) => {
+  jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'setImmediate', 'nextTick'] });
+  try {
+    const { todos, store, controller, root, get, remove } = await setup({ pending: true }); // older work
+    await act(async () => get('Add').onPress());
+    const draft = controller.getSnapshot().ui.draftUid!;
+    expect(draft).toBeDefined();
+    if (kind === 'typed') {
+      // Its row mounted and was typed into, then scrolled away (JS mirror only).
+      const field = { blur: async () => {}, current: () => 'Typed draft' };
+      await act(async () => {
+        get('Row').actions.registerField(draft, field);
+        get('Row').actions.focusTitle(draft);
+      });
+    }
+    await act(async () => { jest.advanceTimersByTime(5000); });
+    todos.calls.length = 0;
+    await remove();
+    const tasks = controller.getSnapshot().ui.tasks;
+    if (kind === 'blank') {
+      expect(tasks[draft]).toBeUndefined();
+      expect(get('unavailable-pending').children).toBe("1 change to this list can't be saved.");
+    } else {
+      expect(tasks[draft]?.title).toBe('Typed draft');
+      expect(get('unavailable-pending').children).toBe("2 changes to this list can't be saved.");
+    }
+    await act(async () => root.unmount()); // leaving the unavailable screen
+    expect(controller.getSnapshot().ui.draftUid).toBeUndefined();
+    expect(todos.calls.filter((c) => c !== 'REPORT')).toEqual([]);
+    store.dispose();
+  } finally {
+    jest.useRealTimers();
+  }
+});

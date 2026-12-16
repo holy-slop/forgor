@@ -210,6 +210,7 @@ export class TaskListController {
   getSnapshot = (): ControllerSnapshot => this.snapshot;
 
   private set(patch: Partial<ControllerSnapshot>) {
+    patch = this.keepStaged(patch);
     const writing = this.writing !== undefined && !this.discardedWrite && !this.dirty.has(this.writing);
     const refused = this.refusedList();
     // Nothing is sent while the list is read-only: all of it waits on the user (Discard).
@@ -418,6 +419,41 @@ export class TaskListController {
   }
 
   private readonly inputs = new Set<() => Readonly<Record<string, string>>>();
+  /**
+   * Titles staged for recovery (uid -> the task as staged). No server answer replaces them: a
+   * late readback or write completion may change the server copy, never this text. They end
+   * with Discard (`discardPending`) or become ordinary edits when the list is writable again.
+   */
+  private readonly staged = new Map<string, Task>();
+
+  /** Re-applies staged titles over any change to the tasks, and keeps them pending. */
+  private keepStaged(patch: Partial<ControllerSnapshot>): Partial<ControllerSnapshot> {
+    if (!this.staged.size) return patch;
+    const ui = patch.ui ?? this.snapshot.ui;
+    let tasks = ui.tasks;
+    for (const [uid, task] of this.staged) {
+      this.dirty.add(uid);
+      const current = tasks[uid];
+      if (current?.title === task.title) continue;
+      // Deleted on the server meanwhile: the local copy comes back with the staged text.
+      tasks = { ...tasks, [uid]: current ? { ...current, title: task.title } : task };
+    }
+    return tasks === ui.tasks ? patch : { ...patch, ui: { ...ui, tasks } };
+  }
+
+  /**
+   * Drops the blank draft locally (P10) when it was never written: the list is leaving, so the
+   * screen's own cleanup can't remove it. Its subtasks move up. Returns whether one was dropped.
+   */
+  discardBlankDraft(): boolean {
+    const { draftUid, tasks } = this.snapshot.ui;
+    if (!draftUid || !tasks[draftUid] || tasks[draftUid].title.trim() || this.server.has(draftUid)) return false;
+    const ui = reducer(this.snapshot.ui, { type: 'stopEditing' });
+    for (const uid of Object.keys(ui.tasks)) if (ui.tasks[uid] !== tasks[uid]) this.touch(uid);
+    this.dirty.delete(draftUid);
+    this.set({ ui });
+    return true;
+  }
 
   /**
    * A screen's typed but uncommitted titles (uid -> text), e.g. an inline editor's buffer. Read
@@ -445,6 +481,7 @@ export class TaskListController {
         if (!task || !title.trim() || title === task.title) continue;
         ui = reducer(ui, { type: 'rename', uid, title });
         this.touch(uid);
+        this.staged.set(uid, ui.tasks[uid]);
         staged++;
       }
     }
@@ -456,12 +493,14 @@ export class TaskListController {
   setReadOnly(readOnly: boolean, { preservePending = false } = {}): void {
     if (readOnly === this.readOnly) return;
     this.readOnly = readOnly;
+    if (!readOnly) this.staged.clear(); // writable again: staged titles are ordinary edits now
     if (!readOnly || preservePending) return this.set({ readOnly });
     this.discardPending();
   }
 
   discardPending() {
     if (!this.readOnly) return;
+    this.staged.clear();
 
     const tasks: Record<string, Task> = {};
     for (const [uid, entry] of this.server) tasks[uid] = entry.task;

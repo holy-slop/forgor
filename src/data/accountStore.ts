@@ -350,6 +350,8 @@ export class AccountStore {
         // the unsaved work (C1) instead of being lost with the screen.
         e.controller.setReadOnly(true, { preservePending: true });
         e.controller.stageInput();
+        // P10: a draft nobody typed into goes (typed ones were just staged).
+        e.controller.discardBlankDraft();
       }
       if ((!info || info.readOnly) && e.controller.getSnapshot().pending) {
         e.blockedName = info?.displayName ?? previous.get(url) ?? e.blockedName ?? 'List';
