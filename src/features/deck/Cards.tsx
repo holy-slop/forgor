@@ -72,7 +72,7 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
               {commentsCount > 0 ? <Text modifiers={[secondaryText]}>{String(commentsCount)}</Text> : null}
             </HStack>
           ) : null}
-          {description ? <Text modifiers={[font({ size: 15 }), secondaryText, lineLimit(2)]}>
+          {description ? <Text modifiers={[font({ textStyle: 'subheadline' }), secondaryText, lineLimit(2)]}>
             {description}
           </Text> : null}
         </VStack>
