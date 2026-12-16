@@ -297,3 +297,19 @@ test.each(['Today', 'Scheduled'])('%s marks overdue Deck captions red', async ro
   expect(caption('2001-01-01').props.modifiers).toContain('red');
   if (route === 'Scheduled') expect(caption('2099-01-01').props.modifiers).toContain('secondary');
 });
+
+test('mounted Scheduled caption turns red at the due second', async () => {
+  jest.useFakeTimers({ now: new Date(2026, 11, 16, 13) });
+  const due = new Date(Date.now() + 10000).toISOString();
+  const { screen } = await setup(false, {
+    listDueItems: async () => [{
+      kind: 'deckCard', boardId: 1, boardTitle: 'Launch', stackId: 1, cardId: 1, title: 'Card', due, done: null,
+    }],
+  });
+  await screen('Scheduled');
+  const color = () => view.container.queryAll(i => i.props.children === 'Deck · Launch · ' + due)[0].props.modifiers;
+  await act(async () => { jest.advanceTimersByTime(9999); });
+  expect(color()).toContain('secondary');
+  await act(async () => { jest.advanceTimersByTime(1); });
+  expect(color()).toContain('red');
+});

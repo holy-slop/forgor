@@ -12,7 +12,7 @@ const mockFields = jest.fn();
 let mockBack: () => void;
 const mockText = jest.fn();
 const mockField = jest.fn();
-const mockBlur = jest.fn();
+const mockBlur = jest.fn(async () => {});
 let mockDirty: (dirty: boolean) => void;
 
 jest.mock('../../../ui/theme', () => ({ rowChrome: () => [] }));
@@ -167,4 +167,25 @@ test('Send releases composer focus before the discussion refreshes', async () =>
   expect(mockBlur.mock.invocationCallOrder[0]).toBeLessThan(send.mock.invocationCallOrder[0]);
   expect(mockField.mock.calls.at(-1)![0].autoFocus).toBe(false);
   await act(async () => root.unmount());
+});
+
+test.each([true, false])('rejected blur leaves draft handling to send result %s', async success => {
+  const root = createRoot();
+  const send = jest.fn(async () => success);
+  const draft = jest.fn();
+  const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  mockBlur.mockRejectedValueOnce(new Error('view gone'));
+  try {
+    await act(async () => root.render(<CommentField initial="hello" onDraft={draft} discussion={{
+      comments: [], busy: false, failed: false, reload: jest.fn(), send,
+    }} />));
+    await press('send-comment');
+    expect(send).toHaveBeenCalledWith({ kind: 'add', message: 'hello' });
+    expect(mockField.mock.calls.at(-1)![0].text.value).toBe(success ? '' : 'hello');
+    expect(draft).toHaveBeenCalledTimes(success ? 1 : 0);
+    expect(warning).toHaveBeenCalled();
+  } finally {
+    warning.mockRestore();
+    await act(async () => root.unmount());
+  }
 });

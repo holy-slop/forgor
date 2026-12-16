@@ -3,13 +3,13 @@ import {
   accessibilityLabel, background, buttonStyle, clipShape, font, foregroundStyle, frame, lineLimit,
   listStyle, padding, refreshable, tint,
 } from '@expo/ui/swift-ui/modifiers';
-import { memo, useEffect, useState } from 'react';
-import { AppState } from 'react-native';
+import { memo } from 'react';
+import { useDue } from './useDue';
 
 import type { DeckBoardController, DeckCard, DeckLabel, DeckStack } from '../../data/deck';
 import { rowChrome, secondaryText } from '../../ui/theme';
 import { CompletionCircle } from '../tasks/TaskRowControls';
-import { badgeBackground, badgeInk, dropIndex, dueBoundary, dueChip } from './board';
+import { badgeBackground, badgeInk, dropIndex } from './board';
 import { CardEntry } from './CardEntry';
 import { shortPreview } from './preview';
 
@@ -34,33 +34,6 @@ interface RowProps {
   card: DeckCard;
   actions: Actions;
   columns: boolean;
-}
-
-// A recycled row may acquire a different due date. Schedule only its next transition.
-function useDue(due: string | null, done: boolean) {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (!due || done) return;
-    let timer: ReturnType<typeof setTimeout>;
-    function schedule(value: string) {
-      const wait = dueBoundary(value) - Date.now();
-      if (wait > 0) timer = setTimeout(update, Math.min(wait, 2_147_483_647));
-    }
-    function update() {
-      clearTimeout(timer);
-      tick(n => n + 1);
-      if (due) schedule(due);
-    }
-    schedule(due);
-    const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') update();
-    });
-    return () => {
-      subscription.remove();
-      clearTimeout(timer);
-    };
-  }, [due, done]);
-  return due && dueChip(due, done, new Date());
 }
 
 const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {

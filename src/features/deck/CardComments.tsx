@@ -58,7 +58,9 @@ export function CommentField({ discussion, editing, close, initial = '', onDraft
   async function submit() {
     const message = text.value.trim();
     if (!message) return;
-    void field.current?.blur();
+    void field.current?.blur().catch(() => {
+      if (__DEV__) console.warn('Could not dismiss comment keyboard');
+    });
     if (editing) {
       if (message === editing.message || await discussion.send({ kind: 'edit', id: editing.id, message })) close?.();
     } else if (await discussion.send({ kind: 'add', message })) {

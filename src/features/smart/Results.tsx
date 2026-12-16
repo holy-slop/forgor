@@ -1,7 +1,7 @@
 import { Alert, Button, HStack, Image, Spacer, Text, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, font, foregroundStyle } from '@expo/ui/swift-ui/modifiers';
 import { Fragment, useState } from 'react';
-import { isOverdue } from '../../model/due';
+import { useDue } from '../deck/useDue';
 import { descendantsOf, indentTargets } from '../../model';
 import type { DueItem } from '../../data/dueItems';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
@@ -90,7 +90,7 @@ export function useResultDelete(store: HomeServices['store']) {
 export type CardAction = (card: DueItem, done: boolean) => void;
 
 function CardRow({ card, action }: { card: DueItem; action: CardAction }) {
-  const overdue = !card.done && isOverdue(card.due, new Date());
+  const overdue = useDue(card.due, !!card.done)?.overdue;
   const caption = 'Deck · ' + card.boardTitle + ' · ' + formatDue(card.due);
   return (
     <HStack spacing={12} modifiers={rowChrome(10)}>
