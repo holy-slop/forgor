@@ -71,7 +71,7 @@ export function TaskListScreen({
   const moveOwner = useRef(false);
   const [moving, setMoving] = useState(false);
   const latest = useRef({ state, rows: [] as VisibleRow[] });
-  const { drafts, retiringUid, editing } = useKeyboardHandoff(controller, latest);
+  const { drafts, retiringUid, retiring, editing } = useKeyboardHandoff(controller, latest);
   const draft = activePosition(position, state.editingUid, retiringUid);
   // A later edit of a saved reminder must use the current sort.
   if (position && !draft) setPosition(undefined);
@@ -84,14 +84,14 @@ export function TaskListScreen({
   const groups = useMemo(
     () =>
       groupsFor(
-        state.tasks,
+        retiring && !state.tasks[retiring.uid] ? { ...state.tasks, [retiring.uid]: retiring } : state.tasks,
         { collapsed: state.collapsed, showCompleted: state.showCompleted, keepVisible: lingering },
         sort,
         sections,
         membership,
         draft,
       ),
-    [state.tasks, state.collapsed, state.showCompleted, lingering, sort, sections, membership, draft],
+    [retiring, state.tasks, state.collapsed, state.showCompleted, lingering, sort, sections, membership, draft],
   );
   const { rows, targets } = useMemo(() => visibleList(groups, local.ready), [groups, local.ready]);
   useLayoutEffect(() => {

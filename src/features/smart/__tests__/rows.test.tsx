@@ -133,3 +133,28 @@ test('Scheduled gives a reused draft a fresh deadline in another date section', 
     jest.useRealTimers();
   }
 });
+
+test('Scheduled retains the Backspaced editor through + until the handoff expires', async () => {
+  jest.useFakeTimers();
+  try {
+    const { editor, root, store, url, add } = await setup();
+    const first = editor();
+    await act(async () => first.actions.submitTitle(first.uid, 'First'));
+    const outgoing = editor();
+    await act(async () => outgoing.actions.focusTitle(outgoing.uid));
+    await act(async () => outgoing.actions.backspaceEmpty(outgoing.uid));
+    await act(async () => add('2026-12-20'));
+    const next = store.controllerFor(url).getSnapshot().ui.draftUid!;
+    expect(next).toBeDefined();
+    expect(next).not.toBe(outgoing.uid);
+    expect(store.task(url, outgoing.uid)).toBeUndefined();
+    await act(async () => { jest.advanceTimersByTime(799); });
+    expect(editor().uid).toBe(outgoing.uid);
+    await act(async () => { jest.advanceTimersByTime(2); });
+    expect(() => editor()).toThrow('Missing active editor');
+    await act(async () => root.unmount());
+    store.dispose();
+  } finally {
+    jest.useRealTimers();
+  }
+});

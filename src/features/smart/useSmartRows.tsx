@@ -70,7 +70,12 @@ export function useSmartRows(store: AccountStore, source: Section[]) {
       store.controllerFor(url).getSnapshot().ui.editingUid === item.task.uid
     );
   });
-  const groups = pinRows(source, active, (url, uid) => store.task(url, uid)).map((g) => ({ ...g }));
+  const groups = pinRows(source, active, (url, uid) => {
+    const task = store.task(url, uid);
+    if (task || sessions.get(url)?.retiring !== uid) return task;
+    // Backspace → + removes the draft before its editor can resign focus.
+    return active.find(p => p.item.listUrl === url && p.item.task.uid === uid)?.item.task;
+  }).map((g) => ({ ...g }));
   const rows = new Map<string, VisibleRow[]>();
   const visible = new Map<string, VisibleRow>();
   for (const g of groups) {

@@ -220,6 +220,8 @@ test('+ finishes Backspace before delayed predecessor focus', async () => {
   const actions = get('Row').actions;
   await act(async () => actions.submitTitle('a', 'A'));
   const removed = controller.getSnapshot().ui.editingUid!;
+  const outgoing = () => root.container.queryAll(i => i.type === 'Row' && i.props.row.uid === removed)[0];
+  const original = outgoing();
   await act(async () => {
     actions.focusTitle(removed);
     actions.backspaceEmpty(removed);
@@ -231,10 +233,11 @@ test('+ finishes Backspace before delayed predecessor focus', async () => {
   expect(controller.getSnapshot().ui.editingUid).toBe(next);
   expect(next).not.toBe(removed);
   expect(controller.getSnapshot().ui.tasks[removed]).toBeUndefined();
-  await act(async () => {
-    actions.focusTitle(next);
-    actions.blurTitle(next, 'New input');
-  });
+  expect(outgoing() === original).toBe(true);
+  expect(outgoing().props.isEditing).toBe(true);
+  await act(async () => actions.focusTitle(next));
+  expect(outgoing()).toBeUndefined();
+  await act(async () => actions.blurTitle(next, 'New input'));
   expect(controller.getSnapshot().ui.tasks[next].title).toBe('New input');
   await act(async () => root.unmount());
 });
@@ -290,4 +293,78 @@ test('a missing outgoing blur gets the full deadline after switching rows', asyn
   } finally {
     jest.useRealTimers();
   }
+});
+
+test.each(['unreadable', 'detached'])('Return preserves the %s outgoing draft', async mode => {
+  const { get, controller, root, release } = await setup();
+  release();
+  const actions = get('Row').actions;
+  await act(async () => actions.submitTitle('a', 'A'));
+  const other = controller.getSnapshot().ui.editingUid!;
+  await act(async () => actions.submitTitle(other, 'Other'));
+  const uid = controller.getSnapshot().ui.editingUid!;
+  const field = { blur: async () => {}, current: () => mode === 'detached' ? 'Typed' : undefined };
+  await act(async () => {
+    actions.registerField(uid, field);
+    actions.focusTitle(uid);
+    actions.drafts.set(uid, 'Typed');
+    actions.startEditing(other);
+  });
+  const destination = mode === 'detached' ? 'a' : other;
+  if (mode === 'detached') {
+    await act(async () => actions.startEditing(destination));
+    await act(async () => actions.registerField(uid, null, field));
+  }
+  await act(async () => actions.focusTitle(destination));
+  await act(async () => actions.submitTitle(destination, 'Destination'));
+  expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe('Typed');
+  expect(controller.getSnapshot().ui.draftUid).toBeDefined();
+  expect(controller.getSnapshot().ui.draftUid).not.toBe(uid);
+  await act(async () => root.unmount());
+});
+
+test.each(['', 'Typed'])('deadline uses mirror "%s" when read and blur are missing', async title => {
+  jest.useFakeTimers();
+  try {
+    const { get, controller, root, release } = await setup();
+    release();
+    await act(async () => get('Add').onPress());
+    const uid = controller.getSnapshot().ui.editingUid!;
+    const actions = get('Row').actions;
+    await act(async () => actions.registerField(uid, { blur: async () => {} }));
+    actions.drafts.set(uid, title);
+    await act(async () => { jest.advanceTimersByTime(801); });
+    expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe(title || undefined);
+    expect(controller.getSnapshot().ui.draftUid).toBeUndefined();
+    await act(async () => root.unmount());
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('+ preserves the JS title when the native field reports blank', async () => {
+  const { get, controller, root, release } = await setup();
+  release();
+  await act(async () => get('Add').onPress());
+  const uid = controller.getSnapshot().ui.editingUid!;
+  const actions = get('Row').actions;
+  await act(async () => actions.registerField(uid, { blur: async () => {}, current: () => ' ' }));
+  actions.drafts.set(uid, 'Typed');
+  await act(async () => get('Add').onPress());
+  expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe('Typed');
+  expect(controller.getSnapshot().ui.draftUid).not.toBe(uid);
+  await act(async () => root.unmount());
+});
+
+test('Return captures a late draft change before destination focus', async () => {
+  const { get, controller, root, release } = await setup();
+  release();
+  await act(async () => get('Add').onPress());
+  const uid = controller.getSnapshot().ui.draftUid!;
+  const actions = get('Row').actions;
+  await act(async () => actions.startEditing('a'));
+  actions.drafts.set(uid, 'Last change');
+  await act(async () => actions.submitTitle('a', 'Destination'));
+  expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe('Last change');
+  await act(async () => root.unmount());
 });
