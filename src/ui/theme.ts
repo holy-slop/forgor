@@ -1,4 +1,6 @@
 import {
+  contentShape,
+  shapes,
   foregroundStyle,
   listRowInsets,
   listRowSeparator,
@@ -28,4 +30,9 @@ export function rowChrome(vertical: number) {
     listRowSeparatorTint('clear'),
     listRowInsets({ top: vertical, bottom: vertical, leading: ROW_SIDE_INSET, trailing: ROW_SIDE_INSET }),
   ];
+}
+
+/** Apply after sizing the label so spacers and padding participate in hit testing. */
+export function rowHitShape() {
+  return contentShape(shapes.rectangle());
 }

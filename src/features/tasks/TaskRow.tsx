@@ -4,17 +4,15 @@ import {
   buttonStyle,
   Animation,
   animation,
-  contentShape,
   foregroundStyle,
   frame,
   onTapGesture,
   padding,
-  shapes,
 } from '@expo/ui/swift-ui/modifiers';
 import { memo } from 'react';
 
 import type { VisibleRow } from '../../model';
-import { rowChrome, SECONDARY } from '../../ui/theme';
+import { rowChrome, rowHitShape, SECONDARY } from '../../ui/theme';
 import { EditableTitle } from './EditableTitle';
 import { CompletionCircle, DisclosureChevron, InfoButton } from './TaskRowControls';
 import { TaskRowDetails } from './TaskRowDetails';
@@ -83,7 +81,7 @@ export const TaskRow = memo(function TaskRow({
         spacing={2}
         modifiers={[
           frame({ maxWidth: Infinity, alignment: 'leading' }),
-          contentShape(shapes.rectangle()),
+          rowHitShape(),
           ...(!titleAction && !isEditing && !actions.readOnly && !onSelect
             ? [onTapGesture(() => actions.startEditing(uid))]
             : []),
@@ -123,7 +121,7 @@ export const TaskRow = memo(function TaskRow({
             testID={`title-${uid}`}
             modifiers={[
               frame({ maxWidth: Infinity, alignment: 'leading' }),
-              contentShape(shapes.rectangle()),
+              rowHitShape(),
               foregroundStyle(completed ? SECONDARY : 'primary'),
               animation(Animation.easeInOut({ duration: 0.25 }), completed),
             ]}

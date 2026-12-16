@@ -6,7 +6,7 @@ import {
 import { useState, type ComponentProps, type ReactNode } from 'react';
 
 import type { TaskListInfo } from '../../data/caldav';
-import { DEFAULT_LIST_COLOR, rowChrome } from '../../ui/theme';
+import { DEFAULT_LIST_COLOR, rowChrome, rowHitShape } from '../../ui/theme';
 import type { Draft, Editor } from './useHome';
 
 type Icon = NonNullable<ComponentProps<typeof Image>['systemName']>;
@@ -102,7 +102,7 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, retryC
             <Button key={list.url} testID={'include-' + i}
               modifiers={[...rowChrome(10), accessibilityLabel((checked ? 'Exclude ' : 'Include ') + list.displayName)]}
               onPress={() => setUrls(checked ? listUrls.filter(u => u !== list.url) : [...listUrls, list.url])}>
-              <HStack>
+              <HStack modifiers={[rowHitShape()]}>
                 <Badge icon={list.icon || 'list.bullet'} color={list.color} />
                 <Text>{list.displayName}</Text>
                 <Spacer />
@@ -139,8 +139,12 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, retryC
         )) : null}
         {remove && item && kind !== 'Board' ? (
           <ConfirmDelete kind={kind} visible={confirm} setVisible={setConfirm} confirm={remove}>
-            <Button role="destructive" label={'Delete ' + kind} testID="editor-delete" onPress={() => setConfirm(true)}
-              modifiers={[...rowChrome(10), foregroundStyle('red'), accessibilityLabel('Delete ' + kind)]} />
+            <Button role="destructive" testID="editor-delete" onPress={() => setConfirm(true)}
+              modifiers={[...rowChrome(10), foregroundStyle('red'), accessibilityLabel('Delete ' + kind)]}>
+              <Text modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), rowHitShape()]}>
+                {'Delete ' + kind}
+              </Text>
+            </Button>
           </ConfirmDelete>
         ) : null}
       </List>

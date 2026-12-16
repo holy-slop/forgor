@@ -7,7 +7,7 @@ import {
 import { useState } from 'react';
 
 import type { DeckBoardController } from '../../data/deck';
-import { rowChrome } from '../../ui/theme';
+import { rowChrome, rowHitShape } from '../../ui/theme';
 import { displayColor } from './board';
 import { Badge } from './Cards';
 import { labelChoices } from './details';
@@ -76,7 +76,7 @@ export function CardLabels({ controller, id }: { controller: DeckBoardController
                     if (selected) controller.unassignLabel(id, label.id);
                     else controller.assignLabel(id, label.id);
                   }}>
-                  <HStack>
+                  <HStack modifiers={[rowHitShape()]}>
                     <Badge label={label} />
                     <Spacer />
                     {selected ? <Image systemName="checkmark" /> : null}

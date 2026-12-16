@@ -11,7 +11,7 @@ jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle' }))
 jest.mock('../CardEntry', () => ({}));
 jest.mock('react-native', () => ({}));
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
-  get: (_, key) => (value: unknown) => ({ [key]: value }),
+  get: (_, key) => key === 'shapes' ? { rectangle: () => 'rectangle' } : (value: unknown) => ({ [key]: value }),
 }));
 jest.mock('@expo/ui/swift-ui', () => new Proxy({
   List: Object.assign(({ children }: React.PropsWithChildren) => children, { ForEach: ({ data, children }: any) => children({ item: data[0] }) }),
@@ -57,6 +57,8 @@ test('Remove Label only unassigns and has no destructive role', async () => {
   const unassign = jest.spyOn(controller, 'unassignLabel').mockImplementation(jest.fn());
   const root = createRoot();
   await act(async () => root.render(<CardLabels controller={controller} id={card.id} />));
+  const choice = root.container.queryAll(i => i.props.testID === 'toggle-label-' + label.id)[0].props;
+  expect(choice.children.props.modifiers).toEqual([{ contentShape: 'rectangle' }]);
   const remove = root.container.queryAll(i => i.props.label === 'Remove Label')[0].props;
   expect(remove.role).toBeUndefined();
   remove.onPress();

@@ -34,7 +34,10 @@ jest.mock('../../../ui/components/ListHeading', () => ({
   useTitleInBar: () => ({}),
 }));
 jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Alert' }));
-jest.mock('../../../ui/components/AddBubble', () => ({ AddBubble: 'Add' }));
+jest.mock('../../../ui/components/AddBubble', () => ({
+  ...jest.requireActual('../../../ui/components/AddBubble'),
+  AddBubble: 'Add',
+}));
 jest.mock('../details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Details' }));
 jest.mock('../../home/Editor', () => ({ HomeEditor: 'Editor' }));
 jest.mock('../details/ListPicker', () => ({ ListPicker: 'Picker' }));
@@ -85,6 +88,41 @@ async function setup() {
     root.container.queryAll((i) => i.type === id || i.props.testID === id)[0]?.props;
   return { get, controller, release, pending, moveTask, root };
 }
+
+test('the last list row reserves scrolling space below the info button', async () => {
+  const { root } = await setup();
+  const footer = root.container.queryAll(i => i.type === 'Text').at(-1);
+  expect(footer?.props.modifiers).toMatchInlineSnapshot(`
+[
+  {
+    "$type": "listRowSeparator",
+    "edges": undefined,
+    "visibility": "hidden",
+  },
+  {
+    "$type": "listRowSeparatorTint",
+    "color": "clear",
+    "edges": undefined,
+  },
+  {
+    "$type": "listRowInsets",
+    "bottom": 0,
+    "leading": 16,
+    "top": 0,
+    "trailing": 16,
+  },
+  {
+    "$type": "frame",
+    "height": 84,
+  },
+  {
+    "$type": "accessibilityHidden",
+    "hidden": true,
+  },
+]
+`);
+  await act(async () => root.unmount());
+});
 
 test('deleting another section keeps the editor enabled and its draft intact', async () => {
   const { get, controller, release, pending, root } = await setup();

@@ -2,7 +2,7 @@ import { Button, HStack, Label, Menu, Section, Spacer, Text } from '@expo/ui/swi
 import { accessibilityLabel, tint } from '@expo/ui/swift-ui/modifiers';
 
 import type { TaskListInfo } from '../../../data/caldav';
-import { DEFAULT_LIST_COLOR, rowChrome } from '../../../ui/theme';
+import { DEFAULT_LIST_COLOR, rowChrome, rowHitShape } from '../../../ui/theme';
 
 /**
  * The list a task belongs to: every list with its icon and colour. `onChange` gets the list URL;
@@ -25,7 +25,7 @@ export function ListPicker({
   return (
     <Section>
       <Menu modifiers={[...rowChrome(10), tint(accent)]} label={
-        <HStack testID="list-picker">
+        <HStack modifiers={[rowHitShape()]} testID="list-picker">
           <Text>List</Text><Spacer />
           <Label title={selected?.displayName ?? 'Choose'} systemImage={(selected?.icon || 'list.bullet') as never}
             color={selected?.color || DEFAULT_LIST_COLOR} />

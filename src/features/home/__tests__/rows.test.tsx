@@ -18,7 +18,7 @@ jest.mock('../useHome', () => ({
   useHome: () => ({
     home: { rows: [{ kind: 'list', key: 'a', list: { url: 'a', displayName: 'Work' } }],
       counts: {}, smart: [], tags: [] },
-    snapshot: { listErrors: {}, blockedLists: [] }, setError: jest.fn(), calendars: [],
+    snapshot: { listErrors: {}, blockedLists: [] }, setError: jest.fn(), calendars: [{ url: 'a', displayName: 'Work' }],
   }),
 }));
 jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));
@@ -29,15 +29,37 @@ test('one full-width Home button navigates or edits according to mode', async ()
   const root = createRoot();
   const navigate = jest.fn();
   const get = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
-  await act(async () => root.render(<HomeScreen services={{} as any} boards={[]} setBoards={jest.fn()}
+  await act(async () => root.render(<HomeScreen services={{} as any} boards={[{ id: 1, title: 'Board' } as any]} setBoards={jest.fn()}
     navigate={navigate} active signOutLabel="Leave" onSignOut={jest.fn()} />));
   for (const kind of ['list', 'board']) {
     await act(async () => get('new-' + kind).onPress());
     expect(get('editor-name').autoFocus).toBe(true);
     await act(async () => get('editor-cancel').onPress());
   }
+  expect(['list-0', 'deck-1', 'tile-today'].map((id) => get(id).children.props.modifiers.at(-1))).toMatchInlineSnapshot(`
+[
+  {
+    "$type": "contentShape",
+    "kind": undefined,
+    "shape": "rectangle",
+  },
+  {
+    "$type": "contentShape",
+    "kind": undefined,
+    "shape": "rectangle",
+  },
+  {
+    "$type": "contentShape",
+    "kind": undefined,
+    "shape": "rectangle",
+  },
+]
+`);
+  await act(async () => get('new-group').onPress());
+  expect(get('include-0').children.props.modifiers).toEqual([contentShape(shapes.rectangle())]);
+  await act(async () => get('editor-cancel').onPress());
   const row = () => get('list-0');
-  expect(row().children.props.modifiers).toContainEqual(contentShape(shapes.rectangle()));
+  expect(row().modifiers).toContainEqual(contentShape(shapes.rectangle()));
   await act(async () => row().onPress());
   expect(navigate).toHaveBeenCalledWith('tasks:a');
   await act(async () => get('home-edit').onPress());
@@ -45,6 +67,20 @@ test('one full-width Home button navigates or edits according to mode', async ()
   await act(async () => row().onPress());
   expect(get('editor-name').autoFocus).toBe(false);
   expect(get('editor-name').text).toBe('Work');
+  expect(get('editor-delete').children.props.modifiers).toMatchInlineSnapshot(`
+[
+  {
+    "$type": "frame",
+    "alignment": "leading",
+    "maxWidth": Infinity,
+  },
+  {
+    "$type": "contentShape",
+    "kind": undefined,
+    "shape": "rectangle",
+  },
+]
+`);
   expect(navigate).toHaveBeenCalledTimes(1);
   await act(async () => root.unmount());
 });

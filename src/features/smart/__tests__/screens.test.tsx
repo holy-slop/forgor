@@ -34,8 +34,11 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => {
     { get: (obj, key: string) => Reflect.get(obj, key) ?? modifier },
   );
 });
-jest.mock('../../../ui/theme', () => ({ rowChrome: () => [], secondaryText: 'secondary' }));
-jest.mock('../../../ui/components/AddBubble', () => ({ AddBubble: 'Button' }));
+jest.mock('../../../ui/theme', () => ({ ...jest.requireActual('../../../ui/theme'), rowChrome: () => [], secondaryText: 'secondary' }));
+jest.mock('../../../ui/components/AddBubble', () => ({
+  ...jest.requireActual('../../../ui/components/AddBubble'),
+  AddBubble: 'Button',
+}));
 jest.mock('../../../ui/components/ListHeading', () => ({
   ListHeading: 'Heading',
   useTitleInBar: () => ({}),
@@ -228,6 +231,7 @@ test('Today regroups on return and reads the local date again on press', async (
   await act(async () => jest.advanceTimersByTime(0));
   expect(find('title-' + DEMO_TASKS.payRent)).toBeDefined();
   jest.setSystemTime(new Date(2026, 11, 18, 0, 1));
+  expect(view.container.queryAll(i => i.type === 'Text').at(-1)?.props.modifiers).toContainEqual({ height: 84 });
   await press('smart-add');
   const { uid, drafts } = field();
   drafts.set(uid, 'new day');

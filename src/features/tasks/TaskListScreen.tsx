@@ -14,7 +14,7 @@ import {
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { TaskListController } from '../../data/taskListController';
 import { applyFlatMove, type VisibleRow } from '../../model';
-import { AddBubble } from '../../ui/components/AddBubble';
+import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { DEFAULT_LIST_COLOR, rowChrome, secondaryText } from '../../ui/theme';
@@ -189,6 +189,7 @@ export function TaskListScreen({
     ) : (
       <Text>Loading list settings…</Text>
     );
+  const showBubble = !readOnly && !locked && !local.saving && !selection;
   return (
     <Toolbar
       modifiers={[
@@ -348,6 +349,7 @@ export function TaskListScreen({
               </Fragment>
             );
           })}
+          {showBubble ? <AddBubbleInset /> : null}
         </List>
         <NoticeAlert
           title={snap.error ? 'Could not sync' : 'Note'}
@@ -401,7 +403,7 @@ export function TaskListScreen({
             }}
           />
         ) : null}
-        {readOnly || locked || local.saving || selection ? null : (
+        {!showBubble ? null : (
           <AddBubble
             color={accent}
             label="New Reminder"

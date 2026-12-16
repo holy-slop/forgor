@@ -3,7 +3,7 @@ import { accessibilityLabel, tint } from '@expo/ui/swift-ui/modifiers';
 
 import type { Section } from '../../../data/local';
 
-import { rowChrome } from '../../../ui/theme';
+import { rowChrome, rowHitShape } from '../../../ui/theme';
 
 /**
  * The section of the task's list (sections live in LocalMeta): None or one of the list's
@@ -26,7 +26,7 @@ export function SectionPicker({
   return (
     <FormSection>
       <Menu modifiers={[...rowChrome(10), tint(accent)]} label={
-        <HStack testID="section-picker"><Text>Section</Text><Spacer /><Text>{selected?.name ?? 'None'}</Text></HStack>
+        <HStack modifiers={[rowHitShape()]} testID="section-picker"><Text>Section</Text><Spacer /><Text>{selected?.name ?? 'None'}</Text></HStack>
       }>
         <Button testID="section-option-none" label="None" onPress={() => onChange(undefined)}
           modifiers={[accessibilityLabel('No section')]} />

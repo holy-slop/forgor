@@ -5,6 +5,7 @@ import { FieldText } from '../FieldText';
 import { ListPicker } from '../ListPicker';
 import { RepeatPicker } from '../RepeatPicker';
 import { SectionPicker } from '../SectionPicker';
+import { SubtaskList } from '../SubtaskList';
 import { TagEditor } from '../TagEditor';
 
 jest.mock('react', () => ({
@@ -19,13 +20,14 @@ jest.mock('@expo/ui/swift-ui', () => new Proxy({}, {
 }));
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
   get: (_, name) => name === 'Animation' ? { easeInOut: jest.fn(), snappy: jest.fn() }
-    : name === 'shapes' ? { rectangle: jest.fn() }
+    : name === 'shapes' ? { rectangle: () => 'rectangle' }
     : (value: unknown) => ({ name, value }),
 }));
 
 interface Props {
   testID?: string;
   children?: ReactNode;
+  label?: ReactNode;
   onPress?: () => void;
   modifiers?: unknown[];
 }
@@ -42,6 +44,7 @@ function controls(tree: ReactNode) {
     }
     const { testID, children } = node.props;
     if (testID) found.set(testID, { ...node.props, type: String(node.type) });
+    visit(node.props.label);
     visit(children);
   }
   visit(tree);
@@ -91,6 +94,9 @@ test('picker choices and step controls are individually identified buttons', () 
     'repeat-interval-increment','end-repeat-count-decrement','list-option-0','section-option-0','section-option-none']) {
     expect(rows.get(id)).toMatchObject({ type:'Button', onPress:expect.any(Function) });
   }
+  for (const id of ['repeat-picker', 'end-repeat-picker', 'list-picker', 'section-picker']) {
+    expect(rows.get(id)?.modifiers).toEqual([{ name: 'contentShape', value: 'rectangle' }]);
+  }
   rows.get('section-option-0')!.onPress!();
   expect(onChange).toHaveBeenCalledWith('h');
 });
@@ -107,4 +113,13 @@ test('details use shared row treatment', () => {
       { name:'listRowInsets', value:{ top:10, bottom:10, leading:16, trailing:16 } },
     ]));
   }
+});
+
+test('the subtask button includes the space before the chevron', () => {
+  const rows = controls(SubtaskList({
+    subtasks: [{ uid: 'a', title: 'Child', tags: [], completed: false, sortOrder: 1 }],
+    pending: [], onOpen: jest.fn(), onAdd: jest.fn(), accent,
+  }));
+  const label = rows.get('subtask-a')?.children;
+  expect(isValidElement<Props>(label) && label.props.modifiers).toEqual([{ name: 'contentShape', value: 'rectangle' }]);
 });

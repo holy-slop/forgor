@@ -23,7 +23,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { localDayOf, tagIndex } from '../../model';
 import type { DueItem } from '../../data/dueItems';
 import type { SmartListDefinition } from '../../data/local';
-import { AddBubble } from '../../ui/components/AddBubble';
+import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { LoadingState, ErrorBanner } from '../../ui/components/States';
@@ -190,6 +190,7 @@ export function SmartScreen({
     (today || scheduled ? account.dueItemsError : undefined);
 
   const destructive = confirm === 'delete' ? 'Delete Smart List' : 'Clear Completed';
+  const showBubble = !locked && url && (today || scheduled || all);
   return (
     <Toolbar modifiers={[navigationTitle(titleInBar ? title : ''), toolbarTitleDisplayMode('inline')]}>
       {active ? (
@@ -299,8 +300,9 @@ export function SmartScreen({
             card={(item, done) => void run(() => card(item, done))}
             add={(all || scheduled) && url ? add : undefined}
           />
+          {showBubble ? <AddBubbleInset /> : null}
         </List>
-        {!locked && url && (today || scheduled || all) ? (
+        {showBubble ? (
           <AddBubble
             testID="smart-add"
             color={accent}

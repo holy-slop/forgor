@@ -11,7 +11,7 @@ import {
 import { useState } from 'react';
 
 import type { Recurrence, Weekday } from '../../../model';
-import { rowChrome, secondaryText } from '../../../ui/theme';
+import { rowChrome, rowHitShape, secondaryText } from '../../../ui/theme';
 import { dayString, dueParts } from './dueLogic';
 import {
   clampInterval,
@@ -76,7 +76,7 @@ export function RepeatPicker({
   return (
     <Section>
       <Menu modifiers={[...rowChrome(10), tint(accent)]} label={
-        <HStack testID="repeat-picker"><Text>Repeat</Text><Spacer />
+        <HStack modifiers={[rowHitShape()]} testID="repeat-picker"><Text>Repeat</Text><Spacer />
           <Text>{REPEAT_PRESETS.find(p => p.preset === preset)?.label}</Text>
         </HStack>
       }>
@@ -182,7 +182,7 @@ function EndRepeat({
   return (
     <>
       <Menu modifiers={[...rowChrome(10), tint(accent)]} label={
-        <HStack testID="end-repeat-picker"><Text>End Repeat</Text><Spacer /><Text>{endLabel(end)}</Text></HStack>
+        <HStack modifiers={[rowHitShape()]} testID="end-repeat-picker"><Text>End Repeat</Text><Spacer /><Text>{endLabel(end)}</Text></HStack>
       }>
         {(['never', 'onDate', 'after'] as const).map(kind => {
           const label = kind === 'never' ? 'Never' : kind === 'onDate' ? 'On Date' : 'After';

@@ -4,7 +4,7 @@ import {
 } from '@expo/ui/swift-ui';
 import {
   accessibilityElement, accessibilityLabel, accessibilityRemoveTraits, accessibilityValue,
-  background, buttonStyle, contentShape, disabled, environment,
+  background, buttonStyle, disabled, environment,
   font, foregroundStyle, frame, listRowBackground, listRowInsets, moveDisabled, navigationTitle,
   padding, refreshable, searchable, shapes, textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
@@ -16,7 +16,7 @@ import { PlatformColor } from 'react-native';
 
 import type { DeckBoard } from '../../data/deck';
 import { EmptyState, ErrorBanner, LoadingState, OfflineBanner } from '../../ui/components/States';
-import { rowChrome, secondaryText } from '../../ui/theme';
+import { rowChrome, rowHitShape, secondaryText } from '../../ui/theme';
 import { Badge, ConfirmDelete, HomeEditor } from './Editor';
 import { useHome, type Editor, type HomeServices } from './useHome';
 
@@ -44,6 +44,7 @@ function Tiles({ counts, navigate }: {
               <VStack alignment="leading" spacing={8} modifiers={[
                 frame({ maxWidth: Infinity, alignment: 'leading' }), padding({ all: 12 }),
                 background(PlatformColor('secondarySystemGroupedBackground'), shapes.roundedRectangle({ cornerRadius: 16 })),
+                rowHitShape(),
               ]}>
                 <HStack>
                   <Badge icon={icon} color={color} size={30} glyphSize={17} />
@@ -71,12 +72,12 @@ function Row({ title, icon, color, count, id, action, indent, expanded, edit, in
   const hint = expanded === undefined ? '' : expanded ? 'Collapse ' : 'Expand ';
   return (
     <Button testID={id} onPress={action} modifiers={[
-      ...rowChrome(10), buttonStyle('plain'), disabled(!!inactive), moveDisabled(!!inactive),
+      ...rowChrome(0), buttonStyle('plain'), rowHitShape(), disabled(!!inactive), moveDisabled(!!inactive),
       accessibilityElement('combine'), accessibilityLabel((edit ? 'Edit ' : hint) + title), accessibilityValue(count === undefined ? '' : String(count)),
     ]}>
       <HStack spacing={12} modifiers={[
-        padding({ leading: indent ? 26 : 0 }), frame({ maxWidth: Infinity, alignment: 'leading' }),
-        contentShape(shapes.rectangle()),
+        padding({ top: 10, bottom: 10, leading: indent ? 26 : 0 }), frame({ maxWidth: Infinity, alignment: 'leading' }),
+        rowHitShape(),
       ]}>
         <Badge icon={icon} color={color} />
         <Text>{title}</Text>
