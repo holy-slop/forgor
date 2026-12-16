@@ -7,10 +7,11 @@
  *
  *   npm run nc:integration
  */
-import { applyFlatMove, childrenOf, flattenVisible, parseTodo, updateTask, type Recurrence, type Task } from '../src/model';
+import { applyFlatMove, childrenOf, createTodoIcs, flattenVisible, parseTodo, selectionDue, updateTask, updateTodoIcs, type Recurrence, type Task } from '../src/model';
 import { changedNames } from '../src/model/__tests__/icsDiff';
 import { redact } from '../src/data/account';
 import { createCalDav } from '../src/data/caldav';
+import { HttpError } from '../src/data/errors';
 import { TaskListController } from '../src/data/taskListController';
 import { loadAccount } from './lib/localConfig';
 import { findTestList, testScopedStore } from './lib/testScope';
@@ -132,6 +133,53 @@ async function main() {
 
   await v1Codec(app, listUrl);
   check('v1: no write errors', !app.getSnapshot().error, app.getSnapshot().error ?? '');
+
+  await dateTypeParity(listUrl);
+}
+
+/**
+ * FX4: DUE and DTSTART keep one value type. First writes the old mixed pair (timed DTSTART + DUE;VALUE=DATE)
+ * and records whether the server refuses it, then the pair the app writes now. Both tasks are titled with
+ * the run prefix, so cleanup() deletes them even if a step throws.
+ */
+async function dateTypeParity(listUrl: string) {
+  const now = new Date();
+  const seed: Task = { uid: '', title: '', tags: [], completed: false, sortOrder: 0, start: '2027-07-05T08:00:00.000Z' };
+  const mixedUid = `it-${runId}-mixed`;
+  const fixedUid = `it-${runId}-fixed`;
+
+  // The pre-FX4 output: a timed DTSTART with a DATE due.
+  const mixedIcs = createTodoIcs({ ...seed, uid: mixedUid, title: `${prefix} date types mixed` }, now)
+    .replace(/^END:VTODO/m, 'DUE;VALUE=DATE:20270720\r\nEND:VTODO');
+  check('date types: the mixed fixture really is mixed', line(mixedIcs, 'DTSTART')[0].includes('T') && line(mixedIcs, 'DUE')[0].includes('VALUE=DATE'));
+  let mixedStatus: number | 'accepted' = 'accepted';
+  try {
+    await dav.createTodo(listUrl, mixedUid, mixedIcs);
+  } catch (err) {
+    mixedStatus = err instanceof HttpError ? err.status : -1;
+  }
+  console.log(`INFO  date types: mixed DTSTART/DUE pair -> ${mixedStatus === 'accepted' ? 'accepted by the server' : `rejected (HTTP ${mixedStatus})`}`);
+
+  // What the app writes now for a bulk day move on the same DTSTART-only task.
+  const fixedTask = { ...seed, uid: fixedUid, title: `${prefix} date types fixed` };
+  const created = createTodoIcs(fixedTask, now);
+  const parsed = parseTodo(created)!.task;
+  const moved = updateTodoIcs(created, parsed, { ...parsed, due: selectionDue(parsed, '2027-07-20') }, now).ics;
+  check('date types: the app writes a DATE pair', line(moved, 'DTSTART')[0].includes('VALUE=DATE') && line(moved, 'DUE')[0].includes('VALUE=DATE'),
+    `${line(moved, 'DTSTART').length}/${line(moved, 'DUE').length} lines`);
+  await dav.createTodo(listUrl, fixedUid, created);
+  const stored = (await fresh(listUrl)).c.serverEntry(fixedUid)!;
+  let fixedAccepted = true;
+  try {
+    await dav.updateTodo(stored, moved);
+  } catch (err) {
+    fixedAccepted = false;
+    check('date types: the server accepts the fixed pair', false, err instanceof HttpError ? `HTTP ${err.status}` : 'error');
+  }
+  if (fixedAccepted) {
+    const back = (await fresh(listUrl)).tasks[fixedUid] as Task | undefined;
+    check('date types: the server accepts the fixed pair, read-back matches', back?.start === '2027-07-05' && back?.due === '2027-07-20', `${back?.start ?? 'none'} / ${back?.due ?? 'none'}`);
+  }
 }
 
 const sameRule = (a?: Recurrence, b?: Recurrence) => {
