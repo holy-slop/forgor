@@ -5,6 +5,7 @@
  */
 import { authHeader, type NextcloudAccount } from '../account';
 import { AuthError, ConflictError, HttpError, toAppError } from '../errors';
+import { accountFetch } from '../session';
 
 export interface DeckRequest {
   /** rest: relative to /index.php/apps/deck/api/v1.0. ocs: relative to /ocs/v2.php (data unwrapped). */
@@ -30,8 +31,10 @@ interface OcsEnvelope {
   ocs?: { meta?: { status?: string; statuscode?: number }; data?: unknown };
 }
 
+/** Requests go through the session's account transport (src/data/session.ts): a 401 reaches sign-in. */
 export function httpTransport(account: NextcloudAccount, fetchImpl?: typeof fetch): DeckTransport {
   const authorization = authHeader(account);
+  const request = accountFetch(account, fetchImpl);
   return async ({ api, method, path, body }) => {
     const base = api === 'rest' ? '/index.php/apps/deck/api/v1.0' : '/ocs/v2.php';
     const headers: Record<string, string> = {
@@ -46,7 +49,7 @@ export function httpTransport(account: NextcloudAccount, fetchImpl?: typeof fetc
     }
     let res: Response;
     try {
-      res = await (fetchImpl ?? globalThis.fetch)(`${account.server}${base}${path}`, init);
+      res = await request(`${account.server}${base}${path}`, init);
     } catch (err) {
       throw toAppError(err);
     }

@@ -83,6 +83,14 @@ describe('httpTransport', () => {
     await expect(send({ api: 'rest', method: 'GET', path: '/boards' })).rejects.toThrow(/unexpected/i);
   });
 
+  it('goes through the account transport: a revoked app password is reported to the session', async () => {
+    const report = jest.fn();
+    const { fn } = fakeFetch(new Response(null, { status: 401 }));
+    const send = httpTransport({ ...account, report }, fn);
+    await expect(send({ api: 'rest', method: 'GET', path: '/boards' })).rejects.toBeInstanceOf(AuthError);
+    expect(report).toHaveBeenCalledWith(expect.any(AuthError));
+  });
+
   it('uses the global fetch at call time by default (so tests can spy on it)', async () => {
     const spy = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json([]));
     try {
