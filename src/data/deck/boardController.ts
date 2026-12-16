@@ -1,6 +1,6 @@
 import { normalizeColor } from './dates';
 import { byOrder, endIndex, moveInList, nextOrder, reorderValues } from './order';
-import type { CardRef, DeckApi, DeckBoard, DeckCard, DeckStack } from './types';
+import type { CardRef, DeckApi, DeckBoard, DeckCard, DeckLabel, DeckStack } from './types';
 
 /**
  * One Deck board: stacks, cards and labels. UI-agnostic: the screen subscribes with
@@ -25,6 +25,7 @@ import type { CardRef, DeckApi, DeckBoard, DeckCard, DeckStack } from './types';
 
 export interface DeckBoardSnapshot {
   board: DeckBoard;
+  removed?: boolean;
   /** Stacks in board order, each with its cards in order, including pending edits. */
   stacks: DeckStack[];
   loading: boolean;
@@ -38,6 +39,7 @@ export interface DeckBoardSnapshot {
 }
 
 export interface DeckBoardControllerOptions {
+  onBoardCommit?: (board?: DeckBoard) => void;
   now?: () => Date;
   /** Called with a message for logs; never receives card contents or credentials. */
   log?: (message: string) => void;
@@ -47,6 +49,7 @@ export type CardEdit = Partial<Pick<DeckCard, 'title' | 'description' | 'duedate
 
 interface BoardState {
   board: DeckBoard;
+  removed?: boolean;
   stacks: DeckStack[];
 }
 
@@ -195,12 +198,16 @@ export class DeckBoardController {
   private publish(patch: Partial<DeckBoardSnapshot> = {}) {
     let view = this.confirmed;
     for (const op of this.queue) view = op.apply(view);
-    this.snapshot = { ...this.snapshot, ...patch, board: view.board, stacks: view.stacks, pending: this.queue.length };
+    this.snapshot = { ...this.snapshot, ...patch, board: view.board, removed: view.removed, stacks: view.stacks, pending: this.queue.length };
     for (const l of this.listeners) l();
   }
 
   private log(message: string) {
     this.options.log?.(message);
+  }
+
+  clearError() {
+    this.publish({ error: undefined });
   }
 
   clearNotice() {
@@ -266,6 +273,7 @@ export class DeckBoardController {
   // -- worker ----------------------------------------------------------------------------------
 
   private enqueue(op: Op) {
+    if (this.snapshot.removed) return;
     this.queue.push(op);
     this.publish();
     this.kick();
@@ -285,6 +293,7 @@ export class DeckBoardController {
     for (;;) {
       const op = this.queue[0];
       if (op) {
+        const before = this.confirmed;
         let notice: string | undefined;
         try {
           const commit = await op.run(op.base, op.conflict);
@@ -299,6 +308,13 @@ export class DeckBoardController {
           }
         }
         this.queue.shift();
+        if (this.confirmed.removed) {
+          this.generation++;
+          this.needsRefresh = false;
+          this.options.onBoardCommit?.(undefined);
+        } else if (before.board !== this.confirmed.board) {
+          this.options.onBoardCommit?.(this.confirmed.board);
+        }
         this.publish(notice ? { notice } : {});
         continue;
       }
@@ -566,6 +582,41 @@ export class DeckBoardController {
     });
   }
 
+  updateBoard(title: string, color: string) {
+    const patch = { title, color: normalizeColor(color) };
+    this.enqueue({
+      what: 'update the board',
+      apply: s => ({ ...s, board: { ...s.board, ...patch } }),
+      run: async () => {
+        const board = await this.api.updateBoard(this.boardId, patch);
+        return s => ({ ...s, board });
+      },
+    });
+  }
+
+  archiveBoard() {
+    this.removeBoard(true);
+  }
+
+  deleteBoard() {
+    this.removeBoard(false);
+  }
+
+  private removeBoard(archive: boolean) {
+    const remove: Commit = s => ({
+      ...s, removed: true, board: archive ? { ...s.board, archived: true } : s.board,
+    });
+    this.enqueue({
+      what: archive ? 'archive the board' : 'delete the board',
+      apply: remove,
+      run: async () => {
+        if (archive) await this.api.updateBoard(this.boardId, { archived: true });
+        else await this.api.deleteBoard(this.boardId);
+        return remove;
+      },
+    });
+  }
+
   // -- labels ----------------------------------------------------------------------------------
 
   /** Adds a board label. Returns its temporary id, or undefined (with a notice) when refused. */
@@ -595,6 +646,49 @@ export class DeckBoardController {
       },
     });
     return temp;
+  }
+
+  updateLabel(id: number, title: string, color: string) {
+    if (this.snapshot.board.labels.some(l => l.id !== this.resolveId(id) && l.title === title)) {
+      this.publish({ notice: `A label named "${title}" already exists.` });
+      return;
+    }
+    this.changeLabel(id, { title, color: normalizeColor(color) });
+  }
+
+  deleteLabel(id: number) {
+    this.changeLabel(id);
+  }
+
+  private changeLabel(id: number, edit?: Omit<DeckLabel, 'id'>) {
+    const change = (state: BoardState, value = edit): BoardState => {
+      const real = this.resolveId(id);
+      const replace = (labels: DeckLabel[]) => value
+        ? labels.map(l => l.id === real ? { ...value, id: real } : l)
+        : labels.filter(l => l.id !== real);
+      return {
+        ...state,
+        board: { ...state.board, labels: replace(state.board.labels) },
+        stacks: state.stacks.map(stack => ({
+          ...stack,
+          cards: stack.cards.map(card => card.labels.some(l => l.id === real)
+            ? { ...card, labels: replace(card.labels) } : card),
+        })),
+      };
+    };
+    this.enqueue({
+      what: edit ? 'update the label' : 'delete the label',
+      apply: change,
+      run: async () => {
+        const real = this.realId(id);
+        if (!edit) {
+          await this.api.deleteLabel(this.boardId, real);
+          return change;
+        }
+        const label = await this.api.updateLabel(this.boardId, real, edit);
+        return s => change(s, label);
+      },
+    });
   }
 
   /** Assigns a board label to a card, unless the card already has it. */

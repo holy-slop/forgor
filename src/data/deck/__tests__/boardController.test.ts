@@ -458,3 +458,55 @@ it('runs a synchronous follow-up refresh subscriber’s create and temporary car
   expect(deck.updateCard).toHaveBeenCalledTimes(1);
   expect(server.card(ctl.resolveId(temp))?.description).toBe('edited');
 });
+
+test('board and assigned label edits serialize and commit without a refresh', async () => {
+  const { deck, server, a } = await setup();
+  const committed = jest.fn();
+  const ctl = new DeckBoardController(deck, (await deck.listBoards())[0], { onBoardCommit: committed });
+  await ctl.refresh();
+  server.hold({ method: 'PUT' });
+  ctl.updateBoard('Edited', '#abc');
+  const label = ctl.createLabel('Fresh', 'abcdef')!;
+  ctl.assignLabel(a, label);
+  ctl.updateLabel(label, 'Changed', '#123');
+  expect(ctl.card(a)?.labels).toContainEqual({ id: label, title: 'Changed', color: '112233' });
+  expect(ctl.getSnapshot().board).toMatchObject({ title: 'Edited', color: 'AABBCC' });
+  expect(committed).not.toHaveBeenCalled();
+  server.release();
+  await ctl.flush();
+  expect(committed).toHaveBeenLastCalledWith(ctl.getSnapshot().board);
+  expect(ctl.card(a)?.labels.at(-1)?.title).toBe('Changed');
+  ctl.deleteLabel(label);
+  expect(ctl.card(a)?.labels).toHaveLength(0);
+  await ctl.flush();
+  expect(ctl.getSnapshot().board).toEqual((await deck.listBoards())[0]);
+});
+
+test.each(['archiveBoard', 'deleteBoard'] as const)('%s pops only on success', async method => {
+  const { deck, server } = await setup();
+  const committed = jest.fn();
+  const ctl = new DeckBoardController(deck, (await deck.listBoards())[0], { onBoardCommit: committed });
+  server.failNext(500);
+  ctl[method]();
+  expect(ctl.getSnapshot().removed).toBe(true);
+  await ctl.flush();
+  expect(ctl.getSnapshot().removed).toBeFalsy();
+  expect(ctl.getSnapshot().notice).toMatch(/500/);
+  expect(committed).not.toHaveBeenCalled();
+  ctl[method]();
+  await ctl.flush();
+  expect(committed).toHaveBeenCalledWith(undefined);
+});
+
+test('dismissed refresh error stays cleared until another failure', async () => {
+  const { ctl, server, a } = await setup();
+  server.failNext(500);
+  await ctl.refresh().catch(() => {});
+  ctl.clearError();
+  ctl.updateCard(a, { title: 'ok' });
+  expect(ctl.getSnapshot().error).toBeUndefined();
+  await ctl.flush();
+  server.failNext(500);
+  await ctl.refresh().catch(() => {});
+  expect(ctl.getSnapshot().error).toMatch(/500/);
+});
