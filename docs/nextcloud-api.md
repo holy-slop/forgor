@@ -749,6 +749,21 @@ as floating `DTSTART` (no zone, no `Z`); Apple adds `VALARM`, `X-WR-ALARMUID`, `
   other clients is left in the resource (the whole component is re-serialised by ical.js, which keeps
   unknown properties and sub-components). When the user changes a date the new value is UTC or DATE,
   even if the old one had a `TZID`.
+  - **Forgor differs in one case:** a multi-select day move (Date on several reminders) keeps the due's
+    existing form. A `TZID` DUE stays `TZID` (same wall clock on the new day, resolved in that zone) and a
+    floating DUE stays floating; a UTC DUE stays UTC; an all-day or missing DUE becomes the plain `DATE`.
+    The first-occurrence rule of RFC 5545 is kept. Do not "fix" this back to UTC/DATE. The picker and the
+    details sheet still write UTC or `DATE`.
+  - `DTSTART`, when `normalizeDates` shifts it, is always written as UTC (or `DATE`), so a day-moved
+    `TZID` task can end with `DUE;TZID=...` next to a UTC `DTSTART`. That is valid.
+  - **One value type for the pair.** Forgor keeps `DUE` and `DTSTART` both `DATE` or both date-time, like the
+    web app's single `allDay` flag. After an edit, if the types differ, the date that was **not** edited is
+    converted to the edited one's form (to all-day = its local date; to timed = local midnight of that date,
+    as UTC). This applies with or without a previous value: it covers a Date set on a `DTSTART`-only timed
+    task, the details Date toggle, and an all-day `DTSTART` with a timed due. Verified live on the "Spike
+    Test" list: sabre refuses a timed `DTSTART` with `DUE;VALUE=DATE` (HTTP 415, matching sabre's
+    "value type must be identical for DUE and DTSTART" rule), and accepts the aligned pair. A mixed pair another client wrote is left
+    alone until one of its dates is edited.
 - **Toggling all-day** converts both `DTSTART` and `DUE`: to timed = local midnight of that date as UTC;
   to all-day = the date part as seen in the browser time zone.
 - **`DTSTART <= DUE` is kept by shifting, not by refusing** (`tasks.js` mutations `setDue`/`setStart`):
@@ -761,7 +776,7 @@ as floating `DTSTART` (no zone, no `Z`); Apple adds `VALARM`, `X-WR-ALARMUID`, `
 - Setting a recurrence rule on a task with no dates sets `DTSTART` = now first (Thunderbird compat).
 
 Forgor mapping: this matches the existing `src/model/vtodo.ts` (`DATE` -> `VALUE=DATE`, instant -> UTC
-`Z` via `fromJSDate(..., true)`). Do not add `TZID`/`VTIMEZONE`; keep any the file already has when the
+`Z` via `fromJSDate(..., true)`), except for the day move and the pair alignment described above. Do not add `TZID`/`VTIMEZONE`; keep any the file already has when the
 date is not edited.
 
 ### C.2 Completing one occurrence of a recurring task
