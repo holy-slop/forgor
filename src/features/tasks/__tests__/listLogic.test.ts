@@ -130,6 +130,8 @@ test('Clear All promotes a D1 advanced child and preserves its new date', () => 
     'complete',
     now,
   );
+  const [group] = groupsFor(completed, { collapsed: new Set(), showCompleted: false }, 'manual', [], {});
+  expect(group.rows.map(row => row.uid)).toEqual(['a', 'b']);
   const next = bulkEdit(completed, clearIds(completed, 0, now), 'clear', now);
   expect(Object.keys(next)).toEqual(['b']);
   expect(next.b.parentUid).toBeUndefined();
@@ -324,4 +326,6 @@ test('completed ancestors provide context for open descendants and respect colla
     'manual', [], {})[0].rows.map(r => r.uid);
   expect(visible()).toEqual(['a', 'b', 'c']);
   expect(visible('b')).toEqual(['a', 'b']);
+  const [collapsed] = groupsFor(map, { collapsed: new Set(['a']), showCompleted: false }, 'manual', [], {});
+  expect(collapsed.rows[0].collapsedCount).toBe(1);
 });

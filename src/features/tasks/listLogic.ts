@@ -78,16 +78,25 @@ export function groupsFor(
     }
     return sorted(a, b);
   });
-  const buckets = new Map<string, VisibleRow[]>();
+  type ListRow = VisibleRow & { collapsedCount?: number };
+  const counts = new Map<string, number>();
+  if (options.collapsed.size) {
+    for (const task of Object.values(tasks)) {
+      if (!options.showCompleted && task.completed && !options.keepVisible?.has(task.uid)) continue;
+      const parent = effectiveParent(tasks, task);
+      if (parent && options.collapsed.has(parent)) counts.set(parent, (counts.get(parent) ?? 0) + 1);
+    }
+  }
+  const buckets = new Map<string, ListRow[]>();
   const groups = [undefined, ...[...sections].sort((a, b) => a.order - b.order)].map((section) => {
-    const rows: VisibleRow[] = [];
+    const rows: ListRow[] = [];
     if (section) buckets.set(section.id, rows);
     return { section, rows };
   });
   let bucket = groups[0].rows;
   for (const row of rows) {
     if (!row.depth) bucket = buckets.get(membership[row.uid]) ?? groups[0].rows;
-    bucket.push(row);
+    bucket.push(row.isCollapsed ? { ...row, collapsedCount: counts.get(row.uid) } : row);
   }
   return groups;
 }

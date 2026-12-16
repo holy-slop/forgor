@@ -13,7 +13,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { TaskListController } from '../../data/taskListController';
-import { applyFlatMove, childrenOf, type VisibleRow } from '../../model';
+import { applyFlatMove, type VisibleRow } from '../../model';
 import { AddBubble } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
@@ -339,13 +339,7 @@ export function TaskListScreen({
                       canIndent={targets.has(item.uid)}
                       actions={rowActions}
                       onInfo={openDetails}
-                      collapsedCount={
-                        item.isCollapsed
-                          ? childrenOf(state.tasks, item.uid).filter(
-                              (t) => state.showCompleted || !t.completed,
-                            ).length
-                          : undefined
-                      }
+                      collapsedCount={item.collapsedCount}
                       selected={selection?.has(item.uid)}
                       onSelect={selection ? toggle : undefined}
                     />
