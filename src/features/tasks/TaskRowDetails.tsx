@@ -1,8 +1,7 @@
-import { Button, Image, HStack, Text } from '@expo/ui/swift-ui';
-import { accessibilityLabel, buttonStyle, font, foregroundStyle, lineLimit } from '@expo/ui/swift-ui/modifiers';
+import { Image, HStack, Text } from '@expo/ui/swift-ui';
+import { accessibilityLabel, font, foregroundStyle, lineLimit } from '@expo/ui/swift-ui/modifiers';
 import { dueDate, isAllDay, isOverdue, type Task } from '../../model';
 import { SECONDARY, secondaryText } from '../../ui/theme';
-import { openLinkNatively } from '../../platform/openLinkNatively';
 import { dayString, quickPickDay } from './details/dueLogic';
 
 export function formatDue(due: string, now = new Date()) {
@@ -26,21 +25,15 @@ export function formatDue(due: string, now = new Date()) {
 }
 
 const small = font({ textStyle: 'footnote' });
-export function TaskRowDetails({
-  task,
-  listName,
-  count,
-  selecting,
-}: {
-  task: Task;
-  listName?: string;
-  count?: number;
-  selecting: boolean;
-}) {
-  const { url, due, notes, tags, recurrence } = task;
-  const metadata = [tags.map((t) => '#' + t).join(' '), count ? count + ' subtask' + (count === 1 ? '' : 's') : '']
+export function rowMetadata({ tags }: Task, count?: number) {
+  return [tags.map((t) => '#' + t).join(' '), count ? count + ' subtask' + (count === 1 ? '' : 's') : '']
     .filter(Boolean)
     .join(' · ');
+}
+
+export function TaskRowDetails({ task, count }: { task: Task; count?: number }) {
+  const { due, notes, recurrence } = task;
+  const metadata = rowMetadata(task, count);
   return (
     <>
       {notes ? <Text modifiers={[small, secondaryText, lineLimit(2)]}>{notes}</Text> : null}
@@ -62,16 +55,6 @@ export function TaskRowDetails({
         </HStack>
       ) : null}
       {metadata ? <Text modifiers={[small, secondaryText]}>{metadata}</Text> : null}
-      {url && !selecting && /^https?:\/\//i.test(url) ? (
-        <Button
-          testID={'url-' + task.uid}
-          onPress={() => void openLinkNatively(url)}
-          modifiers={[buttonStyle('borderless'), accessibilityLabel('Open ' + url)]}
-        >
-          <Text modifiers={[small, lineLimit(1)]}>{url}</Text>
-        </Button>
-      ) : null}
-      {listName ? <Text modifiers={[small, secondaryText]}>{listName}</Text> : null}
     </>
   );
 }

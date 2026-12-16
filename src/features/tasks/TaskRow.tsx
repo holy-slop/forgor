@@ -2,9 +2,12 @@ import { Button, Image, Group, HStack, SwipeActions, Text, VStack } from '@expo/
 import {
   accessibilityAddTraits,
   accessibilityLabel,
+  accessibilityValue,
   buttonStyle,
   Animation,
   animation,
+  font,
+  lineLimit,
   foregroundStyle,
   frame,
   padding,
@@ -12,10 +15,11 @@ import {
 import { memo } from 'react';
 
 import type { VisibleRow } from '../../model';
-import { rowChrome, rowHitShape, SECONDARY } from '../../ui/theme';
+import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
+import { openLinkNatively } from '../../platform/openLinkNatively';
 import { EditableTitle } from './EditableTitle';
 import { CompletionCircle, DisclosureChevron, InfoButton } from './TaskRowControls';
-import { TaskRowDetails } from './TaskRowDetails';
+import { formatDue, rowMetadata, TaskRowDetails } from './TaskRowDetails';
 import { TaskSwipeActions } from './TaskSwipeActions';
 import type { RowActions } from './useRowActions';
 
@@ -24,6 +28,7 @@ export const INDENT = 30;
 
 /** No lines, 10 pt top and bottom (the user found the iOS default gap too big). */
 const taskRowChrome = rowChrome(10);
+const small = font({ textStyle: 'footnote' });
 
 interface TaskRowProps {
   row: VisibleRow;
@@ -76,6 +81,15 @@ export const TaskRow = memo(function TaskRow({
     </Text>
   );
 
+  const { url } = task;
+  const count = isCollapsed ? collapsedCount : undefined;
+  const details = <TaskRowDetails task={task} count={count} />;
+  const editColumn = !isEditing && !titleAction && !!titleButton;
+  // The explicit edit label replaces SwiftUI's combined child descriptions.
+  const detailValue = editColumn
+    ? [task.notes, task.due && formatDue(task.due), task.recurrence && 'Repeats', rowMetadata(task, count)]
+        .filter(Boolean).join(', ')
+    : '';
   const content = (
     <HStack
       alignment="firstTextBaseline"
@@ -119,18 +133,32 @@ export const TaskRow = memo(function TaskRow({
         ) : titleButton ? (
           <Button
             testID={`title-${uid}`}
-            modifiers={[buttonStyle('plain'), accessibilityLabel(titleButton.label)]}
+            modifiers={[
+              buttonStyle('plain'),
+              accessibilityLabel(titleButton.label),
+              ...(detailValue ? [accessibilityValue(detailValue)] : []),
+            ]}
             onPress={titleButton.onPress}
           >
-            {title}
+            {editColumn ? (
+              <VStack alignment="leading" spacing={2} modifiers={[rowHitShape()]}>
+                {title}
+                {details}
+              </VStack>
+            ) : title}
           </Button>
         ) : title}
-        <TaskRowDetails
-          task={task}
-          listName={listName}
-          count={isCollapsed ? collapsedCount : undefined}
-          selecting={!!onSelect}
-        />
+        {editColumn ? null : details}
+        {url && !onSelect && /^https?:\/\//i.test(url) ? (
+          <Button
+            testID={'url-' + task.uid}
+            onPress={() => void openLinkNatively(url)}
+            modifiers={[buttonStyle('borderless'), accessibilityLabel('Open ' + url)]}
+          >
+            <Text modifiers={[small, lineLimit(1)]}>{url}</Text>
+          </Button>
+        ) : null}
+        {listName ? <Text modifiers={[small, secondaryText]}>{listName}</Text> : null}
       </VStack>
       {!onSelect && (isEditing || actions.readOnly) && onInfo ? (
         <InfoButton uid={uid} title={task.title} color={actions.accent} onPress={() => onInfo(uid)} />

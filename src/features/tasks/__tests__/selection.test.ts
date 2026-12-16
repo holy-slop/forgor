@@ -1,4 +1,6 @@
-import { accessibilityLabel, buttonStyle } from '@expo/ui/swift-ui/modifiers';
+import { openLinkNatively } from '../../../platform/openLinkNatively';
+import { accessibilityLabel, accessibilityValue, buttonStyle } from '@expo/ui/swift-ui/modifiers';
+import { formatDue } from '../TaskRowDetails';
 import { TaskRow } from '../TaskRow';
 import { MemoryTodoStore } from '../../../data/memoryStore';
 import { TaskListController } from '../../../data/taskListController';
@@ -12,7 +14,7 @@ jest.mock('@expo/ui/swift-ui', () => ({
   Image: 'Image',
   VStack: 'VStack',
 }));
-jest.mock('../TaskRowDetails', () => ({ TaskRowDetails: 'Details' }));
+jest.mock('../../../platform/openLinkNatively', () => ({ openLinkNatively: jest.fn() }));
 jest.mock('../EditableTitle', () => ({ EditableTitle: 'Field' }));
 test.each([true, false])('selection has a stable name and selected trait when selected=%s', selected => {
   const select = jest.fn();
@@ -47,16 +49,37 @@ test('list title activates editing separately from metadata and names both field
   const { type: render } = TaskRow as unknown as { type: (props: unknown) => any };
   const actions = { startEditing: jest.fn(), drafts: new Map() };
   const column = (title: string, isEditing: boolean) => render({
-    row: { uid: 'a', task: { title }, depth: 0 },
+    row: { uid: 'a', task: { title, tags: [] }, depth: 0 },
     actions,
     isEditing,
   }).props.children[0].props.children[1].props.children;
-  const [button, metadata] = column('Alpha', false);
-  expect(metadata.type).toBe('Details');
+  const [button] = column('Alpha', false);
   expect(button.type).toBe('Button');
   expect(button.props.modifiers).toEqual([buttonStyle('plain'), accessibilityLabel('Edit Alpha')]);
   button.props.onPress();
   expect(actions.startEditing).toHaveBeenCalledWith('a');
   expect(column('Alpha', true)[0].props.label).toBe('Title');
   expect(column('', true)[0].props.label).toBe('New reminder');
+});
+
+test('list edit button includes notes, due and tags but excludes the URL button', () => {
+  const { type: render } = TaskRow as unknown as { type: (props: unknown) => any };
+  const task = { uid: 'a', title: 'Alpha', notes: 'Note', due: '2026-12-16', tags: ['tag'], url: 'https://example.org' };
+  const actions = { startEditing: jest.fn() };
+  const column = render({ row: { uid: 'a', task, depth: 0 }, actions })
+    .props.children[0].props.children[1];
+  const [edit, , link] = column.props.children;
+  const details = edit.props.children.props.children[1];
+  const [note, due, tags] = details.type(details.props).props.children;
+  expect(note.props.children).toBe('Note');
+  expect(due.props.children[0].props.children).toBeTruthy();
+  expect(tags.props.children).toBe('#tag');
+  expect(edit.props.modifiers).toContainEqual(accessibilityValue('Note, ' + formatDue(task.due) + ', #tag'));
+  expect(link.type).toBe('Button');
+  expect(link.props.testID).toBe('url-a');
+  link.props.onPress();
+  expect(openLinkNatively).toHaveBeenCalledWith(task.url);
+  expect(actions.startEditing).not.toHaveBeenCalled();
+  edit.props.onPress();
+  expect(actions.startEditing).toHaveBeenCalledWith('a');
 });
