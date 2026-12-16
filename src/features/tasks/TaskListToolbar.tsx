@@ -12,7 +12,7 @@ export function syncStatus(snap: ControllerSnapshot): string {
   if (snap.pending > 0) return `Saving ${snap.pending}…`;
   if (snap.readOnly) return 'Read-only';
   const count = Object.values(snap.ui.tasks).filter((t) => t.title.trim() !== '').length; // drafts don't count
-  return `${count} tasks · saved`;
+  return `${count} ${count === 1 ? 'task' : 'tasks'} · saved`;
 }
 
 const sorts = { manual: 'Manual', due: 'Due Date', created: 'Creation Date', title: 'Title' } as const;
