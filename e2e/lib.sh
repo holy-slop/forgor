@@ -75,9 +75,9 @@ add_reminder() {
   visible "label=\"Complete “$1”\""
 }
 
-# Details (info) buttons only show while a row is being edited: tap the title, then the info button.
+# Details (info) buttons only show while a row is being edited: tap the row's "Edit <title>" button (FX2 label), then the info button.
 open_details() {
-  press "role=text label=\"$1\""
+  press "role=button label=\"Edit $1\""
   visible "label=\"Details of “$1”\""
   press "label=\"Details of “$1”\""
 }

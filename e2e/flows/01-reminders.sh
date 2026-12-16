@@ -17,8 +17,8 @@ visible 'id="due-date-toggle"'
 switch_until 'role=switch label="Date"' 'id="quick-today"'
 press 'id="quick-tomorrow"'
 ad scroll down 0.6 --until 'id="repeat-picker"' --max-passes 4 > /dev/null || fail "no Repeat row"
-tap_trailing 'role=popupbutton label="Repeat, Never"'; hide_keyboard; press 'id="repeat-option-daily" || label="Daily"'
-visible 'role=popupbutton label="Repeat, Daily"'
+tap_trailing 'label="Repeat, Never"'; hide_keyboard; press 'id="repeat-option-daily" || label="Daily"'
+visible 'label="Repeat, Daily"'
 shot 2-details
 press 'id="details-done"'
 absent 'id="details-done"'
