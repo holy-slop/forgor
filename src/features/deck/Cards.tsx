@@ -3,12 +3,14 @@ import {
   accessibilityLabel, background, buttonStyle, clipShape, font, foregroundStyle, frame, lineLimit,
   listStyle, padding, refreshable, tint,
 } from '@expo/ui/swift-ui/modifiers';
-import { memo } from 'react';
+import { memo, useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 
 import type { DeckBoardController, DeckCard, DeckLabel, DeckStack } from '../../data/deck';
 import { rowChrome, secondaryText } from '../../ui/theme';
 import { CompletionCircle } from '../tasks/TaskRowControls';
-import { badgeInk, displayColor, dropIndex, dueChip, preview } from './board';
+import { badgeInk, displayColor, dropIndex, dueBoundary, dueChip, preview } from './board';
+import { CardEntry } from './CardEntry';
 
 export interface Actions {
   controller: DeckBoardController;
@@ -33,12 +35,39 @@ interface RowProps {
   columns: boolean;
 }
 
+// A recycled row may acquire a different due date. Schedule only its next transition.
+function useDue(due: string | null, done: boolean) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!due || done) return;
+    let timer: ReturnType<typeof setTimeout>;
+    function schedule(value: string) {
+      const wait = dueBoundary(value) - Date.now();
+      if (wait > 0) timer = setTimeout(update, Math.min(wait, 2_147_483_647));
+    }
+    function update() {
+      clearTimeout(timer);
+      tick(n => n + 1);
+      if (due) schedule(due);
+    }
+    schedule(due);
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') update();
+    });
+    return () => {
+      subscription.remove();
+      clearTimeout(timer);
+    };
+  }, [due, done]);
+  return due && dueChip(due, done, new Date());
+}
+
 const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
   const { controller, accent } = actions;
   const { id, title, labels, commentsCount } = card;
   const done = !!card.done;
   const description = preview(card.description);
-  const due = card.duedate && dueChip(card.duedate, done, new Date());
+  const due = useDue(card.duedate, done);
   const toggle = () => controller.setDone(id, !done);
   const mark = done ? 'Mark Not Done' : 'Mark Done';
   const move = <Button label="Move to…" testID={`move-${id}`} systemImage="arrow.right.square"
@@ -92,9 +121,13 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
   );
 });
 
-interface StackProps { stack: DeckStack; actions: Actions }
+interface StackProps { stack: DeckStack; actions: Actions; entry?: number; close: () => void }
 
-export const Cards = memo(function Cards({ stack, actions, columns = false }: StackProps & { columns?: boolean }) {
+export const Cards = memo(function Cards({ stack, actions, entry, close, columns = false }: StackProps & { columns?: boolean }) {
+  if (entry !== undefined) return (
+    <CardEntry controller={actions.controller} stackId={entry} stack={stack} accent={actions.accent} close={close}
+      renderCard={card => <CardRow card={card} columns={columns} actions={actions} />} />
+  );
   if (!stack.cards.length) return <Text modifiers={[...rowChrome(10), secondaryText]}>No cards</Text>;
   return (
     <List.ForEach data={stack.cards} keyExtractor={card => String(card.id)} estimatedItemSize={90}

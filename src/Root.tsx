@@ -18,18 +18,23 @@ import { LoginScreen } from './features/auth/LoginScreen';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
 import { LoadingState } from './ui/components/States';
 
-type Session = { kind: 'nextcloud'; generation: number; account: NextcloudAccount } | { kind: 'demo' }
+type Session = { kind: 'nextcloud'; generation: number; account: NextcloudAccount; meta: LocalMeta } | { kind: 'demo' }
   | { kind: 'expired'; server: string };
 
 /** Signed out -> Login Flow v2 (or demo); signed in -> lists -> (task list | Deck board). */
 export function Root() {
+  // F1b merge point: replace the per-account memory store with the scoped SQLite store.
+  const [accounts] = useState(() => new Map<string, LocalMeta>());
   const generation = useRef(0);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
 
   const startSession = useCallback((account: NextcloudAccount) => {
     // A fresh object also scopes expire's identity check to this sign-in.
-    setSession({ kind: 'nextcloud', generation: ++generation.current, account: { ...account } });
-  }, []);
+    const key = JSON.stringify([account.server, account.loginName]);
+    const meta = accounts.get(key) ?? new LocalMeta(new MemoryKeyValueStore());
+    accounts.set(key, meta);
+    setSession({ kind: 'nextcloud', meta, generation: ++generation.current, account: { ...account } });
+  }, [accounts]);
 
   useEffect(() => {
     loadStoredAccount()
@@ -68,13 +73,14 @@ export function Root() {
       ) : session.kind === 'demo' ? (
         <Demo onLeave={signOut} />
       ) : (
-        <Nextcloud key={session.generation} onExpired={expire} account={session.account} onSignOut={signOut} />
+        <Nextcloud meta={session.meta} key={session.generation} onExpired={expire} account={session.account} onSignOut={signOut} />
       )}
     </Host>
   );
 }
 
-function Nextcloud({ account: stored, onSignOut, onExpired }: {
+function Nextcloud({ account: stored, meta, onSignOut, onExpired }: {
+  meta: LocalMeta;
   account: NextcloudAccount;
   onSignOut: () => void;
   onExpired: (account: NextcloudAccount) => void;
@@ -96,11 +102,12 @@ function Nextcloud({ account: stored, onSignOut, onExpired }: {
     });
   }, [account, deck]);
   const load = useCallback(() => fetchHome(store, account, deck), [store, account, deck]);
-  return <SignedIn store={store} load={load} deck={deck} signOutLabel="Sign out" onSignOut={onSignOut} />;
+  return <SignedIn meta={meta} store={store} load={load} deck={deck} signOutLabel="Sign out" onSignOut={onSignOut} />;
 }
 
 function Demo({ onLeave }: { onLeave: () => void }) {
   // A fresh store per demo session: leaving the demo throws every change away.
+  const [meta] = useState(() => new LocalMeta(new MemoryKeyValueStore()));
   const store = useMemo(() => new AccountStore({
     local: new MemoryKeyValueStore(),
     todos: createDemoStore(),
@@ -111,16 +118,18 @@ function Demo({ onLeave }: { onLeave: () => void }) {
     await store.refresh();
     return { lists: [...store.getSnapshot().lists], boards: await deck.listBoards(), loading: false };
   }, [store, deck]);
-  return <SignedIn deck={deck} store={store} load={load} signOutLabel="Leave demo" onSignOut={onLeave} />;
+  return <SignedIn meta={meta} deck={deck} store={store} load={load} signOutLabel="Leave demo" onSignOut={onLeave} />;
 }
 
 function SignedIn({
+  meta,
   store,
   load,
   deck,
   signOutLabel,
   onSignOut,
 }: {
+  meta: LocalMeta;
   store: AccountStore;
   load: () => Promise<HomeData>;
   deck: DeckApi;
@@ -136,14 +145,13 @@ function SignedIn({
     load().then(setData);
   }, [load]);
 
-  const [meta] = useState(() => new LocalMeta(new MemoryKeyValueStore()));
   const [boards] = useState(() => new Map<number, DeckBoardController>());
   const openCard = useCallback((board: number, card: number) => {
     setPath(current => [...current, `card:${board}:${card}`]);
   }, []);
   const updateHome = useCallback((id: number, board?: DeckBoard) => {
     if (!board) {
-      setPath([]);
+      setPath(path => path[0] === `deck:${id}` ? [] : path);
       boards.delete(id);
     }
     setData(current => ({
@@ -171,11 +179,11 @@ function SignedIn({
       if (!board) return null;
       let controller = boards.get(id);
       if (!controller) {
-        controller = new DeckBoardController(deck, board);
+        controller = new DeckBoardController(deck, board, { onBoardCommit: saved => updateHome(id, saved) });
         boards.set(id, controller);
       }
-      return <DeckBoardScreen controller={controller} api={deck} meta={meta}
-        onBoardChange={updateHome} onOpen={openCard} />;
+      return <DeckBoardScreen controller={controller} meta={meta}
+        onOpen={openCard} />;
     }
     if (value.startsWith('card:')) {
       const [, board, id] = value.split(':');

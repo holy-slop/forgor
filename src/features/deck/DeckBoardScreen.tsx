@@ -1,30 +1,27 @@
 import {
-  BottomSheet, Button, HStack, Image, List, Menu, Picker, Section, Spacer, TabView, Text, Toolbar, ToolbarItem, VStack, ZStack,
+  Button, HStack, Image, List, Menu, Picker, Section, Spacer, TabView, Text, Toolbar, ToolbarItem, VStack, ZStack,
 } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, buttonStyle, font, foregroundStyle, frame, lineLimit, listStyle, navigationTitle, padding,
+  accessibilityLabel, disabled, buttonStyle, font, foregroundStyle, frame, lineLimit, listStyle, navigationTitle, padding,
   pickerStyle, refreshable, tabViewStyle, tag, toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
-import type { DeckApi, DeckBoard, DeckBoardController, DeckStack } from '../../data/deck';
+import type { DeckBoardController, DeckStack } from '../../data/deck';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
 import { AddBubble } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { EmptyState, ErrorBanner, LoadingState } from '../../ui/components/States';
 import { rowChrome, secondaryText } from '../../ui/theme';
-import { boardSelection, displayColor, saveSelection } from './board';
-import { BoardSheet, Editor, type Panel } from './BoardSheet';
-import { CardEntry } from './CardEntry';
+import { boardSelection, displayColor, loadSelection, rememberSelection } from './board';
+import { BoardSheet, type Panel } from './BoardSheet';
 import { Cards, Column, type Actions } from './Cards';
 
 interface BoardProps {
   controller: DeckBoardController;
-  api: DeckApi;
   meta: LocalMeta;
   onOpen: (board: number, card: number) => void;
-  onBoardChange: (id: number, board?: DeckBoard) => void;
 }
 
 type Show = (panel: Panel) => void;
@@ -61,7 +58,7 @@ function BoardMenu({ show }: { show: Show }) {
   );
 }
 
-export function DeckBoardScreen({ controller, api, meta, onOpen, onBoardChange }: BoardProps) {
+export function DeckBoardScreen({ controller, meta, onOpen }: BoardProps) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const { board, stacks, error, notice, loadedOnce, loading } = snapshot;
   const accent = displayColor(board.color);
@@ -71,12 +68,14 @@ export function DeckBoardScreen({ controller, api, meta, onOpen, onBoardChange }
   const [entry, setEntry] = useState<number>();
   const [panel, setPanel] = useState<Panel | null>(null);
   const [message, setMessage] = useState<string>();
-  const [dismissed, setDismissed] = useState<typeof snapshot>();
   const view = prefs?.view ?? 'list';
   const selected = boardSelection(prefs?.currentStackId, stacks.map(s => s.id), id => controller.resolveId(id));
   const current = addPage ? undefined : stacks.find(s => s.id === selected);
   const target = view === 'list' ? stacks[0] : current;
   const editing = entry === undefined ? undefined : stacks.find(s => s.id === controller.resolveId(entry));
+
+  // Keep the editing section mounted if a temporary column resolves during input.
+  const stackKey = (stack: DeckStack) => editing === stack ? entry : stack.id;
 
   const refresh = useCallback(async () => {
     await controller.flush();
@@ -86,7 +85,7 @@ export function DeckBoardScreen({ controller, api, meta, onOpen, onBoardChange }
 
   useEffect(() => {
     let live = true;
-    meta.getBoardPrefs(board.id).then(value => {
+    loadSelection(meta, controller).then(value => {
       if (live) setPrefs(value ?? { view: 'list' });
     }).catch(() => {
       if (live) {
@@ -96,12 +95,12 @@ export function DeckBoardScreen({ controller, api, meta, onOpen, onBoardChange }
     });
     refresh();
     return () => { live = false; };
-  }, [board.id, meta, refresh]);
+  }, [controller, meta, refresh]);
 
   useEffect(() => {
     if (!prefs || !loadedOnce) return;
-    saveSelection(meta, board.id, view, selected).catch(() => setMessage('Could not remember the board view.'));
-  }, [board.id, loadedOnce, meta, prefs, selected, view]);
+    rememberSelection(meta, controller, view, selected).catch(() => setMessage('Could not remember the board view.'));
+  }, [controller, loadedOnce, meta, prefs, selected, view]);
 
   function show(next: Panel | null) {
     setEntry(undefined);
@@ -116,6 +115,7 @@ export function DeckBoardScreen({ controller, api, meta, onOpen, onBoardChange }
     setAddPage(id === undefined);
     if (id !== undefined) setPrefs(prev => ({ view: prev?.view ?? 'list', currentStackId: id }));
   }
+  const closeEntry = useCallback(() => setEntry(undefined), []);
   const actions = useMemo<Actions>(() => ({
     controller, accent, refresh,
     open(id) {
@@ -136,10 +136,10 @@ export function DeckBoardScreen({ controller, api, meta, onOpen, onBoardChange }
   const ready = prefs && loadedOnce;
   return (
     <Toolbar modifiers={[navigationTitle(view === 'columns' || titleInBar ? board.title : ''), toolbarTitleDisplayMode('inline')]}>
-      <ZStack alignment="bottomTrailing">
+      <ZStack alignment="bottomTrailing" modifiers={[disabled(!!snapshot.removed)]}>
         <VStack spacing={0} modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
-          {error && loadedOnce && snapshot !== dismissed ? (
-            <ErrorBanner message={error} onRetry={refresh} onDismiss={() => setDismissed(snapshot)} />
+          {error && loadedOnce ? (
+            <ErrorBanner message={error} onRetry={refresh} onDismiss={() => controller.clearError()} />
           ) : null}
           {!ready ? (
             loading || !error ? <LoadingState color={accent} /> : (
@@ -151,8 +151,8 @@ export function DeckBoardScreen({ controller, api, meta, onOpen, onBoardChange }
               <ListHeading title={board.title} color={accent} onGeometry={onHeadingGeometry} />
               {!stacks.length ? addColumn : null}
               {stacks.map(stack => (
-                <Section key={stack.id} header={<Header stack={stack} accent={accent} show={show} />}>
-                  <Cards stack={stack} actions={actions} />
+                <Section key={stackKey(stack)} header={<Header stack={stack} accent={accent} show={show} />}>
+                  <Cards stack={stack} actions={actions} entry={editing === stack ? entry : undefined} close={closeEntry} />
                 </Section>
               ))}
               <Text modifiers={[...rowChrome(10), frame({ height: 64 })]}>{' '}</Text>
@@ -175,8 +175,8 @@ export function DeckBoardScreen({ controller, api, meta, onOpen, onBoardChange }
                 onSelectionChange={v => select(v === 'add' ? undefined : Number(v))}
                 modifiers={[tabViewStyle({ type: 'page', indexDisplayMode: 'never' }), frame({ maxHeight: Infinity })]}>
                 {[...stacks, undefined].map(stack => stack ? (
-                  <TabView.Tab key={stack.id} value={String(stack.id)} label={stack.title}>
-                    <Column stack={stack} actions={actions} />
+                  <TabView.Tab key={stackKey(stack)} value={String(stack.id)} label={stack.title}>
+                    <Column stack={stack} actions={actions} entry={editing === stack ? entry : undefined} close={closeEntry} />
                   </TabView.Tab>
                 ) : (
                   <TabView.Tab key="add" value="add" label="Add Column">
@@ -186,16 +186,12 @@ export function DeckBoardScreen({ controller, api, meta, onOpen, onBoardChange }
               </TabView>
             </VStack>
           )}
-          {editing && entry !== undefined ? (
-            <CardEntry key={entry} controller={controller} stackId={entry} title={editing.title}
-              accent={accent} close={() => setEntry(undefined)} />
-          ) : null}
         </VStack>
         {ready && target && !editing ? (
           <AddBubble testID="add-card" label={'New card in ' + target.title} color={accent}
             onPress={() => setEntry(target.id)} />
         ) : null}
-        <BoardSheet panel={panel} show={show} actions={actions} api={api} select={select} change={onBoardChange} />
+        <BoardSheet panel={panel} show={show} actions={actions} select={select} />
         <NoticeAlert title="Deck" message={panel ? undefined : notice ?? message}
           onDismiss={() => { if (notice) controller.clearNotice(); else setMessage(undefined); }} />
       </ZStack>
@@ -222,29 +218,14 @@ export function DeckBoardScreen({ controller, api, meta, onOpen, onBoardChange }
 export function CardScreen({ controller, id }: { controller: DeckBoardController; id: number }) {
   useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const card = controller.card(id);
-  const [editing, setEditing] = useState(false);
   return (
     <Toolbar modifiers={[navigationTitle('Card')]}>
-      <ZStack>
-        <List modifiers={[listStyle('plain')]}>
-          <Text modifiers={[...rowChrome(10), font({ textStyle: 'title2', weight: 'bold' })]}>
-            {card?.title ?? 'Card unavailable'}
-          </Text>
-          {card?.description ? <Text modifiers={rowChrome(10)}>{card.description}</Text> : null}
-          {card ? <Button label="Rename Card" testID="rename-card" onPress={() => setEditing(true)}
-            modifiers={[...rowChrome(10), accessibilityLabel('Rename card')]} /> : null}
-        </List>
-        <BottomSheet isPresented={editing} onIsPresentedChange={setEditing}>
-          <VStack spacing={18} modifiers={[padding({ all: 20 })]}>
-            <Button label="Cancel" testID="cancel-rename" onPress={() => setEditing(false)}
-              modifiers={[accessibilityLabel('Cancel')]} />
-            {editing && card ? <Editor name={card.title} save={title => {
-              controller.updateCard(id, { title });
-              setEditing(false);
-            }} /> : null}
-          </VStack>
-        </BottomSheet>
-      </ZStack>
+      <List modifiers={[listStyle('plain')]}>
+        <Text modifiers={[...rowChrome(10), font({ textStyle: 'title2', weight: 'bold' })]}>
+          {card?.title ?? 'Card unavailable'}
+        </Text>
+        {card?.description ? <Text modifiers={rowChrome(10)}>{card.description}</Text> : null}
+      </List>
     </Toolbar>
   );
 }

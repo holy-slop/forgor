@@ -30,7 +30,7 @@ export function NoticeAlert({
         <Text>{message ?? ''}</Text>
       </Alert.Message>
       <Alert.Actions>
-        <Button label="OK" onPress={onDismiss} />
+        <Button testID="notice-ok" label="OK" onPress={onDismiss} />
       </Alert.Actions>
     </Alert>
   );

@@ -1,8 +1,9 @@
 import { TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
-import { frame, textFieldStyle, textInputAutocapitalization } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, frame, textFieldStyle, textInputAutocapitalization } from '@expo/ui/swift-ui/modifiers';
 import { memo, useRef } from 'react';
 
 export interface EditableTitleProps {
+  label?: string;
   uid: string;
   initialTitle: string;
   /** Latest typed text per uid, kept in JS so a commit never depends on view lifetime. */
@@ -39,6 +40,7 @@ const clean = (value: string) => value.replace(/[\n​]/g, '');
  * UIKit hands first responder over directly and the keyboard stays up.
  */
 export const EditableTitle = memo(function EditableTitle({
+  label,
   uid,
   initialTitle,
   drafts,
@@ -116,6 +118,7 @@ export const EditableTitle = memo(function EditableTitle({
         } else onBlurTitle(uid, current());
       }}
       modifiers={[
+        ...(label ? [accessibilityLabel(label)] : []),
         textFieldStyle('plain'),
         textInputAutocapitalization('never'),
         frame({ maxWidth: Infinity, alignment: 'leading' }),
