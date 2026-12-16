@@ -120,15 +120,16 @@ export function useSmartRows(store: AccountStore, source: Section[] | { tree: (k
   function pin(section: Section, item: TaskItem, after?: string) {
     setPins([...active.filter(p => p.item.key !== item.key), makePin(section, item, after)]);
   }
-  function position(url: string, section: Section, after?: TaskItem) {
+  /** Pins the new draft after `after` (Return), or first in its section (`after` = '', +). */
+  function position(url: string, section: Section, after: TaskItem | '') {
     const { tasks, editingUid: uid } = store.controllerFor(url).getSnapshot().ui;
-    if (!uid || uid === after?.task.uid || tasks[uid]?.title !== '') return;
+    if (!uid || (after && uid === after.task.uid) || tasks[uid]?.title !== '') return;
     if (section.day)
       store.dispatch(url, { type: 'setTasks', tasks: updateTask(tasks, uid, { due: section.day }) });
     pin(
       section,
-      { kind: 'task', key: taskKey(url, uid), task: tasks[uid], listUrl: url, depth: after?.depth ?? 0 },
-      after?.key,
+      { kind: 'task', key: taskKey(url, uid), task: tasks[uid], listUrl: url, depth: after ? after.depth : 0 },
+      after ? after.key : '',
     );
   }
   function add(url: string, section: Section) {
@@ -137,7 +138,10 @@ export function useSmartRows(store: AccountStore, source: Section[] | { tree: (k
     const snapshot = session?.editing.handOffToNewRow();
     // Keep the removed editor in this render, before Session's layout effect.
     if (session && snapshot) register(url, { ...session, snapshot });
-    if (store.dispatch(url, { type: 'addAtEnd' })) position(url, section);
+    // QA2 #1: the native List only builds rows near the screen, and a draft whose field never
+    // appears is dropped after the hand-off deadline. At the end of a long section the + seemed
+    // to do nothing, so the draft goes first, right under the section's header.
+    if (store.dispatch(url, { type: 'addAtEnd' })) position(url, section, '');
   }
   function props(item: TaskItem, g: Section) {
     const url = item.listUrl;
