@@ -287,8 +287,9 @@ body { font: -apple-system-body; color: var(--label); -webkit-tap-highlight-colo
 .ProseMirror ul[data-type="taskList"] li { display: flex; align-items: flex-start; gap: .5em; }
 .ProseMirror ul[data-type="taskList"] li > label { flex: none; display: flex; padding-top: .12em; }
 .ProseMirror ul[data-type="taskList"] li > div { flex: 1; min-width: 0; }
+/* Form controls do not inherit the font size; without it the em sizes ignore Dynamic Type. */
 .ProseMirror ul[data-type="taskList"] input {
-  -webkit-appearance: none; appearance: none; box-sizing: border-box; margin: 0;
+  -webkit-appearance: none; appearance: none; box-sizing: border-box; margin: 0; font: inherit;
   width: 1.15em; height: 1.15em; border-radius: 50%; border: .09em solid var(--secondary);
   display: grid; place-content: center; background: transparent;
 }
@@ -310,7 +311,7 @@ body { font: -apple-system-body; color: var(--label); -webkit-tap-highlight-colo
 .ProseMirror td p, .ProseMirror th p { margin: 0; }
 .ProseMirror img { max-width: 100%; }
 .ProseMirror p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: var(--secondary); float: left; height: 0; pointer-events: none; }
-.de-toolbar { display: flex; gap: .1em; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.de-toolbar { display: flex; gap: .05em; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
 .de-toolbar::-webkit-scrollbar { display: none; }
 .de-inline .de-toolbar { margin: 0 0 .5em; padding-bottom: .35em; border-bottom: 1px solid var(--separator); }
 .de-fullscreen .de-toolbar {
@@ -319,8 +320,8 @@ body { font: -apple-system-body; color: var(--label); -webkit-tap-highlight-colo
   -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); border-top: 1px solid var(--separator);
 }
 .de-toolbar button {
-  flex: none; min-width: 2.4em; height: 2.1em; border: none; border-radius: .5em; background: transparent;
-  color: var(--label); font: 600 1em -apple-system, system-ui; padding: 0 .45em;
+  flex: none; min-width: 2.1em; height: 2.1em; border: none; border-radius: .5em; background: transparent;
+  color: var(--label); font: 600 1em -apple-system, system-ui; padding: 0 .3em;
   display: inline-flex; align-items: center; justify-content: center;
 }
 .de-toolbar button svg { width: 1.25em; height: 1.25em; }
