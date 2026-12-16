@@ -63,7 +63,7 @@ export const WORK = { ...DEMO_LIST, displayName: 'Work', url: 'memory://demo/wor
 export const HOME = { ...DEMO_LIST, displayName: 'Home', url: 'memory://demo/home/', color: '#AF52DE' };
 export const DEMO_LISTS: TaskListInfo[] = [DEMO_LIST, GROCERIES, WORK, HOME];
 
-/** Literal iCalendar properties exercise fields the current codec only preserves. */
+/** Literal iCalendar properties (tags, URL, repeat rules) written the way other clients write them. */
 export function seedExtras(now: Date, seed: (name: string, ics: string, listUrl: string) => void) {
   const local = (days: number, hour = 12) =>
     new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, hour);

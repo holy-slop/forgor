@@ -1,4 +1,4 @@
-import { type Task, createTodoIcs, SORT_ORDER_STEP, applyFlatMove, flattenVisible, parseTodo } from '../../../model';
+import { type Recurrence, type Task, type Weekday, createTodoIcs, SORT_ORDER_STEP, applyFlatMove, flattenVisible, parseTodo } from '../../../model';
 import { demoTasks } from '../sampleTasks';
 import { TaskListController } from '../../taskListController';
 import { createDemoStore, DEMO_LIST, DEMO_LISTS, DEMO_TASKS } from '..';
@@ -106,34 +106,37 @@ it('round-trips every seeded task through the VTODO codec', async () => {
   const timed = (hour: number) => new Date(2026, 11, 15, hour).toISOString();
   const store = createDemoStore(now);
   const resources = (await Promise.all(DEMO_LISTS.map(list => store.listTodos(list.url)))).flat();
-  const expected = [
+  const rule = (raw: string, frequency: 'weekly' | 'monthly', weekdays?: Weekday[]): Recurrence =>
+    ({ kind: 'structured', raw, frequency, interval: 1, end: { kind: 'never' }, ...(weekdays && { weekdays }) });
+  const expected: Task[] = [
     ...demoTasks(now),
     ...[
-      { uid: 'demo-pears', title: 'Pears', due: '2026-12-15' },
-      { uid: 'demo-basil', title: 'Fresh basil', due: timed(19) },
-      { uid: 'demo-pasta', title: 'Spaghetti', completed: true },
-      { uid: 'demo-launch', title: 'Prepare launch', due: timed(14), notes: 'Share **draft** with the team' },
-      { uid: 'demo-slides', title: 'Review slides', due: timed(9), parentUid: 'demo-launch' },
+      { uid: 'demo-pears', title: 'Pears', due: '2026-12-15', tags: ['produce', 'snacks'] },
+      { uid: 'demo-basil', title: 'Fresh basil', due: timed(19), tags: ['produce'] },
+      { uid: 'demo-pasta', title: 'Spaghetti', completed: true, tags: ['pantry'] },
+      { uid: 'demo-launch', title: 'Prepare launch', due: timed(14), notes: 'Share **draft** with the team',
+        url: 'https://example.org/launch' },
+      { uid: 'demo-slides', title: 'Review slides', due: timed(9), parentUid: 'demo-launch',
+        url: 'https://example.org/slides' },
       { uid: 'demo-copy', title: 'Proofread announcement', due: '2026-12-14', parentUid: 'demo-launch' },
       { uid: 'demo-expenses', title: 'Submit expenses', due: '2026-12-13' },
-      { uid: 'demo-plants', title: 'Water plants', due: '2026-12-15' },
-      { uid: 'demo-filter', title: 'Replace water filter', due: '2026-12-20' },
-      { uid: 'demo-lunch', title: 'Pack lunch', due: '2026-12-15' },
-    ].map((task, i) => ({ completed: false, sortOrder: (i + 1) * SORT_ORDER_STEP, ...task })),
+      { uid: 'demo-plants', title: 'Water plants', start: '2026-12-14', due: '2026-12-15',
+        recurrence: rule('FREQ=WEEKLY', 'weekly') },
+      { uid: 'demo-filter', title: 'Replace water filter', start: '2026-12-19', due: '2026-12-20',
+        recurrence: rule('FREQ=MONTHLY', 'monthly') },
+      { uid: 'demo-lunch', title: 'Pack lunch', start: '2026-12-14', due: '2026-12-15',
+        recurrence: rule('FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', 'weekly', ['MO', 'TU', 'WE', 'TH', 'FR']) },
+    ].map((task, i) => ({ completed: false, tags: [], sortOrder: (i + 1) * SORT_ORDER_STEP, ...task })),
   ];
   const parsed = resources.map(({ ics }) => parseTodo(ics)!.task);
-  const fields = ({ uid, title, due, completed, parentUid, sortOrder, notes }: Omit<Task, 'tags'>) =>
-    ({ uid, title, due, completed, parentUid, sortOrder, notes });
+  const fields = ({ uid, title, due, start, completed, parentUid, sortOrder, notes, tags, url, recurrence }: Task) =>
+    ({ uid, title, due, start, completed, parentUid, sortOrder, notes, tags, url, recurrence });
   expect(parsed.map(fields)).toEqual(expected.map(fields));
+  // CREATED and LAST-MODIFIED are read-only and stamped afresh by createTodoIcs.
+  const editable = ({ createdAt: _created, modifiedAt: _modified, ...task }: Task) => task;
   for (const task of parsed) {
-    expect(parseTodo(createTodoIcs(task, now))!.task).toEqual(task);
+    expect(editable(parseTodo(createTodoIcs(task, now))!.task)).toEqual(editable(task));
   }
-  // Extend parsed assertions to tags, URL and recurrence when D1 lands.
-  const lines = resources.flatMap(({ ics }) => ics.split('\r\n'));
-  expect(lines).toEqual(expect.arrayContaining([
-    'CATEGORIES:produce,snacks', 'URL:https://example.org/launch', 'RRULE:FREQ=WEEKLY',
-    'RRULE:FREQ=MONTHLY', 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR',
-  ]));
 });
 
 it('timestamps every demo VTODO in UTC at whole-second precision', async () => {
