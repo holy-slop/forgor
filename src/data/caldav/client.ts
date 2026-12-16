@@ -1,5 +1,5 @@
 import { accountFetch } from '../session';
-import { ConflictError } from '../errors';
+import { ConflictError, HttpError } from '../errors';
 import { createAccount, type DAVAccount } from 'tsdav';
 
 import { authHeader, type NextcloudAccount } from '../account';
@@ -29,6 +29,13 @@ export class CalDavClient {
     this.fetch = accountFetch(account);
   }
 
+  /** Reject before tsdav can embed a raw body or obscure the status. */
+  readonly davFetch: typeof globalThis.fetch = async (url, init) => {
+    const response = await this.fetch(url, init);
+    if (!response.ok) throw new HttpError(`CalDAV request failed (HTTP ${response.status})`, response.status);
+    return response;
+  };
+
   /** Headers for tsdav calls. */
   get headers(): Record<string, string> {
     return { authorization: this.authorization };
@@ -44,7 +51,7 @@ export class CalDavClient {
         accountType: 'caldav',
       },
       headers: this.headers,
-      fetch: this.fetch,
+      fetch: this.davFetch,
     });
     if (!this.dav.homeUrl) throw new Error('CalDAV: no calendar home found');
     return this.dav;

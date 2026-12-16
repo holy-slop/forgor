@@ -55,12 +55,7 @@ export class CalDavTodoStore implements TodoStore {
       useMultiGet: false,
       urlFilter: (u) => !u.endsWith('/'),
       headers: this.client.headers,
-      // Intercept before tsdav builds an exception containing the raw body.
-      fetch: async (url, init) => {
-        const response = await this.client.fetch(url, init);
-        if (!response.ok) throw new HttpError(`Listing tasks failed (HTTP ${response.status})`, response.status);
-        return response;
-      },
+      fetch: this.client.davFetch,
     });
     return objects
       .filter((o) => typeof o.data === 'string' && o.data.includes('BEGIN:VTODO'))

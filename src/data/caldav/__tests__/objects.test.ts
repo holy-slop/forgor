@@ -86,3 +86,13 @@ it('classifies a failed REPORT without exposing the response body', async () => 
     spy.mockRestore();
   }
 });
+
+it('also classifies HTTP failures in tsdav discovery', async () => {
+  const spy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('private body', { status: 500 }));
+  try {
+    const client = new CalDavClient({ server: 'https://cloud.test', loginName: 'u', appPassword: 'p' });
+    await expect(client.connect()).rejects.toMatchObject({ name: 'HttpError', status: 500 });
+  } finally {
+    spy.mockRestore();
+  }
+});
