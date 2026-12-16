@@ -14,11 +14,12 @@ import { rowChrome } from '../theme';
 const bottomGap = 12;
 const labelSize = 40;
 
+const bezel = 12; // Allow for the system glass style around the label.
+export const addBubbleClearance = labelSize + 2 * bezel + bottomGap + 8;
+
 /** Scroll the last info button clear of the glass button, including its native bezel. */
 export function AddBubbleInset() {
-  const bezel = 12; // Allow for the system glass style around the label.
-  const height = labelSize + 2 * bezel + bottomGap + 8;
-  return <Text modifiers={[...rowChrome(0), frame({ height }), accessibilityHidden()]}>{' '}</Text>;
+  return <Text modifiers={[...rowChrome(0), frame({ height: addBubbleClearance }), accessibilityHidden()]}>{' '}</Text>;
 }
 
 /**

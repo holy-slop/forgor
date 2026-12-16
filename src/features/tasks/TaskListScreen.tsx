@@ -6,6 +6,7 @@ import {
   font,
   listStyle,
   navigationTitle,
+  padding,
   refreshable,
   scrollDismissesKeyboard,
   tint,
@@ -14,7 +15,7 @@ import {
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { TaskListController } from '../../data/taskListController';
 import { applyFlatMove, type VisibleRow } from '../../model';
-import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
+import { AddBubble, addBubbleClearance, AddBubbleInset } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { ErrorBanner } from '../../ui/components/States';
@@ -203,6 +204,9 @@ export function TaskListScreen({
       <Text>Loading list settings…</Text>
     );
   const showBubble = !readOnly && !locked && !local.saving && !selection;
+  // Focus scrolling reveals the field, not the footer. While editing, reserve the
+  // same space outside the scroll viewport so the bubble cannot cover that field.
+  const insetEditor = showBubble && !!state.editingUid;
   return (
     <Toolbar
       modifiers={[
@@ -218,6 +222,7 @@ export function TaskListScreen({
             listStyle('plain'),
             scrollDismissesKeyboard('interactively'),
             refreshable(sync),
+            padding({ bottom: insetEditor ? addBubbleClearance : 0 }),
           ]}
         >
           <ListHeading title={name} color={accent} onGeometry={onHeadingGeometry} />
@@ -371,7 +376,7 @@ export function TaskListScreen({
               </Fragment>
             );
           })}
-          {showBubble ? <AddBubbleInset /> : null}
+          {showBubble && !insetEditor ? <AddBubbleInset /> : null}
         </List>
         {/* One-off notices, one after another; sync failures are the banners above. */}
         <NoticeAlert

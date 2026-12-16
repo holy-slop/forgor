@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { disabled, interactiveDismissDisabled } from '@expo/ui/swift-ui/modifiers';
+import { disabled, interactiveDismissDisabled, padding } from '@expo/ui/swift-ui/modifiers';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { MemoryTodoStore } from '../../../data/memoryStore';
 import { TaskListController } from '../../../data/taskListController';
@@ -121,6 +121,14 @@ test('the last list row reserves scrolling space below the info button', async (
   },
 ]
 `);
+  await act(async () => root.unmount());
+});
+
+test('editing reserves bubble clearance outside the focus scrolling viewport', async () => {
+  const { get, root } = await setup();
+  expect(get('task-list').modifiers).toContainEqual(padding({ bottom: 0 }));
+  await act(async () => get('add-task').onPress());
+  expect(get('task-list').modifiers).toContainEqual(padding({ bottom: 84 }));
   await act(async () => root.unmount());
 });
 
