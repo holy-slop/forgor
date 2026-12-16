@@ -61,7 +61,7 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, action
         modifiers={[
           frame({ maxWidth: Infinity, alignment: 'leading' }),
           contentShape(shapes.rectangle()),
-          ...(isEditing ? [] : [onTapGesture(() => actions.startEditing(uid))]),
+          ...(isEditing || actions.readOnly ? [] : [onTapGesture(() => actions.startEditing(uid))]),
         ]}>
         {isEditing ? (
           <EditableTitle
@@ -69,6 +69,8 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, action
             uid={uid}
             initialTitle={actions.drafts.get(uid) ?? task.title}
             drafts={actions.drafts}
+            blocked={actions.blocked}
+            registerField={actions.registerField}
             onSubmitTitle={actions.submitTitle}
             onBlurTitle={actions.blurTitle}
             onFocusTitle={actions.focusTitle}
@@ -86,7 +88,7 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, action
         )}
         <TaskRowDetails task={task} />
       </VStack>
-      {isEditing && onInfo ? (
+      {(isEditing || actions.readOnly) && onInfo ? (
         <InfoButton uid={uid} title={task.title} color={actions.accent} onPress={() => onInfo(uid)} />
       ) : null}
       <DisclosureChevron

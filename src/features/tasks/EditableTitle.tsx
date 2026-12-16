@@ -1,8 +1,10 @@
 import { TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
 import { accessibilityLabel, frame, textFieldStyle, textInputAutocapitalization } from '@expo/ui/swift-ui/modifiers';
-import { memo, useRef } from 'react';
+import { memo, useCallback, useRef } from 'react';
 
-export interface EditableTitleProps {
+import type { TitleEditing } from './useKeyboardHandoff';
+
+export interface EditableTitleProps extends Pick<TitleEditing, 'blocked' | 'registerField'> {
   label?: string;
   uid: string;
   initialTitle: string;
@@ -42,6 +44,8 @@ const clean = (value: string) => value.replace(/[\n​]/g, '');
 export const EditableTitle = memo(function EditableTitle({
   label,
   uid,
+  blocked,
+  registerField,
   initialTitle,
   drafts,
   onSubmitTitle,
@@ -54,6 +58,11 @@ export const EditableTitle = memo(function EditableTitle({
   const removed = useRef(false);
   const field = useRef<TextFieldRef>(null);
 
+  const attach = useCallback((native: TextFieldRef | null) => {
+    field.current = native;
+    registerField(uid, native);
+  }, [registerField, uid]);
+
   // `text.value` is the native-side truth; `drafts` is the JS mirror used after unmount.
   const current = () => {
     try {
@@ -65,7 +74,7 @@ export const EditableTitle = memo(function EditableTitle({
 
   return (
     <TextField
-      ref={field}
+      ref={attach}
       testID={`title-input-${uid}`}
       text={text}
       axis="vertical"
@@ -75,7 +84,7 @@ export const EditableTitle = memo(function EditableTitle({
       // the caret stays on its line instead of dropping one.
       placeholder=" "
       onTextChange={(value) => {
-        if (removed.current) return;
+        if (blocked() || removed.current) return;
         if (value.includes('\n')) {
           const title = clean(value);
           text.value = title === '' ? ZWSP : title;
@@ -105,6 +114,10 @@ export const EditableTitle = memo(function EditableTitle({
         drafts.set(uid, clean(value));
       }}
       onFocusChange={(focused) => {
+        if (blocked()) {
+          if (focused) field.current?.blur().catch(() => {});
+          return;
+        }
         if (removed.current) {
           if (!focused) onBlurTitle(uid, ''); // a blank title deletes the row
           return;

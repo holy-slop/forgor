@@ -47,7 +47,7 @@ export function applyDraft(tasks: TaskMap, uid: string, draft: TaskDraft, nowIso
   if (draft.notes !== opened.notes) patch.notes = draft.notes.trim() ? draft.notes : undefined;
   if (draft.url !== opened.url) patch.url = draft.url.trim() || undefined;
   if (!sameTags(draft.tags, opened.tags)) patch.tags = draft.tags;
-  if (draft.recurrence !== opened.recurrence) patch.recurrence = draft.recurrence;
+  if ((draft.due || base.start) && draft.recurrence !== opened.recurrence) patch.recurrence = draft.recurrence;
   if (draft.due !== opened.due) {
     patch.due = draft.due;
     const rule = 'recurrence' in patch ? patch.recurrence : base.recurrence;

@@ -7,7 +7,13 @@ import type { State, VisibleRow } from '../../model';
 export type LatestList = RefObject<{ state: State; rows: readonly VisibleRow[] }>;
 
 /** What a row's title editor calls (see EditableTitle). */
+type NativeField = { blur(): Promise<void> };
+
 export interface TitleEditing {
+  registerField: (uid: string, field: NativeField | null) => void;
+  blocked: () => boolean;
+  suspend: () => Promise<boolean>;
+  resume: () => void;
   startEditing: (uid: string) => void;
   submitTitle: (uid: string, title: string) => void;
   blurTitle: (uid: string, title: string) => void;
@@ -34,6 +40,8 @@ const RETIRE_FALLBACK_MS = 800;
  */
 export function useKeyboardHandoff(controller: TaskListController, latest: LatestList) {
   const dispatch = controller.dispatch;
+  const suspended = useRef(false);
+  const [fields] = useState(() => new Map<string, NativeField>());
   const [drafts] = useState(() => new Map<string, string>());
 
   useEffect(
@@ -51,6 +59,7 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
   useEffect(() => {
     if (!retiringUid) return;
     const id = setTimeout(() => {
+      if (suspended.current || controller.getSnapshot().reserved) return;
       const draft = drafts.get(retiringUid);
       if (draft !== undefined) {
         drafts.delete(retiringUid);
@@ -59,29 +68,67 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
       setRetiringUid(undefined);
     }, RETIRE_FALLBACK_MS);
     return () => clearTimeout(id);
-  }, [retiringUid, drafts, dispatch]);
+  }, [controller, retiringUid, drafts, dispatch]);
 
   /** Row emptied with Backspace, deleted when the row above reports focus. */
   const removingRef = useRef<string | undefined>(undefined);
 
+  const blocked = useMemo(() => () => {
+    const snap = controller.getSnapshot();
+    return suspended.current || snap.reserved || snap.readOnly;
+  }, [controller]);
+
   const editing: TitleEditing = useMemo(
     () => ({
+      registerField(uid, field) {
+        if (field) fields.set(uid, field);
+        else fields.delete(uid);
+      },
+      blocked,
+      async suspend() {
+        if (suspended.current || controller.getSnapshot().reserved) return false;
+        suspended.current = true;
+        const { editingUid, tasks } = controller.getSnapshot().ui;
+        const pending = new Map(drafts);
+        if (editingUid && !pending.has(editingUid) && tasks[editingUid]) {
+          pending.set(editingUid, tasks[editingUid].title);
+        }
+        removingRef.current = undefined;
+        const blurs = Array.from(fields.values(), field => field.blur());
+        setRetiringUid(undefined);
+        await Promise.allSettled(blurs);
+        for (const [uid, title] of pending) {
+          if (!dispatch({ type: 'blurEdit', uid, title })) {
+            suspended.current = false;
+            return false;
+          }
+          drafts.delete(uid);
+        }
+        return true;
+      },
+      resume() {
+        suspended.current = false;
+      },
       startEditing(uid) {
+        if (blocked()) return;
         const prev = latest.current.state.editingUid;
         if (prev && prev !== uid) setRetiringUid(prev);
         dispatch({ type: 'startEditing', uid });
       },
       submitTitle(uid, title) {
+        if (blocked()) return;
         drafts.delete(uid);
         if (title.trim() !== '') setRetiringUid(uid);
         dispatch({ type: 'submitEdit', uid, title });
       },
       blurTitle(uid, title) {
+        if (blocked()) return;
         drafts.delete(uid);
         setRetiringUid((r) => (r === uid ? undefined : r));
         dispatch({ type: 'blurEdit', uid, title });
       },
       focusTitle(uid) {
+        if (blocked()) return;
         setRetiringUid((r) => (r !== undefined && r !== uid ? undefined : r));
         // A row emptied with Backspace goes once the row above holds the keyboard.
         const removing = removingRef.current;
@@ -92,6 +139,7 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
         }
       },
       backspaceEmpty(uid) {
+        if (blocked()) return;
         // Like Reminders: the empty row goes, the cursor moves to the end of the row above.
         // Same hand-off as Return: this (empty) field stays mounted and focused until the row
         // above takes focus, so first responder moves directly and the keyboard does not dip.
@@ -109,13 +157,14 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
         dispatch({ type: 'startEditing', uid: previous });
       },
       handOffToNewRow() {
+        if (blocked()) return;
         // Like Return: the row being edited keeps the keyboard until the new row's field takes
         // it, instead of the keyboard dipping in between.
         const current = latest.current.state.editingUid;
         if (current) setRetiringUid(current);
       },
     }),
-    [dispatch, drafts, latest]
+    [blocked, controller, dispatch, drafts, fields, latest]
   );
 
   return { drafts, retiringUid, editing };

@@ -1,5 +1,6 @@
 import { List, Toolbar, ZStack } from '@expo/ui/swift-ui';
 import {
+  disabled,
   listStyle,
   navigationTitle,
   refreshable,
@@ -40,7 +41,7 @@ export function TaskListScreen({
   const accent = color || DEFAULT_LIST_COLOR;
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const state = snap.ui;
-  const readOnly = snap.readOnly;
+  const readOnly = snap.readOnly || snap.reserved;
   const dispatch = controller.dispatch;
 
   useEffect(() => {
@@ -73,31 +74,31 @@ export function TaskListScreen({
   const openDetails = useMemo(
     () =>
       details
-        ? (uid: string) => {
+        ? async (uid: string) => {
             const { state } = latest.current;
             const typed = drafts.get(uid) ?? state.tasks[uid]?.title ?? '';
             // A blank draft row is removed when its field loses focus: nothing to show.
-            if (!typed.trim()) return;
+            if (!snap.readOnly && !typed.trim()) return;
             // End the row edit first (commits the typed title), so the list's field does not keep
             // the keyboard up under the sheet.
-            if (state.editingUid === uid) actions.blurTitle(uid, typed);
+            if (!(await editing.suspend())) return;
             setDetailsTarget({ listUrl: controller.listUrl, uid });
           }
         : undefined,
-    [details, controller, drafts, actions]
+    [details, controller, drafts, editing, snap.readOnly]
   );
 
   const renderRow = useCallback(
     ({ item }: { item: VisibleRow }) => (
       <TaskRow
         row={item}
-        isEditing={item.uid === state.editingUid || item.uid === retiringUid}
+        isEditing={!readOnly && !detailsTarget && (item.uid === state.editingUid || item.uid === retiringUid)}
         canIndent={indentable.has(item.uid)}
         actions={actions}
         onInfo={openDetails}
       />
     ),
-    [state.editingUid, retiringUid, actions, indentable, openDetails]
+    [state.editingUid, retiringUid, actions, indentable, openDetails, detailsTarget, readOnly]
   );
 
   // Drag reorder. SwiftUI reports only the gap between two rows; the 'reparent' rule maps it to a
@@ -129,6 +130,7 @@ export function TaskListScreen({
         <List
           testID="task-list"
           modifiers={[
+            disabled(!!detailsTarget || snap.reserved),
             listStyle('plain'),
             scrollDismissesKeyboard('interactively'),
             refreshable(async () => {
@@ -155,17 +157,17 @@ export function TaskListScreen({
           <TaskDetailsSheet
             env={details}
             target={detailsTarget}
-            onClose={() => setDetailsTarget(null)}
-            onOpenTask={setDetailsTarget}
+            onClose={() => { editing.resume(); setDetailsTarget(null); }}
           />
         ) : null}
-        {readOnly ? null : (
+        {readOnly || detailsTarget ? null : (
           // Reminders' + button: adds an empty row at the end and starts editing it.
           <AddBubble
             color={accent}
             label="New Reminder"
             testID="add-task"
             onPress={() => {
+              if (editing.blocked()) return;
               editing.handOffToNewRow();
               dispatch({ type: 'addAtEnd' });
             }}

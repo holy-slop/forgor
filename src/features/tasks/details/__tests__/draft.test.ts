@@ -115,3 +115,9 @@ test('existing categories retain punctuation and accents distinguish tag identit
   expect(addTag([], 'Client, Inc', true)).toEqual(['Client, Inc']);
   expect(tagSuggestions([{ tag: 'Café', count: 1 }], ['Cafe'], '')).toEqual(['Café']);
 });
+
+test('turning a new date on then off discards a newly staged rule', () => {
+  const a = base();
+  const draft = { ...draftFromTask(a), recurrence: parseRule('FREQ=DAILY'), due: undefined };
+  expect(applyDraft({ a }, 'a', draft, NOW)).toEqual({ a });
+});

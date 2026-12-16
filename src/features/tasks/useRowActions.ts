@@ -5,7 +5,7 @@ import { indentTargets, reparent } from '../../model';
 import type { LatestList, TitleEditing } from './useKeyboardHandoff';
 
 /** Everything a task row can do; one stable object per screen, so memoised rows don't re-render. */
-export interface RowActions extends Omit<TitleEditing, 'handOffToNewRow'> {
+export interface RowActions extends Omit<TitleEditing, 'handOffToNewRow' | 'suspend' | 'resume'> {
   toggleCompleted: (uid: string, completed: boolean) => void;
   toggleCollapsed: (uid: string) => void;
   remove: (uid: string) => void;
@@ -42,12 +42,15 @@ export function useRowActions({
       drafts,
       readOnly,
       accent,
+      blocked: editing.blocked,
+      registerField: editing.registerField,
       startEditing: editing.startEditing,
       submitTitle: editing.submitTitle,
       blurTitle: editing.blurTitle,
       focusTitle: editing.focusTitle,
       backspaceEmpty: editing.backspaceEmpty,
       toggleCompleted(uid, completed) {
+        if (readOnly || editing.blocked()) return;
         dispatch({ type: 'setCompleted', uid, completed, nowIso: new Date().toISOString() });
         if (completed && !latest.current.state.showCompleted && controller.getSnapshot().ui.tasks[uid]?.completed) {
           linger(uid);
