@@ -12,6 +12,7 @@ const mockFields = jest.fn();
 let mockBack: () => void;
 const mockText = jest.fn();
 const mockField = jest.fn();
+const mockProgress = jest.fn(() => null);
 const mockBlur = jest.fn(async () => {});
 let mockDirty: (dirty: boolean) => void;
 
@@ -20,6 +21,7 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, { get: (_, key) => 
 jest.mock('@expo/ui/swift-ui', () => {
   const passthrough = ({ children }: { children: React.ReactNode }) => children;
   return {
+    ProgressView: () => mockProgress(),
     ContextMenu: Object.assign(passthrough, { Trigger: passthrough, Items: passthrough }),
     useNativeState: (value: string) => jest.requireActual('react').useRef({ value }).current,
     TextField: (props: { ref?: { current: unknown } }) => { if (props.ref) props.ref.current = { blur: mockBlur }; mockField(props); return null; },
@@ -169,34 +171,71 @@ test('Send releases composer focus before the discussion refreshes', async () =>
   await act(async () => root.unmount());
 });
 
+test.each([false, true])('reopening inherits pending Send and syncs completion (edited %s)', async edited => {
+  const { root, controller, server, id } = await setup();
+  controller.setCommentDraft(id, 'hello');
+  function Composer() {
+    const discussion = useDiscussion(controller, id, jest.fn());
+    return <CommentField initial={controller.commentDraft(id)} discussion={discussion}
+      onDraft={value => controller.setCommentDraft(id, value)} />;
+  }
+  server.hold({ method: 'POST' });
+  await act(async () => root.render(<Composer key="first" />));
+  await press('send-comment');
+  mockProgress.mockClear();
+  await act(async () => root.render(<Composer key="second" />));
+  expect(mockActions.has('send-comment')).toBe(false);
+  expect(mockProgress).toHaveBeenCalled();
+  const field = mockField.mock.calls.at(-1)![0];
+  expect(field.text.value).toBe('hello');
+  if (edited) await act(async () => {
+    field.text.value = 'next';
+    field.onTextChange('next');
+  });
+  await act(async () => {
+    server.release();
+    await controller.flush();
+  });
+  expect(field.text.value).toBe(edited ? 'next' : '');
+  expect(mockActions.has('send-comment')).toBe(edited);
+  expect(await controller.listComments(id)).toHaveLength(1);
+  await act(async () => root.unmount());
+});
+
 test.each([true, false])('rejected blur leaves draft handling to send result %s', async success => {
-  const root = createRoot();
-  const send = jest.fn(async () => success);
-  const draft = jest.fn();
+  const { root, controller, server, id } = await setup();
+  controller.setCommentDraft(id, 'hello');
+  if (!success) server.failNext(500, { method: 'POST' });
+  function Composer() {
+    const discussion = useDiscussion(controller, id, jest.fn());
+    return <CommentField initial={controller.commentDraft(id)} discussion={discussion} />;
+  }
   const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const error = jest.spyOn(console, 'error').mockImplementation(() => {});
   mockBlur.mockRejectedValueOnce(new Error('view gone'));
   try {
-    await act(async () => root.render(<CommentField initial="hello" onDraft={draft} discussion={{
-      comments: [], busy: false, failed: false, reload: jest.fn(), send,
-    }} />));
+    await act(async () => root.render(<Composer />));
     await press('send-comment');
-    expect(send).toHaveBeenCalledWith({ kind: 'add', message: 'hello' });
     expect(mockField.mock.calls.at(-1)![0].text.value).toBe(success ? '' : 'hello');
-    expect(draft).toHaveBeenCalledTimes(success ? 1 : 0);
-    expect(warning).toHaveBeenCalled();
+    expect(controller.commentDraft(id)).toBe(success ? '' : 'hello');
+    if (!success) expect(controller.getSnapshot().notice).toContain('comment');
+    expect(warning).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
   } finally {
     warning.mockRestore();
+    error.mockRestore();
     await act(async () => root.unmount());
   }
 });
 
 test('a rejected comment write keeps the draft and allows retry', async () => {
   const { root, controller, id } = await setup();
+  controller.setCommentDraft(id, 'hello');
   const notify = jest.fn();
   const write = jest.spyOn(controller, 'writeComment').mockRejectedValueOnce(new Error('unavailable'));
   function Composer() {
     const discussion = useDiscussion(controller, id, notify);
-    return <CommentField initial="hello" discussion={discussion} />;
+    return <CommentField initial={controller.commentDraft(id)} discussion={discussion} />;
   }
   await act(async () => root.render(<Composer />));
   await press('send-comment');

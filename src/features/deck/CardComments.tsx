@@ -1,8 +1,8 @@
-import { Button, ContextMenu, HStack, Spacer, Text, TextField, type TextFieldRef, useNativeState, VStack } from '@expo/ui/swift-ui';
+import { Button, ContextMenu, HStack, ProgressView, Spacer, Text, TextField, type TextFieldRef, useNativeState, VStack } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel, buttonStyle, disabled, font, padding, textFieldStyle, textInputAutocapitalization, textSelection,
 } from '@expo/ui/swift-ui/modifiers';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { CommentChange, DeckBoardController, DeckComment } from '../../data/deck';
 import { rowChrome, secondaryText } from '../../ui/theme';
@@ -13,6 +13,7 @@ export function useDiscussion(controller: DeckBoardController, id: number, notif
   const [comments, setComments] = useState<DeckComment[]>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const sending = useSyncExternalStore(controller.subscribe, () => controller.sendingComment(id));
   const writing = useRef(false);
   const request = useRef(0);
 
@@ -47,7 +48,7 @@ export function useDiscussion(controller: DeckBoardController, id: number, notif
       setBusy(false);
     }
   }
-  return { comments, failed, reload, busy, send };
+  return { comments, failed, reload, busy: busy || sending, send };
 }
 
 type Discussion = ReturnType<typeof useDiscussion>;
@@ -58,23 +59,31 @@ export function CommentField({ discussion, editing, close, initial = '', onDraft
   const field = useRef<TextFieldRef>(null);
   const text = useNativeState(editing?.message ?? initial);
   const [empty, setEmpty] = useState(!editing && !initial.trim());
+  // A different mount may have submitted the retained draft.
+  const [previousDraft, setPreviousDraft] = useState(initial);
+  if (!editing && previousDraft !== initial) {
+    setPreviousDraft(initial);
+    setEmpty(!initial.trim());
+  }
+  useEffect(() => {
+    if (!editing) replaceText(text, initial);
+  }, [editing, initial, text]);
+
   async function submit() {
+    if (discussion.busy) return;
     const message = text.value.trim();
     if (!message) return;
-    void field.current?.blur().catch(() => {
-      if (__DEV__) console.warn('Could not dismiss comment keyboard');
-    });
+    // Dismissal can remove the native field before blur completes.
+    void field.current?.blur().catch(() => {});
     if (editing) {
       if (message === editing.message || await discussion.send({ kind: 'edit', id: editing.id, message })) close?.();
-    } else if (await discussion.send({ kind: 'add', message })) {
-      onDraft?.('');
-      replaceText(text, '');
-      setEmpty(true);
+    } else {
+      await discussion.send({ kind: 'add', message });
     }
   }
 
   return (
-    <HStack modifiers={[buttonStyle('borderless'), disabled(discussion.busy),
+    <HStack modifiers={[buttonStyle('borderless'), disabled(!!editing && discussion.busy),
       ...(editing ? rowChrome(10) : [padding({ horizontal: 16, vertical: 8 })])]}>
       <TextField ref={field} text={text} testID={editing ? 'edit-comment-field' : 'add-comment-field'}
         placeholder="Add a comment" axis="vertical" autoFocus={!!editing}
@@ -83,8 +92,9 @@ export function CommentField({ discussion, editing, close, initial = '', onDraft
         onTextChange={value => { setEmpty(!value.trim()); onDraft?.(value); }} />
       {editing ? <Button testID="cancel-comment" label="Cancel" onPress={close}
         modifiers={[accessibilityLabel('Cancel comment edit')]} /> : null}
+      {!editing && discussion.busy ? <ProgressView modifiers={[accessibilityLabel('Saving comment')]} /> : null}
       <Button testID={editing ? 'save-comment' : 'send-comment'} label={editing ? 'Save' : 'Send'}
-        modifiers={[disabled(empty), accessibilityLabel(editing ? 'Save comment' : 'Send comment')]}
+        modifiers={[disabled(empty || discussion.busy), accessibilityLabel(editing ? 'Save comment' : 'Send comment')]}
         onPress={() => void submit()} />
     </HStack>
   );
