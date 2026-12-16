@@ -1,6 +1,6 @@
-import { Group, HStack, SwipeActions, Text, VStack } from '@expo/ui/swift-ui';
+import { Button, Image, Group, HStack, SwipeActions, Text, VStack } from '@expo/ui/swift-ui';
 import {
-  Animation,
+  accessibilityLabel, buttonStyle, Animation,
   animation,
   contentShape,
   foregroundStyle,
@@ -27,6 +27,10 @@ const taskRowChrome = rowChrome(10);
 
 interface TaskRowProps {
   row: VisibleRow;
+  listName?: string;
+  collapsedCount?: number;
+  selected?: boolean;
+  onSelect?: (uid:string)=>void;
   isEditing: boolean;
   /** A visible sibling sits above this row, so swipe "Indent" can nest it there. */
   canIndent: boolean;
@@ -39,7 +43,7 @@ interface TaskRowProps {
  * One Reminders-style row: completion circle, title (tap to edit), optional notes/due line,
  * disclosure chevron. Swipe actions wrap the whole row.
  */
-export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, actions, onInfo }: TaskRowProps) {
+export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, actions, onInfo, listName, collapsedCount, selected, onSelect }: TaskRowProps) {
   const { task, uid, depth, hasChildren, isCollapsed } = row;
   const completed = task.completed;
 
@@ -48,24 +52,27 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, action
       alignment="firstTextBaseline"
       spacing={12}
       modifiers={[padding({ leading: depth * INDENT, vertical: 2 })]}>
-      <CompletionCircle
+      {onSelect?<Button testID={'select-'+uid} modifiers={[buttonStyle('borderless'),accessibilityLabel((selected?'Deselect ':'Select ')+task.title)]} onPress={()=>onSelect(uid)}>
+        <Image systemName={selected?'checkmark.circle.fill':'circle'} size={22} color={actions.accent}/>
+      </Button>:<CompletionCircle
         uid={uid}
         title={task.title}
         completed={completed}
         color={actions.accent}
         onToggle={() => actions.toggleCompleted(uid, !completed)}
-      />
+      />}
       <VStack
         alignment="leading"
         spacing={2}
         modifiers={[
           frame({ maxWidth: Infinity, alignment: 'leading' }),
           contentShape(shapes.rectangle()),
-          ...(isEditing || actions.readOnly ? [] : [onTapGesture(() => actions.startEditing(uid))]),
+
         ]}>
         {isEditing ? (
           <EditableTitle
             key={uid}
+            onDue={actions.acceptDue}
             uid={uid}
             initialTitle={actions.drafts.get(uid) ?? task.title}
             drafts={actions.drafts}
@@ -80,28 +87,31 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, action
           <Text
             testID={`title-${uid}`}
             modifiers={[
+              frame({maxWidth:Infinity,alignment:'leading'}),
+              contentShape(shapes.rectangle()),
+              ...(onSelect?[onTapGesture(()=>onSelect(uid))]:actions.readOnly?[]:[onTapGesture(()=>actions.startEditing(uid))]),
               foregroundStyle(completed ? SECONDARY : 'primary'),
               animation(Animation.easeInOut({ duration: 0.25 }), completed),
             ]}>
             {task.title || ' '}
           </Text>
         )}
-        <TaskRowDetails task={task} />
+        <TaskRowDetails task={task} listName={listName} count={isCollapsed?collapsedCount:undefined} selecting={!!onSelect} />
       </VStack>
       {(isEditing || actions.readOnly) && onInfo ? (
         <InfoButton uid={uid} title={task.title} color={actions.accent} onPress={() => onInfo(uid)} />
       ) : null}
-      <DisclosureChevron
+      {onSelect?null:<DisclosureChevron
         uid={uid}
         title={task.title}
         hasChildren={hasChildren}
         isCollapsed={isCollapsed}
         onToggle={() => actions.toggleCollapsed(uid)}
-      />
+      />}
     </HStack>
   );
 
-  if (actions.readOnly) return <Group modifiers={taskRowChrome}>{content}</Group>;
+  if (actions.readOnly || onSelect) return <Group modifiers={taskRowChrome}>{content}</Group>;
 
   // No testID on the row container: SwiftUI propagates an outer accessibilityIdentifier to
   // every element inside it, which would hide the title-/check-/disclosure- ids below.

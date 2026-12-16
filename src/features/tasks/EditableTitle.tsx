@@ -1,11 +1,14 @@
-import { TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
-import { accessibilityLabel, frame, textFieldStyle, textInputAutocapitalization } from '@expo/ui/swift-ui/modifiers';
-import { memo, useCallback, useRef } from 'react';
+import { Button, TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
+import { accessibilityLabel, buttonStyle, controlSize, frame, textFieldStyle, textInputAutocapitalization } from '@expo/ui/swift-ui/modifiers';
+import { memo, useCallback, useRef, useState } from 'react';
 
+import {parseDatePhrase} from './parseDatePhrase';
+import {formatDue} from './TaskRowDetails';
 import type { TitleEditing } from './useKeyboardHandoff';
 
 export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked' | 'registerField'>> {
   label?: string;
+  onDue?: (uid:string,title:string,due:string)=>boolean;
   uid: string;
   initialTitle: string;
   /** Latest typed text per uid, kept in JS so a commit never depends on view lifetime. */
@@ -42,7 +45,7 @@ const clean = (value: string) => value.replace(/[\n​]/g, '');
  * UIKit hands first responder over directly and the keyboard stays up.
  */
 export const EditableTitle = memo(function EditableTitle({
-  label,
+  label, onDue,
   uid,
   blocked,
   registerField,
@@ -54,6 +57,8 @@ export const EditableTitle = memo(function EditableTitle({
   onBackspaceEmpty,
 }: EditableTitleProps) {
   const text = useNativeState(initialTitle === '' ? ZWSP : initialTitle);
+  const [suggestion,setSuggestion]=useState<ReturnType<typeof parseDatePhrase>>();
+  const chip=suggestion?'Set due: '+formatDue(suggestion.due):'';
   const submitted = useRef(false);
   const removed = useRef(false);
   const field = useRef<TextFieldRef>(null);
@@ -73,7 +78,7 @@ export const EditableTitle = memo(function EditableTitle({
   };
 
   return (
-    <TextField
+    <><TextField
       ref={attach}
       testID={`title-input-${uid}`}
       text={text}
@@ -112,6 +117,7 @@ export const EditableTitle = memo(function EditableTitle({
           text.value = ZWSP;
         }
         drafts.set(uid, clean(value));
+        if(onDue)setSuggestion(parseDatePhrase(clean(value),new Date(),Intl.DateTimeFormat().resolvedOptions().locale));
       }}
       onFocusChange={(focused) => {
         if (blocked?.()) {
@@ -137,5 +143,14 @@ export const EditableTitle = memo(function EditableTitle({
         frame({ maxWidth: Infinity, alignment: 'leading' }),
       ]}
     />
+    {onDue&&suggestion?.title?<Button label={chip} testID={'suggest-due-'+uid}
+      modifiers={[buttonStyle('bordered'),controlSize('small'),accessibilityLabel(chip)]}
+      onPress={()=>{
+       if(blocked?.()||submitted.current||removed.current||current()!==drafts.get(uid))return;
+       if(!onDue(uid,suggestion.title,suggestion.due))return;
+       drafts.set(uid,suggestion.title);
+       text.value=suggestion.title;
+       setSuggestion(undefined);
+      }}/>:null}</>
   );
 });
