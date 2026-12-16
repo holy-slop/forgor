@@ -320,6 +320,23 @@ it('retains the queued description base through a refresh behind another PUT', a
   expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
 });
 
+it.each(['label', 'move'])('keeps conflict evidence through a %s readback', async operation => {
+  const { ctl, server, a, doing, labels } = await setup();
+  server.hold({ method: 'PUT' });
+  if (operation === 'label') ctl.assignLabel(a, labels[0].id);
+  else ctl.moveCard(a, doing, 0);
+  // Allow the label preflight GET and the worker to reach the held PUT.
+  await new Promise(resolve => setTimeout(resolve, 0));
+  ctl.updateCard(a, { description: 'mine' });
+  server.tamper(a, { description: 'remote' });
+  await ctl.refresh();
+  expect(ctl.card(a)?.description).toBe('mine');
+  server.release();
+  await ctl.flush();
+  expect(server.card(a)?.description).toBe('mine');
+  expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
+});
+
 it('ignores a refresh that finishes after a newer refresh', async () => {
   const { ctl, deck, server, boardId, a } = await setup();
   const old = await deck.listStacks(boardId);
@@ -335,8 +352,9 @@ it('ignores a refresh that finishes after a newer refresh', async () => {
   expect(ctl.card(a)?.title).toBe('new');
 });
 
-it('discards four reads crossing commits and fetches cleanly after drain', async () => {
-  const { ctl, deck, a } = await setup();
+async function crossFourCommits(onFourth?: (context: Awaited<ReturnType<typeof setup>>) => void) {
+  const context = await setup();
+  const { ctl, deck, a } = context;
   const read = deck.listStacks.bind(deck);
   let count = 0;
   jest.spyOn(deck, 'listStacks').mockImplementation(async id => {
@@ -344,11 +362,47 @@ it('discards four reads crossing commits and fetches cleanly after drain', async
     if (++count <= 4) {
       ctl.updateCard(a, { title: String(count) });
       await ctl.flush();
+      if (count === 4) onFourth?.(context);
     }
     return stale;
   });
   await ctl.refresh();
+  return { ...context, reads: () => count };
+}
+
+it('discards four reads crossing commits and fetches cleanly after drain', async () => {
+  const { ctl, a, reads } = await crossFourCommits();
   await ctl.flush();
   expect(ctl.card(a)?.title).toBe('4');
-  expect(count).toBe(5);
+  expect(reads()).toBe(5);
+});
+
+it('runs a synchronous follow-up refresh subscriber’s create and temporary card edit once each', async () => {
+  let temp!: number;
+  const { ctl, deck, server } = await crossFourCommits(({ ctl, deck, todo, server }) => {
+    server.hold({ method: 'POST' });
+    jest.spyOn(deck, 'createCard');
+    jest.spyOn(deck, 'updateCard');
+    const unsubscribe = ctl.subscribe(() => {
+      unsubscribe();
+      expect(ctl.getSnapshot().loading).toBe(true);
+      temp = ctl.createCard(todo, 'new');
+      ctl.updateCard(temp, { description: 'edited' });
+    });
+  });
+  // Keep competing creates blocked until the follow-up read publishes.
+  if (ctl.getSnapshot().loading) {
+    await new Promise<void>(resolve => {
+      const unsubscribe = ctl.subscribe(() => {
+        if (ctl.getSnapshot().loading) return;
+        unsubscribe();
+        resolve();
+      });
+    });
+  }
+  server.release();
+  await ctl.flush();
+  expect(deck.createCard).toHaveBeenCalledTimes(1);
+  expect(deck.updateCard).toHaveBeenCalledTimes(1);
+  expect(server.card(ctl.resolveId(temp))?.description).toBe('edited');
 });

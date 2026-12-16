@@ -54,13 +54,15 @@ type Commit = (state: BoardState) => BoardState;
 
 interface Op {
   writesCard?: number;
+  labelsCard?: number;
   renumbersStack?: number;
+  conflict?: boolean;
   base?: DeckCard;
   /** For the failure notice, e.g. `save "Title"`. */
   what: string;
   apply: (state: BoardState) => BoardState;
   /** Sends the write; resolves with how to fold the server's answer into the confirmed state. */
-  run: (base?: DeckCard) => Promise<Commit>;
+  run: (base?: DeckCard, conflict?: boolean) => Promise<Commit>;
 }
 
 /** The op refers to an item whose creation failed: drop it without a notice. */
@@ -74,6 +76,15 @@ function findCard(state: BoardState, id: number): DeckCard | undefined {
     if (card) return card;
   }
   return undefined;
+}
+
+function differsFromReadback(base: DeckCard, saved: DeckCard): boolean {
+  return base.title !== saved.title || base.description !== saved.description ||
+    base.duedate !== saved.duedate || base.done !== saved.done ||
+    base.stackId !== saved.stackId || base.order !== saved.order ||
+    base.archived !== saved.archived || base.ownerUid !== saved.ownerUid ||
+    base.commentsCount !== saved.commentsCount || base.labels.length !== saved.labels.length ||
+    base.labels.some(label => !saved.labels.some(other => other.id === label.id));
 }
 
 function sortStacks(stacks: DeckStack[]): DeckStack[] {
@@ -262,7 +273,9 @@ export class DeckBoardController {
 
   private kick() {
     if (this.working) return;
-    this.working = this.work().finally(() => {
+    // A follow-up refresh can synchronously publish and enqueue before its first await.
+    // Install the worker promise before any of that code can run.
+    this.working = Promise.resolve().then(() => this.work()).finally(() => {
       this.working = null;
       if (this.queue.length > 0 || this.needsRefresh) this.kick();
     });
@@ -274,21 +287,10 @@ export class DeckBoardController {
       if (op) {
         let notice: string | undefined;
         try {
-          const commit = await op.run(op.base);
+          const commit = await op.run(op.base, op.conflict);
           this.confirmed = commit(this.confirmed);
           this.commits++;
-          // Only local writes to this card (including destination renumbering)
-          // can advance a queued edit. A general refresh cannot.
-          for (const pending of this.queue) {
-            if (!pending.base) continue;
-            const id = this.resolveId(pending.base.id);
-            const saved = findCard(this.confirmed, id);
-            if (!saved) continue;
-            if ((op.writesCard !== undefined && this.resolveId(op.writesCard) === id) ||
-                (op.renumbersStack !== undefined && this.resolveId(op.renumbersStack) === saved.stackId)) {
-              pending.base = saved;
-            }
-          }
+          this.advanceQueuedBases(op);
         } catch (err) {
           if (!(err instanceof SkipOp)) {
             notice = `Couldn't ${op.what}. ${errorMessage(err)}`;
@@ -309,6 +311,34 @@ export class DeckBoardController {
     }
   }
 
+  private advanceQueuedBases(op: Op) {
+    // Only local writes to this card (including destination renumbering)
+    // can advance a queued edit. A general refresh cannot.
+    for (const pending of this.queue) {
+      if (!pending.base) continue;
+      const id = this.resolveId(pending.base.id);
+      const saved = findCard(this.confirmed, id);
+      if (!saved) continue;
+      if (op.writesCard !== undefined && this.resolveId(op.writesCard) === id) {
+        pending.base = saved;
+        continue;
+      }
+      const base = pending.base;
+      if (op.labelsCard !== undefined && this.resolveId(op.labelsCard) === id) {
+        pending.base = { ...base, labels: saved.labels };
+      } else if (op.renumbersStack !== undefined && this.resolveId(op.renumbersStack) === saved.stackId) {
+        pending.base = { ...base, stackId: saved.stackId, order: saved.order };
+      } else {
+        continue;
+      }
+      // Accept the local version bump, but remember unrelated changes even
+      // if another readback arrives before this edit reaches the queue head.
+      pending.conflict ||= differsFromReadback(pending.base, saved);
+      pending.base.lastModified = saved.lastModified;
+      pending.base.etag = saved.etag;
+    }
+  }
+
   /** At run time: the server id (the creation ran before), or skip if the creation failed. */
   private realId(id: number): number {
     const real = this.resolveId(id);
@@ -321,6 +351,12 @@ export class DeckBoardController {
     const card = findCard(this.confirmed, id);
     if (!card) throw new Error('The card no longer exists.');
     return { boardId: this.boardId, stackId: card.stackId, cardId: id };
+  }
+
+  // Optimistic labels and moves may still be several operations away. Compare
+  // readbacks against confirmed fields, falling back to the draft for a new card.
+  private editBase(card: DeckCard): DeckCard {
+    return findCard(this.confirmed, card.id) ?? card;
   }
 
   private changedElsewhere(title: string) {
@@ -364,13 +400,13 @@ export class DeckBoardController {
     const edit = withoutUndefined(patch);
     if (!card || Object.keys(edit).length === 0) return;
     this.enqueue({
-      writesCard: cardId, base: card,
+      writesCard: cardId, base: this.editBase(card),
       what: `save "${edit.title ?? card.title}"`,
       apply: (s) => withCard(s, this.resolveId(cardId), (c) => ({ ...c, ...edit })),
-      run: async (base) => {
+      run: async (base, conflict) => {
         const ref = this.ref(cardId);
         const { changedOnServer, ...saved } = await this.api.updateCard(ref, edit, base);
-        if (changedOnServer) this.changedElsewhere(saved.title);
+        if (conflict || changedOnServer) this.changedElsewhere(saved.title);
         return (s) => placeCard(s, saved);
       },
     });
@@ -381,13 +417,13 @@ export class DeckBoardController {
     if (!card) return;
     const at = this.now().toISOString();
     this.enqueue({
-      writesCard: cardId, base: card,
+      writesCard: cardId, base: this.editBase(card),
       what: `${done ? 'complete' : 'reopen'} "${card.title}"`,
       apply: (s) => withCard(s, this.resolveId(cardId), (c) => ({ ...c, done: done ? (c.done ?? at) : null })),
-      run: async (base) => {
+      run: async (base, conflict) => {
         const ref = this.ref(cardId);
         const { changedOnServer, ...saved } = await this.api.setDone(ref, done, base);
-        if (changedOnServer) this.changedElsewhere(saved.title);
+        if (conflict || changedOnServer) this.changedElsewhere(saved.title);
         return (s) => placeCard(s, saved);
       },
     });
@@ -566,7 +602,7 @@ export class DeckBoardController {
 
   private enqueueLabel(card: DeckCard, cardId: number, labelId: number, assign: boolean) {
     this.enqueue({
-      writesCard: cardId,
+      labelsCard: cardId,
       what: `change the labels of "${card.title}"`,
       apply: (s) => {
         const lid = this.resolveId(labelId);
