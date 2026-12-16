@@ -9,7 +9,7 @@ import { AppState } from 'react-native';
 import type { DeckBoardController, DeckCard, DeckLabel, DeckStack } from '../../data/deck';
 import { rowChrome, secondaryText } from '../../ui/theme';
 import { CompletionCircle } from '../tasks/TaskRowControls';
-import { badgeInk, displayColor, dropIndex, dueBoundary, dueChip } from './board';
+import { badgeBackground, badgeInk, dropIndex, dueBoundary, dueChip } from './board';
 import { CardEntry } from './CardEntry';
 import { shortPreview } from './preview';
 
@@ -25,7 +25,7 @@ export function Badge({ label }: { label: DeckLabel }) {
   return (
     <Text modifiers={[
       font({ textStyle: 'caption', weight: 'semibold' }), foregroundStyle(badgeInk(label.color)),
-      padding({ horizontal: 8, vertical: 3 }), background(displayColor(label.color)), clipShape('capsule'),
+      padding({ horizontal: 8, vertical: 3 }), background(badgeBackground(label.color)), clipShape('capsule'),
     ]}>{label.title}</Text>
   );
 }

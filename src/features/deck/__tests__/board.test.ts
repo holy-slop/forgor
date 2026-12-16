@@ -2,7 +2,7 @@ import { DeckBoardController } from '../../../data/deck';
 import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import {
-  pageDots, badgeInk, boardSelection, dropIndex, dueBoundary, dueChip, entryRows, entryStillVisible, insertCard,
+  pageDots, badgeBackground, badgeInk, boardSelection, dropIndex, dueBoundary, dueChip, entryRows, entryStillVisible, insertCard,
   loadSelection, preview, rememberSelection, saveSelection,
 } from '../board';
 
@@ -162,4 +162,15 @@ test('page dots include Add Column and keep the active page visible on wide boar
   expect(pageDots(12, 0)).toEqual([0, 1, 2, 3, 4]);
   expect(pageDots(12, 6)).toEqual([4, 5, 6, 7, 8]);
   expect(pageDots(12, 12)).toEqual([8, 9, 10, 11, 12]);
+});
+
+test('white badge text has at least 4.5:1 contrast even on borderline blues', () => {
+  expect(badgeBackground('00FF00').toUpperCase()).toBe('#00FF00');
+  expect(badgeBackground('000055')).toBe('#000055');
+  for (const raw of ['317CCC', '777777', '7B7B7B']) {
+    const hex = badgeBackground(raw);
+    const [r, g, b] = [1, 3, 5].map(i => ((parseInt(hex.slice(i, i + 2), 16) / 255 + 0.055) / 1.055) ** 2.4);
+    expect(badgeInk(raw)).toBe('white');
+    expect(1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05)).toBeGreaterThanOrEqual(4.5);
+  }
 });
