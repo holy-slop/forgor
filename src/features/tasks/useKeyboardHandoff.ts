@@ -88,16 +88,19 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
       async suspend() {
         if (suspended.current || controller.getSnapshot().reserved) return false;
         suspended.current = true;
-        const { editingUid, tasks } = controller.getSnapshot().ui;
-        const pending = new Map(drafts);
-        if (editingUid && !pending.has(editingUid) && tasks[editingUid]) {
-          pending.set(editingUid, tasks[editingUid].title);
-        }
         removingRef.current = undefined;
         const blurs = Array.from(fields.values(), field => field.blur());
         setRetiringUid(undefined);
         await Promise.allSettled(blurs);
-        for (const [uid, title] of pending) {
+        // A refresh can remove rows while native fields resign focus.
+        const { editingUid, tasks } = controller.getSnapshot().ui;
+        for (const uid of drafts.keys()) {
+          if (!tasks[uid]) drafts.delete(uid);
+        }
+        if (editingUid && !drafts.has(editingUid) && tasks[editingUid]) {
+          drafts.set(editingUid, tasks[editingUid].title);
+        }
+        for (const [uid, title] of drafts) {
           if (!dispatch({ type: 'blurEdit', uid, title })) {
             suspended.current = false;
             return false;
