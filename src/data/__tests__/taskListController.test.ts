@@ -1,3 +1,4 @@
+import { PreconditionFailedError } from '../caldav';
 import { createTodoIcs, flattenVisible, parseTodo, type Task } from '../../model';
 import { changedNames } from '../../model/__tests__/icsDiff';
 import { MemoryTodoStore } from '../memoryStore';
@@ -196,4 +197,86 @@ it('discards unsynced tasks when permissions change', async () => {
   expect(c.getSnapshot().ui.tasks.milk.title).toBe('Milk');
   expect(c.getSnapshot().notice).toMatch(/read-only/);
   expect(c.getSnapshot().pending).toBe(0);
+});
+
+it('recovers a lost create response and drains deeper writes', async () => {
+  const { c, store } = await setup();
+  c.dispatch({ type: 'addAtEnd' });
+  const uid = c.getSnapshot().ui.editingUid!;
+  store.failAfter = call => call === `PUT-new ${uid}` && new TypeError('Network request failed');
+  c.dispatch({ type: 'blurEdit', uid, title: 'Call mum' });
+  await c.flush();
+  expect(store.icsOf(uid)).toContain('Call mum');
+  c.dispatch({ type: 'setCompleted', uid, completed: true, nowIso: NOW.toISOString() });
+  c.dispatch({ type: 'rename', uid: 'hotel', title: 'Reserve hotel' });
+  await c.flush();
+  expect(store.icsOf(uid)).toContain('STATUS:COMPLETED');
+  expect(store.icsOf('hotel')).toContain('Reserve hotel');
+  expect(c.getSnapshot().pending).toBe(0);
+});
+
+it('keeps the write error through refresh until the failed uid syncs', async () => {
+  const { c, store } = await setup();
+  store.failNext = () => true;
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat' });
+  await c.flush();
+  await c.refresh();
+  expect(c.getSnapshot().error).toBeDefined();
+  await c.flush();
+  expect(c.getSnapshot().error).toBeUndefined();
+});
+
+it('keeps a second rename after losing the first update response', async () => {
+  const { c, store } = await setup();
+  store.failAfter = call => call === 'PUT milk.ics';
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat milk' });
+  await c.flush();
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat milk 2L' });
+  await c.flush();
+  expect(store.icsOf('milk')).toContain('Oat milk 2L');
+  expect(c.getSnapshot().notice).toBeUndefined();
+});
+
+it('rebases a rename over remote notes in the snapshot and on the server', async () => {
+  const { c, store } = await setup();
+  store.tamper(LIST_URL + 'milk.ics', s => s.replace('SUMMARY:', 'DESCRIPTION:Web\r\nSUMMARY:'));
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat' });
+  await c.flush();
+  expect(store.icsOf('milk')).toContain('SUMMARY:Oat');
+  expect(c.getSnapshot().ui.tasks.milk.notes).toBe('Web');
+});
+
+it('limits consecutive update 412s and retains the unsaved edit', async () => {
+  const { c, store } = await setup();
+  store.failWhen = call => call === 'PUT milk.ics' && new PreconditionFailedError(LIST_URL + 'milk.ics');
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat' });
+  await c.flush();
+  expect(store.calls).toEqual(['PUT milk.ics', 'GET', 'PUT milk.ics']);
+  expect(c.getSnapshot().pending).toBe(1);
+  expect(c.getSnapshot().ui.tasks.milk.title).toBe('Oat');
+});
+
+it('never adopts a different UID at a colliding create URL', async () => {
+  const { c, store } = await setup();
+  c.dispatch({ type: 'addAtEnd' });
+  const uid = c.getSnapshot().ui.editingUid!;
+  store.seed(uid, createTodoIcs(task('other', 'Other', 1), NOW));
+  c.dispatch({ type: 'blurEdit', uid, title: 'Mine' });
+  await c.flush();
+  expect(store.calls).toContain('GET');
+  expect(c.serverEntry(uid)).toBeUndefined();
+  expect(c.getSnapshot().error).toMatch(/changed/);
+  expect(store.icsOf(uid)).toContain('SUMMARY:Other');
+});
+
+it('preserves a remote recurrence edit when rebasing a rename', async () => {
+  const { c, store } = await setup();
+  const url = LIST_URL + 'milk.ics';
+  store.tamper(url, s => s.replace('SUMMARY:', 'RRULE:FREQ=DAILY\r\nSUMMARY:'));
+  await c.refresh();
+  store.tamper(url, s => s.replace('DAILY', 'WEEKLY'));
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat' });
+  await c.flush();
+  expect(store.icsOf('milk')).toContain('SUMMARY:Oat');
+  expect(store.icsOf('milk')).toContain('RRULE:FREQ=WEEKLY');
 });

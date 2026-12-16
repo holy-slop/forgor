@@ -755,12 +755,19 @@ describe('AccountStore: move failures and recovery', () => {
     expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
   });
 
+  it('retries a placement 412 when no placement fields changed', async () => {
+    const { todos, store } = await loaded();
+    todos.failNext = call => call === 'PUT trip.ics' && new PreconditionFailedError(`${B}trip.ics`);
+    expect((await store.moveTask(A, 'trip', B)).placement).toBe('done');
+    expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
+  });
+
   it.each([
     ['offline', () => OFFLINE()],
-    ['a 412 (changed elsewhere)', () => new PreconditionFailedError(`${B}trip.ics`)],
+    ['repeated 412s', () => new PreconditionFailedError(`${B}trip.ics`)],
   ])('placement fails (%s): reported as pending, never as done; a retry places it', async (_, failure) => {
     const { todos, store } = await loaded();
-    todos.failNext = (call) => (call === 'PUT trip.ics' ? failure() : false);
+    todos.failWhen = (call) => (call === 'PUT trip.ics' ? failure() : false);
 
     const result = await store.moveTask(A, 'trip', B);
 
@@ -769,6 +776,7 @@ describe('AccountStore: move failures and recovery', () => {
     expect(store.getSnapshot().notice).toMatch(/^Partially moved: the task is not at the end of the list yet\./);
     expect(parseTodo(todos.icsOf('trip', B)!)!.task.sortOrder).toBe(1024); // not placed on the server
 
+    todos.failWhen = undefined;
     const retry = await store.moveTask(A, 'trip', B);
     expect(retry).toEqual({ moved: [], remaining: [], placement: 'done' });
     expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
@@ -1015,4 +1023,17 @@ it('remembers a missing planned descendant across account recreation', async () 
   await retry.refresh();
   expect((await retry.moveTask(A, 'trip', B)).failed?.message).toMatch(/expected task/i);
   expect(retry.task(A, 'hotel')).toBeDefined();
+});
+
+it('queries and moves a cyclic subtree once without writing on load', async () => {
+  const { todos, store } = setup();
+  for (const [uid, parentUid] of [['z', 'y'], ['y', 'z']]) {
+    todos.seed(uid, createTodoIcs(task(uid, uid, 1, { parentUid, due: '2026-12-15' }), SEEDED));
+  }
+  await store.refresh();
+  expect(titlesOf(store).slice(0, 2)).toEqual(['A:y', 'A:z']);
+  expect(todayList(store.getSnapshot().tasks, [], { now: NOW }).count).toBe(3);
+  expect(todos.calls.some(call => call.startsWith('PUT'))).toBe(false);
+  expect((await store.moveTask(A, 'y', B)).moved).toEqual(['y', 'z']);
+  expect(parseTodo(todos.icsOf('y', B)!)!.task.parentUid).toBeUndefined();
 });

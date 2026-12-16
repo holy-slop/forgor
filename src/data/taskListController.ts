@@ -1,4 +1,5 @@
 import {
+  effectiveParent,
   initialState,
   parseTodo,
   reducer,
@@ -23,8 +24,7 @@ import { errorCategory, errorText } from './errorText';
  *   local only      -> PUT If-None-Match:* (skipped while the title is still empty)
  *   server only     -> DELETE If-Match
  *   both, differing -> PUT If-Match with only the changed properties (updateTodoIcs)
- * A 412 refetches that task, replaces the local copy with the server's and shows a notice
- * (no merge yet).
+ * A 412 refetches the task and retries disjoint edits once against the fresh ETag.
  *
  * Reads (`refresh`) run one at a time, in call order. A REPORT never replaces the server base
  * (ETag + text) of a task that has an unsynced edit, is being written, or was written while the
@@ -93,12 +93,10 @@ const MOVING_NOTICE = 'Tasks are being moved. Try again when the move has finish
 
 function depthOf(tasks: TaskMap, uid: string): number {
   let depth = 0;
-  let cursor = tasks[uid]?.parentUid;
-  const seen = new Set<string>();
-  while (cursor && tasks[cursor] && !seen.has(cursor)) {
-    seen.add(cursor);
+  let cursor = effectiveParent(tasks, tasks[uid]);
+  while (cursor) {
     depth++;
-    cursor = tasks[cursor].parentUid;
+    cursor = effectiveParent(tasks, tasks[cursor]);
   }
   return depth;
 }
@@ -108,6 +106,9 @@ export class TaskListController {
   private readonly listeners = new Set<() => void>();
   private readonly server = new Map<string, ServerEntry>();
   private readonly dirty = new Set<string>();
+  private readonly failures = new Map<string, string>();
+  // A failed PUT may have committed. Keep the candidate until its outcome is known.
+  private readonly uncertain = new Map<string, Task>();
   private inFlight = 0;
   private discardedWrite = false;
   private working: Promise<void> | null = null;
@@ -151,6 +152,8 @@ export class TaskListController {
   getSnapshot = (): ControllerSnapshot => this.snapshot;
 
   private set(patch: Partial<ControllerSnapshot>) {
+    const failed = this.failures.values().next().value;
+    if (failed && !patch.error) patch.error = failed;
     this.snapshot = { ...this.snapshot, ...patch, pending: this.dirty.size + this.inFlight };
     for (const l of this.listeners) l();
   }
@@ -186,6 +189,8 @@ export class TaskListController {
     for (const [uid, entry] of this.server) tasks[uid] = entry.task;
     const pending = this.dirty.size || this.writing || this.snapshot.ui.editingUid;
     this.dirty.clear();
+    this.failures.clear();
+    this.uncertain.clear();
     this.discardedWrite = !!this.writing;
     this.set({
       readOnly,
@@ -420,9 +425,12 @@ export class TaskListController {
       this.set({});
       try {
         await this.reconcile(uid);
+        this.uncertain.delete(uid);
+        if (this.failures.delete(uid)) this.set({ error: undefined });
       } catch (err) {
         if (this.discardedWrite) continue;
         this.dirty.add(uid); // retry with the next flush (refresh, next edit)
+        this.failures.set(uid, errorText(err));
         this.set({ error: errorText(err) });
         this.log(`write failed: ${errorCategory(err)}`);
         this.options.onError?.(err);
@@ -466,21 +474,90 @@ export class TaskListController {
 
     if (!srv) {
       const ics = createTodoIcs(local, this.now());
-      const res = await this.store.createTodo(this.listUrl, uid, ics);
-      await this.remember(uid, res.url, res.etag, ics);
-      this.log('created 1 task');
+      try {
+        const res = await this.store.createTodo(this.listUrl, uid, ics);
+        await this.remember(uid, res.url, res.etag, ics);
+        this.log('created 1 task');
+      } catch (err) {
+        if (!(err instanceof PreconditionFailedError)) throw err;
+        const obj = await this.store.getTodo(err.url);
+        if (this.discardedWrite) return;
+        let entry: ServerEntry | null;
+        try {
+          entry = obj && this.entryFrom(obj);
+        } catch {
+          throw err; // An occupied URL with invalid calendar data is also a conflict.
+        }
+        if (entry?.task.uid !== uid) throw err;
+        this.server.set(uid, entry);
+        this.markWritten(uid);
+        this.dirty.add(uid);
+      }
       return;
     }
 
     const { ics, changed } = updateTodoIcs(srv.ics, srv.task, local, this.now());
-    if (changed.length === 0) return;
+    if (!changed.length) {
+      // The user may have undone an edit whose response was lost.
+      if (this.uncertain.has(uid)) await this.rebase(uid, srv);
+      return;
+    }
+    try {
+      await this.putUpdate(uid, srv, ics);
+    } catch (err) {
+      if (!(err instanceof PreconditionFailedError)) throw err;
+      await this.rebase(uid, srv);
+    }
+  }
+
+  private async putUpdate(uid: string, srv: ServerEntry, ics: string) {
     try {
       const res = await this.store.updateTodo(srv, ics);
       await this.remember(uid, srv.url, res.etag, ics);
-      this.log(`updated 1 task: ${changed.join(', ')}`);
+      this.log('updated 1 task');
     } catch (err) {
-      if (err instanceof PreconditionFailedError) return this.resolveConflict(uid, srv.url);
+      if (!(err instanceof PreconditionFailedError) && !this.discardedWrite) {
+        this.uncertain.set(uid, parseTodo(ics)!.task);
+      }
       throw err;
+    }
+  }
+
+  private async rebase(uid: string, old: ServerEntry) {
+    const obj = await this.store.getTodo(old.url);
+    if (this.discardedWrite) return;
+    const fresh = obj && this.entryFrom(obj);
+    if (!fresh || fresh.task.uid !== uid) return this.applyConflict(uid, null);
+    const local = this.snapshot.ui.tasks[uid];
+    if (!local) return this.applyConflict(uid, obj);
+
+    const now = this.now();
+    const diff = (from: Task, to: Task) => updateTodoIcs(fresh.ics, from, to, now);
+    const sent = this.uncertain.get(uid);
+    // If every field of our earlier PUT landed, compare further edits to
+    // that version, even if another client has since changed unrelated fields.
+    let base = old.task;
+    if (sent) {
+      const remaining = diff(sent, fresh.task).changed;
+      if (diff(old.task, sent).changed.every(field => !remaining.includes(field))) base = sent;
+    }
+    const remote = diff(base, fresh.task).changed;
+    const merged = diff(base, local);
+    const different = diff(fresh.task, local).changed;
+    if (merged.changed.some(field => remote.includes(field) && different.includes(field))) {
+      return this.applyConflict(uid, obj);
+    }
+
+    const needsWrite = merged.changed.some(field => different.includes(field));
+    const task = needsWrite ? parseTodo(merged.ics)!.task : fresh.task;
+    this.server.set(uid, fresh);
+    this.markWritten(uid);
+    this.uncertain.delete(uid);
+    const ui = this.snapshot.ui;
+    this.set({ ui: { ...ui, tasks: { ...ui.tasks, [uid]: task } } });
+    // No recursion: a second 412 remains dirty for a subsequent flush.
+    if (!this.discardedWrite && needsWrite) {
+      await this.putUpdate(uid, fresh, merged.ics);
     }
   }
 
