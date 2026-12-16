@@ -592,6 +592,14 @@ describe('card discussion', () => {
     expect(ctl.card(id)?.commentsCount).toBe(0);
   });
 
+  it('does not invite a second POST when only the count readback fails', async () => {
+    const { ctl, deck, a } = await setup();
+    jest.spyOn(deck, 'getCard').mockRejectedValueOnce(new Error('offline'));
+    expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(true);
+    expect(await ctl.listComments(a)).toHaveLength(1);
+    expect(ctl.card(a)?.commentsCount).toBe(1);
+  });
+
   it('returns failure to preserve composer text and reports through the worker', async () => {
     const { ctl, deck, a } = await setup();
     jest.spyOn(deck, 'createComment').mockRejectedValueOnce(new Error('offline'));
