@@ -1,12 +1,14 @@
-import { Button, HStack, List, Menu, Spacer, Text, Toolbar, ZStack } from '@expo/ui/swift-ui';
+import { Button, HStack, Image, List, Menu, Spacer, Text, Toolbar, ZStack } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
+  buttonStyle,
   disabled,
   font,
   listStyle,
   navigationTitle,
   refreshable,
   scrollDismissesKeyboard,
+  tint,
   toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -15,7 +17,7 @@ import { applyFlatMove, childrenOf, type VisibleRow } from '../../model';
 import { AddBubble } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
-import { DEFAULT_LIST_COLOR, rowChrome } from '../../ui/theme';
+import { DEFAULT_LIST_COLOR, rowChrome, secondaryText } from '../../ui/theme';
 import type { HomeServices } from '../home/useHome';
 import { TaskDetailsSheet, type DetailsTarget } from './details/TaskDetailsSheet';
 import {
@@ -264,11 +266,18 @@ export function TaskListScreen({
                     <Text modifiers={[font({ textStyle: 'title3', weight: 'bold' })]}>{section.name}</Text>
                     <Spacer />
                     {editable && !local.saving ? (
+                      <Button
+                        label="Add Section"
+                        testID={'add-section-' + section.id}
+                        modifiers={[buttonStyle('borderless'), tint(accent), accessibilityLabel('Add Section')]}
+                        onPress={() => void open({ kind: 'section' })}
+                      />
+                    ) : null}
+                    {editable && !local.saving ? (
                       <Menu
-                        label="Section"
-                        systemImage="ellipsis"
+                        label={<Image systemName="ellipsis" color={accent} />}
                         testID={'section-' + section.id}
-                        modifiers={[accessibilityLabel(section.name + ' options')]}
+                        modifiers={[tint(accent), accessibilityLabel(section.name + ' options')]}
                       >
                         <Button
                           label="Rename Section"
@@ -292,6 +301,12 @@ export function TaskListScreen({
                       </Menu>
                     ) : null}
                   </HStack>
+                ) : null}
+                {section && !rows.length ? (
+                  <Text testID={'empty-' + section.id}
+                    modifiers={[...rowChrome(6), secondaryText, font({ textStyle: 'footnote' })]}>
+                    No Reminders
+                  </Text>
                 ) : null}
                 <List.ForEach
                   data={rows}

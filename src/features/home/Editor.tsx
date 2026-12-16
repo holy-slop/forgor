@@ -90,7 +90,7 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, retryC
       <List modifiers={[buttonStyle('plain'), disabled(blocked)]}>
         <VStack spacing={12} modifiers={rowChrome(10)}>
           <Badge icon={kind === 'Group' ? 'folder.fill' : icon} color={color} size={72} glyphSize={40} />
-          <TextField text={field} onTextChange={setName} placeholder={noun + ' name'} testID="editor-name"
+          <TextField autoFocus={!item && !smart && (kind === 'List' || kind === 'Board')} text={field} onTextChange={setName} placeholder={noun + ' name'} testID="editor-name"
             modifiers={[textInputAutocapitalization('never'), accessibilityLabel(noun + ' name'),
               font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle(color)]} />
         </VStack>

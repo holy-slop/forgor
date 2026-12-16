@@ -20,6 +20,7 @@ export function FieldText({
   initial = '',
   placeholder,
   multiline,
+  autoFocus,
   url,
   clearOnSubmit,
   resetKey,
@@ -32,6 +33,7 @@ export function FieldText({
   initial?: string;
   placeholder: string;
   multiline?: boolean;
+  autoFocus?: boolean;
   url?: boolean;
   clearOnSubmit?: boolean;
   /** Changing it empties the field (a suggestion was used instead of typing). */
@@ -47,6 +49,7 @@ export function FieldText({
   return (
     <TextField
       ref={field}
+      autoFocus={autoFocus}
       testID={testID}
       text={text}
       placeholder={placeholder}

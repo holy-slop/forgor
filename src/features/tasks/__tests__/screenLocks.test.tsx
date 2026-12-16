@@ -21,6 +21,7 @@ jest.mock('@expo/ui/swift-ui', () => ({
   Text: 'Text',
   Spacer: 'Spacer',
   HStack: 'HStack',
+  Image: 'Image',
   VStack: 'VStack',
   BottomSheet: 'BottomSheet',
   Form: 'Form',
@@ -408,5 +409,14 @@ test('deleting a saved reminder during Return handoff immediately removes its ed
   await act(async () => actions.submitTitle('a', 'Saved'));
   await act(async () => { controller.dispatch({ type: 'delete', uid: 'a' }); });
   expect(root.container.queryAll(i => i.type === 'Row' && i.props.row.uid === 'a')).toHaveLength(0);
+  await act(async () => root.unmount());
+});
+
+test('empty section hints and header Add Section open a focused new name', async () => {
+  const { get, root } = await setup();
+  expect(get('empty-one').children).toBe('No Reminders');
+  expect(get('empty-two')).toBeUndefined();
+  await act(async () => get('add-section-one').onPress());
+  expect(get('Field').autoFocus).toBe(true);
   await act(async () => root.unmount());
 });

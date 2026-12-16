@@ -219,6 +219,7 @@ export function ListPanel({
               {panel.kind === 'section' ? (
                 <FieldText
                   initial={name}
+                  autoFocus={!panel.section}
                   placeholder="Section Name"
                   testID="section-name"
                   label="Section Name"
