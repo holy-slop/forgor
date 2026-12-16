@@ -75,7 +75,13 @@ function estimateHeight(markdown: string): number {
   return Math.max(MIN_HEIGHT, lines * LINE_HEIGHT + 4);
 }
 
-export function DescriptionEditor({
+export function DescriptionEditor(props: DescriptionEditorProps) {
+  // Expo installs its WebView command proxy only on an empty ref. Remount the
+  // ref and native session together so the first draft request sees the new key.
+  return <DocumentEditor key={props.docKey} {...props} />;
+}
+
+function DocumentEditor({
   markdown,
   docKey,
   draft,
@@ -92,22 +98,21 @@ export function DescriptionEditor({
   ref,
 }: DescriptionEditorProps) {
   const [session] = useState(() => new EditorSession(docKey));
-  const [readyKey, setReadyKey] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
   const [height, setHeight] = useState(() => estimateHeight(markdown));
   const dom = useRef<DescriptionEditorDomRef>(null);
-  const ready = readyKey === docKey;
+  const initialDirtyCallback = useRef(onDirtyChange);
 
-  // Runs before any WebView event for the new key can arrive (those need a bridge round trip).
   useLayoutEffect(() => {
-    if (session.open(docKey)) onDirtyChange?.(false);
-  }, [session, docKey, onDirtyChange]);
+    initialDirtyCallback.current?.(false);
+  }, []);
 
   useLayoutEffect(() => () => session.invalidate(), [session, layout]);
 
   const handleReady = async (info: DomReadyInfo) => {
     const update = session.ready(info);
     if (!update) return false;
-    setReadyKey(info.docKey);
+    setReady(true);
     onReady?.({ baseline: info.baseline, loadMs: info.loadMs });
     if (update.dirtyChanged) onDirtyChange?.(update.snapshot.dirty);
     return true;
@@ -122,7 +127,7 @@ export function DescriptionEditor({
 
   const handleRequestDraft = async (key: string) => {
     const restore = session.beginLoad(key, draft);
-    if (restore) setReadyKey(null);
+    if (restore) setReady(false);
     return restore;
   };
 
@@ -156,7 +161,6 @@ export function DescriptionEditor({
   const inline = layout === 'inline';
   const editor = (
     <DescriptionEditorDom
-      key={docKey}
       ref={dom}
       markdown={markdown}
       docKey={docKey}
