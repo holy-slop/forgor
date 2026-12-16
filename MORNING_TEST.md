@@ -37,6 +37,16 @@ Open Forgor in Expo Go on iOS 26+. Start with **Try with sample data**. Work dow
 - [ ] Create, recolour and rename a label. Remove it from one card and verify it remains on the board. Delete it in the label manager.
 - [ ] Try List swipes and Columns menus. Archive one card and delete another. Delete a spare column, archive a board and delete a separate test board.
 
+## Polish outcomes to confirm (not simulator-verified yet)
+
+- [ ] Lists: a new list takes the next calendar order (highest order plus one) and appears after ordered lists, in demo and on Nextcloud. Lists without an order sort last by name. Home and Today + must agree on the default list.
+- [ ] Multi-select Date with Time off keeps each reminder's own clock. For a reminder imported with a time zone, the wall clock in that zone is kept. In a repeated autumn hour the first occurrence is used (RFC 5545).
+- [ ] All with Show Completed off keeps a just-completed child under its completed parent for the linger time, then both disappear.
+- [ ] Deck board rows show a two-line plain-text preview. Underline (`__text__`) and table text match what the editor shows, long descriptions stay quick to scroll and a description of one long word or emoji family is cut cleanly.
+- [ ] Deck wide boards: page dots, "n of m" and the spoken position, including Add Column. Overdue Deck captions turn red at the due second without leaving the screen.
+- [ ] Remove Label on a card keeps the label on the board. Dark blue badges use white text.
+- [ ] Posting a comment dismisses the keyboard, also when the send fails (text is kept).
+
 ## 3. Your server, owner only
 
 **Leave demo** discards the sample session. Sign in yourself with **Sign in with Nextcloud** and approve in the browser. The app writes directly to your account. Use only disposable data in a dedicated **Spike Test** list and board. Avoid global Clear and keep personal information out of reports.
@@ -61,6 +71,10 @@ Open Forgor in Expo Go on iOS 26+. Start with **Try with sample data**. Work dow
 - [ ] If the session expires (401), sign back into the same account. Verify pending work and drafts survive. Check the thread before resending a comment.
 
 ## Known gaps and parked checks
+
+- CI: E1 (demo end-to-end flows and the main push trigger) is still in progress. Until it lands the iOS end-to-end workflow runs by hand.
+- Native keyboard continuity and first-responder timing after POL-B were checked in unit tests only. Verify on device.
+- Embedded-timezone reads rely on ical.js expanded UTC transitions. Recheck the DST-overlap case on an ical.js upgrade.
 
 - Drafts and dirty changes live in memory. Killing the app during recovery can lose work.
 - Copy for stranded comments uses deprecated React Native Clipboard. A future SDK change may break it.
