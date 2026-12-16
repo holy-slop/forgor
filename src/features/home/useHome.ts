@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { AccountStore } from '../../data/accountStore';
 import type { ListCollections, TaskListInfo } from '../../data/caldav';
 import type { DeckApi, DeckBoard } from '../../data/deck';
 import { errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
-import { buildHome, moveRows, replaceGroup, type Group } from './home';
+import { buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
+import { HomeQueue, ListRemoval, resolveIcons, saveList } from './operations';
 
 export interface HomeServices {
   store: AccountStore;
@@ -35,11 +36,17 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [now, setNow] = useState(() => new Date());
-  const locked = useRef(false);
+  const [queue] = useState(() => new HomeQueue());
+  const [removal] = useState(() => new ListRemoval());
+  const [pendingUrl, setPendingUrl] = useState<string>();
+  const [icons, setIcons] = useState(new Map<string, string>());
 
   const reload = useCallback(async (full: boolean) => {
     const results = await Promise.allSettled([
-      store.refresh({ full }),
+      store.refresh({ full }).then(async () => {
+        const resolved = await resolveIcons(meta, store.getSnapshot().lists);
+        setIcons(new Map(resolved.map(l => [l.url, l.icon])));
+      }),
       deck.listBoards().then(setBoards),
       Promise.all([meta.getGroups(), meta.getSmartLists()]).then(([localGroups, definitions]) => {
         setGroups(localGroups);
@@ -47,32 +54,34 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
         setReady(true);
       }),
     ]);
-    if (results[2].status === 'rejected') setReady(false);
+    if (results[0].status === 'rejected' || results[2].status === 'rejected') setReady(false);
     const failure = results.find(r => r.status === 'rejected');
     setNow(new Date());
     if (failure) setError(errorText(failure.reason));
   }, [store, deck, meta, setBoards]);
 
-  const run = useCallback(async (write?: () => Promise<void>, full = false) => {
-    if (locked.current || (write && store.getSnapshot().moving)) return false;
-    locked.current = true;
+  const run = useCallback((write?: () => Promise<void>, full = false) => queue.run(async () => {
+    if (write && store.getSnapshot().moving) return false;
     setBusy(true);
     setError('');
     let success = false;
     try {
       if (write) await write();
-      else await store.flush();
+      else {
+        await store.flush();
+        await removal.cleanup(meta);
+      }
       success = true;
     } catch (e) {
       setError(errorText(e));
     } finally {
       // A server write may have succeeded even if its readback failed.
       await reload(full);
-      locked.current = false;
+      setPendingUrl(removal.pendingUrl);
       setBusy(false);
     }
     return success;
-  }, [reload, store]);
+  }, full), [queue, reload, store, removal, meta]);
 
   const refresh = useCallback(async () => { await run(undefined, true); }, [run]);
   useEffect(() => {
@@ -83,7 +92,10 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     return () => clearInterval(timer);
   }, [active, run]);
 
-  const { lists: calendars, tasks, dueItems } = snapshot;
+  const { tasks, dueItems } = snapshot;
+  const calendars = useMemo(() => snapshot.lists.map(l => ({
+    ...l, icon: l.icon || icons.get(l.url) || 'list.bullet',
+  })), [snapshot.lists, icons]);
   const home = useMemo(() => buildHome({ lists: calendars, tasks, dueItems }, groups, smart, now),
     [calendars, tasks, dueItems, groups, smart, now]);
 
@@ -93,16 +105,11 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
       switch (editor.kind) {
         case 'Group': {
           const group = { ...(editor.item ?? { id: Date.now().toString(36) }), name, listUrls };
-          await meta.setGroups(replaceGroup(groups, group));
+          await meta.setGroups(placeGroups(home.rows, replaceGroup(groups, group)));
           break;
         }
         case 'List': {
-          const input = { displayName: name, icon, color };
-          if (editor.item) await lists.updateList(editor.item.url, input);
-          else {
-            const created = await lists.createList(input);
-            registerList?.(created.url);
-          }
+          await saveList({ lists, meta, registerList }, { name, icon, color }, editor.item?.url);
           break;
         }
         case 'Board': {
@@ -117,13 +124,9 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   function remove(editor: Editor) {
     return run(async () => {
       if (editor.kind === 'Group' && editor.item) {
-        await meta.setGroups(replaceGroup(groups, editor.item, true));
+        await meta.setGroups(placeGroups(home.rows, replaceGroup(groups, editor.item, true)));
       } else if (editor.kind === 'List' && editor.item) {
-        const { url } = editor.item;
-        await lists.deleteList(url);
-        await Promise.all([meta.forgetList(url), meta.setGroups(groups.map(g => ({
-          ...g, listUrls: g.listUrls.filter(u => u !== url),
-        })))]);
+        await removal.remove({ lists, meta }, editor.item.url, home.rows);
       }
     });
   }
@@ -141,5 +144,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     });
   }
 
-  return { home, snapshot, busy, blocked: !ready || busy || snapshot.moving, error, setError, refresh, save, remove, move };
+  const blocked = !ready || busy || snapshot.moving;
+  return { home, snapshot, calendars, busy, blocked: blocked || !!pendingUrl, pendingUrl, error, setError,
+    refresh, save, remove, move };
 }

@@ -24,10 +24,10 @@ const palette = [
   ['Purple', '#AF52DE'], ['Brown', '#A2845E'], ['Gray', '#8E8E93'], ['Rose', '#D6A9A1'],
 ];
 
-export function Badge({ icon, color = DEFAULT_LIST_COLOR, size = 25 }: {
-  icon: string; color?: string; size?: number;
+export function Badge({ icon, color = DEFAULT_LIST_COLOR, size = 40, glyphSize = 25 }: {
+  icon: string; color?: string; size?: number; glyphSize?: number;
 }) {
-  return <Image systemName={icon as Icon} color="#FFFFFF" size={size * 0.56}
+  return <Image systemName={icon as Icon} color="#FFFFFF" size={glyphSize}
     modifiers={[frame({ width: size, height: size }), background(color, shapes.circle())]} />;
 }
 
@@ -50,9 +50,9 @@ export function ConfirmDelete({ kind, visible, setVisible, confirm, children }: 
   );
 }
 
-export function HomeEditor({ editor, lists, close, save, remove, blocked, error }: {
+export function HomeEditor({ editor, lists, close, save, remove, blocked, retryCleanup, error }: {
   editor: Editor; lists: readonly TaskListInfo[]; close: () => void;
-  save: (draft: Draft) => void; remove: () => void; blocked: boolean; error: string;
+  save: (draft: Draft) => void; remove: () => void; blocked: boolean; retryCleanup: boolean; error: string;
 }) {
   const { kind, item } = editor;
   const initial = kind === 'List' ? item?.displayName : kind === 'Group' ? item?.name : item?.title;
@@ -63,6 +63,17 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, error 
   const [color, setColor] = useState(initialColor ? '#' + initialColor.replace(/^#/, '') : DEFAULT_LIST_COLOR);
   const [listUrls, setUrls] = useState(kind === 'Group' ? item?.listUrls ?? [] : []);
   const [confirm, setConfirm] = useState(false);
+  if (retryCleanup) {
+    return (
+      <VStack spacing={16} modifiers={[padding({ all: 16 })]}>
+        <Text>The list was deleted. Local settings still need to be removed.</Text>
+        <Button label="Retry" testID="retry-list-cleanup" onPress={remove}
+          modifiers={[accessibilityLabel('Retry removing local list settings')]} />
+        <Button label="Close" testID="close-list-cleanup" onPress={close}
+          modifiers={[accessibilityLabel('Close')]} />
+      </VStack>
+    );
+  }
   const title = (item ? 'Edit ' : 'New ') + kind;
   return (
     <VStack spacing={0}>
@@ -76,7 +87,7 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, error 
       </HStack>
       <List modifiers={[buttonStyle('plain'), disabled(blocked)]}>
         <VStack spacing={12} modifiers={rowChrome(10)}>
-          <Badge icon={kind === 'Group' ? 'folder.fill' : icon} color={color} size={72} />
+          <Badge icon={kind === 'Group' ? 'folder.fill' : icon} color={color} size={72} glyphSize={40} />
           <TextField text={field} onTextChange={setName} placeholder={kind + ' name'} testID="editor-name"
             modifiers={[textInputAutocapitalization('never'), accessibilityLabel(kind + ' name'),
               font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle(color)]} />
@@ -118,7 +129,7 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, error 
               <Button key={symbol} testID={'icon-' + symbol} onPress={() => setIcon(symbol)}
                 modifiers={[frame({ maxWidth: Infinity, minHeight: 44 }),
                   accessibilityLabel(symbol.replace(/\.fill$/, '').replaceAll('.', ' ') + (symbol === icon ? ', selected' : ''))]}>
-                <Badge icon={symbol} size={34} color={symbol === icon ? color : '#8E8E93'} />
+                <Badge icon={symbol} size={34} glyphSize={19} color={symbol === icon ? color : '#8E8E93'} />
               </Button>
             ))}
           </HStack>

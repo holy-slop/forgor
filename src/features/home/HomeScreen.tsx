@@ -40,7 +40,7 @@ function Tiles({ counts, navigate }: {
                 background({ type: 'material', material: 'regular' }, shapes.roundedRectangle({ cornerRadius: 16 })),
               ]}>
                 <HStack>
-                  <Badge icon={icon} color={color} size={30} />
+                  <Badge icon={icon} color={color} size={30} glyphSize={17} />
                   <Spacer />
                   <Text modifiers={[font({ textStyle: 'title', weight: 'bold' })]}>{String(counts[key])}</Text>
                 </HStack>
@@ -89,7 +89,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
   signOutLabel: string;
   onSignOut: () => void;
 }) {
-  const { home, snapshot, busy, blocked, error, setError, refresh, save, remove, move } = useHome(services, setBoards, active);
+  const { home, snapshot, calendars, busy, blocked, pendingUrl, error, setError, refresh, save, remove, move } = useHome(services, setBoards, active);
   const [editing, setEditing] = useState(false);
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [editor, setEditor] = useState<Editor>();
@@ -229,7 +229,8 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
           </ConfirmDelete>
         }>
         {editor ? (
-          <HomeEditor editor={editor} lists={snapshot.lists} blocked={blocked} error={error}
+          <HomeEditor editor={editor} lists={calendars} blocked={blocked}
+            retryCleanup={!busy && editor.kind === 'List' && !!pendingUrl && editor.item?.url === pendingUrl} error={error}
             close={() => setEditor(undefined)} save={draft => void save(editor, draft).then(finish)}
             remove={() => void remove(editor).then(finish)} />
         ) : null}

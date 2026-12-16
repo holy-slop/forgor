@@ -70,3 +70,20 @@ export function moveRows(rows: Row[], source: number, destination: number) {
   });
   return { groups, orders };
 }
+
+// Keep each group before its next surviving root list. Newly released children
+// rejoin in account order, even when their former group has disappeared.
+export function placeGroups(rows: Row[], groups: Group[], deleted?: string): Group[] {
+  const hidden = new Set(groups.flatMap(g => g.listUrls));
+  const lists = rows.flatMap(r => r.kind === 'list' && r.list.url !== deleted && !hidden.has(r.list.url)
+    ? [r.list] : []);
+  lists.sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.displayName.localeCompare(b.displayName));
+  const indices = new Map(lists.map((l, i) => [l.url, i]));
+  const anchors = new Map<string, number>();
+  let next = lists.length;
+  for (const row of [...rows].reverse()) {
+    if (row.kind === 'group') anchors.set(row.group.id, next);
+    else if (!row.parent) next = indices.get(row.list.url) ?? next;
+  }
+  return groups.map((group, i) => ({ ...group, position: (anchors.get(group.id) ?? lists.length) + i }));
+}

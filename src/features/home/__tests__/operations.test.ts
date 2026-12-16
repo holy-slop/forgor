@@ -1,0 +1,118 @@
+import { MemoryListCollections } from '../../../data/demo';
+import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
+import { resolveIcons, saveList, ListRemoval, HomeQueue } from '../operations';
+import { buildHome, placeGroups, type Group } from '../home';
+
+const calendars = ['A', 'B', 'C'].map((url, order) => ({ url, displayName: url, order, readOnly: false }));
+const first = { id: 'First', name: 'First', listUrls: [], position: 1 };
+const second = { ...first, id: 'Second', position: 3 };
+const groups = [first, second];
+function rows(items = groups as Group[], lists = calendars) {
+  return buildHome({ lists, tasks: [], dueItems: [] }, items, [], new Date()).rows;
+}
+function roots(items: Group[], lists = calendars) {
+  return rows(items, lists).flatMap(r => r.kind === 'group' ? [r.group.id] : r.parent ? [] : [r.list.url]);
+}
+
+test('surviving group stays between B and C through removal and membership edits', () => {
+  expect(roots(groups)).toEqual(['A', 'First', 'B', 'Second', 'C']);
+  expect(roots(placeGroups(rows(), [second]))).toEqual(['A', 'B', 'Second', 'C']);
+  const joined = placeGroups(rows(), [{ ...first, listUrls: ['A'] }, second]);
+  expect(roots(joined)).toEqual(['First', 'B', 'Second', 'C']);
+  expect(roots(placeGroups(rows(joined), groups))).toEqual(['A', 'First', 'B', 'Second', 'C']);
+});
+
+function setup() {
+  return { lists: new MemoryListCollections(calendars), meta: new LocalMeta(new MemoryKeyValueStore()) };
+}
+test('DAV icon wins, then local choice, then default', async () => {
+  const { meta } = setup();
+  await meta.setIcon('A', 'star');
+  await meta.setIcon('B', 'heart');
+  const resolved = await resolveIcons(meta, [{ ...calendars[0], icon: 'sun.max' }, ...calendars.slice(1)]);
+  expect(resolved.map(l => l.icon)).toEqual(['sun.max', 'heart', 'list.bullet']);
+});
+test('unsupported icon cannot break creation or rename and both choices persist', async () => {
+  const services = setup();
+  const { lists, meta } = services;
+  const create = jest.spyOn(lists, 'createList');
+  const update = lists.updateList.bind(lists);
+  jest.spyOn(lists, 'updateList').mockImplementation((url, patch) =>
+    'icon' in patch ? Promise.reject(new Error('unsupported')) : update(url, patch));
+  const input = { name: 'New', color: '#123456', icon: 'star' };
+  const url = await saveList(services, input);
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(create.mock.calls[0][0]).not.toHaveProperty('icon');
+  expect(await meta.getIcon(url)).toBe('star');
+  await saveList(services, { ...input, name: 'Changed', icon: 'heart' }, url);
+  expect(await resolveIcons(meta, await lists.listTaskLists())).toContainEqual(
+    expect.objectContaining({ url, displayName: 'Changed', icon: 'heart' }));
+});
+test('local copy survives a successful icon patch followed by property loss', async () => {
+  const services = setup();
+  await saveList(services, { name: 'A', color: '#123456', icon: 'star' }, 'A');
+  expect((await services.lists.listTaskLists())[0].icon).toBe('star');
+  expect(await services.meta.getIcon('A')).toBe('star');
+});
+
+test.each(['forgetList', 'setGroups'] as const)('retry after %s failure skips DELETE', async key => {
+  const services = setup();
+  const removal = new ListRemoval();
+  const del = jest.spyOn(services.lists, 'deleteList');
+  jest.spyOn(services.meta, key).mockRejectedValueOnce(new Error('local'));
+  await expect(removal.remove(services, 'A', rows())).rejects.toThrow('local');
+  await removal.remove(services, 'A', rows(groups, calendars.slice(1)));
+  expect(del).toHaveBeenCalledTimes(1);
+  expect(roots(await services.meta.getGroups(), calendars.slice(1))).toEqual(['First', 'B', 'Second', 'C']);
+});
+test('lost DELETE response with confirmed absence still cleans up', async () => {
+  const services = setup();
+  const del = services.lists.deleteList.bind(services.lists);
+  jest.spyOn(services.lists, 'deleteList').mockImplementation(async url => {
+    await del(url);
+    throw new Error('lost');
+  });
+  await services.meta.setIcon('A', 'star');
+  await new ListRemoval().remove(services, 'A', rows());
+  expect(await services.meta.getIcon('A')).toBeNull();
+});
+test('pull and retry await one full operation after incremental work', async () => {
+  const queue = new HomeQueue();
+  let release!: () => void;
+  const work = jest.fn(() => new Promise<boolean>(resolve => { release = () => resolve(true); }));
+  const incremental = queue.run(work, false);
+  const pull = queue.run(work, true);
+  expect(queue.run(work, true)).toBe(pull);
+  expect(work).toHaveBeenCalledTimes(1);
+  release();
+  await incremental;
+  await Promise.resolve();
+  expect(work).toHaveBeenCalledTimes(2);
+  const during = queue.run(work, true);
+  let done = false;
+  void pull.then(() => { done = true; });
+  await Promise.resolve();
+  expect(done).toBe(false);
+  release();
+  await Promise.all([during, pull]);
+  expect(work).toHaveBeenCalledTimes(2);
+});
+
+test('failed DELETE with list still present leaves local data intact', async () => {
+  const services = setup();
+  await services.meta.setIcon('A', 'star');
+  jest.spyOn(services.lists, 'deleteList').mockRejectedValueOnce(new Error('denied'));
+  const removal = new ListRemoval();
+  await expect(removal.remove(services, 'A', rows())).rejects.toThrow('denied');
+  await removal.cleanup(services.meta);
+  expect(await services.meta.getIcon('A')).toBe('star');
+});
+
+test('already absent list needs only metadata cleanup', async () => {
+  const services = setup();
+  const del = jest.spyOn(services.lists, 'deleteList');
+  await services.meta.setIcon('A', 'star');
+  await new ListRemoval().remove(services, 'A', rows(groups, calendars.slice(1)));
+  expect(del).not.toHaveBeenCalled();
+  expect(await services.meta.getIcon('A')).toBeNull();
+});
