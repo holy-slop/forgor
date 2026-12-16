@@ -202,6 +202,34 @@ test.each([false, true])('reopening inherits pending Send and syncs completion (
   await act(async () => root.unmount());
 });
 
+test('identical retyping in the outgoing composer survives confirmed replacement', async () => {
+  const { root, controller, server, id } = await setup();
+  controller.setCommentDraft(id, 'hello');
+  function Composer() {
+    return <CommentField discussion={useDiscussion(controller, id, jest.fn())} />;
+  }
+  server.hold({ method: 'POST' });
+  await act(async () => root.render(<Composer />));
+  await press('send-comment');
+  const outgoing = mockField.mock.calls.at(-1)![0];
+  const revision = controller.commentRevision(id);
+  const stop = controller.onCommentClear(id, () => {
+    outgoing.text.value = '';
+    outgoing.text.value = 'hello';
+    outgoing.onTextChange('');
+    outgoing.onTextChange('hello');
+  });
+  await act(async () => {
+    server.release();
+    await controller.flush();
+  });
+  stop();
+  expect((await controller.listComments(id)).map(c => c.message)).toEqual(['hello']);
+  expect([mockField.mock.calls.at(-1)![0].text.value, controller.commentDraft(id)]).toEqual(['hello', 'hello']);
+  expect(controller.commentRevision(id)).toBe(revision + 2);
+  await act(async () => root.unmount());
+});
+
 test.each(['before commit', 'after remount', 'after newer typing'])(
   'a keystroke after the matching clear read survives replacement, event %s', async timing => {
     const { root, controller, server, id } = await setup();

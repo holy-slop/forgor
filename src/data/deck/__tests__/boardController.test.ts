@@ -598,6 +598,7 @@ describe('card discussion', () => {
     await posting;
     const reopened = ctl.resolveId(temp);
     expect(ctl.commentDraft(reopened)).toBe('one');
+    expect(ctl.commentRevision(reopened)).toBe(1);
     expect(ctl.sendingComment(reopened)).toBe(true);
     expect(ctl.sendingComment(b)).toBe(false);
     const duplicate = ctl.writeComment(reopened, add);
@@ -611,6 +612,7 @@ describe('card discussion', () => {
     expect(await sent).toBe(true);
     expect(ctl.sendingComment(temp)).toBe(false);
     expect(ctl.commentDraft(temp)).toBe(next ?? '');
+    expect(ctl.commentRevision(temp)).toBe(next === undefined ? 1 : 3);
     stop();
     expect(revisions).toEqual(next === undefined ? [''] : ['', next]);
     expect(clear.mock.calls).toEqual(next === undefined ? [['one']] : []);

@@ -77,15 +77,19 @@ function NativeCommentField({ discussion, editing, close, initial = '', onDraft,
   const [empty, setEmpty] = useState(!editing && !seed.trim());
   const observed = useRef(seed);
   const mounted = useRef(false);
-  const lastEvent = useRef(seed);
-  const awaitingEvent = useRef<string | null>(null);
+  const sampledAtSend = useRef(false);
 
   // The event payload can lag behind native typing. Sample the live binding
   // before accepting an external revision, on Send and at the commit boundary.
-  const capture = useCallback(() => {
+  const capture = useCallback((source: 'sample' | 'send' | 'event' = 'sample') => {
     const live = text.value;
-    if (draft && live !== observed.current) {
+    // Send can observe a native edit before its notification. Count that edit
+    // at Send. All subsequent events count even if the live text is identical.
+    const newEvent = source === 'event' && !sampledAtSend.current;
+    if (source === 'event') sampledAtSend.current = false;
+    if (draft && (newEvent || live !== observed.current)) {
       observed.current = live;
+      sampledAtSend.current = source === 'send';
       draft.write(live);
     }
     return live;
@@ -112,7 +116,7 @@ function NativeCommentField({ discussion, editing, close, initial = '', onDraft,
   async function submit() {
     if (discussion.busy) return;
     if (draft && !mounted.current) return;
-    const live = capture();
+    const live = capture('send');
     if (draft && live !== draft.read()) return;
     const message = live.trim();
     if (!message) return;
@@ -121,7 +125,6 @@ function NativeCommentField({ discussion, editing, close, initial = '', onDraft,
     if (editing) {
       if (message === editing.message || await discussion.send({ kind: 'edit', id: editing.id, message })) close?.();
     } else {
-      awaitingEvent.current = lastEvent.current === live ? null : live;
       await discussion.send({ kind: 'add', message });
     }
   }
@@ -136,17 +139,7 @@ function NativeCommentField({ discussion, editing, close, initial = '', onDraft,
         onTextChange={value => {
           if (draft) {
             if (!mounted.current) return;
-            const previous = observed.current;
-            const live = capture();
-            // An intermediate event proves a delete/retype even if the live
-            // binding already reads the submitted string again. Exclude events
-            // still catching up to the value sampled by Send.
-            if (awaitingEvent.current !== null) {
-              if (value === awaitingEvent.current || live !== awaitingEvent.current) awaitingEvent.current = null;
-            } else if (value !== lastEvent.current && live === previous && live === draft.read()) {
-              draft.write(live);
-            }
-            lastEvent.current = value;
+            capture('event');
           } else {
             setEmpty(!value.trim());
             onDraft?.(value);

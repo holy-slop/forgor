@@ -198,8 +198,8 @@ function errorMessage(err: unknown): string {
 // -- controller --------------------------------------------------------------------------------
 
 export class DeckBoardController {
-  // Object identity distinguishes edits even when the user retypes the same text.
-  private readonly commentDrafts = new Map<number, { text: string; sending: boolean }>();
+  // Keep the revision even for empty drafts and across composer remounts.
+  private readonly commentDrafts = new Map<number, { text: string; sending: boolean; revision: number }>();
 
   private readonly draftListeners = new Set<(id: number) => void>();
 
@@ -229,11 +229,13 @@ export class DeckBoardController {
     return this.commentDrafts.get(this.resolveId(id))?.sending ?? false;
   }
 
+  commentRevision(id: number) {
+    return this.commentDrafts.get(this.resolveId(id))?.revision ?? 0;
+  }
+
   setCommentDraft(id: number, text: string) {
     id = this.resolveId(id);
-    const sending = this.sendingComment(id);
-    if (text || sending) this.commentDrafts.set(id, { text, sending });
-    else this.commentDrafts.delete(id);
+    this.commentDrafts.set(id, { text, sending: this.sendingComment(id), revision: this.commentRevision(id) + 1 });
     for (const listener of this.draftListeners) listener(id);
   }
 
@@ -805,7 +807,7 @@ export class DeckBoardController {
     if (change.kind !== 'add') return this.queueComment(cardId, change);
     if (this.sendingComment(cardId)) return false;
 
-    const submitted = { text: this.commentDraft(cardId), sending: true };
+    const submitted = { text: this.commentDraft(cardId), sending: true, revision: this.commentRevision(cardId) };
     this.commentDrafts.set(this.resolveId(cardId), submitted);
     let confirmed = false;
     try {
@@ -813,15 +815,13 @@ export class DeckBoardController {
       return confirmed;
     } finally {
       const id = this.resolveId(cardId);
-      const current = this.commentDrafts.get(id);
-      if (confirmed && current === submitted && current.text.trim() === change.message) {
-        this.commentDrafts.delete(id);
+      const current = this.commentDrafts.get(id)!;
+      current.sending = false;
+      if (confirmed && current.revision === submitted.revision) {
+        const sent = current.text;
+        current.text = '';
         for (const listener of this.draftListeners) listener(id);
-        for (const clear of this.commentClears) clear(id, submitted.text);
-      } else if (!current?.text) {
-        this.commentDrafts.delete(id);
-      } else {
-        this.commentDrafts.set(id, { text: current.text, sending: false });
+        for (const clear of this.commentClears) clear(id, sent);
       }
       this.publish();
     }
