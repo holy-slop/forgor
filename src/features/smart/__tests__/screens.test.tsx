@@ -1,5 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
+import { descendantsOf, reparent } from '../../../model';
 import { AccountStore } from '../../../data/accountStore';
 import {
   createDemoStore,
@@ -124,6 +125,60 @@ test('full swipe on a search parent discloses hidden descendants before recursiv
   await press('subtree-confirm');
   await reload();
   expect(ids.some((id) => store.task(a, id))).toBe(false);
+});
+
+test('confirmation cancels when a refresh swaps descendants without changing the count', async () => {
+  const { search } = await setup();
+  const { planTrip, packBags, groceries } = DEMO_TASKS;
+  await search();
+  await act(async () => view.container.queryAll((i) => i.props.label === 'Delete')[0].props.onPress());
+  const tasks = () => store.controllerFor(a).getSnapshot().ui.tasks;
+  const detached = reparent(tasks(), packBags, undefined, 0);
+  store.dispatch(a, { type: 'setTasks', tasks: reparent(detached, groceries, planTrip, 1) });
+  await store.flush();
+  await store.refresh({ full: true });
+  const children = descendantsOf(tasks(), planTrip);
+  expect(children).toHaveLength(3);
+  expect(children).toContain(groceries);
+  expect(children).not.toContain(packBags);
+  await press('subtree-confirm');
+  expect(find('subtree-confirm')).toBeUndefined();
+  expect(view.container.queryAll((i) => i.type === 'Notice')[0].props.title).toBe('Deletion Cancelled');
+  await reload();
+  expect(store.task(a, groceries)?.parentUid).toBe(planTrip);
+  expect(store.task(a, packBags)).toBeDefined();
+  expect(store.task(a, planTrip)).toBeDefined();
+});
+
+test('confirmation shows a notice if the root has left the owning list', async () => {
+  const { search } = await setup();
+  await search();
+  await act(async () => view.container.queryAll((i) => i.props.label === 'Delete')[0].props.onPress());
+  await store.moveTask(a, DEMO_TASKS.planTrip, b);
+  expect(store.task(a, DEMO_TASKS.planTrip)).toBeUndefined();
+  await press('subtree-confirm');
+  expect(view.container.queryAll((i) => i.type === 'Notice')[0].props.title).toBe('Deletion Cancelled');
+  await reload();
+  expect(store.task(b, DEMO_TASKS.planTrip)).toBeDefined();
+});
+
+test('All shows No Reminders above writable lists when all reminders are hidden', async () => {
+  const { screen } = await setup();
+  for (const { listUrl, task } of store.getSnapshot().tasks) {
+    store.dispatch(listUrl, {
+      type: 'setCompleted',
+      uid: task.uid,
+      completed: true,
+      nowIso: new Date().toISOString(),
+    });
+  }
+  await screen('All');
+  const emptyState = () => view.container.queryAll((i) => i.type === 'Empty')[0];
+  for (const index of [0, 1, 2]) expect(find('section-add-' + index)).toBeDefined();
+  expect(emptyState()?.props.title).toBe('No Reminders');
+  await press('section-add-2');
+  expect(emptyState()).toBeUndefined();
+  expect(field().uid).toBeDefined();
 });
 
 test.each([true, false])('search title Button opens details with readOnly=%s', async (readOnly) => {

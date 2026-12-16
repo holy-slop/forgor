@@ -3,6 +3,7 @@ import { accessibilityLabel, buttonStyle, font, foregroundStyle } from '@expo/ui
 import { Fragment, useState } from 'react';
 import { descendantsOf, indentTargets } from '../../model';
 import type { DueItem } from '../../data/dueItems';
+import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { EmptyState } from '../../ui/components/States';
 import { rowChrome, secondaryText, DEFAULT_LIST_COLOR } from '../../ui/theme';
 import type { HomeServices } from '../home/useHome';
@@ -17,23 +18,41 @@ type Remove = (listUrl: string, uid: string) => void;
 
 // Mount the alert outside the lazy List so a swipe far down the list can always present it.
 export function useResultDelete(store: HomeServices['store']) {
-  const [pending, setPending] = useState<{ listUrl: string; uid: string; count: number }>();
-  function remove(listUrl: string, uid: string, confirmed = 0) {
+  const [pending, setPending] = useState<{
+    listUrl: string;
+    uid: string;
+    descendants: ReadonlySet<string>;
+  }>();
+  const [changed, setChanged] = useState(false);
+  function remove(listUrl: string, uid: string, confirmed?: ReadonlySet<string>) {
     setPending(undefined);
-    if (store.getSnapshot().moving) return;
+    if (!store.listInfo(listUrl) || !store.task(listUrl, uid)) {
+      if (confirmed) setChanged(true);
+      return;
+    }
     const { ui, reserved, readOnly } = store.controllerFor(listUrl).getSnapshot();
-    if (reserved || readOnly || !ui.tasks[uid]) return;
-    // Flat queries omit child information. Recheck the owning tree even on confirmation.
-    const count = descendantsOf(ui.tasks, uid).length;
-    if (count && count !== confirmed) {
-      setPending({ listUrl, uid, count });
+    // A refresh can replace a child without changing the number disclosed by the alert.
+    const ids = descendantsOf(ui.tasks, uid);
+    if (confirmed && (ids.length !== confirmed.size || ids.some((id) => !confirmed.has(id)))) {
+      setChanged(true);
+      return;
+    }
+    if (store.getSnapshot().moving || reserved || readOnly) return;
+    if (!confirmed && ids.length) {
+      setPending({ listUrl, uid, descendants: new Set(ids) });
       return;
     }
     store.dispatch(listUrl, { type: 'delete', uid });
   }
-  const alert = pending ? (
+  const count = pending?.descendants.size;
+  const alert = changed ? (
+    <NoticeAlert
+      title="Deletion Cancelled"
+      message="The reminder or its subtasks changed. Review the list before trying again."
+      onDismiss={() => setChanged(false)}
+    />
+  ) : pending ? (
     <Alert
-      key={pending.count}
       title="Delete Reminder?"
       isPresented
       onIsPresentedChange={(shown) => {
@@ -44,7 +63,7 @@ export function useResultDelete(store: HomeServices['store']) {
         <Text>{''}</Text>
       </Alert.Trigger>
       <Alert.Message>
-        <Text>{`This will also delete ${pending.count} subtask${pending.count === 1 ? '' : 's'}.`}</Text>
+        <Text>{`This will also delete ${count} subtask${count === 1 ? '' : 's'}.`}</Text>
       </Alert.Message>
       <Alert.Actions>
         <Button
@@ -59,7 +78,7 @@ export function useResultDelete(store: HomeServices['store']) {
           role="destructive"
           testID="subtree-confirm"
           modifiers={[accessibilityLabel('Delete reminder and subtasks')]}
-          onPress={() => remove(pending.listUrl, pending.uid, pending.count)}
+          onPress={() => remove(pending.listUrl, pending.uid, pending.descendants)}
         />
       </Alert.Actions>
     </Alert>
@@ -171,16 +190,15 @@ export function Results({
   const { store } = services;
   const { groups, rows } = results;
   const targets = new Map([...rows].map(([url, list]) => [url, indentTargets(list)]));
-  if (!groups.length)
-    return (
-      <EmptyState
-        symbol={search ? 'magnifyingglass' : 'checklist'}
-        title={search ? 'No Results' : 'No Reminders'}
-        message={search ? 'Try another title, note or tag.' : 'There are no reminders here.'}
-      />
-    );
   return (
     <>
+      {!groups.some((group) => group.items.length > 0) ? (
+        <EmptyState
+          symbol={search ? 'magnifyingglass' : 'checklist'}
+          title={search ? 'No Results' : 'No Reminders'}
+          message={search ? 'Try another title, note or tag.' : 'There are no reminders here.'}
+        />
+      ) : null}
       {groups.map((group, index) => {
         const list = group.listUrl ? store.listInfo(group.listUrl) : undefined;
         const title = group.title ?? list?.displayName ?? 'Reminders';
