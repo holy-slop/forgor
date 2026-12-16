@@ -502,6 +502,7 @@ test.each(['Today', 'Scheduled'])('%s keeps the same field in place until a date
   await press('title-' + uid);
   const fields = () => view.container.queryAll(i => i.type === 'Field');
   const original = fields()[0];
+  expect(field().label).toBe('Title');
   expect(field().uid).toBe(uid);
   const title = field().initialTitle;
   await act(async () => {

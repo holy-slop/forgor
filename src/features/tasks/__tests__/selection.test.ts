@@ -1,8 +1,10 @@
+import { accessibilityLabel, buttonStyle } from '@expo/ui/swift-ui/modifiers';
 import { TaskRow } from '../TaskRow';
 import { MemoryTodoStore } from '../../../data/memoryStore';
 import { TaskListController } from '../../../data/taskListController';
 
 jest.mock('@expo/ui/swift-ui', () => ({
+  SwipeActions: 'SwipeActions',
   Button: 'Button',
   HStack: 'HStack',
   Group: 'Group',
@@ -12,18 +14,20 @@ jest.mock('@expo/ui/swift-ui', () => ({
 }));
 jest.mock('../TaskRowDetails', () => ({ TaskRowDetails: 'Details' }));
 jest.mock('../EditableTitle', () => ({ EditableTitle: 'Field' }));
-test('one labelled selection button wraps both circle and title', () => {
+test.each([true, false])('selection has a stable name and selected trait when selected=%s', selected => {
   const select = jest.fn();
   const { type: render } = TaskRow as unknown as { type: (props: unknown) => any };
   const root = render({
     row: { uid: 'a', task: { title: 'Alpha' }, depth: 0 },
     actions: {},
     onSelect: select,
+    selected,
   });
   const button = root.props.children;
   expect(button.type).toBe('Button');
   expect(button.props.testID).toBe('select-a');
-  expect(JSON.stringify(button.props.modifiers)).toContain('Select Alpha');
+  expect(button.props.modifiers).toContainEqual(accessibilityLabel('Alpha'));
+  expect(JSON.stringify(button.props.modifiers).includes('isSelected')).toBe(selected);
   button.props.onPress();
   expect(select).toHaveBeenCalledWith('a');
 });
@@ -37,4 +41,22 @@ test('discard only the refused draft the user saw', () => {
   expect(controller.getSnapshot().refusedEdit?.title).toBe('Newer');
   controller.discardRefusedEdit(controller.getSnapshot().refusedEdit!);
   expect(controller.getSnapshot().refusedEdit).toBeUndefined();
+});
+
+test('list title activates editing separately from metadata and names both field states', () => {
+  const { type: render } = TaskRow as unknown as { type: (props: unknown) => any };
+  const actions = { startEditing: jest.fn(), drafts: new Map() };
+  const column = (title: string, isEditing: boolean) => render({
+    row: { uid: 'a', task: { title }, depth: 0 },
+    actions,
+    isEditing,
+  }).props.children[0].props.children[1].props.children;
+  const [button, metadata] = column('Alpha', false);
+  expect(metadata.type).toBe('Details');
+  expect(button.type).toBe('Button');
+  expect(button.props.modifiers).toEqual([buttonStyle('plain'), accessibilityLabel('Edit Alpha')]);
+  button.props.onPress();
+  expect(actions.startEditing).toHaveBeenCalledWith('a');
+  expect(column('Alpha', true)[0].props.label).toBe('Title');
+  expect(column('', true)[0].props.label).toBe('New reminder');
 });

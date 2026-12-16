@@ -1,12 +1,12 @@
 import { Button, Image, Group, HStack, SwipeActions, Text, VStack } from '@expo/ui/swift-ui';
 import {
+  accessibilityAddTraits,
   accessibilityLabel,
   buttonStyle,
   Animation,
   animation,
   foregroundStyle,
   frame,
-  onTapGesture,
   padding,
 } from '@expo/ui/swift-ui/modifiers';
 import { memo } from 'react';
@@ -59,6 +59,23 @@ export const TaskRow = memo(function TaskRow({
   const { task, uid, depth, hasChildren, isCollapsed } = row;
   const completed = task.completed;
 
+  const titleButton = titleAction ?? (!actions.readOnly && !onSelect
+    ? { label: 'Edit ' + (task.title || 'reminder'), onPress: () => actions.startEditing(uid) }
+    : undefined);
+  const title = (
+    <Text
+      testID={titleButton ? undefined : `title-${uid}`}
+      modifiers={[
+        frame({ maxWidth: Infinity, alignment: 'leading' }),
+        rowHitShape(),
+        foregroundStyle(completed ? SECONDARY : 'primary'),
+        animation(Animation.easeInOut({ duration: 0.25 }), completed),
+      ]}
+    >
+      {task.title || ' '}
+    </Text>
+  );
+
   const content = (
     <HStack
       alignment="firstTextBaseline"
@@ -82,14 +99,12 @@ export const TaskRow = memo(function TaskRow({
         modifiers={[
           frame({ maxWidth: Infinity, alignment: 'leading' }),
           rowHitShape(),
-          ...(!titleAction && !isEditing && !actions.readOnly && !onSelect
-            ? [onTapGesture(() => actions.startEditing(uid))]
-            : []),
         ]}
       >
         {isEditing ? (
           <EditableTitle
             key={uid}
+            label={task.title ? 'Title' : 'New reminder'}
             onDue={actions.acceptDue}
             uid={uid}
             initialTitle={actions.drafts.get(uid) ?? task.title}
@@ -101,34 +116,15 @@ export const TaskRow = memo(function TaskRow({
             onFocusTitle={actions.focusTitle}
             onBackspaceEmpty={actions.backspaceEmpty}
           />
-        ) : titleAction ? (
+        ) : titleButton ? (
           <Button
             testID={`title-${uid}`}
-            modifiers={[buttonStyle('plain'), accessibilityLabel(titleAction.label)]}
-            onPress={titleAction.onPress}
+            modifiers={[buttonStyle('plain'), accessibilityLabel(titleButton.label)]}
+            onPress={titleButton.onPress}
           >
-            <Text
-              modifiers={[
-                frame({ maxWidth: Infinity, alignment: 'leading' }),
-                foregroundStyle(completed ? SECONDARY : 'primary'),
-              ]}
-            >
-              {task.title || ' '}
-            </Text>
+            {title}
           </Button>
-        ) : (
-          <Text
-            testID={`title-${uid}`}
-            modifiers={[
-              frame({ maxWidth: Infinity, alignment: 'leading' }),
-              rowHitShape(),
-              foregroundStyle(completed ? SECONDARY : 'primary'),
-              animation(Animation.easeInOut({ duration: 0.25 }), completed),
-            ]}
-          >
-            {task.title || ' '}
-          </Text>
-        )}
+        ) : title}
         <TaskRowDetails
           task={task}
           listName={listName}
@@ -158,7 +154,8 @@ export const TaskRow = memo(function TaskRow({
           testID={'select-' + uid}
           modifiers={[
             buttonStyle('plain'),
-            accessibilityLabel((selected ? 'Deselect ' : 'Select ') + task.title),
+            accessibilityLabel(task.title || 'Reminder'),
+            ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
           ]}
           onPress={() => onSelect(uid)}
         >
