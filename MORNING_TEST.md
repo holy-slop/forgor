@@ -88,5 +88,6 @@ E1 is complete. `e2e/run-flows.sh` covers reminders and repeat, list management,
 - Unfinished move records survive sign-out in SQLite. A corrupt record blocks a move before it sends.
 - Deck edits can race between read and save. A late comment delivery can duplicate an explicit resend.
 - Simulator QA skipped groups, custom lists, tag views, bulk actions, sorting, Clear, Show Completed and empty states. Check counts and surviving rows.
+- Card Details in Expo Go (symlink-free node_modules, demo): each DOM description editor mount raises a dev LogBox "Uncaught (in promise): Unable to find the 'DomWebView' view with tag N" (stack is only promiseRejectionTrackingOptions.js onUnhandled; dev-only, likely native flush/inject on an unmounted DOM view). Dismiss it; Deck editing still works.
 - Simulator QA skipped board, column and label management, moves and archive. Check destinations and removals.
 - Demo QA could not verify offline, expiry or conflict handling. Recovery still needs owner checks.
