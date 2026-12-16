@@ -84,7 +84,7 @@ export function sectionsFor(
   return filter ? evaluateSmartList(filter, tasks, { now }).groups : [];
 }
 
-export type Pin = { section: Omit<Section, 'items'>; item: Extract<Item, { kind: 'task' }>; after?: string };
+export type Pin = { sectionIndex?: number; section: Omit<Section, 'items'>; item: Extract<Item, { kind: 'task' }>; after?: string };
 export function pinRows(
   groups: Section[],
   pins: Pin[],
@@ -92,14 +92,14 @@ export function pinRows(
 ) {
   if (!pins.length) return groups;
   const result = groups.map((g) => ({ ...g, items: g.items.slice() }));
-  for (const { section, item, after } of pins) {
+  for (const { section, sectionIndex, item, after } of pins) {
     const task = lookup(item.listUrl, item.task.uid);
     if (!task) continue;
     for (const g of result) g.items = g.items.filter((i) => i.key !== item.key);
     let target = result.find((g) => g.id === section.id);
     if (!target) {
       target = { ...section, items: [] };
-      const before = result.findIndex((g) => section.day && g.day && g.day > section.day);
+      const before = sectionIndex ?? result.findIndex((g) => section.day && g.day && g.day > section.day);
       result.splice(before < 0 ? result.length : before, 0, target);
     }
     const index = target.items.findIndex((i) => i.key === after);

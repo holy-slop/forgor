@@ -9,7 +9,7 @@ import type { Section, Pin } from './sections';
 import { pinRows } from './sections';
 import { useLingeringCompletion } from '../tasks/useLingeringCompletion';
 
-type Binding = { editing: TitleEditing; actions: RowActions; retiring?: string; snapshot?: Task };
+type Binding = { editingUid?: string; editing: TitleEditing; actions: RowActions; retiring?: string; snapshot?: Task };
 type Register = (url: string, binding?: Binding) => void;
 
 // A date section interleaves many lists. Keep one keyboard session per owning
@@ -41,9 +41,9 @@ function Session({
     accent,
   });
   useLayoutEffect(() => {
-    register(controller.listUrl, { editing, actions, retiring: retiringUid, snapshot });
+    register(controller.listUrl, { editingUid: state.editingUid, editing, actions, retiring: retiringUid, snapshot });
     return () => register(controller.listUrl);
-  }, [register, actions, controller, editing, retiringUid, snapshot]);
+  }, [register, actions, controller, editing, retiringUid, snapshot, state.editingUid]);
   return null;
 }
 function noop() {}
@@ -70,10 +70,13 @@ export function useSmartRows(store: AccountStore, source: Section[] | { tree: (k
     const url = item.listUrl;
     return (
       lingering.has(item.key) ||
+      // Bridge the render before Session publishes the retiring UID in layout.
+      sessions.get(url)?.editingUid === item.task.uid ||
       sessions.get(url)?.retiring === item.task.uid ||
       store.controllerFor(url).getSnapshot().ui.editingUid === item.task.uid
     );
   });
+
   const groups = pinRows(sections, active, (url, uid) => {
     const task = store.task(url, uid);
     const snapshot = sessions.get(url)?.snapshot;
@@ -83,7 +86,7 @@ export function useSmartRows(store: AccountStore, source: Section[] | { tree: (k
   const visible = new Map<string, VisibleRow>();
   for (const g of groups) {
     let hiddenBelow = Infinity;
-    g.items = g.items.filter((item) => {
+    g.items = g.items.filter((item, index) => {
       if (item.kind === 'deck') return true;
       const { task, depth, listUrl, hasChildren } = item;
       if (depth > hiddenBelow) return false;
@@ -91,6 +94,11 @@ export function useSmartRows(store: AccountStore, source: Section[] | { tree: (k
         !!hasChildren && store.controllerFor(listUrl).getSnapshot().ui.collapsed.has(task.uid);
       hiddenBelow = isCollapsed ? depth : Infinity;
       const row = { task, uid: task.uid, depth, isCollapsed, hasChildren: !!hasChildren };
+      // Tap and keyboard entry both pin the first visible position of this edit.
+      if (!hierarchical && store.controllerFor(listUrl).getSnapshot().ui.editingUid === task.uid &&
+          !active.some(p => p.item.key === item.key)) {
+        active.push(makePin(g, item, g.items[index - 1]?.key ?? ''));
+      }
       visible.set(item.key, row);
       const list = rows.get(listUrl) ?? [];
       list.push(row);
@@ -98,15 +106,19 @@ export function useSmartRows(store: AccountStore, source: Section[] | { tree: (k
       return true;
     });
   }
+  if (active.length !== pins.length || active.some((p, i) => p !== pins[i])) setPins(active);
+
+  function makePin(section: Section, item: TaskItem, after?: string): Pin {
+    const index = groups.findIndex(group => group.id === section.id);
+    return {
+      sectionIndex: index < 0 ? undefined : index,
+      section: { id: section.id, title: section.title, day: section.day, listUrl: section.listUrl },
+      item,
+      after,
+    };
+  }
   function pin(section: Section, item: TaskItem, after?: string) {
-    setPins([
-      ...active.filter((p) => p.item.key !== item.key),
-      {
-        section: { id: section.id, title: section.title, day: section.day, listUrl: section.listUrl },
-        item,
-        after,
-      },
-    ]);
+    setPins([...active.filter(p => p.item.key !== item.key), makePin(section, item, after)]);
   }
   function position(url: string, section: Section, after?: TaskItem) {
     const { tasks, editingUid: uid } = store.controllerFor(url).getSnapshot().ui;
@@ -144,16 +156,6 @@ export function useSmartRows(store: AccountStore, source: Section[] | { tree: (k
       isEditing: uid === ui.editingUid || uid === session.retiring,
       actions: {
         ...actions,
-        startEditing(id: string) {
-          // Replace any pin from a previous edit with the current position.
-          pinCurrentPosition();
-          actions.startEditing(id);
-        },
-        acceptDue(id: string, title: string, due: string) {
-          if (!actions.acceptDue?.(id, title, due)) return false;
-          pinCurrentPosition();
-          return true;
-        },
         submitTitle(id: string, title: string) {
           actions.submitTitle(id, title);
           if (title.trim()) position(url, g, item);

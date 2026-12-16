@@ -516,3 +516,50 @@ test.each(['Today', 'Scheduled'])('%s keeps the same field in place until a date
   expect(fields()).toHaveLength(0);
   expect(!!find('title-' + uid)).toBe(route === 'Scheduled');
 });
+
+async function editDatedRow(route: string, day: string) {
+  jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'setImmediate', 'nextTick'] });
+  jest.setSystemTime(new Date(2026, 11, 16, 12));
+  const { screen } = await setup();
+  const uid = 'demo-basil';
+  for (const url of [a, b]) {
+    const tasks = { ...store.controllerFor(url).getSnapshot().ui.tasks };
+    for (const task of Object.values(tasks)) {
+      tasks[task.uid] = { ...task, due: task.uid === uid ? day : '2026-12-16' };
+    }
+    store.dispatch(url, { type: 'setTasks', tasks });
+  }
+  await screen(route);
+  await press('smart-edit-titles');
+  await press('title-' + uid);
+  return uid;
+}
+
+const dayHeaders = () => view.container.queryAll(i => i.type === 'Text')
+  .map(i => i.children.join('')).filter(s => ['Overdue', 'Today', 'All-Day', 'Tomorrow'].includes(s));
+
+test.each(['Today', 'Scheduled'])('%s keeps the last overdue field above today', async route => {
+  const uid = await editDatedRow(route, '2026-12-15');
+  const headers = dayHeaders();
+  expect(headers).toEqual(['Overdue', route === 'Today' ? 'All-Day' : 'Today']);
+  const original = view.container.queryAll(i => i.type === 'Field')[0];
+  await act(async () => { field().onDue(uid, field().initialTitle, '2026-12-24'); });
+  expect(dayHeaders()).toEqual(headers);
+  expect(view.container.queryAll(i => i.type === 'Field')[0]).toBe(original);
+});
+
+test('Scheduled Backspace reopens a moved reminder in its current section', async () => {
+  const uid = await editDatedRow('Scheduled', '2026-12-17');
+  const title = field().initialTitle;
+  await act(async () => { field().onDue(uid, title, '2026-12-16'); });
+  await act(async () => field().onSubmitTitle(uid, title));
+  const draft = view.container.queryAll(i => i.type === 'Field' && i.props.uid !== uid)[0].props;
+  await act(async () => draft.onFocusTitle(draft.uid));
+  expect(find('title-' + uid)).toBeDefined();
+  await act(async () => draft.onBackspaceEmpty(draft.uid));
+  expect(field().uid).toBe(uid);
+  await act(async () => field().onFocusTitle(uid));
+  expect(dayHeaders()).toEqual(['Today']);
+  await act(async () => { field().onDue(uid, title, '2026-12-24'); });
+  expect(dayHeaders()).toEqual(['Today']);
+});
