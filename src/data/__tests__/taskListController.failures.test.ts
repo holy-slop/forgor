@@ -1,6 +1,7 @@
 import { AuthError, HttpError } from '../errors';
 import { createTodoIcs, parseTodo, type Task } from '../../model';
 import { MemoryTodoStore } from '../memoryStore';
+import { WriteSession } from '../session';
 import { TaskListController } from '../taskListController';
 
 /**
@@ -577,5 +578,61 @@ describe('TaskListController: fix round 2 (FX3 re-review 1)', () => {
     c.setReadOnly(true, { preservePending: true });
     await c.sync();
     expect(c.getSnapshot()).toMatchObject({ pending: 1, waiting: 1 });
+  });
+});
+
+describe('TaskListController: fix round 3 (FX3 re-review 2)', () => {
+  /** 415 for the first PUT of m, 503 for any later one (a resend must not happen). */
+  function refuseOnce(store: MemoryTodoStore) {
+    let puts = 0;
+    store.failWhen = (call) =>
+      call === 'PUT m.ics' && (++puts === 1 ? new HttpError('Unsupported Media Type', 415) : new HttpError('x', 503));
+  }
+
+  it('a 415 for a payload built after a sign-in pause is a refusal of the current edit', async () => {
+    const store = new MemoryTodoStore(LIST_URL);
+    store.seed('m', createTodoIcs(t('m', { title: 'Milk' }), SEEDED));
+    store.seed('n', createTodoIcs(t('n'), SEEDED));
+    const session = new WriteSession(() => {});
+    const c = new TaskListController(store, LIST_URL, { now: () => NOW, session });
+    await c.refresh();
+    store.calls.length = 0;
+    refuseOnce(store);
+    session.rejectLogin(session.generation); // sign-in expired: writes wait
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Oat' });
+    await Promise.resolve();
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Soy' }); // edited while the worker waits
+    c.dispatch({ type: 'rename', uid: 'n', title: 'Nuts' });
+    session.renew();
+    await c.flush();
+    expect(store.calls.filter((call) => call === 'PUT m.ics')).toHaveLength(1);
+    expect(c.getSnapshot().refused.map((r) => r.uid)).toEqual(['m']);
+    expect(c.getSnapshot().refused[0].message).toMatch(/"Soy"/);
+    expect(store.icsOf('n')).toContain('SUMMARY:Nuts');
+    expect(c.getSnapshot().error).toBeUndefined();
+    expect(c.getSnapshot()).toMatchObject({ pending: 1, waiting: 1 });
+  });
+
+  it('a 415 for a payload built after a held recovery GET is a refusal of the current edit', async () => {
+    const { store, c } = await setup(t('m', { title: 'Milk' }), t('n'));
+    store.returnEtags = false;
+    store.failNext = (call) => call === 'GET' && new TypeError('Network request failed');
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Oat' }); // acknowledged, readback fails
+    await c.flush();
+    store.returnEtags = true;
+    refuseOnce(store);
+    const release = holdGet(store);
+    const flushing = c.flush(); // waits on the recovery GET
+    await Promise.resolve();
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Soy' });
+    c.dispatch({ type: 'rename', uid: 'n', title: 'Nuts' });
+    release();
+    await flushing;
+    await c.flush();
+    expect(store.calls.filter((call) => call === 'PUT m.ics')).toHaveLength(2); // Oat, then Soy once
+    expect(c.getSnapshot().refused.map((r) => r.uid)).toEqual(['m']);
+    expect(c.getSnapshot().refused[0].message).toMatch(/"Soy"/);
+    expect(store.icsOf('n')).toContain('SUMMARY:Nuts');
+    expect(c.getSnapshot().error).toBeUndefined();
   });
 });

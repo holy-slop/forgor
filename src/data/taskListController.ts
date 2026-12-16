@@ -151,8 +151,11 @@ export class TaskListController {
   private readonly revisions = new Map<string, number>();
   /** Write attempts per uid: a Revert is void once the uid is sent again. */
   private readonly attempts = new Map<string, number>();
-  /** Errors thrown by a refused PUT/DELETE (classified where the mutation is sent). */
-  private readonly refusalErrors = new WeakSet<object>();
+  /**
+   * Errors thrown by a refused PUT/DELETE, with the local revision the refused payload was built
+   * from (classified where the mutation is sent).
+   */
+  private readonly refusalErrors = new WeakMap<object, number>();
   private readonly notices: { id: number; message: string }[] = [];
   private noticeSeq = 0;
   /** Failures the user dismissed: hidden while they repeat unchanged. */
@@ -270,8 +273,8 @@ export class TaskListController {
   }
 
   /** Marks an error thrown by a PUT/DELETE as a refusal when it is a permanent 4xx. */
-  private classifyMutation(err: unknown) {
-    if (isRefusal(err) && typeof err === 'object' && err) this.refusalErrors.add(err);
+  private classifyMutation(err: unknown, revision: number) {
+    if (isRefusal(err) && typeof err === 'object' && err) this.refusalErrors.set(err, revision);
   }
 
   /** The `error` patch: a read failure wins over a write failure. */
@@ -678,7 +681,6 @@ export class TaskListController {
       this.writing = uid;
       this.discardedWrite = false;
       this.attempts.set(uid, this.attemptsOf(uid) + 1); // voids a pending Revert
-      const revision = this.revisionOf(uid);
       const retrying = this.retryable.delete(uid);
       this.set({});
       try {
@@ -696,9 +698,12 @@ export class TaskListController {
         this.dirty.add(uid); // retry with the next flush (refresh, next edit)
         this.log(`write failed: ${errorCategory(err)}`);
         this.options.onError?.(err);
-        if (typeof err === 'object' && err && this.refusalErrors.has(err)) {
-          // Edited while in flight: the newer revision is a new write, not this refusal.
-          if (this.revisionOf(uid) !== revision) continue;
+        const refused = typeof err === 'object' && err ? this.refusalErrors.get(err) : undefined;
+        if (refused !== undefined) {
+          // Edited after the payload was built: the newer revision is a new write, sent normally.
+          if (this.revisionOf(uid) !== refused) continue;
+          // The refused payload is the current revision: hold it (even if an edit marked it dirty
+          // while the worker waited for sign-in or a readback).
           const local = this.snapshot.ui.tasks[uid];
           const title = local?.title || this.server.get(uid)?.task.title || 'A task';
           this.failures.set(uid, `Couldn't ${local ? 'save' : 'delete'} "${title}": the server refused it.`);
@@ -756,6 +761,8 @@ export class TaskListController {
       }
     }
     const local = this.snapshot.ui.tasks[uid];
+    // The revision this mutation's payload is built from (after every wait above).
+    const revision = this.revisionOf(uid);
     const srv = this.server.get(uid);
     const filename = this.filenames.get(uid) ?? uid;
 
@@ -773,7 +780,7 @@ export class TaskListController {
         this.markWritten(uid);
       } catch (err) {
         if (!(err instanceof PreconditionFailedError)) {
-          this.classifyMutation(err);
+          this.classifyMutation(err, revision);
           throw err;
         }
         const fresh = await this.store.getTodo(srv.url);
@@ -801,7 +808,7 @@ export class TaskListController {
       if (err instanceof PreconditionFailedError && (retry || !srv)) {
         return this.checkWrite(uid, err.url, !srv, retry, vacancyRetries);
       }
-      this.classifyMutation(err);
+      this.classifyMutation(err, revision);
       if (!this.discardedWrite && errorCategory(err) === 'offline') {
         const candidates = this.uncertain.get(uid) ?? [];
         candidates.push(parseTodo(ics)!.task);
