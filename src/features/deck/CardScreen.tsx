@@ -117,16 +117,17 @@ export function CardScreen({ controller, id, close, openDescription }: {
           <List modifiers={[listStyle('insetGrouped'), scrollDismissesKeyboard('interactively'), refreshable(() => refresh())]}>
             {error ? <ErrorBanner message={error} onRetry={refresh} onDismiss={() => controller.clearError()} /> : null}
             <Section>
-              <TextField ref={titleField} axis="vertical" testID="card-title" placeholder="Title" text={text}
+              <TextField ref={titleField} axis={large ? 'vertical' : 'horizontal'} testID="card-title" placeholder="Title" text={text}
                 onTextChange={value => {
-                  if (!value.includes('\n')) return session.change(value);
+                  if (!large || !value.includes('\n')) return session.change(value);
                   // Vertical fields deliver Return as a newline.
                   replaceText(text, value.replace(/\n/g, ' ').trim());
                   session.finish(text);
                   void titleField.current?.blur().catch(() => {});
                 }}
                 onFocusChange={focused => { if (!focused) session.finish(text); }}
-                modifiers={[...rowChrome(10), accessibilityLabel('Card title'), lineLimit(), font({ textStyle: 'title2', weight: 'bold' }),
+                modifiers={[...rowChrome(10), accessibilityLabel('Card title'), ...(large ? [lineLimit()] : []),
+                  font({ textStyle: 'title2', weight: 'bold' }),
                   textInputAutocapitalization('never'), submitLabel('done'), onSubmit(() => session.finish(text))]} />
               <CardDescription large={large} controller={controller} id={id} open={openDescription} />
               <CardLabels panel={labels} show={setLabels} alert={alert} controller={controller} id={id} />
@@ -144,7 +145,7 @@ export function CardScreen({ controller, id, close, openDescription }: {
                 {stacks.map(s => <Text key={s.id} modifiers={[tag(s.id)]}>{s.title}</Text>)}
               </Picker>
             </Section>
-            <Section><Comments discussion={discussion} /></Section>
+            <Section><Comments large={large} discussion={discussion} /></Section>
             {large ? <Section><CommentField key={id} large discussion={discussion} /></Section> : null}
           </List>
           {!large ? <CommentField key={id} discussion={discussion} /> : null}

@@ -7,12 +7,15 @@ import { BoardSheet, type Panel } from '../BoardSheet';
 import { useDeckNotices } from '../useDeckNotices';
 import { NEXT_NOTICE_DELAY_MS } from '../../../ui/components/NoticeAlert';
 import { Cards } from '../Cards';
+import { CardScreen } from '../CardScreen';
 import { CardLabels } from '../CardLabels';
 import { shortPreview } from '../preview';
 
 jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle' }));
 jest.mock('../CardEntry', () => ({}));
-jest.mock('react-native', () => ({}));
+jest.mock('../CardDescription', () => ({ CardDescription: 'CardDescription' }));
+let mockFontScale = 1;
+jest.mock('react-native', () => ({ useWindowDimensions: () => ({ fontScale: mockFontScale }) }));
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
   get: (_, key) => key === 'shapes' ? { rectangle: () => 'rectangle', circle: () => 'circle' } : (value: unknown) => ({ [key]: value }),
 }));
@@ -21,6 +24,8 @@ jest.mock('@expo/ui/swift-ui', () => new Proxy({
     isPresented ? jest.requireActual('react').createElement('Alert', { title }, children) : null,
     { Trigger: 'Trigger', Actions: 'Actions', Message: 'Message' }),
   List: Object.assign(({ children }: React.PropsWithChildren) => children, { ForEach: ({ data, children }: any) => children({ item: data[0] }) }),
+  Toolbar: Object.assign(({ children }: React.PropsWithChildren) => children, { Content: 'Content' }),
+  ContextMenu: Object.assign(({ children }: React.PropsWithChildren) => children, { Trigger: 'Trigger', Items: 'Items' }),
   SwipeActions: Object.assign(({ children }: React.PropsWithChildren) => children, { Actions: 'Actions' }),
   useNativeState: (value: string) => ({ value }),
 }, { get: (obj, key) => Reflect.get(obj, key) ?? key }));
@@ -191,15 +196,16 @@ test('Deck queues batched controller and local notices without clearing a later 
     await act(async () => {
       notify('local');
       controller.createLabel(label.title, label.color);
+      controller.createLabel(label.title, label.color);
       notify('local');
     });
     const last = controller.getSnapshot().notice;
     expect(last).not.toBe(first);
-    for (const [index, message] of [first, 'local', last, 'local'].entries()) {
+    for (const [index, message] of [first, 'local', last, last, 'local'].entries()) {
       expect(root.container.queryAll(i => i.props.children === message)).toHaveLength(1);
       const ok = root.container.queryAll(i => i.props.testID === 'notice-ok')[0].props.onPress;
       await act(async () => { ok(); ok(); });
-      expect(controller.getSnapshot().notice).toBe(index < 2 ? last : undefined);
+      expect(controller.getSnapshot().notice).toBe(index < 3 ? last : undefined);
       expect(root.container.queryAll(i => i.props.testID === 'notice-ok')).toHaveLength(0);
       await act(async () => { jest.advanceTimersByTime(NEXT_NOTICE_DELAY_MS); });
     }
@@ -207,5 +213,29 @@ test('Deck queues batched controller and local notices without clearing a later 
   } finally {
     await act(async () => root.unmount());
     jest.useRealTimers();
+  }
+});
+
+test.each([1, 1.6])('Card Details title and composer at font scale %s', async scale => {
+  mockFontScale = scale;
+  const controller = await setup();
+  const id = controller.getSnapshot().stacks[0].cards[0].id;
+  const root = createRoot();
+  try {
+    await act(async () => root.render(<CardScreen controller={controller} id={id} close={jest.fn()} openDescription={jest.fn()} />));
+    const field = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
+    const title = field('card-title');
+    const composer = field('add-comment-field');
+    const limits = (props: typeof title) => props.modifiers.filter((m: object) => 'lineLimit' in m);
+    expect({
+      axis: title.axis ?? 'horizontal', titleLimits: limits(title),
+      placeholder: composer.placeholder, commentLimits: limits(composer),
+    }).toEqual(scale === 1 ? {
+      axis: 'horizontal', titleLimits: [], placeholder: 'Add a comment', commentLimits: [],
+    } : {
+      axis: 'vertical', titleLimits: [{ lineLimit: undefined }], placeholder: 'Comment', commentLimits: [{ lineLimit: 4 }],
+    });
+  } finally {
+    await act(async () => root.unmount());
   }
 });

@@ -6,8 +6,12 @@ import { DescriptionEditor, type DescriptionEditorRef } from '../DescriptionEdit
 import type { DescriptionEditorDomProps } from '../DescriptionEditorDom';
 
 jest.mock('@expo/ui/swift-ui', () => ({ RNHostView: ({ children }: React.PropsWithChildren) => children }));
+const mockPreview = jest.fn();
 jest.mock('react-native', () => ({
-  PlatformColor: String, StyleSheet: { create: Object }, Text: ({ children }: React.PropsWithChildren) => <span>{children}</span>,
+  PlatformColor: String, StyleSheet: { create: Object }, Text: (props: React.PropsWithChildren) => {
+    mockPreview(props);
+    return <span>{props.children}</span>;
+  },
   View: ({ children }: React.PropsWithChildren) => children,
 }));
 jest.mock('../links', () => ({}));
@@ -75,7 +79,12 @@ it.each([false, true])('opens B for editing and Save after a key bump (saved A =
   });
   const save = () => ref.current!.decideSave();
   try {
+    mockPreview.mockClear();
     await open('A', 'original');
+    expect(mockPreview).toHaveBeenCalledWith(expect.objectContaining({
+      dynamicTypeRamp: 'body',
+      style: expect.arrayContaining([expect.objectContaining({ fontSize: 17, lineHeight: 22 })]),
+    }));
     expect(host.querySelector('span')).toBeNull();
     const next = saved ? 'saved' : 'original';
     if (saved) {

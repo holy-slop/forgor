@@ -172,6 +172,8 @@ const styles = StyleSheet.create({
   preview: {
     left: 0,
     right: 0,
+    fontSize: 17,
+    lineHeight: LINE_HEIGHT,
     color: PlatformColor('secondaryLabel'),
   },
   previewInline: { paddingVertical: 2 },

@@ -43,6 +43,8 @@ export interface DeckBoardSnapshot {
   pending: number;
   /** Last user-facing message (failed write, change made elsewhere); cleared by `clearNotice`. */
   notice?: string;
+  /** Identifies this publication even when consecutive messages have the same text. */
+  noticeId?: number;
   /** Offered in the next Add field if the edited card disappeared. */
   recoveredTitle?: string;
   /** Loading failed, or the board is gone. */
@@ -240,6 +242,7 @@ export class DeckBoardController {
   }
 
   private confirmed: BoardState;
+  private noticeSeq = 0;
   private snapshot: DeckBoardSnapshot;
   private readonly listeners = new Set<() => void>();
   private readonly queue: Op[] = [];
@@ -278,6 +281,7 @@ export class DeckBoardController {
   private publish(patch: Partial<DeckBoardSnapshot> = {}) {
     let view = this.confirmed;
     for (const op of this.queue) view = op.apply(view);
+    if ('notice' in patch) patch.noticeId = patch.notice === undefined ? undefined : ++this.noticeSeq;
     this.snapshot = { ...this.snapshot, ...patch, board: view.board, removed: view.removed, stacks: view.stacks, pending: this.queue.length };
     for (const l of this.listeners) l();
   }
@@ -301,7 +305,8 @@ export class DeckBoardController {
     this.publish({ recoveredTitle: undefined });
   }
 
-  clearNotice() {
+  clearNotice(id = this.snapshot.noticeId) {
+    if (id === undefined || id !== this.snapshot.noticeId) return;
     this.publish({ notice: undefined });
   }
 

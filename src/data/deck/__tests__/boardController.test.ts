@@ -133,6 +133,26 @@ describe('optimistic edits through one sequential worker', () => {
     expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
   });
 
+  it('gives identical conflicts distinct IDs and ignores stale acknowledgements', async () => {
+    const { ctl, server, a } = await setup();
+    server.tamper(a, { description: 'one' });
+    ctl.updateCard(a, { duedate: '2026-12-17' });
+    await ctl.flush();
+    const first = ctl.getSnapshot();
+    expect(first.notice).toMatch(/changed elsewhere/);
+    server.tamper(a, { description: 'two' });
+    ctl.setDone(a, true);
+    await ctl.flush();
+    const second = ctl.getSnapshot();
+    expect(second.notice).toBe(first.notice);
+    expect(second.noticeId).toBeGreaterThan(first.noticeId!);
+    ctl.clearNotice(first.noticeId);
+    expect(ctl.getSnapshot().noticeId).toBe(second.noticeId);
+    ctl.clearNotice(second.noticeId);
+    expect(ctl.getSnapshot().notice).toBeUndefined();
+    expect(ctl.getSnapshot().noticeId).toBeUndefined();
+  });
+
   it('does not flag its own earlier writes as changes elsewhere', async () => {
     const { ctl, a } = await setup();
     ctl.updateCard(a, { title: '1' });

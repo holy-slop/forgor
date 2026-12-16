@@ -135,7 +135,7 @@ function NativeCommentField({ discussion, large, editing, close, initial = '', o
       ...(editing || large ? rowChrome(10) : [padding({ horizontal: 16, vertical: 8 })])]}>
       <TextField ref={field} text={text} testID={editing ? 'edit-comment-field' : 'add-comment-field'}
         placeholder={large ? 'Comment' : 'Add a comment'} axis="vertical" autoFocus={!!editing}
-        modifiers={[lineLimit(4), textFieldStyle('roundedBorder'), textInputAutocapitalization('never'),
+        modifiers={[...(large ? [lineLimit(4)] : []), textFieldStyle('roundedBorder'), textInputAutocapitalization('never'),
           accessibilityLabel(editing ? 'Edit comment' : 'Add a comment')]}
         onTextChange={value => {
           if (draft) {
@@ -156,7 +156,7 @@ function NativeCommentField({ discussion, large, editing, close, initial = '', o
   );
 }
 
-export function Comments({ discussion }: { discussion: Discussion }) {
+export function Comments({ discussion, large }: { discussion: Discussion; large?: boolean }) {
   const { comments, failed, reload, busy, send } = discussion;
   const [editing, setEditing] = useState<DeckComment>();
   const draft = useRef('');
@@ -194,7 +194,7 @@ export function Comments({ discussion }: { discussion: Discussion }) {
       {comments?.map(comment => {
         const { id, authorDisplayName, created, message, isOwn } = comment;
         if (editing?.id === id) return (
-          <CommentField key={id} editing={editing} onDraft={value => { draft.current = value; }}
+          <CommentField key={id} large={large} editing={editing} onDraft={value => { draft.current = value; }}
             close={() => setEditing(undefined)} discussion={discussion} />
         );
         const body = (
