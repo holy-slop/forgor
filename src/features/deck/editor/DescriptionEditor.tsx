@@ -148,6 +148,7 @@ function DocumentEditor({
   // Until the WebView reports ready (~1 s on first load), show the text natively instead of a blank.
   const preview = ready ? null : (
     <Text
+      dynamicTypeRamp="body"
       style={[styles.preview, inline ? styles.previewInline : styles.previewFullscreen]}
       pointerEvents="none">
       {(markdown && shortPreview(markdown)) || placeholder || ''}
@@ -171,8 +172,6 @@ const styles = StyleSheet.create({
   preview: {
     left: 0,
     right: 0,
-    fontSize: 17,
-    lineHeight: LINE_HEIGHT,
     color: PlatformColor('secondaryLabel'),
   },
   previewInline: { paddingVertical: 2 },

@@ -13,10 +13,14 @@ import { Badge } from './Cards';
 import { labelChoices } from './details';
 import { replaceText } from './nativeText';
 
-export function CardLabels({ controller, id }: { controller: DeckBoardController; id: number }) {
+type LabelPanel = 'picker' | 'new' | undefined;
+
+export function CardLabels({ controller, id, panel, show, alert }: {
+  controller: DeckBoardController; id: number;
+  panel: LabelPanel; show: (panel: LabelPanel) => void; alert: React.ReactNode;
+}) {
   const { board } = controller.getSnapshot();
   const labels = controller.card(id)?.labels ?? [];
-  const [panel, show] = useState<'picker' | 'new'>();
   const name = useNativeState('');
   const [title, setTitle] = useState('');
   const [color, setColor] = useState(displayColor(board.color));
@@ -85,6 +89,7 @@ export function CardLabels({ controller, id }: { controller: DeckBoardController
               ))}
             </List>
           )}
+          {panel ? alert : null}
         </VStack>
       </BottomSheet>
     </HStack>

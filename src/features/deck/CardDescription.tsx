@@ -131,9 +131,11 @@ function Editing({ document, mode, resume, finish, ref }: {
   );
 }
 
-export function CardDescription({ controller, id, open }: {
+export function CardDescription({ controller, id, open, large }: {
+  large?: boolean;
   controller: DeckBoardController; id: number; open: OpenDescription;
 }) {
+  const Actions = large ? VStack : HStack;
   const markdown = controller.card(id)?.description ?? '';
   const docKey = controller.boardId + ':' + id;
   const draft = controller.descriptionDraft(id);
@@ -152,24 +154,24 @@ export function CardDescription({ controller, id, open }: {
       {draft ? draft.pending ? <Text>Saving description…</Text> : (
         <>
           <Text>Couldn’t save description. Your draft is available.</Text>
-          <HStack>
+          <Actions>
             <Button label="Resume Draft" testID="resume-description" onPress={() => edit(draft.plain)}
               modifiers={[accessibilityLabel('Resume description draft')]} />
             <Button label="Discard Draft" role="destructive" testID="discard-description-draft"
               onPress={() => controller.discardDescription(id)}
               modifiers={[accessibilityLabel('Discard description draft')]} />
-          </HStack>
+          </Actions>
         </>
-      ) : <HStack>
+      ) : <Actions>
         {markdown ? <Text modifiers={[font({ textStyle: 'headline' })]}>Description</Text> : null}
-        {markdown ? <Spacer /> : null}
+        {!large && markdown ? <Spacer /> : null}
         <Button label={markdown ? 'Edit' : 'Add Description'} testID="edit-description"
           modifiers={[accessibilityLabel(markdown ? 'Edit description' : 'Add description')]}
           onPress={() => edit(false)} />
-        {!markdown ? <Spacer /> : null}
+        {!large && !markdown ? <Spacer /> : null}
         <Button label="Edit as Markdown" testID="edit-markdown" modifiers={[accessibilityLabel('Edit as Markdown')]}
           onPress={() => edit(true)} />
-      </HStack>}
+      </Actions>}
       {markdown ? (
         <DescriptionEditor key={markdown} markdown={markdown} docKey={docKey} editable={false} layout="inline" />
       ) : null}

@@ -1,6 +1,6 @@
 import { Button, ContextMenu, HStack, ProgressView, Spacer, Text, TextField, type TextFieldRef, useNativeState, VStack } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, buttonStyle, disabled, font, padding, textFieldStyle, textInputAutocapitalization, textSelection,
+  accessibilityLabel, buttonStyle, disabled, font, lineLimit, padding, textFieldStyle, textInputAutocapitalization, textSelection,
 } from '@expo/ui/swift-ui/modifiers';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
@@ -60,7 +60,7 @@ export function useDiscussion(controller: DeckBoardController, id: number, notif
 type Discussion = ReturnType<typeof useDiscussion>;
 
 type FieldProps = {
-  discussion: Discussion; editing?: DeckComment; close?: () => void; initial?: string; onDraft?: (value: string) => void;
+  discussion: Discussion; large?: boolean; editing?: DeckComment; close?: () => void; initial?: string; onDraft?: (value: string) => void;
 };
 
 export function CommentField(props: FieldProps) {
@@ -69,7 +69,7 @@ export function CommentField(props: FieldProps) {
   return <NativeCommentField key={revision} {...props} replace={replace} />;
 }
 
-function NativeCommentField({ discussion, editing, close, initial = '', onDraft, replace }: FieldProps & { replace: () => void }) {
+function NativeCommentField({ discussion, large, editing, close, initial = '', onDraft, replace }: FieldProps & { replace: () => void }) {
   const field = useRef<TextFieldRef>(null);
   const draft = editing ? undefined : discussion.draft;
   const seed = editing?.message ?? draft?.read() ?? initial;
@@ -129,12 +129,13 @@ function NativeCommentField({ discussion, editing, close, initial = '', onDraft,
     }
   }
 
+  const Layout = large ? VStack : HStack;
   return (
-    <HStack modifiers={[buttonStyle('borderless'), disabled(!!editing && discussion.busy),
-      ...(editing ? rowChrome(10) : [padding({ horizontal: 16, vertical: 8 })])]}>
+    <Layout modifiers={[buttonStyle('borderless'), disabled(!!editing && discussion.busy),
+      ...(editing || large ? rowChrome(10) : [padding({ horizontal: 16, vertical: 8 })])]}>
       <TextField ref={field} text={text} testID={editing ? 'edit-comment-field' : 'add-comment-field'}
-        placeholder="Add a comment" axis="vertical" autoFocus={!!editing}
-        modifiers={[textFieldStyle('roundedBorder'), textInputAutocapitalization('never'),
+        placeholder={large ? 'Comment' : 'Add a comment'} axis="vertical" autoFocus={!!editing}
+        modifiers={[lineLimit(4), textFieldStyle('roundedBorder'), textInputAutocapitalization('never'),
           accessibilityLabel(editing ? 'Edit comment' : 'Add a comment')]}
         onTextChange={value => {
           if (draft) {
@@ -151,7 +152,7 @@ function NativeCommentField({ discussion, editing, close, initial = '', onDraft,
       <Button testID={editing ? 'save-comment' : 'send-comment'} label={editing ? 'Save' : 'Send'}
         modifiers={[disabled(empty || discussion.busy), accessibilityLabel(editing ? 'Save comment' : 'Send comment')]}
         onPress={() => void submit()} />
-    </HStack>
+    </Layout>
   );
 }
 

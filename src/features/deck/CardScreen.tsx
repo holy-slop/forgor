@@ -1,26 +1,27 @@
 import {
-  Alert, Button, DatePicker, List, Menu, Picker, Section, Text, TextField, Toolbar, ToolbarItem, useNativeState, VStack, ZStack,
+  Alert, Button, DatePicker, List, Menu, Picker, Section, Text, TextField, type TextFieldRef, Toolbar, ToolbarItem, useNativeState, VStack, ZStack,
 } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, datePickerStyle, font, listStyle, navigationTitle, onSubmit, pickerStyle, refreshable,
+  accessibilityLabel, datePickerStyle, font, lineLimit, tint, listStyle, navigationTitle, onSubmit, pickerStyle, refreshable,
   scrollDismissesKeyboard,
   submitLabel, tag, textInputAutocapitalization, toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
-import { Clipboard } from 'react-native';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Clipboard, useWindowDimensions } from 'react-native';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { type DeckBoardController, toDeckDate } from '../../data/deck';
 import { DetailToggle } from '../../ui/components/DetailToggle';
-import { NoticeAlert } from '../../ui/components/NoticeAlert';
+import { useDeckNotices } from './useDeckNotices';
 import { ErrorBanner, LoadingState } from '../../ui/components/States';
 import { rowChrome } from '../../ui/theme';
-import { refreshBoard } from './board';
+import { displayColor, refreshBoard } from './board';
 import { CommentField, Comments, useDiscussion } from './CardComments';
 import { CardDescription, type OpenDescription } from './CardDescription';
 import { CardLabels } from './CardLabels';
 import { changeDue, titleSession } from './details';
+import { replaceText } from './nativeText';
 
-function Due({ due, save }: { due: string | null; save: (value: string | null) => void }) {
+function Due({ accent, due, save }: { accent: string; due: string | null; save: (value: string | null) => void }) {
   const timed = !!due?.includes('T');
   const selection = due ? new Date(toDeckDate(due)) : undefined;
   function change(part: 'date' | 'time', value?: Date) {
@@ -30,7 +31,7 @@ function Due({ due, save }: { due: string | null; save: (value: string | null) =
   return (
     <>
       <DetailToggle label="Date" systemImage="calendar" testID="card-date" isOn={!!due}
-        modifiers={rowChrome(10)}
+        modifiers={[...rowChrome(10), tint(accent)]}
         onIsOnChange={on => change('date', on ? new Date() : undefined)} />
       {due ? (
         <DatePicker title="Due" testID="card-date-picker" selection={selection} displayedComponents={['date']}
@@ -39,7 +40,7 @@ function Due({ due, save }: { due: string | null; save: (value: string | null) =
       ) : null}
       {due ? (
         <DetailToggle label="Time" systemImage="clock" testID="card-time" isOn={timed}
-          modifiers={rowChrome(10)}
+          modifiers={[...rowChrome(10), tint(accent)]}
           onIsOnChange={on => change('time', on ? new Date(2000, 0, 1, 9) : undefined)} />
       ) : null}
       {timed ? (
@@ -54,15 +55,17 @@ function Due({ due, save }: { due: string | null; save: (value: string | null) =
 export function CardScreen({ controller, id, close, openDescription }: {
   controller: DeckBoardController; id: number; close: () => void; openDescription: OpenDescription;
 }) {
-  const { stacks, notice, error } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const { board, stacks, error } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const accent = displayColor(board.color);
+  const large = useWindowDimensions().fontScale >= 1.35;
+  const titleField = useRef<TextFieldRef>(null);
+  const [labels, setLabels] = useState<'picker' | 'new'>();
   const card = controller.card(id);
   const title = card?.title;
   const text = useNativeState(title ?? '');
   const [session] = useState(() => titleSession(controller, id));
-  const [message, setMessage] = useState<string>();
-  const discussion = useDiscussion(controller, id, setMessage);
-  const alert = <NoticeAlert title="Deck" message={notice ?? message}
-    onDismiss={() => { if (notice) controller.clearNotice(); else setMessage(undefined); }} />;
+  const { alert, notify } = useDeckNotices(controller);
+  const discussion = useDiscussion(controller, id, notify);
   const [confirm, setConfirm] = useState<'Archive' | 'Delete'>();
   const [removing, setRemoving] = useState(false);
 
@@ -71,7 +74,7 @@ export function CardScreen({ controller, id, close, openDescription }: {
 
   async function refresh() {
     session.save();
-    await refreshBoard(controller, setMessage);
+    await refreshBoard(controller, notify);
     await discussion.reload();
   }
 
@@ -85,7 +88,7 @@ export function CardScreen({ controller, id, close, openDescription }: {
       if (!controller.card(id)) close();
       else setRemoving(false);
     } catch {
-      setMessage('Could not confirm the card change. Refresh the board to check.');
+      notify('Could not confirm the card change. Refresh the board to check.');
       setRemoving(false);
     }
   }
@@ -114,18 +117,24 @@ export function CardScreen({ controller, id, close, openDescription }: {
           <List modifiers={[listStyle('insetGrouped'), scrollDismissesKeyboard('interactively'), refreshable(() => refresh())]}>
             {error ? <ErrorBanner message={error} onRetry={refresh} onDismiss={() => controller.clearError()} /> : null}
             <Section>
-              <TextField testID="card-title" placeholder="Title" text={text}
-                onTextChange={session.change}
+              <TextField ref={titleField} axis="vertical" testID="card-title" placeholder="Title" text={text}
+                onTextChange={value => {
+                  if (!value.includes('\n')) return session.change(value);
+                  // Vertical fields deliver Return as a newline.
+                  replaceText(text, value.replace(/\n/g, ' ').trim());
+                  session.finish(text);
+                  void titleField.current?.blur().catch(() => {});
+                }}
                 onFocusChange={focused => { if (!focused) session.finish(text); }}
-                modifiers={[...rowChrome(10), accessibilityLabel('Card title'), font({ textStyle: 'title2', weight: 'bold' }),
+                modifiers={[...rowChrome(10), accessibilityLabel('Card title'), lineLimit(), font({ textStyle: 'title2', weight: 'bold' }),
                   textInputAutocapitalization('never'), submitLabel('done'), onSubmit(() => session.finish(text))]} />
-              <CardDescription controller={controller} id={id} open={openDescription} />
-              <CardLabels controller={controller} id={id} />
+              <CardDescription large={large} controller={controller} id={id} open={openDescription} />
+              <CardLabels panel={labels} show={setLabels} alert={alert} controller={controller} id={id} />
             </Section>
             <Section>
-              <Due due={card.duedate} save={duedate => controller.updateCard(id, { duedate })} />
+              <Due accent={accent} due={card.duedate} save={duedate => controller.updateCard(id, { duedate })} />
               <DetailToggle testID="card-done" label="Done" isOn={card.done !== null}
-                modifiers={rowChrome(10)}
+                modifiers={[...rowChrome(10), tint(accent)]}
                 onIsOnChange={done => controller.setDone(id, done)} />
               <Picker testID="card-column" label="Column" selection={card.stackId}
                 modifiers={[...rowChrome(10), accessibilityLabel('Column'), pickerStyle('menu')]}
@@ -136,10 +145,11 @@ export function CardScreen({ controller, id, close, openDescription }: {
               </Picker>
             </Section>
             <Section><Comments discussion={discussion} /></Section>
+            {large ? <Section><CommentField key={id} large discussion={discussion} /></Section> : null}
           </List>
-          <CommentField key={id} discussion={discussion} />
+          {!large ? <CommentField key={id} discussion={discussion} /> : null}
         </VStack>
-        {alert}
+        {!confirm && !labels ? alert : null}
         <Alert title={(confirm ?? 'Remove') + ' card?'} isPresented={!!confirm}
           onIsPresentedChange={shown => { if (!shown) setConfirm(undefined); }}>
           <Alert.Trigger><Text>{''}</Text></Alert.Trigger>
