@@ -86,7 +86,6 @@ export function HomeScreen({
                 title={b.title}
                 color={b.color ? `#${b.color}` : undefined}
                 icon="rectangle.stack.fill"
-                detail="read-only"
               />
             </NavigationLink>
           ))}

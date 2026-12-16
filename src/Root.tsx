@@ -5,13 +5,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { authHeader, redact, type NextcloudAccount } from './data/account';
 import { AccountStore } from './data/accountStore';
 import { createCalDav } from './data/caldav';
-import { createDeckClient, DeckDueItemsSource, fetchBoards } from './data/deck';
+import { LocalMeta, MemoryKeyValueStore } from './data/local';
+import { createDemoDeckStore } from './data/demo/deckBoard';
+import { createDeckClient, DeckBoardController, DeckDueItemsSource, type DeckApi, type DeckBoard } from './data/deck';
 import { createDemoStore, DEMO_LISTS } from './data/demo';
-import { MemoryKeyValueStore } from './data/local';
 import { revokeAppPassword } from './data/loginFlow';
 import { sessionAction } from './data/session';
 import { accountLocalStore, forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
-import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
+import { DeckBoardScreen, CardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeData } from './features/home/HomeScreen';
 import { LoginScreen } from './features/auth/LoginScreen';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
@@ -84,48 +85,45 @@ function Nextcloud({ account: stored, onSignOut, onExpired }: {
       if (sessionAction(error) === 'sign-in') onExpired(stored);
     },
   }), [stored, onExpired]);
+  const deck = useMemo(() => createDeckClient(account), [account]);
   const store = useMemo(() => {
     const caldav = createCalDav(account);
     return new AccountStore({
       local: accountLocalStore(account),
       todos: caldav.todos,
       lists: caldav.lists,
-      dueItems: new DeckDueItemsSource(createDeckClient(account)),
+      dueItems: new DeckDueItemsSource(deck),
     });
-  }, [account]);
-  const load = useCallback(() => fetchHome(store, account), [store, account]);
-  return <SignedIn store={store} load={load} account={account} signOutLabel="Sign out" onSignOut={onSignOut} />;
+  }, [account, deck]);
+  const load = useCallback(() => fetchHome(store, account, deck), [store, account, deck]);
+  return <SignedIn store={store} load={load} deck={deck} signOutLabel="Sign out" onSignOut={onSignOut} />;
 }
 
 function Demo({ onLeave }: { onLeave: () => void }) {
   // A fresh store per demo session: leaving the demo throws every change away.
-  const store = useMemo(
-    () => new AccountStore({ local: new MemoryKeyValueStore(), todos: createDemoStore(), lists: { listTaskLists: async () => DEMO_LISTS } }),
-    []
-  );
+  const store = useMemo(() => new AccountStore({
+    local: new MemoryKeyValueStore(),
+    todos: createDemoStore(),
+    lists: { listTaskLists: async () => DEMO_LISTS },
+  }), []);
+  const deck = useMemo(() => createDemoDeckStore(), []);
   const load = useCallback(async (): Promise<HomeData> => {
     await store.refresh();
-    return {
-      lists: [...store.getSnapshot().lists],
-      boards: [],
-      deckError: 'Sign in to see your Deck boards.',
-      loading: false,
-    };
-  }, [store]);
-  return <SignedIn store={store} load={load} signOutLabel="Leave demo" onSignOut={onLeave} />;
+    return { lists: [...store.getSnapshot().lists], boards: await deck.listBoards(), loading: false };
+  }, [store, deck]);
+  return <SignedIn deck={deck} store={store} load={load} signOutLabel="Leave demo" onSignOut={onLeave} />;
 }
 
 function SignedIn({
   store,
   load,
-  account,
+  deck,
   signOutLabel,
   onSignOut,
 }: {
   store: AccountStore;
   load: () => Promise<HomeData>;
-  /** Present for a Nextcloud session (Deck needs it); absent in the demo. */
-  account?: NextcloudAccount;
+  deck: DeckApi;
   signOutLabel: string;
   onSignOut: () => void;
 }) {
@@ -137,6 +135,22 @@ function SignedIn({
   useEffect(() => {
     load().then(setData);
   }, [load]);
+
+  const [meta] = useState(() => new LocalMeta(new MemoryKeyValueStore()));
+  const [boards] = useState(() => new Map<number, DeckBoardController>());
+  const openCard = useCallback((board: number, card: number) => {
+    setPath(current => [...current, `card:${board}:${card}`]);
+  }, []);
+  const updateHome = useCallback((id: number, board?: DeckBoard) => {
+    if (!board) {
+      setPath([]);
+      boards.delete(id);
+    }
+    setData(current => ({
+      ...current,
+      boards: board ? current.boards.map(b => b.id === id ? board : b) : current.boards.filter(b => b.id !== id),
+    }));
+  }, [boards]);
 
   const destination = (value: string) => {
     if (value.startsWith('tasks:')) {
@@ -151,9 +165,22 @@ function SignedIn({
         />
       );
     }
-    if (value.startsWith('deck:') && account) {
-      const board = data.boards.find((b) => String(b.id) === value.slice('deck:'.length));
-      return board ? <DeckBoardScreen account={account} board={board} /> : null;
+    if (value.startsWith('deck:')) {
+      const id = Number(value.slice(5));
+      const board = data.boards.find(b => b.id === id);
+      if (!board) return null;
+      let controller = boards.get(id);
+      if (!controller) {
+        controller = new DeckBoardController(deck, board);
+        boards.set(id, controller);
+      }
+      return <DeckBoardScreen controller={controller} api={deck} meta={meta}
+        onBoardChange={updateHome} onOpen={openCard} />;
+    }
+    if (value.startsWith('card:')) {
+      const [, board, id] = value.split(':');
+      const controller = boards.get(Number(board));
+      return controller ? <CardScreen controller={controller} id={Number(id)} /> : null;
     }
     return null;
   };
@@ -171,8 +198,8 @@ function SignedIn({
 }
 
 /** The account store loads every list (tasks included, in parallel); Deck boards alongside. */
-async function fetchHome(store: AccountStore, account: NextcloudAccount): Promise<HomeData> {
-  const [, boards] = await Promise.allSettled([store.refresh(), fetchBoards(account)]);
+async function fetchHome(store: AccountStore, account: NextcloudAccount, deck: DeckApi): Promise<HomeData> {
+  const [, boards] = await Promise.allSettled([store.refresh(), deck.listBoards()]);
   const { lists, error } = store.getSnapshot();
   const message = (r: PromiseRejectedResult) =>
     redact(r.reason instanceof Error ? r.reason.message : String(r.reason), account);
