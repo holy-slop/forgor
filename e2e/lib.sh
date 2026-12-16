@@ -32,7 +32,9 @@ tap_until() {
 hide_keyboard() { ad keyboard dismiss > /dev/null 2>&1 || true; }
 # Menu button, then an item of it.
 menu_item() { press "$1"; hide_keyboard; press "$2"; }
-back() { press 'role=button label="Back" || label="Lists" || label="Launch Plan"'; }
+# Each alternative needs its own role because the navigation title can share the label.
+BACK_SELECTOR='role=button label="Back" || role=button label="Lists" || role=button label="Launch Plan"'
+back() { press "$BACK_SELECTOR"; }
 
 # Type a title into the focused new row. Wait for focus first: an unfocused draft row is the
 # open bug P10 (empty rows persisting), so the flows never type blind.
@@ -58,7 +60,7 @@ ensure_home() {
       return 0
     fi
     ad press 'id="details-cancel" || id="editor-cancel" || id="close-label-picker" || id="cancel-description" || label="Close"' > /dev/null 2>&1 \
-      || ad press 'role=button label="Back" || label="Lists" || label="Launch Plan"' > /dev/null 2>&1 || true
+      || ad press "$BACK_SELECTOR" > /dev/null 2>&1 || true
     sleep 1
   done
   fail "could not get back to Home"
