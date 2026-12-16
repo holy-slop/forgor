@@ -82,6 +82,7 @@ test('Backspace waits for previous focus even when retiring blur arrives first',
   editing.backspaceEmpty('b');
   editing.blurTitle('b','');
   expect(dispatch).toHaveBeenCalledTimes(1);
+  state.editingUid = 'a';
   editing.focusTitle('a');
   expect(dispatch).toHaveBeenLastCalledWith({type:'blurEdit',uid:'b',title:''});
 });

@@ -190,3 +190,104 @@ test('leaving during handoff removes even a draft without a field or current edi
   expect(controller.getSnapshot().ui.tasks[uid]).toBeUndefined();
   expect(controller.getSnapshot().ui.tasks.a.title).toBe('A');
 });
+
+test.each(['blur', 'native read'])('destination focus preserves the final draft title via %s', async mode => {
+  const { get, controller, root, release } = await setup();
+  release();
+  await act(async () => get('Add').onPress());
+  const uid = controller.getSnapshot().ui.editingUid!;
+  const actions = get('Row').actions;
+  const field = { blur: async () => {}, current: () => 'Last native title' };
+  await act(async () => {
+    if (mode === 'native read') actions.registerField(uid, field);
+    actions.focusTitle(uid);
+    actions.startEditing('a');
+  });
+  await act(async () => actions.focusTitle('a'));
+  if (mode === 'blur') {
+    expect(controller.getSnapshot().ui.tasks[uid]).toBeDefined();
+    await act(async () => actions.blurTitle(uid, 'Last native title'));
+  }
+  await act(async () => controller.flush());
+  expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe('Last native title');
+  expect(controller.getSnapshot().ui.editingUid).toBe('a');
+  await act(async () => root.unmount());
+});
+
+test('+ finishes Backspace before delayed predecessor focus', async () => {
+  const { get, controller, root, release } = await setup();
+  release();
+  const actions = get('Row').actions;
+  await act(async () => actions.submitTitle('a', 'A'));
+  const removed = controller.getSnapshot().ui.editingUid!;
+  await act(async () => {
+    actions.focusTitle(removed);
+    actions.backspaceEmpty(removed);
+  });
+  expect(controller.getSnapshot().ui.editingUid).toBe('a');
+  await act(async () => get('Add').onPress());
+  const next = controller.getSnapshot().ui.editingUid!;
+  await act(async () => actions.focusTitle('a'));
+  expect(controller.getSnapshot().ui.editingUid).toBe(next);
+  expect(next).not.toBe(removed);
+  expect(controller.getSnapshot().ui.tasks[removed]).toBeUndefined();
+  await act(async () => {
+    actions.focusTitle(next);
+    actions.blurTitle(next, 'New input');
+  });
+  expect(controller.getSnapshot().ui.tasks[next].title).toBe('New input');
+  await act(async () => root.unmount());
+});
+
+test('collapsing a parent resets the focused child draft deadline without blur', async () => {
+  jest.useFakeTimers();
+  try {
+    const { get, controller, root, release } = await setup();
+    release();
+    const actions = get('Row').actions;
+    await act(async () => actions.submitTitle('a', 'A'));
+    const child = controller.getSnapshot().ui.editingUid!;
+    await act(async () => { controller.dispatch({ type: 'indent', uid: child }); });
+    await act(async () => actions.submitTitle(child, 'Child'));
+    const uid = controller.getSnapshot().ui.editingUid!;
+    expect(controller.getSnapshot().ui.tasks[uid].parentUid).toBe('a');
+    await act(async () => {
+      actions.registerField(uid, { blur: async () => {} });
+      actions.focusTitle(uid);
+      jest.advanceTimersByTime(801);
+    });
+    expect(controller.getSnapshot().ui.tasks[uid]).toBeDefined();
+    await act(async () => {
+      actions.toggleCollapsed('a');
+      actions.registerField(uid, null);
+    });
+    await act(async () => { jest.advanceTimersByTime(801); });
+    expect(controller.getSnapshot().ui.tasks[uid]).toBeUndefined();
+    await act(async () => root.unmount());
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('a missing outgoing blur gets the full deadline after switching rows', async () => {
+  jest.useFakeTimers();
+  try {
+    const { get, controller, root, release } = await setup();
+    release();
+    await act(async () => get('Add').onPress());
+    const uid = controller.getSnapshot().ui.editingUid!;
+    const actions = get('Row').actions;
+    await act(async () => actions.focusTitle(uid));
+    await act(async () => { jest.advanceTimersByTime(801); });
+    await act(async () => actions.startEditing('a'));
+    await act(async () => actions.focusTitle('a'));
+    await act(async () => { jest.advanceTimersByTime(799); });
+    expect(controller.getSnapshot().ui.tasks[uid]).toBeDefined();
+    await act(async () => { jest.advanceTimersByTime(2); });
+    expect(controller.getSnapshot().ui.tasks[uid]).toBeUndefined();
+    expect(controller.getSnapshot().ui.editingUid).toBe('a');
+    await act(async () => root.unmount());
+  } finally {
+    jest.useRealTimers();
+  }
+});

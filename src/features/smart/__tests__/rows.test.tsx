@@ -37,7 +37,7 @@ async function setup() {
     if (item?.kind !== 'task') throw Error('Missing active editor');
     return { uid: item.task.uid, actions: rows.props(item, group)!.actions };
   }
-  return { editor, root, store, url, day, add: () => rows.add(url, { id: day, day, items: [] }) };
+  return { editor, root, store, url, day, add: (target = day) => rows.add(url, { id: target, day: target, items: [] }) };
 }
 
 test('Scheduled commits to the target calendar on Return and when leaving, retaining the chosen date', async () => {
@@ -99,7 +99,37 @@ test('focus protects the draft until background, and + keeps a typed predecessor
     await act(async () => root.unmount());
     store.dispose();
   } finally {
-    listener.mockRestore();
+    listener.mockClear();
+    jest.useRealTimers();
+  }
+});
+
+test('Scheduled gives a reused draft a fresh deadline in another date section', async () => {
+  jest.useFakeTimers();
+  try {
+    const { editor, root, store, url, add } = await setup();
+    const { uid, actions } = editor();
+    const old = { blur: async () => {} };
+    await act(async () => {
+      actions.registerField(uid, old);
+      actions.focusTitle(uid);
+    });
+    await act(async () => { jest.advanceTimersByTime(801); });
+    await act(async () => add('2026-12-20'));
+    expect(store.task(url, uid)?.due).toBe('2026-12-20');
+    await act(async () => {
+      actions.registerField(uid, null);
+      actions.registerField(uid, { blur: async () => {}, current: () => '' });
+      actions.focusTitle(uid, old);
+      actions.blurTitle(uid, '', old);
+    });
+    await act(async () => { jest.advanceTimersByTime(799); });
+    expect(store.task(url, uid)).toBeDefined();
+    await act(async () => { jest.advanceTimersByTime(2); });
+    expect(store.task(url, uid)).toBeUndefined();
+    await act(async () => root.unmount());
+    store.dispose();
+  } finally {
     jest.useRealTimers();
   }
 });

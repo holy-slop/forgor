@@ -11,7 +11,7 @@ import { memo, useCallback, useRef, useState } from 'react';
 
 import { parseDatePhrase } from './parseDatePhrase';
 import { formatDue } from './TaskRowDetails';
-import type { TitleEditing } from './useKeyboardHandoff';
+import type { NativeField, TitleEditing } from './useKeyboardHandoff';
 
 export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked' | 'registerField'>> {
   label?: string;
@@ -21,9 +21,9 @@ export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked'
   /** Latest typed text per uid, kept in JS so a commit never depends on view lifetime. */
   drafts: Map<string, string>;
   onSubmitTitle: (uid: string, title: string) => void;
-  onBlurTitle: (uid: string, title: string) => void;
+  onBlurTitle: TitleEditing['blurTitle'];
   /** Called when this field actually became first responder. */
-  onFocusTitle: (uid: string) => void;
+  onFocusTitle: TitleEditing['focusTitle'];
   /** Backspace in an empty field (discards a new draft and edits the previous one). */
   onBackspaceEmpty: (uid: string) => void;
 }
@@ -71,22 +71,29 @@ export const EditableTitle = memo(function EditableTitle({
   const removed = useRef(false);
   const field = useRef<TextFieldRef>(null);
 
-  const attach = useCallback(
-    (native: TextFieldRef | null) => {
-      field.current = native;
-      registerField?.(uid, native);
-    },
-    [registerField, uid],
-  );
-
-  // `text.value` is the native-side truth; `drafts` is the JS mirror used after unmount.
-  const current = () => {
+  const readNative = useCallback(() => {
     try {
       return clean(text.value);
     } catch {
-      return drafts.get(uid) ?? initialTitle;
+      return undefined;
     }
-  };
+  }, [text]);
+  const handle = useRef<NativeField | undefined>(undefined);
+  const attach = useCallback(
+    (native: TextFieldRef | null) => {
+      field.current = native;
+      if (!native) {
+        if (handle.current) registerField?.(uid, null, handle.current);
+        handle.current = undefined;
+        return;
+      }
+      handle.current = { blur: () => native.blur(), current: readNative };
+      registerField?.(uid, handle.current);
+    },
+    [registerField, uid, readNative],
+  );
+
+  const current = () => readNative() ?? drafts.get(uid) ?? initialTitle;
 
   return (
     <>
@@ -136,12 +143,13 @@ export const EditableTitle = memo(function EditableTitle({
           }
         }}
         onFocusChange={(focused) => {
+          if (registerField && !handle.current) return;
           if (blocked?.()) {
             if (focused) field.current?.blur().catch(() => {});
             return;
           }
           if (removed.current) {
-            if (!focused) onBlurTitle(uid, '');
+            if (!focused) onBlurTitle(uid, '', handle.current);
             return;
           }
           if (focused) {
@@ -149,8 +157,8 @@ export const EditableTitle = memo(function EditableTitle({
             // side clamps to the text length (counted in Characters), so this is "the end".
             const end = text.value.length;
             field.current?.setSelection(end, end).catch(() => {});
-            onFocusTitle(uid);
-          } else onBlurTitle(uid, current());
+            onFocusTitle(uid, handle.current);
+          } else onBlurTitle(uid, current(), handle.current);
         }}
         modifiers={[
           ...(label ? [accessibilityLabel(label)] : []),
