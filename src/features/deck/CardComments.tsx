@@ -1,6 +1,6 @@
 import { Button, ContextMenu, HStack, Spacer, Text, TextField, useNativeState, VStack } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, buttonStyle, disabled, font, padding, textFieldStyle,
+  accessibilityLabel, buttonStyle, disabled, font, padding, textFieldStyle, textSelection,
 } from '@expo/ui/swift-ui/modifiers';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -49,8 +49,8 @@ export function useDiscussion(controller: DeckBoardController, id: number) {
 
 type Discussion = ReturnType<typeof useDiscussion>;
 
-export function CommentField({ discussion, editing, close }: {
-  discussion: Discussion; editing?: DeckComment; close?: () => void;
+export function CommentField({ discussion, editing, close, onDraft }: {
+  discussion: Discussion; editing?: DeckComment; close?: () => void; onDraft?: (value: string) => void;
 }) {
   const text = useNativeState(editing?.message ?? '');
   const [empty, setEmpty] = useState(!editing);
@@ -71,7 +71,7 @@ export function CommentField({ discussion, editing, close }: {
       <TextField text={text} testID={editing ? 'edit-comment-field' : 'add-comment-field'}
         placeholder="Add a comment" axis="vertical" autoFocus={!!editing}
         modifiers={[textFieldStyle('roundedBorder'), accessibilityLabel(editing ? 'Edit comment' : 'Add a comment')]}
-        onTextChange={value => setEmpty(!value.trim())} />
+        onTextChange={value => { setEmpty(!value.trim()); onDraft?.(value); }} />
       {editing ? <Button testID="cancel-comment" label="Cancel" onPress={close}
         modifiers={[accessibilityLabel('Cancel comment edit')]} /> : null}
       <Button testID={editing ? 'save-comment' : 'send-comment'} label={editing ? 'Save' : 'Send'}
@@ -84,6 +84,14 @@ export function CommentField({ discussion, editing, close }: {
 export function Comments({ discussion }: { discussion: Discussion }) {
   const { comments, failed, reload, busy, send } = discussion;
   const [editing, setEditing] = useState<DeckComment>();
+  const draft = useRef('');
+  const [missing, setMissing] = useState<{ id: number; message: string }[]>([]);
+  useEffect(() => {
+    if (!editing || !comments || comments.some(c => c.id === editing.id)) return;
+    const message = draft.current;
+    setMissing(previous => [...previous, { id: editing.id, message }]);
+    setEditing(undefined);
+  }, [comments, editing]);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60000);
@@ -93,6 +101,15 @@ export function Comments({ discussion }: { discussion: Discussion }) {
   return (
     <>
       <Text modifiers={[...rowChrome(10), font({ textStyle: 'headline' })]}>Comments</Text>
+      {missing.map(({ id, message }) => (
+        <VStack key={'missing-' + id} alignment="leading" spacing={5} modifiers={rowChrome(10)}>
+          <Text>Comment removed. Touch and hold your draft to copy it.</Text>
+          <Text modifiers={[textSelection(true)]}>{message}</Text>
+          <Button label="Dismiss" testID={'dismiss-comment-' + id}
+            modifiers={[accessibilityLabel('Dismiss removed comment draft')]}
+            onPress={() => setMissing(all => all.filter(item => item.id !== id))} />
+        </VStack>
+      ))}
       {failed ? (
         <Button label="Couldn’t load comments. Retry" testID="retry-comments" onPress={reload}
           modifiers={[...rowChrome(10), accessibilityLabel('Retry loading comments')]} />
@@ -102,7 +119,8 @@ export function Comments({ discussion }: { discussion: Discussion }) {
       {comments?.map(comment => {
         const { id, authorDisplayName, created, message, isOwn } = comment;
         if (editing?.id === id) return (
-          <CommentField key={id} editing={editing} close={() => setEditing(undefined)} discussion={discussion} />
+          <CommentField key={id} editing={editing} onDraft={value => { draft.current = value; }}
+            close={() => setEditing(undefined)} discussion={discussion} />
         );
         const body = (
           <VStack key={id} alignment="leading" spacing={5} modifiers={isOwn ? [] : rowChrome(10)}>
@@ -120,7 +138,7 @@ export function Comments({ discussion }: { discussion: Discussion }) {
             accessibilityLabel(authorDisplayName + ', ' + message + ', comment options')]}>
             <ContextMenu.Trigger>{body}</ContextMenu.Trigger>
             <ContextMenu.Items>
-              <Button label="Edit" testID={'edit-comment-' + id} onPress={() => setEditing(comment)}
+              <Button label="Edit" testID={'edit-comment-' + id} onPress={() => { draft.current = message; setEditing(comment); }}
                 modifiers={[accessibilityLabel('Edit comment'), disabled(busy || !!editing)]} />
               <Button label="Delete" role="destructive" testID={'delete-comment-' + id}
                 onPress={() => void send({ kind: 'delete', id })}

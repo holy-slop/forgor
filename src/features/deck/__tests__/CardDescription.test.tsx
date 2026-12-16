@@ -1,28 +1,37 @@
-import { act } from 'react';
+import { act, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'test-renderer';
 
-import { CardDescription } from '../CardDescription';
+import { DeckBoardController, MemoryDeckServer, MemoryDeckStore } from '../../../data/deck';
+import { Comments } from '../CardComments';
+import { CardDescription, useDescriptionNavigation } from '../CardDescription';
 
 const mockActions = new Map<string, () => void>();
 const mockDecision = jest.fn();
 const mockMode = jest.fn();
 const mockFields = jest.fn();
+let mockBack: () => void;
+const mockText = jest.fn();
+const mockField = jest.fn();
 let mockDirty: (dirty: boolean) => void;
 
 jest.mock('../../../ui/theme', () => ({ rowChrome: () => [] }));
-jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, { get: () => jest.fn() }));
+jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, { get: (_, key) => (value: unknown) => key === 'disabled' ? value : undefined }));
 jest.mock('@expo/ui/swift-ui', () => {
   const passthrough = ({ children }: { children: React.ReactNode }) => children;
   return {
-    Button: ({ testID, onPress }: { testID: string; onPress: () => void }) => {
-      mockActions.set(testID, onPress);
+    ContextMenu: Object.assign(passthrough, { Trigger: passthrough, Items: passthrough }),
+    useNativeState: (value: string) => jest.requireActual('react').useRef({ value }).current,
+    TextField: (props: unknown) => { mockField(props); return null; },
+    Button: ({ testID, onPress, modifiers }: { modifiers: unknown[]; testID: string; onPress: () => void }) => {
+      if (modifiers.includes(true)) mockActions.delete(testID);
+      else mockActions.set(testID, onPress);
       return null;
     },
     Alert: Object.assign(({ isPresented, children }: { isPresented: boolean; children: React.ReactNode }) =>
       isPresented ? children : null, { Trigger: passthrough, Actions: passthrough }),
     Toolbar: Object.assign(passthrough, { Content: passthrough }),
     BottomSheet: passthrough, NavigationStack: passthrough, ToolbarItem: passthrough,
-    ScrollView: passthrough, HStack: passthrough, Text: passthrough, Spacer: () => null,
+    ScrollView: passthrough, HStack: passthrough, Text: ({ children }: { children: unknown }) => { mockText(children); return null; }, Spacer: () => null,
     VStack: passthrough, ZStack: passthrough,
   };
 });
@@ -33,7 +42,7 @@ jest.mock('../editor', () => {
     const { useImperativeHandle } = jest.requireActual('react');
     useImperativeHandle(props.ref, () => ({ decideSave: mockDecision }));
     mockFields(mode, props.markdown);
-    mockDirty = props.onDirtyChange;
+    if (props.onDirtyChange) mockDirty = props.onDirtyChange;
     return null;
   };
   return {
@@ -52,39 +61,96 @@ beforeEach(() => {
   mockMode.mockReturnValue('rich');
 });
 
-test('Cancel checks even before dirty arrives, Save retries unavailable flush with the same baseline', async () => {
+async function setup() {
+  const server = new MemoryDeckServer({ user: { uid: 'a', displayName: 'A' } });
+  const board = server.addBoard({ title: 'Board', color: '0082C9' });
+  const stack = server.addStack(board, { title: 'Todo', order: 0 });
+  const id = server.addCard(stack, { title: 'Card', description: 'original', order: 0 });
+  const store = new MemoryDeckStore(server);
+  const controller = new DeckBoardController(store, (await store.listBoards())[0]);
+  await controller.refresh();
   const root = createRoot();
-  const save = jest.fn();
-  const show = (markdown: string) => act(async () => {
-    root.render(<CardDescription docKey="1:2" markdown={markdown} save={save} />);
-  });
-  await show('original');
+  function Screen() {
+    const [path, setPath] = useState(['card']);
+    const nav = useDescriptionNavigation(path, setPath);
+    mockBack = () => nav.onPathChange(['card']);
+    useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+    return <>
+      <CardDescription controller={controller} id={id} open={nav.open} />
+      {path.at(-1) === 'description' ? nav.editor : null}
+    </>;
+  }
+  await act(async () => root.render(<Screen />));
+  return { root, controller, server, id };
+}
+
+test.each(['cancel-description', 'back'])('%s flushes before dirty arrives, Save retries unavailable flush', async action => {
+  const { root, controller, server, id } = await setup();
   await press('edit-description');
   mockDecision.mockResolvedValueOnce({ write: true, reason: 'edited', markdown: 'pending' });
-  await press('cancel-description');
+  if (action === 'back') await act(async () => mockBack());
+  else await press(action);
   await press('keep-description');
   await act(async () => mockDirty(true));
-  await show('new server text');
+  server.tamper(id, { description: 'new server text' });
+  await act(async () => controller.refresh());
   mockDecision.mockResolvedValueOnce({ write: false, reason: 'not-loaded' });
   await press('save-description');
-  expect(save).not.toHaveBeenCalled();
   expect(mockFields).toHaveBeenLastCalledWith('rich', 'original');
   mockDecision.mockResolvedValueOnce({ write: true, reason: 'edited', markdown: 'confirmed' });
   await press('save-description');
-  expect(save.mock.calls).toEqual([['confirmed']]);
+  await act(async () => controller.flush());
+  expect(server.card(id)?.description).toBe('confirmed');
+  expect(controller.getSnapshot().notice).toMatch(/changed elsewhere/);
+  await act(async () => root.unmount());
+});
+
+test.each(['edit-description', 'edit-markdown'])('%s recovers exact draft after rejected PUT and retries', async action => {
+  const { root, controller, server, id } = await setup();
+  server.failNext(500, { method: 'PUT' });
+  await press(action);
+  await act(async () => mockDirty(true));
+  const markdown = '  **draft**\n\n';
+  mockDecision.mockResolvedValueOnce({ write: true, markdown });
+  await press('save-description');
+  await act(async () => controller.flush());
+  expect(controller.getSnapshot().notice).toMatch(/save/);
+  expect(controller.card(id)?.description).toBe('original');
+  await press('resume-description');
+  expect(mockFields).toHaveBeenLastCalledWith(action === 'edit-description' ? 'rich' : 'markdown', markdown);
+  mockDecision.mockResolvedValueOnce({ write: false, reason: 'untouched', markdown });
+  await press('save-description');
+  await act(async () => controller.flush());
+  expect(server.card(id)?.description).toBe(markdown);
+  expect(controller.descriptionDraft(id)).toBeUndefined();
   await act(async () => root.unmount());
 });
 
 test.each(['edit-description', 'edit-markdown'])('%s can use plain text and leave untouched source alone', async id => {
   mockMode.mockReturnValue(id === 'edit-description' ? 'markdown' : 'rich');
-  const root = createRoot();
-  const save = jest.fn();
-  await act(async () => root.render(<CardDescription docKey="1:2" markdown="source" save={save} />));
+  const { root, server } = await setup();
   await press(id);
-  expect(mockFields).toHaveBeenLastCalledWith('markdown', 'source');
+  expect(mockFields).toHaveBeenLastCalledWith('markdown', 'original');
   mockDecision.mockReturnValueOnce({ write: false, reason: 'untouched' });
   await press('cancel-description');
   expect(mockActions.has('discard-description')).toBe(false);
-  expect(save).not.toHaveBeenCalled();
+  expect(server.calls.some(call => call.startsWith('PUT'))).toBe(false);
+  await act(async () => root.unmount());
+});
+
+test('a removed comment leaves selectable draft text and unlocks other edits', async () => {
+  const root = createRoot();
+  const show = (ids: number[]) => act(async () => root.render(<Comments discussion={{
+    comments: ids.map(id => ({ id, message: 'old', isOwn: true, authorId: 'a', authorDisplayName: 'A', created: '' })),
+    busy: false, failed: false, send: jest.fn(), reload: jest.fn(),
+  }} />));
+  await show([1, 2]);
+  await press('edit-comment-1');
+  expect(mockActions.has('edit-comment-2')).toBe(false);
+  await act(async () => mockField.mock.calls.at(-1)![0].onTextChange('draft'));
+  await show([2]);
+  expect(mockText).toHaveBeenCalledWith('draft');
+  await press('edit-comment-2');
+  await press('dismiss-comment-1');
   await act(async () => root.unmount());
 });

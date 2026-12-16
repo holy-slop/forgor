@@ -1,5 +1,7 @@
+import type { DeckBoardController } from '../../data/deck';
 import { fromDeckDate, toDeckDate } from '../../data/deck/dates';
 import type { DeckLabel } from '../../data/deck/types';
+import { replaceText } from './nativeText';
 
 export function commentAge(created: string, now: number) {
   const seconds = (now - Date.parse(created)) / 1000;
@@ -25,4 +27,33 @@ export function changeDue(due: string | null, part: 'date' | 'time', value?: Dat
   const local = new Date(day.getFullYear(), day.getMonth(), day.getDate(),
     time?.getHours() ?? 23, time?.getMinutes() ?? 59);
   return fromDeckDate(local.toISOString());
+}
+
+/** Keep a JS mirror for unmount, when native text is no longer available. */
+export function titleSession(controller: Pick<DeckBoardController, 'recoverTitle' | 'updateCard'> & {
+  card: (id: number) => { title: string } | undefined;
+}, id: number) {
+  let draft: string | undefined;
+  function save() {
+    const raw = draft;
+    draft = undefined;
+    const current = controller.card(id);
+    if (raw === undefined || raw === current?.title) return;
+    const value = raw.trim();
+    if (value && !current) controller.recoverTitle(value);
+    else if (value && value !== current?.title) controller.updateCard(id, { title: value });
+  }
+  return {
+    save,
+    change(value: string) { draft = value; },
+    sync(field: { value: string }, title?: string) {
+      if (title !== undefined && draft === undefined) replaceText(field, title);
+    },
+    finish(field: { value: string }) {
+      if (!controller.card(id)) return;
+      draft = field.value;
+      save();
+      replaceText(field, controller.card(id)?.title ?? '');
+    },
+  };
 }

@@ -1,4 +1,4 @@
-import { commentAge, labelChoices, changeDue } from '../details';
+import { commentAge, labelChoices, changeDue, titleSession } from '../details';
 
 test('comment ages handle clock skew, invalid dates and boundaries', () => {
   const age = (seconds: number) => commentAge(new Date(0).toISOString(), seconds * 1000);
@@ -27,4 +27,13 @@ test('date and time are independent local components, date off clears both', () 
   expect(changeDue(timed, 'time')).toBe(due);
   expect(changeDue(timed, 'date')).toBeNull();
   expect(changeDue(due, 'time', new Date(2026, 1, 1, 23, 59))).toBe(due);
+});
+
+test('an unchanged title keeps its surrounding whitespace on blur', () => {
+  const controller = { card: () => ({ title: ' old ' }), updateCard: jest.fn(), recoverTitle: jest.fn() };
+  const session = titleSession(controller, 1);
+  session.finish({ value: ' old ' });
+  expect(controller.updateCard).not.toHaveBeenCalled();
+  session.finish({ value: ' new ' });
+  expect(controller.updateCard).toHaveBeenCalledWith(1, { title: 'new' });
 });

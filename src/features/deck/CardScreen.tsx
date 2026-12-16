@@ -12,10 +12,9 @@ import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { ErrorBanner, LoadingState } from '../../ui/components/States';
 import { rowChrome } from '../../ui/theme';
 import { CommentField, Comments, useDiscussion } from './CardComments';
-import { CardDescription } from './CardDescription';
+import { CardDescription, type OpenDescription } from './CardDescription';
 import { CardLabels } from './CardLabels';
-import { changeDue } from './details';
-import { replaceText } from './nativeText';
+import { changeDue, titleSession } from './details';
 
 function Due({ due, save }: { due: string | null; save: (value: string | null) => void }) {
   const timed = !!due?.includes('T');
@@ -48,33 +47,8 @@ function Due({ due, save }: { due: string | null; save: (value: string | null) =
   );
 }
 
-/** Keep a JS mirror for unmount, when native text is no longer available. */
-function titleSession(controller: DeckBoardController, id: number) {
-  let draft: string | undefined;
-  function save() {
-    const value = draft?.trim();
-    draft = undefined;
-    const current = controller.card(id);
-    if (value && !current) controller.recoverTitle(value);
-    else if (value && value !== current?.title) controller.updateCard(id, { title: value });
-  }
-  return {
-    save,
-    change(value: string) { draft = value; },
-    sync(field: { value: string }, title?: string) {
-      if (title !== undefined && draft === undefined) replaceText(field, title);
-    },
-    finish(field: { value: string }) {
-      if (!controller.card(id)) return;
-      draft = field.value;
-      save();
-      replaceText(field, controller.card(id)?.title ?? '');
-    },
-  };
-}
-
-export function CardScreen({ controller, id, close }: {
-  controller: DeckBoardController; id: number; close: () => void;
+export function CardScreen({ controller, id, close, openDescription }: {
+  controller: DeckBoardController; id: number; close: () => void; openDescription: OpenDescription;
 }) {
   const { stacks, notice, error } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const card = controller.card(id);
@@ -120,8 +94,7 @@ export function CardScreen({ controller, id, close }: {
                 onFocusChange={focused => { if (!focused) session.finish(text); }}
                 modifiers={[...rowChrome(10), accessibilityLabel('Card title'), font({ textStyle: 'title2', weight: 'bold' }),
                   textInputAutocapitalization('never'), submitLabel('done'), onSubmit(() => session.finish(text))]} />
-              <CardDescription markdown={card.description} docKey={controller.boardId + ':' + id}
-                save={description => controller.updateCard(id, { description })} />
+              <CardDescription controller={controller} id={id} open={openDescription} />
               <CardLabels controller={controller} id={id} />
             </Section>
             <Section>
