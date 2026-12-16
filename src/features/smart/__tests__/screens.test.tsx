@@ -1,0 +1,232 @@
+import { act } from 'react';
+import { createRoot } from 'test-renderer';
+import { AccountStore } from '../../../data/accountStore';
+import {
+  createDemoStore,
+  createDemoDeckStore,
+  DEMO_LISTS,
+  DEMO_TASKS,
+  MemoryListCollections,
+} from '../../../data/demo';
+import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
+import { SearchResults, useResultDelete } from '../Results';
+import { SmartScreen } from '../SmartScreen';
+
+jest.mock('@expo/ui/swift-ui', () => {
+  const wrapper = ({ children }: React.PropsWithChildren) => children;
+  return new Proxy(
+    {
+      Alert: Object.assign(
+        (p: React.PropsWithChildren<{ isPresented: boolean }>) => (p.isPresented ? p.children : null),
+        { Trigger: 'Trigger', Message: 'Message', Actions: 'Actions' },
+      ),
+      SwipeActions: Object.assign(wrapper, { Actions: 'Swipe' }),
+      Toolbar: Object.assign(wrapper, { Content: 'Content' }),
+    },
+    { get: (obj, key: string) => Reflect.get(obj, key) ?? key },
+  );
+});
+jest.mock('@expo/ui/swift-ui/modifiers', () => {
+  const modifier = (v: unknown) => v;
+  return new Proxy(
+    { shapes: { rectangle: modifier }, Animation: { easeInOut: modifier, snappy: modifier } },
+    { get: (obj, key: string) => Reflect.get(obj, key) ?? modifier },
+  );
+});
+jest.mock('../../../ui/theme', () => ({ rowChrome: () => [] }));
+jest.mock('../../../ui/components/AddBubble', () => ({ AddBubble: 'Button' }));
+jest.mock('../../../ui/components/ListHeading', () => ({
+  ListHeading: 'Heading',
+  useTitleInBar: () => ({}),
+}));
+jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
+jest.mock('../../../ui/components/States', () => ({ EmptyState: 'Empty', LoadingState: 'Loading' }));
+jest.mock('../../tasks/EditableTitle', () => ({ EditableTitle: 'Field' }));
+jest.mock('../../tasks/TaskRowDetails', () => ({ TaskRowDetails: 'Details' }));
+jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sheet' }));
+jest.mock('../../tasks/TaskListToolbar', () => ({ ages: ['All'] }));
+jest.mock('../SmartEditor', () => ({}));
+
+const a = DEMO_LISTS[0].url;
+const b = DEMO_LISTS[1].url;
+const empty = { ...DEMO_LISTS[0], url: 'memory://demo/empty/', displayName: 'Empty' };
+
+let view: ReturnType<typeof createRoot>;
+let store: AccountStore;
+const find = (id: string) => view.container.queryAll((i) => i.props.testID === id)[0];
+const press = (id: string) =>
+  act(async () => {
+    await find(id).props.onPress();
+  });
+const field = () => view.container.queryAll((i) => i.type === 'Field')[0].props;
+
+async function setup(readOnly = false) {
+  view = createRoot();
+  const local = new MemoryKeyValueStore();
+  const todos = createDemoStore();
+  todos.addList(empty.url);
+  const lists = new MemoryListCollections(
+    [{ ...DEMO_LISTS[0], readOnly }, DEMO_LISTS[1], empty].map((l, order) => ({ ...l, order })),
+  );
+  store = new AccountStore({ local, todos, lists });
+  await store.refresh();
+  const services = { store, lists, deck: createDemoDeckStore(), meta: new LocalMeta(local) };
+  const details = jest.fn();
+  function Search() {
+    const { alert, remove } = useResultDelete(store);
+    return (
+      <>
+        <SearchResults remove={remove} services={services} query="Plan trip" details={details} />
+        {alert}
+      </>
+    );
+  }
+  const search = () => act(async () => view.render(<Search />));
+  const screen = (route: string, active = true) =>
+    act(async () =>
+      view.render(
+        <SmartScreen
+          services={services}
+          route={'smart:' + route}
+          active={active}
+          close={jest.fn()}
+          card={jest.fn()}
+        />,
+      ),
+    );
+  return { search, screen, details };
+}
+async function reload() {
+  await act(async () => view.unmount());
+  await store.flush();
+  await store.refresh({ full: true });
+}
+afterEach(async () => {
+  await act(async () => view.unmount());
+  store.dispose();
+  jest.useRealTimers();
+});
+
+test('full swipe on a search parent discloses hidden descendants before recursive delete', async () => {
+  const { search } = await setup();
+  await search();
+  const swipe = () =>
+    act(async () => view.container.queryAll((i) => i.props.label === 'Delete')[0].props.onPress());
+  const { planTrip, bookHotel, comparePrices, packBags } = DEMO_TASKS;
+  const ids = [planTrip, bookHotel, comparePrices, packBags];
+  await swipe();
+  expect(
+    view.container.queryAll((i) => i.type === 'Text').some((i) => i.children.join('').includes('3 subtasks')),
+  ).toBe(true);
+  await press('subtree-cancel');
+  expect(ids.every((id) => store.task(a, id))).toBe(true);
+  await swipe();
+  await press('subtree-confirm');
+  await reload();
+  expect(ids.some((id) => store.task(a, id))).toBe(false);
+});
+
+test.each([true, false])('search title Button opens details with readOnly=%s', async (readOnly) => {
+  const { search, details } = await setup(readOnly);
+  await search();
+  const button = find('title-' + DEMO_TASKS.planTrip);
+  expect(button.type).toBe('Button');
+  expect(button.props.modifiers).toContain('Open Plan trip');
+  await press(button.props.testID);
+  expect(details).toHaveBeenCalledWith({ listUrl: a, uid: DEMO_TASKS.planTrip });
+});
+
+test('Clear ignores a refused title left behind by a move and keeps the refusal', async () => {
+  const { screen } = await setup();
+  const c = store.controllerFor(a);
+  const lease = await c.reserve();
+  const uid = DEMO_TASKS.groceries;
+  const edit = { type: 'rename', uid, title: 'unsaved' } as const;
+  expect(c.dispatch(edit)).toBe(false);
+  lease.end();
+  await store.moveTask(a, uid, b);
+  c.clearNotice();
+  const target = store.getSnapshot().tasks.find((t) => t.listUrl === b && t.task.uid !== uid)!.task.uid;
+  store.dispatch(b, { type: 'setCompleted', uid: target, completed: true, nowIso: new Date().toISOString() });
+  await screen('Completed');
+  await press('clear-0');
+  await press('smart-confirm');
+  await reload();
+  expect(store.task(b, target)).toBeUndefined();
+  expect(store.task(b, uid)?.title).toBe('Groceries');
+  expect(c.getSnapshot().refusedEdit).toEqual(edit);
+});
+
+test('Today regroups on return and reads the local date again on press', async () => {
+  jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'setImmediate', 'nextTick'] });
+  jest.setSystemTime(new Date(2026, 11, 16, 23, 59));
+  const { screen } = await setup();
+  await screen('Today');
+  await screen('Today', false);
+  jest.setSystemTime(new Date(2026, 11, 17, 0, 1));
+  await screen('Today');
+  await act(async () => jest.advanceTimersByTime(0));
+  expect(find('title-' + DEMO_TASKS.payRent)).toBeDefined();
+  jest.setSystemTime(new Date(2026, 11, 18, 0, 1));
+  await press('smart-add');
+  const { uid, drafts } = field();
+  drafts.set(uid, 'new day');
+  await reload();
+  expect(store.task(a, uid)).toMatchObject({ title: 'new day', due: '2026-12-18' });
+});
+
+test('All adds directly to an empty non-default calendar', async () => {
+  const { screen } = await setup();
+  await screen('All');
+  const plus = view.container.queryAll((i) => i.props.modifiers?.includes('Add reminder to Empty'))[0];
+  await press(plus.props.testID);
+  const { uid, drafts } = field();
+  drafts.set(uid, 'target');
+  await reload();
+  expect(store.task(empty.url, uid)?.title).toBe('target');
+});
+
+test('Clear protects a candidate with a refused title until the user resolves it', async () => {
+  const { screen } = await setup();
+  const controller = store.controllerFor(a);
+  const lease = await controller.reserve();
+  const uid = DEMO_TASKS.oldTask;
+  expect(controller.dispatch({ type: 'rename', uid, title: 'unsaved' })).toBe(false);
+  lease.end();
+  controller.clearNotice();
+  await screen('Completed');
+  await press('clear-0');
+  await press('smart-confirm');
+  expect(store.task(a, uid)).toBeDefined();
+  expect(view.container.queryAll((i) => i.type === 'Notice')[0].props.message).toContain('Reminders');
+  expect(controller.getSnapshot().refusedEdit?.title).toBe('unsaved');
+});
+
+test('Scheduled bubble and Return keep Today above future dates through reload', async () => {
+  const { screen } = await setup();
+  const tasks = store.controllerFor(b).getSnapshot().ui.tasks;
+  for (const task of Object.values(tasks)) {
+    store.dispatch(b, {
+      type: 'setCompleted',
+      uid: task.uid,
+      completed: true,
+      nowIso: new Date().toISOString(),
+    });
+  }
+  await screen('Scheduled');
+  const headers = () =>
+    view.container
+      .queryAll((i) => i.type === 'Button' && i.props.testID?.startsWith('section-add-'))
+      .map((i) => i.props.modifiers.at(-1));
+  expect(headers()[0]).toBe('Add reminder to Tomorrow');
+  await press('smart-add');
+  expect(headers()[0]).toBe('Add reminder to Today');
+  const first = field();
+  await act(async () => first.onSubmitTitle(first.uid, 'scheduled now'));
+  expect(headers()[0]).toBe('Add reminder to Today');
+  await reload();
+  expect(store.task(a, first.uid)?.title).toBe('scheduled now');
+  view = createRoot();
+  await screen('Scheduled');
+  expect(headers().slice(0, 2)).toEqual(['Add reminder to Today', 'Add reminder to Tomorrow']);
+});

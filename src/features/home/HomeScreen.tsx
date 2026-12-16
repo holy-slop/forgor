@@ -8,7 +8,7 @@ import {
   padding, refreshable, searchable, shapes, textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
 import { SmartEditor } from '../smart/SmartEditor';
-import { SearchResults } from '../smart/Results';
+import { SearchResults, useResultDelete } from '../smart/Results';
 import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
 import { useState } from 'react';
 
@@ -101,6 +101,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
   const search = useNativeState('');
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
+  const resultDelete = useResultDelete(services.store);
   const [details, setDetails] = useState<DetailsTarget | null>(null);
   const message = error || snapshot.error || snapshot.dueItemsError || Object.values(snapshot.listErrors)[0];
   const retry = () => {
@@ -154,7 +155,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
                 <ErrorBanner testID="move-notice" message={snapshot.notice} onRetry={retry}
                   onDismiss={() => services.store.clearNotice()} />
               ) : null}
-              {query.trim() ? <SearchResults key={query} query={query} services={services} details={setDetails} /> : <>
+              {query.trim() ? <SearchResults remove={resultDelete.remove} key={query} query={query} services={services} details={setDetails} /> : <>
               <Tiles counts={home.counts} navigate={navigate} />
               <Section header={<Heading>My Lists</Heading>}>
                 {!busy && !message && !home.rows.length && !home.smart.length ? (
@@ -235,6 +236,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
             remove={() => void remove(editor).then(finish)} />
         ) : null}
       </BottomSheet>
+      {resultDelete.alert}
       <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} />
     </Toolbar>
   );

@@ -1,7 +1,7 @@
-import { Button, HStack, Image, Spacer, Text, VStack } from '@expo/ui/swift-ui';
+import { Alert, Button, HStack, Image, Spacer, Text, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, font, foregroundStyle } from '@expo/ui/swift-ui/modifiers';
 import { Fragment, useState } from 'react';
-import { indentTargets } from '../../model';
+import { descendantsOf, indentTargets } from '../../model';
 import type { DueItem } from '../../data/dueItems';
 import { EmptyState } from '../../ui/components/States';
 import { rowChrome, secondaryText, DEFAULT_LIST_COLOR } from '../../ui/theme';
@@ -12,6 +12,60 @@ import { formatDue } from '../tasks/TaskRowDetails';
 import type { DetailsTarget } from '../tasks/details/TaskDetailsSheet';
 import { useSmartRows } from './useSmartRows';
 import { sectionsFor, type Section } from './sections';
+
+type Remove = (listUrl: string, uid: string) => void;
+
+// Mount the alert outside the lazy List so a swipe far down the list can always present it.
+export function useResultDelete(store: HomeServices['store']) {
+  const [pending, setPending] = useState<{ listUrl: string; uid: string; count: number }>();
+  function remove(listUrl: string, uid: string, confirmed = 0) {
+    setPending(undefined);
+    if (store.getSnapshot().moving) return;
+    const { ui, reserved, readOnly } = store.controllerFor(listUrl).getSnapshot();
+    if (reserved || readOnly || !ui.tasks[uid]) return;
+    // Flat queries omit child information. Recheck the owning tree even on confirmation.
+    const count = descendantsOf(ui.tasks, uid).length;
+    if (count && count !== confirmed) {
+      setPending({ listUrl, uid, count });
+      return;
+    }
+    store.dispatch(listUrl, { type: 'delete', uid });
+  }
+  const alert = pending ? (
+    <Alert
+      key={pending.count}
+      title="Delete Reminder?"
+      isPresented
+      onIsPresentedChange={(shown) => {
+        if (!shown) setPending(undefined);
+      }}
+    >
+      <Alert.Trigger>
+        <Text>{''}</Text>
+      </Alert.Trigger>
+      <Alert.Message>
+        <Text>{`This will also delete ${pending.count} subtask${pending.count === 1 ? '' : 's'}.`}</Text>
+      </Alert.Message>
+      <Alert.Actions>
+        <Button
+          label="Cancel"
+          role="cancel"
+          testID="subtree-cancel"
+          modifiers={[accessibilityLabel('Cancel')]}
+          onPress={() => setPending(undefined)}
+        />
+        <Button
+          label="Delete"
+          role="destructive"
+          testID="subtree-confirm"
+          modifiers={[accessibilityLabel('Delete reminder and subtasks')]}
+          onPress={() => remove(pending.listUrl, pending.uid, pending.count)}
+        />
+      </Alert.Actions>
+    </Alert>
+  ) : null;
+  return { alert, remove };
+}
 
 export type CardAction = (card: DueItem, done: boolean) => void;
 
@@ -44,10 +98,12 @@ function CardRow({ card, action }: { card: DueItem; action: CardAction }) {
 }
 
 export function SearchResults({
+  remove,
   query,
   services,
   details,
 }: {
+  remove: Remove;
   query: string;
   services: HomeServices;
   details: (target: DetailsTarget) => void;
@@ -81,12 +137,20 @@ export function SearchResults({
           }}
         />
       ) : null}
-      <Results results={results} services={services} details={details} search inline={inline} />
+      <Results
+        remove={remove}
+        results={results}
+        services={services}
+        details={details}
+        search
+        inline={inline}
+      />
     </>
   );
 }
 
 export function Results({
+  remove,
   results,
   services,
   details,
@@ -95,6 +159,7 @@ export function Results({
   search,
   inline,
 }: {
+  remove: Remove;
   results: ReturnType<typeof useSmartRows>;
   services: HomeServices;
   details: (target: DetailsTarget) => void;
@@ -152,6 +217,7 @@ export function Results({
                 listUrl,
                 task: { uid },
               } = item;
+              const edit = inline && !props.actions.readOnly;
               const info = async () => {
                 if ((await results.finish()) && store.task(listUrl, uid)) details({ listUrl, uid });
               };
@@ -159,7 +225,11 @@ export function Results({
                 <TaskRow
                   key={item.key}
                   {...props}
-                  actions={search && !inline ? { ...props.actions, startEditing: info } : props.actions}
+                  actions={{ ...props.actions, remove: (id) => remove(listUrl, id) }}
+                  titleAction={{
+                    label: (edit ? 'Edit ' : 'Open ') + (item.task.title || 'reminder'),
+                    onPress: edit ? () => props.actions.startEditing(uid) : info,
+                  }}
                   listName={store.listInfo(listUrl)?.displayName}
                   canIndent={item.hasChildren !== undefined && !!targets.get(listUrl)?.has(uid)}
                   onInfo={info}

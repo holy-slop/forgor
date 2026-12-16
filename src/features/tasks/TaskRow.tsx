@@ -30,6 +30,7 @@ const taskRowChrome = rowChrome(10);
 interface TaskRowProps {
   row: VisibleRow;
   listName?: string;
+  titleAction?: { label: string; onPress: () => void };
   collapsedCount?: number;
   selected?: boolean;
   onSelect?: (uid: string) => void;
@@ -52,6 +53,7 @@ export const TaskRow = memo(function TaskRow({
   actions,
   onInfo,
   listName,
+  titleAction,
   collapsedCount,
   selected,
   onSelect,
@@ -82,7 +84,7 @@ export const TaskRow = memo(function TaskRow({
         modifiers={[
           frame({ maxWidth: Infinity, alignment: 'leading' }),
           contentShape(shapes.rectangle()),
-          ...(!isEditing && !actions.readOnly && !onSelect
+          ...(!titleAction && !isEditing && !actions.readOnly && !onSelect
             ? [onTapGesture(() => actions.startEditing(uid))]
             : []),
         ]}
@@ -101,6 +103,21 @@ export const TaskRow = memo(function TaskRow({
             onFocusTitle={actions.focusTitle}
             onBackspaceEmpty={actions.backspaceEmpty}
           />
+        ) : titleAction ? (
+          <Button
+            testID={`title-${uid}`}
+            modifiers={[buttonStyle('plain'), accessibilityLabel(titleAction.label)]}
+            onPress={titleAction.onPress}
+          >
+            <Text
+              modifiers={[
+                frame({ maxWidth: Infinity, alignment: 'leading' }),
+                foregroundStyle(completed ? SECONDARY : 'primary'),
+              ]}
+            >
+              {task.title || ' '}
+            </Text>
+          </Button>
         ) : (
           <Text
             testID={`title-${uid}`}

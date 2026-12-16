@@ -33,7 +33,7 @@ import { bulkEdit, clearIds } from '../tasks/listLogic';
 import { ages } from '../tasks/TaskListToolbar';
 import { defaultList } from './logic';
 import { sectionsFor, type Section } from './sections';
-import { Results } from './Results';
+import { Results, useResultDelete } from './Results';
 import { SmartEditor } from './SmartEditor';
 import { useSmartRows } from './useSmartRows';
 
@@ -68,6 +68,7 @@ export function SmartScreen({
   const account = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [now, setNow] = useState(() => new Date());
   const [definition, setDefinition] = useState<SmartListDefinition>();
+  const [inline, setInline] = useState(false);
   const [show, setShow] = useState(false);
   const [details, setDetails] = useState<DetailsTarget | null>(null);
   const [editor, setEditor] = useState(false);
@@ -91,6 +92,7 @@ export function SmartScreen({
   const accent =
     definition?.color ??
     (scheduled ? '#FF3B30' : completed ? '#8E8E93' : all ? '#48484A' : DEFAULT_LIST_COLOR);
+  const resultDelete = useResultDelete(store);
   const results = useSmartRows(store, sectionsFor(route, account, now, show, definition?.filter, tags));
   const locked = account.moving || !!details || editor || busy || !active;
   const notice = account.lists.map((l) => store.controllerFor(l.url)).find((c) => c.getSnapshot().notice);
@@ -112,8 +114,13 @@ export function SmartScreen({
   }, [custom, meta, key, close]);
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(() => setNow(new Date()), 60000);
-    return () => clearInterval(timer);
+    const tick = () => setNow(new Date());
+    const immediate = setTimeout(tick, 0);
+    const timer = setInterval(tick, 60000);
+    return () => {
+      clearTimeout(immediate);
+      clearInterval(timer);
+    };
   }, [active]);
   async function refresh() {
     if (!(await results.finish())) return;
@@ -147,22 +154,23 @@ export function SmartScreen({
         return;
       }
       const timestamp = new Date();
-      const writable = store
-        .getSnapshot()
-        .lists.map((l) => store.controllerFor(l.url))
-        .filter((c) => !c.getSnapshot().readOnly);
-      if (writable.some((c) => c.getSnapshot().reserved || c.getSnapshot().refusedEdit)) {
-        setError('Resolve unsaved edits before clearing reminders.');
-        return;
-      }
-      for (const controller of writable) {
-        const snap = controller.getSnapshot();
+      const candidates = store.getSnapshot().lists.flatMap((list) => {
+        const snap = store.controllerFor(list.url).getSnapshot();
+        if (snap.readOnly) return [];
         const ids = clearIds(snap.ui.tasks, choice, timestamp);
+        return ids.length ? [{ list, snap, ids }] : [];
+      });
+      for (const { list, snap, ids } of candidates) {
+        if (snap.reserved || (snap.refusedEdit && ids.includes(snap.refusedEdit.uid))) {
+          setError('Open ' + list.displayName + ' and resolve unsaved edits before clearing reminders.');
+          return;
+        }
+      }
+      for (const { list, snap, ids } of candidates) {
         if (
-          ids.length &&
-          !store.dispatch(controller.listUrl, {
+          !store.dispatch(list.url, {
             type: 'setTasks',
-            tasks: bulkEdit(snap.ui.tasks, ids, 'delete', timestamp),
+            tasks: bulkEdit(snap.ui.tasks, ids, 'clear', timestamp),
           })
         )
           throw new Error();
@@ -178,11 +186,11 @@ export function SmartScreen({
     Object.values(account.listErrors)[0] ||
     (today || scheduled ? account.dueItemsError : undefined);
   const clear = show ? 'Hide Completed' : 'Show Completed';
-  const day = localDayOf(now);
+
   const destructive = confirm === 'delete' ? 'Delete Smart List' : 'Clear Completed';
   return (
     <Toolbar modifiers={[navigationTitle(titleInBar ? title : ''), toolbarTitleDisplayMode('inline')]}>
-      {all || completed || definition || tag ? (
+      {active ? (
         <Toolbar.Content>
           <ToolbarItem placement="topBarTrailing">
             <Menu
@@ -191,6 +199,12 @@ export function SmartScreen({
               testID="more-menu"
               modifiers={[accessibilityLabel('More'), disabled(locked)]}
             >
+              <Button
+                label={inline ? 'Done' : 'Edit Titles'}
+                testID="smart-edit-titles"
+                modifiers={[accessibilityLabel(inline ? 'Done' : 'Edit Titles')]}
+                onPress={() => void run(async () => setInline(!inline))}
+              />
               {tag
                 ? [...new Set([...tags, ...tagIndex(account.tasks).map((t) => t.tag)])]
                     .filter((t) => t.toLowerCase() !== key.toLowerCase())
@@ -274,6 +288,8 @@ export function SmartScreen({
           ) : null}
           {account.loading || busy ? <LoadingState /> : null}
           <Results
+            remove={resultDelete.remove}
+            inline={inline}
             results={results}
             services={services}
             details={setDetails}
@@ -286,15 +302,18 @@ export function SmartScreen({
             testID="smart-add"
             color={accent}
             label="New Reminder"
-            onPress={() =>
+            onPress={() => {
+              const instant = new Date();
+              setNow(instant);
+              const day = localDayOf(instant);
               add(
                 all
                   ? { id: url, listUrl: url, items: [] }
                   : today
                     ? { id: 'allDay', day, title: 'All-Day', items: [] }
                     : { id: day, day, title: 'Today', items: [] },
-              )
-            }
+              );
+            }}
           />
         ) : null}
         <Alert
@@ -332,6 +351,7 @@ export function SmartScreen({
             />
           </Alert.Actions>
         </Alert>
+        {resultDelete.alert}
         <NoticeAlert
           title="Reminders"
           message={details ? undefined : (error ?? notice?.getSnapshot().notice ?? account.notice)}
