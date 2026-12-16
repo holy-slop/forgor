@@ -90,8 +90,12 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
       const { reserved, ui } = controller.getSnapshot();
       if (reserved || interrupted === ui.editingUid) return;
       // Pending drafts still own their blur/deadline even without a mounted view.
-      if (interrupted === ui.draftUid) return;
-      reconcile(interrupted, knownTitle(interrupted));
+      const title = knownTitle(interrupted);
+      if (interrupted === ui.draftUid) {
+        if (title.trim()) drafts.set(interrupted, title);
+        return;
+      }
+      reconcile(interrupted, title);
       drafts.delete(interrupted);
     };
   }, [reserved, interrupted, controller, reconcile, knownTitle, drafts]);
@@ -197,7 +201,9 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
         if (controller.getSnapshot().ui.draftUid === uid) {
           if (previous) {
             drafts.set(uid, knownTitle(uid));
-            if (controller.getSnapshot().reserved) detachedDraft.current = { uid, field: previous };
+            if (controller.getSnapshot().reserved && uid !== ui.editingUid) {
+              detachedDraft.current = { uid, field: previous };
+            }
           }
           // Ref changes can leave both controller UIDs unchanged (collapse or section move).
           setFieldVersion(v => v + 1);

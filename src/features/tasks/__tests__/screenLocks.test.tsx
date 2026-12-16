@@ -502,7 +502,7 @@ test('a reservation during Return remounts only the destination editor', async (
   }
 });
 
-test.each(['blur', 'fallback', 'blank', 'mirror'])('reserved handoff waits for detached draft via %s', async mode => {
+test.each(['blur', 'fallback', 'blank', 'mirror', 'release'])('reserved handoff waits for detached draft via %s', async mode => {
   jest.useFakeTimers();
   try {
     const { get, controller, root, release } = await setup();
@@ -520,11 +520,12 @@ test.each(['blur', 'fallback', 'blank', 'mirror'])('reserved handoff waits for d
     const lease = await act(async () => controller.reserve());
     await act(async () => actions.registerField(uid, null, field));
     await act(async () => { jest.advanceTimersByTime(900); });
-    if (mode === 'blur') native = 'Final';
+    if (mode === 'blur' || mode === 'release') native = 'Final';
     await act(async () => lease.end());
     expect(controller.getSnapshot().ui.draftUid).toBe(uid);
     await act(async () => actions.focusTitle('a'));
     if (mode === 'blur') await act(async () => actions.blurTitle(uid, native, field));
+    if (mode === 'release') native = undefined;
     if (mode === 'fallback') native = 'Final';
     if (mode === 'mirror') actions.drafts.set(uid, 'Final');
     if (mode !== 'blur') await act(async () => { jest.advanceTimersByTime(801); });
