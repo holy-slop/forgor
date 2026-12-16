@@ -27,12 +27,22 @@ import { TaskListController, type TransferLease } from './taskListController';
  *   refresh without network failures.
  * - Everything shown or logged is safe: fixed texts, error categories and HTTP status codes, never
  *   a raw exception message (those can carry the server URL or the login name).
+ * - The browseable inventory is `lists`: what the last listing returned. Tasks, list errors and so
+ *   every count and smart result come only from browseable lists. A list that left the listing
+ *   with unsaved work keeps its controller for recovery (`blockedLists`, `pending`, Discard); one
+ *   without is dropped, and its controller (still held by an open screen) refuses edits.
  */
 
 export interface AccountSnapshot {
-  /** Display order: `order` ascending (lists without one last), then name and URL. */
+  /**
+   * The browseable lists: what the last listing returned as present. Display order: `order`
+   * ascending (lists without one last), then name and URL.
+   */
   lists: readonly TaskListInfo[];
-  /** Every task of every loaded list: list by list, each list in tree pre-order. Feed to src/model/queries. */
+  /**
+   * Every task of every loaded browseable list: list by list, each list in tree pre-order. Feed to
+   * src/model/queries. Lists retained only for recovery are left out.
+   */
   tasks: readonly ListTask[];
   /** Deck cards with a due date (for Today and Scheduled). */
   dueItems: readonly DueItem[];
@@ -46,7 +56,10 @@ export interface AccountSnapshot {
   error?: string;
   /** Why the Deck due items could not be loaded (display text). */
   dueItemsError?: string;
-  /** List URL -> why that list's last read or write failed (display text). */
+  /**
+   * Browseable list URL -> why that list's last read or write failed, or that it has writes the
+   * server refused (display text).
+   */
   listErrors: Readonly<Record<string, string>>;
   /** Unsynced task writes over all lists. */
   pending: number;
@@ -55,6 +68,8 @@ export interface AccountSnapshot {
   moving: boolean;
   /** Last user-facing message from a move; cleared by `clearNotice`. */
   notice?: string;
+  /** Identity of `notice`: pass it to `clearNotice` so only that message is acknowledged. */
+  noticeId?: number;
 }
 
 export interface AccountStoreOptions {
@@ -93,6 +108,12 @@ const GONE = 'The task no longer exists.';
 const UNSAVED = 'Changes to this task are not saved yet. Try again.';
 const UID_TAKEN = 'The target list already has a task with the same identity.';
 
+function refusedText(name: string, count: number) {
+  return count === 1
+    ? `Couldn’t save 1 change in ‘${name}’. Open the list to retry or revert it.`
+    : `Couldn’t save ${count} changes in ‘${name}’. Open the list to retry or revert them.`;
+}
+
 interface ListEntry {
   controller: TaskListController;
   unsubscribe: () => void;
@@ -125,6 +146,7 @@ export class AccountStore {
   private homePending = 0;
   private movePending = 0;
   private placing?: { controller: TaskListController; uid: string };
+  private noticeSeq = 0;
 
   pendingCount() {
     const placement = this.placing;
@@ -176,8 +198,13 @@ export class AccountStore {
     this.options.log?.(message);
   }
 
-  clearNotice() {
-    this.set({ notice: undefined });
+  /** The notice with this id (default: the current one) was seen. A stale id clears nothing. */
+  clearNotice(id = this.snapshot.noticeId) {
+    if (id === this.snapshot.noticeId) this.set({ notice: undefined, noticeId: undefined });
+  }
+
+  private setNotice(notice: string) {
+    this.set({ notice, noticeId: ++this.noticeSeq });
   }
 
   /** Stops listening to the controllers (the store is not used afterwards). */
@@ -191,6 +218,11 @@ export class AccountStore {
 
   listInfo(listUrl: string): TaskListInfo | undefined {
     return this.infos.find((l) => l.url === listUrl);
+  }
+
+  /** The last listing returned this list (see `AccountSnapshot.lists`). */
+  isBrowseable(listUrl: string): boolean {
+    return this.listInfo(listUrl) !== undefined;
   }
 
   /** The list's controller (created on first use; read-only when the listing says so). */
@@ -248,9 +280,18 @@ export class AccountStore {
     for (const { controller } of this.entries.values()) controller.resumeWrites();
   }
 
-  /** Resolves when every list's pending writes were sent (or failed). */
-  async flush(): Promise<void> {
-    await Promise.all([...this.entries.values()].map((e) => e.controller.flush()));
+  /**
+   * Resolves when every list's pending writes were sent (or failed). `retry`: writes the server
+   * refused are sent again too (the user asked for it, like Retry on the list screen).
+   */
+  async flush({ retry = false }: { retry?: boolean } = {}): Promise<void> {
+    await Promise.all([...this.entries.values()].map((e) => (retry ? e.controller.retry() : e.controller.flush())));
+  }
+
+  /** Refresh as the list screen does it: send pending (and refused) writes first, then read every list. */
+  async sync(): Promise<void> {
+    await this.flush({ retry: true });
+    await this.refresh({ full: true });
   }
 
   // -- loading ---------------------------------------------------------------------------------
@@ -296,6 +337,8 @@ export class AccountStore {
         e.blockedName = info?.displayName ?? previous.get(url) ?? e.blockedName ?? 'List';
         e.controller.setReadOnly(true, { preservePending: true });
       } else if (!info) {
+        // An open screen may still hold the controller: nothing may be written through it.
+        e.controller.setReadOnly(true);
         e.unsubscribe();
         this.entries.delete(url);
       } else {
@@ -382,12 +425,16 @@ export class AccountStore {
       const e = this.entries.get(url)!;
       const snap = e.controller.getSnapshot();
       if (e.order?.tasks !== snap.ui.tasks) e.order = { tasks: snap.ui.tasks, items: preorder(url, snap.ui.tasks) };
-      chunks.push(e.order.items);
-      if (snap.error) listErrors[url] = snap.error; // display text (the controller never keeps raw messages)
       pending += snap.pending;
       if (e.blockedName !== undefined && snap.pending) {
         blockedLists.push({ url, name: e.blockedName, pending: snap.pending });
       }
+      const info = this.listInfo(url);
+      if (!info) continue; // retained for recovery only
+      chunks.push(e.order.items);
+      // Display text (the controller never keeps raw messages).
+      if (snap.error) listErrors[url] = snap.error;
+      else if (snap.refused.length) listErrors[url] = refusedText(info.displayName, snap.refused.length);
     }
     const prev = this.snapshot?.tasks;
     const flat = chunks.flat();
@@ -435,7 +482,7 @@ export class AccountStore {
   }
 
   private refuse(message: string): MoveResult {
-    this.set({ notice: message });
+    this.setNotice(message);
     return { moved: [], remaining: [], placement: 'none', failed: { message } };
   }
 
@@ -607,7 +654,7 @@ export class AccountStore {
         (failure ? ` (${errorCategory(failure.error)})` : '')
     );
     if (remaining.length === 0 && placement === 'done') {
-      this.set({ notice: undefined });
+      this.set({ notice: undefined, noticeId: undefined });
       return { moved, remaining, placement };
     }
     const message = reason ?? errorText(new ConflictError());
@@ -616,7 +663,7 @@ export class AccountStore {
     else if (recovered && moved.length + remaining.length < toMove.length) {
       notice = `Partially moved: an expected task could not be found. ${message}`;
     }
-    this.set({ notice });
+    this.setNotice(notice);
     const failedUid = failure?.uid;
     return { moved, remaining, placement, failed: failedUid === undefined ? { message } : { uid: failedUid, message } };
   }

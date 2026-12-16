@@ -1038,3 +1038,112 @@ it('queries and moves a cyclic subtree once without writing on load', async () =
   expect((await store.moveTask(A, 'y', B)).moved).toEqual(['y', 'z']);
   expect(parseTodo(todos.icsOf('y', B)!)!.task.parentUid).toBeUndefined();
 });
+
+describe('AccountStore: the browseable inventory (FX6, W8g I1/I2)', () => {
+  const refused = (uid: string) => (call: string) => call === `PUT ${uid}.ics` && new HttpError('Forbidden', 403);
+  const withoutWork = [
+    { url: A, displayName: 'Home', readOnly: false, order: 1 },
+    { url: RO, displayName: 'Shared', readOnly: true, order: 3 },
+  ];
+
+  it('a removed list with pending work feeds only the recovery notice, not tasks or list errors', async () => {
+    const { todos, store, setLists } = setup();
+    await store.refresh();
+    todos.failWhen = (call) => call === 'PUT mail.ics' && OFFLINE();
+    store.dispatch(B, { type: 'rename', uid: 'mail', title: 'Post' });
+    await store.flush();
+    expect(store.getSnapshot().listErrors[B]).toBeDefined();
+    setLists(withoutWork);
+    await store.refresh();
+    const snap = store.getSnapshot();
+    expect(store.isBrowseable(B)).toBe(false);
+    expect(store.isBrowseable(A)).toBe(true);
+    expect(snap.tasks.filter((t) => t.listUrl === B)).toEqual([]);
+    expect(snap.listErrors[B]).toBeUndefined();
+    expect(snap.blockedLists).toEqual([{ url: B, name: 'Work', pending: 1 }]);
+    expect(snap.pending).toBe(1);
+    expect(store.pendingCount()).toBe(1);
+    // The retained controller keeps the work for Discard.
+    expect(store.task(B, 'mail')?.title).toBe('Post');
+    store.discardBlocked(B);
+    expect(store.getSnapshot().blockedLists).toEqual([]);
+    expect(store.getSnapshot().pending).toBe(0);
+  });
+
+  it('a list that comes back is browseable again and its tasks return', async () => {
+    const { todos, store, setLists } = setup();
+    await store.refresh();
+    todos.failWhen = (call) => call === 'PUT mail.ics' && OFFLINE();
+    store.dispatch(B, { type: 'rename', uid: 'mail', title: 'Post' });
+    await store.flush();
+    setLists(withoutWork);
+    await store.refresh();
+    setLists([...withoutWork, { url: B, displayName: 'Work', readOnly: false, order: 2 }]);
+    todos.failWhen = undefined;
+    await store.refresh();
+    expect(store.isBrowseable(B)).toBe(true);
+    expect(titlesOf(store).filter((t) => t.startsWith('B:'))).toEqual(['B:Report', 'B:Post']);
+  });
+
+  it('the controller of a removed list without pending work is detached: it refuses edits and sends nothing', async () => {
+    const { todos, store, setLists } = setup();
+    await store.refresh();
+    const held = store.controllerFor(B); // e.g. the open list screen
+    setLists(withoutWork);
+    await store.refresh();
+    todos.calls.length = 0;
+    expect(held.dispatch({ type: 'rename', uid: 'mail', title: 'Post' })).toBe(false);
+    expect(held.dispatch({ type: 'addAtEnd' })).toBe(false);
+    await held.flush();
+    expect(todos.calls).toEqual([]);
+    expect(held.getSnapshot().readOnly).toBe(true);
+    expect(store.getSnapshot().pending).toBe(0);
+  });
+
+  it('lists with refused writes are named in listErrors until the refusal is resolved', async () => {
+    const { todos, store } = setup();
+    await store.refresh();
+    todos.failWhen = refused('mail');
+    store.dispatch(B, { type: 'rename', uid: 'mail', title: 'Post' });
+    await store.flush();
+    expect(store.getSnapshot().listErrors).toEqual({
+      [B]: 'Couldn’t save 1 change in ‘Work’. Open the list to retry or revert it.',
+    });
+    await store.controllerFor(B).revert('mail');
+    expect(store.getSnapshot().listErrors).toEqual({});
+  });
+
+  it('sync() resends refused writes first, then reads every list', async () => {
+    const { todos, store } = setup();
+    await store.refresh();
+    todos.failWhen = refused('mail');
+    store.dispatch(B, { type: 'rename', uid: 'mail', title: 'Post' });
+    await store.flush();
+    todos.failWhen = undefined;
+    todos.calls.length = 0;
+    todos.reports.length = 0;
+    await store.flush(); // a plain flush leaves a refusal alone
+    expect(todos.calls).toEqual([]);
+    await store.sync();
+    expect(todos.calls[0]).toBe('PUT mail.ics');
+    expect([...todos.reports].sort()).toEqual([A, B, RO].sort());
+    expect(todos.icsOf('mail', B)).toContain('SUMMARY:Post');
+    expect(store.getSnapshot().listErrors).toEqual({});
+  });
+
+  it('clearNotice(id) acknowledges only the notice that was shown', async () => {
+    const { store } = setup();
+    await store.refresh();
+    await store.moveTask(A, 'missing', B);
+    const first = store.getSnapshot();
+    expect(first.notice).toBeDefined();
+    expect(first.noticeId).toEqual(expect.any(Number));
+    await store.moveTask(A, 'gone', B);
+    const second = store.getSnapshot().noticeId;
+    expect(second).not.toBe(first.noticeId);
+    store.clearNotice(first.noticeId);
+    expect(store.getSnapshot().notice).toBeDefined();
+    store.clearNotice(second);
+    expect(store.getSnapshot().notice).toBeUndefined();
+  });
+});
