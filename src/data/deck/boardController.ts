@@ -198,14 +198,21 @@ function errorMessage(err: unknown): string {
 // -- controller --------------------------------------------------------------------------------
 
 export class DeckBoardController {
-  private readonly commentDrafts = new Map<number, string>();
+  // Object identity distinguishes edits even when the user retypes the same text.
+  private readonly commentDrafts = new Map<number, { text: string; sending: boolean }>();
 
   commentDraft(id: number) {
-    return this.commentDrafts.get(id) ?? '';
+    return this.commentDrafts.get(this.resolveId(id))?.text ?? '';
+  }
+
+  sendingComment(id: number) {
+    return this.commentDrafts.get(this.resolveId(id))?.sending ?? false;
   }
 
   setCommentDraft(id: number, text: string) {
-    if (text) this.commentDrafts.set(id, text);
+    id = this.resolveId(id);
+    const sending = this.sendingComment(id);
+    if (text || sending) this.commentDrafts.set(id, { text, sending });
     else this.commentDrafts.delete(id);
   }
 
@@ -499,6 +506,11 @@ export class DeckBoardController {
         if (!stack) throw new Error('The list no longer exists.');
         const created = await this.api.createCard(this.boardId, sid, { title, order: nextOrder(stack.cards), ...extra });
         this.idMap.set(temp, created.id);
+        const comment = this.commentDrafts.get(temp);
+        if (comment) {
+          this.commentDrafts.delete(temp);
+          this.commentDrafts.set(created.id, comment);
+        }
         const draft = this.drafts.get(temp);
         if (draft) {
           this.drafts.delete(temp);
@@ -764,8 +776,29 @@ export class DeckBoardController {
     return runInSession(this.api.session, () => this.api.listComments(this.ref(cardId)));
   }
 
-  /** Let the composer clear only on success. Resolve temporary IDs at the head of the queue. */
   async writeComment(cardId: number, change: CommentChange): Promise<boolean> {
+    if (change.kind !== 'add') return this.queueComment(cardId, change);
+    if (this.sendingComment(cardId)) return false;
+
+    const submitted = { text: this.commentDraft(cardId), sending: true };
+    this.commentDrafts.set(this.resolveId(cardId), submitted);
+    let confirmed = false;
+    try {
+      confirmed = await this.queueComment(cardId, change);
+      return confirmed;
+    } finally {
+      const id = this.resolveId(cardId);
+      const current = this.commentDrafts.get(id);
+      if (!current?.text || (confirmed && current === submitted && current.text.trim() === change.message)) {
+        this.commentDrafts.delete(id);
+      } else {
+        this.commentDrafts.set(id, { text: current.text, sending: false });
+      }
+      this.publish();
+    }
+  }
+
+  private async queueComment(cardId: number, change: CommentChange): Promise<boolean> {
     let saved = false;
     this.enqueue({
       what: change.kind + ' a comment',

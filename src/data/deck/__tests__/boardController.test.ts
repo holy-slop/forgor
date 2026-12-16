@@ -577,6 +577,40 @@ test.each(['board', 'label'])('delivers slow %s failure to signed-in presenter a
 });
 
 describe('card discussion', () => {
+  it.each([undefined, 'next', 'one'])('locks a reopened composer and preserves later revision %s', async next => {
+    const { ctl, server, deck, todo, b } = await setup();
+    server.hold({ method: 'POST', path: /comments/ });
+    const posting = new Promise<void>(resolve => {
+      const post = deck.createComment.bind(deck);
+      jest.spyOn(deck, 'createComment').mockImplementationOnce((ref, message) => {
+        resolve();
+        return post(ref, message);
+      });
+    });
+    const temp = ctl.createCard(todo, 'new');
+    ctl.setCommentDraft(temp, 'one');
+    const add = { kind: 'add', message: 'one' } as const;
+    const sent = ctl.writeComment(temp, add);
+    await posting;
+    const reopened = ctl.resolveId(temp);
+    expect(ctl.commentDraft(reopened)).toBe('one');
+    expect(ctl.sendingComment(reopened)).toBe(true);
+    expect(ctl.sendingComment(b)).toBe(false);
+    const duplicate = ctl.writeComment(reopened, add);
+    expect(ctl.getSnapshot().pending).toBe(1);
+    if (next !== undefined) {
+      ctl.setCommentDraft(reopened, '');
+      ctl.setCommentDraft(reopened, next);
+    }
+    server.release();
+    expect(await duplicate).toBe(false);
+    expect(await sent).toBe(true);
+    expect(ctl.sendingComment(temp)).toBe(false);
+    expect(ctl.commentDraft(temp)).toBe(next ?? '');
+    expect(await ctl.listComments(reopened)).toHaveLength(1);
+  });
+
+
   it('queues comments behind creation and moves, keeping board counts in sync', async () => {
     const { ctl, todo, doing } = await setup();
     const id = ctl.createCard(todo, 'new');
@@ -661,7 +695,10 @@ it('warns after a lost POST even with a slow server clock and honors explicit Se
     throw new TypeError('Network request failed');
   });
   const add = { kind: 'add', message: 'once' } as const;
+  ctl.setCommentDraft(a, add.message);
   expect(await ctl.writeComment(a, add)).toBe(false);
+  expect(ctl.commentDraft(a)).toBe(add.message);
+  expect(ctl.sendingComment(a)).toBe(false);
   expect(ctl.getSnapshot().notice).toContain('This comment may already be posted');
   expect(spy).toHaveBeenCalledTimes(1);
   expect(await ctl.listComments(a)).toHaveLength(1);
