@@ -14,6 +14,7 @@ import { RNHostView } from '@expo/ui/swift-ui';
 import { type Ref, useLayoutEffect, useImperativeHandle, useRef, useState } from 'react';
 import { PlatformColor, StyleSheet, Text, View } from 'react-native';
 
+import { shortPreview } from '../preview';
 import DescriptionEditorDom from './DescriptionEditorDom';
 import { decideSave, type SaveDecision } from './dirty';
 import { openLinkNatively, promptForLink } from './links';
@@ -148,16 +149,15 @@ function DocumentEditor({
   const preview = ready ? null : (
     <Text
       style={[styles.preview, inline ? styles.previewInline : styles.previewFullscreen]}
-      numberOfLines={inline ? PREVIEW_LINES : undefined}
       pointerEvents="none">
-      {markdown || placeholder || ''}
+      {(markdown && shortPreview(markdown)) || placeholder || ''}
     </Text>
   );
 
   return (
     <RNHostView key={layout} matchContents={inline ? { vertical: true } : undefined}>
-      <View style={inline ? { width: '100%', height } : styles.fill}>
-        <View pointerEvents={ready ? 'auto' : 'none'} style={[inline ? { width: '100%', height } : styles.fill, !ready && styles.hidden]}>{editor}</View>
+      <View style={inline ? { width: '100%', minHeight: MIN_HEIGHT } : styles.fill}>
+        <View pointerEvents={ready ? 'auto' : 'none'} style={[inline ? { width: '100%', height } : styles.fill, !ready && styles.hidden, inline && !ready && styles.pendingInline]}>{editor}</View>
         {preview}
       </View>
     </RNHostView>
@@ -167,14 +167,14 @@ function DocumentEditor({
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   hidden: { opacity: 0 },
+  pendingInline: { position: 'absolute' },
   preview: {
-    position: 'absolute',
     left: 0,
     right: 0,
     fontSize: 17,
     lineHeight: LINE_HEIGHT,
     color: PlatformColor('secondaryLabel'),
   },
-  previewInline: { top: 2 },
-  previewFullscreen: { top: 12, paddingHorizontal: 16 },
+  previewInline: { paddingVertical: 2 },
+  previewFullscreen: { position: 'absolute', top: 12, paddingHorizontal: 16 },
 });

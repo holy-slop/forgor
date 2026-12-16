@@ -9,8 +9,9 @@ import { AppState } from 'react-native';
 import type { DeckBoardController, DeckCard, DeckLabel, DeckStack } from '../../data/deck';
 import { rowChrome, secondaryText } from '../../ui/theme';
 import { CompletionCircle } from '../tasks/TaskRowControls';
-import { badgeInk, displayColor, dropIndex, dueBoundary, dueChip, preview } from './board';
+import { badgeInk, displayColor, dropIndex, dueBoundary, dueChip } from './board';
 import { CardEntry } from './CardEntry';
+import { shortPreview } from './preview';
 
 export interface Actions {
   controller: DeckBoardController;
@@ -66,7 +67,7 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
   const { controller, accent } = actions;
   const { id, title, labels, commentsCount } = card;
   const done = !!card.done;
-  const description = preview(card.description);
+  const description = shortPreview(card.description);
   const due = useDue(card.duedate, done);
   const toggle = () => controller.setDone(id, !done);
   const mark = done ? 'Mark Not Done' : 'Mark Done';
@@ -79,7 +80,7 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
   const remove = <Button label="Delete" testID={`delete-${id}`} role="destructive" systemImage="trash"
     modifiers={[accessibilityLabel(`Delete ${title}`)]} onPress={() => controller.deleteCard(id)} />;
   const spoken = [title, ...labels.map(l => l.title), due && 'Due ' + due.text,
-    commentsCount > 0 && commentsCount + ' comments', description].filter(Boolean).join(', ');
+    commentsCount > 0 && commentsCount + (commentsCount === 1 ? ' comment' : ' comments'), description].filter(Boolean).join(', ');
   const row = (
     <HStack alignment="top" spacing={10} modifiers={columns ? rowChrome(10) : []}>
       <CompletionCircle uid={`card-${id}`} title={title} completed={done} color={accent} onToggle={toggle} />
@@ -98,7 +99,7 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
               {commentsCount > 0 ? <Text modifiers={[secondaryText]}>{String(commentsCount)}</Text> : null}
             </HStack>
           ) : null}
-          {description ? <Text modifiers={[font({ size: 15 }), secondaryText, lineLimit(columns ? 3 : 12)]}>
+          {description ? <Text modifiers={[font({ size: 15 }), secondaryText, lineLimit(2)]}>
             {description}
           </Text> : null}
         </VStack>

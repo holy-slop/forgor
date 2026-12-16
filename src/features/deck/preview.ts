@@ -95,3 +95,10 @@ export function preview(markdown: string) {
   }
   return result.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
+
+export function shortPreview(markdown: string, limit = 240) {
+  const text = preview(markdown).replace(/\s+/g, ' ');
+  if (text.length <= limit) return text;
+  const boundary = text.lastIndexOf(' ', limit - 1);
+  return boundary < 0 ? '…' : text.slice(0, boundary) + '…';
+}
