@@ -74,6 +74,8 @@ export function useSmartRows(store: AccountStore, source: Section[] | { tree: (k
       store.controllerFor(url).getSnapshot().ui.editingUid === item.task.uid
     );
   });
+  // An ended edit must not revive its old position on the next tap.
+  if (active.length !== pins.length) setPins(active);
   const groups = pinRows(sections, active, (url, uid) => {
     const task = store.task(url, uid);
     const snapshot = sessions.get(url)?.snapshot;
@@ -139,6 +141,11 @@ export function useSmartRows(store: AccountStore, source: Section[] | { tree: (k
       isEditing: uid === ui.editingUid || uid === session.retiring,
       actions: {
         ...actions,
+        acceptDue(id: string, title: string, due: string) {
+          if (!actions.acceptDue?.(id, title, due)) return false;
+          if (!hierarchical) pin(g, item, g.items[g.items.indexOf(item) - 1]?.key ?? '');
+          return true;
+        },
         submitTitle(id: string, title: string) {
           actions.submitTitle(id, title);
           if (title.trim()) position(url, g, item);

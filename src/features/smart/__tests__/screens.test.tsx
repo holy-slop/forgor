@@ -491,3 +491,27 @@ test.each([true, false])('a removed controller requires fresh catalog confirmati
   expect(view.container.queryAll(i => i.type === 'Notice')[0].props.message)
     .toContain(offline ? 'Could not finish' : 'deleted or moved');
 });
+
+test.each(['Today', 'Scheduled'])('%s keeps the same field in place until a dated edit ends', async route => {
+  jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'setImmediate', 'nextTick'] });
+  jest.setSystemTime(new Date(2026, 11, 16, 12));
+  const { screen } = await setup();
+  await screen(route);
+  await press('smart-edit-titles');
+  const uid = 'demo-basil';
+  await press('title-' + uid);
+  const fields = () => view.container.queryAll(i => i.type === 'Field');
+  const original = fields()[0];
+  expect(field().uid).toBe(uid);
+  const title = field().initialTitle;
+  await act(async () => {
+    expect(field().onDue(uid, title, '2026-12-24')).toBe(true);
+  });
+  expect(store.task(b, uid)?.due).toBe('2026-12-24');
+  expect(fields()).toHaveLength(1);
+  expect(fields()[0] === original).toBe(true);
+  expect(field().uid).toBe(uid);
+  await act(async () => field().onBlurTitle(uid, title));
+  expect(fields()).toHaveLength(0);
+  expect(!!find('title-' + uid)).toBe(route === 'Scheduled');
+});
