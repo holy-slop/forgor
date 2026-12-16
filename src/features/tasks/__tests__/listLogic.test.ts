@@ -246,7 +246,7 @@ test('skip numeric amounts even when chrono merges them with another number', ()
   expect(parseDatePhrase('call at 14:30', now, 'en-US')?.due).toBe(
     new Date(2026, 0, 7, 14, 30).toISOString(),
   );
-  expect(parseDatePhrase('call on 3/4', now, 'en-US')?.due).toBe('2026-03-04');
+  expect(parseDatePhrase('call on 3/4', now, 'en-US')?.due).toBeUndefined();
 });
 
 test.each(['watch 24/7 at 9', 'buy 3/4 at 10', 'mix 1/2 at 8', 'watch at 9 24/7'])(
@@ -255,11 +255,35 @@ test.each(['watch 24/7 at 9', 'buy 3/4 at 10', 'mix 1/2 at 8', 'watch at 9 24/7'
     expect(parseDatePhrase(text, now, 'en-US')).toBeUndefined();
   },
 );
-test.each(['14:30', '09:05'])('accept standalone %s', (time) => {
-  expect(parseDatePhrase('call ' + time, now, 'en-US')).toEqual({
-    title: 'call',
-    due: new Date('2026-01-07T' + time).toISOString(),
-  });
+test.each([
+  '24/7 at 9',
+  'watch 24/7',
+  '3/4 plywood',
+  'read John 3:16',
+  'call 14:30',
+  'call 09:05',
+  'tomorrow 14:30',
+  '3.4 at 9',
+  '3-4 at 9',
+])('reject ambiguous %s', (text) => {
+  expect(parseDatePhrase(text, now, 'en-US')).toBeUndefined();
+});
+test('reject the whole localized fraction and time', () => {
+  expect(parseDatePhrase('appeler le 3/4 à 9h', now, 'fr-FR')).toBeUndefined();
+});
+test.each([
+  ['Call mom tomorrow at 5pm', 'en', new Date(2026, 0, 8, 17).toISOString()],
+  ['morgen um 9', 'de', new Date(2026, 0, 8, 9).toISOString()],
+  ['Mar 4 at noon', 'en', new Date(2026, 2, 4, 12).toISOString()],
+  ['in 3 Stunden', 'de', new Date(2026, 0, 7, 11).toISOString()],
+  ['à 14:30', 'fr', new Date(2026, 0, 7, 14, 30).toISOString()],
+  ['14 Uhr', 'de', new Date(2026, 0, 7, 14).toISOString()],
+  ['Mar 4', 'en', '2026-03-04'],
+  ['next Friday', 'en', '2026-01-16'],
+  ['3/4/2027', 'en', '2027-03-04'],
+])('retain %s', (text, locale, due) => expect(parseDatePhrase(text, now, locale)?.due).toBe(due));
+test('reject a bare hour merged into a German date', () => {
+  expect(parseDatePhrase('morgen 9', now, 'de')).toBeUndefined();
 });
 
 test('destination evidence overrides missing and survives cleanup retry', async () => {
