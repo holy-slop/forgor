@@ -184,3 +184,16 @@ describe('TaskListController', () => {
     expect(c.getSnapshot().ui.tasks.hotel.title).toBe('Book B&B');
   });
 });
+
+it('discards unsynced tasks when permissions change', async () => {
+  const { c, store } = await setup();
+  store.failNext = () => true;
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat' });
+  await c.flush();
+  c.setReadOnly(true);
+  await c.flush();
+  expect(store.calls).toEqual(['PUT milk.ics']);
+  expect(c.getSnapshot().ui.tasks.milk.title).toBe('Milk');
+  expect(c.getSnapshot().notice).toMatch(/read-only/);
+  expect(c.getSnapshot().pending).toBe(0);
+});

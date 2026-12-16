@@ -143,3 +143,19 @@ describe('TaskListController: reads are serialized', () => {
     expect(c.getSnapshot().ui.tasks.milk.title).toBe('Milk (web)');
   });
 });
+
+it('does not requeue an in-flight failure or send later edits after losing write access', async () => {
+  const { c, store } = await setup();
+  const put = gate();
+  store.putGate = put.promise;
+  store.failNext = () => true;
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat' });
+  c.dispatch({ type: 'delete', uid: 'eggs' });
+  c.setReadOnly(true);
+  put.open();
+  await c.flush();
+  expect(c.getSnapshot().pending).toBe(0);
+  expect(c.getSnapshot().ui.tasks.eggs.title).toBe('Eggs');
+  expect(c.getSnapshot().ui.tasks.milk.title).toBe('Milk');
+  expect(store.calls).toEqual(['PUT milk.ics']);
+});

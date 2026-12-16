@@ -109,6 +109,7 @@ export class TaskListController {
   private readonly server = new Map<string, ServerEntry>();
   private readonly dirty = new Set<string>();
   private inFlight = 0;
+  private discardedWrite = false;
   private working: Promise<void> | null = null;
   private readonly now: () => Date;
   private readOnly: boolean;
@@ -179,7 +180,18 @@ export class TaskListController {
   setReadOnly(readOnly: boolean): void {
     if (readOnly === this.readOnly) return;
     this.readOnly = readOnly;
-    this.set({ readOnly });
+    if (!readOnly) return this.set({ readOnly });
+
+    const tasks: Record<string, Task> = {};
+    for (const [uid, entry] of this.server) tasks[uid] = entry.task;
+    const pending = this.dirty.size || this.writing || this.snapshot.ui.editingUid;
+    this.dirty.clear();
+    this.discardedWrite = !!this.writing;
+    this.set({
+      readOnly,
+      ui: { ...this.snapshot.ui, tasks, editingUid: undefined },
+      ...(pending ? { error: undefined, notice: 'This list is now read-only. Pending changes were discarded.' } : {}),
+    });
   }
 
   private markWritten(uid: string) {
@@ -404,27 +416,35 @@ export class TaskListController {
       this.dirty.delete(uid);
       this.inFlight++;
       this.writing = uid;
+      this.discardedWrite = false;
       this.set({});
       try {
         await this.reconcile(uid);
       } catch (err) {
+        if (this.discardedWrite) continue;
         this.dirty.add(uid); // retry with the next flush (refresh, next edit)
-        this.writing = undefined;
-        this.inFlight--;
         this.set({ error: errorText(err) });
         this.log(`write failed: ${errorCategory(err)}`);
         this.options.onError?.(err);
         return;
       } finally {
         this.editDuringWrite = undefined;
+        this.writing = undefined;
+        this.inFlight--;
+        // A request sent before revocation may still have committed.
+        if (this.discardedWrite && !this.dirty.has(uid)) {
+          const tasks = { ...this.snapshot.ui.tasks };
+          const saved = this.server.get(uid);
+          if (saved) tasks[uid] = saved.task;
+          else delete tasks[uid];
+          this.set({ ui: { ...this.snapshot.ui, tasks } });
+        } else this.set({});
       }
-      this.writing = undefined;
-      this.inFlight--;
-      this.set({});
     }
   }
 
   private async reconcile(uid: string): Promise<void> {
+    if (this.discardedWrite || this.readOnly) return;
     const local = this.snapshot.ui.tasks[uid];
     const srv = this.server.get(uid);
 
@@ -480,7 +500,8 @@ export class TaskListController {
 
   /** 412: take the server's version (or its absence) and tell the user. */
   private async resolveConflict(uid: string, url: string) {
-    this.applyConflict(uid, await this.store.getTodo(url));
+    const fresh = await this.store.getTodo(url);
+    if (!this.discardedWrite) this.applyConflict(uid, fresh);
   }
 
   private applyConflict(uid: string, fresh: TodoObject | null) {
