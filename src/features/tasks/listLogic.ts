@@ -6,6 +6,7 @@ import {
   deleteTask,
   descendantsOf,
   indentTargets,
+  isAllDay,
   reparent,
   dueDate,
   effectiveParent,
@@ -17,6 +18,7 @@ import {
   type VisibleRow,
 } from '../../model';
 import { addTag, applyDraft, draftFromTask } from './details/draft';
+import { setDay } from './details/dueLogic';
 
 export type Sort = ListPrefs['sort'];
 function compare(sort: Sort, a: Task, b: Task) {
@@ -175,7 +177,7 @@ export function bulkEdit(tasks: TaskMap, ids: string[], action: Bulk, now: Date)
       const draft = draftFromTask(t);
       if ('tags' in action) for (const tag of action.tags) draft.tags = addTag(draft.tags, tag, true);
       else if (action.due || (action.due === null && t.due)) {
-        draft.due = action.due ?? undefined;
+        draft.due = action.due && isAllDay(action.due) ? setDay(t.due, action.due) : action.due ?? undefined;
         if (!draft.due) draft.recurrence = undefined;
       }
       tasks = applyDraft(tasks, id, draft, iso);

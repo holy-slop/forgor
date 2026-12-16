@@ -302,3 +302,26 @@ test('destination evidence overrides missing and survives cleanup retry', async 
   const expected = new Set(['a', 'c', 'd']);
   expect(cleanup.mock.calls.map(([uids]) => new Set(uids))).toEqual([expected, expected]);
 });
+
+test('bulk day edits preserve individual local times until a common time is chosen', () => {
+  const at = (day: number, hour: number) => new Date(2026, 0, day, hour, 15).toISOString();
+  const map = { a: task('a', { due: at(1, 17) }), b: task('b', { due: at(2, 9) }), c: task('c') };
+  const ids = Object.keys(map);
+  const moved = bulkEdit(map, ids, { due: '2026-01-11' }, now);
+  expect(Object.values(moved).map(t => t.due)).toEqual([at(11, 17), at(11, 9), '2026-01-11']);
+  const timed = bulkEdit(map, ids, { due: at(11, 12) }, now);
+  expect(Object.values(timed).map(t => t.due)).toEqual(ids.map(() => at(11, 12)));
+});
+
+test('completed ancestors provide context for open descendants and respect collapse', () => {
+  const map = {
+    a: task('a', { completed: true }),
+    b: task('b', { completed: true, parentUid: 'a' }),
+    c: task('c', { parentUid: 'b' }),
+    d: task('d', { completed: true, parentUid: 'a' }),
+  };
+  const visible = (...ids: string[]) => groupsFor(map, { collapsed: new Set(ids), showCompleted: false },
+    'manual', [], {})[0].rows.map(r => r.uid);
+  expect(visible()).toEqual(['a', 'b', 'c']);
+  expect(visible('b')).toEqual(['a', 'b']);
+});

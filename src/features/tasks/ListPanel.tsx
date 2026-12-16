@@ -11,7 +11,7 @@ import {
 import { useRef, useState, useSyncExternalStore } from 'react';
 import type { Section } from '../../data/local';
 import type { TaskListController } from '../../data/taskListController';
-import { tagIndex } from '../../model';
+import { isAllDay, tagIndex } from '../../model';
 import { HomeEditor } from '../home/Editor';
 import { saveList } from '../home/operations';
 import type { HomeServices } from '../home/useHome';
@@ -241,7 +241,10 @@ export function ListPanel({
                 />
               ) : null}
               {panel.kind === 'date' ? (
-                <DueDatePicker value={due ?? undefined} onChange={setDue} accent={accent} />
+                <>
+                  {due && isAllDay(due) ? <Text>Leave Time off to keep individual reminder times.</Text> : null}
+                  <DueDatePicker value={due ?? undefined} onChange={setDue} accent={accent} />
+                </>
               ) : null}
               {panel.kind === 'move' && !batch ? (
                 <ListPicker lists={account.lists} value={list} onChange={setList} accent={accent} />
