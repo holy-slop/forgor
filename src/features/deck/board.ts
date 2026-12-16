@@ -1,3 +1,4 @@
+import type { DeckBoardController, DeckCard } from '../../data/deck';
 import { normalizeColor } from '../../data/deck/dates';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
 import { dueDate, isAllDay, isOverdue } from '../../model/due';
@@ -21,18 +22,7 @@ export function badgeInk(raw: string) {
   return (luminance + 0.05) ** 2 > 0.0525 ? 'black' : 'white';
 }
 
-/** Lightweight preview only. Never write this back into a card. */
-export function preview(markdown: string) {
-  return markdown
-    .replace(/^ {0,3}(?:```|~~~).*\n?/gm, '')
-    .replace(/^ *(?:> *)*(?:#{1,6} |(?:[-*+]|\d+[.)]) +(?:\[[ xX]\] +)?)?/gm, '')
-    .replace(/!?\[([^\]\n]*)\]\([^\n)]*\)/g, '$1')
-    .replace(/<\/?[a-z][^>\n]*>/gi, '')
-    .replace(/(`+|\*{1,3}|~~)([^\n]+?)\1/g, '$2')
-    .replace(/\b(_{1,2})([^\n]+?)\1\b/g, '$2')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
+export { preview } from './preview';
 
 export function dueChip(due: string, done: boolean, now: Date, locale?: string) {
   const date = dueDate(due);
@@ -55,4 +45,57 @@ export async function saveSelection(meta: LocalMeta, board: number, view: BoardP
 export function dropIndex(from: number, gap: number) {
   const to = gap > from ? gap - 1 : gap;
   return from === to ? undefined : to;
+}
+
+export function dueBoundary(due: string) {
+  const date = dueDate(due);
+  if (isAllDay(due)) date.setDate(date.getDate() + 1);
+  return date.getTime();
+}
+
+export function insertCard(controller: DeckBoardController, stack: number, index: number, title: string) {
+  const move = index < controller.cardsOf(stack).length;
+  const id = controller.createCard(stack, title);
+  if (move) controller.moveCard(id, stack, index);
+  return id;
+}
+
+// The controller outlives the screen. A newer selection supersedes any unresolved create.
+const pending = new WeakMap<DeckBoardController, BoardPrefs>();
+
+export async function loadSelection(meta: LocalMeta, controller: DeckBoardController) {
+  return pending.get(controller) ?? meta.getBoardPrefs(controller.boardId);
+}
+
+export async function rememberSelection(meta: LocalMeta, controller: DeckBoardController,
+  view: BoardPrefs['view'], currentStackId?: number) {
+  const prefs = { view, currentStackId };
+  pending.set(controller, prefs);
+  try {
+    if (currentStackId !== undefined && currentStackId < 0) {
+      await controller.flush();
+      if (pending.get(controller) !== prefs) return;
+      currentStackId = controller.resolveId(currentStackId);
+    }
+    await saveSelection(meta, controller.boardId, view, currentStackId);
+  } finally {
+    if (pending.get(controller) === prefs) pending.delete(controller);
+  }
+}
+
+export interface Field { uid: string; card?: number; index: number; initial: string }
+
+export function entryRows(controller: DeckBoardController, cards: DeckCard[], retiring: Field | undefined, field: Field) {
+  const rows: (DeckCard | Field)[] = [...cards];
+  for (const editor of [retiring, field]) {
+    if (!editor) continue;
+    if (editor.card === undefined) rows.splice(editor.index, 0, editor);
+    else {
+      const id = controller.resolveId(editor.card);
+      const index = rows.findIndex(row => 'id' in row && row.id === id);
+      if (index >= 0) rows[index] = editor;
+    }
+  }
+
+  return rows;
 }

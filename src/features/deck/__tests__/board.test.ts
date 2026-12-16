@@ -1,7 +1,10 @@
 import { DeckBoardController } from '../../../data/deck';
 import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
-import { badgeInk, preview, dueChip, boardSelection, saveSelection, dropIndex } from '../board';
+import {
+  badgeInk, boardSelection, dropIndex, dueBoundary, dueChip, entryRows, insertCard,
+  loadSelection, preview, rememberSelection, saveSelection,
+} from '../board';
 
 test('black or white by relative luminance, with Deck and picker colours', () => {
   expect(badgeInk('00FF00')).toBe('black');
@@ -61,4 +64,76 @@ test('demo column and draft can be created together, then reopened after a move'
   expect(reopened.getSnapshot().stacks[0].id).toBe(id);
   expect(await meta.getBoardPrefs(board.id)).toEqual({ view: 'columns', currentStackId: id });
   expect(reopened.cardsOf(id)[0].title).toBe('second');
+});
+
+test.each([
+  ['[read][ref] [read][] [ref]\n\n[ref]: link\n[read]: other', 'read read ref'],
+  ['| Name | Qty |\n| :--- | ---: |\n| **tea** | 2 |', 'Name Qty\ntea 2'],
+  ['[title](a(b(c)d)e).', 'title.'],
+  ['![caption](path(foo))', 'caption'],
+  ['`**abc**`\n~~~md\n# code\n~~~', '**abc**\n# code'],
+  ['_one_ **two** ~~three~~', 'one two three'],
+  ['## Plan ##', 'Plan'],
+  ['- [ ] tea\n* [X] cake', 'tea\ncake'],
+])('preview %s', (input, plain) => expect(preview(input)).toBe(plain));
+
+test('pending selection survives leaving and resolves without a mounted screen', async () => {
+  const api = createDemoDeckStore();
+  const [board] = await api.listBoards();
+  const ctl = new DeckBoardController(api, board);
+  const meta = new LocalMeta(new MemoryKeyValueStore());
+  await ctl.refresh();
+  const temp = ctl.createStack('Review');
+  const saved = rememberSelection(meta, ctl, 'columns', temp);
+  expect((await loadSelection(meta, ctl))?.currentStackId).toBe(temp);
+  await saved;
+  expect(await meta.getBoardPrefs(board.id)).toEqual({ view: 'columns', currentStackId: ctl.resolveId(temp) });
+});
+
+test('insert at the edited row gap even through temporary IDs', async () => {
+  const api = createDemoDeckStore();
+  const [board] = await api.listBoards();
+  const ctl = new DeckBoardController(api, board);
+  await ctl.refresh();
+  const stack = ctl.getSnapshot().stacks[0];
+  const first = insertCard(ctl, stack.id, 1, 'first');
+  insertCard(ctl, stack.id, 2, 'second');
+  expect(ctl.cardsOf(stack.id)[1].id).toBe(first);
+  await ctl.flush();
+  await ctl.refresh();
+  expect(ctl.cardsOf(stack.id).slice(1, 3).map(c => c.title)).toEqual(['first', 'second']);
+});
+
+test('due boundaries use next local midnight or exact instant', () => {
+  expect(dueBoundary('2026-07-04')).toBe(new Date(2026,6,5).getTime());
+  expect(dueBoundary('2026-07-04T12:00:00Z')).toBe(Date.UTC(2026,6,4,12));
+});
+
+test('retiring draft keeps its key through create and focus transfer in either direction', async () => {
+  const api = createDemoDeckStore();
+  const ctl = new DeckBoardController(api, (await api.listBoards())[0]);
+  await ctl.refresh();
+  const stack = ctl.getSnapshot().stacks[0];
+  const id = insertCard(ctl, stack.id, 1, 'draft');
+  const previous = { uid: 'old', index: 1, card: id, initial: '' };
+  const blank = { uid: 'new', index: 2, initial: '' };
+  const rows = () => entryRows(ctl, ctl.cardsOf(stack.id), previous, blank);
+  expect(rows().slice(1, 3)).toEqual([previous, blank]);
+  await ctl.flush();
+  expect(rows().slice(1, 3)).toEqual([previous, blank]);
+  const back = entryRows(ctl, ctl.cardsOf(stack.id), blank, previous);
+  expect(back.slice(1, 3)).toEqual([previous, blank]);
+  expect(back.length).toBe(stack.cards.length + 2);
+});
+
+test('a later selection wins over pending creation', async () => {
+  const api = createDemoDeckStore();
+  const ctl = new DeckBoardController(api, (await api.listBoards())[0]);
+  await ctl.refresh();
+  const meta = new LocalMeta(new MemoryKeyValueStore());
+  const first = ctl.getSnapshot().stacks[0].id;
+  const saving = rememberSelection(meta, ctl, 'columns', ctl.createStack('Review'));
+  await rememberSelection(meta, ctl, 'list', first);
+  await saving;
+  expect(await loadSelection(meta, ctl)).toEqual({ view: 'list', currentStackId: first });
 });
