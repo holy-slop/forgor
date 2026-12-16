@@ -111,7 +111,7 @@ export function useSmartRows(store: AccountStore, source: Section[] | { tree: (k
   function makePin(section: Section, item: TaskItem, after?: string): Pin {
     const index = groups.findIndex(group => group.id === section.id);
     return {
-      sectionIndex: index < 0 ? undefined : index,
+      precedingSections: index < 0 ? undefined : new Set(groups.slice(0, index).map(group => group.id)),
       section: { id: section.id, title: section.title, day: section.day, listUrl: section.listUrl },
       item,
       after,

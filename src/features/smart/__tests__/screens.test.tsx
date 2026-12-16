@@ -536,7 +536,7 @@ async function editDatedRow(route: string, day: string) {
 }
 
 const dayHeaders = () => view.container.queryAll(i => i.type === 'Text')
-  .map(i => i.children.join('')).filter(s => ['Overdue', 'Today', 'All-Day', 'Tomorrow'].includes(s));
+  .map(i => i.children.join('')).filter(s => ['Overdue', 'Today', 'All-Day', 'Tomorrow', 'Morning'].includes(s));
 
 test.each(['Today', 'Scheduled'])('%s keeps the last overdue field above today', async route => {
   const uid = await editDatedRow(route, '2026-12-15');
@@ -546,6 +546,25 @@ test.each(['Today', 'Scheduled'])('%s keeps the last overdue field above today',
   await act(async () => { field().onDue(uid, field().initialTitle, '2026-12-24'); });
   expect(dayHeaders()).toEqual(headers);
   expect(view.container.queryAll(i => i.type === 'Field')[0]).toBe(original);
+});
+
+test.each([
+  ['Today', new Date(2026, 11, 16, 9).toISOString(), ['All-Day', 'Morning']],
+  ['Scheduled', '2026-12-17', ['Today', 'Tomorrow']],
+] as const)('%s keeps the last field in its section when yesterday creates Overdue', async (route, due, headers) => {
+  const uid = await editDatedRow(route, due);
+  const title = field().initialTitle;
+  const original = view.container.queryAll(i => i.type === 'Field')[0];
+  expect(dayHeaders()).toEqual(headers);
+  await act(async () => { expect(field().onDue(uid, title, '2026-12-15')).toBe(true); });
+  expect(store.task(b, uid)?.due).toBe('2026-12-15');
+  expect(dayHeaders()).toEqual(headers);
+  const fields = view.container.queryAll(i => i.type === 'Field');
+  expect(fields).toHaveLength(1);
+  expect(fields[0]).toBe(original);
+  expect(field().uid).toBe(uid);
+  await act(async () => field().onBlurTitle(uid, title));
+  expect(dayHeaders()).toEqual(['Overdue', headers[0]]);
 });
 
 test('Scheduled Backspace reopens a moved reminder in its current section', async () => {
