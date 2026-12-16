@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import type { TaskListController } from '../../data/taskListController';
@@ -50,7 +50,8 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
   const focused = useRef<{ uid: string; field?: NativeField } | undefined>(undefined);
   const [fieldVersion, setFieldVersion] = useState(0);
   const removingRef = useRef<string | undefined>(undefined);
-  const { draftUid, editingUid } = controller.getSnapshot().ui;
+  const { reserved, ui: { draftUid, editingUid } } = controller.getSnapshot();
+  const interrupted = useRef<string | undefined>(undefined);
 
   // A blank native read (including during detach) cannot veto a known draft title.
   const knownTitle = useMemo(() => (uid: string, value?: string) => {
@@ -66,6 +67,30 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
       dispatch({ type: 'rename', uid, title });
     }
   }, [controller, dispatch]);
+
+  // A reservation unmounts the fields. Retire now so only the destination
+  // remounts with autofocus, and save any late outgoing text once writes resume.
+  useLayoutEffect(() => {
+    if (reserved) {
+      if (retiringUid) {
+        interrupted.current = retiringUid;
+        removingRef.current = undefined;
+        setRetiring(undefined);
+      }
+      return;
+    }
+    const uid = interrupted.current;
+    if (!uid) return;
+    interrupted.current = undefined;
+    if (uid === editingUid) return;
+    const title = knownTitle(uid);
+    if (uid === draftUid) {
+      if (dispatch({ type: 'blurEdit', uid, title })) drafts.delete(uid);
+    } else {
+      reconcile(uid, title);
+      drafts.delete(uid);
+    }
+  }, [reserved, retiringUid, draftUid, editingUid, reconcile, knownTitle, drafts, dispatch]);
 
   // Promote before changing editors. Rename keeps the field mounted for handoff.
   const commitDraft = useMemo(() => () => {
@@ -110,7 +135,7 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
     const field = fields.get(draftUid);
     const id = setTimeout(() => {
       const ui = controller.getSnapshot().ui;
-      if (ui.draftUid !== draftUid || suspended.current) return;
+      if (ui.draftUid !== draftUid || suspended.current || controller.getSnapshot().reserved) return;
       if (fields.get(draftUid) !== field) return;
       const active = focused.current;
       if (ui.editingUid === draftUid && active?.uid === draftUid && active.field === field) return;
@@ -159,8 +184,9 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
           return;
         }
         const ui = controller.getSnapshot().ui;
-        if (previous && uid !== ui.editingUid && uid !== ui.draftUid && !blocked()) {
-          reconcile(uid, previous.current?.());
+        if (previous && uid !== ui.editingUid && uid !== ui.draftUid) {
+          if (!blocked()) reconcile(uid, previous.current?.());
+          else if (controller.getSnapshot().reserved) drafts.set(uid, knownTitle(uid));
         }
         if (focused.current?.uid === uid) focused.current = undefined;
         if (controller.getSnapshot().ui.draftUid === uid) {

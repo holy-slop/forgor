@@ -473,3 +473,29 @@ test('the editor suggestion action applies the proposed all-day due exactly', as
   expect(controller.getSnapshot().ui.tasks.a).toMatchObject({ title: 'Pay bill', due: '2026-01-12' });
   await act(async () => root.unmount());
 });
+
+test('a reservation during Return remounts only the destination editor', async () => {
+  jest.useFakeTimers();
+  try {
+    const { get, controller, root, release } = await setup();
+    release();
+    const actions = get('Row').actions;
+    await act(async () => actions.startEditing('a'));
+    await act(async () => actions.submitTitle('a', 'Saved'));
+    const destination = controller.getSnapshot().ui.editingUid!;
+    const editors = () => root.container.queryAll(i => i.type === 'Row' && i.props.isEditing)
+      .map(i => i.props.row.uid);
+    expect(editors()).toHaveLength(2);
+    actions.drafts.set('a', 'Saved final');
+    const lease = await act(async () => controller.reserve());
+    await act(async () => { jest.advanceTimersByTime(801); });
+    await act(async () => lease.end());
+    expect(editors()).toEqual([destination]);
+    await act(async () => { jest.advanceTimersByTime(2000); });
+    expect(editors()).toEqual([destination]);
+    expect(controller.getSnapshot().ui.tasks.a.title).toBe('Saved final');
+    await act(async () => root.unmount());
+  } finally {
+    jest.useRealTimers();
+  }
+});
