@@ -337,6 +337,58 @@ it.each(['label', 'move'])('keeps conflict evidence through a %s readback', asyn
   expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
 });
 
+it('warns when a second client adds another label behind a local assignment', async () => {
+  const { ctl, deck, server, boardId, todo, a, labels } = await setup();
+  const other = new MemoryDeckStore(server);
+  const assign = deck.assignLabel.bind(deck);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  jest.spyOn(deck, 'assignLabel').mockImplementationOnce(async (ref, id) => {
+    await held;
+    return assign(ref, id);
+  });
+  ctl.assignLabel(a, labels[0].id);
+  await Promise.resolve();
+  ctl.updateCard(a, { description: 'mine' });
+  await other.assignLabel({ boardId, stackId: todo, cardId: a }, labels[1].id);
+  await ctl.refresh();
+  release();
+  await ctl.flush();
+  expect(server.card(a)?.description).toBe('mine');
+  expect(server.card(a)?.labelIds).toEqual(expect.arrayContaining([labels[0].id, labels[1].id]));
+  expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
+});
+
+it.each(['into', 'out of'])('accepts completion when moving %s a done column', async direction => {
+  const { ctl, server, boardId, todo, a } = await setup();
+  const done = server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
+  const entering = direction === 'into';
+  const id = entering ? a : server.addCard(done, { title: 'finished', order: 0, done: NOW.toISOString() });
+  await ctl.refresh();
+  server.hold({ method: 'PUT' });
+  ctl.moveCard(id, entering ? done : todo, 0);
+  await Promise.resolve();
+  ctl.updateCard(id, { description: 'mine' });
+  server.release();
+  await ctl.flush();
+  expect(server.card(id)).toMatchObject({ description: 'mine', done: entering ? expect.any(String) : null });
+  expect(ctl.getSnapshot().notice).toBeUndefined();
+});
+
+it('still warns about remote completion on another card renumbered by a move', async () => {
+  const { ctl, server, boardId, todo, b } = await setup();
+  const done = server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
+  const id = server.addCard(done, { title: 'finished', order: 0, done: NOW.toISOString() });
+  await ctl.refresh();
+  server.hold({ method: 'PUT' });
+  ctl.moveCard(id, todo, 0);
+  ctl.updateCard(b, { description: 'mine' });
+  server.tamper(b, { done: NOW.toISOString() });
+  server.release();
+  await ctl.flush();
+  expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
+});
+
 it('ignores a refresh that finishes after a newer refresh', async () => {
   const { ctl, deck, server, boardId, a } = await setup();
   const old = await deck.listStacks(boardId);

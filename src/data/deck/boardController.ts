@@ -54,8 +54,8 @@ type Commit = (state: BoardState) => BoardState;
 
 interface Op {
   writesCard?: number;
-  labelsCard?: number;
-  renumbersStack?: number;
+  labelChange?: { cardId: number; apply: (card: DeckCard, board: DeckBoard) => DeckCard };
+  move?: { cardId: number; stackId: number };
   conflict?: boolean;
   base?: DeckCard;
   /** For the failure notice, e.g. `save "Title"`. */
@@ -324,10 +324,20 @@ export class DeckBoardController {
         continue;
       }
       const base = pending.base;
-      if (op.labelsCard !== undefined && this.resolveId(op.labelsCard) === id) {
-        pending.base = { ...base, labels: saved.labels };
-      } else if (op.renumbersStack !== undefined && this.resolveId(op.renumbersStack) === saved.stackId) {
+      if (op.labelChange && this.resolveId(op.labelChange.cardId) === id) {
+        pending.base = { ...op.labelChange.apply(base, this.confirmed.board) };
+      } else if (op.move && this.resolveId(op.move.stackId) === saved.stackId) {
         pending.base = { ...base, stackId: saved.stackId, order: saved.order };
+        // Deck changes completion only for the card crossing columns.
+        if (this.resolveId(op.move.cardId) === id && base.stackId !== saved.stackId) {
+          const stacks = this.confirmed.stacks;
+          if (stacks.find(s => s.id === saved.stackId)?.isDoneColumn) {
+            if (saved.done === null) pending.conflict = true;
+            else pending.base.done = saved.done;
+          } else if (stacks.find(s => s.id === base.stackId)?.isDoneColumn) {
+            pending.base.done = null;
+          }
+        }
       } else {
         continue;
       }
@@ -464,7 +474,7 @@ export class DeckBoardController {
     const card = this.card(cardId);
     if (!card) return;
     this.enqueue({
-      renumbersStack: stackId,
+      move: { cardId, stackId },
       what: `move "${card.title}"`,
       apply: (s) => moveCardState(s, this.resolveId(cardId), this.resolveId(stackId), index),
       run: async () => {
@@ -601,18 +611,17 @@ export class DeckBoardController {
   }
 
   private enqueueLabel(card: DeckCard, cardId: number, labelId: number, assign: boolean) {
+    const applyLabel = (c: DeckCard, board: DeckBoard) => {
+      const lid = this.resolveId(labelId);
+      const label = board.labels.find((l) => l.id === lid);
+      const has = c.labels.some((l) => l.id === lid);
+      if (assign) return has || !label ? c : { ...c, labels: [...c.labels, label] };
+      return has ? { ...c, labels: c.labels.filter((l) => l.id !== lid) } : c;
+    };
     this.enqueue({
-      labelsCard: cardId,
+      labelChange: { cardId, apply: applyLabel },
       what: `change the labels of "${card.title}"`,
-      apply: (s) => {
-        const lid = this.resolveId(labelId);
-        const label = s.board.labels.find((l) => l.id === lid);
-        return withCard(s, this.resolveId(cardId), (c) => {
-          const has = c.labels.some((l) => l.id === lid);
-          if (assign) return has || !label ? c : { ...c, labels: [...c.labels, label] };
-          return has ? { ...c, labels: c.labels.filter((l) => l.id !== lid) } : c;
-        });
-      },
+      apply: (s) => withCard(s, this.resolveId(cardId), (c) => applyLabel(c, s.board)),
       run: async () => {
         const ref = this.ref(cardId);
         const lid = this.realId(labelId);
