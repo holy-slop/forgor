@@ -258,3 +258,96 @@ it('counts one move across MOVE and placement PUT, retrying only the failed step
     runtime.dispose();
   }
 });
+
+it('resumes verification against the pre-POST baseline after a lost reply and expiry', async () => {
+  const { runtime, request, boardWorker, card } = await setupBoard();
+  const ok = (data: unknown) => new Response(JSON.stringify({ ocs: { data } }));
+  const old = { id: 8, message: 'Hello', actorId: 'user' };
+  request.mockResolvedValueOnce(ok([old])).mockResolvedValueOnce(ok({ id: 'user' }))
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(ok([old, { ...old, id: 9 }]));
+  const saved = boardWorker.writeComment(card.id, { kind: 'add', message: 'Hello' });
+  await tick();
+  expect(runtime.resume(renewed)).toBe(true);
+  expect(await saved).toBe(false);
+  expect(request.mock.calls.filter(([, i]) => i?.method === 'POST')).toHaveLength(1);
+  expect(boardWorker.getSnapshot().notice).toContain('may already be posted');
+});
+
+it('reloads an open board once after expiry', async () => {
+  const { runtime, request, boardWorker } = await setupBoard();
+  request.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const read = expect(boardWorker.refresh()).resolves.toBeUndefined();
+  await tick();
+  expect(runtime.resume(renewed)).toBe(true);
+  await read;
+  expect(request).toHaveBeenCalledTimes(4);
+  expect(boardWorker.getSnapshot().error).toBeUndefined();
+});
+
+it('reloads an open list once and preserves the active draft', async () => {
+  const { runtime, request, controller } = setup();
+  controller.dispatch({ type: 'addAtEnd' });
+  const draft = controller.getSnapshot().ui.editingUid;
+  request.mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(new Response('<d:multistatus xmlns:d="DAV:"/>', { status: 207, headers: { 'Content-Type': 'application/xml' } }));
+  const read = expect(controller.refresh()).resolves.toEqual(expect.any(Boolean));
+  await tick();
+  expect(runtime.resume(renewed)).toBe(true);
+  await read;
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(controller.getSnapshot()).toMatchObject({ loadedOnce: true, ui: { editingUid: draft } });
+  expect(controller.getSnapshot().error).toBeUndefined();
+});
+
+it('counts placement once when an unrelated dirty target edit drains first', async () => {
+  const { runtime, request } = setup();
+  const destination = account.server + '/other/';
+  const listing = jest.spyOn(CalDavTodoStore.prototype, 'listTodos').mockImplementation(async list => {
+    const uid = list === url ? 'moving' : 'existing';
+    const ics = createTodoIcs({ uid, title: uid, sortOrder: 1, tags: [], completed: false }, new Date());
+    return [{ url: list + uid + '.ics', etag: '"old"', ics }];
+  });
+  try {
+    const target = runtime.store.controllerFor(destination);
+    await target.refresh();
+    request.mockRejectedValueOnce(new TypeError('Network request failed'))
+      .mockRejectedValueOnce(new TypeError('Network request failed'))
+      .mockResolvedValueOnce(new Response(null, { status: 201 }))
+      .mockResolvedValueOnce(new Response(null, { headers: { etag: '"saved"' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }));
+    target.dispatch({ type: 'rename', uid: 'existing', title: 'Edited' });
+    await target.flush();
+    const result = runtime.store.moveTask(url, 'moving', destination);
+    await tick();
+    expect(request.mock.calls.map(([, i]) => i?.method)).toEqual(['PUT', 'PUT', 'MOVE', 'PUT', 'PUT']);
+    expect(target.getSnapshot().pending).toBe(1);
+    expect(runtime.pendingCount()).toBe(1);
+    expect(runtime.resume(renewed)).toBe(true);
+    expect((await result).placement).toBe('done');
+  } finally {
+    listing.mockRestore();
+    runtime.dispose();
+  }
+});
+
+it('resumes the user lookup when the smart due feed falls back to assigned cards', async () => {
+  const { runtime, request } = setup();
+  const data = (body: unknown) => new Response(JSON.stringify(body));
+  request.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(data([{ id: 1, title: 'Board', labels: [] }]))
+    .mockResolvedValueOnce(data([{ id: 2, cards: [{
+      id: 3, title: 'Assigned', stackId: 2, duedate: '2026-01-02T10:00:00Z',
+      assignedUsers: [{ participant: { uid: 'user' } }],
+    }] }]))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(data({ ocs: { data: { id: 'user' } } }));
+  const read = runtime.store.refreshDueItems();
+  await tick();
+  expect(runtime.resume(renewed)).toBe(true);
+  await read;
+  expect(runtime.store.getSnapshot().dueItems).toEqual([expect.objectContaining({ cardId: 3 })]);
+  expect(runtime.store.getSnapshot().dueItemsError).toBeUndefined();
+  expect(request).toHaveBeenCalledTimes(5);
+});

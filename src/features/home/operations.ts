@@ -13,27 +13,28 @@ export function resolveIcons(meta: LocalMeta, lists: readonly TaskListInfo[]) {
 }
 
 export interface ListProgress {
-  created?: { url: string; displayName: string; color: string };
+  localIcon?: string;
+  confirmed?: { url: string; displayName: string; color: string };
 }
 
 export async function saveList({ meta, lists, registerList }: Services,
   { name, color, icon }: Omit<Draft, 'listUrls'>, url?: string, progress: ListProgress = {}) {
   const input = { displayName: name, color };
-  if (url) await lists.updateList(url, input);
-  else if (progress.created) {
-    const created = progress.created;
-    url = created.url;
-    // Only send name or color again if the user edited them after the failure.
-    if (created.displayName !== name || created.color !== color) {
-      await lists.updateList(url, input);
-      progress.created = { url, ...input };
-    }
-  } else {
+  const confirmed = progress.confirmed;
+  url ??= confirmed?.url;
+  if (!url) {
     url = (await lists.createList(input)).url;
-    progress.created = { url, ...input };
+    progress.confirmed = { url, ...input };
     registerList?.(url);
+  } else if (confirmed?.url !== url || confirmed.displayName !== name || confirmed.color !== color) {
+    // A retry of the icon step must not overwrite newer server metadata.
+    await lists.updateList(url, input);
+    progress.confirmed = { url, ...input };
   }
-  await meta.setIcon(url, icon);
+  if (progress.localIcon !== icon) {
+    await meta.setIcon(url, icon);
+    progress.localIcon = icon;
+  }
   // Some servers reject custom DAV properties. Keep this patch independent.
   await lists.updateList(url, { icon }).catch(error => { if (error instanceof AuthError) throw error; });
   return url;

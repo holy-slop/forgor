@@ -1,4 +1,5 @@
 import type { NextcloudAccount } from '../account';
+import { runInSession } from '../session';
 import { AuthError, OfflineError, HttpError } from '../errors';
 import { normalizeColor, toDeckDate } from './dates';
 import {
@@ -264,7 +265,9 @@ export class DeckClient implements DeckApi {
 
   /** The signed-in user's id (to mark own comments); undefined when it cannot be read. */
   private currentUserId(): Promise<string | undefined> {
-    this.userId ??= this.send({ api: 'ocs', method: 'GET', path: '/cloud/user' }).then(
+    // This lookup also follows successful comment writes. Resume only the lookup.
+    this.userId ??= runInSession(this.session, () =>
+      this.send({ api: 'ocs', method: 'GET', path: '/cloud/user' })).then(
       (data) => {
         const id = (data as { id?: unknown } | null)?.id;
         if (typeof id === 'string' && id.trim()) return id;

@@ -1,4 +1,4 @@
-import { runWrite, type WriteSession } from './session';
+import { runInSession, type WriteSession } from './session';
 import { compareSiblings, descendantsOf, flattenVisible, type Action, type ListTask, type Task, type TaskMap } from '../model';
 import type { ListCollections, TaskListInfo, TodoObject, TodoStore } from './caldav';
 import type { DueItem, DueItemsSource } from './dueItems';
@@ -120,18 +120,18 @@ export class AccountStore {
   private offlineFailures = 0;
   private homePending = 0;
   private movePending = 0;
-  private placing?: { controller: TaskListController; before: number };
+  private placing?: { controller: TaskListController; uid: string };
 
   pendingCount() {
     const placement = this.placing;
-    const placementWrites = placement ? Math.max(0, placement.controller.getSnapshot().pending - placement.before) : 0;
+    const placementWrites = placement?.controller.hasPendingWrite(placement.uid) ? 1 : 0;
     return this.snapshot.pending + this.homePending + this.movePending - placementWrites;
   }
 
   async homeWrite(write: () => Promise<void>) {
     this.homePending++;
     try {
-      await runWrite(this.options.session, write);
+      await runInSession(this.options.session, write);
     } finally {
       this.homePending--;
     }
@@ -311,7 +311,7 @@ export class AccountStore {
 
   private async listLists(): Promise<TaskListInfo[] | null> {
     try {
-      return await this.options.lists.listTaskLists();
+      return await runInSession(this.options.session, () => this.options.lists.listTaskLists());
     } catch (err) {
       this.log(`listing lists failed: ${errorCategory(err)}`);
       this.set({ error: this.noteError(err) });
@@ -324,7 +324,7 @@ export class AccountStore {
     const source = this.options.dueItems;
     if (!source) return;
     try {
-      const dueItems = await source.listDueItems();
+      const dueItems = await runInSession(this.options.session, () => source.listDueItems());
       this.set({ dueItems, dueItemsError: undefined });
     } catch (err) {
       this.log(`due items failed: ${errorCategory(err)}`);
@@ -490,7 +490,7 @@ export class AccountStore {
     for (const u of toMove) {
       const entry = src.serverEntry(u)!;
       try {
-        const res = await runWrite(this.options.session, () => this.options.todos.moveTodo(entry, toListUrl));
+        const res = await runInSession(this.options.session, () => this.options.todos.moveTodo(entry, toListUrl));
         if (u === uid) rootUrl = res.url;
         confirmed.push(u);
         arrived.push({ url: res.url, etag: res.etag ?? '', ics: entry.ics });
@@ -506,7 +506,7 @@ export class AccountStore {
       if (obj.etag) adopted.push(obj);
       else if (!failure) {
         try {
-          const fetched = await runWrite(this.options.session, () => this.options.todos.getTodo(obj.url));
+          const fetched = await runInSession(this.options.session, () => this.options.todos.getTodo(obj.url));
           if (!fetched) throw new ConflictError();
           adopted.push(fetched);
         } catch (error) {
@@ -542,11 +542,11 @@ export class AccountStore {
     let placement: MoveResult['placement'] = unverified ? 'unverified' : rootArrived ? 'pending' : 'none';
     if (rootArrived && moved.length === toMove.length && matchesTransfer() && !target.entry.reread) {
       target.entry.lastError = undefined;
-      const before = dst.getSnapshot().pending;
-      const placed = target.lease.placeAtEnd(uid);
+      let placed;
       // Placement is the last step of this move, already counted in the dirty queue.
-      this.placing = { controller: dst, before };
+      this.placing = { controller: dst, uid };
       try {
+        placed = target.lease.placeAtEnd(uid);
         await target.lease.flush();
       } finally {
         this.placing = undefined;
@@ -600,7 +600,7 @@ export class AccountStore {
    * next move (and by the next refresh). Returns the failures.
    */
   private async readAgain(lists: readonly Held[]): Promise<unknown[]> {
-    const results = await Promise.allSettled(lists.map((h) => runWrite(this.options.session, () => h.lease.refresh())));
+    const results = await Promise.allSettled(lists.map((h) => runInSession(this.options.session, () => h.lease.refresh())));
     const failures: unknown[] = [];
     results.forEach((r, i) => {
       const entry = lists[i].entry;

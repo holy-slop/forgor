@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import type { AccountStore } from '../../data/accountStore';
 import type { ListCollections, TaskListInfo } from '../../data/caldav';
 import type { DeckApi, DeckBoard } from '../../data/deck';
+import { runInSession } from '../../data/session';
 import { errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
 import { buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
@@ -49,7 +50,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
         const resolved = await resolveIcons(meta, store.getSnapshot().lists);
         setIcons(new Map(resolved.map(l => [l.url, l.icon])));
       }),
-      deck.listBoards().then(setBoards),
+      runInSession(deck.session, () => deck.listBoards()).then(setBoards),
       Promise.all([meta.getGroups(), meta.getSmartLists()]).then(([localGroups, definitions]) => {
         setGroups(localGroups);
         setSmart(definitions);
@@ -142,8 +143,14 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
       setError('This move would change a read-only list.');
       return;
     }
+    // The queued closure survives renewal. Advance only after a confirmed update.
+    let next = 0;
     void run(async () => {
-      for (const { url, order } of change.orders) await lists.updateList(url, { order });
+      while (next < change.orders.length) {
+        const { url, order } = change.orders[next];
+        await lists.updateList(url, { order });
+        next++;
+      }
       await meta.setGroups(change.groups);
     });
   }

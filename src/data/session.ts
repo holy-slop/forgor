@@ -71,6 +71,6 @@ export class WriteSession {
   }
 }
 
-export function runWrite<T>(session: WriteSession | undefined, operation: () => Promise<T>) {
+export function runInSession<T>(session: WriteSession | undefined, operation: () => Promise<T>) {
   return session ? session.run(operation) : operation();
 }

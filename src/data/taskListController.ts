@@ -1,4 +1,4 @@
-import { runWrite, type WriteSession } from './session';
+import { runInSession, type WriteSession } from './session';
 import {
   defaultNewUid,
   effectiveParent,
@@ -179,6 +179,10 @@ export class TaskListController {
   }
 
   /** The task has a local change that is not on the server yet (e.g. after a failed write). */
+  hasPendingWrite(uid: string): boolean {
+    return this.writing === uid || this.isDirty(uid);
+  }
+
   isDirty(uid: string): boolean {
     return this.dirty.has(uid);
   }
@@ -322,7 +326,7 @@ export class TaskListController {
     this.set({ loading: true, error: undefined });
     const sentAt = this.writeSeq;
     try {
-      const objects = await this.store.listTodos(this.listUrl);
+      const objects = await runInSession(this.options.session, () => this.store.listTodos(this.listUrl));
       const fresh = new Map<string, ServerEntry>();
       for (const obj of objects) {
         const entry = this.entryFrom(obj);
@@ -352,7 +356,7 @@ export class TaskListController {
       const complete = !this.dirty.size && !this.writing && this.writeSeq === sentAt;
       for (const [uid, seq] of this.lastWrite) if (seq <= sentAt) this.lastWrite.delete(uid);
 
-      const ui = this.snapshot.loadedOnce || this.snapshot.ui.draftUid
+      const ui = this.snapshot.loadedOnce || this.snapshot.ui.editingUid || this.snapshot.ui.draftUid
         ? reducer(this.snapshot.ui, { type: 'setTasks', tasks: next })
         : reducer(this.snapshot.ui, { type: 'load', tasks: next });
       this.set({ ui, loading: false, loadedOnce: true });
@@ -437,7 +441,7 @@ export class TaskListController {
       this.discardedWrite = false;
       this.set({});
       try {
-        await runWrite(this.options.session, () => this.reconcile(uid));
+        await runInSession(this.options.session, () => this.reconcile(uid));
         this.uncertain.delete(uid);
         this.filenames.delete(uid);
         if (this.failures.delete(uid)) this.set({ error: undefined });

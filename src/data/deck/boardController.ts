@@ -1,5 +1,5 @@
 import { errorCategory } from '../errorText';
-import { runWrite } from '../session';
+import { runInSession } from '../session';
 import { HttpError } from '../errors';
 import { normalizeColor } from './dates';
 import { byOrder, endIndex, moveInList, nextOrder, reorderValues } from './order';
@@ -295,7 +295,8 @@ export class DeckBoardController {
       let boards: DeckBoard[];
       let stacks: DeckStack[];
       try {
-        [boards, stacks] = await Promise.all([this.api.listBoards(), this.api.listStacks(this.boardId)]);
+        [boards, stacks] = await runInSession(this.api.session, () =>
+          Promise.all([this.api.listBoards(), this.api.listStacks(this.boardId)]));
       } catch (err) {
         if (generation !== this.generation) return false;
         this.publish({ loading: false, error: errorMessage(err) });
@@ -352,7 +353,7 @@ export class DeckBoardController {
         const before = this.confirmed;
         let notice: string | undefined;
         try {
-          const commit = await runWrite(this.api.session, () => op.run(op.base, op.conflict));
+          const commit = await runInSession(this.api.session, () => op.run(op.base, op.conflict));
           this.confirmed = commit(this.confirmed);
           this.commits++;
           this.advanceQueuedBases(op);
@@ -612,7 +613,7 @@ export class DeckBoardController {
         if (!target) throw new Error('The list no longer exists.');
         await this.api.moveCard(ref, { stackId: sid, order: index(target.cards, ref.cardId) });
         // Deck renumbered the target stack and bumped every card in it: take its answer.
-        const stacks = await runWrite(this.api.session, () => this.api.listStacks(this.boardId));
+        const stacks = await runInSession(this.api.session, () => this.api.listStacks(this.boardId));
         return (s) => ({ ...s, stacks: sortStacks(stacks) });
       },
     });
@@ -684,7 +685,7 @@ export class DeckBoardController {
         const id = this.realId(stackId);
         const before = new Map(this.confirmed.stacks.map((x) => [x.id, x.order]));
         const changed = reordered(this.confirmed.stacks, id).filter((x) => before.get(x.id) !== x.order);
-        for (const x of changed) await runWrite(this.api.session, () => this.api.updateStack(this.boardId, x.id, { order: x.order }));
+        for (const x of changed) await runInSession(this.api.session, () => this.api.updateStack(this.boardId, x.id, { order: x.order }));
         const orders = new Map(changed.map((x) => [x.id, x.order]));
         return (s) => ({
           ...s,
@@ -737,7 +738,9 @@ export class DeckBoardController {
       await this.api.createComment(ref, message);
     } catch (error) {
       if (errorCategory(error) !== 'offline') throw error;
-      const after = await this.api.listComments(ref);
+      // Keep the original baseline alive. Only verification can resume after an ambiguous POST.
+      const after = await runInSession(this.api.session, () => this.api.listComments(ref))
+        .catch(() => { throw new Error('This comment may already be posted'); });
       if (after.some(c => c.isOwn === true && c.message === message && !before.has(c.id))) {
         throw new Error('This comment may already be posted');
       }
@@ -747,7 +750,7 @@ export class DeckBoardController {
 
   async listComments(cardId: number) {
     await this.flush();
-    return this.api.listComments(this.ref(cardId));
+    return runInSession(this.api.session, () => this.api.listComments(this.ref(cardId)));
   }
 
   /** Let the composer clear only on success. Resolve temporary IDs at the head of the queue. */
@@ -766,7 +769,7 @@ export class DeckBoardController {
         saved = true;
         // A failed readback must never invite a duplicate POST.
         try {
-          const fresh = await runWrite(this.api.session, () => this.api.getCard(ref));
+          const fresh = await runInSession(this.api.session, () => this.api.getCard(ref));
           return state => placeCard(state, fresh);
         } catch {
           this.needsRefresh = true;
@@ -882,7 +885,7 @@ export class DeckBoardController {
         const lid = this.realId(labelId);
         await (assign ? this.api.assignLabel(ref, lid) : this.api.removeLabel(ref, lid));
         // Label changes bump the card's version: read it back so later edits are not flagged.
-        const fresh = await runWrite(this.api.session, () => this.api.getCard(ref));
+        const fresh = await runInSession(this.api.session, () => this.api.getCard(ref));
         return (s) => placeCard(s, fresh);
       },
     });
