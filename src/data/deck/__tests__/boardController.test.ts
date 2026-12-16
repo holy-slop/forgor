@@ -663,3 +663,29 @@ it('recognizes a committed comment after losing the POST response', async () => 
   expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(true);
   expect(await ctl.listComments(a)).toHaveLength(1);
 });
+
+it('checks again before resending if the comment verification also failed', async () => {
+  const { ctl, deck, a } = await setup();
+  const post = deck.createComment.bind(deck);
+  const spy = jest.spyOn(deck, 'createComment').mockImplementationOnce(async (ref, message) => {
+    await post(ref, message);
+    jest.spyOn(deck, 'listComments').mockRejectedValueOnce(new Error('offline'));
+    throw new Error('offline');
+  });
+  const add = { kind: 'add', message: 'once' } as const;
+  expect(await ctl.writeComment(a, add)).toBe(false);
+  expect(await ctl.writeComment(a, add)).toBe(true);
+  expect(spy).toHaveBeenCalledTimes(1);
+  spy.mockRejectedValueOnce(new Error('offline'));
+  expect(await ctl.writeComment(a, add)).toBe(false); // older identical comment
+});
+
+it('drops queued edits after the first card 404', async () => {
+  const { ctl, server, a } = await setup();
+  server.failNext(404, { method: 'GET' });
+  ctl.setDone(a, true);
+  ctl.updateCard(a, { title: 'renamed' });
+  await ctl.flush();
+  expect(ctl.card(a)).toBeUndefined();
+  expect(ctl.getSnapshot().notice).toMatch(/deleted/i);
+});

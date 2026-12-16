@@ -431,7 +431,7 @@ export class DeckBoardController {
   private ref(cardId: number): CardRef {
     const id = this.realId(cardId);
     const card = findCard(this.confirmed, id);
-    if (!card) throw new Error('The card no longer exists.');
+    if (!card) throw new HttpError('The card no longer exists.', 404);
     return { boardId: this.boardId, stackId: card.stackId, cardId: id };
   }
 
