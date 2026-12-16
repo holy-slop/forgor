@@ -166,6 +166,22 @@ test('opening during a reservation can still finish the initial section read', a
   expect(s.snapshot().status).toBe('ready');
 });
 
+test('refused move keeps mounted text and retry preserves the refreshed note without duplicating children', async () => {
+  const { s, todos, controller, store, close } = await setup(true);
+  await s.load(b);
+  s.patch({ title: ' Edited ', newSubtasks: ['Added'] });
+  todos.tamper(a + 'p.ics', ics => ics.replace('SUMMARY:Parent', 'SUMMARY:Parent\r\nDESCRIPTION:Fresh'));
+  await controller.refresh();
+  expect(store.task(a, 'p')?.notes).toBe('Fresh');
+  await s.done();
+  expect(close).not.toHaveBeenCalled();
+  expect(s.snapshot().draft).toMatchObject({ title: ' Edited ', notes: '', newSubtasks: [] });
+  s.patch({ title: 'Parent' });
+  await s.done();
+  expect(store.task(a, 'p')).toMatchObject({ title: 'Parent', notes: 'Fresh' });
+  expect(Object.values(controller.getSnapshot().ui.tasks).filter(t => t.title === 'Added')).toHaveLength(1);
+});
+
 test('explicit Date off clears Repeat after staging a due date on a DTSTART-only task', async () => {
   const { todos, controller, store } = await setup();
   todos.tamper(a + 'p.ics', ics => ics.replace('SUMMARY:Parent',

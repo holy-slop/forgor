@@ -157,7 +157,10 @@ export class DetailsSession {
           controller.clearNotice();
           return;
         }
-        this.update({ draft: draftFromTask(next[uid]) });
+        // Native fields keep their displayed text if the move or section write fails.
+        // Compare future edits against that text and consume already-created children.
+        const { title, notes, url } = draft;
+        this.update({ draft: draftFromTask({ ...next[uid], title, notes, url }) });
       }
       if (chosen !== listUrl && retry !== 'metadata') {
         // Only D2 can authenticate a resume. Keep the original tuple even after the root arrives.
