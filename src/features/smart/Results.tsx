@@ -111,9 +111,12 @@ function CardRow({ card, action }: { card: DueItem; action: CardAction }) {
           fixedSize({ horizontal: false, vertical: true }),
         ]}>
           <Text modifiers={[font({ textStyle: 'body' }), foregroundStyle('primary')]}>{card.title}</Text>
-          <HStack>
-            <Image systemName="rectangle.stack" color={DEFAULT_LIST_COLOR} />
-            <Text modifiers={[overdue ? foregroundStyle('red') : secondaryText]}>{caption}</Text>
+          {/* QA2 #9: the same secondary line as a reminder's due date (footnote, red when overdue). */}
+          <HStack spacing={5}>
+            <Image systemName="rectangle.stack" color={DEFAULT_LIST_COLOR} modifiers={[font({ textStyle: 'footnote' })]} />
+            <Text modifiers={[font({ textStyle: 'footnote' }), overdue ? foregroundStyle('red') : secondaryText]}>
+              {caption}
+            </Text>
           </HStack>
         </VStack>
       </Button>

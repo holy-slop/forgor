@@ -315,7 +315,12 @@ test.each(['Today', 'Scheduled'])('%s marks overdue Deck captions red', async ro
   await screen(route);
   const caption = (due: string) => view.container.queryAll(i => i.props.children === 'Deck · Launch · ' + due)[0];
   expect(caption('2001-01-01').props.modifiers).toContain('red');
-  if (route === 'Scheduled') expect(caption('2099-01-01').props.modifiers).toContain('secondary');
+  // QA2 #9: a secondary line like a reminder's due date, not body text.
+  expect(caption('2001-01-01').props.modifiers).toContainEqual({ textStyle: 'footnote' });
+  if (route === 'Scheduled') {
+    expect(caption('2099-01-01').props.modifiers).toContain('secondary');
+    expect(caption('2099-01-01').props.modifiers).toContainEqual({ textStyle: 'footnote' });
+  }
 });
 
 test('mounted Scheduled caption turns red at the due second', async () => {
