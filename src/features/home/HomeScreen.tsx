@@ -3,7 +3,8 @@ import {
   Text, Toolbar, ToolbarItem, VStack, useNativeState,
 } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, accessibilityValue, background, buttonStyle, disabled, environment,
+  accessibilityElement, accessibilityLabel, accessibilityRemoveTraits, accessibilityValue,
+  background, buttonStyle, contentShape, disabled, environment,
   font, foregroundStyle, frame, listRowBackground, listRowInsets, moveDisabled, navigationTitle,
   padding, refreshable, searchable, shapes, textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
@@ -11,6 +12,7 @@ import { SmartEditor } from '../smart/SmartEditor';
 import { SearchResults, useResultDelete } from '../smart/Results';
 import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
 import { useState } from 'react';
+import { PlatformColor } from 'react-native';
 
 import type { DeckBoard } from '../../data/deck';
 import { EmptyState, ErrorBanner, LoadingState, OfflineBanner } from '../../ui/components/States';
@@ -37,17 +39,18 @@ function Tiles({ counts, navigate }: {
         <HStack spacing={10} key={start}>
           {tiles.slice(start, start + 2).map(([key, title, icon, color]) => (
             <Button key={key} testID={'tile-' + key} onPress={() => navigate('smart:' + title)}
-              modifiers={[buttonStyle('plain'), accessibilityLabel(title), accessibilityValue(String(counts[key]))]}>
+              modifiers={[buttonStyle('plain'), accessibilityElement('combine'), accessibilityRemoveTraits(['isSelected']),
+                accessibilityLabel(title), accessibilityValue(String(counts[key]))]}>
               <VStack alignment="leading" spacing={8} modifiers={[
                 frame({ maxWidth: Infinity, alignment: 'leading' }), padding({ all: 12 }),
-                background({ type: 'material', material: 'regular' }, shapes.roundedRectangle({ cornerRadius: 16 })),
+                background(PlatformColor('secondarySystemGroupedBackground'), shapes.roundedRectangle({ cornerRadius: 16 })),
               ]}>
                 <HStack>
                   <Badge icon={icon} color={color} size={30} glyphSize={17} />
                   <Spacer />
                   <Text modifiers={[font({ textStyle: 'title', weight: 'bold' })]}>{String(counts[key])}</Text>
                 </HStack>
-                <Text modifiers={[font({ weight: 'semibold' }), secondaryText]}>{title}</Text>
+                <Text modifiers={[font({ textStyle: 'subheadline', weight: 'semibold' }), secondaryText]}>{title}</Text>
               </VStack>
             </Button>
           ))}
@@ -69,9 +72,12 @@ function Row({ title, icon, color, count, id, action, indent, expanded, edit, in
   return (
     <Button testID={id} onPress={action} modifiers={[
       ...rowChrome(10), buttonStyle('plain'), disabled(!!inactive), moveDisabled(!!inactive),
-      accessibilityLabel((edit ? 'Edit ' : hint) + title), accessibilityValue(count === undefined ? '' : String(count)),
+      accessibilityElement('combine'), accessibilityLabel((edit ? 'Edit ' : hint) + title), accessibilityValue(count === undefined ? '' : String(count)),
     ]}>
-      <HStack spacing={12} modifiers={[padding({ leading: indent ? 26 : 0 })]}>
+      <HStack spacing={12} modifiers={[
+        padding({ leading: indent ? 26 : 0 }), frame({ maxWidth: Infinity, alignment: 'leading' }),
+        contentShape(shapes.rectangle()),
+      ]}>
         <Badge icon={icon} color={color} />
         <Text>{title}</Text>
         <Spacer />

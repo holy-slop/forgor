@@ -1,0 +1,44 @@
+import { act } from 'react';
+import { createRoot } from 'test-renderer';
+import { accessibilityLabel, contentShape, shapes } from '@expo/ui/swift-ui/modifiers';
+import { HomeScreen } from '../HomeScreen';
+
+jest.mock('@expo/ui/swift-ui', () => {
+  const wrapper = ({ children }: any) => children;
+  return new Proxy({
+    useNativeState: String,
+    BottomSheet: ({ anchor, children }: any) => <>{anchor}{children}</>,
+    Toolbar: Object.assign(wrapper, { Content: 'Content' }),
+    Alert: Object.assign(wrapper, { Trigger: 'Trigger', Message: 'Message', Actions: 'Actions' }),
+    SwipeActions: Object.assign(wrapper, { Actions: 'Actions' }),
+    List: Object.assign(wrapper, { ForEach: ({ data, children }: any) => children({ item: data[0], index: 0 }) }),
+  }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
+});
+jest.mock('../useHome', () => ({
+  useHome: () => ({
+    home: { rows: [{ kind: 'list', key: 'a', list: { url: 'a', displayName: 'Work' } }],
+      counts: {}, smart: [], tags: [] },
+    snapshot: { listErrors: {}, blockedLists: [] }, setError: jest.fn(), calendars: [],
+  }),
+}));
+jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));
+jest.mock('../../smart/SmartEditor', () => ({}));
+jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sheet' }));
+
+test('one full-width Home button navigates or edits according to mode', async () => {
+  const root = createRoot();
+  const navigate = jest.fn();
+  const get = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
+  await act(async () => root.render(<HomeScreen services={{} as any} boards={[]} setBoards={jest.fn()}
+    navigate={navigate} active signOutLabel="Leave" onSignOut={jest.fn()} />));
+  const row = () => get('list-0');
+  expect(row().children.props.modifiers).toContainEqual(contentShape(shapes.rectangle()));
+  await act(async () => row().onPress());
+  expect(navigate).toHaveBeenCalledWith('tasks:a');
+  await act(async () => get('home-edit').onPress());
+  expect(row().modifiers).toContainEqual(accessibilityLabel('Edit Work'));
+  await act(async () => row().onPress());
+  expect(get('editor-name').text).toBe('Work');
+  expect(navigate).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount());
+});

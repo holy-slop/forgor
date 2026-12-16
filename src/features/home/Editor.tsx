@@ -1,6 +1,6 @@
 import { Alert, Button, ColorPicker, HStack, Image, List, Spacer, Text, TextField, VStack, useNativeState } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, background, buttonStyle, disabled, font, foregroundStyle, frame, padding, shapes,
+  accessibilityHidden, accessibilityLabel, background, buttonStyle, disabled, font, foregroundStyle, frame, padding, shapes,
   textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
 import { useState, type ComponentProps, type ReactNode } from 'react';
@@ -28,7 +28,7 @@ export function Badge({ icon, color = DEFAULT_LIST_COLOR, size = 40, glyphSize =
   icon: string; color?: string; size?: number; glyphSize?: number;
 }) {
   return <Image systemName={icon as Icon} color="#FFFFFF" size={glyphSize}
-    modifiers={[frame({ width: size, height: size }), background(color, shapes.circle())]} />;
+    modifiers={[accessibilityHidden(), frame({ width: size, height: size }), background(color, shapes.circle())]} />;
 }
 
 export function ConfirmDelete({ kind, visible, setVisible, confirm, children }: {
