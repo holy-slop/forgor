@@ -125,6 +125,14 @@ export function Root() {
   );
 }
 
+/** QA2 #21: leaving discards the sample data and every change made to it, so ask first. */
+export function confirmLeaveDemo(leave: () => void) {
+  Alert.alert('Leave the demo?', 'The sample lists and boards, and your changes to them, are discarded.', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Leave Demo', style: 'destructive', onPress: leave },
+  ]);
+}
+
 function Demo({ onLeave }: { onLeave: () => void }) {
   const services = useMemo(() => {
     const local = new MemoryKeyValueStore();
@@ -134,7 +142,21 @@ function Demo({ onLeave }: { onLeave: () => void }) {
     const store = new AccountStore({ local, todos, lists, dueItems: new DeckDueItemsSource(deck) });
     return { store, lists, deck, meta: new LocalMeta(local), registerList: (url: string) => todos.addList(url) };
   }, []);
-  return <SignedIn services={services} signOutLabel="Leave demo" onSignOut={onLeave} />;
+  const leave = useCallback(() => confirmLeaveDemo(onLeave), [onLeave]);
+  return <SignedIn services={services} signOutLabel="Leave demo" onSignOut={leave} />;
+}
+
+/**
+ * A list route keeps the controller and name it opened with: when discovery drops the list, the
+ * screen shows that it is unavailable (W8g I1) instead of the route turning blank.
+ */
+function TaskListRoute({ url, services }: { url: string; services: HomeServices }) {
+  const { store } = services;
+  const [opened] = useState(() => ({ controller: store.controllerFor(url), info: store.listInfo(url) }));
+  return (
+    <TaskListScreen controller={opened.controller} title={opened.info?.displayName ?? ''}
+      color={opened.info?.color} services={services} />
+  );
 }
 
 function SignedIn({ services, signOutLabel, onSignOut }: {
@@ -194,16 +216,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   const destination = (value: string) => {
     if (value.startsWith('tasks:')) {
       const url = value.slice('tasks:'.length);
-      const info = store.getSnapshot().lists.find((l) => l.url === url);
-      if (!info) return null;
-      return (
-        <TaskListScreen
-          controller={store.controllerFor(url)}
-          title={info.displayName}
-          color={info.color}
-          key={url} services={services}
-        />
-      );
+      return <TaskListRoute key={url} url={url} services={services} />;
     }
     if (value.startsWith('deck:')) {
       const id = Number(value.slice(5));

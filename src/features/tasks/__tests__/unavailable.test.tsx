@@ -1,0 +1,113 @@
+import { act } from 'react';
+import { createRoot } from 'test-renderer';
+import { AccountStore } from '../../../data/accountStore';
+import { createDemoStore, DEMO_LISTS, MemoryListCollections } from '../../../data/demo';
+import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
+import { LIST_UNAVAILABLE } from '../listLogic';
+import { TaskListScreen } from '../TaskListScreen';
+
+/** W8g I1 / FX6: an open list that leaves the browseable inventory becomes unavailable. */
+
+jest.mock('@expo/ui/swift-ui', () => ({
+  List: Object.assign((props: any) => jest.requireActual('react').createElement('List', props), {
+    ForEach: ({ data, children }: any) =>
+      data.map((item: any) => jest.requireActual('react').cloneElement(children({ item }), { key: item.uid })),
+  }),
+  Toolbar: 'Toolbar', ZStack: 'ZStack', Button: 'Button', Menu: 'Menu', Text: 'Text', Spacer: 'Spacer',
+  HStack: 'HStack', Image: 'Image', VStack: 'VStack', BottomSheet: 'BottomSheet', Form: 'Form', Group: 'Group',
+}));
+jest.mock('../TaskListToolbar', () => ({ TaskListToolbar: 'Bar', syncStatus: jest.fn() }));
+jest.mock('../TaskRow', () => ({ TaskRow: 'Row' }));
+jest.mock('../../../ui/components/ListHeading', () => ({ ListHeading: 'Heading', useTitleInBar: () => ({}) }));
+jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Alert' }));
+jest.mock('../../../ui/components/States', () => ({ ErrorBanner: 'Banner', EmptyState: 'Empty' }));
+jest.mock('../../../ui/components/AddBubble', () => ({
+  ...jest.requireActual('../../../ui/components/AddBubble'),
+  AddBubble: 'Add',
+}));
+jest.mock('../details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Details' }));
+
+const groceries = DEMO_LISTS[1];
+
+async function setup({ pending }: { pending: boolean }) {
+  const todos = createDemoStore();
+  const lists = new MemoryListCollections(DEMO_LISTS);
+  // Discovery stops (or starts again) returning Groceries: deleted or unshared elsewhere.
+  let hidden = false;
+  const listing = {
+    listTaskLists: async () => (await lists.listTaskLists()).filter((l) => !hidden || l.url !== groceries.url),
+  };
+  const local = new MemoryKeyValueStore();
+  const store = new AccountStore({ local, todos, lists: listing });
+  await store.refresh();
+  const controller = store.controllerFor(groceries.url);
+  const services: any = { store, lists, meta: new LocalMeta(local) };
+  const root = createRoot();
+  await act(async () => {
+    root.render(<TaskListScreen title={groceries.displayName} controller={controller} services={services} />);
+  });
+  const [uid] = Object.keys(controller.getSnapshot().ui.tasks);
+  if (pending) {
+    todos.failWhen = (call) => call.startsWith('PUT') && new TypeError('Network request failed');
+    await act(async () => {
+      controller.dispatch({ type: 'rename', uid, title: 'Unsaved' });
+      await controller.flush();
+    });
+  }
+  const all = (id: string): any[] =>
+    root.container.queryAll((i) => i.type === id || i.props.testID === id).map((i) => i.props);
+  const get = (id: string): any => all(id)[0];
+  const discover = (present: boolean) => act(async () => {
+    hidden = !present;
+    await store.refresh();
+  });
+  return { todos, store, controller, root, get, all, remove: () => discover(false), restore: () => discover(true), uid };
+}
+
+test('with unsaved work: the unavailable state keeps the F3 notice and Discard, and offers no edits', async () => {
+  const { store, controller, root, get, all, remove, uid } = await setup({ pending: true });
+  expect(get('Bar')).toBeDefined();
+  expect(all('Row').length).toBeGreaterThan(0);
+  await act(async () => get('Row').onInfo?.(uid)); // details open on a task of this list
+  await remove();
+  expect(get('Empty')).toMatchObject({ title: 'List Unavailable', message: LIST_UNAVAILABLE });
+  expect(get('Heading').title).toBe(groceries.displayName);
+  expect(get('unavailable-pending').children).toBe("1 change to this list can't be saved.");
+  expect(get('Bar')).toBeUndefined();
+  expect(get('Add')).toBeUndefined();
+  expect(all('Row')).toEqual([]);
+  expect(get('Details')).toBeDefined(); // the sheet closes itself (see TaskDetailsSheet)
+  expect(controller.dispatch({ type: 'addAtEnd' })).toBe(false);
+
+  await act(async () => get('discard-blocked').onPress());
+  expect(store.getSnapshot().pending).toBe(0);
+  expect(get('unavailable-pending')).toBeUndefined();
+  expect(get('Empty').message).toBe(LIST_UNAVAILABLE);
+  await act(async () => root.unmount());
+  store.dispose();
+});
+
+test('without unsaved work: unavailable, and nothing can be written through the held controller', async () => {
+  const { todos, store, controller, root, get, remove, uid } = await setup({ pending: false });
+  await remove();
+  expect(get('Empty').message).toBe(LIST_UNAVAILABLE);
+  expect(get('unavailable-pending')).toBeUndefined();
+  todos.calls.length = 0;
+  expect(controller.dispatch({ type: 'rename', uid, title: 'Late' })).toBe(false);
+  await controller.flush();
+  expect(todos.calls).toEqual([]);
+  await act(async () => root.unmount());
+  store.dispose();
+});
+
+test('stays unavailable until the user goes back, even if the list returns', async () => {
+  const { store, root, get, remove, restore } = await setup({ pending: false });
+  await remove();
+  expect(get('Empty')).toBeDefined();
+  await restore();
+  expect(store.isBrowseable(groceries.url)).toBe(true);
+  expect(get('Empty')).toBeDefined();
+  expect(get('Bar')).toBeUndefined();
+  await act(async () => root.unmount());
+  store.dispose();
+});

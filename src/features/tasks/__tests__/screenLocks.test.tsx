@@ -60,7 +60,8 @@ async function setup() {
     ['one', 'two'].map((id, order) => ({ id, name: id, order })),
   );
   await meta.setMembership(url, { a: 'two' });
-  const account = { lists: [], moving: false };
+  // The open list is browseable (FX6: a list missing from the inventory is unavailable).
+  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], moving: false };
   const moveTask = jest.fn(async () => ({ placement: 'done', moved: ['a'], remaining: [] }));
   const services: any = {
     meta,

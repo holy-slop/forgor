@@ -51,7 +51,8 @@ async function setup() {
   todos.seed('m', createTodoIcs(t('m'), new Date()));
   todos.seed('n', createTodoIcs(t('n'), new Date()));
   const controller = new TaskListController(todos, url);
-  const account = { lists: [], moving: false };
+  // The open list is browseable (FX6: a list missing from the inventory is unavailable).
+  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], moving: false };
   const services: any = {
     meta: new LocalMeta(new MemoryKeyValueStore()),
     store: {

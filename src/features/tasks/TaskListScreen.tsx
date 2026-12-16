@@ -1,4 +1,4 @@
-import { Button, HStack, Image, List, Menu, Spacer, Text, Toolbar, ZStack } from '@expo/ui/swift-ui';
+import { Button, HStack, Image, List, Menu, Spacer, Text, Toolbar, VStack, ZStack } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
   buttonStyle,
@@ -17,7 +17,7 @@ import { applyFlatMove, type VisibleRow } from '../../model';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
-import { ErrorBanner } from '../../ui/components/States';
+import { EmptyState, ErrorBanner } from '../../ui/components/States';
 import { DEFAULT_LIST_COLOR, rowChrome, secondaryText } from '../../ui/theme';
 import type { HomeServices } from '../home/useHome';
 import { TaskDetailsSheet, type DetailsTarget } from './details/TaskDetailsSheet';
@@ -32,6 +32,7 @@ import {
   type MoveBatch,
   type Bulk,
   type DraftPosition,
+  LIST_UNAVAILABLE,
 } from './listLogic';
 import { ListPanel, type Panel } from './ListPanel';
 import { syncStatus, TaskListToolbar } from './TaskListToolbar';
@@ -67,6 +68,10 @@ export function TaskListScreen({
   const account = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const url = controller.listUrl;
   const info = account.lists.find((l) => l.url === url);
+  // W8g I1: once the list leaves the browseable inventory, this screen stays unavailable until
+  // the user goes back (a list that returns is opened again from Home).
+  const [gone, setGone] = useState(false);
+  if (!info && !gone) setGone(true);
   const name = info?.displayName ?? title;
   const accent = info?.color || color || DEFAULT_LIST_COLOR;
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
@@ -191,6 +196,36 @@ export function TaskListScreen({
       return next;
     });
   }
+  if (gone)
+    return (
+      <Toolbar modifiers={[navigationTitle(titleInBar ? name : ''), toolbarTitleDisplayMode('inline')]}>
+        <ZStack>
+          <List testID="task-list" modifiers={[listStyle('plain')]}>
+            <ListHeading title={name} color={accent} onGeometry={onHeadingGeometry} />
+            <EmptyState symbol="exclamationmark.triangle" title="List Unavailable" message={LIST_UNAVAILABLE} />
+            {account.blockedLists
+              .filter((b) => b.url === url)
+              .map(({ pending }) => (
+                // The F3 notice: unsaved work is never hidden.
+                <VStack key="blocked" alignment="leading" spacing={6} modifiers={rowChrome(10)}>
+                  <Text testID="unavailable-pending">
+                    {`${pending} change${pending === 1 ? '' : 's'} to this list can't be saved.`}
+                  </Text>
+                  <Button
+                    label="Discard"
+                    role="destructive"
+                    testID="discard-blocked"
+                    modifiers={[accessibilityLabel(`Discard ${pending} unsaved change${pending === 1 ? '' : 's'}`)]}
+                    onPress={() => store.discardBlocked(url)}
+                  />
+                </VStack>
+              ))}
+          </List>
+          {/* An open details sheet closes itself (the list it would save to is gone). */}
+          <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} />
+        </ZStack>
+      </Toolbar>
+    );
   if (!local.ready)
     return local.error ? (
       <Button
