@@ -574,3 +574,28 @@ test.each(['board', 'label'])('delivers slow %s failure to signed-in presenter a
   expect(onWriteFailure).toHaveBeenCalledWith(expect.stringMatching(/500/));
   expect(board.getSnapshot().notice).toBeUndefined();
 });
+
+describe('card discussion', () => {
+  it('queues comments behind creation and moves, keeping board counts in sync', async () => {
+    const { ctl, todo, doing } = await setup();
+    const id = ctl.createCard(todo, 'new');
+    ctl.moveCardToStackEnd(id, doing);
+    const sent = ctl.writeComment(id, { kind: 'add', message: 'one' });
+    const [comment] = await ctl.listComments(id);
+    expect(await sent).toBe(true);
+    expect(comment).toMatchObject({ message: 'one', isOwn: true });
+    expect(ctl.card(id)?.commentsCount).toBe(1);
+    await ctl.writeComment(id, { kind: 'edit', id: comment.id, message: 'two' });
+    expect((await ctl.listComments(id))[0].message).toBe('two');
+    await ctl.writeComment(id, { kind: 'delete', id: comment.id });
+    expect(await ctl.listComments(id)).toEqual([]);
+    expect(ctl.card(id)?.commentsCount).toBe(0);
+  });
+
+  it('returns failure to preserve composer text and reports through the worker', async () => {
+    const { ctl, deck, a } = await setup();
+    jest.spyOn(deck, 'createComment').mockRejectedValueOnce(new Error('offline'));
+    expect(await ctl.writeComment(a, { kind: 'add', message: 'retry' })).toBe(false);
+    expect(ctl.getSnapshot().notice).toContain('comment');
+  });
+});

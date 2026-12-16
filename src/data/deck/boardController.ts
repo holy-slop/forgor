@@ -51,6 +51,11 @@ export interface DeckBoardControllerOptions {
 
 export type CardEdit = Partial<Pick<DeckCard, 'title' | 'description' | 'duedate'>>;
 
+export type CommentChange =
+  | { kind: 'add'; message: string }
+  | { kind: 'edit'; id: number; message: string }
+  | { kind: 'delete'; id: number };
+
 interface BoardState {
   board: DeckBoard;
   removed?: boolean;
@@ -655,6 +660,39 @@ export class DeckBoardController {
         return remove;
       },
     });
+  }
+
+  async listComments(cardId: number) {
+    await this.flush();
+    return this.api.listComments(this.ref(cardId));
+  }
+
+  /** Let the composer clear only on success. Resolve temporary IDs at the head of the queue. */
+  async writeComment(cardId: number, change: CommentChange): Promise<boolean> {
+    let saved = false;
+    this.enqueue({
+      what: change.kind + ' a comment',
+      apply: state => state,
+      run: async () => {
+        const ref = this.ref(cardId);
+        switch (change.kind) {
+          case 'add': await this.api.createComment(ref, change.message); break;
+          case 'edit': await this.api.updateComment(ref, change.id, change.message); break;
+          case 'delete': await this.api.deleteComment(ref, change.id); break;
+        }
+        saved = true;
+        // A failed readback must never invite a duplicate POST.
+        try {
+          const fresh = await this.api.getCard(ref);
+          return state => placeCard(state, fresh);
+        } catch {
+          this.needsRefresh = true;
+          return state => state;
+        }
+      },
+    });
+    await this.flush();
+    return saved;
   }
 
   // -- labels ----------------------------------------------------------------------------------
