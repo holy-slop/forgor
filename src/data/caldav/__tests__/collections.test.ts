@@ -1,5 +1,10 @@
 import type { DAVCalendar } from 'tsdav';
 
+import { AccountStore } from '../../accountStore';
+import { MemoryTodoStore } from '../../memoryStore';
+import { MemoryKeyValueStore } from '../../local';
+import { defaultList } from '../../../features/smart/logic';
+import { buildHome } from '../../../features/home/home';
 import { MemoryListCollections } from '../../demo/collections';
 import { CalDavClient } from '../client';
 import { taskListInfoOf, CalDavCollections, listSlug } from '../collections';
@@ -146,4 +151,33 @@ it('keeps demo lists isolated, sortable and editable', async () => {
   await expect(demo.deleteList(HOME)).rejects.toMatchObject({ status: 403 });
   await demo.deleteList(list.url);
   expect(await demo.listTaskLists()).toHaveLength(1);
+});
+
+it('demo and PROPFIND agree on Home and Today + for four unordered calendars and Probe', async () => {
+  const names = ['Work', 'Reminders', 'Home', 'Groceries'];
+  const seed = names.map(displayName => ({ displayName, url: HOME + displayName + '/', readOnly: false }));
+  const probe = { displayName: 'Probe', url: HOME + 'Probe/', readOnly: false, order: 1 };
+  const calendars = [...seed, probe];
+  const xml = calendars.map(({ displayName }) => row(displayName, '<d:write/>')
+    .replace('A & B', displayName).replace(/<x:calendar-order.*?<\/x:calendar-order>/,
+      displayName === 'Probe' ? '<x:calendar-order xmlns:x="http://apple.com/ns/ical/">1</x:calendar-order>' : '')).join('');
+  send.mockImplementation(() => reply(multi(xml)));
+  for (const source of [new MemoryListCollections(calendars), lists]) {
+    const todos = new MemoryTodoStore(probe.url, seed.map(item => item.url));
+    const store = new AccountStore({ lists: source, todos, local: new MemoryKeyValueStore() });
+    await store.refresh();
+    const snapshot = store.getSnapshot();
+    const expected = [probe.url, ...seed.map(item => item.url).sort()];
+    expect(defaultList(snapshot.lists)).toBe(probe.url);
+    expect(snapshot.lists.map(item => item.url)).toEqual(expected);
+    expect(snapshot.lists.slice(1).every(item => item.order === undefined)).toBe(true);
+    expect(buildHome(snapshot, [], [], new Date()).rows.map(item => item.key)).toEqual(expected.map(url => 'list:' + url));
+    store.dispose();
+  }
+  expect(send.mock.calls[0][1].method).toBe('PROPFIND');
+});
+
+it('breaks equal calendar orders and names by URL', async () => {
+  send.mockResolvedValue(reply(multi(row('z') + row('a'))));
+  expect((await lists.listTaskLists()).map(item => item.url)).toEqual([HOME + 'a/', HOME + 'z/']);
 });

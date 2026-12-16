@@ -1,12 +1,14 @@
 import type { DAVCalendar } from 'tsdav';
 import { xml2js, type Element } from 'xml-js';
 
+import { compareLists, nextOrder } from '../listOrder';
 import { HttpError, toAppError } from '../errors';
 import { runInSession } from '../session';
 import type { CalDavClient } from './client';
 
 import type { TaskListInfo, ListCollections } from './types';
 export type { TaskListInfo, ListCollections } from './types';
+export { compareLists, nextOrder } from '../listOrder';
 
 /** The displayname property as text (tsdav gives a string, or `{ _cdata }` for CDATA). */
 function rawDisplayName(cal: DAVCalendar): string | undefined {
@@ -54,14 +56,6 @@ export function listSlug(name: string) {
 export function listColor(value: string) {
   if (!/^#[a-f0-9]{6}$/i.test(value)) throw new Error('Invalid list color');
   return value.toUpperCase();
-}
-
-export function compareLists(a: TaskListInfo, b: TaskListInfo) {
-  return (a.order ?? 0) - (b.order ?? 0) || a.displayName.localeCompare(b.displayName);
-}
-
-export function nextOrder(lists: TaskListInfo[]) {
-  return lists.reduce((max, list) => Math.max(max, list.order ?? 0), 0) + 1;
 }
 
 const ns = {

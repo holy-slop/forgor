@@ -1,5 +1,6 @@
 import { runInSession, type WriteSession } from './session';
 import { compareSiblings, descendantsOf, flattenVisible, type Action, type ListTask, type Task, type TaskMap } from '../model';
+import { compareLists } from './listOrder';
 import type { ListCollections, TaskListInfo, TodoObject, TodoStore } from './caldav';
 import type { DueItem, DueItemsSource } from './dueItems';
 import { AuthError, ConflictError, OfflineError, toAppError } from './errors';
@@ -29,7 +30,7 @@ import { TaskListController, type TransferLease } from './taskListController';
  */
 
 export interface AccountSnapshot {
-  /** Display order: `order` ascending (lists without one last), then name. */
+  /** Display order: `order` ascending (lists without one last), then name and URL. */
   lists: readonly TaskListInfo[];
   /** Every task of every loaded list: list by list, each list in tree pre-order. Feed to src/model/queries. */
   tasks: readonly ListTask[];
@@ -287,7 +288,7 @@ export class AccountStore {
     }
 
     const previous = new Map(this.infos.map(info => [info.url, info.displayName]));
-    this.infos = sortLists(lists);
+    this.infos = [...lists].sort(compareLists);
     const current = new Map(this.infos.map(info => [info.url, info]));
     for (const [url, e] of this.entries) {
       const info = current.get(url);
@@ -679,12 +680,6 @@ function moveNotice(o: {
   }
   if (o.moved === 0) return `Could not move the task. ${o.message}`;
   return `Partially moved: ${o.moved} of ${o.total} tasks. ${o.message} ${again}`;
-}
-
-/** `order` ascending (lists without one last), then display name. */
-function sortLists(lists: readonly TaskListInfo[]): TaskListInfo[] {
-  const order = (l: TaskListInfo) => l.order ?? Number.POSITIVE_INFINITY;
-  return [...lists].sort((a, b) => order(a) - order(b) || a.displayName.localeCompare(b.displayName));
 }
 
 /** Every task of a list in tree pre-order (completed included). */

@@ -1,4 +1,5 @@
-import { compareLists, listColor, listSlug, nextOrder, type ListCollections, type TaskListInfo } from '../caldav/collections';
+import { listColor, listSlug, type ListCollections, type TaskListInfo } from '../caldav/collections';
+import { compareLists, nextOrder } from '../listOrder';
 import { HttpError } from '../errors';
 import { DEMO_LIST } from './sampleTasks';
 
@@ -6,7 +7,7 @@ export class MemoryListCollections implements ListCollections {
   private readonly lists = new Map<string, TaskListInfo>();
 
   constructor(seed: readonly TaskListInfo[] = [DEMO_LIST]) {
-    for (const item of seed) this.lists.set(item.url, { ...item, order: item.order ?? 0 });
+    for (const item of seed) this.lists.set(item.url, { ...item });
   }
 
   async listTaskLists() {
