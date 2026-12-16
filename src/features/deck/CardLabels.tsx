@@ -30,7 +30,7 @@ export function CardLabels({ controller, id }: { controller: DeckBoardController
           {labels.map(label => (
             <Menu key={label.id} label={<Badge label={label} />} testID={'badge-' + label.id}
               modifiers={[accessibilityLabel(label.title + ' label options')]}>
-              <Button label="Remove Label" role="destructive" testID={'remove-label-' + label.id}
+              <Button label="Remove Label" testID={'remove-label-' + label.id}
                 modifiers={[accessibilityLabel('Remove ' + label.title)]}
                 onPress={() => controller.unassignLabel(id, label.id)} />
             </Menu>

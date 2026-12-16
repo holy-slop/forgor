@@ -11,7 +11,7 @@ export function displayColor(raw: string) {
   }
 }
 
-// Choose the larger WCAG contrast ratio against white or black.
+// Prefer white on deep colours until black reaches 5:1 contrast.
 export function badgeInk(raw: string) {
   const hex = displayColor(raw);
   const [r, g, b] = [1, 3, 5].map(i => {
@@ -19,7 +19,7 @@ export function badgeInk(raw: string) {
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   });
   const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return (luminance + 0.05) ** 2 > 0.0525 ? 'black' : 'white';
+  return luminance >= 0.2 ? 'black' : 'white';
 }
 
 export { preview } from './preview';

@@ -9,7 +9,8 @@ import {
 test('black or white by relative luminance, with Deck and picker colours', () => {
   expect(badgeInk('00FF00')).toBe('black');
   expect(badgeInk('#00f')).toBe('white');
-  expect(badgeInk('777777')).toBe('black');
+  expect(badgeInk('317CCC')).toBe('white');
+  expect(badgeInk('888888')).toBe('black');
   expect(badgeInk('bad colour')).toBe('black');
 });
 

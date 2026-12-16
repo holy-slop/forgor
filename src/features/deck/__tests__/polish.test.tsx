@@ -3,6 +3,7 @@ import { createRoot } from 'test-renderer';
 import { DeckBoardController } from '../../../data/deck';
 import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import { Cards } from '../Cards';
+import { CardLabels } from '../CardLabels';
 import { shortPreview } from '../preview';
 
 jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle' }));
@@ -45,5 +46,19 @@ test.each([true, false])('board preview and spoken count with columns=%s', async
       accessibilityLabel: expect.stringContaining(commentsCount === 1 ? '1 comment,' : '2 comments,'),
     });
   }
+  await act(async () => root.unmount());
+});
+
+test('Remove Label only unassigns and has no destructive role', async () => {
+  const controller = await setup();
+  const card = controller.getSnapshot().stacks.flatMap(s => s.cards).find(c => c.labels.length)!;
+  const label = card.labels[0];
+  const unassign = jest.spyOn(controller, 'unassignLabel').mockImplementation(jest.fn());
+  const root = createRoot();
+  await act(async () => root.render(<CardLabels controller={controller} id={card.id} />));
+  const remove = root.container.queryAll(i => i.props.label === 'Remove Label')[0].props;
+  expect(remove.role).toBeUndefined();
+  remove.onPress();
+  expect(unassign).toHaveBeenCalledWith(card.id, label.id);
   await act(async () => root.unmount());
 });
