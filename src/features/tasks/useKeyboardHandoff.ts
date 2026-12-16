@@ -55,11 +55,15 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
     [controller, drafts]
   );
 
+  /** Row emptied with Backspace, deleted when the row above reports focus. */
+  const removingRef = useRef<string | undefined>(undefined);
+
   const [retiringUid, setRetiringUid] = useState<string | undefined>();
   useEffect(() => {
     if (!retiringUid) return;
     const id = setTimeout(() => {
       if (suspended.current || controller.getSnapshot().reserved) return;
+      if (removingRef.current === retiringUid) removingRef.current = undefined;
       const draft = drafts.get(retiringUid);
       if (draft !== undefined) {
         drafts.delete(retiringUid);
@@ -69,9 +73,6 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
     }, RETIRE_FALLBACK_MS);
     return () => clearTimeout(id);
   }, [controller, retiringUid, drafts, dispatch]);
-
-  /** Row emptied with Backspace, deleted when the row above reports focus. */
-  const removingRef = useRef<string | undefined>(undefined);
 
   const blocked = useMemo(() => () => {
     const snap = controller.getSnapshot();
@@ -125,7 +126,9 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
         dispatch({ type: 'submitEdit', uid, title });
       },
       blurTitle(uid, title) {
-        if (blocked()) return;
+        // With Backspace UIKit may report blur before the destination is focused.
+        if (blocked() || removingRef.current === uid) return;
+        if (!title && !controller.getSnapshot().ui.tasks[uid]) return;
         drafts.delete(uid);
         setRetiringUid((r) => (r === uid ? undefined : r));
         dispatch({ type: 'blurEdit', uid, title });

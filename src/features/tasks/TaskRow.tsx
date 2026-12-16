@@ -66,16 +66,7 @@ export const TaskRow = memo(function TaskRow({
       modifiers={[padding({ leading: depth * INDENT, vertical: 2 })]}
     >
       {onSelect ? (
-        <Button
-          testID={'select-' + uid}
-          modifiers={[
-            buttonStyle('borderless'),
-            accessibilityLabel((selected ? 'Deselect ' : 'Select ') + task.title),
-          ]}
-          onPress={() => onSelect(uid)}
-        >
-          <Image systemName={selected ? 'checkmark.circle.fill' : 'circle'} size={22} color={actions.accent} />
-        </Button>
+        <Image systemName={selected ? 'checkmark.circle.fill' : 'circle'} size={22} color={actions.accent} />
       ) : (
         <CompletionCircle
           uid={uid}
@@ -88,7 +79,13 @@ export const TaskRow = memo(function TaskRow({
       <VStack
         alignment="leading"
         spacing={2}
-        modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), contentShape(shapes.rectangle())]}
+        modifiers={[
+          frame({ maxWidth: Infinity, alignment: 'leading' }),
+          contentShape(shapes.rectangle()),
+          ...(!isEditing && !actions.readOnly && !onSelect
+            ? [onTapGesture(() => actions.startEditing(uid))]
+            : []),
+        ]}
       >
         {isEditing ? (
           <EditableTitle
@@ -110,11 +107,6 @@ export const TaskRow = memo(function TaskRow({
             modifiers={[
               frame({ maxWidth: Infinity, alignment: 'leading' }),
               contentShape(shapes.rectangle()),
-              ...(onSelect
-                ? [onTapGesture(() => onSelect(uid))]
-                : actions.readOnly
-                  ? []
-                  : [onTapGesture(() => actions.startEditing(uid))]),
               foregroundStyle(completed ? SECONDARY : 'primary'),
               animation(Animation.easeInOut({ duration: 0.25 }), completed),
             ]}
@@ -129,7 +121,7 @@ export const TaskRow = memo(function TaskRow({
           selecting={!!onSelect}
         />
       </VStack>
-      {(isEditing || actions.readOnly) && onInfo ? (
+      {!onSelect && (isEditing || actions.readOnly) && onInfo ? (
         <InfoButton uid={uid} title={task.title} color={actions.accent} onPress={() => onInfo(uid)} />
       ) : null}
       {onSelect ? null : (
@@ -144,7 +136,22 @@ export const TaskRow = memo(function TaskRow({
     </HStack>
   );
 
-  if (actions.readOnly || onSelect) return <Group modifiers={taskRowChrome}>{content}</Group>;
+  if (onSelect)
+    return (
+      <Group modifiers={taskRowChrome}>
+        <Button
+          testID={'select-' + uid}
+          modifiers={[
+            buttonStyle('plain'),
+            accessibilityLabel((selected ? 'Deselect ' : 'Select ') + task.title),
+          ]}
+          onPress={() => onSelect(uid)}
+        >
+          {content}
+        </Button>
+      </Group>
+    );
+  if (actions.readOnly) return <Group modifiers={taskRowChrome}>{content}</Group>;
 
   // No testID on the row container: SwiftUI propagates an outer accessibilityIdentifier to
   // every element inside it, which would hide the title-/check-/disclosure- ids below.

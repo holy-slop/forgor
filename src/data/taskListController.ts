@@ -158,6 +158,10 @@ export class TaskListController {
     this.options.log?.(message);
   }
 
+  discardRefusedEdit(edit: NonNullable<ControllerSnapshot['refusedEdit']>) {
+    if (edit === this.snapshot.refusedEdit) this.set({ refusedEdit: undefined });
+  }
+
   clearNotice() {
     this.set({ notice: undefined, error: undefined });
   }

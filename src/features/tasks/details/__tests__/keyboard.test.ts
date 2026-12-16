@@ -73,3 +73,15 @@ test('refused live edits block Details and retain the draft for retry', async ()
   expect(await editing.suspend()).toBe(true);
   expect(drafts.has('a')).toBe(false);
 });
+
+test('Backspace waits for previous focus even when retiring blur arrives first',()=>{
+  const state={editingUid:'b',tasks:{a:{title:'Alpha'},b:{title:''}}};
+  const dispatch=jest.fn(()=>true);
+  const controller={dispatch,getSnapshot:()=>({ui:state})} as unknown as TaskListController;
+  const {editing}=useKeyboardHandoff(controller,{current:{state,rows:[{uid:'a'},{uid:'b'}]}} as unknown as LatestList);
+  editing.backspaceEmpty('b');
+  editing.blurTitle('b','');
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  editing.focusTitle('a');
+  expect(dispatch).toHaveBeenLastCalledWith({type:'blurEdit',uid:'b',title:''});
+});
