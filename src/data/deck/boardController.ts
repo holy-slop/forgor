@@ -39,6 +39,8 @@ export interface DeckBoardSnapshot {
 }
 
 export interface DeckBoardControllerOptions {
+  /** When supplied, the signed-in presenter owns failure notices across navigation. */
+  onWriteFailure?: (message: string) => void;
   onBoardCommit?: (board?: DeckBoard) => void;
   now?: () => Date;
   /** Called with a message for logs; never receives card contents or credentials. */
@@ -92,6 +94,26 @@ function differsFromReadback(base: DeckCard, saved: DeckCard): boolean {
 
 function sortStacks(stacks: DeckStack[]): DeckStack[] {
   return [...stacks].sort(byOrder);
+}
+
+/** Board PUT returns current definitions. Preserve assignments only while their labels exist. */
+function withBoard(state: BoardState, board: DeckBoard): BoardState {
+  const definitions = new Map(board.labels.map(label => [label.id, label]));
+  return {
+    ...state,
+    board,
+    stacks: state.stacks.map(stack => ({
+      ...stack,
+      cards: stack.cards.map(card => {
+        const changed = card.labels.some(label => {
+          const fresh = definitions.get(label.id);
+          return !fresh || fresh.title !== label.title || fresh.color !== label.color;
+        });
+        if (!changed) return card;
+        return { ...card, labels: card.labels.flatMap(label => definitions.get(label.id) ?? []) };
+      }),
+    })),
+  };
 }
 
 /** Replaces one card (same object for every other card); `null` removes it. */
@@ -232,6 +254,7 @@ export class DeckBoardController {
 
   /** Fetches the board's stacks, cards and labels (pull to refresh). Pending writes stay on top. */
   async refresh(): Promise<void> {
+    if (this.confirmed.removed) return;
     const generation = ++this.generation;
     this.publish({ loading: true });
     for (let attempt = 0; ; attempt++) {
@@ -315,7 +338,11 @@ export class DeckBoardController {
         } else if (before.board !== this.confirmed.board) {
           this.options.onBoardCommit?.(this.confirmed.board);
         }
-        this.publish(notice ? { notice } : {});
+        if (notice && this.options.onWriteFailure) {
+          this.options.onWriteFailure(notice);
+          notice = undefined;
+        }
+        this.publish(this.confirmed.removed ? { loading: false } : notice ? { notice } : {});
         continue;
       }
       if (this.needsRefresh) {
@@ -589,7 +616,7 @@ export class DeckBoardController {
       apply: s => ({ ...s, board: { ...s.board, ...patch } }),
       run: async () => {
         const board = await this.api.updateBoard(this.boardId, patch);
-        return s => ({ ...s, board });
+        return s => withBoard(s, board);
       },
     });
   }

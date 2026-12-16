@@ -525,3 +525,52 @@ test('failed label deletion rolls back badges while a later board edit commits',
   expect(ctl.getSnapshot().notice).toMatch(/delete the label/);
   expect(ctl.card(a)?.labels[0].title).toBe('Keep');
 });
+
+test.each(['archiveBoard', 'deleteBoard'] as const)('%s survives refresh and refuses later writes', async method => {
+  const { deck, ctl } = await setup();
+  const onBoardCommit = jest.fn();
+  const retired = new DeckBoardController(deck, ctl.getSnapshot().board, { onBoardCommit });
+  retired[method]();
+  await retired.flush();
+  const put = jest.spyOn(deck, 'updateBoard');
+  await retired.refresh();
+  retired.updateBoard('Revived', 'abcdef');
+  await retired.flush();
+  expect(retired.getSnapshot().removed).toBe(true);
+  expect(put).not.toHaveBeenCalled();
+  expect(onBoardCommit).toHaveBeenCalledTimes(1);
+});
+
+test.each(['rename', 'delete'])('board PUT reconciles assigned badges after remote %s', async action => {
+  const { ctl, server, boardId, a, labels } = await setup();
+  const remote = new MemoryDeckStore(server);
+  const id = labels[0].id;
+  ctl.assignLabel(a, id);
+  await ctl.flush();
+  expect(ctl.card(a)?.labels).toHaveLength(1);
+  if (action === 'rename') await remote.updateLabel(boardId, id, { title: 'Remote', color: '123456' });
+  else await remote.deleteLabel(boardId, id);
+  ctl.updateBoard('Local', 'abcdef');
+  await ctl.flush();
+  const assigned = ctl.getSnapshot().board.labels.filter(l => l.id === id);
+  expect(assigned.map(l => l.title)).toEqual(action === 'rename' ? ['Remote'] : []);
+  expect(ctl.card(a)?.labels).toEqual(assigned);
+});
+
+test.each(['board', 'label'])('delivers slow %s failure to signed-in presenter after leaving Deck', async kind => {
+  const { deck, ctl, server, labels } = await setup();
+  const onWriteFailure = jest.fn();
+  const board = new DeckBoardController(deck, ctl.getSnapshot().board, { onWriteFailure });
+  const leave = board.subscribe(jest.fn());
+  server.hold({ method: 'PUT' });
+  server.failNext(500, { method: 'PUT' });
+  if (kind === 'board') board.updateBoard('New', '123456');
+  else board.updateLabel(labels[0].id, 'New', '123456');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  leave();
+  expect(onWriteFailure).not.toHaveBeenCalled();
+  server.release();
+  await board.flush();
+  expect(onWriteFailure).toHaveBeenCalledWith(expect.stringMatching(/500/));
+  expect(board.getSnapshot().notice).toBeUndefined();
+});

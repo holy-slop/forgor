@@ -1,4 +1,4 @@
-import { Host, NavigationDestination, NavigationStack } from '@expo/ui/swift-ui';
+import { Host, NavigationDestination, NavigationStack, ZStack } from '@expo/ui/swift-ui';
 import { ExpiredSession } from './features/auth/ExpiredSession';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -16,6 +16,7 @@ import { DeckBoardScreen, CardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeData } from './features/home/HomeScreen';
 import { LoginScreen } from './features/auth/LoginScreen';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
+import { NoticeAlert } from './ui/components/NoticeAlert';
 import { LoadingState } from './ui/components/States';
 
 type Session = { kind: 'nextcloud'; generation: number; account: NextcloudAccount; meta: LocalMeta } | { kind: 'demo' }
@@ -145,6 +146,8 @@ function SignedIn({
     load().then(setData);
   }, [load]);
 
+  const [failures, setFailures] = useState<{ id: number; message: string }[]>([]);
+  const failure = failures[0];
   const [boards] = useState(() => new Map<number, DeckBoardController>());
   const openCard = useCallback((board: number, card: number) => {
     setPath(current => [...current, `card:${board}:${card}`]);
@@ -179,7 +182,10 @@ function SignedIn({
       if (!board) return null;
       let controller = boards.get(id);
       if (!controller) {
-        controller = new DeckBoardController(deck, board, { onBoardCommit: saved => updateHome(id, saved) });
+        controller = new DeckBoardController(deck, board, {
+          onBoardCommit: saved => updateHome(id, saved),
+          onWriteFailure: message => setFailures(queue => [...queue, { id: (queue.at(-1)?.id ?? 0) + 1, message }]),
+        });
         boards.set(id, controller);
       }
       return <DeckBoardScreen controller={controller} meta={meta}
@@ -194,14 +200,18 @@ function SignedIn({
   };
 
   return (
-    <NavigationStack path={path} onPathChange={setPath}>
-      <HomeScreen data={data} onRefresh={refresh} signOutLabel={signOutLabel} onSignOut={onSignOut} />
-      {path.map((value) => (
-        <NavigationDestination key={value} value={value}>
-          {destination(value)}
-        </NavigationDestination>
-      ))}
-    </NavigationStack>
+    <ZStack>
+      <NavigationStack path={path} onPathChange={setPath}>
+        <HomeScreen data={data} onRefresh={refresh} signOutLabel={signOutLabel} onSignOut={onSignOut} />
+        {path.map((value) => (
+          <NavigationDestination key={value} value={value}>
+            {destination(value)}
+          </NavigationDestination>
+        ))}
+      </NavigationStack>
+      <NoticeAlert key={failure?.id} title="Deck" message={failure?.message}
+        onDismiss={() => setFailures(queue => queue[0] === failure ? queue.slice(1) : queue)} />
+    </ZStack>
   );
 }
 
