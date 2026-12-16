@@ -23,14 +23,35 @@ function compare(sort: Sort, a: Task, b: Task) {
   return time(a) - time(b);
 }
 
+export interface DraftPosition {
+  uid: string;
+  /** Return inserts after this sibling. The + button appends. */
+  after?: string;
+}
+
 export function groupsFor(
   tasks: TaskMap,
   options: FlattenOptions,
   sort: Sort,
   sections: Section[],
   membership: Record<string, string>,
+  draft?: DraftPosition,
 ) {
-  const rows = flattenVisible(tasks, options, (a, b) => compare(sort, a, b) || compareSiblings(a, b));
+  // Sorted lists must not move a fresh editor away from the retiring field during handoff.
+  const anchor = draft?.after ? tasks[draft.after] : undefined;
+  const rows = flattenVisible(tasks, options, (a, b) => {
+    if (sort !== 'manual' && draft) {
+      if (a.uid === draft.uid) {
+        if (!anchor || b === anchor) return 1;
+        a = anchor;
+      }
+      if (b.uid === draft.uid) {
+        if (!anchor || a === anchor) return -1;
+        b = anchor;
+      }
+    }
+    return compare(sort, a, b) || compareSiblings(a, b);
+  });
   const buckets = new Map<string, VisibleRow[]>();
   const groups = [undefined, ...[...sections].sort((a, b) => a.order - b.order)].map((section) => {
     const rows: VisibleRow[] = [];

@@ -97,3 +97,16 @@ test('move stops at first partial transfer and retries from the same root', asyn
   );
 });
 test('ignore may alone', () => expect(parseDatePhrase('may', now, 'en')).toBeUndefined());
+
+test('Return in a sorted list keeps the blank editor below the sibling subtree', () => {
+  const map = { ...tasks, z: task('z', { title: '', sortOrder: 5 }) };
+  const [group] = groupsFor(
+    map,
+    { collapsed: new Set(), showCompleted: false },
+    'title',
+    [],
+    {},
+    { uid: 'z', after: 'a' },
+  );
+  expect(group.rows.map((row) => row.uid)).toEqual(['a', 'c', 'd', 'z', 'b', 'e', 'f']);
+});

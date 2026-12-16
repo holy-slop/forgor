@@ -18,7 +18,7 @@ import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { DEFAULT_LIST_COLOR, rowChrome } from '../../ui/theme';
 import type { HomeServices } from '../home/useHome';
 import { TaskDetailsSheet, type DetailsTarget } from './details/TaskDetailsSheet';
-import { bulkEdit, groupsFor, type Bulk } from './listLogic';
+import { bulkEdit, groupsFor, type Bulk, type DraftPosition } from './listLogic';
 import { ListPanel, type Panel } from './ListPanel';
 import { syncStatus, TaskListToolbar } from './TaskListToolbar';
 import { TaskRow } from './TaskRow';
@@ -55,6 +55,8 @@ export function TaskListScreen({
   const [panel, setPanel] = useState<Panel>();
   const [icon, setIcon] = useState<string>();
   const [selection, setSelection] = useState<Set<string>>();
+  const [position, setPosition] = useState<DraftPosition>();
+  const draft = position?.uid === state.editingUid ? position : undefined;
   const [lingering, linger] = useLingeringCompletion();
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
   useEffect(() => {
@@ -69,8 +71,9 @@ export function TaskListScreen({
         sort,
         sections,
         membership,
+        draft,
       ),
-    [state.tasks, state.collapsed, state.showCompleted, lingering, sort, sections, membership],
+    [state.tasks, state.collapsed, state.showCompleted, lingering, sort, sections, membership, draft],
   );
   const rows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
   const latest = useRef({ state, rows });
@@ -141,8 +144,10 @@ export function TaskListScreen({
               submitTitle(uid: string, title: string) {
                 actions.submitTitle(uid, title);
                 const { tasks, editingUid } = controller.getSnapshot().ui;
-                if (section && title.trim() && editingUid && editingUid !== uid && !tasks[editingUid]?.parentUid)
-                  local.assign(editingUid, section.id);
+                if (title.trim() && editingUid && editingUid !== uid && tasks[editingUid]?.title === '') {
+                  setPosition({ uid: editingUid, after: uid });
+                  if (section && !tasks[editingUid].parentUid) local.assign(editingUid, section.id);
+                }
               },
               outdent(uid: string) {
                 actions.outdent(uid);
@@ -279,6 +284,7 @@ export function TaskListScreen({
               editing.handOffToNewRow();
               if (dispatch({ type: 'addAtEnd' })) {
                 const uid = controller.getSnapshot().ui.editingUid;
+                if (uid) setPosition({ uid });
                 if (uid && sections.length) local.assign(uid, groups.at(-1)?.section?.id);
               }
             }}
