@@ -9,7 +9,7 @@ import { rowChrome, secondaryText } from '../../ui/theme';
 import { commentAge } from './details';
 import { replaceText } from './nativeText';
 
-export function useDiscussion(controller: DeckBoardController, id: number) {
+export function useDiscussion(controller: DeckBoardController, id: number, notify: (message: string) => void) {
   const [comments, setComments] = useState<DeckComment[]>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -39,6 +39,9 @@ export function useDiscussion(controller: DeckBoardController, id: number) {
       const saved = await controller.writeComment(id, change);
       await reload();
       return saved;
+    } catch {
+      notify('Could not confirm the comment change. Refresh and try again.');
+      return false;
     } finally {
       writing.current = false;
       setBusy(false);

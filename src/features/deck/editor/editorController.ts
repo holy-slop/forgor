@@ -40,6 +40,11 @@ export function replaceDocument(editor: Editor, content: string | JSONContent): 
     .run();
 }
 
+// The WebView can outlive its native actions. Never log bridge payloads or errors.
+export function logBridgeFailure() {
+  if (__DEV__) console.warn('Deck description editor could not reach the native view.');
+}
+
 export class EditorController {
   private editor: Editor | null = null;
   private docKey: string | null = null;
@@ -127,7 +132,7 @@ export class EditorController {
     void this.actions().onChange({
       document: editor.getJSON(),
       docKey, loadId, sequence: ++this.sequence, markdown: serialize(editor, this.original), requestId,
-    });
+    }).catch(logBridgeFailure);
   }
 
   private async load(docKey: string, markdown: string) {

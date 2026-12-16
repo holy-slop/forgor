@@ -13,7 +13,7 @@ import { type DOMProps, useDOMImperativeHandle } from 'expo/dom';
 import { type MouseEvent, type ReactNode, type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { runCommand } from './commands';
-import { EditorController, type NativeActions } from './editorController';
+import { EditorController, logBridgeFailure, type NativeActions } from './editorController';
 import { createExtensions } from './extensions';
 import type { DescriptionEditorDomRef, DescriptionLayout, ToolbarCommand } from './types';
 
@@ -122,7 +122,7 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
       scrollThreshold: layout === 'fullscreen' ? { top: 16, bottom: 96, left: 0, right: 0 } : 0,
     },
     onCreate: ({ editor: created }) => {
-      void bridge.controller.attach(created, bridge.props.docKey, bridge.props.markdown);
+      void bridge.controller.attach(created, bridge.props.docKey, bridge.props.markdown).catch(logBridgeFailure);
     },
     onUpdate: () => bridge.controller.userChanged(),
     onBlur: () => bridge.controller.blurred(),
@@ -130,7 +130,7 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
   });
 
   useLayoutEffect(() => {
-    void bridge.controller.update(docKey, markdown);
+    void bridge.controller.update(docKey, markdown).catch(logBridgeFailure);
   }, [bridge, docKey, markdown]);
 
   useLayoutEffect(() => {
@@ -147,7 +147,7 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
       const height = Math.ceil(root.getBoundingClientRect().height);
       if (height !== last) {
         last = height;
-        void bridge.props.onContentHeight(height);
+        void bridge.props.onContentHeight(height).catch(logBridgeFailure);
       }
     };
     const observer = new ResizeObserver(report);
@@ -195,7 +195,7 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
     if (!anchor) return;
     event.preventDefault();
     const href = anchor.getAttribute('href');
-    if (!editable && href) void bridge.props.onOpenLink(href);
+    if (!editable && href) void bridge.props.onOpenLink(href).catch(logBridgeFailure);
   };
 
   return (
@@ -214,7 +214,7 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 if (!bridge.controller.canEdit) return;
-                if (b.command === 'link') void bridge.controller.editLink(bridge.props.onRequestLink);
+                if (b.command === 'link') void bridge.controller.editLink(bridge.props.onRequestLink).catch(logBridgeFailure);
                 else runCommand(editor, b.command);
               }}>
               {b.icon}

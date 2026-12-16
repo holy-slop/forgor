@@ -3,6 +3,16 @@ import { normalizeColor } from '../../data/deck/dates';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
 import { dueDate, isAllDay, isOverdue } from '../../model/due';
 
+export async function refreshBoard(controller: DeckBoardController, notify: (message: string) => void) {
+  try {
+    await controller.flush();
+    await controller.refresh();
+  } catch {
+    // Read failures already have a retry banner. A failed flush may have no snapshot error.
+    if (!controller.getSnapshot().error) notify('Could not refresh the board. Try again.');
+  }
+}
+
 export function displayColor(raw: string) {
   try {
     return '#' + normalizeColor(raw);

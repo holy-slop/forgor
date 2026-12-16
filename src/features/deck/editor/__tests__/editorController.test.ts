@@ -329,3 +329,20 @@ it.each(['', '\n~~~\n  ``````'])('saves edited literal fences with extra lines %
   expect(saved.write).toBe(true);
   expect(headlessEditor(saved.markdown).getJSON()).toEqual(editor.getJSON());
 });
+
+it('handles a lost change response and can answer the next flush', async () => {
+  const native = fakeNative();
+  const controller = new EditorController(() => native.actions);
+  await controller.attach(headlessEditor(), 'card:1', 'note');
+  jest.spyOn(native.actions, 'onChange').mockRejectedValueOnce(new Error('view gone'));
+  const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    controller.flush(1);
+    await Promise.resolve();
+    expect(warning).toHaveBeenCalledTimes(1);
+    controller.flush(2);
+    expect(native.changes).toMatchObject([{ requestId: 2, markdown: 'note' }]);
+  } finally {
+    warning.mockRestore();
+  }
+});

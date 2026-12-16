@@ -2,7 +2,7 @@ import { act, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { DeckBoardController, MemoryDeckServer, MemoryDeckStore } from '../../../data/deck';
-import { CommentField, Comments } from '../CardComments';
+import { CommentField, Comments, useDiscussion } from '../CardComments';
 import { CardDescription, useDescriptionNavigation } from '../CardDescription';
 
 const mockActions = new Map<string, () => void>();
@@ -188,4 +188,37 @@ test.each([true, false])('rejected blur leaves draft handling to send result %s'
     warning.mockRestore();
     await act(async () => root.unmount());
   }
+});
+
+test('a rejected comment write keeps the draft and allows retry', async () => {
+  const { root, controller, id } = await setup();
+  const notify = jest.fn();
+  const write = jest.spyOn(controller, 'writeComment').mockRejectedValueOnce(new Error('unavailable'));
+  function Composer() {
+    const discussion = useDiscussion(controller, id, notify);
+    return <CommentField initial="hello" discussion={discussion} />;
+  }
+  await act(async () => root.render(<Composer />));
+  await press('send-comment');
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(mockField.mock.calls.at(-1)![0].text.value).toBe('hello');
+  await press('send-comment');
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(mockField.mock.calls.at(-1)![0].text.value).toBe('');
+  await act(async () => root.unmount());
+});
+
+test('a rejected editor flush leaves Save available for retry', async () => {
+  const { root, controller, server, id } = await setup();
+  await press('edit-description');
+  await act(async () => mockDirty(true));
+  mockDecision.mockRejectedValueOnce(new Error('view gone'));
+  await press('save-description');
+  expect(mockText).toHaveBeenCalledWith('Editor unavailable. Try saving again.');
+  expect(server.card(id)?.description).toBe('original');
+  mockDecision.mockResolvedValueOnce({ write: true, markdown: 'retry' });
+  await press('save-description');
+  await act(async () => controller.flush());
+  expect(server.card(id)?.description).toBe('retry');
+  await act(async () => root.unmount());
 });

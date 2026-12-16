@@ -14,6 +14,7 @@ import { DetailToggle } from '../../ui/components/DetailToggle';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { ErrorBanner, LoadingState } from '../../ui/components/States';
 import { rowChrome } from '../../ui/theme';
+import { refreshBoard } from './board';
 import { CommentField, Comments, useDiscussion } from './CardComments';
 import { CardDescription, type OpenDescription } from './CardDescription';
 import { CardLabels } from './CardLabels';
@@ -58,7 +59,10 @@ export function CardScreen({ controller, id, close, openDescription }: {
   const title = card?.title;
   const text = useNativeState(title ?? '');
   const [session] = useState(() => titleSession(controller, id));
-  const discussion = useDiscussion(controller, id);
+  const [message, setMessage] = useState<string>();
+  const discussion = useDiscussion(controller, id, setMessage);
+  const alert = <NoticeAlert title="Deck" message={notice ?? message}
+    onDismiss={() => { if (notice) controller.clearNotice(); else setMessage(undefined); }} />;
   const [confirm, setConfirm] = useState<'Archive' | 'Delete'>();
   const [removing, setRemoving] = useState(false);
 
@@ -67,33 +71,40 @@ export function CardScreen({ controller, id, close, openDescription }: {
 
   async function refresh() {
     session.save();
-    await controller.flush();
-    await controller.refresh().catch(() => {});
+    await refreshBoard(controller, setMessage);
     await discussion.reload();
   }
 
   async function remove(action: 'Archive' | 'Delete') {
     session.save();
     setRemoving(true);
-    if (action === 'Archive') controller.archiveCard(id);
-    else controller.deleteCard(id);
-    await controller.flush();
-    if (!controller.card(id)) close();
-    else setRemoving(false);
+    try {
+      if (action === 'Archive') controller.archiveCard(id);
+      else controller.deleteCard(id);
+      await controller.flush();
+      if (!controller.card(id)) close();
+    } catch {
+      setMessage('Could not confirm the card change. Refresh the board to check.');
+    } finally {
+      setRemoving(false);
+    }
   }
 
   if (removing) return <LoadingState />;
   const draft = controller.commentDraft(id);
   if (!card) return (
-    <List>
-      <Text>Card unavailable</Text>
-      {draft ? (
-        <Section header={<Text>Unsent comment</Text>}>
-          <Text>{draft}</Text>
-          <Button label="Copy" onPress={() => Clipboard.setString(draft)} />
-        </Section>
-      ) : null}
-    </List>
+    <ZStack>
+      {alert}
+      <List>
+        <Text>Card unavailable</Text>
+        {draft ? (
+          <Section header={<Text>Unsent comment</Text>}>
+            <Text>{draft}</Text>
+            <Button label="Copy" onPress={() => Clipboard.setString(draft)} />
+          </Section>
+        ) : null}
+      </List>
+    </ZStack>
   );
 
   return (
@@ -128,7 +139,7 @@ export function CardScreen({ controller, id, close, openDescription }: {
           </List>
           <CommentField key={id} discussion={discussion} initial={draft} onDraft={value => controller.setCommentDraft(id, value)} />
         </VStack>
-        <NoticeAlert title="Deck" message={notice} onDismiss={() => controller.clearNotice()} />
+        {alert}
         <Alert title={(confirm ?? 'Remove') + ' card?'} isPresented={!!confirm}
           onIsPresentedChange={shown => { if (!shown) setConfirm(undefined); }}>
           <Alert.Trigger><Text>{''}</Text></Alert.Trigger>

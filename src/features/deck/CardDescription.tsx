@@ -81,6 +81,9 @@ function Editing({ document, mode, resume, finish, ref }: {
         else setDiscard(true);
       } else if (result.write && !save) setDiscard(true);
       else finish(result.write ? result.markdown : save && resume ? document.markdown : undefined);
+    } catch {
+      if (save) setRetry(true);
+      else setDiscard(true);
     } finally {
       checking.current = false;
       setBusy(false);

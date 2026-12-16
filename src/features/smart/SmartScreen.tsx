@@ -126,11 +126,15 @@ export function SmartScreen({
     };
   }, [active]);
   async function refresh() {
-    if (!(await results.finish())) return;
-    setDismissed(undefined);
-    await store.flush();
-    await store.refresh({ full: true });
-    setNow(new Date());
+    try {
+      if (!(await results.finish())) return;
+      setDismissed(undefined);
+      await store.flush();
+      await store.refresh({ full: true });
+      setNow(new Date());
+    } catch {
+      setError('Could not refresh this list. Try again.');
+    }
   }
   async function run(action: () => Promise<void>) {
     if (locked || !guard.begin()) return;

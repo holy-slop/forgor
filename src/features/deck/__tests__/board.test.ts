@@ -3,7 +3,7 @@ import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import {
   pageDots, badgeBackground, badgeInk, boardSelection, dropIndex, dueBoundary, dueChip, entryRows, entryStillVisible, insertCard,
-  loadSelection, preview, rememberSelection, saveSelection,
+  loadSelection, preview, refreshBoard, rememberSelection, saveSelection,
 } from '../board';
 
 test('black or white by relative luminance, with Deck and picker colours', () => {
@@ -173,4 +173,13 @@ test('white badge text has at least 4.5:1 contrast even on borderline blues', ()
     expect(badgeInk(raw)).toBe('white');
     expect(1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05)).toBeGreaterThanOrEqual(4.5);
   }
+});
+
+test.each(['flush', 'refresh'] as const)('board and card refresh handle a rejected %s', async method => {
+  const api = createDemoDeckStore();
+  const controller = new DeckBoardController(api, (await api.listBoards())[0]);
+  jest.spyOn(controller, method).mockRejectedValueOnce(new Error('unavailable'));
+  const notify = jest.fn();
+  await expect(refreshBoard(controller, notify)).resolves.toBeUndefined();
+  expect(notify).toHaveBeenCalledWith('Could not refresh the board. Try again.');
 });

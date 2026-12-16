@@ -138,6 +138,9 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
 
   const [failures, setFailures] = useState<{ id: number; message: string }[]>([]);
   const failure = failures[0];
+  const reportFailure = useCallback((message: string) => {
+    setFailures(queue => [...queue, { id: (queue.at(-1)?.id ?? 0) + 1, message }]);
+  }, []);
   const [controllers] = useState(() => services instanceof AccountRuntime
     ? services.controllers : new Map<number, DeckBoardController>());
   // CardScreen saves its title on unmount. Wait for that controller before
@@ -147,9 +150,11 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     const previous = previousCardBoard.current;
     previousCardBoard.current = path[1]?.startsWith('card:') ? Number(path[1].split(':')[1]) : undefined;
     if (previous !== undefined && path.length === 1 && path[0].startsWith('smart:')) {
-      void controllers.get(previous)?.flush().then(() => store.refreshDueItems());
+      void controllers.get(previous)?.flush()
+        .then(() => store.refreshDueItems())
+        .catch(() => reportFailure('Could not refresh due cards. Refresh the list to try again.'));
     }
-  }, [path, controllers, store]);
+  }, [path, controllers, store, reportFailure]);
   const openCard = useCallback((board: number, card: number) => {
     setPath(current => [...current, `card:${board}:${card}`]);
   }, []);
@@ -167,7 +172,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     if (!controller) {
       controller = new DeckBoardController(deck, board, {
         onBoardCommit: saved => updateHome(id, saved),
-        onWriteFailure: message => setFailures(queue => [...queue, { id: (queue.at(-1)?.id ?? 0) + 1, message }]),
+        onWriteFailure: reportFailure,
       });
       controllers.set(id, controller);
     }

@@ -14,7 +14,7 @@ import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { EmptyState, ErrorBanner, LoadingState } from '../../ui/components/States';
 import { rowChrome, secondaryText } from '../../ui/theme';
-import { boardSelection, displayColor, loadSelection, pageDots, rememberSelection } from './board';
+import { boardSelection, displayColor, loadSelection, pageDots, refreshBoard, rememberSelection } from './board';
 import { BoardSheet, type Panel } from './BoardSheet';
 import { Cards, Column, type Actions } from './Cards';
 
@@ -96,11 +96,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   // Keep the editing section mounted if a temporary column resolves during input.
   const stackKey = (stack: DeckStack) => editing === stack ? entry : stack.id;
 
-  const refresh = useCallback(async () => {
-    await controller.flush();
-    // The controller publishes the failure in the snapshot.
-    await controller.refresh().catch(() => {});
-  }, [controller]);
+  const refresh = useCallback(() => refreshBoard(controller, setMessage), [controller]);
 
   useEffect(() => {
     let live = true;
@@ -112,7 +108,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
         setMessage('Could not load the board view.');
       }
     });
-    refresh();
+    void refresh();
     return () => { live = false; };
   }, [controller, meta, refresh]);
 
