@@ -34,6 +34,7 @@ export function TaskListToolbar({
   locked,
   readOnly,
   selected,
+  pendingMove,
   select,
   all,
   open,
@@ -47,6 +48,7 @@ export function TaskListToolbar({
   locked: boolean;
   readOnly: boolean;
   selected?: number;
+  pendingMove?: boolean;
   select: (active: boolean) => void;
   all: () => void;
   open: (panel: Panel) => void;
@@ -75,7 +77,10 @@ export function TaskListToolbar({
           <ToolbarItem key={kind} placement="bottomBar">
             <Button
               testID={'bulk-' + kind}
-              modifiers={[accessibilityLabel(label), disabled(!selected || locked || readOnly)]}
+              modifiers={[
+                accessibilityLabel(label),
+                disabled(!selected || locked || readOnly || (kind === 'move' && !!pendingMove)),
+              ]}
               onPress={() => (kind === 'complete' ? complete() : open({ kind }))}
             >
               <Image systemName={icon} />

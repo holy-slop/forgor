@@ -23,6 +23,7 @@ export interface RowActions extends Omit<TitleEditing, 'handOffToNewRow' | 'susp
 export function useRowActions({
   controller,
   latest,
+  targets,
   editing,
   drafts,
   linger,
@@ -31,6 +32,7 @@ export function useRowActions({
 }: {
   controller: TaskListController;
   latest: LatestList;
+  targets?: Map<string, string>;
   editing: TitleEditing;
   drafts: Map<string, string>;
   /** Keep a just-completed row visible for a moment (useLingeringCompletion). */
@@ -74,7 +76,7 @@ export function useRowActions({
         // Under the nearest *visible* sibling above (the model's indent would pick a hidden
         // completed one and the row would vanish); last among its subtasks, like Reminders.
         const { state, rows } = latest.current;
-        const target = indentTargets(rows).get(uid);
+        const target = (targets ?? indentTargets(rows)).get(uid);
         if (!target) return;
         const tasks = reparent(state.tasks, uid, target, Number.MAX_SAFE_INTEGER);
         if (tasks === state.tasks) return;
@@ -83,6 +85,6 @@ export function useRowActions({
       },
       outdent: (uid) => dispatch({ type: 'outdent', uid }),
     }),
-    [controller, dispatch, latest, editing, drafts, linger, readOnly, accent],
+    [controller, dispatch, latest, targets, editing, drafts, linger, readOnly, accent],
   );
 }

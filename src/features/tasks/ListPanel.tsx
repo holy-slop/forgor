@@ -19,7 +19,7 @@ import { DueDatePicker } from './details/DueDatePicker';
 import { FieldText } from './details/FieldText';
 import { ListPicker } from './details/ListPicker';
 import { TagEditor } from './details/TagEditor';
-import { moveBatch, roots, clearIds, type Bulk } from './listLogic';
+import { moveBatch, planMove, blocksMove, datePatch, type MoveBatch, clearIds, type Bulk } from './listLogic';
 
 export type Panel =
   | { kind: 'clear'; months: number }
@@ -27,6 +27,9 @@ export type Panel =
   | { kind: 'info' | 'delete' | 'tag' | 'date' | 'move' };
 export function ListPanel({
   panel,
+  batch,
+  setBatch,
+  cleanup,
   controller,
   services,
   accent,
@@ -37,6 +40,9 @@ export function ListPanel({
   icon,
 }: {
   panel: Panel;
+  batch?: MoveBatch;
+  setBatch: (batch: MoveBatch | undefined) => void;
+  cleanup: (uid: string) => Promise<void>;
   controller: TaskListController;
   services: HomeServices;
   accent: string;
@@ -57,10 +63,13 @@ export function ListPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [name, setName] = useState(panel.kind === 'section' ? (panel.section?.name ?? '') : '');
-  const [due, setDue] = useState<string>();
+  const [due, setDue] = useState<string | null>();
+  const patch = datePatch(due);
   const [tags, setTags] = useState<string[]>([]);
   const [list, setList] = useState(url);
-  const [moves, setMoves] = useState<string[]>();
+  const plan = panel.kind === 'move' ? (batch ?? planMove(snap.ui.tasks, ids, url, list)) : undefined;
+  const refused = plan && blocksMove(plan, snap.ui.tasks, snap.refusedEdit?.uid);
+  const complete = !!batch && !batch.message;
   const [now] = useState(() => new Date());
   const locked = busy || snap.reserved || account.moving;
   const destructive = panel.kind === 'delete' || panel.kind === 'clear';
@@ -83,10 +92,12 @@ export function ListPanel({
     panel.kind === 'section'
       ? !name.trim()
       : panel.kind === 'move'
-        ? list === url || !!snap.refusedEdit
-        : panel.kind === 'tag'
-          ? !tags.length
-          : destructive && !targets.length;
+        ? !plan?.items.length || plan.to === url || !!refused
+        : panel.kind === 'date'
+          ? !patch
+          : panel.kind === 'tag'
+            ? !tags.length
+            : destructive && !targets.length;
   function close() {
     if (!working.current) setPresented(false);
   }
@@ -98,6 +109,7 @@ export function ListPanel({
     setError('');
     try {
       await operation();
+      if (panel.kind === 'move' && !complete) return;
       success.current = true;
       setPresented(false);
     } catch (e) {
@@ -110,26 +122,49 @@ export function ListPanel({
   async function submit() {
     if (panel.kind === 'section') saveSection(name.trim(), panel.section);
     else if (panel.kind === 'move') {
-      const queue = moves ?? roots(controller.getSnapshot().ui.tasks, ids);
-      const remaining = await moveBatch(queue, (uid) => {
-        if (controller.getSnapshot().refusedEdit || store.getSnapshot().moving) throw new Error();
-        return store.moveTask(url, uid, list);
-      });
-      if (remaining.length) {
-        setMoves(remaining);
-        const notice = store.getSnapshot().notice;
-        store.clearNotice();
-        throw new Error(notice || 'Move incomplete. Retry to finish.');
-      }
+      if (!plan) return;
+      if (complete) return;
+      const result = await moveBatch(
+        plan,
+        async (from, uid, to) => {
+          const current = controller.getSnapshot();
+          if (blocksMove(plan, current.ui.tasks, current.refusedEdit?.uid) || store.getSnapshot().moving)
+            return {
+              placement: 'none',
+              remaining: [uid],
+              moved: [],
+              failed: { message: 'Resolve unsaved changes before moving.' },
+            };
+          const response = await store.moveTask(from, uid, to);
+          const notice = store.getSnapshot().notice;
+          if (notice && (response.failed || response.remaining.length || response.placement !== 'done')) {
+            store.clearNotice();
+            return { ...response, failed: { message: notice } };
+          }
+          return response;
+        },
+        cleanup,
+      );
+      setBatch(result);
+      return;
     } else if (destructive && controller.getSnapshot().ui.tasks !== snap.ui.tasks) {
       throw new Error('Reminders changed. Check the selection and try again.');
     } else if (
       panel.kind === 'info' ||
-      !apply(targets, destructive ? 'delete' : panel.kind === 'tag' ? { tags } : { due })
+      !apply(
+        targets,
+        panel.kind === 'clear'
+          ? 'clear'
+          : destructive
+            ? 'delete'
+            : panel.kind === 'tag'
+              ? { tags }
+              : (patch ?? {}),
+      )
     )
       throw new Error('Changes could not be saved.');
   }
-  const done = destructive ? 'Delete' : moves ? 'Retry' : 'Done';
+  const done = destructive ? 'Delete' : batch && !complete ? 'Retry' : 'Done';
   return (
     <BottomSheet
       isPresented={presented}
@@ -180,12 +215,17 @@ export function ListPanel({
                 label={done}
                 role={destructive ? 'destructive' : undefined}
                 testID="panel-done"
-                modifiers={[accessibilityLabel(done + ' ' + title), disabled(locked || snap.readOnly || invalid)]}
-                onPress={() => void run(submit)}
+                modifiers={[
+                  accessibilityLabel(done + ' ' + title),
+                  disabled(locked || snap.readOnly || invalid),
+                ]}
+                onPress={() => {
+                  if (!invalid) void run(submit);
+                }}
               />
             </HStack>
             {error ? <Text>{error}</Text> : null}
-            <Form modifiers={[disabled(locked || !!moves)]}>
+            <Form modifiers={[disabled(locked)]}>
               {destructive ? (
                 <Text>
                   {targets.length
@@ -210,15 +250,42 @@ export function ListPanel({
                 <TagEditor value={tags} index={tagIndex(account.tasks)} accent={accent} onChange={setTags} />
               ) : null}
               {panel.kind === 'date' && !due ? (
-                <Text>With Date off, Done removes due dates and repeats from the selected reminders.</Text>
+                <Button
+                  label={
+                    due === null
+                      ? 'Will remove due dates and their repeats'
+                      : 'Remove Due Dates and Their Repeats'
+                  }
+                  testID="clear-due"
+                  modifiers={[accessibilityLabel('Remove due dates and their repeats')]}
+                  onPress={() => setDue(null)}
+                />
               ) : null}
-              {panel.kind === 'date' ? <DueDatePicker value={due} onChange={setDue} accent={accent} /> : null}
-              {panel.kind === 'move' ? (
+              {panel.kind === 'date' ? (
+                <DueDatePicker value={due ?? undefined} onChange={setDue} accent={accent} />
+              ) : null}
+              {panel.kind === 'move' && !batch ? (
                 <ListPicker lists={account.lists} value={list} onChange={setList} accent={accent} />
               ) : null}
-              {panel.kind === 'move' && snap.refusedEdit ? (
-                <Text>Resolve the unsaved title edit before moving.</Text>
+              {batch ? (
+                <Text>
+                  {'Destination: ' +
+                    (account.lists.find((l) => l.url === batch.to)?.displayName ?? 'Unavailable')}
+                </Text>
               ) : null}
+              {batch ? (
+                <Text>
+                  {batch.items.filter((i) => i.status === 'Moved' || i.status === 'Section pending').length +
+                    ' moved · ' +
+                    batch.items.filter((i) => i.status === 'Waiting').length +
+                    ' waiting'}
+                </Text>
+              ) : null}
+              {batch?.message ? <Text>{batch.message}</Text> : null}
+              {batch?.items.map((i) => (
+                <Text key={i.uid}>{i.title + ' — ' + i.status}</Text>
+              ))}
+              {refused ? <Text>Resolve the unsaved title edit before moving.</Text> : null}
             </Form>
           </>
         )}

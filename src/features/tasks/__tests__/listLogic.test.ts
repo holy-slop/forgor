@@ -1,5 +1,16 @@
 import { type Task, type TaskMap } from '../../../model';
-import { moveBatch, groupsFor, clearIds, bulkEdit, roots } from '../listLogic';
+import {
+  planMove,
+  moveBatch,
+  blocksMove,
+  datePatch,
+  visibleList,
+  activePosition,
+  groupsFor,
+  clearIds,
+  bulkEdit,
+  roots,
+} from '../listLogic';
 import { parseDatePhrase } from '../parseDatePhrase';
 
 const now = new Date(2026, 0, 7, 8);
@@ -56,10 +67,10 @@ test('strict calendar cutoffs, unknown timestamps and protected descendants', ()
     g: task('g', { parentUid: 'f' }),
     h: done('h', '2025-11-30'),
   };
-  expect(clearIds(map, 0, now)).toEqual(['a', 'b', 'c', 'd', 'e', 'h']);
-  expect(clearIds(map, 1, now)).toEqual(['d', 'h']);
-  expect(clearIds(map, 6, now)).toEqual(['d']);
-  expect(clearIds(map, 12, now)).toEqual([]);
+  expect(clearIds(map, 0, now)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'h']);
+  expect(clearIds(map, 1, now)).toEqual(['a', 'd', 'f', 'h']);
+  expect(clearIds(map, 6, now)).toEqual(['a', 'd', 'f']);
+  expect(clearIds(map, 12, now)).toEqual(['a', 'f']);
 });
 test.each([
   ['tomorrow 5pm', 'en-US', new Date(2026, 0, 8, 17).toISOString()],
@@ -79,22 +90,9 @@ test('ignore ordinary words', () => expect(parseDatePhrase('may I call', now, 'e
 test('age cutoff clamps March 31 to February 28 at the same local time', () => {
   const day = new Date(2026, 1, 28, 8);
   const done = (id: string, date: Date) => task(id, { completed: true, completedAt: date.toISOString() });
-  expect(clearIds({ a: done('a', day), b: done('b', new Date(+day - 1)) }, 1, new Date(2026, 2, 31, 8))).toEqual([
-    'b',
-  ]);
-});
-test('move stops at first partial transfer and retries from the same root', async () => {
-  const move = jest.fn(async (id: string) => ({
-    placement: id === 'b' ? ('pending' as const) : ('done' as const),
-    moved: [id],
-    remaining: [],
-  }));
-  const remaining = await moveBatch(['a', 'b', 'c'], move);
-  expect(remaining).toEqual(['b', 'c']);
-  expect(move.mock.calls).toEqual([['a'], ['b']]);
-  expect(await moveBatch(remaining, async (id) => ({ placement: 'done', moved: [id], remaining: [] }))).toEqual(
-    [],
-  );
+  expect(
+    clearIds({ a: done('a', day), b: done('b', new Date(+day - 1)) }, 1, new Date(2026, 2, 31, 8)),
+  ).toEqual(['b']);
 });
 test('ignore may alone', () => expect(parseDatePhrase('may', now, 'en')).toBeUndefined());
 
@@ -109,4 +107,144 @@ test('Return in a sorted list keeps the blank editor below the sibling subtree',
     { uid: 'z', after: 'a' },
   );
   expect(group.rows.map((row) => row.uid)).toEqual(['a', 'c', 'd', 'z', 'b', 'e', 'f']);
+});
+
+const recurrence = { kind: 'structured', frequency: 'daily', interval: 1, end: { kind: 'never' } } as const;
+test('untouched Date has no submit patch, explicit removal affects only dated tasks', () => {
+  const map = {
+    a: task('a', { due: '2026-01-08', recurrence }),
+    b: task('b', { start: '2026-01-08', recurrence }),
+  };
+  expect(datePatch(undefined)).toBeUndefined();
+  expect(bulkEdit(map, ['a', 'b'], {}, now)).toBe(map);
+  const cleared = bulkEdit(map, ['a', 'b'], datePatch(null)!, now);
+  expect(cleared.a.due).toBeUndefined();
+  expect(cleared.a.recurrence).toBeUndefined();
+  expect(cleared.b).toBe(map.b);
+  expect(bulkEdit(map, ['a'], datePatch('2026-02-01')!, now).a.recurrence).toEqual(recurrence);
+});
+test('Clear All promotes a D1 advanced child and preserves its new date', () => {
+  const completed = bulkEdit(
+    { a: task('a'), b: task('b', { parentUid: 'a', due: '2026-01-07', recurrence }) },
+    ['a'],
+    'complete',
+    now,
+  );
+  const next = bulkEdit(completed, clearIds(completed, 0, now), 'clear', now);
+  expect(Object.keys(next)).toEqual(['b']);
+  expect(next.b.parentUid).toBeUndefined();
+  expect(next.b).toMatchObject({ completed: false, due: '2026-01-08', recurrence });
+});
+test('Clear reparents younger descendants to the nearest surviving ancestor', () => {
+  const map = {
+    a: task('a'),
+    b: task('b', { parentUid: 'a', completed: true, completedAt: '2024-01-01' }),
+    c: task('c', { parentUid: 'b', completed: true, completedAt: '2026-01-01' }),
+  };
+  const next = bulkEdit(map, clearIds(map, 1, now), 'clear', now);
+  expect(next.b).toBeUndefined();
+  expect(next.c.parentUid).toBe('a');
+});
+test.each([
+  'buy 3/4 plywood',
+  'watch 24/7 monitoring',
+  'mix 1/2 cup',
+  'score 9/10',
+  'ratio 3:4',
+  'version 3.4',
+  'pack 3-4 shirts',
+  'march',
+  '42',
+])('ignore %s', (text) => expect(parseDatePhrase(text, now, 'en-US')).toBeUndefined());
+const options = { collapsed: new Set<string>(), showCompleted: false };
+test('sorted Return and Backspace keep both fields pinned until focus', () => {
+  const before = {
+    a: task('a', { title: 'Alpha' }),
+    ...Object.fromEntries(
+      Array.from({ length: 100 }, (_, i) => [String(i), task(String(i), { title: 'Bravo ' + i })]),
+    ),
+  };
+  const after = { ...before, a: task('a', { title: 'Zulu' }), z: task('z', { title: '' }) };
+  const position = {
+    uid: 'z',
+    after: 'a',
+    order: groupsFor(before, options, 'title', [], {})[0].rows.map((r) => r.uid),
+  };
+  const order = (editing?: string, retiring?: string) =>
+    groupsFor(after, options, 'title', [], {}, activePosition(position, editing, retiring))[0].rows.map(
+      (r) => r.uid,
+    );
+  expect(order('z', 'a').slice(0, 2)).toEqual(['a', 'z']);
+  expect(order('a', 'z').slice(0, 2)).toEqual(['a', 'z']);
+  expect(order('a').at(-1)).toBe('a');
+});
+test('no actionable rows while loading, then Indent crosses section boundaries', () => {
+  const groups = groupsFor(tasks, options, 'title', [{ id: 'one', order: 0, name: 'One' }], {
+    a: 'one',
+    b: 'one',
+  });
+  expect(visibleList(groups, false).rows).toEqual([]);
+  expect(visibleList(groups, true).targets.get('a')).toBe('f');
+});
+test('refused edit blocks only the planned subtree', () => {
+  const plan = planMove(tasks, ['a'], 'source', 'target');
+  expect(blocksMove(plan, tasks, 'missing')).toBe(false);
+  expect(blocksMove(plan, tasks, 'b')).toBe(false);
+  expect(blocksMove(plan, tasks, 'c')).toBe(true);
+});
+test.each(['pending', 'none', 'unverified'] as const)(
+  'retain %s outcome and original tuple on reopen',
+  async (placement) => {
+    const plan = planMove(tasks, ['a', 'b', 'f'], 'source', 'target');
+    const result = await moveBatch(
+      plan,
+      async (_, uid) =>
+        uid === 'b'
+          ? {
+              placement,
+              moved: placement === 'pending' ? [uid] : [],
+              remaining: [],
+              failed: { message: 'Offline' },
+            }
+          : { placement: 'done', moved: [uid], remaining: [] },
+      async () => {},
+    );
+    expect(result.items.map((i) => i.status)).toEqual([
+      'Moved',
+      placement === 'none' ? 'Refused' : 'Partial',
+      'Waiting',
+    ]);
+    expect(result.message).toContain('Offline');
+    const retry = jest.fn(async () => ({ placement: 'done' as const, moved: [], remaining: [] }));
+    const done = await moveBatch(result, retry, async () => {});
+    expect(retry.mock.calls).toEqual([
+      ['source', 'b', 'target'],
+      ['source', 'f', 'target'],
+    ]);
+    expect(done.items.every((i) => i.status === 'Moved')).toBe(true);
+  },
+);
+test('section cleanup retries without replaying a verified transfer', async () => {
+  const move = jest.fn(async () => ({ placement: 'done' as const, moved: ['a'], remaining: [] }));
+  const cleanup = jest.fn().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined);
+  const batch = await moveBatch(planMove(tasks, ['a'], 'from', 'to'), move, cleanup);
+  expect(batch.items[0].status).toBe('Section pending');
+  await moveBatch(batch, move, cleanup);
+  expect(move).toHaveBeenCalledTimes(1);
+  expect(cleanup.mock.calls).toEqual([['a'], ['a']]);
+});
+
+test('undefined due is not an explicit clear', () => {
+  expect(bulkEdit(tasks, ['a'], { due: undefined }, now)).toBe(tasks);
+});
+test('skip numeric amounts even when chrono merges them with another number', () => {
+  expect(parseDatePhrase('buy 3/4 of 12', now, 'en-US')).toBeUndefined();
+  expect(parseDatePhrase('buy 3/4 plywood tomorrow', now, 'en-US')).toEqual({
+    title: 'buy 3/4 plywood',
+    due: '2026-01-08',
+  });
+  expect(parseDatePhrase('call at 14:30', now, 'en-US')?.due).toBe(
+    new Date(2026, 0, 7, 14, 30).toISOString(),
+  );
+  expect(parseDatePhrase('call on 3/4', now, 'en-US')?.due).toBe('2026-03-04');
 });

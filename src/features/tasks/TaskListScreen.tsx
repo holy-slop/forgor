@@ -11,14 +11,22 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { TaskListController } from '../../data/taskListController';
-import { applyFlatMove, childrenOf, indentTargets, type VisibleRow } from '../../model';
+import { applyFlatMove, childrenOf, type VisibleRow } from '../../model';
 import { AddBubble } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { DEFAULT_LIST_COLOR, rowChrome } from '../../ui/theme';
 import type { HomeServices } from '../home/useHome';
 import { TaskDetailsSheet, type DetailsTarget } from './details/TaskDetailsSheet';
-import { bulkEdit, groupsFor, type Bulk, type DraftPosition } from './listLogic';
+import {
+  bulkEdit,
+  groupsFor,
+  activePosition,
+  visibleList,
+  type MoveBatch,
+  type Bulk,
+  type DraftPosition,
+} from './listLogic';
 import { ListPanel, type Panel } from './ListPanel';
 import { syncStatus, TaskListToolbar } from './TaskListToolbar';
 import { TaskRow } from './TaskRow';
@@ -56,7 +64,12 @@ export function TaskListScreen({
   const [icon, setIcon] = useState<string>();
   const [selection, setSelection] = useState<Set<string>>();
   const [position, setPosition] = useState<DraftPosition>();
-  const draft = position?.uid === state.editingUid ? position : undefined;
+  const [batch, setBatch] = useState<MoveBatch>();
+  const latest = useRef({ state, rows: [] as VisibleRow[] });
+  const { drafts, retiringUid, editing } = useKeyboardHandoff(controller, latest);
+  const draft = activePosition(position, state.editingUid, retiringUid);
+  // A later edit of a saved reminder must use the current sort.
+  if (position && !draft) setPosition(undefined);
   const [lingering, linger] = useLingeringCompletion();
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
   useEffect(() => {
@@ -75,15 +88,13 @@ export function TaskListScreen({
       ),
     [state.tasks, state.collapsed, state.showCompleted, lingering, sort, sections, membership, draft],
   );
-  const rows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
-  const latest = useRef({ state, rows });
+  const { rows, targets } = useMemo(() => visibleList(groups, local.ready), [groups, local.ready]);
   useLayoutEffect(() => {
     latest.current = { state, rows };
   }, [state, rows]);
-  const { drafts, retiringUid, editing } = useKeyboardHandoff(controller, latest);
-  const actions = useRowActions({ controller, latest, editing, drafts, linger, readOnly, accent });
+  const actions = useRowActions({ controller, latest, targets, editing, drafts, linger, readOnly, accent });
   const ids = selection ? [...selection].filter((id) => state.tasks[id]) : [];
-  const locked = !!details || !!panel || snap.reserved || account.moving;
+  const locked = !local.ready || local.saving || !!details || !!panel || snap.reserved || account.moving;
   async function open(next: Panel) {
     if (locked || (!selection && !(await editing.suspend()))) return;
     await local.flush();
@@ -115,6 +126,17 @@ export function TaskListScreen({
       return next;
     });
   }
+  if (!local.ready)
+    return local.error ? (
+      <Button
+        testID="retry-list-settings"
+        label="Retry loading list settings"
+        modifiers={[accessibilityLabel('Retry loading list settings')]}
+        onPress={local.retry}
+      />
+    ) : (
+      <Text>Loading list settings…</Text>
+    );
   return (
     <Toolbar
       modifiers={[
@@ -136,16 +158,46 @@ export function TaskListScreen({
           ]}
         >
           <ListHeading title={name} color={accent} onGeometry={onHeadingGeometry} />
+          {snap.refusedEdit ? (
+            <HStack modifiers={rowChrome(10)}>
+              <Text>{'Unsaved title: ' + snap.refusedEdit.title}</Text>
+              <Button
+                label="Discard"
+                testID="discard-title"
+                modifiers={[accessibilityLabel('Discard unsaved title')]}
+                onPress={() => {
+                  if (snap.refusedEdit) controller.discardRefusedEdit(snap.refusedEdit);
+                }}
+              />
+            </HStack>
+          ) : null}
+          {batch ? (
+            <HStack modifiers={rowChrome(10)}>
+              <Button
+                label={batch.message ? 'Retry Move' : 'Move Results'}
+                testID="move-results"
+                modifiers={[accessibilityLabel(batch.message ? 'Retry Move' : 'Move Results')]}
+                onPress={() => void open({ kind: 'move' })}
+              />
+              <Spacer />
+              <Button
+                label="Dismiss"
+                testID="dismiss-move"
+                modifiers={[accessibilityLabel('Dismiss move results and forget retry')]}
+                onPress={() => setBatch(undefined)}
+              />
+            </HStack>
+          ) : null}
           {groups.map(({ rows, section }) => {
-            const canIndent = indentTargets(rows);
             // Each ForEach reports gaps relative to its own section. Preserve the section on outdent.
             const rowActions = {
               ...actions,
               submitTitle(uid: string, title: string) {
+                const order = sort === 'manual' ? undefined : latest.current.rows.map(keyExtractor);
                 actions.submitTitle(uid, title);
                 const { tasks, editingUid } = controller.getSnapshot().ui;
                 if (title.trim() && editingUid && editingUid !== uid && tasks[editingUid]?.title === '') {
-                  setPosition({ uid: editingUid, after: uid });
+                  setPosition({ uid: editingUid, after: uid, order });
                   if (section && !tasks[editingUid].parentUid) local.assign(editingUid, section.id);
                 }
               },
@@ -213,13 +265,14 @@ export function TaskListScreen({
                     <TaskRow
                       row={item}
                       isEditing={editable && (item.uid === state.editingUid || item.uid === retiringUid)}
-                      canIndent={canIndent.has(item.uid)}
+                      canIndent={targets.has(item.uid)}
                       actions={rowActions}
                       onInfo={openDetails}
                       collapsedCount={
                         item.isCollapsed
-                          ? childrenOf(state.tasks, item.uid).filter((t) => state.showCompleted || !t.completed)
-                              .length
+                          ? childrenOf(state.tasks, item.uid).filter(
+                              (t) => state.showCompleted || !t.completed,
+                            ).length
                           : undefined
                       }
                       selected={selection?.has(item.uid)}
@@ -252,6 +305,9 @@ export function TaskListScreen({
         {panel ? (
           <ListPanel
             panel={panel}
+            batch={panel.kind === 'move' ? batch : undefined}
+            setBatch={setBatch}
+            cleanup={local.removeMoved}
             services={services}
             controller={controller}
             ids={ids}
@@ -264,13 +320,18 @@ export function TaskListScreen({
                   ? sections.map((s) => (s.id === section.id ? { ...s, name } : s))
                   : [
                       ...sections,
-                      { id: String(Date.now()), name, order: Math.max(-1, ...sections.map((s) => s.order)) + 1 },
+                      {
+                        id: String(Date.now()),
+                        name,
+                        order: Math.max(-1, ...sections.map((s) => s.order)) + 1,
+                      },
                     ],
               )
             }
             onClose={(success) => {
               setPanel(undefined);
-              if (success || !selection) finish();
+              if (panel.kind === 'move' && batch && !batch.message) setBatch(undefined);
+              if (success || !selection || (panel.kind === 'move' && batch)) finish();
             }}
           />
         ) : null}
@@ -310,6 +371,7 @@ export function TaskListScreen({
         complete={() => {
           if (apply(ids, 'complete')) finish();
         }}
+        pendingMove={!!batch}
         selected={selection ? ids.length : undefined}
       />
     </Toolbar>

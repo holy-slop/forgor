@@ -3,6 +3,9 @@ import type { ListPrefs, Section } from '../../data/local';
 import {
   compareSiblings,
   deleteTask,
+  descendantsOf,
+  indentTargets,
+  reparent,
   dueDate,
   effectiveParent,
   flattenVisible,
@@ -16,7 +19,8 @@ import { addTag, applyDraft, draftFromTask } from './details/draft';
 
 export type Sort = ListPrefs['sort'];
 function compare(sort: Sort, a: Task, b: Task) {
-  if (sort === 'title') return a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
+  if (sort === 'title')
+    return a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
   if (sort === 'manual') return 0;
   const field = sort === 'due' ? 'due' : 'createdAt';
   const time = (task: Task) => (task[field] ? dueDate(task[field]).getTime() : Infinity);
@@ -27,6 +31,7 @@ export interface DraftPosition {
   uid: string;
   /** Return inserts after this sibling. The + button appends. */
   after?: string;
+  order?: string[];
 }
 
 export function groupsFor(
@@ -38,19 +43,22 @@ export function groupsFor(
   draft?: DraftPosition,
 ) {
   // Sorted lists must not move a fresh editor away from the retiring field during handoff.
-  const anchor = draft?.after ? tasks[draft.after] : undefined;
+  const sorted = (a: Task, b: Task) => compare(sort, a, b) || compareSiblings(a, b);
+  const order =
+    draft?.order ??
+    (draft?.after && sort !== 'manual' ? flattenVisible(tasks, options, sorted).map((row) => row.uid) : []);
+  const ranks = new Map(order.map((uid, i) => [uid, i]));
+  if (draft) {
+    const index = draft.after ? ranks.get(draft.after) : undefined;
+    ranks.set(draft.uid, index === undefined ? Infinity : index + 0.5);
+  }
   const rows = flattenVisible(tasks, options, (a, b) => {
     if (sort !== 'manual' && draft) {
-      if (a.uid === draft.uid) {
-        if (!anchor || b === anchor) return 1;
-        a = anchor;
-      }
-      if (b.uid === draft.uid) {
-        if (!anchor || a === anchor) return -1;
-        b = anchor;
-      }
+      const diff =
+        (ranks.get(a.uid) ?? Number.MAX_SAFE_INTEGER) - (ranks.get(b.uid) ?? Number.MAX_SAFE_INTEGER);
+      if (diff) return diff;
     }
-    return compare(sort, a, b) || compareSiblings(a, b);
+    return sorted(a, b);
   });
   const buckets = new Map<string, VisibleRow[]>();
   const groups = [undefined, ...[...sections].sort((a, b) => a.order - b.order)].map((section) => {
@@ -86,17 +94,44 @@ export function clearIds(tasks: TaskMap, months: number, now: Date) {
   const cutoff = new Date(now);
   cutoff.setMonth(now.getMonth() - months + 1, 0);
   cutoff.setDate(Math.min(now.getDate(), cutoff.getDate()));
-  const eligible = new Set(Object.keys(tasks));
-  for (const t of Object.values(tasks)) {
-    if (t.completed && (!months || (t.completedAt && Date.parse(t.completedAt) < cutoff.getTime()))) continue;
-    eligible.delete(t.uid);
-    for (const p of ancestors(tasks, t.uid)) eligible.delete(p);
-  }
-  return [...eligible];
+  return Object.values(tasks)
+    .filter(
+      (t) => t.completed && (!months || (t.completedAt && Date.parse(t.completedAt) < cutoff.getTime())),
+    )
+    .map((t) => t.uid);
 }
 
-export type Bulk = 'delete' | 'complete' | { due: string | undefined } | { tags: string[] };
+// Clear is per reminder. Only Delete cascades. Lift surviving branches past removed parents.
+function clearCompleted(tasks: TaskMap, ids: string[]) {
+  const removed = new Set(ids.filter((id) => tasks[id]?.completed));
+  let next = tasks;
+  for (const t of Object.values(tasks)) {
+    if (!removed.has(t.uid) && t.parentUid && removed.has(t.parentUid)) {
+      const parent = ancestors(tasks, t.uid).find((id) => !removed.has(id));
+      next = reparent(next, t.uid, parent, Number.MAX_SAFE_INTEGER);
+    }
+  }
+  const result = { ...next };
+  for (const id of removed) delete result[id];
+  return result;
+}
+
+export function visibleList(groups: ReturnType<typeof groupsFor>, ready: boolean) {
+  const rows = ready ? groups.flatMap((g) => g.rows) : [];
+  return { rows, targets: indentTargets(rows) };
+}
+
+export function activePosition(position?: DraftPosition, editing?: string, retiring?: string) {
+  return position && (position.uid === editing || position.uid === retiring) ? position : undefined;
+}
+
+export function datePatch(choice: string | null | undefined) {
+  return choice === undefined ? undefined : { due: choice };
+}
+
+export type Bulk = 'delete' | 'clear' | 'complete' | { due?: string | null } | { tags: string[] };
 export function bulkEdit(tasks: TaskMap, ids: string[], action: Bulk, now: Date) {
+  if (action === 'clear') return clearCompleted(tasks, ids);
   const iso = now.toISOString();
   const targets = typeof action === 'string' ? roots(tasks, ids) : ids;
   for (const id of targets) {
@@ -107,8 +142,8 @@ export function bulkEdit(tasks: TaskMap, ids: string[], action: Bulk, now: Date)
     else {
       const draft = draftFromTask(t);
       if ('tags' in action) for (const tag of action.tags) draft.tags = addTag(draft.tags, tag, true);
-      else {
-        draft.due = action.due;
+      else if (action.due || (action.due === null && t.due)) {
+        draft.due = action.due ?? undefined;
         if (!draft.due) draft.recurrence = undefined;
       }
       tasks = applyDraft(tasks, id, draft, iso);
@@ -117,15 +152,75 @@ export function bulkEdit(tasks: TaskMap, ids: string[], action: Bulk, now: Date)
   return tasks;
 }
 
-// A partial root may already be absent from the source. Keep its UID for D2's resume path.
-export async function moveBatch(queue: string[], move: (uid: string) => Promise<MoveResult>) {
-  for (const [index, uid] of queue.entries()) {
+type MoveStatus = 'Waiting' | 'Moved' | 'Refused' | 'Partial' | 'Section pending';
+export interface MoveBatch {
+  from: string;
+  to: string;
+  items: { uid: string; title: string; members: string[]; status: MoveStatus }[];
+  message?: string;
+}
+export function planMove(tasks: TaskMap, ids: string[], from: string, to: string): MoveBatch {
+  return {
+    from,
+    to,
+    items: roots(tasks, ids).map((uid) => ({
+      uid,
+      title: tasks[uid].title,
+      members: [uid, ...descendantsOf(tasks, uid)],
+      status: 'Waiting',
+    })),
+  };
+}
+export function blocksMove(batch: MoveBatch, tasks: TaskMap, refused?: string) {
+  return (
+    !!refused &&
+    batch.items.some(
+      (i) =>
+        i.status !== 'Moved' &&
+        i.status !== 'Section pending' &&
+        (i.members.includes(refused) || (tasks[refused] && ancestors(tasks, refused).includes(i.uid))),
+    )
+  );
+}
+
+// Keep the original tuple even when D2 has already transferred the root.
+export async function moveBatch(
+  batch: MoveBatch,
+  move: (from: string, uid: string, to: string) => Promise<MoveResult>,
+  cleanup: (uid: string) => Promise<void>,
+): Promise<MoveBatch> {
+  const { from, to } = batch;
+  const items = batch.items.map((i) => ({ ...i }));
+  for (const item of items) {
+    if (item.status === 'Moved') continue;
+    if (item.status !== 'Section pending') {
+      try {
+        const result = await move(from, item.uid, to);
+        if (result.failed || result.remaining.length || result.placement !== 'done') {
+          item.status =
+            result.placement === 'none' && !result.moved.length && item.status !== 'Partial'
+              ? 'Refused'
+              : 'Partial';
+          const reason = result.failed?.message ?? 'Retry to finish.';
+          return {
+            from,
+            to,
+            items,
+            message: result.placement === 'unverified' ? 'Move unverified. ' + reason : reason,
+          };
+        }
+      } catch {
+        item.status = 'Partial';
+        return { from, to, items, message: 'Could not verify move. Retry to finish.' };
+      }
+    }
     try {
-      const result = await move(uid);
-      if (result.failed || result.remaining.length || result.placement !== 'done') return queue.slice(index);
+      await cleanup(item.uid);
+      item.status = 'Moved';
     } catch {
-      return queue.slice(index);
+      item.status = 'Section pending';
+      return { from, to, items, message: 'Reminder moved. Retry to save its section change.' };
     }
   }
-  return [];
+  return { from, to, items };
 }

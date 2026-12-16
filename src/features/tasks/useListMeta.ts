@@ -2,6 +2,27 @@ import { useEffect, useRef, useState } from 'react';
 import type { LocalMeta, Section, ListPrefs } from '../../data/local';
 import type { TaskListController } from '../../data/taskListController';
 
+export async function saveSections(
+  meta: LocalMeta,
+  url: string,
+  old: Section[],
+  items: Section[],
+  map: Record<string, string>,
+) {
+  const ids = new Set(items.map((item) => item.id));
+  const next = Object.fromEntries(Object.entries(map).filter(([, id]) => ids.has(id)));
+  await meta.setSections(url, items);
+  if (Object.keys(next).length !== Object.keys(map).length) {
+    try {
+      await meta.setMembership(url, next);
+    } catch (error) {
+      await meta.setSections(url, old);
+      throw error;
+    }
+  }
+  return next;
+}
+
 export function useListMeta(meta: LocalMeta, controller: TaskListController) {
   const url = controller.listUrl;
   const [sections, setSections] = useState<Section[]>([]);
@@ -9,6 +30,8 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
   const [sort, setSort] = useState<ListPrefs['sort']>('manual');
   const [error, setError] = useState<string>();
   const [ready, setReady] = useState(false);
+  const [attempt, retryLoad] = useState(0);
+  const [saving, setSaving] = useState(false);
   const pending = useRef(Promise.resolve());
   const members = useRef<Record<string, string>>({});
   const enqueue = (write: () => Promise<void>) => {
@@ -30,11 +53,13 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
         }
         setReady(true);
       })
-      .catch(() => setError('Could not load list settings on this device.'));
+      .catch(() => {
+        if (active) setError('Could not load list settings on this device.');
+      });
     return () => {
       active = false;
     };
-  }, [meta, url, controller]);
+  }, [meta, url, controller, attempt]);
   function changeMembers(map: Record<string, string>) {
     members.current = map;
     setMembership(map);
@@ -47,6 +72,20 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
     error,
     setError,
     ready,
+    saving,
+    retry() {
+      setError(undefined);
+      retryLoad((n) => n + 1);
+    },
+    async removeMoved(uid: string) {
+      const map = { ...(await meta.getMembership(url)) };
+      if (Object.hasOwn(map, uid)) {
+        delete map[uid];
+        await meta.setMembership(url, map);
+      }
+      members.current = map;
+      setMembership(map);
+    },
     async flush() {
       await pending.current;
     },
@@ -65,10 +104,17 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
       enqueue(() => meta.setListPrefs(url, prefs));
     },
     save(items: Section[]) {
-      setSections(items);
-      enqueue(() => meta.setSections(url, items));
-      const ids = new Set(items.map((item) => item.id));
-      changeMembers(Object.fromEntries(Object.entries(members.current).filter(([, id]) => ids.has(id))));
+      setSaving(true);
+      enqueue(async () => {
+        try {
+          const map = await saveSections(meta, url, sections, items, members.current);
+          members.current = map;
+          setMembership(map);
+          setSections(items);
+        } finally {
+          setSaving(false);
+        }
+      });
     },
     assign(uid: string, id?: string) {
       if (members.current[uid] === id) return;

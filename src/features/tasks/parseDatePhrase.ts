@@ -28,6 +28,13 @@ export function parseDatePhrase(text: string, now: Date, locale: string) {
       const timed = start.isCertain('hour');
       if (!timed && !start.isCertain('day') && !start.isCertain('weekday')) continue;
       if (/^may$/i.test(phrase)) continue;
+      // Short numeric pairs are often measurements, scores or ratios.
+      const prefix = text.slice(0, index);
+      if (
+        /^\d{1,2}\s*[/.:–-]\s*\d{1,2}(?:\s+of\s+\d+)?$/i.test(phrase) &&
+        !/\b(on|by|at|due)\s+$/i.test(prefix)
+      )
+        continue;
       const date = start.date();
       const title = [text.slice(0, index).trimEnd(), text.slice(index + phrase.length).trimStart()]
         .filter(Boolean)
