@@ -2,6 +2,7 @@
  * Types shared by the native wrapper (`DescriptionEditor.tsx`) and the WebView side
  * (`DescriptionEditorDom.tsx`, `editorController.ts`). Only JSON crosses between the two.
  */
+import type { JSONContent } from '@tiptap/core';
 import type { DOMImperativeFactory } from 'expo/dom';
 
 /** Commands for the web toolbar and for `DescriptionEditorRef.run`. */
@@ -25,6 +26,7 @@ export type ToolbarCommand =
 export type DescriptionLayout = 'inline' | 'fullscreen';
 
 export interface Restore {
+  document?: JSONContent;
   loadId: number;
   draft: string | null;
 }
@@ -43,6 +45,7 @@ export interface DomReadyInfo {
 
 /** Sent by the WebView after user edits (throttled), on blur, and in answer to `flush`. */
 export interface DomChange {
+  document?: JSONContent;
   sequence: number;
   loadId: number;
   docKey: string;

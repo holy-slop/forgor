@@ -8,7 +8,7 @@
  * trusted to survive. React Native holds the latest Markdown; after every load the controller asks
  * for it (`requestDraft`) and puts it back, while the baseline stays the server text's.
  */
-import type { Editor } from '@tiptap/core';
+import type { Editor, JSONContent } from '@tiptap/core';
 
 import { applyLink, currentLink } from './commands';
 import { withOriginalTrailingNewlines } from './markdownEscape';
@@ -32,11 +32,11 @@ export function serialize(editor: Editor, original: string): string {
 }
 
 /** Replace the document without an `update` event and without an undo step. */
-export function replaceDocument(editor: Editor, markdown: string): void {
+export function replaceDocument(editor: Editor, content: string | JSONContent): void {
   editor
     .chain()
     .setMeta('addToHistory', false)
-    .setContent(markdown, { contentType: 'markdown', emitUpdate: false })
+    .setContent(content, { contentType: typeof content === 'string' ? 'markdown' : 'json', emitUpdate: false })
     .run();
 }
 
@@ -110,7 +110,8 @@ export class EditorController {
 
   /** Native asks for the current Markdown (before Save): answer at once, tagged with `requestId`. */
   flush(requestId: number): void {
-    this.changes.cancel();
+    // A timed-out acknowledgement cannot carry the only copy of a pending edit.
+    this.changes.flush();
     this.sendChange(requestId);
   }
 
@@ -126,6 +127,7 @@ export class EditorController {
     const { editor, docKey, loadId } = this;
     if (!editor || docKey === null || loadId === null) return;
     void this.actions().onChange({
+      document: editor.getJSON(),
       docKey, loadId, sequence: ++this.sequence, markdown: serialize(editor, this.original), requestId,
     });
   }
@@ -149,7 +151,7 @@ export class EditorController {
       const restore = await this.actions().onRequestDraft(docKey);
       if (!restore || generation !== this.generation) return;
       const { draft, loadId } = restore;
-      if (draft !== null && draft !== baseline) replaceDocument(editor, draft);
+      if (draft !== null && draft !== baseline) replaceDocument(editor, restore.document ?? draft);
       const accepted = await this.actions().onReady({
         docKey, loadId, baseline, markdown: serialize(editor, markdown), loadMs,
       });

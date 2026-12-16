@@ -32,6 +32,7 @@ export class EditorSession {
   private nextLoad = 1;
   private loadId: number | null = null;
   private sequence = -1;
+  private draftDocument?: Restore['document'];
   private seed: string | null | undefined;
 
   constructor(docKey: string) {
@@ -48,6 +49,7 @@ export class EditorSession {
     const wasDirty = this.state.dirty;
     this.invalidate();
     this.seed = undefined;
+    this.draftDocument = undefined;
     this.state = { docKey, baseline: null, markdown: null, dirty: false };
     return wasDirty;
   }
@@ -64,7 +66,11 @@ export class EditorSession {
     this.invalidate();
     this.loadId = this.nextLoad++;
     if (this.seed === undefined) this.seed = draft ?? null;
-    return { loadId: this.loadId, draft: this.state.markdown === null ? this.seed : this.draftFor(docKey) };
+    return {
+      loadId: this.loadId,
+      draft: this.state.markdown === null ? this.seed : this.draftFor(docKey),
+      document: this.draftDocument,
+    };
   }
 
   /** The WebView loaded the current document (`null` for a stale event). */
@@ -83,6 +89,7 @@ export class EditorSession {
     this.sequence = change.sequence;
     this.acknowledged = change.requestId;
     const update = this.apply(this.state.baseline, change.markdown);
+    this.draftDocument = this.state.dirty ? change.document : undefined;
     if (change.requestId !== null) this.waiting?.finish(this.state);
     return update;
   }
