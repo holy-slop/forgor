@@ -1,65 +1,93 @@
 # Morning test on iPhone
 
-Open Forgor in Expo Go on iOS 26+. Start with **Try with sample data**. Work down the page in order. If something fails, note the screen, taps and expected and actual results. Keep any screenshots in demo mode.
+Open Forgor in Expo Go on iOS 26+ and choose **Try with sample data**. Stay in demo through §5. Record the screen, taps and actual result for any failure. Take screenshots only in demo.
 
-## 1. Demo essentials
+## 1. Home and lists
 
-- [ ] Check Home counts, list colours, tags and My Decks. Check the edges of a list row.
-- [ ] Tap the middle of Home rows / Date switch / Delete List (fixed in P11 — confirm). Try Time too. Cancel the deletion.
-- [ ] Create a list. Check its position, rename it, change icon and colour, drag it and reopen it.
-- [ ] In that list, type quickly, press Return, then Backspace on the empty row and tap +. Check keyboard continuity and the caret at the end.
-- [ ] Switch rows mid-word and reopen. Check the full title survived. Tap + three times in Today and leave. Counts should stay unchanged.
-- [ ] In a long list, Today, Scheduled and All, tap the last title to edit it. Scroll to the bottom and confirm the + bubble no longer covers the last row's info button. Tap it to open details.
-- [ ] Type “Call tomorrow 5pm”. Ignore the chip once, then accept it. Only acceptance should strip the phrase. Try “3/4” and “14:30” alone for false suggestions.
-- [ ] In details add notes, URL, tags, due date, time and weekly repeat. Cancel once, then save and reopen. Check calendar and wheel values.
-- [ ] Add subtasks, swipe to indent and outdent, collapse, expand and drag siblings. Move a parent to another list and check the whole subtree.
-- [ ] Complete the repeating reminder and check the next date. Complete and reopen a plain reminder. Check Today, Scheduled, All and Completed.
-- [ ] Open a Deck board. Switch List → Columns, swipe pages, jump back and check the selected column and page dots.
-- [ ] Add a card, change title and due date, add a label and reopen. Check the board name and overdue colour in Today and Scheduled. Mark done and reopen.
-- [ ] Edit a long description with bold, a list and a link. Save, reopen and inspect Markdown source. Check the full text survives the two-line board preview.
-- [ ] Add, edit and delete your own comment. Check count, author and keyboard dismissal.
+- [ ] Tap the middle of a Home row. The matching list opens in its own colour.
+- [ ] Create a list. It appears after the other ordered lists.
+- [ ] Rename it, change its icon and colour, then reopen Home. Your choices persist.
+- [ ] Drag lists and groups in Edit mode. The new order survives leaving Edit.
+- [ ] Move a list into a group, then delete the group. The list returns in stored order (ties sort by name).
+- [ ] Create a Smart List. The name field takes focus.
+- [ ] Tap the centre and far edge of tag and list filters. The circle toggles each time.
+- [ ] Choose Next N Days. The stepper says “Days including today”.
+- [ ] Save, change a filter and reopen the smart list. Results reflect the new filter.
+- [ ] Search by several words and #tag. Only matching reminders appear.
+- [ ] Open a tag on Home. Its count matches the results.
+- [ ] Open Add, Repeat and card menus with no field focused. The keyboard should stay down (it rises in the simulator).
 
-## 2. Device checks and remaining demo flows
+## 2. Reminder rows and details
 
-- [ ] Open Home Add, Repeat and card menus with no field focused. Does the keyboard rise or cover actions? This also happened in Photos on the simulator.
-- [ ] Switch between 12-hour and 24-hour time in iOS. Reopen Expo Go each time. Check Hermes renders the same afternoon time correctly in reminders and Deck.
-- [ ] Check the selected calendar day is legible in light and dark mode. Black selection is a known Expo Go tint limitation.
-- [ ] Watch for a development toast mentioning DomWebView on card open. Check separately whether the rich editor loads and saves.
-- [ ] With VoiceOver, activate a Home row in Edit mode. Check switch names and states, comment counts and column position.
-- [ ] At accessibility text sizes check notes, dates, tags and Today card alignment. In dark mode check badge contrast and stray lines around board headings.
-- [ ] Search by multiple words and #tag, open a result and edit it. Open a Home tag and check its count.
-- [ ] Create a custom smart list with tag and list filters. Change a filter, check results, then delete it.
-- [ ] Create and rename a group, move lists in and out, reorder groups and delete the empty group.
-- [ ] Add, rename and delete a section. Check empty states and manual drag. Switch Sort By to title, date and back to manual.
-- [ ] Multi-select differently timed tasks. Change the day and check both times survive. Set a shared time, tag, move, complete and delete test rows.
-- [ ] Toggle Show Completed in a list and All. Check an open repeating child remains reachable under a completed parent. Try Clear and check open children survive.
-- [ ] Swipe-delete the disposable list and verify the confirmation and Home count.
-- [ ] Create and rename a board. Add, rename and reorder columns. Drag cards within a column and use Move to across columns.
-- [ ] Create, recolour and rename a label. Remove it from one card and verify it remains on the board. Delete it in the label manager.
-- [ ] Try List swipes and Columns menus. Archive one card and delete another. Delete a spare column, archive a board and delete a separate test board.
+- [ ] Type quickly and press Return. Exactly one new field has focus with the keyboard still up.
+- [ ] Backspace on that empty row. The caret returns to the previous title’s end.
+- [ ] Switch rows mid-word and reopen the list. The full edit survives.
+- [ ] Type “Call tomorrow 5pm” and ignore the suggestion. The phrase stays in the title.
+- [ ] Accept the suggestion. The phrase becomes a due date and time.
+- [ ] Add notes, a link, tags, a timed date and weekly repeat in Details. Save and reopen to verify the values.
+- [ ] Tap the notes, date and tags in turn. Each starts title editing without changing the row layout.
+- [ ] Tap the link. It opens separately.
+- [ ] With the keyboard down, scroll to the last row and tap (i). Details opens.
+- [ ] Indent and outdent a child, then drag siblings. Expand the parent to verify their order.
+- [ ] Add a section and try each sort mode. Manual restores your arrangement.
+- [ ] Complete the weekly reminder. The next occurrence is one week later.
+- [ ] Select two timed reminders and change the day with Time off. Each keeps its own clock time.
+- [ ] Move a parent with **Move to List**. The success sheet offers **Done**.
+- [ ] Tap Done and open the destination. The whole subtree is there.
+- [ ] Select one disposable reminder and tap Delete. The confirmation says “1 reminder and its subtasks”.
 
-## Polish outcomes to confirm (not simulator-verified yet)
+## 3. Today, Scheduled, All and Completed
 
-- [ ] Lists: a new list takes the next calendar order (highest order plus one) and appears after ordered lists, in demo and on Nextcloud. Lists without an order sort last by name. Home and Today + must agree on the default list.
-- [ ] Multi-select Date with Time off keeps each reminder's own clock. For a reminder imported with a time zone, the wall clock in that zone is kept. In a repeated autumn hour the first occurrence is used (RFC 5545).
-- [ ] All with Show Completed off keeps a just-completed child under its completed parent for the linger time, then both disappear.
-- [ ] Deck board rows show a two-line plain-text preview. Underline (`__text__`) and table text match what the editor shows, long descriptions stay quick to scroll and a description of one long word or emoji family is cut cleanly.
-- [ ] Deck wide boards: page dots, "n of m" and the spoken position, including Add Column. Overdue Deck captions turn red at the due second without leaving the screen.
-- [ ] Remove Label on a card keeps the label on the board. Dark blue badges use white text.
-- [ ] Posting a comment dismisses the keyboard, also when the send fails (text is kept).
+- [ ] Try the bubble and section + in Today and Scheduled. Scroll to the target heading if needed. The draft takes focus just beneath it.
+- [ ] Tap + repeatedly and leave without typing. Home counts stay unchanged.
+- [ ] In Today → More → Edit Titles, append “next week” to a reminder and accept the chip. Its row stays pinned in place.
+- [ ] End editing. The reminder leaves Today and appears under its new date in Scheduled.
+- [ ] If testing across midnight, keep a Scheduled title active. Its date section stays below Overdue.
+- [ ] With Show Completed off in All, finish the last open child under a completed parent if available. Both disappear after a short delay.
+- [ ] Complete a disposable family and leave another reminder open. Confirm **Completed → … → Clear** for all dates. The family disappears and the open reminder remains.
+- [ ] Swipe-delete a spare list and confirm. It disappears from Home.
 
-## 3. Your server, owner only
+## 4. Deck and comments
 
-**Leave demo** discards the sample session. Sign in yourself with **Sign in with Nextcloud** and approve in the browser. The app writes directly to your account. Use only disposable data in a dedicated **Spike Test** list and board. Avoid global Clear and keep personal information out of reports.
+- [ ] Create a board and recolour it using Custom. The new colour persists after reopening.
+- [ ] Add, rename and reorder columns. Swipe and jump in Columns to verify their order.
+- [ ] Swipe past the last column. New Column has its own label outside the page count.
+- [ ] Add a card and use Move to… to change columns. It appears in the destination.
+- [ ] Set a due date for today. Today and Scheduled show the card with its board name.
+- [ ] Mark it done in Today. It leaves the open due results.
+- [ ] Edit a long description with bold, a list and a link. Save and reopen Markdown to verify the full text.
+- [ ] Recolour a label and save, then delete a spare label. Each action returns to the Labels manager.
+- [ ] Remove a label from one card. It stays available on the board.
+- [ ] Send a comment. Send shows progress and blocks a second submission while posting.
+- [ ] On success, check the composer. The submitted draft clears and the keyboard stays down without a dismissal warning.
+- [ ] If delivery takes time, type a second draft before it finishes. The new text survives.
+- [ ] Long-press your comment to edit it. The revised text appears in the thread.
+- [ ] Delete your comment. The count drops by one.
+- [ ] Start deleting a spare board. The warning names the columns and cards that would go too.
 
-### Make fixtures in Nextcloud Tasks on the web
+## 5. Display and VoiceOver on iPhone
 
-- [ ] In **Spike Test**, create a parent and two children with synthetic titles. Drag them into a distinctive order. Add multiline notes, a link, two tags and a priority if offered.
+- [ ] Switch between 12- and 24-hour time, reopening Expo Go each time. Reminders and Deck agree on the afternoon hour.
+- [ ] Try light and dark mode. The selected calendar day stays legible even with Expo Go’s black selection tint.
+- [ ] At the largest Dynamic Type size, inspect Home, Edit and Details. Names and date shortcuts fit without mid-word breaks.
+- [ ] Compare Today’s Deck caption to reminder notes. It scales like secondary text.
+- [ ] Check List and Columns. Card previews scale with text size and stay within two lines.
+- [ ] Open Card Details and the description editor. The title, editing controls and comment field remain readable.
+- [ ] With VoiceOver, traverse Home in Edit mode. Reorder announces the list name once.
+- [ ] Toggle Date, Time and card Done. Each announces one named switch and its state.
+- [ ] Select and deselect a reminder. Its spoken name stays stable while the selected state changes.
+- [ ] Traverse the multi-select toolbar and Date and Move to List sheets. Each action including Done has a clear spoken name.
+- [ ] Check column position, comment count and a delete alert. VoiceOver reaches each item in reading order.
+- [ ] Tap Leave demo, then cancel. Your sample edits remain.
+
+## 6. Your account, owner only
+
+Confirm **Leave demo** to discard sample changes. Sign in yourself with **Sign in with Nextcloud** and approve in the browser. The app writes directly to your account. Use only disposable data in a dedicated **Spike Test** list and board. Avoid global Clear and keep personal information out of reports.
+
+- [ ] In Nextcloud Tasks on the web, under **Spike Test**, create a parent and two children with synthetic titles. Drag them into a distinctive order. Add multiline notes, a link, two tags and a priority if offered.
 - [ ] Create one all-day task and one timed task with a start and a later due time. Add a single tag containing a comma if the web form allows it.
 - [ ] Create a weekly timed series ending after three occurrences, a one-occurrence series (COUNT=1) and a daily series ending on its first due day (UNTIL). Add an all-day repeat and a timed repeat ending on a later date.
 - [ ] If the web form lacks an option, mark it unavailable and use Forgor for that comparison. Keep untouched web originals for fixture capture. Use separate copies for edits.
-
-### Round trip and recovery
 
 - [ ] Refresh Forgor, compare the fixtures, change only a title and refresh Tasks. Check dates, hierarchy, notes, link, tags and existing priority survived.
 - [ ] Check the comma tag stays one chip. If order looks lost, switch Tasks to Manual sort. Compare a new list's position after refresh.
@@ -67,27 +95,46 @@ Open Forgor in Expo Go on iOS 26+. Start with **Try with sample data**. Work dow
 - [ ] Complete COUNT=1 and final UNTIL tasks. Both should close. Note if the web still shows a repeat badge. Reopen a plain completed task too.
 - [ ] Compare the “ends on” day on phone and web in the same time zone, especially timed repeats near midnight.
 - [ ] On the test board edit a description and due date in Forgor. Check Markdown, labels and comments in Deck. Change a title on the web and refresh the phone.
-- [ ] Optional offline check after loading the app. Disconnect, edit a test task, look for the offline notice, reconnect and verify sync without quitting.
-- [ ] For a conflict, edit the same test task on the web before reconnecting. Check for a 412 conflict notice and the server version.
-- [ ] If the session expires (401), sign back into the same account. Verify pending work and drafts survive. Check the thread before resending a comment.
+- [ ] Switch a dated series between timed and all-day. Its last occurrence stays on the intended day.
+- [ ] Remove a disposable due card on the web, then open its stale Today row. Confirmed removal updates the Home count.
+- [ ] If that read fails temporarily, the card should stay visible.
 
-## Demo automation
+### Recovery (skip unavailable conditions and copy important text first)
 
-E1 is complete. `e2e/run-flows.sh` covers reminders and repeat, list management, Today and search, and Deck card editing. For the one-time EAS Workflows setup, go to the Expo dashboard, open the project → GitHub, install the Expo GitHub app, connect the repository and set the base directory if needed. Pushes to main then run `e2e-ios.yml` in demo mode only. Each run uses a paid simulator session.
+- [ ] Disconnect and edit a reminder. The list shows a failure banner.
+- [ ] Tap Dismiss where offered. The banner closes without dropping the pending edit.
+- [ ] Reconnect and tap Retry if still needed. The change reaches the web.
+- [ ] For a permanent refusal on an existing task, tap Revert. Only that rejected edit returns to the server version.
+- [ ] For a refused new reminder, use Discard. Only that unsaved reminder goes away.
+- [ ] Edit the same task on the web before reconnecting. A 412 conflict leaves the server version with a notice.
+- [ ] If a move fails, tap Move Results or Retry Move. The action opens the result or retries without firing Dismiss.
+- [ ] If a list vanishes while typing, look for **List Unavailable** with the unsaved count in place of editable rows.
+- [ ] On Home tap **Show Unsaved Titles**. The sheet opens with every kept title intact.
+- [ ] Tap Copy and paste privately. The text matches and the pending count stays unchanged.
+- [ ] If access returns, refresh and check the web. Kept titles never sync, even after the list returns.
+- [ ] At expiry (401), compare counts. One queued edit and two kept titles should read as one change and two titles to copy.
+- [ ] If switching accounts with pending work, cancel the discard confirmation. The expiry prompt returns with work intact.
+- [ ] Renew the same account. Queued edits on available writable lists resume.
+- [ ] Discard one kept title in the sheet. Only that record disappears.
+- [ ] If comment delivery is uncertain, check the thread before resending. The draft remains available for review.
 
-## Known gaps and parked checks
+## 7. Known gaps and parked checks
 
-- Alert buttons are missing from VoiceOver (Expo Go limitation, known).
-- Native keyboard continuity and first-responder timing after POL-B were checked in unit tests only. Verify on device.
-- Embedded-timezone reads rely on ical.js expanded UTC transitions. Recheck the DST-overlap case on an ical.js upgrade.
-
-- Drafts and dirty changes live in memory. Killing the app during recovery can lose work.
-- Copy for stranded comments uses deprecated React Native Clipboard. A future SDK change may break it.
-- A lost MOVE response plus failed refresh can leave placement unclear. Check both lists before retrying.
-- A missing read after a PUT without an ETag can preserve only a later title edit. Verify other fields.
-- Unfinished move records survive sign-out in SQLite. A corrupt record blocks a move before it sends.
-- Deck edits can race between read and save. A late comment delivery can duplicate an explicit resend.
-- Simulator QA skipped groups, custom lists, tag views, bulk actions, sorting, Clear, Show Completed and empty states. Check counts and surviving rows.
-- Card Details in Expo Go (symlink-free node_modules, demo): each DOM description editor mount raises a dev LogBox "Uncaught (in promise): Unable to find the 'DomWebView' view with tag N" (stack is only promiseRejectionTrackingOptions.js onUnhandled; dev-only, likely native flush/inject on an unmounted DOM view). Dismiss it; Deck editing still works.
-- Simulator QA skipped board, column and label management, moves and archive. Check destinations and removals.
-- Demo QA could not verify offline, expiry or conflict handling. Recovery still needs owner checks.
+- Expo Go’s DomWebView “Unable to find view” dev toast can cover the composer or multi-select toolbar. Dismiss it to continue.
+- QA2 #11 was dropped to preserve keyboard focus. The + bubble can half-cover (i) while typing on the last row. Scroll to reach it.
+- Smart lists do not scroll to an off-screen draft automatically. Scroll past long Overdue sections to focus it.
+- Kept texts, drafts and queued edits live in memory only. Restarting the app loses them.
+- Native VoiceOver speech, Dynamic Type, caret continuity and keyboard timing still need phone checks.
+- XCTest hides multi-select toolbar icons and reads “Done Date” / “Done Move to List”. Verify both with VoiceOver.
+- Alert buttons are absent from the simulator accessibility tree, so E2E cannot tap them.
+- At accessibility sizes the Card Details description header stacks centred. This is cosmetic.
+- QA missed comment edit/delete, board and label recolour, Move to column and offline/401/412 flows.
+- Jest only for Move Results/Dismiss (needs a failed move), List Unavailable and Home’s kept-text notice (need a list to vanish while open). Demo cannot trigger these.
+- Verify native taps independently. Show/Copy must never discard, Move Results/Retry Move must never dismiss and Retry must never revert.
+- Missing or read-only lists can retain pending work after sign-in renewal.
+- A lost MOVE response plus a failed refresh can obscure placement. Check both lists before retrying.
+- Unfinished SQLite moves survive sign-out. A corrupt record blocks sending.
+- A missing read after a PUT without an ETag may preserve only a later title edit. Verify other fields.
+- Deck edits can race and late comment delivery can duplicate a resend. Copy relies on deprecated React Native Clipboard.
+- Recheck embedded time zones after ical.js upgrades. A repeated autumn hour should use its first occurrence.
+- Both merge runs passed all four demo flows. The owner must [link the repository to EAS Workflows](HANDOFF.md#ci) for automatic CI.

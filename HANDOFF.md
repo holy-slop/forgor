@@ -4,7 +4,9 @@ Start with [AGENTS.md](AGENTS.md) for repository rules, [v1 decisions](docs/spik
 
 ## Run and verify
 
-In a fresh standalone checkout with Node and npm, run `npm ci`, then `npx expo start --go`. Scan the QR code in Expo Go on iOS 26+ and choose **Try with sample data**. In shared worktrees leave the dependency symlink intact. For TipTap checks serve the intended revision from a checkout with dependencies inside the project. Metro can resolve a symlink outside the project and fail to serve the DOM bundle.
+From a checkout of `main` with dependencies installed locally, run `npx expo start --go --tunnel --port 8199`. Scan the QR code in Expo Go on iOS 26+ and choose **Try with sample data**.
+
+**DOM components.** Keep shared worktree symlinks for tests. Expo DOM components such as the TipTap editor do not load in development when `node_modules` is a symlink outside the project root. Serve the revision under test from a checkout with its own dependencies.
 
 Run `npx jest`, `npx tsc --noEmit` and `npx expo lint`. Add failing tests first for changes to model or data. Run `scripts/leak-check.sh` before every push. Use demo data only for agent UI tests, CI and screenshots. The account section in [MORNING_TEST.md](MORNING_TEST.md) is for the owner alone.
 
@@ -17,11 +19,22 @@ Run `npx jest`, `npx tsc --noEmit` and `npx expo lint`. Add failing tests first 
 5. `src/data/deck/boardController.ts` runs one FIFO queue per board. GET before full PUT protects unrelated fields, though another writer can still race. A persistent edit 404 drops that operation with a notice after refresh and at most one retry. Failed comment sends retain text for manual review. Only the latest due request publishes to Today and Scheduled.
 6. HTTP or OCS 401 pauses writes. `src/features/auth/ExpiredSession.tsx` prompts over the mounted UI. Renew the same account to resume controllers with current data. The transport never resends captured bodies. Missing or read-only lists retain pending counts and offer Discard. Unavailable cards expose unsent comment text for Copy. Confirmed discard stops sends before cleanup. See [recovery details](docs/nextcloud-api.md#client-recovery-policy).
 
+### SwiftUI List rows
+
+Give every Button in a multi-button List row `buttonStyle('borderless')` or `buttonStyle('plain')`. With automatic styling, one tap can fire every button in the row, including Discard. Keep destructive actions limited to their labels even when shown alone. `src/__tests__/buttonRows.test.ts` is only a narrow same-file syntax guard. It can miss composed, mapped or aliased buttons. Audit the rendered row and [test each tap on iPhone](MORNING_TEST.md#6-your-account-owner-only).
+
+### Recovery rules
+
+- A vanished list leaves Home counts and smart results. Retire its active editor even if the list returns before blur. Keep each typed title separately for Copy or Discard on the list and Home. Never enqueue those texts. Expiry counts them separately from changes to sync. Switching accounts with pending work requires discard confirmation.
+- Show failures as banners and queue one-time notices separately. A permanent refusal lets other tasks proceed. Retry the write explicitly or revert only the unchanged rejected revision (Discard for a new reminder). Offline, authentication, timeout, rate limit and server failures can resume. Handle 412 as a conflict.
+- Completed → Clear verifies surviving children before deleting parents. Confirmed missing cards refresh the due feed. A transient read failure leaves the row visible.
+- Keep one comment send in flight per card. Clear only the submitted draft revision. Authentication rejection can resume after renewal. Uncertain delivery requires manual review before resending.
+
 ## Live scripts
 
 Run privately with an authorized account. The app has no write guard. Never sign it in as an agent. Never place account details in the repo, logs, screenshots, Expo, EAS or CI.
 
-1. Keep script configuration and credentials only in `~/.config/nc-tasks-spike/`. Set the `server` field of `config.json` locally (example `https://cloud.example.com`). Run `npm run nc:login` privately and grant Login Flow v2 in the browser. Never collect a main password.
+1. Keep script configuration and credentials only in `~/.config/nc-tasks-spike/`. Set the `server` field of `config.json` locally. Run `npm run nc:login` privately and grant Login Flow v2 in the browser. Never collect a main password.
 2. Reserve **Spike Test** and that prefix for disposable objects. Run `npm run nc:setup -- --create` for the standing task list. The owner supplies a separate board named exactly **Spike Test**. Stop on ambiguous targets or guard failures.
 3. `scripts/lib/testScope.ts` guards CalDAV. Run `npm run nc:integration` for task round trips and conflicts and `npm run nc:lists-integration` for temporary lists and subtree moves. Temporary lists are permanently deleted.
 4. `scripts/lib/deckScope.ts` guards `npm run nc:deck-integration`. It reuses the standing board and cleans up created columns, cards, labels and comments. Temporary names use the reserved prefix. Soft deletes may persist. Check cleanup after interruptions. Leave everything outside the test scope untouched.
@@ -36,6 +49,10 @@ The four flows cover reminder entry, repeat and completion, list creation throug
 **One-time owner setup.** In the Expo dashboard, open the project → GitHub, install the Expo GitHub app, connect the repository and set the base directory if needed. Verify a run appears on the next push to main. Until linked, use `eas workflow:run .eas/workflows/e2e-ios.yml` for a manual run.
 
 ## Refactor backlog
+
+- Add a demo fault hook to fail a batch move or hide a list during inline editing. Exercise Move Results, Retry Move, List Unavailable and Home recovery on native iOS without an account.
+- Revisit automatic scrolling when SwiftUI List supports positioning a draft. Keep off-screen drafts until mount or cancellation. Avoid rebuilding the list on keyboard transitions to preserve focus.
+- Replace deprecated React Native Clipboard for recovery text. Recheck embedded time-zone transitions and the first repeated hour after ical.js upgrades.
 
 W8b estimates are medium (M) and large (L). Paths start at `src/`. Keep existing behavior tests through each extraction.
 
@@ -52,6 +69,8 @@ W8b estimates are medium (M) and large (L). Paths start at `src/`. Keep existing
 
 ## Limits and deferred features
 
-Drafts and queued edits live in memory. Keep the app open during recovery. Deck has no conditional card PUT and local 23:59 is ambiguous after travel. See [phone and web checks](MORNING_TEST.md) for parked risks and incomplete QA coverage.
-
-Native drag across parents or columns needs a development build and an Apple developer account. Notifications, location, attachments, TestFlight distribution and a custom app icon remain deferred.
+- Restarting loses in-memory drafts, kept titles and queued edits. Even after renewal, missing or read-only lists can retain pending work.
+- SQLite move records survive sign-out. Corruption blocks sending. After both a lost MOVE response and a failed refresh, inspect both lists. A missing read after a PUT without an ETag may retain only a later title edit.
+- Deck has no conditional card PUT. Concurrent edits can race, and late delivery can duplicate a manual comment resend. Local 23:59 is ambiguous after travel.
+- QA2 #11 was dropped to protect keyboard continuity. Scroll to expose the last info button while typing. The Expo Go DomWebView toast can cover controls. See [phone checks](MORNING_TEST.md#7-known-gaps-and-parked-checks) for native accessibility and simulator limits.
+- Native drag across parents or columns needs a development build and an Apple developer account. Notifications, location, attachments, assignee management, archived browsing, TestFlight distribution and a custom app icon remain deferred.
