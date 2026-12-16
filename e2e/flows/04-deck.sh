@@ -4,32 +4,33 @@
 source "$(dirname "$0")/../lib.sh"
 ensure_home
 step "Open the board"
-press 'id="deck-1"'
-visible 'id="view-switch"'
+open_row "Launch Plan" 'id="view-switch"'
+press 'label="List"' # the board remembers its view and column between runs
 visible 'id="open-card-101"'
 shot 1-list
 
 step "Columns view and swipe to the next column"
 press 'label="Columns"'
+tap_trailing 'id="jump-menu"'; hide_keyboard; press 'id="jump-21"' # start on the first column whatever the remembered one
 visible 'id="open-card-101"'
 ad swipe 340 500 50 500 --settle > /dev/null || true
 if ! ad wait 'id="open-card-105"' 4000 > /dev/null 2>&1; then
   echo "swipe did not page; using the Jump menu"
-  menu_item 'id="jump-menu"' 'id="jump-22"'
+  tap_trailing 'id="jump-menu"'; hide_keyboard; press 'id="jump-22"'
 fi
 visible 'id="open-card-105"'
 shot 2-second-column
-press 'label="List"'
+# Stay in Columns: the + bubble adds to the shown column, and its short list keeps the new row on screen.
 
 step "Add a card with + and the keyboard"
 press 'id="add-card"'
-type_title "e2e card"
+type_title "e2e card $RUN"
 ad keyboard enter
 ad keyboard enter
-visible 'label="e2e card"'
+visible 'label="e2e card '"$RUN"'"'
 
 step "Card details: label"
-press 'label="e2e card"'
+press 'label="e2e card '"$RUN"'"'
 visible 'id="card-title"'
 press 'id="pick-labels"'
 press 'id="toggle-label-12"'

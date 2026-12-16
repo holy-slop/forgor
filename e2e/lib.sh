@@ -9,6 +9,7 @@ set -euo pipefail
 APP_ID="${E2E_APP_ID:-host.exp.Exponent}"
 OUT="${E2E_OUT:-e2e-output}"
 AGENT_DEVICE="${AGENT_DEVICE:-agent-device@0.22.4}"
+RUN="${E2E_RUN:-$(date +%H%M%S)}" # unique titles: demo data persists between flows in one session
 FLOW="$(basename "${0%.sh}")"
 mkdir -p "$OUT"
 
@@ -46,11 +47,17 @@ ensure_home() {
     if [[ -n "${E2E_OPEN_URL:-}" ]]; then ad open "$APP_ID" --platform ios --no-snapshot
     else ad open "$APP_ID" --platform ios --relaunch --no-snapshot; fi
   fi
-  ad wait 'id="try-demo" || id="home-add"' 60000 > /dev/null || fail "app did not show login or Home"
+  ad wait 'id="try-demo" || id="home-add" || label="Lists" || id="details-cancel" || id="editor-cancel" || label="Close"' 60000 > /dev/null || fail "app did not show login or Home"
   if ad is visible 'id="try-demo"' > /dev/null 2>&1; then tap_until 'id="try-demo"' 'id="home-add"'; fi
   for _ in 1 2 3 4 5 6; do
-    if ad is visible 'id="home-add"' > /dev/null 2>&1; then return 0; fi
-    ad press 'id="details-cancel" || id="editor-cancel" || id="close-label-picker" || id="cancel-description"' > /dev/null 2>&1 \
+    ad press 'label="Dismiss"' > /dev/null 2>&1 || true # a dev-only LogBox error screen, if any
+    if ad is visible 'id="home-add"' > /dev/null 2>&1; then
+      # leave Home's Edit mode (a failed flow may have left it on)
+      if ad is visible 'id="home-edit" label="Done"' > /dev/null 2>&1; then ad press 'id="home-edit"' > /dev/null 2>&1 || true; fi
+      ad scroll top > /dev/null 2>&1 || true # tiles and boards are at the top
+      return 0
+    fi
+    ad press 'id="details-cancel" || id="editor-cancel" || id="close-label-picker" || id="cancel-description" || label="Close"' > /dev/null 2>&1 \
       || ad press 'role=button label="Back" || label="Lists" || label="Launch Plan"' > /dev/null 2>&1 || true
     sleep 1
   done
@@ -63,5 +70,79 @@ add_reminder() {
   type_title "$1"
   ad keyboard enter # Return: next empty row
   ad keyboard enter # Return on the empty row ends editing and drops it
+  visible "label=\"Complete “$1”\""
+}
+
+# Details (info) buttons only show while a row is being edited: tap the title, then the info button.
+open_details() {
+  press "role=text label=\"$1\""
   visible "label=\"Details of “$1”\""
+  press "label=\"Details of “$1”\""
+}
+
+# Open a Home row by its title. Tap the title text: a plain SwiftUI button does not hit-test its
+# Spacer, so a tap in the middle of the row (what `label=` resolves to) does nothing.
+open_row() { reveal "role=text label=\"$1\""; tap_until "role=text label=\"$1\"" "$2"; }
+# Scroll until a (possibly long-listed) element is on screen.
+reveal() {
+  ad is visible "$1" > /dev/null 2>&1 || ad scroll down 0.6 --until "$1" --max-passes 8 > /dev/null 2>&1 || fail "cannot reveal $1"
+}
+
+# A fresh empty list keeps new rows at the top of the screen, away from the + bubble that covers
+# the info button of low rows (U3 finding), and keeps flows independent of earlier runs.
+new_list() {
+  menu_item 'id="home-add" || label="Add"' 'id="new-list" || label="New List"'
+  visible 'id="editor-name"'
+  press 'id="editor-name"'
+  ad type "$1"
+  press 'id="editor-save"'
+  reveal "label=\"$1\""
+}
+delete_list() {
+  press 'id="home-edit"'
+  reveal "role=text label=\"$1\""
+  press "role=text label=\"$1\""
+  ad scroll down 0.6 --until 'id="editor-delete"' --max-passes 5 > /dev/null || fail "no Delete button in the editor"
+  for _ in 1 2 3; do
+    tap_leading 'id="editor-delete"' || true
+    ad wait 'role=group label="Delete List?"' 3000 > /dev/null 2>&1 && break
+  done
+  alert_confirm "Delete List?"
+  press 'id="home-edit"'
+  absent "label=\"$1\""
+}
+
+# SwiftUI switches and menu rows report a frame as wide as the row, and a tap in the middle misses
+# the control. Tap the trailing edge of the element's frame instead.
+tap_trailing() {
+  local json x y
+  json="$(ad get attrs "$1" 2>/dev/null)" || return 1
+  read -r x y < <(node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8")).rect;console.log(Math.round(r.x+r.width-36),Math.round(r.y+r.height/2))' <<<"$json")
+  ad press "$x" "$y" > /dev/null
+}
+# Flip a switch until the expected element appears.
+switch_until() {
+  for _ in 1 2 3 4; do
+    tap_trailing "$1" || true
+    if ad wait "$2" 3000 > /dev/null 2>&1; then return 0; fi
+  done
+  fail "switch $1 did not lead to $2"
+}
+
+# Same for a plain button whose label sits at the leading edge (a Spacer is not hit-tested).
+tap_leading() {
+  local json x y
+  json="$(ad get attrs "$1" 2>/dev/null)" || return 1
+  read -r x y < <(node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8")).rect;console.log(Math.round(r.x+40),Math.round(r.y+r.height/2))' <<<"$json")
+  ad press "$x" "$y" > /dev/null
+}
+
+# Confirmation alerts: the buttons repeat labels of the screen below and ids do not reach the
+# accessibility tree, so tap the trailing (destructive) button by the alert group's frame.
+alert_confirm() {
+  local json x y
+  ad wait "role=group label=\"$1\"" 8000 > /dev/null 2>&1 || fail "alert not shown: $1"
+  json="$(ad get attrs "role=group label=\"$1\"" 2>/dev/null)" || fail "alert frame: $1"
+  read -r x y < <(node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8")).rect;console.log(Math.round(r.x+r.width*0.73),Math.round(r.y+r.height-40))' <<<"$json")
+  ad press "$x" "$y" > /dev/null
 }

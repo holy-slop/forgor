@@ -5,7 +5,7 @@ name: E2E (iOS, Expo Simulators)
 # The native build is reused while the fingerprint is unchanged; `repack` puts the current
 # JavaScript into it.
 # Runs on pushes to main and by hand (`eas workflow:run .eas/workflows/e2e-ios.yml`). It only triggers on
-# pushes once the repository is linked to EAS (see e2e/README note in the E1 report); until then run it by hand.
+# pushes once the repository is linked to EAS (link the repo to EAS first); until then run it by hand.
 
 on:
   push:

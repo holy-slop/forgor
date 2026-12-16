@@ -3,28 +3,30 @@
 source "$(dirname "$0")/../lib.sh"
 ensure_home
 step "Add a reminder and date it today"
-press 'label="Reminders"'
-visible 'id="add-task"'
-add_reminder "e2e dated"
-press 'label="Details of “e2e dated”"'
+new_list "e2e today $RUN"
+open_row "e2e today $RUN" 'id="add-task"'
+add_reminder "e2e dated $RUN"
+open_details "e2e dated $RUN"
 visible 'id="due-date-toggle"'
-press 'id="due-date-toggle"' # switching Date on picks today
-visible 'id="quick-today"'
+switch_until 'role=switch label="Date"' 'id="quick-today"' # switching Date on picks today
 press 'id="details-done"'
 absent 'id="details-done"'
 back
 visible 'id="tile-today"'
 
 step "Today shows it"
-press 'id="tile-today"'
-visible 'label="Complete “e2e dated”"'
+tap_until 'id="tile-today"' 'label="More"'
+reveal 'label="Complete “e2e dated '"$RUN"'”"'
 shot 1-today
 back
 visible 'id="home-add"'
 
 step "Search finds it"
 press 'role=search-field || label="Search"'
-ad type "e2e dated"
-visible 'label="Complete “e2e dated”"'
+ad type "e2e dated $RUN"
+visible 'label="Complete “e2e dated '"$RUN"'”"'
 shot 2-search
+press 'role=button label="Close"'
+visible 'id="home-add"'
+delete_list "e2e today $RUN"
 printf '\nPASS: %s\n' "$FLOW"
