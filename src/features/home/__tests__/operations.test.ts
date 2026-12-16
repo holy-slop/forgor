@@ -155,3 +155,15 @@ test('releasing a member and deleting its group restore nonalphabetical calendar
   await meta.setGroups(placeGroups(await read(), replaceGroup(await meta.getGroups(), edited, true)));
   expect((await read()).map(r => r.key)).toEqual(['list:C', 'list:A', 'list:B']);
 });
+
+test('deleting a group releases both members in stored C-before-A order', async () => {
+  const { lists, meta } = setup();
+  await lists.updateList('C', { order: -1 });
+  const group = { ...first, listUrls: ['C', 'A'] };
+  await meta.setGroups([group]);
+  const before = rows(await meta.getGroups(), await lists.listTaskLists());
+  expect(before.filter(r => r.kind === 'list' && r.parent === group.id).map(r => r.key))
+    .toEqual(['list:C', 'list:A']);
+  await meta.setGroups(placeGroups(before, replaceGroup(await meta.getGroups(), group, true)));
+  expect(roots(await meta.getGroups(), await lists.listTaskLists())).toEqual(['C', 'A', 'B']);
+});
