@@ -1,0 +1,72 @@
+import type { AccountSnapshot } from '../../data/accountStore';
+import type { TaskListInfo } from '../../data/caldav';
+import type { ListGroup, SmartListDefinition } from '../../data/local';
+import { evaluateSmartList, homeCounts, tagIndex } from '../../model';
+
+// Older LocalMeta snapshots only have array order. Position counts top-level rows.
+export type Group = ListGroup & { position?: number };
+type Row = { key: string; count: number } & (
+  | { kind: 'group'; group: Group }
+  | { kind: 'list'; list: TaskListInfo; parent?: string }
+);
+
+export function buildHome({ lists, tasks, dueItems }: Pick<AccountSnapshot, 'lists' | 'tasks' | 'dueItems'>,
+  groups: Group[], definitions: SmartListDefinition[], now: Date) {
+  const open = new Map<string, number>();
+  for (const { listUrl, task } of tasks) {
+    if (!task.completed && task.title.trim()) open.set(listUrl, (open.get(listUrl) ?? 0) + 1);
+  }
+  const children = new Map(groups.map(g => [g.id, [] as Row[]]));
+  const parents = new Map(groups.flatMap(g => g.listUrls.map(url => [url, g.id] as const)));
+  const roots: Row[] = [];
+  for (const list of lists) {
+    const parent = parents.get(list.url);
+    const rows = parent === undefined ? roots : children.get(parent)!;
+    rows.push({ kind: 'list', key: 'list:' + list.url, list, parent, count: open.get(list.url) ?? 0 });
+  }
+  for (const group of groups) {
+    const count = children.get(group.id)!.reduce((sum, r) => sum + r.count, 0);
+    roots.splice(group.position ?? roots.length, 0, { kind: 'group', key: 'group:' + group.id, group, count });
+  }
+  return {
+    rows: roots.flatMap(row => row.kind === 'group' ? [row, ...children.get(row.group.id)!] : [row]),
+    counts: homeCounts(tasks, dueItems, { now }),
+    tags: tagIndex(tasks),
+    smart: definitions.map(item => ({ ...item, count: evaluateSmartList(item.filter, tasks, { now }).count })),
+  };
+}
+
+export function replaceGroup(groups: Group[], group: Group, remove = false): Group[] {
+  if (remove) return groups.filter(g => g.id !== group.id);
+  const next = groups.some(g => g.id === group.id) ? groups : [...groups, group];
+  return next.map(g => g.id === group.id ? group : {
+    ...g, listUrls: g.listUrls.filter(url => !group.listUrls.includes(url)),
+  });
+}
+
+// SwiftUI reports a gap before removal. Group membership changes only in the editor.
+// Reuse sibling calendar slots when possible, renumber ties or absent orders.
+export function moveRows(rows: Row[], source: number, destination: number) {
+  const item = rows[source];
+  if (!item) return;
+  const parent = (r: Row) => r.kind === 'list' ? r.parent : undefined;
+  const sibling = (r: Row) => parent(r) === parent(item);
+  const before = rows.filter(sibling);
+  const after = before.filter(r => r !== item);
+  after.splice(rows.slice(0, destination).filter(r => sibling(r) && r !== item).length, 0, item);
+  if (after.indexOf(item) === before.indexOf(item)) return;
+
+  const roots = parent(item) === undefined ? after : rows.filter(r => parent(r) === undefined);
+  const groups = roots.flatMap((r, position) => r.kind === 'group' ? [{ ...r.group, position }] : []);
+  const calendars = (a: Row[]) => a.flatMap(r => r.kind === 'list' ? [r.list] : []);
+  const old = calendars(before);
+  const next = calendars(after);
+  if (old.every((list, i) => list === next[i])) return { groups, orders: [] };
+  const slots = old.map(l => l.order);
+  const reuse = !slots.includes(undefined) && new Set(slots).size === slots.length;
+  const orders = next.flatMap((list, i) => {
+    const order = reuse ? slots[i]! : i;
+    return list.order === order ? [] : [{ url: list.url, order }];
+  });
+  return { groups, orders };
+}

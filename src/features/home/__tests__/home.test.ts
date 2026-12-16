@@ -1,0 +1,50 @@
+import { buildHome, moveRows, replaceGroup } from '../home';
+
+const lists = ['a', 'b', 'c', 'd'].map((url, order) => ({
+  url, displayName: url, order, readOnly: false,
+}));
+const group = { id: 'g', name: 'Group', position: 1, listUrls: ['d', 'missing', 'b'] };
+const now = new Date(2026, 6, 1);
+const tasks = [false, true].map((completed, i) => ({
+  listUrl: 'b',
+  task: { uid: String(i), title: 'task', sortOrder: i, completed, tags: ['Work'], due: '2026-07-01' },
+}));
+const card = { kind: 'deckCard' as const, boardId: 1, boardTitle: '', stackId: 3, cardId: 2,
+  title: '', due: '2026-06-30', done: null };
+const smart = { id: 's', name: 'Work', icon: 'star', color: '#123456',
+  filter: { includeCompleted: true, listUrls: ['b'] } };
+const data = buildHome({ lists, tasks, dueItems: [card, { ...card, cardId: 4, due: '2026-07-02' }] },
+  [group], [smart], now);
+
+test('tile counts include cards only in dated queries and respect completed status', () => {
+  expect(data.counts).toEqual({ today: 2, scheduled: 3, all: 1, completed: 1 });
+  expect(data.tags).toEqual([{ tag: 'Work', count: 1 }]);
+  expect(data.smart[0].count).toBe(2);
+});
+test('group by local position but use server order within group and ignore missing members', () => {
+  expect(data.rows.map(row => [row.key, row.count])).toEqual([
+    ['list:a', 0], ['group:g', 1], ['list:b', 1], ['list:d', 0], ['list:c', 0],
+  ]);
+});
+test('drag group to end as one block, persist position without changing calendar order', () => {
+  const change = moveRows(data.rows, 1, 5);
+  expect(change?.groups[0].position).toBe(2);
+  expect(change?.orders).toEqual([]);
+  expect(buildHome({ lists, tasks, dueItems: [] }, change!.groups, [], now).rows.map(r => r.key))
+    .toEqual(['list:a', 'list:c', 'group:g', 'list:b', 'list:d']);
+});
+test('drag within a group updates only its calendars and does not change membership', () => {
+  expect(moveRows(data.rows, 2, 4)?.orders).toEqual([{ url: 'd', order: 1 }, { url: 'b', order: 3 }]);
+  expect(moveRows(data.rows, 2, 3)).toBeUndefined();
+});
+test('drag top-level list across group keeps group position relative to siblings', () => {
+  const change = moveRows(data.rows, 4, 0);
+  expect(change?.groups[0].position).toBe(2);
+  expect(change?.orders).toEqual([{ url: 'c', order: 0 }, { url: 'a', order: 2 }]);
+});
+test('adding a member removes it from the previous group, deleting a group releases members', () => {
+  const other = { id: 'h', name: 'Other', listUrls: ['b'] };
+  const groups = replaceGroup([group], other);
+  expect(groups[0].listUrls).toEqual(['d', 'missing']);
+  expect(replaceGroup(groups, other, true)).toEqual(groups.slice(0, 1));
+});
