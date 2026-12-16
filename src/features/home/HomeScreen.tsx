@@ -11,13 +11,14 @@ import {
 import { SmartEditor } from '../smart/SmartEditor';
 import { SearchResults, useResultDelete } from '../smart/Results';
 import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { PlatformColor, useWindowDimensions } from 'react-native';
 
 import type { DeckBoard } from '../../data/deck';
 import { EmptyState, ErrorBanner, LoadingState, OfflineBanner } from '../../ui/components/States';
 import { rowChrome, rowHitShape, secondaryText } from '../../ui/theme';
 import { Badge, ConfirmDelete, HomeEditor } from './Editor';
+import { KeptSheet, type KeptTarget } from './KeptSheet';
 import { useHome, type Editor, type HomeServices } from './useHome';
 
 export type { HomeServices } from './useHome';
@@ -133,6 +134,8 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
   const [creating, setCreating] = useState(false);
   const resultDelete = useResultDelete(services.store);
   const [details, setDetails] = useState<DetailsTarget | null>(null);
+  const [kept, setKept] = useState<KeptTarget>();
+  const closeKept = useCallback(() => setKept(undefined), []);
   const message = error || snapshot.error || snapshot.dueItemsError || Object.values(snapshot.listErrors)[0];
   const retry = () => {
     setDismissed('');
@@ -185,6 +188,10 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
                 <VStack key={url}>
                   <Text>{`‘${name}’ was removed or is read-only on the server — ${pending} change${pending === 1 ? '' : 's'} can't be saved.`}</Text>
                   <Button label="Discard" role="destructive" onPress={() => services.store.discardBlocked(url)} />
+                  {services.store.keptTitles(url).length ? (
+                    <Button label="Show Unsaved Titles" testID={'blocked-show-' + url}
+                      onPress={() => setKept({ url, name })} />
+                  ) : null}
                 </VStack>
               ))}
               {/* FX6 I4: every list with refused writes, persistent until resolved in the list. */}
@@ -279,6 +286,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
       </BottomSheet>
       {resultDelete.alert}
       <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} onUnavailable={setError} />
+      <KeptSheet store={services.store} target={kept} onClose={closeKept} />
     </Toolbar>
   );
 }

@@ -811,8 +811,7 @@ describe('TaskListController: kept titles (FX6 fix round 4: Copy and Discard onl
     c.dispatch({ type: 'addAtEnd' });
     const draft = c.getSnapshot().ui.draftUid!;
     remove(c, { [draft]: 'Typed draft' });
-    expect(c.discardBlankDraft()).toBe(true);
-    expect(c.getSnapshot().ui.tasks[draft]).toBeUndefined();
+    expect(c.getSnapshot().ui.tasks[draft]).toBeUndefined(); // its row went with the edit session
     expect(kept(c)).toEqual([{ uid: draft, title: 'Typed draft' }]);
     c.setReadOnly(false);
     await c.flush();
@@ -826,6 +825,41 @@ describe('TaskListController: kept titles (FX6 fix round 4: Copy and Discard onl
     expect(kept(c)).toEqual([{ uid: 'o', title: 'Typed' }]);
     c.discardPending();
     expect(c.getSnapshot()).toMatchObject({ kept: [], pending: 0 });
+  });
+
+  it('round 5: capturing retires the editor: its source is told once and never read again; editing ends', async () => {
+    const { store, c } = await setup(t('m'), t('n'));
+    c.dispatch({ type: 'startEditing', uid: 'm' });
+    const retire = jest.fn();
+    const read = jest.fn(() => ({ m: 'Typed' }));
+    c.watchInput(read, retire);
+    c.setReadOnly(true, { preservePending: true });
+    c.stageInput();
+    expect(retire).toHaveBeenCalledTimes(1);
+    expect(c.getSnapshot().ui).toMatchObject({ editingUid: undefined, draftUid: undefined });
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('m');
+    c.discardKept(c.getSnapshot().kept[0].id);
+    c.setReadOnly(false);
+    c.setReadOnly(true, { preservePending: true }); // a second disappearance
+    c.stageInput();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(retire).toHaveBeenCalledTimes(1);
+    expect(c.getSnapshot().kept).toEqual([]);
+    expect(mutations(store.calls)).toEqual([]);
+  });
+
+  it('a draft already created on the server stays a task when its editor is retired', async () => {
+    const { store, c } = await setup(t('m'));
+    c.dispatch({ type: 'addAtEnd' });
+    const draft = c.getSnapshot().ui.draftUid!;
+    c.dispatch({ type: 'rename', uid: draft, title: 'Saved prefix' });
+    await c.flush();
+    expect(store.calls).toEqual([expect.stringMatching(/^PUT/)]);
+    remove(c, { [draft]: 'Saved prefix and more' });
+    expect(c.getSnapshot().ui.tasks[draft].title).toBe('Saved prefix');
+    expect(c.getSnapshot().ui.draftUid).toBeUndefined();
+    expect(kept(c)).toEqual([{ uid: draft, title: 'Saved prefix and more' }]);
+    expect(c.getSnapshot().pending).toBe(1);
   });
 
   it('a writable list never stages editor text', async () => {

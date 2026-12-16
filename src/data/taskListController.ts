@@ -439,14 +439,14 @@ export class TaskListController {
     return this.dirty.has(uid);
   }
 
-  private readonly inputs = new Set<() => Readonly<Record<string, string>>>();
+  private readonly inputs = new Map<() => Readonly<Record<string, string>>, () => void>();
   /** Replaced (never mutated) on change, so it can be the snapshot's `kept` as it is. */
   private kept: readonly KeptTitle[] = [];
   private keptSeq = 0;
 
-  /** Gives up one kept title (Discard). */
-  discardKept(id: number) {
-    const next = this.kept.filter((k) => k.id !== id);
+  /** Gives up one kept title (Discard), or every one when no id is given. */
+  discardKept(id?: number) {
+    const next = id === undefined ? [] : this.kept.filter((k) => k.id !== id);
     if (next.length === this.kept.length) return;
     this.kept = next;
     this.set({});
@@ -468,10 +468,11 @@ export class TaskListController {
 
   /**
    * A screen's typed but uncommitted titles (uid -> text), e.g. an inline editor's buffer. Read
-   * only by `stageInput`. Returns the unsubscribe function.
+   * only by `stageInput`, which then calls `retire`: the editor session is over for good and must
+   * never commit that text (it is kept for Copy/Discard). Returns the unsubscribe function.
    */
-  watchInput(source: () => Readonly<Record<string, string>>): () => void {
-    this.inputs.add(source);
+  watchInput(source: () => Readonly<Record<string, string>>, retire: () => void = () => {}): () => void {
+    this.inputs.set(source, retire);
     return () => {
       this.inputs.delete(source);
     };
@@ -481,24 +482,27 @@ export class TaskListController {
    * The list is leaving (FX6 C1): each typed, uncommitted title becomes a kept title, counted and
    * discardable with the other unsaved work but never sent (Copy or Discard). Only on a read-only
    * list. Blank or unchanged text, and text already kept for the task, add nothing; earlier kept
-   * titles are never replaced. Returns how many were added.
+   * titles are never replaced. Every editor session is then retired (round 5): its source is
+   * told and dropped, and editing ends without a commit (a blank never-written draft goes, P10).
+   * Returns how many were added.
    */
   stageInput(): number {
     if (!this.readOnly) return 0;
     const added: KeptTitle[] = [];
     const at = this.now().toISOString();
-    for (const source of this.inputs) {
+    for (const [source, retire] of [...this.inputs]) {
       for (const [uid, title] of Object.entries(source())) {
         const task = this.snapshot.ui.tasks[uid];
         if (!task || !title.trim() || title === task.title) continue;
         if ([...this.kept, ...added].some((k) => k.uid === uid && k.title === title)) continue;
         added.push({ id: ++this.keptSeq, uid, listUrl: this.listUrl, title, at });
       }
+      this.inputs.delete(source);
+      retire();
     }
-    if (added.length) {
-      this.kept = [...this.kept, ...added];
-      this.set({});
-    }
+    if (added.length) this.kept = [...this.kept, ...added];
+    this.discardBlankDraft();
+    this.set({ ui: { ...this.snapshot.ui, editingUid: undefined, draftUid: undefined } });
     return added.length;
   }
 

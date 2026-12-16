@@ -1267,6 +1267,29 @@ describe('AccountStore: typed titles at the membership transition (FX6 fix round
     expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 1 }]);
   });
 
+  it('round 5: Home can read and discard kept titles of an absent list, one or all, keeping queued work', async () => {
+    const { todos, store, setLists } = setup();
+    await store.refresh();
+    const held = store.controllerFor(B);
+    todos.failWhen = (call) => call === 'PUT report.ics' && OFFLINE();
+    store.dispatch(B, { type: 'rename', uid: 'report', title: 'Queued' });
+    await store.flush();
+    held.watchInput(() => ({ mail: 'One', report: 'Two' }));
+    setLists(withoutWork);
+    await store.refresh();
+    expect(store.keptTitles(B).map((k) => [k.listUrl, k.title])).toEqual([[B, 'One'], [B, 'Two']]);
+    expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 3 }]);
+    store.discardKept(B, store.keptTitles(B)[0].id);
+    expect(store.keptTitles(B).map((k) => k.title)).toEqual(['Two']);
+    store.discardKept(B); // all kept titles; the queued edit stays
+    expect(store.keptTitles(B)).toEqual([]);
+    expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 1 }]);
+    // An unknown list has none, and asking creates nothing.
+    expect(store.keptTitles('https://cloud.test/nowhere/')).toEqual([]);
+    store.discardKept('https://cloud.test/nowhere/');
+    expect(store.getSnapshot().pending).toBe(1);
+  });
+
   it('a list that stays listed never stages its editor text', async () => {
     const { store } = setup();
     await store.refresh();

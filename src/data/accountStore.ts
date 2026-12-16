@@ -6,7 +6,7 @@ import type { DueItem, DueItemsSource } from './dueItems';
 import { AuthError, ConflictError, OfflineError, toAppError } from './errors';
 import { errorCategory, errorText } from './errorText';
 import type { KeyValueStore } from './local';
-import { TaskListController, type TransferLease } from './taskListController';
+import { TaskListController, type KeptTitle, type TransferLease } from './taskListController';
 
 /**
  * Every task list of one account. UI-agnostic, `useSyncExternalStore` protocol like
@@ -276,6 +276,16 @@ export class AccountStore {
     return this.controllerFor(listUrl).dispatch(action);
   }
 
+  /** Titles kept for Copy/Discard in this list (FX6), e.g. of a list that is gone. Creates nothing. */
+  keptTitles(url: string): readonly KeptTitle[] {
+    return this.entries.get(url)?.controller.getSnapshot().kept ?? [];
+  }
+
+  /** Discards one kept title of the list, or all of them when no id is given (other work stays). */
+  discardKept(url: string, id?: number) {
+    this.entries.get(url)?.controller.discardKept(id);
+  }
+
   discardBlocked(url: string) {
     const entry = this.entries.get(url);
     if (entry?.blockedName === undefined) return;
@@ -348,11 +358,10 @@ export class AccountStore {
       if (!info) e.controller.setReadOnly(true, { preservePending: true }); // nothing more is sent
       if (!info && previous.has(url)) {
         // Leaving the inventory: text typed into an open editor is kept for Copy/Discard (C1)
-        // instead of being lost with the screen. Only at the transition, so a later refresh can't
+        // instead of being lost with the screen, and that editor is retired (it can never commit
+        // the text). A blank draft goes (P10). Only at the transition, so a later refresh can't
         // repeat or revive a title the user discarded.
         e.controller.stageInput();
-        // P10: a draft nobody typed into goes (typed text was just kept).
-        e.controller.discardBlankDraft();
       }
       if ((!info || info.readOnly) && e.controller.getSnapshot().pending) {
         e.blockedName = info?.displayName ?? previous.get(url) ?? e.blockedName ?? 'List';

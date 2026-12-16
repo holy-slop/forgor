@@ -40,7 +40,14 @@ const RETIRE_FALLBACK_MS = 800;
  * reopen with a row in edit mode (the controller outlives the screen).
  */
 export function useKeyboardHandoff(controller: TaskListController, latest: LatestList) {
-  const dispatch = controller.dispatch;
+  // FX6 round 5: once the list left and this session's text was kept for Copy/Discard, the session
+  // is retired for good. Every commit path (blur, Return, deadlines, unmount) goes through this
+  // dispatch, so none of them can save that text, even after the list returns.
+  const retired = useRef(false);
+  const dispatch = useMemo(
+    () => (action: Parameters<TaskListController['dispatch']>[0]) => !retired.current && controller.dispatch(action),
+    [controller],
+  );
   const suspended = useRef(false);
   const [fields] = useState(() => new Map<string, NativeField>());
   const [drafts] = useState(() => new Map<string, string>());
@@ -72,8 +79,8 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
     return late?.trim() ? late : drafts.get(uid) ?? '';
   }, [fields, drafts]);
 
-  // FX6 C1: if the list leaves the account while a title is being typed, the account store stages
-  // this text as unsaved work (counted, discardable, never sent) instead of losing it.
+  // FX6 C1: if the list leaves the account while a title is being typed, the account store keeps
+  // this text for Copy/Discard (never sent) instead of losing it, then retires this session.
   useEffect(() => controller.watchInput(() => {
     const { editingUid, draftUid } = controller.getSnapshot().ui;
     const typed: Record<string, string> = {};
@@ -81,6 +88,13 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
       if (uid) typed[uid] = knownTitle(uid);
     }
     return typed;
+  }, () => {
+    retired.current = true;
+    drafts.clear();
+    fields.clear();
+    detachedDraft.current = undefined;
+    focused.current = undefined;
+    removingRef.current = undefined;
   }), [controller, fields, drafts, knownTitle]);
 
   // Promotion can save a prefix. A final field value belongs to the same UID
@@ -187,7 +201,7 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
 
   const blocked = useMemo(() => () => {
     const snap = controller.getSnapshot();
-    return suspended.current || snap.reserved || snap.readOnly;
+    return retired.current || suspended.current || snap.reserved || snap.readOnly;
   }, [controller]);
 
   const finishRemoval = useMemo(() => () => {

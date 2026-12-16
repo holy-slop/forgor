@@ -214,3 +214,50 @@ test('round 4: titles kept by two removals are both shown, each with its own Cop
   await act(async () => again.unmount());
   store.dispose();
 });
+
+describe('round 5: a captured editor is retired for good', () => {
+  async function probe(pending: boolean) {
+    const env = await setup({ pending });
+    const { todos, store, controller, get, all } = env;
+    if (pending) todos.failWhen = undefined; // the queued edit is ordinary work, sent on return
+    const uid: string = all('Row').at(-1).row.uid;
+    const url = (await todos.listTodos(groceries.url)).find((o) => o.ics.includes('UID:' + uid))!.url;
+    const field = { blur: async () => {}, current: () => 'Typed' };
+    await act(async () => {
+      get('Row').actions.startEditing(uid);
+      get('Row').actions.registerField(uid, field);
+    });
+    // The web renames it; a refresh of the still-present list installs the new title.
+    todos.tamper(url, (ics) => ics.replace(/SUMMARY:[^\r\n]*/, 'SUMMARY:Web title'));
+    await act(async () => { await store.refresh({ full: true }); });
+    expect(controller.getSnapshot().ui.tasks[uid].title).toBe('Web title');
+    await env.remove();
+    expect(controller.getSnapshot().kept).toMatchObject([{ uid, title: 'Typed' }]);
+    return { ...env, uid, url, field };
+  }
+  const summary = (ics: string | undefined) => /SUMMARY:([^\r\n]*)/.exec(ics ?? '')?.[1];
+
+  test.each([false, true])('Back after rediscovery commits nothing (individual Discard first: %s)', async (discard) => {
+    const { todos, store, controller, root, get, restore, uid, url } = await probe(discard);
+    if (discard) await act(async () => get('kept-discard-' + controller.getSnapshot().kept[0].id).onPress());
+    await restore(); // writable again while the unavailable route is still open
+    await act(async () => get('Row')?.actions.blurTitle(uid, 'Typed')); // a late native blur
+    await act(async () => root.unmount()); // Back
+    await act(async () => { await store.flush(); });
+    expect(summary((await todos.getTodo(url))?.ics)).toBe('Web title');
+    expect(controller.getSnapshot().ui.tasks[uid].title).toBe('Web title');
+    expect(controller.getSnapshot().ui.editingUid).toBeUndefined();
+    expect(controller.getSnapshot().kept).toHaveLength(discard ? 0 : 1);
+    store.dispose();
+  });
+
+  test('a second disappearance with the route still open neither repeats nor revives the captured text', async () => {
+    const { store, controller, root, get, remove, restore } = await probe(false);
+    await act(async () => get('kept-discard-' + controller.getSnapshot().kept[0].id).onPress());
+    await restore();
+    await remove();
+    expect(controller.getSnapshot().kept).toEqual([]);
+    await act(async () => root.unmount());
+    store.dispose();
+  });
+});
