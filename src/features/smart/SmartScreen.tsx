@@ -32,6 +32,7 @@ import type { HomeServices } from '../home/useHome';
 import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
 import { clearIds, clearVerified } from '../tasks/listLogic';
 import { ages } from '../tasks/TaskListToolbar';
+import { DueCardUnavailable } from './card';
 import { defaultList } from './logic';
 import { sectionsFor, type Section } from './sections';
 import { Results, useResultDelete } from './Results';
@@ -142,8 +143,13 @@ export function SmartScreen({
       if (!(await results.finish())) return;
       setBusy(true);
       await action();
-    } catch {
-      setError('Could not finish this action. Refresh and try again.');
+    } catch (error) {
+      if (error instanceof DueCardUnavailable) {
+        await store.refreshDueItems();
+        setError('This card was deleted or moved to another board.');
+      } else {
+        setError('Could not finish this action. Refresh and try again.');
+      }
     } finally {
       guard.end();
       setBusy(false);

@@ -1,6 +1,8 @@
+import { actOnCard } from '../card';
+import { DeckBoardController } from '../../../data/deck';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { createTodoIcs, parseTodo, descendantsOf, reparent } from '../../../model';
+import { createTodoIcs, homeCounts, parseTodo, descendantsOf, reparent } from '../../../model';
 import { AccountStore } from '../../../data/accountStore';
 import {
   createDemoStore,
@@ -98,11 +100,13 @@ async function setup(
           route={'smart:' + route}
           active={active}
           close={jest.fn()}
-          card={jest.fn()}
+          card={(item, done) => actOnCard(
+            services.deck, [], board => new DeckBoardController(services.deck, board), item, done, jest.fn(),
+          )}
         />,
       ),
     );
-  return { search, screen, details, lists, todos };
+  return { search, screen, details, lists, todos, deck: services.deck };
 }
 async function reload() {
   await act(async () => view.unmount());
@@ -383,4 +387,35 @@ test('Completed Clear keeps the parent when its surviving child PUT loses a 412'
   expect(parseTodo(todos.icsOf('child', a)!)!.task.parentUid).toBe('parent');
   expect(todos.icsOf('parent', a)).toBeDefined();
   expect(view.container.queryAll(i => i.type === 'Notice')[0].props.message).toContain('Clear stopped');
+});
+
+test.each([
+  ['Scheduled', 'due-card-999', 'missing card'],
+  ['Today', 'check-card-999', 'missing board'],
+  ['Today', 'due-card-999', 'offline'],
+  ['Scheduled', 'check-card-999', 'offline'],
+])('%s %s reconciles only confirmed absence (%s)', async (route, button, outcome) => {
+  const board = (await createDemoDeckStore().listBoards())[0];
+  const listDueItems = jest.fn<Promise<import('../../../data/dueItems').DueItem[]>, []>()
+    .mockResolvedValueOnce([{
+      kind: 'deckCard', boardId: outcome === 'missing board' ? -1 : board.id,
+      boardTitle: board.title, stackId: 1, cardId: 999, title: 'Stale', due: '2001-01-01', done: null,
+    }]).mockResolvedValue([]);
+  const { screen, deck } = await setup(false, { listDueItems });
+  if (outcome === 'offline') jest.spyOn(deck, 'listStacks').mockRejectedValue(new Error('offline'));
+  const counts = () => {
+    const { tasks, dueItems } = store.getSnapshot();
+    return homeCounts(tasks, dueItems, { now: new Date() });
+  };
+  const before = counts();
+  await screen(route);
+  await press(button);
+  const offline = outcome === 'offline';
+  expect(listDueItems).toHaveBeenCalledTimes(offline ? 1 : 2);
+  expect(!!find('due-card-999')).toBe(offline);
+  expect(counts()).toMatchObject({
+    scheduled: before.scheduled - Number(!offline), today: before.today - Number(!offline),
+  });
+  expect(view.container.queryAll(i => i.type === 'Notice')[0].props.message)
+    .toContain(offline ? 'Could not finish' : 'deleted or moved');
 });
