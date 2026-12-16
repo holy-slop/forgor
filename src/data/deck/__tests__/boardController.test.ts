@@ -607,3 +607,36 @@ describe('card discussion', () => {
     expect(ctl.getSnapshot().notice).toContain('comment');
   });
 });
+
+it.each([true, false])('compares the open description across comment readback (remote edit %s)', async remote => {
+  const { ctl, server, a } = await setup();
+  server.hold({ method: 'POST' });
+  const comment = ctl.writeComment(a, { kind: 'add', message: 'one' });
+  await Promise.resolve();
+  const original = ctl.card(a)!.description;
+  if (remote) server.tamper(a, { description: 'theirs' });
+  server.release();
+  await comment;
+  expect(ctl.card(a)?.description).toBe(remote ? 'theirs' : original);
+  ctl.saveDescription(a, { original, markdown: 'mine', plain: false });
+  await ctl.flush();
+  expect(server.card(a)?.description).toBe('mine');
+  expect(ctl.getSnapshot().notice?.includes('changed elsewhere') ?? false).toBe(remote);
+});
+
+it('retains a failed clear across ID resolution until explicitly discarded', async () => {
+  const { ctl, server, todo, a } = await setup();
+  const temp = ctl.createCard(todo, 'new', { description: 'original' });
+  server.failNext(500, { method: 'PUT' });
+  ctl.saveDescription(temp, { original: 'original', markdown: '', plain: true });
+  ctl.discardDescription(temp);
+  expect(ctl.descriptionDraft(temp)?.pending).toBe(true);
+  await ctl.flush();
+  const real = ctl.resolveId(temp);
+  expect(real).toBeGreaterThan(0);
+  expect(ctl.descriptionDraft(real)).toEqual({ original: 'original', markdown: '', plain: true, pending: false });
+  expect(ctl.descriptionDraft(a)).toBeUndefined();
+  ctl.discardDescription(real);
+  expect(ctl.descriptionDraft(temp)).toBeUndefined();
+  expect(server.card(real)?.description).toBe('original');
+});

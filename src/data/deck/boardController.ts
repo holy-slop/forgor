@@ -23,6 +23,12 @@ import type { CardRef, DeckApi, DeckBoard, DeckCard, DeckLabel, DeckStack } from
  * whole target stack and bumps the version of every card in it.
  */
 
+export interface DescriptionDraft {
+  original: string;
+  markdown: string;
+  plain: boolean;
+}
+
 export interface DeckBoardSnapshot {
   board: DeckBoard;
   removed?: boolean;
@@ -459,14 +465,47 @@ export class DeckBoardController {
         if (!stack) throw new Error('The list no longer exists.');
         const created = await this.api.createCard(this.boardId, sid, { title, order: nextOrder(stack.cards), ...extra });
         this.idMap.set(temp, created.id);
+        const draft = this.drafts.get(temp);
+        if (draft) {
+          this.drafts.delete(temp);
+          this.drafts.set(created.id, draft);
+        }
         return (s) => placeCard(s, created);
       },
     });
     return temp;
   }
 
+  // The signed-in account owns this controller, even after the card route closes.
+  private drafts = new Map<number, DescriptionDraft & { pending: boolean }>();
+
+  descriptionDraft(cardId: number) {
+    return this.drafts.get(this.resolveId(cardId));
+  }
+
+  discardDescription(cardId: number) {
+    if (this.descriptionDraft(cardId)?.pending) return;
+    this.drafts.delete(this.resolveId(cardId));
+    this.publish();
+  }
+
+  saveDescription(cardId: number, draft: DescriptionDraft) {
+    if (this.descriptionDraft(cardId)?.pending) return;
+    const pending = !!this.card(cardId) && !this.snapshot.removed;
+    this.drafts.set(this.resolveId(cardId), { ...draft, pending });
+    if (!pending) {
+      this.publish({ notice: 'Couldn’t save description. Card unavailable.' });
+      return;
+    }
+    this.queueEdit(cardId, { description: draft.markdown }, draft);
+  }
+
   /** Title, description (Markdown) and due ("YYYY-MM-DD", a UTC instant, or null). */
   updateCard(cardId: number, patch: CardEdit): void {
+    this.queueEdit(cardId, patch);
+  }
+
+  private queueEdit(cardId: number, patch: CardEdit, draft?: DescriptionDraft) {
     const card = this.card(cardId);
     const edit = withoutUndefined(patch);
     if (!card || Object.keys(edit).length === 0) return;
@@ -475,10 +514,18 @@ export class DeckBoardController {
       what: `save "${edit.title ?? card.title}"`,
       apply: (s) => withCard(s, this.resolveId(cardId), (c) => ({ ...c, ...edit })),
       run: async (base, conflict) => {
-        const ref = this.ref(cardId);
-        const { changedOnServer, ...saved } = await this.api.updateCard(ref, edit, base);
-        if (conflict || changedOnServer) this.changedElsewhere(saved.title);
-        return (s) => placeCard(s, saved);
+        try {
+          // A comment readback or queued write can advance the version while
+          // the open editor still displays an earlier description.
+          const version = draft && base ? { ...base, openedDescription: draft.original } : base;
+          const { changedOnServer, ...saved } = await this.api.updateCard(this.ref(cardId), edit, version);
+          if (draft) this.drafts.delete(this.resolveId(cardId));
+          if (conflict || changedOnServer) this.changedElsewhere(saved.title);
+          return (s) => placeCard(s, saved);
+        } catch (error) {
+          if (draft) this.drafts.set(this.resolveId(cardId), { ...draft, pending: false });
+          throw error;
+        }
       },
     });
   }

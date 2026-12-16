@@ -242,6 +242,7 @@ export class DeckClient implements DeckApi {
     const fresh = await this.rest<RawCard>('GET', cardPath(card));
     const changedOnServer = !!basedOn && (
       basedOn.lastModified !== fresh.lastModified ||
+      (basedOn.openedDescription !== undefined && basedOn.openedDescription !== (fresh.description ?? '')) ||
       (basedOn.etag !== undefined && fresh.ETag !== undefined && basedOn.etag !== fresh.ETag)
     );
     // The URL stack becomes the card's stack on PUT: use where the card is now, not a stale ref.

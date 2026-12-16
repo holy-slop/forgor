@@ -62,7 +62,7 @@ export interface CardRef {
 }
 
 /** The version of a card an edit was based on (from the last read or write). */
-export type CardVersion = Pick<DeckCard, 'lastModified' | 'etag'>;
+export type CardVersion = Pick<DeckCard, 'lastModified' | 'etag'> & { openedDescription?: string };
 
 /**
  * A card write's result. `changedOnServer`: the card had changed on the server since `basedOn`;
