@@ -67,15 +67,23 @@ async function setup() {
   const local = new MemoryKeyValueStore();
   const todos = createDemoStore(now);
   const lists = new MemoryListCollections(DEMO_LISTS);
-  store = new AccountStore({ local, todos, lists, now: () => now });
+  // Discovery can stop (and start again) returning a list, keeping its URL.
+  const hidden = new Set<string>();
+  const listing = { listTaskLists: async () => (await lists.listTaskLists()).filter((l) => !hidden.has(l.url)) };
+  store = new AccountStore({ local, todos, lists: listing, now: () => now });
   await store.refresh();
   const meta = new LocalMeta(local);
+  const discover = (url: string, present: boolean) => act(async () => {
+    if (present) hidden.delete(url);
+    else hidden.add(url);
+    await store.refresh();
+  });
   const services = { store, lists, deck: createDemoDeckStore(), meta };
   const screen = (route: string) =>
     act(async () =>
       view.render(<SmartScreen services={services} route={route} active close={jest.fn()} card={async () => {}} />),
     );
-  return { todos, lists, meta, screen };
+  return { todos, lists, meta, screen, discover };
 }
 
 /** Leaves Groceries with an unsaved edit, then removes it from discovery. */
@@ -234,4 +242,29 @@ describe('I1: a pin cannot bring back a removed list', () => {
     expect(view.container.queryAll((i) => i.type === 'Field')).toEqual([]);
     if (route === 'custom:g') expect(view.container.queryAll((i) => i.type === 'Empty')).toHaveLength(1);
   });
+});
+
+test('I3: OK on a list notice never clears the unseen notice of a same-URL replacement controller', async () => {
+  const { screen, discover } = await setup();
+  const noticeOn = async (url: string) => {
+    const controller = store.controllerFor(url);
+    const lease = await controller.reserve();
+    await act(async () => { controller.dispatch({ type: 'addAtEnd' }); });
+    lease.end();
+    return controller;
+  };
+  const original = await noticeOn(first.url);
+  await screen('smart:Today');
+  const shown = notice(); // the open alert latches this event
+  expect(shown.message).toBe(original.getSnapshot().notice);
+  await discover(first.url, false);
+  await discover(first.url, true);
+  const replacement = await noticeOn(first.url);
+  expect(replacement).not.toBe(original);
+  expect(replacement.getSnapshot().noticeId).toBe(original.getSnapshot().noticeId);
+  await act(async () => shown.onDismiss(shown.eventKey));
+  expect(replacement.getSnapshot().notice).toBeDefined();
+  const next = notice();
+  await act(async () => next.onDismiss(next.eventKey));
+  expect(replacement.getSnapshot().notice).toBeUndefined();
 });

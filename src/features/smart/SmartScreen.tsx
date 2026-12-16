@@ -42,6 +42,16 @@ import { useSmartRows } from './useSmartRows';
 
 type Shown = { message: string | undefined; eventKey?: string };
 
+// Controller instances get ids: a list that leaves and returns under the same URL has a new
+// controller whose notice ids start over, so the URL and notice id alone are ambiguous (FX6 I3).
+const instances = new WeakMap<object, number>();
+let instanceSeq = 0;
+function instanceOf(controller: object) {
+  let id = instances.get(controller);
+  if (id === undefined) instances.set(controller, (id = ++instanceSeq));
+  return id;
+}
+
 /**
  * The next one-off notice: this screen's own messages, then a list's queued notice, then the
  * account's (move) notice. Each carries its event's identity, so OK acknowledges only the event
@@ -54,8 +64,11 @@ function nextNotice(
 ): Shown {
   if (local[0]) return { message: local[0].message, eventKey: JSON.stringify(['local', local[0].id]) };
   for (const { url } of account.lists) {
-    const { notice, noticeId } = store.controllerFor(url).getSnapshot();
-    if (notice !== undefined) return { message: notice, eventKey: JSON.stringify(['list', noticeId, url]) };
+    const controller = store.controllerFor(url);
+    const { notice, noticeId } = controller.getSnapshot();
+    if (notice !== undefined) {
+      return { message: notice, eventKey: JSON.stringify(['list', noticeId, url, instanceOf(controller)]) };
+    }
   }
   if (account.notice !== undefined) {
     return { message: account.notice, eventKey: JSON.stringify(['account', account.noticeId]) };
@@ -407,9 +420,13 @@ export function SmartScreen({
           {...(details ? { message: undefined, eventKey: 'none' } : nextNotice(errors, store, account))}
           onDismiss={(key) => {
             if (key === 'none') return;
-            const [source, id, url] = JSON.parse(key) as [string, number | undefined, string?];
+            const [source, id, url, instance] = JSON.parse(key) as [string, number | undefined, string?, number?];
             if (source === 'local') setLocal((l) => ({ ...l, queue: l.queue.filter((e) => e.id !== id) }));
-            else if (source === 'list' && url && store.isBrowseable(url)) store.controllerFor(url).clearNotice(id);
+            else if (source === 'list' && url && store.isBrowseable(url)) {
+              // Only the controller that raised the notice; a replacement's notices stay unseen.
+              const controller = store.controllerFor(url);
+              if (instanceOf(controller) === instance) controller.clearNotice(id);
+            }
             else if (source === 'account') store.clearNotice(id);
           }}
         />
