@@ -31,6 +31,11 @@ test('one full-width Home button navigates or edits according to mode', async ()
   const get = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
   await act(async () => root.render(<HomeScreen services={{} as any} boards={[]} setBoards={jest.fn()}
     navigate={navigate} active signOutLabel="Leave" onSignOut={jest.fn()} />));
+  for (const kind of ['list', 'board']) {
+    await act(async () => get('new-' + kind).onPress());
+    expect(get('editor-name').autoFocus).toBe(true);
+    await act(async () => get('editor-cancel').onPress());
+  }
   const row = () => get('list-0');
   expect(row().children.props.modifiers).toContainEqual(contentShape(shapes.rectangle()));
   await act(async () => row().onPress());
@@ -38,6 +43,7 @@ test('one full-width Home button navigates or edits according to mode', async ()
   await act(async () => get('home-edit').onPress());
   expect(row().modifiers).toContainEqual(accessibilityLabel('Edit Work'));
   await act(async () => row().onPress());
+  expect(get('editor-name').autoFocus).toBe(false);
   expect(get('editor-name').text).toBe('Work');
   expect(navigate).toHaveBeenCalledTimes(1);
   await act(async () => root.unmount());

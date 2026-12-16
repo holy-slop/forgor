@@ -6,7 +6,7 @@ export class MemoryListCollections implements ListCollections {
   private readonly lists = new Map<string, TaskListInfo>();
 
   constructor(seed: readonly TaskListInfo[] = [DEMO_LIST]) {
-    for (const item of seed) this.lists.set(item.url, { ...item });
+    for (const item of seed) this.lists.set(item.url, { ...item, order: item.order ?? 0 });
   }
 
   async listTaskLists() {

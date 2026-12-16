@@ -1,3 +1,4 @@
+import { defaultList } from '../../smart/logic';
 import { AccountStore } from '../../../data/accountStore';
 import { DeckDueItemsSource } from '../../../data/deck';
 import { createDemoDeckStore, createDemoStore, DEMO_LISTS, MemoryListCollections } from '../../../data/demo';
@@ -43,5 +44,8 @@ test('new demo calendars follow the unordered sample lists in creation order', a
   }
   await store.refresh({ full: true });
   expect(rows()).toEqual(expected);
+  const account = store.getSnapshot().lists;
+  expect(account.map(l => 'list:' + l.url)).toEqual(expected);
+  expect(defaultList(account)).toBe(DEMO_LISTS[1].url);
   store.dispose();
 });
