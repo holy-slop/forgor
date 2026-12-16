@@ -69,9 +69,9 @@ Scheduled only, `DeckItem` (`kind: 'deck'`, the caller's `DueItem` as `card`, `k
 `reducer(state, action)` with actions:
 `toggleCollapsed {uid}`, `setShowCompleted {value}`, `setCompleted {uid, completed, nowIso}`,
 `delete {uid}`, `rename {uid, title}`, `startEditing {uid}`, `stopEditing`,
-`submitEdit {uid, title}` (Reminders "Return": if `title.trim()` is empty → delete the task and stop editing; else rename it, `insertAfter` a new empty sibling and set `editingUid` to the new uid),
-`blurEdit {uid, title}` (empty title → delete; else rename; stop editing if `editingUid === uid`),
-`addAtEnd` (append a new empty top-level task and start editing it),
+`submitEdit {uid, title}` (Reminders "Return": if `title.trim()` is empty → discard only a new draft, preserve an existing title and stop editing; else rename it, `insertAfter` a new empty sibling and set `editingUid` to the new uid),
+`blurEdit {uid, title}` (empty title → discard only a new draft; else rename; stop editing if `editingUid === uid`),
+`addAtEnd` (reuse the pending draft or append a new empty top-level task and start editing it),
 `indent {uid}`, `outdent {uid}`, `flatMove {sourceIndex, destination, mode}` (uses `flattenVisible(state)` rows),
 `load {tasks}`.
 When a task is indented under a collapsed parent, expand that parent (remove from `collapsed`) so the task stays visible.

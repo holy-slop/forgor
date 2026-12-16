@@ -500,3 +500,16 @@ it('accepts deletion between an uncertain create’s 412 and GET without recreat
   expect(c.getSnapshot().notice).toMatch(/Mine.*deleted on the server/);
   expect(c.getSnapshot().pending).toBe(0);
 });
+
+it('keeps existing trees and never writes an abandoned blank across repeated adds', async () => {
+  const { c, store } = await setup();
+  const original = c.getSnapshot().ui.tasks;
+  c.dispatch({ type: 'blurEdit', uid: 'trip', title: '  ' });
+  c.dispatch({ type: 'addAtEnd' });
+  await c.flush();
+  c.dispatch({ type: 'addAtEnd' });
+  c.dispatch({ type: 'blurEdit', uid: c.getSnapshot().ui.editingUid!, title: '\t' });
+  await c.flush();
+  expect(store.calls).toEqual([]);
+  expect(c.getSnapshot().ui.tasks).toEqual(original);
+});

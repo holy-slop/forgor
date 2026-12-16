@@ -198,7 +198,7 @@ export class TaskListController {
     this.discardedWrite = !!this.writing;
     this.set({
       readOnly,
-      ui: { ...this.snapshot.ui, tasks, editingUid: undefined },
+      ui: { ...this.snapshot.ui, tasks, editingUid: undefined, draftUid: undefined },
       ...(pending ? { error: undefined, notice: 'This list is now read-only. Pending changes were discarded.' } : {}),
     });
   }
@@ -350,7 +350,7 @@ export class TaskListController {
       const complete = !this.dirty.size && !this.writing && this.writeSeq === sentAt;
       for (const [uid, seq] of this.lastWrite) if (seq <= sentAt) this.lastWrite.delete(uid);
 
-      const ui = this.snapshot.loadedOnce
+      const ui = this.snapshot.loadedOnce || this.snapshot.ui.draftUid
         ? reducer(this.snapshot.ui, { type: 'setTasks', tasks: next })
         : reducer(this.snapshot.ui, { type: 'load', tasks: next });
       this.set({ ui, loading: false, loadedOnce: true });

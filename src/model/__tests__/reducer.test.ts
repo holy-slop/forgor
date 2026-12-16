@@ -33,17 +33,17 @@ describe('reducer', () => {
     expect(s.tasks[kids[1]].title).toBe('');
   });
 
-  test('submitEdit with an empty title deletes the task and stops editing', () => {
+  test('submitEdit with an empty title preserves the task and stops editing', () => {
     let s: State = reducer(base(), { type: 'startEditing', uid: 'b' });
     s = reducer(s, { type: 'submitEdit', uid: 'b', title: '   ' });
-    expect(s.tasks['b']).toBeUndefined();
+    expect(s.tasks.b.title).toBe('B');
     expect(s.editingUid).toBeUndefined();
   });
 
-  test('blurEdit with an empty title deletes the task', () => {
+  test('blurEdit with an empty title preserves the task', () => {
     let s: State = reducer(base(), { type: 'startEditing', uid: 'b' });
     s = reducer(s, { type: 'blurEdit', uid: 'b', title: '' });
-    expect(s.tasks['b']).toBeUndefined();
+    expect(s.tasks.b.title).toBe('B');
     expect(s.editingUid).toBeUndefined();
   });
 
@@ -53,6 +53,13 @@ describe('reducer', () => {
     const editing = s.editingUid;
     s = reducer(s, { type: 'blurEdit', uid: 'a1', title: 'A1' });
     expect(s.editingUid).toBe(editing);
+  });
+
+  test('addAtEnd reuses a draft and stopEditing drops it', () => {
+    const s = reducer(base(), { type: 'addAtEnd' });
+    const again = reducer(s, { type: 'addAtEnd' });
+    expect(again.editingUid).toBe(s.editingUid);
+    expect(reducer(again, { type: 'stopEditing' }).tasks).toEqual(base().tasks);
   });
 
   test('addAtEnd appends an empty top-level task and starts editing it', () => {

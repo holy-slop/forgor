@@ -15,6 +15,8 @@ export interface State {
   collapsed: ReadonlySet<string>;
   showCompleted: boolean;
   editingUid?: string;
+  /** Only a newly inserted, still untitled row may be discarded on blur. */
+  draftUid?: string;
 }
 
 export type Action =
@@ -51,7 +53,29 @@ function withoutEditing(state: State, uid: string): State {
   return state.editingUid === uid ? { ...state, editingUid: undefined } : state;
 }
 
+function discardDraft(state: State): State {
+  const uid = state.draftUid;
+  if (!uid || !state.tasks[uid]) return state;
+  // A move may have nested existing reminders under the temporary row.
+  const tasks = { ...state.tasks };
+  for (const child of Object.values(tasks)) {
+    if (child.parentUid === uid) tasks[child.uid] = { ...child, parentUid: tasks[uid].parentUid };
+  }
+  delete tasks[uid];
+  return { ...withoutEditing(state, uid), tasks, draftUid: undefined };
+}
+
 export function reducer(state: State, action: Action): State {
+  const next = reduceAction(state, action);
+  const uid = next.draftUid;
+  // A rename or a details edit can commit the draft before native blur.
+  if (uid && (!next.tasks[uid] || !isBlank(next.tasks[uid].title))) {
+    return { ...next, draftUid: undefined };
+  }
+  return next;
+}
+
+function reduceAction(state: State, action: Action): State {
   switch (action.type) {
     case 'load':
       return { ...initialState(action.tasks), showCompleted: state.showCompleted };
@@ -80,26 +104,22 @@ export function reducer(state: State, action: Action): State {
     case 'startEditing':
       return state.tasks[action.uid] ? { ...state, editingUid: action.uid } : state;
     case 'stopEditing':
-      return { ...state, editingUid: undefined };
+      return { ...discardDraft(state), editingUid: undefined };
+    case 'blurEdit':
     case 'submitEdit': {
-      if (!state.tasks[action.uid]) return withoutEditing(state, action.uid);
-      if (isBlank(action.title)) {
-        return { ...state, tasks: deleteTask(state.tasks, action.uid), editingUid: undefined };
-      }
-      const renamed = updateTask(state.tasks, action.uid, { title: action.title });
-      const { tasks, uid } = insertAfter(renamed, action.uid);
-      return { ...state, tasks, editingUid: uid };
-    }
-    case 'blurEdit': {
-      if (!state.tasks[action.uid]) return withoutEditing(state, action.uid);
-      const tasks = isBlank(action.title)
-        ? deleteTask(state.tasks, action.uid)
-        : updateTask(state.tasks, action.uid, { title: action.title });
-      return withoutEditing({ ...state, tasks }, action.uid);
+      const { uid, title } = action;
+      const ended = withoutEditing(state, uid);
+      if (!state.tasks[uid]) return ended;
+      if (isBlank(title)) return state.draftUid === uid ? discardDraft(ended) : ended;
+      if (action.type === 'blurEdit') return { ...ended, tasks: updateTask(state.tasks, uid, { title }) };
+      const base = state.draftUid === uid ? state : discardDraft(state);
+      const inserted = insertAfter(updateTask(base.tasks, uid, { title }), uid);
+      return { ...base, tasks: inserted.tasks, editingUid: inserted.uid, draftUid: inserted.uid };
     }
     case 'addAtEnd': {
+      if (state.draftUid) return { ...state, editingUid: state.draftUid };
       const { tasks, uid } = appendChild(state.tasks, undefined);
-      return { ...state, tasks, editingUid: uid };
+      return { ...state, tasks, editingUid: uid, draftUid: uid };
     }
     case 'indent': {
       const tasks = indent(state.tasks, action.uid);

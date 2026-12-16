@@ -157,3 +157,36 @@ test('deleting the active section commits the draft before regrouping', async ()
   await act(async () => release());
   await act(async () => root.unmount());
 });
+
+test.each(['timeout', 'unmount'])('list drops an unfocused draft on %s', async reason => {
+  jest.useFakeTimers();
+  try {
+    const { get, controller, root, release } = await setup();
+    release();
+    await act(async () => get('Add').onPress());
+    const uid = controller.getSnapshot().ui.editingUid!;
+    expect(uid).toBeDefined();
+    await act(async () => get('Add').onPress());
+    expect(controller.getSnapshot().ui.editingUid).toBe(uid);
+    if (reason === 'timeout') {
+      await act(async () => { jest.advanceTimersByTime(801); });
+      expect(controller.getSnapshot().ui.tasks[uid]).toBeUndefined();
+    }
+    await act(async () => root.unmount());
+    expect(controller.getSnapshot().ui.tasks[uid]).toBeUndefined();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('leaving during handoff removes even a draft without a field or current edit', async () => {
+  const { get, controller, root, release } = await setup();
+  release();
+  await act(async () => get('Add').onPress());
+  const uid = controller.getSnapshot().ui.editingUid!;
+  await act(async () => get('Row').actions.startEditing('a'));
+  expect(controller.getSnapshot().ui.editingUid).toBe('a');
+  await act(async () => root.unmount());
+  expect(controller.getSnapshot().ui.tasks[uid]).toBeUndefined();
+  expect(controller.getSnapshot().ui.tasks.a.title).toBe('A');
+});

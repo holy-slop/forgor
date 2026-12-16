@@ -24,7 +24,7 @@ export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked'
   onBlurTitle: (uid: string, title: string) => void;
   /** Called when this field actually became first responder. */
   onFocusTitle: (uid: string) => void;
-  /** Backspace in an empty field (Reminders deletes the row and edits the previous one). */
+  /** Backspace in an empty field (discards a new draft and edits the previous one). */
   onBackspaceEmpty: (uid: string) => void;
 }
 
@@ -141,7 +141,7 @@ export const EditableTitle = memo(function EditableTitle({
             return;
           }
           if (removed.current) {
-            if (!focused) onBlurTitle(uid, ''); // a blank title deletes the row
+            if (!focused) onBlurTitle(uid, '');
             return;
           }
           if (focused) {

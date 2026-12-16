@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { act, useSyncExternalStore } from 'react';
 import { createRoot } from 'test-renderer';
 import { AccountStore } from '../../../data/accountStore';
@@ -8,7 +9,7 @@ import { useSmartRows } from '../useSmartRows';
 
 jest.mock('../../../ui/theme', () => ({ DEFAULT_LIST_COLOR: '#007AFF' }));
 
-test('Scheduled commits to the target calendar on Return and when leaving, retaining the chosen date', async () => {
+async function setup() {
   const now = new Date(2026, 11, 16, 12);
   const store = new AccountStore({
     local: new MemoryKeyValueStore(),
@@ -36,6 +37,11 @@ test('Scheduled commits to the target calendar on Return and when leaving, retai
     if (item?.kind !== 'task') throw Error('Missing active editor');
     return { uid: item.task.uid, actions: rows.props(item, group)!.actions };
   }
+  return { editor, root, store, url, day, add: () => rows.add(url, { id: day, day, items: [] }) };
+}
+
+test('Scheduled commits to the target calendar on Return and when leaving, retaining the chosen date', async () => {
+  const { editor, root, store, url, day } = await setup();
   const first = editor();
   await act(async () => first.actions.submitTitle(first.uid, 'first'));
   const second = editor();
@@ -47,4 +53,53 @@ test('Scheduled commits to the target calendar on Return and when leaving, retai
   expect(store.task(url, first.uid)).toMatchObject({ title: 'first', due: day });
   expect(store.task(url, second.uid)).toMatchObject({ title: 'second', due: day });
   store.dispose();
+});
+
+test.each(['timeout', 'unmount'])('Scheduled drops an unfocused draft on %s', async reason => {
+  jest.useFakeTimers();
+  try {
+    const { editor, root, store, url, add } = await setup();
+    const { uid } = editor();
+    await act(async () => add());
+    expect(store.controllerFor(url).getSnapshot().ui.editingUid).toBe(uid);
+    if (reason === 'timeout') {
+      await act(async () => { jest.advanceTimersByTime(801); });
+      expect(store.task(url, uid)).toBeUndefined();
+    }
+    await act(async () => root.unmount());
+    expect(store.task(url, uid)).toBeUndefined();
+    store.dispose();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('focus protects the draft until background, and + keeps a typed predecessor', async () => {
+  jest.useFakeTimers();
+  const listener = jest.spyOn(AppState, 'addEventListener');
+  try {
+    const { editor, root, store, url, add } = await setup();
+    const first = editor();
+    await act(async () => first.actions.focusTitle(first.uid));
+    await act(async () => { jest.advanceTimersByTime(801); });
+    expect(editor().uid).toBe(first.uid);
+    first.actions.drafts.set(first.uid, 'Keep me');
+    await act(async () => add());
+    const second = editor();
+    expect(second.uid).not.toBe(first.uid);
+    await act(async () => second.actions.focusTitle(second.uid));
+    second.actions.drafts.set(second.uid, '   ');
+    await act(async () => {
+      for (const [event, handler] of listener.mock.calls) {
+        if (event === 'change') handler('background');
+      }
+    });
+    expect(store.task(url, first.uid)?.title).toBe('Keep me');
+    expect(store.task(url, second.uid)).toBeUndefined();
+    await act(async () => root.unmount());
+    store.dispose();
+  } finally {
+    listener.mockRestore();
+    jest.useRealTimers();
+  }
 });
