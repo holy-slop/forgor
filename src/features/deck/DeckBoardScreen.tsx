@@ -11,7 +11,7 @@ import type { DeckBoardController, DeckStack } from '../../data/deck';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
 import { AddBubble } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
-import { NoticeAlert } from '../../ui/components/NoticeAlert';
+import { useDeckNotices } from './useDeckNotices';
 import { EmptyState, ErrorBanner, LoadingState } from '../../ui/components/States';
 import { rowChrome, secondaryText } from '../../ui/theme';
 import { boardSelection, displayColor, loadSelection, pageDots, refreshBoard, rememberSelection } from './board';
@@ -29,10 +29,11 @@ type Show = (panel: Panel) => void;
 
 export function PageDots({ count, current }: { count: number; current: number }) {
   const dots = pageDots(count, current);
-  const position = `${current + 1} of ${count + 1}`;
+  const adding = current === count;
+  const position = adding ? 'New Column' : `${current + 1} of ${count}`;
   return (
-    <HStack spacing={4} modifiers={[fixedSize(), accessibilityElement('ignore'), accessibilityLabel('Page ' + position)]}>
-      {dots.length < count + 1 && <Text modifiers={[font({ textStyle: 'caption2' })]}>{position}</Text>}
+    <HStack spacing={4} modifiers={[fixedSize(), accessibilityElement('ignore'), accessibilityLabel(adding ? position : 'Page ' + position)]}>
+      {(adding || dots.length < count + 1) && <Text modifiers={[font({ textStyle: 'caption2' })]}>{position}</Text>}
       {dots.map(index => (
         <Image key={index} systemName={index === current ? 'circle.fill' : 'circle'} size={7} />
       ))}
@@ -78,14 +79,14 @@ function BoardMenu({ show }: { show: Show }) {
 
 export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  const { board, stacks, error, notice, loadedOnce, loading } = snapshot;
+  const { board, stacks, error, loadedOnce, loading } = snapshot;
   const accent = displayColor(board.color);
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
   const [prefs, setPrefs] = useState<BoardPrefs>();
   const [addPage, setAddPage] = useState(false);
   const [entry, setEntry] = useState<number>();
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [message, setMessage] = useState<string>();
+  const { alert, notify } = useDeckNotices(controller);
   const view = prefs?.view ?? 'list';
   const selected = boardSelection(prefs?.currentStackId, stacks.map(s => s.id), id => controller.resolveId(id));
   const current = addPage ? undefined : stacks.find(s => s.id === selected);
@@ -96,7 +97,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   // Keep the editing section mounted if a temporary column resolves during input.
   const stackKey = (stack: DeckStack) => editing === stack ? entry : stack.id;
 
-  const refresh = useCallback(() => refreshBoard(controller, setMessage), [controller]);
+  const refresh = useCallback(() => refreshBoard(controller, notify), [controller, notify]);
 
   useEffect(() => {
     let live = true;
@@ -105,17 +106,17 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
     }).catch(() => {
       if (live) {
         setPrefs({ view: 'list' });
-        setMessage('Could not load the board view.');
+        notify('Could not load the board view.');
       }
     });
     void refresh();
     return () => { live = false; };
-  }, [controller, meta, refresh]);
+  }, [controller, meta, refresh, notify]);
 
   useEffect(() => {
     if (!prefs || !loadedOnce) return;
-    rememberSelection(meta, controller, view, selected).catch(() => setMessage('Could not remember the board view.'));
-  }, [controller, loadedOnce, meta, prefs, selected, view]);
+    rememberSelection(meta, controller, view, selected).catch(() => notify('Could not remember the board view.'));
+  }, [controller, loadedOnce, meta, prefs, selected, view, notify]);
 
   function show(next: Panel | null) {
     setEntry(undefined);
@@ -207,9 +208,8 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
           <AddBubble testID="add-card" label={'New card in ' + target.title} color={accent}
             onPress={() => setEntry(target.id)} />
         ) : null}
-        <BoardSheet panel={panel} show={show} actions={actions} select={select} />
-        <NoticeAlert title="Deck" message={panel || !active ? undefined : notice ?? message}
-          onDismiss={() => { if (notice) controller.clearNotice(); else setMessage(undefined); }} />
+        <BoardSheet panel={panel} show={show} actions={actions} select={select} alert={active ? alert : null} />
+        {active && !panel ? alert : null}
       </ZStack>
       <Toolbar.Content>
         <ToolbarItem placement="principal">
