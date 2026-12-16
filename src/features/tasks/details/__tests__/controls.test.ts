@@ -34,18 +34,18 @@ interface Props {
 
 // Expand the JS components down to the native boundary without mounting SwiftUI.
 function controls(tree: ReactNode) {
-  const found = new Map<string, Props & { type: string }>();
-  function visit(node: ReactNode) {
-    if (Array.isArray(node)) return node.forEach(visit);
+  const found = new Map<string, Props & { type: string; parent?: Props }>();
+  function visit(node: ReactNode, parent?: Props) {
+    if (Array.isArray(node)) return node.forEach(child => visit(child, parent));
     if (!isValidElement<Props>(node)) return;
     if (typeof node.type === 'function') {
       visit((node.type as (props: Props) => ReactNode)(node.props));
       return;
     }
     const { testID, children } = node.props;
-    if (testID) found.set(testID, { ...node.props, type: String(node.type) });
+    if (testID) found.set(testID, { ...node.props, parent, type: String(node.type) });
     visit(node.props.label);
-    visit(children);
+    visit(children, node.props);
   }
   visit(tree);
   return found;
@@ -107,7 +107,9 @@ test('details use shared row treatment', () => {
     DueDatePicker({ value:'2026-02-01', accent, onChange:jest.fn() }),
   ]);
   for (const id of ['title','due-date-toggle','due-date-picker','due-time-toggle']) {
-    expect(rows.get(id)?.modifiers).toEqual(expect.arrayContaining([
+    const control = rows.get(id);
+    const row = control?.type === 'Toggle' ? control.parent : control;
+    expect(row?.modifiers).toEqual(expect.arrayContaining([
       { name:'listRowSeparator', value:'hidden' },
       { name:'listRowSeparatorTint', value:'clear' },
       { name:'listRowInsets', value:{ top:10, bottom:10, leading:16, trailing:16 } },
