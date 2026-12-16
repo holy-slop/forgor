@@ -653,102 +653,186 @@ describe('TaskListController: retry without a read (FX6 smart refresh)', () => {
   });
 });
 
-describe('TaskListController: recovery titles (FX6 fix rounds 2–3)', () => {
-  /** An older edit's PUT gets 412 (the web changed the title) and its conflict GET is held. */
-  async function lateConflict() {
-    const env = await setup(t('m'));
-    const { store, c } = env;
-    store.tamper(LIST_URL + 'm.ics', (ics) => ics.replace('SUMMARY:m', 'SUMMARY:web'));
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    const getTodo = store.getTodo.bind(store);
-    let hold = true;
-    store.getTodo = async (url: string) => {
-      if (hold) await held;
-      return getTodo(url);
-    };
-    c.dispatch({ type: 'rename', uid: 'm', title: 'Older edit' });
-    const flushing = c.flush();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(store.calls).toEqual(['PUT m.ics']);
-    c.watchInput(() => ({ m: 'Typed later' }));
-    c.setReadOnly(true, { preservePending: true }); // the list left the inventory
-    c.stageInput();
-    return { ...env, flushing, release: () => { hold = false; release(); } };
-  }
-  const puts = (calls: string[]) => calls.filter((call) => call.startsWith('PUT'));
+describe('TaskListController: kept titles (FX6 fix round 4: Copy and Discard only, never sent)', () => {
+  const mutations = (calls: string[]) => calls.filter((call) => /^(PUT|DELETE|MOVE)/.test(call));
+  const kept = (c: TaskListController) => c.getSnapshot().kept.map(({ uid, title }) => ({ uid, title }));
 
-  it('a staged title is its own record: late answers and refreshes never change it', async () => {
-    const { store, c, flushing, release } = await lateConflict();
-    expect(c.getSnapshot().recovery).toEqual([{ uid: 'm', title: 'Typed later' }]);
-    release();
-    await flushing;
-    await c.refresh();
-    expect(c.getSnapshot().recovery).toEqual([{ uid: 'm', title: 'Typed later' }]);
-    expect(c.getSnapshot().pending).toBe(1);
-    expect(puts(store.calls)).toEqual(['PUT m.ics']); // never sent while the list is absent
-    c.discardPending(); // Discard ends it
-    expect(c.getSnapshot().recovery).toEqual([]);
-    expect(c.getSnapshot().pending).toBe(0);
-  });
-
-  it('C1: rediscovery before the late conflict answer: sent with If-Match base, 412 keeps the text', async () => {
-    const { store, c, flushing, release } = await lateConflict();
-    c.setReadOnly(false); // back before the held GET returns
-    release();
-    await flushing;
-    await c.flush();
-    expect(store.icsOf('m')).toContain('SUMMARY:web'); // the server wins
-    expect(c.getSnapshot().ui.tasks.m.title).toBe('web');
-    expect(c.getSnapshot().recovery).toEqual([
-      { uid: 'm', title: 'Typed later', kept: 'Your title wasn’t saved because the reminder changed on the server.' },
-    ]);
-    expect(c.getSnapshot().notice).toMatch(/changed on the server/);
-    c.discardRecovery('m');
-    expect(c.getSnapshot().recovery).toEqual([]);
-  });
-
-  it('a newer server title absorbed while absent is never overwritten on return', async () => {
-    const { store, c, flushing, release } = await lateConflict();
-    release();
-    await flushing; // the readback took the web version and its new ETag while the list was absent
-    c.setReadOnly(false);
-    await c.flush();
-    expect(store.icsOf('m')).toContain('SUMMARY:web');
-    expect(c.getSnapshot().recovery[0]).toMatchObject({ title: 'Typed later', kept: expect.any(String) });
-  });
-
-  it('a task deleted on the server is never recreated; the text is kept', async () => {
-    const { store, c, flushing, release } = await lateConflict();
-    const url = LIST_URL + 'm.ics';
-    // Deleted on the web before the held readback answers.
-    const etag = (await store.listTodos(LIST_URL)).find((o) => o.url === url)!.etag;
-    await store.deleteTodo({ url, etag });
-    release();
-    await flushing;
-    store.calls.length = 0;
-    c.setReadOnly(false);
-    await c.flush();
-    expect(store.calls.filter((call) => call.startsWith('PUT'))).toEqual([]);
-    expect(await store.getTodo(url)).toBeNull();
-    expect(c.getSnapshot().ui.tasks.m).toBeUndefined();
-    expect(c.getSnapshot().recovery).toEqual([
-      { uid: 'm', title: 'Typed later', kept: 'Your title wasn’t saved because the reminder was deleted on the server.' },
-    ]);
-  });
-
-  it('with an unchanged server version, the record is sent with If-Match base and cleared', async () => {
-    const { store, c } = await setup(t('m'));
-    c.watchInput(() => ({ m: 'Typed' }));
+  /** The list leaves the account while the editor holds `text` for m (what the account store does). */
+  function remove(c: TaskListController, buffer: Record<string, string>) {
+    const stop = c.watchInput(() => buffer);
     c.setReadOnly(true, { preservePending: true });
     c.stageInput();
-    expect(c.getSnapshot().ui.tasks.m.title).toBe('m'); // not in task state
+    stop(); // the screen goes unavailable; its editor is gone
+  }
+
+  it('a typed title becomes a kept record (uid, list, text, time), not task state, and is never sent', async () => {
+    const { store, c } = await setup(t('m'));
+    remove(c, { m: 'Typed' });
+    expect(c.getSnapshot().kept).toEqual([
+      { id: expect.any(Number), uid: 'm', listUrl: LIST_URL, title: 'Typed', at: NOW.toISOString() },
+    ]);
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('m');
+    expect(c.getSnapshot()).toMatchObject({ pending: 1, waiting: 1 });
+    c.setReadOnly(false); // the list returns
+    await c.flush();
+    await c.sync();
+    expect(mutations(store.calls)).toEqual([]);
+    expect(store.icsOf('m')).toContain('SUMMARY:m');
+    expect(kept(c)).toEqual([{ uid: 'm', title: 'Typed' }]);
+    expect(c.getSnapshot()).toMatchObject({ pending: 1, waiting: 1 });
+    c.discardKept(c.getSnapshot().kept[0].id);
+    expect(c.getSnapshot()).toMatchObject({ kept: [], pending: 0, waiting: 0 });
+  });
+
+  it('open Critical: a refresh that gave the task a newer title and ETag cannot let old editor text overwrite it', async () => {
+    const { store, c } = await setup(t('m'));
+    const buffer = { m: 'Typed' }; // the editor took "m" and the user typed over it
+    const stop = c.watchInput(() => buffer);
+    store.tamper(LIST_URL + 'm.ics', (ics) => ics.replace('SUMMARY:m', 'SUMMARY:web'));
+    await c.refresh(); // the list is still present: web and its ETag are installed under the editor
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('web');
+    stop();
+    remove(c, buffer);
     c.setReadOnly(false);
     await c.flush();
-    expect(store.icsOf('m')).toContain('SUMMARY:Typed');
-    expect(c.getSnapshot().ui.tasks.m.title).toBe('Typed');
-    expect(c.getSnapshot().recovery).toEqual([]);
-    expect(c.getSnapshot().pending).toBe(0);
+    await c.sync();
+    expect(mutations(store.calls)).toEqual([]);
+    expect(store.icsOf('m')).toContain('SUMMARY:web');
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('web');
+    expect(kept(c)).toEqual([{ uid: 'm', title: 'Typed' }]);
+  });
+
+  it('new Critical: a second removal adds to the earlier kept text for the same task, never replaces it', async () => {
+    const { store, c } = await setup(t('m'));
+    remove(c, { m: 'First' });
+    c.setReadOnly(false); // back; the user opens the list again and types on the same task
+    await c.flush();
+    remove(c, { m: 'Second' });
+    expect(kept(c)).toEqual([{ uid: 'm', title: 'First' }, { uid: 'm', title: 'Second' }]);
+    const [first, second] = c.getSnapshot().kept;
+    expect(first.id).not.toBe(second.id);
+    expect(c.getSnapshot()).toMatchObject({ pending: 2, waiting: 2 });
+    // Staging the same buffer again (another refresh while absent) adds nothing.
+    remove(c, { m: 'Second' });
+    expect(c.getSnapshot().kept).toHaveLength(2);
+    c.discardKept(first.id);
+    expect(kept(c)).toEqual([{ uid: 'm', title: 'Second' }]);
+    c.setReadOnly(false);
+    await c.flush();
+    expect(mutations(store.calls)).toEqual([]);
+    expect(store.icsOf('m')).toContain('SUMMARY:m');
+  });
+
+  it('auth retry: renewing the session sends nothing for kept text, before or after Discard', async () => {
+    const store = new MemoryTodoStore(LIST_URL);
+    store.seed('m', createTodoIcs(t('m'), SEEDED));
+    const session = new WriteSession(() => {});
+    const c = new TaskListController(store, LIST_URL, { now: () => NOW, session });
+    await c.refresh();
+    store.calls.length = 0;
+    remove(c, { m: 'Typed' });
+    session.rejectLogin(session.generation); // sign-in expired
+    c.setReadOnly(false); // rediscovered
+    const flushing = c.flush();
+    remove(c, { m: 'Typed' }); // removed again while the session waits
+    c.discardPending(); // Discard All
+    session.renew();
+    await flushing;
+    await c.flush();
+    expect(mutations(store.calls)).toEqual([]);
+    expect(store.icsOf('m')).toContain('SUMMARY:m');
+    expect(c.getSnapshot()).toMatchObject({ kept: [], pending: 0 });
+  });
+
+  it('a failing GET is never read as a deletion: the task and the kept text stay', async () => {
+    const { store, c } = await setup(t('m'));
+    remove(c, { m: 'Typed' });
+    store.tamper(LIST_URL + 'm.ics', (ics) => ics.replace('SUMMARY:m', 'SUMMARY:web')); // a genuine change
+    store.failWhen = (call) => call === 'GET' && new HttpError('Service Unavailable', 503);
+    c.setReadOnly(false);
+    await c.flush();
+    expect(store.calls).toEqual([]); // no conditional PUT, so no conflict readback either
+    expect(c.getSnapshot().ui.tasks.m).toBeDefined();
+    expect(kept(c)).toEqual([{ uid: 'm', title: 'Typed' }]);
+    store.failWhen = undefined;
+    await c.refresh();
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('web');
+    expect(kept(c)).toEqual([{ uid: 'm', title: 'Typed' }]);
+  });
+
+  it('queue strand: kept text never holds ordinary writes back, and edits made during a flush are sent', async () => {
+    const { store, c } = await setup(t('m'), t('n'), t('o'));
+    store.failWhen = refusedPut('o'); // an unrelated refusal
+    c.dispatch({ type: 'rename', uid: 'o', title: 'Refused' });
+    await c.flush();
+    remove(c, { m: 'Typed' });
+    c.dispatch({ type: 'rename', uid: 'n', title: 'Held' }); // refused: the list is read-only
+    store.failWhen = undefined;
+    c.setReadOnly(false);
+    const release = holdPut(store, 'n.ics');
+    c.dispatch({ type: 'rename', uid: 'n', title: 'Nuts' });
+    const flushing = c.flush();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' }); // accepted while a PUT is held
+    release();
+    await flushing;
+    expect(store.icsOf('n')).toContain('SUMMARY:Nuts');
+    expect(store.icsOf('m')).toContain('SUMMARY:Milk'); // the ordinary edit, once
+    expect(store.calls.filter((call) => call === 'PUT m.ics')).toHaveLength(1);
+    expect(c.getSnapshot().refused.map((r) => r.uid)).toEqual(['o']);
+    expect(kept(c)).toEqual([{ uid: 'm', title: 'Typed' }]);
+    expect(c.getSnapshot()).toMatchObject({ pending: 2, waiting: 2 }); // the refusal and the kept text
+  });
+
+  it('stale REPORT: nothing is sent for kept text, so a late list response has nothing to roll back', async () => {
+    const { store, c } = await setup(t('m'));
+    remove(c, { m: 'Typed' });
+    c.setReadOnly(false);
+    const listTodos = store.listTodos.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    store.listTodos = async (url) => {
+      const result = await listTodos(url); // the old version
+      await gate;
+      return result;
+    };
+    const reading = c.refresh();
+    await c.flush();
+    release();
+    await reading;
+    expect(mutations(store.calls)).toEqual([]);
+    expect(store.icsOf('m')).toContain('SUMMARY:m');
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('m');
+    expect(kept(c)).toEqual([{ uid: 'm', title: 'Typed' }]);
+  });
+
+  it('a typed draft that was never created becomes kept text; the blank draft row goes; nothing is sent', async () => {
+    const { store, c } = await setup(t('m'));
+    c.dispatch({ type: 'addAtEnd' });
+    const draft = c.getSnapshot().ui.draftUid!;
+    remove(c, { [draft]: 'Typed draft' });
+    expect(c.discardBlankDraft()).toBe(true);
+    expect(c.getSnapshot().ui.tasks[draft]).toBeUndefined();
+    expect(kept(c)).toEqual([{ uid: draft, title: 'Typed draft' }]);
+    c.setReadOnly(false);
+    await c.flush();
+    expect(mutations(store.calls)).toEqual([]);
+    expect(c.getSnapshot().pending).toBe(1);
+  });
+
+  it('blank or unchanged text is not kept; Discard All ends every kept title', async () => {
+    const { c } = await setup(t('m'), t('n'), t('o'));
+    remove(c, { m: '  ', n: 'n', o: 'Typed' });
+    expect(kept(c)).toEqual([{ uid: 'o', title: 'Typed' }]);
+    c.discardPending();
+    expect(c.getSnapshot()).toMatchObject({ kept: [], pending: 0 });
+  });
+
+  it('a writable list never stages editor text', async () => {
+    const { c } = await setup(t('m'));
+    c.watchInput(() => ({ m: 'Typed' }));
+    expect(c.stageInput()).toBe(0);
+    expect(c.getSnapshot().kept).toEqual([]);
   });
 
   it('I2: discardBlankDraft drops a blank never-written draft locally, keeping older work', async () => {

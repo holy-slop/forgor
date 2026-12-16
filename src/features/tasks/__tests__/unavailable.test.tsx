@@ -114,7 +114,7 @@ test('stays unavailable until the user goes back, even if the list returns', asy
 });
 
 test.each([false, true])('C1: a title typed but not committed survives removal as unsaved work (queued work %s)', async (queued) => {
-  const { todos, store, root, get, all, remove } = await setup({ pending: queued });
+  const { todos, store, controller, root, get, all, remove } = await setup({ pending: queued });
   const rows = all('Row');
   const uid = rows.at(-1).row.uid;
   await act(async () => {
@@ -129,9 +129,10 @@ test.each([false, true])('C1: a title typed but not committed survives removal a
     `${count} change${count === 1 ? '' : 's'} to this list can't be saved.`,
   );
   // Its own record, shown with Copy and Discard; the task keeps its server title.
-  expect(get('recovery-' + uid).children).toBe('Unsaved title: Typed in the editor');
+  const [{ id }] = controller.getSnapshot().kept;
+  expect(get('kept-' + id).children).toBe('Unsaved title: Typed in the editor');
   const copy = jest.spyOn(Clipboard, 'setString').mockImplementation(() => {});
-  await act(async () => get('recovery-copy-' + uid).onPress());
+  await act(async () => get('kept-copy-' + id).onPress());
   expect(copy).toHaveBeenCalledWith('Typed in the editor');
   expect(todos.calls.filter((c) => c !== 'REPORT')).toEqual([]);
   await act(async () => get('discard-blocked').onPress());
@@ -140,7 +141,7 @@ test.each([false, true])('C1: a title typed but not committed survives removal a
   store.dispose();
 });
 
-test.each(['blank', 'typed'])('I2: a never-mounted %s draft at removal is discarded or staged, never sent', async (kind) => {
+test.each(['blank', 'typed'])('I2: a never-mounted %s draft at removal is discarded (typed text kept), never sent', async (kind) => {
   jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'setImmediate', 'nextTick'] });
   try {
     const { todos, store, controller, root, get, remove } = await setup({ pending: true }); // older work
@@ -158,12 +159,13 @@ test.each(['blank', 'typed'])('I2: a never-mounted %s draft at removal is discar
     await act(async () => { jest.advanceTimersByTime(5000); });
     todos.calls.length = 0;
     await remove();
-    const tasks = controller.getSnapshot().ui.tasks;
+    // The draft row goes either way (P10); typed text is kept for Copy/Discard, never created.
+    expect(controller.getSnapshot().ui.tasks[draft]).toBeUndefined();
     if (kind === 'blank') {
-      expect(tasks[draft]).toBeUndefined();
+      expect(controller.getSnapshot().kept).toEqual([]);
       expect(get('unavailable-pending').children).toBe("1 change to this list can't be saved.");
     } else {
-      expect(tasks[draft]?.title).toBe('Typed draft');
+      expect(controller.getSnapshot().kept).toMatchObject([{ uid: draft, title: 'Typed draft' }]);
       expect(get('unavailable-pending').children).toBe("2 changes to this list can't be saved.");
     }
     await act(async () => root.unmount()); // leaving the unavailable screen
@@ -173,4 +175,42 @@ test.each(['blank', 'typed'])('I2: a never-mounted %s draft at removal is discar
   } finally {
     jest.useRealTimers();
   }
+});
+
+test('round 4: titles kept by two removals are both shown, each with its own Copy and Discard; none is sent', async () => {
+  const { todos, store, controller, root, get, all, remove, restore } = await setup({ pending: false });
+  const uid = all('Row').at(-1).row.uid;
+  const type = (text: string) => act(async () => {
+    get('Row').actions.startEditing(uid);
+    get('Row').actions.registerField(uid, { blur: async () => {}, current: () => text });
+  });
+  await type('First');
+  await remove();
+  await restore();
+  // The user goes back and opens the list again: a new screen on the same controller.
+  await act(async () => root.unmount());
+  const again = createRoot();
+  const services: any = { store, lists: new MemoryListCollections(DEMO_LISTS), meta: new LocalMeta(new MemoryKeyValueStore()) };
+  await act(async () => {
+    again.render(<TaskListScreen title={groceries.displayName} controller={controller} services={services} />);
+  });
+  const find = (id: string): any => again.container.queryAll((i) => i.type === id || i.props.testID === id)[0]?.props;
+  await act(async () => {
+    find('Row').actions.startEditing(uid);
+    find('Row').actions.registerField(uid, { blur: async () => {}, current: () => 'Second' });
+  });
+  todos.calls.length = 0;
+  await remove();
+  const [first, second] = controller.getSnapshot().kept;
+  expect(find('kept-' + first.id).children).toBe('Unsaved title: First');
+  expect(find('kept-' + second.id).children).toBe('Unsaved title: Second');
+  expect(find('unavailable-pending').children).toBe("2 changes to this list can't be saved.");
+  await act(async () => find('kept-discard-' + first.id).onPress());
+  expect(find('kept-' + first.id)).toBeUndefined();
+  expect(find('kept-' + second.id).children).toBe('Unsaved title: Second');
+  await restore();
+  await act(async () => { await store.flush(); });
+  expect(todos.calls.filter((c) => c !== 'REPORT')).toEqual([]);
+  await act(async () => again.unmount());
+  store.dispose();
 });

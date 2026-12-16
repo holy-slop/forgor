@@ -5,6 +5,7 @@ import type { DueItem, DueItemsSource } from '../dueItems';
 import { AuthError, HttpError } from '../errors';
 import { MemoryKeyValueStore, type SmartListDefinition } from '../local';
 import { MemoryTodoStore } from '../memoryStore';
+import type { TaskListController } from '../taskListController';
 
 const SEEDED = new Date('2026-12-15T11:00:00Z');
 const NOW = new Date('2026-12-15T12:00:00Z');
@@ -1155,6 +1156,7 @@ describe('AccountStore: the browseable inventory (FX6, W8g I1/I2)', () => {
 });
 
 describe('AccountStore: typed titles at the membership transition (FX6 fix round 1, C1)', () => {
+  const keptOf = (c: TaskListController) => c.getSnapshot().kept.map(({ uid, title }) => ({ uid, title }));
   const withoutWork = [
     { url: A, displayName: 'Home', readOnly: false, order: 1 },
     { url: RO, displayName: 'Shared', readOnly: true, order: 3 },
@@ -1173,7 +1175,7 @@ describe('AccountStore: typed titles at the membership transition (FX6 fix round
     await held.flush();
     expect(todos.calls.filter((c) => !c.startsWith('REPORT'))).toEqual([]);
     expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 1 }]);
-    expect(held.getSnapshot().recovery).toEqual([{ uid: 'mail', title: 'Typed, not committed' }]);
+    expect(keptOf(held)).toEqual([{ uid: 'mail', title: 'Typed, not committed' }]);
     store.discardBlocked(B);
     expect(store.getSnapshot().blockedLists).toEqual([]);
     expect(store.getSnapshot().pending).toBe(0);
@@ -1194,26 +1196,75 @@ describe('AccountStore: typed titles at the membership transition (FX6 fix round
     await held.flush();
     expect(todos.calls.filter((c) => !c.startsWith('REPORT'))).toEqual([]);
     expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 2 }]);
-    expect(held.getSnapshot().recovery).toEqual([{ uid: 'mail', title: 'Typed' }]);
+    expect(keptOf(held)).toEqual([{ uid: 'mail', title: 'Typed' }]);
   });
 
-  it('round 3: on rediscovery the title is sent only against its base version; a newer web title wins', async () => {
+  const withWork = [...withoutWork, { url: B, displayName: 'Work', readOnly: false, order: 2 }];
+
+  it('round 4: on rediscovery kept titles are never sent; queued writes are flushed as before (F3)', async () => {
     const { todos, store, setLists } = setup();
     await store.refresh();
     const held = store.controllerFor(B);
-    held.watchInput(() => ({ mail: 'Typed', report: 'Also typed' }));
+    todos.failWhen = (call) => call === 'PUT report.ics' && OFFLINE();
+    store.dispatch(B, { type: 'rename', uid: 'report', title: 'Queued' });
+    await store.flush();
+    held.watchInput(() => ({ mail: 'Typed' }));
     setLists(withoutWork);
     await store.refresh();
+    todos.failWhen = undefined;
     todos.tamper(`${B}mail.ics`, (ics) => ics.replace('SUMMARY:Mail', 'SUMMARY:Web mail')); // changed meanwhile
-    setLists([...withoutWork, { url: B, displayName: 'Work', readOnly: false, order: 2 }]);
+    todos.calls.length = 0;
+    setLists(withWork);
     await store.refresh();
     await store.flush();
-    expect(todos.icsOf('mail', B)).toContain('SUMMARY:Web mail');
-    expect(todos.icsOf('report', B)).toContain('SUMMARY:Also typed'); // unchanged base: saved
+    await store.sync();
     expect(store.controllerFor(B)).toBe(held);
-    expect(held.getSnapshot().recovery).toEqual([
-      { uid: 'mail', title: 'Typed', kept: 'Your title wasn’t saved because the reminder changed on the server.' },
-    ]);
+    expect(todos.calls.filter((c) => c.startsWith('PUT'))).toEqual(['PUT report.ics']);
+    expect(todos.icsOf('report', B)).toContain('SUMMARY:Queued');
+    expect(todos.icsOf('mail', B)).toContain('SUMMARY:Web mail');
+    expect(store.task(B, 'mail')?.title).toBe('Web mail');
+    expect(keptOf(held)).toEqual([{ uid: 'mail', title: 'Typed' }]);
+    expect(store.getSnapshot().pending).toBe(1); // the kept title, until Copy/Discard
+    held.discardKept(held.getSnapshot().kept[0].id);
+    expect(store.getSnapshot().pending).toBe(0);
+  });
+
+  it('a second removal keeps both titles typed for the same task', async () => {
+    const { todos, store, setLists } = setup();
+    await store.refresh();
+    const held = store.controllerFor(B);
+    let stop = held.watchInput(() => ({ mail: 'First' }));
+    setLists(withoutWork);
+    await store.refresh();
+    stop();
+    setLists(withWork);
+    await store.refresh();
+    stop = held.watchInput(() => ({ mail: 'Second' })); // the list opened again, typed again
+    setLists(withoutWork);
+    todos.calls.length = 0;
+    await store.refresh();
+    await store.refresh();
+    expect(keptOf(held)).toEqual([{ uid: 'mail', title: 'First' }, { uid: 'mail', title: 'Second' }]);
+    expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 2 }]);
+    expect(todos.calls.filter((c) => !c.startsWith('REPORT'))).toEqual([]);
+    stop();
+  });
+
+  it('staging happens once, as the list leaves: a later refresh neither repeats nor revives a discarded title', async () => {
+    const { todos, store, setLists } = setup();
+    await store.refresh();
+    const held = store.controllerFor(B);
+    todos.failWhen = (call) => call === 'PUT report.ics' && OFFLINE();
+    store.dispatch(B, { type: 'rename', uid: 'report', title: 'Queued' });
+    await store.flush();
+    held.watchInput(() => ({ mail: 'Typed' })); // the unavailable screen still holds its buffer
+    setLists(withoutWork);
+    await store.refresh();
+    expect(keptOf(held)).toEqual([{ uid: 'mail', title: 'Typed' }]);
+    held.discardKept(held.getSnapshot().kept[0].id);
+    await store.refresh();
+    expect(keptOf(held)).toEqual([]);
+    expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 1 }]);
   });
 
   it('a list that stays listed never stages its editor text', async () => {

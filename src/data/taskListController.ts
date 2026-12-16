@@ -72,11 +72,11 @@ export interface ControllerSnapshot {
   /** Writes the server refused (permanent 4xx). The edits are kept until `sync` or `revert`. */
   refused: readonly RefusedWrite[];
   /**
-   * Titles typed while the list left the account (FX6 C1). Each is its own record, never task
-   * state, so no server answer changes it. Sent when the list is writable again, conditional on
-   * the version it was typed against; `kept` says why it could not be saved (Copy, Discard).
+   * Titles typed but not committed when the list left the account (FX6 C1, round 4 ruling). Each
+   * is its own record, never task state, and is never sent, not even when the list returns: the
+   * user copies or discards it. Several for one task accumulate. Counted in `pending`/`waiting`.
    */
-  recovery: readonly RecoveryTitle[];
+  kept: readonly KeptTitle[];
   /** Part of `pending` that is not sent until the user acts (refused writes and what waits on them). */
   waiting: number;
   readOnly: boolean;
@@ -85,19 +85,15 @@ export interface ControllerSnapshot {
   loadedOnce: boolean;
 }
 
-export interface RecoveryTitle {
+/** Text kept for Copy and Discard: the task it was typed for, its list, the text and when. */
+export interface KeptTitle {
+  id: number;
   uid: string;
+  listUrl: string;
   title: string;
-  kept?: string;
+  /** ISO time it was kept. */
+  at: string;
 }
-
-/** A recovery title with the server version (URL, ETag, data) it was typed against. */
-interface RecoveryRecord extends RecoveryTitle {
-  base: ServerEntry;
-}
-
-const KEPT_CHANGED = 'Your title wasn’t saved because the reminder changed on the server.';
-const KEPT_DELETED = 'Your title wasn’t saved because the reminder was deleted on the server.';
 
 export interface RefusedWrite {
   uid: string;
@@ -216,7 +212,7 @@ export class TaskListController {
       reserved: false,
       loadedOnce: false,
       refused: [],
-      recovery: [],
+      kept: [],
       waiting: 0,
     };
   }
@@ -233,27 +229,15 @@ export class TaskListController {
   private set(patch: Partial<ControllerSnapshot>) {
     const writing = this.writing !== undefined && !this.discardedWrite && !this.dirty.has(this.writing);
     const refused = this.refusedList();
-    // Recovery titles are unsaved work of their own (a uid may also have a queued edit).
-    const records = [...this.recovery.values()].filter((r) => !this.dirty.has(r.uid));
-    const kept = records.filter((r) => r.kept).length;
+    // Kept titles are unsaved work of their own that only the user ends (Copy, Discard).
+    const kept = this.kept.length;
     // Nothing is sent while the list is read-only: all of it waits on the user (Discard).
-    const waiting = this.readOnly
-      ? this.dirty.size + records.length
-      : [...this.dirty].filter((uid) => this.waitsForUser(uid)).length + kept;
-    const recovery = this.recoveryList();
+    const waiting = kept + (this.readOnly ? this.dirty.size : [...this.dirty].filter((uid) => this.waitsForUser(uid)).length);
     this.snapshot = {
-      ...this.snapshot, ...patch, refused, recovery, waiting,
-      pending: this.dirty.size + records.length + Number(writing),
+      ...this.snapshot, ...patch, refused, kept: this.kept, waiting,
+      pending: this.dirty.size + kept + Number(writing),
     };
     for (const l of this.listeners) l();
-  }
-
-  private recoveryList(): readonly RecoveryTitle[] {
-    const previous = this.snapshot.recovery;
-    const next = [...this.recovery.values()].map(({ uid, title, kept }) => (kept ? { uid, title, kept } : { uid, title }));
-    const same = previous.length === next.length &&
-      next.every((r, i) => r.uid === previous[i].uid && r.title === previous[i].title && r.kept === previous[i].kept);
-    return same ? previous : next;
   }
 
   private refusedList(): readonly RefusedWrite[] {
@@ -456,11 +440,16 @@ export class TaskListController {
   }
 
   private readonly inputs = new Set<() => Readonly<Record<string, string>>>();
-  private readonly recovery = new Map<string, RecoveryRecord>();
+  /** Replaced (never mutated) on change, so it can be the snapshot's `kept` as it is. */
+  private kept: readonly KeptTitle[] = [];
+  private keptSeq = 0;
 
-  /** Gives up one recovery title (Discard). */
-  discardRecovery(uid: string) {
-    if (this.recovery.delete(uid)) this.set({});
+  /** Gives up one kept title (Discard). */
+  discardKept(id: number) {
+    const next = this.kept.filter((k) => k.id !== id);
+    if (next.length === this.kept.length) return;
+    this.kept = next;
+    this.set({});
   }
 
   /**
@@ -489,47 +478,41 @@ export class TaskListController {
   }
 
   /**
-   * The list is leaving (FX6 C1): typed titles become local pending edits so they are counted and
-   * discardable with the other unsaved work. Only on a read-only list, so nothing is sent.
-   * Blank or unchanged text is ignored. Returns how many tasks changed.
+   * The list is leaving (FX6 C1): each typed, uncommitted title becomes a kept title, counted and
+   * discardable with the other unsaved work but never sent (Copy or Discard). Only on a read-only
+   * list. Blank or unchanged text, and text already kept for the task, add nothing; earlier kept
+   * titles are never replaced. Returns how many were added.
    */
   stageInput(): number {
     if (!this.readOnly) return 0;
-    let ui = this.snapshot.ui;
-    let staged = 0;
+    const added: KeptTitle[] = [];
+    const at = this.now().toISOString();
     for (const source of this.inputs) {
       for (const [uid, title] of Object.entries(source())) {
-        const task = ui.tasks[uid];
+        const task = this.snapshot.ui.tasks[uid];
         if (!task || !title.trim() || title === task.title) continue;
-        const base = this.server.get(uid);
-        if (base) {
-          // On the server: a record tied to the version it was typed against (If-Match later).
-          const known = this.recovery.get(uid);
-          this.recovery.set(uid, { uid, title, base: known?.base ?? base });
-        } else {
-          // Never created: the typed text is its content (a create, sent when writable).
-          ui = reducer(ui, { type: 'rename', uid, title });
-          this.touch(uid);
-        }
-        staged++;
+        if ([...this.kept, ...added].some((k) => k.uid === uid && k.title === title)) continue;
+        added.push({ id: ++this.keptSeq, uid, listUrl: this.listUrl, title, at });
       }
     }
-    if (staged) this.set({ ui });
-    return staged;
+    if (added.length) {
+      this.kept = [...this.kept, ...added];
+      this.set({});
+    }
+    return added.length;
   }
 
   /** The server's permissions changed (e.g. a share became read-only). Keeps this instance. */
   setReadOnly(readOnly: boolean, { preservePending = false } = {}): void {
     if (readOnly === this.readOnly) return;
     this.readOnly = readOnly;
-    if (!readOnly && [...this.recovery.values()].some((r) => !r.kept)) void this.flush(); // send recovery
     if (!readOnly || preservePending) return this.set({ readOnly });
     this.discardPending();
   }
 
   discardPending() {
     if (!this.readOnly) return;
-    this.recovery.clear();
+    this.kept = [];
 
     const tasks: Record<string, Task> = {};
     for (const [uid, entry] of this.server) tasks[uid] = entry.task;
@@ -783,67 +766,6 @@ export class TaskListController {
   }
 
   private async work(): Promise<void> {
-    await this.drain();
-    if (!this.readOnly && !this.dirty.size) await this.sendRecovery();
-  }
-
-  /**
-   * Recovery titles, once the list is writable again and its queue is empty: each is a
-   * conditional update of the version it was typed against (If-Match: its ETag). 412: the server
-   * wins with the usual notice and the text is kept. Gone (404/410, or no longer known): never
-   * recreated, the text is kept. Other failures leave it for the next flush.
-   */
-  private async sendRecovery(): Promise<void> {
-    for (const record of [...this.recovery.values()]) {
-      if (record.kept || this.readOnly || this.recovery.get(record.uid) !== record) continue;
-      const { uid, title, base } = record;
-      const keep = (kept: string) => {
-        if (this.recovery.get(uid) === record) this.recovery.set(uid, { ...record, kept });
-        this.set({});
-      };
-      if (!this.server.has(uid)) {
-        keep(KEPT_DELETED);
-        continue;
-      }
-      const ics = updateTodoIcs(base.ics, base.task, { ...base.task, title }, this.now()).ics;
-      try {
-        const result = await runInSession(this.options.session, () => this.store.updateTodo(base, ics));
-        if (this.recovery.get(uid) === record) this.recovery.delete(uid);
-        const fresh = result.etag
-          ? { url: base.url, etag: result.etag, ics }
-          : await runInSession(this.options.session, () => this.store.getTodo(base.url));
-        const entry = fresh && this.entryFrom(fresh);
-        if (entry) {
-          this.server.set(uid, entry);
-          if (!this.dirty.has(uid)) {
-            this.set({ ui: reducer(this.snapshot.ui, { type: 'setTasks', tasks: { ...this.snapshot.ui.tasks, [uid]: entry.task } }) });
-          }
-        }
-        this.set({});
-      } catch (err) {
-        const status = toAppError(err) instanceof HttpError ? (toAppError(err) as HttpError).status : undefined;
-        if (err instanceof PreconditionFailedError) {
-          let fresh: TodoObject | null = null;
-          try {
-            fresh = await runInSession(this.options.session, () => this.store.getTodo(base.url));
-          } catch (readError) {
-            this.options.onError?.(readError);
-          }
-          if (!this.dirty.has(uid)) this.applyConflict(uid, fresh);
-          keep(fresh ? KEPT_CHANGED : KEPT_DELETED);
-        } else if (status === 404 || status === 410) {
-          if (!this.dirty.has(uid)) this.applyConflict(uid, null);
-          keep(KEPT_DELETED);
-        } else {
-          this.log(`recovery write failed: ${errorCategory(err)}`);
-          this.options.onError?.(err);
-          return; // offline, sign-in, server error: the next flush tries again
-        }
-      }
-    }
-  }
-
-  private async drain(): Promise<void> {
     const deferred = new Set<string>();
     for (let uid = this.nextDirty(deferred); uid !== undefined; uid = this.nextDirty(deferred)) {
       this.dirty.delete(uid);

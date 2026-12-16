@@ -45,18 +45,20 @@ import { useRowActions } from './useRowActions';
 
 const keyExtractor = (row: VisibleRow) => row.uid;
 
-/** FX6 C1: titles typed while the list was gone, and why they couldn't be saved (Copy, Discard). */
-function RecoveryRows({ controller }: { controller: TaskListController }) {
-  const { recovery } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  return recovery.map(({ uid, title, kept }) => (
-    <VStack key={uid} alignment="leading" spacing={6} modifiers={rowChrome(10)}>
-      <Text testID={'recovery-' + uid}>{'Unsaved title: ' + title}</Text>
-      {kept ? <Text modifiers={[secondaryText, font({ textStyle: 'footnote' })]}>{kept}</Text> : null}
+/**
+ * FX6 C1: titles typed but not committed when the list went away. They are never sent: the user
+ * copies or discards each one (several for one task each get a row).
+ */
+function KeptRows({ controller }: { controller: TaskListController }) {
+  const { kept } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  return kept.map(({ id, title }) => (
+    <VStack key={id} alignment="leading" spacing={6} modifiers={rowChrome(10)}>
+      <Text testID={'kept-' + id}>{'Unsaved title: ' + title}</Text>
       <HStack spacing={16}>
-        <Button label="Copy" testID={'recovery-copy-' + uid} modifiers={[accessibilityLabel('Copy unsaved title')]}
+        <Button label="Copy" testID={'kept-copy-' + id} modifiers={[accessibilityLabel('Copy unsaved title')]}
           onPress={() => Clipboard.setString(title)} />
-        <Button label="Discard" role="destructive" testID={'recovery-discard-' + uid}
-          modifiers={[accessibilityLabel('Discard unsaved title')]} onPress={() => controller.discardRecovery(uid)} />
+        <Button label="Discard" role="destructive" testID={'kept-discard-' + id}
+          modifiers={[accessibilityLabel('Discard unsaved title')]} onPress={() => controller.discardKept(id)} />
       </HStack>
     </VStack>
   ));
@@ -238,7 +240,7 @@ export function TaskListScreen({
                   />
                 </VStack>
               ))}
-            <RecoveryRows controller={controller} />
+            <KeptRows controller={controller} />
           </List>
           {/* An open details sheet closes itself (the list it would save to is gone). */}
           <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} />
@@ -287,7 +289,7 @@ export function TaskListScreen({
                 onPress: () => void controller.revert(r.uid).catch(() => {}),
               }} />
           ))}
-          <RecoveryRows controller={controller} />
+          <KeptRows controller={controller} />
           {snap.refusedEdit ? (
             <HStack modifiers={rowChrome(10)}>
               <Text>{'Unsaved title: ' + snap.refusedEdit.title}</Text>

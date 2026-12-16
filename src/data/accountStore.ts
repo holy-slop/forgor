@@ -345,12 +345,13 @@ export class AccountStore {
     const current = new Map(this.infos.map(info => [info.url, info]));
     for (const [url, e] of this.entries) {
       const info = current.get(url);
-      if (!info) {
-        // Leaving the inventory: nothing more is sent, and text typed into an open editor joins
-        // the unsaved work (C1) instead of being lost with the screen.
-        e.controller.setReadOnly(true, { preservePending: true });
+      if (!info) e.controller.setReadOnly(true, { preservePending: true }); // nothing more is sent
+      if (!info && previous.has(url)) {
+        // Leaving the inventory: text typed into an open editor is kept for Copy/Discard (C1)
+        // instead of being lost with the screen. Only at the transition, so a later refresh can't
+        // repeat or revive a title the user discarded.
         e.controller.stageInput();
-        // P10: a draft nobody typed into goes (typed ones were just staged).
+        // P10: a draft nobody typed into goes (typed text was just kept).
         e.controller.discardBlankDraft();
       }
       if ((!info || info.readOnly) && e.controller.getSnapshot().pending) {
