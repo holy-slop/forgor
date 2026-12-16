@@ -309,9 +309,9 @@ test('bulk day edits preserve individual local times until a common time is chos
   const at = (day: number, hour: number) => new Date(2026, 0, day, hour, 15).toISOString();
   const map = { a: task('a', { due: at(1, 17) }), b: task('b', { due: at(2, 9) }), c: task('c') };
   const ids = Object.keys(map);
-  const moved = bulkEdit(map, ids, { due: '2026-01-11' }, now);
+  const moved = bulkEdit(map, ids, datePatch('2026-01-11')!, now);
   expect(Object.values(moved).map(t => t.due)).toEqual([at(11, 17), at(11, 9), '2026-01-11']);
-  const timed = bulkEdit(map, ids, { due: at(11, 12) }, now);
+  const timed = bulkEdit(map, ids, datePatch(at(11, 12))!, now);
   expect(Object.values(timed).map(t => t.due)).toEqual(ids.map(() => at(11, 12)));
 });
 
@@ -328,4 +328,11 @@ test('completed ancestors provide context for open descendants and respect colla
   expect(visible('b')).toEqual(['a', 'b']);
   const [collapsed] = groupsFor(map, { collapsed: new Set(['a']), showCompleted: false }, 'manual', [], {});
   expect(collapsed.rows[0].collapsedCount).toBe(1);
+});
+
+test('accepting the Tomorrow suggestion replaces a timed due with the exact all-day value', () => {
+  const clock = new Date(2026, 0, 11, 12);
+  const a = task('a', { due: new Date(2026, 0, 11, 17, 15).toISOString() });
+  const suggestion = parseDatePhrase('Pay bill tomorrow', clock, 'en-US')!;
+  expect(bulkEdit({ a }, ['a'], { due: suggestion.due }, clock).a.due).toBe('2026-01-12');
 });

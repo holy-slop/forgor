@@ -1,6 +1,7 @@
 import ICAL from 'ical.js';
 
 import { advancedTo, normalizeDates, parseRule, ruleValue, type AdvancedTask } from './recurrence';
+import { movedDue, type DayMovedTask } from './due';
 import type { Task } from './types';
 
 /**
@@ -81,23 +82,28 @@ function timeToIso(t: ICAL.Time): string {
   return t.toJSDate().toISOString();
 }
 
+function zoneClock(timeZone: string) {
+  const format = new Intl.DateTimeFormat('en-US', {
+    timeZone, hour12: false, year: 'numeric', month: 'numeric', day: 'numeric',
+    hour: 'numeric', minute: 'numeric', second: 'numeric',
+  });
+  return (instant: number) => {
+    const p = Object.fromEntries(format.formatToParts(instant).map(part => [part.type, Number(part.value)]));
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second);
+  };
+}
+
 // Some clients omit VTIMEZONE for IANA identifiers. Resolve the wall clock
 // with Intl, refining the offset in case the estimate crossed a DST change.
 function taskDate(todo: ICAL.Component, name: string, t: ICAL.Time): string {
   const timeZone = todo.getFirstProperty(name)?.getFirstParameter('tzid');
   if (!timeZone || t.isDate || t.zone !== ICAL.Timezone.localTimezone) return timeToIso(t);
   try {
-    const format = new Intl.DateTimeFormat('en-US', {
-      timeZone, hour12: false, year: 'numeric', month: 'numeric', day: 'numeric',
-      hour: 'numeric', minute: 'numeric', second: 'numeric',
-    });
+    const clock = zoneClock(timeZone);
     const wall = Date.UTC(t.year, t.month - 1, t.day, t.hour, t.minute, t.second);
     let instant = wall;
     for (let i = 0; i < 3; i++) {
-      const p: Record<string, number> = Object.fromEntries(
-        format.formatToParts(instant).map(part => [part.type, Number(part.value)]),
-      );
-      const delta = wall - Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second);
+      const delta = wall - clock(instant);
       if (!delta) break;
       instant += delta;
     }
@@ -185,6 +191,32 @@ function setTime(todo: ICAL.Component, name: string, iso: string | undefined) {
   if (iso !== undefined) todo.addPropertyWithValue(name, isoToTime(iso));
 }
 
+// Only a selection day move retains the previous DUE representation.
+function writeDue(todo: ICAL.Component, next: DayMovedTask) {
+  const prop = todo.getFirstProperty('due');
+  const previous = timeValue(todo, 'due');
+  if (!next.due || next[movedDue] !== next.due || !prop || !previous || previous.isDate) {
+    setTime(todo, 'due', next.due);
+    return;
+  }
+  const instant = new Date(next.due);
+  const tzid = prop.getFirstParameter('tzid');
+  if (previous.zone !== ICAL.Timezone.localTimezone) {
+    prop.setValue(ICAL.Time.fromJSDate(instant, true).convertToZone(previous.zone));
+    return;
+  }
+  if (tzid) {
+    try {
+      const wall = new Date(zoneClock(tzid)(instant.getTime()));
+      prop.setValue(ICAL.Time.fromDateTimeString(wall.toISOString().slice(0, 19)));
+      return;
+    } catch {
+      // As on read, unknown TZIDs use the device clock.
+    }
+  }
+  prop.setValue(ICAL.Time.fromJSDate(instant, false));
+}
+
 function writeTags(todo: ICAL.Component, tags: string[]) {
   const props = todo.getAllProperties('categories');
   if (!tags.length) return todo.removeAllProperties('categories');
@@ -261,7 +293,7 @@ function applyFields(
     changed.push('STATUS');
   }
   if ((base.due ?? '') !== (next.due ?? '')) {
-    setTime(todo, 'due', next.due);
+    writeDue(todo, next);
     changed.push('DUE');
   }
   if ((base.parentUid ?? '') !== (next.parentUid ?? '')) {

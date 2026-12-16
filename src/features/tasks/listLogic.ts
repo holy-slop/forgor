@@ -7,6 +7,9 @@ import {
   descendantsOf,
   indentTargets,
   isAllDay,
+  selectionDue,
+  movedDue,
+  type DayMovedTask,
   reparent,
   dueDate,
   effectiveParent,
@@ -18,7 +21,6 @@ import {
   type VisibleRow,
 } from '../../model';
 import { addTag, applyDraft, draftFromTask } from './details/draft';
-import { setDay } from './details/dueLogic';
 
 export type Sort = ListPrefs['sort'];
 function compare(sort: Sort, a: Task, b: Task) {
@@ -184,10 +186,11 @@ export function activePosition(position?: DraftPosition, editing?: string, retir
 }
 
 export function datePatch(choice: string | null | undefined) {
-  return choice === undefined ? undefined : { due: choice };
+  if (choice === undefined) return undefined;
+  return choice && isAllDay(choice) ? { selectionDay: choice } : { due: choice };
 }
 
-export type Bulk = 'delete' | 'clear' | 'complete' | { due?: string | null } | { tags: string[] };
+export type Bulk = 'delete' | 'clear' | 'complete' | { selectionDay: string } | { due?: string | null } | { tags: string[] };
 export function bulkEdit(tasks: TaskMap, ids: string[], action: Bulk, now: Date) {
   if (action === 'clear') return clearCompleted(tasks, ids);
   const iso = now.toISOString();
@@ -200,11 +203,18 @@ export function bulkEdit(tasks: TaskMap, ids: string[], action: Bulk, now: Date)
     else {
       const draft = draftFromTask(t);
       if ('tags' in action) for (const tag of action.tags) draft.tags = addTag(draft.tags, tag, true);
-      else if (action.due || (action.due === null && t.due)) {
-        draft.due = action.due && isAllDay(action.due) ? setDay(t.due, action.due) : action.due ?? undefined;
+      else if ('selectionDay' in action) {
+        draft.due = selectionDue(t.due, action.selectionDay);
+        if (draft.due === t.due) continue;
+      } else if (action.due || (action.due === null && t.due)) {
+        draft.due = action.due ?? undefined;
         if (!draft.due) draft.recurrence = undefined;
       }
       tasks = applyDraft(tasks, id, draft, iso);
+      if ('selectionDay' in action && draft.due && !isAllDay(draft.due)) {
+        const moved: DayMovedTask = { ...tasks[id], [movedDue]: draft.due };
+        tasks = { ...tasks, [id]: moved };
+      }
     }
   }
   return tasks;
