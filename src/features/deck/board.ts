@@ -85,6 +85,10 @@ export async function rememberSelection(meta: LocalMeta, controller: DeckBoardCo
 
 export interface Field { uid: string; card?: number; index: number; initial: string }
 
+export function entryStillVisible(controller: DeckBoardController, stackId: number, field: Field) {
+  return field.card === undefined || controller.card(field.card)?.stackId === controller.resolveId(stackId);
+}
+
 export function entryRows(controller: DeckBoardController, cards: DeckCard[], retiring: Field | undefined, field: Field) {
   const rows: (DeckCard | Field)[] = [...cards];
   for (const editor of [retiring, field]) {

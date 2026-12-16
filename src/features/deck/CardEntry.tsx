@@ -5,11 +5,11 @@ import { type ReactElement, useEffect, useRef, useState } from 'react';
 import type { DeckBoardController, DeckCard, DeckStack } from '../../data/deck';
 import { rowChrome } from '../../ui/theme';
 import { EditableTitle } from '../tasks/EditableTitle';
-import { entryRows, insertCard, type Field } from './board';
+import { entryRows, entryStillVisible, insertCard, type Field } from './board';
 
 function save(controller: DeckBoardController, stack: number, field: Field, text: string) {
   if (field.card === undefined) return insertCard(controller, stack, field.index, text);
-  if (text !== field.initial) controller.updateCard(field.card, { title: text });
+  if (text !== field.initial && entryStillVisible(controller, stack, field)) controller.updateCard(field.card, { title: text });
   return field.card;
 }
 
@@ -77,6 +77,13 @@ export function CardEntry({ controller, stackId, stack, accent, close, renderCar
     if (index > 0) handoff(current, index - 1, cards[index - 1]);
     else finish(uid, '', false);
   }
+
+  const visible = entryStillVisible(controller, stackId, field);
+  useEffect(() => {
+    if (visible) return;
+    finished.current = true;
+    close();
+  }, [visible, close]);
 
   const rows = entryRows(controller, stack.cards, retiring, field);
 

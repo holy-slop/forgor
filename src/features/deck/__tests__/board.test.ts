@@ -2,7 +2,7 @@ import { DeckBoardController } from '../../../data/deck';
 import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import {
-  badgeInk, boardSelection, dropIndex, dueBoundary, dueChip, entryRows, insertCard,
+  badgeInk, boardSelection, dropIndex, dueBoundary, dueChip, entryRows, entryStillVisible, insertCard,
   loadSelection, preview, rememberSelection, saveSelection,
 } from '../board';
 
@@ -136,4 +136,22 @@ test('a later selection wins over pending creation', async () => {
   await rememberSelection(meta, ctl, 'list', first);
   await saving;
   expect(await loadSelection(meta, ctl)).toEqual({ view: 'list', currentStackId: first });
+});
+
+test.each(['move', 'delete'])('inline entry releases Add on remote card %s', async action => {
+  const api = createDemoDeckStore();
+  const [board] = await api.listBoards();
+  const ctl = new DeckBoardController(api, board);
+  await ctl.refresh();
+  const [stack, other] = ctl.getSnapshot().stacks;
+  const card = stack.cards[0];
+  const field = { uid: 'back', card: card.id, index: 0, initial: card.title };
+  const rows = () => entryRows(ctl, ctl.cardsOf(stack.id), undefined, field);
+  expect(rows()).toContain(field);
+  const ref = { boardId: board.id, stackId: stack.id, cardId: card.id };
+  if (action === 'move') await api.moveCard(ref, { stackId: other.id, order: 0 });
+  else await api.deleteCard(ref);
+  await ctl.refresh();
+  expect(rows()).not.toContain(field);
+  expect(entryStillVisible(ctl, stack.id, field)).toBe(false);
 });
