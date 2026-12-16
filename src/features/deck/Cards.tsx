@@ -3,7 +3,7 @@ import {
   accessibilityLabel, background, buttonStyle, clipShape, font, foregroundStyle, frame, lineLimit,
   listStyle, padding, refreshable, tint,
 } from '@expo/ui/swift-ui/modifiers';
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import { useDue } from './useDue';
 
 import type { DeckBoardController, DeckCard, DeckLabel, DeckStack } from '../../data/deck';
@@ -40,7 +40,7 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
   const { controller, accent } = actions;
   const { id, title, labels, commentsCount } = card;
   const done = !!card.done;
-  const description = shortPreview(card.description);
+  const description = useMemo(() => shortPreview(card.description), [card.description]);
   const due = useDue(card.duedate, done);
   const toggle = () => controller.setDone(id, !done);
   const mark = done ? 'Mark Not Done' : 'Mark Done';

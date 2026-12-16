@@ -21,7 +21,7 @@
  * at runtime. On a TipTap bump, run `npx jest src/features/deck/editor` first: the round-trip test
  * fails if the patch stops applying or the dialect output changes.
  */
-import { Extension, type AnyExtension, type JSONContent, type MarkdownLexerConfiguration, type MarkdownToken } from '@tiptap/core';
+import { Extension, type AnyExtension, type JSONContent } from '@tiptap/core';
 import { CodeBlock } from '@tiptap/extension-code-block';
 import { Image } from '@tiptap/extension-image';
 import { Link } from '@tiptap/extension-link';
@@ -33,6 +33,7 @@ import { Markdown } from '@tiptap/markdown';
 import { StarterKit } from '@tiptap/starter-kit';
 import { Marked, type marked } from 'marked';
 
+import { underlineTokenizer } from './dialect';
 import { escapeMarkdownText } from './markdownEscape';
 
 /**
@@ -40,18 +41,7 @@ import { escapeMarkdownText } from './markdownEscape';
  * as underline in both directions so a web-written description keeps its meaning.
  */
 export const NextcloudUnderline = Underline.extend({
-  markdownTokenizer: {
-    name: 'underline',
-    level: 'inline',
-    start(src: string) {
-      return src.indexOf('__');
-    },
-    tokenize(src: string, _tokens: MarkdownToken[], lexer: MarkdownLexerConfiguration) {
-      const match = /^__(?!_)(?=\S)([\s\S]*?\S)__(?!_)/.exec(src);
-      if (!match) return undefined;
-      return { type: 'underline', raw: match[0], text: match[1], tokens: lexer.inlineTokens(match[1]) };
-    },
-  },
+  markdownTokenizer: underlineTokenizer,
   renderMarkdown(node, helpers) {
     return `__${helpers.renderChildren(node)}__`;
   },
