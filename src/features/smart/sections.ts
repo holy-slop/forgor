@@ -104,9 +104,9 @@ export function pinRows(
     let target = result.find((g) => g.id === section.id);
     if (!target) {
       target = { ...section, items: [] };
-      // A date edit can create a temporary empty group ahead of this section.
-      // Anchor to the original neighbors. Synthetic additions use date order.
-      const before = precedingSections
+      // Scheduled date IDs stay sortable even when earlier days merge into Overdue at midnight.
+      // Other sections keep their original neighbors across temporary date groups.
+      const before = precedingSections && section.id !== section.day
         ? result.reduce((position, g, i) => precedingSections.has(g.id) ? i + 1 : position, 0)
         : result.findIndex(g => section.day && g.day && g.day > section.day);
       result.splice(before < 0 ? result.length : before, 0, target);

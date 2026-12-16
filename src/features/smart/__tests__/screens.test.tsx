@@ -567,6 +567,25 @@ test.each([
   expect(dayHeaders()).toEqual(['Overdue', headers[0]]);
 });
 
+test('Scheduled keeps the pinned Tomorrow editor below Overdue at midnight', async () => {
+  const uid = await editDatedRow('Scheduled', '2026-12-17');
+  const title = field().initialTitle;
+  const original = view.container.queryAll(i => i.type === 'Field')[0];
+  await act(async () => { expect(field().onDue(uid, title, '2026-12-24')).toBe(true); });
+  expect(dayHeaders()).toEqual(['Today', 'Tomorrow']);
+
+  await act(async () => { jest.advanceTimersByTime(12 * 60 * 60 * 1000); });
+  expect(dayHeaders()).toEqual(['Overdue', 'Tomorrow']);
+  expect(store.task(b, uid)?.due).toBe('2026-12-24');
+  const fields = view.container.queryAll(i => i.type === 'Field');
+  expect(fields).toHaveLength(1);
+  expect(fields[0]).toBe(original);
+  expect(field().uid).toBe(uid);
+  await act(async () => field().onBlurTitle(uid, title));
+  expect(dayHeaders()).toEqual(['Overdue']);
+  expect(find('title-' + uid)).toBeDefined();
+});
+
 test('Scheduled Backspace reopens a moved reminder in its current section', async () => {
   const uid = await editDatedRow('Scheduled', '2026-12-17');
   const title = field().initialTitle;
