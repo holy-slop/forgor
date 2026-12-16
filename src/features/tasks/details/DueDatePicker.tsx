@@ -1,5 +1,6 @@
+import { DetailToggle } from '../../../ui/components/DetailToggle';
 import { rowChrome } from '../../../ui/theme';
-import { Button, DatePicker, HStack, Section, Spacer, Toggle } from '@expo/ui/swift-ui';
+import { Button, DatePicker, HStack, Section, Spacer } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
   buttonStyle,
@@ -34,13 +35,13 @@ export function DueDatePicker({
   return (
     <>
       <Section>
-        <Toggle
+        <DetailToggle
           testID="due-date-toggle"
           label="Date"
           systemImage="calendar"
           isOn={!!parts}
           onIsOnChange={(on) => onChange(on ? quickPickDay('today', clock()) : undefined)}
-          modifiers={[...rowChrome(10), tint(accent), accessibilityLabel('Date')]}
+          modifiers={[...rowChrome(10), tint(accent)]}
         />
         {parts ? (
           <>
@@ -74,13 +75,13 @@ export function DueDatePicker({
       </Section>
       {parts ? (
         <Section>
-          <Toggle
+          <DetailToggle
             testID="due-time-toggle"
             label="Time"
             systemImage="clock"
             isOn={parts.timed}
             onIsOnChange={(on) => onChange(toggleTime(value, on, clock()))}
-            modifiers={[...rowChrome(10), tint(accent), accessibilityLabel('Time')]}
+            modifiers={[...rowChrome(10), tint(accent)]}
           />
           {parts.timed ? (
             <HStack modifiers={rowChrome(10)}>

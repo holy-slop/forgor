@@ -1,5 +1,5 @@
 import {
-  Alert, Button, DatePicker, List, Menu, Picker, Section, Text, TextField, Toggle, Toolbar, ToolbarItem, useNativeState, VStack, ZStack,
+  Alert, Button, DatePicker, List, Menu, Picker, Section, Text, TextField, Toolbar, ToolbarItem, useNativeState, VStack, ZStack,
 } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel, datePickerStyle, font, listStyle, navigationTitle, onSubmit, pickerStyle, refreshable,
@@ -10,6 +10,7 @@ import { Clipboard } from 'react-native';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { type DeckBoardController, toDeckDate } from '../../data/deck';
+import { DetailToggle } from '../../ui/components/DetailToggle';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { ErrorBanner, LoadingState } from '../../ui/components/States';
 import { rowChrome } from '../../ui/theme';
@@ -27,8 +28,8 @@ function Due({ due, save }: { due: string | null; save: (value: string | null) =
   }
   return (
     <>
-      <Toggle label="Date" systemImage="calendar" testID="card-date" isOn={!!due}
-        modifiers={[...rowChrome(10), accessibilityLabel('Due date')]}
+      <DetailToggle label="Date" systemImage="calendar" testID="card-date" isOn={!!due}
+        modifiers={rowChrome(10)}
         onIsOnChange={on => change('date', on ? new Date() : undefined)} />
       {due ? (
         <DatePicker title="Due" testID="card-date-picker" selection={selection} displayedComponents={['date']}
@@ -36,8 +37,8 @@ function Due({ due, save }: { due: string | null; save: (value: string | null) =
           onDateChange={date => change('date', date)} />
       ) : null}
       {due ? (
-        <Toggle label="Time" systemImage="clock" testID="card-time" isOn={timed}
-          modifiers={[...rowChrome(10), accessibilityLabel('Due time')]}
+        <DetailToggle label="Time" systemImage="clock" testID="card-time" isOn={timed}
+          modifiers={rowChrome(10)}
           onIsOnChange={on => change('time', on ? new Date(2000, 0, 1, 9) : undefined)} />
       ) : null}
       {timed ? (
@@ -112,8 +113,8 @@ export function CardScreen({ controller, id, close, openDescription }: {
             </Section>
             <Section>
               <Due due={card.duedate} save={duedate => controller.updateCard(id, { duedate })} />
-              <Toggle testID="card-done" label="Done" isOn={card.done !== null}
-                modifiers={[...rowChrome(10), accessibilityLabel('Done')]}
+              <DetailToggle testID="card-done" label="Done" isOn={card.done !== null}
+                modifiers={rowChrome(10)}
                 onIsOnChange={done => controller.setDone(id, done)} />
               <Picker testID="card-column" label="Column" selection={card.stackId}
                 modifiers={[...rowChrome(10), accessibilityLabel('Column'), pickerStyle('menu')]}
