@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { descendantsOf, reparent } from '../../../model';
+import { createTodoIcs, parseTodo, descendantsOf, reparent } from '../../../model';
 import { AccountStore } from '../../../data/accountStore';
 import {
   createDemoStore,
@@ -363,4 +363,24 @@ test('All keeps the completed parent until its last child finishes lingering', a
   expect(order()).toEqual(['title-A', 'title-B', 'title-C']);
   await act(async () => { jest.advanceTimersByTime(1); });
   expect(order()).toEqual(['title-C']);
+});
+
+test('Completed Clear keeps the parent when its surviving child PUT loses a 412', async () => {
+  const { screen, todos } = await setup();
+  for (const uid of ['root', 'parent', 'child']) {
+    todos.seed(uid, createTodoIcs({
+      uid, title: uid, tags: [], sortOrder: 1, completed: uid === 'parent',
+      parentUid: uid === 'child' ? 'parent' : uid === 'parent' ? 'root' : undefined,
+    }, new Date()), a);
+  }
+  await store.refresh({ full: true });
+  todos.tamper(a + 'child.ics', ics => ics.replace('SUMMARY:child', 'SUMMARY:remote'));
+  await screen('Completed');
+  await press('clear-0');
+  await press('smart-confirm');
+  await act(async () => { await store.flush(); });
+  expect(todos.calls).toContain('PUT child.ics');
+  expect(parseTodo(todos.icsOf('child', a)!)!.task.parentUid).toBe('parent');
+  expect(todos.icsOf('parent', a)).toBeDefined();
+  expect(view.container.queryAll(i => i.type === 'Notice')[0].props.message).toContain('Clear stopped');
 });

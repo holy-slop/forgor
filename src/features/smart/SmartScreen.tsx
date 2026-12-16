@@ -30,7 +30,7 @@ import { LoadingState, ErrorBanner } from '../../ui/components/States';
 import { DEFAULT_LIST_COLOR } from '../../ui/theme';
 import type { HomeServices } from '../home/useHome';
 import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
-import { bulkEdit, clearIds } from '../tasks/listLogic';
+import { clearIds, clearVerified } from '../tasks/listLogic';
 import { ages } from '../tasks/TaskListToolbar';
 import { defaultList } from './logic';
 import { sectionsFor, type Section } from './sections';
@@ -173,15 +173,13 @@ export function SmartScreen({
           return;
         }
       }
-      for (const { list, snap, ids } of candidates) {
-        if (
-          !store.dispatch(list.url, {
-            type: 'setTasks',
-            tasks: bulkEdit(snap.ui.tasks, ids, 'clear', timestamp),
-          })
-        )
-          throw new Error();
+      let firstStop: string | undefined;
+      for (const { list, ids } of candidates) {
+        await clearVerified(store.controllerFor(list.url), ids, message => {
+          firstStop ??= message;
+        });
       }
+      if (firstStop) setError(firstStop);
     });
   }
   function add(section: Section) {
