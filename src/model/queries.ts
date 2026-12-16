@@ -127,7 +127,9 @@ export interface CompletedDayGroup {
  */
 export interface SmartListFilter {
   tags?: { mode: 'any' | 'all'; values: string[] };
-  date?: { kind: 'today' | 'overdue' | 'scheduled' | 'hasTime' } | { kind: 'range'; start: string; end: string };
+  date?: { kind: 'today' | 'overdue' | 'scheduled' | 'hasTime' | 'noDate' }
+    | { kind: 'next'; days: number } | { kind: 'range'; start: string; end: string };
+  time?: 'hasTime' | 'noTime';
   listUrls?: string[];
   includeCompleted: boolean;
 }
@@ -363,12 +365,12 @@ function byList(tasks: readonly ListTask[]): Map<string, ListTask[]> {
 }
 
 /** All: open tasks grouped by list, as the list screen shows them (completed subtrees hidden). */
-export function allList(tasks: readonly ListTask[]): SmartListResult<ByListGroup> {
+export function allList(tasks: readonly ListTask[], showCompleted = false): SmartListResult<ByListGroup> {
   const groups: ByListGroup[] = [];
   for (const [listUrl, list] of byList(tasks)) {
     const map: Record<string, Task> = {};
     for (const t of list) map[t.task.uid] = t.task;
-    const rows = flattenVisible(map as TaskMap, { collapsed: new Set(), showCompleted: false });
+    const rows = flattenVisible(map as TaskMap, { collapsed: new Set(), showCompleted });
     if (rows.length === 0) continue;
     groups.push({
       id: listUrl,
@@ -441,10 +443,17 @@ function matchesFilter(t: ListTask, filter: SmartListFilter, ctx: QueryContext):
     if (!ok) return false;
   }
 
-  if (filter.date) {
+  if (filter.date || filter.time) {
     const due = task.due ? taskDueInfo(task.due, ctx) : undefined;
+    if (filter.time && (filter.time === 'hasTime') !== (!!due && !due.allDay)) return false;
+    if (!filter.date) return true;
+    if (filter.date.kind === 'noDate') return !due;
     if (!due) return false;
     switch (filter.date.kind) {
+      case 'next': {
+        const today = todayOf(ctx);
+        return due.day >= today && due.day < shiftDay(today, filter.date.days);
+      }
       case 'today':
         return due.day === todayOf(ctx);
       case 'overdue':

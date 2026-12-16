@@ -31,13 +31,7 @@ export interface SmartListDefinition {
   name: string;
   icon: string;
   color: string;
-  filter: {
-    tags?: { mode: 'any' | 'all'; values: string[] };
-    date?: { kind: 'today' | 'overdue' | 'scheduled' | 'hasTime' }
-      | { kind: 'range'; start: string; end: string };
-    listUrls?: string[];
-    includeCompleted: boolean;
-  };
+  filter: import('../../model/queries').SmartListFilter;
 }
 
 export interface ListPrefs {
