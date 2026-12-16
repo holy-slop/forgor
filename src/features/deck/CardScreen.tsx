@@ -6,6 +6,7 @@ import {
   scrollDismissesKeyboard,
   submitLabel, tag, textInputAutocapitalization, toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
+import { Clipboard } from 'react-native';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { type DeckBoardController, toDeckDate } from '../../data/deck';
@@ -81,7 +82,18 @@ export function CardScreen({ controller, id, close, openDescription }: {
   }
 
   if (removing) return <LoadingState />;
-  if (!card) return <Text>Card unavailable</Text>;
+  const draft = controller.commentDraft(id);
+  if (!card) return (
+    <List>
+      <Text>Card unavailable</Text>
+      {draft ? (
+        <Section header={<Text>Unsent comment</Text>}>
+          <Text>{draft}</Text>
+          <Button label="Copy" onPress={() => Clipboard.setString(draft)} />
+        </Section>
+      ) : null}
+    </List>
+  );
 
   return (
     <Toolbar modifiers={[navigationTitle('Card Details'), toolbarTitleDisplayMode('inline')]}>
@@ -113,7 +125,7 @@ export function CardScreen({ controller, id, close, openDescription }: {
             </Section>
             <Section><Comments discussion={discussion} /></Section>
           </List>
-          <CommentField discussion={discussion} />
+          <CommentField key={id} discussion={discussion} initial={draft} onDraft={value => controller.setCommentDraft(id, value)} />
         </VStack>
         <NoticeAlert title="Deck" message={notice} onDismiss={() => controller.clearNotice()} />
         <Alert title={(confirm ?? 'Remove') + ' card?'} isPresented={!!confirm}

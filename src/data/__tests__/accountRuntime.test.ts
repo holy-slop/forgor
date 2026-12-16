@@ -351,3 +351,116 @@ it('resumes the user lookup when the smart due feed falls back to assigned cards
   expect(runtime.store.getSnapshot().dueItemsError).toBeUndefined();
   expect(request).toHaveBeenCalledTimes(5);
 });
+
+it('drops an older due fallback when a newer overview finishes first', async () => {
+  const { runtime, request } = setup();
+  const data = (body: unknown) => new Response(JSON.stringify(body));
+  let finish!: () => void;
+  request.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(data([{ id: 1, title: 'Board', labels: [] }]))
+    .mockResolvedValueOnce(data([{ id: 2, cards: [{
+      id: 3, title: 'Assigned', stackId: 2, duedate: '2026-01-02T10:00:00Z',
+      assignedUsers: [{ participant: { uid: 'user' } }],
+    }] }]))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve(data({ ocs: { data: { id: 'user' } } }));
+    }));
+  const read = runtime.store.refreshDueItems();
+  await tick();
+  expect(runtime.resume(renewed)).toBe(true);
+  await tick();
+  request.mockResolvedValueOnce(data({ ocs: { data: {} } }));
+  await runtime.store.refreshDueItems();
+  finish();
+  await read;
+  expect(runtime.store.getSnapshot().dueItems).toEqual([]);
+  expect(runtime.store.getSnapshot().dueItemsError).toBeUndefined();
+  expect(request).toHaveBeenCalledTimes(6);
+});
+
+it.each(['missing', 'read-only'])('retains a dirty %s list through discovery until explicit discard', async kind => {
+  const { runtime, controller, request, add } = setup();
+  const { store } = runtime;
+  const list = { url, displayName: 'Groceries', readOnly: false };
+  const listing = jest.spyOn(runtime.lists, 'listTaskLists').mockResolvedValueOnce([list])
+    .mockResolvedValue(kind === 'missing' ? [] : [{ ...list, readOnly: true }]);
+  request.mockImplementation(async (_, init) => {
+    if (init?.method === 'PUT') return new Response(null, { status: 404 });
+    if (init?.method === 'REPORT') return new Response('<d:multistatus xmlns:d="DAV:"/>', { status: 207 });
+    return new Response(JSON.stringify({ ocs: { data: {} } }));
+  });
+  await store.refresh();
+  add('Milk');
+  await store.flush();
+  if (kind === 'missing') {
+    listing.mockImplementationOnce(async () => {
+      await runtime.deck.listBoards();
+      return [];
+    });
+    request.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  }
+  const read = store.refresh();
+  await tick();
+  if (kind === 'missing') expect(runtime.resume(renewed)).toBe(true);
+  await read;
+  await store.flush();
+  await store.refresh();
+  expect(runtime.pendingCount()).toBe(1);
+  expect(store.controllerFor(url)).toBe(controller);
+  expect(Object.values(controller.getSnapshot().ui.tasks)[0].title).toBe('Milk');
+  expect(store.getSnapshot().blockedLists).toEqual([{ url, name: 'Groceries', pending: 1 }]);
+  store.discardBlocked(url);
+  expect(runtime.pendingCount()).toBe(0);
+  expect(store.getSnapshot().blockedLists).toEqual([]);
+  expect(controller.getSnapshot().ui.tasks).toEqual({});
+  if (kind === 'missing') expect(store.controllerFor(url)).not.toBe(controller);
+});
+
+it('keeps unsent text for a card omitted by a resumed refresh without posting', async () => {
+  const { runtime, request, deck, boardWorker, card } = await setupBoard();
+  boardWorker.setCommentDraft(card.id, ' Unsent text ');
+  request.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const read = boardWorker.refresh();
+  await tick();
+  expect(boardWorker.card(card.id)).toBeDefined();
+  await deck.deleteCard({ boardId: boardWorker.getSnapshot().board.id, stackId: card.stackId, cardId: card.id });
+  expect(runtime.resume(renewed)).toBe(true);
+  await read;
+  expect(boardWorker.card(card.id)).toBeUndefined();
+  expect(boardWorker.commentDraft(card.id)).toBe(' Unsent text ');
+  expect(boardWorker.commentDraft(card.id + 1)).toBe('');
+  expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+});
+
+it('counts placement once while verification waits for renewal', async () => {
+  const { runtime, request } = setup();
+  const destination = account.server + '/other/';
+  const listing = jest.spyOn(CalDavTodoStore.prototype, 'listTodos').mockImplementation(async list => {
+    const uid = list === url ? 'moving' : 'existing';
+    const ics = createTodoIcs({ uid, title: uid, sortOrder: 1, tags: [], completed: false }, new Date());
+    return [{ url: list + uid + '.ics', etag: '"old"', ics }];
+  });
+  try {
+    request.mockResolvedValueOnce(new Response(null, { status: 201 }))
+      .mockImplementationOnce(async () => {
+        listing.mockImplementationOnce(async () => {
+          await runtime.deck.listBoards();
+          return [];
+        });
+        throw new TypeError('Network request failed');
+      });
+    const counts: number[] = [];
+    runtime.store.subscribe(() => counts.push(runtime.pendingCount()));
+    const result = runtime.store.moveTask(url, 'moving', destination);
+    await tick();
+    expect(runtime.store.controllerFor(destination).getSnapshot().pending).toBe(1);
+    expect(runtime.pendingCount()).toBe(1);
+    expect(Math.max(...counts)).toBe(1);
+    runtime.resume(renewed);
+    await result;
+  } finally {
+    listing.mockRestore();
+    runtime.dispose();
+  }
+});

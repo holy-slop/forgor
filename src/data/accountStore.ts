@@ -49,6 +49,7 @@ export interface AccountSnapshot {
   listErrors: Readonly<Record<string, string>>;
   /** Unsynced task writes over all lists. */
   pending: number;
+  blockedLists: readonly { url: string; name: string; pending: number }[];
   /** A move between lists is running: its two lists refuse edits until it ends. */
   moving: boolean;
   /** Last user-facing message from a move; cleared by `clearNotice`. */
@@ -96,6 +97,7 @@ interface ListEntry {
   unsubscribe: () => void;
   /** ctag of the listing that preceded the last successful load. */
   loadedCtag?: string;
+  blockedName?: string;
   /** A move could not read the list after a failure: it is read before the next move. */
   reread: boolean;
   /** The controller's last failure (a move checks it after placing the task). */
@@ -118,6 +120,7 @@ export class AccountStore {
   private queuedFull: Promise<void> | null = null;
   /** Counts network failures: a refresh clears `offline` only if none happened while it ran. */
   private offlineFailures = 0;
+  private dueRequest = 0;
   private homePending = 0;
   private movePending = 0;
   private placing?: { controller: TaskListController; uid: string };
@@ -148,6 +151,7 @@ export class AccountStore {
     offline: false,
     listErrors: {},
     pending: 0,
+    blockedLists: [],
     moving: false,
   };
 
@@ -227,6 +231,18 @@ export class AccountStore {
     return this.controllerFor(listUrl).dispatch(action);
   }
 
+  discardBlocked(url: string) {
+    const entry = this.entries.get(url);
+    if (entry?.blockedName === undefined) return;
+    entry.blockedName = undefined;
+    entry.controller.discardPending();
+    if (!this.listInfo(url)) {
+      entry.unsubscribe();
+      this.entries.delete(url);
+      this.set({});
+    }
+  }
+
   resumeWrites() {
     for (const { controller } of this.entries.values()) controller.resumeWrites();
   }
@@ -270,15 +286,22 @@ export class AccountStore {
       return;
     }
 
+    const previous = new Map(this.infos.map(info => [info.url, info.displayName]));
     this.infos = sortLists(lists);
-    const urls = new Set(this.infos.map((l) => l.url));
+    const current = new Map(this.infos.map(info => [info.url, info]));
     for (const [url, e] of this.entries) {
-      if (!urls.has(url)) {
+      const info = current.get(url);
+      if ((!info || info.readOnly) && e.controller.getSnapshot().pending) {
+        e.blockedName = info?.displayName ?? previous.get(url) ?? e.blockedName ?? 'List';
+        e.controller.setReadOnly(true, { preservePending: true });
+      } else if (!info) {
         e.unsubscribe();
         this.entries.delete(url);
+      } else {
+        e.blockedName = undefined;
+        e.controller.setReadOnly(info.readOnly);
       }
     }
-    for (const info of this.infos) this.entries.get(info.url)?.controller.setReadOnly(info.readOnly);
     // The listing worked; a network failure elsewhere in this run (e.g. Deck) still counts.
     this.set({ lists: this.infos, error: undefined, offline: this.offlineFailures !== offlineBefore });
 
@@ -323,10 +346,13 @@ export class AccountStore {
   async refreshDueItems(): Promise<void> {
     const source = this.options.dueItems;
     if (!source) return;
+    const request = ++this.dueRequest;
     try {
       const dueItems = await runInSession(this.options.session, () => source.listDueItems());
+      if (request !== this.dueRequest) return;
       this.set({ dueItems, dueItemsError: undefined });
     } catch (err) {
+      if (request !== this.dueRequest) return;
       this.log(`due items failed: ${errorCategory(err)}`);
       this.set({ dueItemsError: this.noteError(err) });
     }
@@ -346,7 +372,8 @@ export class AccountStore {
   // -- merged snapshot -------------------------------------------------------------------------
 
   /** The derived parts of the snapshot; keeps `tasks` identical while no list's tasks changed. */
-  private merged(): Pick<AccountSnapshot, 'tasks' | 'listErrors' | 'pending'> {
+  private merged(): Pick<AccountSnapshot, 'tasks' | 'listErrors' | 'pending' | 'blockedLists'> {
+    const blockedLists = [];
     const chunks: ListTask[][] = [];
     const listErrors: Record<string, string> = {};
     let pending = 0;
@@ -357,6 +384,9 @@ export class AccountStore {
       chunks.push(e.order.items);
       if (snap.error) listErrors[url] = snap.error; // display text (the controller never keeps raw messages)
       pending += snap.pending;
+      if (e.blockedName !== undefined && snap.pending) {
+        blockedLists.push({ url, name: e.blockedName, pending: snap.pending });
+      }
     }
     const prev = this.snapshot?.tasks;
     const flat = chunks.flat();
@@ -366,7 +396,7 @@ export class AccountStore {
       prevErrors &&
       Object.keys(prevErrors).length === Object.keys(listErrors).length &&
       Object.entries(listErrors).every(([k, v]) => prevErrors[k] === v);
-    return { tasks: same ? prev : flat, listErrors: errorsSame ? prevErrors : listErrors, pending };
+    return { tasks: same ? prev : flat, listErrors: errorsSame ? prevErrors : listErrors, pending, blockedLists };
   }
 
   /** Listed lists in display order, then controllers for lists the listing does not know (yet). */
@@ -398,7 +428,7 @@ export class AccountStore {
   moveTask(fromListUrl: string, uid: string, toListUrl: string): Promise<MoveResult> {
     this.movePending++;
     const run = this.moves.then(() => this.move(fromListUrl, uid, toListUrl))
-      .finally(() => { this.movePending--; });
+      .finally(() => { this.placing = undefined; this.movePending--; });
     this.moves = run.catch(() => {});
     return run;
   }
@@ -542,15 +572,10 @@ export class AccountStore {
     let placement: MoveResult['placement'] = unverified ? 'unverified' : rootArrived ? 'pending' : 'none';
     if (rootArrived && moved.length === toMove.length && matchesTransfer() && !target.entry.reread) {
       target.entry.lastError = undefined;
-      let placed;
       // Placement is the last step of this move, already counted in the dirty queue.
       this.placing = { controller: dst, uid };
-      try {
-        placed = target.lease.placeAtEnd(uid);
-        await target.lease.flush();
-      } finally {
-        this.placing = undefined;
-      }
+      const placed = target.lease.placeAtEnd(uid);
+      await target.lease.flush();
       const srv = dst.serverEntry(uid);
       if (
         placed &&

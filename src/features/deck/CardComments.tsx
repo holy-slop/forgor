@@ -49,17 +49,18 @@ export function useDiscussion(controller: DeckBoardController, id: number) {
 
 type Discussion = ReturnType<typeof useDiscussion>;
 
-export function CommentField({ discussion, editing, close, onDraft }: {
-  discussion: Discussion; editing?: DeckComment; close?: () => void; onDraft?: (value: string) => void;
+export function CommentField({ discussion, editing, close, initial = '', onDraft }: {
+  discussion: Discussion; editing?: DeckComment; close?: () => void; initial?: string; onDraft?: (value: string) => void;
 }) {
-  const text = useNativeState(editing?.message ?? '');
-  const [empty, setEmpty] = useState(!editing);
+  const text = useNativeState(editing?.message ?? initial);
+  const [empty, setEmpty] = useState(!editing && !initial.trim());
   async function submit() {
     const message = text.value.trim();
     if (!message) return;
     if (editing) {
       if (message === editing.message || await discussion.send({ kind: 'edit', id: editing.id, message })) close?.();
     } else if (await discussion.send({ kind: 'add', message })) {
+      onDraft?.('');
       replaceText(text, '');
       setEmpty(true);
     }

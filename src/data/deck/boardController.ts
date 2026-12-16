@@ -198,6 +198,17 @@ function errorMessage(err: unknown): string {
 // -- controller --------------------------------------------------------------------------------
 
 export class DeckBoardController {
+  private readonly commentDrafts = new Map<number, string>();
+
+  commentDraft(id: number) {
+    return this.commentDrafts.get(id) ?? '';
+  }
+
+  setCommentDraft(id: number, text: string) {
+    if (text) this.commentDrafts.set(id, text);
+    else this.commentDrafts.delete(id);
+  }
+
   private confirmed: BoardState;
   private snapshot: DeckBoardSnapshot;
   private readonly listeners = new Set<() => void>();

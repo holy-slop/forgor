@@ -151,6 +151,12 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
               {message && message !== dismissed ? (
                 <ErrorBanner message={message} onRetry={retry} onDismiss={() => { setDismissed(message); setError(''); }} />
               ) : null}
+              {snapshot.blockedLists.map(({ url, name, pending }) => (
+                <VStack key={url}>
+                  <Text>{`‘${name}’ was removed or is read-only on the server — ${pending} change${pending === 1 ? '' : 's'} can't be saved.`}</Text>
+                  <Button label="Discard" role="destructive" onPress={() => services.store.discardBlocked(url)} />
+                </VStack>
+              ))}
               {snapshot.notice ? (
                 <ErrorBanner testID="move-notice" message={snapshot.notice} onRetry={retry}
                   onDismiss={() => services.store.clearNotice()} />

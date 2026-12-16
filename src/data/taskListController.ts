@@ -113,7 +113,6 @@ export class TaskListController {
   private readonly acknowledged = new Map<string, Pick<ServerEntry, 'url' | 'task'>>();
   private readonly uncertain = new Map<string, Task[]>();
   private readonly filenames = new Map<string, string>();
-  private inFlight = 0;
   private discardedWrite = false;
   private working: Promise<void> | null = null;
   private readonly now: () => Date;
@@ -158,7 +157,8 @@ export class TaskListController {
   private set(patch: Partial<ControllerSnapshot>) {
     const failed = this.failures.values().next().value;
     if (failed && !patch.error) patch.error = failed;
-    this.snapshot = { ...this.snapshot, ...patch, pending: this.dirty.size + this.inFlight };
+    const writing = this.writing !== undefined && !this.discardedWrite && !this.dirty.has(this.writing);
+    this.snapshot = { ...this.snapshot, ...patch, pending: this.dirty.size + Number(writing) };
     for (const l of this.listeners) l();
   }
 
@@ -180,7 +180,7 @@ export class TaskListController {
 
   /** The task has a local change that is not on the server yet (e.g. after a failed write). */
   hasPendingWrite(uid: string): boolean {
-    return this.writing === uid || this.isDirty(uid);
+    return (this.writing === uid && !this.discardedWrite) || this.isDirty(uid);
   }
 
   isDirty(uid: string): boolean {
@@ -188,10 +188,15 @@ export class TaskListController {
   }
 
   /** The server's permissions changed (e.g. a share became read-only). Keeps this instance. */
-  setReadOnly(readOnly: boolean): void {
+  setReadOnly(readOnly: boolean, { preservePending = false } = {}): void {
     if (readOnly === this.readOnly) return;
     this.readOnly = readOnly;
-    if (!readOnly) return this.set({ readOnly });
+    if (!readOnly || preservePending) return this.set({ readOnly });
+    this.discardPending();
+  }
+
+  discardPending() {
+    if (!this.readOnly) return;
 
     const tasks: Record<string, Task> = {};
     for (const [uid, entry] of this.server) tasks[uid] = entry.task;
@@ -203,7 +208,7 @@ export class TaskListController {
     this.filenames.clear();
     this.discardedWrite = !!this.writing;
     this.set({
-      readOnly,
+      readOnly: true,
       ui: { ...this.snapshot.ui, tasks, editingUid: undefined, draftUid: undefined },
       ...(pending ? { error: undefined, notice: 'This list is now read-only. Pending changes were discarded.' } : {}),
     });
@@ -422,6 +427,7 @@ export class TaskListController {
   }
 
   private nextDirty(deferred: Set<string>): string | undefined {
+    if (this.readOnly) return;
     const tasks = this.snapshot.ui.tasks;
     // Creates/updates parents-first, then deletes.
     const ready = [...this.dirty].filter(uid => !deferred.has(uid));
@@ -436,12 +442,12 @@ export class TaskListController {
     const deferred = new Set<string>();
     for (let uid = this.nextDirty(deferred); uid !== undefined; uid = this.nextDirty(deferred)) {
       this.dirty.delete(uid);
-      this.inFlight++;
       this.writing = uid;
       this.discardedWrite = false;
       this.set({});
       try {
         await runInSession(this.options.session, () => this.reconcile(uid));
+        if (this.readOnly && this.dirty.has(uid)) return;
         this.uncertain.delete(uid);
         this.filenames.delete(uid);
         if (this.failures.delete(uid)) this.set({ error: undefined });
@@ -462,7 +468,6 @@ export class TaskListController {
       } finally {
         this.editDuringWrite = undefined;
         this.writing = undefined;
-        this.inFlight--;
         // A request sent before revocation may still have committed.
         if (this.discardedWrite && !this.dirty.has(uid)) {
           const tasks = { ...this.snapshot.ui.tasks };
@@ -476,10 +481,19 @@ export class TaskListController {
   }
 
   private async reconcile(uid: string, retry = true, vacancyRetries = 2): Promise<void> {
-    if (this.discardedWrite || this.readOnly) return;
+    if (this.discardedWrite) return;
+    // Discovery may have revoked access while this worker waited for sign-in.
+    if (this.readOnly) {
+      this.dirty.add(uid);
+      return;
+    }
     if (this.acknowledged.has(uid)) {
       const confirmed = await this.readAcknowledged(uid);
-      if (!confirmed || this.discardedWrite || this.readOnly) return;
+      if (!confirmed || this.discardedWrite) return;
+      if (this.readOnly) {
+        this.dirty.add(uid);
+        return;
+      }
     }
     const local = this.snapshot.ui.tasks[uid];
     const srv = this.server.get(uid);
