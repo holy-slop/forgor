@@ -28,13 +28,13 @@ export function parseDatePhrase(text: string, now: Date, locale: string) {
       const timed = start.isCertain('hour');
       if (!timed && !start.isCertain('day') && !start.isCertain('weekday')) continue;
       if (/^may$/i.test(phrase)) continue;
-      // Short numeric pairs are often measurements, scores or ratios.
-      const prefix = text.slice(0, index);
-      if (
-        /^\d{1,2}\s*[/.:–-]\s*\d{1,2}(?:\s+of\s+\d+)?$/i.test(phrase) &&
-        !/\b(on|by|at|due)\s+$/i.test(prefix)
-      )
-        continue;
+      // Chrono can merge a fraction with a time on either side. Require a
+      // date cue immediately before short numeric dates, leaving HH:mm intact.
+      const pair = /(?:^|\s)(\d{1,2}\s*[/.–-]\s*\d{1,2})(?!\d|\s*[/.-]\s*\d)/.exec(phrase);
+      if (pair) {
+        const offset = pair.index + pair[0].length - pair[1].length;
+        if (!/\b(on|by|at|due)\s+$/i.test(text.slice(0, index + offset))) continue;
+      }
       const date = start.date();
       const title = [text.slice(0, index).trimEnd(), text.slice(index + phrase.length).trimStart()]
         .filter(Boolean)

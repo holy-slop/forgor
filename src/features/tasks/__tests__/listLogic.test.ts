@@ -248,3 +248,16 @@ test('skip numeric amounts even when chrono merges them with another number', ()
   );
   expect(parseDatePhrase('call on 3/4', now, 'en-US')?.due).toBe('2026-03-04');
 });
+
+test.each(['watch 24/7 at 9', 'buy 3/4 at 10', 'mix 1/2 at 8', 'watch at 9 24/7'])(
+  'reject combined %s',
+  (text) => {
+    expect(parseDatePhrase(text, now, 'en-US')).toBeUndefined();
+  },
+);
+test.each(['14:30', '09:05'])('accept standalone %s', (time) => {
+  expect(parseDatePhrase('call ' + time, now, 'en-US')).toEqual({
+    title: 'call',
+    due: new Date('2026-01-07T' + time).toISOString(),
+  });
+});
