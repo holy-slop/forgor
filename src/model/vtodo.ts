@@ -155,10 +155,6 @@ function masterBlock(ics: string) {
   return ics.match(new RegExp(todoBlock, 'gim'))?.find(block => !/^RECURRENCE-ID[;:]/im.test(block));
 }
 
-function originalRule(ics: string) {
-  return masterBlock(ics)?.match(ruleLine)?.[2].replace(/\r?\n[ \t]/g, '');
-}
-
 function serialize(vcal: ICAL.Component, raw?: string) {
   const text = vcal.toString();
   const master = raw && masterBlock(text);
@@ -172,7 +168,7 @@ export function parseTodo(ics: string): ParsedTodo | null {
   const todo = masterTodo(parseCalendar(ics));
   if (!todo) return null;
   const task = readTask(todo);
-  const raw = originalRule(ics);
+  const raw = masterBlock(ics)?.match(ruleLine)?.[2].replace(/\r?\n[ \t]/g, '');
   if (raw) task.recurrence = parseRule(raw);
   return { task, recurring: !!raw };
 }
@@ -307,10 +303,7 @@ export function updateTodoIcs(
   const todo = masterTodo(vcal);
   if (!todo) throw new Error('updateTodoIcs: resource has no VTODO');
   const changed = applyFields(todo, base, next, now);
-  // During a rebase the input resource can carry a newer rule than either task.
-  if (!changed.length) return { ics, changed };
-  const rule = changed.includes('RRULE') ? ruleValue(next) : originalRule(ics);
-  return { ics: serialize(vcal, rule), changed };
+  return { ics: changed.length > 0 ? serialize(vcal, ruleValue(next)) : ics, changed };
 }
 
 /** A new resource for `task`. Writes X-APPLE-SORT-ORDER, because the model placed it by sortOrder. */

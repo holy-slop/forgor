@@ -1,4 +1,4 @@
-import { HttpError } from './errors';
+import { HttpError, OfflineError } from './errors';
 import { PreconditionFailedError, type TodoObject, type TodoStore } from './caldav';
 
 /**
@@ -70,7 +70,7 @@ export class MemoryTodoStore implements TodoStore {
     const fail = this.failAfter?.(call);
     if (fail) {
       this.failAfter = undefined;
-      throw injected(fail, call);
+      throw fail instanceof Error ? fail : new OfflineError();
     }
   }
 

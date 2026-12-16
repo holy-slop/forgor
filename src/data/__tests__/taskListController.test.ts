@@ -1,3 +1,4 @@
+import { HttpError } from '../errors';
 import { PreconditionFailedError } from '../caldav';
 import { createTodoIcs, flattenVisible, parseTodo, type Task } from '../../model';
 import { changedNames } from '../../model/__tests__/icsDiff';
@@ -237,17 +238,20 @@ it('keeps a second rename after losing the first update response', async () => {
   expect(c.getSnapshot().notice).toBeUndefined();
 });
 
-it('rebases a rename over remote notes in the snapshot and on the server', async () => {
+it('takes remote notes over a concurrent rename', async () => {
   const { c, store } = await setup();
   store.tamper(LIST_URL + 'milk.ics', s => s.replace('SUMMARY:', 'DESCRIPTION:Web\r\nSUMMARY:'));
   c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat' });
   await c.flush();
-  expect(store.icsOf('milk')).toContain('SUMMARY:Oat');
+  expect(store.icsOf('milk')).toContain('SUMMARY:Milk');
+  expect(c.getSnapshot().notice).toMatch(/changed on the server/);
   expect(c.getSnapshot().ui.tasks.milk.notes).toBe('Web');
 });
 
 it('limits consecutive update 412s and retains the unsaved edit', async () => {
   const { c, store } = await setup();
+  await loseUpdate(c, store);
+  store.calls.length = 0;
   store.failWhen = call => call === 'PUT milk.ics' && new PreconditionFailedError(LIST_URL + 'milk.ics');
   c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat' });
   await c.flush();
@@ -263,13 +267,16 @@ it('never adopts a different UID at a colliding create URL', async () => {
   store.seed(uid, createTodoIcs(task('other', 'Other', 1), NOW));
   c.dispatch({ type: 'blurEdit', uid, title: 'Mine' });
   await c.flush();
-  expect(store.calls).toContain('GET');
-  expect(c.serverEntry(uid)).toBeUndefined();
-  expect(c.getSnapshot().error).toMatch(/changed/);
+  c.dispatch({ type: 'rename', uid: 'hotel', title: 'Reserved' });
+  await c.flush();
+  expect(store.icsOf('hotel')).toContain('Reserved');
+  expect(c.getSnapshot().pending).toBe(0);
+  const created = store.objects.get(c.serverEntry(uid)!.url)!;
+  expect(parseTodo(created.ics)?.task).toMatchObject({ uid, title: 'Mine' });
   expect(store.icsOf(uid)).toContain('SUMMARY:Other');
 });
 
-it('preserves a remote recurrence edit when rebasing a rename', async () => {
+it('preserves a remote recurrence edit over a concurrent rename', async () => {
   const { c, store } = await setup();
   const url = LIST_URL + 'milk.ics';
   store.tamper(url, s => s.replace('SUMMARY:', 'RRULE:FREQ=DAILY\r\nSUMMARY:'));
@@ -277,6 +284,138 @@ it('preserves a remote recurrence edit when rebasing a rename', async () => {
   store.tamper(url, s => s.replace('DAILY', 'WEEKLY'));
   c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat' });
   await c.flush();
-  expect(store.icsOf('milk')).toContain('SUMMARY:Oat');
+  expect(store.icsOf('milk')).toContain('SUMMARY:Milk');
+  expect(c.getSnapshot().notice).toMatch(/changed on the server/);
   expect(store.icsOf('milk')).toContain('RRULE:FREQ=WEEKLY');
+});
+
+async function loseUpdate(c: TaskListController, store: MemoryTodoStore) {
+  store.failAfter = () => new TypeError('Network request failed');
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'First' });
+  await c.flush();
+}
+
+it.each(['delete', 'remote edit'])('checks an uncertain create before %s', async mode => {
+  const { c, store } = await setup();
+  c.dispatch({ type: 'addAtEnd' });
+  const uid = c.getSnapshot().ui.editingUid!;
+  store.failAfter = () => new TypeError('Network request failed');
+  c.dispatch({ type: 'blurEdit', uid, title: 'Mine' });
+  await c.flush();
+  if (mode === 'delete') {
+    c.dispatch({ type: 'delete', uid });
+    await c.flush();
+    expect(store.calls.slice(-2)).toEqual(['GET', `DELETE ${uid}.ics`]);
+    expect(store.icsOf(uid)).toBeUndefined();
+  } else {
+    store.tamper(LIST_URL + uid + '.ics', s => s.replace('Mine', 'Remote\r\nDESCRIPTION:Web'));
+    c.dispatch({ type: 'setCompleted', uid, completed: true, nowIso: NOW.toISOString() });
+    await c.flush();
+    expect(parseTodo(store.icsOf(uid)!)?.task).toMatchObject({ title: 'Remote', notes: 'Web', completed: false });
+    expect(c.getSnapshot().notice).toMatch(/changed on the server/);
+  }
+  expect(c.getSnapshot().pending).toBe(0);
+});
+
+it.each([false, true])('protects concurrent changes during ETag readback (replacement %s)', async replace => {
+  const { c, store } = await setup();
+  await loseUpdate(c, store);
+  store.returnEtags = false;
+  const url = LIST_URL + 'milk.ics';
+  store.failAfter = call => {
+    if (call === 'PUT milk.ics') {
+      store.failAfter = undefined;
+      c.dispatch({ type: 'rename', uid: 'milk', title: 'Third' });
+      store.failNext = request => {
+        if (request === 'GET') store.tamper(url, s =>
+          s.replace('SUMMARY:', 'DESCRIPTION:New\r\nSUMMARY:').replace('UID:milk', replace ? 'UID:other' : 'UID:milk'));
+        return false;
+      };
+    }
+    return false;
+  };
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'Second' });
+  await c.flush();
+  expect(parseTodo(store.icsOf('milk')!)?.task).toMatchObject({ title: 'Second', notes: 'New' });
+  expect(c.serverEntry('milk')?.task.uid).toBe(replace ? undefined : 'milk');
+  expect(c.getSnapshot().notice).toBeDefined();
+});
+
+it('keeps rich notes when plain text converges alongside a rename', async () => {
+  const { c, store } = await setup();
+  store.tamper(LIST_URL + 'milk.ics', s => s.replace('SUMMARY:',
+    'DESCRIPTION:Web\r\nX-ALT-DESC;FMTTYPE=text/html:<b>Web</b>\r\nSUMMARY:'));
+  const { tasks } = c.getSnapshot().ui;
+  c.dispatch({ type: 'setTasks', tasks: { ...tasks, milk: { ...tasks.milk, notes: 'Web', title: 'Local' } } });
+  await c.flush();
+  expect(store.icsOf('milk')).toContain('X-ALT-DESC;FMTTYPE=text/html:<b>Web</b>');
+  expect(c.getSnapshot().notice).toMatch(/changed on the server/);
+});
+
+it('remembers the first commit through another transport failure', async () => {
+  const { c, store } = await setup();
+  await loseUpdate(c, store);
+  store.failNext = () => new TypeError('Network request failed');
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'Second' });
+  await c.flush();
+  await c.flush();
+  expect(store.icsOf('milk')).toContain('SUMMARY:Second');
+  expect(c.getSnapshot().notice).toBeUndefined();
+});
+
+it('keeps the server interval when start and due changed separately', async () => {
+  const { c, store } = await setup();
+  const url = LIST_URL + 'milk.ics';
+  store.tamper(url, s => s.replace('SUMMARY:', 'DTSTART;VALUE=DATE:20261215\r\nDUE;VALUE=DATE:20261220\r\nSUMMARY:'));
+  await c.refresh();
+  store.tamper(url, s => s.replace('DTSTART;VALUE=DATE:20261215', 'DTSTART;VALUE=DATE:20261219'));
+  const { tasks } = c.getSnapshot().ui;
+  c.dispatch({ type: 'setTasks', tasks: { ...tasks, milk: { ...tasks.milk, due: '2026-12-17' } } });
+  await c.flush();
+  expect(store.icsOf('milk')).toContain('DTSTART;VALUE=DATE:20261219\r\nDUE;VALUE=DATE:20261220');
+  expect(c.getSnapshot().notice).toMatch(/changed on the server/);
+});
+
+it('preserves the raw cycle edge on a same-depth screen drop', async () => {
+  const { c, store } = await setup();
+  store.seed('a', createTodoIcs(task('a', 'A', 1, { parentUid: 'b' }), NOW));
+  store.seed('b', createTodoIcs(task('b', 'B', 1, { parentUid: 'a' }), NOW));
+  await c.refresh();
+  c.dispatch({ type: 'flatMove', sourceIndex: 0, destination: 6, mode: 'reparent' });
+  await c.flush();
+  expect(titles(c).slice(-2)).toEqual(['A', '  B']);
+  expect(store.icsOf('a')).toContain('RELATED-TO;RELTYPE=PARENT:b');
+});
+
+it('does not treat a rejected PUT as uncertain when the web app writes identical fields', async () => {
+  const { c, store } = await setup();
+  store.failNext = () => new HttpError('Rejected', 403);
+  const put = jest.spyOn(store, 'updateTodo');
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'First' });
+  await c.flush();
+  store.tamper(LIST_URL + 'milk.ics', () => put.mock.calls[0][1]);
+  c.dispatch({ type: 'rename', uid: 'milk', title: 'Second' });
+  await c.flush();
+  expect(c.getSnapshot().notice).toMatch(/changed on the server/);
+  expect(store.icsOf('milk')).toContain('SUMMARY:First');
+});
+
+it('bounds repeated filename collisions and still drains unrelated edits', async () => {
+  const { c, store } = await setup();
+  c.dispatch({ type: 'addAtEnd' });
+  const uid = c.getSnapshot().ui.editingUid!;
+  const create = store.createTodo.bind(store);
+  const spy = jest.spyOn(store, 'createTodo').mockImplementation((list, name, ics) => {
+    store.seed(name, createTodoIcs(task('other', 'Other', 1), NOW));
+    return create(list, name, ics);
+  });
+  c.dispatch({ type: 'blurEdit', uid, title: 'Mine' });
+  c.dispatch({ type: 'rename', uid: 'hotel', title: 'Reserved' });
+  await c.flush();
+  expect(spy).toHaveBeenCalledTimes(2);
+  expect(store.icsOf('hotel')).toContain('Reserved');
+  expect(c.getSnapshot().pending).toBe(1);
+  spy.mockRestore();
+  await c.flush();
+  expect(c.serverEntry(uid)?.task.title).toBe('Mine');
 });

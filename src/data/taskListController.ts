@@ -1,4 +1,5 @@
 import {
+  defaultNewUid,
   effectiveParent,
   initialState,
   parseTodo,
@@ -11,7 +12,7 @@ import {
   type Task,
   type TaskMap,
 } from '../model';
-import { PreconditionFailedError, type TodoObject, type TodoStore } from './caldav';
+import { PreconditionFailedError, withSlash, type TodoObject, type TodoStore } from './caldav';
 import { errorCategory, errorText } from './errorText';
 
 /**
@@ -24,7 +25,7 @@ import { errorCategory, errorText } from './errorText';
  *   local only      -> PUT If-None-Match:* (skipped while the title is still empty)
  *   server only     -> DELETE If-Match
  *   both, differing -> PUT If-Match with only the changed properties (updateTodoIcs)
- * A 412 refetches the task and retries disjoint edits once against the fresh ETag.
+ * A 412 takes the server version unless it confirms a transport-failed PUT.
  *
  * Reads (`refresh`) run one at a time, in call order. A REPORT never replaces the server base
  * (ETag + text) of a task that has an unsynced edit, is being written, or was written while the
@@ -107,8 +108,8 @@ export class TaskListController {
   private readonly server = new Map<string, ServerEntry>();
   private readonly dirty = new Set<string>();
   private readonly failures = new Map<string, string>();
-  // A failed PUT may have committed. Keep the candidate until its outcome is known.
-  private readonly uncertain = new Map<string, Task>();
+  private readonly uncertain = new Map<string, Task[]>();
+  private readonly filenames = new Map<string, string>();
   private inFlight = 0;
   private discardedWrite = false;
   private working: Promise<void> | null = null;
@@ -191,6 +192,7 @@ export class TaskListController {
     this.dirty.clear();
     this.failures.clear();
     this.uncertain.clear();
+    this.filenames.clear();
     this.discardedWrite = !!this.writing;
     this.set({
       readOnly,
@@ -406,18 +408,20 @@ export class TaskListController {
     return this.working;
   }
 
-  private nextDirty(): string | undefined {
+  private nextDirty(deferred: Set<string>): string | undefined {
     const tasks = this.snapshot.ui.tasks;
     // Creates/updates parents-first, then deletes.
-    const live = [...this.dirty].filter((uid) => tasks[uid]);
+    const ready = [...this.dirty].filter(uid => !deferred.has(uid));
+    const live = ready.filter((uid) => tasks[uid]);
     if (live.length > 0) {
       return live.sort((a, b) => depthOf(tasks, a) - depthOf(tasks, b))[0];
     }
-    return this.dirty.values().next().value;
+    return ready[0];
   }
 
   private async work(): Promise<void> {
-    for (let uid = this.nextDirty(); uid !== undefined; uid = this.nextDirty()) {
+    const deferred = new Set<string>();
+    for (let uid = this.nextDirty(deferred); uid !== undefined; uid = this.nextDirty(deferred)) {
       this.dirty.delete(uid);
       this.inFlight++;
       this.writing = uid;
@@ -426,6 +430,7 @@ export class TaskListController {
       try {
         await this.reconcile(uid);
         this.uncertain.delete(uid);
+        this.filenames.delete(uid);
         if (this.failures.delete(uid)) this.set({ error: undefined });
       } catch (err) {
         if (this.discardedWrite) continue;
@@ -434,6 +439,10 @@ export class TaskListController {
         this.set({ error: errorText(err) });
         this.log(`write failed: ${errorCategory(err)}`);
         this.options.onError?.(err);
+        if (err instanceof PreconditionFailedError && this.filenames.has(uid) && !this.server.has(uid)) {
+          deferred.add(uid);
+          continue;
+        }
         return;
       } finally {
         this.editDuringWrite = undefined;
@@ -451,140 +460,100 @@ export class TaskListController {
     }
   }
 
-  private async reconcile(uid: string): Promise<void> {
+  private async reconcile(uid: string, retry = true): Promise<void> {
     if (this.discardedWrite || this.readOnly) return;
     const local = this.snapshot.ui.tasks[uid];
     const srv = this.server.get(uid);
+    const filename = this.filenames.get(uid) ?? uid;
 
     if (!local) {
-      if (!srv) return;
+      if (!srv) {
+        if (this.uncertain.has(uid)) {
+          const url = new URL(`${encodeURIComponent(filename)}.ics`, withSlash(this.listUrl)).href;
+          await this.checkWrite(uid, url, true, retry);
+        }
+        return;
+      }
       try {
         await this.store.deleteTodo(srv);
         this.server.delete(uid);
         this.markWritten(uid);
-        this.log('deleted 1 task');
-      } catch (err) {
-        if (err instanceof PreconditionFailedError) return this.resolveConflict(uid, srv.url);
-        throw err;
-      }
-      return;
-    }
-
-    if (local.title.trim() === '') return; // still being typed (or about to be dropped)
-
-    if (!srv) {
-      const ics = createTodoIcs(local, this.now());
-      try {
-        const res = await this.store.createTodo(this.listUrl, uid, ics);
-        await this.remember(uid, res.url, res.etag, ics);
-        this.log('created 1 task');
       } catch (err) {
         if (!(err instanceof PreconditionFailedError)) throw err;
-        const obj = await this.store.getTodo(err.url);
-        if (this.discardedWrite) return;
-        let entry: ServerEntry | null;
-        try {
-          entry = obj && this.entryFrom(obj);
-        } catch {
-          throw err; // An occupied URL with invalid calendar data is also a conflict.
-        }
-        if (entry?.task.uid !== uid) throw err;
-        this.server.set(uid, entry);
-        this.markWritten(uid);
-        this.dirty.add(uid);
+        const fresh = await this.store.getTodo(srv.url);
+        if (!this.discardedWrite) this.applyConflict(uid, fresh);
       }
       return;
     }
 
-    const { ics, changed } = updateTodoIcs(srv.ics, srv.task, local, this.now());
-    if (!changed.length) {
+    if (!local.title.trim()) return;
+    const now = this.now();
+    const update = srv && updateTodoIcs(srv.ics, srv.task, local, now);
+    if (srv && update && !update.changed.length) {
       // The user may have undone an edit whose response was lost.
-      if (this.uncertain.has(uid)) await this.rebase(uid, srv);
+      if (this.uncertain.has(uid)) await this.checkWrite(uid, srv.url, false, retry);
       return;
     }
+    const ics = update?.ics ?? createTodoIcs(local, now);
+    let result: { url: string; etag?: string };
     try {
-      await this.putUpdate(uid, srv, ics);
+      result = srv
+        ? { url: srv.url, ...await this.store.updateTodo(srv, ics) }
+        : await this.store.createTodo(this.listUrl, filename, ics);
     } catch (err) {
-      if (!(err instanceof PreconditionFailedError)) throw err;
-      await this.rebase(uid, srv);
-    }
-  }
-
-  private async putUpdate(uid: string, srv: ServerEntry, ics: string) {
-    try {
-      const res = await this.store.updateTodo(srv, ics);
-      await this.remember(uid, srv.url, res.etag, ics);
-      this.log('updated 1 task');
-    } catch (err) {
-      if (!(err instanceof PreconditionFailedError) && !this.discardedWrite) {
-        this.uncertain.set(uid, parseTodo(ics)!.task);
+      if (err instanceof PreconditionFailedError && (retry || !srv)) {
+        return this.checkWrite(uid, err.url, !srv, retry);
+      }
+      if (!this.discardedWrite && errorCategory(err) === 'offline') {
+        const candidates = this.uncertain.get(uid) ?? [];
+        candidates.push(parseTodo(ics)!.task);
+        this.uncertain.set(uid, candidates);
       }
       throw err;
     }
+
+    // A readback is a separate request. Its failure is never a lost PUT.
+    this.uncertain.delete(uid);
+    const task = parseTodo(ics)!.task;
+    if (result.etag) {
+      this.server.set(uid, { url: result.url, etag: result.etag, task, ics });
+    } else {
+      const obj = await this.store.getTodo(result.url);
+      const entry = obj && this.entryFrom(obj);
+      if (!entry || entry.task.uid !== uid || !sameFields(task, entry.task)) {
+        return this.applyConflict(uid, obj);
+      }
+      this.server.set(uid, entry);
+    }
+    this.markWritten(uid);
   }
 
-  private async rebase(uid: string, old: ServerEntry) {
-    const obj = await this.store.getTodo(old.url);
+  private async checkWrite(uid: string, url: string, creating: boolean, retry: boolean) {
+    const obj = await this.store.getTodo(url);
     if (this.discardedWrite) return;
     const fresh = obj && this.entryFrom(obj);
-    if (!fresh || fresh.task.uid !== uid) return this.applyConflict(uid, null);
-    const local = this.snapshot.ui.tasks[uid];
-    if (!local) return this.applyConflict(uid, obj);
-
-    const now = this.now();
-    const diff = (from: Task, to: Task) => updateTodoIcs(fresh.ics, from, to, now);
-    const sent = this.uncertain.get(uid);
-    // If every field of our earlier PUT landed, compare further edits to
-    // that version, even if another client has since changed unrelated fields.
-    let base = old.task;
-    if (sent) {
-      const remaining = diff(sent, fresh.task).changed;
-      if (diff(old.task, sent).changed.every(field => !remaining.includes(field))) base = sent;
+    if (creating && fresh && fresh.task.uid !== uid) {
+      this.uncertain.delete(uid);
+      if (!this.snapshot.ui.tasks[uid]) return;
+      this.filenames.set(uid, defaultNewUid());
+      if (!retry) throw new PreconditionFailedError(url);
+      return this.reconcile(uid, false);
     }
-    const remote = diff(base, fresh.task).changed;
-    const merged = diff(base, local);
-    const different = diff(fresh.task, local).changed;
-    if (merged.changed.some(field => remote.includes(field) && different.includes(field))) {
-      return this.applyConflict(uid, obj);
-    }
+    if (!fresh && creating && !this.snapshot.ui.tasks[uid]) return;
+    const sent = fresh && this.uncertain.get(uid)?.find(task => sameFields(task, fresh.task));
+    if (!fresh || fresh.task.uid !== uid || !sent) return this.applyConflict(uid, obj);
 
-    const needsWrite = merged.changed.some(field => different.includes(field));
-    const task = needsWrite ? parseTodo(merged.ics)!.task : fresh.task;
-    this.server.set(uid, fresh);
+    this.server.set(uid, { ...fresh, task: sent });
     this.markWritten(uid);
     this.uncertain.delete(uid);
-    const ui = this.snapshot.ui;
-    this.set({ ui: { ...ui, tasks: { ...ui.tasks, [uid]: task } } });
-    // No recursion: a second 412 remains dirty for a subsequent flush.
-    if (!this.discardedWrite && needsWrite) {
-      await this.putUpdate(uid, fresh, merged.ics);
-    }
-  }
-
-  /** After a successful write: the sent text is the new base. Without an ETag header, GET it. */
-  private async remember(uid: string, url: string, etag: string | undefined, sent: string) {
-    let obj: TodoObject = { url, etag: etag ?? '', ics: sent };
-    if (!etag) {
-      const fetched = await this.store.getTodo(url);
-      if (!fetched) return this.applyConflict(uid, null);
-      obj = fetched;
-      this.log('write returned no ETag: refetched');
-    }
-    const entry = this.entryFrom(obj);
-    if (entry) this.server.set(uid, entry);
-    this.markWritten(uid);
-  }
-
-  /** 412: take the server's version (or its absence) and tell the user. */
-  private async resolveConflict(uid: string, url: string) {
-    const fresh = await this.store.getTodo(url);
-    if (!this.discardedWrite) this.applyConflict(uid, fresh);
+    if (retry) await this.reconcile(uid, false);
   }
 
   private applyConflict(uid: string, fresh: TodoObject | null) {
     const tasks: Record<string, Task> = { ...this.snapshot.ui.tasks };
     const title = this.server.get(uid)?.task.title || tasks[uid]?.title || 'A task';
-    const entry = fresh ? this.entryFrom(fresh) : null;
+    const candidate = fresh && this.entryFrom(fresh);
+    const entry = candidate?.task.uid === uid ? candidate : null;
     if (entry) {
       this.server.set(uid, entry);
       tasks[uid] = entry.task;

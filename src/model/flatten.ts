@@ -99,11 +99,16 @@ export function applyFlatMove(
   }
 
   // mode === 'reparent'
-  if (!above) return reparent(tasks, src.uid, undefined, 0);
-  if (below && below.depth > above.depth) return reparent(tasks, src.uid, above.uid, 0);
+  // A cycle root's effective parent may differ from its raw RELATED-TO.
+  const drop = (parent: string | undefined, index: number) =>
+    parent === effectiveParent(tasks, srcTask)
+      ? moveWithinParent(tasks, src.uid, index)
+      : reparent(tasks, src.uid, parent, index);
+  if (!above) return drop(undefined, 0);
+  if (below && below.depth > above.depth) return drop(above.uid, 0);
   const newParent = effectiveParent(tasks, above.task);
   const siblings = childrenOf(tasks, newParent);
-  return reparent(tasks, src.uid, newParent, indexAfter(siblings, src.uid, above.uid));
+  return drop(newParent, indexAfter(siblings, src.uid, above.uid));
 }
 
 /**
