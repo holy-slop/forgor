@@ -22,6 +22,7 @@
  * fails if the patch stops applying or the dialect output changes.
  */
 import { Extension, type AnyExtension, type JSONContent, type MarkdownLexerConfiguration, type MarkdownToken } from '@tiptap/core';
+import { CodeBlock } from '@tiptap/extension-code-block';
 import { Image } from '@tiptap/extension-image';
 import { Link } from '@tiptap/extension-link';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
@@ -30,6 +31,7 @@ import { Underline } from '@tiptap/extension-underline';
 import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
 import { StarterKit } from '@tiptap/starter-kit';
+import { Marked, type marked } from 'marked';
 
 import { escapeMarkdownText } from './markdownEscape';
 
@@ -52,6 +54,22 @@ export const NextcloudUnderline = Underline.extend({
   },
   renderMarkdown(node, helpers) {
     return `__${helpers.renderChildren(node)}__`;
+  },
+});
+
+// A user can turn a literal opening fence into a closing fence while editing.
+const FencedCodeBlock = CodeBlock.extend({
+  renderMarkdown(node, helpers) {
+    const body = helpers.renderChildren(node.content ?? []);
+    const language = String(node.attrs?.language ?? '');
+    // CommonMark forbids backticks in a backtick fence's info string.
+    const marker = language.includes('`') ? '~' : '`';
+    let length = 3;
+    for (const [run] of body.matchAll(marker === '`' ? /`{3,}/g : /~{3,}/g)) {
+      length = Math.max(length, run.length + 1);
+    }
+    const fence = marker.repeat(length);
+    return [fence + language, body, fence].join('\n');
   },
 });
 
@@ -118,12 +136,14 @@ export function createExtensions({ placeholder }: ExtensionOptions = {}): AnyExt
     StarterKit.configure({
       // Replaced by the Nextcloud variants below. Links never open inside the WebView
       // (`openOnClick: false`); the native side opens them.
+      codeBlock: false,
       link: false,
       underline: false,
       // TrailingNode appends an empty paragraph after a trailing list/table/code block, which
       // changes the document (and the Markdown) on mount without any user input.
       trailingNode: false,
     }),
+    FencedCodeBlock,
     NextcloudUnderline,
     NextcloudLink.configure({ openOnClick: false, autolink: true, linkOnPaste: true }),
     // Inline, so a Markdown image inside a paragraph (Deck attachments) is kept.
@@ -133,7 +153,11 @@ export function createExtensions({ placeholder }: ExtensionOptions = {}): AnyExt
     TableKit.configure({ table: false }),
     NextcloudTable.configure({ resizable: false }),
     ...(placeholder ? [Placeholder.configure({ placeholder })] : []),
-    Markdown.configure({ indentation: { style: 'space', size: 2 } }),
+    Markdown.configure({
+      // TipTap types this as the callable singleton but uses only Marked instance methods.
+      marked: new Marked() as unknown as typeof marked,
+      indentation: { style: 'space', size: 2 },
+    }),
     // Must come after Markdown: it patches the manager Markdown creates in its onBeforeCreate.
     MinimalEscaping,
   ];

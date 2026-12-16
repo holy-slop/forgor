@@ -1,3 +1,5 @@
+import { decideSave } from '../dirty';
+import { chooseEditorMode } from '../lossy';
 import { EditorSession } from '../session';
 import { CHANGE_THROTTLE_MS, EditorController, type NativeActions } from '../editorController';
 import type { DomChange, DomReadyInfo } from '../types';
@@ -242,7 +244,7 @@ it.each(['selection', 'editable', 'reload'])('discards a prompt after a change t
   expect(editor.getMarkdown()).toBe('first');
 });
 
-function bridge() {
+function bridge(source = 'base') {
   const session = new EditorSession('a');
   const held: DomChange[] = [];
   const actions: NativeActions = {
@@ -256,7 +258,7 @@ function bridge() {
   async function reload() {
     const controller = new EditorController(() => actions);
     const editor = headlessEditor();
-    await controller.attach(editor, 'a', 'base');
+    await controller.attach(editor, 'a', source);
     return { controller, editor };
   }
   return { session, held, reload };
@@ -304,4 +306,26 @@ it('restores a four-space paragraph twice and allows editing and saving', async 
   const snapshot = await save.done;
   expect(session.confirmed(save.id, snapshot)).toBe(true);
   expect(snapshot).toMatchObject({ baseline: 'base', markdown: '    base!', dirty: true });
+});
+
+it.each(['', '\n~~~\n  ``````'])('saves edited literal fences with extra lines %j', async extra => {
+  const source = '~~~md\nbefore\n```js\nafter\n~~~\n\nOutside.';
+  expect(chooseEditorMode(source)).toBe('rich');
+  const { session, held, reload } = bridge(source);
+  const { controller, editor } = await reload();
+  const start = 1 + 'before\n```'.length;
+  editor.commands.command(({ tr }) => {
+    tr.insertText(extra, start, start + 2);
+    return true;
+  });
+  expect(editor.state.doc.firstChild?.textContent).toBe('before\n```' + extra + '\nafter');
+  controller.userChanged();
+  const save = session.requestFlush();
+  controller.flush(save.id);
+  session.change(held[0]);
+  const snapshot = await save.done;
+  expect(session.confirmed(save.id, snapshot)).toBe(true);
+  const saved = decideSave(source, snapshot.baseline, snapshot.markdown);
+  expect(saved.write).toBe(true);
+  expect(headlessEditor(saved.markdown).getJSON()).toEqual(editor.getJSON());
 });

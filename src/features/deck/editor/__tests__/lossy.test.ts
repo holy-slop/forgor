@@ -1,3 +1,5 @@
+import { marked } from 'marked';
+
 import { chooseEditorMode, findLossyConstructs } from '../lossy';
 import { SAMPLES } from './samples';
 
@@ -85,4 +87,14 @@ it('runs the structural gate without a browser DOM', () => {
   expect(chooseEditorMode('- text\n  \\---')).toBe('markdown');
   expect(chooseEditorMode('> - item\n>   continuation\n>   \\---')).toBe('markdown');
   expect(chooseEditorMode('[plan][p]\n\n[p]: https://example.com "Title"')).toBe('rich');
+});
+
+it('leaves default Marked tokenizer and start callback counts unchanged', () => {
+  function counts() {
+    const ext = marked.defaults.extensions;
+    return [ext?.inline, ext?.block, ext?.startInline, ext?.startBlock].map(group => group?.length ?? 0);
+  }
+  const before = counts();
+  for (let i = 0; i < 20; i++) expect(chooseEditorMode('plain')).toBe('rich');
+  expect(counts()).toEqual(before);
 });
