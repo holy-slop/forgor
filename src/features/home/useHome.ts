@@ -5,7 +5,7 @@ import type { DeckApi, DeckBoard } from '../../data/deck';
 import { errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
 import { buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
-import { HomeQueue, ListRemoval, resolveIcons, saveList } from './operations';
+import { HomeQueue, ListRemoval, resolveIcons, saveList, type ListProgress } from './operations';
 
 export interface HomeServices {
   store: AccountStore;
@@ -37,6 +37,8 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   const [error, setError] = useState('');
   const [now, setNow] = useState(() => new Date());
   const [queue] = useState(() => new HomeQueue());
+  // The editor survives reloads and retries. A newly opened sheet has a fresh identity.
+  const [listProgress] = useState(() => new WeakMap<Editor, ListProgress>());
   const [removal] = useState(() => new ListRemoval());
   const [pendingUrl, setPendingUrl] = useState<string>();
   const [icons, setIcons] = useState(new Map<string, string>());
@@ -109,7 +111,9 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
           break;
         }
         case 'List': {
-          await saveList({ lists, meta, registerList }, { name, icon, color }, editor.item?.url);
+          const progress = listProgress.get(editor) ?? {};
+          listProgress.set(editor, progress);
+          await saveList({ lists, meta, registerList }, { name, icon, color }, editor.item?.url, progress);
           break;
         }
         case 'Board': {

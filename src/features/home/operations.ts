@@ -11,12 +11,25 @@ export function resolveIcons(meta: LocalMeta, lists: readonly TaskListInfo[]) {
   })));
 }
 
+export interface ListProgress {
+  created?: { url: string; displayName: string; color: string };
+}
+
 export async function saveList({ meta, lists, registerList }: Services,
-  { name, color, icon }: Omit<Draft, 'listUrls'>, url?: string) {
+  { name, color, icon }: Omit<Draft, 'listUrls'>, url?: string, progress: ListProgress = {}) {
   const input = { displayName: name, color };
   if (url) await lists.updateList(url, input);
-  else {
+  else if (progress.created) {
+    const created = progress.created;
+    url = created.url;
+    // Only send name or color again if the user edited them after the failure.
+    if (created.displayName !== name || created.color !== color) {
+      await lists.updateList(url, input);
+      progress.created = { url, ...input };
+    }
+  } else {
     url = (await lists.createList(input)).url;
+    progress.created = { url, ...input };
     registerList?.(url);
   }
   await meta.setIcon(url, icon);

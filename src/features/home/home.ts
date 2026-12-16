@@ -7,7 +7,7 @@ import { evaluateSmartList, homeCounts, tagIndex } from '../../model';
 export type Group = ListGroup & { position?: number };
 type Row = { key: string; count: number } & (
   | { kind: 'group'; group: Group }
-  | { kind: 'list'; list: TaskListInfo; parent?: string }
+  | { kind: 'list'; list: TaskListInfo; accountIndex: number; parent?: string }
 );
 
 export function buildHome({ lists, tasks, dueItems }: Pick<AccountSnapshot, 'lists' | 'tasks' | 'dueItems'>,
@@ -19,10 +19,10 @@ export function buildHome({ lists, tasks, dueItems }: Pick<AccountSnapshot, 'lis
   const children = new Map(groups.map(g => [g.id, [] as Row[]]));
   const parents = new Map(groups.flatMap(g => g.listUrls.map(url => [url, g.id] as const)));
   const roots: Row[] = [];
-  for (const list of lists) {
+  for (const [accountIndex, list] of lists.entries()) {
     const parent = parents.get(list.url);
     const rows = parent === undefined ? roots : children.get(parent)!;
-    rows.push({ kind: 'list', key: 'list:' + list.url, list, parent, count: open.get(list.url) ?? 0 });
+    rows.push({ kind: 'list', key: 'list:' + list.url, list, accountIndex, parent, count: open.get(list.url) ?? 0 });
   }
   for (const group of groups) {
     const count = children.get(group.id)!.reduce((sum, r) => sum + r.count, 0);
@@ -76,9 +76,10 @@ export function moveRows(rows: Row[], source: number, destination: number) {
 export function placeGroups(rows: Row[], groups: Group[], deleted?: string): Group[] {
   const hidden = new Set(groups.flatMap(g => g.listUrls));
   const lists = rows.flatMap(r => r.kind === 'list' && r.list.url !== deleted && !hidden.has(r.list.url)
-    ? [r.list] : []);
-  lists.sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.displayName.localeCompare(b.displayName));
-  const indices = new Map(lists.map((l, i) => [l.url, i]));
+    ? [r] : []);
+  // Flattening groups loses the snapshot's tie order. Restore it before indexing roots.
+  lists.sort((a, b) => a.accountIndex - b.accountIndex);
+  const indices = new Map(lists.map((r, i) => [r.list.url, i]));
   const anchors = new Map<string, number>();
   let next = lists.length;
   for (const row of [...rows].reverse()) {

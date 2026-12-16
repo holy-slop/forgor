@@ -1,3 +1,4 @@
+import type { TaskListInfo } from '../../../data/caldav';
 import { MemoryListCollections } from '../../../data/demo';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { resolveIcons, saveList, ListRemoval, HomeQueue } from '../operations';
@@ -7,10 +8,10 @@ const calendars = ['A', 'B', 'C'].map((url, order) => ({ url, displayName: url, 
 const first = { id: 'First', name: 'First', listUrls: [], position: 1 };
 const second = { ...first, id: 'Second', position: 3 };
 const groups = [first, second];
-function rows(items = groups as Group[], lists = calendars) {
+function rows(items = groups as Group[], lists: TaskListInfo[] = calendars) {
   return buildHome({ lists, tasks: [], dueItems: [] }, items, [], new Date()).rows;
 }
-function roots(items: Group[], lists = calendars) {
+function roots(items: Group[], lists: TaskListInfo[] = calendars) {
   return rows(items, lists).flatMap(r => r.kind === 'group' ? [r.group.id] : r.parent ? [] : [r.list.url]);
 }
 
@@ -115,4 +116,29 @@ test('already absent list needs only metadata cleanup', async () => {
   await new ListRemoval().remove(services, 'A', rows(groups, calendars.slice(1)));
   expect(del).not.toHaveBeenCalled();
   expect(await services.meta.getIcon('A')).toBeNull();
+});
+
+test('releasing A preserves Second before B when A and B tie in account order', () => {
+  const tied = ['B', 'A', 'C'].map(url => ({
+    url, displayName: url === 'C' ? 'Z' : 'Same', readOnly: false,
+  }));
+  const keep = { ...second, position: 0 };
+  const initial = [keep, { ...first, listUrls: ['A'] }];
+  expect(roots(initial, tied)).toEqual(['Second', 'First', 'B', 'C']);
+  expect(roots(placeGroups(rows(initial, tied), [keep]), tied)).toEqual(['Second', 'B', 'A', 'C']);
+});
+
+test('retrying Save after local icon failure only finishes the created list icon', async () => {
+  const services = { ...setup(), registerList: jest.fn() };
+  const create = jest.spyOn(services.lists, 'createList');
+  const patch = jest.spyOn(services.lists, 'updateList');
+  jest.spyOn(services.meta, 'setIcon').mockRejectedValueOnce(new Error('local'));
+  const progress = {};
+  const save = () => saveList(services, { name: 'New', color: '#123456', icon: 'star' }, undefined, progress);
+  await expect(save()).rejects.toThrow('local');
+  const url = await save();
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(services.registerList.mock.calls).toEqual([[url]]);
+  expect(await services.meta.getIcon(url)).toBe('star');
+  expect(patch.mock.calls).toEqual([[url, { icon: 'star' }]]);
 });
