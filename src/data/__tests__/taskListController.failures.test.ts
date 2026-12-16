@@ -311,3 +311,184 @@ describe('TaskListController: blank titles (W8a2 M1)', () => {
     expect(store.calls).toEqual([]);
   });
 });
+
+/** Holds the next GET until `release` is called. */
+function holdGet(store: MemoryTodoStore) {
+  const original = store.getTodo.bind(store);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  store.getTodo = async (url) => {
+    store.getTodo = original;
+    await gate;
+    return original(url);
+  };
+  return () => release();
+}
+
+describe('TaskListController: fix round 1 (FX3 review)', () => {
+  it('C1: a Revert whose GET returns after a newer edit never discards that edit', async () => {
+    const { store, c } = await setup(t('m', { title: 'Milk' }));
+    store.failWhen = refusedPut('m');
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Oat' });
+    await c.flush();
+    const release = holdGet(store);
+    const reverting = c.revert('m');
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Soy' });
+    await c.flush(); // refused again
+    release();
+    await reverting;
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('Soy');
+    expect(c.getSnapshot().pending).toBe(1);
+    expect(c.getSnapshot().refused.map((r) => r.uid)).toEqual(['m']);
+  });
+
+  it('C1: a retry attempt of the uid while Revert waits invalidates the Revert', async () => {
+    const { store, c } = await setup(t('m', { title: 'Milk' }));
+    store.failWhen = refusedPut('m');
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Oat' });
+    await c.flush();
+    const release = holdGet(store);
+    const reverting = c.revert('m');
+    await c.sync(); // tries m again: refused again
+    release();
+    await reverting;
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('Oat');
+    expect(c.getSnapshot().refused.map((r) => r.uid)).toEqual(['m']);
+  });
+
+  it('C1: a stale Revert GET failure is not published', async () => {
+    const { store, c } = await setup(t('m', { title: 'Milk' }));
+    store.failWhen = refusedPut('m');
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Oat' });
+    await c.flush();
+    const original = store.getTodo.bind(store);
+    let fail!: () => void;
+    store.getTodo = () => new Promise((_, reject) => (fail = () => reject(new TypeError('Network request failed'))));
+    const reverting = c.revert('m');
+    store.getTodo = original;
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Soy' });
+    await c.flush();
+    fail();
+    await reverting.catch(() => {});
+    expect(c.getSnapshot().error).toBeUndefined();
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('Soy');
+  });
+
+  it('I1: Retry keeps a refusal visible when a transient failure stops the worker before it', async () => {
+    const { store, c } = await setup(t('p'), t('c', { parentUid: 'p' }));
+    store.failWhen = (call) =>
+      call === 'PUT c.ics' ? new HttpError('x', 415) : call === 'PUT p.ics' && new HttpError('x', 503);
+    c.dispatch({ type: 'rename', uid: 'c', title: 'C2' });
+    await c.flush();
+    c.dispatch({ type: 'rename', uid: 'p', title: 'P2' });
+    await c.flush();
+    store.calls.length = 0;
+    await c.sync();
+    expect(store.calls).toEqual(['PUT p.ics', 'REPORT']);
+    expect(c.getSnapshot().refused.map((r) => r.uid)).toEqual(['c']);
+    // Still eligible: once p goes through, the same Retry request reaches c.
+    store.failWhen = refusedPut('c');
+    await c.flush();
+    expect(store.calls.slice(-2)).toEqual(['PUT p.ics', 'PUT c.ics']);
+    expect(c.getSnapshot().refused.map((r) => r.uid)).toEqual(['c']);
+  });
+
+  it('I1: Retry on a read-only list keeps the refusal', async () => {
+    const { store, c } = await setup(t('m'));
+    store.failWhen = refusedPut('m');
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    await c.flush();
+    c.setReadOnly(true, { preservePending: true });
+    await c.sync();
+    expect(c.getSnapshot().refused.map((r) => r.uid)).toEqual(['m']);
+  });
+
+  it('I2: a failed readback GET after an acknowledged create is not a refusal', async () => {
+    const { store, c } = await setup(t('m'));
+    store.returnEtags = false;
+    store.failWhen = (call) => call === 'GET' && new HttpError('Forbidden', 403);
+    c.dispatch({ type: 'setTasks', tasks: { ...c.getSnapshot().ui.tasks, n: t('n', { title: 'New' }) } });
+    await c.flush();
+    expect(store.icsOf('n')).toContain('SUMMARY:New');
+    expect(c.getSnapshot().refused).toEqual([]);
+    expect(c.getSnapshot().error).toMatch(/HTTP 403/);
+    store.failWhen = undefined;
+    store.calls.length = 0;
+    await c.flush();
+    expect(store.calls).toEqual(['GET']); // verifies the acknowledged create, no second PUT
+    expect(c.getSnapshot().pending).toBe(0);
+    expect(c.getSnapshot().error).toBeUndefined();
+  });
+
+  it('I2: a failed GET after a 412 is not a refusal', async () => {
+    const { store, c } = await setup(t('m'));
+    store.tamper(LIST_URL + 'm.ics', (ics) => ics.replace('SUMMARY:m', 'SUMMARY:web'));
+    store.failWhen = (call) => call === 'GET' && new HttpError('Forbidden', 403);
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Mine' });
+    await c.flush();
+    expect(c.getSnapshot().refused).toEqual([]);
+    expect(c.getSnapshot().error).toMatch(/HTTP 403/);
+    expect(c.getSnapshot().pending).toBe(1);
+  });
+
+  it('I3: two conflicts with the same title are both shown', async () => {
+    const { store, c } = await setup(t('a', { title: 'Same' }), t('b', { title: 'Same' }));
+    for (const uid of ['a', 'b']) store.tamper(LIST_URL + uid + '.ics', (ics) => ics.replace('SUMMARY:Same', 'SUMMARY:Web'));
+    c.dispatch({ type: 'rename', uid: 'a', title: 'A' });
+    c.dispatch({ type: 'rename', uid: 'b', title: 'B' });
+    await c.flush();
+    const first = c.getSnapshot().noticeId;
+    expect(c.getSnapshot().notice).toMatch(/"Same" was changed on the server/);
+    c.clearNotice(first);
+    expect(c.getSnapshot().notice).toMatch(/"Same" was changed on the server/);
+    expect(c.getSnapshot().noticeId).not.toBe(first);
+  });
+
+  it('I3/I4: clearNotice with a stale id clears nothing', async () => {
+    const c = new TaskListController(new MemoryTodoStore(LIST_URL), LIST_URL, { readOnly: true });
+    c.dispatch({ type: 'addAtEnd' });
+    const id = c.getSnapshot().noticeId!;
+    c.clearNotice(id + 100);
+    expect(c.getSnapshot().notice).toBe('This list is read-only.');
+    c.clearNotice(id);
+    expect(c.getSnapshot().notice).toBeUndefined();
+  });
+
+  it('M1: a write that turns from 503 into a refusal drops the superseded generic error', async () => {
+    const { store, c } = await setup(t('m'));
+    store.failWhen = (call) => call === 'PUT m.ics' && new HttpError('x', 503);
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    await c.flush();
+    expect(c.getSnapshot().error).toMatch(/HTTP 503/);
+    store.failWhen = refusedPut('m');
+    await c.sync();
+    expect(c.getSnapshot().error).toBeUndefined();
+    expect(c.getSnapshot().refused.map((r) => r.uid)).toEqual(['m']);
+  });
+
+  it('M1: another task\'s generic error stays', async () => {
+    const { store, c } = await setup(t('m'), t('n', { parentUid: 'm' }));
+    store.failWhen = (call) => call === 'PUT m.ics' ? new HttpError('x', 415) : call === 'PUT n.ics' && new HttpError('x', 503);
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    c.dispatch({ type: 'rename', uid: 'n', title: 'Nuts' });
+    await c.flush();
+    expect(c.getSnapshot().error).toMatch(/HTTP 503/);
+    expect(c.getSnapshot().refused.map((r) => r.uid)).toEqual(['m']);
+  });
+
+  it('M2: `waiting` counts pending work that only the user can move on', async () => {
+    const { store, c } = await setup(t('m'), t('n'));
+    store.failWhen = (call) => call === 'PUT-new new' && new HttpError('x', 403);
+    c.dispatch({ type: 'setTasks', tasks: {
+      ...c.getSnapshot().ui.tasks,
+      new: t('new', { title: 'New' }),
+      kid: t('kid', { title: 'Kid', parentUid: 'new' }),
+    } });
+    await c.flush();
+    expect(c.getSnapshot()).toMatchObject({ pending: 2, waiting: 2 });
+    store.failWhen = (call) => call === 'PUT m.ics' && new HttpError('x', 503);
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    await c.flush();
+    expect(c.getSnapshot()).toMatchObject({ pending: 3, waiting: 2 });
+  });
+});

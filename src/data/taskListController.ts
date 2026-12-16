@@ -60,6 +60,8 @@ export interface ControllerSnapshot {
   pending: number;
   /** Oldest unseen one-off message (conflict, refused action); `clearNotice` shows the next one. */
   notice?: string;
+  /** Identity of `notice`: pass it to `clearNotice` so only that event is acknowledged. */
+  noticeId?: number;
   /** Last refused title commit, available even if its editor was unmounted. */
   refusedEdit?: Extract<Action, { title: string }>;
   /**
@@ -69,6 +71,8 @@ export interface ControllerSnapshot {
   error?: string;
   /** Writes the server refused (permanent 4xx). The edits are kept until `sync` or `revert`. */
   refused: readonly RefusedWrite[];
+  /** Part of `pending` that is not sent until the user acts (refused writes and what waits on them). */
+  waiting: number;
   readOnly: boolean;
   /** A move between lists holds this list: edits are refused until it ends. */
   reserved: boolean;
@@ -139,13 +143,21 @@ export class TaskListController {
   private readonly dirty = new Set<string>();
   /** Failed writes by uid (display text). Kept until the write succeeds or is given up. */
   private readonly failures = new Map<string, string>();
-  /** Refused writes: not sent again until `sync`, a new edit or `revert`. */
+  /** Refused writes, shown until their uid's outcome changes (written, failed otherwise, reverted). */
   private readonly refusals = new Set<string>();
-  private readonly notices: string[] = [];
+  /** Refused writes the user asked to send again (`sync` or a new edit); cleared when attempted. */
+  private readonly retryable = new Set<string>();
+  /** Bumped on every local change and every write attempt of a uid: a Revert is bound to it. */
+  private readonly epochs = new Map<string, number>();
+  /** Errors thrown by a refused PUT/DELETE (classified where the mutation is sent). */
+  private readonly refusalErrors = new WeakSet<object>();
+  private readonly notices: { id: number; message: string }[] = [];
+  private noticeSeq = 0;
   /** Failures the user dismissed: hidden while they repeat unchanged. */
   private readonly dismissed = new Set<string>();
   private readError: string | undefined;
-  private writeError: string | undefined;
+  /** The generic write banner and the uid whose failure it describes. */
+  private writeError: { uid: string; message: string } | undefined;
   private readonly acknowledged = new Map<string, Pick<ServerEntry, 'url' | 'task'>>();
   private readonly uncertain = new Map<string, Task[]>();
   private readonly filenames = new Map<string, string>();
@@ -179,6 +191,7 @@ export class TaskListController {
       reserved: false,
       loadedOnce: false,
       refused: [],
+      waiting: 0,
     };
   }
 
@@ -194,7 +207,8 @@ export class TaskListController {
   private set(patch: Partial<ControllerSnapshot>) {
     const writing = this.writing !== undefined && !this.discardedWrite && !this.dirty.has(this.writing);
     const refused = this.refusedList();
-    this.snapshot = { ...this.snapshot, ...patch, refused, pending: this.dirty.size + Number(writing) };
+    const waiting = [...this.dirty].filter((uid) => this.waitsForUser(uid)).length;
+    this.snapshot = { ...this.snapshot, ...patch, refused, waiting, pending: this.dirty.size + Number(writing) };
     for (const l of this.listeners) l();
   }
 
@@ -210,24 +224,74 @@ export class TaskListController {
     return same ? previous : next;
   }
 
-  /** The `error` patch: a read failure wins over a write failure. */
-  private errorState(): Pick<ControllerSnapshot, 'error'> {
-    return { error: this.readError ?? this.writeError };
+  /** A refused write the user hasn't asked to send again: it is skipped by the worker. */
+  private held(uid: string): boolean {
+    return this.refusals.has(uid) && !this.retryable.has(uid);
   }
 
-  /** Queues a one-off message (once while it is unseen); returns the `notice` patch. */
-  private noticeState(message?: string): Pick<ControllerSnapshot, 'notice'> {
-    if (message !== undefined && !this.notices.includes(message)) this.notices.push(message);
-    return { notice: this.notices[0] };
+  /** Not sendable until the user acts: a held refusal, or under a held refused create. */
+  private waitsForUser(uid: string): boolean {
+    return this.held(uid) || this.underHeldCreate(uid, (p) => this.held(p));
+  }
+
+  /** An ancestor matching `held` has no server copy yet (subtasks would point at a missing parent). */
+  private underHeldCreate(uid: string, held: (uid: string) => boolean): boolean {
+    const tasks = this.snapshot.ui.tasks;
+    if (!tasks[uid]) return false;
+    for (let p = effectiveParent(tasks, tasks[uid]); p; p = effectiveParent(tasks, tasks[p])) {
+      if (held(p) && !this.server.has(p)) return true;
+    }
+    return false;
+  }
+
+  private epochOf(uid: string): number {
+    return this.epochs.get(uid) ?? 0;
+  }
+
+  private bump(uid: string) {
+    this.epochs.set(uid, this.epochOf(uid) + 1);
+  }
+
+  /** A local change of the task: it is sent again, and a pending Revert of it is void. */
+  private touch(uid: string) {
+    this.dirty.add(uid);
+    this.bump(uid);
+    if (this.refusals.has(uid)) this.retryable.add(uid);
+  }
+
+  /** Marks an error thrown by a PUT/DELETE as a refusal when it is a permanent 4xx. */
+  private classifyMutation(err: unknown) {
+    if (isRefusal(err) && typeof err === 'object' && err) this.refusalErrors.add(err);
+  }
+
+  /** The `error` patch: a read failure wins over a write failure. */
+  private errorState(): Pick<ControllerSnapshot, 'error'> {
+    return { error: this.readError ?? this.writeError?.message };
+  }
+
+  /**
+   * Queues a one-off message; returns the `notice` patch. Each conflict is its own event; a
+   * repeated refusal (`once`) is queued once while it is unseen.
+   */
+  private noticeState(message?: string, once = false): Pick<ControllerSnapshot, 'notice' | 'noticeId'> {
+    if (message !== undefined && !(once && this.notices.some((n) => n.message === message))) {
+      this.notices.push({ id: ++this.noticeSeq, message });
+    }
+    return { notice: this.notices[0]?.message, noticeId: this.notices[0]?.id };
+  }
+
+  /** The uid's failure state changed: a generic banner describing its old failure is superseded. */
+  private supersede(uid: string) {
+    if (this.writeError?.uid === uid) this.writeError = undefined;
   }
 
   /** A write of this uid is no longer failing (written, given up or released). */
   private forgetFailure(uid: string) {
     this.refusals.delete(uid);
+    this.retryable.delete(uid);
     this.dismissed.delete(uid);
-    if (!this.failures.delete(uid)) return;
-    const transient = [...this.failures.keys()].some((key) => !this.refusals.has(key));
-    if (!transient) this.writeError = undefined;
+    this.failures.delete(uid);
+    this.supersede(uid);
   }
 
   private log(message: string) {
@@ -238,9 +302,13 @@ export class TaskListController {
     if (edit === this.snapshot.refusedEdit) this.set({ refusedEdit: undefined });
   }
 
-  /** The shown notice was seen: the next queued one (if any) becomes `notice`. */
-  clearNotice() {
-    this.notices.shift();
+  /**
+   * The notice with this id (default: the current one) was seen; the next queued one becomes
+   * `notice`. An id that is no longer queued clears nothing.
+   */
+  clearNotice(id = this.notices[0]?.id) {
+    const index = this.notices.findIndex((n) => n.id === id);
+    if (index >= 0) this.notices.splice(index, 1);
     this.set(this.noticeState());
   }
 
@@ -257,7 +325,8 @@ export class TaskListController {
    * Rejects when the read fails (like `refresh`).
    */
   async sync(): Promise<boolean> {
-    this.refusals.clear();
+    // Refusals stay shown until the worker actually reaches them.
+    for (const uid of this.refusals) this.retryable.add(uid);
     this.dismissed.clear(); // asked for: show the outcome
     this.set({});
     await this.flush();
@@ -269,24 +338,30 @@ export class TaskListController {
    * subtasks move up to its parent). Rejects, keeping the edit, when the server copy can't be read.
    */
   async revert(uid: string): Promise<void> {
-    if (!this.refusals.has(uid)) return;
+    if (!this.refusals.has(uid) || this.writing === uid) return;
+    // Bound to the refused revision: a later edit or write attempt of the uid voids it.
+    const epoch = this.epochOf(uid);
+    const current = () => this.refusals.has(uid) && this.epochOf(uid) === epoch && this.writing !== uid;
     const srv = this.server.get(uid);
     if (srv) {
       let fresh: TodoObject | null;
       try {
         fresh = await runInSession(this.options.session, () => this.store.getTodo(srv.url));
       } catch (err) {
-        this.writeError = errorText(err);
+        if (!current()) return;
+        this.writeError = { uid, message: errorText(err) };
         this.set(this.errorState());
         this.options.onError?.(err);
         throw err;
       }
-      if (!this.refusals.has(uid) || this.writing === uid) return;
+      if (!current()) return;
+      this.bump(uid);
       this.forgetFailure(uid);
       this.takeServer(uid, fresh);
       this.set(this.errorState());
       return;
     }
+    this.bump(uid);
     this.forgetFailure(uid);
     this.dirty.delete(uid);
     const tasks: Record<string, Task> = { ...this.snapshot.ui.tasks };
@@ -303,7 +378,7 @@ export class TaskListController {
     const prev = this.snapshot.ui;
     const next = reducer(prev, { type: 'setTasks', tasks });
     for (const key of new Set([...Object.keys(prev.tasks), ...Object.keys(next.tasks)])) {
-      if (prev.tasks[key] !== next.tasks[key] && key in next.tasks) this.dirty.add(key);
+      if (prev.tasks[key] !== next.tasks[key] && key in next.tasks) this.touch(key);
     }
     this.set({ ui: next, ...this.errorState() });
     if (this.dirty.size > 0) void this.flush();
@@ -339,6 +414,7 @@ export class TaskListController {
     this.dirty.clear();
     this.failures.clear();
     this.refusals.clear();
+    this.retryable.clear();
     this.dismissed.clear();
     this.writeError = undefined;
     this.acknowledged.clear();
@@ -349,7 +425,7 @@ export class TaskListController {
       readOnly: true,
       ui: { ...this.snapshot.ui, tasks, editingUid: undefined, draftUid: undefined },
       ...this.errorState(),
-      ...(pending ? this.noticeState('This list is now read-only. Pending changes were discarded.') : {}),
+      ...(pending ? this.noticeState('This list is now read-only. Pending changes were discarded.', true) : {}),
     });
   }
 
@@ -441,7 +517,7 @@ export class TaskListController {
     const tasks = this.snapshot.ui.tasks;
     if (!tasks[uid] || this.readOnly) return undefined;
     const placed = reparent(tasks, uid, undefined, Number.MAX_SAFE_INTEGER);
-    for (const key in placed) if (placed[key] !== tasks[key]) this.dirty.add(key);
+    for (const key in placed) if (placed[key] !== tasks[key]) this.touch(key);
     this.set({ ui: reducer(this.snapshot.ui, { type: 'setTasks', tasks: placed }) });
     void this.flush();
     return { sortOrder: placed[uid].sortOrder };
@@ -534,7 +610,7 @@ export class TaskListController {
     const mutation = !['toggleCollapsed', 'setShowCompleted', 'stopEditing', 'load'].includes(action.type);
     if (missing || (refused && mutation)) {
       this.set({
-        ...this.noticeState(refused ?? 'This task is no longer in this list. Your change was not saved.'),
+        ...this.noticeState(refused ?? 'This task is no longer in this list. Your change was not saved.', true),
         ...('title' in action ? { refusedEdit: action } : {}),
       });
       return false;
@@ -543,10 +619,7 @@ export class TaskListController {
     const next = reducer(prev, action);
     if (next.tasks !== prev.tasks && action.type !== 'load') {
       for (const uid of new Set([...Object.keys(prev.tasks), ...Object.keys(next.tasks)])) {
-        if (prev.tasks[uid] !== next.tasks[uid]) {
-          this.dirty.add(uid);
-          this.refusals.delete(uid); // a new edit is worth another attempt
-        }
+        if (prev.tasks[uid] !== next.tasks[uid]) this.touch(uid); // a new edit is worth another attempt
       }
     }
     if ('title' in action && action.uid === this.writing) this.editDuringWrite = action;
@@ -577,14 +650,8 @@ export class TaskListController {
     const tasks = this.snapshot.ui.tasks;
     // Creates/updates parents-first, then deletes.
     // A refused or deferred create holds back its subtasks (they would point at a missing parent).
-    const held = (uid: string) => deferred.has(uid) || this.refusals.has(uid);
-    const waits = (uid: string) => {
-      for (let p = effectiveParent(tasks, tasks[uid]); p; p = effectiveParent(tasks, tasks[p])) {
-        if (held(p) && !this.server.has(p)) return true;
-      }
-      return false;
-    };
-    const ready = [...this.dirty].filter((uid) => !held(uid) && !(tasks[uid] && waits(uid)));
+    const held = (uid: string) => deferred.has(uid) || this.held(uid);
+    const ready = [...this.dirty].filter((uid) => !held(uid) && !this.underHeldCreate(uid, held));
     const live = ready.filter((uid) => tasks[uid]);
     if (live.length > 0) {
       return live.sort((a, b) => depthOf(tasks, a) - depthOf(tasks, b))[0];
@@ -598,10 +665,15 @@ export class TaskListController {
       this.dirty.delete(uid);
       this.writing = uid;
       this.discardedWrite = false;
+      this.bump(uid); // voids a pending Revert
+      const retrying = this.retryable.delete(uid);
       this.set({});
       try {
         await runInSession(this.options.session, () => this.reconcile(uid));
-        if (this.readOnly && this.dirty.has(uid)) return;
+        if (this.readOnly && this.dirty.has(uid)) {
+          if (retrying) this.retryable.add(uid); // never attempted
+          return;
+        }
         this.uncertain.delete(uid);
         this.filenames.delete(uid);
         if (!this.dirty.has(uid)) this.forgetFailure(uid);
@@ -611,14 +683,18 @@ export class TaskListController {
         this.dirty.add(uid); // retry with the next flush (refresh, next edit)
         this.log(`write failed: ${errorCategory(err)}`);
         this.options.onError?.(err);
-        if (isRefusal(err)) {
+        if (typeof err === 'object' && err && this.refusalErrors.has(err)) {
           const local = this.snapshot.ui.tasks[uid];
           const title = local?.title || this.server.get(uid)?.task.title || 'A task';
           this.failures.set(uid, `Couldn't ${local ? 'save' : 'delete'} "${title}": the server refused it.`);
           this.refusals.add(uid);
-          this.set({});
+          this.supersede(uid);
+          this.set(this.errorState());
           continue;
         }
+        // Any other failure replaces a refusal of this uid (its outcome changed).
+        this.refusals.delete(uid);
+        this.retryable.delete(uid);
         const createConflict = err instanceof PreconditionFailedError && !this.server.has(uid);
         const error = createConflict ? 'Could not save this task. Try again.' : errorText(err);
         // A failure the user dismissed stays hidden while it repeats; a new one is shown.
@@ -626,7 +702,7 @@ export class TaskListController {
         this.failures.set(uid, error);
         if (!hidden) {
           this.dismissed.delete(uid);
-          this.writeError = error;
+          this.writeError = { uid, message: error };
         }
         this.set(this.errorState());
         if (createConflict) {
@@ -681,7 +757,10 @@ export class TaskListController {
         this.server.delete(uid);
         this.markWritten(uid);
       } catch (err) {
-        if (!(err instanceof PreconditionFailedError)) throw err;
+        if (!(err instanceof PreconditionFailedError)) {
+          this.classifyMutation(err);
+          throw err;
+        }
         const fresh = await this.store.getTodo(srv.url);
         if (!this.discardedWrite) this.applyConflict(uid, fresh);
       }
@@ -707,6 +786,7 @@ export class TaskListController {
       if (err instanceof PreconditionFailedError && (retry || !srv)) {
         return this.checkWrite(uid, err.url, !srv, retry, vacancyRetries);
       }
+      this.classifyMutation(err);
       if (!this.discardedWrite && errorCategory(err) === 'offline') {
         const candidates = this.uncertain.get(uid) ?? [];
         candidates.push(parseTodo(ics)!.task);
