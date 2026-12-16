@@ -1,4 +1,4 @@
-import { errorCategory } from '../errorText';
+import { errorCategory, errorText } from '../errorText';
 import { runInSession } from '../session';
 import { HttpError } from '../errors';
 import { normalizeColor } from './dates';
@@ -200,6 +200,16 @@ function errorMessage(err: unknown): string {
 export class DeckBoardController {
   // Object identity distinguishes edits even when the user retypes the same text.
   private readonly commentDrafts = new Map<number, { text: string; sending: boolean }>();
+
+  private readonly commentClears = new Set<(id: number, submitted: string) => void>();
+
+  onCommentClear(cardId: number, clear: (submitted: string) => void) {
+    const listener = (id: number, submitted: string) => {
+      if (this.resolveId(cardId) === id) clear(submitted);
+    };
+    this.commentClears.add(listener);
+    return () => { this.commentClears.delete(listener); };
+  }
 
   commentDraft(id: number) {
     return this.commentDrafts.get(this.resolveId(id))?.text ?? '';
@@ -760,14 +770,18 @@ export class DeckBoardController {
     try {
       await this.api.createComment(ref, message);
     } catch (error) {
-      if (errorCategory(error) !== 'offline') throw error;
-      // Keep the original baseline alive. Only verification can resume after an ambiguous POST.
-      const after = await runInSession(this.api.session, () => this.api.listComments(ref))
-        .catch(() => { throw new Error('This comment may already be posted'); });
-      if (after.some(c => c.isOwn === true && c.message === message && !before.has(c.id))) {
-        throw new Error('This comment may already be posted');
+      const category = errorCategory(error);
+      if (category === 'auth') throw error;
+      const warning = `This comment may already be posted. ${errorText(error)}`;
+      if (category === 'offline') {
+        // Only verification can resume after an ambiguous POST. Even an empty
+        // read can race a late commit, so it cannot rule out a duplicate.
+        const after = await runInSession(this.api.session, () => this.api.listComments(ref)).catch(() => []);
+        if (after.some(c => c.isOwn === true && c.message === message && !before.has(c.id))) {
+          throw new Error(`${warning} A matching comment appeared.`);
+        }
       }
-      throw error;
+      throw new Error(warning);
     }
   }
 
@@ -789,7 +803,10 @@ export class DeckBoardController {
     } finally {
       const id = this.resolveId(cardId);
       const current = this.commentDrafts.get(id);
-      if (!current?.text || (confirmed && current === submitted && current.text.trim() === change.message)) {
+      if (confirmed && current === submitted && current.text.trim() === change.message) {
+        this.commentDrafts.delete(id);
+        for (const clear of this.commentClears) clear(id, submitted.text);
+      } else if (!current?.text) {
         this.commentDrafts.delete(id);
       } else {
         this.commentDrafts.set(id, { text: current.text, sending: false });

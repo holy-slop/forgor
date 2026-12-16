@@ -145,7 +145,7 @@ test('a removed comment leaves selectable draft text and unlocks other edits', a
   const root = createRoot();
   const show = (ids: number[]) => act(async () => root.render(<Comments discussion={{
     comments: ids.map(id => ({ id, message: 'old', isOwn: true, authorId: 'a', authorDisplayName: 'A', created: '' })),
-    busy: false, failed: false, send: jest.fn(), reload: jest.fn(),
+    busy: false, failed: false, onClear: jest.fn(), send: jest.fn(), reload: jest.fn(),
   }} />));
   await show([1, 2]);
   await press('edit-comment-1');
@@ -162,7 +162,7 @@ test('Send releases composer focus before the discussion refreshes', async () =>
   const root = createRoot();
   const send = jest.fn(async () => true);
   await act(async () => root.render(<CommentField initial="hello" discussion={{
-    comments: [], busy: false, failed: false, reload: jest.fn(), send,
+    comments: [], busy: false, failed: false, onClear: jest.fn(), reload: jest.fn(), send,
   }} />));
   await press('send-comment');
   expect(mockBlur).toHaveBeenCalledTimes(1);
@@ -196,9 +196,51 @@ test.each([false, true])('reopening inherits pending Send and syncs completion (
     server.release();
     await controller.flush();
   });
-  expect(field.text.value).toBe(edited ? 'next' : '');
+  expect(mockField.mock.calls.at(-1)![0].text.value).toBe(edited ? 'next' : '');
   expect(mockActions.has('send-comment')).toBe(edited);
   expect(await controller.listComments(id)).toHaveLength(1);
+  await act(async () => root.unmount());
+});
+
+test.each(['next', 'hello', ''])('completion respects delayed native edits with retained text "%s"', async retained => {
+  const { root, controller, server, id } = await setup();
+  controller.setCommentDraft(id, 'hello');
+  function Composer() {
+    const discussion = useDiscussion(controller, id, jest.fn());
+    return <CommentField initial={controller.commentDraft(id)} discussion={discussion}
+      onDraft={value => controller.setCommentDraft(id, value)} />;
+  }
+  server.hold({ method: 'POST' });
+  await act(async () => root.render(<Composer />));
+  await press('send-comment');
+  const field = mockField.mock.calls.at(-1)![0];
+  let native = 'hello';
+  const writes: (() => void)[] = [];
+  Object.defineProperty(field.text, 'value', {
+    get: () => native,
+    set: (value: string) => writes.push(() => { native = value; }),
+  });
+  if (retained === 'next') {
+    native = retained;
+    await act(async () => field.onTextChange(native));
+  }
+  // With no pending edit, type into the cleared composer before any JS writes land.
+  if (retained) native = 'next!';
+  await act(async () => {
+    server.release();
+    await controller.flush();
+  });
+  const active = mockField.mock.calls.at(-1)![0];
+  if (!retained) {
+    expect(active.text.value).toBe('');
+    active.text.value = 'next!';
+  }
+  await act(async () => active.onTextChange('next!'));
+  writes.forEach(apply => apply());
+  expect(active.text.value).toBe('next!');
+  expect(controller.commentDraft(id)).toBe('next!');
+  await press('send-comment');
+  expect((await controller.listComments(id)).map(c => c.message)).toContain('next!');
   await act(async () => root.unmount());
 });
 
@@ -232,7 +274,7 @@ test('a rejected comment write keeps the draft and allows retry', async () => {
   const { root, controller, id } = await setup();
   controller.setCommentDraft(id, 'hello');
   const notify = jest.fn();
-  const write = jest.spyOn(controller, 'writeComment').mockRejectedValueOnce(new Error('unavailable'));
+  const write = jest.spyOn(controller, 'writeComment').mockRejectedValueOnce(new Response(null, { status: 503 }));
   function Composer() {
     const discussion = useDiscussion(controller, id, notify);
     return <CommentField initial={controller.commentDraft(id)} discussion={discussion} />;
@@ -240,6 +282,7 @@ test('a rejected comment write keeps the draft and allows retry', async () => {
   await act(async () => root.render(<Composer />));
   await press('send-comment');
   expect(notify).toHaveBeenCalledTimes(1);
+  expect(notify).toHaveBeenCalledWith(expect.stringMatching(/may already be posted.*503/));
   expect(mockField.mock.calls.at(-1)![0].text.value).toBe('hello');
   await press('send-comment');
   expect(write).toHaveBeenCalledTimes(2);

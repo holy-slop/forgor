@@ -2,18 +2,20 @@ import { Button, ContextMenu, HStack, ProgressView, Spacer, Text, TextField, typ
 import {
   accessibilityLabel, buttonStyle, disabled, font, padding, textFieldStyle, textInputAutocapitalization, textSelection,
 } from '@expo/ui/swift-ui/modifiers';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
+import { errorText } from '../../data/errorText';
 import type { CommentChange, DeckBoardController, DeckComment } from '../../data/deck';
 import { rowChrome, secondaryText } from '../../ui/theme';
 import { commentAge } from './details';
-import { replaceText } from './nativeText';
 
 export function useDiscussion(controller: DeckBoardController, id: number, notify: (message: string) => void) {
   const [comments, setComments] = useState<DeckComment[]>();
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const sending = useSyncExternalStore(controller.subscribe, () => controller.sendingComment(id));
+  const onClear = useCallback((clear: (submitted: string) => void) =>
+    controller.onCommentClear(id, clear), [controller, id]);
   const writing = useRef(false);
   const request = useRef(0);
 
@@ -40,34 +42,48 @@ export function useDiscussion(controller: DeckBoardController, id: number, notif
       const saved = await controller.writeComment(id, change);
       await reload();
       return saved;
-    } catch {
-      notify('Could not confirm the comment change. Refresh and try again.');
+    } catch (error) {
+      notify(change.kind === 'add' ? `This comment may already be posted. ${errorText(error)}`
+        : 'Could not confirm the comment change. Refresh and try again.');
       return false;
     } finally {
       writing.current = false;
       setBusy(false);
     }
   }
-  return { comments, failed, reload, busy: busy || sending, send };
+  return { comments, failed, reload, busy: busy || sending, send, onClear };
 }
 
 type Discussion = ReturnType<typeof useDiscussion>;
 
-export function CommentField({ discussion, editing, close, initial = '', onDraft }: {
+type FieldProps = {
   discussion: Discussion; editing?: DeckComment; close?: () => void; initial?: string; onDraft?: (value: string) => void;
-}) {
+};
+
+export function CommentField(props: FieldProps) {
+  const [revision, setRevision] = useState(0);
+  return <NativeCommentField key={revision} {...props} initial={revision ? '' : props.initial}
+    clear={() => setRevision(previous => previous + 1)} />;
+}
+
+function NativeCommentField({ discussion, editing, close, initial = '', onDraft, clear }: FieldProps & { clear: () => void }) {
   const field = useRef<TextFieldRef>(null);
   const text = useNativeState(editing?.message ?? initial);
   const [empty, setEmpty] = useState(!editing && !initial.trim());
-  // A different mount may have submitted the retained draft.
-  const [previousDraft, setPreviousDraft] = useState(initial);
-  if (!editing && previousDraft !== initial) {
-    setPreviousDraft(initial);
-    setEmpty(!initial.trim());
-  }
-  useEffect(() => {
-    if (!editing) replaceText(text, initial);
-  }, [editing, initial, text]);
+  const { onClear } = discussion;
+  useLayoutEffect(() => {
+    if (editing) return;
+    return onClear(submitted => {
+      // A native edit can precede its JS event. Never enqueue an asynchronous
+      // write into the live field, even when it still matches at this instant.
+      const live = text.value;
+      if (live === submitted) clear();
+      else {
+        setEmpty(!live.trim());
+        onDraft?.(live);
+      }
+    });
+  }, [clear, editing, onClear, onDraft, text]);
 
   async function submit() {
     if (discussion.busy) return;

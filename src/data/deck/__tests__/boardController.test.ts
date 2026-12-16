@@ -590,6 +590,8 @@ describe('card discussion', () => {
     const temp = ctl.createCard(todo, 'new');
     ctl.setCommentDraft(temp, 'one');
     const add = { kind: 'add', message: 'one' } as const;
+    const clear = jest.fn();
+    ctl.onCommentClear(temp, clear);
     const sent = ctl.writeComment(temp, add);
     await posting;
     const reopened = ctl.resolveId(temp);
@@ -607,6 +609,7 @@ describe('card discussion', () => {
     expect(await sent).toBe(true);
     expect(ctl.sendingComment(temp)).toBe(false);
     expect(ctl.commentDraft(temp)).toBe(next ?? '');
+    expect(clear.mock.calls).toEqual(next === undefined ? [['one']] : []);
     expect(await ctl.listComments(reopened)).toHaveLength(1);
   });
 
@@ -739,7 +742,7 @@ it('keeps the draft without a second POST when author lookup fails', async () =>
   const add = { kind: 'add', message: 'once' } as const;
   expect(await ctl.writeComment(a, add)).toBe(false);
   expect(spy).toHaveBeenCalledTimes(1);
-  expect(ctl.getSnapshot().notice).not.toContain('This comment may already be posted');
+  expect(ctl.getSnapshot().notice).toContain('This comment may already be posted');
 });
 
 it('does not match another device’s comment after a rejected POST', async () => {
@@ -781,11 +784,33 @@ it('drops only the failed edit and moves the card before deleting its source col
   expect(ctl.getSnapshot().stacks.map(stack => stack.id)).toEqual([doing]);
 });
 
+it('warns and keeps the draft when the server commits before a 502', async () => {
+  const { ctl, deck, a } = await setup();
+  const post = deck.createComment.bind(deck);
+  const spy = jest.spyOn(deck, 'createComment').mockImplementationOnce(async (ref, message) => {
+    await post(ref, message);
+    throw new HttpError('Bad gateway', 502);
+  });
+  ctl.setCommentDraft(a, 'once');
+  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(false);
+  expect(await ctl.listComments(a)).toHaveLength(1);
+  expect(spy).toHaveBeenCalledTimes(1);
+  expect(ctl.commentDraft(a)).toBe('once');
+  expect(ctl.getSnapshot().notice).toContain('may already be posted');
+  expect(ctl.getSnapshot().notice).toContain('502');
+});
+
 it('never resends automatically when a late commit follows empty verification', async () => {
   const { ctl, deck, server, a } = await setup();
-  const post = jest.spyOn(deck, 'createComment').mockRejectedValueOnce(new OfflineError());
+  const reads = jest.spyOn(deck, 'listComments');
+  const post = jest.spyOn(deck, 'createComment').mockRejectedValueOnce(Object.assign(new Error(), { name: 'TimeoutError' }));
   const add = { kind: 'add', message: 'once' } as const;
+  ctl.setCommentDraft(a, add.message);
   expect(await ctl.writeComment(a, add)).toBe(false);
+  expect(ctl.commentDraft(a)).toBe(add.message);
+  expect(ctl.getSnapshot().notice).toContain('may already be posted');
+  expect(ctl.getSnapshot().notice).toContain('Could not reach');
+  expect(reads).toHaveBeenCalledTimes(2);
   server.addComment(a, { message: add.message });
   await ctl.flush();
   expect(await ctl.listComments(a)).toHaveLength(1);
