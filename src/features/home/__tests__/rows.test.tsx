@@ -1,8 +1,11 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { accessibilityAddTraits, accessibilityHint, accessibilityLabel, contentShape, shapes } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityAddTraits, accessibilityHint, accessibilityLabel, contentShape, frame, lineLimit, minimumScaleFactor, shapes } from '@expo/ui/swift-ui/modifiers';
 import { HomeScreen } from '../HomeScreen';
 
+let mockFontScale = 1;
+afterEach(() => { mockFontScale = 1; });
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({ default: () => ({ fontScale: mockFontScale }) }));
 jest.mock('@expo/ui/swift-ui', () => {
   const wrapper = ({ children }: any) => children;
   return new Proxy({
@@ -16,8 +19,8 @@ jest.mock('@expo/ui/swift-ui', () => {
 });
 jest.mock('../useHome', () => ({
   useHome: () => ({
-    home: { rows: [{ kind: 'list', key: 'a', list: { url: 'a', displayName: 'Work' } }],
-      counts: {}, smart: [], tags: [] },
+    home: { rows: [{ kind: 'list', key: 'a', count: 2, list: { url: 'a', displayName: 'Work' } }],
+      counts: {}, smart: [{ id: 's', name: 'LongCustomSmartListName', count: 3 }], tags: [] },
     snapshot: { listErrors: {}, blockedLists: [] }, setError: jest.fn(), calendars: [{ url: 'a', displayName: 'Work' }],
   }),
 }));
@@ -110,5 +113,37 @@ test('new Smart List focuses the name, labels days and toggles full-width tag an
     await act(async () => row().onPress());
     expect(symbol()).toBe('circle');
   }
+  await act(async () => root.unmount());
+});
+
+test.each([1, 1.353, 1.786, 2.643])('Home edit layout at font scale %s', async scale => {
+  mockFontScale = scale;
+  const root = createRoot();
+  const navigate = jest.fn();
+  const get = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
+  await act(async () => root.render(<HomeScreen services={{} as any} boards={[]} setBoards={jest.fn()}
+    navigate={navigate} active signOutLabel="Leave" onSignOut={jest.fn()} />));
+  const checkLayout = (constrained: boolean) => {
+    for (const id of ['list-0', 'custom-0']) {
+      const stack = get(id).children.props;
+      const [, title, spacer] = stack.children;
+      expect(stack.spacing).toBe(constrained ? 8 : 12);
+      expect(title.props.modifiers ?? []).toEqual(constrained ? [
+        lineLimit(1), minimumScaleFactor(0.5), frame({ maxWidth: Infinity, alignment: 'leading' }),
+      ] : []);
+      expect(spacer?.type).toBe(constrained ? undefined : 'Spacer');
+    }
+  };
+  checkLayout(false);
+  await act(async () => get('home-edit').onPress());
+  checkLayout(scale >= 1.786);
+  const info = get('list-0').children.props.children.at(-1).props;
+  expect(info.systemName).toBe('info.circle');
+  if (scale <= 1.353) expect(info.size).toBe(18);
+  const custom = get('custom-0');
+  expect(custom.children.props.children.at(-1).props.systemName).toBe('chevron.right');
+  expect(custom.modifiers).not.toContainEqual(accessibilityHint('Edit LongCustomSmartListName'));
+  await act(async () => custom.onPress());
+  expect(navigate).toHaveBeenCalledWith('custom:s');
   await act(async () => root.unmount());
 });

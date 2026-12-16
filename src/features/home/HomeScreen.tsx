@@ -12,7 +12,7 @@ import { SmartEditor } from '../smart/SmartEditor';
 import { SearchResults, useResultDelete } from '../smart/Results';
 import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
 import { useState } from 'react';
-import { PlatformColor } from 'react-native';
+import { PlatformColor, useWindowDimensions } from 'react-native';
 
 import type { DeckBoard } from '../../data/deck';
 import { EmptyState, ErrorBanner, LoadingState, OfflineBanner } from '../../ui/components/States';
@@ -77,30 +77,34 @@ function Heading({ children }: { children: string }) {
   return <Text modifiers={[font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle('primary')]}>{children}</Text>;
 }
 
-function Row({ title, icon, color, count, id, action, indent, expanded, edit, inactive }: {
+function Row({ title, icon, color, count, id, action, indent, expanded, edit: opensEditor, editing, accessibilitySize, inactive }: {
   title: string; icon: string; color?: string; count?: number; id: string; action: () => void;
   indent?: boolean; expanded?: boolean; edit?: boolean; inactive?: boolean;
+  editing: boolean; accessibilitySize: boolean;
 }) {
+  const constrainTitle = editing && accessibilitySize;
+  const fixedIcon = editing && !accessibilitySize;
   const hint = expanded === undefined ? '' : expanded ? 'Collapse ' : 'Expand ';
   return (
     <Button testID={id} onPress={action} modifiers={[
       ...rowChrome(0), buttonStyle('plain'), rowHitShape(), disabled(!!inactive), moveDisabled(!!inactive),
-      accessibilityElement('combine'), accessibilityLabel((edit ? '' : hint) + title),
-      ...(edit ? [accessibilityHint('Edit ' + title)] : []),
+      accessibilityElement('combine'), accessibilityLabel((opensEditor ? '' : hint) + title),
+      ...(opensEditor ? [accessibilityHint('Edit ' + title)] : []),
       accessibilityValue(count === undefined ? '' : String(count)),
     ]}>
-      <HStack spacing={edit ? 8 : 12} modifiers={[
+      <HStack spacing={constrainTitle ? 8 : 12} modifiers={[
         padding({ top: 10, bottom: 10, leading: indent ? 26 : 0 }), frame({ maxWidth: Infinity, alignment: 'leading' }),
         rowHitShape(),
       ]}>
         <Badge icon={icon} color={color} />
-        <Text modifiers={edit ? [
+        <Text modifiers={constrainTitle ? [
           lineLimit(1), minimumScaleFactor(0.5), frame({ maxWidth: Infinity, alignment: 'leading' }),
         ] : []}>{title}</Text>
-        {!edit ? <Spacer /> : null}
+        {!constrainTitle ? <Spacer /> : null}
         {count !== undefined ? <Text modifiers={[secondaryText]}>{String(count)}</Text> : null}
-        <Image systemName={edit ? 'info.circle' : expanded ? 'chevron.down' : 'chevron.right'}
-          modifiers={[secondaryText, font({ textStyle: edit ? 'body' : 'footnote' })]} />
+        <Image systemName={opensEditor ? 'info.circle' : expanded ? 'chevron.down' : 'chevron.right'}
+          size={fixedIcon ? (opensEditor ? 18 : 13) : undefined}
+          modifiers={fixedIcon ? [secondaryText] : [secondaryText, font({ textStyle: opensEditor ? 'body' : 'footnote' })]} />
       </HStack>
     </Button>
   );
@@ -117,6 +121,9 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
 }) {
   const { home, snapshot, calendars, busy, blocked, pendingUrl, error, setError, refresh, save, remove, move } = useHome(services, setBoards, active);
   const [editing, setEditing] = useState(false);
+  // RN iOS font scales jump from 1.353 (XXXL) to 1.786 (Accessibility Medium).
+  const { fontScale } = useWindowDimensions();
+  const rowLayout = { editing, accessibilitySize: fontScale >= 1.786 };
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [editor, setEditor] = useState<Editor>();
   const [deletion, setDeletion] = useState<Editor>();
@@ -200,7 +207,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
                     const title = row.kind === 'group' ? row.group.name : row.list.displayName;
                     const id = (group ? 'group-' : 'list-') + i;
                     const content = (
-                      <Row key={row.key} id={id} title={title} count={row.count} edit={editing}
+                      <Row {...rowLayout} key={row.key} id={id} title={title} count={row.count} edit={editing}
                         icon={group ? 'folder.fill' : list?.icon || 'list.bullet'} color={list?.color}
                         expanded={expanded} indent={row.kind === 'list' && !!row.parent}
                         inactive={editing && (blocked || list?.readOnly)}
@@ -223,7 +230,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
                   }}
                 </List.ForEach>
                 {home.smart.map((s, i) => (
-                  <Row key={s.id} id={'custom-' + i} title={s.name} icon={s.icon} color={s.color} count={s.count}
+                  <Row {...rowLayout} key={s.id} id={'custom-' + i} title={s.name} icon={s.icon} color={s.color} count={s.count}
                     action={() => navigate('custom:' + s.id)} />
                 ))}
               </Section>
@@ -232,7 +239,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
                   <EmptyState title="No boards" symbol="rectangle.stack" message="Use Add to create a board." />
                 ) : null}
                 {boards.map(b => (
-                  <Row key={b.id} id={'deck-' + b.id} title={b.title} icon="rectangle.stack.fill" color={b.color ? '#' + b.color.replace(/^#/, '') : undefined}
+                  <Row {...rowLayout} key={b.id} id={'deck-' + b.id} title={b.title} icon="rectangle.stack.fill" color={b.color ? '#' + b.color.replace(/^#/, '') : undefined}
                     edit={editing} inactive={editing && blocked}
                     action={() => editing ? open({ kind: 'Board', item: b }) : navigate('deck:' + b.id)} />
                 ))}
