@@ -18,6 +18,7 @@ export interface RawLabel {
 }
 
 export interface RawCard {
+  assignedUsers?: { participant?: { uid?: string } | string; type?: number }[] | null;
   id: number;
   title: string;
   description?: string | null;

@@ -122,16 +122,34 @@ export class DeckClient implements DeckApi {
     await this.rest('DELETE', `/boards/${boardId}/labels/${labelId}`);
   }
 
+  private readonly labelWrites = new Map<string, Promise<void>>();
+
+  private async queueLabel(card: CardRef, labelId: number, write: () => Promise<void>) {
+    const key = card.cardId + '/' + labelId;
+    const previous = this.labelWrites.get(key) ?? Promise.resolve();
+    const next = previous.then(write, write);
+    this.labelWrites.set(key, next);
+    try {
+      await next;
+    } finally {
+      if (this.labelWrites.get(key) === next) this.labelWrites.delete(key);
+    }
+  }
+
   /** No-op when the card already has the label: Deck would add it a second time (E.6). */
   async assignLabel(card: CardRef, labelId: number): Promise<void> {
-    const fresh = await this.rest<RawCard>('GET', cardPath(card));
-    if (fresh.labels?.some((l) => l.id === labelId)) return;
-    await this.rest('PUT', `${cardPath({ ...card, stackId: fresh.stackId ?? card.stackId })}/assignLabel`, { labelId });
+    return this.queueLabel(card, labelId, async () => {
+      const fresh = await this.rest<RawCard>('GET', cardPath(card));
+      if (fresh.labels?.some((l) => l.id === labelId)) return;
+      await this.rest('PUT', `${cardPath({ ...card, stackId: fresh.stackId ?? card.stackId })}/assignLabel`, { labelId });
+    });
   }
 
   /** Removes every assignment of the label (also duplicates). */
   async removeLabel(card: CardRef, labelId: number): Promise<void> {
-    await this.rest('PUT', `${cardPath(card)}/removeLabel`, { labelId });
+    return this.queueLabel(card, labelId, async () => {
+      await this.rest('PUT', `${cardPath(card)}/removeLabel`, { labelId });
+    });
   }
 
   // -- stacks ----------------------------------------------------------------------------------
@@ -165,7 +183,9 @@ export class DeckClient implements DeckApi {
   // -- cards -----------------------------------------------------------------------------------
 
   async getCard(card: CardRef): Promise<DeckCard> {
-    return mapCard(await this.rest<RawCard>('GET', cardPath(card)), { stackId: card.stackId });
+    const raw = await this.rest<RawCard>('GET', cardPath(card));
+    if (raw.id !== card.cardId || !Number.isSafeInteger(raw.stackId)) throw new Error('Invalid Deck card reference');
+    return mapCard(raw);
   }
 
   async createCard(
@@ -239,7 +259,12 @@ export class DeckClient implements DeckApi {
   /** The signed-in user's id (to mark own comments); undefined when it cannot be read. */
   private currentUserId(): Promise<string | undefined> {
     this.userId ??= this.send({ api: 'ocs', method: 'GET', path: '/cloud/user' }).then(
-      (data) => (data as { id?: string } | null)?.id,
+      (data) => {
+        const id = (data as { id?: unknown } | null)?.id;
+        if (typeof id === 'string' && id.trim()) return id;
+        this.userId = undefined;
+        return undefined;
+      },
       () => {
         this.userId = undefined; // try again next time
         return undefined;
@@ -282,13 +307,17 @@ export class DeckClient implements DeckApi {
    * another reason than sign-in or connectivity.
    */
   async listUpcomingCards(): Promise<UpcomingCard[]> {
-    let buckets: Record<string, RawCard[]> | null;
     try {
-      buckets = await this.ocs<Record<string, RawCard[]> | null>('GET', '/overview/upcoming');
+      return await this.listOverviewCards();
     } catch (err) {
       if (err instanceof AuthError || err instanceof OfflineError || (err instanceof Error && err.name === 'AbortError')) throw err;
       return this.listUpcomingCardsViaBoards();
     }
+  }
+
+  /** Strict overview read for the integration check. */
+  async listOverviewCards(): Promise<UpcomingCard[]> {
+    const buckets = await this.ocs<Record<string, RawCard[]> | null>('GET', '/overview/upcoming');
     const out: UpcomingCard[] = [];
     for (const key of ['overdue', 'today', 'tomorrow', 'nextSevenDays', 'later']) {
       for (const raw of buckets?.[key] ?? []) {
@@ -301,16 +330,25 @@ export class DeckClient implements DeckApi {
     return out;
   }
 
-  /**
-   * The N+1 fallback (A.7): every active board's stacks, open cards with a due date. Unlike the
-   * overview it cannot leave out cards assigned only to other users.
-   */
+  /** Preserve assignments until personal membership has been determined. */
   async listUpcomingCardsViaBoards(): Promise<UpcomingCard[]> {
     const boards = await this.listBoards();
     const perBoard = await Promise.all(boards.map(async (board) => {
-      const stacks = await this.listStacks(board.id);
+      const raw = await this.rest<RawStack[]>('GET', `/boards/${board.id}/stacks`);
+      const assignments = new Map(raw.flatMap(stack =>
+        (stack.cards ?? []).map(card => [card.id, card.assignedUsers] as const)));
+      const stacks = mapStacks(raw);
+      const assigned = stacks.some(s => s.cards.some(c => c.duedate && !c.done && assignments.get(c.id)?.length));
+      const uid = assigned ? await this.currentUserId() : undefined;
+      if (assigned && !uid) throw new Error('Cannot determine the current user for Deck assignments.');
       return stacks.flatMap((s) => s.cards)
         .filter((c): c is DeckCard & { duedate: string } => !!c.duedate && !c.done)
+        .filter(c => {
+          const users = assignments.get(c.id);
+          return !users?.length || users.some(({ participant, type }) =>
+            (type === undefined || type === 0) &&
+            (typeof participant === 'string' ? participant : participant?.uid) === uid);
+        })
         .map((c) => ({ ...c, boardId: board.id, boardTitle: board.title }));
     }));
     return perBoard.flat();

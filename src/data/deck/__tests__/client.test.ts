@@ -296,3 +296,31 @@ describe('listUpcomingCards', () => {
 it('MemoryDeckStore is a DeckClient over the memory server', () => {
   expect(new MemoryDeckStore()).toBeInstanceOf(DeckClient);
 });
+
+it('serializes competing label writes including intervening removals', async () => {
+  const { deck, server, boardId, todo, ref } = setup();
+  const id = server.addCard(todo, { title: 'c' });
+  const [label] = server.board(boardId)!.labels;
+  const add = () => deck.assignLabel(ref(id), label.id);
+  const remove = () => deck.removeLabel(ref(id), label.id);
+  await Promise.all([add(), add()]);
+  expect(server.card(id)!.labelIds).toEqual([label.id]);
+  await Promise.all([remove(), add(), remove()]);
+  expect(server.calls.filter(call => call.endsWith('/assignLabel'))).toHaveLength(2);
+  expect(server.card(id)!.labelIds).toEqual([]);
+});
+
+it('filters personal assignments on fallback and reports missing identity', async () => {
+  const client = (id?: string) => new DeckClient(async ({ path }) => {
+    if (path.endsWith('/upcoming')) throw new Error('unavailable');
+    if (path === '/cloud/user') return { id };
+    if (path === '/boards?details=true') return [{ id: 1, labels: [], title: 'shared' }];
+    return [{ id: 2, cards: [[], ['me'], ['me', 'other'], ['other']].map((users, i) => ({
+      ...card, id: i + 1, done: null, duedate: NOW.toISOString(),
+      assignedUsers: users.map(uid => ({ participant: { uid } })),
+    })) }];
+  });
+  expect((await client('me').listUpcomingCards()).map(c => c.id)).toEqual([1, 2, 3]);
+  await expect(client().listUpcomingCards()).rejects.toThrow(/user/i);
+  await expect(client('me').listOverviewCards()).rejects.toThrow('unavailable');
+});
