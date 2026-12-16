@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import type { TaskListController } from '../../data/taskListController';
@@ -51,7 +51,13 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
   const [fieldVersion, setFieldVersion] = useState(0);
   const removingRef = useRef<string | undefined>(undefined);
   const { reserved, ui: { draftUid, editingUid } } = controller.getSnapshot();
-  const interrupted = useRef<string | undefined>(undefined);
+  const [interrupted, setInterrupted] = useState<string>();
+  if (reserved && retiringUid) {
+    setInterrupted(retiringUid);
+    setRetiring(undefined);
+  } else if (!reserved && interrupted) {
+    setInterrupted(undefined);
+  }
 
   // A blank native read (including during detach) cannot veto a known draft title.
   const knownTitle = useMemo(() => (uid: string, value?: string) => {
@@ -70,27 +76,21 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
 
   // A reservation unmounts the fields. Retire now so only the destination
   // remounts with autofocus, and save any late outgoing text once writes resume.
-  useLayoutEffect(() => {
-    if (reserved) {
-      if (retiringUid) {
-        interrupted.current = retiringUid;
-        removingRef.current = undefined;
-        setRetiring(undefined);
+  useEffect(() => {
+    if (!reserved || !interrupted) return;
+    removingRef.current = undefined;
+    return () => {
+      const { reserved, ui } = controller.getSnapshot();
+      if (reserved || interrupted === ui.editingUid) return;
+      const title = knownTitle(interrupted);
+      if (interrupted === ui.draftUid) {
+        if (dispatch({ type: 'blurEdit', uid: interrupted, title })) drafts.delete(interrupted);
+      } else {
+        reconcile(interrupted, title);
+        drafts.delete(interrupted);
       }
-      return;
-    }
-    const uid = interrupted.current;
-    if (!uid) return;
-    interrupted.current = undefined;
-    if (uid === editingUid) return;
-    const title = knownTitle(uid);
-    if (uid === draftUid) {
-      if (dispatch({ type: 'blurEdit', uid, title })) drafts.delete(uid);
-    } else {
-      reconcile(uid, title);
-      drafts.delete(uid);
-    }
-  }, [reserved, retiringUid, draftUid, editingUid, reconcile, knownTitle, drafts, dispatch]);
+    };
+  }, [reserved, interrupted, controller, reconcile, knownTitle, drafts, dispatch]);
 
   // Promote before changing editors. Rename keeps the field mounted for handoff.
   const commitDraft = useMemo(() => () => {

@@ -486,8 +486,10 @@ test('a reservation during Return remounts only the destination editor', async (
     const editors = () => root.container.queryAll(i => i.type === 'Row' && i.props.isEditing)
       .map(i => i.props.row.uid);
     expect(editors()).toHaveLength(2);
+    actions.registerField('a', { blur: async () => {}, current: () => '' });
     actions.drafts.set('a', 'Saved final');
     const lease = await act(async () => controller.reserve());
+    actions.registerField('a', null);
     await act(async () => { jest.advanceTimersByTime(801); });
     await act(async () => lease.end());
     expect(editors()).toEqual([destination]);
