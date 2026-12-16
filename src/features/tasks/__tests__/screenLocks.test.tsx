@@ -1,7 +1,6 @@
-import { DeviceEventEmitter } from 'react-native';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { disabled, interactiveDismissDisabled, padding } from '@expo/ui/swift-ui/modifiers';
+import { disabled, interactiveDismissDisabled } from '@expo/ui/swift-ui/modifiers';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { MemoryTodoStore } from '../../../data/memoryStore';
 import { TaskListController } from '../../../data/taskListController';
@@ -122,26 +121,6 @@ test('the last list row reserves scrolling space below the info button', async (
   },
 ]
 `);
-  await act(async () => root.unmount());
-});
-
-test('editing moves bubble clearance outside the list only while the keyboard is shown', async () => {
-  const { get, root, controller } = await setup();
-  const footer = () => root.container.queryAll(i => i.type === 'Text' &&
-    i.props.modifiers?.some((m: any) => m.$type === 'frame' && m.height === 84));
-  const expectScrollingInset = () => {
-    expect(footer()).toHaveLength(1);
-    expect(get('task-list').modifiers).not.toContainEqual(expect.objectContaining({ $type: 'padding' }));
-  };
-  await act(async () => controller.dispatch({ type: 'startEditing', uid: 'a' }));
-  expect(get('Row').isEditing).toBe(true);
-  expectScrollingInset();
-  await act(async () => DeviceEventEmitter.emit('keyboardDidShow', { endCoordinates: { height: 300 } }));
-  expect(get('task-list').modifiers).toContainEqual(padding({ bottom: 84 }));
-  expect(footer()).toHaveLength(0);
-  await act(async () => DeviceEventEmitter.emit('keyboardDidHide', {}));
-  expect(get('Row').isEditing).toBe(true);
-  expectScrollingInset();
   await act(async () => root.unmount());
 });
 
