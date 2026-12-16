@@ -3,11 +3,12 @@ import { join, relative } from 'path';
 import ts from 'typescript';
 
 /**
- * FX6 breaker ruling: in a SwiftUI List row, Buttons with the automatic style all fire on a tap
- * anywhere in the row (Show or Copy could run Discard). Every Button that shares a stack with
- * another Button must have an explicit non-automatic style, its own or a container's (SwiftUI
- * passes `buttonStyle` down to the buttons inside). Lists, Forms and Sections separate rows;
- * menus, swipe actions, toolbars, alerts and sheets are not rows.
+ * A narrow same-file guard (FX6 breaker ruling), not the whole List row rule: a Button with a
+ * sibling action in the same JSX stack must carry an explicit borderless or plain style (or
+ * another explicit non-automatic one), its own or the stack's. SwiftUI fires every
+ * automatic-style Button in a List row on a tap anywhere in the row. Rows built from several
+ * components, or across files, are outside its reach.
+ * Evidence for the full row audit: FX6-breaker-check.md, "Independent row audit".
  */
 
 const SRC = join(__dirname, '..');
@@ -67,6 +68,6 @@ function unsafeButtons(): string[] {
   return [...found].sort();
 }
 
-test('every Button that shares a row with another Button has an explicit, non-automatic style', () => {
+test('same-file guard: a Button with a sibling action in its JSX stack has an explicit non-automatic style', () => {
   expect(unsafeButtons()).toEqual([]);
 });

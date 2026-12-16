@@ -198,7 +198,7 @@ export function ListPanel({
                 label={done}
                 role={destructive ? 'destructive' : undefined}
                 testID="panel-done"
-                modifiers={[buttonStyle('borderless'), 
+                modifiers={[buttonStyle('borderless'),
                   accessibilityLabel(complete ? done : done + ' ' + title),
                   disabled(locked || (!complete && (snap.readOnly || invalid))),
                 ]}
