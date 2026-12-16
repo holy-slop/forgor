@@ -10,6 +10,8 @@ export interface NextcloudAccount {
   appPassword: string;
   /** In-memory observer attached only to a mounted session. */
   report?: (error: unknown) => void;
+  /** Session transport for mounted accounts only. */
+  request?: typeof fetch;
 }
 
 export { HttpError } from './errors';

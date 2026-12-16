@@ -11,7 +11,7 @@ export function sessionAction(error: unknown): SessionAction {
 export function accountFetch(account: NextcloudAccount, request?: typeof fetch): typeof fetch {
   return async (input, init) => {
     try {
-      const response = await (request ?? globalThis.fetch)(input, init);
+      const response = await (request ?? account.request ?? globalThis.fetch)(input, init);
       if (response.status === 401) throw new AuthError();
       return response;
     } catch (error) {

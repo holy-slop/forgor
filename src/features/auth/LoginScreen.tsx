@@ -20,11 +20,24 @@ import {
   textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
 import * as WebBrowser from 'expo-web-browser';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 
 import type { NextcloudAccount } from '../../data/account';
 import { APP_USER_AGENT } from '../../data/config';
 import { pollLoginFlow, startLoginFlow } from '../../data/loginFlow';
+
+export async function browserLogin(input: string) {
+  const controller = new AbortController();
+  const start = await startLoginFlow(input, APP_USER_AGENT);
+  const granted = pollLoginFlow(start, { signal: controller.signal });
+  void WebBrowser.openBrowserAsync(start.loginUrl, { dismissButtonStyle: 'cancel' }).then(
+    result => { if (result.type === 'cancel') controller.abort(); },
+    () => controller.abort(),
+  );
+  const account = await granted;
+  await WebBrowser.dismissBrowser().catch(() => {});
+  return account;
+}
 
 /**
  * Login Flow v2: the user signs in on their Nextcloud's own page (in an in-app Safari view) and
@@ -43,8 +56,6 @@ export function LoginScreen({
   const server = useNativeState(initialServer);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const abort = useRef<AbortController | null>(null);
-
   async function signIn() {
     const input = server.value.trim();
     if (!input) {
@@ -53,17 +64,8 @@ export function LoginScreen({
     }
     setBusy(true);
     setError(null);
-    const controller = new AbortController();
-    abort.current = controller;
     try {
-      const start = await startLoginFlow(input, APP_USER_AGENT);
-      // Poll while the browser is open; close it as soon as access is granted.
-      const granted = pollLoginFlow(start, { signal: controller.signal });
-      void WebBrowser.openBrowserAsync(start.loginUrl, { dismissButtonStyle: 'cancel' }).then((r) => {
-        if (r.type === 'cancel') controller.abort();
-      });
-      const account = await granted;
-      await WebBrowser.dismissBrowser().catch(() => {});
+      const account = await browserLogin(input);
       await onSignedIn(account);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
