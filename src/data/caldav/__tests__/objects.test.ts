@@ -74,3 +74,15 @@ describe('CalDavTodoStore.moveTodo (WebDAV MOVE, doc B.5 / E.2)', () => {
     }
   });
 });
+
+it('classifies a failed REPORT without exposing the response body', async () => {
+  const spy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('private body', { status: 503 }));
+  try {
+    const client = new CalDavClient({ server: 'https://cloud.test', loginName: 'u', appPassword: 'p' });
+    const request = new CalDavTodoStore(client).listTodos('https://cloud.test/tasks/');
+    await expect(request).rejects.toMatchObject({ name: 'HttpError', status: 503 });
+    await expect(request).rejects.not.toThrow(/private body/);
+  } finally {
+    spy.mockRestore();
+  }
+});
