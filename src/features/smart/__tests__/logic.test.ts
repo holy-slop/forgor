@@ -1,3 +1,4 @@
+import { sectionsFor, pinRows } from '../sections';
 import { allList, evaluateSmartList, fixedOffsetTimeZone, todayList, type Task } from '../../../model';
 import { dayLabel, defaultList, filterFrom, todayLabels } from '../logic';
 
@@ -68,4 +69,51 @@ test('All can include completed', () => {
   const done = [{ listUrl: 'a', task: { ...items[0].task, completed: true } }];
   expect(allList(done).count).toBe(0);
   expect(allList(done, true).count).toBe(1);
+});
+
+test('search combines open and completed by list without conflating UIDs', () => {
+  const tasks = [
+    items[0],
+    { ...items[1], listUrl: 'b' },
+    { ...items[0], listUrl: 'b', task: { ...items[0].task, completed: true } },
+  ];
+  const groups = sectionsFor('search:x', { tasks, dueItems: [] }, ctx.now, false);
+  expect(groups.map((g) => g.items.length)).toEqual([1, 2]);
+  expect(new Set(groups.flatMap((g) => g.items.map((i) => i.key))).size).toBe(3);
+});
+test('scheduled headers carry the exact calendar date', () => {
+  const groups = sectionsFor(
+    'smart:Scheduled',
+    { tasks: items, dueItems: [] },
+    new Date('2026-12-30T12:00:00'),
+    false,
+  );
+  expect(groups.find((g) => g.title === 'Tomorrow')?.day).toBe('2026-12-31');
+});
+
+test('Return keeps a draft next to its source, without duplicates or resurrecting deleted tasks', () => {
+  const groups = sectionsFor('smart:All', { tasks: items, dueItems: [] }, ctx.now, false);
+  const [first, second, third] = groups[0].items;
+  if (third.kind !== 'task') throw Error();
+  const pin = { section: groups[0], item: third, after: first.key };
+  expect(pinRows(groups, [pin], () => third.task)[0].items.slice(0, 3)).toEqual([first, third, second]);
+  expect(pinRows([], [pin], () => undefined)).toEqual([]);
+});
+
+test('completed day is only a heading, and tag selections intersect across lists', () => {
+  const tasks = [
+    { ...items[1], task: { ...items[1].task, completed: true, completedAt: ctx.now.toISOString() } },
+  ];
+  const snap = { tasks, dueItems: [] };
+  expect(sectionsFor('smart:Completed', snap, ctx.now, false)[0].day).toBeUndefined();
+  expect(sectionsFor('tag:A', snap, ctx.now, false, undefined, ['b'])).toHaveLength(1);
+  expect(sectionsFor('tag:A', snap, ctx.now, false, undefined, ['missing'])).toHaveLength(0);
+});
+test('a lingering first row stays first', () => {
+  const groups = sectionsFor('smart:All', { tasks: items, dueItems: [] }, ctx.now, false);
+  const first = groups[0].items[0];
+  if (first.kind !== 'task') throw Error();
+  expect(
+    pinRows(groups, [{ section: groups[0], item: first, after: '' }], () => first.task)[0].items[0],
+  ).toEqual(first);
 });

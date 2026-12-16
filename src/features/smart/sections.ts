@@ -1,0 +1,87 @@
+import type { AccountSnapshot } from '../../data/accountStore';
+import type { DueItem } from '../../data/dueItems';
+import {
+  todayList,
+  scheduledList,
+  allList,
+  completedList,
+  searchTasks,
+  evaluateSmartList,
+  localDayOf,
+  type SmartItem,
+  type SmartListFilter,
+} from '../../model';
+import { dayLabel, todayLabels } from './logic';
+
+export type Item = SmartItem<DueItem>;
+export type Section = { id: string; title?: string; listUrl?: string; day?: string; items: Item[] };
+
+export function sectionsFor(
+  route: string,
+  { tasks, dueItems }: Pick<AccountSnapshot, 'tasks' | 'dueItems'>,
+  now: Date,
+  show: boolean,
+  filter?: SmartListFilter,
+  tags: string[] = [],
+): Section[] {
+  const today = localDayOf(now);
+  const key = route.slice(route.indexOf(':') + 1);
+  switch (route) {
+    case 'smart:Today':
+      return todayList(tasks, dueItems, { now }).groups.map((g) => ({
+        ...g,
+        title: todayLabels[g.id],
+        day: today,
+      }));
+    case 'smart:Scheduled':
+      return scheduledList(tasks, dueItems, { now }).groups.map((g) => ({
+        ...g,
+        title: g.day ? dayLabel(g.day, today) : 'Overdue',
+      }));
+    case 'smart:Completed':
+      return completedList(tasks, { now }, 'date').groups.map((g) => ({
+        id: g.id,
+        items: g.items,
+        title: g.day ? dayLabel(g.day, today) : 'Unknown Date',
+      }));
+    case 'smart:All':
+      return allList(tasks, show).groups;
+  }
+  if (route.startsWith('search:')) {
+    const { open, completed } = searchTasks(tasks, key);
+    const groups = new Map<string, Section>();
+    for (const item of [...open, ...completed]) {
+      const id = item.listUrl;
+      const group = groups.get(id) ?? { id, listUrl: id, items: [] };
+      group.items.push(item);
+      groups.set(id, group);
+    }
+    return [...groups.values()];
+  }
+  if (route.startsWith('tag:'))
+    filter = { tags: { mode: 'all', values: [key, ...tags] }, includeCompleted: true };
+  return filter ? evaluateSmartList(filter, tasks, { now }).groups : [];
+}
+
+export type Pin = { section: Omit<Section, 'items'>; item: Extract<Item, { kind: 'task' }>; after?: string };
+export function pinRows(
+  groups: Section[],
+  pins: Pin[],
+  lookup: (url: string, uid: string) => Pin['item']['task'] | undefined,
+) {
+  if (!pins.length) return groups;
+  const result = groups.map((g) => ({ ...g, items: g.items.slice() }));
+  for (const { section, item, after } of pins) {
+    const task = lookup(item.listUrl, item.task.uid);
+    if (!task) continue;
+    for (const g of result) g.items = g.items.filter((i) => i.key !== item.key);
+    let target = result.find((g) => g.id === section.id);
+    if (!target) {
+      target = { ...section, items: [] };
+      result.push(target);
+    }
+    const index = target.items.findIndex((i) => i.key === after);
+    target.items.splice(after === '' ? 0 : index < 0 ? target.items.length : index + 1, 0, { ...item, task });
+  }
+  return result.filter((g) => g.items.length);
+}
