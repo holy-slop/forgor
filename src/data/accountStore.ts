@@ -1,3 +1,4 @@
+import { runWrite, type WriteSession } from './session';
 import { compareSiblings, descendantsOf, flattenVisible, type Action, type ListTask, type Task, type TaskMap } from '../model';
 import type { ListCollections, TaskListInfo, TodoObject, TodoStore } from './caldav';
 import type { DueItem, DueItemsSource } from './dueItems';
@@ -55,6 +56,7 @@ export interface AccountSnapshot {
 }
 
 export interface AccountStoreOptions {
+  session?: WriteSession;
   todos: TodoStore;
   /** Account-scoped storage shared by successive instances. */
   local: KeyValueStore;
@@ -116,6 +118,25 @@ export class AccountStore {
   private queuedFull: Promise<void> | null = null;
   /** Counts network failures: a refresh clears `offline` only if none happened while it ran. */
   private offlineFailures = 0;
+  private homePending = 0;
+  private movePending = 0;
+  private placing?: { controller: TaskListController; before: number };
+
+  pendingCount() {
+    const placement = this.placing;
+    const placementWrites = placement ? Math.max(0, placement.controller.getSnapshot().pending - placement.before) : 0;
+    return this.snapshot.pending + this.homePending + this.movePending - placementWrites;
+  }
+
+  async homeWrite(write: () => Promise<void>) {
+    this.homePending++;
+    try {
+      await runWrite(this.options.session, write);
+    } finally {
+      this.homePending--;
+    }
+  }
+
   private moves: Promise<unknown> = Promise.resolve();
   private snapshot: AccountSnapshot = {
     lists: [],
@@ -177,6 +198,7 @@ export class AccountStore {
     if (!entry) {
       const created = { reread: false } as ListEntry;
       created.controller = new TaskListController(this.options.todos, listUrl, {
+        session: this.options.session,
         readOnly: this.listInfo(listUrl)?.readOnly ?? false,
         now: this.options.now,
         log: this.options.log,
@@ -203,6 +225,10 @@ export class AccountStore {
    */
   dispatch(listUrl: string, action: Action): boolean {
     return this.controllerFor(listUrl).dispatch(action);
+  }
+
+  resumeWrites() {
+    for (const { controller } of this.entries.values()) controller.resumeWrites();
   }
 
   /** Resolves when every list's pending writes were sent (or failed). */
@@ -370,7 +396,9 @@ export class AccountStore {
    * rest of its subtree (under their moved parents, never promoted to top level) and places it.
    */
   moveTask(fromListUrl: string, uid: string, toListUrl: string): Promise<MoveResult> {
-    const run = this.moves.then(() => this.move(fromListUrl, uid, toListUrl));
+    this.movePending++;
+    const run = this.moves.then(() => this.move(fromListUrl, uid, toListUrl))
+      .finally(() => { this.movePending--; });
     this.moves = run.catch(() => {});
     return run;
   }
@@ -462,7 +490,7 @@ export class AccountStore {
     for (const u of toMove) {
       const entry = src.serverEntry(u)!;
       try {
-        const res = await this.options.todos.moveTodo(entry, toListUrl);
+        const res = await runWrite(this.options.session, () => this.options.todos.moveTodo(entry, toListUrl));
         if (u === uid) rootUrl = res.url;
         confirmed.push(u);
         arrived.push({ url: res.url, etag: res.etag ?? '', ics: entry.ics });
@@ -478,7 +506,7 @@ export class AccountStore {
       if (obj.etag) adopted.push(obj);
       else if (!failure) {
         try {
-          const fetched = await this.options.todos.getTodo(obj.url);
+          const fetched = await runWrite(this.options.session, () => this.options.todos.getTodo(obj.url));
           if (!fetched) throw new ConflictError();
           adopted.push(fetched);
         } catch (error) {
@@ -514,8 +542,15 @@ export class AccountStore {
     let placement: MoveResult['placement'] = unverified ? 'unverified' : rootArrived ? 'pending' : 'none';
     if (rootArrived && moved.length === toMove.length && matchesTransfer() && !target.entry.reread) {
       target.entry.lastError = undefined;
+      const before = dst.getSnapshot().pending;
       const placed = target.lease.placeAtEnd(uid);
-      await target.lease.flush();
+      // Placement is the last step of this move, already counted in the dirty queue.
+      this.placing = { controller: dst, before };
+      try {
+        await target.lease.flush();
+      } finally {
+        this.placing = undefined;
+      }
       const srv = dst.serverEntry(uid);
       if (
         placed &&
@@ -565,7 +600,7 @@ export class AccountStore {
    * next move (and by the next refresh). Returns the failures.
    */
   private async readAgain(lists: readonly Held[]): Promise<unknown[]> {
-    const results = await Promise.allSettled(lists.map((h) => h.lease.refresh()));
+    const results = await Promise.allSettled(lists.map((h) => runWrite(this.options.session, () => h.lease.refresh())));
     const failures: unknown[] = [];
     results.forEach((r, i) => {
       const entry = lists[i].entry;

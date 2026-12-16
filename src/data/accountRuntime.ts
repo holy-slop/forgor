@@ -4,7 +4,7 @@ import { createCalDav } from './caldav';
 import { createDeckClient, DeckDueItemsSource, type DeckBoardController } from './deck';
 import { AuthError } from './errors';
 import type { KeyValueStore, LocalMeta } from './local';
-import { sessionAction } from './session';
+import { sessionAction, WriteSession } from './session';
 
 export function expiryMessage(pending: number) {
   return pending
@@ -19,70 +19,64 @@ export class AccountRuntime {
   readonly lists;
   readonly deck;
   readonly meta: LocalMeta;
-  private paused?: { ready: Promise<void>; wake: () => void };
-  private disposed = false;
+  private readonly session: WriteSession;
 
   constructor(
     private credentials: NextcloudAccount,
     storage: { local: KeyValueStore; meta: LocalMeta },
-    private readonly expire: () => void,
+    expire: () => void,
     private readonly send: typeof fetch = globalThis.fetch,
   ) {
-    const account = { ...credentials, request: this.request };
+    this.session = new WriteSession(expire);
+    const account = { ...credentials, request: this.request, session: this.session };
     const { todos, lists } = createCalDav(account);
     this.lists = lists;
     this.meta = storage.meta;
     this.deck = createDeckClient(account);
-    this.store = new AccountStore({ local: storage.local, todos, lists, dueItems: new DeckDueItemsSource(this.deck) });
+    this.store = new AccountStore({ session: this.session, local: storage.local, todos, lists, dueItems: new DeckDueItemsSource(this.deck) });
   }
 
-  pending() {
-    let count = this.store.getSnapshot().pending;
+  pendingCount() {
+    let count = this.store.pendingCount();
     for (const board of this.controllers.values()) count += board.getSnapshot().pending;
     return count;
   }
 
-  // Park the exact request, including conditional headers and body. Replaying a whole
-  // Deck operation could duplicate a successful POST whose readback got the 401.
   private request: typeof fetch = async (input, init) => {
-    while (!this.disposed) {
-      if (this.paused) {
-        await this.paused.ready;
-        continue;
-      }
-      const sent = this.credentials;
-      const headers = new Headers(init?.headers);
-      headers.set('Authorization', authHeader(sent));
-      try {
-        const response = await this.send(input, { ...init, headers });
-        if (response.status !== 401) return response;
-      } catch (error) {
-        if (sessionAction(error) !== 'sign-in') throw error;
-      }
-      // A late 401 from an earlier login must not expire its replacement.
-      if (!this.disposed && sent === this.credentials && !this.paused) {
-        let wake!: () => void;
-        const ready = new Promise<void>(resolve => { wake = resolve; });
-        this.paused = { ready, wake };
-        this.expire();
-      }
+    if (this.session.blocked) throw new AuthError();
+    const generation = this.session.generation;
+    const headers = new Headers(init?.headers);
+    headers.set('Authorization', authHeader(this.credentials));
+    try {
+      const response = await this.send(input, { ...init, headers, signal: this.session.signal });
+      if (response.status === 401) throw new AuthError();
+      return response;
+    } catch (error) {
+      if (sessionAction(error) !== 'sign-in') throw error;
+      this.session.rejectLogin(generation);
+      throw new AuthError();
     }
-    throw new AuthError();
   };
 
   resume(account: NextcloudAccount): boolean {
-    if (this.disposed || !this.paused || this.credentials.server !== account.server ||
-        this.credentials.loginName !== account.loginName) return false;
+    if (this.credentials.server !== account.server || this.credentials.loginName !== account.loginName ||
+        !this.session.renew()) return false;
     this.credentials = { ...account };
-    this.paused.wake();
-    this.paused = undefined;
-    void this.store.flush();
+    this.store.resumeWrites();
     return true;
   }
 
+  async discard(cleanup: () => Promise<void>) {
+    this.session.stop();
+    try {
+      await cleanup();
+    } finally {
+      this.dispose();
+    }
+  }
+
   dispose() {
-    this.disposed = true;
-    this.paused?.wake();
+    this.session.stop();
     this.store.dispose();
     this.controllers.clear();
   }

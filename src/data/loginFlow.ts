@@ -19,10 +19,11 @@ export interface LoginFlowStart {
   pollToken: string;
 }
 
-export async function startLoginFlow(serverInput: string, userAgent: string): Promise<LoginFlowStart> {
+export async function startLoginFlow(serverInput: string, userAgent: string, signal?: AbortSignal): Promise<LoginFlowStart> {
   const server = normalizeServer(serverInput);
   const res = await fetch(`${server}/index.php/login/v2`, {
     method: 'POST',
+    signal,
     headers: { 'User-Agent': userAgent, Accept: 'application/json' },
   });
   if (!res.ok) throw new HttpError(`Login flow could not start (HTTP ${res.status})`, res.status);
@@ -35,11 +36,16 @@ export async function startLoginFlow(serverInput: string, userAgent: string): Pr
 
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
-    const id = setTimeout(resolve, ms);
-    signal?.addEventListener('abort', () => {
+    const cancel = () => {
       clearTimeout(id);
       reject(new Error('Login cancelled'));
-    });
+    };
+    const id = setTimeout(() => {
+      signal?.removeEventListener('abort', cancel);
+      resolve();
+    }, ms);
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener('abort', cancel, { once: true });
   });
 
 /**
@@ -57,6 +63,7 @@ export async function pollLoginFlow(
     const res = await fetch(start.pollEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      signal,
       body: `token=${encodeURIComponent(start.pollToken)}`,
     });
     if (res.status === 200) {

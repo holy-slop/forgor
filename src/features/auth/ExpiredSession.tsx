@@ -16,16 +16,17 @@ export function ExpiredSession({ server, runtime, onSignedIn, onSignOut }: {
 }) {
   useEffect(() => {
     let active = true;
+    const lifetime = new AbortController();
     function prompt(title: string) {
       if (!active) return;
-      Alert.prompt(title, expiryMessage(runtime.pending()), [
+      Alert.prompt(title, expiryMessage(runtime.pendingCount()), [
         { text: 'Sign out', style: 'destructive', onPress: async () => {
           if (!await onSignOut()) prompt(title);
         } },
         { text: 'Sign in again', onPress: async input => {
           if (!input?.trim()) return prompt('Enter your Nextcloud address');
           try {
-            const account = await browserLogin(input.trim());
+            const account = await browserLogin(input.trim(), lifetime.signal);
             if (active) await onSignedIn(account);
           } catch {
             prompt('Could not sign in. Try again.');
@@ -43,7 +44,7 @@ export function ExpiredSession({ server, runtime, onSignedIn, onSignOut }: {
       }
     }
     void clear();
-    return () => { active = false; };
+    return () => { active = false; lifetime.abort(); };
   }, [server, runtime, onSignedIn, onSignOut]);
   return null;
 }

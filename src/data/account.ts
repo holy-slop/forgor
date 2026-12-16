@@ -9,6 +9,7 @@ export interface NextcloudAccount {
   loginName: string;
   appPassword: string;
   /** In-memory observer attached only to a mounted session. */
+  session?: import('./session').WriteSession;
   report?: (error: unknown) => void;
   /** Session transport for mounted accounts only. */
   request?: typeof fetch;

@@ -68,7 +68,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     setError('');
     let success = false;
     try {
-      if (write) await write();
+      if (write) await store.homeWrite(write);
       else {
         await store.flush();
         await removal.cleanup(meta);

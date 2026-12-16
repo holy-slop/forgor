@@ -36,6 +36,7 @@ export function httpTransport(account: NextcloudAccount, fetchImpl?: typeof fetc
   const authorization = authHeader(account);
   const request = accountFetch(account, fetchImpl);
   return async ({ api, method, path, body }) => {
+    const generation = account.session?.generation;
     const base = api === 'rest' ? '/index.php/apps/deck/api/v1.0' : '/ocs/v2.php';
     const headers: Record<string, string> = {
       Authorization: authorization,
@@ -63,11 +64,16 @@ export function httpTransport(account: NextcloudAccount, fetchImpl?: typeof fetc
         throw new HttpError(`Unexpected response from Deck (HTTP ${res.status})`, res.status);
       }
     }
+    if (method === 'GET' && generation !== account.session?.generation) throw new AuthError();
     if (api === 'rest') return json;
     const ocs = (json as OcsEnvelope | null)?.ocs;
     if (!ocs) throw new HttpError(`Unexpected response from Deck (HTTP ${res.status})`, res.status);
     if (ocs.meta?.status === 'failure') {
       const code = ocs.meta.statuscode ?? 0;
+      if (code === 401 || code === 997) {
+        if (generation !== undefined) account.session?.rejectLogin(generation);
+        throw new AuthError();
+      }
       throw deckHttpError(code >= 400 ? code : 500);
     }
     return ocs.data ?? null;

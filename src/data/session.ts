@@ -20,3 +20,57 @@ export function accountFetch(account: NextcloudAccount, request?: typeof fetch):
     }
   };
 }
+
+/** Workers wait between attempts. Requests themselves always settle. */
+export class WriteSession {
+  private paused?: { ready: Promise<void>; wake: () => void };
+  private readonly lifetime = new AbortController();
+  generation = 0;
+
+  constructor(private readonly expire: () => void) {}
+
+  get signal() { return this.lifetime.signal; }
+  get blocked() { return this.signal.aborted || !!this.paused; }
+
+  rejectLogin(generation: number) {
+    if (generation !== this.generation || this.blocked) return;
+    let wake!: () => void;
+    const ready = new Promise<void>(resolve => { wake = resolve; });
+    this.paused = { ready, wake };
+    this.expire();
+  }
+
+  renew() {
+    if (this.signal.aborted || !this.paused) return false;
+    this.generation++;
+    this.paused.wake();
+    this.paused = undefined;
+    return true;
+  }
+
+  stop() {
+    this.lifetime.abort();
+    this.paused?.wake();
+    this.paused = undefined;
+  }
+
+  async run<T>(operation: () => Promise<T>): Promise<T> {
+    while (!this.signal.aborted) {
+      if (this.paused) {
+        await this.paused.ready;
+        continue;
+      }
+      const generation = this.generation;
+      try {
+        return await operation();
+      } catch (error) {
+        if (sessionAction(error) !== 'sign-in' || (!this.blocked && generation === this.generation)) throw error;
+      }
+    }
+    throw new AuthError();
+  }
+}
+
+export function runWrite<T>(session: WriteSession | undefined, operation: () => Promise<T>) {
+  return session ? session.run(operation) : operation();
+}

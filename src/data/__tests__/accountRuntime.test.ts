@@ -1,3 +1,6 @@
+import { createTodoIcs } from '../../model';
+import { CalDavTodoStore } from '../caldav';
+import { AuthError } from '../errors';
 import { authHeader } from '../account';
 import { AccountRuntime, expiryMessage } from '../accountRuntime';
 import { createDemoDeckStore } from '../demo';
@@ -26,20 +29,20 @@ function setup() {
   return { runtime, controller, add, request, expire, storage };
 }
 
-it('pauses the rejected PUT and later edits, then drains both with renewed credentials', async () => {
+it('retains the rejected edit and later edits, then drains both with renewed credentials', async () => {
   const { runtime, controller, add, request, expire } = setup();
   add('First');
   await new Promise(resolve => setImmediate(resolve));
   expect(expire).toHaveBeenCalledTimes(1);
   add('Second');
-  const boards = runtime.deck.listBoards();
+  const boards = expect(runtime.deck.listBoards()).rejects.toBeInstanceOf(AuthError);
   await new Promise(resolve => setImmediate(resolve));
   expect(request).toHaveBeenCalledTimes(1);
-  expect(expiryMessage(runtime.pending())).toBe('2 changes will sync after you sign in to this account.');
+  expect(expiryMessage(runtime.pendingCount())).toBe('2 changes will sync after you sign in to this account.');
   expect(runtime.resume(renewed)).toBe(true);
   expect(runtime.store.controllerFor(url)).toBe(controller);
   await Promise.all([boards, runtime.store.flush()]);
-  expect(runtime.pending()).toBe(0);
+  expect(runtime.pendingCount()).toBe(0);
   const writes = request.mock.calls.slice(1).filter(([, init]) => init?.method === 'PUT');
   expect(writes.map(([, init]) => init?.body)).toEqual([
     expect.stringContaining('SUMMARY:First'), expect.stringContaining('SUMMARY:Second'),
@@ -55,7 +58,7 @@ it.each([{ loginName: 'other' }, { server: 'https://other.test' }])('isolates a 
   expect(runtime.resume(other)).toBe(false);
   runtime.dispose();
   const fresh = new AccountRuntime(other, storage, jest.fn(), request);
-  expect(fresh.pending()).toBe(0);
+  expect(fresh.pendingCount()).toBe(0);
   expect(fresh.store.getSnapshot().tasks).toEqual([]);
   expect(runtime.resume(renewed)).toBe(false);
   await new Promise(resolve => setImmediate(resolve));
@@ -70,26 +73,26 @@ it('counts Deck operations alongside tasks and retains the board cache', async (
   runtime.controllers.set(board.id, controller);
   add('Task');
   await new Promise(resolve => setImmediate(resolve));
-  expect(expiryMessage(runtime.pending())).toBe('1 change will sync after you sign in to this account.');
+  expect(expiryMessage(runtime.pendingCount())).toBe('1 change will sync after you sign in to this account.');
   controller.deleteBoard();
   await new Promise(resolve => setImmediate(resolve));
   expect(request).toHaveBeenCalledTimes(1);
-  expect(runtime.pending()).toBe(2);
+  expect(runtime.pendingCount()).toBe(2);
   runtime.resume(renewed);
   expect(runtime.controllers.get(board.id)).toBe(controller);
   await Promise.all([controller.flush(), runtime.store.flush()]);
-  expect(runtime.pending()).toBe(0);
+  expect(runtime.pendingCount()).toBe(0);
   expect(request.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(1);
   expect(controller.getSnapshot().removed).toBe(true);
 });
 
-it('retries a late 401 without expiring the replacement session', async () => {
+it('rejects a late 401 without expiring the replacement session', async () => {
   const { runtime, request, expire, add } = setup();
   let rejectOld!: () => void;
   request.mockImplementationOnce(() => new Promise(resolve => {
     rejectOld = () => resolve(new Response(null, { status: 401 }));
   }));
-  const boards = runtime.deck.listBoards();
+  const boards = expect(runtime.deck.listBoards()).rejects.toBeInstanceOf(AuthError);
   add('First');
   await new Promise(resolve => setImmediate(resolve));
   expect(expire).toHaveBeenCalledTimes(1);
@@ -97,5 +100,161 @@ it('retries a late 401 without expiring the replacement session', async () => {
   rejectOld();
   await Promise.all([boards, runtime.store.flush()]);
   expect(expire).toHaveBeenCalledTimes(1);
-  expect(runtime.pending()).toBe(0);
+  expect(runtime.pendingCount()).toBe(0);
+});
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+async function setupBoard() {
+  const env = setup();
+  const deck = createDemoDeckStore();
+  const [board] = await deck.listBoards();
+  env.request.mockImplementation(async (input, init) => {
+    const path = String(input).split('/v1.0')[1];
+    const data = await deck.server.transport({
+      api: 'rest', path, method: init?.method as 'GET' | 'PUT',
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    });
+    return new Response(JSON.stringify(data));
+  });
+  const boardWorker = new DeckBoardController(env.runtime.deck, board);
+  env.runtime.controllers.set(board.id, boardWorker);
+  await boardWorker.refresh();
+  env.request.mockClear();
+  const card = boardWorker.getSnapshot().stacks.flatMap(s => s.cards)[0];
+  return { ...env, deck, boardWorker, card };
+}
+
+it('rebuilds the full PUT after expiry using the latest description', async () => {
+  const { runtime, request, deck, boardWorker, card } = await setupBoard();
+  request.mockImplementationOnce(request.getMockImplementation()!)
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  boardWorker.updateCard(card.id, { title: 'Edited' });
+  await tick();
+  deck.server.tamper(card.id, { description: 'Remote' });
+  expect(runtime.resume(renewed)).toBe(true);
+  await boardWorker.flush();
+  expect(request.mock.calls.map(([, i]) => i?.method)).toEqual(['GET', 'PUT', 'GET', 'PUT']);
+  expect(boardWorker.card(card.id)).toMatchObject({ title: 'Edited', description: 'Remote' });
+});
+
+it.each([401, 997])('retains a comment deletion on OCS %i', async statuscode => {
+  const { runtime, request, expire, boardWorker, card } = await setupBoard();
+  const envelope = (status: string) => new Response(JSON.stringify({ ocs: { meta: { status, statuscode } } }));
+  request.mockResolvedValueOnce(envelope('failure')).mockResolvedValueOnce(envelope('ok'));
+  const saved = boardWorker.writeComment(card.id, { kind: 'delete', id: 1 });
+  await tick();
+  expect(expire).toHaveBeenCalledTimes(1);
+  expect(runtime.pendingCount()).toBe(1);
+  runtime.resume(renewed);
+  expect(await saved).toBe(true);
+  expect(request.mock.calls.filter(([, i]) => i?.method === 'DELETE')).toHaveLength(2);
+  expect(new Headers(request.mock.calls[1][1]?.headers).get('authorization')).toBe(authHeader(renewed));
+});
+
+it('blocks queued deletion synchronously while confirmed discard clears Keychain', async () => {
+  const { runtime, request, boardWorker } = await setupBoard();
+  let finish!: () => void;
+  request.mockImplementationOnce(request.getMockImplementation()!).mockImplementationOnce(() =>
+    new Promise(resolve => { finish = () => resolve(new Response(JSON.stringify(boardWorker.getSnapshot().board))); }));
+  boardWorker.updateBoard('Updated', '123456');
+  boardWorker.deleteBoard();
+  await tick();
+  let clear!: () => void;
+  const cleanup = runtime.discard(() => new Promise<void>(resolve => { clear = resolve; }));
+  expect(request.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  finish();
+  await tick();
+  expect(request.mock.calls.some(([, i]) => i?.method === 'DELETE')).toBe(false);
+  clear();
+  await cleanup;
+});
+
+it('counts a Home creation through expiry until discard and counts queued moves', async () => {
+  const { runtime, request } = setup();
+  const creation = runtime.store.homeWrite(async () => {
+    await runtime.deck.createBoard({ title: 'New', color: '123456' });
+  });
+  await tick();
+  expect(runtime.pendingCount()).toBe(1);
+  const move = runtime.store.moveTask(url, 'uid', url + 'other/');
+  await tick();
+  expect(runtime.pendingCount()).toBe(2);
+  runtime.dispose();
+  await Promise.allSettled([creation, move]);
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('keeps bounded worker waiters across 30 renewals and aborts on disposal', async () => {
+  const { runtime, controller, request, add } = setup();
+  request.mockImplementationOnce((_, init) => new Promise((_, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+  }));
+  add('held');
+  await tick();
+  const worker = controller.flush();
+  const then = jest.spyOn(worker, 'then');
+  for (let i = 0; i < 30; i++) {
+    const failed = expect(runtime.deck.listBoards()).rejects.toBeInstanceOf(AuthError);
+    await tick();
+    expect(runtime.resume({ ...account })).toBe(true);
+    await failed;
+  }
+  expect(then.mock.calls.length).toBeLessThan(2);
+  runtime.dispose();
+  await worker;
+});
+
+it('kicks an idle dirty list once on renewal after an earlier offline failure', async () => {
+  const { runtime, request, add } = setup();
+  request.mockRejectedValueOnce(new TypeError('Network request failed'));
+  add('Offline');
+  await tick();
+  await expect(runtime.deck.listBoards()).rejects.toBeInstanceOf(AuthError);
+  runtime.resume(renewed);
+  await tick();
+  expect(runtime.pendingCount()).toBe(0);
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it('retries only the readback after a successful comment POST', async () => {
+  const { runtime, request, boardWorker, card } = await setupBoard();
+  const ok = (data: unknown) => new Response(JSON.stringify({ ocs: { data } }));
+  request.mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok({ id: 'user' }))
+    .mockResolvedValueOnce(ok({ id: 8, message: 'Hello', actorId: 'user' }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const saved = boardWorker.writeComment(card.id, { kind: 'add', message: 'Hello' });
+  await tick();
+  expect(runtime.pendingCount()).toBe(1);
+  runtime.resume(renewed);
+  expect(await saved).toBe(true);
+  expect(request.mock.calls.map(([, i]) => i?.method)).toEqual(['GET', 'GET', 'POST', 'GET', 'GET']);
+});
+
+it('counts one move across MOVE and placement PUT, retrying only the failed step', async () => {
+  const { runtime, request } = setup();
+  const destination = account.server + '/other/';
+  const listing = jest.spyOn(CalDavTodoStore.prototype, 'listTodos').mockImplementation(async list => {
+    const uid = list === url ? 'moving' : 'existing';
+    const ics = createTodoIcs({ uid, title: uid, sortOrder: 1, tags: [], completed: false }, new Date());
+    return [{ url: list + uid + '.ics', etag: '"old"', ics }];
+  });
+  try {
+    request.mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 201 }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }));
+    const result = runtime.store.moveTask(url, 'moving', destination);
+    await tick();
+    expect(runtime.pendingCount()).toBe(1);
+    expect(runtime.resume(renewed)).toBe(true);
+    await tick();
+    expect(request.mock.calls.map(([, i]) => i?.method)).toEqual(['MOVE', 'MOVE', 'PUT']);
+    expect(runtime.pendingCount()).toBe(1);
+    expect(runtime.resume(renewed)).toBe(true);
+    expect((await result).placement).toBe('done');
+    expect(runtime.pendingCount()).toBe(0);
+  } finally {
+    listing.mockRestore();
+    runtime.dispose();
+  }
 });

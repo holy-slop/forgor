@@ -1,6 +1,7 @@
 import { actOnCard } from './features/smart/card';
 import { Host, NavigationDestination, NavigationStack, ZStack } from '@expo/ui/swift-ui';
 import { SmartScreen } from './features/smart/SmartScreen';
+import { confirmDiscard } from './features/auth/signOut';
 import { ExpiredSession } from './features/auth/ExpiredSession';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert } from 'react-native';
@@ -68,27 +69,26 @@ export function Root() {
   const signOut = useCallback(async () => {
     if (session?.kind === 'nextcloud') {
       const { account, runtime, expired } = session;
-      if (runtime.pending()) {
-        const confirmed = await new Promise<boolean>(resolve => {
-          Alert.alert('Discard unsynced changes?', 'Signing out will discard your pending changes.', [
-            { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-            { text: 'Sign out', style: 'destructive', onPress: () => resolve(true) },
-          ]);
+      async function discard() {
+        if (runtime !== active.current) return false;
+        await runtime.discard(async () => {
+          if (expired) return; // ExpiredSession already cleared Keychain before prompting.
+          for (;;) {
+            try {
+              await forgetAccount();
+              break;
+            } catch {
+              await new Promise<void>(resolve => Alert.alert('Could not remove the saved account.', undefined,
+                [{ text: 'Retry', onPress: () => resolve() }]));
+            }
+          }
+          void revokeAppPassword(account, authHeader(account)).catch(() => {});
         });
-        if (!confirmed) return false;
+        active.current = null;
+        setSession(null);
+        return true;
       }
-      if (runtime !== active.current) return false;
-      if (!expired) {
-        try {
-          await forgetAccount();
-        } catch {
-          Alert.alert('Could not remove the saved account. Try again.');
-          return false;
-        }
-        void revokeAppPassword(account, authHeader(account)).catch(() => {});
-      }
-      runtime.dispose();
-      active.current = null;
+      return confirmDiscard(runtime, discard);
     }
     setSession(null);
     return true;

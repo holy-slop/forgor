@@ -1,3 +1,4 @@
+import { runWrite, type WriteSession } from './session';
 import {
   defaultNewUid,
   effectiveParent,
@@ -80,6 +81,7 @@ export interface TransferLease {
 }
 
 export interface ControllerOptions {
+  session?: WriteSession;
   /** The list cannot be edited (e.g. read-only on the server). Default false. */
   readOnly?: boolean;
   now?: () => Date;
@@ -399,6 +401,11 @@ export class TaskListController {
     return true;
   };
 
+  /** A running worker already owns its retry. Only restart idle work left by other errors. */
+  resumeWrites() {
+    if (!this.working && this.dirty.size) void this.flush();
+  }
+
   /** Resolves when every dirty task has been written (or failed). */
   flush(): Promise<void> {
     if (!this.working) {
@@ -430,7 +437,7 @@ export class TaskListController {
       this.discardedWrite = false;
       this.set({});
       try {
-        await this.reconcile(uid);
+        await runWrite(this.options.session, () => this.reconcile(uid));
         this.uncertain.delete(uid);
         this.filenames.delete(uid);
         if (this.failures.delete(uid)) this.set({ error: undefined });

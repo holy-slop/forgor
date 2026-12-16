@@ -1,3 +1,4 @@
+import { AuthError } from '../../data/errors';
 import type { TaskListInfo } from '../../data/caldav';
 import type { LocalMeta } from '../../data/local';
 import { placeGroups } from './home';
@@ -34,7 +35,7 @@ export async function saveList({ meta, lists, registerList }: Services,
   }
   await meta.setIcon(url, icon);
   // Some servers reject custom DAV properties. Keep this patch independent.
-  await lists.updateList(url, { icon }).catch(() => undefined);
+  await lists.updateList(url, { icon }).catch(error => { if (error instanceof AuthError) throw error; });
   return url;
 }
 

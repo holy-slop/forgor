@@ -72,6 +72,7 @@ export type CardWriteResult = DeckCard & { changedOnServer: boolean };
 
 /** Shared by the HTTP and demo clients. Colors are six hex digits without #. */
 export interface DeckApi {
+  readonly session?: import('../session').WriteSession;
   /** Request board details (?details=true) so labels are loaded even when empty. */
   listBoards(): Promise<DeckBoard[]>;
   createBoard(input: NamedColor): Promise<DeckBoard>;

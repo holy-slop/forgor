@@ -2,6 +2,7 @@ import type { DAVCalendar } from 'tsdav';
 import { xml2js, type Element } from 'xml-js';
 
 import { HttpError, toAppError } from '../errors';
+import { runWrite } from '../session';
 import type { CalDavClient } from './client';
 
 import type { TaskListInfo, ListCollections } from './types';
@@ -210,7 +211,7 @@ export class CalDavCollections implements ListCollections {
   }
 
   private async readBack(url: string) {
-    const list = (await this.listTaskLists()).find(item => item.url === url);
+    const list = (await runWrite(this.client.account.session, () => this.listTaskLists())).find(item => item.url === url);
     if (!list) throw new HttpError('Task list missing after write', 404);
     return list;
   }

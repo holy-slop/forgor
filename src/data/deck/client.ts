@@ -46,15 +46,18 @@ export type * from './types';
  *   to boards + stacks (N+1).
  */
 export interface DeckClientOptions {
+  session?: NextcloudAccount['session'];
   /** Clock for completion timestamps. */
   now?: () => Date;
 }
 
 export class DeckClient implements DeckApi {
+  readonly session?: NextcloudAccount['session'];
   private userId?: Promise<string | undefined>;
   private readonly now: () => Date;
 
   constructor(private readonly send: DeckTransport, options: DeckClientOptions = {}) {
+    this.session = options.session;
     this.now = options.now ?? (() => new Date());
   }
 
@@ -366,5 +369,5 @@ function cardPath(card: CardRef): string {
 
 /** The Deck client for a Nextcloud account. */
 export function createDeckClient(account: NextcloudAccount, fetchImpl?: typeof fetch, options?: DeckClientOptions): DeckClient {
-  return new DeckClient(httpTransport(account, fetchImpl), options);
+  return new DeckClient(httpTransport(account, fetchImpl), { ...options, session: account.session });
 }
