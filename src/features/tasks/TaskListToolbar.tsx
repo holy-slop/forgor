@@ -9,7 +9,13 @@ import type { Panel } from './ListPanel';
 /** The bottom bar's sync line: loading, saving, read-only, or how many tasks are saved. */
 export function syncStatus(snap: ControllerSnapshot): string {
   if (snap.loading) return 'Loading…';
-  if (snap.pending > 0) return `Saving ${snap.pending}…`;
+  if (snap.pending > 0) {
+    // Refused writes (and what waits on them) are not being sent: they wait on the user.
+    const waiting = Math.min(snap.waiting ?? 0, snap.pending);
+    const saving = snap.pending - waiting;
+    if (!waiting) return `Saving ${saving}…`;
+    return saving ? `Saving ${saving}… · ${waiting} not saved` : `${waiting} not saved`;
+  }
   if (snap.readOnly) return 'Read-only';
   const count = Object.values(snap.ui.tasks).filter((t) => t.title.trim() !== '').length; // drafts don't count
   return `${count} ${count === 1 ? 'task' : 'tasks'} · saved`;
