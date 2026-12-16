@@ -27,3 +27,21 @@ test('demo Home combines both stores and preserves a group through drag and refr
   expect(refreshed.rows[0]).toMatchObject({ kind: 'group', count: 9 });
   store.dispose();
 });
+
+test('new demo calendars follow the unordered sample lists in creation order', async () => {
+  const now = new Date();
+  const lists = new MemoryListCollections(DEMO_LISTS);
+  const todos = createDemoStore(now);
+  const store = new AccountStore({ local: new MemoryKeyValueStore(), lists, todos });
+  await store.refresh();
+  const rows = () => buildHome(store.getSnapshot(), [], [], now).rows.map(r => r.key);
+  const expected = rows();
+  for (const displayName of ['Z', 'A']) {
+    const { url } = await lists.createList({ displayName });
+    todos.addList(url);
+    expected.push('list:' + url);
+  }
+  await store.refresh({ full: true });
+  expect(rows()).toEqual(expected);
+  store.dispose();
+});

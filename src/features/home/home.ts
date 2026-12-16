@@ -1,5 +1,5 @@
 import type { AccountSnapshot } from '../../data/accountStore';
-import type { TaskListInfo } from '../../data/caldav';
+import { compareLists, type TaskListInfo } from '../../data/caldav';
 import type { ListGroup, SmartListDefinition } from '../../data/local';
 import { evaluateSmartList, homeCounts, tagIndex } from '../../model';
 
@@ -19,7 +19,10 @@ export function buildHome({ lists, tasks, dueItems }: Pick<AccountSnapshot, 'lis
   const children = new Map(groups.map(g => [g.id, [] as Row[]]));
   const parents = new Map(groups.flatMap(g => g.listUrls.map(url => [url, g.id] as const)));
   const roots: Row[] = [];
-  for (const [accountIndex, list] of lists.entries()) {
+  // The demo seeds have no calendar order. Match collection discovery (missing = 0)
+  // instead of letting the account snapshot put newly ordered lists first.
+  const calendars = lists.every(l => l.url.startsWith('memory://demo/')) ? [...lists].sort(compareLists) : lists;
+  for (const [accountIndex, list] of calendars.entries()) {
     const parent = parents.get(list.url);
     const rows = parent === undefined ? roots : children.get(parent)!;
     rows.push({ kind: 'list', key: 'list:' + list.url, list, accountIndex, parent, count: open.get(list.url) ?? 0 });
