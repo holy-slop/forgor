@@ -38,12 +38,7 @@ export function Root() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
 
   const startSession = useCallback((account: NextcloudAccount) => {
-    const previous = active.current;
-    if (previous?.resume(account)) {
-      setSession({ kind: 'nextcloud', runtime: previous, generation: generation.current, account, expired: false });
-      return;
-    }
-    previous?.dispose();
+    active.current?.dispose();
     const key = JSON.stringify([account.server, account.loginName]);
     const storage = accounts.get(key) ?? createAccountStorage(account);
     accounts.set(key, storage);
@@ -62,9 +57,26 @@ export function Root() {
   }, [startSession]);
 
   const signIn = useCallback(async (account: NextcloudAccount) => {
-    await storeAccount(account);
-    startSession(account);
-  }, [startSession]);
+    const previous = active.current;
+    // Persist a matching login before waking paused writes. A different login
+    // must stay out of Keychain until the user agrees to switch.
+    if (session?.kind === 'nextcloud' && session.runtime === previous &&
+        session.account.server === account.server && session.account.loginName === account.loginName) {
+      await storeAccount(account);
+      if (previous.resume(account)) {
+        setSession({ ...session, account, expired: false });
+        return true;
+      }
+      await forgetAccount();
+    }
+    async function replace() {
+      if (previous !== active.current) return false;
+      await storeAccount(account);
+      startSession(account);
+      return true;
+    }
+    return previous ? confirmDiscard(previous, replace) : replace();
+  }, [session, startSession]);
 
   const signOut = useCallback(async () => {
     if (session?.kind === 'nextcloud') {

@@ -11,7 +11,7 @@ import { browserLogin } from './LoginScreen';
 export function ExpiredSession({ server, runtime, onSignedIn, onSignOut }: {
   server: string;
   runtime: AccountRuntime;
-  onSignedIn: (account: NextcloudAccount) => Promise<void>;
+  onSignedIn: (account: NextcloudAccount) => Promise<boolean>;
   onSignOut: () => Promise<boolean>;
 }) {
   useEffect(() => {
@@ -27,7 +27,7 @@ export function ExpiredSession({ server, runtime, onSignedIn, onSignOut }: {
           if (!input?.trim()) return prompt('Enter your Nextcloud address');
           try {
             const account = await browserLogin(input.trim(), lifetime.signal);
-            if (active) await onSignedIn(account);
+            if (active && !await onSignedIn(account)) prompt(title);
           } catch {
             prompt('Could not sign in. Try again.');
           }

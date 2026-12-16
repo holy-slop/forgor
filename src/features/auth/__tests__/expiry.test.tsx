@@ -1,0 +1,78 @@
+import { act } from 'react';
+import { Alert } from 'react-native';
+import { createRoot } from 'test-renderer';
+import { Root } from '../../../Root';
+import { loadStoredAccount, storeAccount } from '../../../platform/accountStorage';
+import { browserLogin } from '../LoginScreen';
+
+jest.mock('@expo/ui/swift-ui', () => ({ Host: 'Host', ZStack: 'Stack', NavigationStack: 'Navigation' }));
+jest.mock('../../../platform/accountStorage', () => ({
+  loadStoredAccount: jest.fn(), storeAccount: jest.fn(), forgetAccount: jest.fn(),
+}));
+jest.mock('../../../platform/localMeta', () => ({ createAccountStorage: jest.fn() }));
+jest.mock('../LoginScreen', () => ({ browserLogin: jest.fn() }));
+jest.mock('../../home/HomeScreen', () => ({ HomeScreen: 'Home' }));
+jest.mock('../../smart/SmartScreen', () => ({}));
+jest.mock('../../tasks/TaskListScreen', () => ({}));
+jest.mock('../../deck/CardDescription', () => ({ useDescriptionNavigation: () => ({}) }));
+jest.mock('../../deck/CardScreen', () => ({}));
+jest.mock('../../deck/DeckBoardScreen', () => ({}));
+jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
+jest.mock('../../../ui/components/States', () => ({ LoadingState: 'Loading' }));
+jest.mock('../../../data/accountRuntime', () => ({
+  expiryMessage: String,
+  AccountRuntime: class {
+    account: unknown;
+    expire: () => void;
+    constructor(account: unknown, storage: unknown, expire: () => void) {
+      this.account = account;
+      this.expire = expire;
+    }
+    resume = jest.fn(() => false);
+    pendingCount = () => 2;
+    dispose = jest.fn();
+  },
+}));
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.clearAllMocks();
+});
+
+test.each([false, true])('switching at expiry waits for discard approval (confirm %s)', async confirm => {
+  const account = { server: 'https://example.test', loginName: 'one', appPassword: 'a' };
+  const replacement = { ...account, loginName: 'two' };
+  jest.mocked(loadStoredAccount).mockResolvedValue(account);
+  jest.mocked(browserLogin).mockResolvedValue(replacement);
+  const prompt = jest.spyOn(Alert, 'prompt').mockImplementation(() => {});
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const view = createRoot();
+  const runtime = () => view.container.queryAll(i => i.type === 'Home')[0].props.services;
+  await act(async () => view.render(<Root />));
+  const previous = runtime();
+  await act(async () => previous.expire());
+  const buttons = prompt.mock.calls[0][2];
+  if (!Array.isArray(buttons)) throw new Error('Expected expiry actions');
+  await act(async () => {
+    const attempt = buttons[1].onPress?.(account.server);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(alert.mock.calls[0]?.[1]).toContain('2 pending changes');
+    expect(storeAccount).not.toHaveBeenCalled();
+    expect(previous.dispose).not.toHaveBeenCalled();
+    alert.mock.calls[0][2]![confirm ? 1 : 0].onPress?.();
+    await attempt;
+  });
+  if (confirm) {
+    expect(previous.dispose).toHaveBeenCalledTimes(1);
+    expect(storeAccount).toHaveBeenCalledWith(replacement);
+    expect(runtime().account).toEqual(replacement);
+    expect(prompt).toHaveBeenCalledTimes(1);
+  } else {
+    expect(runtime()).toBe(previous);
+    expect(previous.dispose).not.toHaveBeenCalled();
+    expect(storeAccount).not.toHaveBeenCalled();
+    expect(prompt).toHaveBeenCalledTimes(2);
+    expect(prompt.mock.calls[1][1]).toBe('2');
+  }
+  await act(async () => view.unmount());
+});
