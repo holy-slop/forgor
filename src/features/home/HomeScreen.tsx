@@ -1,99 +1,239 @@
 import {
-  Button,
-  HStack,
-  Image,
-  List,
-  NavigationLink,
-  ProgressView,
-  Section,
-  Spacer,
-  Text,
-  Toolbar,
+  BottomSheet, Button, HStack, Image, List, Menu, ScrollView, Section, Spacer, SwipeActions,
+  Text, Toolbar, ToolbarItem, VStack, useNativeState,
 } from '@expo/ui/swift-ui';
 import {
-  font,
-  foregroundStyle,
-  listRowSeparator,
-  navigationTitle,
-  padding,
-  refreshable,
+  accessibilityLabel, accessibilityValue, background, buttonStyle, disabled, environment,
+  font, foregroundStyle, frame, listRowBackground, listRowInsets, moveDisabled, navigationTitle,
+  padding, refreshable, searchable, shapes, textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
-import type { ComponentProps } from 'react';
+import { useEffect, useState } from 'react';
 
-import type { TaskListInfo } from '../../data/caldav';
 import type { DeckBoard } from '../../data/deck';
-import { DEFAULT_LIST_COLOR, secondaryText as secondary } from '../../ui/theme';
+import { EmptyState, ErrorBanner, LoadingState, OfflineBanner } from '../../ui/components/States';
+import { rowChrome, secondaryText } from '../../ui/theme';
+import { Badge, ConfirmDelete, HomeEditor } from './Editor';
+import { useHome, type Editor, type HomeServices } from './useHome';
 
-export interface HomeData {
-  lists: TaskListInfo[];
-  boards: DeckBoard[];
-  listsError?: string;
-  deckError?: string;
-  loading: boolean;
+export type { HomeServices } from './useHome';
+
+const tiles = [
+  ['today', 'Today', 'calendar', '#007AFF'],
+  ['scheduled', 'Scheduled', 'calendar', '#FF3B30'],
+  ['all', 'All', 'tray.fill', '#48484A'],
+  ['completed', 'Completed', 'checkmark', '#8E8E93'],
+] as const;
+
+function Tiles({ counts, navigate }: {
+  counts: Record<typeof tiles[number][0], number>;
+  navigate: (value: string) => void;
+}) {
+  return (
+    <VStack spacing={10} modifiers={[...rowChrome(0), listRowInsets({}), listRowBackground('clear')]}>
+      {[0, 2].map(start => (
+        <HStack spacing={10} key={start}>
+          {tiles.slice(start, start + 2).map(([key, title, icon, color]) => (
+            <Button key={key} testID={'tile-' + key} onPress={() => navigate('smart:' + title)}
+              modifiers={[buttonStyle('plain'), accessibilityLabel(title), accessibilityValue(String(counts[key]))]}>
+              <VStack alignment="leading" spacing={8} modifiers={[
+                frame({ maxWidth: Infinity, alignment: 'leading' }), padding({ all: 12 }),
+                background({ type: 'material', material: 'regular' }, shapes.roundedRectangle({ cornerRadius: 16 })),
+              ]}>
+                <HStack>
+                  <Badge icon={icon} color={color} size={30} />
+                  <Spacer />
+                  <Text modifiers={[font({ textStyle: 'title', weight: 'bold' })]}>{String(counts[key])}</Text>
+                </HStack>
+                <Text modifiers={[font({ weight: 'semibold' }), secondaryText]}>{title}</Text>
+              </VStack>
+            </Button>
+          ))}
+        </HStack>
+      ))}
+    </VStack>
+  );
 }
 
-/** Reminders-style section heading: large, bold, primary colour (white in dark mode). */
 function Heading({ children }: { children: string }) {
   return <Text modifiers={[font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle('primary')]}>{children}</Text>;
 }
 
-type SymbolName = NonNullable<ComponentProps<typeof Image>['systemName']>;
-
-function Row({ title, color, detail, icon }: { title: string; color?: string; detail?: string; icon: SymbolName }) {
+function Row({ title, icon, color, count, id, action, indent, expanded, edit, inactive }: {
+  title: string; icon: string; color?: string; count?: number; id: string; action: () => void;
+  indent?: boolean; expanded?: boolean; edit?: boolean; inactive?: boolean;
+}) {
+  const hint = expanded === undefined ? '' : expanded ? 'Collapse ' : 'Expand ';
   return (
-    // Icon 25 pt (was 20); the row grows with it.
-    <HStack spacing={14} modifiers={[padding({ vertical: 4 }), listRowSeparator('hidden')]}>
-      <Image systemName={icon} size={25} color={color || DEFAULT_LIST_COLOR} />
-      <Text>{title}</Text>
-      <Spacer />
-      {detail ? <Text modifiers={[font({ size: 15 }), secondary]}>{detail}</Text> : null}
-    </HStack>
+    <Button testID={id} onPress={action} modifiers={[
+      ...rowChrome(10), buttonStyle('plain'), disabled(!!inactive), moveDisabled(!!inactive),
+      accessibilityLabel((edit ? 'Edit ' : hint) + title), accessibilityValue(count === undefined ? '' : String(count)),
+    ]}>
+      <HStack spacing={12} modifiers={[padding({ leading: indent ? 26 : 0 })]}>
+        <Badge icon={icon} color={color} />
+        <Text>{title}</Text>
+        <Spacer />
+        {count !== undefined ? <Text modifiers={[secondaryText]}>{String(count)}</Text> : null}
+        <Image systemName={edit ? 'info.circle' : expanded ? 'chevron.down' : 'chevron.right'}
+          size={edit ? 18 : 13} modifiers={[secondaryText]} />
+      </HStack>
+    </Button>
   );
 }
 
-/** CalDAV task lists and Deck boards. Values pushed on the stack: "tasks:<url>", "deck:<id>". */
-export function HomeScreen({
-  data,
-  onRefresh,
-  signOutLabel,
-  onSignOut,
-}: {
-  data: HomeData;
-  onRefresh: () => Promise<void>;
+export function HomeScreen({ services, boards, setBoards, navigate, active, signOutLabel, onSignOut }: {
+  services: HomeServices;
+  boards: DeckBoard[];
+  setBoards: (boards: DeckBoard[]) => void;
+  navigate: (value: string) => void;
+  active: boolean;
   signOutLabel: string;
   onSignOut: () => void;
 }) {
+  const { home, snapshot, busy, blocked, error, setError, refresh, save, remove, move } = useHome(services, setBoards, active);
+  const [editing, setEditing] = useState(false);
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const [editor, setEditor] = useState<Editor>();
+  const [deletion, setDeletion] = useState<Editor>();
+  const [dismissed, setDismissed] = useState('');
+  const search = useNativeState('');
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    if (!active || !query.trim()) return;
+    const timer = setTimeout(() => {
+      navigate('search:' + query);
+      setQuery('');
+      search.set('');
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [active, navigate, query, search]);
+
+  const message = error || snapshot.error || snapshot.dueItemsError || Object.values(snapshot.listErrors)[0];
+  const retry = () => {
+    setDismissed('');
+    return refresh();
+  };
+  function open(target: Editor) {
+    setError('');
+    setDismissed('');
+    setEditor(target);
+  }
+  function finish(ok: boolean) {
+    if (ok) setEditor(undefined);
+  }
+  const visible = home.rows.filter(r => editing || r.kind === 'group' || !r.parent || !collapsed.includes(r.parent));
+
   return (
     <Toolbar modifiers={[navigationTitle('Lists')]}>
-      <List modifiers={[refreshable(onRefresh)]}>
-        <Section header={<Heading>My Lists</Heading>}>
-          {data.loading && data.lists.length === 0 ? <ProgressView /> : null}
-          {data.listsError ? <Text modifiers={[foregroundStyle('red')]}>{data.listsError}</Text> : null}
-          {data.lists.map((l) => (
-            <NavigationLink key={l.url} value={`tasks:${l.url}`}>
-              <Row title={l.displayName} color={l.color} icon="list.bullet.circle.fill" />
-            </NavigationLink>
-          ))}
-        </Section>
-        <Section header={<Heading>My Decks</Heading>}>
-          {data.deckError ? <Text modifiers={[secondary]}>{data.deckError}</Text> : null}
-          {!data.loading && !data.deckError && data.boards.length === 0 ? (
-            <Text modifiers={[secondary]}>No boards</Text>
-          ) : null}
-          {data.boards.map((b) => (
-            <NavigationLink key={b.id} value={`deck:${b.id}`}>
-              <Row
-                title={b.title}
-                color={b.color ? `#${b.color}` : undefined}
-                icon="rectangle.stack.fill"
-              />
-            </NavigationLink>
-          ))}
-        </Section>
-        <Section>
-          <Button label={signOutLabel} role="destructive" onPress={onSignOut} testID="sign-out" />
-        </Section>
-      </List>
+      <Toolbar.Content>
+        <ToolbarItem placement="topBarLeading">
+          <Button label={editing ? 'Done' : 'Edit'} testID="home-edit" onPress={() => setEditing(!editing)}
+            modifiers={[accessibilityLabel(editing ? 'Done' : 'Edit lists and boards'), disabled(blocked && !editing)]} />
+        </ToolbarItem>
+        <ToolbarItem placement="topBarTrailing">
+          <Menu label="Add" systemImage="plus" testID="home-add" modifiers={[accessibilityLabel('Add'), disabled(blocked)]}>
+            {(['List', 'Group', 'Board'] as const).map(kind => (
+              <Button key={kind} label={'New ' + kind} testID={'new-' + kind.toLowerCase()}
+                modifiers={[accessibilityLabel('New ' + kind)]} onPress={() => open({ kind })} />
+            ))}
+          </Menu>
+        </ToolbarItem>
+      </Toolbar.Content>
+      <BottomSheet isPresented={!!editor} onIsPresentedChange={shown => { if (!shown) setEditor(undefined); }}
+        anchor={
+          <ConfirmDelete kind={deletion?.kind ?? 'List'} visible={!!deletion}
+            setVisible={shown => { if (!shown) setDeletion(undefined); }}
+            confirm={() => { if (deletion) void remove(deletion); setDeletion(undefined); }}>
+            <List modifiers={[
+              refreshable(retry), environment('editMode', editing ? 'active' : 'inactive'),
+              textInputAutocapitalization('never'),
+              searchable(search, { placement: 'navigationBarDrawer', prompt: 'Search', onChange: setQuery }),
+            ]}>
+              {busy || snapshot.moving ? <LoadingState /> : null}
+              {snapshot.offline ? <OfflineBanner onRetry={retry} /> : null}
+              {message && message !== dismissed ? (
+                <ErrorBanner message={message} onRetry={retry} onDismiss={() => { setDismissed(message); setError(''); }} />
+              ) : null}
+              {snapshot.notice ? (
+                <ErrorBanner testID="move-notice" message={snapshot.notice} onRetry={retry}
+                  onDismiss={() => services.store.clearNotice()} />
+              ) : null}
+              <Tiles counts={home.counts} navigate={navigate} />
+              <Section header={<Heading>My Lists</Heading>}>
+                {!busy && !message && !home.rows.length && !home.smart.length ? (
+                  <EmptyState title="No lists" symbol="list.bullet" message="Use Add to create your first list." />
+                ) : null}
+                <List.ForEach data={visible} keyExtractor={row => row.key} recycling={false}
+                  onMove={editing && !blocked ? move : undefined}>
+                  {({ item: row, index: i }) => {
+                    const group = row.kind === 'group' ? row.group : undefined;
+                    const list = row.kind === 'list' ? row.list : undefined;
+                    const target: Editor = group ? { kind: 'Group', item: group } : { kind: 'List', item: list };
+                    const expanded = group ? !collapsed.includes(group.id) : undefined;
+                    const title = row.kind === 'group' ? row.group.name : row.list.displayName;
+                    const id = (group ? 'group-' : 'list-') + i;
+                    const content = (
+                      <Row key={row.key} id={id} title={title} count={row.count} edit={editing}
+                        icon={group ? 'folder.fill' : list?.icon || 'list.bullet'} color={list?.color}
+                        expanded={expanded} indent={row.kind === 'list' && !!row.parent}
+                        inactive={editing && (blocked || list?.readOnly)}
+                        action={() => {
+                          if (editing) open(target);
+                          else if (group) setCollapsed(expanded ? [...collapsed, group.id] : collapsed.filter(v => v !== group.id));
+                          else if (list) navigate('tasks:' + list.url);
+                        }} />
+                    );
+                    if (!editing || list?.readOnly) return content;
+                    return (
+                      <SwipeActions key={row.key} modifiers={rowChrome(10)}>
+                        {content}
+                        <SwipeActions.Actions allowsFullSwipe={false}>
+                          <Button role="destructive" label="Delete" testID={'delete-' + id}
+                            modifiers={[disabled(blocked), accessibilityLabel('Delete ' + title)]} onPress={() => setDeletion(target)} />
+                        </SwipeActions.Actions>
+                      </SwipeActions>
+                    );
+                  }}
+                </List.ForEach>
+                {home.smart.map((s, i) => (
+                  <Row key={s.id} id={'custom-' + i} title={s.name} icon={s.icon} color={s.color} count={s.count}
+                    action={() => navigate('custom:' + s.id)} />
+                ))}
+              </Section>
+              <Section header={<Heading>My Decks</Heading>}>
+                {!busy && !message && !boards.length ? (
+                  <EmptyState title="No boards" symbol="rectangle.stack" message="Use Add to create a board." />
+                ) : null}
+                {boards.map(b => (
+                  <Row key={b.id} id={'deck-' + b.id} title={b.title} icon="rectangle.stack.fill" color={b.color ? '#' + b.color.replace(/^#/, '') : undefined}
+                    edit={editing} inactive={editing && blocked}
+                    action={() => editing ? open({ kind: 'Board', item: b }) : navigate('deck:' + b.id)} />
+                ))}
+              </Section>
+              {home.tags.length ? (
+                <Section header={<Heading>Tags</Heading>}>
+                  <ScrollView axes="horizontal" modifiers={rowChrome(10)}>
+                    <HStack>
+                      {home.tags.map(({ tag, count }, i) => (
+                        <Button key={tag} testID={'tag-' + i} label={`#${tag}  ${count}`} onPress={() => navigate('tag:' + tag)}
+                          modifiers={[buttonStyle('bordered'), accessibilityLabel('#' + tag), accessibilityValue(String(count))]} />
+                      ))}
+                    </HStack>
+                  </ScrollView>
+                </Section>
+              ) : null}
+              <Section>
+                <Button label={signOutLabel} role="destructive" onPress={onSignOut} testID="sign-out"
+                  modifiers={[...rowChrome(10), accessibilityLabel(signOutLabel)]} />
+              </Section>
+            </List>
+          </ConfirmDelete>
+        }>
+        {editor ? (
+          <HomeEditor editor={editor} lists={snapshot.lists} blocked={blocked} error={error}
+            close={() => setEditor(undefined)} save={draft => void save(editor, draft).then(finish)}
+            remove={() => void remove(editor).then(finish)} />
+        ) : null}
+      </BottomSheet>
     </Toolbar>
   );
 }

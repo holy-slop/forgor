@@ -1,19 +1,19 @@
-import { Host, NavigationDestination, NavigationStack, ZStack } from '@expo/ui/swift-ui';
+import { Host, NavigationDestination, NavigationStack, Text, Toolbar, ZStack } from '@expo/ui/swift-ui';
+import { navigationTitle } from '@expo/ui/swift-ui/modifiers';
 import { ExpiredSession } from './features/auth/ExpiredSession';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { authHeader, redact, type NextcloudAccount } from './data/account';
+import { authHeader, type NextcloudAccount } from './data/account';
 import { AccountStore } from './data/accountStore';
 import { createCalDav } from './data/caldav';
+import { createDeckClient, DeckBoardController, DeckDueItemsSource, type DeckBoard } from './data/deck';
+import { createDemoStore, DEMO_LISTS, MemoryListCollections, createDemoDeckStore } from './data/demo';
 import { LocalMeta, MemoryKeyValueStore } from './data/local';
-import { createDemoDeckStore } from './data/demo/deckBoard';
-import { createDeckClient, DeckBoardController, DeckDueItemsSource, type DeckApi, type DeckBoard } from './data/deck';
-import { createDemoStore, DEMO_LISTS } from './data/demo';
 import { revokeAppPassword } from './data/loginFlow';
 import { sessionAction } from './data/session';
 import { accountLocalStore, forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
 import { DeckBoardScreen, CardScreen } from './features/deck/DeckBoardScreen';
-import { HomeScreen, type HomeData } from './features/home/HomeScreen';
+import { HomeScreen, type HomeServices } from './features/home/HomeScreen';
 import { LoginScreen } from './features/auth/LoginScreen';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
 import { NoticeAlert } from './ui/components/NoticeAlert';
@@ -92,81 +92,56 @@ function Nextcloud({ account: stored, meta, onSignOut, onExpired }: {
       if (sessionAction(error) === 'sign-in') onExpired(stored);
     },
   }), [stored, onExpired]);
-  const deck = useMemo(() => createDeckClient(account), [account]);
-  const store = useMemo(() => {
-    const caldav = createCalDav(account);
-    return new AccountStore({
-      local: accountLocalStore(account),
-      todos: caldav.todos,
-      lists: caldav.lists,
-      dueItems: new DeckDueItemsSource(deck),
-    });
-  }, [account, deck]);
-  const load = useCallback(() => fetchHome(store, account, deck), [store, account, deck]);
-  return <SignedIn meta={meta} store={store} load={load} deck={deck} signOutLabel="Sign out" onSignOut={onSignOut} />;
+  const services = useMemo(() => {
+    const { todos, lists } = createCalDav(account);
+    const deck = createDeckClient(account);
+    const local = accountLocalStore(account);
+    const store = new AccountStore({ local, todos, lists, dueItems: new DeckDueItemsSource(deck) });
+    return { store, lists, deck, meta };
+  }, [account, meta]);
+  return <SignedIn services={services} signOutLabel="Sign out" onSignOut={onSignOut} />;
 }
 
 function Demo({ onLeave }: { onLeave: () => void }) {
-  // A fresh store per demo session: leaving the demo throws every change away.
-  const [meta] = useState(() => new LocalMeta(new MemoryKeyValueStore()));
-  const store = useMemo(() => new AccountStore({
-    local: new MemoryKeyValueStore(),
-    todos: createDemoStore(),
-    lists: { listTaskLists: async () => DEMO_LISTS },
-  }), []);
-  const deck = useMemo(() => createDemoDeckStore(), []);
-  const load = useCallback(async (): Promise<HomeData> => {
-    await store.refresh();
-    return { lists: [...store.getSnapshot().lists], boards: await deck.listBoards(), loading: false };
-  }, [store, deck]);
-  return <SignedIn meta={meta} deck={deck} store={store} load={load} signOutLabel="Leave demo" onSignOut={onLeave} />;
+  const services = useMemo(() => {
+    const local = new MemoryKeyValueStore();
+    const todos = createDemoStore();
+    const lists = new MemoryListCollections(DEMO_LISTS);
+    const deck = createDemoDeckStore();
+    const store = new AccountStore({ local, todos, lists, dueItems: new DeckDueItemsSource(deck) });
+    return { store, lists, deck, meta: new LocalMeta(local), registerList: (url: string) => todos.addList(url) };
+  }, []);
+  return <SignedIn services={services} signOutLabel="Leave demo" onSignOut={onLeave} />;
 }
 
-function SignedIn({
-  meta,
-  store,
-  load,
-  deck,
-  signOutLabel,
-  onSignOut,
-}: {
-  meta: LocalMeta;
-  store: AccountStore;
-  load: () => Promise<HomeData>;
-  deck: DeckApi;
+function SignedIn({ services, signOutLabel, onSignOut }: {
+  services: HomeServices;
   signOutLabel: string;
   onSignOut: () => void;
 }) {
+  const { store, deck } = services;
   const [path, setPath] = useState<string[]>([]);
-  const [data, setData] = useState<HomeData>({ lists: [], boards: [], loading: true });
-
-  const refresh = useCallback(() => load().then(setData), [load]);
-
-  useEffect(() => {
-    load().then(setData);
-  }, [load]);
+  const navigate = useCallback((value: string) => setPath([value]), []);
+  const [boards, setBoards] = useState<DeckBoard[]>([]);
 
   const [failures, setFailures] = useState<{ id: number; message: string }[]>([]);
   const failure = failures[0];
-  const [boards] = useState(() => new Map<number, DeckBoardController>());
+  const [controllers] = useState(() => new Map<number, DeckBoardController>());
   const openCard = useCallback((board: number, card: number) => {
     setPath(current => [...current, `card:${board}:${card}`]);
   }, []);
   const updateHome = useCallback((id: number, board?: DeckBoard) => {
     if (!board) {
       setPath(path => path[0] === `deck:${id}` ? [] : path);
-      boards.delete(id);
+      controllers.delete(id);
     }
-    setData(current => ({
-      ...current,
-      boards: board ? current.boards.map(b => b.id === id ? board : b) : current.boards.filter(b => b.id !== id),
-    }));
-  }, [boards]);
+    setBoards(current => board ? current.map(b => b.id === id ? board : b) : current.filter(b => b.id !== id));
+  }, [controllers]);
 
   const destination = (value: string) => {
     if (value.startsWith('tasks:')) {
       const url = value.slice('tasks:'.length);
-      const info = data.lists.find((l) => l.url === url);
+      const info = store.getSnapshot().lists.find((l) => l.url === url);
       if (!info) return null;
       return (
         <TaskListScreen
@@ -178,31 +153,40 @@ function SignedIn({
     }
     if (value.startsWith('deck:')) {
       const id = Number(value.slice(5));
-      const board = data.boards.find(b => b.id === id);
+      const board = boards.find(b => b.id === id);
       if (!board) return null;
-      let controller = boards.get(id);
+      let controller = controllers.get(id);
       if (!controller) {
         controller = new DeckBoardController(deck, board, {
           onBoardCommit: saved => updateHome(id, saved),
           onWriteFailure: message => setFailures(queue => [...queue, { id: (queue.at(-1)?.id ?? 0) + 1, message }]),
         });
-        boards.set(id, controller);
+        controllers.set(id, controller);
       }
-      return <DeckBoardScreen controller={controller} meta={meta}
-        onOpen={openCard} />;
+      // F1b merge point: services.meta is the LocalMeta shared with Home (swap in the persistent store in Root).
+      return <DeckBoardScreen controller={controller} meta={services.meta} onOpen={openCard} />;
     }
     if (value.startsWith('card:')) {
       const [, board, id] = value.split(':');
-      const controller = boards.get(Number(board));
+      const controller = controllers.get(Number(board));
       return controller ? <CardScreen controller={controller} id={Number(id)} /> : null;
     }
-    return null;
+    const key = value.slice(value.indexOf(':') + 1);
+    const title = value.startsWith('search:') ? 'Search results'
+      : value.startsWith('tag:') ? '#' + key
+      : value.startsWith('custom:') ? 'Smart List' : key;
+    return (
+      <Toolbar modifiers={[navigationTitle(title)]}>
+        <Text>{title} — coming soon</Text>
+      </Toolbar>
+    );
   };
 
   return (
     <ZStack>
       <NavigationStack path={path} onPathChange={setPath}>
-        <HomeScreen data={data} onRefresh={refresh} signOutLabel={signOutLabel} onSignOut={onSignOut} />
+        <HomeScreen services={services} boards={boards} setBoards={setBoards}
+          navigate={navigate} active={!path.length} signOutLabel={signOutLabel} onSignOut={onSignOut} />
         {path.map((value) => (
           <NavigationDestination key={value} value={value}>
             {destination(value)}
@@ -213,19 +197,4 @@ function SignedIn({
         onDismiss={() => setFailures(queue => queue[0] === failure ? queue.slice(1) : queue)} />
     </ZStack>
   );
-}
-
-/** The account store loads every list (tasks included, in parallel); Deck boards alongside. */
-async function fetchHome(store: AccountStore, account: NextcloudAccount, deck: DeckApi): Promise<HomeData> {
-  const [, boards] = await Promise.allSettled([store.refresh(), deck.listBoards()]);
-  const { lists, error } = store.getSnapshot();
-  const message = (r: PromiseRejectedResult) =>
-    redact(r.reason instanceof Error ? r.reason.message : String(r.reason), account);
-  return {
-    lists: [...lists],
-    listsError: error ? redact(error, account) : undefined,
-    boards: boards.status === 'fulfilled' ? boards.value : [],
-    deckError: boards.status === 'rejected' ? message(boards) : undefined,
-    loading: false,
-  };
 }

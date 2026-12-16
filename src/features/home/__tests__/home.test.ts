@@ -48,3 +48,11 @@ test('adding a member removes it from the previous group, deleting a group relea
   expect(groups[0].listUrls).toEqual(['d', 'missing']);
   expect(replaceGroup(groups, other, true)).toEqual(groups.slice(0, 1));
 });
+
+test('calendars without orders acquire stable positions after a move', () => {
+  const unordered = lists.map(l => ({ ...l, order: undefined }));
+  const { rows } = buildHome({ lists: unordered, tasks: [], dueItems: [] }, [], [], now);
+  expect(moveRows(rows, 0, 4)?.orders).toEqual([
+    { url: 'b', order: 0 }, { url: 'c', order: 1 }, { url: 'd', order: 2 }, { url: 'a', order: 3 },
+  ]);
+});
