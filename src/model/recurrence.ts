@@ -83,7 +83,9 @@ export function normalizeDates(base: Task, next: Task, nowIso: string, toggleBot
     const convert = (s: string) => day === isAllDay(s) ? s :
       day ? localDay(dueDate(s)) : dueDate(s).toISOString();
     const previous = movingDue ? base.due : base.start;
-    if ((toggleBoth && previous && day !== isAllDay(previous)) || dueDate(start) > dueDate(due)) {
+    // DUE and DTSTART keep one value type (sabre refuses a mixed pair; the web app converts both):
+    // the date that was not edited takes the edited one's form, whatever `previous` was.
+    if (isAllDay(due) !== isAllDay(start) || (toggleBoth && previous && day !== isAllDay(previous))) {
       due = convert(due);
       start = convert(start);
     }

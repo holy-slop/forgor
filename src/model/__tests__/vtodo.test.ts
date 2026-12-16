@@ -171,7 +171,9 @@ describe('updateTodoIcs: write rules', () => {
   it('a due-date edit replaces the TZID property instead of keeping a stale TZID', () => {
     const out = edit(fixture('03-due-tz-priority-notes-alarm.ics'), { due: '2026-12-24' });
     expect(out.ics).toContain('DUE;VALUE=DATE:20261224');
-    expect(out.ics).toContain('DTSTART;TZID=Europe/Berlin:20261216T090000');
+    // The untouched DTSTART follows the due's value type (see dateTypes.test.ts), so it is no longer TZID.
+    expect(out.ics).not.toContain('DTSTART;TZID=Europe/Berlin');
+    expect(out.ics).toMatch(/DTSTART;VALUE=DATE:202612(15|16)/);
   });
 
   it('recurring: editing the title touches the master only, the exception stays identical', () => {
