@@ -25,7 +25,7 @@ export function formatDue(due: string, now = new Date()) {
     : label + ' ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
-const small = font({ size: 15 });
+const small = font({ textStyle: 'footnote' });
 export function TaskRowDetails({
   task,
   listName,

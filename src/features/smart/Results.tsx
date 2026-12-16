@@ -1,5 +1,5 @@
 import { Alert, Button, HStack, Image, Spacer, Text, VStack } from '@expo/ui/swift-ui';
-import { accessibilityLabel, buttonStyle, font, foregroundStyle } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, buttonStyle, fixedSize, font, foregroundStyle, frame, multilineTextAlignment } from '@expo/ui/swift-ui/modifiers';
 import { Fragment, useState } from 'react';
 import { useDue } from '../deck/useDue';
 import { descendantsOf, indentTargets } from '../../model';
@@ -93,7 +93,7 @@ function CardRow({ card, action }: { card: DueItem; action: CardAction }) {
   const overdue = useDue(card.due, !!card.done)?.overdue;
   const caption = 'Deck · ' + card.boardTitle + ' · ' + formatDue(card.due);
   return (
-    <HStack spacing={12} modifiers={rowChrome(10)}>
+    <HStack alignment="firstTextBaseline" spacing={12} modifiers={rowChrome(10)}>
       <CompletionCircle
         uid={'card-' + card.cardId}
         title={card.title}
@@ -106,8 +106,11 @@ function CardRow({ card, action }: { card: DueItem; action: CardAction }) {
         modifiers={[buttonStyle('plain'), accessibilityLabel(card.title + ', ' + caption)]}
         onPress={() => action(card, false)}
       >
-        <VStack alignment="leading">
-          <Text modifiers={[foregroundStyle('primary')]}>{card.title}</Text>
+        <VStack alignment="leading" modifiers={[
+          frame({ maxWidth: Infinity, alignment: 'leading' }), multilineTextAlignment('leading'),
+          fixedSize({ horizontal: false, vertical: true }),
+        ]}>
+          <Text modifiers={[font({ textStyle: 'body' }), foregroundStyle('primary')]}>{card.title}</Text>
           <HStack>
             <Image systemName="rectangle.stack" color={DEFAULT_LIST_COLOR} />
             <Text modifiers={[overdue ? foregroundStyle('red') : secondaryText]}>{caption}</Text>
