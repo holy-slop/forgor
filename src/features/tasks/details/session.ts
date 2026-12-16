@@ -69,7 +69,10 @@ export class DetailsSession {
 
   patch(change: Partial<TaskDraft>) {
     const { draft } = this.current;
-    if (this.editable && draft) this.update({ draft: { ...draft, ...change } });
+    if (!this.editable || !draft) return;
+    const next = { ...draft, ...change };
+    if (draft.due && !next.due) next.recurrence = undefined;
+    this.update({ draft: next });
   }
 
   async load(chosen: string) {

@@ -165,3 +165,17 @@ test('opening during a reservation can still finish the initial section read', a
   lease.end();
   expect(s.snapshot().status).toBe('ready');
 });
+
+test('explicit Date off clears Repeat after staging a due date on a DTSTART-only task', async () => {
+  const { todos, controller, store } = await setup();
+  todos.tamper(a + 'p.ics', ics => ics.replace('SUMMARY:Parent',
+    'SUMMARY:Parent\r\nDTSTART;VALUE=DATE:20261210\r\nRRULE:FREQ=DAILY'));
+  await controller.refresh();
+  const session = new DetailsSession({ store }, { listUrl: a, uid: 'p' }, jest.fn());
+  expect(session.snapshot().draft?.recurrence).toBeDefined();
+  session.patch({ due: '2026-12-16' });
+  session.patch({ due: undefined });
+  await session.done();
+  expect(store.task(a, 'p')?.start).toBe('2026-12-10');
+  expect(store.task(a, 'p')?.recurrence).toBeUndefined();
+});

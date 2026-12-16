@@ -34,7 +34,7 @@ const sameTags = (a: readonly string[], b: readonly string[]) => a.length === b.
  * subtasks. Returns the same map when nothing changed.
  *  - a blank title keeps the old one;
  *  - blank notes / URL are removed;
- *  - D1 clears repeat when the last date is removed;
+ *  - turning Date off clears Repeat even when DTSTART survives;
  *  - toggling the time rewrites a repeat's end date in the matching form (D1 carry-over).
  */
 export function applyDraft(tasks: TaskMap, uid: string, draft: TaskDraft, nowIso: string): TaskMap {
@@ -47,11 +47,11 @@ export function applyDraft(tasks: TaskMap, uid: string, draft: TaskDraft, nowIso
   if (draft.notes !== opened.notes) patch.notes = draft.notes.trim() ? draft.notes : undefined;
   if (draft.url !== opened.url) patch.url = draft.url.trim() || undefined;
   if (!sameTags(draft.tags, opened.tags)) patch.tags = draft.tags;
-  if ((draft.due || base.start) && draft.recurrence !== opened.recurrence) patch.recurrence = draft.recurrence;
+  if ((draft.due || !draft.recurrence) && draft.recurrence !== opened.recurrence) patch.recurrence = draft.recurrence;
   if (draft.due !== opened.due) {
     patch.due = draft.due;
     const rule = 'recurrence' in patch ? patch.recurrence : base.recurrence;
-    const converted = retargetRecurrence(rule, base.due ?? base.start, draft.due ?? base.start);
+    const converted = draft.due ? retargetRecurrence(rule, base.due ?? base.start, draft.due) : undefined;
     if (converted !== rule) patch.recurrence = converted;
   }
   let next = Object.keys(patch).length ? updateTask(tasks, uid, patch, nowIso) : tasks;

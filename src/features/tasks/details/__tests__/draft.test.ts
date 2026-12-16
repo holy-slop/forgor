@@ -105,9 +105,15 @@ test.each([
   expect(updateTodoIcs(src, a, next.a, new Date(NOW)).ics).toContain('RRULE:' + expected);
 });
 
-test('removing due keeps the rule when start remains', () => {
-  const a = base({ due: '2026-12-16', start: '2026-12-10', recurrence: parseRule('FREQ=DAILY') });
-  expect(applyDraft({ a }, 'a', { ...draftFromTask(a), due: undefined }, NOW).a.recurrence).toEqual(a.recurrence);
+test('Date off removes DUE and RRULE but preserves DTSTART', () => {
+  const src = ['BEGIN:VCALENDAR','VERSION:2.0','BEGIN:VTODO','UID:a','DTSTART;VALUE=DATE:20261210',
+    'DUE;VALUE=DATE:20261216','RRULE:FREQ=DAILY','END:VTODO','END:VCALENDAR'].join('\r\n');
+  const a = parseTodo(src)!.task;
+  const next = applyDraft({ a }, 'a', { ...draftFromTask(a), due: undefined }, NOW);
+  expect(next.a.recurrence).toBeUndefined();
+  const { ics } = updateTodoIcs(src, a, next.a, new Date(NOW));
+  expect(ics).toContain('DTSTART;VALUE=DATE:20261210');
+  expect(ics).not.toMatch(/^(DUE|RRULE)[:;]/m);
 });
 
 test('existing categories retain punctuation and accents distinguish tag identities', () => {
