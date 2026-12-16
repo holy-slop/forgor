@@ -417,6 +417,41 @@ export class TaskListController {
     return this.dirty.has(uid);
   }
 
+  private readonly inputs = new Set<() => Readonly<Record<string, string>>>();
+
+  /**
+   * A screen's typed but uncommitted titles (uid -> text), e.g. an inline editor's buffer. Read
+   * only by `stageInput`. Returns the unsubscribe function.
+   */
+  watchInput(source: () => Readonly<Record<string, string>>): () => void {
+    this.inputs.add(source);
+    return () => {
+      this.inputs.delete(source);
+    };
+  }
+
+  /**
+   * The list is leaving (FX6 C1): typed titles become local pending edits so they are counted and
+   * discardable with the other unsaved work. Only on a read-only list, so nothing is sent.
+   * Blank or unchanged text is ignored. Returns how many tasks changed.
+   */
+  stageInput(): number {
+    if (!this.readOnly) return 0;
+    let ui = this.snapshot.ui;
+    let staged = 0;
+    for (const source of this.inputs) {
+      for (const [uid, title] of Object.entries(source())) {
+        const task = ui.tasks[uid];
+        if (!task || !title.trim() || title === task.title) continue;
+        ui = reducer(ui, { type: 'rename', uid, title });
+        this.touch(uid);
+        staged++;
+      }
+    }
+    if (staged) this.set({ ui });
+    return staged;
+  }
+
   /** The server's permissions changed (e.g. a share became read-only). Keeps this instance. */
   setReadOnly(readOnly: boolean, { preservePending = false } = {}): void {
     if (readOnly === this.readOnly) return;

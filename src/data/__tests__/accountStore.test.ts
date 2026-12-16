@@ -1147,3 +1147,57 @@ describe('AccountStore: the browseable inventory (FX6, W8g I1/I2)', () => {
     expect(store.getSnapshot().notice).toBeUndefined();
   });
 });
+
+describe('AccountStore: typed titles at the membership transition (FX6 fix round 1, C1)', () => {
+  const withoutWork = [
+    { url: A, displayName: 'Home', readOnly: false, order: 1 },
+    { url: RO, displayName: 'Shared', readOnly: true, order: 3 },
+  ];
+
+  it('a typed title with no queued write becomes recoverable blocked work and is never sent', async () => {
+    const { todos, store, setLists } = setup();
+    await store.refresh();
+    const held = store.controllerFor(B);
+    held.dispatch({ type: 'startEditing', uid: 'mail' });
+    held.watchInput(() => ({ mail: 'Typed, not committed' })); // the screen's editor buffer
+    expect(store.getSnapshot().pending).toBe(0);
+    setLists(withoutWork);
+    todos.calls.length = 0;
+    await store.refresh();
+    await held.flush();
+    expect(todos.calls.filter((c) => !c.startsWith('REPORT'))).toEqual([]);
+    expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 1 }]);
+    expect(store.task(B, 'mail')?.title).toBe('Typed, not committed');
+    store.discardBlocked(B);
+    expect(store.getSnapshot().blockedLists).toEqual([]);
+    expect(store.getSnapshot().pending).toBe(0);
+  });
+
+  it('a typed title on top of queued work is counted with it; blank or unchanged text is not', async () => {
+    const { todos, store, setLists } = setup();
+    await store.refresh();
+    const held = store.controllerFor(B);
+    todos.failWhen = (call) => call === 'PUT report.ics' && OFFLINE();
+    store.dispatch(B, { type: 'rename', uid: 'report', title: 'Queued' });
+    await store.flush();
+    held.watchInput(() => ({ mail: 'Typed', report: 'Queued' }));
+    held.watchInput(() => ({ mail: '   ' }));
+    setLists(withoutWork);
+    todos.calls.length = 0;
+    await store.refresh();
+    await held.flush();
+    expect(todos.calls.filter((c) => !c.startsWith('REPORT'))).toEqual([]);
+    expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 2 }]);
+    expect(store.task(B, 'mail')?.title).toBe('Typed');
+  });
+
+  it('a list that stays listed never stages its editor text', async () => {
+    const { store } = setup();
+    await store.refresh();
+    const held = store.controllerFor(B);
+    held.watchInput(() => ({ mail: 'Typed' }));
+    await store.refresh();
+    expect(store.task(B, 'mail')?.title).toBe('Mail');
+    expect(store.getSnapshot().pending).toBe(0);
+  });
+});

@@ -72,6 +72,17 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
     return late?.trim() ? late : drafts.get(uid) ?? '';
   }, [fields, drafts]);
 
+  // FX6 C1: if the list leaves the account while a title is being typed, the account store stages
+  // this text as unsaved work (counted, discardable, never sent) instead of losing it.
+  useEffect(() => controller.watchInput(() => {
+    const { editingUid, draftUid } = controller.getSnapshot().ui;
+    const typed: Record<string, string> = {};
+    for (const uid of new Set([...fields.keys(), ...drafts.keys(), editingUid, draftUid])) {
+      if (uid) typed[uid] = knownTitle(uid);
+    }
+    return typed;
+  }), [controller, fields, drafts, knownTitle]);
+
   // Promotion can save a prefix. A final field value belongs to the same UID
   // even after detach, but must never end the destination's edit.
   const reconcile = useMemo(() => (uid: string, title?: string) => {

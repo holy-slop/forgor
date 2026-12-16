@@ -333,12 +333,17 @@ export class AccountStore {
     const current = new Map(this.infos.map(info => [info.url, info]));
     for (const [url, e] of this.entries) {
       const info = current.get(url);
+      if (!info) {
+        // Leaving the inventory: nothing more is sent, and text typed into an open editor joins
+        // the unsaved work (C1) instead of being lost with the screen.
+        e.controller.setReadOnly(true, { preservePending: true });
+        e.controller.stageInput();
+      }
       if ((!info || info.readOnly) && e.controller.getSnapshot().pending) {
         e.blockedName = info?.displayName ?? previous.get(url) ?? e.blockedName ?? 'List';
         e.controller.setReadOnly(true, { preservePending: true });
       } else if (!info) {
-        // An open screen may still hold the controller: nothing may be written through it.
-        e.controller.setReadOnly(true);
+        // An open screen may still hold the (read-only) controller: nothing is written through it.
         e.unsubscribe();
         this.entries.delete(url);
       } else {

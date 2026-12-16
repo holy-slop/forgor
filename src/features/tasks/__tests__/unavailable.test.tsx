@@ -111,3 +111,26 @@ test('stays unavailable until the user goes back, even if the list returns', asy
   await act(async () => root.unmount());
   store.dispose();
 });
+
+test.each([false, true])('C1: a title typed but not committed survives removal as unsaved work (queued work %s)', async (queued) => {
+  const { todos, store, root, get, all, remove } = await setup({ pending: queued });
+  const rows = all('Row');
+  const uid = rows.at(-1).row.uid;
+  await act(async () => {
+    get('Row').actions.startEditing(uid);
+    get('Row').actions.registerField(uid, { blur: async () => {}, current: () => 'Typed in the editor' });
+  });
+  todos.calls.length = 0;
+  await remove();
+  expect(get('Empty').message).toBe(LIST_UNAVAILABLE);
+  const count = queued ? 2 : 1;
+  expect(get('unavailable-pending').children).toBe(
+    `${count} change${count === 1 ? '' : 's'} to this list can't be saved.`,
+  );
+  expect(store.task(groceries.url, uid)?.title).toBe('Typed in the editor');
+  expect(todos.calls.filter((c) => c !== 'REPORT')).toEqual([]);
+  await act(async () => get('discard-blocked').onPress());
+  expect(store.getSnapshot().pending).toBe(0);
+  await act(async () => root.unmount());
+  store.dispose();
+});
