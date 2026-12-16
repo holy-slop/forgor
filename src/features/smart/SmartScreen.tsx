@@ -19,7 +19,8 @@ import {
   scrollDismissesKeyboard,
   toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import type { AccountSnapshot, AccountStore } from '../../data/accountStore';
 import { localDayOf, tagIndex } from '../../model';
 import type { DueItem } from '../../data/dueItems';
 import type { SmartListDefinition } from '../../data/local';
@@ -38,6 +39,30 @@ import { sectionsFor, type Section } from './sections';
 import { Results, useResultDelete } from './Results';
 import { SmartEditor } from './SmartEditor';
 import { useSmartRows } from './useSmartRows';
+
+type Shown = { message: string | undefined; eventKey?: string };
+
+/**
+ * The next one-off notice: this screen's own messages, then a list's queued notice, then the
+ * account's (move) notice. Each carries its event's identity, so OK acknowledges only the event
+ * the open alert shows, even if another one arrives meanwhile (FX3 NoticeAlert queue).
+ */
+function nextNotice(
+  local: readonly { id: number; message: string }[],
+  store: AccountStore,
+  account: AccountSnapshot,
+): Shown {
+  if (local[0]) return { message: local[0].message, eventKey: JSON.stringify(['local', local[0].id]) };
+  for (const { url } of account.lists) {
+    const { notice, noticeId } = store.controllerFor(url).getSnapshot();
+    if (notice !== undefined) return { message: notice, eventKey: JSON.stringify(['list', noticeId, url]) };
+  }
+  if (account.notice !== undefined) {
+    return { message: account.notice, eventKey: JSON.stringify(['account', account.noticeId]) };
+  }
+  // Always keyed: an open alert keeps its event even when nothing is queued any more.
+  return { message: undefined, eventKey: 'none' };
+}
 
 function actionGuard() {
   let pending = false;
@@ -75,7 +100,12 @@ export function SmartScreen({
   const [details, setDetails] = useState<DetailsTarget | null>(null);
   const [editor, setEditor] = useState(false);
   const [confirm, setConfirm] = useState<number | 'delete'>();
-  const [error, setError] = useState<string>();
+  // This screen's own messages; ids never repeat, so a stale acknowledgement clears nothing.
+  const [local, setLocal] = useState<{ seq: number; queue: { id: number; message: string }[] }>({ seq: 0, queue: [] });
+  const errors = local.queue;
+  const setError = useCallback((message: string) => {
+    setLocal(({ seq, queue }) => ({ seq: seq + 1, queue: [...queue, { id: seq + 1, message }] }));
+  }, []);
   const [dismissed, setDismissed] = useState<string>();
   const [tags, setTags] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -99,7 +129,6 @@ export function SmartScreen({
     sectionsFor(route, account, now, show, definition?.filter, tags, lingering);
   const results = useSmartRows(store, all ? { tree: sections } : sections());
   const locked = account.moving || !!details || editor || busy || !active;
-  const notice = account.lists.map((l) => store.controllerFor(l.url)).find((c) => c.getSnapshot().notice);
   useEffect(() => {
     if (!custom) return;
     let current = true;
@@ -115,7 +144,7 @@ export function SmartScreen({
     return () => {
       current = false;
     };
-  }, [custom, meta, key, close]);
+  }, [custom, meta, key, close, setError]);
   useEffect(() => {
     if (!active) return;
     const tick = () => setNow(new Date());
@@ -126,12 +155,13 @@ export function SmartScreen({
       clearInterval(timer);
     };
   }, [active]);
+  // Pull-to-refresh, More → Refresh and Retry: like the list screen, send pending writes (refused
+  // ones too) first, then read every list.
   async function refresh() {
     try {
       if (!(await results.finish())) return;
       setDismissed(undefined);
-      await store.flush();
-      await store.refresh({ full: true });
+      await store.sync();
       setNow(new Date());
     } catch {
       setError('Could not refresh this list. Try again.');
@@ -210,6 +240,13 @@ export function SmartScreen({
               testID="more-menu"
               modifiers={[accessibilityLabel('More'), disabled(locked)]}
             >
+              <Button
+                label="Refresh"
+                systemImage="arrow.clockwise"
+                testID="smart-refresh"
+                modifiers={[accessibilityLabel('Refresh')]}
+                onPress={() => void refresh()}
+              />
               <Button
                 label={inline ? 'Done' : 'Edit Titles'}
                 testID="smart-edit-titles"
@@ -367,14 +404,17 @@ export function SmartScreen({
         {resultDelete.alert}
         <NoticeAlert
           title="Reminders"
-          message={details ? undefined : (error ?? notice?.getSnapshot().notice ?? account.notice)}
-          onDismiss={() => {
-            if (error) setError(undefined);
-            else if (notice) notice.clearNotice();
-            else store.clearNotice();
+          {...(details ? { message: undefined, eventKey: 'none' } : nextNotice(errors, store, account))}
+          onDismiss={(key) => {
+            if (key === 'none') return;
+            const [source, id, url] = JSON.parse(key) as [string, number | undefined, string?];
+            if (source === 'local') setLocal((l) => ({ ...l, queue: l.queue.filter((e) => e.id !== id) }));
+            else if (source === 'list' && url && store.isBrowseable(url)) store.controllerFor(url).clearNotice(id);
+            else if (source === 'account') store.clearNotice(id);
           }}
         />
-        <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} />
+        <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)}
+          onUnavailable={setError} />
         <BottomSheet
           isPresented={editor}
           onIsPresentedChange={(shown) => {

@@ -71,7 +71,9 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     try {
       if (write) await store.homeWrite(write);
       else {
-        await store.flush();
+        // An explicit refresh (pull, Retry) also resends writes the server refused, like the
+        // list screen; returning to Home only flushes and leaves refusals for the user to decide.
+        await store.flush({ retry: full });
         await removal.cleanup(meta);
       }
       success = true;

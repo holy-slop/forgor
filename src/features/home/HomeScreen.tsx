@@ -273,7 +273,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
         ) : null}
       </BottomSheet>
       {resultDelete.alert}
-      <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} />
+      <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} onUnavailable={setError} />
     </Toolbar>
   );
 }

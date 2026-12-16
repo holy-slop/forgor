@@ -1,0 +1,205 @@
+/**
+ * FX6: smart results come from the browseable inventory only, smart Refresh flushes (and resends
+ * refused writes) before reading, and the Smart notice alert acknowledges the event it showed.
+ */
+import { act, useSyncExternalStore } from 'react';
+import { createRoot } from 'test-renderer';
+import { AccountStore } from '../../../data/accountStore';
+import { createDemoDeckStore, createDemoStore, DEMO_LISTS, MemoryListCollections } from '../../../data/demo';
+import { HttpError } from '../../../data/errors';
+import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
+import { localDayOf } from '../../../model';
+import { buildHome } from '../../home/home';
+import { sectionsFor } from '../sections';
+import { SmartScreen } from '../SmartScreen';
+import { useSmartRows } from '../useSmartRows';
+
+jest.mock('@expo/ui/swift-ui', () => {
+  const wrapper = ({ children }: React.PropsWithChildren) => children;
+  return new Proxy(
+    {
+      Alert: Object.assign(
+        (p: React.PropsWithChildren<{ isPresented: boolean }>) => (p.isPresented ? p.children : null),
+        { Trigger: 'Trigger', Message: 'Message', Actions: 'Actions' },
+      ),
+      SwipeActions: Object.assign(wrapper, { Actions: 'Swipe' }),
+      Toolbar: Object.assign(wrapper, { Content: 'Content' }),
+    },
+    { get: (obj, key: string) => Reflect.get(obj, key) ?? key },
+  );
+});
+jest.mock('@expo/ui/swift-ui/modifiers', () => {
+  const modifier = (v: unknown) => v;
+  return new Proxy(
+    { shapes: { rectangle: modifier }, Animation: { easeInOut: modifier, snappy: modifier } },
+    { get: (obj, key: string) => Reflect.get(obj, key) ?? modifier },
+  );
+});
+jest.mock('../../../ui/theme', () => ({ ...jest.requireActual('../../../ui/theme'), rowChrome: () => [], secondaryText: 'secondary' }));
+jest.mock('../../../ui/components/AddBubble', () => ({
+  ...jest.requireActual('../../../ui/components/AddBubble'),
+  AddBubble: 'Button',
+}));
+jest.mock('../../../ui/components/ListHeading', () => ({ ListHeading: 'Heading', useTitleInBar: () => ({}) }));
+jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
+jest.mock('../../../ui/components/States', () => ({ EmptyState: 'Empty', LoadingState: 'Loading', ErrorBanner: 'Banner' }));
+jest.mock('../../tasks/EditableTitle', () => ({ EditableTitle: 'Field' }));
+jest.mock('../../tasks/TaskRowDetails', () => ({ TaskRowDetails: 'Details', formatDue: String }));
+jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sheet' }));
+jest.mock('../../tasks/TaskListToolbar', () => ({ ages: ['All'] }));
+jest.mock('../SmartEditor', () => ({}));
+
+const [first, groceries] = DEMO_LISTS;
+const now = new Date(2026, 11, 16, 12);
+
+let view: ReturnType<typeof createRoot>;
+let store: AccountStore;
+const find = (id: string) => view.container.queryAll((i) => i.props.testID === id)[0];
+const press = (id: string) => act(async () => { await find(id).props.onPress(); });
+const notice = () => view.container.queryAll((i) => i.type === 'Notice')[0].props;
+const rowsOf = (url: string) =>
+  view.container.queryAll((i) => i.type === 'TaskRow' || (typeof i.props.listName === 'string' && i.props.row))
+    .filter((i) => i.props.row && store.task(url, i.props.row.uid));
+
+async function setup() {
+  view = createRoot();
+  const local = new MemoryKeyValueStore();
+  const todos = createDemoStore(now);
+  const lists = new MemoryListCollections(DEMO_LISTS);
+  store = new AccountStore({ local, todos, lists, now: () => now });
+  await store.refresh();
+  const meta = new LocalMeta(local);
+  const services = { store, lists, deck: createDemoDeckStore(), meta };
+  const screen = (route: string) =>
+    act(async () =>
+      view.render(<SmartScreen services={services} route={route} active close={jest.fn()} card={async () => {}} />),
+    );
+  return { todos, lists, meta, screen };
+}
+
+/** Leaves Groceries with an unsaved edit, then removes it from discovery. */
+async function removeWithPendingWork(todos: ReturnType<typeof createDemoStore>, lists: MemoryListCollections) {
+  const [uid] = Object.keys(store.controllerFor(groceries.url).getSnapshot().ui.tasks);
+  todos.failWhen = (call) => call.startsWith('PUT') && new TypeError('Network request failed');
+  store.dispatch(groceries.url, { type: 'rename', uid, title: 'Unsaved' });
+  await store.flush();
+  await lists.deleteList(groceries.url);
+  await act(async () => store.refresh());
+  todos.failWhen = undefined;
+  return uid;
+}
+
+afterEach(async () => {
+  await act(async () => view.unmount());
+  store.dispose();
+});
+
+test.each(['smart:Today', 'smart:Scheduled', 'smart:All', 'smart:Completed', 'search:e', 'tag:produce'])(
+  '%s shows nothing from a removed list kept for recovery', async (route) => {
+    const { todos, lists, screen } = await setup();
+    const before = sectionsFor(route, store.getSnapshot(), now, true);
+    const uid = await removeWithPendingWork(todos, lists);
+    expect(store.getSnapshot().blockedLists.map((l) => l.url)).toEqual([groceries.url]);
+    const sections = sectionsFor(route, store.getSnapshot(), now, true);
+    const keys = (s: typeof sections) => s.flatMap((g) => g.items).filter((i) => i.kind === 'task').map((i) => i.listUrl);
+    expect(keys(sections)).not.toContain(groceries.url);
+    expect(sections.every((g) => g.listUrl !== groceries.url)).toBe(true);
+    if (!route.startsWith('search:')) await screen(route);
+    expect(rowsOf(groceries.url)).toEqual([]);
+    expect(store.task(groceries.url, uid)?.title).toBe('Unsaved'); // still recoverable
+    expect(before).toBeDefined();
+  },
+);
+
+test('Home counts and a custom Smart List whose only source list vanished count nothing and show No Reminders', async () => {
+  const { todos, lists, meta, screen } = await setup();
+  const definition = { id: 'g', name: 'Groceries only', icon: 'cart', color: '#34C759',
+    filter: { includeCompleted: false, listUrls: [groceries.url] } };
+  await meta.setSmartLists([definition]);
+  const counted = buildHome(store.getSnapshot(), [], [definition], now);
+  expect(counted.smart[0].count).toBeGreaterThan(0);
+  await removeWithPendingWork(todos, lists);
+  const home = buildHome(store.getSnapshot(), [], [definition], now);
+  expect(home.smart[0].count).toBe(0);
+  const open = store.getSnapshot().tasks.filter(({ task }) => !task.completed).length;
+  expect(home.counts.all).toBe(open);
+  expect(store.getSnapshot().tasks.some((t) => t.listUrl === groceries.url)).toBe(false);
+  expect(home.rows.some((r) => r.kind === 'list' && r.list.url === groceries.url)).toBe(false);
+  await screen('custom:g');
+  expect(view.container.queryAll((i) => i.type === 'Empty')).toHaveLength(1);
+});
+
+test.each(['pull', 'menu'])('smart Refresh (%s) resends refused writes before it reads', async (how) => {
+  const { todos, screen } = await setup();
+  const [uid] = Object.keys(store.controllerFor(groceries.url).getSnapshot().ui.tasks);
+  todos.failWhen = (call) => call === `PUT ${uid}.ics` && new HttpError('Forbidden', 403);
+  store.dispatch(groceries.url, { type: 'rename', uid, title: 'Refused' });
+  await store.flush();
+  expect(store.getSnapshot().listErrors[groceries.url]).toContain('Groceries');
+  todos.failWhen = undefined;
+  todos.calls.length = 0;
+  await screen('smart:Today');
+  if (how === 'menu') await press('smart-refresh');
+  else {
+    const list = view.container.queryAll((i) => i.type === 'List')[0];
+    const refresh = list.props.modifiers.find((m: unknown) => typeof m === 'function');
+    await act(async () => refresh());
+  }
+  expect(todos.calls[0]).toBe(`PUT ${uid}.ics`);
+  expect(todos.calls.slice(1)).toContain('REPORT');
+  expect(store.getSnapshot().listErrors).toEqual({});
+});
+
+test('the Smart notice alert acknowledges the event it showed, not a newer one', async () => {
+  const { screen } = await setup();
+  await act(async () => { await store.moveTask(first.url, 'missing', groceries.url); });
+  await screen('smart:Today');
+  const shown = notice();
+  expect(shown.message).toBe(store.getSnapshot().notice);
+  // A list notice arrives while the account notice is open.
+  const controller = store.controllerFor(first.url);
+  const lease = await controller.reserve();
+  await act(async () => { controller.dispatch({ type: 'addAtEnd' }); });
+  lease.end();
+  expect(notice().eventKey).not.toBe(shown.eventKey);
+  await act(async () => shown.onDismiss(shown.eventKey));
+  expect(store.getSnapshot().notice).toBeUndefined();
+  expect(controller.getSnapshot().notice).toBeDefined();
+  const next = notice();
+  await act(async () => next.onDismiss(next.eventKey));
+  expect(controller.getSnapshot().notice).toBeUndefined();
+});
+
+describe('QA2 #1: + puts the focused draft directly under the section it targets', () => {
+  async function rows(route: string) {
+    const local = new MemoryKeyValueStore();
+    store = new AccountStore({ local, lists: new MemoryListCollections(DEMO_LISTS), todos: createDemoStore(now), now: () => now });
+    await store.refresh();
+    view = createRoot();
+    let result!: ReturnType<typeof useSmartRows>;
+    function Screen() {
+      const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);
+      result = useSmartRows(store, sectionsFor(route, snap, now, false));
+      return <>{result.bindings}</>;
+    }
+    await act(async () => view.render(<Screen />));
+    return () => result;
+  }
+  const day = localDayOf(now);
+
+  test.each([
+    ['smart:Today', { id: 'allDay', day, title: 'All-Day', items: [] }],
+    ['smart:Scheduled', { id: day, day, title: 'Today', items: [] }],
+  ])('%s', async (route, section) => {
+    const result = await rows(route);
+    const target = result().groups.find((g) => g.id === section.id)!;
+    expect(target.items.length).toBeGreaterThan(1); // a draft at the end would sit below them
+    await act(async () => result().add(first.url, section));
+    const { editingUid } = store.controllerFor(first.url).getSnapshot().ui;
+    const group = result().groups.find((g) => g.id === section.id)!;
+    const head = group.items[0];
+    expect(head.kind === 'task' && head.task.uid).toBe(editingUid);
+    expect(head.kind === 'task' && result().props(head, group)?.isEditing).toBe(true);
+    expect(store.task(first.url, editingUid!)?.due).toBe(day);
+  });
+});
