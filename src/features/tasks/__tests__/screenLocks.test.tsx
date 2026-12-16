@@ -58,7 +58,15 @@ async function setup() {
   await meta.setMembership(url, { a: 'two' });
   const account = { lists: [], moving: false };
   const moveTask = jest.fn(async () => ({ placement: 'done', moved: ['a'], remaining: [] }));
-  const services: any = { meta, store: { getSnapshot: () => account, subscribe: () => () => {}, moveTask } };
+  const services: any = {
+    meta,
+    store: {
+      controllerFor: () => controller,
+      getSnapshot: () => account,
+      subscribe: () => () => {},
+      moveTask,
+    },
+  };
   const root = createRoot();
   await act(async () => {
     root.render(<TaskListScreen title="Test" controller={controller} services={services} />);
@@ -116,5 +124,36 @@ test('native dismissal during deferred cleanup cannot release the screen move lo
   expect(get('Bar').locked).toBe(false);
   expect(get('move-results').label).toBe('Move Results');
   expect(moveTask).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount());
+});
+
+test('Return during deletion keeps the new editor in the same ForEach', async () => {
+  const { get, controller, release, root } = await setup();
+  await act(async () => {
+    controller.dispatch({ type: 'startEditing', uid: 'a' });
+  });
+  await act(async () => get('delete-one').onPress());
+  await act(async () => get('Row').actions.submitTitle('a', 'typed'));
+  const uid = controller.getSnapshot().ui.editingUid!;
+  const editor = () => root.container.queryAll(i => i.type === 'Row' && i.props.row.uid === uid)[0];
+  expect(uid).not.toBe('a');
+  const before = editor();
+  expect(before.props.isEditing).toBe(true);
+  await act(async () => before.props.actions.focusTitle(uid));
+  await act(async () => release());
+  expect(editor() === before).toBe(true);
+  await act(async () => root.unmount());
+});
+
+test('deleting the active section commits the draft before regrouping', async () => {
+  const { get, controller, release, root } = await setup();
+  await act(async () => {
+    controller.dispatch({ type: 'startEditing', uid: 'a' });
+  });
+  get('Row').actions.drafts.set('a', 'typed');
+  await act(async () => get('delete-two').onPress());
+  expect(controller.getSnapshot().ui.tasks.a.title).toBe('typed');
+  expect(get('Row').isEditing).toBe(false);
+  await act(async () => release());
   await act(async () => root.unmount());
 });

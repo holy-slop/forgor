@@ -75,3 +75,32 @@ test('overlapping section and membership updates retain both values', async () =
   expect(await meta.getSections('list')).toEqual(sections);
   expect(await meta.getMembership('list')).toEqual({ a: 'one' });
 });
+
+test('Return assignments across a held deletion and membership write survive reopen', async () => {
+  const kv = new MemoryKeyValueStore();
+  const meta = new LocalMeta(kv);
+  const url = 'memory://test/a/';
+  const keep = { id: 'keep', order: 0, name: 'Keep' };
+  await meta.setSections(url, [keep, { ...keep, id: 'gone' }]);
+  await meta.setMembership(url, { old: 'gone' });
+  const local = useListMeta(meta, new TaskListController(new MemoryTodoStore(url), url));
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  await tick();
+  const write = kv.set.bind(kv);
+  let release!: () => void;
+  const hold = async (key: string, value: string) => {
+    await new Promise<void>(resolve => { release = resolve; });
+    await write(key, value);
+  };
+  jest.spyOn(kv, 'set').mockImplementationOnce(hold).mockImplementationOnce(hold);
+  local.save(items => items.filter(item => item.id === 'keep'));
+  await tick();
+  local.assign('a', 'keep');
+  local.assign('b', 'keep');
+  release();
+  await tick();
+  local.assign('c', 'keep');
+  release();
+  await local.flush();
+  expect(await new LocalMeta(kv).getMembership(url)).toEqual({ a: 'keep', b: 'keep', c: 'keep' });
+});

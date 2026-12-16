@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { LocalMeta, Section, ListPrefs } from '../../data/local';
 import type { TaskListController } from '../../data/taskListController';
 
+type Snapshot = { sections: Section[]; membership: Record<string, string> };
+type Mutation = (state: Snapshot) => Snapshot;
+
 export function useListMeta(meta: LocalMeta, controller: TaskListController) {
   const url = controller.listUrl;
   const [sections, setSections] = useState<Section[]>([]);
@@ -12,22 +15,52 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
   const [attempt, retryLoad] = useState(0);
   const [saving, setSaving] = useState(false);
   const pending = useRef(Promise.resolve());
-  const savingSections = useRef(false);
-  const savedSections = useRef<Section[]>([]);
-  const members = useRef<Record<string, string>>({});
+  const base = useRef<Snapshot>({ sections: [], membership: {} });
+  const queued = useRef<Mutation[]>([]);
+  const sectionWrites = useRef(0);
   const enqueue = (write: () => Promise<void>) => {
-    pending.current = pending.current
-      .then(write)
-      .catch(() => setError('Could not save list settings on this device.'));
+    const result = pending.current.then(write);
+    pending.current = result.catch(() => setError('Could not save list settings on this device.'));
+    return result;
+  };
+  // Replay outstanding edits over each acknowledgement so a slow write can
+  // never move the active row back to an earlier group.
+  const publish = () => {
+    const next = queued.current.reduce((state, apply) => apply(state), base.current);
+    setSections(next.sections);
+    setMembership(next.membership);
+  };
+  const mutate = (apply: Mutation, changesSections = false) => {
+    queued.current.push(apply);
+    if (changesSections) {
+      sectionWrites.current++;
+      setSaving(true);
+    }
+    publish();
+    return enqueue(async () => {
+      try {
+        const [sections, membership] = await Promise.all([meta.getSections(url), meta.getMembership(url)]);
+        const next = apply({ sections, membership });
+        if (changesSections) {
+          next.membership = await meta.setSections(url, next.sections);
+        } else if (next.membership !== membership) {
+          await meta.setMembership(url, next.membership);
+        }
+        base.current = next;
+      } finally {
+        queued.current.shift();
+        if (changesSections && --sectionWrites.current === 0) setSaving(false);
+        publish();
+      }
+    });
   };
   useEffect(() => {
     let active = true;
     Promise.all([meta.getSections(url), meta.getMembership(url), meta.getListPrefs(url)])
       .then(([items, map, prefs]) => {
         if (!active) return;
-        savedSections.current = items;
+        base.current = { sections: items, membership: map };
         setSections(items);
-        members.current = map;
         setMembership(map);
         if (prefs) {
           setSort(prefs.sort);
@@ -54,71 +87,43 @@ export function useListMeta(meta: LocalMeta, controller: TaskListController) {
       setError(undefined);
       retryLoad((n) => n + 1);
     },
-    async removeMoved(uids: string[]) {
-      const map = { ...(await meta.getMembership(url)) };
-      if (uids.some((uid) => Object.hasOwn(map, uid))) {
-        for (const uid of uids) delete map[uid];
-        await meta.setMembership(url, map);
-      }
-      members.current = map;
-      setMembership(map);
+    removeMoved(uids: string[]) {
+      return mutate((state) => {
+        if (!uids.some((uid) => Object.hasOwn(state.membership, uid))) return state;
+        const membership = { ...state.membership };
+        for (const uid of uids) delete membership[uid];
+        return { ...state, membership };
+      });
     },
     async flush() {
       await pending.current;
     },
-    async reload() {
-      try {
-        const map = await meta.getMembership(url);
-        members.current = map;
-        setMembership(map);
-      } catch {
-        setError('Could not load sections.');
-      }
+    reload() {
+      return mutate((state) => state).catch(() => setError('Could not load sections.'));
     },
     preferences(prefs: ListPrefs) {
       setSort(prefs.sort);
       controller.dispatch({ type: 'setShowCompleted', value: prefs.showCompleted });
       enqueue(() => meta.setListPrefs(url, prefs));
     },
-    save(items: Section[]) {
-      if (savingSections.current) return;
-      savingSections.current = true;
-      setSaving(true);
-      enqueue(async () => {
-        try {
-          const map = await meta.setSections(url, items);
-          members.current = map;
-          setMembership(map);
-          savedSections.current = items;
-          setSections(items);
-        } finally {
-          savingSections.current = false;
-          setSaving(false);
-        }
-      });
+    save(update: (items: Section[]) => Section[]) {
+      void mutate((state) => {
+        const sections = update(state.sections);
+        const ids = new Set(sections.map((section) => section.id));
+        const membership = Object.fromEntries(
+          Object.entries(state.membership).filter(([, id]) => ids.has(id)),
+        );
+        return { sections, membership };
+      }, true);
     },
     assign(uid: string, id?: string) {
-      // Return can create a sibling while a section deletion is pending.
-      // Apply it to the committed snapshot, never to the pre-delete map.
-      const apply = () => {
-        if (members.current[uid] === id) return;
-        if (id && !savedSections.current.some((s) => s.id === id)) return;
-        const map = { ...members.current };
-        if (id) map[uid] = id;
-        else delete map[uid];
-        members.current = map;
-        setMembership(map);
-        return map;
-      };
-      if (savingSections.current) {
-        enqueue(async () => {
-          const map = apply();
-          if (map) await meta.setMembership(url, map);
-        });
-      } else {
-        const map = apply();
-        if (map) enqueue(() => meta.setMembership(url, map));
-      }
+      void mutate((state) => {
+        if (state.membership[uid] === id || (id && !state.sections.some((s) => s.id === id))) return state;
+        const membership = { ...state.membership };
+        if (id) membership[uid] = id;
+        else delete membership[uid];
+        return { ...state, membership };
+      });
     },
   };
 }

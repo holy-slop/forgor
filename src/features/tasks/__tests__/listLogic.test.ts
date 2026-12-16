@@ -261,3 +261,20 @@ test.each(['14:30', '09:05'])('accept standalone %s', (time) => {
     due: new Date('2026-01-07T' + time).toISOString(),
   });
 });
+
+test('destination evidence overrides missing and survives cleanup retry', async () => {
+  const move = jest.fn(async () => ({
+    placement: 'none' as const,
+    moved: [],
+    remaining: ['a'],
+    failed: { message: 'The task no longer exists' },
+  }));
+  const cleanup = jest.fn().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined);
+  const batch = await moveBatch(planMove(tasks, ['a'], 'from', 'to'), move, cleanup, () => ({}), () => tasks);
+  expect(batch.items[0].status).toBe('Section pending');
+  const done = await moveBatch(batch, move, cleanup);
+  expect(done.items[0].status).toBe('Moved');
+  expect(move).toHaveBeenCalledTimes(1);
+  const expected = new Set(['a', 'c', 'd']);
+  expect(cleanup.mock.calls.map(([uids]) => new Set(uids))).toEqual([expected, expected]);
+});

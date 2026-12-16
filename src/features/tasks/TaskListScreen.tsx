@@ -127,6 +127,7 @@ export function TaskListScreen({
         },
         local.removeMoved,
         () => controller.getSnapshot().ui.tasks,
+        () => store.controllerFor(plan.to).getSnapshot().ui.tasks,
       );
       setBatch(result);
     } finally {
@@ -280,7 +281,13 @@ export function TaskListScreen({
                           role="destructive"
                           testID={'delete-' + section.id}
                           modifiers={[accessibilityLabel('Delete ' + section.name + ' and keep reminders')]}
-                          onPress={() => local.save(sections.filter((s) => s.id !== section.id))}
+                          onPress={async () => {
+                            const active = controller.getSnapshot().ui.editingUid;
+                            const endEdit = rows.some(({ uid }) => uid === active || uid === retiringUid);
+                            if (endEdit && !(await editing.suspend())) return;
+                            local.save((items) => items.filter((s) => s.id !== section.id));
+                            if (endEdit) editing.resume();
+                          }}
                         />
                       </Menu>
                     ) : null}
@@ -363,20 +370,21 @@ export function TaskListScreen({
             accent={accent}
             icon={icon}
             apply={apply}
-            saveSection={(name, section) =>
-              local.save(
+            saveSection={(name, section) => {
+              const id = String(Date.now());
+              local.save((sections) =>
                 section
                   ? sections.map((s) => (s.id === section.id ? { ...s, name } : s))
                   : [
                       ...sections,
                       {
-                        id: String(Date.now()),
+                        id,
                         name,
                         order: Math.max(-1, ...sections.map((s) => s.order)) + 1,
                       },
                     ],
-              )
-            }
+              );
+            }}
             onClose={(success) => {
               setPanel(undefined);
               if (panel.kind === 'move' && !moveOwner.current && batch && !batch.message) setBatch(undefined);

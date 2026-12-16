@@ -221,6 +221,7 @@ export async function moveBatch(
   move: (from: string, uid: string, to: string) => Promise<MoveResult>,
   cleanup: (uids: string[]) => Promise<void>,
   current?: () => TaskMap,
+  destination?: () => TaskMap,
 ): Promise<MoveBatch> {
   const { from, to } = batch;
   const items = batch.items.map((i) => ({ ...i }));
@@ -238,8 +239,23 @@ export async function moveBatch(
     if (item.status !== 'Section pending') {
       try {
         const result = await move(from, item.uid, to);
-        item.transferred = [...new Set([...(item.transferred ?? []), ...result.moved])];
-        if (result.failed || result.remaining.length || result.placement !== 'done') {
+        // Recovery can confirm a previous MOVE without returning that UID
+        // in this attempt. Remember those arrivals even if cleanup must retry.
+        const target = destination?.();
+        const arrived = new Set([...(item.transferred ?? []), ...result.moved]);
+        if (target) {
+          for (const uid of roots(target, item.members)) {
+            arrived.add(uid);
+            for (const child of descendantsOf(target, uid)) arrived.add(child);
+          }
+        }
+        item.transferred = [...arrived];
+        const recovered =
+          result.placement === 'none' &&
+          target &&
+          Object.hasOwn(target, item.uid) &&
+          result.remaining.every((uid) => Object.hasOwn(target, uid));
+        if (!recovered && (result.failed || result.remaining.length || result.placement !== 'done')) {
           item.status =
             result.placement === 'none' && !result.moved.length && item.status !== 'Partial'
               ? 'Refused'
