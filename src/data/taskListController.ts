@@ -551,7 +551,7 @@ export class TaskListController {
   private async checkWrite(uid: string, url: string, creating: boolean, retry: boolean, vacancyRetries = 2) {
     const obj = await this.store.getTodo(url);
     if (this.discardedWrite) return;
-    if (creating && !obj) {
+    if (creating && !obj && !this.uncertain.has(uid)) {
       if (!this.snapshot.ui.tasks[uid]) return;
       if (!vacancyRetries) throw new PreconditionFailedError(url);
       return this.reconcile(uid, retry, vacancyRetries - 1);

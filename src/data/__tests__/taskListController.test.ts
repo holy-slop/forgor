@@ -478,3 +478,25 @@ it.each([1, 3])('retains a draft through %i disappearing create collisions', asy
   expect(store.icsOf(uid)).toContain('SUMMARY:Mine');
   expect(c.getSnapshot().error).toBeUndefined();
 });
+
+it('accepts deletion between an uncertain create’s 412 and GET without recreating', async () => {
+  const { c, store } = await setup();
+  c.dispatch({ type: 'addAtEnd' });
+  const uid = c.getSnapshot().ui.editingUid!;
+  store.failAfter = call => call === 'PUT-new ' + uid;
+  c.dispatch({ type: 'blurEdit', uid, title: 'Mine' });
+  await c.flush();
+  expect(store.icsOf(uid)).toContain('SUMMARY:Mine');
+  store.calls.length = 0;
+  store.failWhen = call => {
+    if (call === 'GET') store.objects.delete(LIST_URL + uid + '.ics');
+    return false;
+  };
+  await c.flush();
+  await c.flush();
+  expect(store.calls).toEqual(['PUT-new ' + uid, 'GET']);
+  expect(store.icsOf(uid)).toBeUndefined();
+  expect(c.getSnapshot().ui.tasks[uid]).toBeUndefined();
+  expect(c.getSnapshot().notice).toMatch(/Mine.*deleted on the server/);
+  expect(c.getSnapshot().pending).toBe(0);
+});
