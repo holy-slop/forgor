@@ -72,6 +72,22 @@ function localDay(d: Date) {
   return ICAL.Time.fromJSDate(d, false).toString().slice(0, 10);
 }
 
+/**
+ * Rewrites UNTIL in the form the anchor now has (DATE or UTC date-time), keeping the end day and every other
+ * rule part. A stale form would end the series one occurrence early or late (RFC 5545 asks UNTIL to match DTSTART).
+ */
+function retargetUntil(r: Recurrence | undefined, toAllDay: boolean): Recurrence | undefined {
+  const match = r?.raw && /(^|;)UNTIL=(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})Z)?(?=;|$)/i.exec(r.raw);
+  if (!r || !match) return r;
+  const [text, lead, year, month, day, hour, minute, second] = match;
+  if (!!hour === !toAllDay) return r;
+  let end = `${year}-${month}-${day}`;
+  if (hour) end = localDay(new Date(`${end}T${hour}:${minute}:${second}Z`));
+  const until = toAllDay ? end.replace(/-/g, '')
+    : ICAL.Time.fromJSDate(new Date(end + 'T23:59:59'), true).toICALString();
+  return { ...r, raw: r.raw!.replace(text, `${lead}UNTIL=${until}`) };
+}
+
 export function normalizeDates(base: Task, next: Task, nowIso: string, toggleBoth = false): Task {
   let { due, start, recurrence } = next;
   if (!due && !start) {
@@ -99,6 +115,9 @@ export function normalizeDates(base: Task, next: Task, nowIso: string, toggleBot
       }
     }
   }
+  const before = base.due ?? base.start;
+  const after = due ?? start;
+  if (before && after && isAllDay(before) !== isAllDay(after)) recurrence = retargetUntil(recurrence, isAllDay(after));
   return { ...next, due, start, recurrence };
 }
 

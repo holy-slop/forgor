@@ -1,6 +1,8 @@
 /** @jest-environment ./src/model/__tests__/timeZone.cjs */
+import { bulkEdit } from '../../features/tasks/listLogic';
+import { applyDraft, draftFromTask } from '../../features/tasks/details/draft';
 import { selectionDue } from '../due';
-import { normalizeDates } from '../recurrence';
+import { advance, normalizeDates } from '../recurrence';
 import type { Task } from '../types';
 import { createTodoIcs, parseTodo, updateTodoIcs } from '../vtodo';
 import { loadFixtures } from './icsDiff';
@@ -22,15 +24,17 @@ describe('DUE/DTSTART value-type parity', () => {
   it('bulk day move on a DTSTART-only timed task writes a DATE pair (W3)', () => {
     const ics = createTodoIcs(base({ start: '2026-12-10T08:00:00.000Z' }), NOW);
     const parsed = parseTodo(ics)!.task;
-    const next = { ...parsed, due: selectionDue(parsed, '2026-12-20') };
-    expect(dateLines(updateTodoIcs(ics, parsed, next, NOW).ics))
+    const tasks = bulkEdit({ s: parsed }, ['s'], { selectionDay: '2026-12-20' }, NOW);
+    expect(dateLines(updateTodoIcs(ics, parsed, tasks.s, NOW).ics))
       .toEqual(['DTSTART;VALUE=DATE:20261210', 'DUE;VALUE=DATE:20261220']);
   });
 
-  it('the details Date toggle on a DTSTART-only timed task converts DTSTART (W3b)', () => {
-    const start = '2026-12-10T08:00:00.000Z';
-    const out = normalizeDates(base({ start }), base({ start, due: '2026-12-20' }), NOW.toISOString(), true);
-    expect(out).toMatchObject({ start: '2026-12-10', due: '2026-12-20' });
+  it('the details Date toggle on a DTSTART-only timed task writes a DATE pair (W3b)', () => {
+    const ics = createTodoIcs(base({ start: '2026-12-10T08:00:00.000Z' }), NOW);
+    const parsed = parseTodo(ics)!.task;
+    const tasks = applyDraft({ s: parsed }, 's', { ...draftFromTask(parsed), due: '2026-12-20' }, NOW.toISOString());
+    expect(dateLines(updateTodoIcs(ics, parsed, tasks.s, NOW).ics))
+      .toEqual(['DTSTART;VALUE=DATE:20261210', 'DUE;VALUE=DATE:20261220']);
   });
 
   it('mirror: an all-day DTSTART gets local midnight when the due becomes timed', () => {
@@ -71,5 +75,38 @@ describe('DUE/DTSTART value-type parity', () => {
     const parsed = parseTodo(ics)!.task;
     const out = updateTodoIcs(ics, parsed, { ...parsed, title: 'renamed' }, NOW).ics;
     expect(dateLines(out)).toEqual(['DTSTART:20261210T080000Z', 'DUE;VALUE=DATE:20261220']);
+  });
+
+  describe('a recurrence end follows a converted anchor', () => {
+    const rule = (ics: string) => ics.replace(/\r?\n[ \t]/g, '').match(/^RRULE:.*$/m)![0];
+    const withRule = (task: Partial<Task>, raw: string) =>
+      createTodoIcs(base(task), NOW).replace(/^END:VTODO/m, `RRULE:${raw}\r\nEND:VTODO`);
+
+    it('DATE anchor -> timed: UNTIL becomes a timed value on the same end day, completion reaches July 5', () => {
+      const ics = withRule({ start: '2026-06-05' }, 'FREQ=MONTHLY;BYMONTHDAY=5;UNTIL=20270705');
+      const parsed = parseTodo(ics)!.task;
+      const tasks = bulkEdit({ s: parsed }, ['s'], { due: '2026-06-05T12:00:00.000Z' }, NOW);
+      const out = updateTodoIcs(ics, parsed, tasks.s, NOW).ics;
+      // New York 2027-07-05 23:59:59 is 2027-07-06 03:59:59Z (EDT).
+      expect(rule(out)).toBe('RRULE:FREQ=MONTHLY;BYMONTHDAY=5;UNTIL=20270706T035959Z');
+      expect(advance(parseTodo(out)!.task)?.due).toMatch(/^2026-07-05T/);
+    });
+
+    it('timed anchor -> DATE: UNTIL becomes a date on the same local end day, completion reaches July 5', () => {
+      const ics = withRule({ start: '2026-06-05T12:00:00.000Z' }, 'FREQ=MONTHLY;BYMONTHDAY=5;UNTIL=20270706T035959Z');
+      const parsed = parseTodo(ics)!.task;
+      const tasks = applyDraft({ s: parsed }, 's', { ...draftFromTask(parsed), due: '2026-06-05' }, NOW.toISOString());
+      const out = updateTodoIcs(ics, parsed, tasks.s, NOW).ics;
+      expect(rule(out)).toBe('RRULE:FREQ=MONTHLY;BYMONTHDAY=5;UNTIL=20270705');
+      expect(advance(parseTodo(out)!.task)?.due).toBe('2026-07-05');
+    });
+
+    it('a rule without UNTIL, and a conversion that keeps the anchor type, are left alone', () => {
+      const plain = base({ start: '2026-06-05', recurrence: { kind: 'custom', raw: 'FREQ=MONTHLY;BYMONTHDAY=5' } });
+      const out = normalizeDates(plain, { ...plain, due: '2026-06-07T12:00:00.000Z' }, NOW.toISOString());
+      expect(out.recurrence).toBe(plain.recurrence);
+      const dated = base({ due: '2026-06-05', recurrence: { kind: 'custom', raw: 'FREQ=DAILY;UNTIL=20270705' } });
+      expect(normalizeDates(dated, { ...dated, due: '2026-06-06' }, NOW.toISOString()).recurrence).toBe(dated.recurrence);
+    });
   });
 });
