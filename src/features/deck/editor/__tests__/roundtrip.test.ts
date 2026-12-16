@@ -128,3 +128,19 @@ it('keeps a titled reference link rich across edit and reparse', () => {
 it('preserves unused reference definitions', () => {
   expect(chooseEditorMode('note\n\n[unused]: https://example.com')).toBe('markdown');
 });
+
+it.each([
+  '**[Read the docs](https://example.com)**',
+  '*[Read the docs](https://example.com)*',
+  '# **[Read the docs](https://example.com)**',
+  '- [x] **[Read the docs](https://example.com)**',
+  '[**Read the docs**](https://example.com)',
+])('keeps equivalent link and emphasis ranges rich in %j', source => {
+  const original = 'note\n\n' + source;
+  expect(chooseEditorMode(original)).toBe('rich');
+  const editor = headlessEditor(original);
+  appendToFirstParagraph(editor, '!');
+  const saved = decideSave(original, roundTrip(original), serialize(editor, original));
+  expect(saved.write).toBe(true);
+  expect(headlessEditor(saved.markdown).getJSON()).toEqual(editor.getJSON());
+});

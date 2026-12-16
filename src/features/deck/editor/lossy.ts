@@ -63,6 +63,13 @@ function isParsedHtml(html: string): boolean {
 
 function inspect(token: Token, found: LossyConstruct[]) {
   switch (token.type) {
+    case 'code':
+      // Preserve the existing source fallback for tilde blocks containing a literal
+      // backtick closing line. Newly typed lines are protected by FencedCodeBlock.
+      if (/^ {0,3}~~~/.test(token.raw) && /^ {0,3}`{3,}[ \t]*$/m.test(token.text)) {
+        found.push({ kind: 'roundtrip', source: shorten(token.raw) });
+      }
+      return;
     case 'table': {
       // marked truncates rows during lexing. Count separators in the source before padding.
       const width = token.header.length;
@@ -98,68 +105,79 @@ function inspect(token: Token, found: LossyConstruct[]) {
 // with list spacing, so read checked state from the item itself.
 function structure(tokens: Token[] = []): unknown[] {
   const result: unknown[] = [];
-  function literal(value: string) {
-    const previous = result.at(-1);
-    if (typeof previous === 'string') result[result.length - 1] = previous + value;
-    else result.push(value);
-  }
-  for (const token of tokens) {
-    const { type } = token;
-    switch (type) {
-      case 'space':
-      case 'checkbox':
-      case 'def': // resolved destinations and titles live on link/image tokens
-        break;
-      case 'text':
-        if (token.tokens) result.push(['paragraph', structure(token.tokens)]);
-        else literal(decodeHtmlEntities(token.text));
-        break;
-      case 'escape':
-        literal(token.text);
-        break;
-      case 'html':
-        // Parsed tags were rejected by inspect. Unknown names are literal in TipTap.
-        if (isParsedHtml(token.raw)) result.push([type, token.raw]);
-        else literal(token.raw);
-        break;
-      case 'list':
-        // A bullet marker change splits an unordered list in marked.
-        if (token.ordered) result.push([type, token.start, structure(token.items)]);
-        else result.push(...structure(token.items));
-        break;
-      case 'list_item':
-        result.push([type, token.checked, structure(token.tokens)]);
-        break;
-      case 'table': {
-        const row = (cells: Tokens.TableCell[]) => cells.map(cell => structure(cell.tokens));
-        result.push([type, token.align, row(token.header), token.rows.map(row)]);
-        break;
+  // Compare contiguous text ranges with the same marks, independent of wrapper order.
+  function visit(children: Token[], marks: string[]) {
+    const key = JSON.stringify(marks);
+    function literal(value: string) {
+      const previous = result.at(-1);
+      if (Array.isArray(previous) && previous[0] === 'text' && previous[1] === key) previous[2] += value;
+      else result.push(['text', key, value]);
+    }
+    for (const token of children) {
+      const { type } = token;
+      switch (type) {
+        case 'space':
+        case 'checkbox':
+        case 'def': // resolved destinations and titles live on link/image tokens
+          break;
+        case 'text':
+          if (token.tokens) result.push(['paragraph', structure(token.tokens)]);
+          else literal(decodeHtmlEntities(token.text));
+          break;
+        case 'escape':
+          literal(token.text);
+          break;
+        case 'html':
+          // Parsed tags were rejected by inspect. Unknown names are literal in TipTap.
+          if (isParsedHtml(token.raw)) result.push([type, token.raw]);
+          else literal(token.raw);
+          break;
+        case 'list':
+          // A bullet marker change splits an unordered list in marked.
+          if (token.ordered) result.push([type, token.start, structure(token.items)]);
+          else result.push(...structure(token.items));
+          break;
+        case 'list_item':
+          result.push([type, token.checked, structure(token.tokens)]);
+          break;
+        case 'table': {
+          const row = (cells: Tokens.TableCell[]) => cells.map(cell => structure(cell.tokens));
+          result.push([type, token.align, row(token.header), token.rows.map(row)]);
+          break;
+        }
+        case 'heading':
+          result.push([type, token.depth, structure(token.tokens)]);
+          break;
+        case 'image':
+          result.push([type, marks, token.href, token.title ?? '', structure(token.tokens)]);
+          break;
+        case 'strong':
+        case 'em':
+        case 'del':
+        case 'link': {
+          const mark = type === 'link'
+            ? JSON.stringify([type, token.href, token.title ?? ''])
+            : type === 'strong' && token.raw.startsWith('__') ? 'underline' : type;
+          if (token.tokens?.length) visit(token.tokens, [...marks, mark].sort());
+          else result.push([mark, marks, token.raw]); // Preserve empty links too.
+          break;
+        }
+        case 'code':
+          result.push([type, token.lang ?? '', token.text]);
+          break;
+        case 'codespan':
+          result.push([type, marks, token.text]);
+          break;
+        case 'hr':
+        case 'br':
+          result.push([type, marks]);
+          break;
+        default:
+          result.push([type, 'tokens' in token && token.tokens ? structure(token.tokens) : token.raw]);
       }
-      case 'heading':
-        result.push([type, token.depth, structure(token.tokens)]);
-        break;
-      case 'image':
-      case 'link':
-        result.push([type, token.href, token.title ?? '', structure(token.tokens)]);
-        break;
-      case 'strong':
-        // Nextcloud uses double underscores for underline, distinct from bold.
-        result.push([token.raw.startsWith('__') ? 'underline' : type, structure(token.tokens)]);
-        break;
-      case 'code':
-        result.push([type, token.lang ?? '', token.text]);
-        break;
-      case 'codespan':
-        result.push([type, token.text]);
-        break;
-      case 'hr':
-      case 'br':
-        result.push([type]);
-        break;
-      default:
-        result.push([type, 'tokens' in token && token.tokens ? structure(token.tokens) : token.raw]);
     }
   }
+  visit(tokens, []);
   return result;
 }
 
