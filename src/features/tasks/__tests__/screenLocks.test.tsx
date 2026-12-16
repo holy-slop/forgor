@@ -368,3 +368,45 @@ test('Return captures a late draft change before destination focus', async () =>
   expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe('Last change');
   await act(async () => root.unmount());
 });
+
+test.each(['destination focus', 'detach', 'late blur'])(
+  'a promoted draft keeps the full title from %s',
+  async source => {
+    const { get, controller, root, release } = await setup();
+    release();
+    await act(async () => get('Add').onPress());
+    const uid = controller.getSnapshot().ui.editingUid!;
+    const actions = get('Row').actions;
+    let native: string | undefined;
+    const field = { blur: async () => {}, current: () => native };
+    await act(async () => {
+      actions.registerField(uid, field);
+      actions.focusTitle(uid, field);
+      if (source !== 'late blur') actions.drafts.set(uid, 'Buy');
+      actions.startEditing('a');
+    });
+    if (source === 'late blur') actions.drafts.set(uid, 'Buy');
+    if (source === 'destination focus') native = 'Buy milk';
+    await act(async () => actions.focusTitle('a'));
+    if (source !== 'destination focus') {
+      if (source === 'detach') native = 'Buy milk';
+      await act(async () => actions.registerField(uid, null, field));
+      if (source === 'late blur') await act(async () => actions.blurTitle(uid, 'Buy milk', field));
+    }
+    await act(async () => controller.flush());
+    expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe('Buy milk');
+    expect(controller.getSnapshot().ui.editingUid).toBe('a');
+    await act(async () => root.unmount());
+  },
+);
+
+test('deleting a saved reminder during Return handoff immediately removes its editor', async () => {
+  const { get, controller, root, release } = await setup();
+  release();
+  const actions = get('Row').actions;
+  await act(async () => actions.startEditing('a'));
+  await act(async () => actions.submitTitle('a', 'Saved'));
+  await act(async () => { controller.dispatch({ type: 'delete', uid: 'a' }); });
+  expect(root.container.queryAll(i => i.type === 'Row' && i.props.row.uid === 'a')).toHaveLength(0);
+  await act(async () => root.unmount());
+});

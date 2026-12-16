@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { AccountStore } from '../../data/accountStore';
 import type { TaskListController } from '../../data/taskListController';
-import { taskKey, updateTask, type VisibleRow, type TaskItem } from '../../model';
+import { taskKey, updateTask, type Task, type VisibleRow, type TaskItem } from '../../model';
 import { DEFAULT_LIST_COLOR } from '../../ui/theme';
 import { useKeyboardHandoff, type TitleEditing } from '../tasks/useKeyboardHandoff';
 import { useRowActions, type RowActions } from '../tasks/useRowActions';
@@ -9,7 +9,7 @@ import type { Section, Pin } from './sections';
 import { pinRows } from './sections';
 import { useLingeringCompletion } from '../tasks/useLingeringCompletion';
 
-type Binding = { editing: TitleEditing; actions: RowActions; retiring?: string };
+type Binding = { editing: TitleEditing; actions: RowActions; retiring?: string; snapshot?: Task };
 type Register = (url: string, binding?: Binding) => void;
 
 // A date section interleaves many lists. Keep one keyboard session per owning
@@ -30,7 +30,7 @@ function Session({
   useLayoutEffect(() => {
     latest.current = { state, rows };
   }, [state, rows]);
-  const { editing, drafts, retiringUid } = useKeyboardHandoff(controller, latest);
+  const { editing, drafts, retiringUid, retiring: snapshot } = useKeyboardHandoff(controller, latest);
   const actions = useRowActions({
     controller,
     latest,
@@ -41,9 +41,9 @@ function Session({
     accent,
   });
   useLayoutEffect(() => {
-    register(controller.listUrl, { editing, actions, retiring: retiringUid });
+    register(controller.listUrl, { editing, actions, retiring: retiringUid, snapshot });
     return () => register(controller.listUrl);
-  }, [register, actions, controller, editing, retiringUid]);
+  }, [register, actions, controller, editing, retiringUid, snapshot]);
   return null;
 }
 function noop() {}
@@ -72,9 +72,8 @@ export function useSmartRows(store: AccountStore, source: Section[]) {
   });
   const groups = pinRows(source, active, (url, uid) => {
     const task = store.task(url, uid);
-    if (task || sessions.get(url)?.retiring !== uid) return task;
-    // Backspace → + removes the draft before its editor can resign focus.
-    return active.find(p => p.item.listUrl === url && p.item.task.uid === uid)?.item.task;
+    const snapshot = sessions.get(url)?.snapshot;
+    return task ?? (snapshot?.uid === uid ? snapshot : undefined);
   }).map((g) => ({ ...g }));
   const rows = new Map<string, VisibleRow[]>();
   const visible = new Map<string, VisibleRow>();
@@ -118,7 +117,10 @@ export function useSmartRows(store: AccountStore, source: Section[]) {
   }
   function add(url: string, section: Section) {
     if (store.getSnapshot().moving) return;
-    sessions.get(url)?.editing.handOffToNewRow();
+    const session = sessions.get(url);
+    const snapshot = session?.editing.handOffToNewRow();
+    // Keep the removed editor in this render, before Session's layout effect.
+    if (session && snapshot) register(url, { ...session, snapshot });
     if (store.dispatch(url, { type: 'addAtEnd' })) position(url, section);
   }
   function props(item: TaskItem, g: Section) {

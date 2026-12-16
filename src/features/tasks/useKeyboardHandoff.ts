@@ -22,7 +22,7 @@ export interface TitleEditing {
   /** Backspace in an empty title: discard a new draft, continue editing the previous one. */
   backspaceEmpty: (uid: string) => void;
   /** Call before the + button adds a row, so the keyboard moves straight to the new row. */
-  handOffToNewRow: () => void;
+  handOffToNewRow: () => Task | undefined;
 }
 
 const RETIRE_FALLBACK_MS = 800;
@@ -45,7 +45,7 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
   const [fields] = useState(() => new Map<string, NativeField>());
   const [drafts] = useState(() => new Map<string, string>());
 
-  const [retiring, setRetiring] = useState<Task | undefined>();
+  const [retiring, setRetiring] = useState<{ uid: string; snapshot?: Task }>();
   const retiringUid = retiring?.uid;
   const focused = useRef<{ uid: string; field?: NativeField } | undefined>(undefined);
   const [fieldVersion, setFieldVersion] = useState(0);
@@ -57,6 +57,15 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
     const native = value?.trim() ? value : fields.get(uid)?.current?.();
     return native?.trim() ? native : drafts.get(uid) ?? '';
   }, [fields, drafts]);
+
+  // Promotion can save a prefix. A final field value belongs to the same UID
+  // even after detach, but must never end the destination's edit.
+  const reconcile = useMemo(() => (uid: string, title?: string) => {
+    const task = controller.getSnapshot().ui.tasks[uid];
+    if (task && title?.trim() && title !== task.title) {
+      dispatch({ type: 'rename', uid, title });
+    }
+  }, [controller, dispatch]);
 
   // Promote before changing editors. Rename keeps the field mounted for handoff.
   const commitDraft = useMemo(() => () => {
@@ -145,7 +154,14 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
     () => ({
       registerField(uid, field, detached) {
         const previous = fields.get(uid);
-        if (detached && previous !== detached) return;
+        if (detached && previous !== detached) {
+          if (!blocked()) reconcile(uid, detached.current?.());
+          return;
+        }
+        const ui = controller.getSnapshot().ui;
+        if (previous && uid !== ui.editingUid && uid !== ui.draftUid && !blocked()) {
+          reconcile(uid, previous.current?.());
+        }
         if (focused.current?.uid === uid) focused.current = undefined;
         if (controller.getSnapshot().ui.draftUid === uid) {
           if (previous) drafts.set(uid, knownTitle(uid));
@@ -192,7 +208,7 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
         if (blocked()) return;
         const { editingUid: prev } = controller.getSnapshot().ui;
         if (prev !== uid) commitDraft();
-        if (prev && prev !== uid) setRetiring(controller.getSnapshot().ui.tasks[prev]);
+        if (prev && prev !== uid) setRetiring({ uid: prev });
         dispatch({ type: 'startEditing', uid });
       },
       submitTitle(uid, title) {
@@ -200,22 +216,27 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
         if (controller.getSnapshot().ui.draftUid === uid) title = knownTitle(uid, title);
         else commitDraft();
         drafts.delete(uid);
-        if (title.trim() !== '') setRetiring(controller.getSnapshot().ui.tasks[uid]);
+        if (title.trim() !== '') setRetiring({ uid });
         dispatch({ type: 'submitEdit', uid, title });
       },
       blurTitle(uid, title, field) {
-        if (field && fields.get(uid) !== field) return;
-        // With Backspace UIKit may report blur before the destination is focused.
         if (blocked()) return;
+        if (field && fields.get(uid) !== field) {
+          reconcile(uid, title);
+          return;
+        }
+        // With Backspace UIKit may report blur before the destination is focused.
         if (removingRef.current === uid) {
           if (title.trim()) drafts.set(uid, title);
           return;
         }
-        if (!controller.getSnapshot().ui.tasks[uid]) return;
-        if (controller.getSnapshot().ui.draftUid === uid) title = knownTitle(uid, title);
+        const ui = controller.getSnapshot().ui;
+        if (!ui.tasks[uid]) return;
+        if (ui.draftUid === uid) title = knownTitle(uid, title);
         drafts.delete(uid);
         setRetiring(r => r?.uid === uid ? undefined : r);
-        dispatch({ type: 'blurEdit', uid, title });
+        if (uid !== ui.editingUid && uid !== ui.draftUid) reconcile(uid, title);
+        else dispatch({ type: 'blurEdit', uid, title });
       },
       focusTitle(uid, field) {
         if (blocked()) return;
@@ -223,6 +244,11 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
         // The destination and mounted handle together identify this handoff.
         if (uid !== editingUid || (field && fields.get(uid) !== field)) return;
         focused.current = { uid, field: fields.get(uid) };
+        for (const outgoing of fields.keys()) {
+          if (outgoing === uid || outgoing === draftUid) continue;
+          reconcile(outgoing, knownTitle(outgoing));
+          drafts.delete(outgoing);
+        }
         if (draftUid && draftUid !== uid && !removingRef.current) {
           // Destination focus can beat both the last change and outgoing blur.
           // Keep the editor mounted for blur or the deadline if no read is available.
@@ -252,7 +278,7 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
         }
         removingRef.current = uid;
         drafts.set(uid, '');
-        setRetiring(controller.getSnapshot().ui.tasks[uid]);
+        setRetiring({ uid });
         dispatch({ type: 'startEditing', uid: previous });
       },
       handOffToNewRow() {
@@ -261,15 +287,21 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
         if (removingRef.current) {
           // Remove the blank from the model so + gets a fresh UID. Keep its
           // keyed editor in the view until focus or the retirement deadline.
+          const uid = removingRef.current;
+          const { draftUid, tasks } = controller.getSnapshot().ui;
           finishRemoval();
+          if (uid === draftUid && !controller.getSnapshot().ui.tasks[uid]) {
+            setRetiring({ uid, snapshot: tasks[uid] });
+            return tasks[uid];
+          }
           return;
         }
-        const { editingUid, draftUid, tasks } = controller.getSnapshot().ui;
-        if (editingUid && !draftUid) setRetiring(tasks[editingUid]);
+        const { editingUid, draftUid } = controller.getSnapshot().ui;
+        if (editingUid && !draftUid) setRetiring({ uid: editingUid });
       },
     }),
-    [blocked, controller, dispatch, drafts, fields, latest, finishRemoval, knownTitle, commitDraft]
+    [blocked, controller, dispatch, drafts, fields, latest, finishRemoval, knownTitle, commitDraft, reconcile]
   );
 
-  return { drafts, retiringUid, retiring, editing };
+  return { drafts, retiringUid, retiring: retiring?.snapshot, editing };
 }

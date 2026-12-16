@@ -84,7 +84,7 @@ export const EditableTitle = memo(function EditableTitle({
       field.current = native;
       if (!native) {
         if (handle.current) registerField?.(uid, null, handle.current);
-        handle.current = undefined;
+        // Keep the handle for a final blur delivered after detach.
         return;
       }
       handle.current = { blur: () => native.blur(), current: readNative };
@@ -143,7 +143,7 @@ export const EditableTitle = memo(function EditableTitle({
           }
         }}
         onFocusChange={(focused) => {
-          if (registerField && !handle.current) return;
+          if (registerField && (!handle.current || (focused && !field.current))) return;
           if (blocked?.()) {
             if (focused) field.current?.blur().catch(() => {});
             return;
@@ -158,7 +158,7 @@ export const EditableTitle = memo(function EditableTitle({
             const end = text.value.length;
             field.current?.setSelection(end, end).catch(() => {});
             onFocusTitle(uid, handle.current);
-          } else onBlurTitle(uid, current(), handle.current);
+          } else onBlurTitle(uid, readNative() ?? drafts.get(uid) ?? '', handle.current);
         }}
         modifiers={[
           ...(label ? [accessibilityLabel(label)] : []),
