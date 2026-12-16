@@ -66,8 +66,10 @@ export function useSmartRows(store: AccountStore, source: Section[] | { tree: (k
   const hierarchical = !Array.isArray(source);
   const sections = hierarchical ? source.tree(lingering) : source;
   const active = pins.filter(({ item }) => {
-    if (hierarchical && lingering.has(item.key)) return false;
     const url = item.listUrl;
+    // FX6 I1: a list kept only for recovery never comes back through a pin.
+    if (!store.isBrowseable(url)) return false;
+    if (hierarchical && lingering.has(item.key)) return false;
     return (
       lingering.has(item.key) ||
       // Bridge the render before Session publishes the retiring UID in layout.

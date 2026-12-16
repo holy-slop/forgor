@@ -57,9 +57,10 @@ let store: AccountStore;
 const find = (id: string) => view.container.queryAll((i) => i.props.testID === id)[0];
 const press = (id: string) => act(async () => { await find(id).props.onPress(); });
 const notice = () => view.container.queryAll((i) => i.type === 'Notice')[0].props;
+/** Rendered reminder rows (their title buttons) of a list. */
 const rowsOf = (url: string) =>
-  view.container.queryAll((i) => i.type === 'TaskRow' || (typeof i.props.listName === 'string' && i.props.row))
-    .filter((i) => i.props.row && store.task(url, i.props.row.uid));
+  view.container.queryAll((i) => typeof i.props.testID === 'string' && i.props.testID.startsWith('title-'))
+    .filter((i) => store.task(url, i.props.testID.slice('title-'.length)));
 
 async function setup() {
   view = createRoot();
@@ -201,5 +202,36 @@ describe('QA2 #1: + puts the focused draft directly under the section it targets
     expect(head.kind === 'task' && head.task.uid).toBe(editingUid);
     expect(head.kind === 'task' && result().props(head, group)?.isEditing).toBe(true);
     expect(store.task(first.url, editingUid!)?.due).toBe(day);
+  });
+});
+
+describe('I1: a pin cannot bring back a removed list', () => {
+  test.each(['smart:Scheduled', 'custom:g'])('%s', async (route) => {
+    const { todos, lists, meta, screen } = await setup();
+    await meta.setSmartLists([{ id: 'g', name: 'Groceries only', icon: 'cart', color: '#34C759',
+      filter: { includeCompleted: false, listUrls: [groceries.url] } }]);
+    // A dated reminder in Groceries, being edited on the screen (pinned), with queued work.
+    const tasks = store.controllerFor(groceries.url).getSnapshot().ui.tasks;
+    const uid = Object.values(tasks).find((t) => !t.completed && !t.parentUid)!.uid;
+    await act(async () => {
+      store.dispatch(groceries.url, { type: 'setTasks', tasks: { ...tasks, [uid]: { ...tasks[uid], due: localDayOf(now) } } });
+      await store.flush();
+    });
+    await screen(route);
+    expect(find('title-' + uid)).toBeDefined();
+    await act(async () => { store.dispatch(groceries.url, { type: 'startEditing', uid }); });
+    expect(store.controllerFor(groceries.url).getSnapshot().ui.editingUid).toBe(uid);
+    todos.failWhen = (call) => call.startsWith('PUT') && new TypeError('Network request failed');
+    await act(async () => {
+      store.dispatch(groceries.url, { type: 'rename', uid: Object.keys(tasks).at(-1)!, title: 'Queued' });
+      await store.flush();
+      await lists.deleteList(groceries.url);
+      await store.refresh();
+    });
+    expect(store.getSnapshot().blockedLists.map((l) => l.url)).toEqual([groceries.url]);
+    await screen(route);
+    expect(find('title-' + uid)).toBeUndefined();
+    expect(view.container.queryAll((i) => i.type === 'Field')).toEqual([]);
+    if (route === 'custom:g') expect(view.container.queryAll((i) => i.type === 'Empty')).toHaveLength(1);
   });
 });
