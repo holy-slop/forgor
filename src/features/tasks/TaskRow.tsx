@@ -14,7 +14,7 @@ import { memo } from 'react';
 import type { VisibleRow } from '../../model';
 import { rowChrome, SECONDARY } from '../../ui/theme';
 import { EditableTitle } from './EditableTitle';
-import { CompletionCircle, DisclosureChevron } from './TaskRowControls';
+import { CompletionCircle, DisclosureChevron, InfoButton } from './TaskRowControls';
 import { TaskRowDetails } from './TaskRowDetails';
 import { TaskSwipeActions } from './TaskSwipeActions';
 import type { RowActions } from './useRowActions';
@@ -31,13 +31,15 @@ interface TaskRowProps {
   /** A visible sibling sits above this row, so swipe "Indent" can nest it there. */
   canIndent: boolean;
   actions: RowActions;
+  /** Opens the details sheet; the ⓘ shows on the row being edited, like Reminders. */
+  onInfo?: (uid: string) => void;
 }
 
 /**
  * One Reminders-style row: completion circle, title (tap to edit), optional notes/due line,
  * disclosure chevron. Swipe actions wrap the whole row.
  */
-export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, actions }: TaskRowProps) {
+export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, actions, onInfo }: TaskRowProps) {
   const { task, uid, depth, hasChildren, isCollapsed } = row;
   const completed = task.completed;
 
@@ -84,6 +86,9 @@ export const TaskRow = memo(function TaskRow({ row, isEditing, canIndent, action
         )}
         <TaskRowDetails task={task} />
       </VStack>
+      {isEditing && onInfo ? (
+        <InfoButton uid={uid} title={task.title} color={actions.accent} onPress={() => onInfo(uid)} />
+      ) : null}
       <DisclosureChevron
         uid={uid}
         title={task.title}

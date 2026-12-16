@@ -6,7 +6,7 @@ import {
   scrollDismissesKeyboard,
   toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { TaskListController } from '../../data/taskListController';
 import { applyFlatMove, flattenVisible, indentTargets, type VisibleRow } from '../../model';
@@ -14,6 +14,7 @@ import { AddBubble } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { DEFAULT_LIST_COLOR } from '../../ui/theme';
+import { TaskDetailsSheet, type DetailsEnv, type DetailsTarget } from './details/TaskDetailsSheet';
 import { syncStatus, TaskListToolbar } from './TaskListToolbar';
 import { TaskRow } from './TaskRow';
 import { useKeyboardHandoff } from './useKeyboardHandoff';
@@ -27,11 +28,14 @@ export function TaskListScreen({
   controller,
   title,
   color,
+  details,
 }: {
   controller: TaskListController;
   title: string;
   /** The list's colour (CalDAV calendar-color): heading, + button, completed circles. */
   color?: string;
+  /** The account store (and local metadata) for the task details sheet; without it there is no ⓘ. */
+  details?: DetailsEnv;
 }) {
   const accent = color || DEFAULT_LIST_COLOR;
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
@@ -65,6 +69,18 @@ export function TaskListScreen({
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
   const indentable = useMemo(() => indentTargets(rows), [rows]);
 
+  const [detailsTarget, setDetailsTarget] = useState<DetailsTarget | null>(null);
+  const openDetails = useMemo(
+    () =>
+      details
+        ? (uid: string) => {
+            // A blank draft row is removed when its field loses focus: nothing to show.
+            if (latest.current.state.tasks[uid]?.title.trim()) setDetailsTarget({ listUrl: controller.listUrl, uid });
+          }
+        : undefined,
+    [details, controller]
+  );
+
   const renderRow = useCallback(
     ({ item }: { item: VisibleRow }) => (
       <TaskRow
@@ -72,9 +88,10 @@ export function TaskListScreen({
         isEditing={item.uid === state.editingUid || item.uid === retiringUid}
         canIndent={indentable.has(item.uid)}
         actions={actions}
+        onInfo={openDetails}
       />
     ),
-    [state.editingUid, retiringUid, actions, indentable]
+    [state.editingUid, retiringUid, actions, indentable, openDetails]
   );
 
   // Drag reorder. SwiftUI reports only the gap between two rows; the 'reparent' rule maps it to a
@@ -128,6 +145,14 @@ export function TaskListScreen({
           message={snap.error ?? snap.notice}
           onDismiss={() => controller.clearNotice()}
         />
+        {details ? (
+          <TaskDetailsSheet
+            env={details}
+            target={detailsTarget}
+            onClose={() => setDetailsTarget(null)}
+            onOpenTask={setDetailsTarget}
+          />
+        ) : null}
         {readOnly ? null : (
           // Reminders' + button: adds an empty row at the end and starts editing it.
           <AddBubble

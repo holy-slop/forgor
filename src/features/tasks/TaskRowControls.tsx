@@ -83,3 +83,25 @@ export function DisclosureChevron({
     </Button>
   );
 }
+
+/** Reminders' ⓘ on the row being edited: opens the task's details. */
+export function InfoButton({
+  uid,
+  title,
+  color,
+  onPress,
+}: {
+  uid: string;
+  title: string;
+  color: string;
+  onPress: () => void;
+}) {
+  return (
+    <Button
+      testID={`info-${uid}`}
+      onPress={onPress}
+      modifiers={[buttonStyle('borderless'), accessibilityLabel(`Details of “${title}”`)]}>
+      <Image systemName="info.circle" size={20} color={color} modifiers={[frame({ width: 28, height: 28 })]} />
+    </Button>
+  );
+}

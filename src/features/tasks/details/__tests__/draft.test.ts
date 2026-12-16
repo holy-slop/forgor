@@ -1,0 +1,92 @@
+import type { Task, TaskMap } from '../../../../model';
+import { parseRule, ruleValue } from '../../../../model/recurrence';
+import { applyDraft, draftFromTask, normalizeTag, addTag, tagSuggestions, type TaskDraft } from '../draft';
+
+const base = (over: Partial<Task> = {}): Task =>
+  ({ uid: 'a', title: 'Pay rent', completed: false, tags: [], sortOrder: 1024, ...over });
+const NOW = '2026-12-16T12:00:00.000Z';
+
+describe('draftFromTask / applyDraft', () => {
+  it('round trips without changes', () => {
+    const t = base({ notes: 'n', url: 'https://x.test', due: '2026-12-20', tags: ['a'] });
+    const tasks: TaskMap = { a: t };
+    expect(applyDraft(tasks, 'a', draftFromTask(t), NOW)['a']).toEqual(t);
+  });
+
+  it('writes title, notes, url, due and tags in one patch', () => {
+    const tasks: TaskMap = { a: base() };
+    const draft: TaskDraft = { ...draftFromTask(tasks.a), title: 'Pay rent now', notes: 'Soon', url: 'https://x.test', due: '2026-12-24', tags: ['home'] };
+    expect(applyDraft(tasks, 'a', draft, NOW)['a']).toMatchObject({
+      title: 'Pay rent now', notes: 'Soon', url: 'https://x.test', due: '2026-12-24', tags: ['home'],
+    });
+  });
+
+  it('empty notes and url are removed, the title is trimmed and never blank', () => {
+    const tasks: TaskMap = { a: base({ notes: 'x', url: 'https://x.test' }) };
+    const out = applyDraft(tasks, 'a', { ...draftFromTask(tasks.a), notes: '  ', url: ' ', title: '  New  ' }, NOW)['a'];
+    expect(out.notes).toBeUndefined();
+    expect(out.url).toBeUndefined();
+    expect(out.title).toBe('New');
+    expect(applyDraft(tasks, 'a', { ...draftFromTask(tasks.a), title: '   ' }, NOW)['a'].title).toBe('Pay rent');
+  });
+
+  it('clearing the date clears the repeat', () => {
+    const tasks: TaskMap = { a: base({ due: '2026-12-20', recurrence: parseRule('FREQ=DAILY') }) };
+    const out = applyDraft(tasks, 'a', { ...draftFromTask(tasks.a), due: undefined, recurrence: parseRule('FREQ=DAILY') }, NOW)['a'];
+    expect(out.due).toBeUndefined();
+    expect(out.recurrence).toBeUndefined();
+  });
+
+  it('keeps an untouched raw rule the UI cannot express', () => {
+    const raw = 'FREQ=MONTHLY;BYHOUR=9';
+    const tasks: TaskMap = { a: base({ due: '2026-12-20', recurrence: parseRule(raw) }) };
+    const out = applyDraft(tasks, 'a', { ...draftFromTask(tasks.a), title: 'x' }, NOW)['a'];
+    expect(ruleValue(out)).toBe(raw);
+  });
+
+  it('time toggle re-canonicalises the end date (D1 carry-over)', () => {
+    const tasks: TaskMap = { a: base({ due: '2026-12-20', recurrence: parseRule('FREQ=DAILY;UNTIL=20261231') }) };
+    const due = '2026-12-20T09:00:00.000Z';
+    const out = applyDraft(tasks, 'a', { ...draftFromTask(tasks.a), due }, NOW)['a'];
+    const expected = new Date('2026-12-31T23:59:59').toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+    expect(ruleValue(out)).toBe('FREQ=DAILY;UNTIL=' + expected);
+  });
+
+  it('does not touch other tasks (same identity)', () => {
+    const other = base({ uid: 'b' });
+    const tasks: TaskMap = { a: base(), b: other };
+    expect(applyDraft(tasks, 'a', { ...draftFromTask(tasks.a), title: 'z' }, NOW)['b']).toBe(other);
+  });
+
+  it('returns the same map when nothing changed', () => {
+    const tasks: TaskMap = { a: base() };
+    expect(applyDraft(tasks, 'a', draftFromTask(tasks.a), NOW)).toBe(tasks);
+  });
+
+  it('adds new subtasks under the task, after the existing children', () => {
+    const tasks: TaskMap = { a: base(), c: base({ uid: 'c', parentUid: 'a', sortOrder: 1024 }) };
+    const out = applyDraft(tasks, 'a', { ...draftFromTask(tasks.a), newSubtasks: ['One', ' ', 'Two'] }, NOW);
+    const added = Object.values(out).filter((t) => t.parentUid === 'a' && t.uid !== 'c');
+    expect(added.map((t) => t.title)).toEqual(['One', 'Two']);
+    expect(added[0].sortOrder).toBeGreaterThan(1024);
+    expect(added[1].sortOrder).toBeGreaterThan(added[0].sortOrder);
+  });
+});
+
+describe('tags', () => {
+  it('normalizeTag strips #, trims, joins words, drops commas', () => {
+    expect(normalizeTag(' #Home Office, ')).toBe('Home-Office');
+    expect(normalizeTag('##')).toBe('');
+  });
+  it('addTag ignores blanks and case-insensitive duplicates', () => {
+    expect(addTag(['Home'], '#home')).toEqual(['Home']);
+    expect(addTag(['Home'], ' ')).toEqual(['Home']);
+    expect(addTag(['Home'], 'work')).toEqual(['Home', 'work']);
+  });
+  it('suggests unused tags matching the typed prefix, most used first', () => {
+    const index = [{ tag: 'home', count: 1 }, { tag: 'work', count: 5 }, { tag: 'workout', count: 2 }, { tag: 'Ärger', count: 0 }];
+    expect(tagSuggestions(index, ['home'], '')).toEqual(['work', 'workout', 'Ärger']);
+    expect(tagSuggestions(index, [], '#wo')).toEqual(['work', 'workout']);
+    expect(tagSuggestions(index, [], 'arg')).toEqual(['Ärger']);
+  });
+});
