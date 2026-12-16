@@ -1,4 +1,5 @@
 import { act } from 'react';
+import { Clipboard } from 'react-native';
 import { createRoot } from 'test-renderer';
 import { AccountStore } from '../../../data/accountStore';
 import { createDemoStore, DEMO_LISTS, MemoryListCollections } from '../../../data/demo';
@@ -127,7 +128,11 @@ test.each([false, true])('C1: a title typed but not committed survives removal a
   expect(get('unavailable-pending').children).toBe(
     `${count} change${count === 1 ? '' : 's'} to this list can't be saved.`,
   );
-  expect(store.task(groceries.url, uid)?.title).toBe('Typed in the editor');
+  // Its own record, shown with Copy and Discard; the task keeps its server title.
+  expect(get('recovery-' + uid).children).toBe('Unsaved title: Typed in the editor');
+  const copy = jest.spyOn(Clipboard, 'setString').mockImplementation(() => {});
+  await act(async () => get('recovery-copy-' + uid).onPress());
+  expect(copy).toHaveBeenCalledWith('Typed in the editor');
   expect(todos.calls.filter((c) => c !== 'REPORT')).toEqual([]);
   await act(async () => get('discard-blocked').onPress());
   expect(store.getSnapshot().pending).toBe(0);

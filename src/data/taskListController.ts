@@ -71,6 +71,12 @@ export interface ControllerSnapshot {
   error?: string;
   /** Writes the server refused (permanent 4xx). The edits are kept until `sync` or `revert`. */
   refused: readonly RefusedWrite[];
+  /**
+   * Titles typed while the list left the account (FX6 C1). Each is its own record, never task
+   * state, so no server answer changes it. Sent when the list is writable again, conditional on
+   * the version it was typed against; `kept` says why it could not be saved (Copy, Discard).
+   */
+  recovery: readonly RecoveryTitle[];
   /** Part of `pending` that is not sent until the user acts (refused writes and what waits on them). */
   waiting: number;
   readOnly: boolean;
@@ -78,6 +84,20 @@ export interface ControllerSnapshot {
   reserved: boolean;
   loadedOnce: boolean;
 }
+
+export interface RecoveryTitle {
+  uid: string;
+  title: string;
+  kept?: string;
+}
+
+/** A recovery title with the server version (URL, ETag, data) it was typed against. */
+interface RecoveryRecord extends RecoveryTitle {
+  base: ServerEntry;
+}
+
+const KEPT_CHANGED = 'Your title wasn’t saved because the reminder changed on the server.';
+const KEPT_DELETED = 'Your title wasn’t saved because the reminder was deleted on the server.';
 
 export interface RefusedWrite {
   uid: string;
@@ -196,6 +216,7 @@ export class TaskListController {
       reserved: false,
       loadedOnce: false,
       refused: [],
+      recovery: [],
       waiting: 0,
     };
   }
@@ -210,13 +231,29 @@ export class TaskListController {
   getSnapshot = (): ControllerSnapshot => this.snapshot;
 
   private set(patch: Partial<ControllerSnapshot>) {
-    patch = this.keepStaged(patch);
     const writing = this.writing !== undefined && !this.discardedWrite && !this.dirty.has(this.writing);
     const refused = this.refusedList();
+    // Recovery titles are unsaved work of their own (a uid may also have a queued edit).
+    const records = [...this.recovery.values()].filter((r) => !this.dirty.has(r.uid));
+    const kept = records.filter((r) => r.kept).length;
     // Nothing is sent while the list is read-only: all of it waits on the user (Discard).
-    const waiting = this.readOnly ? this.dirty.size : [...this.dirty].filter((uid) => this.waitsForUser(uid)).length;
-    this.snapshot = { ...this.snapshot, ...patch, refused, waiting, pending: this.dirty.size + Number(writing) };
+    const waiting = this.readOnly
+      ? this.dirty.size + records.length
+      : [...this.dirty].filter((uid) => this.waitsForUser(uid)).length + kept;
+    const recovery = this.recoveryList();
+    this.snapshot = {
+      ...this.snapshot, ...patch, refused, recovery, waiting,
+      pending: this.dirty.size + records.length + Number(writing),
+    };
     for (const l of this.listeners) l();
+  }
+
+  private recoveryList(): readonly RecoveryTitle[] {
+    const previous = this.snapshot.recovery;
+    const next = [...this.recovery.values()].map(({ uid, title, kept }) => (kept ? { uid, title, kept } : { uid, title }));
+    const same = previous.length === next.length &&
+      next.every((r, i) => r.uid === previous[i].uid && r.title === previous[i].title && r.kept === previous[i].kept);
+    return same ? previous : next;
   }
 
   private refusedList(): readonly RefusedWrite[] {
@@ -419,26 +456,11 @@ export class TaskListController {
   }
 
   private readonly inputs = new Set<() => Readonly<Record<string, string>>>();
-  /**
-   * Titles staged for recovery (uid -> the task as staged). No server answer replaces them: a
-   * late readback or write completion may change the server copy, never this text. They end
-   * with Discard (`discardPending`) or become ordinary edits when the list is writable again.
-   */
-  private readonly staged = new Map<string, Task>();
+  private readonly recovery = new Map<string, RecoveryRecord>();
 
-  /** Re-applies staged titles over any change to the tasks, and keeps them pending. */
-  private keepStaged(patch: Partial<ControllerSnapshot>): Partial<ControllerSnapshot> {
-    if (!this.staged.size) return patch;
-    const ui = patch.ui ?? this.snapshot.ui;
-    let tasks = ui.tasks;
-    for (const [uid, task] of this.staged) {
-      this.dirty.add(uid);
-      const current = tasks[uid];
-      if (current?.title === task.title) continue;
-      // Deleted on the server meanwhile: the local copy comes back with the staged text.
-      tasks = { ...tasks, [uid]: current ? { ...current, title: task.title } : task };
-    }
-    return tasks === ui.tasks ? patch : { ...patch, ui: { ...ui, tasks } };
+  /** Gives up one recovery title (Discard). */
+  discardRecovery(uid: string) {
+    if (this.recovery.delete(uid)) this.set({});
   }
 
   /**
@@ -479,9 +501,16 @@ export class TaskListController {
       for (const [uid, title] of Object.entries(source())) {
         const task = ui.tasks[uid];
         if (!task || !title.trim() || title === task.title) continue;
-        ui = reducer(ui, { type: 'rename', uid, title });
-        this.touch(uid);
-        this.staged.set(uid, ui.tasks[uid]);
+        const base = this.server.get(uid);
+        if (base) {
+          // On the server: a record tied to the version it was typed against (If-Match later).
+          const known = this.recovery.get(uid);
+          this.recovery.set(uid, { uid, title, base: known?.base ?? base });
+        } else {
+          // Never created: the typed text is its content (a create, sent when writable).
+          ui = reducer(ui, { type: 'rename', uid, title });
+          this.touch(uid);
+        }
         staged++;
       }
     }
@@ -493,14 +522,14 @@ export class TaskListController {
   setReadOnly(readOnly: boolean, { preservePending = false } = {}): void {
     if (readOnly === this.readOnly) return;
     this.readOnly = readOnly;
-    if (!readOnly) this.staged.clear(); // writable again: staged titles are ordinary edits now
+    if (!readOnly && [...this.recovery.values()].some((r) => !r.kept)) void this.flush(); // send recovery
     if (!readOnly || preservePending) return this.set({ readOnly });
     this.discardPending();
   }
 
   discardPending() {
     if (!this.readOnly) return;
-    this.staged.clear();
+    this.recovery.clear();
 
     const tasks: Record<string, Task> = {};
     for (const [uid, entry] of this.server) tasks[uid] = entry.task;
@@ -754,6 +783,67 @@ export class TaskListController {
   }
 
   private async work(): Promise<void> {
+    await this.drain();
+    if (!this.readOnly && !this.dirty.size) await this.sendRecovery();
+  }
+
+  /**
+   * Recovery titles, once the list is writable again and its queue is empty: each is a
+   * conditional update of the version it was typed against (If-Match: its ETag). 412: the server
+   * wins with the usual notice and the text is kept. Gone (404/410, or no longer known): never
+   * recreated, the text is kept. Other failures leave it for the next flush.
+   */
+  private async sendRecovery(): Promise<void> {
+    for (const record of [...this.recovery.values()]) {
+      if (record.kept || this.readOnly || this.recovery.get(record.uid) !== record) continue;
+      const { uid, title, base } = record;
+      const keep = (kept: string) => {
+        if (this.recovery.get(uid) === record) this.recovery.set(uid, { ...record, kept });
+        this.set({});
+      };
+      if (!this.server.has(uid)) {
+        keep(KEPT_DELETED);
+        continue;
+      }
+      const ics = updateTodoIcs(base.ics, base.task, { ...base.task, title }, this.now()).ics;
+      try {
+        const result = await runInSession(this.options.session, () => this.store.updateTodo(base, ics));
+        if (this.recovery.get(uid) === record) this.recovery.delete(uid);
+        const fresh = result.etag
+          ? { url: base.url, etag: result.etag, ics }
+          : await runInSession(this.options.session, () => this.store.getTodo(base.url));
+        const entry = fresh && this.entryFrom(fresh);
+        if (entry) {
+          this.server.set(uid, entry);
+          if (!this.dirty.has(uid)) {
+            this.set({ ui: reducer(this.snapshot.ui, { type: 'setTasks', tasks: { ...this.snapshot.ui.tasks, [uid]: entry.task } }) });
+          }
+        }
+        this.set({});
+      } catch (err) {
+        const status = toAppError(err) instanceof HttpError ? (toAppError(err) as HttpError).status : undefined;
+        if (err instanceof PreconditionFailedError) {
+          let fresh: TodoObject | null = null;
+          try {
+            fresh = await runInSession(this.options.session, () => this.store.getTodo(base.url));
+          } catch (readError) {
+            this.options.onError?.(readError);
+          }
+          if (!this.dirty.has(uid)) this.applyConflict(uid, fresh);
+          keep(fresh ? KEPT_CHANGED : KEPT_DELETED);
+        } else if (status === 404 || status === 410) {
+          if (!this.dirty.has(uid)) this.applyConflict(uid, null);
+          keep(KEPT_DELETED);
+        } else {
+          this.log(`recovery write failed: ${errorCategory(err)}`);
+          this.options.onError?.(err);
+          return; // offline, sign-in, server error: the next flush tries again
+        }
+      }
+    }
+  }
+
+  private async drain(): Promise<void> {
     const deferred = new Set<string>();
     for (let uid = this.nextDirty(deferred); uid !== undefined; uid = this.nextDirty(deferred)) {
       this.dirty.delete(uid);

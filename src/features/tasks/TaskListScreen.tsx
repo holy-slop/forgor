@@ -12,6 +12,7 @@ import {
   toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Clipboard } from 'react-native';
 import type { TaskListController } from '../../data/taskListController';
 import { applyFlatMove, type VisibleRow } from '../../model';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
@@ -43,6 +44,23 @@ import { useListMeta } from './useListMeta';
 import { useRowActions } from './useRowActions';
 
 const keyExtractor = (row: VisibleRow) => row.uid;
+
+/** FX6 C1: titles typed while the list was gone, and why they couldn't be saved (Copy, Discard). */
+function RecoveryRows({ controller }: { controller: TaskListController }) {
+  const { recovery } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  return recovery.map(({ uid, title, kept }) => (
+    <VStack key={uid} alignment="leading" spacing={6} modifiers={rowChrome(10)}>
+      <Text testID={'recovery-' + uid}>{'Unsaved title: ' + title}</Text>
+      {kept ? <Text modifiers={[secondaryText, font({ textStyle: 'footnote' })]}>{kept}</Text> : null}
+      <HStack spacing={16}>
+        <Button label="Copy" testID={'recovery-copy-' + uid} modifiers={[accessibilityLabel('Copy unsaved title')]}
+          onPress={() => Clipboard.setString(title)} />
+        <Button label="Discard" role="destructive" testID={'recovery-discard-' + uid}
+          modifiers={[accessibilityLabel('Discard unsaved title')]} onPress={() => controller.discardRecovery(uid)} />
+      </HStack>
+    </VStack>
+  ));
+}
 
 /** The next one-off notice to present: list-settings notices, then the controller's queue. */
 function nextNotice(
@@ -212,7 +230,7 @@ export function TaskListScreen({
                     {`${pending} change${pending === 1 ? '' : 's'} to this list can't be saved.`}
                   </Text>
                   <Button
-                    label="Discard"
+                    label="Discard All"
                     role="destructive"
                     testID="discard-blocked"
                     modifiers={[accessibilityLabel(`Discard ${pending} unsaved change${pending === 1 ? '' : 's'}`)]}
@@ -220,6 +238,7 @@ export function TaskListScreen({
                   />
                 </VStack>
               ))}
+            <RecoveryRows controller={controller} />
           </List>
           {/* An open details sheet closes itself (the list it would save to is gone). */}
           <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} />
@@ -268,6 +287,7 @@ export function TaskListScreen({
                 onPress: () => void controller.revert(r.uid).catch(() => {}),
               }} />
           ))}
+          <RecoveryRows controller={controller} />
           {snap.refusedEdit ? (
             <HStack modifiers={rowChrome(10)}>
               <Text>{'Unsaved title: ' + snap.refusedEdit.title}</Text>

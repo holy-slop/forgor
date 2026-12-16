@@ -1173,7 +1173,7 @@ describe('AccountStore: typed titles at the membership transition (FX6 fix round
     await held.flush();
     expect(todos.calls.filter((c) => !c.startsWith('REPORT'))).toEqual([]);
     expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 1 }]);
-    expect(store.task(B, 'mail')?.title).toBe('Typed, not committed');
+    expect(held.getSnapshot().recovery).toEqual([{ uid: 'mail', title: 'Typed, not committed' }]);
     store.discardBlocked(B);
     expect(store.getSnapshot().blockedLists).toEqual([]);
     expect(store.getSnapshot().pending).toBe(0);
@@ -1194,7 +1194,26 @@ describe('AccountStore: typed titles at the membership transition (FX6 fix round
     await held.flush();
     expect(todos.calls.filter((c) => !c.startsWith('REPORT'))).toEqual([]);
     expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 2 }]);
-    expect(store.task(B, 'mail')?.title).toBe('Typed');
+    expect(held.getSnapshot().recovery).toEqual([{ uid: 'mail', title: 'Typed' }]);
+  });
+
+  it('round 3: on rediscovery the title is sent only against its base version; a newer web title wins', async () => {
+    const { todos, store, setLists } = setup();
+    await store.refresh();
+    const held = store.controllerFor(B);
+    held.watchInput(() => ({ mail: 'Typed', report: 'Also typed' }));
+    setLists(withoutWork);
+    await store.refresh();
+    todos.tamper(`${B}mail.ics`, (ics) => ics.replace('SUMMARY:Mail', 'SUMMARY:Web mail')); // changed meanwhile
+    setLists([...withoutWork, { url: B, displayName: 'Work', readOnly: false, order: 2 }]);
+    await store.refresh();
+    await store.flush();
+    expect(todos.icsOf('mail', B)).toContain('SUMMARY:Web mail');
+    expect(todos.icsOf('report', B)).toContain('SUMMARY:Also typed'); // unchanged base: saved
+    expect(store.controllerFor(B)).toBe(held);
+    expect(held.getSnapshot().recovery).toEqual([
+      { uid: 'mail', title: 'Typed', kept: 'Your title wasn’t saved because the reminder changed on the server.' },
+    ]);
   });
 
   it('a list that stays listed never stages its editor text', async () => {

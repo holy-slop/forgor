@@ -653,46 +653,101 @@ describe('TaskListController: retry without a read (FX6 smart refresh)', () => {
   });
 });
 
-describe('TaskListController: staged recovery titles (FX6 fix round 2)', () => {
-  it('C1: a late 412 readback for the uid never replaces the staged title', async () => {
-    const { store, c } = await setup(t('m'));
-    store.tamper(LIST_URL + 'm.ics', (ics) => ics.replace('SUMMARY:m', 'SUMMARY:web')); // 412 on PUT
+describe('TaskListController: recovery titles (FX6 fix rounds 2–3)', () => {
+  /** An older edit's PUT gets 412 (the web changed the title) and its conflict GET is held. */
+  async function lateConflict() {
+    const env = await setup(t('m'));
+    const { store, c } = env;
+    store.tamper(LIST_URL + 'm.ics', (ics) => ics.replace('SUMMARY:m', 'SUMMARY:web'));
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     const getTodo = store.getTodo.bind(store);
+    let hold = true;
     store.getTodo = async (url: string) => {
-      await held;
+      if (hold) await held;
       return getTodo(url);
     };
     c.dispatch({ type: 'rename', uid: 'm', title: 'Older edit' });
     const flushing = c.flush();
-    await new Promise((resolve) => setTimeout(resolve, 0)); // the PUT got 412; its GET is waiting
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(store.calls).toEqual(['PUT m.ics']);
     c.watchInput(() => ({ m: 'Typed later' }));
     c.setReadOnly(true, { preservePending: true }); // the list left the inventory
     c.stageInput();
-    expect(c.getSnapshot().ui.tasks.m.title).toBe('Typed later');
+    return { ...env, flushing, release: () => { hold = false; release(); } };
+  }
+  const puts = (calls: string[]) => calls.filter((call) => call.startsWith('PUT'));
+
+  it('a staged title is its own record: late answers and refreshes never change it', async () => {
+    const { store, c, flushing, release } = await lateConflict();
+    expect(c.getSnapshot().recovery).toEqual([{ uid: 'm', title: 'Typed later' }]);
     release();
     await flushing;
-    expect(c.getSnapshot().ui.tasks.m.title).toBe('Typed later');
+    await c.refresh();
+    expect(c.getSnapshot().recovery).toEqual([{ uid: 'm', title: 'Typed later' }]);
     expect(c.getSnapshot().pending).toBe(1);
-    await c.refresh(); // any later server answer
-    expect(c.getSnapshot().ui.tasks.m.title).toBe('Typed later');
-    expect(c.getSnapshot().pending).toBe(1);
-    expect(store.calls.filter((call) => call.startsWith('PUT'))).toEqual(['PUT m.ics']);
+    expect(puts(store.calls)).toEqual(['PUT m.ics']); // never sent while the list is absent
     c.discardPending(); // Discard ends it
-    expect(c.getSnapshot().ui.tasks.m.title).toBe('web');
+    expect(c.getSnapshot().recovery).toEqual([]);
     expect(c.getSnapshot().pending).toBe(0);
   });
 
-  it('a staged title becomes an ordinary edit when the list is writable again', async () => {
+  it('C1: rediscovery before the late conflict answer: sent with If-Match base, 412 keeps the text', async () => {
+    const { store, c, flushing, release } = await lateConflict();
+    c.setReadOnly(false); // back before the held GET returns
+    release();
+    await flushing;
+    await c.flush();
+    expect(store.icsOf('m')).toContain('SUMMARY:web'); // the server wins
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('web');
+    expect(c.getSnapshot().recovery).toEqual([
+      { uid: 'm', title: 'Typed later', kept: 'Your title wasn’t saved because the reminder changed on the server.' },
+    ]);
+    expect(c.getSnapshot().notice).toMatch(/changed on the server/);
+    c.discardRecovery('m');
+    expect(c.getSnapshot().recovery).toEqual([]);
+  });
+
+  it('a newer server title absorbed while absent is never overwritten on return', async () => {
+    const { store, c, flushing, release } = await lateConflict();
+    release();
+    await flushing; // the readback took the web version and its new ETag while the list was absent
+    c.setReadOnly(false);
+    await c.flush();
+    expect(store.icsOf('m')).toContain('SUMMARY:web');
+    expect(c.getSnapshot().recovery[0]).toMatchObject({ title: 'Typed later', kept: expect.any(String) });
+  });
+
+  it('a task deleted on the server is never recreated; the text is kept', async () => {
+    const { store, c, flushing, release } = await lateConflict();
+    const url = LIST_URL + 'm.ics';
+    // Deleted on the web before the held readback answers.
+    const etag = (await store.listTodos(LIST_URL)).find((o) => o.url === url)!.etag;
+    await store.deleteTodo({ url, etag });
+    release();
+    await flushing;
+    store.calls.length = 0;
+    c.setReadOnly(false);
+    await c.flush();
+    expect(store.calls.filter((call) => call.startsWith('PUT'))).toEqual([]);
+    expect(await store.getTodo(url)).toBeNull();
+    expect(c.getSnapshot().ui.tasks.m).toBeUndefined();
+    expect(c.getSnapshot().recovery).toEqual([
+      { uid: 'm', title: 'Typed later', kept: 'Your title wasn’t saved because the reminder was deleted on the server.' },
+    ]);
+  });
+
+  it('with an unchanged server version, the record is sent with If-Match base and cleared', async () => {
     const { store, c } = await setup(t('m'));
     c.watchInput(() => ({ m: 'Typed' }));
     c.setReadOnly(true, { preservePending: true });
     c.stageInput();
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('m'); // not in task state
     c.setReadOnly(false);
     await c.flush();
     expect(store.icsOf('m')).toContain('SUMMARY:Typed');
+    expect(c.getSnapshot().ui.tasks.m.title).toBe('Typed');
+    expect(c.getSnapshot().recovery).toEqual([]);
     expect(c.getSnapshot().pending).toBe(0);
   });
 
