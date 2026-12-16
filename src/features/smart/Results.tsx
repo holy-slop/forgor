@@ -1,6 +1,7 @@
 import { Alert, Button, HStack, Image, Spacer, Text, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, font, foregroundStyle } from '@expo/ui/swift-ui/modifiers';
 import { Fragment, useState } from 'react';
+import { isOverdue } from '../../model/due';
 import { descendantsOf, indentTargets } from '../../model';
 import type { DueItem } from '../../data/dueItems';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
@@ -89,6 +90,7 @@ export function useResultDelete(store: HomeServices['store']) {
 export type CardAction = (card: DueItem, done: boolean) => void;
 
 function CardRow({ card, action }: { card: DueItem; action: CardAction }) {
+  const overdue = !card.done && isOverdue(card.due, new Date());
   const caption = 'Deck · ' + card.boardTitle + ' · ' + formatDue(card.due);
   return (
     <HStack spacing={12} modifiers={rowChrome(10)}>
@@ -101,14 +103,14 @@ function CardRow({ card, action }: { card: DueItem; action: CardAction }) {
       />
       <Button
         testID={'due-card-' + card.cardId}
-        modifiers={[buttonStyle('borderless'), accessibilityLabel(card.title + ', ' + caption)]}
+        modifiers={[buttonStyle('plain'), accessibilityLabel(card.title + ', ' + caption)]}
         onPress={() => action(card, false)}
       >
         <VStack alignment="leading">
           <Text modifiers={[foregroundStyle('primary')]}>{card.title}</Text>
           <HStack>
-            <Image systemName="rectangle.stack" />
-            <Text modifiers={[secondaryText]}>{caption}</Text>
+            <Image systemName="rectangle.stack" color={DEFAULT_LIST_COLOR} />
+            <Text modifiers={[overdue ? foregroundStyle('red') : secondaryText]}>{caption}</Text>
           </HStack>
         </VStack>
       </Button>

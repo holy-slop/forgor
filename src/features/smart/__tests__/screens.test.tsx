@@ -34,7 +34,7 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => {
     { get: (obj, key: string) => Reflect.get(obj, key) ?? modifier },
   );
 });
-jest.mock('../../../ui/theme', () => ({ rowChrome: () => [] }));
+jest.mock('../../../ui/theme', () => ({ rowChrome: () => [], secondaryText: 'secondary' }));
 jest.mock('../../../ui/components/AddBubble', () => ({ AddBubble: 'Button' }));
 jest.mock('../../../ui/components/ListHeading', () => ({
   ListHeading: 'Heading',
@@ -43,7 +43,7 @@ jest.mock('../../../ui/components/ListHeading', () => ({
 jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
 jest.mock('../../../ui/components/States', () => ({ EmptyState: 'Empty', LoadingState: 'Loading' }));
 jest.mock('../../tasks/EditableTitle', () => ({ EditableTitle: 'Field' }));
-jest.mock('../../tasks/TaskRowDetails', () => ({ TaskRowDetails: 'Details' }));
+jest.mock('../../tasks/TaskRowDetails', () => ({ TaskRowDetails: 'Details', formatDue: String }));
 jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sheet' }));
 jest.mock('../../tasks/TaskListToolbar', () => ({ ages: ['All'] }));
 jest.mock('../SmartEditor', () => ({}));
@@ -61,7 +61,7 @@ const press = (id: string) =>
   });
 const field = () => view.container.queryAll((i) => i.type === 'Field')[0].props;
 
-async function setup(readOnly = false) {
+async function setup(readOnly = false, dueItems?: import('../../../data/dueItems').DueItemsSource) {
   view = createRoot();
   const local = new MemoryKeyValueStore();
   const todos = createDemoStore();
@@ -69,7 +69,7 @@ async function setup(readOnly = false) {
   const lists = new MemoryListCollections(
     [{ ...DEMO_LISTS[0], readOnly }, DEMO_LISTS[1], empty].map((l, order) => ({ ...l, order })),
   );
-  store = new AccountStore({ local, todos, lists });
+  store = new AccountStore({ local, todos, lists, dueItems });
   await store.refresh();
   const services = { store, lists, deck: createDemoDeckStore(), meta: new LocalMeta(local) };
   const details = jest.fn();
@@ -284,4 +284,16 @@ test('Scheduled bubble and Return keep Today above future dates through reload',
   view = createRoot();
   await screen('Scheduled');
   expect(headers().slice(0, 2)).toEqual(['Add reminder to Today', 'Add reminder to Tomorrow']);
+});
+
+test.each(['Today', 'Scheduled'])('%s marks overdue Deck captions red', async route => {
+  const { screen } = await setup(false, {
+    listDueItems: async () => ['2001-01-01', '2099-01-01'].map((due, cardId) => ({
+      kind: 'deckCard', boardId: 1, boardTitle: 'Launch', stackId: 1, cardId, title: 'Card', due, done: null,
+    })),
+  });
+  await screen(route);
+  const caption = (due: string) => view.container.queryAll(i => i.props.children === 'Deck · Launch · ' + due)[0];
+  expect(caption('2001-01-01').props.modifiers).toContain('red');
+  if (route === 'Scheduled') expect(caption('2099-01-01').props.modifiers).toContain('secondary');
 });
