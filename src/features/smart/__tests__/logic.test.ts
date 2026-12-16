@@ -133,3 +133,21 @@ test('editing a saved fixed range preserves it until a new date filter is chosen
   expect(filterFrom(f).date).toEqual(range);
   expect(filterFrom({ ...f, date: 'any' }).date).toBeUndefined();
 });
+
+test('Scheduled inserts a synthetic Today before future sections through handoff and save', () => {
+  const now = new Date('2026-12-28T12:00:00');
+  const days = ['2026-12-28', '2026-12-29', '2026-12-31'];
+  const tasks = days.map((due, i) => ({ ...items[i], task: { ...items[i].task, due } }));
+  const scheduled = (start: number) =>
+    sectionsFor('smart:Scheduled', { tasks: tasks.slice(start), dueItems: [] }, now, false);
+  const saved = scheduled(0);
+  const item = saved[0].items[0];
+  if (item.kind !== 'task') throw Error();
+  const pin = { section: saved[0], item };
+  for (const groups of [
+    pinRows(scheduled(1), [pin], () => item.task),
+    pinRows(saved, [pin], () => item.task),
+    saved,
+  ])
+    expect(groups.map((g) => g.day)).toEqual(days);
+});

@@ -18,7 +18,11 @@ export type Section = { id: string; title?: string; listUrl?: string; day?: stri
 
 export function sectionsFor(
   route: string,
-  { tasks, dueItems }: Pick<AccountSnapshot, 'tasks' | 'dueItems'>,
+  {
+    tasks,
+    dueItems,
+    lists,
+  }: Partial<Pick<AccountSnapshot, 'lists'>> & Pick<AccountSnapshot, 'tasks' | 'dueItems'>,
   now: Date,
   show: boolean,
   filter?: SmartListFilter,
@@ -44,8 +48,14 @@ export function sectionsFor(
         items: g.items,
         title: g.day ? dayLabel(g.day, today) : 'Unknown Date',
       }));
-    case 'smart:All':
-      return allList(tasks, show).groups;
+    case 'smart:All': {
+      const groups = allList(tasks, show).groups;
+      if (!lists) return groups;
+      const byUrl = new Map(groups.map((g) => [g.listUrl, g]));
+      return lists.flatMap<Section>(
+        ({ url, readOnly }) => byUrl.get(url) ?? (readOnly ? [] : { id: url, listUrl: url, items: [] }),
+      );
+    }
   }
   if (route.startsWith('search:')) {
     const { open, completed } = searchTasks(tasks, key);
@@ -78,10 +88,13 @@ export function pinRows(
     let target = result.find((g) => g.id === section.id);
     if (!target) {
       target = { ...section, items: [] };
-      result.push(target);
+      const before = result.findIndex((g) => section.day && g.day && g.day > section.day);
+      result.splice(before < 0 ? result.length : before, 0, target);
     }
     const index = target.items.findIndex((i) => i.key === after);
     target.items.splice(after === '' ? 0 : index < 0 ? target.items.length : index + 1, 0, { ...item, task });
   }
-  return result.filter((g) => g.items.length);
+  return result.filter(
+    (g) => g.items.length || groups.some((source) => source.id === g.id && !source.items.length),
+  );
 }
