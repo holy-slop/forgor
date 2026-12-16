@@ -24,7 +24,8 @@ export function defaultList(lists: readonly { url: string; readOnly: boolean }[]
 }
 
 export type Filters = {
-  date: 'any' | 'today' | 'overdue' | 'next' | 'scheduled' | 'noDate';
+  date: 'any' | 'today' | 'overdue' | 'next' | 'scheduled' | 'noDate' | 'range';
+  range?: Extract<SmartListFilter['date'], { kind: 'range' }>;
   days: string;
   time: 'any' | 'hasTime' | 'noTime';
   tags: readonly string[];
@@ -38,11 +39,13 @@ export function filterFrom(f: Filters): SmartListFilter {
     tags: f.tags.length ? { mode: f.mode, values: [...f.tags] } : undefined,
     listUrls: f.listUrls.length ? [...f.listUrls] : undefined,
     date:
-      f.date === 'any'
-        ? undefined
-        : f.date === 'next'
-          ? { kind: 'next', days: Number(f.days) }
-          : { kind: f.date },
+      f.date === 'range'
+        ? f.range
+        : f.date === 'any'
+          ? undefined
+          : f.date === 'next'
+            ? { kind: 'next', days: Number(f.days) }
+            : { kind: f.date },
     time: f.time === 'any' ? undefined : f.time,
   };
 }

@@ -117,3 +117,19 @@ test('a lingering first row stays first', () => {
     pinRows(groups, [{ section: groups[0], item: first, after: '' }], () => first.task)[0].items[0],
   ).toEqual(first);
 });
+
+test('editing a saved fixed range preserves it until a new date filter is chosen', () => {
+  const range = { kind: 'range', start: '2026-12-01', end: '2026-12-31' } as const;
+  const f = {
+    date: 'range',
+    range,
+    days: '7',
+    tags: [],
+    listUrls: [],
+    mode: 'any',
+    includeCompleted: false,
+    time: 'any',
+  } as const;
+  expect(filterFrom(f).date).toEqual(range);
+  expect(filterFrom({ ...f, date: 'any' }).date).toBeUndefined();
+});

@@ -15,7 +15,7 @@ function Choice<T extends string>({
   change,
 }: {
   name: string;
-  options: Record<T, string>;
+  options: Partial<Record<T, string>>;
   value: T;
   change: (v: T) => void;
 }) {
@@ -25,9 +25,9 @@ function Choice<T extends string>({
       {(Object.keys(options) as T[]).map((k) => (
         <Button
           key={k}
-          label={options[k]}
+          label={options[k] ?? k}
           testID={name + '-' + k}
-          modifiers={[accessibilityLabel(options[k])]}
+          modifiers={[accessibilityLabel(options[k] ?? k)]}
           onPress={() => change(k)}
         />
       ))}
@@ -51,7 +51,8 @@ export function SmartEditor({
   const filter = item?.filter;
   const date = filter?.date;
   const [f, set] = useState<Filters>({
-    date: date && date.kind !== 'range' && date.kind !== 'hasTime' ? date.kind : 'any',
+    date: date && date.kind !== 'hasTime' ? date.kind : 'any',
+    range: date?.kind === 'range' ? date : undefined,
     time: filter?.time ?? (date?.kind === 'hasTime' ? 'hasTime' : 'any'),
     days: String(date?.kind === 'next' ? date.days : 7),
     tags: filter?.tags?.values ?? [],
@@ -64,6 +65,7 @@ export function SmartEditor({
   const saving = useRef(false);
   const [error, setError] = useState('');
   const invalid = f.date === 'next' && !/^[1-9]\d{0,3}$/.test(f.days);
+  const missing = f.listUrls.filter((url) => !lists.some((l) => l.url === url));
   const tags = new Map([...f.tags, ...tagIndex(tasks).map((t) => t.tag)].map((t) => [t.toLowerCase(), t]));
   function check(key: 'tags' | 'listUrls', value: string, label: string, index: number) {
     const selected = f[key].find((v) =>
@@ -123,6 +125,7 @@ export function SmartEditor({
                 name="Date"
                 value={f.date}
                 options={{
+                  ...(f.range ? { range: f.range.start + ' – ' + f.range.end } : {}),
                   any: 'Any',
                   today: 'Today',
                   overdue: 'Overdue',
@@ -160,6 +163,9 @@ export function SmartEditor({
               {[...tags.values()].map((tag, i) => check('tags', tag, '#' + tag, i))}
               <Text modifiers={rowChrome(10)}>Lists · {f.listUrls.length ? 'Selected' : 'All'}</Text>
               {lists.map((l, i) => check('listUrls', l.url, l.displayName, i))}
+              {missing.map((url, i) =>
+                check('listUrls', url, 'Unavailable list ' + (i + 1), lists.length + i),
+              )}
             </>
           ),
         }}
