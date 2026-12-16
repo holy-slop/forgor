@@ -1,3 +1,4 @@
+import { parseTodo, updateTodoIcs } from '../../../../model';
 import type { Task, TaskMap } from '../../../../model';
 import { parseRule, ruleValue } from '../../../../model/recurrence';
 import { applyDraft, draftFromTask, normalizeTag, addTag, tagSuggestions, type TaskDraft } from '../draft';
@@ -89,4 +90,28 @@ describe('tags', () => {
     expect(tagSuggestions(index, [], '#wo')).toEqual(['work', 'workout']);
     expect(tagSuggestions(index, [], 'arg')).toEqual(['Ärger']);
   });
+});
+
+
+test.each([
+  ['FREQ=MONTHLY;BYHOUR=9', {}, 'FREQ=MONTHLY;BYHOUR=9'],
+  ['FREQ=DAILY;UNTIL=20261231', { due: NOW }, 'FREQ=DAILY;UNTIL=' +
+    new Date('2026-12-31T23:59:59').toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '')],
+] as const)('DTSTART-only round trip %s', (rule, change, expected) => {
+  const src = ['BEGIN:VCALENDAR','VERSION:2.0','BEGIN:VTODO','UID:a','DTSTART;VALUE=DATE:20260101',
+    'RRULE:' + rule,'END:VTODO','END:VCALENDAR'].join('\r\n');
+  const a = parseTodo(src)!.task;
+  const next = applyDraft({ a }, 'a', { ...draftFromTask(a), title: 'Edited', ...change }, NOW);
+  expect(updateTodoIcs(src, a, next.a, new Date(NOW)).ics).toContain('RRULE:' + expected);
+});
+
+test('removing due keeps the rule when start remains', () => {
+  const a = base({ due: '2026-12-16', start: '2026-12-10', recurrence: parseRule('FREQ=DAILY') });
+  expect(applyDraft({ a }, 'a', { ...draftFromTask(a), due: undefined }, NOW).a.recurrence).toEqual(a.recurrence);
+});
+
+test('existing categories retain punctuation and accents distinguish tag identities', () => {
+  expect(addTag(['Cafe'], 'Café')).toEqual(['Cafe','Café']);
+  expect(addTag([], 'Client, Inc', true)).toEqual(['Client, Inc']);
+  expect(tagSuggestions([{ tag: 'Café', count: 1 }], ['Cafe'], '')).toEqual(['Café']);
 });

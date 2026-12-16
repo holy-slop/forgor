@@ -3,6 +3,7 @@ import { retargetRecurrence } from './repeatLogic';
 
 /** What the details sheet edits. Nothing reaches the controller until Done. */
 export interface TaskDraft {
+  readonly original: Task;
   title: string;
   notes: string;
   url: string;
@@ -15,6 +16,7 @@ export interface TaskDraft {
 
 export function draftFromTask(task: Task): TaskDraft {
   return {
+    original: task,
     title: task.title,
     notes: task.notes ?? '',
     url: task.url ?? '',
@@ -32,22 +34,27 @@ const sameTags = (a: readonly string[], b: readonly string[]) => a.length === b.
  * subtasks. Returns the same map when nothing changed.
  *  - a blank title keeps the old one;
  *  - blank notes / URL are removed;
- *  - without a date there is no repeat (clearing the date clears the time and the repeat);
+ *  - D1 clears repeat when the last date is removed;
  *  - toggling the time rewrites a repeat's end date in the matching form (D1 carry-over).
  */
 export function applyDraft(tasks: TaskMap, uid: string, draft: TaskDraft, nowIso: string): TaskMap {
   const base = tasks[uid];
   if (!base) return tasks;
-  const title = draft.title.trim() || base.title;
-  const notes = draft.notes.trim() ? draft.notes : undefined;
-  const url = draft.url.trim() || undefined;
-  const due = draft.due;
-  const recurrence = due ? retargetRecurrence(draft.recurrence, base.due, due) : undefined;
-
-  const changed =
-    title !== base.title || notes !== base.notes || url !== base.url || due !== base.due ||
-    recurrence !== base.recurrence || !sameTags(draft.tags, base.tags);
-  let next = changed ? updateTask(tasks, uid, { title, notes, url, due, recurrence, tags: draft.tags }, nowIso) : tasks;
+  // Explicit local changes win same-field conflicts. Everything else stays live.
+  const opened = draftFromTask(draft.original);
+  const patch: Partial<Task> = {};
+  if (draft.title !== opened.title && draft.title.trim()) patch.title = draft.title.trim();
+  if (draft.notes !== opened.notes) patch.notes = draft.notes.trim() ? draft.notes : undefined;
+  if (draft.url !== opened.url) patch.url = draft.url.trim() || undefined;
+  if (!sameTags(draft.tags, opened.tags)) patch.tags = draft.tags;
+  if (draft.recurrence !== opened.recurrence) patch.recurrence = draft.recurrence;
+  if (draft.due !== opened.due) {
+    patch.due = draft.due;
+    const rule = 'recurrence' in patch ? patch.recurrence : base.recurrence;
+    const converted = retargetRecurrence(rule, base.due ?? base.start, draft.due ?? base.start);
+    if (converted !== rule) patch.recurrence = converted;
+  }
+  let next = Object.keys(patch).length ? updateTask(tasks, uid, patch, nowIso) : tasks;
   for (const sub of draft.newSubtasks) {
     const subTitle = sub.trim();
     if (subTitle) next = appendChild(next, uid, { title: subTitle }).tasks;
@@ -62,11 +69,11 @@ export function normalizeTag(input: string): string {
   return input.replace(/^[#\s]+/, '').replace(/,/g, '').trim().replace(/\s+/g, '-');
 }
 
-const key = (tag: string) => foldText(tag).toLowerCase();
+const key = (tag: string) => tag.trim().toLowerCase();
 
 /** Adds a tag unless it is blank or already there (case-insensitive). */
-export function addTag(tags: readonly string[], input: string): string[] {
-  const tag = normalizeTag(input);
+export function addTag(tags: readonly string[], input: string, existing = false): string[] {
+  const tag = existing ? input : normalizeTag(input);
   if (!tag || tags.some((t) => key(t) === key(tag))) return [...tags];
   return [...tags, tag];
 }
@@ -77,10 +84,10 @@ export function tagSuggestions(
   current: readonly string[],
   typed: string,
 ): string[] {
-  const prefix = key(normalizeTag(typed));
+  const prefix = foldText(key(typed.replace(/^[#\s]+/, '')));
   const used = new Set(current.map(key));
   return index
-    .filter((e) => !used.has(key(e.tag)) && key(e.tag).startsWith(prefix))
+    .filter((e) => !used.has(key(e.tag)) && foldText(key(e.tag)).startsWith(prefix))
     .sort((a, b) => b.count - a.count || (key(a.tag) < key(b.tag) ? -1 : 1))
     .map((e) => e.tag);
 }

@@ -23,8 +23,8 @@ export function TagEditor({
   const [typed, setTyped] = useState('');
   const [resets, setResets] = useState(0);
   const suggestions = tagSuggestions(index, value, typed).slice(0, 8);
-  const add = (input: string) => {
-    onChange(addTag(value, input));
+  const add = (input: string, existing = false) => {
+    onChange(addTag(value, input, existing));
     setTyped('');
     setResets((n) => n + 1);
   };
@@ -69,7 +69,7 @@ export function TagEditor({
                 key={tag}
                 testID={`tag-suggest-${tag}`}
                 label={`#${tag}`}
-                onPress={() => add(tag)}
+                onPress={() => add(tag, true)}
                 modifiers={[buttonStyle('borderless'), controlSize('small'), accessibilityLabel(`Add tag ${tag}`)]}
               />
             ))}
