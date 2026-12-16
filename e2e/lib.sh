@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Shared helpers for the demo-mode E2E flows (agent-device on an Expo Simulators session).
+# Source it: `source "$(dirname "$0")/../lib.sh"`. Demo mode only: no server, no credentials.
+#   E2E_APP_ID    app id to open (default host.exp.Exponent = Expo Go)
+#   E2E_OPEN_URL  set when testing through Expo Go (no relaunch, keeps its launch arguments)
+#   E2E_OUT       screenshot directory (default e2e-output)
+set -euo pipefail
+
+APP_ID="${E2E_APP_ID:-host.exp.Exponent}"
+OUT="${E2E_OUT:-e2e-output}"
+AGENT_DEVICE="${AGENT_DEVICE:-agent-device@0.22.4}"
+FLOW="$(basename "${0%.sh}")"
+mkdir -p "$OUT"
+
+ad() { npx --yes eas-cli@latest simulator:exec npx --yes "$AGENT_DEVICE" "$@"; }
+step() { printf '\n== [%s] %s\n' "$FLOW" "$*"; }
+shot() { ad screenshot "$OUT/$FLOW-$1.png" > /dev/null; echo "screenshot $FLOW-$1.png"; }
+fail() { echo "FAIL [$FLOW]: $*" >&2; ad screenshot "$OUT/$FLOW-FAIL.png" > /dev/null 2>&1 || true; exit 1; }
+visible() { ad wait "$1" 8000 > /dev/null 2>&1 || fail "not visible: $1"; }
+absent() { ad wait absent "$1" "${2:-8000}" > /dev/null 2>&1 || fail "still visible: $1"; }
+press() { ad press "$1" --settle > /dev/null || fail "press $1"; }
+# Tap until the expected element shows up (the first taps on a fresh Expo Go session can be lost).
+tap_until() {
+  for _ in 1 2 3 4 5; do
+    ad press "$1" > /dev/null 2>&1 || true
+    if ad wait "$2" 4000 > /dev/null 2>&1; then return 0; fi
+  done
+  fail "$1 did not lead to $2"
+}
+# Opening a SwiftUI Menu raises the software keyboard in the simulator: hide it before menu items.
+hide_keyboard() { ad keyboard dismiss > /dev/null 2>&1 || true; }
+# Menu button, then an item of it.
+menu_item() { press "$1"; hide_keyboard; press "$2"; }
+back() { press 'role=button label="Back" || label="Lists" || label="Launch Plan"'; }
+
+# Type a title into the focused new row. Wait for focus first: an unfocused draft row is the
+# open bug P10 (empty rows persisting), so the flows never type blind.
+type_title() {
+  ad wait 'focused=true editable=true' 8000 > /dev/null 2>&1 || fail "new row did not take focus"
+  ad type "$1"
+}
+
+# Start of every flow: open the demo if needed, then dismiss sheets and go back to Home.
+ensure_home() {
+  if [[ -z "${E2E_STARTED:-}" ]]; then
+    if [[ -n "${E2E_OPEN_URL:-}" ]]; then ad open "$APP_ID" --platform ios --no-snapshot
+    else ad open "$APP_ID" --platform ios --relaunch --no-snapshot; fi
+  fi
+  ad wait 'id="try-demo" || id="home-add"' 60000 > /dev/null || fail "app did not show login or Home"
+  if ad is visible 'id="try-demo"' > /dev/null 2>&1; then tap_until 'id="try-demo"' 'id="home-add"'; fi
+  for _ in 1 2 3 4 5 6; do
+    if ad is visible 'id="home-add"' > /dev/null 2>&1; then return 0; fi
+    ad press 'id="details-cancel" || id="editor-cancel" || id="close-label-picker" || id="cancel-description"' > /dev/null 2>&1 \
+      || ad press 'role=button label="Back" || label="Lists" || label="Launch Plan"' > /dev/null 2>&1 || true
+    sleep 1
+  done
+  fail "could not get back to Home"
+}
+
+# Add a reminder in the open list with the + bubble and the keyboard flow, then end editing.
+add_reminder() {
+  press 'id="add-task"'
+  type_title "$1"
+  ad keyboard enter # Return: next empty row
+  ad keyboard enter # Return on the empty row ends editing and drops it
+  visible "label=\"Details of “$1”\""
+}

@@ -1,10 +1,15 @@
 name: E2E (iOS, Expo Simulators)
 
-# Runs e2e/demo-smoke.sh against the demo mode on a cloud iOS Simulator (Expo Simulators).
+# Runs e2e/demo-smoke.sh and the flows in e2e/flows (e2e/run-flows.sh) against the demo mode on a cloud iOS Simulator (Expo Simulators).
 # The demo needs no server and no credentials, and its screenshots hold no personal data.
 # The native build is reused while the fingerprint is unchanged; `repack` puts the current
 # JavaScript into it.
-# No `on:` trigger: runs only by hand (`eas workflow:run`); the push/PR triggers are re-enabled by task E1.
+# Runs on pushes to main and by hand (`eas workflow:run .eas/workflows/e2e-ios.yml`). It only triggers on
+# pushes once the repository is linked to EAS (see e2e/README note in the E1 report); until then run it by hand.
+
+on:
+  push:
+    branches: ['main']
 
 jobs:
   fingerprint:
@@ -51,19 +56,23 @@ jobs:
       # EAS CLI evaluates app.json, whose config plugins come from node_modules.
       - uses: eas/install_node_modules
       - id: e2e
-        name: Run e2e/demo-smoke.sh
+        name: Run demo smoke test and flows
         run: |
           set -euo pipefail
           test -n "$BUILD_ID" || { echo "No build to test" >&2; exit 1; }
           npx --yes eas-cli@latest simulator:availability --json \
             | node -e 'process.exit(JSON.parse(require("fs").readFileSync(0, "utf8")).available ? 0 : 1)'
           npx --yes eas-cli@latest simulator:start --platform ios --type agent-device \
-            --build-id "$BUILD_ID" --name "E2E demo smoke" --tag ci \
-            --max-duration-minutes 20 --max-idle-time-minutes 5 --json --non-interactive > /tmp/session.json
+            --build-id "$BUILD_ID" --name "E2E demo" --tag ci \
+            --max-duration-minutes 30 --max-idle-time-minutes 5 --json --non-interactive > /tmp/session.json
           # Always stop the session: a CI job that ends does not stop it.
           trap 'npx --yes eas-cli@latest simulator:stop --non-interactive > /dev/null 2>&1 || true' EXIT
           set-output session_url "$(node -p 'require("/tmp/session.json").deviceRunSessionUrl')"
-          bash e2e/demo-smoke.sh "$(node -p 'require("./app.json").expo.ios.bundleIdentifier')" e2e-output
+          APP_ID="$(node -p 'require("./app.json").expo.ios.bundleIdentifier')"
+          status=0
+          bash e2e/demo-smoke.sh "$APP_ID" e2e-output || status=1
+          E2E_APP_ID="$APP_ID" E2E_OUT=e2e-output bash e2e/run-flows.sh || status=1
+          exit $status
       - uses: eas/upload_artifact
         if: ${{ always() }}
         with:
