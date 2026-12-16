@@ -2,7 +2,7 @@ import {
   Button, HStack, Image, List, Menu, Picker, Spacer, TabView, Text, Toolbar, ToolbarItem, VStack, ZStack,
 } from '@expo/ui/swift-ui';
 import {
-  accessibilityElement, accessibilityLabel, disabled, buttonStyle, font, foregroundStyle, frame, lineLimit, listStyle, navigationTitle, padding,
+  accessibilityElement, accessibilityLabel, disabled, buttonStyle, fixedSize, font, foregroundStyle, frame, lineLimit, listStyle, navigationTitle, padding,
   pickerStyle, refreshable, tabViewStyle, tag, toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
 import { Fragment, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -27,10 +27,13 @@ interface BoardProps {
 
 type Show = (panel: Panel) => void;
 
-function PageDots({ count, current }: { count: number; current: number }) {
+export function PageDots({ count, current }: { count: number; current: number }) {
+  const dots = pageDots(count, current);
+  const position = `${current + 1} of ${count + 1}`;
   return (
-    <HStack spacing={4} modifiers={[accessibilityElement('ignore'), accessibilityLabel(`Page ${current + 1} of ${count + 1}`)]}>
-      {pageDots(count, current).map(index => (
+    <HStack spacing={4} modifiers={[fixedSize(), accessibilityElement('ignore'), accessibilityLabel('Page ' + position)]}>
+      {dots.length < count + 1 && <Text modifiers={[font({ textStyle: 'caption2' })]}>{position}</Text>}
+      {dots.map(index => (
         <Image key={index} systemName={index === current ? 'circle.fill' : 'circle'} size={7} />
       ))}
     </HStack>

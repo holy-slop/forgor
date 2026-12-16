@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { DeckBoardController } from '../../../data/deck';
 import { createDemoDeckStore } from '../../../data/demo/deckBoard';
+import { PageDots } from '../DeckBoardScreen';
 import { Cards } from '../Cards';
 import { CardLabels } from '../CardLabels';
 import { shortPreview } from '../preview';
@@ -61,4 +62,52 @@ test('Remove Label only unassigns and has no destructive role', async () => {
   remove.onPress();
   expect(unassign).toHaveBeenCalledWith(card.id, label.id);
   await act(async () => root.unmount());
+});
+
+test.each([
+  ['- - nested bullet', 'nested bullet'],
+  ['1. Item\n\n    ```js\n    const star = "*x*";\n    ```', 'Item const star = "*x*";'],
+  ['`` x```y `` then *hello*', 'x```y then hello'],
+  ['[pricing page](https://example.test/a_(b) "Price ) details")', 'pricing page'],
+  ['[Plan [v2]](https://example.test/a_(b))', 'Plan [v2]'],
+  ['| A | B |\n| --- | --- |\n| a\\|b | `x\\|y` |', 'A B a|b x|y'],
+  ['- outer\n  1. inner', 'outer inner'],
+  ['[pricing page](https://example.test/a_(b))', 'pricing page'],
+  ['| A | B |\n| --- | --- |\n| a | b |', 'A B a b'],
+])('visible Markdown text for %s', (input, expected) => expect(shortPreview(input)).toBe(expected));
+
+test.each([
+  '日本語の文章は普通このように空白なしで書きます。'.repeat(20),
+  'x'.repeat(241) + ' readable words afterward',
+])('keeps a readable excerpt without spaces', source => {
+  const result = shortPreview(source);
+  expect(result.length).toBeGreaterThan(200);
+  expect(result.length).toBeLessThanOrEqual(240);
+  expect(result).toBe(source.slice(0, result.length - 1) + '…');
+});
+
+test('keeps complete graphemes at the cutoff', () => {
+  expect(shortPreview('👍🏽'.repeat(10), 8)).toBe('👍🏽…');
+});
+
+test.each([3, 4, 5, 11, 13])('wide board visibly and audibly identifies page %i', async page => {
+  const root = createRoot();
+  await act(async () => root.render(<PageDots count={12} current={page - 1} />));
+  const position = page + ' of 13';
+  expect(root.container.queryAll(i => i.props.children === position)).toHaveLength(1);
+  expect(root.container.queryAll(i => i.type === 'HStack')[0].props.modifiers)
+    .toContainEqual({ accessibilityLabel: 'Page ' + position });
+  await act(async () => root.unmount());
+});
+
+test('without Segmenter, prefers spaces and keeps Unicode code points intact', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Intl, 'Segmenter')!;
+  Object.defineProperty(Intl, 'Segmenter', { value: undefined });
+  try {
+    expect(shortPreview('old pricing page next', 18)).toBe('old pricing page…');
+    expect(shortPreview('😀'.repeat(10), 6)).toBe('😀😀…');
+    expect(shortPreview('😀'.repeat(10), 1)).toBe('😀…');
+  } finally {
+    Object.defineProperty(Intl, 'Segmenter', descriptor);
+  }
 });
