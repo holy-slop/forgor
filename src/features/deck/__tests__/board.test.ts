@@ -1,0 +1,41 @@
+import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
+import { badgeInk, preview, dueChip, boardSelection, saveSelection, dropIndex } from '../board';
+
+test('black or white by relative luminance, with Deck and picker colours', () => {
+  expect(badgeInk('00FF00')).toBe('black');
+  expect(badgeInk('#00f')).toBe('white');
+  expect(badgeInk('777777')).toBe('black');
+  expect(badgeInk('bad colour')).toBe('black');
+});
+
+test('preview keeps visible content and identifiers', () => {
+  expect(preview('## Goal\n> **hello** *world*\n- [x] [help](url)\n1. ~~later~~\n\n`launch_event_id` ![alt](url)'))
+    .toBe('Goal\nhello world\nhelp\nlater\n\nlaunch_event_id alt');
+  expect(preview('~~~ts\nconst a = 1\n~~~\n<b>test</b>')).toBe('const a = 1\ntest');
+});
+
+test('date only stays local through end of day, timed uses instant, done never red', () => {
+  const now = new Date(2026, 6, 4, 22);
+  const due = new Date(2026, 6, 4, 12, 35).toISOString();
+  expect(dueChip('2026-07-04', false, now, 'en-US')).toEqual({ text: 'Jul 4', overdue: false });
+  expect(dueChip('2026-07-03', false, now).overdue).toBe(true);
+  expect(dueChip(due, false, now, 'en-US').text).toContain('12:35');
+  expect(dueChip(due, false, now).overdue).toBe(true);
+  expect(dueChip(due, true, now).overdue).toBe(false);
+});
+
+test('persist per board across list switch, resolve temp IDs and fall back after deletion', async () => {
+  const meta = new LocalMeta(new MemoryKeyValueStore());
+  await saveSelection(meta, 1, 'columns', -2);
+  expect(await meta.getBoardPrefs(1)).toBeNull();
+  const id = boardSelection(-2, [1, 4], () => 4);
+  await saveSelection(meta, 1, 'list', id);
+  expect(await meta.getBoardPrefs(1)).toEqual({ view: 'list', currentStackId: 4 });
+  expect(await meta.getBoardPrefs(2)).toBeNull();
+  expect(boardSelection(4, [1], Number)).toBe(1);
+  expect(boardSelection(undefined, [], Number)).toBeUndefined();
+});
+
+test('convert SwiftUI gaps to final indices, skip no-ops', () => {
+  expect([0,1,2,3].map(to => dropIndex(1, to))).toEqual([0, undefined, undefined, 2]);
+});
