@@ -1,7 +1,7 @@
 # Decisions log
 
-Newest section first. Each decision says **what** and **why**, so the next session can pick up
-without re-deriving it.
+[Jump to v1](#v1-2026-12). The spike sections below retain their original order and context,
+with later changes marked inline.
 
 ---
 
@@ -17,7 +17,7 @@ The user asked to delete CI that isn't useful and to remove old docs and screens
 
 - **Added `checks.yml`:** a Linux-only check (jest, tsc, lint), about 2 minutes. It is the cheap,
   useful part of the old iOS workflow. It must never talk to a Nextcloud server, because the repo
-  is **public**.
+  is **public**. (superseded in v1: private repository, same secrecy rules)
 - **Server URL and credentials:** they live only in `~/.config/nc-tasks-spike/` (mode `0700`/`0600`),
   never in the repo. `.gitignore` also ignores `.nc-credentials*`.
 
@@ -29,7 +29,7 @@ Condensed from the deleted `SPIKE_REPORT.md`, plus this review.
   TS 6.0, iOS deployment target 26.0.
 - **Expo Go.** `expo-dev-client` is installed, so start with `npx expo start --go` (plus
   `--tunnel` for the phone; this needs an Expo login on both CLI and phone).
-  `modules/ui-extras` is a no-op in Expo Go.
+  `modules/ui-extras` is a no-op in Expo Go. (superseded in v1: Expo Go only, native extras and dev client removed)
 - **List rendering.**
   - `List` + `List.ForEach` (with `onMove`/`onDelete`) renders a flattened pre-order row array.
   - Recycling is JS-driven: keep rows memoised with stable callbacks, or scrolling janks.
@@ -123,7 +123,7 @@ Condensed from the deleted `SPIKE_REPORT.md`, plus this review.
    the matrix still marks them "Yes".
 6. **The model does not map 1:1 onto Nextcloud VTODOs**, contrary to the `types.ts` header. The
    report doesn't cover any of these:
-   - **Flag ↔ priority.**
+   - **Flag ↔ priority.** (superseded in v1: no flag, preserve existing priority)
      - Nextcloud has no flag. The model treats *any* non-zero `PRIORITY` as flagged, so a low (9)
        or medium (5) priority task from Nextcloud shows a flag.
      - "Unflag" sets the priority to 0, which drops the original priority.
@@ -141,7 +141,7 @@ Condensed from the deleted `SPIKE_REPORT.md`, plus this review.
        pinned/completed/due/priority/start/title.
      - Web drags use ±1 steps, so gaps are often 1. The model's midpoint strategy will then often
        fall back to renumbering a whole sibling list, which means one PUT per sibling.
-   - **Recurring tasks.**
+   - **Recurring tasks.** (superseded in v1: the web advances the master without saving an exception)
      - The current web app completes *one occurrence*: it creates a `RECURRENCE-ID` exception and
        moves `DUE` to the next date.
      - The model's `setCompleted` would complete the whole series.
@@ -160,7 +160,7 @@ Condensed from the deleted `SPIKE_REPORT.md`, plus this review.
   product decision, unchanged.
 - **Device-only claims have not been re-verified:** swipe buttons, drag-reparent, keyboard
   hand-off, device performance.
-- **CI is slow and costly, and its logs are public.**
+- **CI is slow and costly, and its logs are public.** (superseded in v1: private repository and manual simulator workflow)
   - Each push to `main` runs a ~50-minute `macos-26` job, and the repo is **public**.
   - Never put server URLs or secrets into CI or into committed files or screenshots.
 - **Android universal layer:** not in scope for v1, unchanged.
@@ -175,7 +175,7 @@ a pre-fix, so **no fix was needed before Spike 2**. Logged for later:
 - make CI fail on real failures and add assertions to the XCUITests;
 - recapture or re-caption `04c` and `02a`;
 - repeat the performance measurement N times and report the spread;
-- decide flag vs. priority as a product question.
+- decide flag vs. priority as a product question. (superseded in v1: drop both controls)
 
 ### Fresh CI run `49607233337`
 
@@ -193,7 +193,7 @@ Workflows" below). The review relies on run `49594903811` and on the screenshots
   unknown properties. It also pulls in `uuid`, `crypto` and `new URL` polyfills.
 - **iCalendar: ical.js.** It parses into a component tree that keeps unknown properties and
   parameters, so the codec can change only the properties that changed.
-- **Deck: plain `fetch`** against the Deck REST API v1.0. Read-only.
+- **Deck: plain `fetch`** against the Deck REST API v1.0. Read-only. (superseded in v1: read-write REST and OCS)
 - **Login: Login Flow v2** with `expo-web-browser` (`openBrowserAsync`, an in-app Safari view).
   The app polls while the sheet is open and closes it when access is granted. Cancelling the sheet
   stops the polling. There is no password field anywhere in the app.
@@ -213,19 +213,19 @@ Workflows" below). The review relies on run `49594903811` and on the screenshots
   - only changed properties are rewritten, plus `LAST-MODIFIED` and `DTSTAMP`.
 - **Write guard.** The client writes only below `<calendar-home>/spike-test/`. Any other URL
   throws `WriteNotAllowedError` before a request is made, and so does a write without an ETag.
-  Other lists open read-only in the UI.
+  Other lists open read-only in the UI. (superseded in v1: script-only name checks, app follows permissions)
 - **Sync: one sequential worker.** Create is `PUT If-None-Match: *`, update is `PUT If-Match`,
-  delete is `DELETE If-Match`. Parents go before children, then deletes.
+  delete is `DELETE If-Match`. Parents go before children, then deletes. (superseded in v1: workers per list coordinated by AccountStore)
 - **Conflicts.** On `412` the client refetches the task, shows the server version, and tells the
-  user. There is no merge: the last server state wins locally, which is the web's behaviour too.
+  user. There is no merge: the last server state wins locally, which is the web's behaviour too. (superseded in v1: reconcile uncertain writes and merge disjoint edits)
 - **Blank tasks are never sent.** A row created with Return reaches the server only once it has a
   title, so Return no longer costs a PUT plus a DELETE.
 - **Completing a recurring task is refused** with a notice. The web completes one occurrence, by
   creating a `RECURRENCE-ID` exception and advancing `DUE`. Doing that right is out of scope for
-  this spike.
+  this spike. (superseded in v1: advance one occurrence on the master)
 - **Platform code lives in `src/platform/`**, not `src/app/`, which AGENTS.md reserves for
   Expo Router. The spike keeps the `NavigationStack` from Spike 1 and does not add Expo Router.
-- **Android keeps the Spike 1 mock screen** (`Root.android.tsx`). Android is out of scope for v1.
+- **Android keeps the Spike 1 mock screen** (`Root.android.tsx`). Android is out of scope for v1. (superseded in v1: mock removed)
 - **Node scripts (`tsx`)** run the same data layer against the real server: login, setup,
   fixtures and integration. Their credentials live in `~/.config/nc-tasks-spike/` with mode
   `0600`, outside the repo.
@@ -241,7 +241,7 @@ The account moved to the Expo Starter plan, which includes Expo Simulators.
     token got `403`. Branch `android-universal` still holds `android-emulator.yml` until that
     switch is flipped.
 - **`.eas/workflows/checks.yml`:** jest, tsc and lint on every push, on a Linux worker.
-- **`.eas/workflows/e2e-ios.yml`:**
+- **`.eas/workflows/e2e-ios.yml`:** (superseded in v1: manual trigger during the build)
   - runs `e2e/demo-smoke.sh` on an Expo Simulators iOS session, on pushes and PRs to `main`, or
     by hand with `eas workflow:run`;
   - reuses the native build while the fingerprint is unchanged and `repack`s the current JS
@@ -310,7 +310,7 @@ Each item is a user finding and what was done about it.
 - **Home screen:**
   - the section headings are "My Lists" and "My Decks", in primary colour, title2 bold;
   - the list icons are 25% larger (25 pt), and the rows grow with them.
-- **Deck card descriptions show up to 12 lines** instead of one.
+- **Deck card descriptions show up to 12 lines** instead of one. (superseded in v1: 12 lines on rows, full description in details)
 - **No autocapitalisation** in task titles (`textInputAutocapitalization('never')`). An earlier
   first-letter capitalisation was removed.
 - **Editing keeps the keyboard up between rows.**
@@ -326,7 +326,7 @@ Each item is a user finding and what was done about it.
 - **Leaving a list ends editing.** The draft is saved, or discarded if it is blank. A list never
   reopens in edit mode.
 - **Swipe actions.**
-  - Trailing: Delete (full swipe) and Flag.
+  - Trailing: Delete (full swipe) and Flag. (superseded in v1: Flag removed)
   - Leading (swipe right, like Reminders): **Indent** and **Outdent**. They were removed in
     favour of drag and drop, then **added back** once it was clear that drag cannot make the
     first subtask of a task (next item).
@@ -354,7 +354,7 @@ Each item is a user finding and what was done about it.
 
   The Nextcloud Tasks web app shows this order only in its *Manual* sort mode, and its default
   is another mode. Apple Reminders keeps its own order. To be checked with the user: where the
-  order looked lost.
+  order looked lost. (superseded in v1: web sort mode explained the apparent loss)
 
 ### Testing notes
 
@@ -382,3 +382,108 @@ Each item is a user finding and what was done about it.
   `expo` MCP server (`https://mcp.expo.dev/mcp`) is registered in the local Claude Code config,
   not in the repo; it needs a one-time OAuth sign-in (`/mcp`). Its simulator tools tap, type,
   scroll and take screenshots, but have no drag gesture, so drag tests still use agent-device.
+
+## v1 (2026-12)
+
+The product scope records the user's choices. The remaining sections explain the design and review decisions behind them. See the [Nextcloud API reference](../nextcloud-api.md) for versioned sources and write checks.
+
+### Product scope
+
+- Use Forgor, the `forgor` scheme, the bundle identifier in `app.json` and the “Forgor (iOS)” Login Flow identity so grants and app links are recognisable.
+- Target iOS 26+ in Expo Go so the app runs without a custom native build or Apple developer account.
+- Keep the Reminders workflow with due date and optional time, leaving location, alerts and notifications outside this release to keep scheduling simple.
+- Drop flag and priority from the model and UI because mapping every nonzero priority to a flag loses information on edit.
+- Support read-write Deck with comments, labels and archive so a board is usable end to end. Defer assignees, attachments and browsing archives to limit scope.
+- Include dated open cards in Today and Scheduled so deadlines share one view. Keep All, Completed, search, tags and custom lists reminder-specific.
+- Keep groups, sections and custom smart lists on-device because Nextcloud Tasks has no equivalent storage for them.
+- **Deferred** — Native drop-to-nest and cross-column drag need a development build. Sharing management, reminder images, templates, print, custom app icon and TestFlight are outside v1.
+
+### Data and CalDAV
+
+- Keep model and data platform-free so Node integration tests exercise the app's codec, controllers and transport.
+- Share discovery and transport between collection and object clients so list CRUD and task sync use the same account boundary.
+- Discover VTODO-capable calendars, including mixed ones, and skip generated calendars to avoid duplicating Deck cards.
+- Restrict collection writes to direct children of the discovered home and inspect each DAV property result because a 207 can hide failures.
+- Read six- and eight-digit colours and write opaque alpha because the server stores it verbatim and Tasks ignores alpha.
+- Order lists by `calendar-order` then name and tasks by `X-APPLE-SORT-ORDER` because both survive sync. The web app's Manual sort reveals drag order.
+- Patch only changed VTODO fields with ical.js so `PRIORITY`, unknown properties, other relationships and existing exceptions survive.
+- Write hierarchy as `RELATED-TO;RELTYPE=PARENT` and break cycles only while traversing to display malformed trees without rewriting foreign data.
+- Keep tags in escaped `CATEGORIES` and links in `URL` so clients can edit them separately from plain-text notes.
+- Write dates as DATE and timed edits as UTC. Prefer embedded zones, then IANA, then floating time so unfamiliar resources remain readable.
+- Convert both endpoints when toggling all-day and keep their span on recurrence advances to preserve scheduling intent.
+- Retain raw RRULE text alongside presets because parsing drops explicit defaults and the form cannot represent every rule.
+- Advance only the directly completed series, decrement COUNT and close the final occurrence so finished series do not remain open. Cascaded children close normally.
+- Keep a single master because Tasks 0.18.1 constructs an exception but never persists it. Skip exception-only resources to avoid editing another client's instance.
+- Load all lists for counts and reuse successful pre-load ctags so unchanged lists can skip REPORT. Refresh lists without a ctag every time.
+- Preserve the edit base across refresh and reconcile uncertain PUTs by reading back fields so a lost response does not trigger a blind overwrite.
+- Recheck permissions and roll back refused edits to confirmed state so a newly read-only calendar cannot keep accepting writes.
+- Lock both lists, preflight collisions and MOVE parent first with `Overwrite: F` so identity and links survive without overwriting a destination task.
+- Reconcile both snapshots on partial transfer and credit destination UIDs before cleanup so retry resumes remaining work without pretending MOVE is atomic.
+- **Parked** — Only title edits survive the rare missing GET race after an untagged PUT. Corrupt move records stop transfer before any request to avoid guessing.
+- **Known gap** — A 401 can remount the session and lose drafts or unsynced edits. Recovery awaits the follow-up to smart-screen integration.
+
+### Deck
+
+- Request board details for label definitions and use the same client over a simulated server in demo so tests expose incomplete PUTs.
+- Read a fresh card before full PUT and compare against the edit base because Deck 1.19.3 wipes omitted fields and lacks conditional updates.
+- **Known gap** — Another writer can still win between GET and PUT. Warn on detected differences because timestamps alone have one-second precision.
+- Serialize board changes, flush before refresh and discard stale responses so deleted cards and earlier titles cannot reappear.
+- Prefer OCS reorder and fall back on 404/405 with the destination in the REST path and body because 1.19.3 ignores the body stack ID there.
+- Re-read after moves and label changes because reorder responses are incomplete, done columns can change completion and repeated assignment duplicates labels.
+- Send UTC because Deck drops offsets. **Known gap** — Local 23:59 represents date-only, so that exact time is ambiguous and travel can reveal a time.
+- Regroup upcoming cards locally and apply the same assignment filter on fallback because server day boundaries can differ from the phone's.
+- Fetch comments newest first, display oldest first and check author and prior IDs before retrying a POST so an ambiguous response need not create a duplicate.
+
+### Local storage
+
+- Keep Login Flow v2 authorization in device-only SecureStore so the app never needs a main password.
+- Inject account-prefixed SQLite key-value storage from the platform layer so one database isolates accounts while demo uses disposable memory.
+- Keep metadata and unfinished moves across sign-out for same-account recovery. SQLite avoids the earlier Keychain size risk on large subtrees.
+- Use `{urn:forgor}list-icon` with a local fallback because DAV dead properties need a neutral namespace and some servers may refuse them.
+- Save sections and list-scoped UID membership together and serialize edits with cleanup because UIDs can recur across calendars and partial saves misgroup tasks.
+- Forget deleted lists' local settings and group links but retain smart filter selections so a missing list never broadens a query to every list.
+- Remember board view and stack ID per board because a column's position changes on reorder.
+
+### UI and navigation
+
+- Use SwiftUI NavigationStack in Root with shared controllers so Home, smart results and details edit the same objects without Expo Router.
+- Share the floating plus, list colour, scrolling heading, compact rows and hidden separators across screens to follow the phone-tested layout.
+- Keep autocapitalisation off and retain the old field through focus handoff so Return and empty Backspace work without keyboard flicker.
+- Reserve long press for manual drag and keep Indent and Outdent on swipes because a context menu consumes the drag gesture.
+- Remember a newly created calendar through icon retries to avoid creating a duplicate after a partial save.
+- Reorder groups locally and lists within siblings using calendar order so moving a group avoids rewriting every list.
+- Stage details until Done or a subtask hop so Cancel discards only the current draft. Clearing Due also clears Repeat to avoid hidden rules.
+- Remove date phrases only on chip acceptance and reject yearless numeric dates and bare clocks because false matches remove title text.
+- Drag only within manual sections and hold a new row beside its anchor during editing so sorting cannot move the active field.
+- Select visible rows, operate on subtree roots for complete, move and delete, and apply dates and tags individually to avoid duplicate work.
+- Clear only eligible completed tasks, reparent survivors first and skip read-only lists so clearing a parent never silently removes open children.
+- Recheck descendant identities on smart-result delete confirmation because hidden children can change even when their count stays constant.
+- Group Today by earlier days, all-day, morning, afternoon and tonight so earlier times today stay in context with overdue styling.
+- Default quick add to the first writable list and today in Today or Scheduled because there is no preferred-list setting. Keep empty writable All headers for targeted adds.
+- Search in place on Home using all words and tag-only `#` terms to retain keyboard focus. Open details by default and offer Edit Titles for inline changes.
+- Default Deck to List with swipes. Use a paged TabView with Jump and per-card menus in Columns because paging wins the horizontal swipe gesture.
+- **Parked** — Expo Go does not forward calendar tint. Menus raising the keyboard also reproduced in Photos on the simulator, so confirm on device.
+- **Known polish gaps** — Check board heading hairlines, initial order of newly created lists and development-only DOM view warnings on device.
+
+### Rich text
+
+- Use TipTap v3 in an Expo DOM component hosted by RNHostView because Deck stores Markdown and Expo Go supports the web editor.
+- Keep board previews plain and limited to 12 lines and show the full formatted description in details so long content stays accessible.
+- Pin TipTap and marked together and test headless round trips because unsupported syntax can silently change. Offer Markdown source automatically on risky input.
+- Push a full-screen editor, freeze the initial document and save only real edits so viewing alone never reformats Markdown.
+- Flush before exit and retain failed saves for Resume Draft because the DOM bridge can deliver changes after a navigation action.
+
+### Testing and process
+
+- Keep the private repo free of account data and run leak checks before pushing because diffs, filenames and commit messages can disclose secrets.
+- Resolve test names afresh and validate canonical targets before each write because a renamed list or moved card can escape a cached guard.
+- Restrict live scripts to Spike Test resources and clean up temporary objects so integration checks leave unrelated data untouched.
+- Check raw ICS and a second read, including a non-UTC run, because client round trips alone can mask wire-format mistakes.
+- **Pending** — Use source-modelled web fixtures until web-created samples arrive. Check recurrence end dates, final badges and escaped comma tags in Tasks.
+- Round-trip demo seeds through the production codec and use demo alone for CI and visual tests so checks require no private account.
+- Keep simulator E2E manual during the build and lock sessions one at a time because overlapping Expo Go sessions interfered.
+- Parallelize independent worktrees, start dependent work early when interfaces settle and rebase and rerun checks before merge to contain conflicts.
+- Limit network-capable workers to two and keep sandbox work offline to stay within budget. A connected reviewer handles live checks and approved merges.
+- Use cross-review, combine scoped rechecks with merge and bundle small CI changes with cleanup to spend review time on behavioural risks.
+- Validate research through live probes and consuming implementations, split final review at the finished data layer and consolidate report decisions once to avoid duplicate reviews and edit conflicts.
+- Prioritize stuck locks and lost edits over rare reporting discrepancies so bounded fix rounds leave explicit, reviewable gaps.

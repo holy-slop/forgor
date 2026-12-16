@@ -1,136 +1,75 @@
 # Forgor
 
-An Apple-Reminders-style iOS app for **Nextcloud**: your CalDAV task lists (the ones the Nextcloud
-Tasks web app shows) with nested tasks, plus your **Nextcloud Deck** boards. Built with Expo SDK 58
-and `@expo/ui` (native SwiftUI views), iOS 26 and later. It runs in **Expo Go**: no custom native
-code.
+Forgor brings an Apple Reminders-style workflow to Nextcloud Tasks and Deck on iOS 26+. It runs in Expo Go with Expo SDK 58 and SwiftUI through `@expo/ui`.
 
-Sign-in uses Nextcloud's Login Flow v2: you sign in on your own server's page and the app only ever
-receives an app password (stored in the iOS Keychain), which you can revoke under Settings →
-Security. There is also a **demo mode** ("Try with sample data") that needs no server.
+## What you can do
 
-v1 is being built. Today the app lists your task lists and Deck boards, and edits tasks: add (+
-bubble, Return for the next row), rename, complete, delete, indent/outdent (swipe right), reorder
-(drag), Show Completed, pull to refresh. Deck boards are read-only lists for now.
+- **Reminders** — Add tasks inline, press Return to keep adding, indent or outdent subtasks, drag to reorder and edit details. Set a due date with optional time, accept a date suggestion from the title, repeat a task, or add notes, links and tags.
+- **Lists** — Create, rename, recolour, reorder and delete lists. Move whole subtrees between lists. Sort manually or by date or title, show or clear completed reminders and use multi-select for bulk edits.
+- **Smart lists** — Today includes overdue items. Scheduled groups upcoming work by day. Both include dated Deck cards with their board name. Open or complete a card directly. All, Completed, search, tags and custom filters cover reminders only.
+- **Deck** — Create, edit, archive and delete boards. Create, rename, reorder and delete columns. Switch between List (one section per column) and Columns (swipe between pages). Drag cards within a column and use **Move to…** across columns.
+- **Cards** — Create and edit cards, set due dates, mark done or reopen, archive and delete. Edit Markdown descriptions as rich text or source, manage coloured label badges, read comments and add, edit or delete your own.
+- **On this device** — List groups, sections, custom smart lists and view preferences stay local to the account. List icons use a custom DAV property with a local fallback.
 
-## Run it
+**Does order look lost on the web?** Check the Nextcloud Tasks sort mode. Switch to manual order to see the saved drag order. Sorting by title or due date can hide it. Forgor writes task order to `X-APPLE-SORT-ORDER` and list order to `calendar-order`.
 
-```bash
+## Run in Expo Go
+
+From a clean checkout with Node.js and npm installed, run
+
+```sh
 npm ci
-npx expo start            # opens in Expo Go
-npx expo start --tunnel   # when the phone is not on the same network
+npx expo start --go
 ```
 
-Open the project in Expo Go (scan the QR code, or Expo Go's "Development servers" list when signed
-in to the same Expo account), then tap **Try with sample data** for the demo, or **Sign in with
-Nextcloud**.
+Open the QR code on an iPhone with a compatible Expo Go on the same network.
 
-For the Expo MCP's local mode, start the dev server with `EXPO_UNSTABLE_MCP_SERVER=1`. Over a
-tunnel, Fast Refresh only works when the project is opened through `exps://` or Expo Go's
-Development servers list (see `docs/spikes/PLANNER_HANDOFF.md` §5).
+1. For a demo, tap **Try with sample data**. Explore lists, boards and comments without an account. Leaving the demo discards changes.
+2. For your own data, enter your Nextcloud address and tap **Sign in with Nextcloud**. Complete Login Flow v2 in the browser and grant access. Forgor stores the resulting authorization in the device Keychain. Changes in writable lists and boards sync to your account.
+
+## Code map
+
+`App.tsx` enters `src/Root.tsx`, which owns the session and SwiftUI `NavigationStack`. There is no Expo Router.
+
+| Directory | Responsibility |
+| --- | --- |
+| `src/model` | Pure TypeScript task trees, ordering, recurrence, queries and VTODO codec |
+| `src/data` | Account and list controllers, CalDAV, Deck REST and OCS, local metadata interfaces and in-memory demo |
+| `src/platform` | SecureStore and account-scoped SQLite adapters |
+| `src/features` | Sign-in, Home, lists, smart results, Deck and the TipTap Expo DOM component in `deck/editor` |
+| `src/ui` | Shared SwiftUI components, theme and editing interactions |
+
+The Node scripts reuse the model and data layers, so both stay free of platform and UI imports. See the [API reference](docs/nextcloud-api.md) and [v1 decisions](docs/spikes/DECISIONS.md#v1-2026-12).
 
 ## Checks
 
-```bash
-npx jest            # model, VTODO codec, sync controller, demo mode, script guard
+```sh
+npx jest
 npx tsc --noEmit
 npx expo lint
+scripts/leak-check.sh
 ```
 
-CI runs on Expo Workflows: `.eas/workflows/checks.yml` (the three checks, on every push) and
-`.eas/workflows/e2e-ios.yml` (an iOS Simulator build plus `e2e/demo-smoke.sh` in demo mode on Expo
-Simulators; by hand for now: `npx eas-cli@latest workflow:run .eas/workflows/e2e-ios.yml`). CI
-never gets Nextcloud credentials.
+Run the leak check before pushing. It scans committed changes against local `origin/main`, commit messages and staged and unstaged changes. Missing local configuration skips the corresponding checks with a warning. Use sample data for UI checks and CI.
 
-The same smoke test runs through Expo Go on Expo Simulators (each session costs money; always stop
-it):
+### Manual integration tests
 
-```bash
-npx expo start --tunnel
-eas simulator:start --platform ios --type agent-device --expo-go --open-url exp://<tunnel host> --max-idle-time-minutes 5
-E2E_OPEN_URL=exp://<tunnel host> e2e/demo-smoke.sh host.exp.Exponent
-eas simulator:stop && rm -f .env.eas-simulator
-```
+**These scripts write to Nextcloud.** Reserve the name prefix `Spike Test` for disposable test data. Configure the scripts locally outside the checkout (see `scripts/lib/localConfig.ts`), run `npm run nc:login` privately and grant access in the browser. Keep account data out of CI, logs and screenshots.
 
-## Real-server scripts (`npm run nc:*`)
+| Command | Scope |
+| --- | --- |
+| `npm run nc:setup -- --create` | Create the standing **Spike Test** task list if missing |
+| `npm run nc:integration` | Exercise sync, conflicts, ordering and VTODO round trips in that list |
+| `npm run nc:lists-integration` | Create temporary lists, test metadata and subtree moves, then permanently remove the test lists |
+| `npm run nc:deck-integration` | Exercise columns, cards, labels, due queries and comments on an existing board named exactly **Spike Test** |
 
-The Node scripts run the app's own data code (`src/model`, `src/data`) against a real Nextcloud.
-The server address and credentials live **outside the repo** in `~/.config/nc-tasks-spike/`
-(`config.json` with `{"server": "https://…"}`, `credentials.json` written by `nc:login`, mode 0600;
-`NC_SPIKE_CONFIG_DIR` overrides the directory).
+The script guards in `scripts/lib/testScope.ts` and `deckScope.ts` check the target before writes. Temporary lists and columns use the **Spike Test** prefix. The scripts clean up their test objects. Deck can retain soft-deleted objects until server cleanup. These guards apply only to scripts.
 
-| Script | What it does |
-|---|---|
-| `npm run nc:login` | Login Flow v2 for the scripts: open the printed URL, grant access; saves the app password ("Forgor scripts (Node)"). |
-| `npm run nc:setup` | Lists the task lists by name. `-- --create` creates the "Spike Test" list if it is missing. |
-| `npm run nc:integration` | Create, reorder, edit, indent, complete, conflict (412) and delete in "Spike Test", each checked with a fresh REPORT; removes everything it created. |
-| `npm run nc:fixtures` | Saves the raw `.ics` of every task in "Spike Test" to `src/model/__tests__/fixtures/nextcloud/` (refuses resources that mention the host or login name). |
+## Known limitations
 
-**Safety scope.** The app has no write guard: it writes to every list. The scripts do: every store
-they use is wrapped by `scripts/lib/testScope.ts`, which refuses any write (before the request)
-unless the target is the list "Spike Test" or a throwaway list/board/column whose name starts with
-"Spike Test" (which the script deletes again). Only the name the server reports counts (a list
-without one never qualifies), and target URLs with a query or fragment are refused. Everything else on the server is read-only for
-scripts and for the agents that run them.
+- No location triggers, alerts, notifications, flags, priority controls or attachments. Deck omits assignee management and browsing archived items.
+- Expo Go supports drag reordering within a group of siblings or a column. Use Indent, Outdent and Move to change parents or columns.
+- Deck stores instants. A local 23:59 due time looks date-only and may appear timed in another time zone. Concurrent Deck edits can race.
+- Sync needs connectivity. A partial move may need a retry. Unsynced edits and drafts are at risk if the session expires.
 
-**Before every `git push`**, run `scripts/leak-check.sh`. It fails (exit 1) if the server host,
-the app password or the login name appears in what the push would publish, in the staged or
-unstaged diff, in file names or in the new commit messages, and exits 2 if it cannot run (bad
-config, unknown base ref). It never prints a secret, the base ref or commit ids. The only
-exemption: the login name inside the values of `expo.owner`, `expo.ios.bundleIdentifier` and
-`expo.android.package` in `app.json` (the public ids the user chose). Anywhere else it fails, so
-refer to the bundle id by reading `app.json` (as `.eas/workflows/e2e-ios.yml` does).
-
-## Layout
-
-```
-App.tsx, index.ts           entry (registers src/Root)
-src/
-  Root.tsx                  session (signed out / demo / Nextcloud) and the NavigationStack
-  model/                    pure TypeScript: Task tree, flattening, reducer, VTODO codec, due dates
-                            (spec: src/model/CONTRACT.md)
-  data/                     Nextcloud access and sync, no UI or platform imports
-    account.ts, loginFlow.ts, config.ts
-    caldav/                 client.ts (connection), collections.ts (task lists), objects.ts (tasks)
-    deck/                   Deck REST client
-    taskListController.ts   one list: reducer → dirty diff → sequential writes, 412 handling
-    memoryStore.ts          in-memory CalDAV collection (demo mode, tests)
-    demo/                   demo mode: sample data and its store
-  platform/                 Keychain storage of the account (expo-secure-store)
-  features/
-    auth/                   Login screen
-    home/                   My Lists / My Decks
-    tasks/                  list screen, rows, the inline title editor and their hooks
-    deck/                   Deck board screen
-  ui/                       shared look: theme.ts (colours, row chrome), components/
-scripts/                    nc:* scripts, lib/testScope.ts (write guard), leak-check.sh
-e2e/demo-smoke.sh           demo-mode smoke test (agent-device on Expo Simulators)
-docs/spikes/                spike reports, the planner handoff, the decisions log
-```
-
-`src/model` and `src/data` must stay free of UI and platform imports, because the Node scripts run
-them. Navigation is `@expo/ui`'s `NavigationStack`, not Expo Router (`src/app/` stays unused).
-More rules for contributors and agents: `AGENTS.md`.
-
-## Known interop notes
-
-- **Order shows in the web app only in Manual sort.** The app stores the order as
-  `X-APPLE-SORT-ORDER`. The Nextcloud Tasks web app shows that order only when the list's sort mode
-  is **Manual**; its default sort is something else, which is why a reorder can look "not
-  persisted" there. The server does hold the new order.
-- Tasks created in the web app have no `X-APPLE-SORT-ORDER`; like the web app, Forgor then uses the
-  seconds from 2001-01-01 to `CREATED`, so tasks created in Forgor (steps of 1024) sort before them.
-- Subtasks use `RELATED-TO;RELTYPE=PARENT`, like the web app. Writes change only the properties
-  that changed; unknown properties, alarms, time zones and an existing `PRIORITY` survive untouched
-  (Forgor has no flag and no priority).
-- Apple Reminders may sync the same lists and rewrites whole resources. When a task changed on the
-  server since it was loaded (HTTP 412), Forgor shows the server's version and a notice; there is no
-  merge.
-- Completing a recurring task is refused with a notice for now (the web app completes one
-  occurrence and moves the due date).
-
-## Docs
-
-- `src/model/CONTRACT.md`: exact semantics of the task model.
-- `docs/spikes/`: `PLANNER_HANDOFF.md` (the user's UI preferences in §4, platform knowledge in §5),
-  `SPIKE_2_REPORT.md`, `DECISIONS.md`.
+See the forthcoming [device and web test checklist](MORNING_TEST.md) for remaining verification.
