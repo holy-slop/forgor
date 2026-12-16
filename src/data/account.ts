@@ -25,7 +25,7 @@ export function normalizeServer(input: string): string {
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 /** Base64 of the UTF-8 bytes (btoa alone throws on non-Latin-1 login names). */
-export function base64Utf8(text: string): string {
+function base64Utf8(text: string): string {
   const bytes = new TextEncoder().encode(text);
   let out = '';
   for (let i = 0; i < bytes.length; i += 3) {

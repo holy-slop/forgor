@@ -13,7 +13,7 @@ export const SECONDARY = { type: 'hierarchical', style: 'secondary' } as const;
 export const secondaryText = foregroundStyle(SECONDARY);
 
 /** Left/right inset of list rows; the heading row uses the same so they line up. */
-export const ROW_SIDE_INSET = 16;
+const ROW_SIDE_INSET = 16;
 
 /**
  * Row chrome for Reminders-style lists: no lines anywhere (Reminders has none).

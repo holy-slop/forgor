@@ -368,13 +368,3 @@ function cardPath(card: CardRef): string {
 export function createDeckClient(account: NextcloudAccount, fetchImpl?: typeof fetch, options?: DeckClientOptions): DeckClient {
   return new DeckClient(httpTransport(account, fetchImpl), options);
 }
-
-/** Active boards, sorted by title (kept for the read-only board screen). */
-export function fetchBoards(account: NextcloudAccount): Promise<DeckBoard[]> {
-  return createDeckClient(account).listBoards();
-}
-
-/** Stacks in board order, each with its active cards in card order. */
-export function fetchStacks(account: NextcloudAccount, boardId: number): Promise<DeckStack[]> {
-  return createDeckClient(account).listStacks(boardId);
-}

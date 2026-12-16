@@ -70,7 +70,7 @@ export interface RawComment {
 }
 
 /** The PUT body of a card: every key Deck 1.19.3 would otherwise wipe (E.3). */
-export interface CardPutBody {
+interface CardPutBody {
   title: string;
   type: string;
   owner: string;
@@ -99,12 +99,12 @@ function mapLabels(raw: readonly RawLabel[]): DeckLabel[] {
   return raw.filter((l) => !seen.has(l.id) && seen.add(l.id)).map(mapLabel);
 }
 
-export function ownerUid(raw: Pick<RawCard, 'owner'>): string {
+function ownerUid(raw: Pick<RawCard, 'owner'>): string {
   if (typeof raw.owner === 'string') return raw.owner;
   return raw.owner?.uid ?? '';
 }
 
-export interface CardFallback {
+interface CardFallback {
   stackId?: number;
   labels?: DeckLabel[];
   commentsCount?: number;

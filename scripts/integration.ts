@@ -34,8 +34,6 @@ async function fresh(listUrl: string): Promise<{ tasks: Record<string, Task>; c:
   return { tasks: c.getSnapshot().ui.tasks as Record<string, Task>, c };
 }
 
-const byTitle = (tasks: Record<string, Task>, title: string) => Object.values(tasks).find((t) => t.title === title);
-
 async function main() {
   const test = findTestList(await caldav.lists.listTaskLists());
   if (!test) throw new Error('The "Spike Test" list does not exist: run `npm run nc:setup -- --create`');

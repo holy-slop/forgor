@@ -166,11 +166,6 @@ export function retargetRecurrence(
   return { ...r, raw: undefined };
 }
 
-export function repeatLabel(r: Recurrence | undefined, due?: string): string {
-  const preset = presetOf(r, due);
-  return REPEAT_PRESETS.find((p) => p.preset === preset)?.label ?? 'Custom…';
-}
-
 export function endLabel(end: RepeatEnd | undefined): string {
   if (!end || end.kind === 'never') return 'Never';
   return end.kind === 'after' ? (end.count === 1 ? 'After 1 time' : `After ${end.count} times`) : `On ${end.date}`;
