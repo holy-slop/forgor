@@ -2,6 +2,11 @@ import ICAL from 'ical.js';
 import { dueDate, isAllDay } from './due';
 import type { Recurrence, Task, Weekday } from './types';
 
+// ical.js only recognizes an uppercase UTC designator when it parses UNTIL.
+export function normalizeUntilUtc(raw: string): string {
+  return raw.replace(/(^|;)(UNTIL=\d{8}T\d{6})z(?=;|$)/gi, '$1$2Z');
+}
+
 export function parseRule(raw: string): Recurrence {
   const custom: Recurrence = { kind: 'custom', raw };
   const parts = raw.toUpperCase().split(';');
@@ -139,7 +144,7 @@ function nextOccurrence(task: Task): AdvancedTask | undefined {
   const instance = task.due ?? task.start;
   const raw = ruleValue(task);
   if (!instance || !raw) return;
-  const rule = ICAL.Recur.fromString(raw);
+  const rule = ICAL.Recur.fromString(normalizeUntilUtc(raw));
   if (rule.count !== null && rule.count <= 1) return;
   const day = isAllDay(instance);
   const anchor = day ? ICAL.Time.fromDateString(instance) : ICAL.Time.fromJSDate(new Date(instance), false);

@@ -2,6 +2,7 @@
 import { bulkEdit } from '../../features/tasks/listLogic';
 import { applyDraft, draftFromTask } from '../../features/tasks/details/draft';
 import { advance, normalizeDates, parseRule } from '../recurrence';
+import { setCompleted } from '../tree';
 import type { Task } from '../types';
 import { createTodoIcs, parseTodo, updateTodoIcs } from '../vtodo';
 import { loadFixtures } from './icsDiff';
@@ -129,6 +130,32 @@ describe('DUE/DTSTART value-type parity', () => {
       expect(rule(out)).toBe('RRULE:FREQ=MONTHLY;BYMONTHDAY=5;UNTIL=20270705');
     });
 
+    it.each(['z', 'Z'])('an imported %s UTC cutoff keeps July 5 as the last occurrence in both date forms', suffix => {
+      const due = '2027-07-05T12:00:00.000Z';
+      // The cutoff is July 5 at 23:00 in New York, although its UTC date is July 6.
+      const ics = withRule({ start: due, due }, `FREQ=DAILY;UNTIL=20270706T030000${suffix}`);
+      const timed = parseTodo(ics)!.task;
+      const dayIcs = updateTodoIcs(ics, timed, { ...timed, due: '2027-07-05' }, NOW).ics;
+      expect(rule(dayIcs)).toBe('RRULE:FREQ=DAILY;UNTIL=20270705');
+      expect(timed.recurrence).toMatchObject({ kind: 'structured', end: { kind: 'onDate', date: '2027-07-05' } });
+
+      const day = parseTodo(dayIcs)!.task;
+      expect(setCompleted({ s: day }, 's', true, NOW.toISOString()).s).toMatchObject({ due: '2027-07-05', completed: true });
+
+      const timedIcs = updateTodoIcs(dayIcs, day, { ...day, due }, NOW).ics;
+      expect(rule(timedIcs)).toBe('RRULE:FREQ=DAILY;UNTIL=20270706T035959Z');
+      const roundTrip = parseTodo(timedIcs)!.task;
+      expect(roundTrip.recurrence).toMatchObject({ kind: 'structured', end: { kind: 'onDate', date: '2027-07-05' } });
+      expect(setCompleted({ s: roundTrip }, 's', true, NOW.toISOString()).s).toMatchObject({ due, completed: true });
+    });
+
+    it('writing or completing a model rule with a lowercase UTC cutoff keeps it in UTC', () => {
+      const start = '2027-07-05T05:00:00.000Z';
+      const task = base({ start, recurrence: parseRule('FREQ=DAILY;UNTIL=20270706T030000z') });
+      expect(rule(createTodoIcs(task, NOW))).toBe('RRULE:FREQ=DAILY;UNTIL=20270706T030000Z');
+      expect(setCompleted({ s: task }, 's', true, NOW.toISOString()).s).toMatchObject({ start, completed: true });
+    });
+
     describe('RRULE property parameters (quoted, folded) go through ical.js', () => {
       const long = 'x'.repeat(75);
       const unfold = (ics: string) => ics.replace(/\r?\n[ \t]/g, '');
@@ -165,6 +192,15 @@ describe('DUE/DTSTART value-type parity', () => {
       it('a read of a folded or quoted header returns the rule value', () => {
         expect(parseTodo(seed(long, 'FREQ=DAILY'))!.task.recurrence).toMatchObject({ frequency: 'daily' });
         expect(parseTodo(seed('"urn:a:b"', 'FREQ=DAILY'))!.task.recurrence).toMatchObject({ frequency: 'daily' });
+      });
+
+      it('recognizes a folded UTC suffix without changing parameter or extension values', () => {
+        const param = '"urn:client;UNTIL=20270706T030000z:keep"';
+        const ics = seed(param, 'FREQ=DAILY;UNTIL=20270706T030000\r\n z;X-UNTIL=20270706T030000z')
+          .replace('DTSTART;VALUE=DATE:20260605', 'DTSTART:20260605T120000Z');
+        const parsed = parseTodo(ics)!.task;
+        const out = updateTodoIcs(ics, parsed, { ...parsed, start: '2026-06-05' }, NOW).ics;
+        expect(rrule(out)).toBe(`RRULE;X-CLIENT=${param}:FREQ=DAILY;UNTIL=20270705;X-UNTIL=20270706T030000z`);
       });
     });
 

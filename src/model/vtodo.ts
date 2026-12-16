@@ -1,6 +1,6 @@
 import ICAL from 'ical.js';
 
-import { advancedTo, normalizeDates, parseRule, ruleValue, type AdvancedTask } from './recurrence';
+import { advancedTo, normalizeDates, normalizeUntilUtc, parseRule, ruleValue, type AdvancedTask } from './recurrence';
 import { dueZone, movedDue, resolveWall, type DayMovedTask, type ZoneClock } from './due';
 import type { Task } from './types';
 
@@ -50,8 +50,17 @@ const APPLE_EPOCH = () =>
   ICAL.Time.fromData({ year: 2001, month: 1, day: 1, hour: 0, minute: 0, second: 0, isDate: false });
 
 function parseCalendar(ics: string): ICAL.Component {
-  // ical.js resolves embedded VTIMEZONEs through the component tree.
-  return new ICAL.Component(ICAL.parse(ics));
+  // The full-calendar parser has no per-call design set. Wrap the recurrence value parser for
+  // this synchronous call, after ical.js has unfolded lines and separated property parameters.
+  const recur = ICAL.design.icalendar.value.recur;
+  const fromICAL = recur.fromICAL;
+  recur.fromICAL = (value: string) => fromICAL(normalizeUntilUtc(value));
+  try {
+    // ical.js resolves embedded VTIMEZONEs through the component tree.
+    return new ICAL.Component(ICAL.parse(ics));
+  } finally {
+    recur.fromICAL = fromICAL;
+  }
 }
 
 /** The master VTODO: the one without RECURRENCE-ID (exceptions share its UID). */
@@ -190,7 +199,7 @@ function writeRule(todo: ICAL.Component, raw: string | undefined, untilOnly: boo
   const prop = todo.getFirstProperty('rrule');
   if (!raw) return todo.removeAllProperties('rrule');
   if (/[\r\n]/.test(raw)) throw new Error('Invalid RRULE');
-  const parts = new ICAL.Property(ICAL.parse.property('RRULE:' + raw));
+  const parts = new ICAL.Property(ICAL.parse.property('RRULE:' + normalizeUntilUtc(raw)));
   if (prop && untilOnly) {
     (prop.jCal[3] as Record<string, unknown>).until = (parts.jCal[3] as Record<string, unknown>).until;
     return;
