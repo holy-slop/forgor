@@ -1,3 +1,4 @@
+import { EditorSession } from '../session';
 import { CHANGE_THROTTLE_MS, EditorController, type NativeActions } from '../editorController';
 import type { DomChange, DomReadyInfo } from '../types';
 import { appendToFirstParagraph, headlessEditor } from './headless';
@@ -10,11 +11,12 @@ function fakeNative(drafts: Record<string, string> = {}) {
   const actions: NativeActions = {
     onReady: async (info) => {
       ready.push(info);
+      return true;
     },
     onChange: async (change) => {
       changes.push(change);
     },
-    onRequestDraft: (key) => answerDraft(key),
+    onRequestDraft: async (key) => ({ loadId: 1, draft: await answerDraft(key) }),
   };
   return {
     actions,
@@ -36,8 +38,8 @@ it('loads a document and reports its own serialization as the baseline', async (
   const controller = new EditorController(() => native.actions, () => 812);
   const editor = headlessEditor();
   await controller.attach(editor, 'card:1', SERVER);
-  expect(native.ready).toEqual([{ docKey: 'card:1', baseline: '- one\n- two\n', markdown: '- one\n- two\n', loadMs: 812 }]);
-  expect(native.changes).toEqual([]);
+  expect(native.ready).toMatchObject([{ docKey: 'card:1', baseline: '- one\n- two\n', markdown: '- one\n- two\n', loadMs: 812 }]);
+  expect(native.changes).toMatchObject([]);
 });
 
 it('reports user edits throttled, and at once on blur', async () => {
@@ -49,13 +51,13 @@ it('reports user edits throttled, and at once on blur', async () => {
   controller.userChanged();
   appendToFirstParagraph(editor, '?');
   controller.userChanged();
-  expect(native.changes).toEqual([]);
+  expect(native.changes).toMatchObject([]);
   jest.advanceTimersByTime(CHANGE_THROTTLE_MS);
-  expect(native.changes).toEqual([{ docKey: 'card:1', markdown: 'note!?', requestId: null }]);
+  expect(native.changes).toMatchObject([{ docKey: 'card:1', markdown: 'note!?', requestId: null }]);
   appendToFirstParagraph(editor, '.');
   controller.userChanged();
   controller.blurred();
-  expect(native.changes.at(-1)).toEqual({ docKey: 'card:1', markdown: 'note!?.', requestId: null });
+  expect(native.changes.at(-1)).toMatchObject({ docKey: 'card:1', markdown: 'note!?.', requestId: null });
   jest.advanceTimersByTime(CHANGE_THROTTLE_MS);
   expect(native.changes).toHaveLength(2);
 });
@@ -68,7 +70,7 @@ it('answers a flush at once with its request id', async () => {
   appendToFirstParagraph(editor, '!');
   controller.userChanged();
   controller.flush(7);
-  expect(native.changes).toEqual([{ docKey: 'card:1', markdown: 'note!', requestId: 7 }]);
+  expect(native.changes).toMatchObject([{ docKey: 'card:1', markdown: 'note!', requestId: 7 }]);
   jest.advanceTimersByTime(CHANGE_THROTTLE_MS);
   expect(native.changes).toHaveLength(1);
 });
@@ -78,25 +80,26 @@ it('restores the draft React Native holds after a (re)load, keeping the server b
   const controller = new EditorController(() => native.actions);
   const editor = headlessEditor();
   await controller.attach(editor, 'card:1', SERVER);
-  expect(native.ready).toEqual([
+  expect(native.ready).toMatchObject([
     { docKey: 'card:1', baseline: '- one\n- two\n', markdown: '- one\n- two\n- three\n', loadMs: 0 },
   ]);
   expect(editor.getMarkdown()).toBe('- one\n- two\n- three');
 });
 
-it('does not overwrite typing that started before the draft arrived', async () => {
+it('disables typing and flush until the draft arrives', async () => {
   const native = fakeNative();
   let answer: (draft: string | null) => void = () => {};
   native.setDraftAnswer(() => new Promise((resolve) => (answer = resolve)));
   const controller = new EditorController(() => native.actions);
   const editor = headlessEditor();
   const loading = controller.attach(editor, 'card:1', 'note');
-  appendToFirstParagraph(editor, ' typed');
-  controller.userChanged();
+  expect(editor.options.editable).toBe(false);
+  controller.flush(1);
+  expect(native.changes).toHaveLength(0);
   answer('old draft');
   await loading;
-  expect(editor.getMarkdown()).toBe('note typed');
-  expect(native.ready[0]).toMatchObject({ baseline: 'note', markdown: 'note typed' });
+  expect(editor.getMarkdown()).toBe('old draft');
+  expect(native.ready[0]).toMatchObject({ baseline: 'note', markdown: 'old draft' });
 });
 
 it('loads a new document for a new docKey and drops what was pending for the old one', async () => {
@@ -109,7 +112,7 @@ it('loads a new document for a new docKey and drops what was pending for the old
   await controller.update('card:1@a', 'ignored: same key');
   await controller.update('card:1@b', 'second\n');
   jest.advanceTimersByTime(CHANGE_THROTTLE_MS);
-  expect(native.changes).toEqual([]);
+  expect(native.changes).toMatchObject([]);
   expect(native.ready.map((r) => [r.docKey, r.baseline])).toEqual([['card:1@a', 'first'], ['card:1@b', 'second\n']]);
 });
 
@@ -143,12 +146,12 @@ it('reports nothing for a load that a newer one overtook', async () => {
   expect(editor.getMarkdown()).toBe('new text');
 });
 
-it('treats a failed draft request as no draft', async () => {
+it('does not publish server text when restore fails', async () => {
   const native = fakeNative();
   native.setDraftAnswer(() => Promise.reject(new Error('bridge gone')));
   const controller = new EditorController(() => native.actions);
   await controller.attach(headlessEditor(), 'card:1', 'note');
-  expect(native.ready).toHaveLength(1);
+  expect(native.ready).toHaveLength(0);
 });
 
 it('stops reporting once detached', async () => {
@@ -161,5 +164,77 @@ it('stops reporting once detached', async () => {
   controller.detach();
   jest.advanceTimersByTime(CHANGE_THROTTLE_MS);
   controller.flush(1);
-  expect(native.changes).toEqual([]);
+  expect(native.changes).toMatchObject([]);
+});
+
+it('rejects a deferred link after switching documents', async () => {
+  const native = fakeNative();
+  const controller = new EditorController(() => native.actions);
+  const editor = headlessEditor();
+  await controller.attach(editor, 'a', 'first');
+  const prompt = controller.editLink(async () => 'https://example.com');
+  await controller.update('b', 'second');
+  await prompt;
+  expect(editor.getMarkdown()).toBe('second');
+});
+
+it.each(['draft', 'ready'])('reload supersedes a delayed %s and preserves the latest native revision', async (stage) => {
+  const session = new EditorSession('a');
+  let resume!: () => void;
+  const delay = new Promise<void>((resolve) => { resume = resolve; });
+  let pause = false;
+  const actions: NativeActions = {
+    onRequestDraft: async (key) => {
+      const restore = session.beginLoad(key, 'caller');
+      if (pause && stage === 'draft') await delay;
+      return restore;
+    },
+    onReady: async (info) => {
+      if (pause && stage === 'ready') await delay;
+      return session.ready(info) !== null;
+    },
+    onChange: async (change) => { session.change(change); },
+  };
+  const load = () => {
+    const controller = new EditorController(() => actions);
+    const editor = headlessEditor();
+    return { controller, editor, done: controller.attach(editor, 'a', 'base') };
+  };
+  const first = load();
+  await first.done;
+  appendToFirstParagraph(first.editor, '!');
+  first.controller.userChanged();
+  first.controller.blurred();
+  pause = true;
+  const slow = load();
+  await Promise.resolve();
+  expect(slow.editor.options.editable).toBe(false);
+  pause = false;
+  const active = load();
+  await active.done;
+  expect(active.editor.getMarkdown()).toBe('caller!');
+  appendToFirstParagraph(active.editor, '?');
+  active.controller.userChanged();
+  active.controller.blurred();
+  resume();
+  await slow.done;
+  expect(slow.editor.options.editable).toBe(false);
+  first.controller.flush(42);
+  expect(session.snapshot.markdown).toBe('caller!?');
+});
+
+it.each(['selection', 'editable', 'reload'])('discards a prompt after a change to %s', async (context) => {
+  const native = fakeNative();
+  const controller = new EditorController(() => native.actions);
+  const editor = headlessEditor();
+  await controller.attach(editor, 'a', 'first');
+  const prompt = controller.editLink(async () => 'https://example.com');
+  if (context === 'selection') editor.commands.selectAll();
+  if (context === 'editable') {
+    controller.setEditable(false);
+    controller.setEditable(true);
+  }
+  if (context === 'reload') await controller.attach(editor, 'a', 'first');
+  await prompt;
+  expect(editor.getMarkdown()).toBe('first');
 });

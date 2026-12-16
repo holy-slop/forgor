@@ -11,7 +11,7 @@
  *   go to `MarkdownDescriptionField` instead ("Edit as Markdown").
  */
 import { RNHostView } from '@expo/ui/swift-ui';
-import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { type Ref, useLayoutEffect, useImperativeHandle, useRef, useState } from 'react';
 import { PlatformColor, StyleSheet, Text, View } from 'react-native';
 
 import DescriptionEditorDom from './DescriptionEditorDom';
@@ -26,7 +26,7 @@ export interface DescriptionEditorRef {
   setLink(href: string): void;
   focus(): void;
   blur(): void;
-  /** The latest Markdown and dirty flag, after the WebView sent its pending change. */
+  /** A live WebView snapshot, or null baseline and Markdown when unconfirmed. */
   flush(): Promise<EditorSnapshot>;
   /**
    * Flush, then decide what Save should do with the `markdown` prop as the original. Write only
@@ -41,8 +41,7 @@ export interface DescriptionEditorProps {
   /** Identity of the document, e.g. `${card.id}:${card.etag}`: a new key loads a new document. */
   docKey: string;
   /**
-   * A draft the caller holds for this `docKey` (from `onChange`), restored when the WebView
-   * (re)loads. Without it the wrapper restores its own latest unsaved Markdown.
+   * Initial draft for this key. Subsequent reloads use the native session’s latest revision.
    */
   draft?: string | null;
   /** `false`: read-only rendering (links open natively, no toolbar). Default `true`. */
@@ -99,16 +98,19 @@ export function DescriptionEditor({
   const ready = readyKey === docKey;
 
   // Runs before any WebView event for the new key can arrive (those need a bridge round trip).
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (session.open(docKey)) onDirtyChange?.(false);
   }, [session, docKey, onDirtyChange]);
 
+  useLayoutEffect(() => () => session.invalidate(), [session, layout]);
+
   const handleReady = async (info: DomReadyInfo) => {
     const update = session.ready(info);
-    if (!update) return;
+    if (!update) return false;
     setReadyKey(info.docKey);
     onReady?.({ baseline: info.baseline, loadMs: info.loadMs });
     if (update.dirtyChanged) onDirtyChange?.(update.snapshot.dirty);
+    return true;
   };
 
   const handleChange = async (change: DomChange) => {
@@ -118,39 +120,43 @@ export function DescriptionEditor({
     if (update.dirtyChanged) onDirtyChange?.(update.snapshot.dirty);
   };
 
-  // Answered for the current document only: the caller's draft, else the unsaved edit.
-  const handleRequestDraft = async (key: string) =>
-    key !== docKey ? null : draft !== undefined && draft !== null ? draft : session.draftFor(key);
+  const handleRequestDraft = async (key: string) => {
+    const restore = session.beginLoad(key, draft);
+    if (restore) setReadyKey(null);
+    return restore;
+  };
 
   useImperativeHandle(
     ref,
     () => {
-      const flush = () => {
+      const startFlush = () => {
         const { id, done } = session.requestFlush();
-        // The WebView registers its commands once loaded; before that the call is skipped and
-        // `done` settles with the last known state after the timeout.
+        // No live response means an unavailable snapshot, even with a dirty native draft.
         dom.current?.flush?.(id);
-        return done;
+        return { id, done };
       };
       return {
         run: (command) => dom.current?.run?.(command),
         setLink: (href) => dom.current?.setLink?.(href),
         focus: () => dom.current?.focus?.(),
         blur: () => dom.current?.blur?.(),
-        flush,
+        flush: () => startFlush().done,
         decideSave: async () => {
           const original = markdown;
-          const snapshot = await flush();
+          const { id, done } = startFlush();
+          const snapshot = await done;
+          if (!session.confirmed(id, snapshot) || snapshot.docKey !== docKey) return decideSave(original, null, null);
           return decideSave(original, snapshot.baseline, snapshot.markdown);
         },
       };
     },
-    [session, markdown]
+    [session, markdown, docKey]
   );
 
   const inline = layout === 'inline';
   const editor = (
     <DescriptionEditorDom
+      key={docKey}
       ref={dom}
       markdown={markdown}
       docKey={docKey}
@@ -186,7 +192,7 @@ export function DescriptionEditor({
   return (
     <RNHostView key={layout} matchContents={inline ? { vertical: true } : undefined}>
       <View style={inline ? { width: '100%', height } : styles.fill}>
-        <View style={[inline ? { width: '100%', height } : styles.fill, !ready && styles.hidden]}>{editor}</View>
+        <View pointerEvents={ready ? 'auto' : 'none'} style={[inline ? { width: '100%', height } : styles.fill, !ready && styles.hidden]}>{editor}</View>
         {preview}
       </View>
     </RNHostView>

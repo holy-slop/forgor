@@ -10,14 +10,14 @@
  */
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { type DOMProps, useDOMImperativeHandle } from 'expo/dom';
-import { type MouseEvent, type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
+import { type MouseEvent, type ReactNode, type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { applyLink, currentLink, runCommand } from './commands';
 import { EditorController, type NativeActions } from './editorController';
 import { createExtensions } from './extensions';
-import type { DescriptionEditorDomRef, DescriptionLayout, DomChange, DomReadyInfo, ToolbarCommand } from './types';
+import type { DescriptionEditorDomRef, DescriptionLayout, ToolbarCommand } from './types';
 
-export interface DescriptionEditorDomProps {
+export interface DescriptionEditorDomProps extends NativeActions {
   /** The server text. Read when `docKey` changes (props arrive async; typing must not reset). */
   markdown: string;
   /** Identity of the document; a new key loads `markdown` and takes a new baseline. */
@@ -27,9 +27,6 @@ export interface DescriptionEditorDomProps {
   /** Show the web toolbar (only while editable). */
   toolbar: boolean;
   placeholder?: string;
-  onReady: (info: DomReadyInfo) => Promise<void>;
-  onChange: (change: DomChange) => Promise<void>;
-  onRequestDraft: (docKey: string) => Promise<string | null>;
   /** Content height in CSS px (inline layout), so the native side can size the WebView. */
   onContentHeight: (height: number) => Promise<void>;
   onFocusChange: (focused: boolean) => Promise<void>;
@@ -102,7 +99,7 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
   const { markdown, docKey, editable, layout, toolbar, placeholder } = props;
   const [bridge] = useState(() => createBridge(props));
   // Props (including the action proxies) change identity on every native render.
-  useEffect(() => {
+  useLayoutEffect(() => {
     bridge.setProps(props);
   });
 
@@ -111,7 +108,7 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
     // Every document goes in through the controller (one code path for the first load, later
     // documents and reloads), so the editor starts empty.
     content: '',
-    editable,
+    editable: false,
     immediatelyRender: true,
     shouldRerenderOnTransaction: false,
     editorProps: {
@@ -139,13 +136,13 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
     onDestroy: () => bridge.controller.detach(),
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     void bridge.controller.update(docKey, markdown);
   }, [bridge, docKey, markdown]);
 
-  useEffect(() => {
-    if (editor.isEditable !== editable) editor.setEditable(editable, false);
-  }, [editor, editable]);
+  useLayoutEffect(() => {
+    bridge.controller.setEditable(editable);
+  }, [bridge, editable]);
 
   // Inline layout: report the content height whenever it changes.
   const rootRef = useRef<HTMLDivElement>(null);
@@ -189,19 +186,14 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
       Object.fromEntries(ACTIVE_MARKS.map((name) => [name, e.isActive(name)])),
   });
 
-  const editLink = async () => {
-    const href = currentLink(editor);
-    applyLink(editor, await bridge.props.onRequestLink(href), href);
-  };
-
   useDOMImperativeHandle(
     ref as Ref<DescriptionEditorDomRef>,
     () => ({
       run: (command: unknown) => {
-        runCommand(editor, command);
+        if (bridge.controller.canEdit) runCommand(editor, command);
       },
       setLink: (href: unknown) => {
-        applyLink(editor, typeof href === 'string' ? href : null, currentLink(editor));
+        if (bridge.controller.canEdit) applyLink(editor, typeof href === 'string' ? href : null, currentLink(editor));
       },
       focus: () => {
         editor.commands.focus('end');
@@ -239,7 +231,11 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
               className={b.active && active?.[b.active] ? 'on' : undefined}
               // Keep the editor focused (and the keyboard up) when a button is tapped.
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => (b.command === 'link' ? void editLink() : runCommand(editor, b.command))}>
+              onClick={() => {
+                if (!bridge.controller.canEdit) return;
+                if (b.command === 'link') void bridge.controller.editLink(bridge.props.onRequestLink);
+                else runCommand(editor, b.command);
+              }}>
               {b.icon}
             </button>
           ))}

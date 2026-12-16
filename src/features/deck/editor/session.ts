@@ -4,7 +4,7 @@
  * the WebView's answer. Events for an older `docKey` (a reload or a previous document) are ignored.
  */
 import { isDirty } from './dirty';
-import type { DomChange, DomReadyInfo } from './types';
+import type { DomChange, DomReadyInfo, Restore } from './types';
 
 export interface EditorSnapshot {
   docKey: string;
@@ -21,13 +21,18 @@ export interface SessionUpdate {
   dirtyChanged: boolean;
 }
 
-/** How long `flush` waits for the WebView before it settles for the last known state. */
+/** How long `flush` waits for the WebView before it returns an unavailable snapshot. */
 export const FLUSH_TIMEOUT_MS = 1000;
 
 export class EditorSession {
   private state: EditorSnapshot;
   private nextRequest = 1;
-  private readonly waiting = new Map<number, (snapshot: EditorSnapshot) => void>();
+  private acknowledged: number | null = null;
+  private waiting?: { id: number; finish: (snapshot: EditorSnapshot) => void };
+  private nextLoad = 1;
+  private loadId: number | null = null;
+  private sequence = -1;
+  private seed: string | null | undefined;
 
   constructor(docKey: string) {
     this.state = { docKey, baseline: null, markdown: null, dirty: false };
@@ -41,22 +46,44 @@ export class EditorSession {
   open(docKey: string): boolean {
     if (docKey === this.state.docKey) return false;
     const wasDirty = this.state.dirty;
-    this.settleAll();
+    this.invalidate();
+    this.seed = undefined;
     this.state = { docKey, baseline: null, markdown: null, dirty: false };
     return wasDirty;
   }
 
+  invalidate() {
+    this.cancelFlush();
+    this.sequence = -1;
+    this.loadId = null;
+  }
+
+  /** Caller props seed the first restore only. Even a clean revert outranks a stale prop. */
+  beginLoad(docKey: string, draft?: string | null): Restore | null {
+    if (docKey !== this.state.docKey) return null;
+    this.invalidate();
+    this.loadId = this.nextLoad++;
+    if (this.seed === undefined) this.seed = draft ?? null;
+    return { loadId: this.loadId, draft: this.state.markdown === null ? this.seed : this.draftFor(docKey) };
+  }
+
   /** The WebView loaded the current document (`null` for a stale event). */
   ready(info: DomReadyInfo): SessionUpdate | null {
-    if (info.docKey !== this.state.docKey) return null;
+    if (info.docKey !== this.state.docKey || info.loadId !== this.loadId || this.sequence !== -1) return null;
+    if (this.state.markdown !== null && info.markdown !== this.state.markdown) return null;
+    this.sequence = 0;
     return this.apply(info.baseline, info.markdown);
   }
 
   /** The WebView sent its Markdown (`null` for a stale event). Answers a matching `flush`. */
   change(change: DomChange): SessionUpdate | null {
-    if (change.docKey !== this.state.docKey) return null;
+    if (change.docKey !== this.state.docKey || change.loadId !== this.loadId || this.sequence < 0) return null;
+    if (change.requestId !== null && change.requestId !== this.waiting?.id) return null;
+    if (change.sequence <= this.sequence) return null;
+    this.sequence = change.sequence;
+    this.acknowledged = change.requestId;
     const update = this.apply(this.state.baseline, change.markdown);
-    if (change.requestId !== null) this.settle(change.requestId);
+    if (change.requestId !== null) this.waiting?.finish(this.state);
     return update;
   }
 
@@ -65,20 +92,33 @@ export class EditorSession {
     return docKey === this.state.docKey && this.state.dirty ? this.state.markdown : null;
   }
 
-  /**
-   * Start a flush: send `id` to the WebView; `done` resolves with the state after its answer, or
-   * after `timeoutMs` with the last known state (WebView not loaded, reloading or gone).
-   */
+  /** Only a matching live reply may return a writable snapshot. Preserve the actual draft on failure. */
   requestFlush(timeoutMs = FLUSH_TIMEOUT_MS): { id: number; done: Promise<EditorSnapshot> } {
+    this.cancelFlush();
     const id = this.nextRequest++;
     const done = new Promise<EditorSnapshot>((resolve) => {
-      const timer = setTimeout(() => this.settle(id), timeoutMs);
-      this.waiting.set(id, (snapshot) => {
-        clearTimeout(timer);
-        resolve(snapshot);
-      });
+      const timer = setTimeout(() => this.cancelFlush(), timeoutMs);
+      this.waiting = {
+        id,
+        finish: (snapshot) => {
+          clearTimeout(timer);
+          this.waiting = undefined;
+          resolve(snapshot);
+        },
+      };
+      if (this.sequence < 0) this.cancelFlush();
     });
     return { id, done };
+  }
+
+  /** Recheck after awaiting the bridge. Another request or load may already have taken over. */
+  confirmed(id: number, snapshot: EditorSnapshot) {
+    return this.acknowledged === id && snapshot === this.state;
+  }
+
+  private cancelFlush() {
+    this.acknowledged = null;
+    this.waiting?.finish({ docKey: this.state.docKey, baseline: null, markdown: null, dirty: false });
   }
 
   private apply(baseline: string | null, markdown: string): SessionUpdate {
@@ -90,16 +130,5 @@ export class EditorSession {
       markdownChanged: before.markdown !== markdown,
       dirtyChanged: before.dirty !== dirty,
     };
-  }
-
-  private settle(id: number) {
-    const resolve = this.waiting.get(id);
-    if (!resolve) return;
-    this.waiting.delete(id);
-    resolve(this.state);
-  }
-
-  private settleAll() {
-    for (const id of [...this.waiting.keys()]) this.settle(id);
   }
 }

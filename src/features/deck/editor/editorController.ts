@@ -10,16 +10,17 @@
  */
 import type { Editor } from '@tiptap/core';
 
+import { applyLink, currentLink } from './commands';
 import { withOriginalTrailingNewlines } from './markdownEscape';
 import { createThrottle, type Throttle } from './throttle';
-import type { DomChange, DomReadyInfo } from './types';
+import type { DomChange, DomReadyInfo, Restore } from './types';
 
 /** The native actions the controller talks to (the DOM component's action props). */
 export interface NativeActions {
-  onReady: (info: DomReadyInfo) => Promise<void>;
+  onReady: (info: DomReadyInfo) => Promise<boolean>;
   onChange: (change: DomChange) => Promise<void>;
   /** The draft React Native holds for `docKey`, or `null`. */
-  onRequestDraft: (docKey: string) => Promise<string | null>;
+  onRequestDraft: (docKey: string) => Promise<Restore | null>;
 }
 
 /** How long typing is batched before the Markdown goes to React Native. */
@@ -45,9 +46,33 @@ export class EditorController {
   private original = '';
   /** Bumped by every load; an async step of an older load sees a different value and stops. */
   private generation = 0;
-  /** The user changed the document since the current load. */
-  private touched = false;
+  private loadId: number | null = null;
+  private sequence = 0;
+  private editable = true;
+  private prompt = 0;
   private readonly changes: Throttle;
+
+  get canEdit() {
+    return this.editable && this.loadId !== null;
+  }
+
+  setEditable(editable: boolean) {
+    if (editable !== this.editable) this.prompt++;
+    this.editable = editable;
+    this.editor?.setEditable(this.canEdit, false);
+  }
+
+  async editLink(request: (href: string) => Promise<string | null>) {
+    const editor = this.editor;
+    if (!editor || !this.canEdit) return;
+    const prompt = ++this.prompt;
+    const { doc, selection } = editor.state;
+    const href = currentLink(editor);
+    const answer = await request(href);
+    if (prompt !== this.prompt || !this.canEdit || editor !== this.editor) return;
+    if (doc !== editor.state.doc || !selection.eq(editor.state.selection)) return;
+    applyLink(editor, answer, href);
+  }
 
   /**
    * @param actions returns the latest native actions (props change identity on every render).
@@ -74,8 +99,7 @@ export class EditorController {
 
   /** A user transaction changed the document. */
   userChanged(): void {
-    if (!this.editor || this.docKey === null) return;
-    this.touched = true;
+    if (!this.canEdit) return;
     this.changes.schedule();
   }
 
@@ -93,14 +117,17 @@ export class EditorController {
   /** The editor is going away (unmount): stop reporting. */
   detach(): void {
     this.changes.cancel();
+    this.loadId = null;
     this.editor = null;
     this.generation++;
   }
 
   private sendChange(requestId: number | null) {
-    const { editor, docKey } = this;
-    if (!editor || docKey === null) return;
-    void this.actions().onChange({ docKey, markdown: serialize(editor, this.original), requestId });
+    const { editor, docKey, loadId } = this;
+    if (!editor || docKey === null || loadId === null) return;
+    void this.actions().onChange({
+      docKey, loadId, sequence: ++this.sequence, markdown: serialize(editor, this.original), requestId,
+    });
   }
 
   private async load(docKey: string, markdown: string, loadMs: number) {
@@ -111,19 +138,27 @@ export class EditorController {
     this.changes.cancel();
     this.docKey = docKey;
     this.original = markdown;
-    this.touched = false;
+    this.prompt++;
+    this.loadId = null;
+    this.sequence = 0;
+    editor.setEditable(false, false);
     replaceDocument(editor, markdown);
     const baseline = serialize(editor, markdown);
 
-    let draft: string | null = null;
     try {
-      draft = await this.actions().onRequestDraft(docKey);
+      const restore = await this.actions().onRequestDraft(docKey);
+      if (!restore || generation !== this.generation) return;
+      const { draft, loadId } = restore;
+      if (draft !== null && draft !== baseline) replaceDocument(editor, draft);
+      const accepted = await this.actions().onReady({
+        docKey, loadId, baseline, markdown: serialize(editor, markdown), loadMs,
+      });
+      if (!accepted || generation !== this.generation) return;
+      this.loadId = loadId;
+      editor.setEditable(this.editable, false);
     } catch {
-      draft = null;
+      // A broken bridge cannot confirm restoration. Leave editing disabled and RN's draft intact.
+      return;
     }
-    // Detached (unmounted) or overtaken by a newer load while waiting.
-    if (generation !== this.generation || this.editor !== editor) return;
-    if (draft !== null && draft !== baseline && !this.touched) replaceDocument(editor, draft);
-    await this.actions().onReady({ docKey, baseline, markdown: serialize(editor, markdown), loadMs });
   }
 }

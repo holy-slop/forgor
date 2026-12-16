@@ -6,7 +6,7 @@
  */
 import { TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
 import { autocorrectionDisabled, font, textInputAutocapitalization } from '@expo/ui/swift-ui/modifiers';
-import { type Ref, useImperativeHandle, useRef, useState } from 'react';
+import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
 import { decideSave, isDirty, type SaveDecision } from './dirty';
 
@@ -62,6 +62,11 @@ function Field({ markdown, draft, placeholder, autoFocus, onChange, onDirtyChang
   const text = useNativeState(initial);
   const [tracker] = useState(() => createTracker(markdown, initial));
   const field = useRef<TextFieldRef>(null);
+
+  const initialCallback = useRef(onDirtyChange);
+  useEffect(() => {
+    initialCallback.current?.(tracker.dirty);
+  }, [tracker]);
 
   useImperativeHandle(
     ref,

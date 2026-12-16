@@ -13,13 +13,13 @@
  *   the definition is escaped to `\[^1\]: …`), so any footnote syntax counts;
  * - **named character references** other than `&amp; &lt; &gt; &quot;` stay literal and are then
  *   escaped (`&nbsp;` becomes `&amp;nbsp;`, `&copy;` becomes `&amp;copy;`).
- * Everything else the editor only normalizes (bullets, emphasis markers, table padding, …).
+ * - ambiguous link destinations, fences, escaped setext underlines and surplus table cells.
  *
  * Pure TypeScript, no platform imports.
  */
 import { Lexer, type Token, type Tokens, walkTokens } from 'marked';
 
-export type LossyKind = 'html' | 'html-comment' | 'footnote' | 'entity';
+export type LossyKind = 'html' | 'html-comment' | 'footnote' | 'entity' | 'destination' | 'fence' | 'setext' | 'table';
 
 export interface LossyConstruct {
   kind: LossyKind;
@@ -75,6 +75,27 @@ function isParsedHtml(html: string): boolean {
 
 function inspect(token: Token, found: LossyConstruct[]) {
   switch (token.type) {
+    case 'link':
+    case 'image':
+      if (/\s/.test(token.href)) found.push({ kind: 'destination', source: shorten(token.raw) });
+      return;
+    case 'code':
+      // TipTap always emits three backticks, even if the body contains a closing fence.
+      if (/^[ \t]*```/m.test(token.text)) found.push({ kind: 'fence', source: shorten(token.raw) });
+      return;
+    case 'paragraph':
+    case 'heading':
+      if (/^[ \t]*\\[-=]+[ \t]*$/m.test(token.raw)) found.push({ kind: 'setext', source: shorten(token.raw) });
+      return;
+    case 'table': {
+      // marked truncates rows during lexing. Count separators in the source before padding.
+      const width = token.header.length;
+      for (const row of token.raw.split('\n').slice(2)) {
+        const cells = row.trim().replace(/\\./g, 'x').replace(/^\||\|$/g, '').split('|');
+        if (cells.length > width) found.push({ kind: 'table', source: shorten(row) });
+      }
+      return;
+    }
     case 'html': {
       if (/<!--/.test(token.raw)) found.push({ kind: 'html-comment', source: shorten(token.raw) });
       else if (isParsedHtml(token.raw)) found.push({ kind: 'html', source: shorten(token.raw) });

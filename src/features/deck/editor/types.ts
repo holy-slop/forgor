@@ -24,8 +24,14 @@ export type ToolbarCommand =
  */
 export type DescriptionLayout = 'inline' | 'fullscreen';
 
+export interface Restore {
+  loadId: number;
+  draft: string | null;
+}
+
 /** Sent by the WebView once a document (one `docKey`) is loaded. */
 export interface DomReadyInfo {
+  loadId: number;
   docKey: string;
   /** The editor's own serialization of `markdown` right after loading: the dirty baseline. */
   baseline: string;
@@ -37,6 +43,8 @@ export interface DomReadyInfo {
 
 /** Sent by the WebView after user edits (throttled), on blur, and in answer to `flush`. */
 export interface DomChange {
+  sequence: number;
+  loadId: number;
   docKey: string;
   markdown: string;
   /** The `flush` request this answers, or `null` for an ordinary change. */

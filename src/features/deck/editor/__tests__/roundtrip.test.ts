@@ -3,6 +3,7 @@
  * Run it first on every TipTap bump: the expected values are R1's measurements with
  * @tiptap/markdown 3.35.2 (see `R1-editor.md`, "Markdown round-trip fidelity").
  */
+import { decideSave } from '../dirty';
 import { serialize } from '../editorController';
 import { minimalEscapingApplies } from '../extensions';
 import { chooseEditorMode } from '../lossy';
@@ -90,4 +91,22 @@ const EDGE_CASES: [string, string, boolean][] = [
 it.each(EDGE_CASES)('%j becomes %j (lossy: %p)', (input, output, lossy) => {
   expect(roundTrip(input)).toBe(output);
   expect(chooseEditorMode(input)).toBe(lossy ? 'markdown' : 'rich');
+});
+
+it.each([
+  '[plan](<https://example.com/a b>)',
+  '~~~\nfirst\n```\nlast\n~~~',
+  'text\n\\---',
+  '| a | b |\n|---|---|\n| one | two | surplus |',
+])('preserves %j across an unrelated edit, save and reparse', (source) => {
+  const original = 'note\n\n' + source;
+  const edited = 'note!\n\n' + source;
+  const editor = headlessEditor(original);
+  appendToFirstParagraph(editor, '!');
+  const rich = chooseEditorMode(original) === 'rich';
+  const save = decideSave(original, rich ? roundTrip(original) : original, rich ? serialize(editor, original) : edited);
+  expect(save.write).toBe(true);
+  expect(headlessEditor(save.markdown).getJSON()).toEqual(editor.getJSON());
+  // Even the first parse discards surplus table cells.
+  expect(save.markdown).toBe(edited);
 });
