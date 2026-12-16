@@ -640,3 +640,26 @@ it('retains a failed clear across ID resolution until explicitly discarded', asy
   expect(ctl.descriptionDraft(temp)).toBeUndefined();
   expect(server.card(real)?.description).toBe('original');
 });
+
+it.each(['rename', 'complete', '404'])('drops deleted cards on %s', async mode => {
+  const { ctl, server, deck, boardId, todo, a } = await setup();
+  if (mode === '404') server.failNext(404, { method: 'GET' });
+  else await deck.deleteCard({ boardId, stackId: todo, cardId: a });
+  if (mode === 'rename') ctl.updateCard(a, { title: 'renamed' });
+  else ctl.setDone(a, true);
+  await ctl.flush();
+  expect(ctl.card(a)).toBeUndefined();
+  expect(ctl.getSnapshot().notice).toMatch(/deleted/i);
+  if (mode !== '404') expect(server.card(a)?.deletedAt).toBeGreaterThan(0);
+});
+
+it('recognizes a committed comment after losing the POST response', async () => {
+  const { ctl, deck, a } = await setup();
+  const post = deck.createComment.bind(deck);
+  jest.spyOn(deck, 'createComment').mockImplementationOnce(async (ref, message) => {
+    await post(ref, message);
+    throw new TypeError('Network request failed');
+  });
+  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(true);
+  expect(await ctl.listComments(a)).toHaveLength(1);
+});

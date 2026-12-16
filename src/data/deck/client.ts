@@ -169,6 +169,7 @@ export class DeckClient implements DeckApi {
   async updateStack(boardId: number, stackId: number, patch: Partial<{ title: string; order: number }>): Promise<DeckStack> {
     const path = `/boards/${boardId}/stacks/${stackId}`;
     const fresh = await this.rest<RawStack>('GET', path);
+    if (fresh.deletedAt) throw new HttpError('The stack was deleted on the server.', 404);
     const res = await this.rest<RawStack>('PUT', path, {
       title: patch.title ?? fresh.title,
       order: patch.order ?? fresh.order ?? 0,
@@ -240,6 +241,7 @@ export class DeckClient implements DeckApi {
   /** Re-GET, apply the patch to the fresh card, PUT everything (R3 A.4.3, D.1). */
   private async writeCard(card: CardRef, makePatch: (fresh: RawCard) => CardPatch, basedOn?: CardVersion): Promise<CardWriteResult> {
     const fresh = await this.rest<RawCard>('GET', cardPath(card));
+    if (fresh.deletedAt) throw new HttpError('The card was deleted on the server.', 404);
     const changedOnServer = !!basedOn && (
       basedOn.lastModified !== fresh.lastModified ||
       (basedOn.openedDescription !== undefined && basedOn.openedDescription !== (fresh.description ?? '')) ||

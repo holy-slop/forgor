@@ -1,3 +1,4 @@
+import { HttpError } from '../errors';
 import { normalizeColor } from './dates';
 import { byOrder, endIndex, moveInList, nextOrder, reorderValues } from './order';
 import type { CardRef, DeckApi, DeckBoard, DeckCard, DeckLabel, DeckStack } from './types';
@@ -348,7 +349,11 @@ export class DeckBoardController {
           this.commits++;
           this.advanceQueuedBases(op);
         } catch (err) {
-          if (!(err instanceof SkipOp)) {
+          if (op.base && op.writesCard !== undefined && err instanceof HttpError && err.status === 404) {
+            this.confirmed = withCard(this.confirmed, this.resolveId(op.writesCard), () => null);
+            this.commits++;
+            notice = 'The card was deleted on the server. Your change was not saved.';
+          } else if (!(err instanceof SkipOp)) {
             notice = `Couldn't ${op.what}. ${errorMessage(err)}`;
             this.needsRefresh = true;
             this.log(`write failed: ${errorMessage(err)}`);
@@ -709,6 +714,30 @@ export class DeckBoardController {
     });
   }
 
+  // Keep the pre-POST IDs if even the verification read fails. Check again
+  // before resending, without counting an older identical comment as success.
+  private readonly uncertainComments = new Map<string, Set<number>>();
+
+  private async postComment(ref: CardRef, message: string) {
+    const key = JSON.stringify([ref.cardId, message]);
+    const comments = await this.api.listComments(ref);
+    const previous = this.uncertainComments.get(key);
+    const matches = (ids: Set<number>, rows: typeof comments) =>
+      rows.some(c => c.isOwn && c.message === message && !ids.has(c.id));
+    this.uncertainComments.delete(key);
+    if (previous && matches(previous, comments)) return;
+
+    const before = new Set(comments.map(c => c.id));
+    try {
+      await this.api.createComment(ref, message);
+    } catch (error) {
+      this.uncertainComments.set(key, before);
+      const after = await this.api.listComments(ref).catch(() => undefined);
+      if (!after || !matches(before, after)) throw error;
+      this.uncertainComments.delete(key);
+    }
+  }
+
   async listComments(cardId: number) {
     await this.flush();
     return this.api.listComments(this.ref(cardId));
@@ -723,7 +752,7 @@ export class DeckBoardController {
       run: async () => {
         const ref = this.ref(cardId);
         switch (change.kind) {
-          case 'add': await this.api.createComment(ref, change.message); break;
+          case 'add': await this.postComment(ref, change.message); break;
           case 'edit': await this.api.updateComment(ref, change.id, change.message); break;
           case 'delete': await this.api.deleteComment(ref, change.id); break;
         }
