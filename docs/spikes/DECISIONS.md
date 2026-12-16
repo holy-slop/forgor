@@ -491,5 +491,4 @@ The product scope records the user's choices. The remaining sections explain the
 - Use cross-review, combine scoped rechecks with merge and bundle small CI changes with cleanup to spend review time on behavioural risks.
 - Validate research through live probes and consuming implementations, split final review at the finished data layer and consolidate report decisions once to avoid duplicate reviews and edit conflicts.
 - Prioritize stuck locks and lost edits over rare reporting discrepancies so bounded fix rounds leave explicit, reviewable gaps.
-
 - Split correctness review at `2fc11e5`. W8a covered the finished data layer and the final pass covers subsequent diffs. W8b assessed maintainability separately. Land small cleanups and timezone tests now and defer larger changes to the [refactor backlog](../../HANDOFF.md#refactor-backlog) to avoid disrupting tested flows.

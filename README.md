@@ -22,6 +22,8 @@ npm ci
 npx expo start --go
 ```
 
+For rich text, run Metro from a checkout with its own installed `node_modules`. A worktree symlink to dependencies outside the project can pass tests while Expo DOM components fail to load in development. Use the checkout containing the dependencies and the revision you want to test.
+
 Open the QR code on an iPhone with a compatible Expo Go on the same network.
 
 1. For a demo, tap **Try with sample data**. Explore lists, boards and comments without an account. Leaving the demo discards changes.
@@ -29,13 +31,13 @@ Open the QR code on an iPhone with a compatible Expo Go on the same network.
 
 ## Code map
 
-`App.tsx` enters `src/Root.tsx`, which owns the session and SwiftUI `NavigationStack`. There is no Expo Router.
+`App.tsx` enters `src/Root.tsx`, which owns the session and SwiftUI `NavigationStack`. Home opens task lists, smart results and boards. Smart results and boards share card details and the full-screen description editor. Search stays on Home.
 
 | Directory | Responsibility |
 | --- | --- |
 | `src/model` | Pure TypeScript task trees, ordering, recurrence, queries and VTODO codec |
-| `src/data` | Account and list controllers, CalDAV, Deck REST and OCS, local metadata interfaces and in-memory demo |
-| `src/platform` | SecureStore and account-scoped SQLite adapters |
+| `src/data` | Account runtime, store, list and board controllers, CalDAV, Deck REST and OCS, local metadata interfaces and in-memory demo |
+| `src/platform` | SecureStore and account-scoped SQLite adapters, native link opening |
 | `src/features` | Sign-in, Home, lists, smart results, Deck and the TipTap Expo DOM component in `deck/editor` |
 | `src/ui` | Shared SwiftUI components, theme and editing interactions |
 
@@ -50,11 +52,13 @@ npx expo lint
 scripts/leak-check.sh
 ```
 
+Jest covers the model and codec, clients and recovery, demo stores, platform adapters, feature interactions, editor round trips and script guards. Tests live beside their modules in `__tests__`. Write a failing test first for model and data changes. For device checks follow [Morning test](MORNING_TEST.md). See [AGENTS.md](AGENTS.md) for contributor commands.
+
 Run the leak check before pushing. It scans committed changes against local `origin/main`, commit messages and staged and unstaged changes. Missing local configuration skips the corresponding checks with a warning. Use sample data for UI checks and CI.
 
 ### Manual integration tests
 
-**These scripts write to Nextcloud.** Reserve the name prefix `Spike Test` for disposable test data. Configure the scripts locally outside the checkout (see `scripts/lib/localConfig.ts`), run `npm run nc:login` privately and grant access in the browser. Keep account data out of CI, logs and screenshots.
+**These scripts write to Nextcloud.** Reserve the name prefix `Spike Test` for disposable test data. Keep script credentials only in `~/.config/nc-tasks-spike/` (see `scripts/lib/localConfig.ts`), run `npm run nc:login` privately and grant access in the browser. Keep account data out of CI, logs and screenshots.
 
 | Command | Scope |
 | --- | --- |
@@ -63,13 +67,15 @@ Run the leak check before pushing. It scans committed changes against local `ori
 | `npm run nc:lists-integration` | Create temporary lists, test metadata and subtree moves, then permanently remove the test lists |
 | `npm run nc:deck-integration` | Exercise columns, cards, labels, due queries and comments on an existing board named exactly **Spike Test** |
 
-The script guards in `scripts/lib/testScope.ts` and `deckScope.ts` check the target before writes. Temporary lists and columns use the **Spike Test** prefix. The scripts clean up their test objects. Deck can retain soft-deleted objects until server cleanup. These guards apply only to scripts.
+`npm run nc:fixtures` reads the test list and **replaces** the local fixture directory. Read the [safety notes](HANDOFF.md#live-scripts) first.
+
+The CalDAV guard in `scripts/lib/testScope.ts` and Deck guard in `scripts/lib/deckScope.ts` check the target before writes. Temporary lists and columns use the **Spike Test** prefix. The scripts clean up their test objects. Deck can retain soft-deleted objects until server cleanup. These guards apply only to scripts.
 
 ## Known limitations
 
 - No location triggers, alerts, notifications, flags, priority controls or attachments. Deck omits assignee management and browsing archived items.
 - Expo Go supports drag reordering within a group of siblings or a column. Use Indent, Outdent and Move to change parents or columns.
 - Deck stores instants. A local 23:59 due time looks date-only and may appear timed in another time zone. Concurrent Deck edits can race.
-- Sync needs connectivity. A partial move may need a retry. Unsynced edits and drafts are at risk if the session expires.
+- Sync needs connectivity. A partial move may need a retry. Sign back in to the same account to resume pending work. Closing the app can lose in-memory drafts and unsynced changes.
 
-See the forthcoming [device and web test checklist](MORNING_TEST.md) for remaining verification.
+See the [developer handoff](HANDOFF.md) and [device and web test checklist](MORNING_TEST.md) for remaining verification.
