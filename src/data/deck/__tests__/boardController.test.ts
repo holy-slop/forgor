@@ -510,3 +510,18 @@ test('dismissed refresh error stays cleared until another failure', async () => 
   await ctl.refresh().catch(() => {});
   expect(ctl.getSnapshot().error).toMatch(/500/);
 });
+
+test('failed label deletion rolls back badges while a later board edit commits', async () => {
+  const { ctl, server, a } = await setup();
+  const label = ctl.createLabel('Keep', 'abcdef')!;
+  ctl.assignLabel(a, label);
+  await ctl.flush();
+  server.failNext(500, { method: 'DELETE' });
+  ctl.deleteLabel(label);
+  ctl.updateBoard('After', 'abcdef');
+  expect(ctl.card(a)?.labels).toHaveLength(0);
+  await ctl.flush();
+  expect(ctl.getSnapshot().board.title).toBe('After');
+  expect(ctl.getSnapshot().notice).toMatch(/delete the label/);
+  expect(ctl.card(a)?.labels[0].title).toBe('Keep');
+});
