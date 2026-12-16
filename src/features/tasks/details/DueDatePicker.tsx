@@ -1,6 +1,6 @@
 import { DetailToggle } from '../../../ui/components/DetailToggle';
 import { rowChrome } from '../../../ui/theme';
-import { Button, DatePicker, HStack, Section, Spacer } from '@expo/ui/swift-ui';
+import { Button, DatePicker, HStack, Section, Spacer, VStack } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
   buttonStyle,
@@ -8,8 +8,12 @@ import {
   datePickerStyle,
   font,
   labelsHidden,
+  lineLimit,
+  minimumScaleFactor,
   tint,
 } from '@expo/ui/swift-ui/modifiers';
+
+import { useWindowDimensions } from 'react-native';
 
 import { dayString, dueParts, pickerDate, QUICK_PICKS, quickPickDay, setDay, setTime, toggleTime } from './dueLogic';
 
@@ -29,6 +33,8 @@ export function DueDatePicker({
   accent: string;
   now?: Date;
 }) {
+  const { width, fontScale } = useWindowDimensions();
+  const columns = fontScale > 1.3 || width < 360 ? 1 : 2;
   const clock = () => now ?? new Date();
   const parts = dueParts(value);
   const date = pickerDate(value, clock());
@@ -41,27 +47,34 @@ export function DueDatePicker({
           systemImage="calendar"
           isOn={!!parts}
           onIsOnChange={(on) => onChange(on ? quickPickDay('today', clock()) : undefined)}
-          modifiers={[...rowChrome(10), tint(accent)]}
+          tint={accent}
+          modifiers={rowChrome(10)}
         />
         {parts ? (
           <>
-            <HStack spacing={8} modifiers={rowChrome(10)}>
-              {QUICK_PICKS.map((pick) => (
-                <Button
-                  key={pick.kind}
-                  testID={`quick-${pick.kind}`}
-                  label={pick.label}
-                  onPress={() => onChange(setDay(value, quickPickDay(pick.kind, clock())))}
-                  modifiers={[
-                    buttonStyle(parts.day === quickPickDay(pick.kind, clock()) ? 'borderedProminent' : 'bordered'),
-                    controlSize('mini'),
-                    font({ size: 12 }),
-                    tint(accent),
-                    accessibilityLabel(pick.label),
-                  ]}
-                />
-              ))}
-            </HStack>
+            <VStack spacing={8} modifiers={rowChrome(10)}>
+              {QUICK_PICKS.map((first, index) => index % columns === 0 ? (
+                <HStack key={first.kind} spacing={8}>
+                  {QUICK_PICKS.slice(index, index + columns).map((pick) => (
+                    <Button
+                      key={pick.kind}
+                      testID={`quick-${pick.kind}`}
+                      label={pick.label}
+                      onPress={() => onChange(setDay(value, quickPickDay(pick.kind, clock())))}
+                      modifiers={[
+                        buttonStyle(parts.day === quickPickDay(pick.kind, clock()) ? 'borderedProminent' : 'bordered'),
+                        controlSize('small'),
+                        font({ textStyle: 'subheadline' }),
+                        lineLimit(1),
+                        minimumScaleFactor(0.5),
+                        tint(accent),
+                        accessibilityLabel(pick.label),
+                      ]}
+                    />
+                  ))}
+                </HStack>
+              ) : null)}
+            </VStack>
             <DatePicker
               testID="due-date-picker"
               title="Date"
@@ -81,7 +94,8 @@ export function DueDatePicker({
             systemImage="clock"
             isOn={parts.timed}
             onIsOnChange={(on) => onChange(toggleTime(value, on, clock()))}
-            modifiers={[...rowChrome(10), tint(accent)]}
+            tint={accent}
+            modifiers={rowChrome(10)}
           />
           {parts.timed ? (
             <HStack modifiers={rowChrome(10)}>

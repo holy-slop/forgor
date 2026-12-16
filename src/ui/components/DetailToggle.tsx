@@ -1,20 +1,36 @@
 import { HStack, Label, Spacer, Toggle } from '@expo/ui/swift-ui';
-import { accessibilityElement, accessibilityLabel, onTapGesture } from '@expo/ui/swift-ui/modifiers';
+import {
+  accessibilityHidden,
+  accessibilityLabel,
+  accessibilityValue,
+  labelsHidden,
+  onTapGesture,
+  tint as tintModifier,
+} from '@expo/ui/swift-ui/modifiers';
 import type { ComponentProps } from 'react';
 
 import { rowHitShape } from '../theme';
 
-// Expose one named switch. The native Toggle supplies its value and activation action.
-export function DetailToggle({ label, systemImage, modifiers = [], ...props }: ComponentProps<typeof Toggle> & { label: string }) {
+type Props = Omit<ComponentProps<typeof Toggle>, 'children'> & { label: string; tint?: string };
+
+// Keep the tappable label out of the switch's accessibility subtree. Only the native
+// switch handles VoiceOver activation, even when the whole label is a tap target.
+export function DetailToggle({ label, systemImage, modifiers = [], tint, ...props }: Props) {
   return (
-    <Toggle
-      {...props}
-      modifiers={[...modifiers, rowHitShape(), accessibilityElement('combine'), accessibilityLabel(label)]}
-    >
-      <HStack modifiers={[rowHitShape(), onTapGesture(() => props.onIsOnChange?.(!props.isOn))]}>
+    <HStack modifiers={tint ? [...modifiers, tintModifier(tint)] : modifiers}>
+      <HStack modifiers={[
+        rowHitShape(),
+        onTapGesture(() => props.onIsOnChange?.(!props.isOn)),
+        accessibilityHidden(),
+      ]}>
         <Label title={label} systemImage={systemImage} />
         <Spacer />
       </HStack>
-    </Toggle>
+      <Toggle
+        {...props}
+        label={label}
+        modifiers={[labelsHidden(), accessibilityLabel(label), accessibilityValue(props.isOn ? 'On' : 'Off')]}
+      />
+    </HStack>
   );
 }
