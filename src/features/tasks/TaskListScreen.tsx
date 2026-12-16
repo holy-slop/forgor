@@ -55,10 +55,10 @@ function KeptRows({ controller }: { controller: TaskListController }) {
     <VStack key={id} alignment="leading" spacing={6} modifiers={rowChrome(10)}>
       <Text testID={'kept-' + id}>{'Unsaved title: ' + title}</Text>
       <HStack spacing={16}>
-        <Button label="Copy" testID={'kept-copy-' + id} modifiers={[accessibilityLabel('Copy unsaved title')]}
+        <Button label="Copy" testID={'kept-copy-' + id} modifiers={[buttonStyle('borderless'), accessibilityLabel('Copy unsaved title')]}
           onPress={() => Clipboard.setString(title)} />
         <Button label="Discard" role="destructive" testID={'kept-discard-' + id}
-          modifiers={[accessibilityLabel('Discard unsaved title')]} onPress={() => controller.discardKept(id)} />
+          modifiers={[buttonStyle('borderless'), accessibilityLabel('Discard unsaved title')]} onPress={() => controller.discardKept(id)} />
       </HStack>
     </VStack>
   ));
@@ -296,7 +296,7 @@ export function TaskListScreen({
               <Button
                 label="Discard"
                 testID="discard-title"
-                modifiers={[accessibilityLabel('Discard unsaved title')]}
+                modifiers={[buttonStyle('borderless'), accessibilityLabel('Discard unsaved title')]}
                 onPress={() => {
                   if (snap.refusedEdit) controller.discardRefusedEdit(snap.refusedEdit);
                 }}
@@ -308,14 +308,14 @@ export function TaskListScreen({
               <Button
                 label={batch.message ? 'Retry Move' : 'Move Results'}
                 testID="move-results"
-                modifiers={[accessibilityLabel(batch.message ? 'Retry Move' : 'Move Results')]}
+                modifiers={[buttonStyle('borderless'), accessibilityLabel(batch.message ? 'Retry Move' : 'Move Results')]}
                 onPress={() => void open({ kind: 'move' })}
               />
               <Spacer />
               <Button
                 label="Dismiss"
                 testID="dismiss-move"
-                modifiers={[accessibilityLabel('Dismiss move results and forget retry')]}
+                modifiers={[buttonStyle('borderless'), accessibilityLabel('Dismiss move results and forget retry')]}
                 onPress={() => setBatch(undefined)}
               />
             </HStack>

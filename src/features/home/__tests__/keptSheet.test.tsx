@@ -66,12 +66,16 @@ test('Show opens a sheet with each kept title, Copy and Discard per title, and D
   const find = (id: string): any => root.container.queryAll((i) => i.props.testID === id)[0]?.props;
   const sheet = () => find('kept-sheet');
   expect(sheet().isPresented).toBe(false);
+  // Breaker ruling: buttons sharing a List row each have their own (borderless) tap target.
+  const borderless = (id: string) => JSON.stringify(find(id).modifiers).includes('borderless');
+  expect(['blocked-show-w', 'blocked-discard-w', 'blocked-discard-q'].every(borderless)).toBe(true);
   expect(find('blocked-show-q')).toBeUndefined(); // nothing to show: only queued writes
   await act(async () => find('blocked-show-w').onPress());
   expect(sheet().isPresented).toBe(true);
   expect(find('kept-sheet-title').children).toBe('Unsaved Titles in ‘Work’');
   expect(find('home-kept-1').children).toBe('First typed');
   expect(find('home-kept-2').children).toBe('Second typed');
+  expect(['home-kept-copy-1', 'home-kept-discard-1', 'home-kept-copy-2', 'home-kept-discard-2'].every(borderless)).toBe(true);
   const copy = jest.spyOn(Clipboard, 'setString').mockImplementation(() => {});
   await act(async () => find('home-kept-copy-2').onPress());
   expect(copy).toHaveBeenCalledWith('Second typed');

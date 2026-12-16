@@ -69,9 +69,9 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, retryC
       <VStack spacing={16} modifiers={[padding({ all: 16 })]}>
         <Text>The list was deleted. Local settings still need to be removed.</Text>
         <Button label="Retry" testID="retry-list-cleanup" onPress={remove}
-          modifiers={[accessibilityLabel('Retry removing local list settings')]} />
+          modifiers={[buttonStyle('borderless'), accessibilityLabel('Retry removing local list settings')]} />
         <Button label="Close" testID="close-list-cleanup" onPress={close}
-          modifiers={[accessibilityLabel('Close')]} />
+          modifiers={[buttonStyle('borderless'), accessibilityLabel('Close')]} />
       </VStack>
     );
   }
@@ -81,11 +81,11 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, retryC
   return (
     <VStack spacing={0}>
       <HStack modifiers={[padding({ all: 16 })]}>
-        <Button label="Cancel" testID="editor-cancel" onPress={close} modifiers={[accessibilityLabel('Cancel')]} />
+        <Button label="Cancel" testID="editor-cancel" onPress={close} modifiers={[buttonStyle('borderless'), accessibilityLabel('Cancel')]} />
         <Spacer />
         <Text modifiers={[font({ weight: 'bold' })]}>{title}</Text>
         <Spacer />
-        <Button label="Save" testID="editor-save" modifiers={[accessibilityLabel('Save ' + noun), disabled(!name.trim() || blocked)]}
+        <Button label="Save" testID="editor-save" modifiers={[buttonStyle('borderless'), accessibilityLabel('Save ' + noun), disabled(!name.trim() || blocked)]}
           onPress={() => save({ name: name.trim(), icon, color, listUrls })} />
       </HStack>
       <List modifiers={[buttonStyle('plain'), disabled(blocked)]}>

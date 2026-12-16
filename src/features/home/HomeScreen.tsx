@@ -187,10 +187,11 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
               {snapshot.blockedLists.map(({ url, name, pending }) => (
                 <VStack key={url}>
                   <Text>{`‘${name}’ was removed or is read-only on the server — ${pending} change${pending === 1 ? '' : 's'} can't be saved.`}</Text>
-                  <Button label="Discard" role="destructive" onPress={() => services.store.discardBlocked(url)} />
+                  <Button label="Discard" role="destructive" testID={'blocked-discard-' + url}
+                    modifiers={[buttonStyle('borderless')]} onPress={() => services.store.discardBlocked(url)} />
                   {services.store.keptTitles(url).length ? (
                     <Button label="Show Unsaved Titles" testID={'blocked-show-' + url}
-                      onPress={() => setKept({ url, name })} />
+                      modifiers={[buttonStyle('borderless')]} onPress={() => setKept({ url, name })} />
                   ) : null}
                 </VStack>
               ))}

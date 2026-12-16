@@ -1,6 +1,7 @@
 import { BottomSheet, Button, Form, HStack, Spacer, Text, VStack } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
+  buttonStyle,
   disabled,
   font,
   interactiveDismissDisabled,
@@ -186,7 +187,7 @@ export function ListPanel({
                 <Button
                   label="Cancel"
                   testID="panel-cancel"
-                  modifiers={[accessibilityLabel('Cancel'), disabled(locked)]}
+                  modifiers={[buttonStyle('borderless'), accessibilityLabel('Cancel'), disabled(locked)]}
                   onPress={close}
                 />
               ) : null}
@@ -197,7 +198,7 @@ export function ListPanel({
                 label={done}
                 role={destructive ? 'destructive' : undefined}
                 testID="panel-done"
-                modifiers={[
+                modifiers={[buttonStyle('borderless'), 
                   accessibilityLabel(complete ? done : done + ' ' + title),
                   disabled(locked || (!complete && (snap.readOnly || invalid))),
                 ]}

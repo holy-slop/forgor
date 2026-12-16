@@ -41,14 +41,14 @@ function Banner({ message, kind, testID = kind, onRetry, onDismiss, action, colo
     <HStack spacing={12} modifiers={[...rowChrome(10), tint(color), buttonStyle('borderless')]}>
       <Text>{message}</Text>
       <Button label="Retry" testID={testID + '-retry'} onPress={onRetry}
-        modifiers={[accessibilityLabel(kind === 'offline' ? 'Retry connection' : 'Retry failed action')]} />
+        modifiers={[buttonStyle('borderless'), accessibilityLabel(kind === 'offline' ? 'Retry connection' : 'Retry failed action')]} />
       {action && (
         <Button label={action.label} testID={testID + '-action'} onPress={action.onPress}
-          modifiers={[accessibilityLabel(action.accessibilityLabel)]} />
+          modifiers={[buttonStyle('borderless'), accessibilityLabel(action.accessibilityLabel)]} />
       )}
       {onDismiss && (
         <Button label="Dismiss" testID={testID + '-dismiss'} onPress={onDismiss}
-          modifiers={[accessibilityLabel('Dismiss message')]} />
+          modifiers={[buttonStyle('borderless'), accessibilityLabel('Dismiss message')]} />
       )}
     </HStack>
   );

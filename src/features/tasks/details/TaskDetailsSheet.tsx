@@ -2,6 +2,7 @@ import { BottomSheet, Button, Form, HStack, Section, Spacer, Text, VStack } from
 import {
   accessibilityLabel,
   bold,
+  buttonStyle,
   disabled,
   font,
   interactiveDismissDisabled,
@@ -84,12 +85,12 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
           <VStack spacing={12} modifiers={[padding({ all: 24 })]}>
             <Text>This task is no longer in the list.</Text>
             <Button label="Close" testID="details-close" onPress={cancel}
-              modifiers={[disabled(locked), accessibilityLabel('Close')]} />
+              modifiers={[buttonStyle('borderless'), disabled(locked), accessibilityLabel('Close')]} />
           </VStack>
         ) : (
           <>
             <HStack modifiers={[padding({ horizontal: 20, top: 18, bottom: 8 })]}>
-              <Button label="Cancel" testID="details-cancel" onPress={cancel} modifiers={[disabled(locked), accessibilityLabel('Cancel')]} />
+              <Button label="Cancel" testID="details-cancel" onPress={cancel} modifiers={[buttonStyle('borderless'), disabled(locked), accessibilityLabel('Cancel')]} />
               <Spacer />
               <Text modifiers={[font({ textStyle: 'headline' })]}>Details</Text>
               <Spacer />
@@ -97,7 +98,7 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
                 label="Done"
                 testID="details-done"
                 onPress={() => { if (active()) void session.done(); }}
-                modifiers={[bold(), disabled(locked || snap.readOnly || !available || status !== 'ready'), accessibilityLabel('Done')]}
+                modifiers={[buttonStyle('borderless'), bold(), disabled(locked || snap.readOnly || !available || status !== 'ready'), accessibilityLabel('Done')]}
               />
             </HStack>
             <Form modifiers={[disabled(disabledForm)]}>
