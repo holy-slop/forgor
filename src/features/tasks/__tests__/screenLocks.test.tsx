@@ -209,6 +209,8 @@ test.each(['timeout', 'unmount'])('list drops an unfocused draft on %s', async r
     await act(async () => get('Add').onPress());
     expect(controller.getSnapshot().ui.editingUid).toBe(uid);
     if (reason === 'timeout') {
+      // The row mounted its field, but focus never arrived.
+      await act(async () => get('Row').actions.registerField(uid, { blur: async () => {}, current: () => '' }));
       await act(async () => { jest.advanceTimersByTime(801); });
       expect(controller.getSnapshot().ui.tasks[uid]).toBeUndefined();
     }
@@ -575,6 +577,48 @@ test('a detached draft can recover after a later handoff retires its outgoing ed
     await act(async () => actions.blurTitle(uid, 'Final', field));
     expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe('Final');
     expect(editors()).toEqual(['b']);
+    await act(async () => root.unmount());
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('FX6 I2: a draft whose row has not mounted outlives the deadline until the row mounts or the user leaves', async () => {
+  jest.useFakeTimers();
+  try {
+    const { get, controller, root, release } = await setup();
+    release();
+    await act(async () => get('Add').onPress());
+    const uid = controller.getSnapshot().ui.editingUid!;
+    await act(async () => { jest.advanceTimersByTime(5000); }); // the lazy List never built the row
+    expect(controller.getSnapshot().ui.tasks[uid]).toBeDefined();
+    expect(controller.getSnapshot().ui.editingUid).toBe(uid);
+    // Scrolled into view: the row mounts and focuses; the draft is the live editor.
+    const field = { blur: async () => {}, current: () => '' };
+    await act(async () => {
+      get('Row').actions.registerField(uid, field);
+      get('Row').actions.focusTitle(uid);
+    });
+    await act(async () => { jest.advanceTimersByTime(5000); });
+    expect(controller.getSnapshot().ui.tasks[uid]).toBeDefined();
+    // Leaving with every text source blank discards it (P10).
+    await act(async () => root.unmount());
+    expect(controller.getSnapshot().ui.tasks[uid]).toBeUndefined();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('FX6 I2: editing another row cancels an unmounted draft', async () => {
+  jest.useFakeTimers();
+  try {
+    const { get, controller, root, release } = await setup();
+    release();
+    await act(async () => get('Add').onPress());
+    const uid = controller.getSnapshot().ui.editingUid!;
+    await act(async () => get('Row').actions.startEditing('a'));
+    await act(async () => { jest.advanceTimersByTime(801); });
+    expect(controller.getSnapshot().ui.tasks[uid]).toBeUndefined();
     await act(async () => root.unmount());
   } finally {
     jest.useRealTimers();

@@ -153,6 +153,10 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
   useEffect(() => {
     if (!draftUid || waitingForRelease) return;
     const field = fields.get(draftUid);
+    // FX6 I2: a lazy List builds rows only near the viewport, so a draft added off screen has no
+    // field yet. Keep it while it is the active edit: it focuses when its row mounts, and leaving
+    // the screen discards it if blank. A detached (once mounted) draft keeps its deadline.
+    if (!field && !detachedDraft.current && editingUid === draftUid && !drafts.has(draftUid)) return;
     const id = setTimeout(() => {
       const ui = controller.getSnapshot().ui;
       if (ui.draftUid !== draftUid || suspended.current || controller.getSnapshot().reserved) return;

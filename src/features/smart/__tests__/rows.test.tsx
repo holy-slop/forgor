@@ -63,6 +63,12 @@ test.each(['timeout', 'unmount'])('Scheduled drops an unfocused draft on %s', as
     await act(async () => add());
     expect(store.controllerFor(url).getSnapshot().ui.editingUid).toBe(uid);
     if (reason === 'timeout') {
+      // FX6 I2: kept while its row hasn't mounted (an off-screen section)...
+      await act(async () => { jest.advanceTimersByTime(801); });
+      expect(store.task(url, uid)).toBeDefined();
+      // ...dropped once a mounted field never takes focus.
+      const { actions } = editor();
+      await act(async () => actions.registerField(uid, { blur: async () => {}, current: () => '' }));
       await act(async () => { jest.advanceTimersByTime(801); });
       expect(store.task(url, uid)).toBeUndefined();
     }
