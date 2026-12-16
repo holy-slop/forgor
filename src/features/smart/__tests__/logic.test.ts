@@ -162,3 +162,17 @@ test('All retains completed context only in the list with the open child', () =>
   const groups = sectionsFor('smart:All', { tasks, dueItems: [] }, ctx.now, false);
   expect(groups).toMatchObject([{ listUrl: 'b', items: [{ depth: 0 }, { depth: 1 }] }]);
 });
+
+test('All keeps the last lingering child under its completed parent until both disappear', () => {
+  const tasks = items.slice(0, 3).map(({ task }, i) => ({
+    listUrl: 'a', task: { ...task, completed: i === 0, parentUid: i === 1 ? '0' : undefined },
+  }));
+  const rows = (keys?: Set<string>) =>
+    sectionsFor('smart:All', { tasks, dueItems: [] }, ctx.now, false, undefined, [], keys)[0].items;
+  const before = rows();
+  expect(before.map(i => i.kind === 'task' && i.depth)).toEqual([0, 1, 0]);
+  tasks[1].task.completed = true;
+  const layout = (row: typeof before[number]) => [row.key, row.kind === 'task' && row.depth];
+  expect(rows(new Set([before[1].key])).map(layout)).toEqual(before.map(layout));
+  expect(rows().map(layout)).toEqual([layout(before[2])]);
+});

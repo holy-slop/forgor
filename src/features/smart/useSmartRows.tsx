@@ -48,7 +48,7 @@ function Session({
 }
 function noop() {}
 
-export function useSmartRows(store: AccountStore, source: Section[]) {
+export function useSmartRows(store: AccountStore, source: Section[] | { tree: (keys: ReadonlySet<string>) => Section[] }) {
   const [sessions, setSessions] = useState(() => new Map<string, Binding>());
   const register = useCallback<Register>(
     (url, binding) =>
@@ -62,7 +62,11 @@ export function useSmartRows(store: AccountStore, source: Section[]) {
   );
   const [pins, setPins] = useState<Pin[]>([]);
   const [lingering, linger] = useLingeringCompletion();
+  // All keeps completing rows in their tree. Only flat screens need positional completion pins.
+  const hierarchical = !Array.isArray(source);
+  const sections = hierarchical ? source.tree(lingering) : source;
   const active = pins.filter(({ item }) => {
+    if (hierarchical && lingering.has(item.key)) return false;
     const url = item.listUrl;
     return (
       lingering.has(item.key) ||
@@ -70,7 +74,7 @@ export function useSmartRows(store: AccountStore, source: Section[]) {
       store.controllerFor(url).getSnapshot().ui.editingUid === item.task.uid
     );
   });
-  const groups = pinRows(source, active, (url, uid) => {
+  const groups = pinRows(sections, active, (url, uid) => {
     const task = store.task(url, uid);
     const snapshot = sessions.get(url)?.snapshot;
     return task ?? (snapshot?.uid === uid ? snapshot : undefined);
@@ -144,7 +148,7 @@ export function useSmartRows(store: AccountStore, source: Section[]) {
           actions.toggleCompleted(id, completed);
           if (completed && store.task(url, id)?.completed) {
             const index = g.items.indexOf(item);
-            pin(g, item, g.items[index - 1]?.key ?? '');
+            if (!hierarchical) pin(g, item, g.items[index - 1]?.key ?? '');
             linger(item.key);
           }
         },

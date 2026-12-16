@@ -28,6 +28,7 @@ export function sectionsFor(
   show: boolean,
   filter?: SmartListFilter,
   tags: string[] = [],
+  lingering?: ReadonlySet<string>,
 ): Section[] {
   const today = localDayOf(now);
   const key = route.slice(route.indexOf(':') + 1);
@@ -53,7 +54,8 @@ export function sectionsFor(
       const groups = allList(tasks, true).groups.flatMap(group => {
         if (show) return [group];
         const map = Object.fromEntries(group.items.map(({ task }) => [task.uid, task]));
-        const keep = completedContext(map);
+        const pending = group.items.filter(item => lingering?.has(item.key)).map(item => item.task.uid);
+        const keep = completedContext(map, new Set(pending));
         const items = group.items.filter(({ task }) => !task.completed || keep.has(task.uid));
         return items.length ? [{ ...group, items: items.map((item, i) => ({
           ...item, hasChildren: items[i + 1]?.depth > item.depth,

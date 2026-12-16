@@ -94,7 +94,9 @@ export function SmartScreen({
     definition?.color ??
     (scheduled ? '#FF3B30' : completed ? '#8E8E93' : all ? '#48484A' : DEFAULT_LIST_COLOR);
   const resultDelete = useResultDelete(store);
-  const results = useSmartRows(store, sectionsFor(route, account, now, show, definition?.filter, tags));
+  const sections = (lingering?: ReadonlySet<string>) =>
+    sectionsFor(route, account, now, show, definition?.filter, tags, lingering);
+  const results = useSmartRows(store, all ? { tree: sections } : sections());
   const locked = account.moving || !!details || editor || busy || !active;
   const notice = account.lists.map((l) => store.controllerFor(l.url)).find((c) => c.getSnapshot().notice);
   useEffect(() => {
