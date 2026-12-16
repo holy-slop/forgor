@@ -12,7 +12,7 @@ import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import { type DOMProps, useDOMImperativeHandle } from 'expo/dom';
 import { type MouseEvent, type ReactNode, type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { applyLink, currentLink, runCommand } from './commands';
+import { runCommand } from './commands';
 import { EditorController, type NativeActions } from './editorController';
 import { createExtensions } from './extensions';
 import type { DescriptionEditorDomRef, DescriptionLayout, ToolbarCommand } from './types';
@@ -24,12 +24,9 @@ export interface DescriptionEditorDomProps extends NativeActions {
   docKey: string;
   editable: boolean;
   layout: DescriptionLayout;
-  /** Show the web toolbar (only while editable). */
-  toolbar: boolean;
   placeholder?: string;
   /** Content height in CSS px (inline layout), so the native side can size the WebView. */
   onContentHeight: (height: number) => Promise<void>;
-  onFocusChange: (focused: boolean) => Promise<void>;
   /** A link was tapped in read-only mode: its `href` as written in the Markdown. */
   onOpenLink: (href: string) => Promise<void>;
   /** Ask for a URL: `null` = cancelled, `''` = remove the link. */
@@ -91,12 +88,12 @@ function createBridge(initial: DescriptionEditorDomProps) {
     setProps(next: DescriptionEditorDomProps) {
       latest = next;
     },
-    controller: new EditorController((): NativeActions => latest, () => Math.round(performance.now())),
+    controller: new EditorController((): NativeActions => latest),
   };
 }
 
 export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: DescriptionEditorDomProps) {
-  const { markdown, docKey, editable, layout, toolbar, placeholder } = props;
+  const { markdown, docKey, editable, layout, placeholder } = props;
   const [bridge] = useState(() => createBridge(props));
   // Props (including the action proxies) change identity on every native render.
   useLayoutEffect(() => {
@@ -128,11 +125,7 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
       void bridge.controller.attach(created, bridge.props.docKey, bridge.props.markdown);
     },
     onUpdate: () => bridge.controller.userChanged(),
-    onFocus: () => void bridge.props.onFocusChange(true),
-    onBlur: () => {
-      bridge.controller.blurred();
-      void bridge.props.onFocusChange(false);
-    },
+    onBlur: () => bridge.controller.blurred(),
     onDestroy: () => bridge.controller.detach(),
   });
 
@@ -189,23 +182,11 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
   useDOMImperativeHandle(
     ref as Ref<DescriptionEditorDomRef>,
     () => ({
-      run: (command: unknown) => {
-        if (bridge.controller.canEdit) runCommand(editor, command);
-      },
-      setLink: (href: unknown) => {
-        if (bridge.controller.canEdit) applyLink(editor, typeof href === 'string' ? href : null, currentLink(editor));
-      },
-      focus: () => {
-        editor.commands.focus('end');
-      },
-      blur: () => {
-        editor.commands.blur();
-      },
       flush: (requestId: unknown) => {
         bridge.controller.flush(Number(requestId));
       },
     }),
-    [bridge, editor]
+    [bridge]
   );
 
   // Links never navigate the WebView. Read-only: open them natively. Editing: tapping places the caret.
@@ -220,7 +201,7 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
   return (
     <div ref={rootRef} className={`de-root de-${layout}`} onClick={onClick}>
       <style>{CSS}</style>
-      {editable && toolbar ? (
+      {editable ? (
         <div className="de-toolbar" role="toolbar" aria-label="Formatting">
           {BUTTONS.map((b) => (
             <button

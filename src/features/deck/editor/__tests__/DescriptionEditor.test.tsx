@@ -50,7 +50,7 @@ function MockBridge(props: DescriptionEditorDomProps) {
       const restore = await onRequestDraft(docKey);
       if (!live || !restore) return;
       text = restore.draft ?? markdown;
-      if (await onReady({ docKey, loadId: restore.loadId, baseline: markdown, markdown: text, loadMs: 1 })) {
+      if (await onReady({ docKey, loadId: restore.loadId, baseline: markdown, markdown: text })) {
         loadId = restore.loadId;
       }
     }
@@ -68,16 +68,15 @@ it.each([false, true])('opens B for editing and Save after a key bump (saved A =
   const host = window.document.createElement('div');
   const root = createRoot(host);
   const ref = createRef<DescriptionEditorRef>();
-  const ready = jest.fn();
   const dirty = jest.fn();
   const open = (docKey: string, markdown: string) => act(async () => {
     root.render(<DescriptionEditor ref={ref} docKey={docKey} markdown={markdown} layout="fullscreen"
-      onReady={ready} onDirtyChange={dirty} />);
+      onDirtyChange={dirty} />);
   });
   const save = () => ref.current!.decideSave();
   try {
     await open('A', 'original');
-    expect(ready).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('span')).toBeNull();
     const next = saved ? 'saved' : 'original';
     if (saved) {
       await edit(next);
@@ -85,7 +84,6 @@ it.each([false, true])('opens B for editing and Save after a key bump (saved A =
     }
     await open('B', next);
     expect(await save()).toEqual({ write: false, reason: 'untouched', markdown: next });
-    expect(ready).toHaveBeenCalledTimes(2);
     expect(host.querySelector('span')).toBeNull();
     if (saved) expect(dirty).toHaveBeenLastCalledWith(false);
     await edit('new edit');

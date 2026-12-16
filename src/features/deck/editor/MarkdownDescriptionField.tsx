@@ -4,20 +4,18 @@
  * people who prefer raw Markdown. A SwiftUI `TextField` that grows vertically; place it in a `Form`
  * section or a `ScrollView`. The text is never normalized, so the dirty baseline is the original.
  */
-import { TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
+import { TextField, useNativeState } from '@expo/ui/swift-ui';
 import { accessibilityLabel, autocorrectionDisabled, font, textInputAutocapitalization } from '@expo/ui/swift-ui/modifiers';
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
 import { decideSave, isDirty, type SaveDecision } from './dirty';
 
 export interface MarkdownDescriptionFieldRef {
-  focus(): void;
-  blur(): void;
   /** Write only when `write` is true; otherwise the original stays byte for byte. */
   decideSave(): SaveDecision;
 }
 
-export interface MarkdownDescriptionFieldProps {
+interface MarkdownDescriptionFieldProps {
   /** The server text (the dirty baseline). */
   markdown: string;
   /** Identity of the document; a new key resets the field to `markdown` (or `draft`). */
@@ -26,7 +24,6 @@ export interface MarkdownDescriptionFieldProps {
   draft?: string | null;
   placeholder?: string;
   autoFocus?: boolean;
-  onChange?: (markdown: string, info: { dirty: boolean }) => void;
   onDirtyChange?: (dirty: boolean) => void;
   ref?: Ref<MarkdownDescriptionFieldRef>;
 }
@@ -57,11 +54,10 @@ export function MarkdownDescriptionField(props: MarkdownDescriptionFieldProps) {
   return <Field key={props.docKey} {...props} />;
 }
 
-function Field({ markdown, draft, placeholder, autoFocus, onChange, onDirtyChange, ref }: MarkdownDescriptionFieldProps) {
+function Field({ markdown, draft, placeholder, autoFocus, onDirtyChange, ref }: MarkdownDescriptionFieldProps) {
   const initial = draft ?? markdown;
   const text = useNativeState(initial);
   const [tracker] = useState(() => createTracker(markdown, initial));
-  const field = useRef<TextFieldRef>(null);
 
   const initialCallback = useRef(onDirtyChange);
   useEffect(() => {
@@ -71,8 +67,6 @@ function Field({ markdown, draft, placeholder, autoFocus, onChange, onDirtyChang
   useImperativeHandle(
     ref,
     () => ({
-      focus: () => void field.current?.focus(),
-      blur: () => void field.current?.blur(),
       decideSave: () => decideSave(markdown, markdown, tracker.text),
     }),
     [markdown, tracker]
@@ -80,7 +74,6 @@ function Field({ markdown, draft, placeholder, autoFocus, onChange, onDirtyChang
 
   return (
     <TextField
-      ref={field}
       testID="markdown-description"
       text={text}
       axis="vertical"
@@ -88,7 +81,6 @@ function Field({ markdown, draft, placeholder, autoFocus, onChange, onDirtyChang
       placeholder={placeholder}
       onTextChange={(value) => {
         const dirtyChanged = tracker.update(value);
-        onChange?.(value, { dirty: tracker.dirty });
         if (dirtyChanged) onDirtyChange?.(tracker.dirty);
       }}
       modifiers={[

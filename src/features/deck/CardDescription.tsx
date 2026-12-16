@@ -95,7 +95,7 @@ function Editing({ document, mode, resume, finish, ref }: {
         <VStack spacing={0}>
           {retry ? <Text modifiers={[secondaryText]}>Editor unavailable. Try saving again.</Text> : null}
           {mode === 'rich' ? (
-            <DescriptionEditor {...document} ref={rich} layout="fullscreen" toolbar="web"
+            <DescriptionEditor {...document} ref={rich} layout="fullscreen"
               placeholder="Description" onDirtyChange={setDirty} />
           ) : (
             <ScrollView modifiers={[padding({ all: 16 })]}>

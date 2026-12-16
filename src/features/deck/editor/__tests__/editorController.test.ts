@@ -37,10 +37,10 @@ const SERVER = '* one\n* two\n';
 
 it('loads a document and reports its own serialization as the baseline', async () => {
   const native = fakeNative();
-  const controller = new EditorController(() => native.actions, () => 812);
+  const controller = new EditorController(() => native.actions);
   const editor = headlessEditor();
   await controller.attach(editor, 'card:1', SERVER);
-  expect(native.ready).toMatchObject([{ docKey: 'card:1', baseline: '- one\n- two\n', markdown: '- one\n- two\n', loadMs: 812 }]);
+  expect(native.ready).toMatchObject([{ docKey: 'card:1', baseline: '- one\n- two\n', markdown: '- one\n- two\n' }]);
   expect(native.changes).toMatchObject([]);
 });
 
@@ -86,7 +86,7 @@ it('restores the draft React Native holds after a (re)load, keeping the server b
   const editor = headlessEditor();
   await controller.attach(editor, 'card:1', SERVER);
   expect(native.ready).toMatchObject([
-    { docKey: 'card:1', baseline: '- one\n- two\n', markdown: '- one\n- two\n- three\n', loadMs: 0 },
+    { docKey: 'card:1', baseline: '- one\n- two\n', markdown: '- one\n- two\n- three\n' },
   ]);
   expect(editor.getMarkdown()).toBe('- one\n- two\n- three');
 });

@@ -5,7 +5,7 @@
 import type { JSONContent } from '@tiptap/core';
 import type { DOMImperativeFactory } from 'expo/dom';
 
-/** Commands for the web toolbar and for `DescriptionEditorRef.run`. */
+/** Commands for the web toolbar. */
 export type ToolbarCommand =
   | 'bold'
   | 'italic'
@@ -39,8 +39,6 @@ export interface DomReadyInfo {
   baseline: string;
   /** What the editor holds now: the baseline, or a restored draft. */
   markdown: string;
-  /** Milliseconds since the WebView page started (rough load time; 0 for later documents). */
-  loadMs: number;
 }
 
 /** Sent by the WebView after user edits (throttled), on blur, and in answer to `flush`. */
@@ -56,9 +54,5 @@ export interface DomChange {
 
 /** The commands the native side can run inside the WebView (fire and forget). */
 export interface DescriptionEditorDomRef extends DOMImperativeFactory {
-  run: (...args: unknown[]) => void;
-  setLink: (...args: unknown[]) => void;
-  focus: (...args: unknown[]) => void;
-  blur: (...args: unknown[]) => void;
   flush: (...args: unknown[]) => void;
 }

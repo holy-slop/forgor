@@ -5,7 +5,7 @@ beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
 
 let sequence = 0;
-const ready = (docKey: string, baseline: string, markdown = baseline) => ({ loadId: 1, docKey, baseline, markdown, loadMs: 0 });
+const ready = (docKey: string, baseline: string, markdown = baseline) => ({ loadId: 1, docKey, baseline, markdown });
 const change = (docKey: string, markdown: string, requestId: number | null = null) => ({ loadId: 1, sequence: ++sequence, docKey, markdown, requestId });
 
 it('is clean until the user changes the loaded document', () => {

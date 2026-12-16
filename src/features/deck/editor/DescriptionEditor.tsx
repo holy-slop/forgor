@@ -17,17 +17,10 @@ import { PlatformColor, StyleSheet, Text, View } from 'react-native';
 import DescriptionEditorDom from './DescriptionEditorDom';
 import { decideSave, type SaveDecision } from './dirty';
 import { openLinkNatively, promptForLink } from './links';
-import { EditorSession, type EditorSnapshot } from './session';
-import type { DescriptionEditorDomRef, DescriptionLayout, DomChange, DomReadyInfo, ToolbarCommand } from './types';
+import { EditorSession } from './session';
+import type { DescriptionEditorDomRef, DescriptionLayout, DomChange, DomReadyInfo } from './types';
 
 export interface DescriptionEditorRef {
-  run(command: ToolbarCommand): void;
-  /** Link the selection to `href`; `''` removes the link. */
-  setLink(href: string): void;
-  focus(): void;
-  blur(): void;
-  /** A live WebView snapshot, or null baseline and Markdown when unconfirmed. */
-  flush(): Promise<EditorSnapshot>;
   /**
    * Flush, then decide what Save should do with the `markdown` prop as the original. Write only
    * when `write` is true; otherwise the original stays byte for byte.
@@ -35,7 +28,7 @@ export interface DescriptionEditorRef {
   decideSave(): Promise<SaveDecision>;
 }
 
-export interface DescriptionEditorProps {
+interface DescriptionEditorProps {
   /** The server text. Only a new `docKey` reloads it; it is never compared with the editor output. */
   markdown: string;
   /** Identity of the document, e.g. `${card.id}:${card.etag}`: a new key loads a new document. */
@@ -48,19 +41,9 @@ export interface DescriptionEditorProps {
   editable?: boolean;
   /** Default `inline`. Changing it remounts the WebView. */
   layout?: DescriptionLayout;
-  /** `web`: the formatting toolbar inside the editor (while editable). Default `web`. */
-  toolbar?: 'web' | 'none';
   placeholder?: string;
-  onReady?: (info: { baseline: string; loadMs: number }) => void;
-  /** The editor's Markdown after user edits (throttled, ~150 ms) and on blur. */
-  onChange?: (markdown: string, info: { dirty: boolean }) => void;
   /** Drives Save enabled / "discard changes?" on back. */
   onDirtyChange?: (dirty: boolean) => void;
-  onFocusChange?: (focused: boolean) => void;
-  /** A link was tapped in read-only mode. Default: `openLinkNatively`. */
-  onOpenLink?: (href: string) => void;
-  /** Ask for a URL (`null` = cancelled, `''` = remove the link). Default: `promptForLink`. */
-  onRequestLink?: (currentHref: string) => Promise<string | null>;
   ref?: Ref<DescriptionEditorRef>;
 }
 
@@ -87,14 +70,8 @@ function DocumentEditor({
   draft,
   editable = true,
   layout = 'inline',
-  toolbar = 'web',
   placeholder,
-  onReady,
-  onChange,
   onDirtyChange,
-  onFocusChange,
-  onOpenLink,
-  onRequestLink,
   ref,
 }: DescriptionEditorProps) {
   const [session] = useState(() => new EditorSession(docKey));
@@ -113,7 +90,6 @@ function DocumentEditor({
     const update = session.ready(info);
     if (!update) return false;
     setReady(true);
-    onReady?.({ baseline: info.baseline, loadMs: info.loadMs });
     if (update.dirtyChanged) onDirtyChange?.(update.snapshot.dirty);
     return true;
   };
@@ -121,7 +97,6 @@ function DocumentEditor({
   const handleChange = async (change: DomChange) => {
     const update = session.change(change);
     if (!update) return;
-    if (update.markdownChanged) onChange?.(change.markdown, { dirty: update.snapshot.dirty });
     if (update.dirtyChanged) onDirtyChange?.(update.snapshot.dirty);
   };
 
@@ -133,28 +108,16 @@ function DocumentEditor({
 
   useImperativeHandle(
     ref,
-    () => {
-      const startFlush = () => {
+    () => ({
+      decideSave: async () => {
         const { id, done } = session.requestFlush();
-        // No live response means an unavailable snapshot, even with a dirty native draft.
+        // Only a live WebView response can confirm the draft for Save.
         dom.current?.flush?.(id);
-        return { id, done };
-      };
-      return {
-        run: (command) => dom.current?.run?.(command),
-        setLink: (href) => dom.current?.setLink?.(href),
-        focus: () => dom.current?.focus?.(),
-        blur: () => dom.current?.blur?.(),
-        flush: () => startFlush().done,
-        decideSave: async () => {
-          const original = markdown;
-          const { id, done } = startFlush();
-          const snapshot = await done;
-          if (!session.confirmed(id, snapshot) || snapshot.docKey !== docKey) return decideSave(original, null, null);
-          return decideSave(original, snapshot.baseline, snapshot.markdown);
-        },
-      };
-    },
+        const snapshot = await done;
+        if (!session.confirmed(id, snapshot) || snapshot.docKey !== docKey) return decideSave(markdown, null, null);
+        return decideSave(markdown, snapshot.baseline, snapshot.markdown);
+      },
+    }),
     [session, markdown, docKey]
   );
 
@@ -166,15 +129,13 @@ function DocumentEditor({
       docKey={docKey}
       editable={editable}
       layout={layout}
-      toolbar={editable && toolbar === 'web'}
       placeholder={placeholder}
       onReady={handleReady}
       onChange={handleChange}
       onRequestDraft={handleRequestDraft}
       onContentHeight={async (h) => setHeight(Math.max(MIN_HEIGHT, h))}
-      onFocusChange={async (focused) => onFocusChange?.(focused)}
-      onOpenLink={async (href) => (onOpenLink ?? openLinkNatively)(href)}
-      onRequestLink={(current) => (onRequestLink ?? promptForLink)(current)}
+      onOpenLink={openLinkNatively}
+      onRequestLink={promptForLink}
       dom={
         inline
           ? { scrollEnabled: false, style: { height }, containerStyle: { width: '100%', height } }

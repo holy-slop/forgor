@@ -76,11 +76,9 @@ export class EditorController {
 
   /**
    * @param actions returns the latest native actions (props change identity on every render).
-   * @param now milliseconds since page start, for `loadMs`.
    */
   constructor(
     private readonly actions: () => NativeActions,
-    private readonly now: () => number = () => 0,
   ) {
     this.changes = createThrottle(() => this.sendChange(null), CHANGE_THROTTLE_MS);
   }
@@ -88,13 +86,13 @@ export class EditorController {
   /** The editor exists: load the current document into it. */
   attach(editor: Editor, docKey: string, markdown: string): Promise<void> {
     this.editor = editor;
-    return this.load(docKey, markdown, this.now());
+    return this.load(docKey, markdown);
   }
 
   /** New props: a different `docKey` loads its `markdown`; the same key changes nothing. */
   update(docKey: string, markdown: string): Promise<void> {
     if (!this.editor || docKey === this.docKey) return Promise.resolve();
-    return this.load(docKey, markdown, 0);
+    return this.load(docKey, markdown);
   }
 
   /** A user transaction changed the document. */
@@ -132,7 +130,7 @@ export class EditorController {
     });
   }
 
-  private async load(docKey: string, markdown: string, loadMs: number) {
+  private async load(docKey: string, markdown: string) {
     const editor = this.editor;
     if (!editor) return;
     const generation = ++this.generation;
@@ -153,7 +151,7 @@ export class EditorController {
       const { draft, loadId } = restore;
       if (draft !== null && draft !== baseline) replaceDocument(editor, restore.document ?? draft);
       const accepted = await this.actions().onReady({
-        docKey, loadId, baseline, markdown: serialize(editor, markdown), loadMs,
+        docKey, loadId, baseline, markdown: serialize(editor, markdown),
       });
       if (!accepted || generation !== this.generation) return;
       this.loadId = loadId;
