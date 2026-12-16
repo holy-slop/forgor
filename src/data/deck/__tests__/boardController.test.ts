@@ -305,3 +305,50 @@ describe('labels', () => {
     expect(server.calls.length).toBe(calls);
   });
 });
+
+it('retains the queued description base through a refresh behind another PUT', async () => {
+  const { ctl, server, a, b } = await setup();
+  server.hold({ method: 'PUT' });
+  ctl.updateCard(b, { title: 'busy' });
+  ctl.updateCard(a, { description: 'mine' });
+  server.tamper(a, { description: 'remote' });
+  await ctl.refresh();
+  expect(ctl.card(a)?.description).toBe('mine');
+  server.release();
+  await ctl.flush();
+  expect(server.card(a)?.description).toBe('mine');
+  expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
+});
+
+it('ignores a refresh that finishes after a newer refresh', async () => {
+  const { ctl, deck, server, boardId, a } = await setup();
+  const old = await deck.listStacks(boardId);
+  let release!: () => void;
+  jest.spyOn(deck, 'listStacks').mockImplementationOnce(() => new Promise(resolve => {
+    release = () => resolve(old);
+  }));
+  const first = ctl.refresh();
+  server.tamper(a, { title: 'new' });
+  await ctl.refresh();
+  release();
+  await first;
+  expect(ctl.card(a)?.title).toBe('new');
+});
+
+it('discards four reads crossing commits and fetches cleanly after drain', async () => {
+  const { ctl, deck, a } = await setup();
+  const read = deck.listStacks.bind(deck);
+  let count = 0;
+  jest.spyOn(deck, 'listStacks').mockImplementation(async id => {
+    const stale = await read(id);
+    if (++count <= 4) {
+      ctl.updateCard(a, { title: String(count) });
+      await ctl.flush();
+    }
+    return stale;
+  });
+  await ctl.refresh();
+  await ctl.flush();
+  expect(ctl.card(a)?.title).toBe('4');
+  expect(count).toBe(5);
+});

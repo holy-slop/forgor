@@ -53,11 +53,14 @@ interface BoardState {
 type Commit = (state: BoardState) => BoardState;
 
 interface Op {
+  writesCard?: number;
+  renumbersStack?: number;
+  base?: DeckCard;
   /** For the failure notice, e.g. `save "Title"`. */
   what: string;
   apply: (state: BoardState) => BoardState;
   /** Sends the write; resolves with how to fold the server's answer into the confirmed state. */
-  run: () => Promise<Commit>;
+  run: (base?: DeckCard) => Promise<Commit>;
 }
 
 /** The op refers to an item whose creation failed: drop it without a notice. */
@@ -150,6 +153,7 @@ export class DeckBoardController {
   private needsRefresh = false;
   /** Successful writes so far: a refresh that overlapped one is repeated. */
   private commits = 0;
+  private generation = 0;
   private readonly idMap = new Map<number, number>();
   private nextTemp = -1;
   private readonly now: () => Date;
@@ -210,6 +214,7 @@ export class DeckBoardController {
 
   /** Fetches the board's stacks, cards and labels (pull to refresh). Pending writes stay on top. */
   async refresh(): Promise<void> {
+    const generation = ++this.generation;
     this.publish({ loading: true });
     for (let attempt = 0; ; attempt++) {
       const commits = this.commits;
@@ -218,11 +223,18 @@ export class DeckBoardController {
       try {
         [boards, stacks] = await Promise.all([this.api.listBoards(), this.api.listStacks(this.boardId)]);
       } catch (err) {
+        if (generation !== this.generation) return;
         this.publish({ loading: false, error: errorMessage(err) });
         throw err;
       }
       // A write finished meanwhile: this answer may predate it, so ask again.
-      if (this.commits !== commits && attempt < 3) continue;
+      if (generation !== this.generation) return;
+      if (this.commits !== commits) {
+        if (attempt < 3) continue;
+        this.needsRefresh = true;
+        this.kick();
+        return;
+      }
       const board = boards.find((b) => b.id === this.boardId);
       this.confirmed = { board: board ?? this.confirmed.board, stacks: sortStacks(stacks) };
       this.publish({
@@ -262,9 +274,21 @@ export class DeckBoardController {
       if (op) {
         let notice: string | undefined;
         try {
-          const commit = await op.run();
+          const commit = await op.run(op.base);
           this.confirmed = commit(this.confirmed);
           this.commits++;
+          // Only local writes to this card (including destination renumbering)
+          // can advance a queued edit. A general refresh cannot.
+          for (const pending of this.queue) {
+            if (!pending.base) continue;
+            const id = this.resolveId(pending.base.id);
+            const saved = findCard(this.confirmed, id);
+            if (!saved) continue;
+            if ((op.writesCard !== undefined && this.resolveId(op.writesCard) === id) ||
+                (op.renumbersStack !== undefined && this.resolveId(op.renumbersStack) === saved.stackId)) {
+              pending.base = saved;
+            }
+          }
         } catch (err) {
           if (!(err instanceof SkipOp)) {
             notice = `Couldn't ${op.what}. ${errorMessage(err)}`;
@@ -299,11 +323,6 @@ export class DeckBoardController {
     return { boardId: this.boardId, stackId: card.stackId, cardId: id };
   }
 
-  private version(cardId: number) {
-    const card = findCard(this.confirmed, cardId);
-    return card && { lastModified: card.lastModified, etag: card.etag };
-  }
-
   private changedElsewhere(title: string) {
     this.publish({ notice: `"${title}" was changed elsewhere too. Your change was saved on top of the latest version.` });
   }
@@ -315,6 +334,7 @@ export class DeckBoardController {
     const temp = this.nextTemp--;
     const extra = withoutUndefined(fields);
     this.enqueue({
+      writesCard: temp,
       what: `add "${title}"`,
       apply: (s) => {
         const sid = this.resolveId(stackId);
@@ -344,11 +364,12 @@ export class DeckBoardController {
     const edit = withoutUndefined(patch);
     if (!card || Object.keys(edit).length === 0) return;
     this.enqueue({
+      writesCard: cardId, base: card,
       what: `save "${edit.title ?? card.title}"`,
       apply: (s) => withCard(s, this.resolveId(cardId), (c) => ({ ...c, ...edit })),
-      run: async () => {
+      run: async (base) => {
         const ref = this.ref(cardId);
-        const { changedOnServer, ...saved } = await this.api.updateCard(ref, edit, this.version(ref.cardId));
+        const { changedOnServer, ...saved } = await this.api.updateCard(ref, edit, base);
         if (changedOnServer) this.changedElsewhere(saved.title);
         return (s) => placeCard(s, saved);
       },
@@ -360,11 +381,12 @@ export class DeckBoardController {
     if (!card) return;
     const at = this.now().toISOString();
     this.enqueue({
+      writesCard: cardId, base: card,
       what: `${done ? 'complete' : 'reopen'} "${card.title}"`,
       apply: (s) => withCard(s, this.resolveId(cardId), (c) => ({ ...c, done: done ? (c.done ?? at) : null })),
-      run: async () => {
+      run: async (base) => {
         const ref = this.ref(cardId);
-        const { changedOnServer, ...saved } = await this.api.setDone(ref, done, this.version(ref.cardId));
+        const { changedOnServer, ...saved } = await this.api.setDone(ref, done, base);
         if (changedOnServer) this.changedElsewhere(saved.title);
         return (s) => placeCard(s, saved);
       },
@@ -406,6 +428,7 @@ export class DeckBoardController {
     const card = this.card(cardId);
     if (!card) return;
     this.enqueue({
+      renumbersStack: stackId,
       what: `move "${card.title}"`,
       apply: (s) => moveCardState(s, this.resolveId(cardId), this.resolveId(stackId), index),
       run: async () => {
@@ -543,6 +566,7 @@ export class DeckBoardController {
 
   private enqueueLabel(card: DeckCard, cardId: number, labelId: number, assign: boolean) {
     this.enqueue({
+      writesCard: cardId,
       what: `change the labels of "${card.title}"`,
       apply: (s) => {
         const lid = this.resolveId(labelId);
