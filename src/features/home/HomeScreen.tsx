@@ -1,12 +1,12 @@
 import {
-  BottomSheet, Button, HStack, Image, List, Menu, ScrollView, Section, Spacer, SwipeActions,
+  BottomSheet, Button, Divider, HStack, Image, List, Menu, ScrollView, Section, Spacer, SwipeActions,
   Text, Toolbar, ToolbarItem, VStack, ZStack, useNativeState,
 } from '@expo/ui/swift-ui';
 import {
   accessibilityElement, accessibilityHint, accessibilityLabel, accessibilityRemoveTraits, accessibilityValue,
   background, buttonStyle, disabled, environment,
   font, foregroundStyle, frame, hidden, lineLimit, minimumScaleFactor, listRowBackground, listRowInsets, moveDisabled, navigationTitle,
-  padding, refreshable, searchable, shapes, textInputAutocapitalization,
+  listRowSeparator, listRowSeparatorTint, padding, refreshable, searchable, shapes, textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
 import { SmartEditor } from '../smart/SmartEditor';
 import { SearchResults, useResultDelete } from '../smart/Results';
@@ -47,7 +47,12 @@ function Tiles({ counts, navigate }: {
   navigate: (value: string) => void;
 }) {
   return (
-    <VStack spacing={10} modifiers={[...rowChrome(0), listRowInsets({}), listRowBackground('clear')]}>
+    // No side insets: the grid's outer edges line up with the sections' edges. (`listRowInsets({})`
+    // is a no-op, so the rowChrome 16 pt sides used to apply.)
+    <VStack spacing={10} modifiers={[
+      listRowSeparator('hidden'), listRowSeparatorTint('clear'),
+      listRowInsets({ top: 0, leading: 0, bottom: 0, trailing: 0 }), listRowBackground('clear'),
+    ]}>
       {[0, 2].map(start => (
         <HStack spacing={10} key={start}>
           {tiles.slice(start, start + 2).map(([key, title, icon, color]) => (
@@ -91,7 +96,7 @@ function Row({ title, icon, color, count, id, action, indent, expanded, edit: op
       ...rowChrome(0), buttonStyle('plain'), rowHitShape(), disabled(!!inactive), moveDisabled(!!inactive),
       accessibilityElement('combine'), accessibilityLabel((opensEditor ? '' : hint) + title),
       ...(opensEditor ? [accessibilityHint('Edit ' + title)] : []),
-      accessibilityValue(count === undefined ? '' : String(count)),
+      accessibilityValue(count === undefined || editing ? '' : String(count)),
     ]}>
       <HStack spacing={constrainTitle ? 8 : 12} modifiers={[
         padding({ top: 10, bottom: 10, leading: indent ? 26 : 0 }), frame({ maxWidth: Infinity, alignment: 'leading' }),
@@ -102,10 +107,17 @@ function Row({ title, icon, color, count, id, action, indent, expanded, edit: op
           lineLimit(1), minimumScaleFactor(0.5), frame({ maxWidth: Infinity, alignment: 'leading' }),
         ] : []}>{title}</Text>
         {!constrainTitle ? <Spacer /> : null}
-        {count !== undefined ? <Text modifiers={[secondaryText]}>{String(count)}</Text> : null}
-        <Image systemName={opensEditor ? 'info.circle' : expanded ? 'chevron.down' : 'chevron.right'}
-          size={fixedIcon ? (opensEditor ? 18 : 13) : undefined}
-          modifiers={fixedIcon ? [secondaryText] : [secondaryText, font({ textStyle: opensEditor ? 'body' : 'footnote' })]} />
+        {count !== undefined && !editing ? <Text modifiers={[secondaryText]}>{String(count)}</Text> : null}
+        {opensEditor ? (
+          <Button testID={'settings-' + id} onPress={action}
+            modifiers={[buttonStyle('plain'), disabled(!!inactive), accessibilityLabel(title + ' Settings')]}>
+            <Image systemName="gearshape" size={fixedIcon ? 18 : undefined}
+              modifiers={fixedIcon ? [secondaryText] : [secondaryText, font({ textStyle: 'body' })]} />
+          </Button>
+        ) : (
+          <Image systemName={expanded ? 'chevron.down' : 'chevron.right'} size={fixedIcon ? 13 : undefined}
+            modifiers={fixedIcon ? [secondaryText] : [secondaryText, font({ textStyle: 'footnote' })]} />
+        )}
       </HStack>
     </Button>
   );
@@ -154,139 +166,147 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
   return (
     <Toolbar modifiers={[navigationTitle('Lists')]}>
       <Toolbar.Content>
-        <ToolbarItem placement="topBarLeading">
-          <Button label={editing ? 'Done' : 'Edit'} testID="home-edit" onPress={() => setEditing(!editing)}
-            modifiers={[accessibilityLabel(editing ? 'Done' : 'Edit lists and boards'), disabled(blocked && !editing)]} />
-        </ToolbarItem>
         <ToolbarItem placement="topBarTrailing">
-          <Menu label="Add" systemImage="plus" testID="home-add" modifiers={[accessibilityLabel('Add'), disabled(blocked)]}>
-            {(['List', 'Group', 'Board'] as const).map(kind => (
-              <Button key={kind} label={'New ' + kind} testID={'new-' + kind.toLowerCase()}
-                modifiers={[accessibilityLabel('New ' + kind)]} onPress={() => open({ kind })} />
-            ))}
-            <Button label="New Smart List" testID="new-smart" modifiers={[accessibilityLabel('New Smart List')]}
-              onPress={() => setCreating(true)} />
-          </Menu>
+          {editing ? (
+            <Button label="Done" testID="home-edit-done" onPress={() => setEditing(false)}
+              modifiers={[accessibilityLabel('Done')]} />
+          ) : (
+            <Menu label="More" systemImage="ellipsis" testID="home-menu" modifiers={[accessibilityLabel('More'), disabled(blocked)]}>
+              {(['List', 'Group', 'Board'] as const).map(kind => (
+                <Button key={kind} label={'New ' + kind} testID={'new-' + kind.toLowerCase()}
+                  modifiers={[accessibilityLabel('New ' + kind)]} onPress={() => open({ kind })} />
+              ))}
+              <Button label="New Smart List" testID="new-smart" modifiers={[accessibilityLabel('New Smart List')]}
+                onPress={() => setCreating(true)} />
+              <Divider />
+              <Button label="Edit" testID="home-edit-start" onPress={() => setEditing(true)}
+                modifiers={[accessibilityLabel('Edit lists and boards')]} />
+            </Menu>
+          )}
         </ToolbarItem>
       </Toolbar.Content>
-      <BottomSheet isPresented={!!editor || creating} onIsPresentedChange={shown => { if (!shown) { setEditor(undefined); setCreating(false); } }}
-        anchor={
-          <ConfirmDelete kind={deletion?.kind ?? 'List'} visible={!!deletion}
-            setVisible={shown => { if (!shown) setDeletion(undefined); }}
-            confirm={() => { if (deletion) void remove(deletion); setDeletion(undefined); }}>
-            {!loaded ? <LoadingState /> : <List modifiers={[
-              refreshable(retry), font({ textStyle: 'body' }), environment('editMode', editing && !query.trim() ? 'active' : 'inactive'),
-              textInputAutocapitalization('never'),
-              searchable(search, { placement: 'navigationBarDrawer', prompt: 'Search', onChange: setQuery }),
-            ]}>
-              {snapshot.offline ? <OfflineBanner onRetry={retry} /> : null}
-              {message && message !== dismissed ? (
-                <ErrorBanner message={message} onRetry={retry} onDismiss={() => { setDismissed(message); setError(''); }} />
-              ) : null}
-              {snapshot.blockedLists.map(({ url, name, pending }) => (
-                <VStack key={url}>
-                  <Text>{`‘${name}’ was removed or is read-only on the server — ${pending} change${pending === 1 ? '' : 's'} can't be saved.`}</Text>
-                  <Button label="Discard" role="destructive" testID={'blocked-discard-' + url}
-                    modifiers={[buttonStyle('borderless')]} onPress={() => services.store.discardBlocked(url)} />
-                  {services.store.keptTitles(url).length ? (
-                    <Button label="Show Unsaved Titles" testID={'blocked-show-' + url}
-                      modifiers={[buttonStyle('borderless')]} onPress={() => setKept({ url, name })} />
+      {/* Exactly one view beside Toolbar.Content: @expo/ui's ToolbarView adds every item to each
+          such view, so a second one (KeptSheet's BottomSheet) showed "Edit Edit" and "+ +". */}
+      <ZStack>
+        <BottomSheet isPresented={!!editor || creating} onIsPresentedChange={shown => { if (!shown) { setEditor(undefined); setCreating(false); } }}
+          anchor={
+            <ConfirmDelete kind={deletion?.kind ?? 'List'} visible={!!deletion}
+              setVisible={shown => { if (!shown) setDeletion(undefined); }}
+              confirm={() => { if (deletion) void remove(deletion); setDeletion(undefined); }}>
+              {!loaded ? <LoadingState /> : <List modifiers={[
+                refreshable(retry), font({ textStyle: 'body' }), environment('editMode', editing && !query.trim() ? 'active' : 'inactive'),
+                textInputAutocapitalization('never'),
+                searchable(search, { placement: 'navigationBarDrawer', prompt: 'Search', onChange: setQuery }),
+              ]}>
+                {snapshot.offline ? <OfflineBanner onRetry={retry} /> : null}
+                {message && message !== dismissed ? (
+                  <ErrorBanner message={message} onRetry={retry} onDismiss={() => { setDismissed(message); setError(''); }} />
+                ) : null}
+                {snapshot.blockedLists.map(({ url, name, pending }) => (
+                  <VStack key={url}>
+                    <Text>{`‘${name}’ was removed or is read-only on the server — ${pending} change${pending === 1 ? '' : 's'} can't be saved.`}</Text>
+                    <Button label="Discard" role="destructive" testID={'blocked-discard-' + url}
+                      modifiers={[buttonStyle('borderless')]} onPress={() => services.store.discardBlocked(url)} />
+                    {services.store.keptTitles(url).length ? (
+                      <Button label="Show Unsaved Titles" testID={'blocked-show-' + url}
+                        modifiers={[buttonStyle('borderless')]} onPress={() => setKept({ url, name })} />
+                    ) : null}
+                  </VStack>
+                ))}
+                {/* FX6 I4: every list with refused writes, persistent until resolved in the list. */}
+                {snapshot.refusedLists.map(({ url, name, message: refusal }, i) => (
+                  <ErrorBanner key={url} testID={'refused-list-' + i} message={refusal} onRetry={retry}
+                    action={{ label: 'Open', accessibilityLabel: 'Open ' + name, onPress: () => navigate('tasks:' + url) }} />
+                ))}
+                {snapshot.notice ? (
+                  <ErrorBanner testID="move-notice" message={snapshot.notice} onRetry={retry}
+                    onDismiss={() => services.store.clearNotice()} />
+                ) : null}
+                {query.trim() ? <SearchResults remove={resultDelete.remove} key={query} query={query} services={services} details={setDetails} /> : <>
+                <Tiles counts={home.counts} navigate={navigate} />
+                <Section header={<Heading>My Lists</Heading>}>
+                  {loaded && !message && !rows.length && !home.smart.length ? (
+                    <EmptyState title="No lists" symbol="list.bullet" message="Use the ••• menu to create your first list." />
                   ) : null}
-                </VStack>
-              ))}
-              {/* FX6 I4: every list with refused writes, persistent until resolved in the list. */}
-              {snapshot.refusedLists.map(({ url, name, message: refusal }, i) => (
-                <ErrorBanner key={url} testID={'refused-list-' + i} message={refusal} onRetry={retry}
-                  action={{ label: 'Open', accessibilityLabel: 'Open ' + name, onPress: () => navigate('tasks:' + url) }} />
-              ))}
-              {snapshot.notice ? (
-                <ErrorBanner testID="move-notice" message={snapshot.notice} onRetry={retry}
-                  onDismiss={() => services.store.clearNotice()} />
-              ) : null}
-              {query.trim() ? <SearchResults remove={resultDelete.remove} key={query} query={query} services={services} details={setDetails} /> : <>
-              <Tiles counts={home.counts} navigate={navigate} />
-              <Section header={<Heading>My Lists</Heading>}>
-                {loaded && !message && !rows.length && !home.smart.length ? (
-                  <EmptyState title="No lists" symbol="list.bullet" message="Use Add to create your first list." />
-                ) : null}
-                <List.ForEach data={visible} keyExtractor={row => row.key} recycling={false}
-                  onMove={editing && !blocked ? move : undefined}>
-                  {({ item: row, index: i }) => {
-                    const group = row.kind === 'group' ? row.group : undefined;
-                    const list = row.kind === 'list' ? row.list : undefined;
-                    const target: Editor = group ? { kind: 'Group', item: group } : { kind: 'List', item: list };
-                    const expanded = group ? !collapsed.includes(group.id) : undefined;
-                    const title = row.kind === 'group' ? row.group.name : row.list.displayName;
-                    const id = (group ? 'group-' : 'list-') + i;
-                    const content = (
-                      <Row {...rowLayout} key={row.key} id={id} title={title} count={row.count} edit={editing}
-                        icon={group ? 'folder.fill' : list?.icon || 'list.bullet'} color={list?.color}
-                        expanded={expanded} indent={row.kind === 'list' && !!row.parent}
-                        inactive={editing && (blocked || list?.readOnly)}
-                        action={() => {
-                          if (editing) open(target);
-                          else if (group) setCollapsed(expanded ? [...collapsed, group.id] : collapsed.filter(v => v !== group.id));
-                          else if (list) navigate('tasks:' + list.url);
-                        }} />
-                    );
-                    if (!editing || list?.readOnly) return content;
-                    return (
-                      <SwipeActions key={row.key} modifiers={rowChrome(10)}>
-                        {content}
-                        <SwipeActions.Actions allowsFullSwipe={false}>
-                          <Button role="destructive" label="Delete" testID={'delete-' + id}
-                            modifiers={[disabled(blocked), accessibilityLabel('Delete ' + title)]} onPress={() => setDeletion(target)} />
-                        </SwipeActions.Actions>
-                      </SwipeActions>
-                    );
-                  }}
-                </List.ForEach>
-                {home.smart.map((s, i) => (
-                  <Row {...rowLayout} key={s.id} id={'custom-' + i} title={s.name} icon={s.icon} color={s.color} count={s.count}
-                    action={() => navigate('custom:' + s.id)} />
-                ))}
-              </Section>
-              <Section header={<Heading>My Decks</Heading>}>
-                {loaded && !message && !boards.length ? (
-                  <EmptyState title="No boards" symbol="rectangle.stack" message="Use Add to create a board." />
-                ) : null}
-                {boards.map(b => (
-                  <Row {...rowLayout} key={b.id} id={'deck-' + b.id} title={b.title} icon="rectangle.stack.fill" color={b.color ? '#' + b.color.replace(/^#/, '') : undefined}
-                    edit={editing} inactive={editing && blocked}
-                    action={() => editing ? open({ kind: 'Board', item: b }) : navigate('deck:' + b.id)} />
-                ))}
-              </Section>
-              {home.tags.length ? (
-                <Section header={<Heading>Tags</Heading>}>
-                  <ScrollView axes="horizontal" modifiers={rowChrome(10)}>
-                    <HStack>
-                      {home.tags.map(({ tag, count }, i) => (
-                        <Button key={tag} testID={'tag-' + i} label={`#${tag}  ${count}`} onPress={() => navigate('tag:' + tag)}
-                          modifiers={[buttonStyle('bordered'), accessibilityLabel('#' + tag), accessibilityValue(String(count))]} />
-                      ))}
-                    </HStack>
-                  </ScrollView>
+                  <List.ForEach data={visible} keyExtractor={row => row.key} recycling={false}
+                    onMove={editing && !blocked ? move : undefined}>
+                    {({ item: row, index: i }) => {
+                      const group = row.kind === 'group' ? row.group : undefined;
+                      const list = row.kind === 'list' ? row.list : undefined;
+                      const target: Editor = group ? { kind: 'Group', item: group } : { kind: 'List', item: list };
+                      const expanded = group ? !collapsed.includes(group.id) : undefined;
+                      const title = row.kind === 'group' ? row.group.name : row.list.displayName;
+                      const id = (group ? 'group-' : 'list-') + i;
+                      const content = (
+                        <Row {...rowLayout} key={row.key} id={id} title={title} count={row.count} edit={editing}
+                          icon={group ? 'folder.fill' : list?.icon || 'list.bullet'} color={list?.color}
+                          expanded={expanded} indent={row.kind === 'list' && !!row.parent}
+                          inactive={editing && (blocked || list?.readOnly)}
+                          action={() => {
+                            if (editing) open(target);
+                            else if (group) setCollapsed(expanded ? [...collapsed, group.id] : collapsed.filter(v => v !== group.id));
+                            else if (list) navigate('tasks:' + list.url);
+                          }} />
+                      );
+                      if (!editing || list?.readOnly) return content;
+                      return (
+                        <SwipeActions key={row.key} modifiers={rowChrome(10)}>
+                          {content}
+                          <SwipeActions.Actions allowsFullSwipe={false}>
+                            <Button role="destructive" label="Delete" testID={'delete-' + id}
+                              modifiers={[disabled(blocked), accessibilityLabel('Delete ' + title)]} onPress={() => setDeletion(target)} />
+                          </SwipeActions.Actions>
+                        </SwipeActions>
+                      );
+                    }}
+                  </List.ForEach>
+                  {home.smart.map((s, i) => (
+                    <Row {...rowLayout} key={s.id} id={'custom-' + i} title={s.name} icon={s.icon} color={s.color} count={s.count}
+                      action={() => navigate('custom:' + s.id)} />
+                  ))}
                 </Section>
-              ) : null}
-              <Section>
-                <Button label={signOutLabel} role="destructive" onPress={onSignOut} testID="sign-out"
-                  modifiers={[...rowChrome(10), accessibilityLabel(signOutLabel)]} />
-              </Section>
-              </>}
-            </List>}
-          </ConfirmDelete>
-        }>
-        {creating ? <SmartEditor services={services} close={() => setCreating(false)}
-          saved={() => { setCreating(false); void refresh(); }} /> : editor ? (
-          <HomeEditor editor={editor} lists={calendars} blocked={blocked}
-            retryCleanup={!busy && editor.kind === 'List' && !!pendingUrl && editor.item?.url === pendingUrl} error={error}
-            close={() => setEditor(undefined)} save={draft => void save(editor, draft).then(finish)}
-            remove={() => void remove(editor).then(finish)} />
-        ) : null}
-      </BottomSheet>
-      {resultDelete.alert}
-      <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} onUnavailable={setError} />
-      <KeptSheet store={services.store} target={kept} onClose={closeKept} />
+                <Section header={<Heading>My Decks</Heading>}>
+                  {loaded && !message && !boards.length ? (
+                    <EmptyState title="No boards" symbol="rectangle.stack" message="Use the ••• menu to create a board." />
+                  ) : null}
+                  {boards.map(b => (
+                    <Row {...rowLayout} key={b.id} id={'deck-' + b.id} title={b.title} icon="rectangle.stack.fill" color={b.color ? '#' + b.color.replace(/^#/, '') : undefined}
+                      edit={editing} inactive={editing && blocked}
+                      action={() => editing ? open({ kind: 'Board', item: b }) : navigate('deck:' + b.id)} />
+                  ))}
+                </Section>
+                {home.tags.length ? (
+                  <Section header={<Heading>Tags</Heading>}>
+                    <ScrollView axes="horizontal" modifiers={rowChrome(10)}>
+                      <HStack>
+                        {home.tags.map(({ tag, count }, i) => (
+                          <Button key={tag} testID={'tag-' + i} label={`#${tag}  ${count}`} onPress={() => navigate('tag:' + tag)}
+                            modifiers={[buttonStyle('bordered'), accessibilityLabel('#' + tag), accessibilityValue(String(count))]} />
+                        ))}
+                      </HStack>
+                    </ScrollView>
+                  </Section>
+                ) : null}
+                <Section>
+                  <Button label={signOutLabel} role="destructive" onPress={onSignOut} testID="sign-out"
+                    modifiers={[...rowChrome(10), accessibilityLabel(signOutLabel)]} />
+                </Section>
+                </>}
+              </List>}
+            </ConfirmDelete>
+          }>
+          {creating ? <SmartEditor services={services} close={() => setCreating(false)}
+            saved={() => { setCreating(false); void refresh(); }} /> : editor ? (
+            <HomeEditor editor={editor} lists={calendars} blocked={blocked}
+              retryCleanup={!busy && editor.kind === 'List' && !!pendingUrl && editor.item?.url === pendingUrl} error={error}
+              close={() => setEditor(undefined)} save={draft => void save(editor, draft).then(finish)}
+              remove={() => void remove(editor).then(finish)} />
+          ) : null}
+        </BottomSheet>
+        {resultDelete.alert}
+        <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} onUnavailable={setError} />
+        <KeptSheet store={services.store} target={kept} onClose={closeKept} />
+      </ZStack>
     </Toolbar>
   );
 }

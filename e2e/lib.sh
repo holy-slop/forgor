@@ -49,13 +49,13 @@ ensure_home() {
     if [[ -n "${E2E_OPEN_URL:-}" ]]; then ad open "$APP_ID" --platform ios --no-snapshot
     else ad open "$APP_ID" --platform ios --relaunch --no-snapshot; fi
   fi
-  ad wait 'id="try-demo" || id="home-add" || label="Lists" || id="details-cancel" || id="editor-cancel" || label="Close"' 60000 > /dev/null || fail "app did not show login or Home"
-  if ad is visible 'id="try-demo"' > /dev/null 2>&1; then tap_until 'id="try-demo"' 'id="home-add"'; fi
+  ad wait 'id="try-demo" || id="home-menu" || id="home-edit-done" || label="Lists" || id="details-cancel" || id="editor-cancel" || label="Close"' 60000 > /dev/null || fail "app did not show login or Home"
+  if ad is visible 'id="try-demo"' > /dev/null 2>&1; then tap_until 'id="try-demo"' 'id="home-menu"'; fi
   for _ in 1 2 3 4 5 6; do
     ad press 'label="Dismiss"' > /dev/null 2>&1 || true # a dev-only LogBox error screen, if any
-    if ad is visible 'id="home-add"' > /dev/null 2>&1; then
-      # leave Home's Edit mode (a failed flow may have left it on)
-      if ad is visible 'id="home-edit" label="Done"' > /dev/null 2>&1; then ad press 'id="home-edit"' > /dev/null 2>&1 || true; fi
+    # leave Home's Edit mode (a failed flow may have left it on): Done replaces the ••• menu
+    if ad is visible 'id="home-edit-done"' > /dev/null 2>&1; then ad press 'id="home-edit-done"' > /dev/null 2>&1 || true; fi
+    if ad is visible 'id="home-menu"' > /dev/null 2>&1; then
       ad scroll top > /dev/null 2>&1 || true # tiles and boards are at the top
       return 0
     fi
@@ -93,15 +93,18 @@ reveal() {
 # A fresh empty list keeps new rows at the top of the screen, away from the + bubble that covers
 # the info button of low rows (U3 finding), and keeps flows independent of earlier runs.
 new_list() {
-  menu_item 'id="home-add" || label="Add"' 'id="new-list" || label="New List"'
+  menu_item 'id="home-menu"' 'id="new-list" || label="New List"'
   visible 'id="editor-name"'
   press 'id="editor-name"'
   ad type "$1"
   press 'id="editor-save"'
   reveal "label=\"$1\""
 }
+# Home's Edit mode: Edit is the last item of the ••• menu; Done replaces the menu while editing.
+home_edit() { menu_item 'id="home-menu"' 'id="home-edit-start"'; visible 'id="home-edit-done"'; }
+home_done() { press 'id="home-edit-done"'; visible 'id="home-menu"'; }
 delete_list() {
-  press 'id="home-edit"'
+  home_edit
   reveal "role=text label=\"$1\""
   press "role=text label=\"$1\""
   ad scroll down 0.6 --until 'id="editor-delete"' --max-passes 5 > /dev/null || fail "no Delete button in the editor"
@@ -110,7 +113,7 @@ delete_list() {
     ad wait 'role=group label="Delete List?"' 3000 > /dev/null 2>&1 && break
   done
   alert_confirm "Delete List?"
-  press 'id="home-edit"'
+  home_done
   absent "label=\"$1\""
 }
 

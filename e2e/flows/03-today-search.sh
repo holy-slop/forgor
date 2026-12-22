@@ -15,11 +15,11 @@ back
 visible 'id="tile-today"'
 
 step "Today shows it"
-tap_until 'id="tile-today"' 'label="More"'
+tap_until 'id="tile-today"' 'id="more-menu"'
 reveal 'label="Complete “e2e dated '"$RUN"'”"'
 shot 1-today
 back
-visible 'id="home-add"'
+visible 'id="home-menu"'
 
 step "Search finds it"
 press 'role=search-field || label="Search"'
@@ -27,6 +27,6 @@ ad type "e2e dated $RUN"
 visible 'label="Complete “e2e dated '"$RUN"'”"'
 shot 2-search
 press 'role=button label="Close"'
-visible 'id="home-add"'
+visible 'id="home-menu"'
 delete_list "e2e today $RUN"
 printf '\nPASS: %s\n' "$FLOW"

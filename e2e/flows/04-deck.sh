@@ -52,5 +52,5 @@ step "Back"
 back
 visible 'id="view-switch"'
 back
-visible 'id="home-add"'
+visible 'id="home-menu"'
 printf '\nPASS: %s\n' "$FLOW"

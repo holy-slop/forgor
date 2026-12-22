@@ -34,6 +34,6 @@ press 'label="Complete “e2e repeat '"$RUN"'”"'
 sleep 3
 visible 'label="Complete “e2e repeat '"$RUN"'”"'
 back
-visible 'id="home-add"'
+visible 'id="home-menu"'
 delete_list "e2e tasks $RUN"
 printf '\nPASS: %s\n' "$FLOW"

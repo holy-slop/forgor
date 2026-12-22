@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { accessibilityAddTraits, accessibilityHint, accessibilityLabel, contentShape, frame, lineLimit, minimumScaleFactor, shapes } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityAddTraits, accessibilityHint, accessibilityLabel, contentShape, frame, lineLimit, listRowInsets, minimumScaleFactor, shapes } from '@expo/ui/swift-ui/modifiers';
 import { HomeScreen } from '../HomeScreen';
 
 let mockFontScale = 1;
@@ -11,7 +11,12 @@ jest.mock('@expo/ui/swift-ui', () => {
   return new Proxy({
     useNativeState: String,
     BottomSheet: ({ anchor, children }: any) => <>{anchor}{children}</>,
-    Toolbar: Object.assign(wrapper, { Content: 'Content' }),
+    // SwiftUI's ToolbarView puts each item on every non-slot child, so record how many there are.
+    Toolbar: Object.assign(({ children }: any) => {
+      const Host = 'ToolbarHost' as any;
+      const views = jest.requireActual('react').Children.toArray(children).filter((c: any) => c.type !== 'Content');
+      return <Host views={views.length}>{children}</Host>;
+    }, { Content: 'Content' }),
     Alert: Object.assign(wrapper, { Trigger: 'Trigger', Message: 'Message', Actions: 'Actions' }),
     SwipeActions: Object.assign(wrapper, { Actions: 'Actions' }),
     List: Object.assign(wrapper, { ForEach: ({ data, children }: any) => children({ item: data[0], index: 0 }) }),
@@ -66,7 +71,7 @@ test('one full-width Home button navigates or edits according to mode', async ()
   expect(row().modifiers).toContainEqual(contentShape(shapes.rectangle()));
   await act(async () => row().onPress());
   expect(navigate).toHaveBeenCalledWith('tasks:a');
-  await act(async () => get('home-edit').onPress());
+  await act(async () => get('home-edit-start').onPress());
   expect(row().modifiers).toContainEqual(accessibilityLabel('Work'));
   expect(row().modifiers).toContainEqual(accessibilityHint('Edit Work'));
   await act(async () => row().onPress());
@@ -137,15 +142,80 @@ test.each([1, 1.353, 1.786, 2.643])('Home edit layout at font scale %s', async s
     }
   };
   checkLayout(false);
-  await act(async () => get('home-edit').onPress());
+  await act(async () => get('home-edit-start').onPress());
   checkLayout(scale >= 1.786);
-  const info = get('list-0').children.props.children.at(-1).props;
-  expect(info.systemName).toBe('info.circle');
+  const info = get('settings-list-0').children.props;
+  expect(info.systemName).toBe('gearshape');
   if (scale <= 1.353) expect(info.size).toBe(18);
   const custom = get('custom-0');
   expect(custom.children.props.children.at(-1).props.systemName).toBe('chevron.right');
   expect(custom.modifiers).not.toContainEqual(accessibilityHint('Edit LongCustomSmartListName'));
   await act(async () => custom.onPress());
   expect(navigate).toHaveBeenCalledWith('custom:s');
+  await act(async () => root.unmount());
+});
+
+function renderHome() {
+  const root = createRoot();
+  const all = (id: string) => root.container.queryAll(i => i.props.testID === id);
+  const get = (id: string) => all(id)[0].props;
+  const render = () => act(async () => root.render(<HomeScreen services={{} as any} boards={[]} setBoards={jest.fn()}
+    navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} />));
+  return { root, all, get, render };
+}
+
+test('Home toolbar has one menu with every create action and Edit', async () => {
+  const { root, all, render } = renderHome();
+  await render();
+  // Root cause of the doubled "Edit Edit" / "+ +": ToolbarView applies each item to every view
+  // beside Toolbar.Content, so Home must give it exactly one.
+  expect(root.container.queryAll(i => i.type === 'ToolbarHost').map(i => i.props.views)).toEqual([1]);
+  expect(all('home-menu')).toHaveLength(1);
+  const menu = all('home-menu')[0];
+  expect(menu.props.systemImage).toBe('ellipsis');
+  for (const id of ['new-list', 'new-group', 'new-board', 'new-smart', 'home-edit-start']) {
+    expect(menu.queryAll(i => i.props.testID === id)).toHaveLength(1);
+  }
+  expect(all('home-add')).toHaveLength(0);
+  expect(all('home-edit')).toHaveLength(0);
+  await act(async () => root.unmount());
+});
+
+test('edit mode rows show a gear and no count', async () => {
+  const { root, all, get, render } = renderHome();
+  await render();
+  const countText = () => all('list-0')[0].queryAll(i => i.type === 'Text' && i.children.includes('2'));
+  expect(countText()).toHaveLength(1);
+  expect(all('settings-list-0')).toHaveLength(0);
+  await act(async () => get('home-edit-start').onPress());
+  expect(countText()).toHaveLength(0);
+  expect(all('settings-list-0')).toHaveLength(1);
+  expect(get('settings-list-0').children.props.systemName).toBe('gearshape');
+  await act(async () => get('settings-list-0').onPress());
+  expect(get('editor-name').text).toBe('Work');
+  await act(async () => root.unmount());
+});
+
+test('edit mode shows Done instead of the menu', async () => {
+  const { root, all, get, render } = renderHome();
+  await render();
+  expect(all('home-edit-done')).toHaveLength(0);
+  await act(async () => get('home-edit-start').onPress());
+  expect(all('home-menu')).toHaveLength(0);
+  expect(all('home-edit-done')).toHaveLength(1);
+  expect(get('home-edit-done').label).toBe('Done');
+  await act(async () => get('home-edit-done').onPress());
+  expect(all('home-edit-done')).toHaveLength(0);
+  expect(all('home-menu')).toHaveLength(1);
+  await act(async () => root.unmount());
+});
+
+test('the tile grid has no side inset of its own, so it lines up with the sections', async () => {
+  const { root, render } = renderHome();
+  await render();
+  const [grid] = root.container.queryAll(i => i.type === 'VStack' && i.queryAll(t => t.props.testID === 'tile-today').length > 0
+    && i.props.modifiers?.some((m: any) => m.$type === 'listRowBackground'));
+  expect(grid.props.modifiers.filter((m: any) => m.$type === 'listRowInsets'))
+    .toEqual([listRowInsets({ top: 0, leading: 0, bottom: 0, trailing: 0 })]);
   await act(async () => root.unmount());
 });
