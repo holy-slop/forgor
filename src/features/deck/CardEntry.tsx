@@ -1,11 +1,11 @@
 import { Button, HStack, Image, List } from '@expo/ui/swift-ui';
-import { accessibilityLabel, buttonStyle, tint } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, buttonStyle, padding, tint } from '@expo/ui/swift-ui/modifiers';
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react';
 
 import type { DeckBoardController, DeckCard, DeckStack } from '../../data/deck';
 import { rowChrome } from '../../ui/theme';
 import { EditableTitle } from '../tasks/EditableTitle';
-import { entryRows, entryStillVisible, insertCard, type Field } from './board';
+import { entryRows, entryStillVisible, hasDoneColumn, insertCard, type Field } from './board';
 
 function save(controller: DeckBoardController, stack: number, field: Field, text: string) {
   if (field.card === undefined) return insertCard(controller, stack, field.index, text);
@@ -115,12 +115,15 @@ export function CardEntry({ controller, stackId, stack, accent, close, renderCar
   }, [visible, close, field, saveOnDismiss]);
 
   const rows = entryRows(controller, stack.cards, retiring, field);
+  // Saved rows on a board with a done column have no completion circle (spec 21).
+  const doneColumn = hasDoneColumn(controller.getSnapshot().stacks);
 
   return (
     <List.ForEach data={rows} recycling={false} keyExtractor={row => 'uid' in row ? row.uid : String(row.id)}>
       {({ item }) => 'id' in item ? renderCard(item) : (
-        <HStack spacing={10} modifiers={[...rowChrome(10), tint(accent)]}>
-          <Image systemName="circle" size={22} color="#C7C7CC" />
+        // CardRow's metrics, so the title stays put when the draft becomes a card.
+        <HStack alignment="firstTextBaseline" spacing={12} modifiers={[...rowChrome(10), padding({ vertical: 2 }), tint(accent)]}>
+          {doneColumn ? null : <Image systemName="circle" size={22} color="#C7C7CC" />}
           <EditableTitle key={item.uid} uid={item.uid} initialTitle={item.initial} drafts={drafts}
             label={item.card === undefined ? 'New card title in ' + stack.title : 'Edit card title in ' + stack.title}
             onSubmitTitle={(uid, value) => finish(uid, value, true)}

@@ -12,7 +12,7 @@ jest.mock('../../tasks/EditableTitle', () => ({
 }));
 jest.mock('../../../ui/theme', () => ({ rowChrome: () => [] }));
 jest.mock('@expo/ui/swift-ui/modifiers', () => ({
-  accessibilityLabel: jest.fn(), buttonStyle: jest.fn(), tint: jest.fn(),
+  accessibilityLabel: jest.fn(), buttonStyle: jest.fn(), tint: jest.fn(), padding: (value: unknown) => ({ padding: value }),
 }));
 jest.mock('@expo/ui/swift-ui', () => ({
   Button: 'Button', Image: 'Image', HStack: 'HStack',
@@ -78,4 +78,30 @@ test.each(['move', 'delete', 'late blur', 'newer blur', 'early blur', 'delete wi
       stackId: other.id, title: expected,
     });
   }
+});
+
+test.each([false, true])('the draft row has the card row metrics (done column: %s)', async doneColumn => {
+  const api = createDemoDeckStore();
+  if (doneColumn) {
+    const list = api.listStacks.bind(api);
+    jest.spyOn(api, 'listStacks').mockImplementation(async (id) =>
+      (await list(id)).map(s => s.title === 'Done' ? { ...s, isDoneColumn: true } : s));
+  }
+  const [board] = await api.listBoards();
+  const controller = new DeckBoardController(api, board);
+  await controller.refresh();
+  const stack = controller.getSnapshot().stacks[0];
+  const root = createRoot();
+  await act(async () => {
+    root.render(<CardEntry controller={controller} stackId={stack.id} stack={stack} accent="blue" close={jest.fn()}
+      renderCard={() => <></>} />);
+  });
+  // The same row as CardRow, so the title does not move when the draft becomes a card.
+  const row = root.container.queryAll(i => i.type === 'HStack')[0];
+  expect(row.props.alignment).toBe('firstTextBaseline');
+  expect(row.props.spacing).toBe(12);
+  expect(row.props.modifiers).toContainEqual({ padding: { vertical: 2 } });
+  // Saved rows on done-column boards have no circle, so the draft has none either.
+  expect(row.queryAll(i => i.type === 'Image')).toHaveLength(doneColumn ? 0 : 1);
+  await act(async () => root.unmount());
 });

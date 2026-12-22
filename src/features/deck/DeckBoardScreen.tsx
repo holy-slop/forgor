@@ -241,7 +241,8 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
             </VStack>
           )}
         </VStack>
-        {ready && view === 'columns' && current && stacks.length > 1 && search === undefined ? (
+        {/* Hidden while typing, like the + bubble: the keyboard would lift them over the entry row. */}
+        {ready && view === 'columns' && current && stacks.length > 1 && !editing && search === undefined ? (
           <PageDots count={stacks.length} current={stacks.indexOf(current)} modifiers={[
             padding({ horizontal: 10, vertical: 6 }), glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' }),
             frame({ maxWidth: Infinity, alignment: 'bottom' }), padding({ bottom: DOTS_BOTTOM }),

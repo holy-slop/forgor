@@ -13,7 +13,7 @@ import { NewLabelSheet } from '../CardLabels';
 import { shortPreview } from '../preview';
 
 jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle' }));
-jest.mock('../CardEntry', () => ({}));
+jest.mock('../CardEntry', () => ({ CardEntry: 'CardEntry' }));
 jest.mock('../CardDescriptionField', () => ({ CardDescriptionField: 'CardDescriptionField' }));
 let mockFontScale = 1;
 jest.mock('react-native', () => ({
@@ -467,4 +467,15 @@ test.each(['list', 'columns'] as const)('board search filters cards by title and
     .toHaveLength(view === 'list' ? 0 : 2);
   await act(async () => find('list-search-cancel').onPress());
   expect(all('open-card-')).toHaveLength(before);
+});
+
+test('no page dots while a card entry is open in Columns view', async () => {
+  const { root, find } = await renderBoard('columns');
+  const dots = () => root.container.queryAll(i => i.type === 'HStack'
+    && (i.props.modifiers ?? []).some((m: { accessibilityLabel?: string }) => /^Page \d/.test(m.accessibilityLabel ?? '')));
+  expect(dots()).toHaveLength(1);
+  await act(async () => find('add-card').onPress());
+  expect(root.container.queryAll(i => i.type === 'CardEntry')).toHaveLength(1);
+  // The keyboard would lift the overlay over the row being typed.
+  expect(dots()).toHaveLength(0);
 });

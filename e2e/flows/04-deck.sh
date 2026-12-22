@@ -11,13 +11,14 @@ shot 1-list
 
 step "Columns view and swipe to the next column"
 press 'label="Columns"'
-# Jump is an icon-only menu beside the column title. Tap its centre; if the reported frame is as wide
-# as the row (as for other SwiftUI menus), fall back to its trailing edge.
+# Jump is an icon-only menu beside the column title: tap its centre. A trailing-edge tap would land
+# left of the 30 pt icon (and could dismiss a menu that opened late), so retry the centre once instead.
 jump_to() {
   ad press 'id="jump-menu"' > /dev/null 2>&1 || true
   hide_keyboard
   if ! ad wait "id=\"jump-$1\"" 3000 > /dev/null 2>&1; then
-    tap_trailing 'id="jump-menu"'; hide_keyboard
+    sleep 1
+    ad wait "id=\"jump-$1\"" 500 > /dev/null 2>&1 || { press 'id="jump-menu"'; hide_keyboard; }
   fi
   press "id=\"jump-$1\""
 }
