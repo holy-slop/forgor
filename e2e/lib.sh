@@ -83,6 +83,25 @@ open_details() {
   press "label=\"Details of “$1”\""
 }
 
+# Deck cards work like reminders: a tap on the title edits it in place, and the (i) of the row being
+# edited (card-info-<id>, spoken "Details of “title”") opens the card sheet. $1 is the title button's
+# spoken label (title, labels, due, comments, description), $2 the card title if that differs.
+open_card() {
+  local title="${2:-$1}"
+  press "role=button label=\"$1\""
+  visible "label=\"Details of “$title”\""
+  press "label=\"Details of “$title”\""
+}
+
+# Swipe a List-view row left to reveal its trailing swipe actions. Starts near the trailing edge and
+# stops short of a full swipe (a full swipe runs the first action, which may then ask first anyway).
+swipe_left() {
+  local json x y
+  json="$(ad get attrs "$1" 2>/dev/null)" || fail "no row $1"
+  read -r x y < <(node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8")).rect;console.log(Math.round(r.x+r.width-20),Math.round(r.y+r.height/2))' <<<"$json")
+  ad swipe "$x" "$y" "$((x - 160))" "$y" --settle > /dev/null || fail "swipe $1"
+}
+
 # Open a Home row by its title. Tap the title text: a plain SwiftUI button does not hit-test its
 # Spacer, so a tap in the middle of the row (what `label=` resolves to) does nothing.
 open_row() { reveal "role=text label=\"$1\""; tap_until "role=text label=\"$1\"" "$2"; }

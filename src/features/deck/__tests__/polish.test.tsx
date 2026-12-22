@@ -59,7 +59,7 @@ test.each([true, false])('board preview and spoken count with columns=%s', async
   const controller = await setup();
   const stack = controller.getSnapshot().stacks[0];
   const root = createRoot();
-  const actions = { controller, accent: 'blue', open: jest.fn(), move: jest.fn(), refresh: jest.fn() };
+  const actions = { controller, accent: 'blue', open: jest.fn(), move: jest.fn(), edit: jest.fn(), remove: jest.fn(), refresh: jest.fn() };
   for (const commentsCount of [1, 2]) {
     const card = { ...stack.cards[0], description: '**Summary**', commentsCount, duedate: null };
     await act(async () => root.render(<Cards actions={actions} stack={{ ...stack, cards: [card] }}
@@ -68,7 +68,7 @@ test.each([true, false])('board preview and spoken count with columns=%s', async
     // The description sits where a task's notes go, in the same footnote size.
     expect(find('children', 'Summary').modifiers).toContainEqual({ font: { textStyle: 'footnote' } });
     expect(find('children', 'Summary').modifiers).toContainEqual({ lineLimit: 2 });
-    expect(find('testID', 'open-card-' + card.id).modifiers).toContainEqual({
+    expect(find('testID', 'card-title-' + card.id).modifiers).toContainEqual({
       accessibilityLabel: expect.stringContaining(commentsCount === 1 ? '1 comment,' : '2 comments,'),
     });
   }
@@ -215,7 +215,7 @@ test('label changes return to the manager and each deletion describes its conseq
   const controller = await setup();
   const { board, stacks } = controller.getSnapshot();
   const label = board.labels[0];
-  const actions = { controller, accent: '#007AFF', open: jest.fn(), move: jest.fn(), refresh: jest.fn() };
+  const actions = { controller, accent: '#007AFF', open: jest.fn(), move: jest.fn(), edit: jest.fn(), remove: jest.fn(), refresh: jest.fn() };
   const show = jest.fn();
   const root = createRoot();
   const render = (panel: Panel) => act(async () => root.render(
@@ -257,7 +257,7 @@ test('label changes return to the manager and each deletion describes its conseq
 test('board settings call Deck labels tags in every visible text', async () => {
   const controller = await setup();
   const label = controller.getSnapshot().board.labels[0];
-  const actions = { controller, accent: '#007AFF', open: jest.fn(), move: jest.fn(), refresh: jest.fn() };
+  const actions = { controller, accent: '#007AFF', open: jest.fn(), move: jest.fn(), edit: jest.fn(), remove: jest.fn(), refresh: jest.fn() };
   const root = createRoot();
   const render = (panel: Panel) => act(async () => root.render(
     <BoardSheet panel={panel} actions={actions} show={jest.fn()} select={jest.fn()} />));
@@ -430,7 +430,7 @@ test('jump has no text label', async () => {
 test.each([false, true])('Mark Done hidden on done-column boards (done column: %s)', async doneColumn => {
   for (const view of ['list', 'columns'] as const) {
     const { root, all } = await renderBoard(view, { doneColumn });
-    expect(all('open-card-').length).toBeGreaterThan(0);
+    expect(all('card-title-').length).toBeGreaterThan(0);
     // The Columns ••• menu, the list swipe action and the row circle.
     expect(all('done-').length > 0).toBe(!doneColumn);
     expect(root.container.queryAll(i => i.type === 'Circle').length > 0).toBe(!doneColumn);
@@ -455,18 +455,18 @@ test('board toolbar: search before the menu, which holds Board Settings and Refr
 
 test.each(['list', 'columns'] as const)('board search filters cards by title and description (%s view)', async view => {
   const { root, all, find } = await renderBoard(view);
-  const before = all('open-card-').length;
+  const before = all('card-title-').length;
   expect(find('list-search-field')).toBeUndefined();
   await act(async () => find('board-search').onPress());
   expect(all('add-card')).toHaveLength(0);
   // "tax" is only in the pricing card's description.
   await act(async () => find('list-search-field').onTextChange('TAX'));
-  expect(all('open-card-').map(i => i.props.testID)).toEqual(['open-card-105']);
+  expect(all('card-title-').map(i => i.props.testID)).toEqual(['card-title-105']);
   // In Columns view the other pages show that nothing matched.
   expect(root.container.queryAll(i => i.props.children === 'No matching cards'))
     .toHaveLength(view === 'list' ? 0 : 2);
   await act(async () => find('list-search-cancel').onPress());
-  expect(all('open-card-')).toHaveLength(before);
+  expect(all('card-title-')).toHaveLength(before);
 });
 
 test('no page dots while a card entry is open in Columns view', async () => {

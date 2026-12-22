@@ -96,15 +96,18 @@ export function InfoButton({
   title,
   color,
   onPress,
+  testID,
 }: {
   uid: string;
   title: string;
   color: string;
   onPress: () => void;
+  /** Defaults to `info-${uid}`. */
+  testID?: string;
 }) {
   return (
     <Button
-      testID={`info-${uid}`}
+      testID={testID ?? `info-${uid}`}
       onPress={onPress}
       modifiers={[buttonStyle('borderless'), accessibilityLabel(`Details of “${title}”`)]}>
       <Image systemName="info.circle" size={20} color={color} modifiers={[frame({ width: 28, height: 28 })]} />

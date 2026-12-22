@@ -1,5 +1,5 @@
 import {
-  Alert, Button, HStack, Section, Text, TextField, type TextFieldRef, useNativeState, VStack,
+  Button, HStack, Section, Text, TextField, type TextFieldRef, useNativeState, VStack,
 } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel, buttonStyle, lineLimit, padding, textFieldStyle, textInputAutocapitalization,
@@ -26,7 +26,7 @@ import { useDeckNotices } from './useDeckNotices';
 interface SheetProps {
   controller: DeckBoardController;
   cardId: number | null;
-  /** The sheet has gone (after Done, Cancel, Archive or Delete). */
+  /** The sheet has gone (after Done or Cancel). */
   onClose(): void;
   /** Where recently used labels are kept (spec 18); without it the options rank by use only. */
   meta?: LocalMeta;
@@ -36,8 +36,8 @@ interface SheetProps {
  * A Deck card's details, in the same sheet as a task's (spec 14-16, 19-21). Edits to the title,
  * description, due date, labels, done state and column are a draft until Done, which writes only
  * what changed (`cardWrites`), fields first and the move last. Cancel discards the draft (asking
- * first when there are changes). Comments post at once; Archive and Delete act at once after their
- * alert and close without applying the draft.
+ * first when there are changes). Comments post at once. Archive and Delete are the row's swipe
+ * actions (`useCardRemoval`), not part of the sheet.
  */
 export function CardDetailsSheet({ controller, cardId, onClose, meta }: SheetProps) {
   return cardId === null ? null : (
@@ -57,8 +57,6 @@ function useRecentLabels(meta: LocalMeta | undefined): string[] {
   return recent;
 }
 
-type Removal = 'Archive' | 'Delete';
-
 function Presentation({ controller, id, onClose, meta }: {
   controller: DeckBoardController; id: number; onClose(): void; meta?: LocalMeta;
 }) {
@@ -71,7 +69,6 @@ function Presentation({ controller, id, onClose, meta }: {
   // conflict check compares against (`original`).
   const [base, setBase] = useState<CardDraft | undefined>(() => card && cardDraftOf(card));
   const [draft, setDraft] = useState<CardDraft | undefined>(base);
-  const [confirm, setConfirm] = useState<Removal>();
   const [newLabel, setNewLabel] = useState<string>();
   // The ref guards repeated presses; the state is for rendering.
   const closing = useRef(false);
@@ -143,13 +140,6 @@ function Presentation({ controller, id, onClose, meta }: {
     close();
   }
 
-  function remove(action: Removal) {
-    if (closing.current) return;
-    if (action === 'Archive') controller.archiveCard(id);
-    else controller.deleteCard(id);
-    close();
-  }
-
   const column = draft && stacks.find((s) => s.id === controller.resolveId(draft.stackId));
   const unsent = controller.commentDraft(id);
 
@@ -165,19 +155,7 @@ function Presentation({ controller, id, onClose, meta }: {
       tint={accent}
       footer={(
         <>
-          {!confirm && newLabel === undefined ? alert : null}
-          <Alert title={(confirm ?? 'Remove') + ' card?'} isPresented={!!confirm}
-            onIsPresentedChange={(shown) => { if (!shown) setConfirm(undefined); }}>
-            <Alert.Trigger><Text>{''}</Text></Alert.Trigger>
-            <Alert.Message><Text>{card?.title ?? ''}</Text></Alert.Message>
-            <Alert.Actions>
-              <Button label="Cancel" testID="cancel-remove-card" role="cancel" modifiers={[accessibilityLabel('Cancel')]}
-                onPress={() => setConfirm(undefined)} />
-              <Button label={confirm ?? 'Remove'} testID="confirm-remove-card" role="destructive"
-                modifiers={[accessibilityLabel((confirm ?? 'Remove') + ' card')]}
-                onPress={() => { if (confirm) remove(confirm); setConfirm(undefined); }} />
-            </Alert.Actions>
-          </Alert>
+          {newLabel === undefined ? alert : null}
           <NewLabelSheet name={newLabel} controller={controller} alert={alert}
             onClose={() => setNewLabel(undefined)}
             onCreated={(labelId) => setDraft((current) => current && { ...current, labelIds: [...current.labelIds, labelId] })} />
@@ -243,14 +221,6 @@ function Presentation({ controller, id, onClose, meta }: {
                   onPress={() => patch({ stackId: stack.id })} />
               ))}
             </PickerRow>
-          </Section>
-          <Section>
-            <Button label="Archive Card" testID="archive-card"
-              modifiers={[...rowChrome(10), accessibilityLabel('Archive card')]}
-              onPress={() => setConfirm('Archive')} />
-            <Button label="Delete Card" testID="delete-card" role="destructive"
-              modifiers={[...rowChrome(10), accessibilityLabel('Delete card')]}
-              onPress={() => setConfirm('Delete')} />
           </Section>
         </>
       )}

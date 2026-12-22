@@ -10,12 +10,14 @@ const mockFields = new Map<string, EditableTitleProps>();
 jest.mock('../../tasks/EditableTitle', () => ({
   EditableTitle: (props: EditableTitleProps) => { mockFields.set(props.uid, props); return null; },
 }));
-jest.mock('../../../ui/theme', () => ({ rowChrome: () => [] }));
-jest.mock('@expo/ui/swift-ui/modifiers', () => ({
-  accessibilityLabel: jest.fn(), buttonStyle: jest.fn(), tint: jest.fn(), padding: (value: unknown) => ({ padding: value }),
+jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle', InfoButton: 'InfoButton' }));
+jest.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove() {} }) }, PlatformColor: String }));
+jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
+  get: (_, key) => key === 'shapes'
+    ? { rectangle: () => 'rectangle', circle: () => 'circle', roundedRectangle: () => 'roundedRectangle' }
+    : (value: unknown) => ({ [key]: value }),
 }));
-jest.mock('@expo/ui/swift-ui', () => ({
-  Button: 'Button', Image: 'Image', HStack: 'HStack',
+jest.mock('@expo/ui/swift-ui', () => new Proxy({
   List: {
     ForEach: ({ data, children, keyExtractor }: any) =>
       data.map((item: unknown) => {
@@ -23,7 +25,7 @@ jest.mock('@expo/ui/swift-ui', () => ({
         return cloneElement(children({ item }), { key: keyExtractor(item) });
       }),
   },
-}));
+}, { get: (obj, key) => Reflect.get(obj, key) ?? key }));
 
 test.each(['move', 'delete', 'late blur', 'newer blur', 'early blur', 'delete with blur'])('Backspace edit across refresh and %s', async action => {
   const api = createDemoDeckStore();

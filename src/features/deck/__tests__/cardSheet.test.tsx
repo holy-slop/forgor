@@ -182,11 +182,16 @@ test('sections follow the task sheet order', async () => {
   await setup();
   const order = view.container.queryAll((i: Node) =>
     ['Circle', 'Description', 'Due', 'Tags', 'Comments'].includes(i.type as string) ||
-    ['card-title', 'card-column', 'archive-card', 'delete-card'].includes(i.props.testID))
+    ['card-title', 'card-column'].includes(i.props.testID))
     .map((i: Node) => i.props.testID ?? i.type);
-  expect(order).toEqual(['card-complete', 'card-title', 'Description', 'Due', 'card-labels', 'Comments', 'card-column',
-    'archive-card', 'delete-card']);
-  expect(byId('delete-card').role).toBe('destructive');
+  expect(order).toEqual(['card-complete', 'card-title', 'Description', 'Due', 'card-labels', 'Comments', 'card-column']);
+});
+
+test('the sheet has no Archive or Delete (they are swipe actions on the row)', async () => {
+  await setup();
+  for (const id of ['archive-card', 'delete-card', 'confirm-remove-card', 'cancel-remove-card']) {
+    expect(byId(id)).toBeUndefined();
+  }
 });
 
 test('due date goes through the picker adapters and is written on Done', async () => {
@@ -305,22 +310,6 @@ test('while a description save is pending the description cannot be edited', asy
   expect(field.recovery).toMatchObject({ pending: false, markdown: '' });
   expect(field.draft).toBe('original');
   expect(controller.card(id)!.description).toBe('original');
-});
-
-test.each(['archive', 'delete'] as const)('%s acts after its alert and closes without applying the draft', async (action) => {
-  const { id, writes, onClose } = await setup();
-  await act(async () => byId('card-title').onTextChange('Renamed'));
-  await act(async () => byType('Description').onChange('typed'));
-  await press(action + '-card');
-  expect(byType('Alert').title).toBe((action === 'archive' ? 'Archive' : 'Delete') + ' card?');
-  expect(writesMade(writes)).toEqual([]);
-  await press('confirm-remove-card');
-  expect(writesMade(writes)).toEqual([action === 'archive' ? 'archiveCard' : 'deleteCard']);
-  expect(writes[action === 'archive' ? 'archiveCard' : 'deleteCard']).toHaveBeenCalledWith(id);
-  expect(sheet().isPresented).toBe(false);
-  await act(async () => sheet().onDismiss());
-  expect(onClose).toHaveBeenCalledTimes(1);
-  expect(writes.saveDescription).not.toHaveBeenCalled();
 });
 
 test('a card that is gone shows a Close button and disables Done', async () => {

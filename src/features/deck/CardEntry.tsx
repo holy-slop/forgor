@@ -1,46 +1,78 @@
-import { Button, HStack, Image, List } from '@expo/ui/swift-ui';
-import { accessibilityLabel, buttonStyle, padding, tint } from '@expo/ui/swift-ui/modifiers';
+import { Button, HStack, Image, List, VStack } from '@expo/ui/swift-ui';
+import { accessibilityLabel, buttonStyle, frame, padding, tint } from '@expo/ui/swift-ui/modifiers';
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react';
 
 import type { DeckBoardController, DeckCard, DeckStack } from '../../data/deck';
 import { rowChrome } from '../../ui/theme';
 import { EditableTitle } from '../tasks/EditableTitle';
+import { CompletionCircle, InfoButton } from '../tasks/TaskRowControls';
 import { entryRows, entryStillVisible, hasDoneColumn, insertCard, type Field } from './board';
+import { CardLines } from './CardLines';
 
+/** Saves a field's text; an unchanged title (ignoring outer spaces) is never written. */
 function save(controller: DeckBoardController, stack: number, field: Field, text: string) {
   if (field.card === undefined) return insertCard(controller, stack, field.index, text);
-  if (text !== field.initial) {
+  if (text !== field.initial.trim()) {
     const card = controller.card(field.card);
     if (!card) controller.recoverTitle(text);
-    else if (card.title !== text) controller.updateCard(field.card, { title: text });
+    else if (card.title.trim() !== text) controller.updateCard(field.card, { title: text });
   }
   return field.card;
 }
 
-/** Keep the old row keyed by field UID through focus transfer, even as its server ID arrives. */
-export function CardEntry({ controller, stackId, stack, accent, close, renderCard }: {
+/** New-card rows among the shown editors (an existing card's editor replaces its row). */
+const drafted = (...fields: (Field | undefined)[]) => fields.filter(f => f && f.card === undefined).length;
+
+/**
+ * Keyboard entry in one column: a new card at the end (the + bubble), or the title of `card`
+ * edited in place (a tap on it), then Reminders' flow from row to row. Every editor is an
+ * `EditableTitle`; on Return, Backspace or a tap on another title the old one stays mounted
+ * ("retiring") until the new one reports focus, so the keyboard never dips. Keep the old row keyed
+ * by field UID through focus transfer, even as its server ID arrives.
+ */
+export function CardEntry({ controller, stackId, card, stack, accent, close, onInfo, onRows, renderCard }: {
   controller: DeckBoardController;
   stackId: number;
+  /** Start by editing this card's title instead of a new card at the end. */
+  card?: number;
   stack: DeckStack;
   accent: string;
   close: () => void;
-  renderCard: (card: DeckCard) => ReactElement;
+  /** The (i) of an edited card: open its details (after saving the typed title). */
+  onInfo?: (card: number) => void;
+  /** The number of new-card rows changed by `delta` (for the List's row-count animation). */
+  onRows?: (delta: number) => void;
+  /** A card row; `edit` hands the keyboard to its title. */
+  renderCard: (card: DeckCard, edit: () => void) => ReactElement;
 }) {
   const [drafts] = useState(() => new Map<string, string>());
-  const [field, setField] = useState<Field>(() => ({
-    uid: 'deck-0', index: stack.cards.length, initial: controller.getSnapshot().recoveredTitle ?? '',
-  }));
+  const [field, setField] = useState<Field>(() => {
+    const index = card === undefined ? -1 : stack.cards.findIndex(c => c.id === card);
+    if (card !== undefined) return { uid: 'deck-0', index, card, initial: stack.cards[index]?.title ?? '' };
+    return { uid: 'deck-0', index: stack.cards.length, initial: controller.getSnapshot().recoveredTitle ?? '' };
+  });
   const active = useRef(field);
   const [retiring, setRetiring] = useState<Field>();
   const finished = useRef(false);
   const displaced = useRef<string | null>(null);
   const sequence = useRef(0);
+  const shownDrafts = useRef(drafted(field));
+
+  // Batched with the state change that adds or removes the row, so the List animates that change.
+  const report = useCallback((count: number) => {
+    const delta = count - shownDrafts.current;
+    shownDrafts.current = count;
+    if (delta) onRows?.(delta);
+  }, [onRows]);
 
   useEffect(() => {
     if (!retiring) return;
-    const timeout = setTimeout(() => setRetiring(undefined), 800);
+    const timeout = setTimeout(() => {
+      setRetiring(undefined);
+      report(drafted(active.current));
+    }, 800);
     return () => clearTimeout(timeout);
-  }, [retiring]);
+  }, [retiring, report]);
 
   const saveOnDismiss = useCallback(() => {
     if (finished.current) return;
@@ -61,6 +93,26 @@ export function CardEntry({ controller, stackId, stack, accent, close, renderCar
     setRetiring(previous);
     active.current = next;
     setField(next);
+    report(drafted(next, previous));
+  }
+
+  /** A tap on another card's title: save this field, then hand the keyboard over (like Return). */
+  function edit(card: DeckCard) {
+    const current = active.current;
+    if (finished.current || !entryStillVisible(controller, stackId, current)) return;
+    const text = (drafts.get(current.uid) ?? current.initial).trim();
+    drafts.delete(current.uid);
+    if (current.card === undefined && current.initial) controller.clearRecoveredTitle();
+    const saved = text ? save(controller, stackId, current, text) : current.card;
+    const index = controller.cardsOf(stackId).findIndex(c => c.id === card.id);
+    handoff({ ...current, card: saved }, index, card);
+  }
+
+  /** The (i): keep what was typed, end the entry and open the card's details. */
+  function info(card: number) {
+    saveOnDismiss();
+    finished.current = true;
+    onInfo?.(card);
   }
 
   function finish(uid: string, value: string, again: boolean) {
@@ -120,22 +172,42 @@ export function CardEntry({ controller, stackId, stack, accent, close, renderCar
 
   return (
     <List.ForEach data={rows} recycling={false} keyExtractor={row => 'uid' in row ? row.uid : String(row.id)}>
-      {({ item }) => 'id' in item ? renderCard(item) : (
-        // CardRow's metrics, so the title stays put when the draft becomes a card.
-        <HStack alignment="firstTextBaseline" spacing={12} modifiers={[...rowChrome(10), padding({ vertical: 2 }), tint(accent)]}>
-          {doneColumn ? null : <Image systemName="circle" size={22} color="#C7C7CC" />}
-          <EditableTitle key={item.uid} uid={item.uid} initialTitle={item.initial} drafts={drafts}
-            label={item.card === undefined ? 'New card title in ' + stack.title : 'Edit card title in ' + stack.title}
-            onSubmitTitle={(uid, value) => finish(uid, value, true)}
-            onBlurTitle={(uid, value) => finish(uid, value, false)}
-            onFocusTitle={uid => { if (uid === active.current.uid) setRetiring(undefined); }}
-            onBackspaceEmpty={backspace} />
-          {item === field ? (
-            <Button label="Done" testID="finish-card" modifiers={[buttonStyle('borderless'), accessibilityLabel('Finish editing card')]}
-              onPress={() => finish(field.uid, drafts.get(field.uid) ?? field.initial, false)} />
-          ) : null}
-        </HStack>
-      )}
+      {({ item }) => {
+        if ('id' in item) return renderCard(item, () => edit(item));
+        const saved = item.card === undefined ? undefined : controller.card(item.card);
+        // CardRow's metrics, so the title stays put when the draft becomes a card. The same element
+        // tree for a new and a saved card: a retiring draft that gets its card keeps its field.
+        return (
+          <HStack alignment="firstTextBaseline" spacing={12} modifiers={[...rowChrome(10), padding({ vertical: 2 }), tint(accent)]}>
+            {doneColumn ? null : saved ? (
+              <CompletionCircle uid={`card-${saved.id}`} title={saved.title} completed={!!saved.done} color={accent}
+                onToggle={() => controller.setDone(saved.id, !saved.done)} />
+            ) : <Image systemName="circle" size={22} color="#C7C7CC" />}
+            <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+              <EditableTitle key={item.uid} uid={item.uid} initialTitle={item.initial} drafts={drafts}
+                label={item.card === undefined ? 'New card title in ' + stack.title : 'Edit card title in ' + stack.title}
+                onSubmitTitle={(uid, value) => finish(uid, value, true)}
+                onBlurTitle={(uid, value) => finish(uid, value, false)}
+                onFocusTitle={uid => {
+                  if (uid !== active.current.uid) return;
+                  setRetiring(undefined);
+                  report(drafted(active.current));
+                }}
+                onBackspaceEmpty={backspace} />
+              {saved ? <CardLines card={saved} /> : null}
+            </VStack>
+            {/* Like a task row being edited: its (i) opens the details. */}
+            {saved && onInfo ? (
+              <InfoButton uid={`card-${saved.id}`} testID={`card-info-${saved.id}`} title={saved.title} color={accent}
+                onPress={() => info(saved.id)} />
+            ) : null}
+            {item === field ? (
+              <Button label="Done" testID="finish-card" modifiers={[buttonStyle('borderless'), accessibilityLabel('Finish editing card')]}
+                onPress={() => finish(field.uid, drafts.get(field.uid) ?? field.initial, false)} />
+            ) : null}
+          </HStack>
+        );
+      }}
     </List.ForEach>
   );
 }
