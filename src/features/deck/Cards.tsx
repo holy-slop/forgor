@@ -1,6 +1,6 @@
 import { Button, HStack, Image, List, Menu, SwipeActions, Text, VStack } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, Animation, animation, buttonStyle, foregroundStyle, frame, listStyle, padding,
+  accessibilityLabel, Animation, animation, buttonStyle, foregroundStyle, frame, listStyle, padding, scrollDismissesKeyboard,
   refreshable, tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { memo, useMemo, type ReactNode } from 'react';
@@ -120,9 +120,14 @@ interface StackProps {
 }
 
 /**
- * A column's rows. Always this one `List.ForEach` (with the task list's recycling), whether or not
- * a title is being edited: an editor replaces its card's row under the same key, or sits between
- * rows for a new card, so starting or ending an edit never remounts the column's rows.
+ * A column's rows. Always this one `List.ForEach`, whether or not a title is being edited: an
+ * editor replaces its card's row under the same key, or sits between rows for a new card, so
+ * starting or ending an edit never remounts the column's rows.
+ *
+ * `recycling={false}`, always: a recycling ForEach renders rows by slot (`index % capacity`), not
+ * by key, so a focused title field whose row moved (a draft above it left, a search closed, a
+ * refresh inserted cards) would remount and the keyboard would dip. Columns are short (as Home's
+ * lists, which do the same).
  */
 export const Cards = memo(function Cards({ stack, actions, entry, filtering = false, columns = false }:
   StackProps & { columns?: boolean }) {
@@ -134,7 +139,7 @@ export const Cards = memo(function Cards({ stack, actions, entry, filtering = fa
       {rows.length ? null : (
         <Text modifiers={[...rowChrome(10), secondaryText]}>{filtering ? 'No matching cards' : 'No cards'}</Text>
       )}
-        <List.ForEach data={rows} keyExtractor={rowKey} estimatedItemSize={70}
+      <List.ForEach data={rows} keyExtractor={rowKey} recycling={false}
         onMove={reorder ? ([from], gap) => {
           const to = dropIndex(from, gap);
           if (to !== undefined) actions.controller.moveCard(stack.cards[from].id, stack.id, to);
@@ -153,7 +158,7 @@ export const Cards = memo(function Cards({ stack, actions, entry, filtering = fa
 export const Column = memo(function Column({ inset, ...props }: StackProps & { inset: ReactNode }) {
   return (
     <List modifiers={[
-      listStyle('plain'), refreshable(props.actions.refresh),
+      listStyle('plain'), scrollDismissesKeyboard('interactively'), refreshable(props.actions.refresh),
       animation(Animation.easeOut({ duration: 0.2 }), props.stack.cards.length + props.entry.draftRows(props.stack.id)),
     ]}>
       <Cards {...props} columns />

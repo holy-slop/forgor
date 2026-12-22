@@ -3,7 +3,8 @@ import {
 } from '@expo/ui/swift-ui';
 import {
   accessibilityElement, accessibilityLabel, Animation, animation, disabled, buttonStyle, fixedSize, font, foregroundStyle, frame,
-  glassEffect, lineLimit, listStyle, navigationTitle, padding, pickerStyle, refreshable, tabViewStyle, tag, tint,
+  glassEffect, lineLimit, listStyle, navigationTitle, padding, pickerStyle, refreshable, scrollDismissesKeyboard, tabViewStyle,
+  tag, tint,
   toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
 import { Fragment, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ComponentProps } from 'react';
@@ -133,8 +134,8 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
     : stacks, [filtering, search, stacks]);
   const cardCount = shown.reduce((sum, stack) => sum + stack.cards.length, 0);
 
-  // Keep the editing section mounted if a temporary column resolves during input.
-  const stackKey = (stack: DeckStack) => editing?.id === stack.id ? entryStack : stack.id;
+  // Keep the editing section, and a retiring editor's, mounted if a temporary column resolves.
+  const stackKey = (stack: DeckStack) => entry.sectionKey(stack.id);
 
   const refresh = useCallback(() => refreshBoard(controller, notify), [controller, notify]);
 
@@ -204,7 +205,8 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
     <EmptyState symbol="rectangle.stack.badge.plus" title="Add Column" message="Create a column to hold cards."
       color={accent} action={{ label: 'Add Column', testID: 'add-column', onPress: () => show({ kind: 'Add Column' }) }} />
   );
-  const listModifiers = [listStyle('plain'), refreshable(refresh)];
+  // Dragging the list lowers the keyboard, as on a task list.
+  const listModifiers = [listStyle('plain'), scrollDismissesKeyboard('interactively'), refreshable(refresh)];
   const ready = prefs && loadedOnce;
   const showBubble = !!(ready && target && !editing && search === undefined);
   const inset = showBubble || search !== undefined ? <AddBubbleInset /> : null;

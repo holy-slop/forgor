@@ -338,3 +338,32 @@ test('two quick taps keep the focused field until the last tapped one has focus'
   await act(async () => last.onFocusTitle(last.uid));
   expect(editors().map(e => e.uid)).toEqual([last.uid]);
 });
+
+// Fix round 2.
+
+test('a second quick tap restarts the 800 ms fallback of the field that keeps the keyboard', async () => {
+  const { press, editors } = await renderBoard();
+  jest.useFakeTimers();
+  try {
+    await press('card-title-101');
+    const focused = editors()[0];
+    await act(async () => focused.onFocusTitle(focused.uid));
+    await press('card-title-102');
+    await act(async () => { jest.advanceTimersByTime(500); });
+    await press('card-title-103');
+    // 900 ms after the first tap, 400 ms after the second: 101's field still hands over.
+    await act(async () => { jest.advanceTimersByTime(400); });
+    expect(editors().map(e => e.uid)).toContain(focused.uid);
+    await act(async () => { jest.advanceTimersByTime(400); });
+    expect(editors().map(e => e.uid)).not.toContain(focused.uid);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test.each(['list', 'columns'] as const)('dragging the %s view list dismisses the keyboard interactively', async view => {
+  const { root } = await renderBoard(view);
+  const lists = root.container.queryAll(i => i.type === 'List');
+  expect(lists.length).toBeGreaterThan(0);
+  for (const list of lists) expect(list.props.modifiers).toContainEqual({ scrollDismissesKeyboard: 'interactively' });
+});

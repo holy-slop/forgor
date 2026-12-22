@@ -6,6 +6,7 @@ import type { DeckBoardController, DeckCard, DeckStack } from '../../data/deck';
 import { rowChrome } from '../../ui/theme';
 import { EditableTitle } from '../tasks/EditableTitle';
 import { InfoButton } from '../tasks/TaskRowControls';
+import type { NativeField } from '../tasks/useKeyboardHandoff';
 import { entryRows, entryStillVisible, insertCard, rowLeading, runLeading, type Field } from './board';
 import { CardLines } from './CardLines';
 import { LeadingControl, LeadingMark } from './RowLeading';
@@ -52,6 +53,8 @@ export function useCardEntry(controller: DeckBoardController, options: {
 }) {
   const { accent } = options;
   const [drafts] = useState(() => new Map<string, string>());
+  // The mounted native field per UID (`EditableTitle` registers it), to tell a stale blur apart.
+  const [fields] = useState(() => new Map<string, NativeField>());
   const [field, setField] = useState<EntryField>();
   const [retiring, setRetiring] = useState<EntryField>();
   // The last field stays here after the entry ends: a late blur still finds it.
@@ -111,7 +114,8 @@ export function useCardEntry(controller: DeckBoardController, options: {
       // between never got focus), so first responder still moves directly.
       const old = retiringRef.current;
       const keep = old && focused.current === old.uid && focused.current !== previous.uid;
-      retire(keep ? old : previous);
+      // A copy restarts its 800 ms fallback from this tap.
+      retire(keep ? { ...old } : previous);
       active.current = next;
       setField(next);
     };
@@ -183,13 +187,25 @@ export function useCardEntry(controller: DeckBoardController, options: {
           handoff(current, fieldFor(cards[index - 1]));
         } else api.finish(id, '', false);
       },
-      focus(id: string) {
+      registerField(id: string, native: NativeField | null, detached?: NativeField) {
+        if (native) fields.set(id, native);
+        else if (detached && fields.get(id) === detached) fields.delete(id);
+      },
+      focus(id: string, native?: NativeField) {
+        // A stale field instance (remounted since) does not speak for the row.
+        if (native && fields.get(id) !== native) return;
         focused.current = id;
         if (finished.current || id !== active.current?.uid) return;
         retire(undefined);
         callbacks.current.onActiveFocus?.();
       },
-      blur(id: string, value: string) {
+      blur(id: string, value: string, native?: NativeField) {
+        // Like the task list's `blurTitle`: a field that is no longer the mounted one (its row was
+        // remounted) must not end the live edit. Its text is kept for the mounted field.
+        if (native && fields.get(id) !== native && !finished.current && id === active.current?.uid) {
+          if (value.trim()) drafts.set(id, value);
+          return;
+        }
         if (focused.current === id) focused.current = undefined;
         api.finish(id, value, false);
       },
@@ -200,7 +216,7 @@ export function useCardEntry(controller: DeckBoardController, options: {
       },
     };
     return api;
-  }, [controller, drafts]);
+  }, [controller, drafts, fields]);
 
   useEffect(() => {
     if (!retiring) return;
@@ -240,6 +256,14 @@ export function useCardEntry(controller: DeckBoardController, options: {
           && controller.resolveId(old.card) === controller.resolveId(mine.card)) old = undefined;
         return entryRows(controller, stack.cards, old, mine);
       },
+      /**
+       * A column's section key: the id the column had when an editor in it (active or retiring)
+       * started, so a temporary column id resolving mid-edit does not remount the editor.
+       */
+      sectionKey(stackId: number) {
+        const owner = [field, retiring].find(f => f && controller.resolveId(f.stack) === stackId);
+        return owner ? owner.stack : stackId;
+      },
       /** New-card rows shown (in one column, or all): part of the Lists' animated row count. */
       draftRows(stackId?: number) {
         return [field, retiring].filter(f => f && f.card === undefined
@@ -265,7 +289,8 @@ export function useCardEntry(controller: DeckBoardController, options: {
                 }} />
             ) : <LeadingMark leading={leading} accent={accent} />}
             <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-              <EditableTitle key={item.uid} uid={item.uid} initialTitle={item.initial} drafts={drafts}
+              <EditableTitle key={item.uid} uid={item.uid} initialTitle={drafts.get(item.uid) ?? item.initial} drafts={drafts}
+                registerField={ops.registerField}
                 label={item.card === undefined ? 'New card title in ' + stack.title : 'Edit card title in ' + stack.title}
                 onSubmitTitle={(id, value) => ops.finish(id, value, true)}
                 onBlurTitle={ops.blur}
