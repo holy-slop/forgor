@@ -31,15 +31,16 @@ export type RowLeading =
 
 /**
  * The control before a card row's title (owner request after stage 4).
- * - List view: a circle checked when the card is done. Without a done column it sets Deck's done
- *   flag; with one, checking moves the card into the done column (Deck marks it done there) and
- *   unchecking moves it to the column before the done column (the first other column if the done
- *   column comes first).
+ * - List view: without a done column, a circle checked by Deck's done flag that sets the flag. With
+ *   one, the circle is checked when the card is IN the done column, whatever its flag says (R11):
+ *   checking moves the card there (Deck marks it done) and unchecking moves it to the column before
+ *   the done column (the first other column if the done column comes first).
  * - Columns view: a (->) to the next column; an empty circle when the next column is the done
  *   column; a checked circle in the done column that moves the card back as in List view. The last
  *   column's circle moves the card to the board's done column, or sets the done flag if there is
  *   none.
- * Only column order and `isDoneColumn` count; a card in an unknown column gets the done-flag circle.
+ * Only column order and `isDoneColumn` count. A card in an unknown column, or in a done column with
+ * no other column to go back to, gets the done-flag circle.
  */
 export function rowLeading(stacks: readonly Pick<DeckStack, 'id' | 'isDoneColumn'>[], stackId: number, done: boolean,
   view: 'list' | 'columns'): RowLeading {
@@ -51,9 +52,9 @@ export function rowLeading(stacks: readonly Pick<DeckStack, 'id' | 'isDoneColumn
   if (doneAt === index) {
     const back = doneAt > 0 ? stacks[doneAt - 1] : stacks.find((_, i) => i !== doneAt);
     if (!back) return flag;
-    return { kind: 'circle', checked: view === 'columns' || done, action: move(back) };
+    return { kind: 'circle', checked: true, action: move(back) };
   }
-  if (view === 'list') return doneAt < 0 ? flag : { kind: 'circle', checked: done, action: move(stacks[doneAt]) };
+  if (view === 'list') return doneAt < 0 ? flag : { kind: 'circle', checked: false, action: move(stacks[doneAt]) };
   const next = stacks[index + 1];
   if (next) return next.isDoneColumn === true ? { kind: 'circle', checked: false, action: move(next) } : { kind: 'next', action: move(next) };
   return doneAt < 0 ? flag : { kind: 'circle', checked: false, action: move(stacks[doneAt]) };

@@ -223,9 +223,7 @@ describe('rowLeading: the control before a card row\'s title (owner request afte
   test('list view with a done column: checking moves the card there, unchecking moves it out', () => {
     // Done column last.
     expect(rowLeading(doneLast, 1, false, 'list')).toEqual(circle(false, move(3)));
-    expect(rowLeading(doneLast, 2, true, 'list')).toEqual(circle(true, move(3)));
     expect(rowLeading(doneLast, 3, true, 'list')).toEqual(circle(true, move(2)));
-    expect(rowLeading(doneLast, 3, false, 'list')).toEqual(circle(false, move(2)));
     // Done column in the middle: back to the column just before it.
     expect(rowLeading(doneMiddle, 1, false, 'list')).toEqual(circle(false, move(2)));
     expect(rowLeading(doneMiddle, 3, false, 'list')).toEqual(circle(false, move(2)));
@@ -233,6 +231,15 @@ describe('rowLeading: the control before a card row\'s title (owner request afte
     // Done column first: back to the first other column.
     expect(rowLeading(doneFirst, 1, true, 'list')).toEqual(circle(true, move(2)));
     expect(rowLeading(doneFirst, 3, false, 'list')).toEqual(circle(false, move(1)));
+  });
+
+  test('list view with a done column: the column, not the done flag, checks the circle (R11)', () => {
+    // A done card outside the done column: empty, and checking moves it in.
+    expect(rowLeading(doneLast, 2, true, 'list')).toEqual(circle(false, move(3)));
+    expect(rowLeading(doneMiddle, 1, true, 'list')).toEqual(circle(false, move(2)));
+    // A card in the done column without the flag: checked, and unchecking moves it out.
+    expect(rowLeading(doneLast, 3, false, 'list')).toEqual(circle(true, move(2)));
+    expect(rowLeading(doneFirst, 1, false, 'list')).toEqual(circle(true, move(2)));
   });
 
   test('columns view without a done column: an arrow to the next column, the circle on the last', () => {

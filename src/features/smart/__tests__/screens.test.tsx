@@ -650,6 +650,46 @@ test.each([false, true])('the tag view is a list view: its card circle follows r
   expect(controller.card(102)).toMatchObject({ stackId: doneColumn ? 22 : 21, done: null });
 });
 
+test('the tag view checks a card by its done column, on a board other than the first (R11)', async () => {
+  const deck = createDemoDeckStore();
+  const { server } = deck;
+  // A second board whose last column is a real done column (the server marks moved cards done).
+  const board = server.addBoard({ title: 'Second', color: 'E9322D', labels: [{ title: 'Later', color: 'F1DB50' }] });
+  const label = server.board(board)!.labels[0].id;
+  const backlog = server.addStack(board, { title: 'Backlog', order: 0 });
+  const shipped = server.addStack(board, { title: 'Shipped', order: 1, isDoneColumn: true });
+  // Flag and column disagree on both cards.
+  const early = server.addCard(backlog, { title: 'flagged early', order: 0, done: '2026-12-01T08:00:00.000Z', labelIds: [label] });
+  const parked = server.addCard(shipped, { title: 'parked', order: 0, labelIds: [label] });
+  const { tagScreen, controllerFor } = await setup(false, undefined, false, deck);
+  await tagScreen('later');
+  const controller = controllerFor({ id: board } as DeckBoard);
+  const settle = () => act(async () => {
+    await controllerFor({ id: 1 } as DeckBoard).flush();
+    await controller.flush();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await settle();
+  const checked = (id: number) =>
+    find('check-card-' + id).queryAll((i) => i.type === 'Image')[0].props.systemName === 'largecircle.fill.circle';
+  // Both boards list their "Later" cards; the first board has no done column.
+  expect(view.container.queryAll((i) => i.props.children === 'Second')).toHaveLength(1);
+  expect(checked(102)).toBe(false);
+  // In the done column without the flag: checked. Done outside it: empty.
+  expect(checked(parked)).toBe(true);
+  expect(checked(early)).toBe(false);
+  // Unchecking moves the card out of the done column (Deck clears the flag).
+  await press('check-card-' + parked);
+  await settle();
+  expect(controller.card(parked)).toMatchObject({ stackId: backlog, done: null });
+  expect(checked(parked)).toBe(false);
+  // Checking moves the done card into the done column.
+  await press('check-card-' + early);
+  await settle();
+  expect(controller.card(early)).toMatchObject({ stackId: shipped, done: expect.any(String) });
+  expect(checked(early)).toBe(true);
+});
+
 test('the tag view lists cards carrying a label of that name and opens them in the card sheet', async () => {
   const { tagScreen, open, controllerFor } = await setup();
   await tagScreen('later');
