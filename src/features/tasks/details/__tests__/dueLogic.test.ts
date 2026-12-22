@@ -1,6 +1,6 @@
 import { dueDate, isAllDay } from '../../../../model';
 import {
-  dayString, dueParts, quickPickDay, setDay, setTime, QUICK_PICKS, toggleTime,
+  dayString, dueParts, dueSubtitle, quickPickDay, setDay, setTime, QUICK_PICKS, toggleTime,
 } from '../dueLogic';
 
 // Wednesday 2026-12-16, 14:30 local.
@@ -82,5 +82,29 @@ describe('due values', () => {
     const timed = setTime('2026-12-20', 23, 45);
     expect(dueParts(timed)?.day).toBe('2026-12-20');
     expect(toggleTime(timed, false, now)).toBe('2026-12-20');
+  });
+});
+
+describe('dueSubtitle', () => {
+  it('dueSubtitle formats a timed due in the given locale', () => {
+    // Monday 1 March 2027, 09:05 local.
+    const { date, time } = dueSubtitle(setTime('2027-03-01', 9, 5), 'en-US');
+    expect(date).toContain('Monday');
+    expect(date).toContain('March');
+    expect(date).toContain('2027');
+    expect(time).toContain('9:05');
+    expect(time).toMatch(/AM/);
+    expect(dueSubtitle(setTime('2027-03-01', 21, 30), 'de-DE').time).toBe('21:30');
+  });
+
+  it('dueSubtitle omits time for all-day', () => {
+    const subtitle = dueSubtitle('2027-03-01', 'en-US');
+    expect(subtitle.date).toContain('Monday');
+    expect(subtitle.date).toContain('1');
+    expect(subtitle).not.toHaveProperty('time');
+  });
+
+  it('dueSubtitle of no due is empty', () => {
+    expect(dueSubtitle(undefined, 'en-US')).toEqual({});
   });
 });

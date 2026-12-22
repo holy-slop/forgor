@@ -94,3 +94,16 @@ export function toggleTime(current: string | undefined, on: boolean, now: Date):
 export function pickerDate(due: string | undefined, fallback: Date): Date {
   return due ? dueDate(due) : fallback;
 }
+
+/**
+ * The blue subtitles of the Date and Time rows, like Reminders: the date in full ("Monday,
+ * 1 March 2027" in the given or device locale) and, for a timed due, the time of day.
+ */
+export function dueSubtitle(due: string | undefined, locale?: string): { date?: string; time?: string } {
+  if (!due) return {};
+  const d = dueDate(due);
+  if (isNaN(d.getTime())) return {};
+  const date = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(d);
+  if (isAllDay(due)) return { date };
+  return { date, time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(d) };
+}

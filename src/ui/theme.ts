@@ -16,7 +16,7 @@ export const SECONDARY = { type: 'hierarchical', style: 'secondary' } as const;
 export const secondaryText = foregroundStyle(SECONDARY);
 
 /** Left/right inset of list rows; the heading row uses the same so they line up. */
-const ROW_SIDE_INSET = 16;
+export const ROW_SIDE_INSET = 16;
 
 /**
  * Row chrome for Reminders-style lists: no lines anywhere (Reminders has none).
@@ -24,12 +24,14 @@ const ROW_SIDE_INSET = 16;
  * plain list draws above its first row, which `@expo/ui` has no `listSectionSeparator` for.
  * `listRowInsets` sets every edge it is not given to 0, so all four are set. The task rows use
  * 10 pt top and bottom, tighter than the iOS 26 default (about 60 pt for a one-line row).
+ * A horizontal scroll row passes `sides = 0` so it scrolls to the screen edges, and pads its
+ * content by `ROW_SIDE_INSET` instead.
  */
-export function rowChrome(vertical: number) {
+export function rowChrome(vertical: number, sides = ROW_SIDE_INSET) {
   return [
     listRowSeparator('hidden'),
     listRowSeparatorTint('clear'),
-    listRowInsets({ top: vertical, bottom: vertical, leading: ROW_SIDE_INSET, trailing: ROW_SIDE_INSET }),
+    listRowInsets({ top: vertical, bottom: vertical, leading: sides, trailing: sides }),
   ];
 }
 

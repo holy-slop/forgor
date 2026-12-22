@@ -96,7 +96,8 @@ test('details use shared row treatment', () => {
     FieldText({ testID:'title', label:'Title', placeholder:'Title' }),
     DueDatePicker({ value:'2026-02-01', accent, onChange:jest.fn() }),
   ]);
-  for (const id of ['title','due-date-toggle','due-date-picker','due-time-toggle']) {
+  // The calendar opens collapsed for an existing date; dueControls.test.tsx checks its row chrome.
+  for (const id of ['title','due-date-toggle','due-time-toggle']) {
     const control = rows.get(id);
     const row = control?.type === 'Toggle' ? control.parent : control;
     expect(row?.modifiers).toEqual(expect.arrayContaining([
