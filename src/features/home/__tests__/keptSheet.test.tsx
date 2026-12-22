@@ -21,6 +21,7 @@ jest.mock('../../../ui/components/States', () => ({
 }));
 jest.mock('../useHome', () => ({
   useHome: () => ({
+    loaded: true, rows: [],
     home: { rows: [], counts: {}, smart: [], tags: [] },
     snapshot: {
       listErrors: {}, refusedLists: [],

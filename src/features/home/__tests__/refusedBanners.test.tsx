@@ -24,6 +24,7 @@ const mockRefused = (url: string, name: string) => ({
 const mockRefresh = jest.fn(async () => {});
 jest.mock('../useHome', () => ({
   useHome: () => ({
+    loaded: true, rows: [],
     home: { rows: [], counts: {}, smart: [], tags: [] },
     snapshot: {
       error: 'Could not load your lists.',

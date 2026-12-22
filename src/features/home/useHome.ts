@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AccountStore } from '../../data/accountStore';
 import type { ListCollections, TaskListInfo } from '../../data/caldav';
 import type { DeckApi, DeckBoard } from '../../data/deck';
 import { runInSession } from '../../data/session';
 import { errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
-import { buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
+import { applyMove, buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
 import { HomeQueue, ListRemoval, resolveIcons, saveList, type ListProgress } from './operations';
 
 export interface HomeServices {
@@ -35,6 +35,8 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   const [smart, setSmart] = useState<SmartListDefinition[]>([]);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(true);
+  // True once the first load attempt has finished, successful or not.
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   const [now, setNow] = useState(() => new Date());
   const [queue] = useState(() => new HomeQueue());
@@ -42,6 +44,9 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   const [listProgress] = useState(() => new WeakMap<Editor, ListProgress>());
   const [removal] = useState(() => new ListRemoval());
   const [pendingUrl, setPendingUrl] = useState<string>();
+  // Order shown after a drop until the queued write and reload finish.
+  const [optimistic, setOptimistic] = useState<ReturnType<typeof buildHome>['rows']>();
+  const moves = useRef(0);
   const [icons, setIcons] = useState(new Map<string, string>());
 
   const reload = useCallback(async (full: boolean) => {
@@ -84,6 +89,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
       await reload(full);
       setPendingUrl(removal.pendingUrl);
       setBusy(false);
+      setLoaded(true);
     }
     return success;
   }, full), [queue, reload, store, removal, meta]);
@@ -103,6 +109,8 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   })), [snapshot.lists, icons]);
   const home = useMemo(() => buildHome({ lists: calendars, tasks, dueItems }, groups, smart, now),
     [calendars, tasks, dueItems, groups, smart, now]);
+
+  const rows = optimistic ?? home.rows;
 
   function save(editor: Editor, draft: Draft) {
     return run(async () => {
@@ -139,7 +147,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   }
 
   function move([source]: number[], destination: number) {
-    const change = moveRows(home.rows, source, destination);
+    const change = moveRows(rows, source, destination);
     if (!change) return;
     if (change.orders.some(p => calendars.find(l => l.url === p.url)?.readOnly)) {
       setError('This move would change a read-only list.');
@@ -147,6 +155,8 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     }
     // The queued closure survives renewal. Advance only after a confirmed update.
     let next = 0;
+    setOptimistic(applyMove(rows, source, destination));
+    moves.current++;
     void run(async () => {
       while (next < change.orders.length) {
         const { url, order } = change.orders[next];
@@ -154,10 +164,13 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
         next++;
       }
       await meta.setGroups(change.groups);
+    }).finally(() => {
+      // run() reloads before it settles, so the server order is current here, also after a failure.
+      if (--moves.current === 0) setOptimistic(undefined);
     });
   }
 
-  const blocked = !ready || busy || snapshot.moving;
-  return { home, snapshot, calendars, busy, blocked: blocked || !!pendingUrl, pendingUrl, error, setError,
+  const blocked = !ready || snapshot.moving || !!pendingUrl;
+  return { home, rows, snapshot, calendars, busy, loaded, blocked, pendingUrl, error, setError,
     refresh, save, remove, move };
 }

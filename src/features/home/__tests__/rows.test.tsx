@@ -17,9 +17,11 @@ jest.mock('@expo/ui/swift-ui', () => {
     List: Object.assign(wrapper, { ForEach: ({ data, children }: any) => children({ item: data[0], index: 0 }) }),
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
+const mockRows = [{ kind: 'list', key: 'a', count: 2, list: { url: 'a', displayName: 'Work' } }];
 jest.mock('../useHome', () => ({
   useHome: () => ({
-    home: { rows: [{ kind: 'list', key: 'a', count: 2, list: { url: 'a', displayName: 'Work' } }],
+    loaded: true, rows: mockRows,
+    home: { rows: mockRows,
       counts: {}, smart: [{ id: 's', name: 'LongCustomSmartListName', count: 3 }], tags: [] },
     snapshot: { listErrors: {}, blockedLists: [], refusedLists: [] }, setError: jest.fn(), calendars: [{ url: 'a', displayName: 'Work' }],
   }),

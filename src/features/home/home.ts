@@ -44,18 +44,41 @@ export function replaceGroup(groups: Group[], group: Group, remove = false): Gro
   });
 }
 
-// SwiftUI reports a gap before removal. Group membership changes only in the editor.
-// Reuse sibling calendar slots when possible, renumber ties or absent orders.
-export function moveRows(rows: Row[], source: number, destination: number) {
+const parentOf = (r: Row) => r.kind === 'list' ? r.parent : undefined;
+
+// SwiftUI reports a gap before removal. Moves the row among its siblings only,
+// so group membership never changes. Undefined when the order would not change.
+function reorderSiblings<R extends { key: string }>(rows: R[], source: number, destination: number,
+  parent: (r: R) => string | undefined) {
   const item = rows[source];
   if (!item) return;
-  const parent = (r: Row) => r.kind === 'list' ? r.parent : undefined;
-  const sibling = (r: Row) => parent(r) === parent(item);
+  const sibling = (r: R) => parent(r) === parent(item);
   const before = rows.filter(sibling);
   const after = before.filter(r => r !== item);
   after.splice(rows.slice(0, destination).filter(r => sibling(r) && r !== item).length, 0, item);
   if (after.indexOf(item) === before.indexOf(item)) return;
+  return { item, before, after };
+}
 
+// The rows in the order SwiftUI shows after a drop: a group's children travel with it.
+export function applyMove<R extends { key: string }>(rows: R[], source: number, destination: number): R[] {
+  // Home rows are the only caller; the generic keeps the row type for the caller.
+  const typed = rows as unknown as Row[];
+  const moved = reorderSiblings(typed, source, destination, parentOf);
+  if (!moved) return rows;
+  const owner = parentOf(moved.item);
+  const roots = owner === undefined ? moved.after : typed.filter(r => parentOf(r) === undefined);
+  const flat = roots.flatMap(r => r.kind !== 'group' ? [r]
+    : [r, ...(r.group.id === owner ? moved.after : typed.filter(c => parentOf(c) === r.group.id))]);
+  return flat as unknown as R[];
+}
+
+// Reuse sibling calendar slots when possible, renumber ties or absent orders.
+export function moveRows(rows: Row[], source: number, destination: number) {
+  const moved = reorderSiblings(rows, source, destination, parentOf);
+  if (!moved) return;
+  const { item, before, after } = moved;
+  const parent = parentOf;
   const roots = parent(item) === undefined ? after : rows.filter(r => parent(r) === undefined);
   const groups = roots.flatMap((r, position) => r.kind === 'group' ? [{ ...r.group, position }] : []);
   const calendars = (a: Row[]) => a.flatMap(r => r.kind === 'list' ? [r.list] : []);

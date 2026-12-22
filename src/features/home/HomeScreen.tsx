@@ -120,7 +120,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
   signOutLabel: string;
   onSignOut: () => void;
 }) {
-  const { home, snapshot, calendars, busy, blocked, pendingUrl, error, setError, refresh, save, remove, move } = useHome(services, setBoards, active);
+  const { home, rows, loaded, snapshot, calendars, busy, blocked, pendingUrl, error, setError, refresh, save, remove, move } = useHome(services, setBoards, active);
   const [editing, setEditing] = useState(false);
   // RN iOS font scales jump from 1.353 (XXXL) to 1.786 (Accessibility Medium).
   const { fontScale } = useWindowDimensions();
@@ -149,7 +149,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
   function finish(ok: boolean) {
     if (ok) setEditor(undefined);
   }
-  const visible = home.rows.filter(r => editing || r.kind === 'group' || !r.parent || !collapsed.includes(r.parent));
+  const visible = rows.filter(r => editing || r.kind === 'group' || !r.parent || !collapsed.includes(r.parent));
 
   return (
     <Toolbar modifiers={[navigationTitle('Lists')]}>
@@ -174,12 +174,11 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
           <ConfirmDelete kind={deletion?.kind ?? 'List'} visible={!!deletion}
             setVisible={shown => { if (!shown) setDeletion(undefined); }}
             confirm={() => { if (deletion) void remove(deletion); setDeletion(undefined); }}>
-            <List modifiers={[
+            {!loaded ? <LoadingState /> : <List modifiers={[
               refreshable(retry), font({ textStyle: 'body' }), environment('editMode', editing && !query.trim() ? 'active' : 'inactive'),
               textInputAutocapitalization('never'),
               searchable(search, { placement: 'navigationBarDrawer', prompt: 'Search', onChange: setQuery }),
             ]}>
-              {busy || snapshot.moving ? <LoadingState /> : null}
               {snapshot.offline ? <OfflineBanner onRetry={retry} /> : null}
               {message && message !== dismissed ? (
                 <ErrorBanner message={message} onRetry={retry} onDismiss={() => { setDismissed(message); setError(''); }} />
@@ -207,7 +206,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
               {query.trim() ? <SearchResults remove={resultDelete.remove} key={query} query={query} services={services} details={setDetails} /> : <>
               <Tiles counts={home.counts} navigate={navigate} />
               <Section header={<Heading>My Lists</Heading>}>
-                {!busy && !message && !home.rows.length && !home.smart.length ? (
+                {!busy && !message && !rows.length && !home.smart.length ? (
                   <EmptyState title="No lists" symbol="list.bullet" message="Use Add to create your first list." />
                 ) : null}
                 <List.ForEach data={visible} keyExtractor={row => row.key} recycling={false}
@@ -274,7 +273,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
                   modifiers={[...rowChrome(10), accessibilityLabel(signOutLabel)]} />
               </Section>
               </>}
-            </List>
+            </List>}
           </ConfirmDelete>
         }>
         {creating ? <SmartEditor services={services} close={() => setCreating(false)}

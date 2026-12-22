@@ -1,4 +1,4 @@
-import { buildHome, moveRows, replaceGroup } from '../home';
+import { applyMove, buildHome, moveRows, replaceGroup } from '../home';
 
 const lists = ['a', 'b', 'c', 'd'].map((url, order) => ({
   url, displayName: url, order, readOnly: false,
@@ -60,4 +60,16 @@ test('calendars without orders acquire stable positions after a move', () => {
 test('All counts the open child without counting its completed context', () => {
   const child = { ...tasks[0], task: { ...tasks[0].task, parentUid: tasks[1].task.uid } };
   expect(buildHome({ lists, tasks: [tasks[1], child], dueItems: [] }, [], [], now).counts.all).toBe(1);
+});
+
+test('applyMove moves a root list below the next root', () => {
+  // rows: a, group g, b, d (children of g), c
+  expect(applyMove(data.rows, 0, 2).map(r => r.key)).toEqual(['group:g', 'list:b', 'list:d', 'list:a', 'list:c']);
+});
+test('applyMove moves a group together with its children', () => {
+  expect(applyMove(data.rows, 1, 5).map(r => r.key)).toEqual(['list:a', 'list:c', 'group:g', 'list:b', 'list:d']);
+});
+test('applyMove returns the same array for a no-op drop', () => {
+  expect(applyMove(data.rows, 2, 3)).toBe(data.rows);
+  expect(applyMove(data.rows, 9, 0)).toBe(data.rows);
 });
