@@ -5,7 +5,7 @@ import type { DeckApi, DeckBoard } from '../../data/deck';
 import { runInSession } from '../../data/session';
 import { errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
-import { applyMove, buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
+import { applyChange, applyMove, buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
 import { HomeQueue, ListRemoval, resolveIcons, saveList, type ListProgress } from './operations';
 
 export interface HomeServices {
@@ -47,6 +47,10 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   // Order shown after a drop until the queued write and reload finish.
   const [optimistic, setOptimistic] = useState<ReturnType<typeof buildHome>['rows']>();
   const moves = useRef(0);
+  // A failed move bumps the epoch: moves queued behind it assumed it saved, so they are skipped.
+  const epoch = useRef(0);
+  // The failed move's message outlives the runs queued behind it until dismissed or the next move.
+  const moveFailure = useRef('');
   const [icons, setIcons] = useState(new Map<string, string>());
 
   const reload = useCallback(async (full: boolean) => {
@@ -68,10 +72,10 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     if (failure) setError(errorText(failure.reason));
   }, [store, deck, meta, setBoards]);
 
-  const run = useCallback((write?: () => Promise<void>, full = false) => queue.run(async () => {
+  const run = useCallback((write?: () => Promise<void>, full = false, onFailure?: (e: unknown) => void) => queue.run(async () => {
     if (write && store.getSnapshot().moving) return false;
     setBusy(true);
-    setError('');
+    setError(moveFailure.current);
     let success = false;
     try {
       if (write) await store.homeWrite(write);
@@ -83,6 +87,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
       }
       success = true;
     } catch (e) {
+      onFailure?.(e);
       setError(errorText(e));
     } finally {
       // A server write may have succeeded even if its readback failed.
@@ -94,7 +99,10 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     return success;
   }, full), [queue, reload, store, removal, meta]);
 
-  const refresh = useCallback(async () => { await run(undefined, true); }, [run]);
+  const refresh = useCallback(async () => {
+    moveFailure.current = '';
+    await run(undefined, true);
+  }, [run]);
   useEffect(() => {
     if (!active) return;
     // On return, let the account store skip calendars with unchanged ctags.
@@ -155,22 +163,36 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     }
     // The queued closure survives renewal. Advance only after a confirmed update.
     let next = 0;
-    setOptimistic(applyMove(rows, source, destination));
+    moveFailure.current = '';
+    setOptimistic(applyChange(applyMove(rows, source, destination), change));
     moves.current++;
+    const mine = epoch.current;
     void run(async () => {
-      while (next < change.orders.length) {
-        const { url, order } = change.orders[next];
+      if (mine === epoch.current) await write(change);
+    }, false, e => {
+      // Only a final failure gets here: homeWrite has already retried the closure after renewal.
+      epoch.current++;
+      moveFailure.current = errorText(e);
+      setOptimistic(undefined);
+    }).finally(() => {
+      // run() reloads before it settles, so the server order is current here.
+      if (--moves.current === 0) setOptimistic(undefined);
+    });
+    async function write(pending: NonNullable<typeof change>) {
+      while (next < pending.orders.length) {
+        const { url, order } = pending.orders[next];
         await lists.updateList(url, { order });
         next++;
       }
-      await meta.setGroups(change.groups);
-    }).finally(() => {
-      // run() reloads before it settles, so the server order is current here, also after a failure.
-      if (--moves.current === 0) setOptimistic(undefined);
-    });
+      await meta.setGroups(pending.groups);
+    }
   }
 
+  const dismiss = useCallback((message: string) => {
+    if (!message) moveFailure.current = '';
+    setError(message);
+  }, []);
   const blocked = !ready || snapshot.moving || !!pendingUrl;
-  return { home, rows, snapshot, calendars, busy, loaded, blocked, pendingUrl, error, setError,
+  return { home, rows, snapshot, calendars, busy, loaded, blocked, pendingUrl, error, setError: dismiss,
     refresh, save, remove, move };
 }

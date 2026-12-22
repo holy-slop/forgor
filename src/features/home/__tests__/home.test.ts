@@ -1,4 +1,4 @@
-import { applyMove, buildHome, moveRows, replaceGroup } from '../home';
+import { applyChange, applyMove, buildHome, moveRows, replaceGroup } from '../home';
 
 const lists = ['a', 'b', 'c', 'd'].map((url, order) => ({
   url, displayName: url, order, readOnly: false,
@@ -72,4 +72,15 @@ test('applyMove moves a group together with its children', () => {
 test('applyMove returns the same array for a no-op drop', () => {
   expect(applyMove(data.rows, 2, 3)).toBe(data.rows);
   expect(applyMove(data.rows, 9, 0)).toBe(data.rows);
+});
+
+test('a second drag before the first is saved writes orders relative to the first', () => {
+  const { rows } = buildHome({ lists: lists.slice(0, 3), tasks: [], dueItems: [] }, [], [], now);
+  const first = moveRows(rows, 0, 2)!;
+  expect(first.orders).toEqual([{ url: 'b', order: 0 }, { url: 'a', order: 1 }]);
+  const shown = applyChange(applyMove(rows, 0, 2), first);
+  expect(shown.map(r => r.key)).toEqual(['list:b', 'list:a', 'list:c']);
+  const second = moveRows(shown, 2, 0)!;
+  expect(second.orders).toEqual([{ url: 'c', order: 0 }, { url: 'b', order: 1 }, { url: 'a', order: 2 }]);
+  expect(applyChange(applyMove(shown, 2, 0), second).map(r => r.key)).toEqual(['list:c', 'list:b', 'list:a']);
 });

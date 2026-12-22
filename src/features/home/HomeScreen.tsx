@@ -206,7 +206,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
               {query.trim() ? <SearchResults remove={resultDelete.remove} key={query} query={query} services={services} details={setDetails} /> : <>
               <Tiles counts={home.counts} navigate={navigate} />
               <Section header={<Heading>My Lists</Heading>}>
-                {!busy && !message && !rows.length && !home.smart.length ? (
+                {loaded && !message && !rows.length && !home.smart.length ? (
                   <EmptyState title="No lists" symbol="list.bullet" message="Use Add to create your first list." />
                 ) : null}
                 <List.ForEach data={visible} keyExtractor={row => row.key} recycling={false}
@@ -247,7 +247,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
                 ))}
               </Section>
               <Section header={<Heading>My Decks</Heading>}>
-                {!busy && !message && !boards.length ? (
+                {loaded && !message && !boards.length ? (
                   <EmptyState title="No boards" symbol="rectangle.stack" message="Use Add to create a board." />
                 ) : null}
                 {boards.map(b => (

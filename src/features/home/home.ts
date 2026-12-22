@@ -73,6 +73,16 @@ export function applyMove<R extends { key: string }>(rows: R[], source: number, 
   return flat as unknown as R[];
 }
 
+// Show a pending change before the server confirms it: the moved lists carry their new orders
+// and groups their new positions, so a following drag computes against the pending state.
+export function applyChange<R extends { key: string }>(rows: R[], change: NonNullable<ReturnType<typeof moveRows>>): R[] {
+  const orders = new Map(change.orders.map(o => [o.url, o.order]));
+  const groups = new Map(change.groups.map(g => [g.id, g]));
+  return (rows as unknown as Row[]).map(r => r.kind === 'group'
+    ? { ...r, group: groups.get(r.group.id) ?? r.group }
+    : orders.has(r.list.url) ? { ...r, list: { ...r.list, order: orders.get(r.list.url) } } : r) as unknown as R[];
+}
+
 // Reuse sibling calendar slots when possible, renumber ties or absent orders.
 export function moveRows(rows: Row[], source: number, destination: number) {
   const moved = reorderSiblings(rows, source, destination, parentOf);
