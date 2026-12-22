@@ -16,7 +16,6 @@ jest.mock('../features/auth/ExpiredSession', () => ({ ExpiredSession: 'Expired' 
 jest.mock('../features/home/HomeScreen', () => ({ HomeScreen: 'Home' }));
 jest.mock('../features/smart/SmartScreen', () => ({ SmartScreen: 'Smart' }));
 jest.mock('../features/tasks/TaskListScreen', () => ({ TaskListScreen: 'TaskList' }));
-jest.mock('../features/deck/CardDescription', () => ({ useDescriptionNavigation: (_: unknown, set: (p: string[]) => void) => ({ onPathChange: set }) }));
 jest.mock('../features/deck/CardScreen', () => ({ CardScreen: 'Card' }));
 jest.mock('../features/deck/DeckBoardScreen', () => ({ DeckBoardScreen: 'Board' }));
 jest.mock('../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));

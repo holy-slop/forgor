@@ -31,7 +31,7 @@ Open the QR code on an iPhone with a compatible Expo Go on the same network.
 
 ## Code map
 
-`App.tsx` enters `src/Root.tsx`, which owns the session and SwiftUI `NavigationStack`. Home opens task lists, smart results and boards. Smart results and boards share card details and the full-screen description editor. Search stays on Home.
+`App.tsx` enters `src/Root.tsx`, which owns the session and SwiftUI `NavigationStack`. Home opens task lists, smart results and boards. Smart results and boards share card details, where the description is edited in place as Markdown. Search stays on Home.
 
 | Directory | Responsibility |
 | --- | --- |

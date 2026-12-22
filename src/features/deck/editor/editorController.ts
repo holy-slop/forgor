@@ -10,7 +10,6 @@
  */
 import type { Editor, JSONContent } from '@tiptap/core';
 
-import { applyLink, currentLink } from './commands';
 import { withOriginalTrailingNewlines } from './markdownEscape';
 import { createThrottle, type Throttle } from './throttle';
 import type { DomChange, DomReadyInfo, Restore } from './types';
@@ -54,7 +53,6 @@ export class EditorController {
   private loadId: number | null = null;
   private sequence = 0;
   private editable = true;
-  private prompt = 0;
   private readonly changes: Throttle;
 
   get canEdit() {
@@ -62,21 +60,8 @@ export class EditorController {
   }
 
   setEditable(editable: boolean) {
-    if (editable !== this.editable) this.prompt++;
     this.editable = editable;
     this.editor?.setEditable(this.canEdit, false);
-  }
-
-  async editLink(request: (href: string) => Promise<string | null>) {
-    const editor = this.editor;
-    if (!editor || !this.canEdit) return;
-    const prompt = ++this.prompt;
-    const { doc, selection } = editor.state;
-    const href = currentLink(editor);
-    const answer = await request(href);
-    if (prompt !== this.prompt || !this.canEdit || editor !== this.editor) return;
-    if (doc !== editor.state.doc || !selection.eq(editor.state.selection)) return;
-    applyLink(editor, answer, href);
   }
 
   /**
@@ -143,7 +128,6 @@ export class EditorController {
     this.changes.cancel();
     this.docKey = docKey;
     this.original = markdown;
-    this.prompt++;
     this.loadId = null;
     this.sequence = 0;
     editor.setEditable(false, false);

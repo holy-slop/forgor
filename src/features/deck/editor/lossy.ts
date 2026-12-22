@@ -223,7 +223,3 @@ export function findLossyConstructs(markdown: string): LossyConstruct[] {
   }
   return [{ kind: 'roundtrip', source: shorten(markdown) }];
 }
-
-export function chooseEditorMode(markdown: string): DescriptionEditorMode {
-  return findLossyConstructs(markdown).length > 0 ? 'markdown' : 'rich';
-}

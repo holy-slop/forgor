@@ -1,5 +1,5 @@
 import { decideSave } from '../dirty';
-import { chooseEditorMode } from '../lossy';
+import { findLossyConstructs } from '../lossy';
 import { EditorSession } from '../session';
 import { CHANGE_THROTTLE_MS, EditorController, type NativeActions } from '../editorController';
 import type { DomChange, DomReadyInfo } from '../types';
@@ -172,17 +172,6 @@ it('stops reporting once detached', async () => {
   expect(native.changes).toMatchObject([]);
 });
 
-it('rejects a deferred link after switching documents', async () => {
-  const native = fakeNative();
-  const controller = new EditorController(() => native.actions);
-  const editor = headlessEditor();
-  await controller.attach(editor, 'a', 'first');
-  const prompt = controller.editLink(async () => 'https://example.com');
-  await controller.update('b', 'second');
-  await prompt;
-  expect(editor.getMarkdown()).toBe('second');
-});
-
 it.each(['draft', 'ready'])('reload supersedes a delayed %s and preserves the latest native revision', async (stage) => {
   const session = new EditorSession('a');
   let resume!: () => void;
@@ -226,22 +215,6 @@ it.each(['draft', 'ready'])('reload supersedes a delayed %s and preserves the la
   expect(slow.editor.options.editable).toBe(false);
   first.controller.flush(42);
   expect(session.snapshot.markdown).toBe('caller!?');
-});
-
-it.each(['selection', 'editable', 'reload'])('discards a prompt after a change to %s', async (context) => {
-  const native = fakeNative();
-  const controller = new EditorController(() => native.actions);
-  const editor = headlessEditor();
-  await controller.attach(editor, 'a', 'first');
-  const prompt = controller.editLink(async () => 'https://example.com');
-  if (context === 'selection') editor.commands.selectAll();
-  if (context === 'editable') {
-    controller.setEditable(false);
-    controller.setEditable(true);
-  }
-  if (context === 'reload') await controller.attach(editor, 'a', 'first');
-  await prompt;
-  expect(editor.getMarkdown()).toBe('first');
 });
 
 function bridge(source = 'base') {
@@ -310,7 +283,7 @@ it('restores a four-space paragraph twice and allows editing and saving', async 
 
 it.each(['', '\n~~~\n  ``````'])('saves edited literal fences with extra lines %j', async extra => {
   const source = '~~~md\nbefore\n```js\nafter\n~~~\n\nOutside.';
-  expect(chooseEditorMode(source)).toBe('rich');
+  expect(findLossyConstructs(source)).toEqual([]);
   const { session, held, reload } = bridge(source);
   const { controller, editor } = await reload();
   const start = 1 + 'before\n```'.length;

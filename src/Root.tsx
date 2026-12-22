@@ -15,7 +15,6 @@ import { LocalMeta, MemoryKeyValueStore } from './data/local';
 import { revokeAppPassword } from './data/loginFlow';
 import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
 import { createAccountStorage } from './platform/localMeta';
-import { useDescriptionNavigation } from './features/deck/CardDescription';
 import { CardScreen } from './features/deck/CardScreen';
 import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeServices } from './features/home/HomeScreen';
@@ -167,7 +166,6 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
 }) {
   const { store, deck } = services;
   const [path, setPath] = useState<string[]>([]);
-  const description = useDescriptionNavigation(path, setPath);
   const navigate = useCallback((value: string) => setPath([value]), []);
   const [boards, setBoards] = useState<DeckBoard[]>([]);
 
@@ -228,11 +226,10 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
       const controller = boardController(board);
       return <DeckBoardScreen controller={controller} meta={services.meta} onOpen={openCard} active={path.at(-1) === value} />;
     }
-    if (value === 'description') return description.editor;
     if (value.startsWith('card:')) {
       const [, board, id] = value.split(':');
       const controller = controllers.get(Number(board));
-      return controller ? <CardScreen openDescription={description.open} controller={controller} id={Number(id)}
+      return controller ? <CardScreen controller={controller} id={Number(id)}
         close={() => setPath(current => current.at(-1) === value ? current.slice(0, -1) : current)} /> : null;
     }
     return <SmartScreen services={services} route={value} active={path.at(-1) === value}
@@ -248,7 +245,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   return (
     <TagColorContext.Provider value={deckLabels}>
     <ZStack>
-      <NavigationStack path={path} onPathChange={description.onPathChange}>
+      <NavigationStack path={path} onPathChange={setPath}>
         <HomeScreen services={services} boards={boards} setBoards={setBoards}
           navigate={navigate} active={!path.length} signOutLabel={signOutLabel} onSignOut={onSignOut} />
         {path.map((value) => (

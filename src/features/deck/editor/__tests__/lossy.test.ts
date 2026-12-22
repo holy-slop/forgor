@@ -1,14 +1,13 @@
 import { marked } from 'marked';
 
-import { chooseEditorMode, findLossyConstructs } from '../lossy';
+import { findLossyConstructs } from '../lossy';
 import { SAMPLES } from './samples';
 
 const kinds = (markdown: string) => findLossyConstructs(markdown).map((c) => c.kind);
 
 describe('lossy-construct detector', () => {
-  it.each(SAMPLES.map((s) => [s.id, s.markdown]))('lets the R1 sample "%s" use the rich editor', (_id, markdown) => {
+  it.each(SAMPLES.map((s) => [s.id, s.markdown]))('finds nothing lossy in the R1 sample "%s"', (_id, markdown) => {
     expect(findLossyConstructs(markdown)).toEqual([]);
-    expect(chooseEditorMode(markdown)).toBe('rich');
   });
 
   it('finds HTML comments', () => {
@@ -71,9 +70,9 @@ describe('lossy-construct detector', () => {
     expect(kinds('- [ ] task\n  - [x] nested')).toEqual([]);
   });
 
-  it('chooses the Markdown field when anything would be lost', () => {
-    expect(chooseEditorMode('Text[^1]\n\n[^1]: Footnote')).toBe('markdown');
-    expect(chooseEditorMode('')).toBe('rich');
+  it('reports a footnote and nothing for an empty description', () => {
+    expect(findLossyConstructs('Text[^1]\n\n[^1]: Footnote')).not.toEqual([]);
+    expect(findLossyConstructs('')).toEqual([]);
   });
 
   it('shortens long sources', () => {
@@ -84,9 +83,9 @@ describe('lossy-construct detector', () => {
 });
 
 it('runs the structural gate without a browser DOM', () => {
-  expect(chooseEditorMode('- text\n  \\---')).toBe('markdown');
-  expect(chooseEditorMode('> - item\n>   continuation\n>   \\---')).toBe('markdown');
-  expect(chooseEditorMode('[plan][p]\n\n[p]: https://example.com "Title"')).toBe('rich');
+  expect(findLossyConstructs('- text\n  \\---')).not.toEqual([]);
+  expect(findLossyConstructs('> - item\n>   continuation\n>   \\---')).not.toEqual([]);
+  expect(findLossyConstructs('[plan][p]\n\n[p]: https://example.com "Title"')).toEqual([]);
 });
 
 it('leaves default Marked tokenizer and start callback counts unchanged', () => {
@@ -95,6 +94,6 @@ it('leaves default Marked tokenizer and start callback counts unchanged', () => 
     return [ext?.inline, ext?.block, ext?.startInline, ext?.startBlock].map(group => group?.length ?? 0);
   }
   const before = counts();
-  for (let i = 0; i < 20; i++) expect(chooseEditorMode('plain')).toBe('rich');
+  for (let i = 0; i < 20; i++) expect(findLossyConstructs('plain')).toEqual([]);
   expect(counts()).toEqual(before);
 });

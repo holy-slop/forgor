@@ -13,7 +13,7 @@ import { shortPreview } from '../preview';
 
 jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle' }));
 jest.mock('../CardEntry', () => ({}));
-jest.mock('../CardDescription', () => ({ CardDescription: 'CardDescription' }));
+jest.mock('../CardDescriptionField', () => ({ CardDescriptionField: 'CardDescriptionField' }));
 let mockFontScale = 1;
 jest.mock('react-native', () => ({ useWindowDimensions: () => ({ fontScale: mockFontScale }) }));
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
@@ -222,7 +222,7 @@ test.each([1, 1.6])('Card Details title and composer at font scale %s', async sc
   const id = controller.getSnapshot().stacks[0].cards[0].id;
   const root = createRoot();
   try {
-    await act(async () => root.render(<CardScreen controller={controller} id={id} close={jest.fn()} openDescription={jest.fn()} />));
+    await act(async () => root.render(<CardScreen controller={controller} id={id} close={jest.fn()} />));
     const field = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
     const title = field('card-title');
     const composer = field('add-comment-field');

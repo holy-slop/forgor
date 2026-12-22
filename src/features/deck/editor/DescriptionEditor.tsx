@@ -3,12 +3,9 @@
  *
  * The editing happens in a WebView (`DescriptionEditorDom.tsx`, TipTap); this native wrapper owns
  * the state: the dirty flag, the draft that survives a WebView reload, flushing before Save, and
- * the WebView's size. Recommended use (R1):
- * - card details: `editable={false}`, `layout="inline"` (grows with its content, links open natively);
- * - editing: a full-screen destination with `layout="fullscreen"` (web toolbar above the keyboard)
- *   and Save/Done in the navigation bar, which calls `ref.decideSave()`;
- * - descriptions with constructs the editor would lose (`chooseEditorMode(markdown) === 'markdown'`)
- *   go to `MarkdownDescriptionField` instead ("Edit as Markdown").
+ * the WebView's size. The app uses it read-only (spec 16): `editable={false}`, `layout="inline"`
+ * (grows with its content, links open natively, a tap elsewhere calls `onPress`). Card descriptions
+ * are edited as raw Markdown in `MarkdownDescriptionField`.
  */
 import { RNHostView } from '@expo/ui/swift-ui';
 import { type Ref, useLayoutEffect, useImperativeHandle, useRef, useState } from 'react';
@@ -17,7 +14,7 @@ import { PlatformColor, StyleSheet, Text, View } from 'react-native';
 import { shortPreview } from '../preview';
 import DescriptionEditorDom from './DescriptionEditorDom';
 import { decideSave, type SaveDecision } from './dirty';
-import { openLinkNatively, promptForLink } from './links';
+import { openLinkNatively } from './links';
 import { EditorSession } from './session';
 import type { DescriptionEditorDomRef, DescriptionLayout, DomChange, DomReadyInfo } from './types';
 
@@ -42,6 +39,10 @@ interface DescriptionEditorProps {
   editable?: boolean;
   /** Default `inline`. Changing it remounts the WebView. */
   layout?: DescriptionLayout;
+  /** Read-only: a tap that is not on a link (for example, to start editing). */
+  onPress?: () => void;
+  /** On the native view that holds the WebView. */
+  testID?: string;
   placeholder?: string;
   /** Drives Save enabled / "discard changes?" on back. */
   onDirtyChange?: (dirty: boolean) => void;
@@ -72,6 +73,8 @@ function DocumentEditor({
   editable = true,
   layout = 'inline',
   placeholder,
+  onPress,
+  testID,
   onDirtyChange,
   ref,
 }: DescriptionEditorProps) {
@@ -122,7 +125,6 @@ function DocumentEditor({
     [session, markdown, docKey]
   );
 
-  const inline = layout === 'inline';
   const editor = (
     <DescriptionEditorDom
       ref={dom}
@@ -136,12 +138,8 @@ function DocumentEditor({
       onRequestDraft={handleRequestDraft}
       onContentHeight={async (h) => setHeight(Math.max(MIN_HEIGHT, h))}
       onOpenLink={openLinkNatively}
-      onRequestLink={promptForLink}
-      dom={
-        inline
-          ? { scrollEnabled: false, style: { height }, containerStyle: { width: '100%', height } }
-          : { style: { flex: 1 }, containerStyle: { flex: 1 }, hideKeyboardAccessoryView: true }
-      }
+      onPressText={async () => onPress?.()}
+      dom={{ scrollEnabled: false, style: { height }, containerStyle: { width: '100%', height } }}
     />
   );
 
@@ -149,16 +147,16 @@ function DocumentEditor({
   const preview = ready ? null : (
     <Text
       dynamicTypeRamp="body"
-      style={[styles.preview, inline ? styles.previewInline : styles.previewFullscreen]}
+      style={styles.preview}
       pointerEvents="none">
       {(markdown && shortPreview(markdown)) || placeholder || ''}
     </Text>
   );
 
   return (
-    <RNHostView key={layout} matchContents={inline ? { vertical: true } : undefined}>
-      <View style={inline ? { width: '100%', minHeight: MIN_HEIGHT } : styles.fill}>
-        <View pointerEvents={ready ? 'auto' : 'none'} style={[inline ? { width: '100%', height } : styles.fill, !ready && styles.hidden, inline && !ready && styles.pendingInline]}>{editor}</View>
+    <RNHostView key={layout} matchContents={{ vertical: true }}>
+      <View testID={testID} style={{ width: '100%', minHeight: MIN_HEIGHT }}>
+        <View pointerEvents={ready ? 'auto' : 'none'} style={[{ width: '100%', height }, !ready && styles.pending]}>{editor}</View>
         {preview}
       </View>
     </RNHostView>
@@ -166,16 +164,13 @@ function DocumentEditor({
 }
 
 const styles = StyleSheet.create({
-  fill: { flex: 1 },
-  hidden: { opacity: 0 },
-  pendingInline: { position: 'absolute' },
+  pending: { opacity: 0, position: 'absolute' },
   preview: {
     left: 0,
     right: 0,
     fontSize: 17,
     lineHeight: LINE_HEIGHT,
     color: PlatformColor('secondaryLabel'),
+    paddingVertical: 2,
   },
-  previewInline: { paddingVertical: 2 },
-  previewFullscreen: { position: 'absolute', top: 12, paddingHorizontal: 16 },
 });

@@ -14,7 +14,6 @@ jest.mock('../LoginScreen', () => ({ browserLogin: jest.fn() }));
 jest.mock('../../home/HomeScreen', () => ({ HomeScreen: 'Home' }));
 jest.mock('../../smart/SmartScreen', () => ({}));
 jest.mock('../../tasks/TaskListScreen', () => ({}));
-jest.mock('../../deck/CardDescription', () => ({ useDescriptionNavigation: () => ({}) }));
 jest.mock('../../deck/CardScreen', () => ({}));
 jest.mock('../../deck/DeckBoardScreen', () => ({}));
 jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));

@@ -74,7 +74,7 @@ it.each([false, true])('opens B for editing and Save after a key bump (saved A =
   const ref = createRef<DescriptionEditorRef>();
   const dirty = jest.fn();
   const open = (docKey: string, markdown: string) => act(async () => {
-    root.render(<DescriptionEditor ref={ref} docKey={docKey} markdown={markdown} layout="fullscreen"
+    root.render(<DescriptionEditor ref={ref} docKey={docKey} markdown={markdown}
       onDirtyChange={dirty} />);
   });
   const save = () => ref.current!.decideSave();
@@ -83,7 +83,7 @@ it.each([false, true])('opens B for editing and Save after a key bump (saved A =
     await open('A', 'original');
     expect(mockPreview).toHaveBeenCalledWith(expect.objectContaining({
       dynamicTypeRamp: 'body',
-      style: expect.arrayContaining([expect.objectContaining({ fontSize: 17, lineHeight: 22 })]),
+      style: expect.objectContaining({ fontSize: 17, lineHeight: 22 }),
     }));
     expect(host.querySelector('span')).toBeNull();
     const next = saved ? 'saved' : 'original';

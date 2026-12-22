@@ -1,8 +1,8 @@
 /**
- * Plain-Markdown editing of a Deck description ("Edit as Markdown"): the fallback for descriptions
- * the rich editor would damage (`chooseEditorMode(markdown) === 'markdown'`), and an option for
- * people who prefer raw Markdown. A SwiftUI `TextField` that grows vertically; place it in a `Form`
- * section or a `ScrollView`. The text is never normalized, so the dirty baseline is the original.
+ * Plain-Markdown editing of a Deck description: the card's description field while it is being
+ * edited (`CardDescriptionField`). A SwiftUI `TextField` that grows vertically, so Return inserts
+ * a newline (Markdown needs them); there is no submit. The text is never normalized, so the dirty
+ * baseline is the original.
  */
 import { TextField, useNativeState } from '@expo/ui/swift-ui';
 import { accessibilityLabel, autocorrectionDisabled, font, textInputAutocapitalization } from '@expo/ui/swift-ui/modifiers';
@@ -24,6 +24,9 @@ interface MarkdownDescriptionFieldProps {
   draft?: string | null;
   placeholder?: string;
   autoFocus?: boolean;
+  /** Every change, as typed (raw Markdown). */
+  onChange?: (markdown: string) => void;
+  onFocusChange?: (focused: boolean) => void;
   onDirtyChange?: (dirty: boolean) => void;
   ref?: Ref<MarkdownDescriptionFieldRef>;
 }
@@ -54,7 +57,7 @@ export function MarkdownDescriptionField(props: MarkdownDescriptionFieldProps) {
   return <Field key={props.docKey} {...props} />;
 }
 
-function Field({ markdown, draft, placeholder, autoFocus, onDirtyChange, ref }: MarkdownDescriptionFieldProps) {
+function Field({ markdown, draft, placeholder, autoFocus, onChange, onFocusChange, onDirtyChange, ref }: MarkdownDescriptionFieldProps) {
   const initial = draft ?? markdown;
   const text = useNativeState(initial);
   const [tracker] = useState(() => createTracker(markdown, initial));
@@ -82,7 +85,9 @@ function Field({ markdown, draft, placeholder, autoFocus, onDirtyChange, ref }: 
       onTextChange={(value) => {
         const dirtyChanged = tracker.update(value);
         if (dirtyChanged) onDirtyChange?.(tracker.dirty);
+        onChange?.(value);
       }}
+      onFocusChange={onFocusChange}
       modifiers={[
         accessibilityLabel('Markdown description'),
         font({ design: 'monospaced', size: 15 }),

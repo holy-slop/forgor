@@ -5,25 +5,8 @@
 import type { JSONContent } from '@tiptap/core';
 import type { DOMImperativeFactory } from 'expo/dom';
 
-/** Commands for the web toolbar. */
-export type ToolbarCommand =
-  | 'bold'
-  | 'italic'
-  | 'strike'
-  | 'code'
-  | 'heading'
-  | 'bulletList'
-  | 'orderedList'
-  | 'taskList'
-  | 'blockquote'
-  | 'undo'
-  | 'redo';
-
-/**
- * `inline`: sized by its content, scrolls with the surrounding form (card details).
- * `fullscreen`: fills its screen and scrolls itself; the web toolbar sits above the keyboard.
- */
-export type DescriptionLayout = 'inline' | 'fullscreen';
+/** `inline`: sized by its content, scrolls with the surrounding form (card details). */
+export type DescriptionLayout = 'inline';
 
 export interface Restore {
   document?: JSONContent;

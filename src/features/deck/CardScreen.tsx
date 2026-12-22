@@ -17,9 +17,10 @@ import { useReturnKey } from '../../ui/returnKey';
 import { rowChrome } from '../../ui/theme';
 import { displayColor, refreshBoard } from './board';
 import { CommentField, Comments, useDiscussion } from './CardComments';
-import { CardDescription, type OpenDescription } from './CardDescription';
+import { CardDescriptionField } from './CardDescriptionField';
 import { CardLabels } from './CardLabels';
 import { changeDue, titleSession } from './details';
+import { decideSave } from './editor/dirty';
 
 function Due({ accent, due, save }: { accent: string; due: string | null; save: (value: string | null) => void }) {
   const timed = !!due?.includes('T');
@@ -52,8 +53,55 @@ function Due({ accent, due, save }: { accent: string; due: string | null; save: 
   );
 }
 
-export function CardScreen({ controller, id, close, openDescription }: {
-  controller: DeckBoardController; id: number; close: () => void; openDescription: OpenDescription;
+/**
+ * Interim, until the card details sheet (Task 15) holds the description in its draft: the edit
+ * started by the first change is saved when the field loses focus or the screen closes, and only
+ * when the text differs from the server text it started from.
+ */
+function descriptionSession(controller: DeckBoardController, id: number) {
+  let edit: { original: string; baseline: string; text: string } | undefined;
+  return {
+    change(text: string) {
+      const markdown = controller.card(id)?.description ?? '';
+      edit ??= { original: controller.descriptionDraft(id)?.original ?? markdown, baseline: markdown, text };
+      edit.text = text;
+    },
+    save() {
+      const current = edit;
+      edit = undefined;
+      if (!current) return;
+      const decision = decideSave(current.baseline, current.baseline, current.text);
+      if (decision.write) {
+        controller.saveDescription(id, { original: current.original, markdown: decision.markdown, plain: true });
+      }
+    },
+  };
+}
+
+export function CardScreenDescription({ controller, id }: { controller: DeckBoardController; id: number }) {
+  const markdown = controller.card(id)?.description ?? '';
+  const failed = controller.descriptionDraft(id);
+  const [session] = useState(() => descriptionSession(controller, id));
+  const [text, setText] = useState<string>();
+  useEffect(() => session.save, [session]);
+  return (
+    <CardDescriptionField markdown={markdown} draft={text ?? markdown} docKey={controller.boardId + ':' + id}
+      onChange={value => {
+        session.change(value);
+        setText(value);
+      }}
+      onBlur={() => {
+        session.save();
+        setText(undefined);
+      }}
+      recovery={failed && {
+        pending: failed.pending, markdown: failed.markdown, onDiscard: () => controller.discardDescription(id),
+      }} />
+  );
+}
+
+export function CardScreen({ controller, id, close }: {
+  controller: DeckBoardController; id: number; close: () => void;
 }) {
   const { board, stacks, error } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const accent = displayColor(board.color);
@@ -131,7 +179,7 @@ export function CardScreen({ controller, id, close, openDescription }: {
                 modifiers={[...rowChrome(10), accessibilityLabel('Card title'), ...(large ? [lineLimit()] : []),
                   font({ textStyle: 'title2', weight: 'bold' }),
                   textInputAutocapitalization('never'), submitLabel('done'), onSubmit(() => session.finish(text))]} />
-              <CardDescription large={large} controller={controller} id={id} open={openDescription} />
+              <CardScreenDescription controller={controller} id={id} />
               <CardLabels panel={labels} show={setLabels} alert={alert} controller={controller} id={id} />
             </Section>
             <Section>

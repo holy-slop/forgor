@@ -1,20 +1,19 @@
 import { act, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'test-renderer';
 
+import { cardDraftOf, cardWrites } from '../../../data/deck/cardDraft';
 import { DeckBoardController, MemoryDeckServer, MemoryDeckStore } from '../../../data/deck';
 import { CommentField, Comments, useDiscussion } from '../CardComments';
-import { CardDescription, useDescriptionNavigation } from '../CardDescription';
+import { CardDescriptionField } from '../CardDescriptionField';
+import { CardScreenDescription } from '../CardScreen';
 
 const mockActions = new Map<string, () => void>();
-const mockDecision = jest.fn();
-const mockMode = jest.fn();
-const mockFields = jest.fn();
-let mockBack: () => void;
 const mockText = jest.fn();
 const mockField = jest.fn();
 const mockProgress = jest.fn(() => null);
 const mockBlur = jest.fn(async () => {});
-let mockDirty: (dirty: boolean) => void;
+const mockEditor = jest.fn();
+const mockMarkdown = jest.fn();
 
 jest.mock('../../../ui/theme', () => ({ rowChrome: () => [] }));
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, { get: (_, key) => (value: unknown) => key === 'disabled' ? value : undefined }));
@@ -38,21 +37,25 @@ jest.mock('@expo/ui/swift-ui', () => {
     VStack: passthrough, ZStack: passthrough,
   };
 });
-jest.mock('../editor', () => {
-  const field = (mode: string) => (props: {
-    ref?: React.Ref<unknown>; onDirtyChange: typeof mockDirty; markdown: string;
-  }) => {
-    const { useImperativeHandle } = jest.requireActual('react');
-    useImperativeHandle(props.ref, () => ({ decideSave: mockDecision }));
-    mockFields(mode, props.markdown);
-    if (props.onDirtyChange) mockDirty = props.onDirtyChange;
-    return null;
-  };
+jest.mock('../editor', () => ({
+  DescriptionEditor: (props: object) => { mockEditor(props); return null; },
+  MarkdownDescriptionField: (props: object) => { mockMarkdown(props); return null; },
+}));
+
+interface EditorProps { markdown: string; editable: boolean; layout: string; testID: string; onPress(): void }
+interface MarkdownProps {
+  markdown: string; draft: string; autoFocus?: boolean; placeholder?: string;
+  onChange(value: string): void; onFocusChange(focused: boolean): void;
+}
+/** The props of the last render, or undefined when the last render showed the other view. */
+function shown() {
+  const editor = mockEditor.mock.invocationCallOrder.at(-1) ?? -1;
+  const field = mockMarkdown.mock.invocationCallOrder.at(-1) ?? -1;
   return {
-    chooseEditorMode: (value: string) => mockMode(value),
-    DescriptionEditor: field('rich'), MarkdownDescriptionField: field('markdown'),
+    editor: editor > field ? mockEditor.mock.calls.at(-1)![0] as EditorProps : undefined,
+    field: field > editor ? mockMarkdown.mock.calls.at(-1)![0] as MarkdownProps : undefined,
   };
-});
+}
 
 async function press(id: string) {
   await act(async () => mockActions.get(id)!());
@@ -60,84 +63,148 @@ async function press(id: string) {
 
 beforeEach(() => {
   mockActions.clear();
-  mockFields.mockClear();
-  mockMode.mockReturnValue('rich');
+  mockEditor.mockClear();
+  mockMarkdown.mockClear();
 });
 
-async function setup() {
+async function setup(description = 'original') {
   const server = new MemoryDeckServer({ user: { uid: 'a', displayName: 'A' } });
   const board = server.addBoard({ title: 'Board', color: '0082C9' });
   const stack = server.addStack(board, { title: 'Todo', order: 0 });
-  const id = server.addCard(stack, { title: 'Card', description: 'original', order: 0 });
+  const id = server.addCard(stack, { title: 'Card', description, order: 0 });
   const store = new MemoryDeckStore(server);
   const controller = new DeckBoardController(store, (await store.listBoards())[0]);
   await controller.refresh();
   const root = createRoot();
-  function Screen() {
-    const [path, setPath] = useState(['card']);
-    const nav = useDescriptionNavigation(path, setPath);
-    mockBack = () => nav.onPathChange(['card']);
-    useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-    return <>
-      <CardDescription controller={controller} id={id} open={nav.open} />
-      {path.at(-1) === 'description' ? nav.editor : null}
-    </>;
-  }
-  await act(async () => root.render(<Screen />));
   return { root, controller, server, id };
 }
 
-test.each(['cancel-description', 'back'])('%s flushes before dirty arrives, Save retries unavailable flush', async action => {
-  const { root, controller, server, id } = await setup();
-  await press('edit-description');
-  mockDecision.mockResolvedValueOnce({ write: true, reason: 'edited', markdown: 'pending' });
-  if (action === 'back') await act(async () => mockBack());
-  else await press(action);
-  await press('keep-description');
-  await act(async () => mockDirty(true));
-  server.tamper(id, { description: 'new server text' });
-  await act(async () => controller.refresh());
-  mockDecision.mockResolvedValueOnce({ write: false, reason: 'not-loaded' });
-  await press('save-description');
-  expect(mockFields).toHaveBeenLastCalledWith('rich', 'original');
-  mockDecision.mockResolvedValueOnce({ write: true, reason: 'edited', markdown: 'confirmed' });
-  await press('save-description');
-  await act(async () => controller.flush());
-  expect(server.card(id)?.description).toBe('confirmed');
-  expect(controller.getSnapshot().notice).toMatch(/changed elsewhere/);
+/** The sheet's side of the field (Task 15): it holds the draft and writes nothing until Done. */
+function Sheet({ markdown, onDraft }: { markdown: string; onDraft?: (draft: string) => void }) {
+  const [draft, setDraft] = useState(markdown);
+  return <CardDescriptionField markdown={markdown} draft={draft} docKey="1:7" onChange={value => {
+    setDraft(value);
+    onDraft?.(value);
+  }} />;
+}
+
+test('tapping the description shows the markdown field focused', async () => {
+  const root = createRoot();
+  await act(async () => root.render(<Sheet markdown="original" />));
+  expect(shown().editor).toMatchObject({
+    markdown: 'original', editable: false, layout: 'inline', testID: 'card-description-edit',
+  });
+  expect(mockMarkdown).not.toHaveBeenCalled();
+  await act(async () => shown().editor!.onPress());
+  expect(shown().field).toMatchObject({ markdown: 'original', draft: 'original', autoFocus: true });
+  await act(async () => shown().field!.onFocusChange(true));
+  expect(shown().field).toBeDefined();
+  await act(async () => shown().field!.onFocusChange(false));
+  expect(shown().editor).toMatchObject({ markdown: 'original', editable: false });
   await act(async () => root.unmount());
 });
 
-test.each(['edit-description', 'edit-markdown'])('%s recovers exact draft after rejected PUT and retries', async action => {
+test('typing calls onChange with raw markdown', async () => {
+  const root = createRoot();
+  const onDraft = jest.fn();
+  await act(async () => root.render(<Sheet markdown="" onDraft={onDraft} />));
+  // An empty description is the placeholder field itself: tapping it focuses it natively.
+  expect(shown().field).toMatchObject({ placeholder: 'Description', autoFocus: false, draft: '' });
+  await act(async () => shown().field!.onFocusChange(true));
+  const raw = '# Plan\r\n\n- [ ] **ship**  \n';
+  await act(async () => shown().field!.onChange(raw));
+  expect(onDraft).toHaveBeenLastCalledWith(raw);
+  expect(shown().field).toBeDefined();
+  await act(async () => shown().field!.onFocusChange(false));
+  expect(shown().editor).toMatchObject({ markdown: raw, editable: false, layout: 'inline' });
+  await act(async () => root.unmount());
+});
+
+test('unedited description with trailing whitespace and CRLF yields no description write', async () => {
+  const source = 'Line one  \r\nLine two\r\n\r\n- item \t\n\n  ';
+  const { root, controller, id } = await setup(source);
+  const card = controller.card(id)!;
+  expect(card.description).toBe(source);
+  const base = cardDraftOf(card);
+  let draft = base.description;
+  await act(async () => root.render(<Sheet markdown={card.description} onDraft={value => { draft = value; }} />));
+  expect(shown().editor!.markdown).toBe(source);
+  await act(async () => shown().editor!.onPress());
+  const field = shown().field!;
+  expect([field.markdown, field.draft]).toEqual([source, source]);
+  await act(async () => field.onFocusChange(true));
+  // A native field may echo its unchanged text.
+  await act(async () => field.onChange(source));
+  await act(async () => field.onFocusChange(false));
+  expect(shown().editor!.markdown).toBe(source);
+  expect(cardWrites(base, { ...base, description: draft })).toEqual([]);
+  await act(async () => root.unmount());
+});
+
+/** Today's card screen (until Task 15) saves the description when the field loses focus. */
+function Interim({ controller, id }: { controller: DeckBoardController; id: number }) {
+  useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  return <CardScreenDescription controller={controller} id={id} />;
+}
+
+async function edit(text: string) {
+  await act(async () => shown().editor!.onPress());
+  await act(async () => shown().field!.onFocusChange(true));
+  await act(async () => shown().field!.onChange(text));
+  await act(async () => shown().field!.onFocusChange(false));
+}
+
+test('interim: leaving the field saves the raw markdown as plain text, only when changed', async () => {
   const { root, controller, server, id } = await setup();
+  const save = jest.spyOn(controller, 'saveDescription');
+  await act(async () => root.render(<Interim controller={controller} id={id} />));
+  await edit('original');
+  expect(save).not.toHaveBeenCalled();
+  await edit('  *new*\r\n');
+  expect(save).toHaveBeenCalledWith(id, { original: 'original', markdown: '  *new*\r\n', plain: true });
+  await act(async () => controller.flush());
+  expect(server.card(id)?.description).toBe('  *new*\r\n');
+  expect(shown().editor!.markdown).toBe('  *new*\r\n');
+  expect(server.calls.filter(call => call.startsWith('PUT'))).toHaveLength(1);
+  await act(async () => root.unmount());
+});
+
+test('interim: closing the card while editing saves the draft', async () => {
+  const { root, controller, server, id } = await setup();
+  await act(async () => root.render(<Interim controller={controller} id={id} />));
+  await act(async () => shown().editor!.onPress());
+  await act(async () => shown().field!.onChange('typed'));
+  await act(async () => root.unmount());
+  await act(async () => controller.flush());
+  expect(server.card(id)?.description).toBe('typed');
+});
+
+test('interim: a rejected save offers Resume and Discard', async () => {
+  const { root, controller, server, id } = await setup();
+  await act(async () => root.render(<Interim controller={controller} id={id} />));
   server.failNext(500, { method: 'PUT' });
-  await press(action);
-  await act(async () => mockDirty(true));
   const markdown = '  **draft**\n\n';
-  mockDecision.mockResolvedValueOnce({ write: true, markdown });
-  await press('save-description');
+  await edit(markdown);
   await act(async () => controller.flush());
   expect(controller.getSnapshot().notice).toMatch(/save/);
   expect(controller.card(id)?.description).toBe('original');
+  expect(mockText).toHaveBeenCalledWith('Couldn’t save description. Your draft is available.');
   await press('resume-description');
-  expect(mockFields).toHaveBeenLastCalledWith(action === 'edit-description' ? 'rich' : 'markdown', markdown);
-  mockDecision.mockResolvedValueOnce({ write: false, reason: 'untouched', markdown });
-  await press('save-description');
+  expect(shown().field).toMatchObject({ markdown: 'original', draft: markdown, autoFocus: true });
+  await act(async () => shown().field!.onFocusChange(true));
+  await act(async () => shown().field!.onFocusChange(false));
   await act(async () => controller.flush());
   expect(server.card(id)?.description).toBe(markdown);
   expect(controller.descriptionDraft(id)).toBeUndefined();
-  await act(async () => root.unmount());
-});
 
-test.each(['edit-description', 'edit-markdown'])('%s can use plain text and leave untouched source alone', async id => {
-  mockMode.mockReturnValue(id === 'edit-description' ? 'markdown' : 'rich');
-  const { root, server } = await setup();
-  await press(id);
-  expect(mockFields).toHaveBeenLastCalledWith('markdown', 'original');
-  mockDecision.mockReturnValueOnce({ write: false, reason: 'untouched' });
-  await press('cancel-description');
-  expect(mockActions.has('discard-description')).toBe(false);
-  expect(server.calls.some(call => call.startsWith('PUT'))).toBe(false);
+  server.failNext(500, { method: 'PUT' });
+  await edit('second');
+  await act(async () => controller.flush());
+  mockActions.clear();
+  await act(async () => root.render(<Interim controller={controller} id={id} />));
+  await press('discard-description-draft');
+  expect(controller.descriptionDraft(id)).toBeUndefined();
+  expect(shown().editor!.markdown).toBe(markdown);
   await act(async () => root.unmount());
 });
 
@@ -383,20 +450,5 @@ test('a rejected comment write keeps the draft and allows retry', async () => {
   await press('send-comment');
   expect(write).toHaveBeenCalledTimes(2);
   expect(mockField.mock.calls.at(-1)![0].text.value).toBe('');
-  await act(async () => root.unmount());
-});
-
-test('a rejected editor flush leaves Save available for retry', async () => {
-  const { root, controller, server, id } = await setup();
-  await press('edit-description');
-  await act(async () => mockDirty(true));
-  mockDecision.mockRejectedValueOnce(new Error('view gone'));
-  await press('save-description');
-  expect(mockText).toHaveBeenCalledWith('Editor unavailable. Try saving again.');
-  expect(server.card(id)?.description).toBe('original');
-  mockDecision.mockResolvedValueOnce({ write: true, markdown: 'retry' });
-  await press('save-description');
-  await act(async () => controller.flush());
-  expect(server.card(id)?.description).toBe('retry');
   await act(async () => root.unmount());
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deck: open the demo board, List/Columns, swipe to another column, add a card, card details:
-# label and description (Markdown fallback field), back.
+# label and description (edited in place as Markdown), back.
 source "$(dirname "$0")/../lib.sh"
 ensure_home
 step "Open the board"
@@ -40,12 +40,12 @@ visible 'label="To review label options"'
 shot 3-card-label
 
 step "Card details: description (Markdown field)"
-press 'id="edit-markdown"'
-visible 'id="markdown-description"'
+# A new card has no description: the placeholder field is the Markdown field itself.
 press 'id="markdown-description"'
 ad type "e2e **note**"
-press 'id="save-description"'
+hide_keyboard # leaving the field saves it and shows it as rich text
 absent 'id="markdown-description"'
+visible 'id="card-description-edit"'
 shot 4-card-description
 
 step "Back"

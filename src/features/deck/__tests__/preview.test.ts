@@ -1,7 +1,7 @@
 import { Lexer } from 'marked';
 
 import { headlessEditor } from '../editor/__tests__/headless';
-import { chooseEditorMode } from '../editor/lossy';
+import { findLossyConstructs } from '../editor/lossy';
 import { shortPreview } from '../preview';
 
 test.each([
@@ -15,7 +15,7 @@ test.each([
 
 test('retains overflow cells when the editor preserves Markdown source', () => {
   const table = '| A | B |\n| --- | --- |\n| a | b | Urgent |';
-  expect(chooseEditorMode(table)).toBe('markdown');
+  expect(findLossyConstructs(table)).not.toEqual([]);
   expect(shortPreview(table)).toBe('A B a b Urgent');
 });
 

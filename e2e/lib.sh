@@ -60,7 +60,7 @@ ensure_home() {
       return 0
     fi
     # a details sheet with unsaved changes asks before Cancel discards them ("Discard Changes")
-    ad press 'id="details-discard" || id="details-cancel" || id="editor-cancel" || id="close-label-picker" || id="cancel-description" || label="Close"' > /dev/null 2>&1 \
+    ad press 'id="details-discard" || id="details-cancel" || id="editor-cancel" || id="close-label-picker" || label="Close"' > /dev/null 2>&1 \
       || ad press "$BACK_SELECTOR" > /dev/null 2>&1 || true
     sleep 1
   done
