@@ -8,11 +8,11 @@ import { memo, useMemo, type ReactNode } from 'react';
 import type { DeckBoardController, DeckCard, DeckLabel, DeckStack } from '../../data/deck';
 import { TagPill } from '../../ui/components/TagPill';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
-import { CompletionCircle } from '../tasks/TaskRowControls';
 import { formatDue } from '../tasks/TaskRowDetails';
-import { dropIndex } from './board';
+import { dropIndex, rowLeading, type LeadingAction } from './board';
 import { rowKey, type CardEntry } from './CardEntry';
 import { CardLines } from './CardLines';
+import { LeadingControl, type BoardColumn } from './RowLeading';
 import { shortPreview } from './preview';
 import type { Removal } from './useCardRemoval';
 
@@ -29,9 +29,13 @@ export interface Actions {
   accent: string;
   /**
    * The board has a done column (`hasDoneColumn`): moving a card there completes it, so rows offer
-   * no completion circle and no Mark Done (spec 21).
+   * no Mark Done (spec 21); their circle moves the card instead (`rowLeading`).
    */
   doneColumn?: boolean;
+  /** The board's columns in order, without their cards (unchanged while only cards change). */
+  layout: readonly BoardColumn[];
+  /** The row's leading control was tapped (`rowLeading`). */
+  lead: (id: number, action: LeadingAction) => void;
 }
 
 /** A label as a pill in its server colour (the same pill as a task's tag). */
@@ -46,19 +50,21 @@ interface RowProps {
 }
 
 /**
- * A card as a task row (`TaskRow`): completion circle, then the title with the secondary lines
+ * A card as a task row (`TaskRow`): the leading control (`rowLeading`: the completion circle, or in
+ * Columns view the (->) to the next column), then the title with the secondary lines
  * (`CardLines`). Tapping the title edits it in place (`CardEntry`); the (i) of the row being
  * edited opens the card sheet.
  * - List view: swipe left for Delete and Archive, right for Mark Done and Move to;
  * - Columns view: the same commands in the row's ••• menu (a horizontal swipe pages columns).
  */
 const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
-  const { controller, accent, doneColumn } = actions;
+  const { controller, accent, doneColumn, layout } = actions;
   const { id, title, labels, commentsCount } = card;
   const done = !!card.done;
   const description = useMemo(() => shortPreview(card.description), [card.description]);
   const dueText = card.duedate ? formatDue(card.duedate) : undefined;
   const toggle = () => controller.setDone(id, !done);
+  const leading = rowLeading(layout, card.stackId, done, columns ? 'columns' : 'list');
   const mark = done ? 'Mark Not Done' : 'Mark Done';
   const move = <Button label="Move to…" testID={`move-${id}`} systemImage="arrow.right.square"
     modifiers={[accessibilityLabel(`Move ${title}`), tint(accent)]} onPress={() => actions.move(id)} />;
@@ -75,7 +81,8 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
     commentsCount > 0 && commentsCount + (commentsCount === 1 ? ' comment' : ' comments'), description].filter(Boolean).join(', ');
   const row = (
     <HStack alignment="firstTextBaseline" spacing={12} modifiers={[...(columns ? rowChrome(10) : []), padding({ vertical: 2 })]}>
-      {doneColumn ? null : <CompletionCircle uid={`card-${id}`} title={title} completed={done} color={accent} onToggle={toggle} />}
+      <LeadingControl id={id} title={title} leading={leading} columns={layout} accent={accent}
+        onPress={() => actions.lead(id, leading.action)} />
       <Button testID={`card-title-${id}`} onPress={() => actions.edit(card)}
         modifiers={[buttonStyle('plain'), accessibilityLabel(spoken)]}>
         <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), rowHitShape()]}>
@@ -132,7 +139,8 @@ export const Cards = memo(function Cards({ stack, actions, entry, filtering = fa
           const to = dropIndex(from, gap);
           if (to !== undefined) actions.controller.moveCard(stack.cards[from].id, stack.id, to);
         } : undefined}>
-        {({ item }) => 'id' in item ? <CardRow card={item} columns={columns} actions={actions} /> : entry.editor(item, stack)}
+        {({ item }) => 'id' in item ? <CardRow card={item} columns={columns} actions={actions} />
+          : entry.editor(item, stack, columns ? 'columns' : 'list')}
       </List.ForEach>
     </>
   );

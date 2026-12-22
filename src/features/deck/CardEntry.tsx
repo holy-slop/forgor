@@ -1,13 +1,14 @@
-import { Button, HStack, Image, VStack } from '@expo/ui/swift-ui';
+import { Button, HStack, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, frame, padding, tint } from '@expo/ui/swift-ui/modifiers';
 import { type ReactElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { DeckBoardController, DeckCard, DeckStack } from '../../data/deck';
 import { rowChrome } from '../../ui/theme';
 import { EditableTitle } from '../tasks/EditableTitle';
-import { CompletionCircle, InfoButton } from '../tasks/TaskRowControls';
-import { entryRows, entryStillVisible, hasDoneColumn, insertCard, type Field } from './board';
+import { InfoButton } from '../tasks/TaskRowControls';
+import { entryRows, entryStillVisible, insertCard, rowLeading, runLeading, type Field } from './board';
 import { CardLines } from './CardLines';
+import { LeadingControl, LeadingMark } from './RowLeading';
 
 /** Saves a field's text; an unchanged title (ignoring outer spaces) is never written. */
 function save(controller: DeckBoardController, stack: number, field: Field, text: string) {
@@ -244,16 +245,25 @@ export function useCardEntry(controller: DeckBoardController, options: {
         return [field, retiring].filter(f => f && f.card === undefined
           && (stackId === undefined || controller.resolveId(f.stack) === stackId)).length;
       },
-      /** An editor row: `CardRow`'s metrics, the same element tree for a new and a saved card. */
-      editor(item: EntryField, stack: DeckStack): ReactElement {
+      /**
+       * An editor row: `CardRow`'s metrics, the same element tree for a new and a saved card. Its
+       * leading control is the one the card's row has (a new card's, not yet a button), so nothing
+       * moves when the row is saved.
+       */
+      editor(item: EntryField, stack: DeckStack, view: 'list' | 'columns' = 'list'): ReactElement {
         const saved = item.card === undefined ? undefined : controller.card(item.card);
-        const doneColumn = hasDoneColumn(controller.getSnapshot().stacks);
+        const { stacks } = controller.getSnapshot();
+        const leading = rowLeading(stacks, stack.id, !!saved?.done, view);
         return (
           <HStack alignment="firstTextBaseline" spacing={12} modifiers={[...rowChrome(10), padding({ vertical: 2 }), tint(accent)]}>
-            {doneColumn ? null : saved ? (
-              <CompletionCircle uid={`card-${saved.id}`} title={saved.title} completed={!!saved.done} color={accent}
-                onToggle={() => controller.setDone(saved.id, !saved.done)} />
-            ) : <Image systemName="circle" size={22} color="#C7C7CC" />}
+            {saved ? (
+              <LeadingControl id={saved.id} title={saved.title} leading={leading} columns={stacks} accent={accent}
+                onPress={() => {
+                  // A move takes the card out of this column: end the entry (saving its text) first.
+                  if (leading.action.kind === 'move') ops.close();
+                  runLeading(controller, saved.id, leading.action);
+                }} />
+            ) : <LeadingMark leading={leading} accent={accent} />}
             <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
               <EditableTitle key={item.uid} uid={item.uid} initialTitle={item.initial} drafts={drafts}
                 label={item.card === undefined ? 'New card title in ' + stack.title : 'Edit card title in ' + stack.title}

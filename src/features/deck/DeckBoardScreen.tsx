@@ -18,10 +18,12 @@ import { EmptyState, ErrorBanner, LoadingState } from '../../ui/components/State
 import { rowChrome, secondaryText } from '../../ui/theme';
 import {
   boardSelection, displayColor, filterCards, hasDoneColumn, loadSelection, pageDots, refreshBoard, rememberSelection,
+  runLeading,
 } from './board';
 import { BoardSheet, panelTitle, type Panel } from './BoardSheet';
 import { useCardEntry } from './CardEntry';
 import { Cards, Column, type Actions } from './Cards';
+import type { BoardColumn } from './RowLeading';
 import { useCardRemoval } from './useCardRemoval';
 
 interface BoardProps {
@@ -121,6 +123,10 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   const entryStack = entry.active?.stack;
   const editing = entryStack === undefined ? undefined : stacks.find(s => s.id === controller.resolveId(entryStack));
   const doneColumn = hasDoneColumn(stacks);
+  // The columns without their cards, kept while only cards change: every row's actions use them.
+  const layoutKey = JSON.stringify(stacks.map(s => [s.id, s.title, s.isDoneColumn === true]));
+  const layout = useMemo(() => (JSON.parse(layoutKey) as [number, string, boolean][])
+    .map(([id, title, isDoneColumn]): BoardColumn => ({ id, title, isDoneColumn })), [layoutKey]);
   const filtering = !!search?.trim();
   const shown = useMemo(() => filtering && search
     ? stacks.map(stack => ({ ...stack, cards: filterCards(stack.cards, search) }))
@@ -172,7 +178,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   const ask = removal.ask;
   const { edit, close } = entry;
   const actions = useMemo<Actions>(() => ({
-    controller, accent, refresh, doneColumn,
+    controller, accent, refresh, doneColumn, layout,
     open(id) {
       close();
       onOpen(controller.boardId, id);
@@ -186,7 +192,12 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
       close();
       ask(id, action);
     },
-  }), [controller, accent, refresh, onOpen, doneColumn, ask, edit, close]);
+    lead(id, action) {
+      // Like Move to…: an open entry ends (and saves) before a card leaves its column.
+      if (action.kind === 'move') close();
+      runLeading(controller, id, action);
+    },
+  }), [controller, accent, refresh, onOpen, doneColumn, layout, ask, edit, close]);
 
   // Until Task 17's Board Settings sheet, the empty board's button opens Add Column directly.
   const addColumn = (

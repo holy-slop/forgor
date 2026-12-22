@@ -4,7 +4,8 @@ import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import {
   pageDots, badgeBackground, badgeInk, boardSelection, dropIndex, dueBoundary, dueChip, entryRows, entryStillVisible, insertCard,
-  filterCards, hasDoneColumn, loadSelection, preview, refreshBoard, rememberSelection, saveSelection,
+  filterCards, hasDoneColumn, loadSelection, preview, refreshBoard, rememberSelection, runLeading, rowLeading, saveSelection,
+  type LeadingAction,
 } from '../board';
 
 test('black or white by relative luminance, with Deck and picker colours', () => {
@@ -201,4 +202,92 @@ test('hasDoneColumn true when any stack isDoneColumn', () => {
   expect(hasDoneColumn([])).toBe(false);
   expect(hasDoneColumn([stack(1), stack(2, false)])).toBe(false);
   expect(hasDoneColumn([stack(1), stack(2, true)])).toBe(true);
+});
+
+describe('rowLeading: the control before a card row\'s title (owner request after stage 4)', () => {
+  const stack = (id: number, isDoneColumn = false) => ({ id, title: 'S' + id, order: id, cards: [], isDoneColumn }) as DeckStack;
+  const plain = [stack(1), stack(2), stack(3)];
+  const doneLast = [stack(1), stack(2), stack(3, true)];
+  const doneMiddle = [stack(1), stack(2, true), stack(3)];
+  const doneFirst = [stack(1, true), stack(2), stack(3)];
+  const move = (stackId: number): LeadingAction => ({ kind: 'move', stackId });
+  const setDone = (done: boolean): LeadingAction => ({ kind: 'setDone', done });
+  const circle = (checked: boolean, action: LeadingAction) => ({ kind: 'circle', checked, action });
+  const next = (stackId: number) => ({ kind: 'next', action: move(stackId) });
+
+  test('list view without a done column: the circle toggles Deck\'s done flag', () => {
+    expect(rowLeading(plain, 1, false, 'list')).toEqual(circle(false, setDone(true)));
+    expect(rowLeading(plain, 3, true, 'list')).toEqual(circle(true, setDone(false)));
+  });
+
+  test('list view with a done column: checking moves the card there, unchecking moves it out', () => {
+    // Done column last.
+    expect(rowLeading(doneLast, 1, false, 'list')).toEqual(circle(false, move(3)));
+    expect(rowLeading(doneLast, 2, true, 'list')).toEqual(circle(true, move(3)));
+    expect(rowLeading(doneLast, 3, true, 'list')).toEqual(circle(true, move(2)));
+    expect(rowLeading(doneLast, 3, false, 'list')).toEqual(circle(false, move(2)));
+    // Done column in the middle: back to the column just before it.
+    expect(rowLeading(doneMiddle, 1, false, 'list')).toEqual(circle(false, move(2)));
+    expect(rowLeading(doneMiddle, 3, false, 'list')).toEqual(circle(false, move(2)));
+    expect(rowLeading(doneMiddle, 2, true, 'list')).toEqual(circle(true, move(1)));
+    // Done column first: back to the first other column.
+    expect(rowLeading(doneFirst, 1, true, 'list')).toEqual(circle(true, move(2)));
+    expect(rowLeading(doneFirst, 3, false, 'list')).toEqual(circle(false, move(1)));
+  });
+
+  test('columns view without a done column: an arrow to the next column, the circle on the last', () => {
+    expect(rowLeading(plain, 1, false, 'columns')).toEqual(next(2));
+    expect(rowLeading(plain, 2, true, 'columns')).toEqual(next(3));
+    expect(rowLeading(plain, 3, false, 'columns')).toEqual(circle(false, setDone(true)));
+    expect(rowLeading(plain, 3, true, 'columns')).toEqual(circle(true, setDone(false)));
+  });
+
+  test('columns view, done column last: an empty circle before it, a checked one in it', () => {
+    expect(rowLeading(doneLast, 1, false, 'columns')).toEqual(next(2));
+    expect(rowLeading(doneLast, 2, false, 'columns')).toEqual(circle(false, move(3)));
+    expect(rowLeading(doneLast, 2, true, 'columns')).toEqual(circle(false, move(3)));
+    expect(rowLeading(doneLast, 3, true, 'columns')).toEqual(circle(true, move(2)));
+    expect(rowLeading(doneLast, 3, false, 'columns')).toEqual(circle(true, move(2)));
+  });
+
+  test('columns view, done column in the middle: the last column\'s circle moves to the done column', () => {
+    expect(rowLeading(doneMiddle, 1, false, 'columns')).toEqual(circle(false, move(2)));
+    expect(rowLeading(doneMiddle, 2, true, 'columns')).toEqual(circle(true, move(1)));
+    expect(rowLeading(doneMiddle, 3, false, 'columns')).toEqual(circle(false, move(2)));
+    expect(rowLeading(doneMiddle, 3, true, 'columns')).toEqual(circle(false, move(2)));
+  });
+
+  test('columns view, done column first', () => {
+    expect(rowLeading(doneFirst, 1, true, 'columns')).toEqual(circle(true, move(2)));
+    expect(rowLeading(doneFirst, 2, false, 'columns')).toEqual(next(3));
+    expect(rowLeading(doneFirst, 3, false, 'columns')).toEqual(circle(false, move(1)));
+  });
+
+  test('a lone done column or an unknown column falls back to the done flag', () => {
+    for (const view of ['list', 'columns'] as const) {
+      expect(rowLeading([stack(1, true)], 1, true, view)).toEqual(circle(true, setDone(false)));
+      expect(rowLeading(plain, 9, false, view)).toEqual(circle(false, setDone(true)));
+    }
+  });
+
+  test('the first done column counts', () => {
+    const two = [stack(1), stack(2, true), stack(3, true)];
+    expect(rowLeading(two, 1, false, 'list')).toEqual(circle(false, move(2)));
+  });
+});
+
+test('runLeading goes through setDone or moveCardToStackEnd', async () => {
+  const api = createDemoDeckStore();
+  const controller = new DeckBoardController(api, (await api.listBoards())[0]);
+  await controller.refresh();
+  const setDone = jest.spyOn(controller, 'setDone');
+  const moveToEnd = jest.spyOn(controller, 'moveCardToStackEnd');
+  const [todo, doing] = controller.getSnapshot().stacks;
+  const card = todo.cards[0].id;
+  runLeading(controller, card, { kind: 'setDone', done: true });
+  expect(setDone).toHaveBeenCalledWith(card, true);
+  runLeading(controller, card, { kind: 'move', stackId: doing.id });
+  expect(moveToEnd).toHaveBeenCalledWith(card, doing.id);
+  expect(controller.card(card)?.stackId).toBe(doing.id);
+  await controller.flush();
 });

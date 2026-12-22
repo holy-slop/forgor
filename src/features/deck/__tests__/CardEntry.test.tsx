@@ -112,7 +112,8 @@ test.each([false, true])('the draft row has the card row metrics (done column: %
   expect(row.props.alignment).toBe('firstTextBaseline');
   expect(row.props.spacing).toBe(12);
   expect(row.props.modifiers).toContainEqual({ padding: { vertical: 2 } });
-  // Saved rows on done-column boards have no circle, so the draft has none either.
-  expect(row.queryAll(i => i.type === 'Image')).toHaveLength(doneColumn ? 0 : 1);
+  // List view: an empty circle, as the saved card's row has on any board (owner request after stage 4).
+  expect(row.queryAll(i => i.type === 'Image').map(i => i.props))
+    .toEqual([expect.objectContaining({ systemName: 'circle', size: 22, color: '#C7C7CC' })]);
   await act(async () => root.unmount());
 });

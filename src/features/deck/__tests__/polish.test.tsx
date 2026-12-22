@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { DeckBoardController } from '../../../data/deck';
-import { createDemoDeckStore } from '../../../data/demo/deckBoard';
+import { createDemoDeckStore, DEMO_DECK } from '../../../data/demo/deckBoard';
 import { DeckBoardScreen, PageDots } from '../DeckBoardScreen';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { BoardSheet, panelTitle, type Panel } from '../BoardSheet';
@@ -65,7 +65,8 @@ test.each([true, false])('board preview and spoken count with columns=%s', async
   const controller = await setup();
   const stack = controller.getSnapshot().stacks[0];
   const root = createRoot();
-  const actions = { controller, accent: 'blue', open: jest.fn(), move: jest.fn(), edit: jest.fn(), remove: jest.fn(), refresh: jest.fn() };
+  const actions = { controller, accent: 'blue', open: jest.fn(), move: jest.fn(), edit: jest.fn(), remove: jest.fn(), refresh: jest.fn(),
+    layout: [], lead: jest.fn() };
   for (const commentsCount of [1, 2]) {
     const card = { ...stack.cards[0], description: '**Summary**', commentsCount, duedate: null };
     await act(async () => root.render(<Cards actions={actions} stack={{ ...stack, cards: [card] }}
@@ -221,7 +222,8 @@ test('label changes return to the manager and each deletion describes its conseq
   const controller = await setup();
   const { board, stacks } = controller.getSnapshot();
   const label = board.labels[0];
-  const actions = { controller, accent: '#007AFF', open: jest.fn(), move: jest.fn(), edit: jest.fn(), remove: jest.fn(), refresh: jest.fn() };
+  const actions = { controller, accent: '#007AFF', open: jest.fn(), move: jest.fn(), edit: jest.fn(), remove: jest.fn(), refresh: jest.fn(),
+    layout: [], lead: jest.fn() };
   const show = jest.fn();
   const root = createRoot();
   const render = (panel: Panel) => act(async () => root.render(
@@ -263,7 +265,8 @@ test('label changes return to the manager and each deletion describes its conseq
 test('board settings call Deck labels tags in every visible text', async () => {
   const controller = await setup();
   const label = controller.getSnapshot().board.labels[0];
-  const actions = { controller, accent: '#007AFF', open: jest.fn(), move: jest.fn(), edit: jest.fn(), remove: jest.fn(), refresh: jest.fn() };
+  const actions = { controller, accent: '#007AFF', open: jest.fn(), move: jest.fn(), edit: jest.fn(), remove: jest.fn(), refresh: jest.fn(),
+    layout: [], lead: jest.fn() };
   const root = createRoot();
   const render = (panel: Panel) => act(async () => root.render(
     <BoardSheet panel={panel} actions={actions} show={jest.fn()} select={jest.fn()} />));
@@ -437,13 +440,103 @@ test.each([false, true])('Mark Done hidden on done-column boards (done column: %
   for (const view of ['list', 'columns'] as const) {
     const { root, all } = await renderBoard(view, { doneColumn });
     expect(all('card-title-').length).toBeGreaterThan(0);
-    // The Columns ••• menu, the list swipe action and the row circle.
+    // The Columns ••• menu and the list swipe action.
     expect(all('done-').length > 0).toBe(!doneColumn);
-    expect(root.container.queryAll(i => i.type === 'Circle').length > 0).toBe(!doneColumn);
+    // The row circle stays (owner request after stage 4: it moves the card to the done column).
+    expect(root.container.queryAll(i => i.type === 'Circle').length > 0).toBe(true);
     if (view === 'columns') expect(all('card-menu-').length).toBeGreaterThan(0);
     await act(async () => root.unmount());
     mounted.delete(root);
   }
+});
+
+/** Owner request after stage 4: the circle in List view, the (->) to the next column in Columns view. */
+describe('leading row control', () => {
+  const { stacks: S, cards: C } = DEMO_DECK;
+  const circle = (root: ReturnType<typeof createRoot>, id: number) =>
+    root.container.queryAll(i => i.type === 'Circle' && i.props.uid === `card-${id}`)[0]?.props;
+  async function spied(view: 'list' | 'columns', doneColumn: boolean) {
+    const board = await renderBoard(view, { doneColumn });
+    const setDone = jest.spyOn(board.controller, 'setDone');
+    const moveToEnd = jest.spyOn(board.controller, 'moveCardToStackEnd');
+    return { ...board, setDone, moveToEnd };
+  }
+
+  test('list view on a done-column board: a circle on every card, moving to and from the done column', async () => {
+    const { root, all, setDone, moveToEnd } = await spied('list', true);
+    expect(all('card-next-')).toHaveLength(0);
+    for (const id of Object.values(C)) expect(circle(root, id)).toBeDefined();
+    expect(circle(root, C.announcement).completed).toBe(false);
+    expect(circle(root, C.venue).completed).toBe(true);
+    expect(circle(root, C.venue).color).toBe('#0082C9');
+    await act(async () => circle(root, C.announcement).onToggle());
+    expect(moveToEnd).toHaveBeenLastCalledWith(C.announcement, S.done);
+    await act(async () => circle(root, C.venue).onToggle());
+    expect(moveToEnd).toHaveBeenLastCalledWith(C.venue, S.doing);
+    expect(setDone).not.toHaveBeenCalled();
+  });
+
+  test('list view without a done column: the circle sets the done flag', async () => {
+    const { root, all, setDone, moveToEnd } = await spied('list', false);
+    expect(all('card-next-')).toHaveLength(0);
+    await act(async () => circle(root, C.pricing).onToggle());
+    expect(setDone).toHaveBeenLastCalledWith(C.pricing, true);
+    expect(moveToEnd).not.toHaveBeenCalled();
+  });
+
+  test('columns view on a done-column board: (->) to the next column, a circle before and in the done column', async () => {
+    const { root, all, find, setDone, moveToEnd } = await spied('columns', true);
+    // To do: the arrow, tinted with the board colour, named after the next column.
+    expect(circle(root, C.announcement)).toBeUndefined();
+    const arrow = find(`card-next-${C.announcement}`);
+    expect(arrow.modifiers).toContainEqual({ accessibilityLabel: 'Move to In progress' });
+    const image = root.container.queryAll(i => i.props.testID === `card-next-${C.announcement}`)[0]
+      .queryAll(i => i.type === 'Image')[0].props;
+    expect(image).toMatchObject({ systemName: 'arrow.right.circle', size: 22, color: '#0082C9' });
+    await act(async () => arrow.onPress());
+    expect(moveToEnd).toHaveBeenLastCalledWith(C.announcement, S.doing);
+    // In progress: the next column is the done column, so an empty circle.
+    expect(all(`card-next-${C.analytics}`)).toHaveLength(0);
+    expect(circle(root, C.analytics).completed).toBe(false);
+    await act(async () => circle(root, C.analytics).onToggle());
+    expect(moveToEnd).toHaveBeenLastCalledWith(C.analytics, S.done);
+    // Done: a checked circle that moves the card back.
+    expect(circle(root, C.venue).completed).toBe(true);
+    await act(async () => circle(root, C.venue).onToggle());
+    expect(moveToEnd).toHaveBeenLastCalledWith(C.venue, S.doing);
+    expect(setDone).not.toHaveBeenCalled();
+  });
+
+  test('columns view without a done column: the last column keeps the done-flag circle', async () => {
+    const { root, all, find, setDone, moveToEnd } = await spied('columns', false);
+    expect(find(`card-next-${C.pricing}`).modifiers).toContainEqual({ accessibilityLabel: 'Move to Done' });
+    expect(all(`card-next-${C.venue}`)).toHaveLength(0);
+    expect(circle(root, C.venue).completed).toBe(true);
+    await act(async () => circle(root, C.venue).onToggle());
+    expect(setDone).toHaveBeenLastCalledWith(C.venue, false);
+    expect(moveToEnd).not.toHaveBeenCalled();
+  });
+
+  test('a card being edited keeps its leading control; its (->) ends the entry first', async () => {
+    const { root, find, moveToEnd } = await spied('columns', true);
+    await act(async () => find(`card-title-${C.announcement}`).onPress());
+    expect(root.container.queryAll(i => i.type === 'EditableTitle')).toHaveLength(1);
+    const arrow = find(`card-next-${C.announcement}`);
+    expect(arrow.modifiers).toContainEqual({ accessibilityLabel: 'Move to In progress' });
+    await act(async () => arrow.onPress());
+    expect(moveToEnd).toHaveBeenLastCalledWith(C.announcement, S.doing);
+    expect(root.container.queryAll(i => i.type === 'EditableTitle')).toHaveLength(0);
+  });
+
+  test('a new card\'s draft row shows the control it gets once saved', async () => {
+    const { root, find } = await renderBoard('columns', { doneColumn: true });
+    await act(async () => find('add-card').onPress());
+    const editor = root.container.queryAll(i => i.type === 'EditableTitle')[0];
+    const row = editor.parent!.parent!;
+    expect(row.type).toBe('HStack');
+    expect(row.queryAll(i => i.type === 'Image').map(i => i.props))
+      .toEqual([expect.objectContaining({ systemName: 'arrow.right.circle', size: 22, color: '#0082C9' })]);
+  });
 });
 
 test('board toolbar: search before the menu, which holds Board Settings and Refresh', async () => {

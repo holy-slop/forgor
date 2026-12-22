@@ -19,6 +19,52 @@ export function hasDoneColumn(stacks: readonly DeckStack[]): boolean {
   return stacks.some((stack) => stack.isDoneColumn === true);
 }
 
+/** What a card row's leading control does: Deck's done flag only, or a move to the end of a column. */
+export type LeadingAction =
+  | { kind: 'setDone'; done: boolean }
+  | { kind: 'move'; stackId: number };
+
+/** A card row's leading control: the completion circle, or the (->) to the next column. */
+export type RowLeading =
+  | { kind: 'circle'; checked: boolean; action: LeadingAction }
+  | { kind: 'next'; action: LeadingAction };
+
+/**
+ * The control before a card row's title (owner request after stage 4).
+ * - List view: a circle checked when the card is done. Without a done column it sets Deck's done
+ *   flag; with one, checking moves the card into the done column (Deck marks it done there) and
+ *   unchecking moves it to the column before the done column (the first other column if the done
+ *   column comes first).
+ * - Columns view: a (->) to the next column; an empty circle when the next column is the done
+ *   column; a checked circle in the done column that moves the card back as in List view. The last
+ *   column's circle moves the card to the board's done column, or sets the done flag if there is
+ *   none.
+ * Only column order and `isDoneColumn` count; a card in an unknown column gets the done-flag circle.
+ */
+export function rowLeading(stacks: readonly Pick<DeckStack, 'id' | 'isDoneColumn'>[], stackId: number, done: boolean,
+  view: 'list' | 'columns'): RowLeading {
+  const flag: RowLeading = { kind: 'circle', checked: done, action: { kind: 'setDone', done: !done } };
+  const index = stacks.findIndex(stack => stack.id === stackId);
+  if (index < 0) return flag;
+  const doneAt = stacks.findIndex(stack => stack.isDoneColumn === true);
+  const move = (stack: Pick<DeckStack, 'id'>): LeadingAction => ({ kind: 'move', stackId: stack.id });
+  if (doneAt === index) {
+    const back = doneAt > 0 ? stacks[doneAt - 1] : stacks.find((_, i) => i !== doneAt);
+    if (!back) return flag;
+    return { kind: 'circle', checked: view === 'columns' || done, action: move(back) };
+  }
+  if (view === 'list') return doneAt < 0 ? flag : { kind: 'circle', checked: done, action: move(stacks[doneAt]) };
+  const next = stacks[index + 1];
+  if (next) return next.isDoneColumn === true ? { kind: 'circle', checked: false, action: move(next) } : { kind: 'next', action: move(next) };
+  return doneAt < 0 ? flag : { kind: 'circle', checked: false, action: move(stacks[doneAt]) };
+}
+
+/** Runs a leading control's action through the controller. */
+export function runLeading(controller: DeckBoardController, cardId: number, action: LeadingAction) {
+  if (action.kind === 'setDone') controller.setDone(cardId, action.done);
+  else controller.moveCardToStackEnd(cardId, action.stackId);
+}
+
 /**
  * Board search: cards whose title or description contains every word of the query (case and
  * diacritics folded, like the list screen's search). A blank query keeps every card.
