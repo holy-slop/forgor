@@ -1,3 +1,4 @@
+import { useReturnKey } from '../../../ui/returnKey';
 import { rowChrome } from '../../../ui/theme';
 import { TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
 import { useEffect, useRef } from 'react';
@@ -46,6 +47,11 @@ export function FieldText({
   useEffect(() => {
     if (resetKey) field.current?.clear().catch(() => {});
   }, [resetKey]);
+  // The worklet strips the newline (or empties the field) on the UI thread before it is drawn.
+  const onReturnText = useReturnKey(text, clearOnSubmit ? 'clear' : 'keep', (value, returned) => {
+    if (returned) onSubmitText?.(value.replace(/\n/g, ''));
+    else onChange?.(value);
+  });
   return (
     <TextField
       ref={field}
@@ -54,17 +60,10 @@ export function FieldText({
       text={text}
       placeholder={placeholder}
       // A vertical-axis field inserts "\n" on Return instead of resigning: that is the submit, so
-      // the keyboard stays up while several tags or subtasks are added (same trick as EditableTitle).
+      // the keyboard stays up while several tags or subtasks are added (`useReturnKey`).
       axis={multiline || onSubmitText ? 'vertical' : 'horizontal'}
-      onTextChange={(value) => {
-        if (onSubmitText && value.includes('\n')) {
-          onSubmitText(value.replace(/\n/g, ''));
-          if (clearOnSubmit) field.current?.clear().catch(() => {});
-          else field.current?.setText(value.replace(/\n/g, '')).catch(() => {});
-          return;
-        }
-        onChange?.(value);
-      }}
+      // Only Return-submitting fields use the worklet; a multi-line field keeps its newlines.
+      onTextChange={onSubmitText ? onReturnText : (value) => onChange?.(value)}
       modifiers={[
         ...rowChrome(10),
         textFieldStyle('plain'),

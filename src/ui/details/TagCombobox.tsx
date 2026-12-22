@@ -10,6 +10,7 @@ import { useRef, useState } from 'react';
 
 import { addTag, findTag } from '../../features/tasks/details/draft';
 import { TagPill } from '../components/TagPill';
+import { useReturnKey } from '../returnKey';
 import { rowChrome, rowHitShape } from '../theme';
 
 /**
@@ -68,6 +69,12 @@ export function TagCombobox({
     else onChange(addTag(applied, name));
     reset();
   };
+  // Return empties the field on the UI thread, so the newline is never drawn; `reset`'s `clear`
+  // then finds it empty already.
+  const onTextChange = useReturnKey(text, 'clear', (value, returned) => {
+    if (returned) submit(value.replace(/\n/g, ''));
+    else setTyped(value);
+  });
 
   return (
     <>
@@ -93,13 +100,10 @@ export function TagCombobox({
         text={text}
         placeholder={placeholder}
         // A vertical-axis field inserts "\n" on Return instead of resigning: that is the submit,
-        // so the keyboard stays up while several tags are added (same trick as FieldText).
+        // so the keyboard stays up while several tags are added (`useReturnKey`).
         axis="vertical"
         onFocusChange={setFocused}
-        onTextChange={(value) => {
-          if (value.includes('\n')) submit(value.replace(/\n/g, ''));
-          else setTyped(value);
-        }}
+        onTextChange={onTextChange}
         modifiers={[
           ...rowChrome(10),
           textFieldStyle('plain'),

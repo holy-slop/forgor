@@ -10,6 +10,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { memo, useCallback, useRef, useState } from 'react';
 
+import { useReturnKey, ZWSP } from '../../ui/returnKey';
 import { parseDatePhrase } from './parseDatePhrase';
 import { formatDue } from './TaskRowDetails';
 import type { NativeField, TitleEditing } from './useKeyboardHandoff';
@@ -30,16 +31,16 @@ export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked'
 }
 
 /**
- * Zero-width space kept in an otherwise empty field:
+ * `ZWSP`, a zero-width space, is kept in an otherwise empty field:
  * - an empty vertical-axis field has no first text baseline, so in the baseline-aligned row its
  *   caret sat one line too low until the first keystroke;
  * - Backspace in an empty UITextView sends no change event, so "delete the empty row" could not be
  *   detected. With the placeholder character, that Backspace deletes it, which we can see.
  * It never leaves this component: every value reported upwards is stripped.
  * Autocapitalisation is off (product decision), so the character before the caret changes nothing.
+ * The `title` mode of `useReturnKey` puts it back on the UI thread whenever the field empties.
  */
-const ZWSP = '​';
-const clean = (value: string) => value.replace(/[\n​]/g, '');
+const clean = (value: string) => value.replace(/[\n\u200B]/g, '');
 
 /**
  * The in-place editor. Mounted (keyed by uid) only for the row being edited (and a retiring one),
@@ -48,7 +49,8 @@ const clean = (value: string) => value.replace(/[\n​]/g, '');
  * Keyboard-dip workaround (pure Expo UI): a single-line SwiftUI TextField resigns first
  * responder on Return, and the next row's field can only take focus after a JS round trip,
  * so the keyboard starts to hide in between. A vertical-axis field inserts "\n" on Return
- * instead of resigning; we strip it in `onTextChange` and treat it as submit. The screen
+ * instead of resigning; an `onTextChange` worklet (`useReturnKey`) strips it on the UI thread
+ * before it is drawn, and JS treats it as submit. The screen
  * keeps this field mounted (still focused) until the new row's field reports focus, so
  * UIKit hands first responder over directly and the keyboard stays up.
  */
@@ -71,6 +73,36 @@ export const EditableTitle = memo(function EditableTitle({
   const submitted = useRef(false);
   const removed = useRef(false);
   const field = useRef<TextFieldRef>(null);
+  // Runs on the UI thread (see `useReturnKey`): the "\n" of Return is stripped and the zero-width
+  // space put back in the same native update, so neither is ever drawn. Here we only decide.
+  const onTextChange = useReturnKey(text, 'title', (value, submit) => {
+    if (blocked?.() || removed.current) return;
+    const title = clean(value);
+    if (submit) {
+      drafts.set(uid, title);
+      if (!submitted.current) {
+        submitted.current = true;
+        onSubmitTitle(uid, title);
+      }
+      return;
+    }
+    submitted.current = false;
+    const wasEmpty = drafts.get(uid) === '' || (initialTitle === '' && !drafts.has(uid));
+    if (value === '' && wasEmpty) {
+      // Only the placeholder character was there: Backspace on an empty row. The worklet already
+      // put the character back, so the caret stays on its line while the screen hands focus to
+      // the previous row and removes this one.
+      removed.current = true;
+      drafts.set(uid, '');
+      onBackspaceEmpty(uid);
+      return;
+    }
+    drafts.set(uid, title);
+    if (onDue) {
+      const match = parseDatePhrase(title, new Date(), Intl.DateTimeFormat().resolvedOptions().locale);
+      setSuggestion(match ? { ...match, input: title } : undefined);
+    }
+  });
 
   const readNative = useCallback(() => {
     try {
@@ -107,41 +139,7 @@ export const EditableTitle = memo(function EditableTitle({
         // for the moment between Backspace removing the zero-width space and the row going away,
         // the caret stays on its line instead of dropping one.
         placeholder=" "
-        onTextChange={(value) => {
-          if (blocked?.() || removed.current) return;
-          if (value.includes('\n')) {
-            const title = clean(value);
-            text.value = title === '' ? ZWSP : title;
-            drafts.set(uid, title);
-            if (!submitted.current) {
-              submitted.current = true;
-              onSubmitTitle(uid, title);
-            }
-            return;
-          }
-          submitted.current = false;
-          const wasEmpty = drafts.get(uid) === '' || (initialTitle === '' && !drafts.has(uid));
-          if (value === '') {
-            if (wasEmpty) {
-              // Only the placeholder character was there: Backspace on an empty row. Put the
-              // placeholder back at once so the caret stays on its line (an empty field drops it
-              // a line) while the screen hands focus to the previous row and removes this one.
-              removed.current = true;
-              text.value = ZWSP;
-              drafts.set(uid, '');
-              onBackspaceEmpty(uid);
-              return;
-            }
-            // The last real character was deleted: put the placeholder back for the next Backspace.
-            text.value = ZWSP;
-          }
-          drafts.set(uid, clean(value));
-          if (onDue) {
-            const input = clean(value);
-            const match = parseDatePhrase(input, new Date(), Intl.DateTimeFormat().resolvedOptions().locale);
-            setSuggestion(match ? { ...match, input } : undefined);
-          }
-        }}
+        onTextChange={onTextChange}
         onFocusChange={(focused) => {
           if (registerField && (!handle.current || (focused && !field.current))) return;
           if (blocked?.()) {

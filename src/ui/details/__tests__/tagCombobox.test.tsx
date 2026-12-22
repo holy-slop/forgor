@@ -108,3 +108,15 @@ test('Return on an already applied tag only clears the field', () => {
   }
   expect(onChange).not.toHaveBeenCalled();
 });
+
+test('Return empties the native field in the worklet itself, before JS handles the tag', () => {
+  const { input, onChange } = setup([]);
+  expect(input().onTextChange.__workletHash).toBeTruthy();
+  const text = input().text;
+  let native: unknown;
+  onChange.mockImplementation(() => { native = text.value; });
+  text.value = 'HOME\n';
+  act(() => input().onTextChange('HOME\n'));
+  expect(onChange).toHaveBeenCalledWith(['Home']);
+  expect(native).toBe('');
+});

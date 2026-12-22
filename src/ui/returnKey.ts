@@ -1,0 +1,129 @@
+import type { TextFieldProps } from '@expo/ui/swift-ui';
+import { useEffect, useState } from 'react';
+
+/**
+ * Return in a single-line text field without the keyboard dipping or the caret jumping.
+ *
+ * - A horizontal SwiftUI `TextField` resigns first responder on Return (`onSubmit`), so the
+ *   keyboard starts to hide. A vertical-axis field inserts "\n" instead, which keeps focus.
+ * - If JS strips that "\n" in a plain `onTextChange`, the newline is drawn first (the caret drops a
+ *   line, the field may grow) and jumps back a JS round trip later.
+ * - `@expo/ui` runs an `onTextChange` marked `'worklet'` synchronously on the UI thread, inside
+ *   the native text update (TextFieldView.swift:306-308, WorkletCallback.swift `execute`), and a
+ *   `useNativeState` write from there applies at once (ExpoUIModule.swift `setValue`, main thread).
+ *   So the worklet below rewrites the text before SwiftUI lays the field out again, and only then
+ *   tells JS what happened.
+ */
+
+/**
+ * Zero-width space kept in an otherwise empty title field, so Backspace on an empty row can be
+ * seen (it deletes this character) and the caret sits on the text line. See `EditableTitle`.
+ */
+export const ZWSP = '\u200B';
+
+/**
+ * What the field does with Return:
+ * - `title`: keep the text without the newline; an empty field keeps `ZWSP` (also put back when
+ *   Backspace empties the field);
+ * - `clear`: empty the field (add-a-tag, add-a-subtask rows);
+ * - `keep`: keep the text without the newline;
+ * - `space`: the newline becomes a space, then the text is trimmed (card title).
+ */
+export type ReturnMode = 'title' | 'clear' | 'keep' | 'space';
+
+export interface LineEdit {
+  /** The value held a newline: Return was pressed (or multi-line text was pasted). */
+  submit: boolean;
+  /** The text to put into the field now, if it must change. */
+  write?: string;
+}
+
+/** Pure, and a worklet, so it runs on either thread. */
+export function lineEdit(value: string, mode: ReturnMode): LineEdit {
+  'worklet';
+  if (value.indexOf('\n') !== -1) {
+    if (mode === 'clear') return { submit: true, write: '' };
+    if (mode === 'space') return { submit: true, write: value.replace(/\n/g, ' ').trim() };
+    if (mode === 'keep') return { submit: true, write: value.replace(/\n/g, '') };
+    const title = value.replace(/[\n\u200B]/g, '');
+    return { submit: true, write: title === '' ? ZWSP : title };
+  }
+  if (mode === 'title' && value === '') return { submit: false, write: ZWSP };
+  return { submit: false };
+}
+
+/** The `useNativeState` text a `TextField` is bound to. */
+type TextState = NonNullable<TextFieldProps['text']>;
+
+/** A worklet; a separate function so the hook below does not assign to its own argument. */
+function writeText(state: TextState, value: string) {
+  'worklet';
+  state.value = value;
+}
+
+type ScheduleOnRN = <A extends unknown[]>(fn: (...args: A) => void, ...args: A) => void;
+
+/**
+ * `react-native-worklets` is in Expo Go, but its JS needs the native module, which Jest lacks.
+ * Without it `@expo/ui` treats the worklet as a plain JS callback (TextField/index.tsx
+ * `isWorkletFunction`), and the same code then runs on the JS thread.
+ */
+let scheduleOnRN: ScheduleOnRN | undefined;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- optional, see above
+  scheduleOnRN = require('react-native-worklets').scheduleOnRN;
+} catch {
+  scheduleOnRN = undefined;
+}
+
+/** The worklet itself; module level so it captures only what it needs. */
+function returnKeyWorklet(
+  text: TextState,
+  mode: ReturnMode,
+  deliver: (value: string, submit: boolean) => void,
+): (value: string) => void {
+  return (value: string) => {
+    'worklet';
+    const edit = lineEdit(value, mode);
+    if (edit.write !== undefined) writeText(text, edit.write);
+    // On the UI runtime (`__RUNTIME_KIND` 2) hop to JS; run as a plain JS callback, call directly.
+    const runtime = (globalThis as { __RUNTIME_KIND?: number }).__RUNTIME_KIND ?? 1;
+    if (scheduleOnRN && runtime !== 1) scheduleOnRN(deliver, value, edit.submit);
+    else deliver(value, edit.submit);
+  };
+}
+
+/**
+ * An `onTextChange` for a vertical-axis `TextField` bound to `text`. It applies `lineEdit` to the
+ * native text synchronously, then calls `onLine` on the JS thread with the raw value the field
+ * reported and whether it was a Return. `onLine` must not write the text the worklet already
+ * wrote.
+ *
+ * The returned worklet is created once, so `@expo/ui` serializes it once: `text` and `mode` are
+ * read on the first render (like `useNativeState`'s initial value), and it always calls the
+ * latest `onLine`.
+ */
+export function useReturnKey(
+  text: TextState,
+  mode: ReturnMode,
+  onLine: (value: string, submit: boolean) => void,
+): (value: string) => void {
+  const [key] = useState(() => createReturnKey(text, mode, onLine));
+  useEffect(() => key.handle(onLine));
+  return key.worklet;
+}
+
+/** Module-level factory (React Compiler lint): the worklet plus a setter for its JS handler. */
+function createReturnKey(
+  text: TextState,
+  mode: ReturnMode,
+  onLine: (value: string, submit: boolean) => void,
+) {
+  let handler = onLine;
+  return {
+    worklet: returnKeyWorklet(text, mode, (value, submit) => handler(value, submit)),
+    handle(next: typeof onLine) {
+      handler = next;
+    },
+  };
+}

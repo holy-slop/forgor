@@ -164,6 +164,12 @@ The user tested every round on the phone. These are their explicit preferences:
 - **Keyboard hand-off between rows** (`TaskListScreen` and `EditableTitle`):
   - the `TextField` uses `axis="vertical"`, and a `"\n"` in `onTextChange` means Return
     (`onSubmit` resigns first responder);
+  - `onTextChange` is a `'worklet'` (`src/ui/returnKey.ts`, `useReturnKey`, needs
+    `react-native-worklets`, in Expo Go alongside Reanimated 4): `@expo/ui` runs it synchronously on the UI
+    thread inside the native text update, so the `"\n"` is stripped (and the U+200B put back)
+    before it is drawn; JS hears about it through `scheduleOnRN`. A plain JS `onTextChange` drew
+    the newline and jumped back a round trip later (caret jitter). Every Return-submitting field
+    (`EditableTitle`, `TagCombobox`, `FieldText`, the card title) uses it;
   - the old field stays mounted ("retiring") until the new one reports focus, with an 800 ms
     fallback;
   - the field has no `autoFocus`: an `onAppear` modifier calls `setSelection(end, end)` and then

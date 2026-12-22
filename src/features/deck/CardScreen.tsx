@@ -13,13 +13,13 @@ import { type DeckBoardController, toDeckDate } from '../../data/deck';
 import { DetailToggle } from '../../ui/components/DetailToggle';
 import { useDeckNotices } from './useDeckNotices';
 import { ErrorBanner, LoadingState } from '../../ui/components/States';
+import { useReturnKey } from '../../ui/returnKey';
 import { rowChrome } from '../../ui/theme';
 import { displayColor, refreshBoard } from './board';
 import { CommentField, Comments, useDiscussion } from './CardComments';
 import { CardDescription, type OpenDescription } from './CardDescription';
 import { CardLabels } from './CardLabels';
 import { changeDue, titleSession } from './details';
-import { replaceText } from './nativeText';
 
 function Due({ accent, due, save }: { accent: string; due: string | null; save: (value: string | null) => void }) {
   const timed = !!due?.includes('T');
@@ -64,6 +64,14 @@ export function CardScreen({ controller, id, close, openDescription }: {
   const title = card?.title;
   const text = useNativeState(title ?? '');
   const [session] = useState(() => titleSession(controller, id));
+  // Large text wraps the title (vertical axis), where Return arrives as "\n". The worklet turns it
+  // into a space on the UI thread before it is drawn (`useReturnKey`); then the title is saved and
+  // editing ends. A horizontal field never reports a newline.
+  const onTitleText = useReturnKey(text, 'space', (value, returned) => {
+    if (!returned) return session.change(value);
+    session.finish(text);
+    void titleField.current?.blur().catch(() => {});
+  });
   const { alert, notify } = useDeckNotices(controller);
   const discussion = useDiscussion(controller, id, notify);
   const [confirm, setConfirm] = useState<'Archive' | 'Delete'>();
@@ -118,13 +126,7 @@ export function CardScreen({ controller, id, close, openDescription }: {
             {error ? <ErrorBanner message={error} onRetry={refresh} onDismiss={() => controller.clearError()} /> : null}
             <Section>
               <TextField ref={titleField} axis={large ? 'vertical' : 'horizontal'} testID="card-title" placeholder="Title" text={text}
-                onTextChange={value => {
-                  if (!large || !value.includes('\n')) return session.change(value);
-                  // Vertical fields deliver Return as a newline.
-                  replaceText(text, value.replace(/\n/g, ' ').trim());
-                  session.finish(text);
-                  void titleField.current?.blur().catch(() => {});
-                }}
+                onTextChange={onTitleText}
                 onFocusChange={focused => { if (!focused) session.finish(text); }}
                 modifiers={[...rowChrome(10), accessibilityLabel('Card title'), ...(large ? [lineLimit()] : []),
                   font({ textStyle: 'title2', weight: 'bold' }),
