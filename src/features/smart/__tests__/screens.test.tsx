@@ -113,7 +113,21 @@ async function setup(
         />,
       ),
     );
-  return { search, screen, details, lists, todos, deck, controllerFor };
+  const open = jest.fn();
+  const tagScreen = (tag: string) =>
+    act(async () =>
+      view.render(
+        <SmartScreen
+          services={services}
+          route={'tag:' + tag}
+          active
+          close={jest.fn()}
+          card={jest.fn()}
+          deck={{ boards, controllerFor, open }}
+        />,
+      ),
+    );
+  return { search, screen, details, lists, todos, deck, controllerFor, tagScreen, open };
 }
 async function reload() {
   await act(async () => view.unmount());
@@ -605,4 +619,23 @@ test('Scheduled Backspace reopens a moved reminder in its current section', asyn
   expect(dayHeaders()).toEqual(['Today']);
   await act(async () => { field().onDue(uid, title, '2026-12-24'); });
   expect(dayHeaders()).toEqual(['Today']);
+});
+
+test('the tag view lists cards carrying a label of that name and opens them in the card sheet', async () => {
+  const { tagScreen, open, controllerFor } = await setup();
+  await tagScreen('later');
+  await act(async () => {
+    await controllerFor({ id: 1 } as DeckBoard).flush();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const cards = view.container.queryAll((i) => typeof i.props.testID === 'string' && i.props.testID.startsWith('tag-card-'));
+  // "Later" is on the T-shirts (102) and roadmap (104) cards of the demo board.
+  expect(cards.map((i) => i.props.testID)).toEqual(['tag-card-102', 'tag-card-104']);
+  expect(view.container.queryAll((i) => i.props.children === 'Launch Plan')).toHaveLength(1);
+  await press('tag-card-104');
+  expect(open).toHaveBeenCalledWith(1, 104);
+  // A tag no card carries lists none.
+  await tagScreen('nothing-here');
+  expect(view.container.queryAll((i) => typeof i.props.testID === 'string' && i.props.testID.startsWith('tag-card-')))
+    .toHaveLength(0);
 });

@@ -2,7 +2,8 @@ import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { DeckBoardController } from '../../../data/deck';
 import { createDemoDeckStore } from '../../../data/demo/deckBoard';
-import { PageDots } from '../DeckBoardScreen';
+import { DeckBoardScreen, PageDots } from '../DeckBoardScreen';
+import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { BoardSheet, panelTitle, type Panel } from '../BoardSheet';
 import { useDeckNotices } from '../useDeckNotices';
 import { NEXT_NOTICE_DELAY_MS } from '../../../ui/components/NoticeAlert';
@@ -21,6 +22,7 @@ jest.mock('react-native', () => ({
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
   get: (_, key) => key === 'shapes'
     ? { rectangle: () => 'rectangle', circle: () => 'circle', roundedRectangle: () => 'roundedRectangle' }
+    : key === 'Animation' ? { easeOut: (value: unknown) => ({ easeOut: value }) }
     : (value: unknown) => ({ [key]: value }),
 }));
 jest.mock('@expo/ui/swift-ui', () => new Proxy({
@@ -29,7 +31,11 @@ jest.mock('@expo/ui/swift-ui', () => new Proxy({
   Alert: Object.assign(({ isPresented, title, children }: any) =>
     isPresented ? jest.requireActual('react').createElement('Alert', { title }, children) : null,
     { Trigger: 'Trigger', Actions: 'Actions', Message: 'Message' }),
-  List: Object.assign(({ children }: React.PropsWithChildren) => children, { ForEach: ({ data, children }: any) => children({ item: data[0] }) }),
+  List: Object.assign(({ children }: React.PropsWithChildren) => children, {
+    ForEach: ({ data, children }: any) => data.map((item: unknown, index: number) =>
+      jest.requireActual('react').createElement(jest.requireActual('react').Fragment, { key: index }, children({ item, index }))),
+  }),
+  TabView: Object.assign((props: object) => jest.requireActual('react').createElement('TabView', props), { Tab: 'Tab' }),
   Toolbar: Object.assign(({ children }: React.PropsWithChildren) => children, { Content: 'Content' }),
   ContextMenu: Object.assign(({ children }: React.PropsWithChildren) => children, { Trigger: 'Trigger', Items: 'Items' }),
   SwipeActions: Object.assign(({ children }: React.PropsWithChildren) => children, { Actions: 'Actions' }),
@@ -59,7 +65,8 @@ test.each([true, false])('board preview and spoken count with columns=%s', async
     await act(async () => root.render(<Cards actions={actions} stack={{ ...stack, cards: [card] }}
       columns={columns} close={jest.fn()} />));
     const find = (key: string, value: string) => root.container.queryAll(i => i.props[key] === value)[0].props;
-    expect(find('children', 'Summary').modifiers).toContainEqual({ font: { textStyle: 'subheadline' } });
+    // The description sits where a task's notes go, in the same footnote size.
+    expect(find('children', 'Summary').modifiers).toContainEqual({ font: { textStyle: 'footnote' } });
     expect(find('children', 'Summary').modifiers).toContainEqual({ lineLimit: 2 });
     expect(find('testID', 'open-card-' + card.id).modifiers).toContainEqual({
       accessibilityLabel: expect.stringContaining(commentsCount === 1 ? '1 comment,' : '2 comments,'),
@@ -167,13 +174,13 @@ test('keeps complete graphemes at the cutoff', () => {
   expect(shortPreview('👍🏽'.repeat(10), 8)).toBe('👍🏽…');
 });
 
-test.each([3, 4, 5, 11, 13])('wide board visibly and audibly identifies page %i', async page => {
+test.each([3, 4, 5, 11, 12])('wide board visibly and audibly identifies page %i', async page => {
   const root = createRoot();
   await act(async () => root.render(<PageDots count={12} current={page - 1} />));
-  const position = page === 13 ? 'New Column' : page + ' of 12';
+  const position = page + ' of 12';
   expect(root.container.queryAll(i => i.props.children === position)).toHaveLength(1);
   expect(root.container.queryAll(i => i.type === 'HStack')[0].props.modifiers)
-    .toContainEqual({ accessibilityLabel: page === 13 ? position : 'Page ' + position });
+    .toContainEqual({ accessibilityLabel: 'Page ' + position });
   await act(async () => root.unmount());
 });
 
@@ -189,13 +196,18 @@ test('without Segmenter, prefers spaces and keeps Unicode code points intact', (
   }
 });
 
-test('six columns and an add page retain five sliding dots', async () => {
+test('six columns retain five sliding dots and no add page', async () => {
   const root = createRoot();
-  for (const [current, text] of [[5, '6 of 6'], [6, 'New Column']] as const) {
+  for (const current of [0, 5]) {
     await act(async () => root.render(<PageDots count={6} current={current} />));
-    expect(root.container.queryAll(i => i.props.children === text)).toHaveLength(1);
+    expect(root.container.queryAll(i => i.props.children === `${current + 1} of 6`)).toHaveLength(1);
+    expect(root.container.queryAll(i => i.props.children === 'New Column')).toHaveLength(0);
     expect(root.container.queryAll(i => i.type === 'Image')).toHaveLength(5);
   }
+  // A short board shows only its dots.
+  await act(async () => root.render(<PageDots count={3} current={1} />));
+  expect(root.container.queryAll(i => i.type === 'Image')).toHaveLength(3);
+  expect(root.container.queryAll(i => i.type === 'Text')).toHaveLength(0);
   await act(async () => root.unmount());
 });
 
@@ -344,4 +356,115 @@ test.each([1, 1.6])('card sheet title and composer at font scale %s', async scal
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+// A failed assertion must not leave a board mounted: its due timers would keep Jest alive.
+const mounted = new Set<ReturnType<typeof createRoot>>();
+afterEach(async () => {
+  for (const root of mounted) await act(async () => root.unmount());
+  mounted.clear();
+});
+
+async function renderBoard(view: 'list' | 'columns', { doneColumn = false } = {}) {
+  // Due chips re-render on foreground; the react-native mock has no AppState of its own.
+  jest.requireMock<Record<string, unknown>>('react-native').AppState ??= { addEventListener: () => ({ remove() {} }) };
+  const api = createDemoDeckStore();
+  if (doneColumn) {
+    const list = api.listStacks.bind(api);
+    jest.spyOn(api, 'listStacks').mockImplementation(async (id) =>
+      (await list(id)).map(s => s.title === 'Done' ? { ...s, isDoneColumn: true } : s));
+  }
+  const controller = new DeckBoardController(api, (await api.listBoards())[0]);
+  const meta = new LocalMeta(new MemoryKeyValueStore());
+  await meta.setBoardPrefs(controller.boardId, { view });
+  const root = createRoot();
+  mounted.add(root);
+  await act(async () => root.render(<DeckBoardScreen controller={controller} meta={meta} onOpen={jest.fn()} active />));
+  await act(async () => { await controller.flush(); await new Promise(r => setTimeout(r, 0)); });
+  const all = (id: string) => root.container.queryAll(i => typeof i.props.testID === 'string' && i.props.testID.startsWith(id));
+  const find = (id: string) => root.container.queryAll(i => i.props.testID === id)[0]?.props;
+  return { root, controller, all, find };
+}
+
+test.each(['list', 'columns'] as const)('column header has no count (%s view)', async view => {
+  const { root, controller, all } = await renderBoard(view);
+  const { stacks } = controller.getSnapshot();
+  expect(stacks.length).toBeGreaterThan(0);
+  const header = root.container.queryAll(i => i.type === 'Text' && i.props.children === stacks[0].title)[0];
+  expect(header).toBeDefined();
+  // Nothing numeric beside the title: in Columns view it shares a row with Jump only.
+  const siblings = header.parent!.type === 'HStack' ? header.parent!.children : [];
+  expect(siblings.filter(c => typeof c !== 'string' && c.type === 'Text' && /^\d+$/.test(String(c.props.children))))
+    .toHaveLength(0);
+  if (view === 'columns') expect(header.parent!.queryAll(i => i.props.testID === 'jump-menu')).toHaveLength(1);
+  expect(root.container.queryAll(i => (i.props.modifiers ?? []).some((m: { accessibilityLabel?: string }) =>
+    /^\d+ cards?$/.test(m.accessibilityLabel ?? '')))).toHaveLength(0);
+  // The column ••• menu moved to Board Settings.
+  expect(all('column-menu-')).toHaveLength(0);
+});
+
+test('columns view has no add page', async () => {
+  const { root, controller, all } = await renderBoard('columns');
+  const { stacks } = controller.getSnapshot();
+  const tabView = root.container.queryAll(i => i.type === 'TabView')[0];
+  const values = tabView.queryAll(i => i.type === 'Tab').map(i => i.props.value);
+  expect(values).toEqual(stacks.map(s => String(s.id)));
+  expect(tabView.props.selection).toBe(String(stacks[0].id));
+  expect(all('jump-add')).toHaveLength(0);
+  expect(all('jump-').map(i => i.props.testID)).toEqual(['jump-menu', ...stacks.map(s => 'jump-' + s.id)]);
+  // Paging selects a real column.
+  await act(async () => tabView.props.onSelectionChange(String(stacks[1].id)));
+  expect(root.container.queryAll(i => i.type === 'TabView')[0].props.selection).toBe(String(stacks[1].id));
+});
+
+test('jump has no text label', async () => {
+  const { find } = await renderBoard('columns');
+  const jump = find('jump-menu');
+  expect(typeof jump.label).not.toBe('string');
+  expect(jump.systemImage).toBeUndefined();
+  expect(jump.label.props.systemName).toBe('rectangle.stack');
+  expect(jump.label.props.color).toBe('#0082C9');
+  expect(jump.modifiers).toContainEqual({ accessibilityLabel: 'Jump to column' });
+});
+
+test.each([false, true])('Mark Done hidden on done-column boards (done column: %s)', async doneColumn => {
+  for (const view of ['list', 'columns'] as const) {
+    const { root, all } = await renderBoard(view, { doneColumn });
+    expect(all('open-card-').length).toBeGreaterThan(0);
+    // The Columns ••• menu, the list swipe action and the row circle.
+    expect(all('done-').length > 0).toBe(!doneColumn);
+    expect(root.container.queryAll(i => i.type === 'Circle').length > 0).toBe(!doneColumn);
+    if (view === 'columns') expect(all('card-menu-').length).toBeGreaterThan(0);
+    await act(async () => root.unmount());
+    mounted.delete(root);
+  }
+});
+
+test('board toolbar: search before the menu, which holds Board Settings and Refresh', async () => {
+  const { root, find } = await renderBoard('list');
+  const items = root.container.queryAll(i => i.type === 'ToolbarItem' && i.props.placement === 'topBarTrailing')
+    .map(i => i.queryAll(j => typeof j.props.testID === 'string')[0].props.testID);
+  expect(items).toEqual(['board-search', 'board-menu']);
+  expect(find('board-search').systemImage).toBe('magnifyingglass');
+  const menu = root.container.queryAll(i => i.props.testID === 'board-menu')[0];
+  const top = menu.children.filter((c): c is typeof menu => typeof c !== 'string').map(c => c.props.testID);
+  expect(top).toEqual(['board-settings', 'board-refresh']);
+  expect(find('board-settings').label).toBe('Board Settings');
+  expect(find('board-settings').systemImage).toBe('gearshape');
+});
+
+test.each(['list', 'columns'] as const)('board search filters cards by title and description (%s view)', async view => {
+  const { root, all, find } = await renderBoard(view);
+  const before = all('open-card-').length;
+  expect(find('list-search-field')).toBeUndefined();
+  await act(async () => find('board-search').onPress());
+  expect(all('add-card')).toHaveLength(0);
+  // "tax" is only in the pricing card's description.
+  await act(async () => find('list-search-field').onTextChange('TAX'));
+  expect(all('open-card-').map(i => i.props.testID)).toEqual(['open-card-105']);
+  // In Columns view the other pages show that nothing matched.
+  expect(root.container.queryAll(i => i.props.children === 'No matching cards'))
+    .toHaveLength(view === 'list' ? 0 : 2);
+  await act(async () => find('list-search-cancel').onPress());
+  expect(all('open-card-')).toHaveLength(before);
 });

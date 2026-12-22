@@ -2,19 +2,23 @@ import {
   Button, HStack, Image, List, Menu, Picker, Spacer, TabView, Text, Toolbar, ToolbarItem, VStack, ZStack,
 } from '@expo/ui/swift-ui';
 import {
-  accessibilityElement, accessibilityLabel, disabled, buttonStyle, fixedSize, font, foregroundStyle, frame, lineLimit, listStyle, navigationTitle, padding,
-  pickerStyle, refreshable, tabViewStyle, tag, toolbarTitleDisplayMode,
+  accessibilityElement, accessibilityLabel, Animation, animation, disabled, buttonStyle, fixedSize, font, foregroundStyle, frame,
+  glassEffect, lineLimit, listStyle, navigationTitle, padding, pickerStyle, refreshable, tabViewStyle, tag, tint,
+  toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
-import { Fragment, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ComponentProps } from 'react';
 
 import type { DeckBoardController, DeckStack } from '../../data/deck';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
-import { AddBubble } from '../../ui/components/AddBubble';
+import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
+import { BottomSearchField } from '../../ui/components/BottomSearchField';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { useDeckNotices } from './useDeckNotices';
 import { EmptyState, ErrorBanner, LoadingState } from '../../ui/components/States';
 import { rowChrome, secondaryText } from '../../ui/theme';
-import { boardSelection, displayColor, loadSelection, pageDots, refreshBoard, rememberSelection } from './board';
+import {
+  boardSelection, displayColor, filterCards, hasDoneColumn, loadSelection, pageDots, refreshBoard, rememberSelection,
+} from './board';
 import { BoardSheet, panelTitle, type Panel } from './BoardSheet';
 import { Cards, Column, type Actions } from './Cards';
 
@@ -27,13 +31,17 @@ interface BoardProps {
 
 type Show = (panel: Panel) => void;
 
-export function PageDots({ count, current }: { count: number; current: number }) {
+/** Lifts the page dots level with the centre of the + bubble, clear of it to the left. */
+const DOTS_BOTTOM = 34;
+
+export function PageDots({ count, current, modifiers = [] }: {
+  count: number; current: number; modifiers?: ComponentProps<typeof HStack>['modifiers'];
+}) {
   const dots = pageDots(count, current);
-  const adding = current === count;
-  const position = adding ? 'New Column' : `${current + 1} of ${count}`;
+  const position = `${current + 1} of ${count}`;
   return (
-    <HStack spacing={4} modifiers={[fixedSize(), accessibilityElement('ignore'), accessibilityLabel(adding ? position : 'Page ' + position)]}>
-      {(adding || dots.length < count + 1) && <Text modifiers={[font({ textStyle: 'caption2' })]}>{position}</Text>}
+    <HStack spacing={4} modifiers={[fixedSize(), accessibilityElement('ignore'), accessibilityLabel('Page ' + position), ...modifiers]}>
+      {dots.length < count ? <Text modifiers={[font({ textStyle: 'caption2' })]}>{position}</Text> : null}
       {dots.map(index => (
         <Image key={index} systemName={index === current ? 'circle.fill' : 'circle'} size={7} />
       ))}
@@ -41,38 +49,47 @@ export function PageDots({ count, current }: { count: number; current: number })
   );
 }
 
-function Header({ stack, accent, show, dots }: {
-  stack: DeckStack; accent: string; show: Show; dots?: React.ReactNode;
-}) {
-  const count = stack.cards.length;
+/** A column's title, like a task list's section heading: no card count, no menu (both in Settings). */
+function Header({ stack, accent, chrome = true }: { stack: DeckStack; accent: string; chrome?: boolean }) {
   return (
-    <HStack modifiers={dots ? [] : rowChrome(10)}>
-      <Text modifiers={[font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle(accent), lineLimit(2)]}>
-        {stack.title}
-      </Text>
-      <Text modifiers={[secondaryText, accessibilityLabel(count + (count === 1 ? ' card' : ' cards'))]}>{String(count)}</Text>
-      {dots}
-      <Spacer />
-      <Menu label={<Image systemName="ellipsis.circle" size={22} color={accent} />} testID={`column-menu-${stack.id}`}
-        modifiers={[buttonStyle('borderless'), accessibilityLabel('Column actions for ' + stack.title)]}>
-        <Button label="Rename Column" testID={`rename-column-${stack.id}`} modifiers={[accessibilityLabel('Rename column')]}
-          onPress={() => show({ kind: 'Rename Column', stack })} />
-        <Button label="Delete Column" testID={`delete-column-${stack.id}`} role="destructive"
-          modifiers={[accessibilityLabel('Delete column')]} onPress={() => show({ kind: 'Delete Column', stack })} />
-      </Menu>
-    </HStack>
+    <Text modifiers={[
+      ...(chrome ? rowChrome(10) : []), font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle(accent), lineLimit(2),
+    ]}>
+      {stack.title}
+    </Text>
   );
 }
 
-function BoardMenu({ show }: { show: Show }) {
-  const commands = ['Rename/Recolour', 'Labels', 'Add Column', 'Reorder Columns', 'Archive Board', 'Delete Board'] as const;
+// Interim until Task 17's Board Settings sheet: the former board and column commands, one level down.
+const boardCommands = ['Rename/Recolour', 'Labels', 'Add Column', 'Reorder Columns', 'Archive Board', 'Delete Board'] as const;
+
+function BoardMenu({ show, stacks, refresh }: { show: Show; stacks: DeckStack[]; refresh: () => void }) {
   return (
     <Menu label="Board options" systemImage="ellipsis" testID="board-menu" modifiers={[accessibilityLabel('Board options')]}>
-      {commands.map(kind => (
-        <Button key={kind} label={panelTitle(kind)} testID={'board-' + kind.toLowerCase().replace(/[ /]/g, '-')}
-          role={kind === 'Delete Board' ? 'destructive' : undefined}
-          modifiers={[accessibilityLabel(panelTitle(kind))]} onPress={() => show({ kind })} />
-      ))}
+      <Menu label="Board Settings" systemImage="gearshape" testID="board-settings" modifiers={[accessibilityLabel('Board Settings')]}>
+        {boardCommands.slice(0, 4).map(kind => (
+          <Button key={kind} label={panelTitle(kind)} testID={'board-' + kind.toLowerCase().replace(/[ /]/g, '-')}
+            modifiers={[accessibilityLabel(panelTitle(kind))]} onPress={() => show({ kind })} />
+        ))}
+        {stacks.length ? (['Rename Column', 'Delete Column'] as const).map(kind => (
+          <Menu key={kind} label={kind} testID={kind === 'Rename Column' ? 'rename-column' : 'delete-column'}
+            modifiers={[accessibilityLabel(kind)]}>
+            {stacks.map(stack => (
+              <Button key={stack.id} label={stack.title}
+                testID={`${kind === 'Rename Column' ? 'rename' : 'delete'}-column-${stack.id}`}
+                role={kind === 'Delete Column' ? 'destructive' : undefined}
+                modifiers={[accessibilityLabel(`${kind} ${stack.title}`)]} onPress={() => show({ kind, stack })} />
+            ))}
+          </Menu>
+        )) : null}
+        {boardCommands.slice(4).map(kind => (
+          <Button key={kind} label={panelTitle(kind)} testID={'board-' + kind.toLowerCase().replace(/[ /]/g, '-')}
+            role={kind === 'Delete Board' ? 'destructive' : undefined}
+            modifiers={[accessibilityLabel(panelTitle(kind))]} onPress={() => show({ kind })} />
+        ))}
+      </Menu>
+      <Button label="Refresh" systemImage="arrow.clockwise" testID="board-refresh"
+        modifiers={[accessibilityLabel('Refresh')]} onPress={refresh} />
     </Menu>
   );
 }
@@ -83,19 +100,27 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   const accent = displayColor(board.color);
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
   const [prefs, setPrefs] = useState<BoardPrefs>();
-  const [addPage, setAddPage] = useState(false);
   const [entry, setEntry] = useState<number>();
   const [panel, setPanel] = useState<Panel | null>(null);
+  // Search this board: undefined while the bottom search field is closed. Bumping the key
+  // refocuses an open field (as on the list screen).
+  const [search, setSearch] = useState<string>();
+  const [searchKey, setSearchKey] = useState(0);
   const { alert, notify } = useDeckNotices(controller);
   const view = prefs?.view ?? 'list';
   const selected = boardSelection(prefs?.currentStackId, stacks.map(s => s.id), id => controller.resolveId(id));
-  const current = addPage ? undefined : stacks.find(s => s.id === selected);
-  const dots = <PageDots count={stacks.length} current={current ? stacks.indexOf(current) : stacks.length} />;
+  const current = stacks.find(s => s.id === selected);
   const target = view === 'list' ? stacks[0] : current;
   const editing = entry === undefined ? undefined : stacks.find(s => s.id === controller.resolveId(entry));
+  const doneColumn = hasDoneColumn(stacks);
+  const filtering = !!search?.trim();
+  const shown = useMemo(() => filtering && search
+    ? stacks.map(stack => ({ ...stack, cards: filterCards(stack.cards, search) }))
+    : stacks, [filtering, search, stacks]);
+  const cardCount = shown.reduce((sum, stack) => sum + stack.cards.length, 0);
 
   // Keep the editing section mounted if a temporary column resolves during input.
-  const stackKey = (stack: DeckStack) => editing === stack ? entry : stack.id;
+  const stackKey = (stack: DeckStack) => editing?.id === stack.id ? entry : stack.id;
 
   const refresh = useCallback(() => refreshBoard(controller, notify), [controller, notify]);
 
@@ -126,14 +151,19 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
     }
     setPanel(next);
   }
-  function select(id?: number) {
+  function select(id: number) {
     setEntry(undefined);
-    setAddPage(id === undefined);
-    if (id !== undefined) setPrefs(prev => ({ view: prev?.view ?? 'list', currentStackId: id }));
+    setPrefs(prev => ({ view: prev?.view ?? 'list', currentStackId: id }));
+  }
+  function openSearch() {
+    // The search field takes the keyboard; an open card entry ends (and keeps its draft) first.
+    setEntry(undefined);
+    if (search === undefined) setSearch('');
+    else setSearchKey(key => key + 1);
   }
   const closeEntry = useCallback(() => setEntry(undefined), []);
   const actions = useMemo<Actions>(() => ({
-    controller, accent, refresh,
+    controller, accent, refresh, doneColumn,
     open(id) {
       setEntry(undefined);
       onOpen(controller.boardId, id);
@@ -142,14 +172,26 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
       setEntry(undefined);
       setPanel({ kind: 'Move to', card });
     },
-  }), [controller, accent, refresh, onOpen]);
+  }), [controller, accent, refresh, onOpen, doneColumn]);
 
+  // Until Task 17's Board Settings sheet, the empty board's button opens Add Column directly.
   const addColumn = (
     <EmptyState symbol="rectangle.stack.badge.plus" title="Add Column" message="Create a column to hold cards."
       color={accent} action={{ label: 'Add Column', testID: 'add-column', onPress: () => show({ kind: 'Add Column' }) }} />
   );
   const listModifiers = [listStyle('plain'), refreshable(refresh)];
   const ready = prefs && loadedOnce;
+  const showBubble = !!(ready && target && !editing && search === undefined);
+  const inset = showBubble || search !== undefined ? <AddBubbleInset /> : null;
+  const jump = (
+    <Menu label={<Image systemName="rectangle.stack" size={22} color={accent} />} testID="jump-menu"
+      modifiers={[buttonStyle('borderless'), tint(accent), accessibilityLabel('Jump to column')]}>
+      {stacks.map(s => (
+        <Button key={s.id} label={s.title} testID={`jump-${s.id}`}
+          modifiers={[accessibilityLabel('Go to ' + s.title)]} onPress={() => select(s.id)} />
+      ))}
+    </Menu>
+  );
   return (
     <Toolbar modifiers={[navigationTitle(view === 'columns' || titleInBar ? board.title : ''), toolbarTitleDisplayMode('inline')]}>
       <ZStack alignment="bottomTrailing" modifiers={[disabled(!!snapshot.removed)]}>
@@ -163,48 +205,53 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
                 action={{ label: 'Retry', testID: 'retry-board', onPress: refresh }} color={accent} />
             )
           ) : view === 'list' ? (
-            <List modifiers={listModifiers}>
+            <List modifiers={[...listModifiers, animation(Animation.easeOut({ duration: 0.2 }), cardCount)]}>
               <ListHeading title={board.title} color={accent} onGeometry={onHeadingGeometry} />
               {!stacks.length ? addColumn : null}
-              {stacks.map(stack => (
+              {shown.map(stack => filtering && !stack.cards.length ? null : (
                 <Fragment key={stackKey(stack)}>
-                  <Header stack={stack} accent={accent} show={show} />
-                  <Cards stack={stack} actions={actions} entry={editing === stack ? entry : undefined} close={closeEntry} />
+                  <Header stack={stack} accent={accent} />
+                  <Cards stack={stack} actions={actions} entry={editing?.id === stack.id ? entry : undefined}
+                    close={closeEntry} filtering={filtering} />
                 </Fragment>
               ))}
-              <Text modifiers={[...rowChrome(10), frame({ height: 64 })]}>{' '}</Text>
+              {filtering && !cardCount ? (
+                <Text modifiers={[...rowChrome(10), secondaryText]}>No matching cards</Text>
+              ) : null}
+              {inset}
             </List>
+          ) : !current ? (
+            <List modifiers={listModifiers}>{addColumn}</List>
           ) : (
             <VStack spacing={0}>
               <HStack modifiers={[padding({ horizontal: 16, vertical: 6 })]}>
-                {current ? <Header stack={current} accent={accent} show={show} dots={dots} /> : <><Spacer />{dots}<Spacer /></>}
-                <Menu label="Jump" systemImage="rectangle.stack" testID="jump-menu"
-                  modifiers={[accessibilityLabel('Jump to column')]}>
-                  {stacks.map(s => (
-                    <Button key={s.id} label={s.title} testID={`jump-${s.id}`}
-                      modifiers={[accessibilityLabel('Go to ' + s.title)]} onPress={() => select(s.id)} />
-                  ))}
-                  <Button label="Add Column" testID="jump-add" modifiers={[accessibilityLabel('Go to Add Column')]}
-                    onPress={() => select()} />
-                </Menu>
+                <Header stack={current} accent={accent} chrome={false} />
+                <Spacer />
+                {jump}
               </HStack>
-              <TabView selection={String(current?.id ?? 'add')}
-                onSelectionChange={v => select(v === 'add' ? undefined : Number(v))}
+              <TabView selection={String(current.id)} onSelectionChange={v => select(Number(v))}
                 modifiers={[tabViewStyle({ type: 'page', indexDisplayMode: 'never' }), frame({ maxHeight: Infinity })]}>
-                {[...stacks, undefined].map(stack => stack ? (
+                {shown.map(stack => (
                   <TabView.Tab key={stackKey(stack)} value={String(stack.id)} label={stack.title}>
-                    <Column stack={stack} actions={actions} entry={editing === stack ? entry : undefined} close={closeEntry} />
-                  </TabView.Tab>
-                ) : (
-                  <TabView.Tab key="add" value="add" label="Add Column">
-                    <List modifiers={listModifiers}>{addColumn}</List>
+                    <Column stack={stack} actions={actions} entry={editing?.id === stack.id ? entry : undefined}
+                      close={closeEntry} filtering={filtering} inset={inset} />
                   </TabView.Tab>
                 ))}
               </TabView>
             </VStack>
           )}
         </VStack>
-        {ready && target && !editing ? (
+        {ready && view === 'columns' && current && stacks.length > 1 && search === undefined ? (
+          <PageDots count={stacks.length} current={stacks.indexOf(current)} modifiers={[
+            padding({ horizontal: 10, vertical: 6 }), glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' }),
+            frame({ maxWidth: Infinity, alignment: 'bottom' }), padding({ bottom: DOTS_BOTTOM }),
+          ]} />
+        ) : null}
+        {search !== undefined ? (
+          <BottomSearchField key={searchKey} query={search} placeholder={'Search ' + board.title}
+            onChange={setSearch} onCancel={() => setSearch(undefined)} />
+        ) : null}
+        {showBubble && target ? (
           <AddBubble testID="add-card" label={'New card in ' + target.title} color={accent}
             onPress={() => setEntry(target.id)} />
         ) : null}
@@ -215,7 +262,6 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
         <ToolbarItem placement="principal">
           <Picker testID="view-switch" selection={view} onSelectionChange={(next: BoardPrefs['view']) => {
             setEntry(undefined);
-            setAddPage(false);
             setPrefs({ view: next, currentStackId: selected });
           }} modifiers={[pickerStyle('segmented'), frame({ width: 178 }), accessibilityLabel('Board view')]}>
             <Text modifiers={[tag('list')]}>List</Text>
@@ -223,7 +269,11 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
           </Picker>
         </ToolbarItem>
         <ToolbarItem placement="topBarTrailing">
-          <BoardMenu show={show} />
+          <Button label="Search" systemImage="magnifyingglass" testID="board-search"
+            modifiers={[accessibilityLabel('Search this board'), disabled(!ready)]} onPress={openSearch} />
+        </ToolbarItem>
+        <ToolbarItem placement="topBarTrailing">
+          <BoardMenu show={show} stacks={stacks} refresh={() => void refresh()} />
         </ToolbarItem>
       </Toolbar.Content>
     </Toolbar>

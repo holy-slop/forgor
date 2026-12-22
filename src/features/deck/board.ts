@@ -2,6 +2,7 @@ import type { DeckBoardController, DeckCard, DeckStack } from '../../data/deck';
 import { normalizeColor } from '../../data/deck/dates';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
 import { dueDate, isAllDay, isOverdue } from '../../model/due';
+import { foldText } from '../../model';
 
 export async function refreshBoard(controller: DeckBoardController, notify: (message: string) => void) {
   try {
@@ -16,6 +17,19 @@ export async function refreshBoard(controller: DeckBoardController, notify: (mes
 /** Whether some column marks its cards done automatically (then the card sheet needs no Done button). */
 export function hasDoneColumn(stacks: readonly DeckStack[]): boolean {
   return stacks.some((stack) => stack.isDoneColumn === true);
+}
+
+/**
+ * Board search: cards whose title or description contains every word of the query (case and
+ * diacritics folded, like the list screen's search). A blank query keeps every card.
+ */
+export function filterCards(cards: DeckCard[], query: string): DeckCard[] {
+  const words = foldText(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return cards;
+  return cards.filter(card => {
+    const fields = [card.title, card.description ?? ''].map(foldText);
+    return words.every(word => fields.some(field => field.includes(word)));
+  });
 }
 
 export function displayColor(raw: string) {
@@ -110,9 +124,9 @@ export function entryRows(controller: DeckBoardController, cards: DeckCard[], re
   return rows;
 }
 
-// A final page creates a column. Keep the indicator compact beside the menus.
+// Keep the page indicator compact: at most five dots, sliding with the current column.
 export function pageDots(stackCount: number, current: number) {
-  const count = Math.min(stackCount + 1, 5);
-  const start = Math.max(0, Math.min(current - 2, stackCount + 1 - count));
+  const count = Math.min(stackCount, 5);
+  const start = Math.max(0, Math.min(current - 2, stackCount - count));
   return Array.from({ length: count }, (_, index) => start + index);
 }

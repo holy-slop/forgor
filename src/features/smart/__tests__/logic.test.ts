@@ -1,6 +1,7 @@
 import { sectionsFor, pinRows } from '../sections';
 import { allList, evaluateSmartList, fixedOffsetTimeZone, todayList, type Task } from '../../../model';
-import { dayLabel, defaultList, filterFrom, todayLabels } from '../logic';
+import type { DeckBoard, DeckCard, DeckStack } from '../../../data/deck';
+import { cardsWithLabel, dayLabel, defaultList, filterFrom, todayLabels } from '../logic';
 
 const ctx = { now: new Date('2026-12-30T10:00Z'), timeZone: fixedOffsetTimeZone(0) };
 const items = [
@@ -175,4 +176,24 @@ test('All keeps the last lingering child under its completed parent until both d
   const layout = (row: typeof before[number]) => [row.key, row.kind === 'task' && row.depth];
   expect(rows(new Set([before[1].key])).map(layout)).toEqual(before.map(layout));
   expect(rows().map(layout)).toEqual([layout(before[2])]);
+});
+
+test('cardsWithLabel matches label titles case-insensitively and skips archived cards', () => {
+  const label = (id: number, title: string) => ({ id, title, color: '317CCC' });
+  const card = (id: number, labels: ReturnType<typeof label>[], archived = false) =>
+    ({ id, title: 'Card ' + id, labels, archived }) as DeckCard;
+  const board = (id: number, titles: string[]) =>
+    ({ id, title: 'Board ' + id, labels: titles.map((t, i) => label(id * 10 + i, t)) }) as DeckBoard;
+  const stack = (id: number, cards: DeckCard[]) => ({ id, title: 'S', order: id, cards }) as DeckStack;
+  const boards = [
+    { board: board(1, ['Home']), stacks: [
+      stack(11, [card(1, [label(10, 'Home')]), card(2, [label(10, 'Home')], true), card(3, [])]),
+      stack(12, [card(4, [label(10, 'Home'), label(11, 'Work')])]),
+    ] },
+    { board: board(2, ['HOME', 'homework']), stacks: [stack(21, [card(5, [label(20, 'HOME')]), card(6, [label(21, 'homework')])])] },
+  ];
+  const found = cardsWithLabel(boards, 'home');
+  expect(found.map((c) => [c.boardId, c.id])).toEqual([[1, 1], [1, 4], [2, 5]]);
+  expect(cardsWithLabel(boards, ' Work ')).toEqual([{ ...boards[0].stacks[1].cards[0], boardId: 1 }]);
+  expect(cardsWithLabel(boards, 'garden')).toEqual([]);
 });

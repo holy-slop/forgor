@@ -1,10 +1,10 @@
-import type { DeckStack } from '../../../data/deck/types';
+import type { DeckCard, DeckStack } from '../../../data/deck/types';
 import { DeckBoardController } from '../../../data/deck';
 import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import {
   pageDots, badgeBackground, badgeInk, boardSelection, dropIndex, dueBoundary, dueChip, entryRows, entryStillVisible, insertCard,
-  hasDoneColumn, loadSelection, preview, refreshBoard, rememberSelection, saveSelection,
+  filterCards, hasDoneColumn, loadSelection, preview, refreshBoard, rememberSelection, saveSelection,
 } from '../board';
 
 test('black or white by relative luminance, with Deck and picker colours', () => {
@@ -158,11 +158,22 @@ test.each(['move', 'delete'])('inline entry releases Add on remote card %s', asy
   expect(entryStillVisible(ctl, stack.id, field)).toBe(false);
 });
 
-test('page dots include Add Column and keep the active page visible on wide boards', () => {
-  expect(pageDots(2, 1)).toEqual([0, 1, 2]);
+test('page dots keep the active column visible on wide boards, without an add page', () => {
+  expect(pageDots(3, 1)).toEqual([0, 1, 2]);
   expect(pageDots(12, 0)).toEqual([0, 1, 2, 3, 4]);
   expect(pageDots(12, 6)).toEqual([4, 5, 6, 7, 8]);
-  expect(pageDots(12, 12)).toEqual([8, 9, 10, 11, 12]);
+  expect(pageDots(12, 11)).toEqual([7, 8, 9, 10, 11]);
+});
+
+test('filterCards matches title and description ignoring case and diacritics', () => {
+  const card = (id: number, title: string, description = '') => ({ id, title, description }) as DeckCard;
+  const cards = [card(1, 'Café menu'), card(2, 'Plan', 'Ask the STRASSE team'), card(3, 'Other', 'nothing here')];
+  expect(filterCards(cards, 'CAFE')).toEqual([cards[0]]);
+  expect(filterCards(cards, 'straße')).toEqual([cards[1]]);
+  // Every word must match, in the title or the description.
+  expect(filterCards(cards, 'plan team')).toEqual([cards[1]]);
+  expect(filterCards(cards, 'plan menu')).toEqual([]);
+  expect(filterCards(cards, '  ')).toBe(cards);
 });
 
 test('white badge text has at least 4.5:1 contrast even on borderline blues', () => {

@@ -1,6 +1,6 @@
 import { Alert, Button, HStack, Image, Spacer, Text, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, fixedSize, font, foregroundStyle, frame, multilineTextAlignment } from '@expo/ui/swift-ui/modifiers';
-import { Fragment, useState } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { useDue } from '../deck/useDue';
 import { descendantsOf, indentTargets } from '../../model';
 import type { DueItem } from '../../data/dueItems';
@@ -172,6 +172,7 @@ export function Results({
   add,
   search,
   inline,
+  more,
 }: {
   remove: Remove;
   results: ReturnType<typeof useSmartRows>;
@@ -181,13 +182,15 @@ export function Results({
   add?: (s: Section) => void;
   search?: boolean;
   inline?: boolean;
+  /** Rows after the reminders (a tag view's Deck cards); when present, the view is not empty. */
+  more?: ReactNode;
 }) {
   const { store } = services;
   const { groups, rows } = results;
   const targets = new Map([...rows].map(([url, list]) => [url, indentTargets(list)]));
   return (
     <>
-      {!groups.some((group) => group.items.length > 0) ? (
+      {!more && !groups.some((group) => group.items.length > 0) ? (
         <EmptyState
           symbol={search ? 'magnifyingglass' : 'checklist'}
           title={search ? 'No Results' : 'No Reminders'}
@@ -252,6 +255,7 @@ export function Results({
           </Fragment>
         );
       })}
+      {more}
     </>
   );
 }

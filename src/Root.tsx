@@ -204,7 +204,8 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     setBoards(current => board ? current.map(b => b.id === id ? board : b) : current.filter(b => b.id !== id));
   }, [controllers]);
 
-  function boardController(board: DeckBoard) {
+  // Stable, so a tag view keeps its board subscriptions across renders.
+  const boardController = useCallback((board: DeckBoard) => {
     const id = board.id;
     let controller = controllers.get(id);
     if (!controller) {
@@ -215,7 +216,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
       controllers.set(id, controller);
     }
     return controller;
-  }
+  }, [controllers, deck, updateHome, reportFailure]);
 
   const sheetController = openCard ? controllers.get(openCard.boardId) : undefined;
 
@@ -234,6 +235,9 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     }
     return <SmartScreen services={services} route={value} active={path.at(-1) === value}
       close={() => setPath(current => current.at(-1) === value ? [] : current)}
+      deck={{ boards, controllerFor: boardController, open: (boardId, cardId) => {
+        if (top.current === value) openCardSheet(boardId, cardId);
+      } }}
       card={async (item, done) => {
         await actOnCard(deck, boards, boardController, item, done, (boardId, cardId) => {
           if (top.current === value) openCardSheet(boardId, cardId);

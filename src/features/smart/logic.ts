@@ -1,3 +1,4 @@
+import type { DeckBoard, DeckCard, DeckStack } from '../../data/deck';
 import { shiftDay, type SmartListFilter, type TodayGroupId } from '../../model';
 
 export const todayLabels: Record<TodayGroupId, string> = {
@@ -48,4 +49,25 @@ export function filterFrom(f: Filters): SmartListFilter {
             : { kind: f.date },
     time: f.time === 'any' ? undefined : f.time,
   };
+}
+
+/** Tag views match Deck labels by name: trimmed, case-insensitive. */
+const labelKey = (title: string) => title.trim().toLowerCase();
+
+/**
+ * The tag view's cards: every unarchived card that carries a label named `tag`, on each loaded
+ * board, in board and column order.
+ */
+export function cardsWithLabel(
+  boards: readonly { board: DeckBoard; stacks: readonly DeckStack[] }[],
+  tag: string,
+): (DeckCard & { boardId: number })[] {
+  const key = labelKey(tag);
+  return boards.flatMap(({ board, stacks }) =>
+    stacks.flatMap((stack) =>
+      stack.cards
+        .filter((card) => !card.archived && card.labels.some((label) => labelKey(label.title) === key))
+        .map((card) => ({ ...card, boardId: board.id })),
+    ),
+  );
 }

@@ -38,6 +38,7 @@ import { defaultList } from './logic';
 import { sectionsFor, type Section } from './sections';
 import { Results, useResultDelete } from './Results';
 import { SmartEditor } from './SmartEditor';
+import { TaggedCards, useTaggedCards, type TagDeck } from './TaggedCards';
 import { useSmartRows } from './useSmartRows';
 
 type Shown = { message: string | undefined; eventKey?: string };
@@ -97,12 +98,15 @@ export function SmartScreen({
   active,
   close,
   card,
+  deck,
 }: {
   services: HomeServices;
   route: string;
   active: boolean;
   close: () => void;
   card: (item: DueItem, done: boolean) => Promise<void>;
+  /** Deck access for a tag view, which also lists the cards carrying a label of that name. */
+  deck?: TagDeck;
 }) {
   const { store, meta } = services;
   const account = useSyncExternalStore(store.subscribe, store.getSnapshot);
@@ -141,6 +145,7 @@ export function SmartScreen({
   const sections = (lingering?: ReadonlySet<string>) =>
     sectionsFor(route, account, now, show, definition?.filter, tags, lingering);
   const results = useSmartRows(store, all ? { tree: sections } : sections());
+  const tagged = useTaggedCards(tag ? deck : undefined, [key, ...tags]);
   const locked = account.moving || !!details || editor || busy || !active;
   useEffect(() => {
     if (!custom) return;
@@ -174,7 +179,7 @@ export function SmartScreen({
     try {
       if (!(await results.finish())) return;
       setDismissed(undefined);
-      await store.sync();
+      await Promise.all([store.sync(), tagged.reload()]);
       setNow(new Date());
     } catch {
       setError('Could not refresh this list. Try again.');
@@ -361,6 +366,15 @@ export function SmartScreen({
             details={setDetails}
             card={(item, done) => void run(() => card(item, done))}
             add={(all || scheduled) && url ? add : undefined}
+            more={deck && tagged.cards.length ? (
+              <TaggedCards cards={tagged.cards} boards={tagged.boards} controllers={tagged.controllers}
+                open={deck.open}
+                onToggle={(controller, item) => void run(async () => {
+                  controller.setDone(item.id, !item.done);
+                  await controller.flush();
+                  await store.refreshDueItems();
+                })} />
+            ) : undefined}
           />
           {showBubble ? <AddBubbleInset /> : null}
         </List>

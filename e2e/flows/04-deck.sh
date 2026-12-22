@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deck: open the demo board, List/Columns, swipe to another column, add a card, card details sheet:
+# Deck: open the demo board, List/Columns, swipe to another column (Jump is icon-only), add a card, card details sheet:
 # label and description (edited in place as Markdown), Done, back.
 source "$(dirname "$0")/../lib.sh"
 ensure_home
@@ -11,12 +11,22 @@ shot 1-list
 
 step "Columns view and swipe to the next column"
 press 'label="Columns"'
-tap_trailing 'id="jump-menu"'; hide_keyboard; press 'id="jump-21"' # start on the first column whatever the remembered one
+# Jump is an icon-only menu beside the column title. Tap its centre; if the reported frame is as wide
+# as the row (as for other SwiftUI menus), fall back to its trailing edge.
+jump_to() {
+  ad press 'id="jump-menu"' > /dev/null 2>&1 || true
+  hide_keyboard
+  if ! ad wait "id=\"jump-$1\"" 3000 > /dev/null 2>&1; then
+    tap_trailing 'id="jump-menu"'; hide_keyboard
+  fi
+  press "id=\"jump-$1\""
+}
+jump_to 21 # start on the first column whatever the remembered one
 visible 'id="open-card-101"'
 ad swipe 340 500 50 500 --settle > /dev/null || true
 if ! ad wait 'id="open-card-105"' 4000 > /dev/null 2>&1; then
   echo "swipe did not page; using the Jump menu"
-  tap_trailing 'id="jump-menu"'; hide_keyboard; press 'id="jump-22"'
+  jump_to 22
 fi
 visible 'id="open-card-105"'
 shot 2-second-column
