@@ -37,7 +37,7 @@ export function isDraftDirty(draft: TaskDraft): boolean {
   const opened = draftFromTask(draft.original);
   return draft.title !== opened.title || draft.notes !== opened.notes || draft.url !== opened.url
     || draft.due !== opened.due || draft.recurrence !== opened.recurrence
-    || !sameTags(draft.tags, opened.tags) || draft.newSubtasks.length > 0;
+    || !sameTags(draft.tags, opened.tags) || draft.newSubtasks.some((title) => title.trim() !== '');
 }
 
 /**

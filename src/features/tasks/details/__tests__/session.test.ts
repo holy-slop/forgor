@@ -2,7 +2,7 @@ import { AccountStore } from '../../../../data/accountStore';
 import { LocalMeta, MemoryKeyValueStore } from '../../../../data/local';
 import { MemoryTodoStore } from '../../../../data/memoryStore';
 import { createTodoIcs } from '../../../../model';
-import { DetailsSession } from '../session';
+import { DetailsSession, frameDirty } from '../session';
 
 const a = 'memory://test/a/';
 const b = 'memory://test/b/';
@@ -206,4 +206,22 @@ test('Done records the tags added in this edit as recently used', async () => {
   await s.done();
   await new Promise(setImmediate);
   expect(await meta.getRecentTags()).toEqual(['work', 'Home', 'old']);
+});
+
+test('the frame is dirty after an edit, a chosen list or an unfinished move', async () => {
+  const { s, store } = await setup();
+  expect(frameDirty(s.snapshot())).toBe(false);
+  s.patch({ title: 'Mine' });
+  expect(frameDirty(s.snapshot())).toBe(true);
+  s.patch({ title: 'Parent' });
+  expect(frameDirty(s.snapshot())).toBe(false);
+  jest.spyOn(store, 'moveTask').mockResolvedValueOnce({
+    moved: ['p'], remaining: ['c'], placement: 'pending', failed: { message: 'Partly moved' },
+  } as never);
+  s.choose(b);
+  expect(frameDirty(s.snapshot())).toBe(true);
+  await s.done();
+  // The root moved (owner is now the chosen list) but the move is unfinished: Cancel must ask.
+  expect(s.snapshot()).toMatchObject({ owner: b, chosen: b, retry: 'move' });
+  expect(frameDirty(s.snapshot())).toBe(true);
 });

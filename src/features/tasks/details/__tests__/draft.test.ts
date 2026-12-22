@@ -83,6 +83,10 @@ describe('isDraftDirty', () => {
     expect(isDraftDirty({ ...opened, title: 'Pay rent', tags: ['a'] })).toBe(false);
   });
 
+  it('ignores blank new subtasks, which Done does not create', () => {
+    expect(isDraftDirty({ ...opened, newSubtasks: [' ', ''] })).toBe(false);
+  });
+
   it('is dirty after any field changes or a subtask is added', () => {
     for (const change of [
       { title: 'x' }, { notes: '' }, { url: 'https://y.test' }, { due: undefined }, { due: '2026-12-21' },

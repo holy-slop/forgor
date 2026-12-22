@@ -1,6 +1,6 @@
 import type { AccountStore } from '../../../data/accountStore';
 import type { LocalMeta } from '../../../data/local';
-import { applyDraft, draftFromTask, type TaskDraft } from './draft';
+import { applyDraft, draftFromTask, isDraftDirty, type TaskDraft } from './draft';
 
 export interface DetailsEnv {
   store: AccountStore;
@@ -24,6 +24,14 @@ interface Frame extends DetailsTarget {
   /** Identity of `message`: pass it to `clearMessage` so only the shown message is acknowledged. */
   messageId?: number;
   nested: boolean;
+}
+
+/**
+ * The frame has something Cancel would throw away: draft edits, another chosen list, or a move
+ * that is still unfinished (Done retries it), even once the task itself has reached the chosen list.
+ */
+export function frameDirty({ draft, chosen, owner, retry }: Pick<Frame, 'draft' | 'chosen' | 'owner' | 'retry'>): boolean {
+  return !!draft && (isDraftDirty(draft) || chosen !== owner || !!retry);
 }
 
 /** One presentation. Synchronous guards also cover events queued before SwiftUI disables controls. */

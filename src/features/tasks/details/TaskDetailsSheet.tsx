@@ -2,7 +2,7 @@ import { Button, Section, Text, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, disabled, padding } from '@expo/ui/swift-ui/modifiers';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-import { DetailsSession, type DetailsEnv, type DetailsTarget } from './session';
+import { DetailsSession, frameDirty, type DetailsEnv, type DetailsTarget } from './session';
 import { childrenOf, tagIndex } from '../../../model';
 import { NoticeAlert } from '../../../ui/components/NoticeAlert';
 import { DetailsSheetFrame } from '../../../ui/details/DetailsSheetFrame';
@@ -10,7 +10,7 @@ import { TagCombobox } from '../../../ui/details/TagCombobox';
 import { useTagColor } from '../../../ui/TagColorContext';
 import { DEFAULT_LIST_COLOR, rowChrome, secondaryText } from '../../../ui/theme';
 import { LIST_UNAVAILABLE } from '../listLogic';
-import { isDraftDirty, tagOptions, type TaskDraft } from './draft';
+import { tagOptions, type TaskDraft } from './draft';
 import { DueDatePicker } from './DueDatePicker';
 import { FieldText } from './FieldText';
 import { ListPicker } from './ListPicker';
@@ -68,8 +68,7 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
   }, [available, onUnavailable]);
 
   const missing = !draft || (!snap.ui.tasks[uid] && !retry);
-  // The move to another list counts as a change too, until it has happened.
-  const dirty = !missing && (isDraftDirty(draft) || chosen !== f.owner);
+  const dirty = !missing && frameDirty(f);
 
   return (
     <DetailsSheetFrame
