@@ -327,7 +327,7 @@ test('completed ancestors provide context for open descendants and respect colla
   expect(visible()).toEqual(['a', 'b', 'c']);
   expect(visible('b')).toEqual(['a', 'b']);
   const [collapsed] = groupsFor(map, { collapsed: new Set(['a']), showCompleted: false }, 'manual', [], {});
-  expect(collapsed.rows[0].collapsedCount).toBe(1);
+  expect(collapsed.rows[0].collapsedCount).toBe(2);
 });
 
 test('accepting the Tomorrow suggestion replaces a timed due with the exact all-day value', () => {
@@ -335,4 +335,24 @@ test('accepting the Tomorrow suggestion replaces a timed due with the exact all-
   const a = task('a', { due: new Date(2026, 0, 11, 17, 15).toISOString() });
   const suggestion = parseDatePhrase('Pay bill tomorrow', clock, 'en-US')!;
   expect(bulkEdit({ a }, ['a'], { due: suggestion.due }, clock).a.due).toBe('2026-01-12');
+});
+
+describe('collapsed subtask count', () => {
+  const tree = (eDone = false): TaskMap => ({
+    a: task('a'),
+    b: task('b', { parentUid: 'a' }),
+    c: task('c', { parentUid: 'b' }),
+    d: task('d', { parentUid: 'b' }),
+    e: task('e', { parentUid: 'd', completed: eDone }),
+  });
+  const countOf = (map: TaskMap, showCompleted: boolean) =>
+    groupsFor(map, { collapsed: new Set(['a']), showCompleted }, 'manual', [], {})[0].rows[0].collapsedCount;
+
+  test('collapsed parent counts all descendants', () => {
+    expect(countOf(tree(), true)).toBe(4);
+  });
+
+  test('hidden completed descendants are not counted', () => {
+    expect(countOf(tree(true), false)).toBe(3);
+  });
 });

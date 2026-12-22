@@ -88,8 +88,9 @@ export function groupsFor(
   if (options.collapsed.size) {
     for (const task of Object.values(tasks)) {
       if (!options.showCompleted && task.completed && !options.keepVisible?.has(task.uid)) continue;
-      const parent = effectiveParent(tasks, task);
-      if (parent && options.collapsed.has(parent)) counts.set(parent, (counts.get(parent) ?? 0) + 1);
+      for (const ancestor of ancestors(tasks, task.uid)) {
+        if (options.collapsed.has(ancestor)) counts.set(ancestor, (counts.get(ancestor) ?? 0) + 1);
+      }
     }
   }
   const buckets = new Map<string, ListRow[]>();
