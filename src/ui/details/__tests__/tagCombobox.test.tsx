@@ -21,13 +21,17 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
 }));
 
 const known = ['Home', 'Client, Inc', 'work'];
-function setup(applied: string[], onCreate?: (name: string) => void) {
+function setup(
+  applied: string[],
+  onCreate?: (name: string) => void,
+  options = (typed: string) =>
+    known.filter((t) => !applied.includes(t) && t.toLowerCase().includes(typed.trim().toLowerCase())),
+  all?: string[],
+) {
   const onChange = jest.fn();
-  const options = jest.fn((typed: string) =>
-    known.filter((t) => !applied.includes(t) && t.toLowerCase().includes(typed.trim().toLowerCase())));
   const view = createRoot();
   act(() => view.render(
-    <TagCombobox testID="tag" applied={applied} onChange={onChange} options={options}
+    <TagCombobox testID="tag" applied={applied} onChange={onChange} options={options} known={all}
       color={() => '#FF0000'} placeholder="Add Tag" onCreate={onCreate} />,
   ));
   const find = (id: string) => view.container.queryAll((i) => i.props.testID === id)[0]?.props;
@@ -81,4 +85,26 @@ test('Return on a new name goes to onCreate when given', () => {
   type('work\n');
   expect(onChange).toHaveBeenCalledWith(['work']);
   expect(onCreate).toHaveBeenCalledTimes(1);
+});
+
+test("Return on 'work' when 'Work' is known but outside the top 5 applies 'Work'", () => {
+  const onCreate = jest.fn();
+  const top5 = () => ['homework', 'network', 'workout', 'artwork', 'framework'];
+  const { type, onChange } = setup(['Home'], undefined, top5, [...top5(), 'Work']);
+  type(' work\n');
+  expect(onChange).toHaveBeenCalledWith(['Home', 'Work']);
+  const labels = setup([], onCreate, top5, [...top5(), 'Café']);
+  labels.type('cafe\n');
+  expect(labels.onChange).toHaveBeenCalledWith(['Café']);
+  expect(onCreate).not.toHaveBeenCalled();
+});
+
+test('Return on an already applied tag only clears the field', () => {
+  const { type, onChange } = setup(['Work', 'Café', 'Home-Office'], undefined, () => [], ['Work']);
+  for (const typed of ['work\n', ' CAFE\n', '#home office\n']) {
+    mockField.clear.mockClear();
+    type(typed);
+    expect(mockField.clear).toHaveBeenCalled();
+  }
+  expect(onChange).not.toHaveBeenCalled();
 });

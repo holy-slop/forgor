@@ -8,17 +8,17 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { useRef, useState } from 'react';
 
-import { addTag, normalizeTag } from '../../features/tasks/details/draft';
+import { addTag, findTag } from '../../features/tasks/details/draft';
 import { TagPill } from '../components/TagPill';
 import { rowChrome, rowHitShape } from '../theme';
 
-const key = (tag: string) => tag.trim().toLowerCase();
-
 /**
  * Applied tags as pills (tap one to remove it), then an add field. While the field is focused,
- * `options(typed)` sit below it as rows in the same section. Return applies an exact match, or
- * a new name: through `onCreate` when given (Deck labels need a colour first), else `addTag`.
- * String-based so task tags and Deck labels share it. Render it inside a `Section`.
+ * `options(typed)` sit below it as rows in the same section. Return on a name that matches an
+ * applied, `known` or listed tag (`findTag`: case and diacritics ignored) uses that spelling, and
+ * does nothing if it is already applied. Any other name is new: it goes to `onCreate` when given
+ * (Deck labels need a colour first), else through `addTag`. String-based so task tags and Deck
+ * labels share it. Render it inside a `Section`.
  */
 export function TagCombobox({
   applied,
@@ -27,6 +27,7 @@ export function TagCombobox({
   color,
   placeholder,
   onCreate,
+  known = [],
   testID,
 }: {
   applied: string[];
@@ -35,6 +36,8 @@ export function TagCombobox({
   color: (tag: string) => string;
   placeholder: string;
   onCreate?: (name: string) => void;
+  /** Every existing tag, so Return finds one beyond the few `options` shown. */
+  known?: readonly string[];
   testID: string;
 }) {
   const text = useNativeState('');
@@ -58,9 +61,9 @@ export function TagCombobox({
       field.current?.blur().catch(() => {});
       return;
     }
-    const keys = [key(name), key(normalizeTag(name))];
-    const match = options(name).find((option) => keys.includes(key(option)));
-    if (match) return apply(match);
+    const existing = findTag([...applied, ...known, ...options(name)], name);
+    if (existing && applied.includes(existing)) return reset();
+    if (existing) return apply(existing);
     if (onCreate) onCreate(name);
     else onChange(addTag(applied, name));
     reset();

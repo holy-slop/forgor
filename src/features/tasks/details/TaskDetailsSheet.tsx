@@ -54,6 +54,7 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
   const recentTags = useRecentTags(meta);
   const tagColor = useTagColor();
   const account = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const knownTags = tagIndex(account.tasks);
   const controller = store.controllerFor(f.owner);
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const { uid, chosen, draft, retry } = f;
@@ -144,8 +145,9 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
                   applied={draft.tags}
                   onChange={(tags) => patch({ tags })}
                   options={(typed) => tagOptions({
-                    known: tagIndex(account.tasks), recent: recentTags, applied: draft.tags, typed,
+                    known: knownTags, recent: recentTags, applied: draft.tags, typed,
                   })}
+                  known={[...recentTags, ...knownTags.map((e) => e.tag)]}
                   color={tagColor}
                   placeholder="Add Tag"
                 />

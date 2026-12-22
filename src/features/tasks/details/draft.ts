@@ -79,6 +79,18 @@ export function addTag(tags: readonly string[], input: string, existing = false)
 }
 
 /**
+ * The tag a typed name means, in its existing spelling: the same `trim().toLowerCase()` first,
+ * else the same once case and diacritics are folded. A leading `#` is ignored, and the
+ * `normalizeTag` form (`home office` → `home-office`) matches too.
+ */
+export function findTag(tags: readonly string[], typed: string): string | undefined {
+  const names = [typed.replace(/^[#\s]+/, ''), normalizeTag(typed)].map(key).filter(Boolean);
+  if (!names.length) return undefined;
+  const folded = names.map(foldText);
+  return tags.find((t) => names.includes(key(t))) ?? tags.find((t) => folded.includes(foldText(key(t))));
+}
+
+/**
  * The combobox rows: tags not yet applied, recent ones first, then the most used (`tagIndex`
  * counts). Typed text (a leading `#` ignored) keeps the tags containing it, ignoring case and
  * diacritics, in the same order.

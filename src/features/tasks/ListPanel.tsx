@@ -55,6 +55,7 @@ export function ListPanel({
   const recentTags = useRecentTags(meta);
   const tagColor = useTagColor();
   const account = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const knownTags = panel.kind === 'tag' ? tagIndex(account.tasks) : [];
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const url = controller.listUrl;
   const item = account.lists.find((l) => l.url === url);
@@ -218,8 +219,9 @@ export function ListPanel({
                     applied={tags}
                     onChange={setTags}
                     options={(typed) => tagOptions({
-                      known: tagIndex(account.tasks), recent: recentTags, applied: tags, typed,
+                      known: knownTags, recent: recentTags, applied: tags, typed,
                     })}
+                    known={[...recentTags, ...knownTags.map((e) => e.tag)]}
                     color={tagColor}
                     placeholder="Add Tag"
                   />

@@ -1,7 +1,7 @@
 import { parseTodo, updateTodoIcs } from '../../../../model';
 import type { Task, TaskMap } from '../../../../model';
 import { parseRule, ruleValue } from '../../../../model/recurrence';
-import { applyDraft, draftFromTask, normalizeTag, addTag, tagOptions, type TaskDraft } from '../draft';
+import { applyDraft, draftFromTask, normalizeTag, addTag, findTag, tagOptions, type TaskDraft } from '../draft';
 
 const base = (over: Partial<Task> = {}): Task =>
   ({ uid: 'a', title: 'Pay rent', completed: false, tags: [], sortOrder: 1024, ...over });
@@ -99,6 +99,16 @@ describe('tags', () => {
     expect(tagOptions({ known, recent: ['misc', 'garden'], applied: ['Misc', 'work'], typed: '' }))
       .toEqual(['garden', 'homework', 'home', 'Ärger']);
     expect(tagOptions({ known, recent: [], applied: ['home'], typed: 'hom' })).toEqual(['homework']);
+  });
+  it('findTag finds the existing spelling, ignoring case, diacritics, # and spaces', () => {
+    const tags = ['Work', 'Ärger', 'Home-Office', 'Cafe', 'Café'];
+    expect(findTag(tags, ' work ')).toBe('Work');
+    expect(findTag(tags, 'arger')).toBe('Ärger');
+    expect(findTag(tags, '#home office')).toBe('Home-Office');
+    expect(findTag(tags, 'café')).toBe('Café'); // an exact spelling wins over a folded one
+    expect(findTag(tags, 'CAFE')).toBe('Cafe');
+    expect(findTag(tags, 'works')).toBeUndefined();
+    expect(findTag(tags, ' ')).toBeUndefined();
   });
   it('tagOptions filters by substring ignoring case and diacritics', () => {
     expect(tagOptions({ known, recent: ['garden'], applied: [], typed: 'R' }))
