@@ -166,7 +166,10 @@ The user tested every round on the phone. These are their explicit preferences:
     (`onSubmit` resigns first responder);
   - the old field stays mounted ("retiring") until the new one reports focus, with an 800 ms
     fallback;
-  - on focus, `setSelection(end, end)` puts the cursor at the end;
+  - the field has no `autoFocus`: an `onAppear` modifier calls `setSelection(end, end)` and then
+    `focus()`, because `TextField` only applies a selection that changes after its first render
+    (an `autoFocus` field shows the caret at the start for a JS round trip); the focus report
+    repeats `setSelection(end, end)` as a safety net;
   - an empty field holds a zero-width space (U+200B), so Backspace on an empty row can be
     detected and the caret sits on the text line;
   - the placeholder is a single space, not empty.

@@ -4,6 +4,7 @@ import {
   buttonStyle,
   controlSize,
   frame,
+  onAppear,
   textFieldStyle,
   textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
@@ -102,7 +103,6 @@ export const EditableTitle = memo(function EditableTitle({
         testID={`title-input-${uid}`}
         text={text}
         axis="vertical"
-        autoFocus
         // A blank (not empty) placeholder gives the field a text line even when it is truly empty:
         // for the moment between Backspace removing the zero-width space and the row going away,
         // the caret stays on its line instead of dropping one.
@@ -154,13 +154,25 @@ export const EditableTitle = memo(function EditableTitle({
           }
           if (focused) {
             // Cursor at the end (otherwise CI typing landed after the first character). The native
-            // side clamps to the text length (counted in Characters), so this is "the end".
+            // side clamps to the text length (counted in Characters), so this is "the end". Already
+            // set before focus (see `onAppear`); repeated in case UIKit moved it while focusing.
             const end = text.value.length;
             field.current?.setSelection(end, end).catch(() => {});
             onFocusTitle(uid, handle.current);
           } else onBlurTitle(uid, readNative() ?? drafts.get(uid) ?? '', handle.current);
         }}
         modifiers={[
+          // Focus from here, not with `autoFocus`: `@expo/ui` applies a selection only when it
+          // changes after the field's first render, and `autoFocus` focuses during that render, so
+          // the caret first showed at the start and jumped to the end a JS round trip later. The
+          // selection is sent first; both calls run on the main queue in this order.
+          onAppear(() => {
+            const native = field.current;
+            if (!native || blocked?.() || removed.current) return;
+            const end = text.value.length;
+            native.setSelection(end, end).catch(() => {});
+            native.focus().catch(() => {});
+          }),
           ...(label ? [accessibilityLabel(label)] : []),
           textFieldStyle('plain'),
           textInputAutocapitalization('never'),
