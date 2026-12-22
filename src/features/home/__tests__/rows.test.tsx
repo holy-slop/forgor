@@ -73,6 +73,10 @@ test('one full-width Home button navigates or edits according to mode', async ()
   expect(navigate).toHaveBeenCalledWith('tasks:a');
   await act(async () => get('tag-0').onPress());
   expect(navigate).toHaveBeenCalledWith('tag:Plans');
+  // The Badge element is the row's first child; list rows leave glyphSize to Badge's default (25).
+  const glyph = (id: string) => get(id).children.props.children[0].props.glyphSize;
+  expect(glyph('tag-0')).toBe(18);
+  expect(glyph('list-0')).not.toBe(glyph('tag-0'));
   await act(async () => get('home-edit-start').onPress());
   expect(row().modifiers).toContainEqual(accessibilityLabel('Work'));
   expect(row().modifiers).toContainEqual(accessibilityHint('Edit Work'));

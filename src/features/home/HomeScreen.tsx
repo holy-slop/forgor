@@ -84,9 +84,9 @@ function Heading({ children }: { children: string }) {
   return <Text modifiers={[font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle('primary')]}>{children}</Text>;
 }
 
-function Row({ title, icon, color, count, id, action, indent, expanded, edit: opensEditor, editing, accessibilitySize, inactive }: {
+function Row({ title, icon, color, count, id, action, indent, expanded, edit: opensEditor, editing, accessibilitySize, inactive, glyphSize }: {
   title: string; icon: string; color?: string; count?: number; id: string; action: () => void;
-  indent?: boolean; expanded?: boolean; edit?: boolean; inactive?: boolean;
+  indent?: boolean; expanded?: boolean; edit?: boolean; inactive?: boolean; glyphSize?: number;
   editing: boolean; accessibilitySize: boolean;
 }) {
   const constrainTitle = editing && accessibilitySize;
@@ -103,7 +103,7 @@ function Row({ title, icon, color, count, id, action, indent, expanded, edit: op
         padding({ top: 10, bottom: 10, leading: indent ? 26 : 0 }), frame({ maxWidth: Infinity, alignment: 'leading' }),
         rowHitShape(),
       ]}>
-        <Badge icon={icon} color={color} />
+        <Badge icon={icon} color={color} glyphSize={glyphSize} />
         <Text modifiers={constrainTitle ? [
           lineLimit(1), minimumScaleFactor(0.5), frame({ maxWidth: Infinity, alignment: 'leading' }),
         ] : []}>{title}</Text>
@@ -280,7 +280,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
                 {tags.length ? (
                   <Section header={<Heading>My Tags</Heading>}>
                     {tags.map(({ key, tag, color }, i) => (
-                      <Row {...rowLayout} key={key} id={'tag-' + i} title={tag} icon="tag.fill" color={color}
+                      <Row {...rowLayout} key={key} id={'tag-' + i} title={tag} icon="tag.fill" color={color} glyphSize={18}
                         edit={editing} inactive={editing && blocked}
                         action={() => { if (!editing) navigate('tag:' + tag); }} />
                     ))}
