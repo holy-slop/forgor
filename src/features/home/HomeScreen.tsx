@@ -15,9 +15,10 @@ import { useCallback, useMemo, useState } from 'react';
 import { PlatformColor, useWindowDimensions } from 'react-native';
 
 import type { DeckBoard } from '../../data/deck';
+import { Badge } from '../../ui/components/Badge';
 import { EmptyState, ErrorBanner, LoadingState, OfflineBanner } from '../../ui/components/States';
 import { rowChrome, rowHitShape, secondaryText } from '../../ui/theme';
-import { Badge, ConfirmDelete, HomeEditor } from './Editor';
+import { ConfirmDelete, HomeEditor } from './Editor';
 import { KeptSheet, type KeptTarget } from './KeptSheet';
 import { myTags } from './home';
 import { useHome, type Editor, type HomeServices } from './useHome';

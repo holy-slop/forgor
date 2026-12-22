@@ -1,11 +1,12 @@
 import { Alert, Button, ColorPicker, HStack, Image, List, Spacer, Text, TextField, VStack, useNativeState } from '@expo/ui/swift-ui';
 import {
-  accessibilityHidden, accessibilityLabel, background, buttonStyle, disabled, font, foregroundStyle, frame, padding, shapes,
+  accessibilityLabel, buttonStyle, disabled, font, foregroundStyle, frame, padding,
   textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
 import { useState, type ComponentProps, type ReactNode } from 'react';
 
 import type { TaskListInfo } from '../../data/caldav';
+import { Badge } from '../../ui/components/Badge';
 import { DEFAULT_LIST_COLOR, rowChrome, rowHitShape } from '../../ui/theme';
 import type { Draft, Editor } from './useHome';
 
@@ -23,13 +24,6 @@ const palette = [
   ['Mint', '#00C7BE'], ['Blue', '#007AFF'], ['Indigo', '#5856D6'], ['Pink', '#FF2D55'],
   ['Purple', '#AF52DE'], ['Brown', '#A2845E'], ['Gray', '#8E8E93'], ['Rose', '#D6A9A1'],
 ];
-
-export function Badge({ icon, color = DEFAULT_LIST_COLOR, size = 40, glyphSize = 25 }: {
-  icon: string; color?: string; size?: number; glyphSize?: number;
-}) {
-  return <Image systemName={icon as Icon} color="#FFFFFF" size={glyphSize}
-    modifiers={[accessibilityHidden(), frame({ width: size, height: size }), background(color, shapes.circle())]} />;
-}
 
 export function ConfirmDelete({ kind, visible, setVisible, confirm, children }: {
   kind: string; visible: boolean; setVisible: (value: boolean) => void; confirm: () => void; children: ReactNode;

@@ -1,7 +1,7 @@
 import { parseTodo, updateTodoIcs } from '../../../../model';
 import type { Task, TaskMap } from '../../../../model';
 import { parseRule, ruleValue } from '../../../../model/recurrence';
-import { applyDraft, draftFromTask, normalizeTag, addTag, findTag, tagOptions, type TaskDraft } from '../draft';
+import { applyDraft, draftFromTask, isDraftDirty, normalizeTag, addTag, findTag, tagOptions, type TaskDraft } from '../draft';
 
 const base = (over: Partial<Task> = {}): Task =>
   ({ uid: 'a', title: 'Pay rent', completed: false, tags: [], sortOrder: 1024, ...over });
@@ -71,6 +71,25 @@ describe('draftFromTask / applyDraft', () => {
     expect(added.map((t) => t.title)).toEqual(['One', 'Two']);
     expect(added[0].sortOrder).toBeGreaterThan(1024);
     expect(added[1].sortOrder).toBeGreaterThan(added[0].sortOrder);
+  });
+});
+
+describe('isDraftDirty', () => {
+  const t = base({ notes: 'n', url: 'https://x.test', due: '2026-12-20', recurrence: parseRule('FREQ=DAILY'), tags: ['a'] });
+  const opened = draftFromTask(t);
+
+  it('is clean when opened and after edits that put every field back', () => {
+    expect(isDraftDirty(opened)).toBe(false);
+    expect(isDraftDirty({ ...opened, title: 'Pay rent', tags: ['a'] })).toBe(false);
+  });
+
+  it('is dirty after any field changes or a subtask is added', () => {
+    for (const change of [
+      { title: 'x' }, { notes: '' }, { url: 'https://y.test' }, { due: undefined }, { due: '2026-12-21' },
+      { recurrence: undefined }, { tags: [] }, { tags: ['b'] }, { newSubtasks: ['Sub'] },
+    ] satisfies Partial<TaskDraft>[]) {
+      expect(isDraftDirty({ ...opened, ...change })).toBe(true);
+    }
   });
 });
 

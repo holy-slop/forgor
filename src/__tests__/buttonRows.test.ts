@@ -13,7 +13,7 @@ import ts from 'typescript';
 
 const SRC = join(__dirname, '..');
 const ROW_STACKS = /^(HStack|VStack|ZStack|Group)$/;
-const BOUNDARIES = /^(List|List\.ForEach|Form|Section|ScrollView|Menu|SwipeActions|SwipeActions\.Actions|Toolbar|Toolbar\.Content|ToolbarItem|Alert|Alert\.Actions|ContextMenu|BottomSheet|Button)$/;
+const BOUNDARIES = /^(List|List\.ForEach|Form|Section|ScrollView|Menu|SwipeActions|SwipeActions\.Actions|Toolbar|Toolbar\.Content|ToolbarItem|Alert|Alert\.Actions|ConfirmationDialog\.Actions|ContextMenu|BottomSheet|Button)$/;
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

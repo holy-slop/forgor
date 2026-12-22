@@ -246,7 +246,7 @@ export function ListPanel({
                 </>
               ) : null}
               {panel.kind === 'move' && !batch ? (
-                <ListPicker lists={account.lists} value={list} onChange={setList} accent={accent} />
+                <ListPicker lists={account.lists} value={list} onChange={setList} />
               ) : null}
               {batch ? (
                 <Text>

@@ -30,6 +30,17 @@ export function draftFromTask(task: Task): TaskDraft {
 const sameTags = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((t, i) => t === b[i]);
 
 /**
+ * The draft differs from the task it was opened from (Cancel asks before discarding it). Compares
+ * the same way `applyDraft` does, so an edit put back by hand is clean again.
+ */
+export function isDraftDirty(draft: TaskDraft): boolean {
+  const opened = draftFromTask(draft.original);
+  return draft.title !== opened.title || draft.notes !== opened.notes || draft.url !== opened.url
+    || draft.due !== opened.due || draft.recurrence !== opened.recurrence
+    || !sameTags(draft.tags, opened.tags) || draft.newSubtasks.length > 0;
+}
+
+/**
  * The task map after Done: one patch for the task (so a single controller update), plus the new
  * subtasks. Returns the same map when nothing changed.
  *  - a blank title keeps the old one;

@@ -8,7 +8,10 @@ import { TaskDetailsSheet } from '../TaskDetailsSheet';
 
 /** W8g I1 / FX6: details of a task whose list is deleted or unshared close with the reason. */
 
-jest.mock('@expo/ui/swift-ui', () => new Proxy({}, { get: (_, key: string) => key }));
+jest.mock('@expo/ui/swift-ui', () => new Proxy({
+  ConfirmationDialog: Object.assign(({ children }: { children: unknown }) => children,
+    { Trigger: 'Trigger', Actions: 'Actions', Message: 'Message' }),
+}, { get: (obj, key: string) => Reflect.get(obj, key) ?? key }));
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, { get: () => (v: unknown) => v }));
 jest.mock('../../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
 jest.mock('../DueDatePicker', () => ({ DueDatePicker: 'Due' }));

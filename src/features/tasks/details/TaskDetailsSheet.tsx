@@ -1,25 +1,16 @@
-import { BottomSheet, Button, Form, HStack, Section, Spacer, Text, VStack } from '@expo/ui/swift-ui';
-import {
-  accessibilityLabel,
-  bold,
-  buttonStyle,
-  disabled,
-  font,
-  interactiveDismissDisabled,
-  padding,
-  presentationDetents,
-  tint,
-} from '@expo/ui/swift-ui/modifiers';
+import { Button, Section, Text, VStack } from '@expo/ui/swift-ui';
+import { accessibilityLabel, buttonStyle, disabled, padding } from '@expo/ui/swift-ui/modifiers';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { DetailsSession, type DetailsEnv, type DetailsTarget } from './session';
 import { childrenOf, tagIndex } from '../../../model';
 import { NoticeAlert } from '../../../ui/components/NoticeAlert';
+import { DetailsSheetFrame } from '../../../ui/details/DetailsSheetFrame';
 import { TagCombobox } from '../../../ui/details/TagCombobox';
 import { useTagColor } from '../../../ui/TagColorContext';
 import { DEFAULT_LIST_COLOR, rowChrome, secondaryText } from '../../../ui/theme';
 import { LIST_UNAVAILABLE } from '../listLogic';
-import { tagOptions, type TaskDraft } from './draft';
+import { isDraftDirty, tagOptions, type TaskDraft } from './draft';
 import { DueDatePicker } from './DueDatePicker';
 import { FieldText } from './FieldText';
 import { ListPicker } from './ListPicker';
@@ -76,107 +67,105 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
     onUnavailable?.(LIST_UNAVAILABLE);
   }, [available, onUnavailable]);
 
+  const missing = !draft || (!snap.ui.tasks[uid] && !retry);
+  // The move to another list counts as a change too, until it has happened.
+  const dirty = !missing && (isDraftDirty(draft) || chosen !== f.owner);
+
   return (
-    <BottomSheet
+    <DetailsSheetFrame
+      testIDPrefix="details"
       isPresented={presented}
-      onIsPresentedChange={shown => { if (!shown) session.cancel(); }}
-      onDismiss={onClose}>
-      <VStack key={uid} spacing={0} modifiers={[
-        tint(accent), presentationDetents(['large']), interactiveDismissDisabled(locked || f.nested),
-      ]}>
-        {!draft || (!snap.ui.tasks[uid] && !retry) ? (
-          <VStack spacing={12} modifiers={[padding({ all: 24 })]}>
+      onCancel={cancel}
+      onDone={() => { if (active()) void session.done(); }}
+      onDismiss={onClose}
+      dirty={dirty}
+      dismissDisabled={locked || f.nested}
+      cancelDisabled={locked}
+      doneDisabled={missing || locked || snap.readOnly || !available}
+      formDisabled={missing ? locked : disabledForm}
+      tint={accent}
+      contentKey={uid}
+      footer={missing ? null : (
+        <NoticeAlert title="Note" message={f.message}
+          eventKey={String(f.messageId ?? 'none')}
+          onDismiss={key => session.clearMessage(Number(key))} />
+      )}>
+      {missing ? (
+        <Section>
+          <VStack alignment="leading" spacing={12} modifiers={[padding({ vertical: 8 })]}>
             <Text>This task is no longer in the list.</Text>
             <Button label="Close" testID="details-close" onPress={cancel}
               modifiers={[buttonStyle('borderless'), disabled(locked), accessibilityLabel('Close')]} />
           </VStack>
-        ) : (
-          <>
-            <HStack modifiers={[padding({ horizontal: 20, top: 18, bottom: 8 })]}>
-              <Button label="Cancel" testID="details-cancel" onPress={cancel} modifiers={[buttonStyle('borderless'), disabled(locked), accessibilityLabel('Cancel')]} />
-              <Spacer />
-              <Text modifiers={[font({ textStyle: 'headline' })]}>Details</Text>
-              <Spacer />
-              <Button
-                label="Done"
-                testID="details-done"
-                onPress={() => { if (active()) void session.done(); }}
-                modifiers={[buttonStyle('borderless'), bold(), disabled(locked || snap.readOnly || !available), accessibilityLabel('Done')]}
-              />
-            </HStack>
-            <Form modifiers={[disabled(disabledForm)]}>
-              <Section>
-                <FieldText
-                  testID="details-title"
-                  label="Title"
-                  initial={draft.title}
-                  placeholder="Title"
-                  onChange={(title) => patch({ title })}
-                />
-                <FieldText
-                  testID="details-notes"
-                  label="Notes"
-                  initial={draft.notes}
-                  placeholder="Notes"
-                  multiline
-                  onChange={(notes) => patch({ notes })}
-                />
-                <FieldText
-                  testID="details-url"
-                  label="URL"
-                  initial={draft.url}
-                  placeholder="URL"
-                  url
-                  onChange={(url) => patch({ url })}
-                />
-              </Section>
-              <DueDatePicker value={draft.due} accent={accent} onChange={(due) => patch({ due })} />
-              {draft.due ? (
-                <RepeatPicker
-                  value={draft.recurrence}
-                  due={draft.due}
-                  accent={accent}
-                  onChange={(recurrence) => patch({ recurrence })}
-                />
-              ) : null}
-              <Section title="Tags">
-                <TagCombobox
-                  testID="tag"
-                  applied={draft.tags}
-                  onChange={(tags) => patch({ tags })}
-                  options={(typed) => tagOptions({
-                    known: knownTags, recent: recentTags, applied: draft.tags, typed,
-                  })}
-                  known={[...recentTags, ...knownTags.map((e) => e.tag)]}
-                  color={tagColor}
-                  placeholder="Add Tag"
-                />
-              </Section>
-              <ListPicker
-                value={chosen}
-                lists={account.lists}
-                accent={accent}
-                onChange={url => { if (active()) session.choose(url); }}
-              />
-              <SubtaskList
-                subtasks={childrenOf(snap.ui.tasks, uid)}
-                pending={draft.newSubtasks}
-                accent={accent}
-                onOpen={child => { if (active()) session.open(child); }}
-                onAdd={(title) => patch({ newSubtasks: [...draft.newSubtasks, title] })}
-              />
-              {snap.readOnly ? (
-                <Section>
-                  <Text modifiers={[...rowChrome(10), secondaryText]}>This list is read-only.</Text>
-                </Section>
-              ) : null}
-            </Form>
-            <NoticeAlert title="Note" message={f.message}
-              eventKey={String(f.messageId ?? 'none')}
-              onDismiss={key => session.clearMessage(Number(key))} />
-          </>
-        )}
-      </VStack>
-    </BottomSheet>
+        </Section>
+      ) : (
+        <>
+          <Section>
+            <FieldText
+              testID="details-title"
+              label="Title"
+              initial={draft.title}
+              placeholder="Title"
+              onChange={(title) => patch({ title })}
+            />
+            <FieldText
+              testID="details-notes"
+              label="Notes"
+              initial={draft.notes}
+              placeholder="Notes"
+              multiline
+              onChange={(notes) => patch({ notes })}
+            />
+            <FieldText
+              testID="details-url"
+              label="URL"
+              initial={draft.url}
+              placeholder="URL"
+              url
+              onChange={(url) => patch({ url })}
+            />
+          </Section>
+          <DueDatePicker value={draft.due} accent={accent} onChange={(due) => patch({ due })} />
+          {draft.due ? (
+            <RepeatPicker
+              value={draft.recurrence}
+              due={draft.due}
+              accent={accent}
+              onChange={(recurrence) => patch({ recurrence })}
+            />
+          ) : null}
+          <Section title="Tags">
+            <TagCombobox
+              testID="tag"
+              applied={draft.tags}
+              onChange={(tags) => patch({ tags })}
+              options={(typed) => tagOptions({
+                known: knownTags, recent: recentTags, applied: draft.tags, typed,
+              })}
+              known={[...recentTags, ...knownTags.map((e) => e.tag)]}
+              color={tagColor}
+              placeholder="Add Tag"
+            />
+          </Section>
+          <SubtaskList
+            subtasks={childrenOf(snap.ui.tasks, uid)}
+            pending={draft.newSubtasks}
+            accent={accent}
+            onOpen={child => { if (active()) session.open(child); }}
+            onAdd={(title) => patch({ newSubtasks: [...draft.newSubtasks, title] })}
+          />
+          <ListPicker
+            value={chosen}
+            lists={account.lists}
+            onChange={url => { if (active()) session.choose(url); }}
+          />
+          {snap.readOnly ? (
+            <Section>
+              <Text modifiers={[...rowChrome(10), secondaryText]}>This list is read-only.</Text>
+            </Section>
+          ) : null}
+        </>
+      )}
+    </DetailsSheetFrame>
   );
 }

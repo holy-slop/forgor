@@ -59,7 +59,8 @@ ensure_home() {
       ad scroll top > /dev/null 2>&1 || true # tiles and boards are at the top
       return 0
     fi
-    ad press 'id="details-cancel" || id="editor-cancel" || id="close-label-picker" || id="cancel-description" || label="Close"' > /dev/null 2>&1 \
+    # a details sheet with unsaved changes asks before Cancel discards them ("Discard Changes")
+    ad press 'id="details-discard" || id="details-cancel" || id="editor-cancel" || id="close-label-picker" || id="cancel-description" || label="Close"' > /dev/null 2>&1 \
       || ad press "$BACK_SELECTOR" > /dev/null 2>&1 || true
     sleep 1
   done
