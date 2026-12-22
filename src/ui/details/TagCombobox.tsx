@@ -47,30 +47,27 @@ export function TagCombobox({
   const [focused, setFocused] = useState(false);
   const shown = focused ? options(typed) : [];
 
-  const reset = () => {
+  // An option row: the field still holds what was typed, so clear it natively too.
+  const apply = (tag: string) => {
+    onChange(addTag(applied, tag, true));
     setTyped('');
     field.current?.clear().catch(() => {});
   };
-  const apply = (tag: string) => {
-    onChange(addTag(applied, tag, true));
-    reset();
-  };
+  // Return: the worklet has already emptied the field. A native `clear()` here would land a round
+  // trip later and could wipe the first letter of the next tag, so only the JS state is reset.
   const submit = (input: string) => {
+    setTyped('');
     const name = input.trim();
     if (!name) {
-      reset();
       field.current?.blur().catch(() => {});
       return;
     }
     const existing = findTag([...applied, ...known, ...options(name)], name);
-    if (existing && applied.includes(existing)) return reset();
-    if (existing) return apply(existing);
+    if (existing && applied.includes(existing)) return;
+    if (existing) return onChange(addTag(applied, existing, true));
     if (onCreate) onCreate(name);
     else onChange(addTag(applied, name));
-    reset();
   };
-  // Return empties the field on the UI thread, so the newline is never drawn; `reset`'s `clear`
-  // then finds it empty already.
   const onTextChange = useReturnKey(text, 'clear', (value, returned) => {
     if (returned) submit(value.replace(/\n/g, ''));
     else setTyped(value);

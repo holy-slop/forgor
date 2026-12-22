@@ -5,9 +5,10 @@ import { TagCombobox } from '../TagCombobox';
 
 const mockField = { clear: jest.fn(async () => {}), blur: jest.fn(async () => {}) };
 jest.mock('@expo/ui/swift-ui', () => {
-  const { createElement, useImperativeHandle } = jest.requireActual('react');
+  const { createElement, useImperativeHandle, useState } = jest.requireActual('react');
   return new Proxy({}, {
-    get: (_, name: string) => name === 'useNativeState' ? () => ({})
+    // Stable for the component's life, like the native state.
+    get: (_, name: string) => name === 'useNativeState' ? (value: unknown) => useState(() => ({ value }))[0]
       : name === 'TextField' ? ({ ref, ...props }: { ref: unknown }) => {
         useImperativeHandle(ref, () => mockField);
         return createElement('TextField', props);
@@ -19,6 +20,8 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
   get: (_, name: string) => name === 'shapes' ? { rectangle: () => 'rectangle' }
     : (value: unknown) => ({ name, value }),
 }));
+
+beforeEach(() => jest.clearAllMocks());
 
 const known = ['Home', 'Client, Inc', 'work'];
 function setup(
@@ -36,7 +39,11 @@ function setup(
   ));
   const find = (id: string) => view.container.queryAll((i) => i.props.testID === id)[0]?.props;
   const input = () => find('tag-field');
-  const type = (text: string) => act(() => input().onTextChange(text));
+  // What the native field does: the edit lands in the state, then `onTextChange` runs.
+  const type = (text: string) => act(() => {
+    input().text.value = text;
+    input().onTextChange(text);
+  });
   return { view, find, input, type, onChange };
 }
 
@@ -68,7 +75,9 @@ test('typing filters; Return applies an exact match or adds the new tag', () => 
   expect(find('tag-option-1')).toBeUndefined();
   type('HOME\n');
   expect(onChange).toHaveBeenLastCalledWith(['Home']);
-  expect(mockField.clear).toHaveBeenCalled();
+  // The worklet emptied the field; JS must not clear it again (see the next-letter test).
+  expect(input().text.value).toBe('');
+  expect(mockField.clear).not.toHaveBeenCalled();
   type('#New thing\n');
   expect(onChange).toHaveBeenLastCalledWith(['New-thing']);
   onChange.mockClear();
@@ -100,13 +109,36 @@ test("Return on 'work' when 'Work' is known but outside the top 5 applies 'Work'
 });
 
 test('Return on an already applied tag only clears the field', () => {
-  const { type, onChange } = setup(['Work', 'Café', 'Home-Office'], undefined, () => [], ['Work']);
+  const { input, type, onChange } = setup(['Work', 'Café', 'Home-Office'], undefined, () => [], ['Work']);
   for (const typed of ['work\n', ' CAFE\n', '#home office\n']) {
-    mockField.clear.mockClear();
     type(typed);
-    expect(mockField.clear).toHaveBeenCalled();
+    expect(input().text.value).toBe('');
   }
+  expect(mockField.clear).not.toHaveBeenCalled();
   expect(onChange).not.toHaveBeenCalled();
+});
+
+test('Return sends no late native clear that could wipe the next letter', () => {
+  const { find, input, type } = setup([]);
+  act(() => input().onFocusChange(true));
+  type('HOME\n');
+  type('w'); // typed before an async clear() would have landed
+  expect(mockField.clear).not.toHaveBeenCalled();
+  expect(input().text.value).toBe('w');
+  expect(find('tag-option-0')).toBeDefined(); // `typed` is 'w': "work" is offered
+  // Return on an empty field ends editing, also without a native clear.
+  type('');
+  type('\n');
+  expect(mockField.blur).toHaveBeenCalled();
+  expect(mockField.clear).not.toHaveBeenCalled();
+});
+
+test('tapping an option row still clears the native field (no Return, no worklet)', () => {
+  const { find, input, type } = setup([]);
+  act(() => input().onFocusChange(true));
+  type('wor');
+  find('tag-option-0').onPress();
+  expect(mockField.clear).toHaveBeenCalledTimes(1);
 });
 
 test('Return empties the native field in the worklet itself, before JS handles the tag', () => {
