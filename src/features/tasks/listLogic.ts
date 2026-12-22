@@ -1,6 +1,6 @@
 import type { TaskListController } from '../../data/taskListController';
 import type { MoveResult } from '../../data/accountStore';
-import type { ListPrefs, Section } from '../../data/local';
+import type { ListPrefs } from '../../data/local';
 import {
   compareSiblings,
   deleteTask,
@@ -56,14 +56,10 @@ export function completedContext(tasks: TaskMap, lingering?: ReadonlySet<string>
   return keep;
 }
 
-export function groupsFor(
-  tasks: TaskMap,
-  options: FlattenOptions,
-  sort: Sort,
-  sections: Section[],
-  membership: Record<string, string>,
-  draft?: DraftPosition,
-) {
+/** A visible row; a collapsed parent carries how many open descendants it hides. */
+export type ListRow = VisibleRow & { collapsedCount?: number };
+
+export function listRows(tasks: TaskMap, options: FlattenOptions, sort: Sort, draft?: DraftPosition): ListRow[] {
   if (!options.showCompleted) options = { ...options, keepVisible: completedContext(tasks, options.keepVisible) };
   // Sorted lists must not move a fresh editor away from the retiring field during handoff.
   const sorted = (a: Task, b: Task) => compare(sort, a, b) || compareSiblings(a, b);
@@ -83,7 +79,6 @@ export function groupsFor(
     }
     return sorted(a, b);
   });
-  type ListRow = VisibleRow & { collapsedCount?: number };
   const counts = new Map<string, number>();
   if (options.collapsed.size) {
     for (const task of Object.values(tasks)) {
@@ -93,18 +88,7 @@ export function groupsFor(
       }
     }
   }
-  const buckets = new Map<string, ListRow[]>();
-  const groups = [undefined, ...[...sections].sort((a, b) => a.order - b.order)].map((section) => {
-    const rows: ListRow[] = [];
-    if (section) buckets.set(section.id, rows);
-    return { section, rows };
-  });
-  let bucket = groups[0].rows;
-  for (const row of rows) {
-    if (!row.depth) bucket = buckets.get(membership[row.uid]) ?? groups[0].rows;
-    bucket.push(row.isCollapsed ? { ...row, collapsedCount: counts.get(row.uid) } : row);
-  }
-  return groups;
+  return rows.map((row): ListRow => (row.isCollapsed ? { ...row, collapsedCount: counts.get(row.uid) } : row));
 }
 
 function ancestors(tasks: TaskMap, uid: string) {
@@ -180,8 +164,8 @@ export async function clearVerified(
   if (!controller.dispatch({ type: 'setTasks', tasks: result })) stop();
 }
 
-export function visibleList(groups: ReturnType<typeof groupsFor>, ready: boolean) {
-  const rows = ready ? groups.flatMap((g) => g.rows) : [];
+export function visibleList(all: ListRow[], ready: boolean) {
+  const rows = ready ? all : [];
   return { rows, targets: indentTargets(rows) };
 }
 
@@ -224,7 +208,7 @@ export function bulkEdit(tasks: TaskMap, ids: string[], action: Bulk, now: Date)
   return tasks;
 }
 
-type MoveStatus = 'Waiting' | 'Moved' | 'Refused' | 'Partial' | 'Section pending';
+type MoveStatus = 'Waiting' | 'Moved' | 'Refused' | 'Partial';
 export interface MoveBatch {
   from: string;
   to: string;
@@ -249,7 +233,6 @@ export function blocksMove(batch: MoveBatch, tasks: TaskMap, refused?: string) {
     batch.items.some(
       (i) =>
         i.status !== 'Moved' &&
-        i.status !== 'Section pending' &&
         (i.members.includes(refused) || (tasks[refused] && ancestors(tasks, refused).includes(i.uid))),
     )
   );
@@ -259,7 +242,6 @@ export function blocksMove(batch: MoveBatch, tasks: TaskMap, refused?: string) {
 export async function moveBatch(
   batch: MoveBatch,
   move: (from: string, uid: string, to: string) => Promise<MoveResult>,
-  cleanup: (uids: string[]) => Promise<void>,
   current?: () => TaskMap,
   destination?: () => TaskMap,
 ): Promise<MoveBatch> {
@@ -269,61 +251,53 @@ export async function moveBatch(
   // now belong to another selected subtree. Move that ancestor first.
   const tasks = current?.();
   const rank = (item: MoveBatch['items'][number]) =>
-    item.status === 'Section pending' || item.status === 'Partial'
+    item.status === 'Partial'
       ? -1
       : tasks?.[item.uid]
         ? ancestors(tasks, item.uid).length
         : 0;
   for (const item of [...items].sort((a, b) => rank(a) - rank(b))) {
     if (item.status === 'Moved') continue;
-    if (item.status !== 'Section pending') {
-      try {
-        const result = await move(from, item.uid, to);
-        // Recovery can confirm a previous MOVE without returning that UID
-        // in this attempt. Remember those arrivals even if cleanup must retry.
-        const target = destination?.();
-        const arrived = new Set([...(item.transferred ?? []), ...result.moved]);
-        if (target) {
-          for (const uid of roots(target, item.members)) {
-            arrived.add(uid);
-            for (const child of descendantsOf(target, uid)) arrived.add(child);
-          }
-        }
-        item.transferred = [...arrived];
-        const recovered =
-          result.placement === 'none' &&
-          target &&
-          Object.hasOwn(target, item.uid) &&
-          result.remaining.every((uid) => Object.hasOwn(target, uid));
-        if (!recovered && (result.failed || result.remaining.length || result.placement !== 'done')) {
-          item.status =
-            result.placement === 'none' && !result.moved.length && item.status !== 'Partial'
-              ? 'Refused'
-              : 'Partial';
-          const reason = result.failed?.message ?? 'Retry to finish.';
-          return {
-            from,
-            to,
-            items,
-            message: result.placement === 'unverified' ? 'Move unverified. ' + reason : reason,
-          };
-        }
-      } catch {
-        item.status = 'Partial';
-        return { from, to, items, message: 'Could not verify move. Retry to finish.' };
-      }
-    }
     try {
-      const moved = new Set([item.uid, ...(item.transferred ?? [])]);
-      for (const other of items) {
-        if (other !== item && moved.has(other.uid)) other.status = 'Moved';
+      const result = await move(from, item.uid, to);
+      // Recovery can confirm a previous MOVE without returning that UID
+      // in this attempt. Remember those arrivals for the next retry.
+      const target = destination?.();
+      const arrived = new Set([...(item.transferred ?? []), ...result.moved]);
+      if (target) {
+        for (const uid of roots(target, item.members)) {
+          arrived.add(uid);
+          for (const child of descendantsOf(target, uid)) arrived.add(child);
+        }
       }
-      await cleanup([...moved]);
-      item.status = 'Moved';
+      item.transferred = [...arrived];
+      const recovered =
+        result.placement === 'none' &&
+        target &&
+        Object.hasOwn(target, item.uid) &&
+        result.remaining.every((uid) => Object.hasOwn(target, uid));
+      if (!recovered && (result.failed || result.remaining.length || result.placement !== 'done')) {
+        item.status =
+          result.placement === 'none' && !result.moved.length && item.status !== 'Partial'
+            ? 'Refused'
+            : 'Partial';
+        const reason = result.failed?.message ?? 'Retry to finish.';
+        return {
+          from,
+          to,
+          items,
+          message: result.placement === 'unverified' ? 'Move unverified. ' + reason : reason,
+        };
+      }
     } catch {
-      item.status = 'Section pending';
-      return { from, to, items, message: 'Reminder moved. Retry to save its section change.' };
+      item.status = 'Partial';
+      return { from, to, items, message: 'Could not verify move. Retry to finish.' };
     }
+    const moved = new Set([item.uid, ...(item.transferred ?? [])]);
+    for (const other of items) {
+      if (other !== item && moved.has(other.uid)) other.status = 'Moved';
+    }
+    item.status = 'Moved';
   }
   return { from, to, items };
 }

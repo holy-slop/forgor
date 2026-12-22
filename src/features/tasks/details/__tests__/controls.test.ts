@@ -4,7 +4,6 @@ import { DueDatePicker } from '../DueDatePicker';
 import { FieldText } from '../FieldText';
 import { ListPicker } from '../ListPicker';
 import { RepeatPicker } from '../RepeatPicker';
-import { SectionPicker } from '../SectionPicker';
 import { SubtaskList } from '../SubtaskList';
 import { TagEditor } from '../TagEditor';
 
@@ -88,17 +87,16 @@ test('picker choices and step controls are individually identified buttons', () 
     RepeatPicker({ due:'2026-01-01', accent, onChange,
       value:{ kind:'structured', frequency:'weekly', interval:3, weekdays:['MO'], end:{ kind:'after', count:3 } } }),
     ListPicker({ value:'a', accent, onChange, lists:[{ url:'b', displayName:'Work', readOnly:false }] }),
-    SectionPicker({ value:undefined, accent, onChange, sections:[{ name:'Home', id:'h', order:0 }] }),
   ]);
   for (const id of ['repeat-option-weekdays','repeat-frequency-daily','end-repeat-option-onDate',
-    'repeat-interval-increment','end-repeat-count-decrement','list-option-0','section-option-0','section-option-none']) {
+    'repeat-interval-increment','end-repeat-count-decrement','list-option-0']) {
     expect(rows.get(id)).toMatchObject({ type:'Button', onPress:expect.any(Function) });
   }
-  for (const id of ['repeat-picker', 'end-repeat-picker', 'list-picker', 'section-picker']) {
+  for (const id of ['repeat-picker', 'end-repeat-picker', 'list-picker']) {
     expect(rows.get(id)?.modifiers).toEqual([{ name: 'contentShape', value: 'rectangle' }]);
   }
-  rows.get('section-option-0')!.onPress!();
-  expect(onChange).toHaveBeenCalledWith('h');
+  rows.get('list-option-0')!.onPress!();
+  expect(onChange).toHaveBeenCalledWith('b');
 });
 
 test('details use shared row treatment', () => {

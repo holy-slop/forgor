@@ -1,17 +1,15 @@
-import { Button, HStack, Image, List, Menu, Spacer, Text, Toolbar, VStack, ZStack } from '@expo/ui/swift-ui';
+import { Button, HStack, List, Spacer, Text, Toolbar, VStack, ZStack } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
   buttonStyle,
   disabled,
-  font,
   listStyle,
   navigationTitle,
   refreshable,
   scrollDismissesKeyboard,
-  tint,
   toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Clipboard } from 'react-native';
 import type { TaskListController } from '../../data/taskListController';
 import { applyFlatMove, type VisibleRow } from '../../model';
@@ -19,7 +17,7 @@ import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { EmptyState, ErrorBanner } from '../../ui/components/States';
-import { DEFAULT_LIST_COLOR, rowChrome, secondaryText } from '../../ui/theme';
+import { DEFAULT_LIST_COLOR, rowChrome } from '../../ui/theme';
 import type { HomeServices } from '../home/useHome';
 import { TaskDetailsSheet, type DetailsTarget } from './details/TaskDetailsSheet';
 import {
@@ -27,7 +25,7 @@ import {
   clearVerified,
   blocksMove,
   moveBatch,
-  groupsFor,
+  listRows,
   activePosition,
   visibleList,
   type MoveBatch,
@@ -99,7 +97,7 @@ export function TaskListScreen({
   const readOnly = snap.readOnly || snap.reserved;
   const dispatch = controller.dispatch;
   const local = useListMeta(meta, controller);
-  const { sections, membership, sort } = local;
+  const { sort } = local;
   const [details, setDetails] = useState<DetailsTarget | null>(null);
   const [panel, setPanel] = useState<Panel>();
   const [icon, setIcon] = useState<string>();
@@ -121,19 +119,17 @@ export function TaskListScreen({
   // Retry, More → Refresh and pull-to-refresh: send pending writes, then read.
   const sync = () => controller.sync().then(() => {}, () => {});
 
-  const groups = useMemo(
+  const all = useMemo(
     () =>
-      groupsFor(
+      listRows(
         retiring && !state.tasks[retiring.uid] ? { ...state.tasks, [retiring.uid]: retiring } : state.tasks,
         { collapsed: state.collapsed, showCompleted: state.showCompleted, keepVisible: lingering },
         sort,
-        sections,
-        membership,
         draft,
       ),
-    [retiring, state.tasks, state.collapsed, state.showCompleted, lingering, sort, sections, membership, draft],
+    [retiring, state.tasks, state.collapsed, state.showCompleted, lingering, sort, draft],
   );
-  const { rows, targets } = useMemo(() => visibleList(groups, local.ready), [groups, local.ready]);
+  const { rows, targets } = useMemo(() => visibleList(all, local.ready), [all, local.ready]);
   useLayoutEffect(() => {
     latest.current = { state, rows };
   }, [state, rows]);
@@ -165,7 +161,6 @@ export function TaskListScreen({
           }
           return response;
         },
-        local.removeMoved,
         () => controller.getSnapshot().ui.tasks,
         () => store.controllerFor(plan.to).getSnapshot().ui.tasks,
       );
@@ -179,7 +174,6 @@ export function TaskListScreen({
     if (
       locked ||
       moveOwner.current ||
-      (local.saving && (next.kind === 'section' || next.kind === 'move')) ||
       (!selection && !(await editing.suspend()))
     )
       return;
@@ -189,7 +183,7 @@ export function TaskListScreen({
   }
   async function openDetails(uid: string) {
     const typed = drafts.get(uid) ?? latest.current.state.tasks[uid]?.title ?? '';
-    if (locked || local.saving || (!snap.readOnly && !typed.trim()) || !(await editing.suspend())) return;
+    if (locked || (!snap.readOnly && !typed.trim()) || !(await editing.suspend())) return;
     await local.flush();
     setDetails({ listUrl: url, uid });
   }
@@ -258,7 +252,18 @@ export function TaskListScreen({
     ) : (
       <Text>Loading list settings…</Text>
     );
-  const showBubble = !readOnly && !locked && !local.saving && !selection;
+  const showBubble = !readOnly && !locked && !selection;
+  const editable = !readOnly && !selection && !locked;
+  const rowActions = {
+    ...actions,
+    submitTitle(uid: string, title: string) {
+      const order = sort === 'manual' ? undefined : latest.current.rows.map(keyExtractor);
+      actions.submitTitle(uid, title);
+      const { tasks, editingUid } = controller.getSnapshot().ui;
+      if (title.trim() && editingUid && editingUid !== uid && tasks[editingUid]?.title === '')
+        setPosition({ uid: editingUid, after: uid, order });
+    },
+  };
   return (
     <Toolbar
       modifiers={[
@@ -320,114 +325,40 @@ export function TaskListScreen({
               />
             </HStack>
           ) : null}
-          {groups.map(({ rows, section }) => {
-            // Each ForEach reports gaps relative to its own section. Preserve the section on outdent.
-            const rowActions = {
-              ...actions,
-              submitTitle(uid: string, title: string) {
-                const order = sort === 'manual' ? undefined : latest.current.rows.map(keyExtractor);
-                actions.submitTitle(uid, title);
-                const { tasks, editingUid } = controller.getSnapshot().ui;
-                if (title.trim() && editingUid && editingUid !== uid && tasks[editingUid]?.title === '') {
-                  setPosition({ uid: editingUid, after: uid, order });
-                  if (section && !tasks[editingUid].parentUid) local.assign(editingUid, section.id);
-                }
-              },
-              outdent(uid: string) {
-                actions.outdent(uid);
-                if (!controller.getSnapshot().ui.tasks[uid]?.parentUid) local.assign(uid, section?.id);
-              },
-            };
-            const editable = !readOnly && !selection && !locked;
-            return (
-              <Fragment key={section?.id ?? ''}>
-                {section ? (
-                  <HStack modifiers={rowChrome(10)}>
-                    <Text modifiers={[font({ textStyle: 'title3', weight: 'bold' })]}>{section.name}</Text>
-                    <Spacer />
-                    {editable && !local.saving ? (
-                      <Button
-                        label="Add Section"
-                        testID={'add-section-' + section.id}
-                        modifiers={[buttonStyle('borderless'), tint(accent), accessibilityLabel('Add Section')]}
-                        onPress={() => void open({ kind: 'section' })}
-                      />
-                    ) : null}
-                    {editable && !local.saving ? (
-                      <Menu
-                        label={<Image systemName="ellipsis" color={accent} />}
-                        testID={'section-' + section.id}
-                        modifiers={[tint(accent), accessibilityLabel(section.name + ' options')]}
-                      >
-                        <Button
-                          label="Rename Section"
-                          testID={'rename-' + section.id}
-                          modifiers={[accessibilityLabel('Rename ' + section.name)]}
-                          onPress={() => void open({ kind: 'section', section })}
-                        />
-                        <Button
-                          label="Delete Section"
-                          role="destructive"
-                          testID={'delete-' + section.id}
-                          modifiers={[accessibilityLabel('Delete ' + section.name + ' and keep reminders')]}
-                          onPress={async () => {
-                            const active = controller.getSnapshot().ui.editingUid;
-                            const endEdit = rows.some(({ uid }) => uid === active || uid === retiringUid);
-                            if (endEdit && !(await editing.suspend())) return;
-                            local.save((items) => items.filter((s) => s.id !== section.id));
-                            if (endEdit) editing.resume();
-                          }}
-                        />
-                      </Menu>
-                    ) : null}
-                  </HStack>
-                ) : null}
-                {section && !rows.length ? (
-                  <Text testID={'empty-' + section.id}
-                    modifiers={[...rowChrome(6), secondaryText, font({ textStyle: 'footnote' })]}>
-                    No Reminders
-                  </Text>
-                ) : null}
-                <List.ForEach
-                  data={rows}
-                  keyExtractor={keyExtractor}
-                  estimatedItemSize={50}
-                  onMove={
-                    editable && !local.saving && sort === 'manual'
-                      ? ([i], destination) => {
-                          const current = controller.getSnapshot().ui.tasks;
-                          const tasks = applyFlatMove(current, rows, i, destination, 'reparent');
-                          if (tasks === current) return;
-                          const uid = rows[i].uid;
-                          if (dispatch({ type: 'setTasks', tasks }) && !tasks[uid].parentUid)
-                            local.assign(uid, section?.id);
-                        }
-                      : undefined
+          <List.ForEach
+            data={rows}
+            keyExtractor={keyExtractor}
+            estimatedItemSize={50}
+            onMove={
+              editable && sort === 'manual'
+                ? ([i], destination) => {
+                    const current = controller.getSnapshot().ui.tasks;
+                    const tasks = applyFlatMove(current, rows, i, destination, 'reparent');
+                    if (tasks !== current) dispatch({ type: 'setTasks', tasks });
                   }
-                  onDelete={
-                    editable
-                      ? (indices) => {
-                          for (const i of indices) if (rows[i]) actions.remove(rows[i].uid);
-                        }
-                      : undefined
+                : undefined
+            }
+            onDelete={
+              editable
+                ? (indices) => {
+                    for (const i of indices) if (rows[i]) actions.remove(rows[i].uid);
                   }
-                >
-                  {({ item }) => (
-                    <TaskRow
-                      row={item}
-                      isEditing={editable && (item.uid === state.editingUid || item.uid === retiringUid)}
-                      canIndent={targets.has(item.uid)}
-                      actions={rowActions}
-                      onInfo={openDetails}
-                      collapsedCount={item.collapsedCount}
-                      selected={selection?.has(item.uid)}
-                      onSelect={selection ? toggle : undefined}
-                    />
-                  )}
-                </List.ForEach>
-              </Fragment>
-            );
-          })}
+                : undefined
+            }
+          >
+            {({ item }) => (
+              <TaskRow
+                row={item}
+                isEditing={editable && (item.uid === state.editingUid || item.uid === retiringUid)}
+                canIndent={targets.has(item.uid)}
+                actions={rowActions}
+                onInfo={openDetails}
+                collapsedCount={item.collapsedCount}
+                selected={selection?.has(item.uid)}
+                onSelect={selection ? toggle : undefined}
+              />
+            )}
+          </List.ForEach>
           {showBubble ? <AddBubbleInset /> : null}
         </List>
         {/* One-off notices, one after another; sync failures are the banners above. */}
@@ -444,10 +375,8 @@ export function TaskListScreen({
           env={services}
           target={details}
           onClose={() => {
-            void local.reload().then(() => {
-              editing.resume();
-              setDetails(null);
-            });
+            editing.resume();
+            setDetails(null);
           }}
         />
         {panel ? (
@@ -462,21 +391,6 @@ export function TaskListScreen({
             accent={accent}
             icon={icon}
             apply={apply}
-            saveSection={(name, section) => {
-              const id = String(Date.now());
-              local.save((sections) =>
-                section
-                  ? sections.map((s) => (s.id === section.id ? { ...s, name } : s))
-                  : [
-                      ...sections,
-                      {
-                        id,
-                        name,
-                        order: Math.max(-1, ...sections.map((s) => s.order)) + 1,
-                      },
-                    ],
-              );
-            }}
             onClose={(success) => {
               setPanel(undefined);
               if (panel.kind === 'move' && !moveOwner.current && batch && !batch.message) setBatch(undefined);
@@ -495,7 +409,6 @@ export function TaskListScreen({
               if (dispatch({ type: 'addAtEnd' })) {
                 const uid = controller.getSnapshot().ui.editingUid;
                 if (uid) setPosition({ uid });
-                if (uid && sections.length) local.assign(uid, groups.at(-1)?.section?.id);
               }
             }}
           />
@@ -506,7 +419,6 @@ export function TaskListScreen({
         showCompleted={state.showCompleted}
         preferences={(sort, showCompleted) => local.preferences({ sort, showCompleted })}
         locked={locked}
-        savingSections={local.saving}
         readOnly={readOnly}
         status={syncStatus(snap)}
         onRefresh={sync}

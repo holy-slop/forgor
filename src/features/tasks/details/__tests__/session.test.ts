@@ -1,12 +1,11 @@
 import { AccountStore } from '../../../../data/accountStore';
-import { LocalMeta, MemoryKeyValueStore } from '../../../../data/local';
+import { MemoryKeyValueStore } from '../../../../data/local';
 import { MemoryTodoStore } from '../../../../data/memoryStore';
 import { createTodoIcs } from '../../../../model';
 import { DetailsSession } from '../session';
 
 const a = 'memory://test/a/';
 const b = 'memory://test/b/';
-const section = { id: 'work', name: 'Work', order: 0 };
 async function setup(collision = false) {
   const todos = new MemoryTodoStore(a, [b]);
   const seed = (uid: string, title: string, list = a, parentUid?: string) =>
@@ -16,16 +15,13 @@ async function setup(collision = false) {
   seed('other','Other',b);
   if (collision) seed('p','Independent',b);
   const local = new MemoryKeyValueStore();
-  const meta = new LocalMeta(local);
-  await meta.setSections(b,[section]);
   const store = new AccountStore({ todos, local, lists: {
     listTaskLists: async () => [a,b].map(url => ({ url, displayName: 'List', readOnly: false })),
   } });
   await store.refresh();
   const close = jest.fn();
-  const s = new DetailsSession({ store, meta }, { listUrl: a, uid: 'p' }, close);
-  await s.load(a);
-  return { s, store, todos, meta, close, controller: store.controllerFor(a) };
+  const s = new DetailsSession({ store }, { listUrl: a, uid: 'p' }, close);
+  return { s, store, todos, close, controller: store.controllerFor(a) };
 }
 
 test('Done overlays changed fields on latest controller snapshot', async () => {
@@ -39,7 +35,7 @@ test('Done overlays changed fields on latest controller snapshot', async () => {
 
 test('refused collision never redirects edits', async () => {
   const { s, store, close } = await setup(true);
-  await s.load(b);
+  s.choose(b);
   await s.done();
   expect(s.snapshot().owner).toBe(a);
   s.patch({ title: 'Edited' });
@@ -50,10 +46,9 @@ test('refused collision never redirects edits', async () => {
 });
 
 test.each(['MOVE c.ics','PUT p.ics'])('resume after %s failure uses original tuple', async fail => {
-  const { s, todos, store, close, meta } = await setup();
+  const { s, todos, store, close } = await setup();
   const move = jest.spyOn(store,'moveTask');
-  await s.load(b);
-  s.select(b,'work');
+  s.choose(b);
   todos.failWhen = call => call === fail;
   await s.done();
   expect(s.snapshot().message).toMatch(/partially moved/i);
@@ -62,7 +57,6 @@ test.each(['MOVE c.ics','PUT p.ics'])('resume after %s failure uses original tup
   await s.done();
   expect(move.mock.calls).toEqual([[a,'p',b],[a,'p',b]]);
   expect(store.task(b,'c')).toBeDefined();
-  expect(await meta.getMembership(b)).toEqual({ p:'work' });
   expect(close).toHaveBeenCalledTimes(1);
 });
 
@@ -79,7 +73,7 @@ test('busy and reserved block actions, cancel blocks stale Done', async () => {
   const lease = await controller.reserve();
   blocked();
   lease.end();
-  await s.load(b);
+  s.choose(b);
   const saving = s.done();
   blocked();
   await saving;
@@ -91,44 +85,36 @@ test('busy and reserved block actions, cancel blocks stale Done', async () => {
   expect(store.task(b,'p')?.title).toBe('Parent');
 });
 
-test('child navigation preserves unsaved parent and section', async () => {
+test('child navigation preserves unsaved parent and chosen list', async () => {
   const { s, store } = await setup();
-  await s.load(b);
-  s.select(b,'work');
+  s.choose(b);
   s.patch({ title:'Unsaved', newSubtasks:['Pending'] });
   s.open('c');
   expect(s.snapshot().uid).toBe('c');
   s.cancel();
-  expect(s.snapshot()).toMatchObject({ uid:'p', chosen:b, section:'work', draft:{ title:'Unsaved', newSubtasks:['Pending'] } });
+  expect(s.snapshot()).toMatchObject({ uid:'p', chosen:b, draft:{ title:'Unsaved', newSubtasks:['Pending'] } });
   expect(store.task(a,'p')?.title).toBe('Parent');
   expect(store.getSnapshot().tasks).toHaveLength(3);
 });
 
-test('list change clears options, rejects stale results and surfaces errors', async () => {
-  const { s, meta } = await setup();
-  await s.load(b);
-  const stale = s.load(a);
-  expect(s.snapshot().sections).toEqual([]);
-  s.select(b,'work');
-  expect(s.snapshot().section).toBeUndefined();
-  jest.spyOn(meta,'getSections').mockRejectedValueOnce(new Error());
-  await Promise.all([stale,s.load(b)]);
-  expect(s.snapshot()).toMatchObject({ chosen:b, sections:[], status:'error' });
-});
-
-test('metadata retry never repeats completed move', async () => {
-  const { s, store, meta, close } = await setup();
+test('a completed move closes after one MOVE', async () => {
+  const { s, store, close } = await setup();
   const move = jest.spyOn(store,'moveTask');
-  await s.load(b);
-  s.select(b,'work');
-  jest.spyOn(meta,'setMembership').mockRejectedValueOnce(new Error());
-  await s.done();
-  expect(s.snapshot().owner).toBe(b);
-  expect(close).not.toHaveBeenCalled();
+  s.choose(b);
   await s.done();
   expect(move).toHaveBeenCalledTimes(1);
-  expect(await meta.getMembership(b)).toEqual({ p:'work' });
-  expect(close).toHaveBeenCalled();
+  expect(store.task(b,'p')).toBeDefined();
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+test('the list cannot change while the list is reserved', async () => {
+  const { s, controller } = await setup();
+  const lease = await controller.reserve();
+  s.choose(b);
+  expect(s.snapshot().chosen).toBe(a);
+  lease.end();
+  s.choose(b);
+  expect(s.snapshot().chosen).toBe(b);
 });
 
 test('unverified root stays locked to D2 recovery without applying edits at destination', async () => {
@@ -136,7 +122,7 @@ test('unverified root stays locked to D2 recovery without applying edits at dest
   const move = jest.spyOn(store,'moveTask').mockResolvedValueOnce({
     moved:[], remaining:[], placement:'unverified', failed:{ message:'Check transfer' },
   });
-  await s.load(b);
+  s.choose(b);
   await s.done();
   expect(s.snapshot()).toMatchObject({ owner:a, chosen:b, retry:'move', message:'Check transfer' });
   s.patch({ title:'Wrong owner' });
@@ -157,18 +143,9 @@ test('controller refusal shows fresh notice and retains edited draft', async () 
   expect(close).not.toHaveBeenCalled();
 });
 
-test('opening during a reservation can still finish the initial section read', async () => {
-  const { controller, store, meta } = await setup();
-  const lease = await controller.reserve();
-  const s = new DetailsSession({ store, meta }, { listUrl:a, uid:'p' }, jest.fn());
-  await s.load(a);
-  lease.end();
-  expect(s.snapshot().status).toBe('ready');
-});
-
 test('refused move keeps mounted text and retry preserves the refreshed note without duplicating children', async () => {
   const { s, todos, controller, store, close } = await setup(true);
-  await s.load(b);
+  s.choose(b);
   s.patch({ title: ' Edited ', newSubtasks: ['Added'] });
   todos.tamper(a + 'p.ics', ics => ics.replace('SUMMARY:Parent', 'SUMMARY:Parent\r\nDESCRIPTION:Fresh'));
   await controller.refresh();
@@ -198,7 +175,7 @@ test('explicit Date off clears Repeat after staging a due date on a DTSTART-only
 
 test('FX6: each message has an id, and clearing a stale id keeps the newer message', async () => {
   const { s } = await setup(true);
-  await s.load(b);
+  s.choose(b);
   await s.done(); // the collision is refused with a message
   const first = s.snapshot();
   expect(first.message).toBeDefined();

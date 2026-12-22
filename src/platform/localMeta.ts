@@ -4,7 +4,7 @@ import type { NextcloudAccount } from '../data/account';
 import { type KeyValueStore, LocalMeta, MemoryKeyValueStore } from '../data/local';
 
 /**
- * On-device storage for `LocalMeta` (list groups, smart lists, sections, list/board preferences,
+ * On-device storage for `LocalMeta` (list groups, smart lists, list/board preferences,
  * icon fallbacks): expo-sqlite's key-value store, which is part of Expo Go.
  *
  * App-only: the Node scripts never import this file (they use `MemoryKeyValueStore`).
@@ -13,7 +13,7 @@ import { type KeyValueStore, LocalMeta, MemoryKeyValueStore } from '../data/loca
 /** One SQLite file holds every account's metadata; each account has its own key namespace. */
 const DATABASE_NAME = 'forgor-local-meta.db';
 
-/** Separates the namespace from `LocalMeta`'s own keys (`groups`, `sections:<url>`, …). */
+/** Separates the namespace from `LocalMeta`'s own keys (`groups`, `list:<url>`, …). */
 const SEPARATOR = '/';
 
 type Storage = Pick<SQLiteStorage, 'getItemAsync' | 'setItemAsync' | 'removeItemAsync' | 'getAllKeysAsync' | 'multiRemove'>;

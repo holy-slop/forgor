@@ -9,7 +9,7 @@ Forgor brings an Apple Reminders-style workflow to Nextcloud Tasks and Deck on i
 - **Smart lists** — Today includes overdue items. Scheduled groups upcoming work by day. Both include dated Deck cards with their board name. Open or complete a card directly. All, Completed, search, tags and custom filters cover reminders only.
 - **Deck** — Create, edit, archive and delete boards. Create, rename, reorder and delete columns. Switch between List (one section per column) and Columns (swipe between pages). Drag cards within a column and use **Move to…** across columns.
 - **Cards** — Create and edit cards, set due dates, mark done or reopen, archive and delete. Edit Markdown descriptions as rich text or source, manage coloured label badges, read comments and add, edit or delete your own.
-- **On this device** — List groups, sections, custom smart lists and view preferences stay local to the account. List icons use a custom DAV property with a local fallback.
+- **On this device** — List groups, custom smart lists and view preferences stay local to the account. List icons use a custom DAV property with a local fallback.
 
 **Does order look lost on the web?** Check the Nextcloud Tasks sort mode. Switch to manual order to see the saved drag order. Sorting by title or due date can hide it. Forgor writes task order to `X-APPLE-SORT-ORDER` and list order to `calendar-order`.
 

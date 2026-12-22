@@ -6,7 +6,7 @@ import {
   datePatch,
   visibleList,
   activePosition,
-  groupsFor,
+  listRows,
   clearIds,
   bulkEdit,
   roots,
@@ -31,19 +31,13 @@ const tasks: TaskMap = {
   f: task('f', { sortOrder: 0 }),
 };
 test.each([
-  ['manual', 'fe', 'badc'],
-  ['title', 'ef', 'acdb'],
-  ['created', 'fe', 'badc'],
-  ['due', 'fe', 'acdb'],
-] as const)('sort %s within sections and sibling groups', (sort, first, second) => {
-  const groups = groupsFor(
-    tasks,
-    { collapsed: new Set(), showCompleted: false },
-    sort,
-    [{ id: 'one', order: 0, name: 'One' }],
-    { a: 'one', b: 'one', c: 'old' },
-  );
-  expect(groups.map((g) => g.rows.map((r) => r.uid).join(''))).toEqual([first, second]);
+  ['manual', 'fbeadc'],
+  ['title', 'acdbef'],
+  ['created', 'badcfe'],
+  ['due', 'acdbfe'],
+] as const)('sort %s top-level rows and sibling groups', (sort, order) => {
+  const rows = listRows(tasks, { collapsed: new Set(), showCompleted: false }, sort);
+  expect(rows.map((r) => r.uid).join('')).toBe(order);
 });
 test('bulk actions include descendants only for cascading operations', () => {
   expect(roots(tasks, ['c', 'a', 'b'])).toEqual(['a', 'b']);
@@ -98,15 +92,8 @@ test('ignore may alone', () => expect(parseDatePhrase('may', now, 'en')).toBeUnd
 
 test('Return in a sorted list keeps the blank editor below the sibling subtree', () => {
   const map = { ...tasks, z: task('z', { title: '', sortOrder: 5 }) };
-  const [group] = groupsFor(
-    map,
-    { collapsed: new Set(), showCompleted: false },
-    'title',
-    [],
-    {},
-    { uid: 'z', after: 'a' },
-  );
-  expect(group.rows.map((row) => row.uid)).toEqual(['a', 'c', 'd', 'z', 'b', 'e', 'f']);
+  const rows = listRows(map, { collapsed: new Set(), showCompleted: false }, 'title', { uid: 'z', after: 'a' });
+  expect(rows.map((row) => row.uid)).toEqual(['a', 'c', 'd', 'z', 'b', 'e', 'f']);
 });
 
 const recurrence = { kind: 'structured', frequency: 'daily', interval: 1, end: { kind: 'never' } } as const;
@@ -130,8 +117,8 @@ test('Clear All promotes a D1 advanced child and preserves its new date', () => 
     'complete',
     now,
   );
-  const [group] = groupsFor(completed, { collapsed: new Set(), showCompleted: false }, 'manual', [], {});
-  expect(group.rows.map(row => row.uid)).toEqual(['a', 'b']);
+  const rows = listRows(completed, { collapsed: new Set(), showCompleted: false }, 'manual');
+  expect(rows.map(row => row.uid)).toEqual(['a', 'b']);
   const next = bulkEdit(completed, clearIds(completed, 0, now), 'clear', now);
   expect(Object.keys(next)).toEqual(['b']);
   expect(next.b.parentUid).toBeUndefined();
@@ -170,23 +157,18 @@ test('sorted Return and Backspace keep both fields pinned until focus', () => {
   const position = {
     uid: 'z',
     after: 'a',
-    order: groupsFor(before, options, 'title', [], {})[0].rows.map((r) => r.uid),
+    order: listRows(before, options, 'title').map((r) => r.uid),
   };
   const order = (editing?: string, retiring?: string) =>
-    groupsFor(after, options, 'title', [], {}, activePosition(position, editing, retiring))[0].rows.map(
-      (r) => r.uid,
-    );
+    listRows(after, options, 'title', activePosition(position, editing, retiring)).map((r) => r.uid);
   expect(order('z', 'a').slice(0, 2)).toEqual(['a', 'z']);
   expect(order('a', 'z').slice(0, 2)).toEqual(['a', 'z']);
   expect(order('a').at(-1)).toBe('a');
 });
-test('no actionable rows while loading, then Indent crosses section boundaries', () => {
-  const groups = groupsFor(tasks, options, 'title', [{ id: 'one', order: 0, name: 'One' }], {
-    a: 'one',
-    b: 'one',
-  });
-  expect(visibleList(groups, false).rows).toEqual([]);
-  expect(visibleList(groups, true).targets.get('a')).toBe('f');
+test('no actionable rows while loading, then Indent targets the visible sibling above', () => {
+  const rows = listRows(tasks, options, 'manual');
+  expect(visibleList(rows, false).rows).toEqual([]);
+  expect(visibleList(rows, true).targets.get('a')).toBe('e');
 });
 test('refused edit blocks only the planned subtree', () => {
   const plan = planMove(tasks, ['a'], 'source', 'target');
@@ -209,7 +191,6 @@ test.each(['pending', 'none', 'unverified'] as const)(
               failed: { message: 'Offline' },
             }
           : { placement: 'done', moved: [uid], remaining: [] },
-      async () => {},
     );
     expect(result.items.map((i) => i.status)).toEqual([
       'Moved',
@@ -218,7 +199,7 @@ test.each(['pending', 'none', 'unverified'] as const)(
     ]);
     expect(result.message).toContain('Offline');
     const retry = jest.fn(async () => ({ placement: 'done' as const, moved: [], remaining: [] }));
-    const done = await moveBatch(result, retry, async () => {});
+    const done = await moveBatch(result, retry);
     expect(retry.mock.calls).toEqual([
       ['source', 'b', 'target'],
       ['source', 'f', 'target'],
@@ -226,14 +207,12 @@ test.each(['pending', 'none', 'unverified'] as const)(
     expect(done.items.every((i) => i.status === 'Moved')).toBe(true);
   },
 );
-test('section cleanup retries without replaying a verified transfer', async () => {
+test('a verified transfer is never replayed', async () => {
   const move = jest.fn(async () => ({ placement: 'done' as const, moved: ['a', 'c', 'd'], remaining: [] }));
-  const cleanup = jest.fn().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined);
-  const batch = await moveBatch(planMove(tasks, ['a'], 'from', 'to'), move, cleanup);
-  expect(batch.items[0].status).toBe('Section pending');
-  await moveBatch(batch, move, cleanup);
+  const batch = await moveBatch(planMove(tasks, ['a'], 'from', 'to'), move);
+  expect(batch.items[0].status).toBe('Moved');
+  await moveBatch(batch, move);
   expect(move).toHaveBeenCalledTimes(1);
-  expect(cleanup.mock.calls).toEqual([[['a', 'c', 'd']], [['a', 'c', 'd']]]);
 });
 
 test('undefined due is not an explicit clear', () => {
@@ -288,21 +267,19 @@ test('reject a bare hour merged into a German date', () => {
   expect(parseDatePhrase('morgen 9', now, 'de')).toBeUndefined();
 });
 
-test('destination evidence overrides missing and survives cleanup retry', async () => {
+test('destination evidence overrides missing', async () => {
   const move = jest.fn(async () => ({
     placement: 'none' as const,
     moved: [],
     remaining: ['a'],
     failed: { message: 'The task no longer exists' },
   }));
-  const cleanup = jest.fn().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined);
-  const batch = await moveBatch(planMove(tasks, ['a'], 'from', 'to'), move, cleanup, () => ({}), () => tasks);
-  expect(batch.items[0].status).toBe('Section pending');
-  const done = await moveBatch(batch, move, cleanup);
+  const batch = await moveBatch(planMove(tasks, ['a'], 'from', 'to'), move, () => ({}), () => tasks);
+  expect(batch.items[0]).toMatchObject({ status: 'Moved' });
+  expect(new Set(batch.items[0].transferred)).toEqual(new Set(['a', 'c', 'd']));
+  const done = await moveBatch(batch, move);
   expect(done.items[0].status).toBe('Moved');
   expect(move).toHaveBeenCalledTimes(1);
-  const expected = new Set(['a', 'c', 'd']);
-  expect(cleanup.mock.calls.map(([uids]) => new Set(uids))).toEqual([expected, expected]);
 });
 
 test('bulk day edits preserve individual local times until a common time is chosen', () => {
@@ -322,12 +299,12 @@ test('completed ancestors provide context for open descendants and respect colla
     c: task('c', { parentUid: 'b' }),
     d: task('d', { completed: true, parentUid: 'a' }),
   };
-  const visible = (...ids: string[]) => groupsFor(map, { collapsed: new Set(ids), showCompleted: false },
-    'manual', [], {})[0].rows.map(r => r.uid);
+  const visible = (...ids: string[]) =>
+    listRows(map, { collapsed: new Set(ids), showCompleted: false }, 'manual').map(r => r.uid);
   expect(visible()).toEqual(['a', 'b', 'c']);
   expect(visible('b')).toEqual(['a', 'b']);
-  const [collapsed] = groupsFor(map, { collapsed: new Set(['a']), showCompleted: false }, 'manual', [], {});
-  expect(collapsed.rows[0].collapsedCount).toBe(2);
+  const [collapsed] = listRows(map, { collapsed: new Set(['a']), showCompleted: false }, 'manual');
+  expect(collapsed.collapsedCount).toBe(2);
 });
 
 test('accepting the Tomorrow suggestion replaces a timed due with the exact all-day value', () => {
@@ -346,7 +323,7 @@ describe('collapsed subtask count', () => {
     e: task('e', { parentUid: 'd', completed: eDone }),
   });
   const countOf = (map: TaskMap, showCompleted: boolean) =>
-    groupsFor(map, { collapsed: new Set(['a']), showCompleted }, 'manual', [], {})[0].rows[0].collapsedCount;
+    listRows(map, { collapsed: new Set(['a']), showCompleted }, 'manual')[0].collapsedCount;
 
   test('collapsed parent counts all descendants', () => {
     expect(countOf(tree(), true)).toBe(4);

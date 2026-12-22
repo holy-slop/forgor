@@ -22,7 +22,6 @@ import { DueDatePicker } from './DueDatePicker';
 import { FieldText } from './FieldText';
 import { ListPicker } from './ListPicker';
 import { RepeatPicker } from './RepeatPicker';
-import { SectionPicker } from './SectionPicker';
 import { SubtaskList } from './SubtaskList';
 import { TagEditor } from './TagEditor';
 
@@ -49,11 +48,11 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
   const [presented, setPresented] = useState(true);
   const [session] = useState(() => new DetailsSession(env, target, () => setPresented(false)));
   const f = useSyncExternalStore(session.subscribe, session.snapshot);
-  const { store, meta } = env;
+  const { store } = env;
   const account = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const controller = store.controllerFor(f.owner);
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  const { uid, chosen, draft, sections, section, status, retry } = f;
+  const { uid, chosen, draft, retry } = f;
   const locked = snap.reserved || account.moving || f.busy;
   const available = account.lists.some(l => l.url === f.owner);
   const disabledForm = locked || snap.readOnly || !!retry || !available;
@@ -63,7 +62,6 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
   const patch = (change: Partial<TaskDraft>) => { if (active()) session.patch(change); };
   const cancel = () => { if (active()) session.cancel(); };
 
-  useEffect(() => { void session.load(target.listUrl); }, [session, target.listUrl]);
   // W8g I1: dismiss, once, when the owning list is deleted or unshared.
   const reported = useRef(false);
   useEffect(() => {
@@ -98,7 +96,7 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
                 label="Done"
                 testID="details-done"
                 onPress={() => { if (active()) void session.done(); }}
-                modifiers={[buttonStyle('borderless'), bold(), disabled(locked || snap.readOnly || !available || status !== 'ready'), accessibilityLabel('Done')]}
+                modifiers={[buttonStyle('borderless'), bold(), disabled(locked || snap.readOnly || !available), accessibilityLabel('Done')]}
               />
             </HStack>
             <Form modifiers={[disabled(disabledForm)]}>
@@ -146,16 +144,8 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
                 value={chosen}
                 lists={account.lists}
                 accent={accent}
-                onChange={url => { if (active() && url !== chosen) void session.load(url); }}
+                onChange={url => { if (active()) session.choose(url); }}
               />
-              {status === 'loading' ? <Text modifiers={rowChrome(10)}>Loading sections…</Text> : null}
-              {status === 'error' ? (
-                <Button testID="retry-sections" label="Could not load sections. Retry"
-                  modifiers={[...rowChrome(10), accessibilityLabel('Retry loading sections')]}
-                  onPress={() => { if (active()) void session.load(chosen); }} />
-              ) : null}
-              {meta && (!snap.ui.tasks[uid]?.parentUid || chosen !== f.owner) ? <SectionPicker value={section} sections={sections} accent={accent}
-                onChange={id => { if (active()) session.select(chosen, id); }} /> : null}
               <SubtaskList
                 subtasks={childrenOf(snap.ui.tasks, uid)}
                 pending={draft.newSubtasks}

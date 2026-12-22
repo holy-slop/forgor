@@ -1,10 +1,8 @@
 import type { AccountStore } from '../../../data/accountStore';
-import type { LocalMeta, Section } from '../../../data/local';
 import { applyDraft, draftFromTask, type TaskDraft } from './draft';
 
 export interface DetailsEnv {
   store: AccountStore;
-  meta?: LocalMeta;
 }
 
 export interface DetailsTarget {
@@ -16,12 +14,9 @@ interface Frame extends DetailsTarget {
   owner: string;
   chosen: string;
   draft?: TaskDraft;
-  sections: Section[];
-  section?: string;
-  savedSection?: string;
-  status: 'loading' | 'ready' | 'error';
   busy: boolean;
-  retry?: 'move' | 'metadata';
+  /** A move to `chosen` is unfinished: only Done (retry) and Cancel are allowed. */
+  retry?: 'move';
   message?: string;
   /** Identity of `message`: pass it to `clearMessage` so only the shown message is acknowledged. */
   messageId?: number;
@@ -33,7 +28,6 @@ export class DetailsSession {
   private current: Frame;
   private parents: Frame[] = [];
   private closed = false;
-  private read = 0;
   private messages = 0;
   private listeners = new Set<() => void>();
 
@@ -45,7 +39,7 @@ export class DetailsSession {
     const task = this.env.store.task(listUrl, uid);
     return {
       uid, listUrl, owner: listUrl, chosen: listUrl, draft: task && draftFromTask(task),
-      status: this.env.meta ? 'loading' : 'ready', sections: [], busy: false, nested: !!this.parents.length,
+      busy: false, nested: !!this.parents.length,
     };
   }
 
@@ -82,39 +76,18 @@ export class DetailsSession {
     this.update({ draft: next });
   }
 
-  async load(chosen: string) {
-    // Reading the initial options is safe during an external reservation.
-    const initial = chosen === this.current.chosen && this.current.status === 'loading';
-    if (this.closed || (!initial && !this.editable)) return;
-    const token = ++this.read;
-    const { meta } = this.env;
-    const { uid, owner } = this.current;
-    this.update({ chosen, sections: [], section: undefined, savedSection: undefined, status: meta ? 'loading' : 'ready' });
-    if (!meta) return;
-    try {
-      const [sections, membership] = await Promise.all([meta.getSections(chosen), meta.getMembership(chosen)]);
-      if (token !== this.read) return;
-      const savedSection = chosen === owner ? membership[uid] : undefined;
-      const section = sections.some(item => item.id === savedSection) ? savedSection : undefined;
-      this.update({ sections, section, savedSection: section, status: 'ready' });
-    } catch {
-      if (token === this.read) this.update({ status: 'error' });
-    }
-  }
-
-  select(list: string, section?: string) {
-    const f = this.current;
-    if (!this.editable || f.chosen !== list || f.status !== 'ready') return;
-    if (!section || f.sections.some(item => item.id === section)) this.update({ section });
+  /** The list the task is saved to on Done. */
+  choose(chosen: string) {
+    if (this.editable && chosen !== this.current.chosen) this.update({ chosen });
   }
 
   open(uid: string) {
-    if (!this.editable || this.current.status === 'loading') return;
+    if (!this.editable) return;
     const listUrl = this.current.owner;
     if (this.env.store.task(listUrl, uid)?.parentUid !== this.current.uid) return;
     this.parents.push(this.current);
     this.current = this.frame({ listUrl, uid });
-    void this.load(listUrl);
+    this.update({});
   }
 
   cancel = () => {
@@ -122,7 +95,6 @@ export class DetailsSession {
   };
 
   private finish() {
-    this.read++;
     const parent = this.parents.pop();
     if (parent) {
       this.current = parent;
@@ -133,25 +105,11 @@ export class DetailsSession {
     }
   }
 
-  private async saveSection({ listUrl, chosen, uid, section, savedSection }: Frame) {
-    const { meta } = this.env;
-    if (!meta || (chosen === listUrl && section === savedSection)) return;
-    const membership = { ...await meta.getMembership(chosen) };
-    if (section) membership[uid] = section;
-    else delete membership[uid];
-    await meta.setMembership(chosen, membership);
-    if (chosen !== listUrl) {
-      const old = { ...await meta.getMembership(listUrl) };
-      delete old[uid];
-      await meta.setMembership(listUrl, old);
-    }
-  }
-
   async done() {
     const f = this.current;
     const { store } = this.env;
     const { uid, listUrl, chosen, draft, retry } = f;
-    if (this.locked || this.controller.getSnapshot().readOnly || !draft || f.status !== 'ready') return;
+    if (this.locked || this.controller.getSnapshot().readOnly || !draft) return;
     this.update({ busy: true, message: undefined });
     try {
       if (!retry) {
@@ -164,12 +122,12 @@ export class DetailsSession {
           controller.clearNotice();
           return;
         }
-        // Native fields keep their displayed text if the move or section write fails.
+        // Native fields keep their displayed text if the move fails.
         // Compare future edits against that text and consume already-created children.
         const { title, notes, url } = draft;
         this.update({ draft: draftFromTask({ ...next[uid], title, notes, url }) });
       }
-      if (chosen !== listUrl && retry !== 'metadata') {
+      if (chosen !== listUrl) {
         // Only D2 can authenticate a resume. Keep the original tuple even after the root arrives.
         this.update({ retry: 'move' });
         const result = await store.moveTask(listUrl, uid, chosen);
@@ -183,14 +141,11 @@ export class DetailsSession {
           store.clearNotice();
           return;
         }
-        this.update({ owner: chosen, retry: 'metadata' });
+        this.update({ owner: chosen, retry: undefined });
       }
-      await this.saveSection(f);
       this.finish();
     } catch {
-      this.update({ message: this.current.retry === 'metadata'
-        ? 'Task moved. Could not save its section. Tap Done to retry.'
-        : 'Your changes could not be saved. Tap Done to retry.' });
+      this.update({ message: 'Your changes could not be saved. Tap Done to retry.' });
     } finally {
       if (!this.closed && this.current.busy) this.update({ busy: false });
     }

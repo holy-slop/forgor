@@ -48,13 +48,11 @@ test.each(['412', 'offline', 'success'])('Clear waits for child PUT %s', async (
   }
 });
 
-test('retry moves a waiting root with its new parent and prunes both together', async () => {
+test('retry moves a waiting root with its new parent', async () => {
   const { store, controller, current, todos } = await setup();
   const move = jest.spyOn(store, 'moveTask');
-  const cleanup = jest.fn();
   todos.failNext = (call) => call === 'MOVE b.ics';
-  const run = (batch: ReturnType<typeof planMove>) =>
-    moveBatch(batch, store.moveTask.bind(store), cleanup, current);
+  const run = (batch: ReturnType<typeof planMove>) => moveBatch(batch, store.moveTask.bind(store), current);
   const first = await run(planMove(current(), ['a', 'b', 'c'], from, to));
   expect(first.items.map((i) => i.status)).toEqual(['Moved', 'Refused', 'Waiting']);
   controller.dispatch({ type: 'setTasks', tasks: reparent(current(), 'c', 'b', 0) });
@@ -63,17 +61,14 @@ test('retry moves a waiting root with its new parent and prunes both together', 
   expect(todos.icsOf('c', to)).toBeDefined();
   expect(done.items.map((i) => i.status)).toEqual(['Moved', 'Moved', 'Moved']);
   expect(move.mock.calls.map((args) => args[1])).toEqual(['a', 'b', 'b']);
-  expect(cleanup.mock.calls).toEqual([[['a']], [['b', 'c']]]);
 });
 
 test.each([true, false])('recover child after lost MOVE and failed REPORTs (selected %s)', async (selected) => {
   const { store, controller, current, todos } = await setup();
-  const cleanup = jest.fn();
   const run = (batch: ReturnType<typeof planMove>) =>
     moveBatch(
       batch,
       store.moveTask.bind(store),
-      cleanup,
       current,
       () => store.controllerFor(to).getSnapshot().ui.tasks,
     );
@@ -93,5 +88,5 @@ test.each([true, false])('recover child after lost MOVE and failed REPORTs (sele
   todos.failWhen = undefined;
   const done = await run(partial);
   expect(done.items.map((i) => i.status)).toEqual(first.items.map(() => 'Moved'));
-  expect(cleanup).toHaveBeenLastCalledWith(['b', 'c']);
+  expect(new Set(done.items.find((i) => i.uid === 'b')?.transferred)).toEqual(new Set(['b', 'c']));
 });

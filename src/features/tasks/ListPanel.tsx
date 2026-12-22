@@ -10,21 +10,18 @@ import {
   tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { useRef, useState, useSyncExternalStore } from 'react';
-import type { Section } from '../../data/local';
 import type { TaskListController } from '../../data/taskListController';
 import { isAllDay, tagIndex } from '../../model';
 import { HomeEditor } from '../home/Editor';
 import { saveList } from '../home/operations';
 import type { HomeServices } from '../home/useHome';
 import { DueDatePicker } from './details/DueDatePicker';
-import { FieldText } from './details/FieldText';
 import { ListPicker } from './details/ListPicker';
 import { TagEditor } from './details/TagEditor';
 import { planMove, blocksMove, datePatch, type MoveBatch, clearIds, type Bulk } from './listLogic';
 
 export type Panel =
   | { kind: 'clear'; months: number }
-  | { kind: 'section'; section?: Section }
   | { kind: 'info' | 'delete' | 'tag' | 'date' | 'move' };
 export function ListPanel({
   panel,
@@ -36,7 +33,6 @@ export function ListPanel({
   accent,
   ids,
   apply,
-  saveSection,
   onClose,
   icon,
 }: {
@@ -49,7 +45,6 @@ export function ListPanel({
   accent: string;
   ids: string[];
   apply: (ids: string[], action: Bulk) => boolean;
-  saveSection: (name: string, section?: Section) => void;
   onClose: (success: boolean) => void;
   icon?: string;
 }) {
@@ -63,7 +58,6 @@ export function ListPanel({
   const working = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [name, setName] = useState(panel.kind === 'section' ? (panel.section?.name ?? '') : '');
   const [due, setDue] = useState<string | null>();
   const patch = datePatch(due);
   const [tags, setTags] = useState<string[]>([]);
@@ -76,31 +70,25 @@ export function ListPanel({
   const destructive = panel.kind === 'delete' || panel.kind === 'clear';
   const targets = panel.kind === 'clear' ? clearIds(snap.ui.tasks, panel.months, now) : ids;
   const title =
-    panel.kind === 'section'
-      ? panel.section
-        ? 'Rename Section'
-        : 'Add Section'
-      : panel.kind === 'move'
-        ? 'Move to List'
-        : panel.kind === 'date'
-          ? 'Date'
-          : panel.kind === 'tag'
-            ? 'Add Tags'
-            : panel.kind === 'clear'
-              ? 'Clear Completed'
-              : targets.length === 1 ? 'Delete Reminder' : 'Delete Reminders';
+    panel.kind === 'move'
+      ? 'Move to List'
+      : panel.kind === 'date'
+        ? 'Date'
+        : panel.kind === 'tag'
+          ? 'Add Tags'
+          : panel.kind === 'clear'
+            ? 'Clear Completed'
+            : targets.length === 1 ? 'Delete Reminder' : 'Delete Reminders';
   const reminderCount = targets.length === 1 ? '1 reminder' : `${targets.length} reminders`;
   const subtasks = targets.length === 1 ? ' and its subtasks' : ' and their subtasks';
   const invalid =
-    panel.kind === 'section'
-      ? !name.trim()
-      : panel.kind === 'move'
-        ? !plan?.items.length || plan.to === url || !!refused
-        : panel.kind === 'date'
-          ? !patch
-          : panel.kind === 'tag'
-            ? !tags.length
-            : destructive && !targets.length;
+    panel.kind === 'move'
+      ? !plan?.items.length || plan.to === url || !!refused
+      : panel.kind === 'date'
+        ? !patch
+        : panel.kind === 'tag'
+          ? !tags.length
+          : destructive && !targets.length;
   function close() {
     if (!working.current) setPresented(false);
   }
@@ -123,8 +111,7 @@ export function ListPanel({
     }
   }
   async function submit() {
-    if (panel.kind === 'section') saveSection(name.trim(), panel.section);
-    else if (panel.kind === 'move') {
+    if (panel.kind === 'move') {
       if (!plan) return;
       await runMove(plan);
       return;
@@ -217,16 +204,6 @@ export function ListPanel({
                     : 'No eligible completed reminders.'}
                 </Text>
               ) : null}
-              {panel.kind === 'section' ? (
-                <FieldText
-                  initial={name}
-                  autoFocus={!panel.section}
-                  placeholder="Section Name"
-                  testID="section-name"
-                  label="Section Name"
-                  onChange={setName}
-                />
-              ) : null}
               {panel.kind === 'tag' ? (
                 <TagEditor value={tags} index={tagIndex(account.tasks)} accent={accent} onChange={setTags} />
               ) : null}
@@ -259,7 +236,7 @@ export function ListPanel({
               ) : null}
               {batch ? (
                 <Text>
-                  {batch.items.filter((i) => i.status === 'Moved' || i.status === 'Section pending').length +
+                  {batch.items.filter((i) => i.status === 'Moved').length +
                     ' moved · ' +
                     batch.items.filter((i) => i.status === 'Waiting').length +
                     ' waiting'}

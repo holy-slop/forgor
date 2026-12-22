@@ -19,20 +19,13 @@ it('persists groups and filters as independent snapshots', async () => {
   expect(await meta.getGroups()).not.toEqual(groups);
 });
 
-it('isolates sections, membership, prefs and icons by list and board', async () => {
-  const sections = [{ id: 's', name: 'Section', order: 2 }];
-  await meta.setSections('a', sections);
-  await meta.setMembership('a', { uid: 's' });
+it('isolates prefs and icons by list and board', async () => {
   await meta.setListPrefs('a', { sort: 'due', showCompleted: true });
   await meta.setBoardPrefs(1, { view: 'columns', currentStackId: 2 });
   await meta.setIcon('a', 'star');
-  expect(await meta.getSections('a')).toEqual(sections);
-  expect(await meta.getMembership('a')).toEqual({ uid: 's' });
   expect(await meta.getListPrefs('a')).toEqual({ sort: 'due', showCompleted: true });
   expect(await meta.getBoardPrefs(1)).toEqual({ view: 'columns', currentStackId: 2 });
   expect(await meta.getIcon('a')).toBe('star');
-  expect(await meta.getSections('b')).toEqual([]);
-  expect(await meta.getMembership('b')).toEqual({});
   expect(await meta.getListPrefs('b')).toBeNull();
   expect(await meta.getBoardPrefs(2)).toBeNull();
   expect(await meta.getIcon('b')).toBeNull();
@@ -51,11 +44,11 @@ it('versions each entry and ignores broken or unknown envelopes', async () => {
   }
 });
 
-it('removes only the deleted list and board keys', async () => {
+it('removes only the deleted list and board keys, including stored legacy sections', async () => {
   const kv = new MemoryKeyValueStore();
   const local = new LocalMeta(kv);
-  await local.setSections('a', [{ id: 's', name: 'Section', order: 0 }]);
-  await local.setMembership('a', { uid: 's' });
+  await kv.set('sections:a', JSON.stringify({ version: 1, value: { sections: [], membership: {} } }));
+  await kv.set('membership:a', JSON.stringify({ version: 1, value: {} }));
   await local.setListPrefs('a', { sort: 'due', showCompleted: true });
   await local.setIcon('a', 'star');
   await local.setIcon('b', 'heart');

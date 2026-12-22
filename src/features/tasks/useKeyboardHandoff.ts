@@ -234,7 +234,7 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
               detachedDraft.current = { uid, field: previous };
             }
           }
-          // Ref changes can leave both controller UIDs unchanged (collapse or section move).
+          // Ref changes can leave both controller UIDs unchanged (e.g. collapsing a parent).
           setFieldVersion(v => v + 1);
         }
         if (field) fields.set(uid, field);

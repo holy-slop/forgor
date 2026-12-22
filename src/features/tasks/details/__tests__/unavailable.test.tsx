@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { AccountStore } from '../../../../data/accountStore';
 import { createDemoStore, DEMO_LISTS, MemoryListCollections } from '../../../../data/demo';
-import { LocalMeta, MemoryKeyValueStore } from '../../../../data/local';
+import { MemoryKeyValueStore } from '../../../../data/local';
 import { LIST_UNAVAILABLE } from '../../listLogic';
 import { TaskDetailsSheet } from '../TaskDetailsSheet';
 
@@ -16,7 +16,6 @@ jest.mock('../RepeatPicker', () => ({ RepeatPicker: 'Repeat' }));
 jest.mock('../TagEditor', () => ({ TagEditor: 'Tags' }));
 jest.mock('../FieldText', () => ({ FieldText: 'Field' }));
 jest.mock('../ListPicker', () => ({ ListPicker: 'Lists' }));
-jest.mock('../SectionPicker', () => ({ SectionPicker: 'Sections' }));
 jest.mock('../SubtaskList', () => ({ SubtaskList: 'Subtasks' }));
 
 const groceries = DEMO_LISTS[1];
@@ -35,7 +34,7 @@ test('the sheet dismisses itself once and reports why when its list leaves the i
   const onClose = jest.fn();
   const view = createRoot();
   await act(async () => view.render(
-    <TaskDetailsSheet env={{ store, meta: new LocalMeta(local) }} target={{ listUrl: groceries.url, uid }}
+    <TaskDetailsSheet env={{ store }} target={{ listUrl: groceries.url, uid }}
       onClose={onClose} onUnavailable={onUnavailable} />,
   ));
   const sheet = () => view.container.queryAll((i) => i.type === 'BottomSheet')[0].props;
