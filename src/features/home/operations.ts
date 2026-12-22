@@ -72,18 +72,22 @@ export class ListRemoval {
 }
 
 export class HomeQueue {
-  private running?: Promise<boolean>;
+  private tail?: Promise<boolean>;
   private full?: Promise<boolean>;
 
+  /** Jobs run one at a time in arrival order. A full job joins a pending full job. */
   run(work: () => Promise<boolean>, full: boolean): Promise<boolean> {
-    if (this.full) return full ? this.full : Promise.resolve(false);
-    if (this.running && !full) return Promise.resolve(false);
-    if (full) {
-      const run = this.running ? this.running.then(work, work) : work();
-      this.full = run.finally(() => { this.full = undefined; });
-      return this.full;
-    }
-    this.running = work().finally(() => { this.running = undefined; });
-    return this.running;
+    if (full && this.full) return this.full;
+    // An idle queue starts the work synchronously.
+    const job = this.tail ? this.tail.then(work, work) : work();
+    this.tail = job;
+    const settle = () => { if (this.tail === job) this.tail = undefined; };
+    job.then(settle, settle);
+    if (!full) return job;
+    const pending: Promise<boolean> = job.finally(() => {
+      if (this.full === pending) this.full = undefined;
+    });
+    this.full = pending;
+    return pending;
   }
 }

@@ -167,3 +167,46 @@ test('deleting a group releases both members in stored C-before-A order', async 
   await meta.setGroups(placeGroups(before, replaceGroup(await meta.getGroups(), group, true)));
   expect(roots(await meta.getGroups(), await lists.listTaskLists())).toEqual(['C', 'A', 'B']);
 });
+
+function deferred() {
+  let resolve!: (value: boolean) => void;
+  const promise = new Promise<boolean>(r => { resolve = r; });
+  return { promise, resolve };
+}
+
+test('queues a second write behind a running one', async () => {
+  const queue = new HomeQueue();
+  const a = deferred();
+  const order: string[] = [];
+  const first = queue.run(() => { order.push('a'); return a.promise; }, false);
+  const second = queue.run(async () => { order.push('b'); return true; }, false);
+  await Promise.resolve();
+  expect(order).toEqual(['a']);
+  a.resolve(true);
+  expect(await Promise.all([first, second])).toEqual([true, true]);
+  expect(order).toEqual(['a', 'b']);
+});
+
+test('queues a write behind a full refresh', async () => {
+  const queue = new HomeQueue();
+  const refresh = deferred();
+  const order: string[] = [];
+  const full = queue.run(() => { order.push('full'); return refresh.promise; }, true);
+  const write = queue.run(async () => { order.push('write'); return true; }, false);
+  await Promise.resolve();
+  expect(order).toEqual(['full']);
+  refresh.resolve(true);
+  expect(await Promise.all([full, write])).toEqual([true, true]);
+  expect(order).toEqual(['full', 'write']);
+});
+
+test('coalesces concurrent full refreshes', async () => {
+  const queue = new HomeQueue();
+  const refresh = deferred();
+  const work = jest.fn(() => refresh.promise);
+  const first = queue.run(work, true);
+  expect(queue.run(work, true)).toBe(first);
+  refresh.resolve(true);
+  await first;
+  expect(work).toHaveBeenCalledTimes(1);
+});
