@@ -21,6 +21,7 @@ import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeServices } from './features/home/HomeScreen';
 import { LoginScreen } from './features/auth/LoginScreen';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
+import { TagColorContext } from './ui/TagColorContext';
 import { NoticeAlert } from './ui/components/NoticeAlert';
 import { LoadingState } from './ui/components/States';
 
@@ -170,6 +171,8 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   const navigate = useCallback((value: string) => setPath([value]), []);
   const [boards, setBoards] = useState<DeckBoard[]>([]);
 
+  const deckLabels = useMemo(() => boards.flatMap(b => b.labels), [boards]);
+
   const [failures, setFailures] = useState<{ id: number; message: string }[]>([]);
   const failure = failures[0];
   const reportFailure = useCallback((message: string) => {
@@ -243,6 +246,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   };
 
   return (
+    <TagColorContext.Provider value={deckLabels}>
     <ZStack>
       <NavigationStack path={path} onPathChange={description.onPathChange}>
         <HomeScreen services={services} boards={boards} setBoards={setBoards}
@@ -256,5 +260,6 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
       <NoticeAlert key={failure?.id} title="Deck" message={failure?.message}
         onDismiss={() => setFailures(queue => queue[0] === failure ? queue.slice(1) : queue)} />
     </ZStack>
+    </TagColorContext.Provider>
   );
 }

@@ -73,7 +73,7 @@ test('list edit button includes notes, due and tags but excludes the URL button'
   const [note, due, tags] = details.type(details.props).props.children;
   expect(note.props.children).toBe('Note');
   expect(due.props.children[0].props.children).toBeTruthy();
-  expect(tags.props.children).toBe('#tag');
+  expect(tags.props.tags).toEqual(['tag']);
   expect(edit.props.modifiers).toContainEqual(accessibilityValue('Note, ' + formatDue(task.due) + ', #tag'));
   expect(link.type).toBe('Button');
   expect(link.props.testID).toBe('url-a');

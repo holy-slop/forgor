@@ -87,7 +87,7 @@ export const TaskRow = memo(function TaskRow({
   const editColumn = !isEditing && !titleAction && !!titleButton;
   // The explicit edit label replaces SwiftUI's combined child descriptions.
   const detailValue = editColumn
-    ? [task.notes, task.due && formatDue(task.due), task.recurrence && 'Repeats', rowMetadata(task, count)]
+    ? [task.notes, task.due && formatDue(task.due), task.recurrence && 'Repeats', ...task.tags.map(t => '#' + t), ...rowMetadata(task, count)]
         .filter(Boolean).join(', ')
     : '';
   const content = (
