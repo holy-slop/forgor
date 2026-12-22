@@ -34,16 +34,14 @@ export function cardWrites(base: CardDraft, draft: CardDraft): CardWrite[] {
   const writes: CardWrite[] = [];
   const title = draft.title.trim();
   const patch: CardEdit = {};
-  if (title !== '' && title !== base.title) patch.title = title;
+  if (draft.title !== base.title && title !== '' && title !== base.title) patch.title = title;
   if (draft.duedate !== base.duedate) patch.duedate = draft.duedate;
   if (Object.keys(patch).length > 0) writes.push({ kind: 'fields', patch });
   if (draft.description !== base.description) writes.push({ kind: 'description', markdown: draft.description });
-  for (const labelId of base.labelIds) {
-    if (!draft.labelIds.includes(labelId)) writes.push({ kind: 'label', labelId, on: false });
-  }
-  for (const labelId of draft.labelIds) {
-    if (!base.labelIds.includes(labelId)) writes.push({ kind: 'label', labelId, on: true });
-  }
+  const before = new Set(base.labelIds);
+  const after = new Set(draft.labelIds);
+  for (const labelId of before) if (!after.has(labelId)) writes.push({ kind: 'label', labelId, on: false });
+  for (const labelId of after) if (!before.has(labelId)) writes.push({ kind: 'label', labelId, on: true });
   if (draft.done !== base.done) writes.push({ kind: 'done', done: draft.done });
   if (draft.stackId !== base.stackId) writes.push({ kind: 'move', stackId: draft.stackId });
   return writes;

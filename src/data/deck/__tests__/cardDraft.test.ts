@@ -32,6 +32,29 @@ describe('cardWrites', () => {
     expect(cardWrites(d, { ...d, title: '   ' })).toEqual([]);
   });
 
+  it('untrimmed base title untouched emits nothing', () => {
+    const base = { ...d, title: ' X ' };
+    expect(cardWrites(base, { ...base })).toEqual([]);
+  });
+
+  it('clearing a due date emits fields { duedate: null }', () => {
+    const base = { ...d, duedate: '2026-01-01' };
+    expect(cardWrites(base, { ...base, duedate: null })).toEqual([
+      { kind: 'fields', patch: { duedate: null } },
+    ]);
+  });
+
+  it('title-only and due-only patches', () => {
+    expect(cardWrites(d, { ...d, title: 'Other' })).toEqual([{ kind: 'fields', patch: { title: 'Other' } }]);
+    expect(cardWrites(d, { ...d, duedate: '2026-02-02' })).toEqual([
+      { kind: 'fields', patch: { duedate: '2026-02-02' } },
+    ]);
+  });
+
+  it('duplicate label ids do not cause duplicate writes', () => {
+    expect(cardWrites(d, { ...d, labelIds: [1, 2, 3, 3] })).toEqual([{ kind: 'label', labelId: 3, on: true }]);
+  });
+
   it('description identical by bytes emits nothing', () => {
     expect(cardWrites(d, { ...d, description: 'Body\n' })).toEqual([]);
   });
