@@ -95,14 +95,22 @@ export function listRows(tasks: TaskMap, options: FlattenOptions, sort: Sort, dr
 /**
  * Search this list: rows whose title or notes contain every word of the query (case and
  * diacritics folded, like Home search), plus their ancestors so the nesting stays readable.
+ * `always` rows (the row being edited and the one handing off the keyboard) stay too, so a
+ * fresh blank row opened with Return shows up under the result.
  */
-export function filterRows(rows: ListRow[], tasks: TaskMap, query: string): ListRow[] {
+export function filterRows(
+  rows: ListRow[],
+  tasks: TaskMap,
+  query: string,
+  always: Iterable<string | undefined> = [],
+): ListRow[] {
   const words = foldText(query).split(/\s+/).filter(Boolean);
   if (!words.length) return rows;
+  const pinned = new Set(always);
   const keep = new Set<string>();
   for (const { uid, task } of rows) {
     const fields = [task.title, task.notes ?? ''].map(foldText);
-    if (!words.every((word) => fields.some((field) => field.includes(word)))) continue;
+    if (!pinned.has(uid) && !words.every((word) => fields.some((field) => field.includes(word)))) continue;
     keep.add(uid);
     if (tasks[uid]) for (const ancestor of ancestors(tasks, uid)) keep.add(ancestor);
   }

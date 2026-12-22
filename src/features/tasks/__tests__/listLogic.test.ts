@@ -359,6 +359,17 @@ describe('list search', () => {
     expect(uids('  hotel ')).toEqual(['trip', 'hotel']);
   });
 
+  test('filterRows keeps the rows being edited, with their ancestors', () => {
+    const draft = { ...searchTasks, blank: task('blank', { title: '', parentUid: 'hotel', sortOrder: 2 }) };
+    const all = listRows(draft, { collapsed: new Set(), showCompleted: false }, 'manual');
+    expect(filterRows(all, draft, 'rent', ['blank', undefined]).map((r) => r.uid)).toEqual([
+      'trip',
+      'hotel',
+      'blank',
+      'rent',
+    ]);
+  });
+
   test('blank query returns rows unchanged', () => {
     expect(filterRows(rows, searchTasks, '')).toBe(rows);
     expect(filterRows(rows, searchTasks, '  \t')).toBe(rows);

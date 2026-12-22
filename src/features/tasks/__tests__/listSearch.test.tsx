@@ -47,7 +47,7 @@ async function setup() {
   });
   const get = (id: string): any => root.container.queryAll((i) => i.type === id)[0]?.props;
   const rows = () => root.container.queryAll((i) => i.type === 'Row').map((i) => i.props.row.uid);
-  return { get, rows, root };
+  return { get, rows, root, controller };
 }
 
 test('search filters this list, hides the add bubble, and Cancel restores the list', async () => {
@@ -96,5 +96,33 @@ test('the search button refocuses an open field and keeps its query', async () =
   expect(field()).not.toBe(before); // remounted, so autoFocus applies again
   expect(get('Search').query).toBe('rent');
   expect(rows()).toEqual(['rent']);
+  await act(async () => root.unmount());
+});
+
+test('search finds subtasks of a collapsed parent', async () => {
+  const { get, rows, root, controller } = await setup();
+  await act(async () => get('Row').actions.toggleCollapsed('trip'));
+  expect(controller.getSnapshot().ui.collapsed.has('trip')).toBe(true);
+  expect(rows()).toEqual(['trip', 'rent']);
+  await act(async () => get('Bar').onSearch());
+  await act(async () => get('Search').onChange('hotel'));
+  expect(rows()).toEqual(['trip', 'hotel']);
+  await act(async () => get('Search').onCancel());
+  expect(rows()).toEqual(['trip', 'rent']); // still collapsed afterwards
+  await act(async () => root.unmount());
+});
+
+test('Return on a search result opens a visible blank row under it', async () => {
+  const { get, rows, root, controller } = await setup();
+  await act(async () => get('Bar').onSearch());
+  await act(async () => get('Search').onChange('rent'));
+  const actions = get('Row').actions;
+  await act(async () => actions.startEditing('rent'));
+  await act(async () => actions.submitTitle('rent', 'Pay rent'));
+  const blank = controller.getSnapshot().ui.editingUid!;
+  expect(blank).not.toBe('rent');
+  expect(rows()).toEqual(['rent', blank]);
+  const row = root.container.queryAll((i) => i.type === 'Row' && i.props.row.uid === blank)[0];
+  expect(row.props.isEditing).toBe(true);
   await act(async () => root.unmount());
 });

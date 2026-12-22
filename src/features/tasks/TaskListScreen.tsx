@@ -125,23 +125,35 @@ export function TaskListScreen({
   // Retry, More → Refresh and pull-to-refresh: send pending writes, then read.
   const sync = () => controller.sync().then(() => {}, () => {});
 
+  const tasks = useMemo(
+    () => (retiring && !state.tasks[retiring.uid] ? { ...state.tasks, [retiring.uid]: retiring } : state.tasks),
+    [retiring, state.tasks],
+  );
   const all = useMemo(
     () =>
       listRows(
-        retiring && !state.tasks[retiring.uid] ? { ...state.tasks, [retiring.uid]: retiring } : state.tasks,
+        tasks,
         { collapsed: state.collapsed, showCompleted: state.showCompleted, keepVisible: lingering },
         sort,
         draft,
       ),
-    [retiring, state.tasks, state.collapsed, state.showCompleted, lingering, sort, draft],
+    [tasks, state.collapsed, state.showCompleted, lingering, sort, draft],
   );
   const { rows, targets } = useMemo(() => visibleList(all, local.ready), [all, local.ready]);
-  // Only the displayed rows are filtered; the keyboard hand-off and Indent keep using `rows`.
+  // Search looks inside collapsed parents too, and keeps the row being edited (and the one
+  // handing off the keyboard) so Return opens a visible row under the result. Only the
+  // displayed rows change; the keyboard hand-off and Indent keep using `rows`.
   const filtering = !!search?.trim();
-  const shown = useMemo(
-    () => (search ? filterRows(rows, state.tasks, search) : rows),
-    [rows, state.tasks, search],
-  );
+  const shown = useMemo(() => {
+    if (!filtering || !search) return rows;
+    const expanded = listRows(
+      tasks,
+      { collapsed: new Set(), showCompleted: state.showCompleted, keepVisible: lingering },
+      sort,
+      draft,
+    );
+    return filterRows(visibleList(expanded, local.ready).rows, tasks, search, [state.editingUid, retiringUid]);
+  }, [filtering, search, rows, tasks, state.showCompleted, state.editingUid, retiringUid, lingering, sort, draft, local.ready]);
   useLayoutEffect(() => {
     latest.current = { state, rows };
   }, [state, rows]);
