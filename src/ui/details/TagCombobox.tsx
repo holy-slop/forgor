@@ -1,0 +1,123 @@
+import { Button, HStack, ScrollView, Spacer, TextField, type TextFieldRef, useNativeState } from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel,
+  autocorrectionDisabled,
+  buttonStyle,
+  textFieldStyle,
+  textInputAutocapitalization,
+} from '@expo/ui/swift-ui/modifiers';
+import { useRef, useState } from 'react';
+
+import { addTag, normalizeTag } from '../../features/tasks/details/draft';
+import { TagPill } from '../components/TagPill';
+import { rowChrome, rowHitShape } from '../theme';
+
+const key = (tag: string) => tag.trim().toLowerCase();
+
+/**
+ * Applied tags as pills (tap one to remove it), then an add field. While the field is focused,
+ * `options(typed)` sit below it as rows in the same section. Return applies an exact match, or
+ * a new name: through `onCreate` when given (Deck labels need a colour first), else `addTag`.
+ * String-based so task tags and Deck labels share it. Render it inside a `Section`.
+ */
+export function TagCombobox({
+  applied,
+  onChange,
+  options,
+  color,
+  placeholder,
+  onCreate,
+  testID,
+}: {
+  applied: string[];
+  onChange: (tags: string[]) => void;
+  options: (typed: string) => string[];
+  color: (tag: string) => string;
+  placeholder: string;
+  onCreate?: (name: string) => void;
+  testID: string;
+}) {
+  const text = useNativeState('');
+  const field = useRef<TextFieldRef>(null);
+  const [typed, setTyped] = useState('');
+  const [focused, setFocused] = useState(false);
+  const shown = focused ? options(typed) : [];
+
+  const reset = () => {
+    setTyped('');
+    field.current?.clear().catch(() => {});
+  };
+  const apply = (tag: string) => {
+    onChange(addTag(applied, tag, true));
+    reset();
+  };
+  const submit = (input: string) => {
+    const name = input.trim();
+    if (!name) {
+      reset();
+      field.current?.blur().catch(() => {});
+      return;
+    }
+    const keys = [key(name), key(normalizeTag(name))];
+    const match = options(name).find((option) => keys.includes(key(option)));
+    if (match) return apply(match);
+    if (onCreate) onCreate(name);
+    else onChange(addTag(applied, name));
+    reset();
+  };
+
+  return (
+    <>
+      {applied.length > 0 ? (
+        <ScrollView modifiers={rowChrome(10)} axes="horizontal" showsIndicators={false}>
+          <HStack spacing={6}>
+            {applied.map((tag) => (
+              <Button
+                key={tag}
+                testID={`${testID}-remove-${tag}`}
+                onPress={() => onChange(applied.filter((t) => t !== tag))}
+                modifiers={[buttonStyle('plain'), accessibilityLabel(`Remove ${tag}`)]}
+              >
+                <TagPill tag={tag} color={color(tag)} />
+              </Button>
+            ))}
+          </HStack>
+        </ScrollView>
+      ) : null}
+      <TextField
+        ref={field}
+        testID={`${testID}-field`}
+        text={text}
+        placeholder={placeholder}
+        // A vertical-axis field inserts "\n" on Return instead of resigning: that is the submit,
+        // so the keyboard stays up while several tags are added (same trick as FieldText).
+        axis="vertical"
+        onFocusChange={setFocused}
+        onTextChange={(value) => {
+          if (value.includes('\n')) submit(value.replace(/\n/g, ''));
+          else setTyped(value);
+        }}
+        modifiers={[
+          ...rowChrome(10),
+          textFieldStyle('plain'),
+          textInputAutocapitalization('never'),
+          autocorrectionDisabled(true),
+          accessibilityLabel(placeholder),
+        ]}
+      />
+      {shown.map((tag, i) => (
+        <Button
+          key={tag}
+          testID={`${testID}-option-${i}`}
+          onPress={() => apply(tag)}
+          modifiers={[...rowChrome(10), buttonStyle('plain'), accessibilityLabel(tag)]}
+        >
+          <HStack modifiers={[rowHitShape()]}>
+            <TagPill tag={tag} color={color(tag)} />
+            <Spacer />
+          </HStack>
+        </Button>
+      ))}
+    </>
+  );
+}

@@ -5,7 +5,6 @@ import { FieldText } from '../FieldText';
 import { ListPicker } from '../ListPicker';
 import { RepeatPicker } from '../RepeatPicker';
 import { SubtaskList } from '../SubtaskList';
-import { TagEditor } from '../TagEditor';
 
 jest.mock('react', () => ({
   ...jest.requireActual('react'),
@@ -72,13 +71,6 @@ test('read-only info entry requires no editor', () => {
   expect(rows.has('title-input-a')).toBe(false);
   rows.get('info-a')!.onPress!();
   expect(onInfo).toHaveBeenCalledWith('a');
-});
-
-test('suggestion button preserves the exact category', () => {
-  const onChange = jest.fn();
-  const rows = controls(TagEditor({ value:[], onChange, accent, index:[{ tag:'Client, Inc', count:1 }] }));
-  rows.get('tag-suggest-Client, Inc')!.onPress!();
-  expect(onChange).toHaveBeenCalledWith(['Client, Inc']);
 });
 
 test('picker choices and step controls are individually identified buttons', () => {

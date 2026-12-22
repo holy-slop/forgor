@@ -78,16 +78,34 @@ export function addTag(tags: readonly string[], input: string, existing = false)
   return [...tags, tag];
 }
 
-/** Tags of the account that are not on the task and start with the typed text, most used first. */
-export function tagSuggestions(
-  index: readonly { tag: string; count: number }[],
-  current: readonly string[],
-  typed: string,
-): string[] {
-  const prefix = foldText(key(typed.replace(/^[#\s]+/, '')));
-  const used = new Set(current.map(key));
-  return index
-    .filter((e) => !used.has(key(e.tag)) && foldText(key(e.tag)).startsWith(prefix))
-    .sort((a, b) => b.count - a.count || (key(a.tag) < key(b.tag) ? -1 : 1))
-    .map((e) => e.tag);
+/**
+ * The combobox rows: tags not yet applied, recent ones first, then the most used (`tagIndex`
+ * counts). Typed text (a leading `#` ignored) keeps the tags containing it, ignoring case and
+ * diacritics, in the same order.
+ */
+export function tagOptions({
+  known,
+  recent,
+  applied,
+  typed,
+  limit = 5,
+}: {
+  known: readonly { tag: string; count: number }[];
+  recent: readonly string[];
+  applied: readonly string[];
+  typed: string;
+  limit?: number;
+}): string[] {
+  const query = foldText(key(typed.replace(/^[#\s]+/, '')));
+  const seen = new Set(applied.map(key));
+  const byCount = [...known].sort((a, b) => b.count - a.count || (key(a.tag) < key(b.tag) ? -1 : 1));
+  const options: string[] = [];
+  for (const tag of [...recent, ...byCount.map((e) => e.tag)]) {
+    if (options.length >= limit) break;
+    const k = key(tag);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    if (foldText(k).includes(query)) options.push(tag);
+  }
+  return options;
 }

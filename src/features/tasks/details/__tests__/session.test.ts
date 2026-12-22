@@ -1,5 +1,5 @@
 import { AccountStore } from '../../../../data/accountStore';
-import { MemoryKeyValueStore } from '../../../../data/local';
+import { LocalMeta, MemoryKeyValueStore } from '../../../../data/local';
 import { MemoryTodoStore } from '../../../../data/memoryStore';
 import { createTodoIcs } from '../../../../model';
 import { DetailsSession } from '../session';
@@ -20,8 +20,9 @@ async function setup(collision = false) {
   } });
   await store.refresh();
   const close = jest.fn();
-  const s = new DetailsSession({ store }, { listUrl: a, uid: 'p' }, close);
-  return { s, store, todos, close, controller: store.controllerFor(a) };
+  const meta = new LocalMeta(new MemoryKeyValueStore());
+  const s = new DetailsSession({ store, meta }, { listUrl: a, uid: 'p' }, close);
+  return { s, store, meta, todos, close, controller: store.controllerFor(a) };
 }
 
 test('Done overlays changed fields on latest controller snapshot', async () => {
@@ -61,7 +62,7 @@ test.each(['MOVE c.ics','PUT p.ics'])('resume after %s failure uses original tup
 });
 
 test('busy and reserved block actions, cancel blocks stale Done', async () => {
-  const { s, controller, close, store } = await setup();
+  const { s, controller, close, store, meta } = await setup();
   const blocked = () => {
     s.patch({ title: 'Ignored' });
     s.open('c');
@@ -78,7 +79,7 @@ test('busy and reserved block actions, cancel blocks stale Done', async () => {
   blocked();
   await saving;
   expect(close).toHaveBeenCalledTimes(1);
-  const second = new DetailsSession({ store }, { listUrl:b, uid:'p' }, close);
+  const second = new DetailsSession({ store, meta }, { listUrl:b, uid:'p' }, close);
   second.patch({ title:'Cancelled' });
   second.cancel();
   await second.done();
@@ -160,11 +161,11 @@ test('refused move keeps mounted text and retry preserves the refreshed note wit
 });
 
 test('explicit Date off clears Repeat after staging a due date on a DTSTART-only task', async () => {
-  const { todos, controller, store } = await setup();
+  const { todos, controller, store, meta } = await setup();
   todos.tamper(a + 'p.ics', ics => ics.replace('SUMMARY:Parent',
     'SUMMARY:Parent\r\nDTSTART;VALUE=DATE:20261210\r\nRRULE:FREQ=DAILY'));
   await controller.refresh();
-  const session = new DetailsSession({ store }, { listUrl: a, uid: 'p' }, jest.fn());
+  const session = new DetailsSession({ store, meta }, { listUrl: a, uid: 'p' }, jest.fn());
   expect(session.snapshot().draft?.recurrence).toBeDefined();
   session.patch({ due: '2026-12-16' });
   session.patch({ due: undefined });
@@ -188,4 +189,21 @@ test('FX6: each message has an id, and clearing a stale id keeps the newer messa
   expect(s.snapshot().message).toBe(second.message);
   s.clearMessage(second.messageId);
   expect(s.snapshot().message).toBeUndefined();
+});
+
+test('Done records the tags added in this edit as recently used', async () => {
+  const { s, store, meta, controller } = await setup();
+  const tasks = controller.getSnapshot().ui.tasks;
+  controller.dispatch({ type: 'setTasks', tasks: { ...tasks, p: { ...tasks.p, tags: ['Kept'] } } });
+  const session = new DetailsSession({ store, meta }, { listUrl: a, uid: 'p' }, jest.fn());
+  await meta.noteTagsUsed(['old']);
+  session.patch({ tags: ['Kept', 'Home', 'work'] });
+  await session.done();
+  await new Promise(setImmediate); // the recency write is not awaited by Done
+  expect(store.task(a, 'p')?.tags).toEqual(['Kept', 'Home', 'work']);
+  expect(await meta.getRecentTags()).toEqual(['work', 'Home', 'old']);
+  s.patch({ title: 'No tag change' });
+  await s.done();
+  await new Promise(setImmediate);
+  expect(await meta.getRecentTags()).toEqual(['work', 'Home', 'old']);
 });

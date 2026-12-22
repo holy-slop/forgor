@@ -1,4 +1,4 @@
-import { BottomSheet, Button, Form, HStack, Spacer, Text, VStack } from '@expo/ui/swift-ui';
+import { BottomSheet, Button, Form, HStack, Section, Spacer, Text, VStack } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
   buttonStyle,
@@ -15,9 +15,12 @@ import { isAllDay, tagIndex } from '../../model';
 import { HomeEditor } from '../home/Editor';
 import { saveList } from '../home/operations';
 import type { HomeServices } from '../home/useHome';
+import { TagCombobox } from '../../ui/details/TagCombobox';
+import { useTagColor } from '../../ui/TagColorContext';
 import { DueDatePicker } from './details/DueDatePicker';
+import { tagOptions } from './details/draft';
 import { ListPicker } from './details/ListPicker';
-import { TagEditor } from './details/TagEditor';
+import { useRecentTags } from './details/useRecentTags';
 import { planMove, blocksMove, datePatch, type MoveBatch, clearIds, type Bulk } from './listLogic';
 
 export type Panel =
@@ -48,7 +51,9 @@ export function ListPanel({
   onClose: (success: boolean) => void;
   icon?: string;
 }) {
-  const { store } = services;
+  const { store, meta } = services;
+  const recentTags = useRecentTags(meta);
+  const tagColor = useTagColor();
   const account = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const url = controller.listUrl;
@@ -131,6 +136,8 @@ export function ListPanel({
       )
     )
       throw new Error('Changes could not be saved.');
+    // Best effort: a failed write only loses the recency hint.
+    if (panel.kind === 'tag') meta.noteTagsUsed(tags).catch(() => {});
   }
   const done = destructive ? 'Delete' : batch && !complete ? 'Retry' : 'Done';
   return (
@@ -205,7 +212,18 @@ export function ListPanel({
                 </Text>
               ) : null}
               {panel.kind === 'tag' ? (
-                <TagEditor value={tags} index={tagIndex(account.tasks)} accent={accent} onChange={setTags} />
+                <Section title="Tags">
+                  <TagCombobox
+                    testID="tag"
+                    applied={tags}
+                    onChange={setTags}
+                    options={(typed) => tagOptions({
+                      known: tagIndex(account.tasks), recent: recentTags, applied: tags, typed,
+                    })}
+                    color={tagColor}
+                    placeholder="Add Tag"
+                  />
+                </Section>
               ) : null}
               {panel.kind === 'date' && !due ? (
                 <Button

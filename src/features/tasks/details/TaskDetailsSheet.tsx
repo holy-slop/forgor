@@ -15,15 +15,17 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { DetailsSession, type DetailsEnv, type DetailsTarget } from './session';
 import { childrenOf, tagIndex } from '../../../model';
 import { NoticeAlert } from '../../../ui/components/NoticeAlert';
+import { TagCombobox } from '../../../ui/details/TagCombobox';
+import { useTagColor } from '../../../ui/TagColorContext';
 import { DEFAULT_LIST_COLOR, rowChrome, secondaryText } from '../../../ui/theme';
 import { LIST_UNAVAILABLE } from '../listLogic';
-import type { TaskDraft } from './draft';
+import { tagOptions, type TaskDraft } from './draft';
 import { DueDatePicker } from './DueDatePicker';
 import { FieldText } from './FieldText';
 import { ListPicker } from './ListPicker';
 import { RepeatPicker } from './RepeatPicker';
 import { SubtaskList } from './SubtaskList';
-import { TagEditor } from './TagEditor';
+import { useRecentTags } from './useRecentTags';
 
 export type { DetailsEnv, DetailsTarget } from './session';
 
@@ -48,7 +50,9 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
   const [presented, setPresented] = useState(true);
   const [session] = useState(() => new DetailsSession(env, target, () => setPresented(false)));
   const f = useSyncExternalStore(session.subscribe, session.snapshot);
-  const { store } = env;
+  const { store, meta } = env;
+  const recentTags = useRecentTags(meta);
+  const tagColor = useTagColor();
   const account = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const controller = store.controllerFor(f.owner);
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
@@ -134,12 +138,18 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
                   onChange={(recurrence) => patch({ recurrence })}
                 />
               ) : null}
-              <TagEditor
-                value={draft.tags}
-                index={tagIndex(account.tasks)}
-                accent={accent}
-                onChange={(tags) => patch({ tags })}
-              />
+              <Section title="Tags">
+                <TagCombobox
+                  testID="tag"
+                  applied={draft.tags}
+                  onChange={(tags) => patch({ tags })}
+                  options={(typed) => tagOptions({
+                    known: tagIndex(account.tasks), recent: recentTags, applied: draft.tags, typed,
+                  })}
+                  color={tagColor}
+                  placeholder="Add Tag"
+                />
+              </Section>
               <ListPicker
                 value={chosen}
                 lists={account.lists}

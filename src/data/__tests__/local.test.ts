@@ -62,3 +62,16 @@ it('removes only the deleted list and board keys, including stored legacy sectio
   expect(await local.getIcon('b')).toBe('heart');
   expect(await local.getBoardPrefs(2)).toEqual({ view: 'list' });
 });
+
+it('noteTagsUsed keeps 10 most recent, case-insensitively unique', async () => {
+  const kv = new MemoryKeyValueStore();
+  const local = new LocalMeta(kv);
+  expect(await local.getRecentTags()).toEqual([]);
+  await local.noteTagsUsed(['a', 'b', 'c']);
+  expect(await local.getRecentTags()).toEqual(['c', 'b', 'a']);
+  expect(await local.noteTagsUsed([' A ', ''])).toEqual([' A ', 'c', 'b']);
+  await local.noteTagsUsed(['d', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'B']);
+  const recent = await new LocalMeta(kv).getRecentTags();
+  expect(recent).toEqual(['B', 'k', 'j', 'i', 'h', 'g', 'f', 'e', 'd', ' A ']);
+  expect(JSON.parse((await kv.get('recentTags'))!)).toEqual({ version: 1, value: recent });
+});

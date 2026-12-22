@@ -38,6 +38,10 @@ export interface BoardPrefs {
   currentStackId?: number;
 }
 
+const RECENT_TAGS = 'recentTags';
+const MAX_RECENT_TAGS = 10;
+const tagKey = (tag: string) => tag.trim().toLowerCase();
+
 /** Each entry is an independent JSON snapshot. Storage failures propagate to the caller. */
 export class LocalMeta {
   constructor(private readonly store: KeyValueStore) {}
@@ -68,6 +72,24 @@ export class LocalMeta {
 
   getBoardPrefs(id: number) { return this.read<BoardPrefs | null>(`board:${id}`, null); }
   setBoardPrefs(id: number, prefs: BoardPrefs) { return this.write(`board:${id}`, prefs); }
+
+  /** Tags recently applied in the app, most recent first. */
+  getRecentTags() { return this.read<string[]>(RECENT_TAGS, []); }
+
+  /**
+   * Moves each tag to the front (the last one ends up first), unique by `trim().toLowerCase()`,
+   * keeping the newest spelling. Returns the stored list.
+   */
+  async noteTagsUsed(tags: readonly string[]) {
+    let recent = await this.getRecentTags();
+    for (const tag of tags) {
+      const key = tagKey(tag);
+      if (key) recent = [tag, ...recent.filter(t => tagKey(t) !== key)];
+    }
+    recent = recent.slice(0, MAX_RECENT_TAGS);
+    await this.write(RECENT_TAGS, recent);
+    return recent;
+  }
 
   getIcon(url: string) { return this.read<string | null>(`icon:${url}`, null); }
   setIcon(url: string, icon: string | null) {

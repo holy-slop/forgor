@@ -19,7 +19,9 @@ jest.mock('@expo/ui/swift-ui', () => ({
 jest.mock('../../home/Editor', () => ({ HomeEditor: 'HomeEditor' }));
 jest.mock('../details/DueDatePicker', () => ({ DueDatePicker: 'DueDatePicker' }));
 jest.mock('../details/FieldText', () => ({ FieldText: 'FieldText' }));
-jest.mock('../details/TagEditor', () => ({ TagEditor: 'TagEditor' }));
+jest.mock('../../../ui/details/TagCombobox', () => ({ TagCombobox: 'TagCombobox' }));
+jest.mock('../details/useRecentTags', () => ({ useRecentTags: () => [] }));
+jest.mock('../../../ui/TagColorContext', () => ({ useTagColor: () => () => '#000000' }));
 
 function control(node: any, id: string): any {
   if (node?.props?.testID === id) return node.props;

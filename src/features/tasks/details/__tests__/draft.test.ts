@@ -1,7 +1,7 @@
 import { parseTodo, updateTodoIcs } from '../../../../model';
 import type { Task, TaskMap } from '../../../../model';
 import { parseRule, ruleValue } from '../../../../model/recurrence';
-import { applyDraft, draftFromTask, normalizeTag, addTag, tagSuggestions, type TaskDraft } from '../draft';
+import { applyDraft, draftFromTask, normalizeTag, addTag, tagOptions, type TaskDraft } from '../draft';
 
 const base = (over: Partial<Task> = {}): Task =>
   ({ uid: 'a', title: 'Pay rent', completed: false, tags: [], sortOrder: 1024, ...over });
@@ -84,11 +84,28 @@ describe('tags', () => {
     expect(addTag(['Home'], ' ')).toEqual(['Home']);
     expect(addTag(['Home'], 'work')).toEqual(['Home', 'work']);
   });
-  it('suggests unused tags matching the typed prefix, most used first', () => {
-    const index = [{ tag: 'home', count: 1 }, { tag: 'work', count: 5 }, { tag: 'workout', count: 2 }, { tag: 'Ärger', count: 0 }];
-    expect(tagSuggestions(index, ['home'], '')).toEqual(['work', 'workout', 'Ärger']);
-    expect(tagSuggestions(index, [], '#wo')).toEqual(['work', 'workout']);
-    expect(tagSuggestions(index, [], 'arg')).toEqual(['Ärger']);
+  const known = [
+    { tag: 'home', count: 1 }, { tag: 'work', count: 5 }, { tag: 'homework', count: 2 },
+    { tag: 'Ärger', count: 0 }, { tag: 'garden', count: 3 }, { tag: 'misc', count: 4 },
+  ];
+  it('tagOptions empty query shows recent then most used, max 5', () => {
+    expect(tagOptions({ known, recent: [], applied: [], typed: '' }))
+      .toEqual(['work', 'misc', 'garden', 'homework', 'home']);
+    expect(tagOptions({ known, recent: ['Ärger', 'Home', 'new'], applied: [], typed: ' ' }))
+      .toEqual(['Ärger', 'Home', 'new', 'work', 'misc']);
+    expect(tagOptions({ known, recent: ['home'], applied: [], typed: '', limit: 2 })).toEqual(['home', 'work']);
+  });
+  it('tagOptions excludes applied', () => {
+    expect(tagOptions({ known, recent: ['misc', 'garden'], applied: ['Misc', 'work'], typed: '' }))
+      .toEqual(['garden', 'homework', 'home', 'Ärger']);
+    expect(tagOptions({ known, recent: [], applied: ['home'], typed: 'hom' })).toEqual(['homework']);
+  });
+  it('tagOptions filters by substring ignoring case and diacritics', () => {
+    expect(tagOptions({ known, recent: ['garden'], applied: [], typed: 'R' }))
+      .toEqual(['garden', 'work', 'homework', 'Ärger']);
+    expect(tagOptions({ known, recent: [], applied: [], typed: '#ARG' })).toEqual(['Ärger']);
+    expect(tagOptions({ known, recent: ['homework'], applied: [], typed: 'work' })).toEqual(['homework', 'work']);
+    expect(tagOptions({ known, recent: [], applied: [], typed: 'xyz' })).toEqual([]);
   });
 });
 
@@ -119,7 +136,7 @@ test('Date off removes DUE and RRULE but preserves DTSTART', () => {
 test('existing categories retain punctuation and accents distinguish tag identities', () => {
   expect(addTag(['Cafe'], 'Café')).toEqual(['Cafe','Café']);
   expect(addTag([], 'Client, Inc', true)).toEqual(['Client, Inc']);
-  expect(tagSuggestions([{ tag: 'Café', count: 1 }], ['Cafe'], '')).toEqual(['Café']);
+  expect(tagOptions({ known: [{ tag: 'Café', count: 1 }], recent: [], applied: ['Cafe'], typed: '' })).toEqual(['Café']);
 });
 
 test('turning a new date on then off discards a newly staged rule', () => {

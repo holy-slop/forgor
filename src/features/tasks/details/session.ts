@@ -1,8 +1,11 @@
 import type { AccountStore } from '../../../data/accountStore';
+import type { LocalMeta } from '../../../data/local';
 import { applyDraft, draftFromTask, type TaskDraft } from './draft';
 
 export interface DetailsEnv {
   store: AccountStore;
+  /** Records the tags added on Done as recently used (the tag combobox lists them first). */
+  meta: LocalMeta;
 }
 
 export interface DetailsTarget {
@@ -105,6 +108,13 @@ export class DetailsSession {
     }
   }
 
+  /** Best effort: a failed write only loses the recency hint. */
+  private noteTags(draft: TaskDraft) {
+    const before = new Set(draft.original.tags.map(t => t.trim().toLowerCase()));
+    const added = draft.tags.filter(t => !before.has(t.trim().toLowerCase()));
+    if (added.length) this.env.meta.noteTagsUsed(added).catch(() => {});
+  }
+
   async done() {
     const f = this.current;
     const { store } = this.env;
@@ -122,6 +132,7 @@ export class DetailsSession {
           controller.clearNotice();
           return;
         }
+        if (next !== tasks) this.noteTags(draft);
         // Native fields keep their displayed text if the move fails.
         // Compare future edits against that text and consume already-created children.
         const { title, notes, url } = draft;

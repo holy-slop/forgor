@@ -42,7 +42,7 @@ jest.mock('../details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Details' })
 jest.mock('../../home/Editor', () => ({ HomeEditor: 'Editor' }));
 jest.mock('../details/ListPicker', () => ({ ListPicker: 'Picker' }));
 jest.mock('../details/FieldText', () => ({ FieldText: 'Field' }));
-jest.mock('../details/TagEditor', () => ({ TagEditor: 'Tag' }));
+jest.mock('../../../ui/details/TagCombobox', () => ({ TagCombobox: 'Tag' }));
 jest.mock('../details/DueDatePicker', () => ({ DueDatePicker: 'Date' }));
 
 async function setup() {
