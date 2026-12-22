@@ -1,4 +1,4 @@
-import type { DeckBoardController, DeckCard } from '../../data/deck';
+import type { DeckBoardController, DeckCard, DeckStack } from '../../data/deck';
 import { normalizeColor } from '../../data/deck/dates';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
 import { dueDate, isAllDay, isOverdue } from '../../model/due';
@@ -11,6 +11,11 @@ export async function refreshBoard(controller: DeckBoardController, notify: (mes
     // Read failures already have a retry banner. A failed flush may have no snapshot error.
     if (!controller.getSnapshot().error) notify('Could not refresh the board. Try again.');
   }
+}
+
+/** Whether some column marks its cards done automatically (then the card sheet needs no Done button). */
+export function hasDoneColumn(stacks: readonly DeckStack[]): boolean {
+  return stacks.some((stack) => stack.isDoneColumn === true);
 }
 
 export function displayColor(raw: string) {

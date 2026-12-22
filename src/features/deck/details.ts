@@ -29,6 +29,19 @@ export function changeDue(due: string | null, part: 'date' | 'time', value?: Dat
   return fromDeckDate(local.toISOString());
 }
 
+/**
+ * A card's due is already in the task model's shape (`fromDeckDate`: "YYYY-MM-DD" for local 23:59,
+ * else a UTC instant), which is what `DueDatePicker` takes. The adapters only map null to undefined
+ * and pass the string through untouched, so an unchanged due is byte-identical and never written.
+ */
+export function cardDueToPicker(duedate: string | null): string | undefined {
+  return duedate || undefined;
+}
+
+export function pickerToCardDue(value: string | undefined): string | null {
+  return value || null;
+}
+
 /** Keep a JS mirror for unmount, when native text is no longer available. */
 export function titleSession(controller: Pick<DeckBoardController, 'recoverTitle' | 'updateCard'> & {
   card: (id: number) => { title: string } | undefined;

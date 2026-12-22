@@ -1,4 +1,5 @@
-import { commentAge, labelChoices, changeDue, titleSession } from '../details';
+import { cardDueToPicker, commentAge, labelChoices, changeDue, pickerToCardDue, titleSession } from '../details';
+import { dueParts, setDay, setTime, toggleTime } from '../../tasks/details/dueLogic';
 
 test('comment ages handle clock skew, invalid dates and boundaries', () => {
   const age = (seconds: number) => commentAge(new Date(0).toISOString(), seconds * 1000);
@@ -36,4 +37,24 @@ test('an unchanged title keeps its surrounding whitespace on blur', () => {
   expect(controller.updateCard).not.toHaveBeenCalled();
   session.finish({ value: ' new ' });
   expect(controller.updateCard).toHaveBeenCalledWith(1, { title: 'new' });
+});
+
+test('round-trips an all-day and a timed due', () => {
+  for (const due of ['2026-12-24', '2026-12-24T09:30:00.000Z', '2027-01-01T00:00:00.000Z']) {
+    expect(cardDueToPicker(due)).toBe(due);
+    expect(pickerToCardDue(cardDueToPicker(due))).toBe(due);
+  }
+  // What the picker itself writes also survives the trip.
+  const timed = setTime('2026-12-24', 9, 30);
+  expect(pickerToCardDue(cardDueToPicker(timed))).toBe(timed);
+  expect(dueParts(cardDueToPicker('2026-12-24'))?.timed).toBe(false);
+  expect(dueParts(cardDueToPicker('2026-12-24T09:30:00.000Z'))?.timed).toBe(true);
+  expect(setDay(cardDueToPicker('2026-12-24'), '2026-12-25')).toBe('2026-12-25');
+  expect(toggleTime('2026-12-24', false, new Date())).toBe('2026-12-24');
+});
+
+test('null and undefined map to each other', () => {
+  expect(cardDueToPicker(null)).toBeUndefined();
+  expect(pickerToCardDue(undefined)).toBeNull();
+  expect(pickerToCardDue('')).toBeNull();
 });

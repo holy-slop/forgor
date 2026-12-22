@@ -1,9 +1,10 @@
+import type { DeckStack } from '../../../data/deck/types';
 import { DeckBoardController } from '../../../data/deck';
 import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import {
   pageDots, badgeBackground, badgeInk, boardSelection, dropIndex, dueBoundary, dueChip, entryRows, entryStillVisible, insertCard,
-  loadSelection, preview, refreshBoard, rememberSelection, saveSelection,
+  hasDoneColumn, loadSelection, preview, refreshBoard, rememberSelection, saveSelection,
 } from '../board';
 
 test('black or white by relative luminance, with Deck and picker colours', () => {
@@ -182,4 +183,11 @@ test.each(['flush', 'refresh'] as const)('board and card refresh handle a reject
   const notify = jest.fn();
   await expect(refreshBoard(controller, notify)).resolves.toBeUndefined();
   expect(notify).toHaveBeenCalledWith('Could not refresh the board. Try again.');
+});
+
+test('hasDoneColumn true when any stack isDoneColumn', () => {
+  const stack = (id: number, isDoneColumn?: boolean) => ({ id, title: 'S', order: id, isDoneColumn }) as DeckStack;
+  expect(hasDoneColumn([])).toBe(false);
+  expect(hasDoneColumn([stack(1), stack(2, false)])).toBe(false);
+  expect(hasDoneColumn([stack(1), stack(2, true)])).toBe(true);
 });
