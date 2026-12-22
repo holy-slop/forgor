@@ -231,7 +231,7 @@ function Presentation({ controller, id, onClose, meta }: {
             onChange={(labelIds) => patch({ labelIds })}
             onCreate={setNewLabel} />
           <Section>
-            <Comments large={large} discussion={discussion} />
+            <Comments large={large} accent={accent} discussion={discussion} />
           </Section>
           <Section>
             <PickerRow label="Column" value={column?.title ?? 'Choose'} icon="rectangle.stack" color={accent}

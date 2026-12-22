@@ -3,7 +3,7 @@ import { createRoot } from 'test-renderer';
 import { DeckBoardController } from '../../../data/deck';
 import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import { PageDots } from '../DeckBoardScreen';
-import { BoardSheet, type Panel } from '../BoardSheet';
+import { BoardSheet, panelTitle, type Panel } from '../BoardSheet';
 import { useDeckNotices } from '../useDeckNotices';
 import { NEXT_NOTICE_DELAY_MS } from '../../../ui/components/NoticeAlert';
 import { Cards } from '../Cards';
@@ -15,9 +15,13 @@ jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle' }))
 jest.mock('../CardEntry', () => ({}));
 jest.mock('../CardDescriptionField', () => ({ CardDescriptionField: 'CardDescriptionField' }));
 let mockFontScale = 1;
-jest.mock('react-native', () => ({ useWindowDimensions: () => ({ fontScale: mockFontScale }) }));
+jest.mock('react-native', () => ({
+  useWindowDimensions: () => ({ fontScale: mockFontScale }), PlatformColor: (name: string) => 'platform:' + name,
+}));
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
-  get: (_, key) => key === 'shapes' ? { rectangle: () => 'rectangle', circle: () => 'circle' } : (value: unknown) => ({ [key]: value }),
+  get: (_, key) => key === 'shapes'
+    ? { rectangle: () => 'rectangle', circle: () => 'circle', roundedRectangle: () => 'roundedRectangle' }
+    : (value: unknown) => ({ [key]: value }),
 }));
 jest.mock('@expo/ui/swift-ui', () => new Proxy({
   ConfirmationDialog: Object.assign(({ children }: React.PropsWithChildren) => children,
@@ -64,7 +68,7 @@ test.each([true, false])('board preview and spoken count with columns=%s', async
   await act(async () => root.unmount());
 });
 
-test('New Label is prefilled with the typed name and creates the label', async () => {
+test('New Tag is prefilled with the typed name and creates the tag on Done', async () => {
   const controller = await setup();
   const created = jest.fn();
   const close = jest.fn();
@@ -73,12 +77,68 @@ test('New Label is prefilled with the typed name and creates the label', async (
     onClose={close} alert={null} />));
   const find = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
   expect(find('new-label-title').text.value).toBe('Fresh');
+  // Reminders' New List header: Cancel, a bold "New Tag" and Done.
+  expect(root.container.queryAll(i => i.props.children === 'New Tag')).toHaveLength(1);
+  expect(find('cancel-new-label').label).toBe('Cancel');
+  expect(find('create-card-label').label).toBe('Done');
+  expect(find('create-card-label').modifiers).toContainEqual({ disabled: false });
+  // A grid of round swatches; the chosen one is ringed and announced as selected.
+  const swatches = root.container.queryAll(i => typeof i.props.testID === 'string' && i.props.testID.startsWith('new-label-swatch-'));
+  expect(swatches).toHaveLength(12);
+  await act(async () => find('new-label-swatch-Purple').onPress());
+  expect(find('new-label-swatch-Purple').modifiers).toContainEqual({ accessibilityLabel: 'Purple, selected' });
+  expect(find('new-label-swatch-Red').modifiers).toContainEqual({ accessibilityLabel: 'Red' });
+  expect(find('new-label-color').selection).toBe('#AF52DE');
   await act(async () => find('create-card-label').onPress());
   const label = controller.getSnapshot().board.labels.find(l => l.title === 'Fresh')!;
+  expect(label.color).toBe('AF52DE');
   expect(created).toHaveBeenCalledTimes(1);
   expect(controller.resolveId(created.mock.calls[0][0])).toBe(label.id);
   expect(close).toHaveBeenCalled();
   await act(async () => root.unmount());
+});
+
+test('New Tag keeps Done disabled while the name is blank or taken', async () => {
+  const controller = await setup();
+  const taken = controller.getSnapshot().board.labels[0].title;
+  const root = createRoot();
+  const find = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
+  await act(async () => root.render(<NewLabelSheet name="  " controller={controller} onCreated={jest.fn()}
+    onClose={jest.fn()} alert={null} />));
+  expect(find('create-card-label').modifiers).toContainEqual({ disabled: true });
+  await act(async () => find('new-label-title').onTextChange(taken));
+  expect(find('create-card-label').modifiers).toContainEqual({ disabled: true });
+  expect(root.container.queryAll(i => i.props.children === 'A tag with this name already exists.')).toHaveLength(1);
+  await act(async () => root.unmount());
+});
+
+test('the comment composer sends with an icon-only button that is disabled while blank', async () => {
+  const controller = await setup();
+  const id = controller.getSnapshot().stacks[0].cards[0].id;
+  const accent = '#' + controller.getSnapshot().board.color.replace(/^#/, '').toUpperCase();
+  const root = createRoot();
+  const find = (testID: string) => root.container.queryAll(i => i.props.testID === testID && typeof i.type === 'string')[0];
+  try {
+    await act(async () => root.render(<CardDetailsSheet controller={controller} cardId={id} onClose={jest.fn()} />));
+    const send = find('send-comment');
+    expect(send.props.label).toBeUndefined();
+    expect(send.props.systemImage).toBeUndefined();
+    expect(send.queryAll(i => i.type === 'Image').map(i => i.props.systemName)).toEqual(['arrow.up.circle.fill']);
+    expect(send.props.modifiers).toContainEqual({ accessibilityLabel: 'Send' });
+    expect(send.props.modifiers).toContainEqual({ tint: accent });
+    expect(send.props.modifiers).toContainEqual({ disabled: true });
+    await act(async () => controller.setCommentDraft(id, 'Looks good'));
+    expect(find('send-comment').props.modifiers).toContainEqual({ disabled: false });
+    // A rounded, filled field without a border, as in iOS composers.
+    const field = find('add-comment-field').props;
+    expect(field.placeholder).toBe('Add Comment');
+    expect(field.axis).toBe('vertical');
+    expect(field.modifiers).toContainEqual({ textFieldStyle: 'plain' });
+    expect(field.modifiers).toContainEqual({ textInputAutocapitalization: 'never' });
+    expect(field.modifiers.some((m: object) => 'background' in m)).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
 
 test.each([
@@ -162,11 +222,12 @@ test('label changes return to the manager and each deletion describes its conseq
   for (const [panel, message] of [
     [{ kind: 'Delete Board' }, 'All columns and cards on this board will be deleted.'],
     [{ kind: 'Delete Column', stack: stacks[0] }, 'All cards in this column will also be deleted.'],
-    [{ kind: 'Delete Label', label }, 'This label will be removed from all cards.'],
+    [{ kind: 'Delete Label', label }, 'This tag will be removed from all cards.'],
   ] as const) {
     await render(panel);
     const name = 'label' in panel ? label.title : 'stack' in panel ? stacks[0].title : board.title;
-    expect(root.container.queryAll(i => i.props.title === `${panel.kind} “${name}”?`)).toHaveLength(1);
+    const title = panel.kind === 'Delete Label' ? 'Delete Tag' : panel.kind;
+    expect(root.container.queryAll(i => i.props.title === `${title} “${name}”?`)).toHaveLength(1);
     expect(root.container.queryAll(i => i.props.children === message)).toHaveLength(1);
     expect(find('deck-confirm').role).toBe('destructive');
     expect(find('deck-cancel-delete').role).toBe('cancel');
@@ -178,6 +239,40 @@ test('label changes return to the manager and each deletion describes its conseq
   await render({ kind: 'Rename/Recolour' });
   expect(root.container.queryAll(i => i.props.testID?.startsWith('color-'))).toHaveLength(12);
   expect(find('custom-color').selection).toBeDefined();
+  await act(async () => root.unmount());
+});
+
+test('board settings call Deck labels tags in every visible text', async () => {
+  const controller = await setup();
+  const label = controller.getSnapshot().board.labels[0];
+  const actions = { controller, accent: '#007AFF', open: jest.fn(), move: jest.fn(), refresh: jest.fn() };
+  const root = createRoot();
+  const render = (panel: Panel) => act(async () => root.render(
+    <BoardSheet panel={panel} actions={actions} show={jest.fn()} select={jest.fn()} />));
+  const find = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
+  const texts = () => root.container.queryAll(i => typeof i.props.children === 'string').map(i => i.props.children as string);
+  const visible = () => [
+    ...texts(),
+    ...root.container.queryAll(i => typeof i.props.label === 'string').map(i => i.props.label as string),
+    ...root.container.queryAll(i => typeof i.props.title === 'string').map(i => i.props.title as string),
+    ...root.container.queryAll(i => Array.isArray(i.props.modifiers)).flatMap(i => i.props.modifiers)
+      .flatMap((m: { accessibilityLabel?: string }) => typeof m?.accessibilityLabel === 'string' ? [m.accessibilityLabel] : []),
+  ].filter(text => !text.includes(label.title));
+  await render({ kind: 'Labels' });
+  expect(texts()).toContain('Tags');
+  expect(find('add-label').label).toBe('Add Tag');
+  await render({ kind: 'Add Label' });
+  expect(texts()).toContain('New Tag');
+  await render({ kind: 'Edit Label', label });
+  expect(texts()).toContain('Edit Tag');
+  await render({ kind: 'Delete Label', label });
+  expect(find('deck-confirm').label).toBe('Delete Tag');
+  for (const panel of [{ kind: 'Labels' }, { kind: 'Add Label' }, { kind: 'Edit Label', label }, { kind: 'Delete Label', label }] as Panel[]) {
+    await render(panel);
+    expect(visible().filter(text => /label/i.test(text))).toEqual([]);
+  }
+  expect(panelTitle('Labels')).toBe('Tags');
+  expect(panelTitle('Add Column')).toBe('Add Column');
   await act(async () => root.unmount());
 });
 
@@ -234,9 +329,9 @@ test.each([1, 1.6])('card sheet title and composer at font scale %s', async scal
       axis: title.axis ?? 'horizontal', titleLimits: limits(title),
       placeholder: composer.placeholder, commentLimits: limits(composer),
     }).toEqual(scale === 1 ? {
-      axis: 'horizontal', titleLimits: [], placeholder: 'Add a comment', commentLimits: [],
+      axis: 'horizontal', titleLimits: [], placeholder: 'Add Comment', commentLimits: [],
     } : {
-      axis: 'vertical', titleLimits: [{ lineLimit: undefined }], placeholder: 'Comment', commentLimits: [{ lineLimit: 4 }],
+      axis: 'vertical', titleLimits: [{ lineLimit: undefined }], placeholder: 'Add Comment', commentLimits: [{ lineLimit: 4 }],
     });
     // The composer is the last row of the Comments section, with the 10 pt row chrome, at every size.
     const section = root.container.queryAll(i => i.type === 'Section'

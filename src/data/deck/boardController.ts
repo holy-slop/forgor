@@ -859,12 +859,12 @@ export class DeckBoardController {
     return saved;
   }
 
-  // -- labels ----------------------------------------------------------------------------------
+  // -- labels (the UI calls them tags; notices say "tag") --------------------------------------
 
   /** Adds a board label. Returns its temporary id, or undefined (with a notice) when refused. */
   createLabel(title: string, color: string): number | undefined {
     if (this.snapshot.board.labels.some((l) => l.title === title)) {
-      this.publish({ notice: `A label named "${title}" already exists.` });
+      this.publish({ notice: `A tag named "${title}" already exists.` });
       return undefined;
     }
     let hex: string;
@@ -876,7 +876,7 @@ export class DeckBoardController {
     }
     const temp = this.nextTemp--;
     this.enqueue({
-      what: `add the label "${title}"`,
+      what: `add the tag "${title}"`,
       apply: (s) => ({ ...s, board: { ...s.board, labels: [...s.board.labels, { id: temp, title, color: hex }] } }),
       run: async () => {
         const label = await this.api.createLabel(this.boardId, { title, color: hex });
@@ -892,7 +892,7 @@ export class DeckBoardController {
 
   updateLabel(id: number, title: string, color: string) {
     if (this.snapshot.board.labels.some(l => l.id !== this.resolveId(id) && l.title === title)) {
-      this.publish({ notice: `A label named "${title}" already exists.` });
+      this.publish({ notice: `A tag named "${title}" already exists.` });
       return;
     }
     this.changeLabel(id, { title, color: normalizeColor(color) });
@@ -919,7 +919,7 @@ export class DeckBoardController {
       };
     };
     this.enqueue({
-      what: edit ? 'update the label' : 'delete the label',
+      what: edit ? 'update the tag' : 'delete the tag',
       apply: change,
       run: async () => {
         const real = this.realId(id);
@@ -956,7 +956,7 @@ export class DeckBoardController {
     };
     this.enqueue({
       labelChange: { cardId, apply: applyLabel },
-      what: `change the labels of "${card.title}"`,
+      what: `change the tags of "${card.title}"`,
       apply: (s) => withCard(s, this.resolveId(cardId), (c) => applyLabel(c, s.board)),
       run: async () => {
         const ref = this.ref(cardId);

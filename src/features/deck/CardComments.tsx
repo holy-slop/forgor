@@ -1,12 +1,15 @@
-import { Button, ContextMenu, HStack, ProgressView, Spacer, Text, TextField, type TextFieldRef, useNativeState, VStack } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, buttonStyle, disabled, font, lineLimit, textFieldStyle, textInputAutocapitalization, textSelection,
+  Button, ContextMenu, HStack, Image, ProgressView, Spacer, Text, TextField, type TextFieldRef, useNativeState, VStack,
+} from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel, buttonStyle, disabled, font, lineLimit, padding, textFieldStyle, textInputAutocapitalization,
+  textSelection, tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { errorText } from '../../data/errorText';
 import type { CommentChange, DeckBoardController, DeckComment } from '../../data/deck';
-import { rowChrome, secondaryText } from '../../ui/theme';
+import { fieldFill, rowChrome, secondaryText } from '../../ui/theme';
 import { commentAge } from './details';
 
 export function useDiscussion(controller: DeckBoardController, id: number, notify: (message: string) => void) {
@@ -61,6 +64,8 @@ type Discussion = ReturnType<typeof useDiscussion>;
 
 type FieldProps = {
   discussion: Discussion; large?: boolean; editing?: DeckComment; close?: () => void; initial?: string; onDraft?: (value: string) => void;
+  /** The board colour, for the send icon. */
+  accent?: string;
 };
 
 export function CommentField(props: FieldProps) {
@@ -69,7 +74,7 @@ export function CommentField(props: FieldProps) {
   return <NativeCommentField key={revision} {...props} replace={replace} />;
 }
 
-function NativeCommentField({ discussion, large, editing, close, initial = '', onDraft, replace }: FieldProps & { replace: () => void }) {
+function NativeCommentField({ discussion, large, editing, close, initial = '', onDraft, accent, replace }: FieldProps & { replace: () => void }) {
   const field = useRef<TextFieldRef>(null);
   const draft = editing ? undefined : discussion.draft;
   const seed = editing?.message ?? draft?.read() ?? initial;
@@ -129,35 +134,56 @@ function NativeCommentField({ discussion, large, editing, close, initial = '', o
     }
   }
 
-  const Layout = large ? VStack : HStack;
+  // Like an iOS composer: a rounded, filled, growing field with a send icon at its trailing edge.
+  // The icon fits beside the field at every text size; the edit row's text buttons stack below
+  // it at large sizes.
+  const stacked = large && !!editing;
+  const blank = empty || discussion.busy;
+  const fieldModifiers = [...(large ? [lineLimit(4)] : []), textFieldStyle('plain'),
+    padding({ horizontal: 12, vertical: 8 }), fieldFill(18), textInputAutocapitalization('never'),
+    accessibilityLabel(editing ? 'Edit comment' : 'Add Comment')];
+  const onTextChange = (value: string) => {
+    if (draft) {
+      if (!mounted.current) return;
+      capture('event');
+    } else {
+      setEmpty(!value.trim());
+      onDraft?.(value);
+    }
+  };
+  const input = (
+    <TextField ref={field} text={text} testID={editing ? 'edit-comment-field' : 'add-comment-field'}
+      placeholder={editing ? 'Comment' : 'Add Comment'} axis="vertical" autoFocus={!!editing}
+      modifiers={fieldModifiers} onTextChange={onTextChange} />
+  );
+  if (!editing) return (
+    <HStack spacing={8} modifiers={[buttonStyle('borderless'), ...rowChrome(10)]}>
+      {input}
+      {discussion.busy ? <ProgressView modifiers={[accessibilityLabel('Saving comment')]} /> : null}
+      <Button testID="send-comment" onPress={() => void submit()}
+        modifiers={[...(accent ? [tint(accent)] : []), disabled(blank), accessibilityLabel('Send')]}>
+        <Image systemName="arrow.up.circle.fill" size={30} />
+      </Button>
+    </HStack>
+  );
+  const Layout = stacked ? VStack : HStack;
   return (
-    <Layout modifiers={[buttonStyle('borderless'), disabled(!!editing && discussion.busy),
-      ...rowChrome(10)]}>
-      <TextField ref={field} text={text} testID={editing ? 'edit-comment-field' : 'add-comment-field'}
-        placeholder={large ? 'Comment' : 'Add a comment'} axis="vertical" autoFocus={!!editing}
-        modifiers={[...(large ? [lineLimit(4)] : []), textFieldStyle('roundedBorder'), textInputAutocapitalization('never'),
-          accessibilityLabel(editing ? 'Edit comment' : 'Add a comment')]}
-        onTextChange={value => {
-          if (draft) {
-            if (!mounted.current) return;
-            capture('event');
-          } else {
-            setEmpty(!value.trim());
-            onDraft?.(value);
-          }
-        }} />
-      {editing ? <Button testID="cancel-comment" label="Cancel" onPress={close}
-        modifiers={[accessibilityLabel('Cancel comment edit')]} /> : null}
-      {!editing && discussion.busy ? <ProgressView modifiers={[accessibilityLabel('Saving comment')]} /> : null}
-      <Button testID={editing ? 'save-comment' : 'send-comment'} label={editing ? 'Save' : 'Send'}
-        modifiers={[disabled(empty || discussion.busy), accessibilityLabel(editing ? 'Save comment' : 'Send comment')]}
-        onPress={() => void submit()} />
+    <Layout spacing={8} modifiers={[buttonStyle('borderless'), disabled(discussion.busy), ...rowChrome(10)]}>
+      {input}
+      <HStack spacing={16}>
+        {stacked ? <Spacer /> : null}
+        <Button testID="cancel-comment" label="Cancel" onPress={close}
+          modifiers={[accessibilityLabel('Cancel comment edit')]} />
+        <Button testID="save-comment" label="Save"
+          modifiers={[disabled(blank), accessibilityLabel('Save comment')]}
+          onPress={() => void submit()} />
+      </HStack>
     </Layout>
   );
 }
 
 /** The Comments section's rows; the composer is its last row, at every text size (spec 19). */
-export function Comments({ discussion, large }: { discussion: Discussion; large?: boolean }) {
+export function Comments({ discussion, large, accent }: { discussion: Discussion; large?: boolean; accent?: string }) {
   const { comments, failed, reload, busy, send } = discussion;
   const [editing, setEditing] = useState<DeckComment>();
   const draft = useRef('');
@@ -195,7 +221,7 @@ export function Comments({ discussion, large }: { discussion: Discussion; large?
       {comments?.map(comment => {
         const { id, authorDisplayName, created, message, isOwn } = comment;
         if (editing?.id === id) return (
-          <CommentField key={id} large={large} editing={editing} onDraft={value => { draft.current = value; }}
+          <CommentField key={id} large={large} accent={accent} editing={editing} onDraft={value => { draft.current = value; }}
             close={() => setEditing(undefined)} discussion={discussion} />
         );
         const body = (
@@ -223,7 +249,7 @@ export function Comments({ discussion, large }: { discussion: Discussion; large?
           </ContextMenu>
         );
       })}
-      <CommentField large={large} discussion={discussion} />
+      <CommentField large={large} accent={accent} discussion={discussion} />
     </>
   );
 }

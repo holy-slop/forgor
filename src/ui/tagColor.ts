@@ -1,8 +1,12 @@
-/** iOS system colours that read on light and dark backgrounds. */
-export const TAG_PALETTE: readonly string[] = [
-  '#FF3B30', '#FF9500', '#FFCC00', '#34C759', '#00C7BE', '#30B0C7',
-  '#007AFF', '#5856D6', '#AF52DE', '#FF2D55', '#A2845E', '#32ADE6',
+/** iOS system colours that read on light and dark backgrounds, with their names (New Tag swatches). */
+export const TAG_SWATCHES: readonly (readonly [name: string, hex: string])[] = [
+  ['Red', '#FF3B30'], ['Orange', '#FF9500'], ['Yellow', '#FFCC00'], ['Green', '#34C759'],
+  ['Mint', '#00C7BE'], ['Teal', '#30B0C7'], ['Blue', '#007AFF'], ['Indigo', '#5856D6'],
+  ['Purple', '#AF52DE'], ['Pink', '#FF2D55'], ['Brown', '#A2845E'], ['Cyan', '#32ADE6'],
 ];
+
+/** The swatch colours, in order (the order picks a tag's stable colour: keep it). */
+export const TAG_PALETTE: readonly string[] = TAG_SWATCHES.map(([, hex]) => hex);
 
 const key = (text: string) => text.trim().toLowerCase();
 

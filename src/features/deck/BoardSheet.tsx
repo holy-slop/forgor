@@ -20,6 +20,17 @@ export type Panel =
   | { kind: 'Edit Label' | 'Delete Label'; label: DeckLabel }
   | { kind: 'Move to'; card: number };
 
+/** What a panel is called on screen: Deck labels are shown as tags; the kinds keep the API's names. */
+export function panelTitle(kind: Panel['kind']): string {
+  switch (kind) {
+    case 'Labels': return 'Tags';
+    case 'Add Label': return 'New Tag';
+    case 'Edit Label': return 'Edit Tag';
+    case 'Delete Label': return 'Delete Tag';
+    default: return kind;
+  }
+}
+
 interface Props {
   alert?: React.ReactNode;
   panel: Panel | null;
@@ -91,8 +102,8 @@ export function BoardSheet({ alert, panel, show, actions, select }: Props) {
       case 'Labels':
         return (
           <List modifiers={[listStyle('plain')]}>
-            <Button label="Add Label" testID="add-label" onPress={() => show({ kind: 'Add Label' })}
-              modifiers={[...rowChrome(10), accessibilityLabel('Add label')]} />
+            <Button label="Add Tag" testID="add-label" onPress={() => show({ kind: 'Add Label' })}
+              modifiers={[...rowChrome(10), accessibilityLabel('Add tag')]} />
             {board.labels.map(label => (
               <HStack key={label.id} modifiers={[...rowChrome(10), buttonStyle('borderless')]}>
                 <Badge label={label} />
@@ -142,20 +153,21 @@ export function BoardSheet({ alert, panel, show, actions, select }: Props) {
   // on the board itself so they don't depend on a sheet presentation completing.
   function deletion(target: Panel | undefined, cancel: () => void) {
     const kind = target?.kind ?? 'Delete Board';
+    const action = panelTitle(kind);
     const name = target?.kind === 'Delete Label' ? target.label.title
       : target?.kind === 'Delete Column' ? target.stack.title : board.title;
-    const message = kind === 'Delete Label' ? 'This label will be removed from all cards.'
+    const message = kind === 'Delete Label' ? 'This tag will be removed from all cards.'
       : kind === 'Delete Column' ? 'All cards in this column will also be deleted.'
       : 'All columns and cards on this board will be deleted.';
     return (
-      <Alert title={`${kind} “${name}”?`} isPresented={!!target}
+      <Alert title={`${action} “${name}”?`} isPresented={!!target}
         onIsPresentedChange={shown => { if (!shown && target) cancel(); }}>
         <Alert.Trigger><Text>{''}</Text></Alert.Trigger>
         <Alert.Message><Text>{message}</Text></Alert.Message>
         <Alert.Actions>
           <Button label="Cancel" role="cancel" testID="deck-cancel-delete" onPress={cancel}
             modifiers={[accessibilityLabel('Cancel deletion')]} />
-          <Button role="destructive" label={kind} testID="deck-confirm" modifiers={[accessibilityLabel(kind)]}
+          <Button role="destructive" label={action} testID="deck-confirm" modifiers={[accessibilityLabel(action)]}
             onPress={() => {
               if (target?.kind === 'Delete Column') controller.deleteStack(target.stack.id);
               else if (target?.kind === 'Delete Label') controller.deleteLabel(target.label.id);
@@ -180,7 +192,7 @@ export function BoardSheet({ alert, panel, show, actions, select }: Props) {
         ) : (
           <VStack spacing={20} modifiers={[padding({ all: 20 }), tint(accent)]}>
             <HStack>
-              <Text modifiers={[font({ textStyle: 'headline' })]}>{labelDelete ? 'Labels' : panel?.kind ?? ''}</Text>
+              <Text modifiers={[font({ textStyle: 'headline' })]}>{panel ? panelTitle(labelDelete ? 'Labels' : panel.kind) : ''}</Text>
               <Spacer />
               <Button label={done ? 'Done' : 'Cancel'}
                 testID={panel?.kind === 'Reorder Columns' ? 'finish-reorder-columns' : 'deck-close'}

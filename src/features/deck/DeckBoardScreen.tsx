@@ -15,7 +15,7 @@ import { useDeckNotices } from './useDeckNotices';
 import { EmptyState, ErrorBanner, LoadingState } from '../../ui/components/States';
 import { rowChrome, secondaryText } from '../../ui/theme';
 import { boardSelection, displayColor, loadSelection, pageDots, refreshBoard, rememberSelection } from './board';
-import { BoardSheet, type Panel } from './BoardSheet';
+import { BoardSheet, panelTitle, type Panel } from './BoardSheet';
 import { Cards, Column, type Actions } from './Cards';
 
 interface BoardProps {
@@ -69,9 +69,9 @@ function BoardMenu({ show }: { show: Show }) {
   return (
     <Menu label="Board options" systemImage="ellipsis" testID="board-menu" modifiers={[accessibilityLabel('Board options')]}>
       {commands.map(kind => (
-        <Button key={kind} label={kind} testID={'board-' + kind.toLowerCase().replace(/[ /]/g, '-')}
+        <Button key={kind} label={panelTitle(kind)} testID={'board-' + kind.toLowerCase().replace(/[ /]/g, '-')}
           role={kind === 'Delete Board' ? 'destructive' : undefined}
-          modifiers={[accessibilityLabel(kind)]} onPress={() => show({ kind })} />
+          modifiers={[accessibilityLabel(panelTitle(kind))]} onPress={() => show({ kind })} />
       ))}
     </Menu>
   );

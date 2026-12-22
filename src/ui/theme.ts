@@ -1,4 +1,6 @@
+import { PlatformColor } from 'react-native';
 import {
+  background,
   contentShape,
   shapes,
   foregroundStyle,
@@ -33,6 +35,14 @@ export function rowChrome(vertical: number, sides = ROW_SIDE_INSET) {
     listRowSeparatorTint('clear'),
     listRowInsets({ top: vertical, bottom: vertical, leading: sides, trailing: sides }),
   ];
+}
+
+/**
+ * The grey of iOS text fields and search bars (`tertiarySystemFill`, light and dark) as a rounded
+ * background: the look of a borderless field in a Form row. Give the field some padding first.
+ */
+export function fieldFill(cornerRadius: number) {
+  return background(PlatformColor('tertiarySystemFill'), shapes.roundedRectangle({ cornerRadius }));
 }
 
 /** Apply after sizing the label so spacers and padding participate in hit testing. */

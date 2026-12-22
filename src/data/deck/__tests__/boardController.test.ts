@@ -322,7 +322,8 @@ describe('labels', () => {
     const { ctl, server, labels } = await setup();
     const calls = server.calls.length;
     expect(ctl.createLabel(labels[0].title, '000000')).toBeUndefined();
-    expect(ctl.getSnapshot().notice).toMatch(/already/);
+    // Deck labels are shown as tags (stage 4 feedback).
+    expect(ctl.getSnapshot().notice).toBe(`A tag named "${labels[0].title}" already exists.`);
     expect(server.calls.length).toBe(calls);
   });
 });
@@ -543,7 +544,7 @@ test('failed label deletion rolls back badges while a later board edit commits',
   expect(ctl.card(a)?.labels).toHaveLength(0);
   await ctl.flush();
   expect(ctl.getSnapshot().board.title).toBe('After');
-  expect(ctl.getSnapshot().notice).toMatch(/delete the label/);
+  expect(ctl.getSnapshot().notice).toMatch(/Couldn't delete the tag/);
   expect(ctl.card(a)?.labels[0].title).toBe('Keep');
 });
 

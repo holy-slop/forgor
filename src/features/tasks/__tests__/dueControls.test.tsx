@@ -146,3 +146,16 @@ test('quick picks render in one HStack', async () => {
   expect(byId(root, 'quick-tomorrow')[0].props.modifiers).toContainEqual(buttonStyle('bordered'));
   await act(async () => root.unmount());
 });
+
+test.each([undefined, '2026-01-01', setTime('2027-03-01', 9, 5)])(
+  'Date and Time share one Section, like Reminders (due %s)', async (value) => {
+    const root = createRoot();
+    await act(async () => root.render(<DueDatePicker value={value} onChange={jest.fn()} accent="#007AFF" />));
+    const sections = root.container.queryAll(i => i.type === 'Section');
+    expect(sections).toHaveLength(1);
+    const inside = (id: string) => sections[0].queryAll(i => i.props.testID === id).length;
+    expect(inside('due-date-toggle')).toBeGreaterThan(0);
+    expect(inside('due-time-toggle') > 0).toBe(value !== undefined);
+    if (value) expect(inside('quick-today')).toBeGreaterThan(0);
+    await act(async () => root.unmount());
+  });

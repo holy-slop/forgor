@@ -40,6 +40,51 @@ interface FrameProps {
   children: ReactNode;
 }
 
+/** The ids of the header's controls and of the discard dialog's buttons. */
+export interface HeaderTestIDs { cancel: string; done: string; discard: string; keep: string }
+
+/**
+ * The header of the details sheets, like Reminders: Cancel, a headline title and a bold Done.
+ * With unsaved changes (`dirty`), Cancel asks before discarding. Other sheets that should look
+ * the same (the New Tag page) use it on its own.
+ */
+export function SheetHeader({ title, onCancel, onDone, doneDisabled = false, cancelDisabled = false, dirty, testIDs }: {
+  title: string;
+  /** Discard and close. With `dirty` it runs only after the user confirms. */
+  onCancel(): void;
+  onDone(): void;
+  doneDisabled?: boolean;
+  cancelDisabled?: boolean;
+  dirty: boolean;
+  testIDs: HeaderTestIDs;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const cancel = () => (dirty ? setConfirming(true) : onCancel());
+  return (
+    <HStack modifiers={[padding({ horizontal: 20, top: 18, bottom: 8 })]}>
+      <ConfirmationDialog title="Discard changes?" titleVisibility="hidden"
+        isPresented={confirming} onIsPresentedChange={setConfirming}>
+        <ConfirmationDialog.Trigger>
+          <Button label="Cancel" testID={testIDs.cancel} onPress={cancel}
+            modifiers={[buttonStyle('borderless'), disabled(cancelDisabled), accessibilityLabel('Cancel')]} />
+        </ConfirmationDialog.Trigger>
+        <ConfirmationDialog.Actions>
+          <Button label="Discard Changes" role="destructive" testID={testIDs.discard}
+            modifiers={[accessibilityLabel('Discard Changes')]}
+            onPress={() => { setConfirming(false); onCancel(); }} />
+          <Button label="Keep Editing" role="cancel" testID={testIDs.keep}
+            modifiers={[accessibilityLabel('Keep Editing')]} onPress={() => setConfirming(false)} />
+        </ConfirmationDialog.Actions>
+      </ConfirmationDialog>
+      <Spacer />
+      <Text modifiers={[font({ textStyle: 'headline' })]}>{title}</Text>
+      <Spacer />
+      <Button label="Done" testID={testIDs.done} onPress={onDone}
+        modifiers={[buttonStyle('borderless'), bold(), disabled(doneDisabled), accessibilityLabel('Done')]} />
+    </HStack>
+  );
+}
+
 /**
  * The details sheet shared by tasks and cards, like Reminders: Cancel, "Details" and a bold Done
  * over a `Form`. Edits stay a draft until Done. Cancel without changes closes; with changes it
@@ -49,8 +94,6 @@ export function DetailsSheetFrame({
   isPresented, onCancel, onDone, onDismiss, doneDisabled = false, cancelDisabled = false, dirty,
   dismissDisabled = false, formDisabled = false, tint, contentKey, footer, testIDPrefix, children,
 }: FrameProps) {
-  const [confirming, setConfirming] = useState(false);
-  const cancel = () => (dirty ? setConfirming(true) : onCancel());
   return (
     <BottomSheet
       isPresented={isPresented}
@@ -61,27 +104,11 @@ export function DetailsSheetFrame({
         presentationDetents(['large']),
         interactiveDismissDisabled(dirty || dismissDisabled),
       ]}>
-        <HStack modifiers={[padding({ horizontal: 20, top: 18, bottom: 8 })]}>
-          <ConfirmationDialog title="Discard changes?" titleVisibility="hidden"
-            isPresented={confirming} onIsPresentedChange={setConfirming}>
-            <ConfirmationDialog.Trigger>
-              <Button label="Cancel" testID={`${testIDPrefix}-cancel`} onPress={cancel}
-                modifiers={[buttonStyle('borderless'), disabled(cancelDisabled), accessibilityLabel('Cancel')]} />
-            </ConfirmationDialog.Trigger>
-            <ConfirmationDialog.Actions>
-              <Button label="Discard Changes" role="destructive" testID={`${testIDPrefix}-discard`}
-                modifiers={[accessibilityLabel('Discard Changes')]}
-                onPress={() => { setConfirming(false); onCancel(); }} />
-              <Button label="Keep Editing" role="cancel" testID={`${testIDPrefix}-keep`}
-                modifiers={[accessibilityLabel('Keep Editing')]} onPress={() => setConfirming(false)} />
-            </ConfirmationDialog.Actions>
-          </ConfirmationDialog>
-          <Spacer />
-          <Text modifiers={[font({ textStyle: 'headline' })]}>Details</Text>
-          <Spacer />
-          <Button label="Done" testID={`${testIDPrefix}-done`} onPress={onDone}
-            modifiers={[buttonStyle('borderless'), bold(), disabled(doneDisabled), accessibilityLabel('Done')]} />
-        </HStack>
+        <SheetHeader title="Details" onCancel={onCancel} onDone={onDone} doneDisabled={doneDisabled}
+          cancelDisabled={cancelDisabled} dirty={dirty} testIDs={{
+            cancel: `${testIDPrefix}-cancel`, done: `${testIDPrefix}-done`,
+            discard: `${testIDPrefix}-discard`, keep: `${testIDPrefix}-keep`,
+          }} />
         <Form modifiers={[disabled(formDisabled)]}>{children}</Form>
         {footer}
       </VStack>

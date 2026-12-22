@@ -24,10 +24,13 @@ jest.mock('@expo/ui/swift-ui', () => {
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
-  get: (_, name: string) => name === 'shapes' ? { rectangle: () => 'rectangle', circle: () => 'circle' }
+  get: (_, name: string) => name === 'shapes'
+    ? { rectangle: () => 'rectangle', circle: () => 'circle', roundedRectangle: () => 'roundedRectangle' }
     : (...args: unknown[]) => ({ name, args }),
 }));
-jest.mock('react-native', () => ({ useWindowDimensions: () => ({ fontScale: 1 }), Clipboard: { setString: jest.fn() } }));
+jest.mock('react-native', () => ({
+  useWindowDimensions: () => ({ fontScale: 1 }), Clipboard: { setString: jest.fn() }, PlatformColor: String,
+}));
 jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
 jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle' }));
 jest.mock('../../tasks/details/DueDatePicker', () => ({ DueDatePicker: 'Due' }));
@@ -212,7 +215,15 @@ test('labels map to titles; matching ignores case and spaces', async () => {
   expect(writes.unassignLabel).not.toHaveBeenCalled();
 });
 
-test('a new label name opens the New Label page prefilled; the label joins the draft', async () => {
+test('the card sheet calls Deck labels tags', async () => {
+  await setup();
+  const section = view.container.queryAll((i) => i.type === 'Section'
+    && i.queryAll((j) => j.type === 'Tags').length > 0)[0];
+  expect(section.props.title).toBe('Tags');
+  expect(byType('Tags').placeholder).toBe('Add Tag');
+});
+
+test('a new tag name opens the New Tag page prefilled; the label joins the draft', async () => {
   const { controller, id, writes } = await setup();
   await act(async () => byType('Tags').onCreate('Fresh'));
   expect(byId('new-label-title').text.value).toBe('Fresh');

@@ -15,7 +15,7 @@ const mockEditor = jest.fn();
 const mockMarkdown = jest.fn();
 const mockContainer = jest.fn();
 
-jest.mock('../../../ui/theme', () => ({ rowChrome: () => [] }));
+jest.mock('../../../ui/theme', () => ({ rowChrome: () => [], fieldFill: () => undefined }));
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, { get: (_, key) => (value: unknown) => key === 'disabled' ? value : undefined }));
 jest.mock('@expo/ui/swift-ui', () => {
   const passthrough = ({ children }: { children: React.ReactNode }) => children;
