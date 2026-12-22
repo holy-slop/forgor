@@ -1,5 +1,5 @@
 import {
-  BottomSheet, Button, Divider, HStack, Image, List, Menu, ScrollView, Section, Spacer, SwipeActions,
+  BottomSheet, Button, Divider, HStack, Image, List, Menu, Section, Spacer, SwipeActions,
   Text, Toolbar, ToolbarItem, VStack, ZStack, useNativeState,
 } from '@expo/ui/swift-ui';
 import {
@@ -11,7 +11,7 @@ import {
 import { SmartEditor } from '../smart/SmartEditor';
 import { SearchResults, useResultDelete } from '../smart/Results';
 import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { PlatformColor, useWindowDimensions } from 'react-native';
 
 import type { DeckBoard } from '../../data/deck';
@@ -19,6 +19,7 @@ import { EmptyState, ErrorBanner, LoadingState, OfflineBanner } from '../../ui/c
 import { rowChrome, rowHitShape, secondaryText } from '../../ui/theme';
 import { Badge, ConfirmDelete, HomeEditor } from './Editor';
 import { KeptSheet, type KeptTarget } from './KeptSheet';
+import { myTags } from './home';
 import { useHome, type Editor, type HomeServices } from './useHome';
 
 export type { HomeServices } from './useHome';
@@ -161,6 +162,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
   function finish(ok: boolean) {
     if (ok) setEditor(undefined);
   }
+  const tags = useMemo(() => myTags(home.tags, boards), [home.tags, boards]);
   const visible = rows.filter(r => editing || r.kind === 'group' || !r.parent || !collapsed.includes(r.parent));
 
   return (
@@ -275,16 +277,13 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
                       action={() => editing ? open({ kind: 'Board', item: b }) : navigate('deck:' + b.id)} />
                   ))}
                 </Section>
-                {home.tags.length ? (
-                  <Section header={<Heading>Tags</Heading>}>
-                    <ScrollView axes="horizontal" modifiers={rowChrome(10)}>
-                      <HStack>
-                        {home.tags.map(({ tag, count }, i) => (
-                          <Button key={tag} testID={'tag-' + i} label={`#${tag}  ${count}`} onPress={() => navigate('tag:' + tag)}
-                            modifiers={[buttonStyle('bordered'), accessibilityLabel('#' + tag), accessibilityValue(String(count))]} />
-                        ))}
-                      </HStack>
-                    </ScrollView>
+                {tags.length ? (
+                  <Section header={<Heading>My Tags</Heading>}>
+                    {tags.map(({ key, tag, color }, i) => (
+                      <Row {...rowLayout} key={key} id={'tag-' + i} title={tag} icon="tag.fill" color={color}
+                        edit={editing} inactive={editing && blocked}
+                        action={() => { if (!editing) navigate('tag:' + tag); }} />
+                    ))}
                   </Section>
                 ) : null}
                 <Section>

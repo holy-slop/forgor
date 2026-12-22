@@ -1,4 +1,5 @@
-import { applyChange, applyMove, buildHome, moveRows, replaceGroup } from '../home';
+import { tagColor } from '../../../ui/tagColor';
+import { applyChange, applyMove, buildHome, moveRows, myTags, replaceGroup } from '../home';
 
 const lists = ['a', 'b', 'c', 'd'].map((url, order) => ({
   url, displayName: url, order, readOnly: false,
@@ -83,4 +84,16 @@ test('a second drag before the first is saved writes orders relative to the firs
   const second = moveRows(shown, 2, 0)!;
   expect(second.orders).toEqual([{ url: 'c', order: 0 }, { url: 'b', order: 1 }, { url: 'a', order: 2 }]);
   expect(applyChange(applyMove(shown, 2, 0), second).map(r => r.key)).toEqual(['list:c', 'list:b', 'list:a']);
+});
+
+test('myTags merges task tags and deck labels once, deck spelling first', () => {
+  const boards = [
+    { id: 1, title: 'B', color: '', archived: false, labels: [
+      { id: 1, title: 'work', color: '00FF00' }, { id: 2, title: 'Zed', color: '0000FF' }] },
+    { id: 2, title: 'C', color: '', archived: false, labels: [{ id: 3, title: 'WORK', color: 'FF0000' }] },
+  ];
+  const result = myTags([{ tag: 'Work', count: 3 }, { tag: 'Äpfel', count: 1 }], boards);
+  expect(result.map(t => [t.key, t.tag, t.color])).toEqual([
+    ['äpfel', 'Äpfel', tagColor('Äpfel', [])], ['work', 'work', '#00FF00'], ['zed', 'Zed', '#0000FF'],
+  ]);
 });

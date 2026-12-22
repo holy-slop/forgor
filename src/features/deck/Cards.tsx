@@ -7,9 +7,9 @@ import { memo, useMemo } from 'react';
 import { useDue } from './useDue';
 
 import type { DeckBoardController, DeckCard, DeckLabel, DeckStack } from '../../data/deck';
-import { rowChrome, secondaryText } from '../../ui/theme';
+import { badgeBackground, badgeInk, rowChrome, secondaryText } from '../../ui/theme';
 import { CompletionCircle } from '../tasks/TaskRowControls';
-import { badgeBackground, badgeInk, dropIndex } from './board';
+import { dropIndex } from './board';
 import { CardEntry } from './CardEntry';
 import { shortPreview } from './preview';
 

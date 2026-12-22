@@ -1,7 +1,9 @@
 import type { AccountSnapshot } from '../../data/accountStore';
 import { type TaskListInfo } from '../../data/caldav';
 import type { ListGroup, SmartListDefinition } from '../../data/local';
-import { evaluateSmartList, homeCounts, tagIndex } from '../../model';
+import type { DeckBoard } from '../../data/deck';
+import { evaluateSmartList, foldText, homeCounts, tagIndex, type TagCount } from '../../model';
+import { tagColor } from '../../ui/tagColor';
 
 // Older LocalMeta snapshots only have array order. Position counts top-level rows.
 export type Group = ListGroup & { position?: number };
@@ -120,4 +122,14 @@ export function placeGroups(rows: Row[], groups: Group[], deleted?: string): Gro
     else if (!row.parent) next = indices.get(row.list.url) ?? next;
   }
   return groups.map((group, i) => ({ ...group, position: (anchors.get(group.id) ?? lists.length) + i }));
+}
+
+/** Task tags and Deck label titles in one list: one entry per trimmed lower-case key, deck spelling first. */
+export function myTags(tags: readonly TagCount[], boards: readonly DeckBoard[]) {
+  const labels = boards.flatMap(b => b.labels);
+  const spelled = new Map<string, string>();
+  for (const { title } of labels) if (title.trim() && !spelled.has(title.trim().toLowerCase())) spelled.set(title.trim().toLowerCase(), title.trim());
+  for (const { tag } of tags) if (tag.trim() && !spelled.has(tag.trim().toLowerCase())) spelled.set(tag.trim().toLowerCase(), tag.trim());
+  return [...spelled].map(([key, tag]) => ({ key, tag, color: tagColor(tag, labels) }))
+    .sort((a, b) => { const x = foldText(a.tag), y = foldText(b.tag); return x < y ? -1 : x > y ? 1 : 0; });
 }

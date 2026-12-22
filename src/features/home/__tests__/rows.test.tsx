@@ -38,7 +38,7 @@ test('one full-width Home button navigates or edits according to mode', async ()
   const root = createRoot();
   const navigate = jest.fn();
   const get = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
-  await act(async () => root.render(<HomeScreen services={{} as any} boards={[{ id: 1, title: 'Board' } as any]} setBoards={jest.fn()}
+  await act(async () => root.render(<HomeScreen services={{} as any} boards={[{ id: 1, title: 'Board', labels: [{ id: 1, title: 'Plans', color: '00FF00' }] } as any]} setBoards={jest.fn()}
     navigate={navigate} active signOutLabel="Leave" onSignOut={jest.fn()} />));
   for (const kind of ['list', 'board', 'group']) {
     await act(async () => get('new-' + kind).onPress());
@@ -71,6 +71,8 @@ test('one full-width Home button navigates or edits according to mode', async ()
   expect(row().modifiers).toContainEqual(contentShape(shapes.rectangle()));
   await act(async () => row().onPress());
   expect(navigate).toHaveBeenCalledWith('tasks:a');
+  await act(async () => get('tag-0').onPress());
+  expect(navigate).toHaveBeenCalledWith('tag:Plans');
   await act(async () => get('home-edit-start').onPress());
   expect(row().modifiers).toContainEqual(accessibilityLabel('Work'));
   expect(row().modifiers).toContainEqual(accessibilityHint('Edit Work'));
@@ -91,7 +93,9 @@ test('one full-width Home button navigates or edits according to mode', async ()
   },
 ]
 `);
-  expect(navigate).toHaveBeenCalledTimes(1);
+  expect(get('settings-tag-0')).toBeDefined();
+  await act(async () => get('tag-0').onPress());
+  expect(navigate).toHaveBeenCalledTimes(2);
   await act(async () => root.unmount());
 });
 
