@@ -1,6 +1,8 @@
 import { Button, HStack, List, Spacer, Text, Toolbar, VStack, ZStack } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
+  Animation,
+  animation,
   buttonStyle,
   disabled,
   listStyle,
@@ -303,6 +305,9 @@ export function TaskListScreen({
             listStyle('plain'),
             scrollDismissesKeyboard('interactively'),
             refreshable(sync),
+            // SwiftUI otherwise leaves a removed row on screen ~0.7 s (e.g. Backspace on an empty
+            // row); a short ease-out when the row count changes removes it promptly (owner-approved).
+            animation(Animation.easeOut({ duration: 0.2 }), shown.length),
           ]}
         >
           <ListHeading title={name} color={accent} onGeometry={onHeadingGeometry} />
