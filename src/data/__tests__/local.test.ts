@@ -75,3 +75,18 @@ it('noteTagsUsed keeps 10 most recent, case-insensitively unique', async () => {
   expect(recent).toEqual(['B', 'k', 'j', 'i', 'h', 'g', 'f', 'e', 'd', ' A ']);
   expect(JSON.parse((await kv.get('recentTags'))!)).toEqual({ version: 1, value: recent });
 });
+
+it('noteLabelsUsed keeps its own list of the 10 most recent labels; titles differing in case stay apart', async () => {
+  const kv = new MemoryKeyValueStore();
+  const local = new LocalMeta(kv);
+  expect(await local.getRecentLabels()).toEqual([]);
+  await local.noteTagsUsed(['tag']);
+  await local.noteLabelsUsed(['Bug', 'bug', 'Docs']);
+  expect(await local.getRecentLabels()).toEqual(['Docs', 'bug', 'Bug']);
+  expect(await local.noteLabelsUsed(['Bug', ' '])).toEqual(['Bug', 'Docs', 'bug']);
+  await local.noteLabelsUsed(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']);
+  expect(await new LocalMeta(kv).getRecentLabels()).toEqual(['i', 'h', 'g', 'f', 'e', 'd', 'c', 'b', 'a', 'Bug']);
+  // Task tags and Deck labels are separate lists.
+  expect(await local.getRecentTags()).toEqual(['tag']);
+  expect(JSON.parse((await kv.get('recentLabels'))!).version).toBe(1);
+});

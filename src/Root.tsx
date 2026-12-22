@@ -198,6 +198,8 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     if (!board) {
       setPath(path => path[0] === `deck:${id}` ? [] : path);
       controllers.delete(id);
+      // Its card sheet goes with it (else every board would stay inactive behind no sheet).
+      setOpenCard(current => current?.boardId === id ? null : current);
     }
     setBoards(current => board ? current.map(b => b.id === id ? board : b) : current.filter(b => b.id !== id));
   }, [controllers]);
@@ -215,6 +217,8 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     return controller;
   }
 
+  const sheetController = openCard ? controllers.get(openCard.boardId) : undefined;
+
   const destination = (value: string) => {
     if (value.startsWith('tasks:')) {
       const url = value.slice('tasks:'.length);
@@ -226,7 +230,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
       if (!board) return null;
       const controller = boardController(board);
       return <DeckBoardScreen controller={controller} meta={services.meta} onOpen={openCardSheet}
-        active={path.at(-1) === value && !openCard} />;
+        active={path.at(-1) === value && !sheetController} />;
     }
     return <SmartScreen services={services} route={value} active={path.at(-1) === value}
       close={() => setPath(current => current.at(-1) === value ? [] : current)}
@@ -237,8 +241,6 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
         if (done) await store.refreshDueItems();
       }} />;
   };
-
-  const sheetController = openCard ? controllers.get(openCard.boardId) : undefined;
 
   return (
     <TagColorContext.Provider value={deckLabels}>
@@ -253,7 +255,8 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
         ))}
       </NavigationStack>
       {sheetController ? (
-        <CardDetailsSheet controller={sheetController} cardId={openCard?.cardId ?? null} onClose={closeCard} />
+        <CardDetailsSheet controller={sheetController} cardId={openCard?.cardId ?? null} onClose={closeCard}
+          meta={services.meta} />
       ) : null}
       <NoticeAlert key={failure?.id} title="Deck" message={failure?.message}
         onDismiss={() => setFailures(queue => queue[0] === failure ? queue.slice(1) : queue)} />

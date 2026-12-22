@@ -21,7 +21,7 @@ import {
   type TaskMap,
   type VisibleRow,
 } from '../../model';
-import { addTag, applyDraft, draftFromTask } from './details/draft';
+import { addTag, applyDraft, draftFromTask, hasTag } from './details/draft';
 
 /** A list left the browseable inventory while a screen or sheet showed it (W8g I1). */
 export const LIST_UNAVAILABLE = 'This list was deleted or is no longer shared with you.';
@@ -216,8 +216,9 @@ export function bulkEdit(tasks: TaskMap, ids: string[], action: Bulk, now: Date)
     else if (action === 'complete') tasks = setCompleted(tasks, id, true, iso);
     else {
       const draft = draftFromTask(t);
-      if ('tags' in action) for (const tag of action.tags) draft.tags = addTag(draft.tags, tag, true);
-      else if ('selectionDay' in action) {
+      if ('tags' in action) {
+        for (const tag of action.tags) if (!hasTag(draft.tags, tag)) draft.tags = addTag(draft.tags, tag, true);
+      } else if ('selectionDay' in action) {
         draft.due = selectionDue(t, action.selectionDay);
         if (draft.due === t.due) continue;
       } else if (action.due || (action.due === null && t.due)) {

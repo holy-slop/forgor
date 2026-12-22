@@ -82,10 +82,20 @@ export function normalizeTag(input: string): string {
 
 const key = (tag: string) => tag.trim().toLowerCase();
 
-/** Adds a tag unless it is blank or already there (case-insensitive). */
+/** Whether `tags` holds `tag`, ignoring case and surrounding spaces. */
+export function hasTag(tags: readonly string[], tag: string): boolean {
+  return tags.some((t) => key(t) === key(tag));
+}
+
+/**
+ * Adds a tag unless it is blank or already there. A typed name is normalised and matched ignoring
+ * case. An `existing` spelling (picked from a list) is matched exactly, so names that differ only
+ * in case stay distinct (Deck allows such labels). The combobox never picks a case variant of an
+ * applied task tag: its options leave applied ones out and `findTag` finds the applied one first.
+ */
 export function addTag(tags: readonly string[], input: string, existing = false): string[] {
   const tag = existing ? input : normalizeTag(input);
-  if (!tag || tags.some((t) => key(t) === key(tag))) return [...tags];
+  if (!tag || (existing ? tags.includes(tag) : hasTag(tags, tag))) return [...tags];
   return [...tags, tag];
 }
 

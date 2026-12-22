@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { DeckBoardController, MemoryDeckServer, MemoryDeckStore } from '../../../data/deck';
+import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { CardDetailsSheet } from '../CardDetailsSheet';
 
 /** Spec 14-16, 19-21: the card details sheet holds a draft and writes it on Done. */
@@ -48,16 +49,16 @@ const dismissDisabled = () => {
   return stack.props.modifiers.find((m: { name: string }) => m.name === 'interactiveDismissDisabled').args[0];
 };
 
-async function setup({ doneColumn = false, description = 'original' } = {}) {
+const LABELS = [{ title: 'To review', color: '317CCC' }, { title: 'Bug', color: 'FF0000' }];
+
+async function setup({ doneColumn = false, description = 'original', labels = LABELS, labelIds = [] as number[],
+  meta = undefined as LocalMeta | undefined } = {}) {
   const server = new MemoryDeckServer({ user: { uid: 'a', displayName: 'A' } });
-  const boardId = server.addBoard({
-    title: 'Board', color: '0082C9',
-    labels: [{ title: 'To review', color: '317CCC' }, { title: 'Bug', color: 'FF0000' }],
-  });
+  const boardId = server.addBoard({ title: 'Board', color: '0082C9', labels });
   const todo = server.addStack(boardId, { title: 'Todo', order: 0 });
   const doing = server.addStack(boardId, { title: 'Doing', order: 1 });
   if (doneColumn) server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
-  const id = server.addCard(todo, { title: 'Card', description, order: 0, duedate: '2026-12-24T09:00:00+00:00' });
+  const id = server.addCard(todo, { title: 'Card', description, order: 0, duedate: '2026-12-24T09:00:00+00:00', labelIds });
   const store = new MemoryDeckStore(server);
   const controller = new DeckBoardController(store, (await store.listBoards())[0]);
   await controller.refresh();
@@ -74,7 +75,7 @@ async function setup({ doneColumn = false, description = 'original' } = {}) {
   };
   view = createRoot();
   const open = () => act(async () => view.render(
-    <CardDetailsSheet key={Math.random()} controller={controller} cardId={id} onClose={onClose} />));
+    <CardDetailsSheet key={Math.random()} controller={controller} cardId={id} onClose={onClose} meta={meta} />));
   await open();
   return { server, controller, id, todo, doing, onClose, writes, open };
 }
@@ -327,4 +328,70 @@ test('no card id renders nothing', async () => {
   const { controller } = await setup();
   await act(async () => view.render(<CardDetailsSheet controller={controller} cardId={null} onClose={jest.fn()} />));
   expect(sheet()).toBeUndefined();
+});
+
+describe('labels that differ only in case', () => {
+  const variants = [{ id: 501, title: 'Bug', color: 'FF0000' }, { id: 502, title: 'bug', color: '00FF00' },
+    { id: 503, title: 'X', color: '0000FF' }];
+  const applied = () => byType('Tags').applied;
+
+  test('Done with no change writes nothing', async () => {
+    const { writes } = await setup({ labels: variants, labelIds: [501, 502] });
+    expect(applied()).toEqual(['Bug', 'bug']);
+    await act(async () => byType('Tags').onChange(['Bug', 'bug']));
+    expect(dismissDisabled()).toBe(false);
+    await press('card-done');
+    expect(writesMade(writes)).toEqual([]);
+  });
+
+  test('with both applied, adding X only assigns X', async () => {
+    const { id, writes } = await setup({ labels: variants, labelIds: [501, 502] });
+    await act(async () => byType('Tags').onChange(['Bug', 'bug', 'X']));
+    expect(applied()).toEqual(['Bug', 'bug', 'X']);
+    await press('card-done');
+    expect(writesMade(writes)).toEqual(['assignLabel']);
+    expect(writes.assignLabel).toHaveBeenCalledWith(id, 503);
+  });
+
+  test('with only "bug" applied, another change keeps it', async () => {
+    const { id, writes } = await setup({ labels: variants, labelIds: [502] });
+    expect(applied()).toEqual(['bug']);
+    await act(async () => byType('Tags').onChange(['bug', 'X']));
+    expect(applied()).toEqual(['bug', 'X']);
+    await press('card-done');
+    expect(writesMade(writes)).toEqual(['assignLabel']);
+    expect(writes.assignLabel).toHaveBeenCalledWith(id, 503);
+  });
+
+  test('removing the "Bug" pill removes that label, and "bug" can be picked beside "Bug"', async () => {
+    const { id, writes } = await setup({ labels: variants, labelIds: [501, 502] });
+    await act(async () => byType('Tags').onChange(['bug']));
+    await press('card-done');
+    expect(writesMade(writes)).toEqual(['unassignLabel']);
+    expect(writes.unassignLabel).toHaveBeenCalledWith(id, 501);
+    await act(async () => view.unmount());
+
+    const second = await setup({ labels: variants, labelIds: [501] });
+    expect(byType('Tags').options('')).toEqual(['bug', 'X']);
+    await act(async () => byType('Tags').onChange(['Bug', 'bug']));
+    await press('card-done');
+    expect(writesMade(second.writes)).toEqual(['assignLabel']);
+    expect(second.writes.assignLabel).toHaveBeenCalledWith(second.id, 502);
+  });
+});
+
+test('recently used labels come first, and Done records the labels newly applied', async () => {
+  const meta = new LocalMeta(new MemoryKeyValueStore());
+  await meta.noteTagsUsed(['a task tag']);
+  await meta.noteLabelsUsed(['Bug', 'Elsewhere']);
+  const labels = [...LABELS, { title: 'Docs', color: '00AA00' }];
+  const { controller } = await setup({ meta, labels });
+  const [review, , docs] = controller.getSnapshot().board.labels;
+  expect(byType('Tags').options('')).toEqual(['Bug', 'Docs', 'To review']);
+  await act(async () => byType('Tags').onChange(['Docs', 'To review']));
+  await press('card-done');
+  await act(async () => {});
+  expect(await meta.getRecentLabels()).toEqual(['To review', 'Docs', 'Elsewhere', 'Bug']);
+  expect(await meta.getRecentTags()).toEqual(['a task tag']);
+  expect([review.title, docs.title]).toEqual(['To review', 'Docs']);
 });

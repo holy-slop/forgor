@@ -96,3 +96,24 @@ test('a board opens a card in one details sheet; closing it sends the writes, th
   expect(refresh).toHaveBeenCalledTimes(1);
   expect(flush.mock.invocationCallOrder[0]).toBeLessThan(refresh.mock.invocationCallOrder[0]);
 });
+
+test('the card sheet closes when its board goes away', async () => {
+  const home = await demo();
+  const { deck } = home.services;
+  const [first] = await deck.listBoards();
+  await act(async () => home.setBoards([first]));
+  await act(async () => home.navigate('deck:' + first.id));
+  const board = one('Board').props;
+  await act(async () => board.onOpen(first.id, 101));
+  expect(one('CardSheet')).toBeDefined();
+  await act(async () => {
+    board.controller.deleteBoard();
+    await board.controller.flush();
+  });
+  expect(one('CardSheet')).toBeUndefined();
+  // Another board opens as usual: its screen is active, not left behind a sheet that is gone.
+  const next = await deck.createBoard({ title: 'Next', color: '007aff' });
+  await act(async () => home.setBoards([next]));
+  await act(async () => home.navigate('deck:' + next.id));
+  expect(one('Board').props.active).toBe(true);
+});

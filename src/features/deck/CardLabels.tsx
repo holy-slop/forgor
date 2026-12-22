@@ -13,16 +13,19 @@ import { labelColorOf, labelIdsOf, labelOptions, labelTitles } from './details';
 
 /**
  * The card's Labels section (spec 18): the shared tag combobox over the board's labels. Labels are
- * strings there, so ids and titles are mapped through `labels` (ruling R3). A new name goes to
+ * strings there, so ids and titles are mapped through `labels` (ruling R3; exact titles first, so
+ * labels that differ only in case keep their own ids). A new name goes to
  * `onCreate`, which opens the New Label page (`NewLabelSheet`): a Deck label needs a colour first.
  */
-export function CardLabels({ labels, cards, applied, accent, onChange, onCreate }: {
+export function CardLabels({ labels, cards, applied, recent, accent, onChange, onCreate }: {
   /** Every label the ids may refer to (the board's, plus any the card still shows). */
   labels: readonly DeckLabel[];
   /** The board's cards, to rank labels by use. */
   cards: readonly DeckCard[];
   /** The draft's label ids. */
   applied: readonly number[];
+  /** Recently used label titles, most recent first (`LocalMeta.getRecentLabels`). */
+  recent: readonly string[];
   accent: string;
   onChange(ids: number[]): void;
   onCreate(name: string): void;
@@ -33,8 +36,8 @@ export function CardLabels({ labels, cards, applied, accent, onChange, onCreate 
       <TagCombobox
         testID="card-labels"
         applied={titles}
-        onChange={(next) => onChange(labelIdsOf(labels, next))}
-        options={(typed) => labelOptions(labels, cards, titles, typed)}
+        onChange={(next) => onChange(labelIdsOf(labels, next, applied))}
+        options={(typed) => labelOptions(labels, cards, titles, typed, recent)}
         known={labels.map((l) => l.title)}
         color={(title) => labelColorOf(labels, title) ?? accent}
         placeholder="Add Label"

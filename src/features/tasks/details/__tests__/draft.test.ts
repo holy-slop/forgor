@@ -1,7 +1,7 @@
 import { parseTodo, updateTodoIcs } from '../../../../model';
 import type { Task, TaskMap } from '../../../../model';
 import { parseRule, ruleValue } from '../../../../model/recurrence';
-import { applyDraft, draftFromTask, isDraftDirty, normalizeTag, addTag, findTag, tagOptions, type TaskDraft } from '../draft';
+import { applyDraft, draftFromTask, isDraftDirty, normalizeTag, addTag, hasTag, findTag, tagOptions, type TaskDraft } from '../draft';
 
 const base = (over: Partial<Task> = {}): Task =>
   ({ uid: 'a', title: 'Pay rent', completed: false, tags: [], sortOrder: 1024, ...over });
@@ -106,6 +106,13 @@ describe('tags', () => {
     expect(addTag(['Home'], '#home')).toEqual(['Home']);
     expect(addTag(['Home'], ' ')).toEqual(['Home']);
     expect(addTag(['Home'], 'work')).toEqual(['Home', 'work']);
+  });
+  it('addTag keeps an existing spelling picked from a list unless it is there exactly', () => {
+    // Deck allows labels that differ only in case: both stay pickable.
+    expect(addTag(['Bug'], 'bug', true)).toEqual(['Bug', 'bug']);
+    expect(addTag(['Bug'], 'Bug', true)).toEqual(['Bug']);
+    expect(hasTag(['Bug'], ' bug ')).toBe(true);
+    expect(hasTag(['Bug'], 'Docs')).toBe(false);
   });
   const known = [
     { tag: 'home', count: 1 }, { tag: 'work', count: 5 }, { tag: 'homework', count: 2 },

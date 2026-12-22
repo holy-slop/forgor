@@ -6,9 +6,10 @@ import {
   textSelection,
 } from '@expo/ui/swift-ui/modifiers';
 import { Clipboard, useWindowDimensions } from 'react-native';
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { cardDraftOf, cardWrites, type CardDraft, type DeckBoardController, type DeckLabel } from '../../data/deck';
+import type { LocalMeta } from '../../data/local';
 import { DetailsSheetFrame } from '../../ui/details/DetailsSheetFrame';
 import { PickerRow } from '../../ui/details/PickerRow';
 import { useReturnKey } from '../../ui/returnKey';
@@ -19,7 +20,7 @@ import { displayColor, hasDoneColumn } from './board';
 import { Comments, useDiscussion } from './CardComments';
 import { CardDescriptionField } from './CardDescriptionField';
 import { CardLabels, NewLabelSheet } from './CardLabels';
-import { cardDueToPicker, pickerToCardDue } from './details';
+import { cardDueToPicker, labelTitles, pickerToCardDue } from './details';
 import { useDeckNotices } from './useDeckNotices';
 
 interface SheetProps {
@@ -27,6 +28,8 @@ interface SheetProps {
   cardId: number | null;
   /** The sheet has gone (after Done, Cancel, Archive or Delete). */
   onClose(): void;
+  /** Where recently used labels are kept (spec 18); without it the options rank by use only. */
+  meta?: LocalMeta;
 }
 
 /**
@@ -36,15 +39,29 @@ interface SheetProps {
  * first when there are changes). Comments post at once; Archive and Delete act at once after their
  * alert and close without applying the draft.
  */
-export function CardDetailsSheet({ controller, cardId, onClose }: SheetProps) {
+export function CardDetailsSheet({ controller, cardId, onClose, meta }: SheetProps) {
   return cardId === null ? null : (
-    <Presentation key={controller.boardId + ':' + cardId} controller={controller} id={cardId} onClose={onClose} />
+    <Presentation key={controller.boardId + ':' + cardId} controller={controller} id={cardId} onClose={onClose}
+      meta={meta} />
   );
+}
+
+/** The account's recently used labels, loaded once per `meta`; empty until (or if never) loaded. */
+function useRecentLabels(meta: LocalMeta | undefined): string[] {
+  const [recent, setRecent] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    meta?.getRecentLabels().then((titles) => { if (live) setRecent(titles); }, () => {});
+    return () => { live = false; };
+  }, [meta]);
+  return recent;
 }
 
 type Removal = 'Archive' | 'Delete';
 
-function Presentation({ controller, id, onClose }: { controller: DeckBoardController; id: number; onClose(): void }) {
+function Presentation({ controller, id, onClose, meta }: {
+  controller: DeckBoardController; id: number; onClose(): void; meta?: LocalMeta;
+}) {
   const { board, stacks } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const card = controller.card(id);
   const accent = displayColor(board.color);
@@ -61,6 +78,7 @@ function Presentation({ controller, id, onClose }: { controller: DeckBoardContro
   const [closed, setClosed] = useState(false);
   const { alert, notify } = useDeckNotices(controller);
   const discussion = useDiscussion(controller, id, notify);
+  const recentLabels = useRecentLabels(meta);
   const failed = controller.descriptionDraft(id);
   const pending = !!failed?.pending;
 
@@ -94,6 +112,8 @@ function Presentation({ controller, id, onClose }: { controller: DeckBoardContro
   });
   const writes = base && draft ? cardWrites(resolved(base), resolved(draft)) : [];
   const missing = !card || !draft || !base;
+  // Labels the draft may name: the board's, and any the card still shows.
+  const labels: DeckLabel[] = [...board.labels, ...(card?.labels ?? []).filter((l) => !board.labels.some((b) => b.id === l.id))];
 
   function close() {
     closing.current = true;
@@ -117,6 +137,9 @@ function Presentation({ controller, id, onClose }: { controller: DeckBoardContro
         case 'move': controller.moveCardToStackEnd(id, write.stackId); break;
       }
     }
+    // Recency, like tags: the labels newly applied in this edit.
+    const added = writes.flatMap((write) => write.kind === 'label' && write.on ? labelTitles(labels, [write.labelId]) : []);
+    if (added.length) meta?.noteLabelsUsed(added).catch(() => {});
     close();
   }
 
@@ -127,8 +150,6 @@ function Presentation({ controller, id, onClose }: { controller: DeckBoardContro
     close();
   }
 
-  // Labels the draft may name: the board's, and any the card still shows.
-  const labels: DeckLabel[] = [...board.labels, ...(card?.labels ?? []).filter((l) => !board.labels.some((b) => b.id === l.id))];
   const column = draft && stacks.find((s) => s.id === controller.resolveId(draft.stackId));
   const unsent = controller.commentDraft(id);
 
@@ -206,7 +227,7 @@ function Presentation({ controller, id, onClose }: { controller: DeckBoardContro
           <DueDatePicker value={cardDueToPicker(draft.duedate)} accent={accent}
             onChange={(due) => patch({ duedate: pickerToCardDue(due) })} />
           <CardLabels labels={labels} cards={stacks.flatMap((s) => s.cards)} accent={accent}
-            applied={draft.labelIds.map((labelId) => controller.resolveId(labelId))}
+            applied={draft.labelIds.map((labelId) => controller.resolveId(labelId))} recent={recentLabels}
             onChange={(labelIds) => patch({ labelIds })}
             onCreate={setNewLabel} />
           <Section>

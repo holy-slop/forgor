@@ -39,6 +39,8 @@ export interface BoardPrefs {
 }
 
 const RECENT_TAGS = 'recentTags';
+/** Deck labels get their own list: they are board objects, and titles that differ in case are different labels. */
+const RECENT_LABELS = 'recentLabels';
 const MAX_RECENT_TAGS = 10;
 const tagKey = (tag: string) => tag.trim().toLowerCase();
 
@@ -88,6 +90,22 @@ export class LocalMeta {
     }
     recent = recent.slice(0, MAX_RECENT_TAGS);
     await this.write(RECENT_TAGS, recent);
+    return recent;
+  }
+
+  getRecentLabels() { return this.read<string[]>(RECENT_LABELS, []); }
+
+  /**
+   * Like `noteTagsUsed`, for Deck label titles: unique by exact title (Deck allows labels that
+   * differ only in case). Returns the stored list.
+   */
+  async noteLabelsUsed(titles: readonly string[]) {
+    let recent = await this.getRecentLabels();
+    for (const title of titles) {
+      if (title.trim()) recent = [title, ...recent.filter(t => t !== title)];
+    }
+    recent = recent.slice(0, MAX_RECENT_TAGS);
+    await this.write(RECENT_LABELS, recent);
     return recent;
   }
 

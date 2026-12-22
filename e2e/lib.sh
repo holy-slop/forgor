@@ -49,7 +49,7 @@ ensure_home() {
     if [[ -n "${E2E_OPEN_URL:-}" ]]; then ad open "$APP_ID" --platform ios --no-snapshot
     else ad open "$APP_ID" --platform ios --relaunch --no-snapshot; fi
   fi
-  ad wait 'id="try-demo" || id="home-menu" || id="home-edit-done" || label="Lists" || id="details-discard" || id="details-cancel" || id="editor-cancel" || label="Close"' 60000 > /dev/null || fail "app did not show login or Home"
+  ad wait 'id="try-demo" || id="home-menu" || id="home-edit-done" || label="Lists" || id="details-discard" || id="details-cancel" || id="card-discard" || id="card-cancel" || id="editor-cancel" || label="Close"' 60000 > /dev/null || fail "app did not show login or Home"
   if ad is visible 'id="try-demo"' > /dev/null 2>&1; then tap_until 'id="try-demo"' 'id="home-menu"'; fi
   for _ in 1 2 3 4 5 6; do
     ad press 'label="Dismiss"' > /dev/null 2>&1 || true # a dev-only LogBox error screen, if any
