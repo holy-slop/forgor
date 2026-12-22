@@ -1,10 +1,10 @@
-import { act } from 'react';
+import { act, Fragment, useLayoutEffect, useSyncExternalStore } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { DeckBoardController } from '../../../data/deck';
 import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import type { EditableTitleProps } from '../../tasks/EditableTitle';
-import { CardEntry } from '../CardEntry';
+import { rowKey, useCardEntry, type CardEntry } from '../CardEntry';
 
 const mockFields = new Map<string, EditableTitleProps>();
 jest.mock('../../tasks/EditableTitle', () => ({
@@ -27,6 +27,22 @@ jest.mock('@expo/ui/swift-ui', () => new Proxy({
   },
 }, { get: (obj, key) => Reflect.get(obj, key) ?? key }));
 
+const holder: { entry?: CardEntry } = {};
+
+/** The board's use of the entry, for one column: its editor rows (cards render nothing here). */
+function Column({ controller, stackId }: { controller: DeckBoardController; stackId: number }) {
+  const { stacks } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const entry = useCardEntry(controller, { accent: 'blue' });
+  useLayoutEffect(() => { holder.entry = entry; });
+  const stack = stacks.find(s => s.id === stackId)!;
+  return entry.rows(stack).map(row => 'id' in row ? null : <Fragment key={rowKey(row)}>{entry.editor(row, stack)}</Fragment>);
+}
+
+async function open(root: ReturnType<typeof createRoot>, controller: DeckBoardController, stackId: number) {
+  await act(async () => root.render(<Column controller={controller} stackId={stackId} />));
+  await act(async () => holder.entry!.start(stackId));
+}
+
 test.each(['move', 'delete', 'late blur', 'newer blur', 'early blur', 'delete with blur'])('Backspace edit across refresh and %s', async action => {
   const api = createDemoDeckStore();
   const [board] = await api.listBoards();
@@ -37,12 +53,7 @@ test.each(['move', 'delete', 'late blur', 'newer blur', 'early blur', 'delete wi
   const card = stack.cards[stack.cards.length - 1];
   mockFields.clear();
   let root = createRoot();
-  const close = jest.fn();
-  const render = () => act(async () => {
-    root.render(<CardEntry controller={local} stackId={stack.id} stack={local.getSnapshot().stacks[0]}
-      accent="blue" close={close} renderCard={() => <></>} />);
-  });
-  await render();
+  await open(root, local, stack.id);
   const blank = mockFields.get('deck-0')!;
   await act(async () => blank.onBackspaceEmpty(blank.uid));
   const field = mockFields.get('deck-1')!;
@@ -53,8 +64,9 @@ test.each(['move', 'delete', 'late blur', 'newer blur', 'early blur', 'delete wi
   await remote.flush();
   await local.refresh();
   if (action === 'early blur') field.onBlurTitle(field.uid, '');
-  await render();
-  expect(close).toHaveBeenCalledTimes(1);
+  await act(async () => {});
+  // The card left the column: the entry ended.
+  expect(holder.entry!.active).toBeUndefined();
   await act(async () => root.unmount());
   const late = action.endsWith('blur') && action !== 'early blur';
   const expected = late ? 'Final' : 'Edited';
@@ -67,7 +79,7 @@ test.each(['move', 'delete', 'late blur', 'newer blur', 'early blur', 'delete wi
     local.clearNotice();
     mockFields.clear();
     root = createRoot();
-    await render();
+    await open(root, local, stack.id);
     const recovered = mockFields.get('deck-0')!;
     expect(recovered.initialTitle).toBe(expected);
     recovered.onBlurTitle(recovered.uid, recovered.initialTitle);
@@ -94,10 +106,7 @@ test.each([false, true])('the draft row has the card row metrics (done column: %
   await controller.refresh();
   const stack = controller.getSnapshot().stacks[0];
   const root = createRoot();
-  await act(async () => {
-    root.render(<CardEntry controller={controller} stackId={stack.id} stack={stack} accent="blue" close={jest.fn()}
-      renderCard={() => <></>} />);
-  });
+  await open(root, controller, stack.id);
   // The same row as CardRow, so the title does not move when the draft becomes a card.
   const row = root.container.queryAll(i => i.type === 'HStack')[0];
   expect(row.props.alignment).toBe('firstTextBaseline');

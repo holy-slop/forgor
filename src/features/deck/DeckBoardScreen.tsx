@@ -20,7 +20,8 @@ import {
   boardSelection, displayColor, filterCards, hasDoneColumn, loadSelection, pageDots, refreshBoard, rememberSelection,
 } from './board';
 import { BoardSheet, panelTitle, type Panel } from './BoardSheet';
-import { Cards, Column, type Actions, type Entry } from './Cards';
+import { useCardEntry } from './CardEntry';
+import { Cards, Column, type Actions } from './Cards';
 import { useCardRemoval } from './useCardRemoval';
 
 interface BoardProps {
@@ -101,9 +102,6 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   const accent = displayColor(board.color);
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
   const [prefs, setPrefs] = useState<BoardPrefs>();
-  const [entry, setEntry] = useState<Entry>();
-  // Draft rows an entry has added or removed (net, never reset): part of the Lists' animated row count.
-  const [rowOffset, setRowOffset] = useState(0);
   const [panel, setPanel] = useState<Panel | null>(null);
   // Search this board: undefined while the bottom search field is closed. Bumping the key
   // refocuses an open field (as on the list screen).
@@ -111,11 +109,17 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   const [searchKey, setSearchKey] = useState(0);
   const { alert, notify } = useDeckNotices(controller);
   const removal = useCardRemoval(controller);
+  // A title tapped during a search: the search field keeps the keyboard until the title's field has
+  // it, then the search closes (the rows it narrowed would misplace a new card).
+  const entry = useCardEntry(controller, {
+    accent, onActiveFocus: () => setSearch(undefined), onInfo: id => onOpen(controller.boardId, id),
+  });
   const view = prefs?.view ?? 'list';
   const selected = boardSelection(prefs?.currentStackId, stacks.map(s => s.id), id => controller.resolveId(id));
   const current = stacks.find(s => s.id === selected);
   const target = view === 'list' ? stacks[0] : current;
-  const editing = entry === undefined ? undefined : stacks.find(s => s.id === controller.resolveId(entry.stack));
+  const entryStack = entry.active?.stack;
+  const editing = entryStack === undefined ? undefined : stacks.find(s => s.id === controller.resolveId(entryStack));
   const doneColumn = hasDoneColumn(stacks);
   const filtering = !!search?.trim();
   const shown = useMemo(() => filtering && search
@@ -124,7 +128,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   const cardCount = shown.reduce((sum, stack) => sum + stack.cards.length, 0);
 
   // Keep the editing section mounted if a temporary column resolves during input.
-  const stackKey = (stack: DeckStack) => editing?.id === stack.id ? entry?.stack : stack.id;
+  const stackKey = (stack: DeckStack) => editing?.id === stack.id ? entryStack : stack.id;
 
   const refresh = useCallback(() => refreshBoard(controller, notify), [controller, notify]);
 
@@ -148,7 +152,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   }, [controller, loadedOnce, meta, prefs, selected, view, notify]);
 
   function show(next: Panel | null) {
-    setEntry(undefined);
+    entry.close();
     // Anchor an implicit first page by ID before its position can change.
     if (next?.kind === 'Reorder Columns' && selected !== undefined) {
       setPrefs({ view, currentStackId: selected });
@@ -156,38 +160,33 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
     setPanel(next);
   }
   function select(id: number) {
-    setEntry(undefined);
+    entry.close();
     setPrefs(prev => ({ view: prev?.view ?? 'list', currentStackId: id }));
   }
   function openSearch() {
     // The search field takes the keyboard; an open card entry ends (and keeps its draft) first.
-    setEntry(undefined);
+    entry.close();
     if (search === undefined) setSearch('');
     else setSearchKey(key => key + 1);
   }
-  const closeEntry = useCallback(() => setEntry(undefined), []);
   const ask = removal.ask;
+  const { edit, close } = entry;
   const actions = useMemo<Actions>(() => ({
     controller, accent, refresh, doneColumn,
     open(id) {
-      setEntry(undefined);
+      close();
       onOpen(controller.boardId, id);
     },
     move(card) {
-      setEntry(undefined);
+      close();
       setPanel({ kind: 'Move to', card });
     },
-    edit(card) {
-      // A search narrows the rows an entry would insert among: editing ends it (as + is hidden then).
-      setSearch(undefined);
-      setEntry({ stack: card.stackId, card: card.id });
-    },
+    edit,
     remove(id, action) {
-      setEntry(undefined);
+      close();
       ask(id, action);
     },
-    entryRows: delta => setRowOffset(offset => offset + delta),
-  }), [controller, accent, refresh, onOpen, doneColumn, ask]);
+  }), [controller, accent, refresh, onOpen, doneColumn, ask, edit, close]);
 
   // Until Task 17's Board Settings sheet, the empty board's button opens Add Column directly.
   const addColumn = (
@@ -220,14 +219,13 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
                 action={{ label: 'Retry', testID: 'retry-board', onPress: refresh }} color={accent} />
             )
           ) : view === 'list' ? (
-            <List modifiers={[...listModifiers, animation(Animation.easeOut({ duration: 0.2 }), cardCount + rowOffset)]}>
+            <List modifiers={[...listModifiers, animation(Animation.easeOut({ duration: 0.2 }), cardCount + entry.draftRows())]}>
               <ListHeading title={board.title} color={accent} onGeometry={onHeadingGeometry} />
               {!stacks.length ? addColumn : null}
               {shown.map(stack => filtering && !stack.cards.length ? null : (
                 <Fragment key={stackKey(stack)}>
                   <Header stack={stack} accent={accent} />
-                  <Cards stack={stack} actions={actions} entry={editing?.id === stack.id ? entry : undefined}
-                    close={closeEntry} filtering={filtering} />
+                  <Cards stack={stack} actions={actions} entry={entry} filtering={filtering} />
                 </Fragment>
               ))}
               {filtering && !cardCount ? (
@@ -248,8 +246,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
                 modifiers={[tabViewStyle({ type: 'page', indexDisplayMode: 'never' }), frame({ maxHeight: Infinity })]}>
                 {shown.map(stack => (
                   <TabView.Tab key={stackKey(stack)} value={String(stack.id)} label={stack.title}>
-                    <Column stack={stack} actions={actions} entry={editing?.id === stack.id ? entry : undefined}
-                      close={closeEntry} filtering={filtering} inset={inset} rowOffset={rowOffset} />
+                    <Column stack={stack} actions={actions} entry={entry} filtering={filtering} inset={inset} />
                   </TabView.Tab>
                 ))}
               </TabView>
@@ -269,7 +266,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
         ) : null}
         {showBubble && target ? (
           <AddBubble testID="add-card" label={'New card in ' + target.title} color={accent}
-            onPress={() => setEntry({ stack: target.id })} />
+            onPress={() => entry.start(target.id)} />
         ) : null}
         <BoardSheet panel={panel} show={show} actions={actions} select={select} alert={active ? alert : null} />
         {active && !panel ? alert : null}
@@ -278,7 +275,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
       <Toolbar.Content>
         <ToolbarItem placement="principal">
           <Picker testID="view-switch" selection={view} onSelectionChange={(next: BoardPrefs['view']) => {
-            setEntry(undefined);
+            entry.close();
             setPrefs({ view: next, currentStackId: selected });
           }} modifiers={[pickerStyle('segmented'), frame({ width: 178 }), accessibilityLabel('Board view')]}>
             <Text modifiers={[tag('list')]}>List</Text>

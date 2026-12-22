@@ -11,7 +11,7 @@ import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme
 import { CompletionCircle } from '../tasks/TaskRowControls';
 import { formatDue } from '../tasks/TaskRowDetails';
 import { dropIndex } from './board';
-import { CardEntry } from './CardEntry';
+import { rowKey, type CardEntry } from './CardEntry';
 import { CardLines } from './CardLines';
 import { shortPreview } from './preview';
 import type { Removal } from './useCardRemoval';
@@ -25,8 +25,6 @@ export interface Actions {
   edit: (card: DeckCard) => void;
   /** Archive or Delete (swipe, or the Columns ••• menu), after an alert. */
   remove: (id: number, action: Removal) => void;
-  /** An open card entry's draft rows changed by `delta`; the List animates with its row count. */
-  entryRows?: (delta: number) => void;
   refresh: () => Promise<void>;
   accent: string;
   /**
@@ -45,8 +43,6 @@ interface RowProps {
   card: DeckCard;
   actions: Actions;
   columns: boolean;
-  /** Inside an open card entry: hand the keyboard to this card (instead of `actions.edit`). */
-  onEdit?: () => void;
 }
 
 /**
@@ -56,7 +52,7 @@ interface RowProps {
  * - List view: swipe left for Delete and Archive, right for Mark Done and Move to;
  * - Columns view: the same commands in the row's ••• menu (a horizontal swipe pages columns).
  */
-const CardRow = memo(function CardRow({ card, actions, columns, onEdit }: RowProps) {
+const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
   const { controller, accent, doneColumn } = actions;
   const { id, title, labels, commentsCount } = card;
   const done = !!card.done;
@@ -80,7 +76,7 @@ const CardRow = memo(function CardRow({ card, actions, columns, onEdit }: RowPro
   const row = (
     <HStack alignment="firstTextBaseline" spacing={12} modifiers={[...(columns ? rowChrome(10) : []), padding({ vertical: 2 })]}>
       {doneColumn ? null : <CompletionCircle uid={`card-${id}`} title={title} completed={done} color={accent} onToggle={toggle} />}
-      <Button testID={`card-title-${id}`} onPress={onEdit ?? (() => actions.edit(card))}
+      <Button testID={`card-title-${id}`} onPress={() => actions.edit(card)}
         modifiers={[buttonStyle('plain'), accessibilityLabel(spoken)]}>
         <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), rowHitShape()]}>
           <Text modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), foregroundStyle(done ? SECONDARY : 'primary')]}>
@@ -107,50 +103,50 @@ const CardRow = memo(function CardRow({ card, actions, columns, onEdit }: RowPro
   );
 });
 
-/** An open card entry: a new card at the end of `stack`, or the title of `card` edited in place. */
-export interface Entry { stack: number; card?: number }
-
 interface StackProps {
   stack: DeckStack;
   actions: Actions;
-  entry?: Entry;
-  close: () => void;
+  /** The board's card entry: its editors are rows of this column's list. */
+  entry: CardEntry;
   /** Board search is narrowing the cards: no reordering (a drop would land among hidden cards). */
   filtering?: boolean;
 }
 
-export const Cards = memo(function Cards({ stack, actions, entry, close, filtering = false, columns = false }:
+/**
+ * A column's rows. Always this one `List.ForEach` (with the task list's recycling), whether or not
+ * a title is being edited: an editor replaces its card's row under the same key, or sits between
+ * rows for a new card, so starting or ending an edit never remounts the column's rows.
+ */
+export const Cards = memo(function Cards({ stack, actions, entry, filtering = false, columns = false }:
   StackProps & { columns?: boolean }) {
-  if (entry !== undefined) return (
-    // Keyed by the card a tap started on: a new start is a new entry (the old one saves on unmount).
-    <CardEntry key={String(entry.card)} controller={actions.controller} stackId={entry.stack} card={entry.card} stack={stack}
-      accent={actions.accent} close={close} onInfo={actions.open} onRows={actions.entryRows}
-      renderCard={(card, edit) => <CardRow card={card} columns={columns} actions={actions} onEdit={edit} />} />
-  );
-  if (!stack.cards.length) {
-    return <Text modifiers={[...rowChrome(10), secondaryText]}>{filtering ? 'No matching cards' : 'No cards'}</Text>;
-  }
+  const rows = entry.rows(stack);
+  // No reordering while editing: the indices would count editor rows.
+  const reorder = !filtering && !entry.active && rows === stack.cards;
   return (
-    <List.ForEach data={stack.cards} keyExtractor={card => String(card.id)} estimatedItemSize={70}
-      onMove={filtering ? undefined : ([from], gap) => {
-        const to = dropIndex(from, gap);
-        if (to !== undefined) actions.controller.moveCard(stack.cards[from].id, stack.id, to);
-      }}>
-      {({ item }) => <CardRow card={item} columns={columns} actions={actions} />}
-    </List.ForEach>
+    <>
+      {rows.length ? null : (
+        <Text modifiers={[...rowChrome(10), secondaryText]}>{filtering ? 'No matching cards' : 'No cards'}</Text>
+      )}
+        <List.ForEach data={rows} keyExtractor={rowKey} estimatedItemSize={70}
+        onMove={reorder ? ([from], gap) => {
+          const to = dropIndex(from, gap);
+          if (to !== undefined) actions.controller.moveCard(stack.cards[from].id, stack.id, to);
+        } : undefined}>
+        {({ item }) => 'id' in item ? <CardRow card={item} columns={columns} actions={actions} /> : entry.editor(item, stack)}
+      </List.ForEach>
+    </>
   );
 });
 
 /**
- * One Columns-view page: the column's cards as a list, ending with room for the + bubble.
- * `rowOffset` counts an open entry's draft rows, so a removed draft leaves promptly (as on a list).
+ * One Columns-view page: the column's cards as a list, ending with room for the + bubble. The
+ * animated row count includes new-card rows, so a removed one leaves promptly (as on a task list).
  */
-export const Column = memo(function Column({ inset, rowOffset = 0, ...props }:
-  StackProps & { inset: ReactNode; rowOffset?: number }) {
+export const Column = memo(function Column({ inset, ...props }: StackProps & { inset: ReactNode }) {
   return (
     <List modifiers={[
       listStyle('plain'), refreshable(props.actions.refresh),
-      animation(Animation.easeOut({ duration: 0.2 }), props.stack.cards.length + rowOffset),
+      animation(Animation.easeOut({ duration: 0.2 }), props.stack.cards.length + props.entry.draftRows(props.stack.id)),
     ]}>
       <Cards {...props} columns />
       {inset}

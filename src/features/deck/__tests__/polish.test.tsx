@@ -8,12 +8,13 @@ import { BoardSheet, panelTitle, type Panel } from '../BoardSheet';
 import { useDeckNotices } from '../useDeckNotices';
 import { NEXT_NOTICE_DELAY_MS } from '../../../ui/components/NoticeAlert';
 import { Cards } from '../Cards';
+import type { CardEntry } from '../CardEntry';
 import { CardDetailsSheet } from '../CardDetailsSheet';
 import { NewLabelSheet } from '../CardLabels';
 import { shortPreview } from '../preview';
 
-jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle' }));
-jest.mock('../CardEntry', () => ({ CardEntry: 'CardEntry' }));
+jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle', InfoButton: 'InfoButton' }));
+jest.mock('../../tasks/EditableTitle', () => ({ EditableTitle: 'EditableTitle' }));
 jest.mock('../CardDescriptionField', () => ({ CardDescriptionField: 'CardDescriptionField' }));
 let mockFontScale = 1;
 jest.mock('react-native', () => ({
@@ -42,6 +43,11 @@ jest.mock('@expo/ui/swift-ui', () => new Proxy({
   useNativeState: (value: string) => ({ value }),
 }, { get: (obj, key) => Reflect.get(obj, key) ?? key }));
 
+/** No card entry open: a column shows just its cards. */
+const idleEntry = {
+  active: undefined, rows: (stack: { cards: never[] }) => stack.cards, draftRows: () => 0,
+} as unknown as CardEntry;
+
 async function setup() {
   const api = createDemoDeckStore();
   const controller = new DeckBoardController(api, (await api.listBoards())[0]);
@@ -63,7 +69,7 @@ test.each([true, false])('board preview and spoken count with columns=%s', async
   for (const commentsCount of [1, 2]) {
     const card = { ...stack.cards[0], description: '**Summary**', commentsCount, duedate: null };
     await act(async () => root.render(<Cards actions={actions} stack={{ ...stack, cards: [card] }}
-      columns={columns} close={jest.fn()} />));
+      columns={columns} entry={idleEntry} />));
     const find = (key: string, value: string) => root.container.queryAll(i => i.props[key] === value)[0].props;
     // The description sits where a task's notes go, in the same footnote size.
     expect(find('children', 'Summary').modifiers).toContainEqual({ font: { textStyle: 'footnote' } });
@@ -475,7 +481,7 @@ test('no page dots while a card entry is open in Columns view', async () => {
     && (i.props.modifiers ?? []).some((m: { accessibilityLabel?: string }) => /^Page \d/.test(m.accessibilityLabel ?? '')));
   expect(dots()).toHaveLength(1);
   await act(async () => find('add-card').onPress());
-  expect(root.container.queryAll(i => i.type === 'CardEntry')).toHaveLength(1);
+  expect(root.container.queryAll(i => i.type === 'EditableTitle')).toHaveLength(1);
   // The keyboard would lift the overlay over the row being typed.
   expect(dots()).toHaveLength(0);
 });

@@ -10,6 +10,7 @@ import { DeckBoardScreen } from '../DeckBoardScreen';
 /** Task 16b: card rows behave like task rows (edit the title in place, (i) for details, swipes). */
 
 const mockFields = new Map<string, EditableTitleProps>();
+const mockForEachMounts = { count: 0 };
 jest.mock('../../tasks/EditableTitle', () => ({
   EditableTitle: (props: EditableTitleProps) => {
     mockFields.set(props.uid, props);
@@ -33,9 +34,14 @@ jest.mock('@expo/ui/swift-ui', () => new Proxy({
     isPresented ? jest.requireActual('react').createElement('Alert', { title }, children) : null,
     { Trigger: 'Trigger', Actions: 'Actions', Message: 'Message' }),
   List: Object.assign((props: object) => jest.requireActual('react').createElement('List', props), {
-    ForEach: ({ data, children, keyExtractor }: any) => data.map((item: unknown, index: number) =>
-      jest.requireActual('react').createElement(jest.requireActual('react').Fragment, { key: keyExtractor(item) },
-        children({ item, index }))),
+    // A host element carrying the row keys and `recycling`; `mockForEachMounts` counts remounts.
+    ForEach: function ForEach({ data, children, keyExtractor, recycling }: any) {
+      const React = jest.requireActual('react');
+      React.useEffect(() => { mockForEachMounts.count++; }, []);
+      return React.createElement('ForEach', { recycling, rowKeys: data.map(keyExtractor) },
+        data.map((item: unknown, index: number) =>
+          React.createElement(React.Fragment, { key: keyExtractor(item) }, children({ item, index }))));
+    },
   }),
   TabView: Object.assign((props: object) => jest.requireActual('react').createElement('TabView', props), { Tab: 'Tab' }),
   Toolbar: Object.assign(({ children }: React.PropsWithChildren) => children, { Content: 'Content' }),
@@ -235,4 +241,100 @@ test('tapping another card of the column while editing hands the keyboard to it'
   expect(editors()).toHaveLength(2);
   await act(async () => second.onFocusTitle(second.uid));
   expect(editors().map(e => e.uid)).toEqual([second.uid]);
+});
+
+// Fix round 1: one row list per column, editors keyed like their card, hand-offs across columns.
+
+/** The first column's row list (the one holding card 101 or its editor). */
+const firstList = (root: Root) => root.container.queryAll(i => i.type === 'ForEach')[0];
+
+test.each(['list', 'columns'] as const)('a column keeps one row list while a title is edited (%s view)', async view => {
+  const { root, press, editors, find } = await renderBoard(view);
+  const before = { mounts: mockForEachMounts.count, recycling: firstList(root).props.recycling };
+  expect(firstList(root).props.rowKeys).toContain('101');
+  await press('card-title-101');
+  expect(editors()).toHaveLength(1);
+  // The edited card's row keeps its key: the row stays, only its content becomes the editor.
+  expect(firstList(root).props.rowKeys).toContain('101');
+  expect(firstList(root).props.recycling).toBe(before.recycling);
+  await act(async () => find('finish-card').onPress());
+  expect(editors()).toHaveLength(0);
+  expect(firstList(root).props.rowKeys).toContain('101');
+  expect(firstList(root).props.recycling).toBe(before.recycling);
+  expect(mockForEachMounts.count).toBe(before.mounts);
+});
+
+test('a new card entry uses the same row list as the column', async () => {
+  const { root, find, editors } = await renderBoard();
+  const mounts = mockForEachMounts.count;
+  await act(async () => find('add-card').onPress());
+  expect(editors()).toHaveLength(1);
+  await act(async () => find('finish-card').onPress());
+  expect(editors()).toHaveLength(0);
+  expect(mockForEachMounts.count).toBe(mounts);
+  expect(firstList(root).props.rowKeys).toContain('101');
+});
+
+test('a tap on a title in another column keeps the old field mounted until the new one has focus', async () => {
+  const { controller, press, editors, updates } = await renderBoard();
+  const [todo, doing] = controller.getSnapshot().stacks;
+  await press('card-title-101');
+  const first = editors()[0];
+  await act(async () => first.onFocusTitle(first.uid));
+  first.drafts.set(first.uid, 'Renamed');
+  await press('card-title-' + doing.cards[0].id);
+  expect(updates).toHaveBeenCalledWith(101, { title: 'Renamed' });
+  const second = editors().find(e => e.uid !== first.uid)!;
+  expect(second.initialTitle).toBe(doing.cards[0].title);
+  // Both fields are mounted: the old one keeps the keyboard until the new one reports focus.
+  expect(editors().map(e => e.uid)).toEqual([first.uid, second.uid]);
+  await act(async () => second.onFocusTitle(second.uid));
+  expect(editors().map(e => e.uid)).toEqual([second.uid]);
+  expect(controller.cardsOf(todo.id)[0].title).toBe('Renamed');
+});
+
+test('the retiring field gives way after 800 ms if focus never arrives', async () => {
+  const { controller, press, editors } = await renderBoard();
+  // Fake timers only once the board has loaded (loading waits on real timers).
+  jest.useFakeTimers();
+  try {
+    const [, doing] = controller.getSnapshot().stacks;
+    await press('card-title-101');
+    await press('card-title-' + doing.cards[0].id);
+    expect(editors()).toHaveLength(2);
+    await act(async () => { jest.advanceTimersByTime(800); });
+    expect(editors()).toHaveLength(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('a title tap during a board search keeps a focused field at every step', async () => {
+  const { find, press, editors } = await renderBoard();
+  await act(async () => find('board-search').onPress());
+  await act(async () => find('list-search-field').onTextChange('TAX'));
+  // The search field has the keyboard; the tapped title's field mounts beside it.
+  await press('card-title-105');
+  expect(find('list-search-field')).toBeDefined();
+  const field = editors()[0];
+  expect(field).toBeDefined();
+  // Only once the title's field reports focus does the search close.
+  await act(async () => field.onFocusTitle(field.uid));
+  expect(find('list-search-field')).toBeUndefined();
+  expect(editors().map(e => e.uid)).toEqual([field.uid]);
+});
+
+test('two quick taps keep the focused field until the last tapped one has focus', async () => {
+  const { press, editors } = await renderBoard();
+  await press('card-title-101');
+  const focused = editors()[0];
+  await act(async () => focused.onFocusTitle(focused.uid));
+  await press('card-title-102');
+  const skipped = editors().find(e => e.uid !== focused.uid)!;
+  // A second tap before 102's field reported focus: 101's field still has the keyboard.
+  await press('card-title-103');
+  const last = editors().find(e => e.uid !== focused.uid && e.uid !== skipped.uid)!;
+  expect(editors().map(e => e.uid)).toEqual([focused.uid, last.uid]);
+  await act(async () => last.onFocusTitle(last.uid));
+  expect(editors().map(e => e.uid)).toEqual([last.uid]);
 });

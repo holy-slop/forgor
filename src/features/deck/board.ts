@@ -109,8 +109,9 @@ export function entryStillVisible(controller: DeckBoardController, stackId: numb
   return field.card === undefined || controller.card(field.card)?.stackId === controller.resolveId(stackId);
 }
 
-export function entryRows(controller: DeckBoardController, cards: DeckCard[], retiring: Field | undefined, field: Field) {
-  const rows: (DeckCard | Field)[] = [...cards];
+export function entryRows<F extends Field>(controller: DeckBoardController, cards: DeckCard[], retiring: F | undefined,
+  field: F | undefined) {
+  const rows: (DeckCard | F)[] = [...cards];
   for (const editor of [retiring, field]) {
     if (!editor) continue;
     if (editor.card === undefined) rows.splice(editor.index, 0, editor);
