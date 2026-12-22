@@ -621,6 +621,35 @@ test('Scheduled Backspace reopens a moved reminder in its current section', asyn
   expect(dayHeaders()).toEqual(['Today']);
 });
 
+test.each([false, true])('the tag view is a list view: its card circle follows rowLeading (done column: %s)', async doneColumn => {
+  const deck = createDemoDeckStore();
+  if (doneColumn) {
+    const list = deck.listStacks.bind(deck);
+    jest.spyOn(deck, 'listStacks').mockImplementation(async (id) =>
+      (await list(id)).map((s) => s.title === 'Done' ? { ...s, isDoneColumn: true } : s));
+  }
+  const { tagScreen, controllerFor } = await setup(false, undefined, false, deck);
+  const controller = controllerFor({ id: 1 } as DeckBoard);
+  const settle = () => act(async () => {
+    await controller.flush();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await tagScreen('later');
+  await settle();
+  // T-shirts (102, To do) carries "Later": the circle shows on every board.
+  expect(find('check-card-102')).toBeDefined();
+  await press('check-card-102');
+  await settle();
+  // Done column: the card moves there (Deck marks it done; the demo server only reports the column
+  // as one through the spy, so its answer keeps the flag clear). Otherwise only the done flag.
+  expect(controller.card(102)).toMatchObject(doneColumn ? { stackId: 23 } : { stackId: 21, done: expect.any(String) });
+  expect(find('check-card-102')).toBeDefined();
+  await press('check-card-102');
+  await settle();
+  // Unchecking: back to the column before the done column, or the flag cleared in place.
+  expect(controller.card(102)).toMatchObject({ stackId: doneColumn ? 22 : 21, done: null });
+});
+
 test('the tag view lists cards carrying a label of that name and opens them in the card sheet', async () => {
   const { tagScreen, open, controllerFor } = await setup();
   await tagScreen('later');

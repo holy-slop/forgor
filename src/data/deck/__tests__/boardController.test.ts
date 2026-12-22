@@ -397,6 +397,81 @@ it.each(['into', 'out of'])('accepts completion when moving %s a done column', a
   expect(ctl.getSnapshot().notice).toBeUndefined();
 });
 
+describe('moves and the done column (Task 16c fix round 0)', () => {
+  const SERVER_NOW = new Date('2026-12-15T12:05:00Z');
+
+  it('a move into the done column sets done at once; the server value wins', async () => {
+    const { ctl, server, boardId, a } = await setup(NOW, SERVER_NOW);
+    const done = server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
+    await ctl.refresh();
+    server.hold({ method: 'PUT' });
+    ctl.moveCardToStackEnd(a, done);
+    expect(ctl.card(a)).toMatchObject({ stackId: done, done: NOW.toISOString() });
+    server.release();
+    await ctl.flush();
+    expect(ctl.card(a)).toMatchObject({ stackId: done, done: SERVER_NOW.toISOString() });
+  });
+
+  it('a move out of the done column clears done at once', async () => {
+    const { ctl, server, boardId, todo } = await setup(NOW, SERVER_NOW);
+    const done = server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
+    const id = server.addCard(done, { title: 'finished', order: 0, done: NOW.toISOString() });
+    await ctl.refresh();
+    server.hold({ method: 'PUT' });
+    ctl.moveCardToStackEnd(id, todo);
+    expect(ctl.card(id)).toMatchObject({ stackId: todo, done: null });
+    server.release();
+    await ctl.flush();
+    expect(ctl.card(id)).toMatchObject({ stackId: todo, done: null });
+    expect(server.card(id)?.done).toBeNull();
+  });
+
+  it('a card already done keeps its time when moved into the done column (like setDone)', async () => {
+    const { ctl, server, boardId, todo } = await setup();
+    const done = server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
+    const earlier = '2026-12-01T08:00:00.000Z';
+    const id = server.addCard(todo, { title: 'early', order: 3, done: earlier });
+    await ctl.refresh();
+    server.hold({ method: 'PUT' });
+    ctl.moveCard(id, done, 0);
+    expect(ctl.card(id)?.done).toBe(earlier);
+    server.release();
+    await ctl.flush();
+  });
+
+  it('moves between other columns, and within the done column, leave done alone', async () => {
+    const { ctl, server, boardId, todo, doing } = await setup();
+    const done = server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
+    const flagged = server.addCard(todo, { title: 'flagged', order: 3, done: NOW.toISOString() });
+    const open = server.addCard(done, { title: 'open', order: 0 });
+    server.addCard(done, { title: 'other', order: 1, done: NOW.toISOString() });
+    await ctl.refresh();
+    server.hold({ method: 'PUT' });
+    ctl.moveCardToStackEnd(flagged, doing);
+    ctl.moveCardToStackEnd(open, done);
+    expect(ctl.card(flagged)).toMatchObject({ stackId: doing, done: NOW.toISOString() });
+    expect(ctl.card(open)).toMatchObject({ stackId: done, done: null });
+    server.release();
+    await ctl.flush();
+  });
+
+  it('a failed move rolls back the column and done', async () => {
+    const { ctl, server, boardId, todo, a } = await setup();
+    const done = server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
+    const id = server.addCard(done, { title: 'finished', order: 0, done: NOW.toISOString() });
+    await ctl.refresh();
+    server.failNext(500, { method: 'PUT' });
+    server.failNext(500, { method: 'PUT' });
+    ctl.moveCardToStackEnd(a, done);
+    ctl.moveCardToStackEnd(id, todo);
+    expect(ctl.card(a)).toMatchObject({ stackId: done, done: NOW.toISOString() });
+    expect(ctl.card(id)).toMatchObject({ stackId: todo, done: null });
+    await ctl.flush();
+    expect(ctl.card(a)).toMatchObject({ stackId: todo, done: null });
+    expect(ctl.card(id)).toMatchObject({ stackId: done, done: NOW.toISOString() });
+  });
+});
+
 it('still warns about remote completion on another card renumbered by a move', async () => {
   const { ctl, server, boardId, todo, b } = await setup();
   const done = server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });

@@ -30,6 +30,7 @@ import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { LoadingState, ErrorBanner } from '../../ui/components/States';
 import { DEFAULT_LIST_COLOR } from '../../ui/theme';
 import type { HomeServices } from '../home/useHome';
+import { runLeading } from '../deck/board';
 import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
 import { clearIds, clearVerified } from '../tasks/listLogic';
 import { ages } from '../tasks/TaskListToolbar';
@@ -369,8 +370,8 @@ export function SmartScreen({
             more={deck && tagged.cards.length ? (
               <TaggedCards cards={tagged.cards} boards={tagged.boards} controllers={tagged.controllers}
                 open={deck.open}
-                onToggle={(controller, item) => void run(async () => {
-                  controller.setDone(item.id, !item.done);
+                onLead={(controller, item, action) => void run(async () => {
+                  runLeading(controller, item.id, action);
                   await controller.flush();
                   await store.refreshDueItems();
                 })} />

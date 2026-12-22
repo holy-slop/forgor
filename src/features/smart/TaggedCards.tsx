@@ -2,12 +2,12 @@ import { Button, HStack, Text, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, font, foregroundStyle, frame, padding } from '@expo/ui/swift-ui/modifiers';
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
-import type { DeckBoard, DeckBoardController, DeckBoardSnapshot, DeckCard } from '../../data/deck';
+import type { DeckBoard, DeckBoardController, DeckBoardSnapshot, DeckCard, DeckStack } from '../../data/deck';
 import { TagPill } from '../../ui/components/TagPill';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
-import { displayColor, hasDoneColumn } from '../deck/board';
+import { displayColor, rowLeading, type LeadingAction } from '../deck/board';
+import { LeadingControl } from '../deck/RowLeading';
 import { useDue } from '../deck/useDue';
-import { CompletionCircle } from '../tasks/TaskRowControls';
 import { formatDue } from '../tasks/TaskRowDetails';
 import { cardsWithLabel } from './logic';
 
@@ -84,23 +84,27 @@ export function useTaggedCards(deck: TagDeck | undefined, tags: readonly string[
   };
 }
 
-function TaggedCardRow({ card, accent, doneColumn, onToggle, onOpen }: {
+/**
+ * A card in the tag view, which is a list view: the board's List-view circle (`rowLeading`), so on a
+ * board with a done column it moves the card into that column or back out.
+ */
+function TaggedCardRow({ card, accent, stacks, onLead, onOpen }: {
   card: TaggedCard;
   accent: string;
-  doneColumn: boolean;
-  onToggle: () => void;
+  stacks: readonly DeckStack[];
+  onLead: (action: LeadingAction) => void;
   onOpen: () => void;
 }) {
   const done = !!card.done;
+  const leading = rowLeading(stacks, card.stackId, done, 'list');
   const overdue = useDue(card.duedate, done)?.overdue;
   const due = card.duedate ? formatDue(card.duedate) : undefined;
   const spoken = [card.title, ...card.labels.map((l) => l.title), due && 'Due ' + due].filter(Boolean).join(', ');
   // The same lines as a task row in this view: title, due date, then the tag pills.
   return (
     <HStack alignment="firstTextBaseline" spacing={12} modifiers={[...rowChrome(10), padding({ vertical: 2 })]}>
-      {doneColumn ? null : (
-        <CompletionCircle uid={'card-' + card.id} title={card.title} completed={done} color={accent} onToggle={onToggle} />
-      )}
+      <LeadingControl id={card.id} title={card.title} leading={leading} columns={stacks} accent={accent}
+        onPress={() => onLead(leading.action)} />
       <Button testID={'tag-card-' + card.id} modifiers={[buttonStyle('plain'), accessibilityLabel(spoken)]} onPress={onOpen}>
         <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), rowHitShape()]}>
           <Text modifiers={[foregroundStyle(done ? SECONDARY : 'primary')]}>{card.title}</Text>
@@ -117,12 +121,13 @@ function TaggedCardRow({ card, accent, doneColumn, onToggle, onOpen }: {
 }
 
 /** The tag view's cards after its reminders: one section per board, in the board's colour. */
-export function TaggedCards({ cards, boards, controllers, open, onToggle }: {
+export function TaggedCards({ cards, boards, controllers, open, onLead }: {
   cards: TaggedCard[];
   boards: DeckBoardSnapshot[];
   controllers: DeckBoardController[];
   open: (boardId: number, cardId: number) => void;
-  onToggle: (controller: DeckBoardController, card: TaggedCard) => void;
+  /** A card's circle was tapped: run `action` (`runLeading`). */
+  onLead: (controller: DeckBoardController, card: TaggedCard, action: LeadingAction) => void;
 }) {
   return (
     <>
@@ -131,15 +136,14 @@ export function TaggedCards({ cards, boards, controllers, open, onToggle }: {
         const controller = controllers.find((c) => c.boardId === board.id);
         if (!shown.length || !controller) return null;
         const accent = displayColor(board.color);
-        const doneColumn = hasDoneColumn(stacks);
         return (
           <Fragment key={board.id}>
             <HStack modifiers={rowChrome(10)}>
               <Text modifiers={[font({ textStyle: 'title3', weight: 'bold' }), foregroundStyle(accent)]}>{board.title}</Text>
             </HStack>
             {shown.map((card) => (
-              <TaggedCardRow key={card.id} card={card} accent={accent} doneColumn={doneColumn}
-                onToggle={() => onToggle(controller, card)} onOpen={() => open(board.id, card.id)} />
+              <TaggedCardRow key={card.id} card={card} accent={accent} stacks={stacks}
+                onLead={(action) => onLead(controller, card, action)} onOpen={() => open(board.id, card.id)} />
             ))}
           </Fragment>
         );

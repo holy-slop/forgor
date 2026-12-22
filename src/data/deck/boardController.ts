@@ -161,16 +161,27 @@ function placeCard(state: BoardState, card: DeckCard): BoardState {
   };
 }
 
-/** Deck's reorder, predicted: the target stack is renumbered around the card, the source keeps its gap. */
+/**
+ * Deck's reorder, predicted: the target stack is renumbered around the card, the source keeps its
+ * gap. Moving into another stack that is a done column marks the card done (keeping an earlier time,
+ * like `setDone`; `at` otherwise), moving out of one reopens it, as Deck does on the server.
+ */
 function moveCardState(
   state: BoardState,
   cardId: number,
   stackId: number,
   index: (cards: DeckCard[], cardId: number) => number,
+  at: string,
 ): BoardState {
   const card = findCard(state, cardId);
   const target = state.stacks.find((s) => s.id === stackId);
   if (!card || !target) return state;
+  const source = state.stacks.find((s) => s.id === card.stackId);
+  let done = card.done;
+  if (source !== target) {
+    if (target.isDoneColumn) done = card.done ?? at;
+    else if (source?.isDoneColumn) done = null;
+  }
   const values = reorderValues(target.cards, cardId, index(target.cards, cardId));
   const renumber = (c: DeckCard) => {
     const order = values.get(c.id);
@@ -180,7 +191,7 @@ function moveCardState(
     ...state,
     stacks: state.stacks.map((s) => {
       if (s.id === stackId) {
-        const cards = [...s.cards.filter((c) => c.id !== cardId), { ...card, stackId }];
+        const cards = [...s.cards.filter((c) => c.id !== cardId), { ...card, stackId, done }];
         return { ...s, cards: cards.map(renumber).sort(byOrder) };
       }
       if (s.id === card.stackId) return { ...s, cards: s.cards.filter((c) => c.id !== cardId) };
@@ -653,10 +664,11 @@ export class DeckBoardController {
   private enqueueMove(cardId: number, stackId: number, index: (cards: DeckCard[], cardId: number) => number) {
     const card = this.card(cardId);
     if (!card) return;
+    const at = this.now().toISOString();
     this.enqueue({
       move: { cardId, stackId },
       what: `move "${card.title}"`,
-      apply: (s) => moveCardState(s, this.resolveId(cardId), this.resolveId(stackId), index),
+      apply: (s) => moveCardState(s, this.resolveId(cardId), this.resolveId(stackId), index, at),
       run: async () => {
         const ref = this.ref(cardId);
         const sid = this.realId(stackId);
