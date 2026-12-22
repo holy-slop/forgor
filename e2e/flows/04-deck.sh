@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Deck: open the demo board, List/Columns, swipe to another column, add a card, card details:
-# label and description (edited in place as Markdown), back.
+# Deck: open the demo board, List/Columns, swipe to another column, add a card, card details sheet:
+# label and description (edited in place as Markdown), Done, back.
 source "$(dirname "$0")/../lib.sh"
 ensure_home
 step "Open the board"
@@ -29,28 +29,32 @@ ad keyboard enter
 ad keyboard enter
 visible 'label="e2e card '"$RUN"'"'
 
-step "Card details: label"
+step "Card details sheet: label"
 press 'label="e2e card '"$RUN"'"'
 visible 'id="card-title"'
-press 'id="pick-labels"'
-press 'id="toggle-label-12"'
-visible 'label="To review, selected"'
-press 'id="close-label-picker"'
-visible 'label="To review label options"'
+press 'id="card-labels-field"'
+ad type "To review"
+ad keyboard enter # Return on an existing label's name applies it
+visible 'id="card-labels-remove-To review"'
+hide_keyboard
 shot 3-card-label
 
-step "Card details: description (Markdown field)"
+step "Card details sheet: description (Markdown field)"
 # A new card has no description: the placeholder field is the Markdown field itself.
 press 'id="markdown-description"'
 ad type "e2e **note**"
-hide_keyboard # leaving the field saves it and shows it as rich text
+hide_keyboard # leaving the field shows the draft as rich text
 absent 'id="markdown-description"'
 visible 'id="card-description-edit"'
 shot 4-card-description
 
+step "Done saves the card and closes the sheet"
+press 'id="card-done"'
+absent 'id="card-title"'
+# The row's spoken label lists the title, its labels and the description preview.
+visible 'label="e2e card '"$RUN"', To review, e2e note"'
+
 step "Back"
-back
-visible 'id="view-switch"'
 back
 visible 'id="home-menu"'
 printf '\nPASS: %s\n' "$FLOW"

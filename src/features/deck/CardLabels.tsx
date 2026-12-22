@@ -1,97 +1,115 @@
 import {
-  BottomSheet, Button, ColorPicker, HStack, Image, List, Menu, ScrollView, Spacer, Text, TextField, useNativeState, VStack,
+  BottomSheet, Button, ColorPicker, HStack, Section, Spacer, Text, TextField, useNativeState, VStack,
 } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, buttonStyle, disabled, font, listStyle, padding, textInputAutocapitalization,
+  accessibilityLabel, disabled, font, padding, textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
-import type { DeckBoardController } from '../../data/deck';
-import { rowChrome, rowHitShape } from '../../ui/theme';
+import type { DeckBoardController, DeckCard, DeckLabel } from '../../data/deck';
+import { TagCombobox } from '../../ui/details/TagCombobox';
 import { displayColor } from './board';
-import { Badge } from './Cards';
-import { labelChoices } from './details';
-import { replaceText } from './nativeText';
+import { labelColorOf, labelIdsOf, labelOptions, labelTitles } from './details';
 
-type LabelPanel = 'picker' | 'new' | undefined;
+/**
+ * The card's Labels section (spec 18): the shared tag combobox over the board's labels. Labels are
+ * strings there, so ids and titles are mapped through `labels` (ruling R3). A new name goes to
+ * `onCreate`, which opens the New Label page (`NewLabelSheet`): a Deck label needs a colour first.
+ */
+export function CardLabels({ labels, cards, applied, accent, onChange, onCreate }: {
+  /** Every label the ids may refer to (the board's, plus any the card still shows). */
+  labels: readonly DeckLabel[];
+  /** The board's cards, to rank labels by use. */
+  cards: readonly DeckCard[];
+  /** The draft's label ids. */
+  applied: readonly number[];
+  accent: string;
+  onChange(ids: number[]): void;
+  onCreate(name: string): void;
+}) {
+  const titles = labelTitles(labels, applied);
+  return (
+    <Section title="Labels">
+      <TagCombobox
+        testID="card-labels"
+        applied={titles}
+        onChange={(next) => onChange(labelIdsOf(labels, next))}
+        options={(typed) => labelOptions(labels, cards, titles, typed)}
+        known={labels.map((l) => l.title)}
+        color={(title) => labelColorOf(labels, title) ?? accent}
+        placeholder="Add Label"
+        onCreate={onCreate}
+      />
+    </Section>
+  );
+}
 
-export function CardLabels({ controller, id, panel, show, alert }: {
-  controller: DeckBoardController; id: number;
-  panel: LabelPanel; show: (panel: LabelPanel) => void; alert: React.ReactNode;
+/**
+ * The New Label page, prefilled with the name typed in the combobox: a name and a colour. It is
+ * shown while `name` is set. Creating the label is a board change and happens at once;
+ * `onCreated` gets its (temporary) id, for the card's draft.
+ */
+export function NewLabelSheet({ name, controller, onCreated, onClose, alert }: {
+  name: string | undefined;
+  controller: DeckBoardController;
+  onCreated(labelId: number): void;
+  onClose(): void;
+  /** The notice anchor, shown here while the page covers the details sheet. */
+  alert: ReactNode;
+}) {
+  // Each opening starts a new form; the last one stays rendered while the sheet slides away.
+  const [shown, setShown] = useState({ name: name ?? '', open: name !== undefined, seq: 0 });
+  if ((name !== undefined) !== shown.open) {
+    setShown({ name: name ?? shown.name, open: name !== undefined, seq: shown.seq + (name !== undefined ? 1 : 0) });
+  }
+  return (
+    <BottomSheet isPresented={name !== undefined} onIsPresentedChange={(open) => { if (!open) onClose(); }}>
+      <VStack spacing={16} modifiers={[padding({ all: 20 })]}>
+        <NewLabelForm key={shown.seq} initial={shown.name} controller={controller} onClose={onClose}
+          onCreated={(id) => {
+            onCreated(id);
+            onClose();
+          }} />
+        {name !== undefined ? alert : null}
+      </VStack>
+    </BottomSheet>
+  );
+}
+
+function NewLabelForm({ initial, controller, onCreated, onClose }: {
+  initial: string;
+  controller: DeckBoardController;
+  onCreated(labelId: number): void;
+  onClose(): void;
 }) {
   const { board } = controller.getSnapshot();
-  const labels = controller.card(id)?.labels ?? [];
-  const name = useNativeState('');
-  const [title, setTitle] = useState('');
+  const name = useNativeState(initial);
+  const [title, setTitle] = useState(initial.trim());
   const [color, setColor] = useState(displayColor(board.color));
-  const duplicate = board.labels.some(l => l.title === title);
-
+  const duplicate = labelIdsOf(board.labels, [title]).length > 0;
   return (
-    <HStack modifiers={[...rowChrome(10), buttonStyle('borderless')]}>
-      <Text>Labels</Text>
-      <ScrollView axes="horizontal" showsIndicators={false}>
-        <HStack>
-          {labels.map(label => (
-            <Menu key={label.id} label={<Badge label={label} />} testID={'badge-' + label.id}
-              modifiers={[accessibilityLabel(label.title + ' label options')]}>
-              <Button label="Remove Label" testID={'remove-label-' + label.id}
-                modifiers={[accessibilityLabel('Remove ' + label.title)]}
-                onPress={() => controller.unassignLabel(id, label.id)} />
-            </Menu>
-          ))}
-        </HStack>
-      </ScrollView>
-      <Button label="Add labels" systemImage="plus.circle" testID="pick-labels"
-        modifiers={[accessibilityLabel('Choose labels')]} onPress={() => show('picker')} />
-      <BottomSheet isPresented={!!panel} onIsPresentedChange={shown => { if (!shown) show(undefined); }}>
-        <VStack spacing={16} modifiers={[padding({ all: 20 })]}>
-          <HStack>
-            <Text modifiers={[font({ textStyle: 'headline' })]}>{panel === 'new' ? 'New Label' : 'Labels'}</Text>
-            <Spacer />
-            <Button label={panel === 'new' ? 'Cancel' : 'Done'} testID="close-label-picker"
-              modifiers={[accessibilityLabel(panel === 'new' ? 'Cancel new label' : 'Done choosing labels')]}
-              onPress={() => show(panel === 'new' ? 'picker' : undefined)} />
-          </HStack>
-          {panel === 'new' ? (
-            <VStack spacing={16}>
-              <TextField autoFocus testID="new-label-title" placeholder="Label name" text={name}
-                onTextChange={v => setTitle(v.trim())}
-                modifiers={[accessibilityLabel('Label name'), textInputAutocapitalization('never')]} />
-              {duplicate ? <Text>A label with this name already exists.</Text> : null}
-              <ColorPicker label="Colour" testID="new-label-color" selection={color} supportsOpacity={false}
-                modifiers={[accessibilityLabel('Label colour')]} onSelectionChange={setColor} />
-              <Button label="Create and Assign" testID="create-card-label"
-                modifiers={[accessibilityLabel('Create and assign label'), disabled(!title || duplicate)]}
-                onPress={() => {
-                  const label = controller.createLabel(title, color);
-                  if (label !== undefined) controller.assignLabel(id, label);
-                  show('picker');
-                }} />
-              <Spacer />
-            </VStack>
-          ) : (
-            <List modifiers={[listStyle('plain')]}>
-              <Button label="New Label…" testID="new-card-label" modifiers={[...rowChrome(10), accessibilityLabel('New label')]}
-                onPress={() => { replaceText(name, ''); setTitle(''); show('new'); }} />
-              {labelChoices(board.labels, labels).map(({ label, selected }) => (
-                <Button key={label.id} testID={'toggle-label-' + label.id}
-                  modifiers={[...rowChrome(10), accessibilityLabel(label.title + (selected ? ', selected' : ', unselected'))]}
-                  onPress={() => {
-                    if (selected) controller.unassignLabel(id, label.id);
-                    else controller.assignLabel(id, label.id);
-                  }}>
-                  <HStack modifiers={[rowHitShape()]}>
-                    <Badge label={label} />
-                    <Spacer />
-                    {selected ? <Image systemName="checkmark" /> : null}
-                  </HStack>
-                </Button>
-              ))}
-            </List>
-          )}
-          {panel ? alert : null}
-        </VStack>
-      </BottomSheet>
-    </HStack>
+    <>
+      <HStack>
+        <Text modifiers={[font({ textStyle: 'headline' })]}>New Label</Text>
+        <Spacer />
+        <Button label="Cancel" testID="cancel-new-label" modifiers={[accessibilityLabel('Cancel new label')]}
+          onPress={onClose} />
+      </HStack>
+      <VStack spacing={16}>
+        <TextField autoFocus testID="new-label-title" placeholder="Label name" text={name}
+          onTextChange={(v) => setTitle(v.trim())}
+          modifiers={[accessibilityLabel('Label name'), textInputAutocapitalization('never')]} />
+        {duplicate ? <Text>A label with this name already exists.</Text> : null}
+        <ColorPicker label="Colour" testID="new-label-color" selection={color} supportsOpacity={false}
+          modifiers={[accessibilityLabel('Label colour')]} onSelectionChange={setColor} />
+        <Button label="Create and Assign" testID="create-card-label"
+          modifiers={[accessibilityLabel('Create and assign label'), disabled(!title || duplicate)]}
+          onPress={() => {
+            const label = controller.createLabel(title, color);
+            if (label !== undefined) onCreated(label);
+          }} />
+        <Spacer />
+      </VStack>
+    </>
   );
 }

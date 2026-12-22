@@ -7,8 +7,8 @@ import { BoardSheet, type Panel } from '../BoardSheet';
 import { useDeckNotices } from '../useDeckNotices';
 import { NEXT_NOTICE_DELAY_MS } from '../../../ui/components/NoticeAlert';
 import { Cards } from '../Cards';
-import { CardScreen } from '../CardScreen';
-import { CardLabels } from '../CardLabels';
+import { CardDetailsSheet } from '../CardDetailsSheet';
+import { NewLabelSheet } from '../CardLabels';
 import { shortPreview } from '../preview';
 
 jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle' }));
@@ -20,6 +20,8 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
   get: (_, key) => key === 'shapes' ? { rectangle: () => 'rectangle', circle: () => 'circle' } : (value: unknown) => ({ [key]: value }),
 }));
 jest.mock('@expo/ui/swift-ui', () => new Proxy({
+  ConfirmationDialog: Object.assign(({ children }: React.PropsWithChildren) => children,
+    { Trigger: 'Trigger', Actions: 'Actions', Message: 'Message' }),
   Alert: Object.assign(({ isPresented, title, children }: any) =>
     isPresented ? jest.requireActual('react').createElement('Alert', { title }, children) : null,
     { Trigger: 'Trigger', Actions: 'Actions', Message: 'Message' }),
@@ -62,19 +64,20 @@ test.each([true, false])('board preview and spoken count with columns=%s', async
   await act(async () => root.unmount());
 });
 
-test('Remove Label only unassigns and has no destructive role', async () => {
+test('New Label is prefilled with the typed name and creates the label', async () => {
   const controller = await setup();
-  const card = controller.getSnapshot().stacks.flatMap(s => s.cards).find(c => c.labels.length)!;
-  const label = card.labels[0];
-  const unassign = jest.spyOn(controller, 'unassignLabel').mockImplementation(jest.fn());
+  const created = jest.fn();
+  const close = jest.fn();
   const root = createRoot();
-  await act(async () => root.render(<CardLabels panel="picker" show={jest.fn()} alert={null} controller={controller} id={card.id} />));
-  const choice = root.container.queryAll(i => i.props.testID === 'toggle-label-' + label.id)[0].props;
-  expect(choice.children.props.modifiers).toEqual([{ contentShape: 'rectangle' }]);
-  const remove = root.container.queryAll(i => i.props.label === 'Remove Label')[0].props;
-  expect(remove.role).toBeUndefined();
-  remove.onPress();
-  expect(unassign).toHaveBeenCalledWith(card.id, label.id);
+  await act(async () => root.render(<NewLabelSheet name="Fresh" controller={controller} onCreated={created}
+    onClose={close} alert={null} />));
+  const find = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
+  expect(find('new-label-title').text.value).toBe('Fresh');
+  await act(async () => find('create-card-label').onPress());
+  const label = controller.getSnapshot().board.labels.find(l => l.title === 'Fresh')!;
+  expect(created).toHaveBeenCalledTimes(1);
+  expect(controller.resolveId(created.mock.calls[0][0])).toBe(label.id);
+  expect(close).toHaveBeenCalled();
   await act(async () => root.unmount());
 });
 
@@ -216,13 +219,13 @@ test('Deck queues batched controller and local notices without clearing a later 
   }
 });
 
-test.each([1, 1.6])('Card Details title and composer at font scale %s', async scale => {
+test.each([1, 1.6])('card sheet title and composer at font scale %s', async scale => {
   mockFontScale = scale;
   const controller = await setup();
   const id = controller.getSnapshot().stacks[0].cards[0].id;
   const root = createRoot();
   try {
-    await act(async () => root.render(<CardScreen controller={controller} id={id} close={jest.fn()} />));
+    await act(async () => root.render(<CardDetailsSheet controller={controller} cardId={id} onClose={jest.fn()} />));
     const field = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
     const title = field('card-title');
     const composer = field('add-comment-field');
@@ -235,6 +238,14 @@ test.each([1, 1.6])('Card Details title and composer at font scale %s', async sc
     } : {
       axis: 'vertical', titleLimits: [{ lineLimit: undefined }], placeholder: 'Comment', commentLimits: [{ lineLimit: 4 }],
     });
+    // The composer is the last row of the Comments section, with the 10 pt row chrome, at every size.
+    const section = root.container.queryAll(i => i.type === 'Section'
+      && i.queryAll(j => j.props.children === 'Comments').length > 0)[0];
+    const rows = section.queryAll(i => i.props.testID === 'add-comment-field');
+    expect(rows).toHaveLength(1);
+    const container = section.queryAll(i => (i.type === 'HStack' || i.type === 'VStack')
+      && i.queryAll(j => j.props.testID === 'add-comment-field').length > 0).at(-1)!;
+    expect(container.props.modifiers).toContainEqual({ listRowInsets: { top: 10, bottom: 10, leading: 16, trailing: 16 } });
   } finally {
     await act(async () => root.unmount());
   }

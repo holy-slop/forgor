@@ -1,0 +1,238 @@
+import {
+  Alert, Button, HStack, Section, Text, TextField, type TextFieldRef, useNativeState, VStack,
+} from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel, buttonStyle, lineLimit, padding, textFieldStyle, textInputAutocapitalization,
+  textSelection,
+} from '@expo/ui/swift-ui/modifiers';
+import { Clipboard, useWindowDimensions } from 'react-native';
+import { useRef, useState, useSyncExternalStore } from 'react';
+
+import { cardDraftOf, cardWrites, type CardDraft, type DeckBoardController, type DeckLabel } from '../../data/deck';
+import { DetailsSheetFrame } from '../../ui/details/DetailsSheetFrame';
+import { PickerRow } from '../../ui/details/PickerRow';
+import { useReturnKey } from '../../ui/returnKey';
+import { rowChrome } from '../../ui/theme';
+import { DueDatePicker } from '../tasks/details/DueDatePicker';
+import { CompletionCircle } from '../tasks/TaskRowControls';
+import { displayColor, hasDoneColumn } from './board';
+import { Comments, useDiscussion } from './CardComments';
+import { CardDescriptionField } from './CardDescriptionField';
+import { CardLabels, NewLabelSheet } from './CardLabels';
+import { cardDueToPicker, pickerToCardDue } from './details';
+import { useDeckNotices } from './useDeckNotices';
+
+interface SheetProps {
+  controller: DeckBoardController;
+  cardId: number | null;
+  /** The sheet has gone (after Done, Cancel, Archive or Delete). */
+  onClose(): void;
+}
+
+/**
+ * A Deck card's details, in the same sheet as a task's (spec 14-16, 19-21). Edits to the title,
+ * description, due date, labels, done state and column are a draft until Done, which writes only
+ * what changed (`cardWrites`), fields first and the move last. Cancel discards the draft (asking
+ * first when there are changes). Comments post at once; Archive and Delete act at once after their
+ * alert and close without applying the draft.
+ */
+export function CardDetailsSheet({ controller, cardId, onClose }: SheetProps) {
+  return cardId === null ? null : (
+    <Presentation key={controller.boardId + ':' + cardId} controller={controller} id={cardId} onClose={onClose} />
+  );
+}
+
+type Removal = 'Archive' | 'Delete';
+
+function Presentation({ controller, id, onClose }: { controller: DeckBoardController; id: number; onClose(): void }) {
+  const { board, stacks } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const card = controller.card(id);
+  const accent = displayColor(board.color);
+  const large = useWindowDimensions().fontScale >= 1.35;
+  const [presented, setPresented] = useState(true);
+  // What the sheet opened with: the dirty baseline, and the server text the description's
+  // conflict check compares against (`original`).
+  const [base, setBase] = useState<CardDraft | undefined>(() => card && cardDraftOf(card));
+  const [draft, setDraft] = useState<CardDraft | undefined>(base);
+  const [confirm, setConfirm] = useState<Removal>();
+  const [newLabel, setNewLabel] = useState<string>();
+  // The ref guards repeated presses; the state is for rendering.
+  const closing = useRef(false);
+  const [closed, setClosed] = useState(false);
+  const { alert, notify } = useDeckNotices(controller);
+  const discussion = useDiscussion(controller, id, notify);
+  const failed = controller.descriptionDraft(id);
+  const pending = !!failed?.pending;
+
+  // A save that was running when the sheet opened showed its own text, and the field could not be
+  // edited meanwhile. When it ends (saved, or rolled back after a failure), start over from the
+  // card's text, so a rejected text is not shown as if it were saved.
+  const [wasPending, setWasPending] = useState(pending);
+  if (wasPending !== pending) {
+    setWasPending(pending);
+    if (!pending && card && base && draft && draft.description === base.description) {
+      setBase({ ...base, description: card.description });
+      setDraft({ ...draft, description: card.description });
+    }
+  }
+
+  const patch = (change: Partial<CardDraft>) => setDraft((current) => current && { ...current, ...change });
+
+  const titleField = useRef<TextFieldRef>(null);
+  const title = useNativeState(base?.title ?? '');
+  // Large text wraps the title (vertical axis), where Return arrives as "\n". The worklet turns it
+  // into a space on the UI thread before it is drawn (`useReturnKey`); then editing ends. The
+  // sheet stays open. A horizontal field never reports a newline (Return resigns it).
+  const onTitleText = useReturnKey(title, 'space', (value, returned) => {
+    if (!returned) return patch({ title: value });
+    patch({ title: value.replace(/\n/g, ' ').trim() });
+    void Promise.resolve().then(() => titleField.current?.blur()).catch(() => {});
+  });
+
+  const resolved = (d: CardDraft): CardDraft => ({
+    ...d, labelIds: [...new Set(d.labelIds.map((labelId) => controller.resolveId(labelId)))],
+  });
+  const writes = base && draft ? cardWrites(resolved(base), resolved(draft)) : [];
+  const missing = !card || !draft || !base;
+
+  function close() {
+    closing.current = true;
+    setClosed(true);
+    setPresented(false);
+  }
+
+  function done() {
+    if (closing.current || !base) return;
+    for (const write of writes) {
+      switch (write.kind) {
+        case 'fields': controller.updateCard(id, write.patch); break;
+        case 'description':
+          controller.saveDescription(id, { original: base.description, markdown: write.markdown, plain: true });
+          break;
+        case 'label':
+          if (write.on) controller.assignLabel(id, write.labelId);
+          else controller.unassignLabel(id, write.labelId);
+          break;
+        case 'done': controller.setDone(id, write.done); break;
+        case 'move': controller.moveCardToStackEnd(id, write.stackId); break;
+      }
+    }
+    close();
+  }
+
+  function remove(action: Removal) {
+    if (closing.current) return;
+    if (action === 'Archive') controller.archiveCard(id);
+    else controller.deleteCard(id);
+    close();
+  }
+
+  // Labels the draft may name: the board's, and any the card still shows.
+  const labels: DeckLabel[] = [...board.labels, ...(card?.labels ?? []).filter((l) => !board.labels.some((b) => b.id === l.id))];
+  const column = draft && stacks.find((s) => s.id === controller.resolveId(draft.stackId));
+  const unsent = controller.commentDraft(id);
+
+  return (
+    <DetailsSheetFrame
+      testIDPrefix="card"
+      isPresented={presented}
+      onCancel={close}
+      onDone={done}
+      onDismiss={onClose}
+      dirty={!missing && writes.length > 0}
+      doneDisabled={missing}
+      tint={accent}
+      footer={(
+        <>
+          {!confirm && newLabel === undefined ? alert : null}
+          <Alert title={(confirm ?? 'Remove') + ' card?'} isPresented={!!confirm}
+            onIsPresentedChange={(shown) => { if (!shown) setConfirm(undefined); }}>
+            <Alert.Trigger><Text>{''}</Text></Alert.Trigger>
+            <Alert.Message><Text>{card?.title ?? ''}</Text></Alert.Message>
+            <Alert.Actions>
+              <Button label="Cancel" testID="cancel-remove-card" role="cancel" modifiers={[accessibilityLabel('Cancel')]}
+                onPress={() => setConfirm(undefined)} />
+              <Button label={confirm ?? 'Remove'} testID="confirm-remove-card" role="destructive"
+                modifiers={[accessibilityLabel((confirm ?? 'Remove') + ' card')]}
+                onPress={() => { if (confirm) remove(confirm); setConfirm(undefined); }} />
+            </Alert.Actions>
+          </Alert>
+          <NewLabelSheet name={newLabel} controller={controller} alert={alert}
+            onClose={() => setNewLabel(undefined)}
+            onCreated={(labelId) => setDraft((current) => current && { ...current, labelIds: [...current.labelIds, labelId] })} />
+        </>
+      )}>
+      {missing ? (
+        <Section>
+          <VStack alignment="leading" spacing={12} modifiers={[padding({ vertical: 8 })]}>
+            {closed ? null : <Text>This card is no longer on the board.</Text>}
+            {unsent ? (
+              <VStack alignment="leading" spacing={6}>
+                <Text>Unsent comment</Text>
+                <Text modifiers={[textSelection(true)]}>{unsent}</Text>
+                <Button label="Copy" testID="copy-unsent-comment" onPress={() => Clipboard.setString(unsent)}
+                  modifiers={[buttonStyle('borderless'), accessibilityLabel('Copy unsent comment')]} />
+              </VStack>
+            ) : null}
+            <Button label="Close" testID="card-close" onPress={close}
+              modifiers={[buttonStyle('borderless'), accessibilityLabel('Close')]} />
+          </VStack>
+        </Section>
+      ) : (
+        <>
+          <Section>
+            <HStack spacing={10} modifiers={rowChrome(10)}>
+              {hasDoneColumn(stacks) ? null : (
+                <CompletionCircle uid={`card-${id}`} testID="card-complete" title={draft.title}
+                  completed={draft.done} color={accent} label={draft.done ? 'Mark as Not Done' : 'Mark as Done'}
+                  onToggle={() => patch({ done: !draft.done })} />
+              )}
+              <TextField ref={titleField} axis={large ? 'vertical' : 'horizontal'} testID="card-title"
+                placeholder="Title" text={title} onTextChange={onTitleText}
+                modifiers={[
+                  textFieldStyle('plain'), textInputAutocapitalization('never'), accessibilityLabel('Card title'),
+                  ...(large ? [lineLimit()] : []),
+                ]} />
+            </HStack>
+            <CardDescriptionField markdown={card.description} draft={draft.description}
+              docKey={controller.boardId + ':' + id}
+              onChange={(description) => patch({ description })}
+              // A failed save's Resume/Discard is offered until the description is edited here (Resume
+              // is such an edit); Done then saves the new text in its place.
+              recovery={failed && (failed.pending || draft.description === base.description) ? {
+                pending: failed.pending, markdown: failed.markdown, onDiscard: () => controller.discardDescription(id),
+              } : undefined} />
+          </Section>
+          <DueDatePicker value={cardDueToPicker(draft.duedate)} accent={accent}
+            onChange={(due) => patch({ duedate: pickerToCardDue(due) })} />
+          <CardLabels labels={labels} cards={stacks.flatMap((s) => s.cards)} accent={accent}
+            applied={draft.labelIds.map((labelId) => controller.resolveId(labelId))}
+            onChange={(labelIds) => patch({ labelIds })}
+            onCreate={setNewLabel} />
+          <Section>
+            <Comments large={large} discussion={discussion} />
+          </Section>
+          <Section>
+            <PickerRow label="Column" value={column?.title ?? 'Choose'} icon="rectangle.stack" color={accent}
+              testID="card-column">
+              {stacks.map((stack) => (
+                <Button key={stack.id} testID={'card-column-' + stack.id} label={stack.title}
+                  systemImage={stack.id === column?.id ? 'checkmark' : undefined}
+                  modifiers={[accessibilityLabel(stack.title)]}
+                  onPress={() => patch({ stackId: stack.id })} />
+              ))}
+            </PickerRow>
+          </Section>
+          <Section>
+            <Button label="Archive Card" testID="archive-card"
+              modifiers={[...rowChrome(10), accessibilityLabel('Archive card')]}
+              onPress={() => setConfirm('Archive')} />
+            <Button label="Delete Card" testID="delete-card" role="destructive"
+              modifiers={[...rowChrome(10), accessibilityLabel('Delete card')]}
+              onPress={() => setConfirm('Delete')} />
+          </Section>
+        </>
+      )}
+    </DetailsSheetFrame>
+  );
+}

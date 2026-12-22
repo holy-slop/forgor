@@ -1,6 +1,6 @@
 import { Button, ContextMenu, HStack, ProgressView, Spacer, Text, TextField, type TextFieldRef, useNativeState, VStack } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, buttonStyle, disabled, font, lineLimit, padding, textFieldStyle, textInputAutocapitalization, textSelection,
+  accessibilityLabel, buttonStyle, disabled, font, lineLimit, textFieldStyle, textInputAutocapitalization, textSelection,
 } from '@expo/ui/swift-ui/modifiers';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
@@ -132,7 +132,7 @@ function NativeCommentField({ discussion, large, editing, close, initial = '', o
   const Layout = large ? VStack : HStack;
   return (
     <Layout modifiers={[buttonStyle('borderless'), disabled(!!editing && discussion.busy),
-      ...(editing || large ? rowChrome(10) : [padding({ horizontal: 16, vertical: 8 })])]}>
+      ...rowChrome(10)]}>
       <TextField ref={field} text={text} testID={editing ? 'edit-comment-field' : 'add-comment-field'}
         placeholder={large ? 'Comment' : 'Add a comment'} axis="vertical" autoFocus={!!editing}
         modifiers={[...(large ? [lineLimit(4)] : []), textFieldStyle('roundedBorder'), textInputAutocapitalization('never'),
@@ -156,6 +156,7 @@ function NativeCommentField({ discussion, large, editing, close, initial = '', o
   );
 }
 
+/** The Comments section's rows; the composer is its last row, at every text size (spec 19). */
 export function Comments({ discussion, large }: { discussion: Discussion; large?: boolean }) {
   const { comments, failed, reload, busy, send } = discussion;
   const [editing, setEditing] = useState<DeckComment>();
@@ -222,6 +223,7 @@ export function Comments({ discussion, large }: { discussion: Discussion; large?
           </ContextMenu>
         );
       })}
+      <CommentField large={large} discussion={discussion} />
     </>
   );
 }

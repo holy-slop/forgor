@@ -16,21 +16,27 @@ export function CompletionCircle({
   completed,
   color,
   onToggle,
+  testID,
+  label,
 }: {
   uid: string;
   title: string;
   completed: boolean;
   color: string;
   onToggle: () => void;
+  /** Defaults to `check-${uid}`. */
+  testID?: string;
+  /** VoiceOver label; defaults to one naming the title. */
+  label?: string;
 }) {
   return (
     <Button
-      testID={`check-${uid}`}
+      testID={testID ?? `check-${uid}`}
       onPress={onToggle}
       // VoiceOver would otherwise read the SF Symbol name ("Circle").
       modifiers={[
         buttonStyle('borderless'),
-        accessibilityLabel(completed ? `Mark “${title}” as not completed` : `Complete “${title}”`),
+        accessibilityLabel(label ?? (completed ? `Mark “${title}” as not completed` : `Complete “${title}”`)),
       ]}>
       <Image
         systemName={completed ? 'largecircle.fill.circle' : 'circle'}

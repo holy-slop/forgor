@@ -8,7 +8,7 @@ Forgor brings an Apple Reminders-style workflow to Nextcloud Tasks and Deck on i
 - **Lists** — Create, rename, recolour, reorder and delete lists. Move whole subtrees between lists. Sort manually or by date or title, show or clear completed reminders and use multi-select for bulk edits.
 - **Smart lists** — Today includes overdue items. Scheduled groups upcoming work by day. Both include dated Deck cards with their board name. Open or complete a card directly. All, Completed, search, tags and custom filters cover reminders only.
 - **Deck** — Create, edit, archive and delete boards. Create, rename, reorder and delete columns. Switch between List (one section per column) and Columns (swipe between pages). Drag cards within a column and use **Move to…** across columns.
-- **Cards** — Create and edit cards, set due dates, mark done or reopen, archive and delete. Edit Markdown descriptions as rich text or source, manage coloured label badges, read comments and add, edit or delete your own.
+- **Cards** — Create cards and edit them in a details sheet like a reminder's: edits are kept until Done, and Cancel discards them. Set due dates, mark done or reopen, archive and delete. Edit Markdown descriptions in place, add and remove coloured labels, read comments and add, edit or delete your own.
 - **On this device** — List groups, custom smart lists and view preferences stay local to the account. List icons use a custom DAV property with a local fallback.
 
 **Does order look lost on the web?** Check the Nextcloud Tasks sort mode. Switch to manual order to see the saved drag order. Sorting by title or due date can hide it. Forgor writes task order to `X-APPLE-SORT-ORDER` and list order to `calendar-order`.
@@ -31,7 +31,7 @@ Open the QR code on an iPhone with a compatible Expo Go on the same network.
 
 ## Code map
 
-`App.tsx` enters `src/Root.tsx`, which owns the session and SwiftUI `NavigationStack`. Home opens task lists, smart results and boards. Smart results and boards share card details, where the description is edited in place as Markdown. Search stays on Home.
+`App.tsx` enters `src/Root.tsx`, which owns the session and SwiftUI `NavigationStack`. Home opens task lists, smart results and boards. Smart results and boards open cards in a details sheet like the task details sheet (there is no card route); its edits are a draft until Done, and the description is edited in place as Markdown. Search stays on Home.
 
 | Directory | Responsibility |
 | --- | --- |

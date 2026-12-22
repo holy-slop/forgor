@@ -15,7 +15,7 @@ import { LocalMeta, MemoryKeyValueStore } from './data/local';
 import { revokeAppPassword } from './data/loginFlow';
 import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
 import { createAccountStorage } from './platform/localMeta';
-import { CardScreen } from './features/deck/CardScreen';
+import { CardDetailsSheet } from './features/deck/CardDetailsSheet';
 import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeServices } from './features/home/HomeScreen';
 import { LoginScreen } from './features/auth/LoginScreen';
@@ -178,21 +178,22 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   }, []);
   const [controllers] = useState(() => services instanceof AccountRuntime
     ? services.controllers : new Map<number, DeckBoardController>());
-  // CardScreen saves its title on unmount. Wait for that controller before
-  // rebuilding the account's due feed when returning to Today or Scheduled.
-  const previousCardBoard = useRef<number | undefined>(undefined);
-  useEffect(() => {
-    const previous = previousCardBoard.current;
-    previousCardBoard.current = path[1]?.startsWith('card:') ? Number(path[1].split(':')[1]) : undefined;
-    if (previous !== undefined && path.length === 1 && path[0].startsWith('smart:')) {
-      void controllers.get(previous)?.flush()
-        .then(() => store.refreshDueItems())
-        .catch(() => reportFailure('Could not refresh due cards. Refresh the list to try again.'));
-    }
-  }, [path, controllers, store, reportFailure]);
-  const openCard = useCallback((board: number, card: number) => {
-    setPath(current => [...current, `card:${board}:${card}`]);
-  }, []);
+  // Cards open in a details sheet over the current screen (board or smart results).
+  const [openCard, setOpenCard] = useState<{ boardId: number; cardId: number } | null>(null);
+  const openCardSheet = useCallback((boardId: number, cardId: number) => setOpenCard({ boardId, cardId }), []);
+  // The sheet's Done queued its writes: send them, then rebuild the account's due feed (Today,
+  // Scheduled and their counts).
+  const closeCard = useCallback(() => {
+    const controller = openCard && controllers.get(openCard.boardId);
+    setOpenCard(null);
+    if (!controller) return;
+    void controller.flush()
+      .then(() => store.refreshDueItems())
+      .catch(() => reportFailure('Could not refresh due cards. Refresh the list to try again.'));
+  }, [openCard, controllers, store, reportFailure]);
+  // A smart route opens a card only while it is still the top screen.
+  const top = useRef<string | undefined>(undefined);
+  useEffect(() => { top.current = path.at(-1); }, [path]);
   const updateHome = useCallback((id: number, board?: DeckBoard) => {
     if (!board) {
       setPath(path => path[0] === `deck:${id}` ? [] : path);
@@ -224,23 +225,20 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
       const board = boards.find(b => b.id === id);
       if (!board) return null;
       const controller = boardController(board);
-      return <DeckBoardScreen controller={controller} meta={services.meta} onOpen={openCard} active={path.at(-1) === value} />;
-    }
-    if (value.startsWith('card:')) {
-      const [, board, id] = value.split(':');
-      const controller = controllers.get(Number(board));
-      return controller ? <CardScreen controller={controller} id={Number(id)}
-        close={() => setPath(current => current.at(-1) === value ? current.slice(0, -1) : current)} /> : null;
+      return <DeckBoardScreen controller={controller} meta={services.meta} onOpen={openCardSheet}
+        active={path.at(-1) === value && !openCard} />;
     }
     return <SmartScreen services={services} route={value} active={path.at(-1) === value}
       close={() => setPath(current => current.at(-1) === value ? [] : current)}
       card={async (item, done) => {
-        await actOnCard(deck, boards, boardController, item, done, destination => {
-          setPath(current => current.at(-1) === value ? [...current, destination] : current);
+        await actOnCard(deck, boards, boardController, item, done, (boardId, cardId) => {
+          if (top.current === value) openCardSheet(boardId, cardId);
         });
         if (done) await store.refreshDueItems();
       }} />;
   };
+
+  const sheetController = openCard ? controllers.get(openCard.boardId) : undefined;
 
   return (
     <TagColorContext.Provider value={deckLabels}>
@@ -254,6 +252,9 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
           </NavigationDestination>
         ))}
       </NavigationStack>
+      {sheetController ? (
+        <CardDetailsSheet controller={sheetController} cardId={openCard?.cardId ?? null} onClose={closeCard} />
+      ) : null}
       <NoticeAlert key={failure?.id} title="Deck" message={failure?.message}
         onDismiss={() => setFailures(queue => queue[0] === failure ? queue.slice(1) : queue)} />
     </ZStack>

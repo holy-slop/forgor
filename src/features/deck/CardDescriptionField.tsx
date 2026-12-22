@@ -7,10 +7,11 @@
  * - Editing: the raw Markdown in a native multi-line field with the keyboard up. Return is a
  *   newline. Every change goes to `onChange`; leaving the field goes back to the read-only view.
  *
- * The field holds no save logic: the caller owns the draft and decides when to write it.
+ * The field holds no save logic: the caller owns the draft and decides when to write it. While a
+ * save is pending (`recovery.pending`) it cannot be edited.
  */
 import { Button, Text, VStack } from '@expo/ui/swift-ui';
-import { accessibilityLabel, buttonStyle } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, buttonStyle, disabled } from '@expo/ui/swift-ui/modifiers';
 import { useState } from 'react';
 
 import { rowChrome } from '../../ui/theme';
@@ -75,8 +76,10 @@ export function CardDescriptionField({ markdown, draft, onChange, docKey, onBlur
       testID="card-description-edit" onPress={edit} />
   );
 
+  // While a save runs nothing can be typed (it could not be saved and would be lost).
   return (
-    <VStack alignment="leading" spacing={10} modifiers={[...rowChrome(10), buttonStyle('borderless')]}>
+    <VStack alignment="leading" spacing={10}
+      modifiers={[...rowChrome(10), buttonStyle('borderless'), disabled(!!recovery?.pending)]}>
       {notice}
       {content}
     </VStack>

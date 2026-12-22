@@ -1,11 +1,10 @@
-import { act, useState, useSyncExternalStore } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { cardDraftOf, cardWrites } from '../../../data/deck/cardDraft';
 import { DeckBoardController, MemoryDeckServer, MemoryDeckStore } from '../../../data/deck';
 import { CommentField, Comments, useDiscussion } from '../CardComments';
 import { CardDescriptionField } from '../CardDescriptionField';
-import { CardScreenDescription } from '../CardScreen';
 
 const mockActions = new Map<string, () => void>();
 const mockText = jest.fn();
@@ -14,6 +13,7 @@ const mockProgress = jest.fn(() => null);
 const mockBlur = jest.fn(async () => {});
 const mockEditor = jest.fn();
 const mockMarkdown = jest.fn();
+const mockContainer = jest.fn();
 
 jest.mock('../../../ui/theme', () => ({ rowChrome: () => [] }));
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, { get: (_, key) => (value: unknown) => key === 'disabled' ? value : undefined }));
@@ -34,7 +34,11 @@ jest.mock('@expo/ui/swift-ui', () => {
     Toolbar: Object.assign(passthrough, { Content: passthrough }),
     BottomSheet: passthrough, NavigationStack: passthrough, ToolbarItem: passthrough,
     ScrollView: passthrough, HStack: passthrough, Text: ({ children }: { children: unknown }) => { mockText(children); return null; }, Spacer: () => null,
-    VStack: passthrough, ZStack: passthrough,
+    VStack: ({ children, modifiers }: { children: React.ReactNode; modifiers: unknown[] }) => {
+      mockContainer(modifiers);
+      return children;
+    },
+    ZStack: passthrough,
   };
 });
 jest.mock('../editor', () => ({
@@ -141,70 +145,23 @@ test('unedited description with trailing whitespace and CRLF yields no descripti
   await act(async () => root.unmount());
 });
 
-/** Today's card screen (until Task 15) saves the description when the field loses focus. */
-function Interim({ controller, id }: { controller: DeckBoardController; id: number }) {
-  useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  return <CardScreenDescription controller={controller} id={id} />;
-}
-
-async function edit(text: string) {
+test('a pending save shows its progress and keeps the field from being edited', async () => {
+  const root = createRoot();
+  const onChange = jest.fn();
+  const render = (pending: boolean, draft: string) => act(async () => root.render(
+    <CardDescriptionField markdown="" draft={draft} docKey="1:7" onChange={onChange}
+      recovery={{ pending, markdown: 'saving', onDiscard: jest.fn() }} />));
+  // Even the empty placeholder field (an editable TextField) is disabled while the save runs.
+  mockContainer.mockClear();
+  await render(true, '');
+  expect(mockText).toHaveBeenCalledWith('Saving description…');
+  expect(mockContainer.mock.calls.at(-1)![0]).toContain(true);
+  await render(true, 'text');
   await act(async () => shown().editor!.onPress());
-  await act(async () => shown().field!.onFocusChange(true));
-  await act(async () => shown().field!.onChange(text));
-  await act(async () => shown().field!.onFocusChange(false));
-}
-
-test('interim: leaving the field saves the raw markdown as plain text, only when changed', async () => {
-  const { root, controller, server, id } = await setup();
-  const save = jest.spyOn(controller, 'saveDescription');
-  await act(async () => root.render(<Interim controller={controller} id={id} />));
-  await edit('original');
-  expect(save).not.toHaveBeenCalled();
-  await edit('  *new*\r\n');
-  expect(save).toHaveBeenCalledWith(id, { original: 'original', markdown: '  *new*\r\n', plain: true });
-  await act(async () => controller.flush());
-  expect(server.card(id)?.description).toBe('  *new*\r\n');
-  expect(shown().editor!.markdown).toBe('  *new*\r\n');
-  expect(server.calls.filter(call => call.startsWith('PUT'))).toHaveLength(1);
-  await act(async () => root.unmount());
-});
-
-test('interim: closing the card while editing saves the draft', async () => {
-  const { root, controller, server, id } = await setup();
-  await act(async () => root.render(<Interim controller={controller} id={id} />));
-  await act(async () => shown().editor!.onPress());
-  await act(async () => shown().field!.onChange('typed'));
-  await act(async () => root.unmount());
-  await act(async () => controller.flush());
-  expect(server.card(id)?.description).toBe('typed');
-});
-
-test('interim: a rejected save offers Resume and Discard', async () => {
-  const { root, controller, server, id } = await setup();
-  await act(async () => root.render(<Interim controller={controller} id={id} />));
-  server.failNext(500, { method: 'PUT' });
-  const markdown = '  **draft**\n\n';
-  await edit(markdown);
-  await act(async () => controller.flush());
-  expect(controller.getSnapshot().notice).toMatch(/save/);
-  expect(controller.card(id)?.description).toBe('original');
-  expect(mockText).toHaveBeenCalledWith('Couldn’t save description. Your draft is available.');
-  await press('resume-description');
-  expect(shown().field).toMatchObject({ markdown: 'original', draft: markdown, autoFocus: true });
-  await act(async () => shown().field!.onFocusChange(true));
-  await act(async () => shown().field!.onFocusChange(false));
-  await act(async () => controller.flush());
-  expect(server.card(id)?.description).toBe(markdown);
-  expect(controller.descriptionDraft(id)).toBeUndefined();
-
-  server.failNext(500, { method: 'PUT' });
-  await edit('second');
-  await act(async () => controller.flush());
-  mockActions.clear();
-  await act(async () => root.render(<Interim controller={controller} id={id} />));
-  await press('discard-description-draft');
-  expect(controller.descriptionDraft(id)).toBeUndefined();
-  expect(shown().editor!.markdown).toBe(markdown);
+  expect(shown().editor).toBeDefined();
+  await render(false, 'text');
+  expect(mockContainer.mock.calls.at(-1)![0]).not.toContain(true);
+  expect(mockActions.has('resume-description')).toBe(true);
   await act(async () => root.unmount());
 });
 
@@ -217,7 +174,9 @@ test('a removed comment leaves selectable draft text and unlocks other edits', a
   await show([1, 2]);
   await press('edit-comment-1');
   expect(mockActions.has('edit-comment-2')).toBe(false);
-  await act(async () => mockField.mock.calls.at(-1)![0].onTextChange('draft'));
+  // The composer is the section's last row; find the comment being edited.
+  const editField = mockField.mock.calls.map(([props]) => props).findLast(props => props.testID === 'edit-comment-field');
+  await act(async () => editField.onTextChange('draft'));
   await show([2]);
   expect(mockText).toHaveBeenCalledWith('draft');
   await press('edit-comment-2');

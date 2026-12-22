@@ -27,7 +27,7 @@ Run lint and typecheck before declaring any task done.
 ## Navigation
 
 - **Decided: navigation is `@expo/ui`'s `NavigationStack`** (`@expo/ui/swift-ui`: `NavigationStack`, `NavigationLink`, `NavigationDestination`), not Expo Router. Do not add Expo Router or create `src/app/`.
-- The stack lives in `src/Root.tsx`: Home opens lists (`tasks:`), smart results (`smart:`) and boards (`deck:`). Boards and smart results open `card:`, then `description`. Search stays on Home.
+- The stack lives in `src/Root.tsx`: Home opens lists (`tasks:`), smart results (`smart:`) and boards (`deck:`). Boards and smart results open a card in a details sheet (`CardDetailsSheet`) over the current screen; there is no `card:` or `description` route. Search stays on Home.
 - Docs: https://docs.expo.dev/versions/v58.0.0/sdk/ui/swift-ui/navigationstack/
 
 ## Expo Go and CI

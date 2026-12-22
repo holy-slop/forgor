@@ -16,7 +16,7 @@ jest.mock('../features/auth/ExpiredSession', () => ({ ExpiredSession: 'Expired' 
 jest.mock('../features/home/HomeScreen', () => ({ HomeScreen: 'Home' }));
 jest.mock('../features/smart/SmartScreen', () => ({ SmartScreen: 'Smart' }));
 jest.mock('../features/tasks/TaskListScreen', () => ({ TaskListScreen: 'TaskList' }));
-jest.mock('../features/deck/CardScreen', () => ({ CardScreen: 'Card' }));
+jest.mock('../features/deck/CardDetailsSheet', () => ({ CardDetailsSheet: 'CardSheet' }));
 jest.mock('../features/deck/DeckBoardScreen', () => ({ DeckBoardScreen: 'Board' }));
 jest.mock('../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
 jest.mock('../ui/components/States', () => ({ LoadingState: 'Loading' }));
@@ -71,4 +71,28 @@ test('an open list route keeps its screen and controller when discovery drops th
   expect(screen).toBeDefined();
   expect(screen.props.controller).toBe(opened.controller);
   expect(screen.props.title).toBe(displayName);
+});
+
+test('a board opens a card in one details sheet; closing it sends the writes, then refreshes due items', async () => {
+  const home = await demo();
+  const { store, deck } = home.services;
+  const boards = await deck.listBoards();
+  await act(async () => home.setBoards(boards));
+  await act(async () => home.navigate('deck:' + boards[0].id));
+  const board = one('Board').props;
+  expect(one('CardSheet')).toBeUndefined();
+  await act(async () => board.onOpen(boards[0].id, 101));
+  const sheet = one('CardSheet').props;
+  expect(sheet.controller).toBe(board.controller);
+  expect(sheet.cardId).toBe(101);
+  // The board's notices wait while the sheet covers it.
+  expect(one('Board').props.active).toBe(false);
+  const flush = jest.spyOn(board.controller, 'flush');
+  const refresh = jest.spyOn(store, 'refreshDueItems');
+  await act(async () => sheet.onClose());
+  expect(one('CardSheet')).toBeUndefined();
+  expect(one('Board').props.active).toBe(true);
+  expect(flush).toHaveBeenCalledTimes(1);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(flush.mock.invocationCallOrder[0]).toBeLessThan(refresh.mock.invocationCallOrder[0]);
 });

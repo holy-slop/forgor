@@ -9,7 +9,8 @@ export async function actOnCard(
   controllerFor: (board: DeckBoard) => DeckBoardController,
   item: DueItem,
   done: boolean,
-  open: (destination: string) => void,
+  /** Opens the card details sheet. */
+  open: (boardId: number, cardId: number) => void,
 ) {
   // The due feed can be newer than Home's catalog.
   const matches = (b: DeckBoard) => b.id === item.boardId;
@@ -47,6 +48,6 @@ export async function actOnCard(
     controller.setDone(item.cardId, true);
     await controller.flush();
   } else {
-    open(`card:${board.id}:${item.cardId}`);
+    open(board.id, item.cardId);
   }
 }

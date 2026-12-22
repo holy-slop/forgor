@@ -14,7 +14,7 @@ test('Scheduled opens and completes a newly added board’s card without refresh
   const open = jest.fn();
   const controller = (b: DeckBoard) => new DeckBoardController(deck, b);
   await actOnCard(deck, boards, controller, item, false, open);
-  expect(open).toHaveBeenCalledWith('card:' + board.id + ':' + card.id);
+  expect(open).toHaveBeenCalledWith(board.id, card.id);
   await actOnCard(deck, boards, controller, item, true, open);
   expect((await deck.listStacks(board.id))[0].cards[0].done).toBeTruthy();
 });
