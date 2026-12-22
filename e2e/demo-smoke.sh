@@ -50,21 +50,29 @@ ad wait 'id="check-demo-compare-prices"' 10000
 for uid in plan-trip book-hotel pack-bags pay-rent groceries call-dentist; do visible "id=\"check-demo-$uid\""; done
 visible 'label="Complete “Compare prices”"'
 ad wait absent 'id="check-demo-old-task"' 5000 # completed tasks are hidden by default
-ad wait text "8 tasks · saved" 5000
 shot 03-demo-list
 
 step "Add a task with the + button; Return opens the next row; Backspace removes it"
 ad press 'id="add-task"' --settle > /dev/null
 ad type "buy stamps" # typed as is: no autocapitalisation
 ad keyboard enter
-ad wait text "9 tasks · saved" 5000 # the new empty row is a draft and not counted
+ad wait 'label="Complete “buy stamps”"' 5000 # Return saved the row and opened an empty draft below
 shot 04-added
 ad press 'label="delete"' --settle > /dev/null # Backspace on the empty row: row goes, "buy stamps" edits
 shot 05-backspace
 ad keyboard enter # Return at the end of "buy stamps": a new empty row again
 ad keyboard enter # Return on the empty row ends editing
 ad wait 'text="buy stamps"' 5000
-ad wait text "9 tasks · saved" 5000
+
+step "Search this list: the bottom field filters, Cancel restores"
+ad press 'id="list-search"' --settle > /dev/null
+ad wait 'id="list-search-field"' 5000
+ad type "stamps"
+ad wait absent 'id="check-demo-groceries"' 5000
+visible 'label="Complete “buy stamps”"'
+shot 05b-search
+ad press 'id="list-search-cancel"' --settle > /dev/null
+ad wait 'id="check-demo-groceries"' 5000
 
 step "Complete a task: it lingers, then hides"
 ad press 'id="check-demo-groceries"' > /dev/null

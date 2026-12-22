@@ -14,6 +14,7 @@ import { Clipboard } from 'react-native';
 import type { TaskListController } from '../../data/taskListController';
 import { applyFlatMove, type VisibleRow } from '../../model';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
+import { BottomSearchField } from '../../ui/components/BottomSearchField';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { EmptyState, ErrorBanner } from '../../ui/components/States';
@@ -24,6 +25,7 @@ import {
   bulkEdit,
   clearVerified,
   blocksMove,
+  filterRows,
   moveBatch,
   listRows,
   activePosition,
@@ -34,7 +36,7 @@ import {
   LIST_UNAVAILABLE,
 } from './listLogic';
 import { ListPanel, type Panel } from './ListPanel';
-import { syncStatus, TaskListToolbar } from './TaskListToolbar';
+import { TaskListToolbar } from './TaskListToolbar';
 import { TaskRow } from './TaskRow';
 import { useKeyboardHandoff } from './useKeyboardHandoff';
 import { useLingeringCompletion } from './useLingeringCompletion';
@@ -104,6 +106,10 @@ export function TaskListScreen({
   const [selection, setSelection] = useState<Set<string>>();
   const [position, setPosition] = useState<DraftPosition>();
   const [batch, setBatch] = useState<MoveBatch>();
+  // Search this list: undefined while the bottom search field is closed. Bumping the key
+  // remounts an open field, which focuses it again.
+  const [search, setSearch] = useState<string>();
+  const [searchKey, setSearchKey] = useState(0);
   const moveOwner = useRef(false);
   const [moving, setMoving] = useState(false);
   const latest = useRef({ state, rows: [] as VisibleRow[] });
@@ -130,6 +136,12 @@ export function TaskListScreen({
     [retiring, state.tasks, state.collapsed, state.showCompleted, lingering, sort, draft],
   );
   const { rows, targets } = useMemo(() => visibleList(all, local.ready), [all, local.ready]);
+  // Only the displayed rows are filtered; the keyboard hand-off and Indent keep using `rows`.
+  const filtering = !!search?.trim();
+  const shown = useMemo(
+    () => (search ? filterRows(rows, state.tasks, search) : rows),
+    [rows, state.tasks, search],
+  );
   useLayoutEffect(() => {
     latest.current = { state, rows };
   }, [state, rows]);
@@ -252,7 +264,7 @@ export function TaskListScreen({
     ) : (
       <Text>Loading list settings…</Text>
     );
-  const showBubble = !readOnly && !locked && !selection;
+  const showBubble = !readOnly && !locked && !selection && search === undefined;
   const editable = !readOnly && !selection && !locked;
   const rowActions = {
     ...actions,
@@ -326,11 +338,12 @@ export function TaskListScreen({
             </HStack>
           ) : null}
           <List.ForEach
-            data={rows}
+            data={shown}
             keyExtractor={keyExtractor}
             estimatedItemSize={50}
             onMove={
-              editable && sort === 'manual'
+              // A move between filtered rows would land among hidden siblings.
+              editable && sort === 'manual' && !filtering
                 ? ([i], destination) => {
                     const current = controller.getSnapshot().ui.tasks;
                     const tasks = applyFlatMove(current, rows, i, destination, 'reparent');
@@ -341,7 +354,7 @@ export function TaskListScreen({
             onDelete={
               editable
                 ? (indices) => {
-                    for (const i of indices) if (rows[i]) actions.remove(rows[i].uid);
+                    for (const i of indices) if (shown[i]) actions.remove(shown[i].uid);
                   }
                 : undefined
             }
@@ -359,7 +372,7 @@ export function TaskListScreen({
               />
             )}
           </List.ForEach>
-          {showBubble ? <AddBubbleInset /> : null}
+          {showBubble || search !== undefined ? <AddBubbleInset /> : null}
         </List>
         {/* One-off notices, one after another; sync failures are the banners above. */}
         <NoticeAlert
@@ -398,6 +411,15 @@ export function TaskListScreen({
             }}
           />
         ) : null}
+        {search !== undefined ? (
+          <BottomSearchField
+            key={searchKey}
+            query={search}
+            placeholder={'Search ' + name}
+            onChange={setSearch}
+            onCancel={() => setSearch(undefined)}
+          />
+        ) : null}
         {!showBubble ? null : (
           <AddBubble
             color={accent}
@@ -420,12 +442,22 @@ export function TaskListScreen({
         preferences={(sort, showCompleted) => local.preferences({ sort, showCompleted })}
         locked={locked}
         readOnly={readOnly}
-        status={syncStatus(snap)}
         onRefresh={sync}
+        onSearch={async () => {
+          if (locked || selection) return;
+          // Commit the row being edited first: the search field takes the keyboard.
+          if (!(await editing.suspend())) return;
+          editing.resume();
+          if (search === undefined) setSearch('');
+          else setSearchKey((key) => key + 1);
+        }}
         open={open}
         select={async (active) => {
           if (!active) finish();
-          else if (await editing.suspend()) setSelection(new Set());
+          else if (await editing.suspend()) {
+            setSearch(undefined);
+            setSelection(new Set());
+          }
         }}
         all={() => setSelection(new Set(rows.map(keyExtractor)))}
         complete={() => {

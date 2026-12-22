@@ -27,7 +27,7 @@ jest.mock('@expo/ui/swift-ui', () => ({
   Form: 'Form',
   Group: 'Group',
 }));
-jest.mock('../TaskListToolbar', () => ({ TaskListToolbar: 'Bar', syncStatus: jest.fn() }));
+jest.mock('../TaskListToolbar', () => ({ TaskListToolbar: 'Bar' }));
 jest.mock('../TaskRow', () => ({ TaskRow: 'Row' }));
 jest.mock('../../../ui/components/ListHeading', () => ({
   ListHeading: 'Heading',

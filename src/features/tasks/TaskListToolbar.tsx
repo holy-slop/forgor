@@ -1,25 +1,8 @@
-import { Button, Menu, Toggle, Text, Image, Toolbar, ToolbarItem } from '@expo/ui/swift-ui';
-import { accessibilityLabel, disabled, font } from '@expo/ui/swift-ui/modifiers';
+import { Button, Menu, Toggle, Image, Toolbar, ToolbarItem } from '@expo/ui/swift-ui';
+import { accessibilityLabel, disabled } from '@expo/ui/swift-ui/modifiers';
 
-import type { ControllerSnapshot } from '../../data/taskListController';
-import { secondaryText } from '../../ui/theme';
 import type { Sort } from './listLogic';
 import type { Panel } from './ListPanel';
-
-/** The bottom bar's sync line: loading, saving, read-only, or how many tasks are saved. */
-export function syncStatus(snap: ControllerSnapshot): string {
-  if (snap.loading) return 'Loading…';
-  if (snap.pending > 0) {
-    // Refused writes (and what waits on them) are not being sent: they wait on the user.
-    const waiting = Math.min(snap.waiting ?? 0, snap.pending);
-    const saving = snap.pending - waiting;
-    if (!waiting) return `Saving ${saving}…`;
-    return saving ? `Saving ${saving}… · ${waiting} not saved` : `${waiting} not saved`;
-  }
-  if (snap.readOnly) return 'Read-only';
-  const count = Object.values(snap.ui.tasks).filter((t) => t.title.trim() !== '').length; // drafts don't count
-  return `${count} ${count === 1 ? 'task' : 'tasks'} · saved`;
-}
 
 const sorts = { manual: 'Manual', due: 'Due Date', created: 'Creation Date', title: 'Title' } as const;
 export const ages = ['All', 'Older than a Month', 'Older than 6 Months', 'Older than a Year'];
@@ -36,7 +19,7 @@ export function TaskListToolbar({
   showCompleted,
   preferences,
   onRefresh,
-  status,
+  onSearch,
   locked,
   readOnly,
   selected,
@@ -50,7 +33,8 @@ export function TaskListToolbar({
   showCompleted: boolean;
   preferences: (sort: Sort, show: boolean) => void;
   onRefresh: () => void;
-  status: string;
+  /** Opens the bottom search field for this list. */
+  onSearch: () => void;
   locked: boolean;
   readOnly: boolean;
   selected?: number;
@@ -98,6 +82,15 @@ export function TaskListToolbar({
   return (
     <Toolbar.Content>
       <ToolbarItem placement="topBarTrailing">
+        <Button
+          label="Search"
+          systemImage="magnifyingglass"
+          testID="list-search"
+          modifiers={[accessibilityLabel('Search this list'), disabled(locked)]}
+          onPress={onSearch}
+        />
+      </ToolbarItem>
+      <ToolbarItem placement="topBarTrailing">
         <Menu
           label="More"
           systemImage="ellipsis"
@@ -106,10 +99,10 @@ export function TaskListToolbar({
         >
           {!readOnly ? (
             <Button
-              label="Show List Info"
-              testID="list-info"
-              systemImage="info.circle"
-              modifiers={[accessibilityLabel('Show List Info')]}
+              label="List Settings"
+              testID="list-settings"
+              systemImage="gearshape"
+              modifiers={[accessibilityLabel('List Settings')]}
               onPress={() => open({ kind: 'info' })}
             />
           ) : null}
@@ -172,11 +165,6 @@ export function TaskListToolbar({
             onPress={onRefresh}
           />
         </Menu>
-      </ToolbarItem>
-      <ToolbarItem placement="bottomBar">
-        <Text testID="sync-status" modifiers={[font({ size: 13 }), secondaryText]}>
-          {status}
-        </Text>
       </ToolbarItem>
     </Toolbar.Content>
   );

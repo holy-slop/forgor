@@ -10,6 +10,7 @@ import {
   clearIds,
   bulkEdit,
   roots,
+  filterRows,
 } from '../listLogic';
 import { parseDatePhrase } from '../parseDatePhrase';
 
@@ -331,5 +332,35 @@ describe('collapsed subtask count', () => {
 
   test('hidden completed descendants are not counted', () => {
     expect(countOf(tree(true), false)).toBe(3);
+  });
+});
+
+describe('list search', () => {
+  const searchTasks: TaskMap = {
+    trip: task('trip', { title: 'Plan trip' }),
+    hotel: task('hotel', { title: 'Book hotel', parentUid: 'trip' }),
+    room: task('room', { title: 'Pick a room', parentUid: 'hotel', notes: 'Ask for a quiet café view' }),
+    bags: task('bags', { title: 'Pack bags', parentUid: 'trip' }),
+    rent: task('rent', { title: 'Pay rent', sortOrder: 2 }),
+  };
+  const rows = listRows(searchTasks, { collapsed: new Set(), showCompleted: false }, 'manual');
+  const uids = (query: string) => filterRows(rows, searchTasks, query).map((r) => r.uid);
+
+  test('filterRows keeps matches and their ancestors', () => {
+    expect(uids('room')).toEqual(['trip', 'hotel', 'room']);
+    expect(uids('pa')).toEqual(['trip', 'bags', 'rent']);
+    expect(uids('rent')).toEqual(['rent']);
+    expect(uids('nothing')).toEqual([]);
+  });
+
+  test('filterRows ignores case and diacritics', () => {
+    expect(uids('PACK')).toEqual(['trip', 'bags']);
+    expect(uids('CAFE')).toEqual(['trip', 'hotel', 'room']); // in the notes, with an accent
+    expect(uids('  hotel ')).toEqual(['trip', 'hotel']);
+  });
+
+  test('blank query returns rows unchanged', () => {
+    expect(filterRows(rows, searchTasks, '')).toBe(rows);
+    expect(filterRows(rows, searchTasks, '  \t')).toBe(rows);
   });
 });

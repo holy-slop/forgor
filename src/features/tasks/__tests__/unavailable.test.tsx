@@ -17,7 +17,7 @@ jest.mock('@expo/ui/swift-ui', () => ({
   Toolbar: 'Toolbar', ZStack: 'ZStack', Button: 'Button', Menu: 'Menu', Text: 'Text', Spacer: 'Spacer',
   HStack: 'HStack', Image: 'Image', VStack: 'VStack', BottomSheet: 'BottomSheet', Form: 'Form', Group: 'Group',
 }));
-jest.mock('../TaskListToolbar', () => ({ TaskListToolbar: 'Bar', syncStatus: jest.fn() }));
+jest.mock('../TaskListToolbar', () => ({ TaskListToolbar: 'Bar' }));
 jest.mock('../TaskRow', () => ({ TaskRow: 'Row' }));
 jest.mock('../../../ui/components/ListHeading', () => ({ ListHeading: 'Heading', useTitleInBar: () => ({}) }));
 jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Alert' }));

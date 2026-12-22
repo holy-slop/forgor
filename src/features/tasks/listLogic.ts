@@ -14,6 +14,7 @@ import {
   dueDate,
   effectiveParent,
   flattenVisible,
+  foldText,
   setCompleted,
   type FlattenOptions,
   type Task,
@@ -89,6 +90,23 @@ export function listRows(tasks: TaskMap, options: FlattenOptions, sort: Sort, dr
     }
   }
   return rows.map((row): ListRow => (row.isCollapsed ? { ...row, collapsedCount: counts.get(row.uid) } : row));
+}
+
+/**
+ * Search this list: rows whose title or notes contain every word of the query (case and
+ * diacritics folded, like Home search), plus their ancestors so the nesting stays readable.
+ */
+export function filterRows(rows: ListRow[], tasks: TaskMap, query: string): ListRow[] {
+  const words = foldText(query).split(/\s+/).filter(Boolean);
+  if (!words.length) return rows;
+  const keep = new Set<string>();
+  for (const { uid, task } of rows) {
+    const fields = [task.title, task.notes ?? ''].map(foldText);
+    if (!words.every((word) => fields.some((field) => field.includes(word)))) continue;
+    keep.add(uid);
+    if (tasks[uid]) for (const ancestor of ancestors(tasks, uid)) keep.add(ancestor);
+  }
+  return rows.filter((row) => keep.has(row.uid));
 }
 
 function ancestors(tasks: TaskMap, uid: string) {
