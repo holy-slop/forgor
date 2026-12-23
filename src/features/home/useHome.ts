@@ -9,6 +9,7 @@ import { applyChange, applyMove, buildHome, moveRows, placeGroups, replaceGroup,
 import { sameColor } from '../../model/color';
 import { ListDeletionContext } from './listDeletion';
 import { HomeQueue, ListRemoval, resolveIcons, saveList, type ListProgress } from './operations';
+import { editTagEverywhere, tagFailureText } from './tagEdit';
 
 export interface HomeServices {
   store: AccountStore;
@@ -65,6 +66,8 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   // The failed move's message outlives the runs queued behind it until dismissed or the next move.
   const moveFailure = useRef('');
   const [icons, setIcons] = useState(new Map<string, string>());
+  // Tag edits queued or running.
+  const [tagEdits, setTagEdits] = useState(0);
 
   const reload = useCallback(async (full: boolean) => {
     const results = await Promise.allSettled([
@@ -85,6 +88,8 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     if (failure) setError(errorText(failure.reason));
   }, [store, deck, meta, setBoards]);
 
+  // `full`: the reload afterwards reads every list. Only a plain refresh may join a full refresh
+  // already queued; a write's reload must start after its own writes.
   const run = useCallback((write?: () => Promise<void>, full = false, onFailure?: (e: unknown) => void) => queue.run(async () => {
     if (write && store.getSnapshot().moving) return false;
     setBusy(true);
@@ -110,7 +115,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
       setLoaded(true);
     }
     return success;
-  }, full), [queue, reload, store, removal, meta]);
+  }, full && !write), [queue, reload, store, removal, meta]);
 
   const refresh = useCallback(async () => {
     moveFailure.current = '';
@@ -244,11 +249,31 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     }
   }
 
+  /**
+   * Renames (`to`) or deletes (`to === null`) a tag everywhere (`editTagEverywhere`) as one queued
+   * Home write: behind moves, settings saves, removals and other tag edits, never beside them. Home
+   * reloads in full once its writes are done. Resolves with the failure to show ('' when every list
+   * and board was updated). `boards`: the boards on screen, used if they cannot be read again.
+   */
+  function editTag(from: string, to: string | null, boards: readonly DeckBoard[]): Promise<string> {
+    // Not run: a cross-list move started while it waited.
+    let failure = 'Tags couldn’t be updated while reminders were moving. Try again.';
+    setTagEdits(n => n + 1);
+    return run(async () => {
+      try {
+        const failed = await editTagEverywhere({ store, deck, meta }, boards, from, to);
+        failure = failed ? tagFailureText(failed) : '';
+      } catch (e) {
+        failure = errorText(e);
+      }
+    }, true).then(() => failure, () => failure).finally(() => setTagEdits(n => n - 1));
+  }
+
   const dismiss = useCallback((message: string) => {
     if (!message) moveFailure.current = '';
     setError(message);
   }, []);
   const blocked = !ready || snapshot.moving || !!pendingUrl;
   return { home, rows, snapshot, calendars, busy, loaded, blocked, pendingUrl, error, setError: dismiss,
-    refresh, save, remove, move };
+    tagging: tagEdits > 0, refresh, save, remove, move, editTag };
 }

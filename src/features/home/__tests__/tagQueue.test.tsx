@@ -1,0 +1,175 @@
+import { act } from 'react';
+import { createRoot } from 'test-renderer';
+import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
+import { useHome, type HomeServices } from '../useHome';
+
+/**
+ * A tag rename or deletion runs through Home's write queue: one at a time, behind moves and
+ * settings saves, and the reload after it starts once its writes are done.
+ */
+
+const mockEdit = jest.fn<Promise<number>, [unknown, unknown, string, string | null]>();
+jest.mock('../tagEdit', () => ({
+  ...jest.requireActual('../tagEdit'),
+  editTagEverywhere: (...args: [unknown, unknown, string, string | null]) => mockEdit(...args),
+}));
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const deferred = () => {
+  let resolve!: () => void;
+  const promise = new Promise<void>(res => { resolve = res; });
+  return { promise, resolve };
+};
+
+function setup() {
+  const orders: Record<string, number> = { a: 0, b: 1 };
+  const gates: ReturnType<typeof deferred>[] = [];
+  const build = () => ({
+    lists: Object.keys(orders).sort((x, y) => orders[x] - orders[y])
+      .map(url => ({ url, displayName: url, order: orders[url], readOnly: false })),
+    tasks: [], dueItems: [], listErrors: {}, blockedLists: [], refusedLists: [], moving: false,
+  });
+  let snapshot = build();
+  const listeners = new Set<() => void>();
+  // A refresh can be held open (`hold`) to stand for a pull that is still reading.
+  let hold: Promise<void> | undefined;
+  const store = {
+    subscribe: (l: () => void) => { listeners.add(l); return () => listeners.delete(l); },
+    getSnapshot: () => snapshot,
+    refresh: async () => { await hold; snapshot = build(); listeners.forEach(l => l()); },
+    flush: async () => {},
+    homeWrite: (write: () => Promise<void>) => write(),
+  };
+  const lists = {
+    updateList: async (url: string, { order }: { order: number }) => {
+      const gate = deferred();
+      gates.push(gate);
+      await gate.promise;
+      orders[url] = order;
+    },
+  };
+  let labels = ['work'];
+  const deck = { listBoards: async () => [{ id: 1, title: 'Board', labels: labels.map((title, id) => ({ id, title })) }] };
+  const services = { store, lists, deck, meta: new LocalMeta(new MemoryKeyValueStore()) } as unknown as HomeServices;
+  return {
+    services, gates,
+    holdRefresh(gate: Promise<void> | undefined) { hold = gate; },
+    setLabels(next: string[]) { labels = next; },
+  };
+}
+
+async function mount(services: HomeServices) {
+  const root = createRoot();
+  const setBoards = jest.fn();
+  const box = { view: undefined as unknown as ReturnType<typeof useHome> };
+  function Home() {
+    box.view = useHome(services, setBoards, true);
+    return null;
+  }
+  await act(async () => { root.render(<Home />); });
+  await act(async () => { await tick(); });
+  return { box, root, setBoards };
+}
+
+beforeEach(() => mockEdit.mockReset());
+
+it('two quick tag edits run one after the other, never interleaved', async () => {
+  const { services } = setup();
+  const { box, root } = await mount(services);
+  const log: string[] = [];
+  const first = deferred();
+  mockEdit.mockImplementation(async (_s, _b, from, to) => {
+    log.push('start ' + from);
+    if (from === 'work') await first.promise;
+    log.push('end ' + from + ' -> ' + to);
+    return 0;
+  });
+  try {
+    let a: Promise<string> | undefined;
+    let b: Promise<string> | undefined;
+    await act(async () => {
+      a = box.view.editTag('work', 'Job', []);
+      b = box.view.editTag('home', null, []);
+      await tick();
+    });
+    expect(log).toEqual(['start work']);
+    await act(async () => { first.resolve(); await tick(); });
+    expect(await a).toBe('');
+    expect(await b).toBe('');
+    expect(log).toEqual(['start work', 'end work -> Job', 'start home', 'end home -> null']);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+it('a tag edit asked for while a move is saving waits for the move', async () => {
+  const { services, gates } = setup();
+  const { box, root } = await mount(services);
+  mockEdit.mockResolvedValue(0);
+  try {
+    await act(async () => { box.view.move([0], 2); await tick(); });
+    let edited: Promise<string> | undefined;
+    await act(async () => { edited = box.view.editTag('work', 'Job', []); await tick(); });
+    expect(gates.length).toBeGreaterThan(0);
+    expect(mockEdit).not.toHaveBeenCalled();
+    for (let i = 0; i < 5; i++) await act(async () => { gates.forEach(g => g.resolve()); await tick(); });
+    expect(await edited).toBe('');
+    expect(mockEdit).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+it('says it is editing tags while an edit is queued or running', async () => {
+  const { services } = setup();
+  const { box, root } = await mount(services);
+  const gate = deferred();
+  mockEdit.mockImplementation(async () => { await gate.promise; return 2; });
+  try {
+    expect(box.view.tagging).toBe(false);
+    let edited: Promise<string> | undefined;
+    await act(async () => { edited = box.view.editTag('work', null, []); await tick(); });
+    expect(box.view.tagging).toBe(true);
+    await act(async () => { gate.resolve(); await tick(); });
+    expect(await edited).toBe('2 lists or boards couldn’t be updated. Pull to refresh to retry.');
+    expect(box.view.tagging).toBe(false);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+it('a failing edit reports its message instead of a Home error', async () => {
+  const { services } = setup();
+  const { box, root } = await mount(services);
+  mockEdit.mockRejectedValue(new Error('boom'));
+  try {
+    let message = '';
+    await act(async () => { message = await box.view.editTag('work', null, []); });
+    expect(message).not.toBe('');
+    expect(box.view.error).toBe('');
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+it('the reload after a tag edit starts after its writes, not joined to a refresh already reading', async () => {
+  const { services, holdRefresh, setLabels } = setup();
+  const { box, root, setBoards } = await mount(services);
+  mockEdit.mockImplementation(async (_s, _b, _from, to) => { setLabels([to ?? '']); return 0; });
+  try {
+    // A pull is still reading (it has read the boards' old labels) when the rename is confirmed.
+    const reading = deferred();
+    holdRefresh(reading.promise);
+    let pulled: Promise<void> | undefined;
+    await act(async () => { pulled = box.view.refresh(); await tick(); });
+    holdRefresh(undefined);
+    let edited: Promise<string> | undefined;
+    await act(async () => { edited = box.view.editTag('work', 'Job', []); await tick(); });
+    await act(async () => { reading.resolve(); await tick(); });
+    await act(async () => { await pulled; expect(await edited).toBe(''); await tick(); });
+    const last = setBoards.mock.calls.at(-1)?.[0];
+    expect(last[0].labels.map((l: { title: string }) => l.title)).toEqual(['Job']);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});

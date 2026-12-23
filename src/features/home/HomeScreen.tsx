@@ -12,7 +12,6 @@ import { SmartEditor } from '../smart/SmartEditor';
 import { SearchResults, useResultDelete } from '../smart/Results';
 import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
 import { useCallback, useMemo, useState } from 'react';
-import { errorText } from '../../data/errorText';
 import { PlatformColor, useWindowDimensions } from 'react-native';
 
 import type { DeckBoard, DeckBoardController } from '../../data/deck';
@@ -22,7 +21,7 @@ import { EmptyState, ErrorBanner, LoadingState, OfflineBanner } from '../../ui/c
 import { rowChrome, rowHitShape, secondaryText } from '../../ui/theme';
 import { ConfirmDelete, HomeEditor } from './Editor';
 import { KeptSheet, type KeptTarget } from './KeptSheet';
-import { editTagEverywhere, tagConfirmText, tagFailureText, tagScope } from './tagEdit';
+import { tagConfirmText, tagScope } from './tagEdit';
 import { TagSettings } from './TagSettings';
 import { myTags } from './home';
 import { useHome, type Editor, type HomeServices } from './useHome';
@@ -148,7 +147,10 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
   signOutLabel: string;
   onSignOut: () => void;
 }) {
-  const { home, rows, loaded, snapshot, calendars, busy, blocked, pendingUrl, error, setError, refresh, save, remove, move } = useHome(services, setBoards, active);
+  const {
+    home, rows, loaded, snapshot, calendars, busy, blocked, tagging, pendingUrl, error, setError, refresh, save, remove, move,
+    editTag: queueTagEdit,
+  } = useHome(services, setBoards, active);
   const [editing, setEditing] = useState(false);
   // RN iOS font scales jump from 1.353 (XXXL) to 1.786 (Accessibility Medium).
   const { fontScale } = useWindowDimensions();
@@ -171,19 +173,13 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
   const [tagEdit, setTagEdit] = useState<{ from: string; to: string | null; message: string }>();
   const [tagRetry, setTagRetry] = useState(false);
   const message = error || snapshot.error || snapshot.dueItemsError || Object.values(snapshot.listErrors)[0];
+  // Queued with Home's other writes; Home reloads once its writes are done (`useHome.editTag`).
   async function editTag(from: string, to: string | null) {
     setTagSettings(undefined);
     setTagEdit(undefined);
-    let failure = '';
-    try {
-      const failed = await editTagEverywhere(services, boards, from, to);
-      if (failed) failure = tagFailureText(failed);
-    } catch (e) {
-      failure = errorText(e);
-    }
+    const failure = await queueTagEdit(from, to, boards);
     onTagEdited?.();
     setTagEdit(failure ? { from, to, message: failure } : undefined);
-    await refresh();
   }
   // Every banner but the tag edit's: a plain refresh that never repeats the tag edit.
   const retry = () => {
@@ -340,7 +336,7 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
                   <Section header={<Heading>My Tags</Heading>}>
                     {tags.map(({ key, tag, color }, i) => (
                       <Row {...rowLayout} key={key} id={'tag-' + i} title={tag} icon="tag.fill" color={color} glyphSize={18}
-                        edit={editing} inactive={editing && blocked}
+                        edit={editing} inactive={editing && (blocked || tagging)}
                         action={() => {
                           if (!editing) navigate('tag:' + tag);
                           else setTagSettings({ tag, color });
@@ -360,7 +356,7 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
             saved={() => { setCreating(false); void refresh(); }} /> : boardSettings ? (
             <BoardSettings controller={boardSettings} onClose={() => setBoardSettings(undefined)} />
           ) : tagSettings ? (
-            <TagSettings key={tagSettings.tag} tag={tagSettings.tag} color={tagSettings.color} disabled={blocked}
+            <TagSettings key={tagSettings.tag} tag={tagSettings.tag} color={tagSettings.color} disabled={blocked || tagging}
               scope={tagScope(tagSettings.tag, snapshot, boards)}
               others={tags.map(t => t.tag).filter(t => t !== tagSettings.tag)}
               onRename={to => void editTag(tagSettings.tag, to)} onDelete={() => void editTag(tagSettings.tag, null)}
