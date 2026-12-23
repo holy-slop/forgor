@@ -61,7 +61,7 @@ Forgor is an Apple-Reminders-style iOS app for Nextcloud (CalDAV task lists + De
 - **Multi-select** acts on subtree roots for complete, move and delete, and applies dates and tags per task. Smart-result delete rechecks descendant identities on confirmation (hidden children can change while their count stays the same).
 - **Completed → Clear** deletes only eligible completed tasks, reparents surviving open children first and skips read-only lists, so clearing a parent never removes open children.
 - **Local metadata.** Deleting a list forgets its local settings and group links, but smart-list filters keep the missing list's selection, so a missing list never widens a query to every list. A new list's calendar is remembered through icon retries so a partial save never creates a duplicate.
-- **Rich text.** Pin the TipTap packages and `marked` together and keep the headless round-trip tests: unsupported syntax can change silently. Viewing a description must never reformat its Markdown; it is written only after a real edit.
+- **Rich text.** Descriptions are shown read-only through TipTap and edited as raw Markdown; nothing serialises Markdown from the editor. Pin the TipTap packages and `marked` together and keep the headless render tests (`deck/editor/__tests__/render.test.ts`): a bump can silently change how supported syntax renders. Viewing a description must never write it, even with trailing whitespace or CRLF; it is written only after a real edit.
 
 ## Live scripts
 

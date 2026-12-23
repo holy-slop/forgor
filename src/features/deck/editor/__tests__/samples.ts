@@ -1,5 +1,5 @@
 /**
- * Deck-style card descriptions from the R1 editor research (round-trip fixtures).
+ * Deck-style card descriptions from the editor research (render-test fixtures).
  *
  * They mix what the Nextcloud web UI writes (Nextcloud Text: `-` bullets, `[ ]` tasks, `__underline__`,
  * two-space hard breaks, pipe tables) with what other clients and people type by hand (`*`/`+` bullets,
