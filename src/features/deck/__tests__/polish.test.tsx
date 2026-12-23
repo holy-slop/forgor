@@ -717,3 +717,61 @@ test('board settings rename-only Done sends the title alone', async () => {
   await press('settings-save');
   expect(update.mock.calls).toEqual([[{ title: 'Launch' }]]);
 });
+
+/** The board's first label and second column, given surrounding spaces (and a lowercase colour) on the server. */
+async function spacedSettings() {
+  const settings = await renderSettings();
+  const { controller } = settings;
+  const api = (controller as unknown as { api: {
+    updateLabel(board: number, id: number, patch: object): Promise<unknown>;
+    updateStack(board: number, id: number, patch: object): Promise<unknown>;
+  } }).api;
+  const { board, stacks } = controller.getSnapshot();
+  const label = board.labels[0];
+  await act(async () => {
+    await api.updateLabel(board.id, label.id, { title: ' Spaced ', color: 'ff3b30' });
+    await api.updateStack(board.id, stacks[1].id, { title: ' Column ' });
+    await controller.refresh();
+  });
+  return { ...settings, label, stack: stacks[1] };
+}
+
+// Final review 2: Edit Tag writes only what changed (byte-for-byte rule), like Board Settings.
+test('edit tag: rename-only Done sends the title alone, colour-only Done the colour alone', async () => {
+  const { controller, press, type, label } = await spacedSettings();
+  const update = jest.spyOn(controller, 'updateLabel');
+  await press(`edit-label-${label.id}`);
+  await type('new-label-title', 'Renamed');
+  await press('save-label');
+  expect(update.mock.calls).toEqual([[label.id, { title: 'Renamed' }]]);
+  update.mockClear();
+  await press(`edit-label-${label.id}`);
+  await press('new-label-swatch-Purple');
+  await press('save-label');
+  expect(update.mock.calls).toEqual([[label.id, { color: '#AF52DE' }]]);
+});
+
+test('edit tag: an untouched Done writes nothing, even with spaces around the title', async () => {
+  const { controller, press, label } = await spacedSettings();
+  const update = jest.spyOn(controller, 'updateLabel');
+  await press(`edit-label-${label.id}`);
+  await press('save-label');
+  expect(update).not.toHaveBeenCalled();
+});
+
+// Final review 9: Rename Column compares trimmed on both sides.
+test('rename column: an untouched Done writes nothing, even with spaces around the title', async () => {
+  const { controller, press, type, stack } = await spacedSettings();
+  const rename = jest.spyOn(controller, 'renameStack');
+  await press(`column-rename-${stack.id}`);
+  await press('settings-save');
+  await press(`column-rename-${stack.id}`);
+  await type('settings-name', 'Column  ');
+  await press('settings-save');
+  expect(rename).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().stacks[1].title).toBe(' Column ');
+  await press(`column-rename-${stack.id}`);
+  await type('settings-name', 'Later');
+  await press('settings-save');
+  expect(rename.mock.calls).toEqual([[stack.id, 'Later']]);
+});

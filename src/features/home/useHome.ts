@@ -6,7 +6,7 @@ import { runInSession } from '../../data/session';
 import { errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
 import { applyChange, applyMove, buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
-import { sameColor } from '../../ui/theme';
+import { sameColor } from '../../model/color';
 import { ListDeletionContext } from './listDeletion';
 import { HomeQueue, ListRemoval, resolveIcons, saveList, type ListProgress } from './operations';
 

@@ -565,7 +565,7 @@ test('board and assigned label edits serialize and commit without a refresh', as
   ctl.updateBoard({ title: 'Edited', color: '#abc' });
   const label = ctl.createLabel('Fresh', 'abcdef')!;
   ctl.assignLabel(a, label);
-  ctl.updateLabel(label, 'Changed', '#123');
+  ctl.updateLabel(label, { title: 'Changed', color: '#123' });
   expect(ctl.card(a)?.labels).toContainEqual({ id: label, title: 'Changed', color: '112233' });
   expect(ctl.getSnapshot().board).toMatchObject({ title: 'Edited', color: 'AABBCC' });
   expect(committed).not.toHaveBeenCalled();
@@ -662,7 +662,7 @@ test.each(['board', 'label'])('delivers slow %s failure to signed-in presenter a
   server.hold({ method: 'PUT' });
   server.failNext(500, { method: 'PUT' });
   if (kind === 'board') board.updateBoard({ title: 'New', color: '123456' });
-  else board.updateLabel(labels[0].id, 'New', '123456');
+  else board.updateLabel(labels[0].id, { title: 'New', color: '123456' });
   await new Promise<void>(resolve => setImmediate(resolve));
   leave();
   expect(onWriteFailure).not.toHaveBeenCalled();
@@ -944,4 +944,51 @@ test('updateBoard with nothing to change sends nothing', async () => {
   await ctl.flush();
   expect(put).not.toHaveBeenCalled();
   expect(ctl.getSnapshot().pending).toBe(0);
+});
+
+// Byte-for-byte rule for Edit Tag (final review 2): updateLabel sends only the fields given, like
+// updateBoard, so a rename never upper-cases a lowercase server colour.
+test.each([
+  [{ title: 'Renamed' }, { title: 'Renamed' }],
+  [{ color: '#ff3b30' }, { color: 'FF3B30' }],
+] as const)('updateLabel(%o) sends %o only and changes only that optimistically', async (patch, sent) => {
+  const { deck, ctl, a, labels } = await setup();
+  const id = labels[0].id;
+  ctl.assignLabel(a, id);
+  await ctl.flush();
+  const before = ctl.getSnapshot().board.labels.find(l => l.id === id)!;
+  const put = jest.spyOn(deck, 'updateLabel');
+  ctl.updateLabel(id, patch);
+  expect(ctl.getSnapshot().board.labels.find(l => l.id === id)).toEqual({ ...before, ...sent });
+  expect(ctl.card(a)?.labels).toEqual([{ ...before, ...sent }]);
+  await ctl.flush();
+  expect(put.mock.calls).toEqual([[ctl.boardId, id, sent]]);
+  expect(ctl.getSnapshot().board.labels.find(l => l.id === id)).toEqual({ ...before, ...sent });
+});
+
+test('updateLabel with nothing to change sends nothing', async () => {
+  const { deck, ctl, labels } = await setup();
+  const put = jest.spyOn(deck, 'updateLabel');
+  ctl.updateLabel(labels[0].id, {});
+  await ctl.flush();
+  expect(put).not.toHaveBeenCalled();
+  expect(ctl.getSnapshot().pending).toBe(0);
+});
+
+// Final review 9: Rename Column hands over a trimmed name, so an untouched Done on a column whose
+// title has surrounding spaces must not rewrite it trimmed.
+test('renameStack compares trimmed and writes only a real change, trimmed', async () => {
+  const { ctl, server, deck, boardId } = await setup();
+  const spaced = server.addStack(boardId, { title: '  Spaced ', order: 2 });
+  await ctl.refresh();
+  const put = jest.spyOn(deck, 'updateStack');
+  ctl.renameStack(spaced, 'Spaced');
+  ctl.renameStack(spaced, ' Spaced  ');
+  await ctl.flush();
+  expect(put).not.toHaveBeenCalled();
+  expect(ctl.getSnapshot().stacks.find(s => s.id === spaced)?.title).toBe('  Spaced ');
+  ctl.renameStack(spaced, ' Later ');
+  await ctl.flush();
+  expect(put.mock.calls).toEqual([[boardId, spaced, { title: 'Later' }]]);
+  expect(ctl.getSnapshot().stacks.find(s => s.id === spaced)?.title).toBe('Later');
 });

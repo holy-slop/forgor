@@ -7,7 +7,8 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import type { DeckBoardController, DeckLabel, DeckStack } from '../../data/deck';
 import { Badge } from '../../ui/components/Badge';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
-import { rowChrome, rowHitShape, sameColor, secondaryText } from '../../ui/theme';
+import { sameColor } from '../../model/color';
+import { rowChrome, rowHitShape, secondaryText } from '../../ui/theme';
 import { displayColor, dropIndex } from './board';
 import { LabelForm } from './CardLabels';
 
@@ -59,8 +60,9 @@ export function BoardSettings({ controller, onClose, start, alert }: {
     return (
       <SettingsSheet key={page.kind + (stack?.id ?? '')} title={page.kind} name={stack?.title ?? ''} placeholder="Column Name"
         autoFocus tint={accent} footer={alert} onCancel={main} onSave={({ name }) => {
-          if (stack) controller.renameStack(stack.id, name);
-          else controller.createStack(name);
+          // `name` comes trimmed: compare it with the trimmed title, so an untouched Done writes nothing.
+          if (!stack) controller.createStack(name);
+          else if (name !== stack.title.trim()) controller.renameStack(stack.id, name);
           main();
         }} />
     );

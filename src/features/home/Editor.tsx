@@ -5,7 +5,8 @@ import { useState, type ReactNode } from 'react';
 import type { TaskListInfo } from '../../data/caldav';
 import { Badge } from '../../ui/components/Badge';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
-import { DEFAULT_LIST_COLOR, rowChrome, rowHitShape, sameColor } from '../../ui/theme';
+import { sameColor } from '../../model/color';
+import { DEFAULT_LIST_COLOR, rowChrome, rowHitShape } from '../../ui/theme';
 import type { Draft, Editor } from './useHome';
 
 function unchanged(opened: NonNullable<Draft['initial']>, draft: Draft, members: readonly string[]) {

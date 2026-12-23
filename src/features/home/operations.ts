@@ -1,7 +1,7 @@
 import { AuthError } from '../../data/errors';
 import type { TaskListInfo } from '../../data/caldav';
 import type { LocalMeta } from '../../data/local';
-import { sameColor } from '../../ui/theme';
+import { sameColor } from '../../model/color';
 import { placeGroups } from './home';
 import type { Draft, HomeServices } from './useHome';
 

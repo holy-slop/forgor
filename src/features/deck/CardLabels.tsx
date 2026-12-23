@@ -2,6 +2,7 @@ import { BottomSheet, Section } from '@expo/ui/swift-ui';
 import { useState, type ReactNode } from 'react';
 
 import type { DeckBoardController, DeckCard, DeckLabel } from '../../data/deck';
+import { sameColor } from '../../model/color';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
 import { TagCombobox } from '../../ui/details/TagCombobox';
 import { TAG_SWATCHES } from '../../ui/tagColor';
@@ -103,7 +104,13 @@ export function LabelForm({ initial, label, controller, onDone, onClose, alert }
       }}
       onSave={({ name, color }) => {
         if (label) {
-          if (name !== label.title || displayColor(color) !== displayColor(label.color)) controller.updateLabel(label.id, name, color);
+          // Only what changed (byte-for-byte rule): a title with surrounding spaces or a lowercase
+          // colour stays as the server has it unless edited.
+          const renamed = name !== label.title.trim();
+          const recoloured = !sameColor(color, displayColor(label.color));
+          if (renamed || recoloured) {
+            controller.updateLabel(label.id, { ...(renamed ? { title: name } : {}), ...(recoloured ? { color } : {}) });
+          }
           onDone(label.id);
           return;
         }

@@ -702,9 +702,11 @@ export class DeckBoardController {
     return temp;
   }
 
-  renameStack(stackId: number, title: string): void {
+  /** Renames a stack to `title` trimmed; a name that only differs in surrounding spaces writes nothing. */
+  renameStack(stackId: number, name: string): void {
     const stack = this.snapshot.stacks.find((s) => s.id === this.resolveId(stackId));
-    if (!stack || stack.title === title) return;
+    const title = name.trim();
+    if (!stack || stack.title.trim() === title) return;
     const rename = (s: BoardState, id: number) => ({
       ...s,
       stacks: s.stacks.map((x) => (x.id === id ? { ...x, title } : x)),
@@ -907,23 +909,30 @@ export class DeckBoardController {
     return temp;
   }
 
-  updateLabel(id: number, title: string, color: string) {
-    if (this.snapshot.board.labels.some(l => l.id !== this.resolveId(id) && l.title === title)) {
+  /** Renames and/or recolours a label. Only the fields given are sent and shown changed. */
+  updateLabel(id: number, edit: { title?: string; color?: string }) {
+    const { title, color } = edit;
+    if (title !== undefined && this.snapshot.board.labels.some(l => l.id !== this.resolveId(id) && l.title === title)) {
       this.publish({ notice: `A tag named "${title}" already exists.` });
       return;
     }
-    this.changeLabel(id, { title, color: normalizeColor(color) });
+    const patch = {
+      ...(title !== undefined ? { title } : {}),
+      ...(color !== undefined ? { color: normalizeColor(color) } : {}),
+    };
+    if (!Object.keys(patch).length) return;
+    this.changeLabel(id, patch);
   }
 
   deleteLabel(id: number) {
     this.changeLabel(id);
   }
 
-  private changeLabel(id: number, edit?: Omit<DeckLabel, 'id'>) {
+  private changeLabel(id: number, edit?: Partial<Omit<DeckLabel, 'id'>>) {
     const change = (state: BoardState, value = edit): BoardState => {
       const real = this.resolveId(id);
       const replace = (labels: DeckLabel[]) => value
-        ? labels.map(l => l.id === real ? { ...value, id: real } : l)
+        ? labels.map(l => l.id === real ? { ...l, ...value, id: real } : l)
         : labels.filter(l => l.id !== real);
       return {
         ...state,
