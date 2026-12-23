@@ -12,15 +12,15 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => ({
   accessibilityLabel: jest.fn(), font: jest.fn(), autocorrectionDisabled: jest.fn(), textInputAutocapitalization: jest.fn(),
 }));
 
-it('publishes restored dirty state on mount and clean state for a new key', () => {
+it('shows the draft, and a new key starts over from its text', () => {
   const { window } = new JSDOM();
   Object.assign(globalThis, { document: window.document });
   const root = createRoot(window.document.createElement('div'));
-  const dirty = jest.fn();
-  act(() => root.render(<MarkdownDescriptionField docKey="a" markdown="base" draft="edit" onDirtyChange={dirty} />));
-  act(() => root.render(<MarkdownDescriptionField docKey="b" markdown="base" onDirtyChange={dirty} />));
+  act(() => root.render(<MarkdownDescriptionField docKey="a" markdown="base" draft="edit" />));
+  expect(mockTextField.mock.calls.at(-1)![0].text).toBe('edit');
+  act(() => root.render(<MarkdownDescriptionField docKey="b" markdown="other" />));
+  expect(mockTextField.mock.calls.at(-1)![0].text).toBe('other');
   act(() => root.unmount());
-  expect(dirty.mock.calls).toEqual([[true], [false]]);
 });
 
 it('reports every change as typed, and focus, without a submit', () => {

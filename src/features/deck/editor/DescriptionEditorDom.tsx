@@ -1,37 +1,32 @@
 'use dom';
 
 /**
- * The WebView half of the Deck description editor: an Expo DOM component (web code: React DOM,
- * TipTap, CSS) running inside `@expo/dom-webview`, which Expo Go includes. Markdown in, rich text
- * out (the app renders it read-only), Markdown out. Use it only through `DescriptionEditor` (the
- * native wrapper owns the state).
+ * The WebView half of the Deck description view: an Expo DOM component (web code: React DOM,
+ * TipTap, CSS) running inside `@expo/dom-webview`, which Expo Go includes. Markdown in, read-only
+ * rich text out. Use it only through `DescriptionEditor` (the native wrapper owns the state).
  *
  * It talks to React Native only through the props below (async, JSON only). The document logic
- * (load, baseline, draft restore, throttled changes) lives in `editorController.ts`.
+ * (loading, reporting it shown) lives in `editorController.ts`.
  */
 import { EditorContent, useEditor } from '@tiptap/react';
-import { type DOMProps, useDOMImperativeHandle } from 'expo/dom';
-import { type MouseEvent, type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { DOMProps } from 'expo/dom';
+import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { EditorController, logBridgeFailure, type NativeActions } from './editorController';
 import { createExtensions } from './extensions';
-import type { DescriptionEditorDomRef, DescriptionLayout } from './types';
 
 export interface DescriptionEditorDomProps extends NativeActions {
-  /** The server text. Read when `docKey` changes (props arrive async; typing must not reset). */
+  /** The text to show. Read when `docKey` changes (props arrive async). */
   markdown: string;
-  /** Identity of the document; a new key loads `markdown` and takes a new baseline. */
+  /** Identity of the document; a new key loads `markdown`. */
   docKey: string;
-  editable: boolean;
-  layout: DescriptionLayout;
   placeholder?: string;
   /** Content height in CSS px, so the native side can size the WebView. */
   onContentHeight: (height: number) => Promise<void>;
-  /** A link was tapped in read-only mode: its `href` as written in the Markdown. */
+  /** A link was tapped: its `href` as written in the Markdown. */
   onOpenLink: (href: string) => Promise<void>;
-  /** A tap in read-only mode that is not on a link. */
+  /** A tap that is not on a link. */
   onPressText: () => Promise<void>;
-  ref?: Ref<DescriptionEditorDomRef>;
   dom?: DOMProps;
 }
 
@@ -49,8 +44,8 @@ function createBridge(initial: DescriptionEditorDomProps) {
   };
 }
 
-export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: DescriptionEditorDomProps) {
-  const { markdown, docKey, editable, layout, placeholder } = props;
+export default function DescriptionEditorDom({ dom: _dom, ...props }: DescriptionEditorDomProps) {
+  const { markdown, docKey, placeholder } = props;
   const [bridge] = useState(() => createBridge(props));
   // Props (including the action proxies) change identity on every native render.
   useLayoutEffect(() => {
@@ -78,18 +73,12 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
     onCreate: ({ editor: created }) => {
       void bridge.controller.attach(created, bridge.props.docKey, bridge.props.markdown).catch(logBridgeFailure);
     },
-    onUpdate: () => bridge.controller.userChanged(),
-    onBlur: () => bridge.controller.blurred(),
     onDestroy: () => bridge.controller.detach(),
   });
 
   useLayoutEffect(() => {
     void bridge.controller.update(docKey, markdown).catch(logBridgeFailure);
   }, [bridge, docKey, markdown]);
-
-  useLayoutEffect(() => {
-    bridge.controller.setEditable(editable);
-  }, [bridge, editable]);
 
   // Report the content height whenever it changes.
   const rootRef = useRef<HTMLDivElement>(null);
@@ -110,31 +99,20 @@ export default function DescriptionEditorDom({ ref, dom: _dom, ...props }: Descr
     return () => observer.disconnect();
   }, [bridge]);
 
-  useDOMImperativeHandle(
-    ref as Ref<DescriptionEditorDomRef>,
-    () => ({
-      flush: (requestId: unknown) => {
-        bridge.controller.flush(Number(requestId));
-      },
-    }),
-    [bridge]
-  );
-
-  // Links never navigate the WebView. Read-only: open them natively, and report any other tap.
-  // Editing: tapping places the caret.
+  // Links never navigate the WebView: they open natively, and any other tap is reported.
   const onClick = (event: MouseEvent) => {
     const anchor = (event.target as HTMLElement).closest('a');
     if (!anchor) {
-      if (!editable) void bridge.props.onPressText().catch(logBridgeFailure);
+      void bridge.props.onPressText().catch(logBridgeFailure);
       return;
     }
     event.preventDefault();
     const href = anchor.getAttribute('href');
-    if (!editable && href) void bridge.props.onOpenLink(href).catch(logBridgeFailure);
+    if (href) void bridge.props.onOpenLink(href).catch(logBridgeFailure);
   };
 
   return (
-    <div ref={rootRef} className={`de-root de-${layout}`} onClick={onClick}>
+    <div ref={rootRef} className="de-root de-inline" onClick={onClick}>
       <style>{CSS}</style>
       <EditorContent editor={editor} className="de-content" />
     </div>

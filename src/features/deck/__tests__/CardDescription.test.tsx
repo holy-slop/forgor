@@ -46,7 +46,7 @@ jest.mock('../editor', () => ({
   MarkdownDescriptionField: (props: object) => { mockMarkdown(props); return null; },
 }));
 
-interface EditorProps { markdown: string; editable: boolean; layout: string; testID: string; onPress(): void }
+interface EditorProps { markdown: string; testID: string; onPress(): void }
 interface MarkdownProps {
   markdown: string; draft: string; autoFocus?: boolean; placeholder?: string;
   onChange(value: string): void; onFocusChange(focused: boolean): void;
@@ -96,7 +96,7 @@ test('tapping the description shows the markdown field focused', async () => {
   const root = createRoot();
   await act(async () => root.render(<Sheet markdown="original" />));
   expect(shown().editor).toMatchObject({
-    markdown: 'original', editable: false, layout: 'inline', testID: 'card-description-edit',
+    markdown: 'original', testID: 'card-description-edit',
   });
   expect(mockMarkdown).not.toHaveBeenCalled();
   await act(async () => shown().editor!.onPress());
@@ -104,7 +104,7 @@ test('tapping the description shows the markdown field focused', async () => {
   await act(async () => shown().field!.onFocusChange(true));
   expect(shown().field).toBeDefined();
   await act(async () => shown().field!.onFocusChange(false));
-  expect(shown().editor).toMatchObject({ markdown: 'original', editable: false });
+  expect(shown().editor).toMatchObject({ markdown: 'original' });
   await act(async () => root.unmount());
 });
 
@@ -120,7 +120,7 @@ test('typing calls onChange with raw markdown', async () => {
   expect(onDraft).toHaveBeenLastCalledWith(raw);
   expect(shown().field).toBeDefined();
   await act(async () => shown().field!.onFocusChange(false));
-  expect(shown().editor).toMatchObject({ markdown: raw, editable: false, layout: 'inline' });
+  expect(shown().editor).toMatchObject({ markdown: raw });
   await act(async () => root.unmount());
 });
 

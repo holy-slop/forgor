@@ -8,6 +8,7 @@ import { Editor } from '@tiptap/core';
 import { JSDOM } from 'jsdom';
 
 import { createExtensions } from '../extensions';
+import { withOriginalTrailingNewlines } from '../markdownEscape';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 const globals = globalThis as Record<string, unknown>;
@@ -17,6 +18,11 @@ for (const key of ['document', 'Node', 'Element', 'HTMLElement', 'DOMParser'] as
 
 export function headlessEditor(markdown = ''): Editor {
   return new Editor({ element: null, extensions: createExtensions(), content: markdown, contentType: 'markdown' });
+}
+
+/** The editor's Markdown with the original's trailing newlines (TipTap drops them). */
+export function serialize(editor: Editor, original: string): string {
+  return withOriginalTrailingNewlines(original, editor.getMarkdown());
 }
 
 /** Append text at the end of the first non-empty paragraph, as one transaction (like typing). */

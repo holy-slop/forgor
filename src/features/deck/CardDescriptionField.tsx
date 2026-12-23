@@ -72,7 +72,7 @@ export function CardDescriptionField({ markdown, draft, onChange, docKey, onBlur
         onBlur?.();
       }} />
   ) : (
-    <DescriptionEditor key={docKey + draft} markdown={draft} docKey={docKey} editable={false} layout="inline"
+    <DescriptionEditor key={docKey + draft} markdown={draft} docKey={docKey}
       testID="card-description-edit" onPress={edit} />
   );
 

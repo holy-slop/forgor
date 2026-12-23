@@ -1,8 +1,8 @@
 import { JSDOM } from 'jsdom';
-import { act, createRef, type RefObject, useLayoutEffect, useRef } from 'react';
+import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { DescriptionEditor, type DescriptionEditorRef } from '../DescriptionEditor';
+import { DescriptionEditor } from '../DescriptionEditor';
 import type { DescriptionEditorDomProps } from '../DescriptionEditorDom';
 
 jest.mock('@expo/ui/swift-ui', () => ({ RNHostView: ({ children }: React.PropsWithChildren) => children }));
@@ -14,90 +14,47 @@ jest.mock('react-native', () => ({
   },
   View: ({ children }: React.PropsWithChildren) => children,
 }));
-jest.mock('../links', () => ({}));
+const mockOpen = jest.fn(async (_href: string) => {});
+jest.mock('../links', () => ({ openLinkNatively: (href: string) => mockOpen(href) }));
+let mockDom: DescriptionEditorDomProps;
 jest.mock('../DescriptionEditorDom', () => ({
   __esModule: true,
-  default: (props: DescriptionEditorDomProps) => <MockBridge {...props} />,
+  default: (props: DescriptionEditorDomProps) => { mockDom = props; return null; },
 }));
 
-let edit: (text: string) => Promise<void>;
-let early: boolean;
-
-// Expo 58's webview-wrapper installs a proxy only on an empty object ref.
-// Unmount detaches its WebView but leaves the proxy on the ref.
-function installProxy(ref: DescriptionEditorDomProps['ref'], flush: (id: number) => void) {
-  const target = ref as RefObject<{ flush(id: number): void } | null>;
-  target.current ??= { flush };
-}
-
-function MockBridge(props: DescriptionEditorDomProps) {
-  const initial = useRef(props);
-  useLayoutEffect(() => {
-    const { docKey, markdown, ref, onRequestDraft, onReady, onChange } = initial.current;
-    let live = true;
-    let sequence = 0;
-    let text = markdown;
-    let loadId: number | undefined;
-    const send = async (requestId: number | null) => {
-      if (live && loadId !== undefined) {
-        await onChange({ docKey, markdown: text, loadId, sequence: ++sequence, requestId });
-      }
-    };
-    installProxy(ref, (id) => void send(id));
-    edit = async (next) => {
-      if (loadId === undefined) throw new Error('Editing disabled');
-      text = next;
-      await send(null);
-    };
-    async function load() {
-      if (!early) await Promise.resolve();
-      const restore = await onRequestDraft(docKey);
-      if (!live || !restore) return;
-      text = restore.draft ?? markdown;
-      if (await onReady({ docKey, loadId: restore.loadId, baseline: markdown, markdown: text })) {
-        loadId = restore.loadId;
-      }
-    }
-    void load();
-    return () => { live = false; };
-  }, []);
-  return null;
-}
-
-it.each([false, true])('opens B for editing and Save after a key bump (saved A = %s)', async (saved) => {
-  // Exercise both an immediate mount request and a later bridge round trip.
-  early = !saved;
+it('shows the text natively until the WebView is ready, and again while it reloads', async () => {
   const { window } = new JSDOM();
   Object.assign(globalThis, { document: window.document });
   const host = window.document.createElement('div');
   const root = createRoot(host);
-  const ref = createRef<DescriptionEditorRef>();
-  const dirty = jest.fn();
-  const open = (docKey: string, markdown: string) => act(async () => {
-    root.render(<DescriptionEditor ref={ref} docKey={docKey} markdown={markdown}
-      onDirtyChange={dirty} />);
-  });
-  const save = () => ref.current!.decideSave();
+  const press = jest.fn();
   try {
     mockPreview.mockClear();
-    await open('A', 'original');
+    await act(async () => root.render(<DescriptionEditor docKey="A" markdown="**Plan**" onPress={press} />));
     expect(mockPreview).toHaveBeenCalledWith(expect.objectContaining({
       dynamicTypeRamp: 'body',
       style: expect.objectContaining({ fontSize: 17, lineHeight: 22 }),
     }));
+    expect(host.querySelector('span')?.textContent).toBe('Plan');
+    expect(mockDom).toMatchObject({ docKey: 'A', markdown: '**Plan**' });
+    // A stale key changes nothing; the current one swaps the preview for the WebView.
+    await act(async () => mockDom.onReady('old'));
+    expect(host.querySelector('span')).not.toBeNull();
+    await act(async () => mockDom.onReady('A'));
     expect(host.querySelector('span')).toBeNull();
-    const next = saved ? 'saved' : 'original';
-    if (saved) {
-      await edit(next);
-      expect(await save()).toEqual({ write: true, reason: 'edited', markdown: next });
-    }
-    await open('B', next);
-    expect(await save()).toEqual({ write: false, reason: 'untouched', markdown: next });
+    // Expo reloads a WebView whose content process died: the preview covers the reload.
+    await act(async () => mockDom.onLoading('A'));
+    expect(host.querySelector('span')).not.toBeNull();
+    await act(async () => mockDom.onReady('A'));
     expect(host.querySelector('span')).toBeNull();
-    if (saved) expect(dirty).toHaveBeenLastCalledWith(false);
-    await edit('new edit');
-    expect(dirty).toHaveBeenLastCalledWith(true);
-    expect(await save()).toEqual({ write: true, reason: 'edited', markdown: 'new edit' });
+    // Taps: a link opens natively, anything else is `onPress`.
+    await act(async () => mockDom.onOpenLink('https://example.com'));
+    expect(mockOpen).toHaveBeenCalledWith('https://example.com');
+    await act(async () => mockDom.onPressText());
+    expect(press).toHaveBeenCalledTimes(1);
+    // A new document starts over with the preview.
+    await act(async () => root.render(<DescriptionEditor docKey="B" markdown="Next" onPress={press} />));
+    expect(host.querySelector('span')?.textContent).toBe('Next');
   } finally {
     act(() => root.unmount());
     window.close();

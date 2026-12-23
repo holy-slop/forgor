@@ -1,2 +1,2 @@
-export { DescriptionEditor, type DescriptionEditorRef } from './DescriptionEditor';
-export { MarkdownDescriptionField, type MarkdownDescriptionFieldRef } from './MarkdownDescriptionField';
+export { DescriptionEditor } from './DescriptionEditor';
+export { MarkdownDescriptionField } from './MarkdownDescriptionField';

@@ -1,22 +1,14 @@
 /**
  * Plain-Markdown editing of a Deck description: the card's description field while it is being
  * edited (`CardDescriptionField`). A SwiftUI `TextField` that grows vertically, so Return inserts
- * a newline (Markdown needs them); there is no submit. The text is never normalized, so the dirty
- * baseline is the original.
+ * a newline (Markdown needs them); there is no submit. The text is never normalized: every change
+ * goes to `onChange` as typed, and the caller decides what to save.
  */
 import { TextField, useNativeState } from '@expo/ui/swift-ui';
 import { accessibilityLabel, autocorrectionDisabled, font, textInputAutocapitalization } from '@expo/ui/swift-ui/modifiers';
-import { type Ref, useEffect, useImperativeHandle, useRef, useState } from 'react';
-
-import { decideSave, isDirty, type SaveDecision } from './dirty';
-
-export interface MarkdownDescriptionFieldRef {
-  /** Write only when `write` is true; otherwise the original stays byte for byte. */
-  decideSave(): SaveDecision;
-}
 
 interface MarkdownDescriptionFieldProps {
-  /** The server text (the dirty baseline). */
+  /** The server text. */
   markdown: string;
   /** Identity of the document; a new key resets the field to `markdown` (or `draft`). */
   docKey: string;
@@ -27,29 +19,6 @@ interface MarkdownDescriptionFieldProps {
   /** Every change, as typed (raw Markdown). */
   onChange?: (markdown: string) => void;
   onFocusChange?: (focused: boolean) => void;
-  onDirtyChange?: (dirty: boolean) => void;
-  ref?: Ref<MarkdownDescriptionFieldRef>;
-}
-
-/** Field state for one document; a new document gets a new instance (see `key` below). */
-function createTracker(original: string, initial: string) {
-  let text = initial;
-  let dirty = isDirty(original, initial);
-  return {
-    get text() {
-      return text;
-    },
-    /** Returns whether the dirty flag changed. */
-    update(next: string): boolean {
-      text = next;
-      const was = dirty;
-      dirty = isDirty(original, next);
-      return was !== dirty;
-    },
-    get dirty() {
-      return dirty;
-    },
-  };
 }
 
 export function MarkdownDescriptionField(props: MarkdownDescriptionFieldProps) {
@@ -57,24 +26,8 @@ export function MarkdownDescriptionField(props: MarkdownDescriptionFieldProps) {
   return <Field key={props.docKey} {...props} />;
 }
 
-function Field({ markdown, draft, placeholder, autoFocus, onChange, onFocusChange, onDirtyChange, ref }: MarkdownDescriptionFieldProps) {
-  const initial = draft ?? markdown;
-  const text = useNativeState(initial);
-  const [tracker] = useState(() => createTracker(markdown, initial));
-
-  const initialCallback = useRef(onDirtyChange);
-  useEffect(() => {
-    initialCallback.current?.(tracker.dirty);
-  }, [tracker]);
-
-  useImperativeHandle(
-    ref,
-    () => ({
-      decideSave: () => decideSave(markdown, markdown, tracker.text),
-    }),
-    [markdown, tracker]
-  );
-
+function Field({ markdown, draft, placeholder, autoFocus, onChange, onFocusChange }: MarkdownDescriptionFieldProps) {
+  const text = useNativeState(draft ?? markdown);
   return (
     <TextField
       testID="markdown-description"
@@ -82,11 +35,7 @@ function Field({ markdown, draft, placeholder, autoFocus, onChange, onFocusChang
       axis="vertical"
       autoFocus={autoFocus}
       placeholder={placeholder}
-      onTextChange={(value) => {
-        const dirtyChanged = tracker.update(value);
-        if (dirtyChanged) onDirtyChange?.(tracker.dirty);
-        onChange?.(value);
-      }}
+      onTextChange={onChange}
       onFocusChange={onFocusChange}
       modifiers={[
         accessibilityLabel('Markdown description'),
