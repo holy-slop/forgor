@@ -992,3 +992,28 @@ test('renameStack compares trimmed and writes only a real change, trimmed', asyn
   expect(put.mock.calls).toEqual([[boardId, spaced, { title: 'Later' }]]);
   expect(ctl.getSnapshot().stacks.find(s => s.id === spaced)?.title).toBe('Later');
 });
+
+describe('notices about a stack call it a column, as the UI does', () => {
+  it.each([
+    ['add', (ctl: DeckBoardController) => { ctl.createStack('Later'); }, { method: 'POST' }, /Couldn't add the column "Later"/],
+    ['rename', (ctl: DeckBoardController, todo: number) => ctl.renameStack(todo, 'Next'), { method: 'PUT' }, /Couldn't rename the column "To do"/],
+    ['delete', (ctl: DeckBoardController, todo: number) => ctl.deleteStack(todo), { method: 'DELETE' }, /Couldn't delete the column "To do"/],
+    ['move', (ctl: DeckBoardController, todo: number) => ctl.moveStack(todo, 1), { method: 'PUT' }, /Couldn't move the column "To do"/],
+  ] as const)('%s', async (_name, act, match, notice) => {
+    const { ctl, server, todo } = await setup();
+    server.failNext(500, match);
+    act(ctl, todo);
+    await ctl.flush();
+    expect(ctl.getSnapshot().notice).toMatch(notice);
+    expect(ctl.getSnapshot().notice).not.toMatch(/\blist\b/i);
+  });
+
+  it('a card added to a column deleted meanwhile', async () => {
+    const { ctl, todo } = await setup();
+    ctl.deleteStack(todo);
+    ctl.createCard(todo, 'late');
+    await ctl.flush();
+    expect(ctl.getSnapshot().notice).toMatch(/The column no longer exists/);
+    expect(ctl.getSnapshot().notice).not.toMatch(/\blist\b/i);
+  });
+});

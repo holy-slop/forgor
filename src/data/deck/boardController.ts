@@ -542,7 +542,7 @@ export class DeckBoardController {
       run: async () => {
         const sid = this.realId(stackId);
         const stack = this.confirmed.stacks.find((x) => x.id === sid);
-        if (!stack) throw new Error('The list no longer exists.');
+        if (!stack) throw new Error('The column no longer exists.');
         const created = await this.api.createCard(this.boardId, sid, { title, order: nextOrder(stack.cards), ...extra });
         this.idMap.set(temp, created.id);
         const comment = this.commentDrafts.get(temp);
@@ -673,7 +673,7 @@ export class DeckBoardController {
         const ref = this.ref(cardId);
         const sid = this.realId(stackId);
         const target = this.confirmed.stacks.find((x) => x.id === sid);
-        if (!target) throw new Error('The list no longer exists.');
+        if (!target) throw new Error('The column no longer exists.');
         await this.api.moveCard(ref, { stackId: sid, order: index(target.cards, ref.cardId) });
         // Deck renumbered the target stack and bumped every card in it: take its answer.
         const stacks = await runInSession(this.api.session, () => this.api.listStacks(this.boardId));
@@ -688,7 +688,7 @@ export class DeckBoardController {
   createStack(title: string): number {
     const temp = this.nextTemp--;
     this.enqueue({
-      what: `add the list "${title}"`,
+      what: `add the column "${title}"`,
       apply: (s) => ({
         ...s,
         stacks: sortStacks([...s.stacks, { id: temp, title, order: nextOrder(s.stacks), cards: [] }]),
@@ -712,7 +712,7 @@ export class DeckBoardController {
       stacks: s.stacks.map((x) => (x.id === id ? { ...x, title } : x)),
     });
     this.enqueue({
-      what: `rename the list "${stack.title}"`,
+      what: `rename the column "${stack.title}"`,
       apply: (s) => rename(s, this.resolveId(stackId)),
       run: async () => {
         const id = this.realId(stackId);
@@ -727,7 +727,7 @@ export class DeckBoardController {
     if (!stack) return;
     const remove = (s: BoardState, id: number) => ({ ...s, stacks: s.stacks.filter((x) => x.id !== id) });
     this.enqueue({
-      what: `delete the list "${stack.title}"`,
+      what: `delete the column "${stack.title}"`,
       apply: (s) => remove(s, this.resolveId(stackId)),
       run: async () => {
         const id = this.realId(stackId);
@@ -744,7 +744,7 @@ export class DeckBoardController {
     const reordered = (stacks: DeckStack[], id: number) =>
       moveInList(sortStacks(stacks), id, toIndex).map((x, i) => (x.order === i ? x : { ...x, order: i }));
     this.enqueue({
-      what: `move the list "${stack.title}"`,
+      what: `move the column "${stack.title}"`,
       apply: (s) => ({ ...s, stacks: reordered(s.stacks, this.resolveId(stackId)) }),
       run: async () => {
         const id = this.realId(stackId);
