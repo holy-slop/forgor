@@ -1,7 +1,8 @@
 import { parseTodo, updateTodoIcs } from '../../../../model';
 import type { Task, TaskMap } from '../../../../model';
 import { parseRule, ruleValue } from '../../../../model/recurrence';
-import { applyDraft, draftFromTask, isDraftDirty, normalizeTag, addTag, hasTag, findTag, tagOptions, type TaskDraft } from '../draft';
+import { addTag } from '../../../../model/tags';
+import { applyDraft, draftFromTask, isDraftDirty, tagOptions, type TaskDraft } from '../draft';
 
 const base = (over: Partial<Task> = {}): Task =>
   ({ uid: 'a', title: 'Pay rent', completed: false, tags: [], sortOrder: 1024, ...over });
@@ -98,22 +99,6 @@ describe('isDraftDirty', () => {
 });
 
 describe('tags', () => {
-  it('normalizeTag strips #, trims, joins words, drops commas', () => {
-    expect(normalizeTag(' #Home Office, ')).toBe('Home-Office');
-    expect(normalizeTag('##')).toBe('');
-  });
-  it('addTag ignores blanks and case-insensitive duplicates', () => {
-    expect(addTag(['Home'], '#home')).toEqual(['Home']);
-    expect(addTag(['Home'], ' ')).toEqual(['Home']);
-    expect(addTag(['Home'], 'work')).toEqual(['Home', 'work']);
-  });
-  it('addTag keeps an existing spelling picked from a list unless it is there exactly', () => {
-    // Deck allows labels that differ only in case: both stay pickable.
-    expect(addTag(['Bug'], 'bug', true)).toEqual(['Bug', 'bug']);
-    expect(addTag(['Bug'], 'Bug', true)).toEqual(['Bug']);
-    expect(hasTag(['Bug'], ' bug ')).toBe(true);
-    expect(hasTag(['Bug'], 'Docs')).toBe(false);
-  });
   const known = [
     { tag: 'home', count: 1 }, { tag: 'work', count: 5 }, { tag: 'homework', count: 2 },
     { tag: 'Ärger', count: 0 }, { tag: 'garden', count: 3 }, { tag: 'misc', count: 4 },
@@ -129,16 +114,6 @@ describe('tags', () => {
     expect(tagOptions({ known, recent: ['misc', 'garden'], applied: ['Misc', 'work'], typed: '' }))
       .toEqual(['garden', 'homework', 'home', 'Ärger']);
     expect(tagOptions({ known, recent: [], applied: ['home'], typed: 'hom' })).toEqual(['homework']);
-  });
-  it('findTag finds the existing spelling, ignoring case, diacritics, # and spaces', () => {
-    const tags = ['Work', 'Ärger', 'Home-Office', 'Cafe', 'Café'];
-    expect(findTag(tags, ' work ')).toBe('Work');
-    expect(findTag(tags, 'arger')).toBe('Ärger');
-    expect(findTag(tags, '#home office')).toBe('Home-Office');
-    expect(findTag(tags, 'café')).toBe('Café'); // an exact spelling wins over a folded one
-    expect(findTag(tags, 'CAFE')).toBe('Cafe');
-    expect(findTag(tags, 'works')).toBeUndefined();
-    expect(findTag(tags, ' ')).toBeUndefined();
   });
   it('tagOptions filters by substring ignoring case and diacritics', () => {
     expect(tagOptions({ known, recent: ['garden'], applied: [], typed: 'R' }))

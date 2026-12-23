@@ -1,4 +1,5 @@
 import { retagTasks, type Task, type TaskMap } from '..';
+import { addTag, findTag, hasTag, normalizeTag, tagKey } from '../tags';
 
 function task(uid: string, tags: string[]): Task {
   return { uid, title: uid, tags, completed: false, sortOrder: 0 };
@@ -52,5 +53,38 @@ describe('retagTasks', () => {
     const none = retagTasks(tasks, 'missing', 'Job');
     expect(none.tasks).toBe(tasks);
     expect(none.changed).toEqual([]);
+  });
+});
+
+describe('tag helpers', () => {
+  it('tagKey trims and lower-cases, keeping diacritics', () => {
+    expect(tagKey('  Work ')).toBe('work');
+    expect(tagKey('Café')).toBe('café');
+  });
+  it('normalizeTag strips #, trims, joins words, drops commas', () => {
+    expect(normalizeTag(' #Home Office, ')).toBe('Home-Office');
+    expect(normalizeTag('##')).toBe('');
+  });
+  it('addTag ignores blanks and case-insensitive duplicates', () => {
+    expect(addTag(['Home'], '#home')).toEqual(['Home']);
+    expect(addTag(['Home'], ' ')).toEqual(['Home']);
+    expect(addTag(['Home'], 'work')).toEqual(['Home', 'work']);
+  });
+  it('addTag keeps an existing spelling picked from a list unless it is there exactly', () => {
+    // Deck allows labels that differ only in case: both stay pickable.
+    expect(addTag(['Bug'], 'bug', true)).toEqual(['Bug', 'bug']);
+    expect(addTag(['Bug'], 'Bug', true)).toEqual(['Bug']);
+    expect(hasTag(['Bug'], ' bug ')).toBe(true);
+    expect(hasTag(['Bug'], 'Docs')).toBe(false);
+  });
+  it('findTag finds the existing spelling, ignoring case, diacritics, # and spaces', () => {
+    const tags = ['Work', 'Ärger', 'Home-Office', 'Cafe', 'Café'];
+    expect(findTag(tags, ' work ')).toBe('Work');
+    expect(findTag(tags, 'arger')).toBe('Ärger');
+    expect(findTag(tags, '#home office')).toBe('Home-Office');
+    expect(findTag(tags, 'café')).toBe('Café'); // an exact spelling wins over a folded one
+    expect(findTag(tags, 'CAFE')).toBe('Cafe');
+    expect(findTag(tags, 'works')).toBeUndefined();
+    expect(findTag(tags, ' ')).toBeUndefined();
   });
 });

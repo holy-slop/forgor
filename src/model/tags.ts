@@ -1,7 +1,45 @@
+import { foldText } from './fold';
 import type { Task, TaskMap } from './types';
 
-/** How tags are matched everywhere (queries, combobox, Deck labels): trimmed, lower case. */
+/**
+ * How tags are matched everywhere (queries, combobox, Home's My Tags, recent tags, Deck labels):
+ * trimmed, lower case. Otherwise exact: diacritics count.
+ */
 export const tagKey = (tag: string) => tag.trim().toLowerCase();
+
+/** `#Home Office,` becomes `Home-Office`: no '#', no commas (CATEGORIES separator), no spaces. */
+export function normalizeTag(input: string): string {
+  return input.replace(/^[#\s]+/, '').replace(/,/g, '').trim().replace(/\s+/g, '-');
+}
+
+/** Whether `tags` holds `tag`, by `tagKey`. */
+export function hasTag(tags: readonly string[], tag: string): boolean {
+  return tags.some((t) => tagKey(t) === tagKey(tag));
+}
+
+/**
+ * Adds a tag unless it is blank or already there. A typed name is normalised and matched ignoring
+ * case. An `existing` spelling (picked from a list) is matched exactly, so names that differ only
+ * in case stay distinct (Deck allows such labels). The combobox never picks a case variant of an
+ * applied task tag: its options leave applied ones out and `findTag` finds the applied one first.
+ */
+export function addTag(tags: readonly string[], input: string, existing = false): string[] {
+  const tag = existing ? input : normalizeTag(input);
+  if (!tag || (existing ? tags.includes(tag) : hasTag(tags, tag))) return [...tags];
+  return [...tags, tag];
+}
+
+/**
+ * The tag a typed name means, in its existing spelling: the same `tagKey` first, else the same
+ * once case and diacritics are folded. A leading `#` is ignored, and the `normalizeTag` form
+ * (`home office` → `home-office`) matches too.
+ */
+export function findTag(tags: readonly string[], typed: string): string | undefined {
+  const names = [typed.replace(/^[#\s]+/, ''), normalizeTag(typed)].map(tagKey).filter(Boolean);
+  if (!names.length) return undefined;
+  const folded = names.map(foldText);
+  return tags.find((t) => names.includes(tagKey(t))) ?? tags.find((t) => folded.includes(foldText(tagKey(t))));
+}
 
 /**
  * Renames (`to`) or removes (`to === null`) a tag on every task carrying it, matched by `tagKey`.

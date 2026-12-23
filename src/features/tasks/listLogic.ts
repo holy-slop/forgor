@@ -14,14 +14,16 @@ import {
   dueDate,
   effectiveParent,
   flattenVisible,
+  addTag,
   foldText,
+  hasTag,
   setCompleted,
   type FlattenOptions,
   type Task,
   type TaskMap,
   type VisibleRow,
 } from '../../model';
-import { addTag, applyDraft, draftFromTask, hasTag } from './details/draft';
+import { applyDraft, draftFromTask } from './details/draft';
 
 /** A list left the browseable inventory while a screen or sheet showed it (W8g I1). */
 export const LIST_UNAVAILABLE = 'This list was deleted or is no longer shared with you.';

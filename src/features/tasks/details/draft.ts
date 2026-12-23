@@ -1,4 +1,4 @@
-import { appendChild, foldText, updateTask, type Recurrence, type Task, type TaskMap } from '../../../model';
+import { appendChild, foldText, tagKey, updateTask, type Recurrence, type Task, type TaskMap } from '../../../model';
 import { retargetRecurrence } from './repeatLogic';
 
 /** What the details sheet edits. Nothing reaches the controller until Done. */
@@ -75,42 +75,6 @@ export function applyDraft(tasks: TaskMap, uid: string, draft: TaskDraft, nowIso
 
 // -- tags ---------------------------------------------------------------------------------------
 
-/** `#Home Office,` becomes `Home-Office`: no '#', no commas (CATEGORIES separator), no spaces. */
-export function normalizeTag(input: string): string {
-  return input.replace(/^[#\s]+/, '').replace(/,/g, '').trim().replace(/\s+/g, '-');
-}
-
-const key = (tag: string) => tag.trim().toLowerCase();
-
-/** Whether `tags` holds `tag`, ignoring case and surrounding spaces. */
-export function hasTag(tags: readonly string[], tag: string): boolean {
-  return tags.some((t) => key(t) === key(tag));
-}
-
-/**
- * Adds a tag unless it is blank or already there. A typed name is normalised and matched ignoring
- * case. An `existing` spelling (picked from a list) is matched exactly, so names that differ only
- * in case stay distinct (Deck allows such labels). The combobox never picks a case variant of an
- * applied task tag: its options leave applied ones out and `findTag` finds the applied one first.
- */
-export function addTag(tags: readonly string[], input: string, existing = false): string[] {
-  const tag = existing ? input : normalizeTag(input);
-  if (!tag || (existing ? tags.includes(tag) : hasTag(tags, tag))) return [...tags];
-  return [...tags, tag];
-}
-
-/**
- * The tag a typed name means, in its existing spelling: the same `trim().toLowerCase()` first,
- * else the same once case and diacritics are folded. A leading `#` is ignored, and the
- * `normalizeTag` form (`home office` → `home-office`) matches too.
- */
-export function findTag(tags: readonly string[], typed: string): string | undefined {
-  const names = [typed.replace(/^[#\s]+/, ''), normalizeTag(typed)].map(key).filter(Boolean);
-  if (!names.length) return undefined;
-  const folded = names.map(foldText);
-  return tags.find((t) => names.includes(key(t))) ?? tags.find((t) => folded.includes(foldText(key(t))));
-}
-
 /**
  * The combobox rows: tags not yet applied, recent ones first, then the most used (`tagIndex`
  * counts). Typed text (a leading `#` ignored) keeps the tags containing it, ignoring case and
@@ -129,13 +93,13 @@ export function tagOptions({
   typed: string;
   limit?: number;
 }): string[] {
-  const query = foldText(key(typed.replace(/^[#\s]+/, '')));
-  const seen = new Set(applied.map(key));
-  const byCount = [...known].sort((a, b) => b.count - a.count || (key(a.tag) < key(b.tag) ? -1 : 1));
+  const query = foldText(tagKey(typed.replace(/^[#\s]+/, '')));
+  const seen = new Set(applied.map(tagKey));
+  const byCount = [...known].sort((a, b) => b.count - a.count || (tagKey(a.tag) < tagKey(b.tag) ? -1 : 1));
   const options: string[] = [];
   for (const tag of [...recent, ...byCount.map((e) => e.tag)]) {
     if (options.length >= limit) break;
-    const k = key(tag);
+    const k = tagKey(tag);
     if (!k || seen.has(k)) continue;
     seen.add(k);
     if (foldText(k).includes(query)) options.push(tag);

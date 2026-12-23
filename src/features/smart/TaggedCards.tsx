@@ -2,6 +2,7 @@ import { Button, HStack, Text, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, font, foregroundStyle, frame, padding } from '@expo/ui/swift-ui/modifiers';
 import { Fragment, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
+import { tagKey } from '../../model';
 import type { DeckBoard, DeckBoardController, DeckBoardSnapshot, DeckCard, DeckStack } from '../../data/deck';
 import { TagPill } from '../../ui/components/TagPill';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
@@ -20,7 +21,7 @@ export interface TagDeck {
 }
 
 const small = font({ textStyle: 'footnote' });
-const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const sameName = (a: string, b: string) => tagKey(a) === tagKey(b);
 
 /** One combined external store over several board controllers; the snapshot array changes only with them. */
 function boardsStore(controllers: DeckBoardController[]) {

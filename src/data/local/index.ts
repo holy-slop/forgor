@@ -1,3 +1,5 @@
+import { tagKey } from '../../model/tags';
+
 /** Supply a separate store or namespace for each account. */
 export interface KeyValueStore {
   get(key: string): Promise<string | null>;
@@ -42,7 +44,6 @@ const RECENT_TAGS = 'recentTags';
 /** Deck labels get their own list: they are board objects, and titles that differ in case are different labels. */
 const RECENT_LABELS = 'recentLabels';
 const MAX_RECENT_TAGS = 10;
-const tagKey = (tag: string) => tag.trim().toLowerCase();
 
 /** Each entry is an independent JSON snapshot. Storage failures propagate to the caller. */
 export class LocalMeta {
@@ -79,7 +80,7 @@ export class LocalMeta {
   getRecentTags() { return this.read<string[]>(RECENT_TAGS, []); }
 
   /**
-   * Moves each tag to the front (the last one ends up first), unique by `trim().toLowerCase()`,
+   * Moves each tag to the front (the last one ends up first), unique by `tagKey`,
    * keeping the newest spelling. Returns the stored list.
    */
   async noteTagsUsed(tags: readonly string[]) {

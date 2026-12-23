@@ -1,5 +1,5 @@
 import type { DeckLabel } from '../../data/deck/types';
-import { foldText } from '../../model';
+import { foldText, tagKey } from '../../model';
 
 export function commentAge(created: string, now: number) {
   const seconds = (now - Date.parse(created)) / 1000;
@@ -10,8 +10,6 @@ export function commentAge(created: string, now: number) {
   }
   return 'Just now';
 }
-
-const labelKey = (title: string) => title.trim().toLowerCase();
 
 /**
  * Labels in the shared tag combobox are strings (ruling R3): a label is its title. Deck allows
@@ -24,7 +22,7 @@ export function labelTitles(labels: readonly DeckLabel[], ids: readonly number[]
 }
 
 function findLabel(labels: readonly DeckLabel[], title: string, prefer: readonly number[] = []) {
-  const loose = labels.filter(l => labelKey(l.title) === labelKey(title));
+  const loose = labels.filter(l => tagKey(l.title) === tagKey(title));
   return labels.find(l => l.title === title) ?? loose.find(l => prefer.includes(l.id)) ?? loose[0];
 }
 
@@ -56,16 +54,16 @@ export function labelColorOf(labels: readonly DeckLabel[], title: string): strin
  */
 export function labelOptions(labels: readonly DeckLabel[], cards: readonly { labels: readonly DeckLabel[] }[],
   applied: readonly string[], typed: string, recent: readonly string[], limit = 5): string[] {
-  const query = foldText(labelKey(typed.replace(/^[#\s]+/, '')));
+  const query = foldText(tagKey(typed.replace(/^[#\s]+/, '')));
   const count = (label: DeckLabel) => cards.filter(card => card.labels.some(l => l.id === label.id)).length;
   const byUse = labels.map(label => ({ title: label.title, uses: count(label) }))
-    .sort((a, b) => b.uses - a.uses || (labelKey(a.title) < labelKey(b.title) ? -1 : labelKey(a.title) > labelKey(b.title) ? 1 : 0));
+    .sort((a, b) => b.uses - a.uses || (tagKey(a.title) < tagKey(b.title) ? -1 : tagKey(a.title) > tagKey(b.title) ? 1 : 0));
   const titles = new Set(labels.map(l => l.title));
   const options: string[] = [];
   for (const title of [...recent.filter(t => titles.has(t)), ...byUse.map(e => e.title)]) {
     if (options.length >= limit) break;
     if (applied.includes(title) || options.includes(title)) continue;
-    if (foldText(labelKey(title)).includes(query)) options.push(title);
+    if (foldText(tagKey(title)).includes(query)) options.push(title);
   }
   return options;
 }

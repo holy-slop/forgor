@@ -1,6 +1,7 @@
 import type { AccountStore } from '../../../data/accountStore';
 import type { LocalMeta } from '../../../data/local';
 import { applyDraft, draftFromTask, isDraftDirty, type TaskDraft } from './draft';
+import { tagKey } from '../../../model';
 
 export interface DetailsEnv {
   store: AccountStore;
@@ -118,8 +119,8 @@ export class DetailsSession {
 
   /** Best effort: a failed write only loses the recency hint. */
   private noteTags(draft: TaskDraft) {
-    const before = new Set(draft.original.tags.map(t => t.trim().toLowerCase()));
-    const added = draft.tags.filter(t => !before.has(t.trim().toLowerCase()));
+    const before = new Set(draft.original.tags.map(tagKey));
+    const added = draft.tags.filter(t => !before.has(tagKey(t)));
     if (added.length) this.env.meta.noteTagsUsed(added).catch(() => {});
   }
 

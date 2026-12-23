@@ -1,3 +1,5 @@
+import { tagKey } from '../model/tags';
+
 /** iOS system colours that read on light and dark backgrounds, with their names (New Tag swatches). */
 export const TAG_SWATCHES: readonly (readonly [name: string, hex: string])[] = [
   ['Red', '#FF3B30'], ['Orange', '#FF9500'], ['Yellow', '#FFCC00'], ['Green', '#34C759'],
@@ -7,8 +9,6 @@ export const TAG_SWATCHES: readonly (readonly [name: string, hex: string])[] = [
 
 /** The swatch colours, in order (the order picks a tag's stable colour: keep it). */
 export const TAG_PALETTE: readonly string[] = TAG_SWATCHES.map(([, hex]) => hex);
-
-const key = (text: string) => text.trim().toLowerCase();
 
 // FNV-1a, 32 bit.
 function hash(text: string) {
@@ -22,8 +22,8 @@ function hash(text: string) {
 
 /** A Deck label with the same name wins (first board first); otherwise a stable palette colour. */
 export function tagColor(tag: string, deckLabels: readonly { title: string; color: string }[]): string {
-  const k = key(tag);
-  const label = deckLabels.find(l => key(l.title) === k);
+  const k = tagKey(tag);
+  const label = deckLabels.find(l => tagKey(l.title) === k);
   if (label) return '#' + label.color.replace(/^#/, '');
   return TAG_PALETTE[hash(k) % TAG_PALETTE.length];
 }

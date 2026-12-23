@@ -8,7 +8,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { useRef, useState } from 'react';
 
-import { addTag, findTag } from '../../features/tasks/details/draft';
+import { addTag, findTag } from '../../model';
 import { TagPill } from '../components/TagPill';
 import { useReturnKey } from '../returnKey';
 import { rowChrome, rowHitShape } from '../theme';

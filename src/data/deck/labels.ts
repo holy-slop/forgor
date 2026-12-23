@@ -1,8 +1,6 @@
+import { tagKey } from '../../model';
 import { runInSession } from '../session';
 import type { DeckApi, DeckBoard, DeckLabel } from './types';
-
-/** Tags and labels match by trimmed lower-case title (as the task tags and the card combobox do). */
-const labelKey = (title: string) => title.trim().toLowerCase();
 
 /**
  * Renames (`to`) or deletes (`to === null`) the tag on every board that has it as a label, matched
@@ -23,14 +21,14 @@ export async function editLabelEverywhere(
   from: string,
   to: string | null
 ): Promise<{ boards: number; failedBoards: number[] }> {
-  const key = labelKey(from);
+  const key = tagKey(from);
   const target = to === null ? null : to.trim();
   const failedBoards: number[] = [];
   let changed = 0;
   if (!key || target === '') return { boards: 0, failedBoards };
   const call = <T>(request: () => Promise<T>) => runInSession(api.session, request);
   for (const board of boards) {
-    const sources = board.labels.filter((l) => labelKey(l.title) === key);
+    const sources = board.labels.filter((l) => tagKey(l.title) === key);
     if (!sources.length) continue;
     try {
       const first = sources.find((l) => l.title.trim() === from.trim()) ?? sources[0];
@@ -56,7 +54,7 @@ async function editBoard(
   // The label that stays: one already named `to` exactly, else another label with its key (merge),
   // else a source renamed (the one spelled like the tag first).
   let keep = board.labels.find((l) => l.title === to)
-    ?? board.labels.find((l) => !sources.includes(l) && labelKey(l.title) === labelKey(to));
+    ?? board.labels.find((l) => !sources.includes(l) && tagKey(l.title) === tagKey(to));
   let wrote = false;
   if (!keep) {
     keep = sources[0];

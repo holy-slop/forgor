@@ -1,6 +1,10 @@
 import { isAllDay } from './due';
 import { flattenVisible } from './flatten';
+import { foldText } from './fold';
+import { tagKey } from './tags';
 import type { Task, TaskMap } from './types';
+
+export { foldText };
 
 /**
  * Smart lists, search and tags over the tasks of many lists. Pure: no I/O, no clock and no
@@ -428,9 +432,6 @@ export function completedList(
 
 // -- custom smart lists, tags and search ---------------------------------------------------------
 
-/** Tag identity: case-insensitive, otherwise exact (diacritics count). */
-const tagKey = (tag: string) => tag.trim().toLowerCase();
-
 function matchesFilter(t: ListTask, filter: SmartListFilter, ctx: QueryContext): boolean {
   const { task } = t;
   if (!filter.includeCompleted && task.completed) return false;
@@ -507,16 +508,6 @@ export function tagIndex(tasks: readonly ListTask[]): TagCount[] {
     const kb = sortKey(b);
     return ka < kb ? -1 : ka > kb ? 1 : 0;
   });
-}
-
-/** Letters that Unicode decomposition does not split into base letter + mark. */
-const SPECIAL_FOLDS: Record<string, string> = { ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', ð: 'd', þ: 'th', ı: 'i' };
-
-/** Lower case without diacritics, for matching ("Ærøskøbing Straße" -> "aeroskobing strasse"). */
-export function foldText(text: string): string {
-  let s = text.toLowerCase();
-  if (typeof s.normalize === 'function') s = s.normalize('NFD').replace(/[̀-ͯ]/g, '');
-  return s.replace(/[ßæœøłđðþı]/g, (c) => SPECIAL_FOLDS[c] ?? c);
 }
 
 /**
