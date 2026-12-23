@@ -1,6 +1,6 @@
 # Nextcloud API facts for the Forgor data layer (Deck REST/OCS, CalDAV, Tasks web app)
 
-Developer reference for `src/data/`. Examples use `https://cloud.example.com` and placeholder identifiers. Part E records guarded write tests (R4). Part F covers sign-in. The [README](../README.md#architecture-and-data-flow) describes how the app uses these facts.
+Developer reference for `src/data/`. Examples use `https://cloud.example.com` and placeholder identifiers. Part E records guarded write tests (R4). Part F covers sign-in. [Architecture](architecture.md#architecture-and-data-flow) describes how the app uses these facts.
 
 ## 0. Versions and how each fact was established
 
@@ -937,7 +937,7 @@ For a create collision with a different UID, choose a fresh filename. A vacant G
 
 **Session** — HTTP or OCS 401 expires the session. The transport never replays requests. Same-account renewal preserves pending work and resumes controllers from current state, including GET before full card PUT. Keep removed or read-only lists with dirty changes visible in pending counts with a notice and Discard. Offer Copy for unsent text on unavailable cards. Confirming discard blocks further sends immediately.
 
-Input handling (date suggestions, inline drafts, staged details) is in [AGENTS.md](../AGENTS.md#rules-that-are-easy-to-break). The two-line board preview leaves the full Markdown intact.
+Input handling (date suggestions, inline drafts, staged details) is in [Behaviour rules](behaviour-rules.md#editing-and-data). The two-line board preview leaves the full Markdown intact.
 
 ## Part E. Results of the write checks (R4)
 

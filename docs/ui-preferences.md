@@ -1,0 +1,43 @@
+# UI preferences (the owner's)
+
+The owner tests every round on the phone. Keep these unless the owner changes them.
+
+## Lists and rows
+
+- **+ bubble** bottom right in the list colour; it adds an empty row in edit mode. No "New Reminder" row.
+- **List colour** (the calendar colour, else `#007AFF`) on the heading, the + bubble and the filled completion circles.
+- **Heading** = the list title, large, left-aligned, as the list's first row, in view when the list opens; once it scrolls under the bar the title appears inline in the bar.
+- **No horizontal lines anywhere**, including the plain list's top section line (see [Techniques that work](expo-ui.md#techniques-that-work)).
+- **Tighter rows:** `listRowInsets` 10 pt top and bottom, 16 pt sides.
+- **No sections** in task lists. Row-count changes animate (ease-out, 0.2 s).
+- **No autocapitalisation** in titles.
+- **The empty completion circle** is systemGray2, nudged 2 pt down to centre on the title's first line.
+- **Completing a task:** the row stays 1.5 s, then hides unless Show Completed is on.
+- **Swipe left:** Delete (full swipe). No Flag. **Swipe right:** Indent and Outdent, no full swipe. Indent goes under the nearest *visible* sibling (`indentTargets`), because drag cannot make a first subtask.
+- **Pull to refresh** saves pending writes, then refetches.
+
+## Keyboard
+
+- Like Reminders, without jitter or dips: Return on a non-empty row opens a new row below; Return on an empty row ends editing; Backspace on an empty row removes it and puts the caret at the end of the row above; leaving a list ends editing (the draft is saved, or discarded if blank). A list never reopens in edit mode.
+- Return never draws a newline (handled on the UI thread, see [Techniques that work](expo-ui.md#techniques-that-work)). The retiring field stays mounted until the new one has focus, and the caret is at the end before focus.
+
+## Menus and settings
+
+- **One ••• menu per screen**, no separate Edit or + buttons. Home's holds New List/Group/Board/Smart List and Edit; while editing, Done takes its place. A list's ••• holds List Settings (and the rest); a board's holds only **Board Settings** and **Refresh**.
+- **Settings sheets**, not editors scattered over menus: one per list, board or group (name, colour, icon), opened from the **gear** in Home's Edit mode. The gear is its own element beside the row, not inside the row's button. List Settings is also in the list's ••• and ends with Delete List. Board Settings holds rename and recolour, columns (rename, delete, reorder, add), tags, and Archive/Delete Board. Columns and tags apply at once; name and colour apply on Done.
+
+## Home and tags
+
+- Section headings "My Lists", "My Decks" and "My Tags" (title2 bold, primary colour); list icons 25 pt, rows grow with the icon.
+- **Date and Time rows** (tasks and cards): the value as a blue subtitle; tapping the row collapses or expands the calendar or wheel; the quick pills (Today, Tomorrow, This Weekend, Next Week) sit in one row that scrolls sideways rather than wrapping.
+- **Tag combobox:** focused and empty it lists up to 5 recently used tags (a per-account list of 10 in local metadata, falling back to the most used); typing filters all tags case-insensitively; Return on a new name creates it (for a Deck label it opens the New Tag page with the name filled in, since a label needs a colour).
+- **"Tags", never "Labels"**, in the UI, for task tags and Deck labels alike. The tag field is a combobox with recently used tags. A tag opens a view across lists and boards. Rename and delete a tag everywhere from its gear in Home's Edit mode.
+
+## Deck
+
+- **Cards open in a details sheet** over the board (Cancel/Done, like Reminders). No card screen and no full-screen description editor. The description shows as read-only rich text; a tap edits the raw Markdown. Nothing is written until Done.
+- **Card rows behave like task rows:** tap the title to edit in place; the (i) shows only on the row being edited, with no Done button beside it; swipe for Archive and Delete (List view). No ••• on rows: Archive and Delete also sit in the card sheet under the Column row, with icons.
+- **Leading control:** in List view a completion circle. On a board with a done column, checked means "in the done column": checking moves the card there, unchecking moves it to the column before. In Columns view a (->) to the next column, or a circle when the next column is the done column.
+- **Card previews** are plain text, at most two lines, in both views; the full description is in the sheet.
+- **Card sheet details:** comments are not part of the draft (Send posts at once); Archive and Delete act at once after their alert and close the sheet without applying the draft; Done applies changed fields first, then the column move. The sheet's own completion circle (in the title row) shows only on boards without a done column.
+- **Board screen:** List view by default; Columns is a paged view with an icon-only Jump control and page dots at the bottom, hidden while editing; board search works like list search. No column counts and no "add column" page.

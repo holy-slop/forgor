@@ -8,7 +8,7 @@ import ts from 'typescript';
  * non-automatic one), its own or the stack's. SwiftUI fires every
  * automatic-style Button in a List row on a tap anywhere in the row. Rows built from several
  * components, or across files, are outside its reach: audit those rendered rows and check each
- * tap on the iPhone, as AGENTS.md "SwiftUI List rows" says.
+ * tap on the iPhone, as docs/expo-ui.md "SwiftUI List rows" says.
  */
 
 const SRC = join(__dirname, '..');
