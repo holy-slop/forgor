@@ -102,6 +102,8 @@ The owner tests every round on the phone. Keep these unless the owner changes th
 
 **Home and tags**
 - Section headings "My Lists", "My Decks" and "My Tags" (title2 bold, primary colour); list icons 25 pt, rows grow with the icon.
+- **Date and Time rows** (tasks and cards): the value as a blue subtitle; tapping the row collapses or expands the calendar or wheel; the quick pills (Today, Tomorrow, This Weekend, Next Week) sit in one row that scrolls sideways rather than wrapping.
+- **Tag combobox:** focused and empty it lists up to 5 recently used tags (a per-account list of 10 in local metadata, falling back to the most used); typing filters all tags case-insensitively; Return on a new name creates it (for a Deck label it opens the New Tag page with the name filled in, since a label needs a colour).
 - **"Tags", never "Labels"**, in the UI, for task tags and Deck labels alike. The tag field is a combobox with recently used tags. A tag opens a view across lists and boards. Rename and delete a tag everywhere from its gear in Home's Edit mode.
 
 **Deck**
@@ -109,6 +111,7 @@ The owner tests every round on the phone. Keep these unless the owner changes th
 - **Card rows behave like task rows:** tap the title to edit in place; the (i) shows only on the row being edited, with no Done button beside it; swipe for Archive and Delete (List view). No ••• on rows: Archive and Delete also sit in the card sheet under the Column row, with icons.
 - **Leading control:** in List view a completion circle. On a board with a done column, checked means "in the done column": checking moves the card there, unchecking moves it to the column before. In Columns view a (->) to the next column, or a circle when the next column is the done column.
 - **Card previews** are plain text, at most two lines, in both views; the full description is in the sheet.
+- **Card sheet details:** comments are not part of the draft (Send posts at once); Archive and Delete act at once after their alert and close the sheet without applying the draft; Done applies changed fields first, then the column move. The sheet's own completion circle (in the title row) shows only on boards without a done column.
 - **Board screen:** List view by default; Columns is a paged view with an icon-only Jump control and page dots at the bottom, hidden while editing; board search works like list search. No column counts and no "add column" page.
 
 ## SwiftUI List rows
