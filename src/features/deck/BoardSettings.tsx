@@ -112,8 +112,8 @@ export function BoardSettings({ controller, onClose, start, alert }: {
       onSave={({ name, color }) => {
         const renamed = name !== opened.name.trim();
         const recoloured = !sameColor(color, opened.color);
-        // The controller writes title and colour together: an unchanged one keeps the live value.
-        if (renamed || recoloured) controller.updateBoard(renamed ? name : board.title, recoloured ? color : board.color);
+        // Only what changed: an unchanged field keeps the live value, byte for byte.
+        if (renamed || recoloured) controller.updateBoard({ ...(renamed ? { title: name } : {}), ...(recoloured ? { color } : {}) });
         onClose();
       }}>
       <Section title="Columns">

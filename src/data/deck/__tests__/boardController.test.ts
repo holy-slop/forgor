@@ -562,7 +562,7 @@ test('board and assigned label edits serialize and commit without a refresh', as
   const ctl = new DeckBoardController(deck, (await deck.listBoards())[0], { onBoardCommit: committed });
   await ctl.refresh();
   server.hold({ method: 'PUT' });
-  ctl.updateBoard('Edited', '#abc');
+  ctl.updateBoard({ title: 'Edited', color: '#abc' });
   const label = ctl.createLabel('Fresh', 'abcdef')!;
   ctl.assignLabel(a, label);
   ctl.updateLabel(label, 'Changed', '#123');
@@ -615,7 +615,7 @@ test('failed label deletion rolls back badges while a later board edit commits',
   await ctl.flush();
   server.failNext(500, { method: 'DELETE' });
   ctl.deleteLabel(label);
-  ctl.updateBoard('After', 'abcdef');
+  ctl.updateBoard({ title: 'After', color: 'abcdef' });
   expect(ctl.card(a)?.labels).toHaveLength(0);
   await ctl.flush();
   expect(ctl.getSnapshot().board.title).toBe('After');
@@ -631,7 +631,7 @@ test.each(['archiveBoard', 'deleteBoard'] as const)('%s survives refresh and ref
   await retired.flush();
   const put = jest.spyOn(deck, 'updateBoard');
   await retired.refresh();
-  retired.updateBoard('Revived', 'abcdef');
+  retired.updateBoard({ title: 'Revived', color: 'abcdef' });
   await retired.flush();
   expect(retired.getSnapshot().removed).toBe(true);
   expect(put).not.toHaveBeenCalled();
@@ -647,7 +647,7 @@ test.each(['rename', 'delete'])('board PUT reconciles assigned badges after remo
   expect(ctl.card(a)?.labels).toHaveLength(1);
   if (action === 'rename') await remote.updateLabel(boardId, id, { title: 'Remote', color: '123456' });
   else await remote.deleteLabel(boardId, id);
-  ctl.updateBoard('Local', 'abcdef');
+  ctl.updateBoard({ title: 'Local', color: 'abcdef' });
   await ctl.flush();
   const assigned = ctl.getSnapshot().board.labels.filter(l => l.id === id);
   expect(assigned.map(l => l.title)).toEqual(action === 'rename' ? ['Remote'] : []);
@@ -661,7 +661,7 @@ test.each(['board', 'label'])('delivers slow %s failure to signed-in presenter a
   const leave = board.subscribe(jest.fn());
   server.hold({ method: 'PUT' });
   server.failNext(500, { method: 'PUT' });
-  if (kind === 'board') board.updateBoard('New', '123456');
+  if (kind === 'board') board.updateBoard({ title: 'New', color: '123456' });
   else board.updateLabel(labels[0].id, 'New', '123456');
   await new Promise<void>(resolve => setImmediate(resolve));
   leave();
@@ -919,4 +919,29 @@ it('never resends automatically when a late commit follows empty verification', 
   expect(post).toHaveBeenCalledTimes(1);
   expect(await ctl.writeComment(a, add)).toBe(true);
   expect(post).toHaveBeenCalledTimes(2);
+});
+
+// Byte-for-byte rule: Board Settings sends only what changed. normalizeColor upper-cases, so a
+// rename must not send the colour at all (a lowercase server colour would come back upper-cased).
+test.each([
+  [{ title: 'Renamed' }, { title: 'Renamed' }],
+  [{ color: '#ff3b30' }, { color: 'FF3B30' }],
+] as const)('updateBoard(%o) sends %o only and changes only that optimistically', async (patch, sent) => {
+  const { deck, ctl } = await setup();
+  await ctl.refresh();
+  const before = ctl.getSnapshot().board;
+  const put = jest.spyOn(deck, 'updateBoard');
+  ctl.updateBoard(patch);
+  expect(ctl.getSnapshot().board).toEqual({ ...before, ...sent });
+  await ctl.flush();
+  expect(put.mock.calls).toEqual([[ctl.boardId, sent]]);
+});
+
+test('updateBoard with nothing to change sends nothing', async () => {
+  const { deck, ctl } = await setup();
+  const put = jest.spyOn(deck, 'updateBoard');
+  ctl.updateBoard({});
+  await ctl.flush();
+  expect(put).not.toHaveBeenCalled();
+  expect(ctl.getSnapshot().pending).toBe(0);
 });

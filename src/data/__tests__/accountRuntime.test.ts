@@ -157,7 +157,7 @@ it('blocks queued deletion synchronously while confirmed discard clears Keychain
   let finish!: () => void;
   request.mockImplementationOnce(request.getMockImplementation()!).mockImplementationOnce(() =>
     new Promise(resolve => { finish = () => resolve(new Response(JSON.stringify(boardWorker.getSnapshot().board))); }));
-  boardWorker.updateBoard('Updated', '123456');
+  boardWorker.updateBoard({ title: 'Updated', color: '123456' });
   boardWorker.deleteBoard();
   await tick();
   let clear!: () => void;

@@ -758,8 +758,13 @@ export class DeckBoardController {
     });
   }
 
-  updateBoard(title: string, color: string) {
-    const patch = { title, color: normalizeColor(color) };
+  /** Renames and/or recolours the board. Only the fields given are sent and shown changed. */
+  updateBoard(edit: { title?: string; color?: string }) {
+    const patch = {
+      ...(edit.title !== undefined ? { title: edit.title } : {}),
+      ...(edit.color !== undefined ? { color: normalizeColor(edit.color) } : {}),
+    };
+    if (!Object.keys(patch).length) return;
     this.enqueue({
       what: 'update the board',
       apply: s => ({ ...s, board: { ...s.board, ...patch } }),

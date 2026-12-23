@@ -9,7 +9,7 @@ import { DEFAULT_LIST_COLOR, rowChrome, rowHitShape, sameColor } from '../../ui/
 import type { Draft, Editor } from './useHome';
 
 function unchanged(opened: NonNullable<Draft['initial']>, draft: Draft, members: readonly string[]) {
-  return draft.name === opened.name && sameColor(draft.color, opened.color) && draft.icon === opened.icon
+  return draft.name === opened.name && sameColor(draft.color, opened.color) && (draft.icon || '') === (opened.icon || '')
     && draft.listUrls.length === members.length && draft.listUrls.every(url => members.includes(url));
 }
 
@@ -66,7 +66,7 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, retryC
   // What an existing list, group or board opened with, as the sheet shows it (a colourless list
   // shows the default colour). Smart lists save their filters on their own.
   const opened = item && !smart
-    ? { name: (initial ?? '').trim(), color: color ?? DEFAULT_LIST_COLOR, icon: icon ?? '' } : undefined;
+    ? { name: (initial ?? '').trim(), color: color || DEFAULT_LIST_COLOR, icon: icon || '' } : undefined;
   return (
     <SettingsSheet title={creating ? 'New ' + noun : noun + ' Settings'} name={initial ?? ''} color={color} icon={icon}
       badge={kind === 'Group' ? 'folder.fill' : 'rectangle.stack.fill'} placeholder={noun + ' Name'} autoFocus={creating}

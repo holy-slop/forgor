@@ -631,7 +631,7 @@ test('board settings rename and recolour on Done, and archive and delete ask fir
       expect(find('settings-color').selection).toBe('#FF3B30');
       await type('settings-name', 'Launch');
       await press('settings-save');
-      expect(update).toHaveBeenCalledWith('Launch', '#FF3B30');
+      expect(update).toHaveBeenCalledWith({ title: 'Launch', color: '#FF3B30' });
       expect(close).toHaveBeenCalledTimes(1);
       close.mockClear();
     }
@@ -706,5 +706,14 @@ test('board settings Done compares with what the sheet opened with, not the live
   // A colour change keeps the live title instead of writing back the one the sheet opened with.
   await press('color-Red');
   await press('settings-save');
-  expect(update.mock.calls).toEqual([['Remote', '#FF3B30']]);
+  expect(update.mock.calls).toEqual([[{ color: '#FF3B30' }]]);
+});
+
+// A rename alone sends no colour: normalizing would upper-case a lowercase server colour.
+test('board settings rename-only Done sends the title alone', async () => {
+  const { controller, press, type } = await renderSettings();
+  const update = jest.spyOn(controller, 'updateBoard');
+  await type('settings-name', 'Launch');
+  await press('settings-save');
+  expect(update.mock.calls).toEqual([[{ title: 'Launch' }]]);
 });
