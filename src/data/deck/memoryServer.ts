@@ -240,12 +240,12 @@ export class MemoryDeckServer {
   /** Seeding takes optional explicit ids (stable ids for the demo's UI tests). */
   addBoard(input: {
     id?: number; title: string; color: string; labels?: { id?: number; title: string; color: string }[]; archived?: boolean;
-    /** False for a board shared without MANAGE (default true). */
+    /** False for a board shared without MANAGE (default true); its owner is then someone else, as on a real server. */
     canManage?: boolean;
   }): number {
     const board: Board = {
       id: this.id(input.id), title: input.title, color: input.color, archived: !!input.archived, deletedAt: 0,
-      lastModified: this.tick(), owner: this.user.uid, canManage: input.canManage ?? true,
+      lastModified: this.tick(), owner: (input.canManage ?? true) ? this.user.uid : 'someone-else', canManage: input.canManage ?? true,
     };
     this.boards.set(board.id, board);
     for (const l of input.labels ?? DEFAULT_LABELS.map(([title, color]) => ({ id: undefined, title, color }))) {

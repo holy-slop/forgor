@@ -9,7 +9,7 @@ export const tagKey = (tag: string) => tag.trim().toLowerCase();
 
 /** `#Home Office,` becomes `Home-Office`: no '#', no commas (CATEGORIES separator), no spaces. */
 export function normalizeTag(input: string): string {
-  return input.replace(/^[#\s]+/, '').replace(/,/g, '').trim().replace(/\s+/g, '-');
+  return input.replace(/,/g, '').replace(/^[#\s]+/, '').trim().replace(/\s+/g, '-');
 }
 
 /**

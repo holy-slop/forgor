@@ -381,10 +381,12 @@ export class AccountStore {
     }
     if (!fresh && (!full || this.refreshing.full)) return this.refreshing.run;
     if (!this.queuedFull) {
-      this.queuedFull = this.refreshing.run.then(() => {
+      const followUp = () => {
         this.queuedFull = null;
         return this.refresh({ full: true });
-      });
+      };
+      // Also after a rejected run, or `queuedFull` would stay set and every fresh request get it.
+      this.queuedFull = this.refreshing.run.then(followUp, followUp);
     }
     return this.queuedFull;
   }

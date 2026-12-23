@@ -211,6 +211,27 @@ describe('AccountStore: loading', () => {
     expect(todos.reports).toEqual([A, B, RO, A, B, RO]);
   });
 
+  it('a queued fresh refresh still runs after the in-flight run rejects, and later fresh requests work', async () => {
+    const { store } = setup();
+    const inFlight = gate();
+    const internals = store as unknown as { load: (full: boolean) => Promise<void> };
+    const real = internals.load.bind(store);
+    const calls: boolean[] = [];
+    jest.spyOn(internals, 'load').mockImplementation((full: boolean) => {
+      calls.push(full);
+      if (calls.length === 1) return inFlight.promise.then(() => Promise.reject(new Error('boom')));
+      return real(full);
+    });
+    const running = store.refresh();
+    const queued = store.refresh({ full: true, fresh: true });
+    inFlight.open();
+    await expect(running).rejects.toThrow('boom');
+    await queued;
+    expect(calls).toEqual([false, true]);
+    await store.refresh({ full: true, fresh: true });
+    expect(calls).toEqual([false, true, true]);
+  });
+
   it('a fresh request during an incremental run waits for it and then reads every list', async () => {
     const { todos, store, holdLists } = setup();
     await store.refresh();

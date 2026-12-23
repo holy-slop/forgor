@@ -61,6 +61,15 @@ describe('tag helpers', () => {
     expect(tagKey('  Work ')).toBe('work');
     expect(tagKey('Café')).toBe('café');
   });
+  it('normalizeTag removes commas before stripping, so `,#a` is `a`', () => {
+    expect(normalizeTag(',#a')).toBe('a');
+  });
+
+  it('normalizeTag is idempotent', () => {
+    for (const s of ['#,a', ', #a', '##a', 'a, b', ' #a ', '', ',#a', '#', ',', ' , # , ', '#,#,a', 'a,#b', '# #a'])
+      expect(normalizeTag(normalizeTag(s))).toBe(normalizeTag(s));
+  });
+
   it('normalizeTag strips #, trims, joins words, drops commas', () => {
     expect(normalizeTag(' #Home Office, ')).toBe('Home-Office');
     expect(normalizeTag('##')).toBe('');
