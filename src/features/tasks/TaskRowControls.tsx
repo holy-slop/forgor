@@ -9,7 +9,12 @@ import {
   rotationEffect,
 } from '@expo/ui/swift-ui/modifiers';
 
-/** The completion circle; filled in the list colour when completed. */
+import { EMPTY_CIRCLE, LEADING_SIZE, useLeadingAlignment } from '../../ui/leading';
+
+/**
+ * The completion circle; filled in the list colour when completed, a grey outline when not. Moved
+ * onto the middle of the title's first line (`useLeadingAlignment`).
+ */
 export function CompletionCircle({
   uid,
   title,
@@ -29,6 +34,7 @@ export function CompletionCircle({
   /** VoiceOver label; defaults to one naming the title. */
   label?: string;
 }) {
+  const alignment = useLeadingAlignment();
   return (
     <Button
       testID={testID ?? `check-${uid}`}
@@ -40,9 +46,10 @@ export function CompletionCircle({
       ]}>
       <Image
         systemName={completed ? 'largecircle.fill.circle' : 'circle'}
-        size={22}
-        color={completed ? color : '#C7C7CC'}
+        size={LEADING_SIZE}
+        color={completed ? color : EMPTY_CIRCLE}
         modifiers={[
+          alignment,
           contentTransition('symbolEffect', {
             symbolEffect: { effect: 'replace', direction: 'downUp' },
           }),
@@ -50,6 +57,15 @@ export function CompletionCircle({
         ]}
       />
     </Button>
+  );
+}
+
+/** Selection mode's circle in place of the completion circle: same size, colour and alignment. */
+export function SelectionCircle({ selected, color }: { selected?: boolean; color: string }) {
+  const alignment = useLeadingAlignment();
+  return (
+    <Image systemName={selected ? 'checkmark.circle.fill' : 'circle'} size={LEADING_SIZE} color={color}
+      modifiers={[alignment]} />
   );
 }
 

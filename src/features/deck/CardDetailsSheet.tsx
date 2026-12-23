@@ -207,7 +207,8 @@ function Presentation({ controller, id, onClose, meta }: {
       ) : (
         <>
           <Section>
-            <HStack spacing={10} modifiers={rowChrome(10)}>
+            {/* On the first baseline, as a row: the circle's offset centres it on the title's first line. */}
+            <HStack alignment="firstTextBaseline" spacing={10} modifiers={rowChrome(10)}>
               {hasDoneColumn(stacks) ? null : (
                 <CompletionCircle uid={`card-${id}`} testID="card-complete" title={draft.title}
                   completed={draft.done} color={accent} label={draft.done ? 'Mark as Not Done' : 'Mark as Done'}

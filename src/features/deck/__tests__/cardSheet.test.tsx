@@ -163,6 +163,10 @@ test('complete circle hidden on boards with a done column', async () => {
   const { id, writes } = await setup();
   const circle = byId('card-complete');
   expect(circle).toMatchObject({ completed: false, label: 'Mark as Done' });
+  // Like a row, the title row aligns on the first baseline, so the circle centres on the first line (Task 17b).
+  const titleRow = view.container.queryAll((i: Node) => i.type === 'HStack'
+    && (i as typeof view.container).queryAll((c: Node) => c.props.testID === 'card-complete').length > 0)[0];
+  expect(titleRow.props.alignment).toBe('firstTextBaseline');
   await act(async () => circle.onToggle());
   expect(byId('card-complete').label).toBe('Mark as Not Done');
   await press('card-done');

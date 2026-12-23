@@ -2,6 +2,7 @@ import { Button, HStack, Image, Section, Spacer, Text } from '@expo/ui/swift-ui'
 import { accessibilityLabel, buttonStyle, foregroundStyle } from '@expo/ui/swift-ui/modifiers';
 
 import type { Task } from '../../../model';
+import { EMPTY_CIRCLE } from '../../../ui/leading';
 import { SECONDARY, rowChrome, rowHitShape, secondaryText } from '../../../ui/theme';
 import { FieldText } from './FieldText';
 
@@ -34,7 +35,7 @@ export function SubtaskList({
             <Image
               systemName={child.completed ? 'largecircle.fill.circle' : 'circle'}
               size={18}
-              color={child.completed ? accent : '#C7C7CC'}
+              color={child.completed ? accent : EMPTY_CIRCLE}
             />
             <Text modifiers={[foregroundStyle(child.completed ? SECONDARY : 'primary')]}>{child.title || ' '}</Text>
             <Spacer />
@@ -44,7 +45,7 @@ export function SubtaskList({
       ))}
       {pending.map((title, i) => (
         <HStack modifiers={rowChrome(10)} key={`${i}-${title}`} spacing={10}>
-          <Image systemName="circle" size={18} color="#C7C7CC" />
+          <Image systemName="circle" size={18} color={EMPTY_CIRCLE} />
           <Text modifiers={[secondaryText]}>{title}</Text>
         </HStack>
       ))}

@@ -11,7 +11,9 @@ jest.mock('../../tasks/EditableTitle', () => ({
   EditableTitle: (props: EditableTitleProps) => { mockFields.set(props.uid, props); return null; },
 }));
 jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle', InfoButton: 'InfoButton' }));
-jest.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove() {} }) }, PlatformColor: String }));
+jest.mock('react-native', () => ({
+  AppState: { addEventListener: () => ({ remove() {} }) }, PlatformColor: String, useWindowDimensions: () => ({ fontScale: 1 }),
+}));
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
   get: (_, key) => key === 'shapes'
     ? { rectangle: () => 'rectangle', circle: () => 'circle', roundedRectangle: () => 'roundedRectangle' }
@@ -112,8 +114,9 @@ test.each([false, true])('the draft row has the card row metrics (done column: %
   expect(row.props.alignment).toBe('firstTextBaseline');
   expect(row.props.spacing).toBe(12);
   expect(row.props.modifiers).toContainEqual({ padding: { vertical: 2 } });
-  // List view: an empty circle, as the saved card's row has on any board (owner request after stage 4).
+  // List view: an empty circle, as the saved card's row has on any board (owner request after stage 4),
+  // in the darker grey and moved onto the title line like every leading control (Task 17b).
   expect(row.queryAll(i => i.type === 'Image').map(i => i.props))
-    .toEqual([expect.objectContaining({ systemName: 'circle', size: 22, color: '#C7C7CC' })]);
+    .toEqual([expect.objectContaining({ systemName: 'circle', size: 22, color: 'systemGray2', modifiers: [{ offset: { y: 2 } }] })]);
   await act(async () => root.unmount());
 });

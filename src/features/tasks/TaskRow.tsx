@@ -1,4 +1,4 @@
-import { Button, Image, Group, HStack, SwipeActions, Text, VStack } from '@expo/ui/swift-ui';
+import { Button, Group, HStack, SwipeActions, Text, VStack } from '@expo/ui/swift-ui';
 import {
   accessibilityAddTraits,
   accessibilityLabel,
@@ -18,7 +18,7 @@ import type { VisibleRow } from '../../model';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
 import { openLinkNatively } from '../../platform/openLinkNatively';
 import { EditableTitle } from './EditableTitle';
-import { CompletionCircle, DisclosureChevron, InfoButton } from './TaskRowControls';
+import { CompletionCircle, DisclosureChevron, InfoButton, SelectionCircle } from './TaskRowControls';
 import { formatDue, rowMetadata, TaskRowDetails } from './TaskRowDetails';
 import { TaskSwipeActions } from './TaskSwipeActions';
 import type { RowActions } from './useRowActions';
@@ -97,7 +97,7 @@ export const TaskRow = memo(function TaskRow({
       modifiers={[padding({ leading: depth * INDENT, vertical: 2 })]}
     >
       {onSelect ? (
-        <Image systemName={selected ? 'checkmark.circle.fill' : 'circle'} size={22} color={actions.accent} />
+        <SelectionCircle selected={selected} color={actions.accent} />
       ) : (
         <CompletionCircle
           uid={uid}
