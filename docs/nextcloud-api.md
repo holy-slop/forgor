@@ -1,6 +1,6 @@
 # Nextcloud API facts for the Forgor data layer (Deck REST/OCS, CalDAV, Tasks web app)
 
-Developer reference for `src/data/`. Examples use `https://cloud.example.com` and placeholder identifiers. Part E records guarded write tests (R4). See the [v1 decisions](spikes/DECISIONS.md#v1-2026-12) for the resulting design.
+Developer reference for `src/data/`. Examples use `https://cloud.example.com` and placeholder identifiers. Part E records guarded write tests (R4). Part F covers sign-in. The [README](../README.md#architecture-and-data-flow) describes how the app uses these facts.
 
 ## 0. Versions and how each fact was established
 
@@ -301,7 +301,7 @@ Permissions/guards: EDIT; 500 if the board is archived; 500 "This card is archiv
 
 #### A.4.5 Reorder within a stack and move to another stack
 
-**How Forgor uses this** — Prefer OCS and put the destination in the REST path on fallback.
+**How Forgor uses this** — Prefer OCS; on a 404 or 405 fall back to REST with the destination stack in the path (and body). Re-read the board after moves and label changes: reorder responses are incomplete, a done column can change completion, and a repeated label assignment duplicates the label (E.6).
 
 ```
 PUT /boards/{boardId}/stacks/{stackId}/cards/{cardId}/reorder
@@ -405,7 +405,7 @@ comment leaves the card, stack and board ETags unchanged **[src]**. Detect new c
 
 ### A.7 Cards with a due date across all boards (Today / Scheduled)
 
-**How Forgor uses this** — Regroup upcoming cards by local day alongside reminders.
+**How Forgor uses this** — Regroup upcoming cards by local day alongside reminders. The fallback applies the same selection (assigned to the current user or to nobody), because server day boundaries can differ from the phone's.
 
 **Use the overview endpoint (1 request):**
 
@@ -498,6 +498,9 @@ verifiable read-only. Treat concurrent web+app edits of the description as last-
 Base: `https://cloud.example.com/remote.php/dav/calendars/{user}/` (the calendar home; tsdav discovery
 finds it from `/remote.php/dav/`). The server sends `DAV: 1, 3, extended-mkcol, calendar-access,
 nc-calendar-trashbin, ...` **[live]**.
+
+Discovery skips `/.well-known/caldav` and starts at `/remote.php/dav/` (`current-user-principal`, then
+`calendar-home-set`): React Native's `fetch` cannot use `redirect: 'manual'`.
 
 ### B.0 What a task-list collection looks like **[live]**
 
@@ -718,6 +721,17 @@ Overwrite: F
 - **Verified (R4, E.2):** `MOVE` gives 201, the ETag is unchanged, the old URL is 404, the source list is
   empty. A `PUT` of the same UID into another list while it still exists elsewhere is accepted (201).
 
+### B.6 Writing a task **[live]**
+
+**How Forgor uses this** — Send exactly the codec's ICS with explicit preconditions.
+
+- Create is `PUT` with `If-None-Match: *`, update is `PUT` with `If-Match: <etag>`, delete is `DELETE` with
+  `If-Match`. A `404` on delete counts as done (same end state).
+- **`PUT` returns an `ETag`** (Sabre), so no refetch is needed after a write. Refetch only when it is
+  missing (see the recovery policy in Part D).
+- `LAST-MODIFIED` and `DTSTAMP` have **second precision**: two edits within the same second produce equal
+  stamps. Do not use them to order edits.
+
 ---
 
 ## Part C. How the Nextcloud Tasks web app writes VTODOs (the behaviour Forgor must interoperate with)
@@ -728,6 +742,11 @@ Source: `nextcloud/tasks@v0.18.1` `src/models/task.js`, `src/store/tasks.js`, `s
 (ical.js based). The app rewrites the whole VCALENDAR with `ICAL.stringify(jCal)` and `PUT`s it with
 `If-Match: <etag>` (cdav-library `DavObject.update`). Every setter below also calls `updateLastModified`
 (`LAST-MODIFIED` and `DTSTAMP` = now, UTC `Z`).
+
+**Apple Reminders syncs the same lists.** When it completed a task it rewrote the whole resource (its own
+`PRODID`, `CALSCALE` and property order) and kept `UID` and `X-APPLE-SORT-ORDER`; the codec round-trips that
+resource (a fixture in `src/model/__tests__/fixtures/nextcloud/`). A second client writing the same tasks
+means `412` conflicts happen in real use, not only in tests.
 
 Interoperability cases **[live]** include Apple and other client PRODIDs. Completion, creation and modification timestamps can be
 UTC `...Z`; `DUE`/`DTSTART` appear as `;VALUE=DATE`, as `;TZID=...` (with a `VTIMEZONE` component) and
@@ -840,6 +859,9 @@ Reading side: a component with `RECURRENCE-ID` is an exception instance; the web
 and shows it as its own task. Un-completing a master that has `RRULE` is a plain un-complete (step "plain
 task" below).
 
+Reading: a task counts as completed if `COMPLETED` is set **or** `STATUS` is `COMPLETED`; `STATUS:CANCELLED`
+also counts as closed (the web calls it "closed" for the cascade), and `vtodo.ts` reads it the same way.
+
 Plain (non-recurring) completion for reference (`task.complete` setter, also what `vtodo.ts` mirrors):
 complete = `PERCENT-COMPLETE:100` + `COMPLETED:<now UTC>` + `STATUS:COMPLETED`; un-complete = remove
 `COMPLETED`, remove `PERCENT-COMPLETE` (0 is never written), `STATUS:NEEDS-ACTION`. Partial progress
@@ -875,8 +897,12 @@ Forgor preserves the original notes until edited. The codec drops `X-ALT-DESC` o
 - **URL** is a single `URL` property (`customUrl`); set -> `updatePropertyWithValue('url', ...)`, `null`
   removes it. There is no multi-URL handling. The web also keeps `LOCATION`, `CLASS`, `X-PINNED:true`,
   `X-OC-HIDESUBTASKS`, `X-OC-HIDECOMPLETEDSUBTASKS` and alarms; all must survive untouched.
-- `X-APPLE-SORT-ORDER`: the web sets it on drag-reorder; when absent its default is the seconds from
-  2001-01-01 to `CREATED` (already in `vtodo.ts`).
+- `X-APPLE-SORT-ORDER`: the web sets it on drag-reorder but **never on create**; when absent its default is
+  the seconds from 2001-01-01 to `CREATED` (already in `vtodo.ts`), about 8.2 × 10⁸ for tasks created now.
+  Forgor always writes it on create. Web drags step by ±1, so gaps are often 1 and Forgor's midpoint
+  strategy then renumbers the whole sibling list (one `PUT` per sibling, see `CONTRACT.md`) **[src]**.
+- The web shows this order only in its **Manual** sort mode, which is not its default. A reorder made in
+  Forgor is on the server but looks lost on the web until the list is switched to Manual.
 - `RELATED-TO` for the parent: the first `RELATED-TO` whose `RELTYPE` is `PARENT` or missing; setting
   a parent updates that one in place, or adds a new property so `CHILD`/`SIBLING` entries are not
   overwritten (`related` setter).
@@ -890,22 +916,26 @@ Forgor preserves the original notes until edited. The codec drops `X-ALT-DESC` o
 - Read the card before PUT and preserve untouched fields (E.3). Set done independently of explicit moves.
 - Represent date-only Deck dues as local 23:59 converted to UTC (E.5). Rebuild local day groups from upcoming cards (A.7).
 - Scope write tests to "Spike Test" resources. Permanently delete temporary calendars and reuse the test board (E.9).
+- Write collections only as direct children of the discovered calendar home, and inspect every propstat of a
+  `207`: a multi-status can hide a failed property (B.2).
+- Skip resources that contain only exception components (`RECURRENCE-ID` without a master): they are another
+  client's instance (C.2).
 
 ### Client recovery policy
 
 These are Forgor decisions. The server provides no guarantee that a request whose response was lost failed.
 
-**CalDAV** — Keep the original edit base across refreshes and record uncertain PUT payloads per UID. After a 412, GET the resource. Only a matching UID and parsed fields from a recorded candidate justify applying newer edits against the returned ETag. For other same-UID conflicts take the server version with a notice. After a successful PUT without an ETag, keep the URL and payload through failed GETs and verify both identity and contents before writing or deleting again.
+**CalDAV** — Keep the original edit base across refreshes and record uncertain PUT payloads per UID. After a 412, GET the resource. Only a matching UID and parsed fields from a recorded candidate justify applying newer edits against the returned ETag. For other same-UID conflicts take the server version with a notice. Do not add a general three-way merge: it could overwrite someone else's edit. After a successful PUT without an ETag, keep the URL and payload through failed GETs and verify both identity and contents before writing or deleting again.
 
 For a create collision with a different UID, choose a fresh filename. A vacant GET after a create 412 with an uncertain payload counts as deletion elsewhere. Remove the local item with a notice. Without an uncertain payload, retry the conditional create at the vacant URL twice, then keep the draft dirty and show a save error.
 
-**Deck** — Drain each board queue in strict FIFO order, including moves before later column deletes. On edit or completion 404 refresh the board. If absent, drop the edit with a deletion notice. If still listed, retry once. A second 404 drops just that operation with a named notice. Keep the description draft available.
+**Deck** — Drain each board queue in strict FIFO order, including moves before later column deletes. Flush the queue before a refresh and discard stale responses, so deleted cards and earlier titles cannot reappear. On edit or completion 404 refresh the board. If absent, drop the edit with a deletion notice. If still listed, retry once. A second 404 drops just that operation with a named notice. Keep the description draft available.
 
 **Comments** — Never auto-resend a failed POST. Keep the draft. Report HTTP rejection directly. After transport failure re-list once and warn “This comment may already be posted” for a previously unseen ID with identical text and confirmed own authorship, regardless of timestamp. Explicit Send can duplicate a late commit.
 
 **Session** — HTTP or OCS 401 expires the session. The transport never replays requests. Same-account renewal preserves pending work and resumes controllers from current state, including GET before full card PUT. Keep removed or read-only lists with dirty changes visible in pending counts with a notice and Discard. Offer Copy for unsent text on unavailable cards. Confirming discard blocks further sends immediately.
 
-The [v1 decisions](spikes/DECISIONS.md#v1-2026-12) cover input handling and review scope. Date suggestions require acceptance and inline drafts use the last known text. The two-line board preview leaves the full Markdown intact.
+Input handling (date suggestions, inline drafts, staged details) is in [AGENTS.md](../AGENTS.md#rules-that-are-easy-to-break). The two-line board preview leaves the full Markdown intact.
 
 ## Part E. Results of the write checks (R4)
 
@@ -1044,3 +1074,23 @@ All with `?format=json` and `Accept: application/json`; envelope `{"ocs":{"meta"
 - List "Spike Test" (untouched). Both R4 lists permanently deleted.
 - Deck board "Spike Test" (with its 4 default labels; no stacks). R4's four stacks, all cards and
   the test label were deleted via the API; Deck keeps stacks/cards as soft-deleted rows until its cron purges them.
+
+---
+
+## Part F. Login Flow v2 and the app password
+
+**How Forgor uses this** — Sign in without ever seeing the main password; keep only the app password.
+
+Docs: <https://docs.nextcloud.com/server/latest/developer_manual/client_apis/LoginFlow/> **[docs, live]**.
+
+1. `POST https://cloud.example.com/index.php/login/v2` (with the app's `User-Agent`) returns
+   `{login, poll: {token, endpoint}}`.
+2. Open `login` in the browser (`expo-web-browser`, an in-app Safari view). The user signs in and grants access there.
+3. Poll `POST <endpoint>` with `token=<token>`: **`404` until access is granted**, then `200`
+   `{server, loginName, appPassword}`. The token expires after 20 minutes. Stop polling when the sheet is cancelled.
+
+- **Use the server the user typed**, not the `server` field of the poll answer.
+- The `User-Agent` of step 1 becomes the app password's name in the user's security settings
+  (`Forgor (iOS)`, `APP_USER_AGENT` in `src/data/config.ts`).
+- Sign-out deletes the app password: `DELETE https://cloud.example.com/ocs/v2.php/core/apppassword` with
+  `OCS-APIRequest: true` (a `401` means it is already gone), then the Keychain entry is removed.

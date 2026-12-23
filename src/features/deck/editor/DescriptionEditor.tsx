@@ -51,7 +51,7 @@ interface DescriptionEditorProps {
 
 const LINE_HEIGHT = 22;
 const MIN_HEIGHT = 44;
-/** Card details show up to 12 lines before the editor has measured itself (handoff §4). */
+/** Estimate up to 12 lines for the card details before the editor has measured itself. */
 const PREVIEW_LINES = 12;
 
 /** Height of the inline row before the WebView reports its real content height. */

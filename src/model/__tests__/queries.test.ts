@@ -97,7 +97,7 @@ describe('time zones and days', () => {
     expect(taskDueInfo('not a date', CTX)).toBeUndefined();
   });
 
-  it('a Deck due at local 23:59 counts as date-only (doc D.3)', () => {
+  it('a Deck due at local 23:59 counts as date-only (nextcloud-api.md Part D)', () => {
     expect(deckDueInfo('2026-12-15T22:59:00+00:00', CTX)).toEqual({
       day: '2026-12-15',
       allDay: true,

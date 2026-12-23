@@ -7,6 +7,9 @@ Unknown uids are a no-op (return the same map), never a throw.
 
 Sibling order = ascending `sortOrder`, ties broken by `uid` (string compare).
 
+Malformed trees (a `RELATED-TO` cycle) are displayed by ignoring one edge per cycle while traversing;
+the original `RELATED-TO` is never rewritten, so another client's data stays as it was.
+
 `Task` has no flag and no priority (product decision). The VTODO codec (`vtodo.ts`) never reads or
 writes `PRIORITY`; a value set by another client survives every write untouched (tested).
 
@@ -30,7 +33,9 @@ writes `PRIORITY`; a value set by another client survives every write untouched 
 Integers. New positions take the midpoint between neighbours (`floor`), or `last + SORT_ORDER_STEP`
 at the end, `first - SORT_ORDER_STEP` at the start. If there is no integer gap, renumber **only that
 sibling list** to `SORT_ORDER_STEP, 2*STEP, …` (every renumbered task becomes a server write in the real
-app, so avoid renumbering when a gap exists).
+app, so avoid renumbering when a gap exists). The Nextcloud Tasks web app reorders in steps of 1, so
+gaps of 1 are common in lists arranged on the web, and a Forgor reorder there often has to renumber. A task
+without `X-APPLE-SORT-ORDER` reads as the seconds from 2001-01-01 to its `CREATED`.
 
 ## `flatten.ts`
 
@@ -52,7 +57,7 @@ Scheduled only, `DeckItem` (`kind: 'deck'`, the caller's `DueItem` as `card`, `k
 | Function | Semantics |
 |---|---|
 | `taskDueInfo(due, ctx)` | All-day `YYYY-MM-DD` names a day, overdue from the next day on. Timed (ISO instant): local day and minutes in the zone, overdue once `instant <= now`. Unparseable → `undefined`. |
-| `deckDueInfo(due, ctx)` | `YYYY-MM-DD` (src/data/deck's mapping of a local 23:59 due) is all-day. An instant is a timed due, except a local time of exactly 23:59 (any seconds) counts as all-day on that day (doc D.3). |
+| `deckDueInfo(due, ctx)` | `YYYY-MM-DD` (src/data/deck's mapping of a local 23:59 due) is all-day. An instant is a timed due, except a local time of exactly 23:59 (any seconds) counts as all-day on that day (`docs/nextcloud-api.md` Part D). |
 | `todayList(tasks, cards, ctx)` | Open tasks / open cards (`done === null`) whose local day ≤ today. Groups in this order, empty ones omitted: `overdue` (earlier days), `allDay`, `morning` (< 12:00), `afternoon` (12:00–16:59), `tonight` (≥ 17:00). A timed item earlier today stays in its part of the day with `due.overdue = true`. Sorted by day, all-day before timed, then time. |
 | `scheduledList(tasks, cards, ctx)` | All open dated items: one `overdue` group (days before today), then one group per day ascending (`kind` `today` / `tomorrow` / `day`, `day` = YYYY-MM-DD). Same sort. |
 | `allList(tasks, showCompleted = false)` | Open tasks by list, each list as `flattenVisible(…, { showCompleted: false })` shows it (completed subtrees hidden, `depth`, `hasChildren`). Lists without open tasks are omitted. |
@@ -83,7 +88,11 @@ Re-exports everything.
 ## VTODO ownership
 
 The codec maps uid, parentUid, title, notes, completed, completedAt, due and sortOrder
-as documented in types.ts. It manages creation and modification stamps on writes.
+as documented in types.ts. These Nextcloud mapping rules live in the codec, not in the model:
+completed means `COMPLETED` is set or `STATUS` is `COMPLETED` or `CANCELLED`; completing writes
+`COMPLETED`, `PERCENT-COMPLETE:100` and `STATUS:COMPLETED`, reopening removes the first two and writes
+`STATUS:NEEDS-ACTION`. The parent is the first `RELATED-TO` whose `RELTYPE` is `PARENT` or missing;
+other links are kept. Only changed properties are rewritten. It manages creation and modification stamps on writes.
 CREATED and LAST-MODIFIED supply read-only createdAt and modifiedAt in UTC.
 Writes stamp LAST-MODIFIED and DTSTAMP. New resources also stamp CREATED.
 Notes retain Markdown text and whitespace. Editing notes replaces DESCRIPTION
@@ -121,7 +130,8 @@ UNTIL. Weekdays use MO through FR, biweekly uses weekly interval 2, quarterly
 and half-yearly use monthly intervals 3 and 6. Timed onDate ends use local 23:59:59 encoded in UTC.
 Display UTC limits by local date and honor their exact instant. All-day ends
 use DATE. On timed series a foreign DATE limit means local midnight.
-Other rules stay custom. Preserve the unfolded raw value until edited.
+Other rules stay custom. Preserve the unfolded raw value until edited: parsing drops explicit
+defaults, and the form cannot represent every rule.
 
 setCompleted(true) processes each open descendant first using the same completion
 rules. A recurring child with a next occurrence advances and stays open even

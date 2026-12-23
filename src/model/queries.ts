@@ -245,7 +245,7 @@ export function taskDueInfo(due: string, ctx: QueryContext): DueInfo | undefined
 
 /**
  * Deck has no all-day dues: the web UI stores a date-only choice as local end of day, so a due
- * at local 23:59 counts as date-only on that day (doc D.3). A due already in the task format
+ * at local 23:59 counts as date-only on that day (docs/nextcloud-api.md Part D). A due already in the task format
  * (YYYY-MM-DD, how src/data/deck maps such dues) is all-day as it is.
  */
 export function deckDueInfo(due: string, ctx: QueryContext): DueInfo | undefined {

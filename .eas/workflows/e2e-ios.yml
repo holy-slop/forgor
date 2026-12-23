@@ -5,7 +5,7 @@ name: E2E (iOS, Expo Simulators)
 # The native build is reused while the fingerprint is unchanged; `repack` puts the current
 # JavaScript into it.
 # Manual only (`eas workflow:run .eas/workflows/e2e-ios.yml`): each run uses paid simulator minutes,
-# and since December 2026 cloud simulators are not used (see HANDOFF.md). Do not add a push trigger.
+# and since December 2026 cloud simulators are not used (see README.md, CI). Do not add a push trigger.
 
 on:
   workflow_dispatch: {}
