@@ -117,3 +117,27 @@ test('the card sheet closes when its board goes away', async () => {
   await act(async () => home.navigate('deck:' + next.id));
   expect(one('Board').props.active).toBe(true);
 });
+
+// Spec 26: Delete List inside the list goes through Home's removal; Root leaves the list after it.
+test('a list deleted from its own settings pops back to Home; a failed delete stays', async () => {
+  const home = await demo();
+  const { store, lists } = home.services;
+  await act(async () => store.refresh());
+  const [first, second] = store.getSnapshot().lists;
+  await act(async () => home.navigate('tasks:' + first.url));
+  const screen = one('TaskList').props;
+  // Home (mocked here) registered no removal, so the delete fails and the list stays open.
+  let failure: string | undefined;
+  await act(async () => { failure = await screen.deleteList(); });
+  expect(failure).toBe('Could not delete the list. Try again.');
+  expect(one('TaskList')).toBeDefined();
+  // After a confirmed delete the sheet closes, then the route pops.
+  await act(async () => screen.onDeleted());
+  expect(one('TaskList')).toBeUndefined();
+  expect(one('Home')).toBeDefined();
+  // A list the server no longer has counts as deleted (Home finishes any local cleanup).
+  await act(async () => home.navigate('tasks:' + second.url));
+  await act(async () => { await lists.deleteList(second.url); await store.refresh(); });
+  await act(async () => { failure = await one('TaskList').props.deleteList(); });
+  expect(failure).toBeUndefined();
+});

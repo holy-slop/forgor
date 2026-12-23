@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AccountStore } from '../../data/accountStore';
 import type { ListCollections, TaskListInfo } from '../../data/caldav';
 import type { DeckApi, DeckBoard } from '../../data/deck';
@@ -7,6 +7,7 @@ import { errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
 import { applyChange, applyMove, buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
 import { sameColor } from '../../ui/theme';
+import { ListDeletionContext } from './listDeletion';
 import { HomeQueue, ListRemoval, resolveIcons, saveList, type ListProgress } from './operations';
 
 export interface HomeServices {
@@ -37,6 +38,8 @@ class StaleOrder extends Error {
     super('The order of your lists changed. Try again.');
   }
 }
+
+const failureText = (e: unknown) => e instanceof StaleOrder ? e.message : errorText(e);
 
 export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[]) => void, active: boolean) {
   const { store, lists, deck, meta, registerList } = services;
@@ -98,7 +101,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
       success = true;
     } catch (e) {
       onFailure?.(e);
-      setError(e instanceof StaleOrder ? e.message : errorText(e));
+      setError(failureText(e));
     } finally {
       // A server write may have succeeded even if its readback failed.
       await reload(full);
@@ -179,7 +182,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     });
   }
 
-  function remove(editor: Editor) {
+  function remove(editor: Editor, onFailure?: (e: unknown) => void) {
     const order = placement();
     return run(async () => {
       if (editor.kind === 'Group' && editor.item) {
@@ -190,8 +193,22 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
         if (!removal.pendingUrl) order.check();
         await removal.remove({ lists, meta }, editor.item.url, order.rows);
       }
-    });
+    }, false, onFailure);
   }
+
+  // List Settings inside a list deletes through the same path (spec 26). Another list's removal
+  // still waiting for its local cleanup blocks it, as `blocked` does on Home.
+  async function removeList(url: string) {
+    const item = calendars.find(l => l.url === url);
+    if (!item) return undefined;
+    if (item.readOnly) return 'This list is read-only.';
+    if (removal.pendingUrl && removal.pendingUrl !== url) return 'Another deleted list is still being cleaned up. Try again.';
+    let failure = '';
+    const ok = await remove({ kind: 'List', item }, e => { failure = failureText(e); });
+    return ok ? undefined : failure || 'Could not delete the list. Try again.';
+  }
+  const deletion = useContext(ListDeletionContext);
+  useEffect(() => deletion?.register(removeList));
 
   function move([source]: number[], destination: number) {
     const change = moveRows(rows, source, destination);

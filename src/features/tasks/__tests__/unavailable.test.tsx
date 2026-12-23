@@ -27,10 +27,13 @@ jest.mock('../../../ui/components/AddBubble', () => ({
   AddBubble: 'Add',
 }));
 jest.mock('../details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Details' }));
+jest.mock('../../home/Editor', () => ({ HomeEditor: 'Editor' }));
 
 const groceries = DEMO_LISTS[1];
 
-async function setup({ pending }: { pending: boolean }) {
+async function setup({ pending, deleteList, onDeleted }: {
+  pending: boolean; deleteList?: () => Promise<string | undefined>; onDeleted?: () => void;
+}) {
   const todos = createDemoStore();
   const lists = new MemoryListCollections(DEMO_LISTS);
   // Discovery stops (or starts again) returning Groceries: deleted or unshared elsewhere.
@@ -45,7 +48,8 @@ async function setup({ pending }: { pending: boolean }) {
   const services: any = { store, lists, meta: new LocalMeta(local) };
   const root = createRoot();
   await act(async () => {
-    root.render(<TaskListScreen title={groceries.displayName} controller={controller} services={services} />);
+    root.render(<TaskListScreen title={groceries.displayName} controller={controller} services={services}
+      deleteList={deleteList} onDeleted={onDeleted} />);
   });
   const [uid] = Object.keys(controller.getSnapshot().ui.tasks);
   if (pending) {
@@ -62,7 +66,12 @@ async function setup({ pending }: { pending: boolean }) {
     hidden = !present;
     await store.refresh();
   });
-  return { todos, store, controller, root, get, all, remove: () => discover(false), restore: () => discover(true), uid };
+  // Inside another act (a delete in progress): no act of its own.
+  const drop = async () => {
+    hidden = true;
+    await store.refresh();
+  };
+  return { todos, store, controller, root, get, all, remove: () => discover(false), restore: () => discover(true), drop, uid };
 }
 
 test('with unsaved work: the unavailable state keeps the F3 notice and Discard, and offers no edits', async () => {
@@ -260,4 +269,38 @@ describe('round 5: a captured editor is retired for good', () => {
     await act(async () => root.unmount());
     store.dispose();
   });
+});
+
+// Spec 26: Delete List in this list's settings. The list leaves discovery during the delete; the
+// screen keeps its sheet until it has closed and Root pops the route, with no unavailable state.
+test('deleting the list from its own settings closes the sheet, then leaves without the unavailable state', async () => {
+  let hide: () => Promise<void> = async () => {};
+  const onDeleted = jest.fn();
+  const deleteList = jest.fn(async () => { await hide(); return undefined; });
+  const { get, drop, root } = await setup({ pending: false, deleteList, onDeleted });
+  hide = drop;
+  await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+  await act(async () => get('Bar').open({ kind: 'info' }));
+  expect(get('Editor').remove).toEqual(expect.any(Function));
+  await act(async () => { get('Editor').remove(); });
+  expect(deleteList).toHaveBeenCalledTimes(1);
+  expect(get('Empty')).toBeUndefined();
+  expect(get('BottomSheet').isPresented).toBe(false);
+  await act(async () => get('BottomSheet').onDismiss());
+  expect(onDeleted).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount());
+});
+
+test('a failed delete from the list\'s settings keeps the list and shows the error in the sheet', async () => {
+  const onDeleted = jest.fn();
+  const deleteList = jest.fn(async () => 'Could not reach the server.');
+  const { get, root } = await setup({ pending: false, deleteList, onDeleted });
+  await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+  await act(async () => get('Bar').open({ kind: 'info' }));
+  await act(async () => { get('Editor').remove(); });
+  expect(get('Editor').error).toBe('Could not reach the server.');
+  expect(get('BottomSheet').isPresented).toBe(true);
+  expect(get('Bar')).toBeDefined();
+  expect(onDeleted).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
 });

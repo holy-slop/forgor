@@ -18,6 +18,7 @@ import { createAccountStorage } from './platform/localMeta';
 import { CardDetailsSheet } from './features/deck/CardDetailsSheet';
 import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeServices } from './features/home/HomeScreen';
+import { createListDeletion, ListDeletionContext, type ListDeletion } from './features/home/listDeletion';
 import { LoginScreen } from './features/auth/LoginScreen';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
 import { TagColorContext } from './ui/TagColorContext';
@@ -150,12 +151,20 @@ function Demo({ onLeave }: { onLeave: () => void }) {
  * A list route keeps the controller and name it opened with: when discovery drops the list, the
  * screen shows that it is unavailable (W8g I1) instead of the route turning blank.
  */
-function TaskListRoute({ url, services }: { url: string; services: HomeServices }) {
+function TaskListRoute({ url, services, deletion, leave }: {
+  url: string; services: HomeServices; deletion: ListDeletion; leave: (url: string) => void;
+}) {
   const { store } = services;
   const [opened] = useState(() => ({ controller: store.controllerFor(url), info: store.listInfo(url) }));
+  // Delete List in its settings (spec 26) goes through Home's removal. A list the server no longer
+  // has counts as deleted even if local cleanup failed: Home retries that.
+  const deleteList = useCallback(async () => {
+    const failure = await deletion.remove(url);
+    return failure && store.getSnapshot().lists.some(l => l.url === url) ? failure : undefined;
+  }, [deletion, store, url]);
   return (
     <TaskListScreen controller={opened.controller} title={opened.info?.displayName ?? ''}
-      color={opened.info?.color} services={services} />
+      color={opened.info?.color} services={services} deleteList={deleteList} onDeleted={() => leave(url)} />
   );
 }
 
@@ -167,6 +176,9 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   const { store, deck } = services;
   const [path, setPath] = useState<string[]>([]);
   const navigate = useCallback((value: string) => setPath([value]), []);
+  // Home registers its list removal here; a deleted list's route pops back to Home.
+  const [deletion] = useState(createListDeletion);
+  const leaveList = useCallback((url: string) => setPath(path => path[0] === 'tasks:' + url ? [] : path), []);
   const [boards, setBoards] = useState<DeckBoard[]>([]);
 
   const deckLabels = useMemo(() => boards.flatMap(b => b.labels), [boards]);
@@ -223,7 +235,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   const destination = (value: string) => {
     if (value.startsWith('tasks:')) {
       const url = value.slice('tasks:'.length);
-      return <TaskListRoute key={url} url={url} services={services} />;
+      return <TaskListRoute key={url} url={url} services={services} deletion={deletion} leave={leaveList} />;
     }
     if (value.startsWith('deck:')) {
       const id = Number(value.slice(5));
@@ -248,6 +260,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
 
   return (
     <TagColorContext.Provider value={deckLabels}>
+    <ListDeletionContext.Provider value={deletion}>
     <ZStack>
       <NavigationStack path={path} onPathChange={setPath}>
         <HomeScreen services={services} boards={boards} setBoards={setBoards} boardController={boardController}
@@ -266,6 +279,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
       <NoticeAlert key={failure?.id} title="Deck" message={failure?.message}
         onDismiss={() => setFailures(queue => queue[0] === failure ? queue.slice(1) : queue)} />
     </ZStack>
+    </ListDeletionContext.Provider>
     </TagColorContext.Provider>
   );
 }

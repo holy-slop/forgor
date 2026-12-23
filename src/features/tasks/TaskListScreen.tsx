@@ -80,11 +80,17 @@ export function TaskListScreen({
   title,
   color,
   services,
+  deleteList,
+  onDeleted,
 }: {
   controller: TaskListController;
   title: string;
   color?: string;
   services: HomeServices;
+  /** Delete List in List Settings: resolves with the message to show, or undefined once deleted. */
+  deleteList?: () => Promise<string | undefined>;
+  /** The list was deleted and its settings sheet has closed: leave the screen. */
+  onDeleted?: () => void;
 }) {
   const { store, meta } = services;
   const account = useSyncExternalStore(store.subscribe, store.getSnapshot);
@@ -93,7 +99,10 @@ export function TaskListScreen({
   // W8g I1: once the list leaves the browseable inventory, this screen stays unavailable until
   // the user goes back (a list that returns is opened again from Home).
   const [gone, setGone] = useState(false);
-  if (!info && !gone) setGone(true);
+  // While this screen deletes its own list, the settings sheet stays until it has closed and the
+  // screen is left (no "List Unavailable" in between).
+  const [deleting, setDeleting] = useState(false);
+  if (!info && !gone && !deleting) setGone(true);
   const name = info?.displayName ?? title;
   const accent = info?.color || color || DEFAULT_LIST_COLOR;
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
@@ -421,6 +430,13 @@ export function TaskListScreen({
             accent={accent}
             icon={icon}
             apply={apply}
+            deleteList={deleteList && (async () => {
+              setDeleting(true);
+              const failure = await deleteList().catch(() => 'Could not delete the list. Try again.');
+              if (failure) setDeleting(false);
+              return failure;
+            })}
+            onDeleted={onDeleted}
             onClose={(success) => {
               setPanel(undefined);
               if (panel.kind === 'move' && !moveOwner.current && batch && !batch.message) setBatch(undefined);

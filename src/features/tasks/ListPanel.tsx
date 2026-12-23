@@ -38,6 +38,8 @@ export function ListPanel({
   apply,
   onClose,
   icon,
+  deleteList,
+  onDeleted,
 }: {
   panel: Panel;
   batch?: MoveBatch;
@@ -50,6 +52,10 @@ export function ListPanel({
   apply: (ids: string[], action: Bulk) => boolean;
   onClose: (success: boolean) => void;
   icon?: string;
+  /** Delete List (spec 26): resolves with the message to show, or undefined once deleted. */
+  deleteList?: () => Promise<string | undefined>;
+  /** After a deletion, once the sheet has closed. */
+  onDeleted?: () => void;
 }) {
   const { store, meta } = services;
   const recentTags = useRecentTags(meta);
@@ -58,9 +64,14 @@ export function ListPanel({
   const knownTags = panel.kind === 'tag' ? tagIndex(account.tasks) : [];
   const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const url = controller.listUrl;
-  const item = account.lists.find((l) => l.url === url);
+  // Keep showing the list's settings while the sheet closes after Delete List removed it.
+  const [kept, setKept] = useState(account.lists.find((l) => l.url === url));
+  const found = account.lists.find((l) => l.url === url);
+  if (found && found !== kept) setKept(found);
+  const item = found ?? kept;
   const [presented, setPresented] = useState(true);
   const success = useRef(false);
+  const deleted = useRef(false);
   const working = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -147,7 +158,10 @@ export function ListPanel({
       onIsPresentedChange={(shown) => {
         if (!shown) close();
       }}
-      onDismiss={() => onClose(success.current)}
+      onDismiss={() => {
+        onClose(success.current);
+        if (deleted.current) onDeleted?.();
+      }}
     >
       <VStack
         modifiers={[
@@ -164,6 +178,11 @@ export function ListPanel({
             error={error}
             retryCleanup={false}
             close={close}
+            remove={deleteList && !item.readOnly && !snap.readOnly ? () => void run(async () => {
+              const failure = await deleteList();
+              if (failure) throw new Error(failure);
+              deleted.current = true;
+            }) : undefined}
             save={(draft) =>
               void run(async () => {
                 try {
