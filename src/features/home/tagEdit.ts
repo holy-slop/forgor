@@ -2,7 +2,7 @@ import type { AccountSnapshot, AccountStore } from '../../data/accountStore';
 import { editLabelEverywhere, type DeckApi, type DeckBoard } from '../../data/deck';
 import type { LocalMeta } from '../../data/local';
 import { runInSession } from '../../data/session';
-import { tagKey } from '../../model';
+import { tagKey, tagRenameTarget } from '../../model';
 
 /** What renaming or deleting a tag touches: reminders in writable lists, boards, skipped lists. */
 export interface TagScope {
@@ -29,10 +29,10 @@ export function tagScope(tag: string, { tasks, lists }: Pick<AccountSnapshot, 't
   return { tasks: count, boards: boards.filter(b => b.labels.some(l => tagKey(l.title) === key)).length, readOnly: skipped.size };
 }
 
-/** The confirmation's copy (spec 7). */
-export function tagConfirmText(kind: 'rename' | 'delete', tag: string, scope: TagScope): string {
+/** The confirmation's copy (spec 7). `to`: the rename's new name, as cleaned (`tagRenameTarget`). */
+export function tagConfirmText(kind: 'rename' | 'delete', tag: string, scope: TagScope, to?: string): string {
   const what = kind === 'rename'
-    ? `Rename ‘${tag}’ on ${scope.tasks} reminders and ${scope.boards} boards?`
+    ? `Rename ‘${tag}’${to ? ` to ‘${to}’` : ''} on ${scope.tasks} reminders and ${scope.boards} boards?`
     : `Delete ‘${tag}’ from ${scope.tasks} reminders and ${scope.boards} boards?`;
   return scope.readOnly ? `${what} ${scope.readOnly} read-only lists are skipped.` : what;
 }
@@ -41,16 +41,22 @@ export const tagFailureText = (failed: number) =>
   `${failed} lists or boards couldn’t be updated. Pull to refresh to retry.`;
 
 /**
- * Renames (`to`) or deletes (`to === null`) the tag in every writable list and on every board,
- * then in the recent tags and labels. Boards are read again first, so label ids are current.
- * Returns how many lists and boards could not be updated.
+ * Renames (to `rename`) or deletes (`rename === null`) the tag in every writable list and on every
+ * board, then in the recent tags and labels. Boards are read again first, so label ids are current.
+ * The new name is cleaned like the tag field (`tagRenameTarget`); one that cleans to the tag
+ * itself or to nothing writes nothing. Returns how many lists and boards could not be updated.
  */
 export async function editTagEverywhere(
   { store, deck, meta }: { store: Pick<AccountStore, 'editTag'>; deck: DeckApi; meta: LocalMeta },
   boards: readonly DeckBoard[],
   from: string,
-  to: string | null,
+  rename: string | null,
 ): Promise<number> {
+  let to: string | null = null;
+  if (rename !== null) {
+    to = tagRenameTarget(from, rename);
+    if (!to) return 0; // unchanged, or nothing left once cleaned
+  }
   const fresh = await runInSession(deck.session, () => deck.listBoards()).catch(() => boards);
   const [lists, labels] = await Promise.all([store.editTag(from, to), editLabelEverywhere(deck, fresh, from, to)]);
   await meta.renameRecentTag(from, to).catch(() => {});

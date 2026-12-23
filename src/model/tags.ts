@@ -12,6 +12,20 @@ export function normalizeTag(input: string): string {
   return input.replace(/^[#\s]+/, '').replace(/,/g, '').trim().replace(/\s+/g, '-');
 }
 
+/**
+ * What renaming `tag` to the typed `name` writes, cleaned like the tag field (`normalizeTag`):
+ * - `null` when nothing changes: the name left as it is, or one that cleans to the tag's own
+ *   spelling (`#work`, `work,` for `work`);
+ * - `''` when it cleans to nothing: there is no rename;
+ * - else the cleaned name. A case-only change (`Work` for `work`) is a rename.
+ * Commas are dropped as in the tag field, so a rename never makes several tags (`a, b` → `a-b`).
+ */
+export function tagRenameTarget(tag: string, name: string): string | null {
+  if (name.trim() === tag.trim()) return null;
+  const to = normalizeTag(name);
+  return to === tag.trim() ? null : to;
+}
+
 /** Whether `tags` holds `tag`, by `tagKey`. */
 export function hasTag(tags: readonly string[], tag: string): boolean {
   return tags.some((t) => tagKey(t) === tagKey(tag));

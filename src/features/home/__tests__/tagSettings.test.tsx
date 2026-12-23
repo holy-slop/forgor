@@ -95,7 +95,7 @@ test('rename: Done with a new name asks, then renames everywhere and reloads ope
   await act(async () => get('tag-name').onTextChange('Office'));
   await act(async () => get('tag-rename').onPress());
   expect(alert()).toMatchObject({
-    isPresented: true, title: 'Rename ‘work’ on 2 reminders and 1 boards? 1 read-only lists are skipped.',
+    isPresented: true, title: 'Rename ‘work’ to ‘Office’ on 2 reminders and 1 boards? 1 read-only lists are skipped.',
   });
   expect(mockEdit).not.toHaveBeenCalled();
   await act(async () => get('tag-confirm').onPress());
@@ -111,6 +111,66 @@ test('a name another tag has is a merge, which the page says', async () => {
   const { root, get } = await open();
   await act(async () => get('tag-name').onTextChange('job'));
   expect(root.container.queryAll(i => i.props.children === '‘Job’ already exists. The two tags will be merged.')).toHaveLength(1);
+  // Matched as cleaned, like the tag field.
+  await act(async () => get('tag-name').onTextChange('#JOB,'));
+  expect(root.container.queryAll(i => i.props.children === '‘Job’ already exists. The two tags will be merged.')).toHaveLength(1);
+  await act(async () => root.unmount());
+});
+
+const doneOff = (props: any) => props.modifiers.some((m: any) => m.$type === 'disabled' && m.disabled);
+
+test('rename cleans the new name like the tag field and the confirmation names it', async () => {
+  const { root, get, alert } = await open();
+  await act(async () => get('tag-name').onTextChange('  #Day  Job, '));
+  await act(async () => get('tag-rename').onPress());
+  expect(alert()).toMatchObject({
+    isPresented: true, title: 'Rename ‘work’ to ‘Day-Job’ on 2 reminders and 1 boards? 1 read-only lists are skipped.',
+  });
+  await act(async () => get('tag-confirm').onPress());
+  expect(mockEdit).toHaveBeenCalledWith('work', 'Day-Job', boards);
+  await act(async () => root.unmount());
+});
+
+test('a name that cleans to nothing turns the rename off', async () => {
+  const { root, get, alert } = await open();
+  for (const name of [' # ', '#,', '']) {
+    await act(async () => get('tag-name').onTextChange(name));
+    expect(doneOff(get('tag-rename'))).toBe(true);
+    await act(async () => get('tag-rename').onPress());
+    expect(alert().isPresented).toBe(false);
+  }
+  expect(mockEdit).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
+});
+
+test('a name that cleans to the tag itself is unchanged: Done just closes', async () => {
+  const { root, get } = await open();
+  await act(async () => get('tag-name').onTextChange('#work,'));
+  expect(doneOff(get('tag-rename'))).toBe(false);
+  await act(async () => get('tag-rename').onPress());
+  expect(root.container.queryAll(i => i.props.testID === 'tag-name')).toHaveLength(0);
+  expect(mockEdit).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
+});
+
+test('a case-only rename still renames', async () => {
+  const { root, get, alert } = await open();
+  await act(async () => get('tag-name').onTextChange('Work'));
+  await act(async () => get('tag-rename').onPress());
+  expect(alert().title).toBe('Rename ‘work’ to ‘Work’ on 2 reminders and 1 boards? 1 read-only lists are skipped.');
+  expect(root.container.queryAll(i => typeof i.props.children === 'string' && i.props.children.includes('merged'))).toHaveLength(0);
+  await act(async () => get('tag-confirm').onPress());
+  expect(mockEdit).toHaveBeenCalledWith('work', 'Work', boards);
+  await act(async () => root.unmount());
+});
+
+test('a comma is dropped as in the tag field: one tag, not two', async () => {
+  const { root, get, alert } = await open();
+  await act(async () => get('tag-name').onTextChange('a, b'));
+  await act(async () => get('tag-rename').onPress());
+  expect(alert().title).toBe('Rename ‘work’ to ‘a-b’ on 2 reminders and 1 boards? 1 read-only lists are skipped.');
+  await act(async () => get('tag-confirm').onPress());
+  expect(mockEdit).toHaveBeenCalledWith('work', 'a-b', boards);
   await act(async () => root.unmount());
 });
 
@@ -184,7 +244,7 @@ test('R15: a failed rename asks again with the rename copy', async () => {
   await act(async () => get('tag-confirm').onPress());
   await act(async () => get('tag-edit-failure').onRetry());
   expect(root.container.queryAll(i => i.type === ('AlertHost' as any)
-    && i.props.title === 'Rename ‘work’ on 2 reminders and 1 boards? 1 read-only lists are skipped.')).toHaveLength(1);
+    && i.props.title === 'Rename ‘work’ to ‘Office’ on 2 reminders and 1 boards? 1 read-only lists are skipped.')).toHaveLength(1);
   await act(async () => get('tag-retry-confirm').onPress());
   expect(mockEdit).toHaveBeenLastCalledWith('work', 'Office', boards);
   await act(async () => root.unmount());

@@ -372,7 +372,8 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
         {tagEdit && tagRetry ? (
           // The same question as Tag Settings asks, counted again from the current lists and boards.
           <Alert isPresented onIsPresentedChange={shown => { if (!shown) setTagRetry(false); }}
-            title={tagConfirmText(tagEdit.to === null ? 'delete' : 'rename', tagEdit.from, tagScope(tagEdit.from, snapshot, boards))}>
+            title={tagConfirmText(tagEdit.to === null ? 'delete' : 'rename', tagEdit.from, tagScope(tagEdit.from, snapshot, boards),
+              tagEdit.to ?? undefined)}>
             <Alert.Trigger><Text>{''}</Text></Alert.Trigger>
             <Alert.Actions>
               <Button label="Cancel" role="cancel" testID="tag-retry-cancel" onPress={cancelTagRetry}

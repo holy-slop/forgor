@@ -1,5 +1,5 @@
 import { retagTasks, type Task, type TaskMap } from '..';
-import { addTag, findTag, hasTag, normalizeTag, tagKey } from '../tags';
+import { addTag, findTag, hasTag, normalizeTag, tagKey, tagRenameTarget } from '../tags';
 
 function task(uid: string, tags: string[]): Task {
   return { uid, title: uid, tags, completed: false, sortOrder: 0 };
@@ -86,5 +86,32 @@ describe('tag helpers', () => {
     expect(findTag(tags, 'CAFE')).toBe('Cafe');
     expect(findTag(tags, 'works')).toBeUndefined();
     expect(findTag(tags, ' ')).toBeUndefined();
+  });
+});
+
+describe('tagRenameTarget', () => {
+  it('cleans the new name like the tag field: no #, trimmed, words joined', () => {
+    expect(tagRenameTarget('work', '#Job')).toBe('Job');
+    expect(tagRenameTarget('work', '  Home   Office  ')).toBe('Home-Office');
+  });
+  it('a name that cleans to nothing is empty (the rename is off)', () => {
+    expect(tagRenameTarget('work', '')).toBe('');
+    expect(tagRenameTarget('work', ' # ')).toBe('');
+    expect(tagRenameTarget('work', '##,')).toBe('');
+  });
+  it('the tag itself, as typed or once cleaned, is unchanged', () => {
+    expect(tagRenameTarget('work', 'work')).toBeNull();
+    expect(tagRenameTarget('work', ' #work ')).toBeNull();
+    expect(tagRenameTarget('work', 'work,')).toBeNull();
+    // A name the field would not produce stays as it is when left unedited.
+    expect(tagRenameTarget('Home Office', ' Home Office ')).toBeNull();
+  });
+  it('a case-only rename is a rename', () => {
+    expect(tagRenameTarget('work', 'Work')).toBe('Work');
+    expect(tagRenameTarget('work', '#WORK')).toBe('WORK');
+  });
+  it('drops a comma like the tag field does: one tag, never several', () => {
+    expect(tagRenameTarget('work', 'a, b')).toBe('a-b');
+    expect(tagRenameTarget('work', 'office,')).toBe('office');
   });
 });
