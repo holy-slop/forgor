@@ -3,12 +3,12 @@ import { join, relative } from 'path';
 import ts from 'typescript';
 
 /**
- * A narrow same-file guard (FX6 breaker ruling), not the whole List row rule: a Button with a
- * sibling action in the same JSX stack must carry an explicit borderless or plain style (or
- * another explicit non-automatic one), its own or the stack's. SwiftUI fires every
+ * A narrow same-file guard, not the whole List row rule: a Button with a sibling action in the
+ * same JSX stack must carry an explicit borderless or plain style (or another explicit
+ * non-automatic one), its own or the stack's. SwiftUI fires every
  * automatic-style Button in a List row on a tap anywhere in the row. Rows built from several
- * components, or across files, are outside its reach.
- * Evidence for the full row audit: FX6-breaker-check.md, "Independent row audit".
+ * components, or across files, are outside its reach: audit those rendered rows and check each
+ * tap on the iPhone, as AGENTS.md "SwiftUI List rows" says.
  */
 
 const SRC = join(__dirname, '..');
