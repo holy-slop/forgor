@@ -4,12 +4,11 @@ name: E2E (iOS, Expo Simulators)
 # The demo needs no server and no credentials, and its screenshots hold no personal data.
 # The native build is reused while the fingerprint is unchanged; `repack` puts the current
 # JavaScript into it.
-# Runs on pushes to main and by hand (`eas workflow:run .eas/workflows/e2e-ios.yml`). It only triggers on
-# pushes once the repository is linked to EAS (link the repo to EAS first); until then run it by hand.
+# Manual only (`eas workflow:run .eas/workflows/e2e-ios.yml`): each run uses paid simulator minutes,
+# and since December 2026 cloud simulators are not used (see HANDOFF.md). Do not add a push trigger.
 
 on:
-  push:
-    branches: ['main']
+  workflow_dispatch: {}
 
 jobs:
   fingerprint:

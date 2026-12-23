@@ -80,7 +80,7 @@ phone. Caveats:
 | Data | `src/data/caldav.ts` (`NextcloudCalDav implements TodoStore`), `taskListController.ts`, `loginFlow.ts`, `account.ts`, `deck.ts`, `memoryStore.ts`, `demo.ts`, `config.ts` | Works on the real server. The controller is UI-agnostic (`useSyncExternalStore`): reducer, then a dirty diff, then one sequential sync worker (create `If-None-Match:*`, update `If-Match`, delete `If-Match`). On `412` it refetches, takes the server's version and shows a notice; there is no merge. |
 | Platform | `src/platform/accountStorage.ts` | SecureStore key `nextcloud.account.v1`, `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`. |
 | UI | `src/ui/Root.tsx`, `LoginScreen`, `HomeScreen`, `TaskListScreen`, `TaskRow`, `EditableTitle`, `DeckBoardScreen` | `@expo/ui` `NavigationStack`, not Expo Router; AGENTS.md says Expo Router, so that is a planner decision. Includes a **demo mode** ("Try with sample data") over `MemoryTodoStore`, with no server. |
-| CI | `.eas/workflows/checks.yml` (jest, tsc, lint on push), `.eas/workflows/e2e-ios.yml` (fingerprint → reuse or repack the iOS Simulator build → `e2e/demo-smoke.sh` on Expo Simulators), `eas.json` (`preview` = simulator build) | Both workflows passed on EAS (run by hand with `eas workflow:run`). Whether pushes trigger them depends on the GitHub repo being linked to the Expo project, which is not verified. |
+| CI | `.eas/workflows/checks.yml` (jest, tsc, lint on push), `.eas/workflows/e2e-ios.yml` (fingerprint → reuse or repack the iOS Simulator build → `e2e/demo-smoke.sh` on Expo Simulators; manual-only, not run any more), `eas.json` (`preview` = simulator build) | Both workflows passed on EAS (run by hand with `eas workflow:run`). Whether pushes trigger `checks.yml` depends on the GitHub repo being linked to the Expo project, which is not verified. |
 | Real-server scripts | `scripts/nc-login.ts`, `nc-setup.ts`, `nc-fixtures.ts`, `integration.ts` (`npm run nc:*`) | `nc:integration` passes 17/17: create, reorder, edit, indent, complete, conflict, delete. Credentials are in `~/.config/nc-tasks-spike/` (mode 0600, outside the repo). |
 
 **Spike-only things the implementation must replace or remove:**
@@ -367,8 +367,8 @@ This cannot be done with `@expo/ui` in Expo Go. Options:
 - **Real server:** `npm run nc:login` (Login Flow v2, user approves), then `nc:setup` (lists the
   task lists; `-- --create` creates "Spike Test" if it is missing, after the user's OK),
   `nc:integration` and `nc:fixtures`.
-- **E2E in CI:** `npx eas-cli workflow:run .eas/workflows/e2e-ios.yml`. It uses demo mode only,
-  never server credentials.
+- **E2E in CI** (not used any more: paid simulator minutes, see section 5): `.eas/workflows/e2e-ios.yml`
+  is manual-only (`workflow_dispatch`, no push trigger). It uses demo mode only, never server credentials.
 - **E2E through Expo Go by hand** (not used any more: no cloud simulator sessions, see section 5):
   1. `eas simulator:start --platform ios --type agent-device --expo-go --open-url exp://<host>`
   2. `E2E_OPEN_URL=exp://<host> e2e/demo-smoke.sh host.exp.Exponent`

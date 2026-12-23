@@ -65,7 +65,7 @@ With a running Expo Simulators demo session, run `e2e/run-flows.sh [filter]` for
 - `03-today-search` finds a dated reminder in Today and search.
 - `04-deck` switches board views and columns, adds a card and edits its labels and Markdown description.
 
-**Link EAS Workflows once.** In the Expo dashboard, open the project → GitHub, install the Expo GitHub app, connect the repository and set the base directory if needed. Each push to main then triggers `e2e-ios.yml` in demo mode only. It runs the smoke test and all four flows in a paid simulator session. See [CI](HANDOFF.md#ci) for manual runs.
+**Link EAS Workflows once.** In the Expo dashboard, open the project → GitHub, install the Expo GitHub app, connect the repository and set the base directory if needed. Pushes then trigger `checks.yml`. `e2e-ios.yml` has no push trigger: it would use a paid simulator session, and cloud simulators are no longer used (see [CI](HANDOFF.md#ci)).
 
 ### Manual integration tests
 
