@@ -5,8 +5,13 @@ import { useState, type ReactNode } from 'react';
 import type { TaskListInfo } from '../../data/caldav';
 import { Badge } from '../../ui/components/Badge';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
-import { DEFAULT_LIST_COLOR, rowChrome, rowHitShape } from '../../ui/theme';
+import { DEFAULT_LIST_COLOR, rowChrome, rowHitShape, sameColor } from '../../ui/theme';
 import type { Draft, Editor } from './useHome';
+
+function unchanged(opened: NonNullable<Draft['initial']>, draft: Draft, members: readonly string[]) {
+  return draft.name === opened.name && sameColor(draft.color, opened.color) && draft.icon === opened.icon
+    && draft.listUrls.length === members.length && draft.listUrls.every(url => members.includes(url));
+}
 
 export function ConfirmDelete({ kind, visible, setVisible, confirm, children }: {
   kind: string; visible: boolean; setVisible: (value: boolean) => void; confirm: () => void; children: ReactNode;
@@ -58,11 +63,21 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, retryC
   }
   const noun = smart ? 'Smart List' : kind;
   const creating = !item && smart?.name === undefined;
+  // What an existing list, group or board opened with, as the sheet shows it (a colourless list
+  // shows the default colour). Smart lists save their filters on their own.
+  const opened = item && !smart
+    ? { name: (initial ?? '').trim(), color: color ?? DEFAULT_LIST_COLOR, icon: icon ?? '' } : undefined;
   return (
     <SettingsSheet title={creating ? 'New ' + noun : noun + ' Settings'} name={initial ?? ''} color={color} icon={icon}
       badge={kind === 'Group' ? 'folder.fill' : 'rectangle.stack.fill'} placeholder={noun + ' Name'} autoFocus={creating}
       disabled={blocked} error={error || undefined} onCancel={close}
-      onSave={draft => save({ ...draft, color: draft.color || DEFAULT_LIST_COLOR, listUrls })}>
+      onSave={draft => {
+        const next = { ...draft, color: draft.color || DEFAULT_LIST_COLOR, listUrls };
+        if (!opened) return save(next);
+        // Byte-for-byte rule: an untouched sheet writes nothing, a changed one only its changes.
+        if (unchanged(opened, next, item && kind === 'Group' ? item.listUrls : [])) close();
+        else save({ ...next, initial: opened });
+      }}>
       {smart?.filters ? <Section>{smart.filters}</Section> : null}
       {kind === 'Group' && !smart ? (
         <Section title="Lists">

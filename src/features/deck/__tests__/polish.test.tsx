@@ -566,7 +566,7 @@ test('board settings lists columns with add, rename and delete', async () => {
   }
   expect(root.container.queryAll(i => i.type === 'Section').map(i => i.props.title)).toContain('Columns');
 
-  await press('add-column');
+  await press('settings-add-column');
   expect(texts()).toContain('Add Column');
   expect(find('settings-name').text.value).toBe('');
   expect(find('settings-save').modifiers).toContainEqual({ disabled: true });
@@ -626,7 +626,7 @@ test('board settings rename and recolour on Done, and archive and delete ask fir
       expect(find('color-Red').modifiers).toContainEqual({ accessibilityLabel: 'Red, selected' });
       expect(find('settings-color').selection).toBe('#FF3B30');
       // The column pages keep the draft.
-      await press('add-column');
+      await press('settings-add-column');
       await press('settings-cancel');
       expect(find('settings-color').selection).toBe('#FF3B30');
       await type('settings-name', 'Launch');
@@ -690,4 +690,21 @@ test('board settings edit tags on the New Tag page and never say label', async (
   expect(texts()).toContain('This tag will be removed from all cards.');
   await press('deck-confirm');
   expect(controller.getSnapshot().board.labels.map(l => l.id)).not.toContain(label.id);
+});
+
+test('board settings Done compares with what the sheet opened with, not the live board', async () => {
+  const { controller, close, press } = await renderSettings();
+  const api = (controller as unknown as { api: { updateBoard(id: number, patch: object): Promise<unknown> } }).api;
+  const opened = controller.getSnapshot().board;
+  // Opened from Home, the board refreshes while the sheet is open: another device renamed it.
+  await act(async () => { await api.updateBoard(opened.id, { title: 'Remote' }); await controller.refresh(); });
+  expect(controller.getSnapshot().board.title).toBe('Remote');
+  const update = jest.spyOn(controller, 'updateBoard');
+  await press('settings-save');
+  expect(update).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledTimes(1);
+  // A colour change keeps the live title instead of writing back the one the sheet opened with.
+  await press('color-Red');
+  await press('settings-save');
+  expect(update.mock.calls).toEqual([['Remote', '#FF3B30']]);
 });

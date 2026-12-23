@@ -6,6 +6,7 @@ import { runInSession } from '../../data/session';
 import { errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
 import { applyChange, applyMove, buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
+import { sameColor } from '../../ui/theme';
 import { HomeQueue, ListRemoval, resolveIcons, saveList, type ListProgress } from './operations';
 
 export interface HomeServices {
@@ -26,6 +27,8 @@ export interface Draft {
   color: string;
   icon: string;
   listUrls: string[];
+  /** What the settings sheet opened with (an existing item): only differences are written. */
+  initial?: { name: string; color: string; icon: string };
 }
 
 /** A group edit was placed against queued moves, and one of them failed. */
@@ -146,7 +149,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   function save(editor: Editor, draft: Draft) {
     const order = placement();
     return run(async () => {
-      const { name, icon, color, listUrls } = draft;
+      const { name, icon, color, listUrls, initial } = draft;
       switch (editor.kind) {
         case 'Group': {
           order.check();
@@ -157,13 +160,20 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
         case 'List': {
           const progress = listProgress.get(editor) ?? {};
           listProgress.set(editor, progress);
-          await saveList({ lists, meta, registerList }, { name, icon, color }, editor.item?.url, progress);
+          await saveList({ lists, meta, registerList }, { name, icon, color, initial }, editor.item?.url, progress);
           break;
         }
         case 'Board': {
           const input = { title: name, color };
-          if (editor.item) await deck.updateBoard(editor.item.id, input);
-          else await deck.createBoard(input);
+          if (!editor.item) await deck.createBoard(input);
+          else {
+            // Only what changed against what the sheet opened with (byte-for-byte rule).
+            const patch = {
+              ...(!initial || initial.name !== name ? { title: name } : {}),
+              ...(!initial || !sameColor(initial.color, color) ? { color } : {}),
+            };
+            if (Object.keys(patch).length) await deck.updateBoard(editor.item.id, patch);
+          }
         }
       }
     });

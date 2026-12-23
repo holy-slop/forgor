@@ -86,52 +86,48 @@ function Heading({ children }: { children: string }) {
   return <Text modifiers={[font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle('primary')]}>{children}</Text>;
 }
 
-function Row({ title, icon, color, count, id, action, settings, indent, expanded, edit: opensEditor, editing, accessibilitySize, inactive, glyphSize }: {
+function Row({ title, icon, color, count, id, action, indent, expanded, edit: opensEditor, editing, accessibilitySize, inactive, glyphSize }: {
   title: string; icon: string; color?: string; count?: number; id: string; action: () => void;
-  /** The gear's action in edit mode (default: the row's). */
-  settings?: () => void;
   indent?: boolean; expanded?: boolean; edit?: boolean; inactive?: boolean; glyphSize?: number;
   editing: boolean; accessibilitySize: boolean;
 }) {
   const constrainTitle = editing && accessibilitySize;
   const fixedIcon = editing && !accessibilitySize;
   const hint = expanded === undefined ? '' : expanded ? 'Collapse ' : 'Expand ';
-  const row = (
-    <Button testID={id} onPress={action} modifiers={[
-      ...(opensEditor ? [frame({ maxWidth: Infinity, alignment: 'leading' })] : rowChrome(0)),
-      buttonStyle('plain'), rowHitShape(), disabled(!!inactive), ...(opensEditor ? [] : [moveDisabled(!!inactive)]),
-      accessibilityElement('combine'), accessibilityLabel((opensEditor ? '' : hint) + title),
-      ...(opensEditor ? [accessibilityHint('Edit ' + title)] : []),
-      accessibilityValue(count === undefined || editing ? '' : String(count)),
-    ]}>
-      <HStack spacing={constrainTitle ? 8 : 12} modifiers={[
-        padding({ top: 10, bottom: 10, leading: indent ? 26 : 0 }), frame({ maxWidth: Infinity, alignment: 'leading' }),
-        rowHitShape(),
-      ]}>
-        <Badge icon={icon} color={color} glyphSize={glyphSize} />
-        <Text modifiers={constrainTitle ? [
-          lineLimit(1), minimumScaleFactor(0.5), frame({ maxWidth: Infinity, alignment: 'leading' }),
-        ] : []}>{title}</Text>
-        {!constrainTitle ? <Spacer /> : null}
-        {count !== undefined && !editing ? <Text modifiers={[secondaryText]}>{String(count)}</Text> : null}
-        {!opensEditor ? (
-          <Image systemName={expanded ? 'chevron.down' : 'chevron.right'} size={fixedIcon ? 13 : undefined}
-            modifiers={fixedIcon ? [secondaryText] : [secondaryText, font({ textStyle: 'footnote' })]} />
-        ) : null}
-      </HStack>
-    </Button>
-  );
-  if (!opensEditor) return row;
-  // In edit mode the gear is its own control beside the row's button (Task 3 carry-forward): a
-  // control inside the row's button would share its accessibility element and testID.
+  // The same wrapper in and out of edit mode, so Edit and Done don't remount the rows. In edit mode
+  // the gear is its own control beside the row's button (Task 3 carry-forward): a control inside the
+  // row's button would share its accessibility element and testID.
   return (
     <HStack spacing={8} modifiers={[...rowChrome(0), moveDisabled(!!inactive)]}>
-      {row}
-      <Button testID={'settings-' + id} onPress={settings ?? action}
-        modifiers={[buttonStyle('plain'), disabled(!!inactive), accessibilityLabel(title + ' Settings')]}>
-        <Image systemName="gearshape" size={fixedIcon ? 18 : undefined}
-          modifiers={fixedIcon ? [secondaryText] : [secondaryText, font({ textStyle: 'body' })]} />
+      <Button testID={id} onPress={action} modifiers={[
+        frame({ maxWidth: Infinity, alignment: 'leading' }), buttonStyle('plain'), rowHitShape(), disabled(!!inactive),
+        accessibilityElement('combine'), accessibilityLabel((opensEditor ? '' : hint) + title),
+        ...(opensEditor ? [accessibilityHint('Edit ' + title)] : []),
+        accessibilityValue(count === undefined || editing ? '' : String(count)),
+      ]}>
+        <HStack spacing={constrainTitle ? 8 : 12} modifiers={[
+          padding({ top: 10, bottom: 10, leading: indent ? 26 : 0 }), frame({ maxWidth: Infinity, alignment: 'leading' }),
+          rowHitShape(),
+        ]}>
+          <Badge icon={icon} color={color} glyphSize={glyphSize} />
+          <Text modifiers={constrainTitle ? [
+            lineLimit(1), minimumScaleFactor(0.5), frame({ maxWidth: Infinity, alignment: 'leading' }),
+          ] : []}>{title}</Text>
+          {!constrainTitle ? <Spacer /> : null}
+          {count !== undefined && !editing ? <Text modifiers={[secondaryText]}>{String(count)}</Text> : null}
+          {!opensEditor ? (
+            <Image systemName={expanded ? 'chevron.down' : 'chevron.right'} size={fixedIcon ? 13 : undefined}
+              modifiers={fixedIcon ? [secondaryText] : [secondaryText, font({ textStyle: 'footnote' })]} />
+          ) : null}
+        </HStack>
       </Button>
+      {opensEditor ? (
+        <Button testID={'settings-' + id} onPress={action}
+          modifiers={[buttonStyle('plain'), disabled(!!inactive), accessibilityLabel(title + ' Settings')]}>
+          <Image systemName="gearshape" size={fixedIcon ? 18 : undefined}
+            modifiers={fixedIcon ? [secondaryText] : [secondaryText, font({ textStyle: 'body' })]} />
+        </Button>
+      ) : null}
     </HStack>
   );
 }

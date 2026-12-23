@@ -7,7 +7,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import type { DeckBoardController, DeckLabel, DeckStack } from '../../data/deck';
 import { Badge } from '../../ui/components/Badge';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
-import { rowChrome, rowHitShape, secondaryText } from '../../ui/theme';
+import { rowChrome, rowHitShape, sameColor, secondaryText } from '../../ui/theme';
 import { displayColor, dropIndex } from './board';
 import { LabelForm } from './CardLabels';
 
@@ -42,6 +42,9 @@ export function BoardSettings({ controller, onClose, start, alert }: {
   const accent = displayColor(board.color);
   // The name and colour survive a visit to a column or tag page.
   const [draft, setDraft] = useState(() => ({ name: board.title, color: accent }));
+  // What the sheet opened with: Done writes only what differs from it (byte-for-byte rule), and a
+  // refresh while the sheet is open (Home loads the board) is not mistaken for an edit.
+  const [opened] = useState(draft);
   const [page, setPage] = useState<BoardSettingsPage>({ kind: start ?? 'Board Settings' });
   const [confirm, setConfirm] = useState<Confirm>();
   const main = () => setPage({ kind: 'Board Settings' });
@@ -107,7 +110,10 @@ export function BoardSettings({ controller, onClose, start, alert }: {
       placeholder="Board Name" tint={accent} editMode footer={footer} onCancel={onClose}
       onChange={({ name, color }) => setDraft({ name, color })}
       onSave={({ name, color }) => {
-        if (name !== board.title || displayColor(color) !== accent) controller.updateBoard(name, color);
+        const renamed = name !== opened.name.trim();
+        const recoloured = !sameColor(color, opened.color);
+        // The controller writes title and colour together: an unchanged one keeps the live value.
+        if (renamed || recoloured) controller.updateBoard(renamed ? name : board.title, recoloured ? color : board.color);
         onClose();
       }}>
       <Section title="Columns">
@@ -124,7 +130,7 @@ export function BoardSettings({ controller, onClose, start, alert }: {
               remove={{ testID: `column-delete-${item.id}`, onPress: () => setConfirm({ kind: 'Delete Column', stack: item }) }} />
           )}
         </List.ForEach>
-        <AddRow testID="add-column" title="Add Column" color={accent} onPress={() => setPage({ kind: 'Add Column' })} />
+        <AddRow testID="settings-add-column" title="Add Column" color={accent} onPress={() => setPage({ kind: 'Add Column' })} />
       </Section>
       <Section title="Tags">
         {board.labels.map(label => (

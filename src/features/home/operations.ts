@@ -1,6 +1,7 @@
 import { AuthError } from '../../data/errors';
 import type { TaskListInfo } from '../../data/caldav';
 import type { LocalMeta } from '../../data/local';
+import { sameColor } from '../../ui/theme';
 import { placeGroups } from './home';
 import type { Draft, HomeServices } from './useHome';
 
@@ -14,11 +15,18 @@ export function resolveIcons(meta: LocalMeta, lists: readonly TaskListInfo[]) {
 
 export interface ListProgress {
   localIcon?: string;
+  remoteIcon?: string;
   confirmed?: { url: string; displayName: string; color: string };
 }
 
+/**
+ * Creates a list, or saves an existing list's settings. With `draft.initial` (what the sheet
+ * opened with) only the fields that differ are written, so an untouched Done writes nothing
+ * (byte-for-byte rule); without it every field is written. A retry with the same `progress`
+ * skips the steps that already succeeded.
+ */
 export async function saveList({ meta, lists, registerList }: Services,
-  { name, color, icon }: Omit<Draft, 'listUrls'>, url?: string, progress: ListProgress = {}) {
+  { name, color, icon, initial }: Omit<Draft, 'listUrls'>, url?: string, progress: ListProgress = {}) {
   const input = { displayName: name, color };
   const confirmed = progress.confirmed;
   url ??= confirmed?.url;
@@ -26,17 +34,26 @@ export async function saveList({ meta, lists, registerList }: Services,
     url = (await lists.createList(input)).url;
     progress.confirmed = { url, ...input };
     registerList?.(url);
-  } else if (confirmed?.url !== url || confirmed.displayName !== name || confirmed.color !== color) {
-    // A retry of the icon step must not overwrite newer server metadata.
-    await lists.updateList(url, input);
+  } else {
+    // A retry of a later step must not overwrite newer server metadata.
+    const base = confirmed?.url === url ? confirmed
+      : initial ? { displayName: initial.name, color: initial.color } : undefined;
+    const patch = {
+      ...(base?.displayName !== name ? { displayName: name } : {}),
+      ...(!base || !sameColor(base.color, color) ? { color } : {}),
+    };
+    if (Object.keys(patch).length) await lists.updateList(url, patch);
     progress.confirmed = { url, ...input };
   }
-  if (progress.localIcon !== icon) {
+  if (icon !== (progress.localIcon ?? initial?.icon)) {
     await meta.setIcon(url, icon);
     progress.localIcon = icon;
   }
-  // Some servers reject custom DAV properties. Keep this patch independent.
-  await lists.updateList(url, { icon }).catch(error => { if (error instanceof AuthError) throw error; });
+  if (icon !== (progress.remoteIcon ?? initial?.icon)) {
+    // Some servers reject custom DAV properties. Keep this patch independent.
+    await lists.updateList(url, { icon }).catch(error => { if (error instanceof AuthError) throw error; });
+    progress.remoteIcon = icon;
+  }
   return url;
 }
 

@@ -114,7 +114,7 @@ step "Board Settings: columns, tags, archive and delete on one page"
 # Board Settings is a button in the ••• menu (no submenu); Cancel closes it without a change.
 menu_item 'id="board-menu"' 'id="board-settings"'
 visible 'id="settings-name"'
-visible 'id="add-column"'
+visible 'id="settings-add-column"'
 shot 7-board-settings
 press 'id="settings-cancel"'
 absent 'id="settings-name"'

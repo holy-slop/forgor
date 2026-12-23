@@ -45,6 +45,12 @@ export function fieldFill(cornerRadius: number) {
   return background(PlatformColor('tertiarySystemFill'), shapes.roundedRectangle({ cornerRadius }));
 }
 
+/** The same colour: letter case, a leading '#' and a trailing opaque alpha (FF) don't count. */
+export function sameColor(a: string | undefined, b: string | undefined) {
+  const key = (c = '') => c.replace(/^#/, '').toUpperCase().replace(/^([0-9A-F]{6})FF$/, '$1');
+  return key(a) === key(b);
+}
+
 /** Apply after sizing the label so spacers and padding participate in hit testing. */
 export function rowHitShape() {
   return contentShape(shapes.rectangle());

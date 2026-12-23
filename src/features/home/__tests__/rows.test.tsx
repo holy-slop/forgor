@@ -24,9 +24,10 @@ jest.mock('@expo/ui/swift-ui', () => {
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
 const mockRows = [{ kind: 'list', key: 'a', count: 2, list: { url: 'a', displayName: 'Work' } }];
+const mockSave = jest.fn(async () => true);
 jest.mock('../useHome', () => ({
   useHome: () => ({
-    loaded: true, rows: mockRows,
+    loaded: true, rows: mockRows, save: mockSave,
     home: { rows: mockRows,
       counts: {}, smart: [{ id: 's', name: 'LongCustomSmartListName', count: 3 }], tags: [] },
     snapshot: { listErrors: {}, blockedLists: [], refusedLists: [] }, setError: jest.fn(), calendars: [{ url: 'a', displayName: 'Work' }],
@@ -205,6 +206,19 @@ test('edit mode rows show a gear and no count', async () => {
   await act(async () => root.unmount());
 });
 
+test('Edit and Done keep the row wrapper, so rows are not remounted', async () => {
+  const { root, all, get, render } = renderHome();
+  await render();
+  const wrapper = () => all('list-0')[0].parent!;
+  expect(wrapper().type).toBe('HStack');
+  const before = wrapper().props.modifiers;
+  await act(async () => get('home-edit-start').onPress());
+  expect(wrapper().type).toBe('HStack');
+  expect(wrapper().props.modifiers).toEqual(before);
+  expect(wrapper().children.map(c => typeof c === 'string' ? c : c.props.testID)).toEqual(['list-0', 'settings-list-0']);
+  await act(async () => root.unmount());
+});
+
 test('Home gear opens list settings', async () => {
   const { root, all, get, render } = renderHome();
   await render();
@@ -229,6 +243,25 @@ test('Home gear opens list settings', async () => {
   await act(async () => root.unmount());
 });
 
+test('Done on untouched settings closes without saving; a change saves with what the sheet opened with', async () => {
+  const { root, all, get, render } = renderHome();
+  mockSave.mockClear();
+  await render();
+  await act(async () => get('home-edit-start').onPress());
+  await act(async () => get('settings-list-0').onPress());
+  // The list has no colour: the sheet shows the default, which is not a change.
+  await act(async () => get('settings-save').onPress());
+  expect(mockSave).not.toHaveBeenCalled();
+  expect(all('settings-name')).toHaveLength(0);
+  await act(async () => get('settings-list-0').onPress());
+  await act(async () => get('settings-name').onTextChange('Job'));
+  await act(async () => get('settings-save').onPress());
+  const shown = { name: 'Work', color: '#007AFF', icon: 'list.bullet' };
+  expect(mockSave).toHaveBeenCalledWith({ kind: 'List', item: mockRows[0].list },
+    { ...shown, name: 'Job', listUrls: [], initial: shown });
+  await act(async () => root.unmount());
+});
+
 test('Home board gear opens the full Board Settings', async () => {
   const board = { id: 1, title: 'Board', color: '00FF00', labels: [] };
   const snapshot = { board, stacks: [{ id: 7, title: 'To do', order: 0, cards: [] }], loadedOnce: false, loading: false, pending: 0 };
@@ -243,7 +276,7 @@ test('Home board gear opens the full Board Settings', async () => {
   expect(root.container.queryAll(i => i.props.children === 'Board Settings')).toHaveLength(1);
   expect(get('settings-name').text).toBe('Board');
   expect(all('column-rename-7')).toHaveLength(1);
-  expect(all('add-column')).toHaveLength(1);
+  expect(all('settings-add-column')).toHaveLength(1);
   // A board not opened yet loads its columns first.
   expect(controller.refresh).toHaveBeenCalledTimes(1);
   await act(async () => get('settings-cancel').onPress());

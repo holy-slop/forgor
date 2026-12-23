@@ -210,3 +210,44 @@ test('coalesces concurrent full refreshes', async () => {
   await first;
   expect(work).toHaveBeenCalledTimes(1);
 });
+
+// Byte-for-byte rule: Done on settings writes only what the user changed against what the sheet
+// opened with. The server reads '#0082c9ff' as '#0082C9' and would get '#0082C9FF' back.
+describe('saving list settings writes only changed fields', () => {
+  const initial = { name: 'A', color: '#0082C9', icon: 'list.bullet' };
+  function spied() {
+    const services = setup();
+    const update = jest.spyOn(services.lists, 'updateList');
+    const setIcon = jest.spyOn(services.meta, 'setIcon');
+    return { services, update, setIcon };
+  }
+  test('untouched: no write at all', async () => {
+    const { services, update, setIcon } = spied();
+    await saveList(services, { ...initial, initial }, 'A');
+    expect(update).not.toHaveBeenCalled();
+    expect(setIcon).not.toHaveBeenCalled();
+  });
+  test('only the name: displayName only', async () => {
+    const { services, update, setIcon } = spied();
+    await saveList(services, { ...initial, name: 'Renamed', initial }, 'A');
+    expect(update.mock.calls).toEqual([['A', { displayName: 'Renamed' }]]);
+    expect(setIcon).not.toHaveBeenCalled();
+  });
+  test('only the icon: the icon only', async () => {
+    const { services, update, setIcon } = spied();
+    await saveList(services, { ...initial, icon: 'star', initial }, 'A');
+    expect(update.mock.calls).toEqual([['A', { icon: 'star' }]]);
+    expect(setIcon.mock.calls).toEqual([['A', 'star']]);
+  });
+  test('only the colour: the colour only', async () => {
+    const { services, update } = spied();
+    await saveList(services, { ...initial, color: '#FF3B30', initial }, 'A');
+    expect(update.mock.calls).toEqual([['A', { color: '#FF3B30' }]]);
+  });
+  test.each(['#0082c9', '#0082C9FF', '0082c9ff'])('a case or alpha-only colour difference (%s) is no change', async color => {
+    const { services, update, setIcon } = spied();
+    await saveList(services, { ...initial, color, initial }, 'A');
+    expect(update).not.toHaveBeenCalled();
+    expect(setIcon).not.toHaveBeenCalled();
+  });
+});

@@ -146,3 +146,34 @@ it('a group saved behind a move that fails asks to try again instead of guessing
     await act(async () => { root.unmount(); });
   }
 });
+
+// Byte-for-byte rule: an untouched settings sheet writes nothing; a change writes only its field.
+it('list and board settings write only what changed against what the sheet opened with', async () => {
+  const { services, gates } = setup();
+  const updateBoard = jest.fn(async () => ({}));
+  (services.deck as unknown as { updateBoard: typeof updateBoard }).updateBoard = updateBoard;
+  const setIcon = jest.spyOn(services.meta, 'setIcon');
+  const { box, root } = await mount(services);
+  try {
+    const list = { url: 'a', displayName: 'a', order: 0, readOnly: false };
+    const shown = { name: 'a', color: '#007AFF', icon: 'list.bullet' };
+    let saved: Promise<boolean> | undefined;
+    await act(async () => {
+      saved = box.view.save({ kind: 'List', item: list }, { ...shown, listUrls: [], initial: shown });
+      await tick();
+    });
+    // A write would wait at a gate here.
+    expect(gates).toHaveLength(0);
+    for (let i = 0; i < 5; i++) await act(async () => { gates.forEach(g => g.resolve()); await tick(); });
+    expect(await saved).toBe(true);
+    expect(setIcon).not.toHaveBeenCalled();
+    const board = { id: 4, title: 'Plan', color: '0082c9', labels: [], archived: false };
+    const opened = { name: 'Plan', color: '#0082C9', icon: '' };
+    await act(async () => { await box.view.save({ kind: 'Board', item: board }, { ...opened, color: '#0082c9ff', listUrls: [], initial: opened }); });
+    expect(updateBoard).not.toHaveBeenCalled();
+    await act(async () => { await box.view.save({ kind: 'Board', item: board }, { ...opened, name: 'Launch', listUrls: [], initial: opened }); });
+    expect(updateBoard.mock.calls).toEqual([[4, { title: 'Launch' }]]);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
