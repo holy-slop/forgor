@@ -15,24 +15,23 @@ jest.mock('@expo/ui/swift-ui', () => {
       { Trigger: 'Trigger', Message: 'Message', Actions: 'Actions' }),
     ConfirmationDialog: Object.assign(wrapper, { Trigger: 'Trigger', Message: 'Message', Actions: 'Actions' }),
     SwipeActions: Object.assign(wrapper, { Actions: 'Actions' }),
-    List: Object.assign(wrapper, { ForEach: () => null }),
+    List: Object.assign((props: any) => React.createElement('ListHost', props, props.children), { ForEach: () => null }),
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
 jest.mock('../../../ui/components/States', () => ({
   ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading', OfflineBanner: 'Offline',
 }));
 const mockRefresh = jest.fn(async () => {});
+const mockTasks: any[] = [];
 jest.mock('../useHome', () => ({
   useHome: () => ({
     loaded: true, rows: [],
     home: { rows: [], counts: {}, smart: [], tags: [{ tag: 'Work', count: 1 }, { tag: 'Job', count: 1 }] },
     snapshot: {
-      listErrors: {}, refusedLists: [], blockedLists: [],
+      listErrors: {}, refusedLists: [{ url: 'a', name: 'A', message: 'Refused.' }], blockedLists: [],
+      offline: true, notice: 'Some cards moved.',
       lists: [{ url: 'a', displayName: 'A', readOnly: false }, { url: 'r', displayName: 'R', readOnly: true }],
-      tasks: [
-        { listUrl: 'a', task: { tags: ['work'] } }, { listUrl: 'a', task: { tags: ['Work', 'x'] } },
-        { listUrl: 'r', task: { tags: ['WORK'] } },
-      ],
+      tasks: mockTasks,
     },
     error: '', setError: jest.fn(), calendars: [], refresh: mockRefresh,
   }),
@@ -65,7 +64,25 @@ async function open() {
 beforeEach(() => {
   mockEdit.mockClear();
   mockRefresh.mockClear();
+  mockTasks.splice(0, mockTasks.length,
+    { listUrl: 'a', task: { tags: ['work'] } }, { listUrl: 'a', task: { tags: ['Work', 'x'] } },
+    { listUrl: 'r', task: { tags: ['WORK'] } });
 });
+
+/** Deletes `work`, which fails on two lists or boards: the tag-edit banner shows. */
+async function failedDelete() {
+  const opened = await open();
+  mockEdit.mockResolvedValueOnce(2);
+  await act(async () => opened.get('tag-delete').onPress());
+  await act(async () => opened.get('tag-confirm').onPress());
+  expect(mockEdit).toHaveBeenCalledTimes(1);
+  expect(opened.get('tag-edit-failure').message).toBe('2 lists or boards couldn’t be updated. Pull to refresh to retry.');
+  const pull = () => opened.root.container.queryAll(i => i.type === ('ListHost' as any))[0].props.modifiers
+    .find((m: any) => m.$type === 'refreshable').eventListener({ id: 1 }).catch(() => {});
+  const retryAlert = () => opened.root.container.queryAll(i => i.type === ('AlertHost' as any)
+    && typeof i.props.title === 'string' && i.props.title.startsWith('Delete ‘work’'))[0]?.props;
+  return { ...opened, pull, retryAlert };
+}
 
 test('rename: Done with a new name asks, then renames everywhere and reloads Home and boards', async () => {
   const { root, get, alert, onTagEdited } = await open();
@@ -96,8 +113,8 @@ test('a name another tag has is a merge, which the page says', async () => {
   await act(async () => root.unmount());
 });
 
-test('delete asks, deletes everywhere, and a partial failure shows the banner; pull to refresh repeats it', async () => {
-  const { root, get, all, alert } = await open();
+test('delete asks, deletes everywhere, and a partial failure shows the banner', async () => {
+  const { root, get, alert } = await open();
   await act(async () => get('tag-delete').onPress());
   expect(alert().title).toBe('Delete ‘work’ from 2 reminders and 1 boards? 1 read-only lists are skipped.');
   await act(async () => get('tag-confirm-cancel').onPress());
@@ -107,8 +124,67 @@ test('delete asks, deletes everywhere, and a partial failure shows the banner; p
   await act(async () => get('tag-confirm').onPress());
   expect(mockEdit).toHaveBeenCalledWith(expect.anything(), boards, 'work', null);
   expect(get('tag-edit-failure').message).toBe('2 lists or boards couldn’t be updated. Pull to refresh to retry.');
-  await act(async () => get('tag-edit-failure').onRetry());
+  await act(async () => root.unmount());
+});
+
+test('R15: every other banner\'s Retry only refreshes; the failed tag edit is not repeated', async () => {
+  const { root, get, all } = await failedDelete();
+  mockRefresh.mockClear();
+  const others = root.container.queryAll(i => i.type === ('Offline' as any))
+    .concat(all('refused-list-0'), all('move-notice'));
+  expect(others).toHaveLength(3);
+  for (const banner of others) await act(async () => banner.props.onRetry());
+  expect(mockEdit).toHaveBeenCalledTimes(1);
+  expect(mockRefresh).toHaveBeenCalledTimes(3);
+  expect(get('tag-edit-failure')).toBeTruthy();
+  expect(all('tag-retry-confirm')).toHaveLength(0);
+  await act(async () => root.unmount());
+});
+
+test('R15: pull while the tag banner shows asks again with fresh counts, and confirming repeats the edit', async () => {
+  const { root, get, all, pull, retryAlert } = await failedDelete();
+  expect(retryAlert()).toBeUndefined();
+  // A reminder gained the tag since the first confirmation: the alert counts it.
+  mockTasks.push({ listUrl: 'a', task: { tags: ['work'] } });
+  mockRefresh.mockClear();
+  await act(async () => pull());
+  expect(mockEdit).toHaveBeenCalledTimes(1);
+  expect(retryAlert()).toMatchObject({
+    isPresented: true, title: 'Delete ‘work’ from 3 reminders and 1 boards? 1 read-only lists are skipped.',
+  });
+  await act(async () => get('tag-retry-confirm').onPress());
   expect(mockEdit).toHaveBeenCalledTimes(2);
+  expect(mockEdit).toHaveBeenLastCalledWith(expect.anything(), boards, 'work', null);
+  expect(retryAlert()).toBeUndefined();
   expect(all('tag-edit-failure')).toHaveLength(0);
+  expect(mockRefresh).toHaveBeenCalled();
+  await act(async () => root.unmount());
+});
+
+test('R15: the tag banner\'s Retry asks too; Cancel refreshes and clears the pending edit and the banner', async () => {
+  const { root, get, all, retryAlert } = await failedDelete();
+  await act(async () => get('tag-edit-failure').onRetry());
+  expect(retryAlert()).toMatchObject({ isPresented: true });
+  expect(mockEdit).toHaveBeenCalledTimes(1);
+  mockRefresh.mockClear();
+  await act(async () => get('tag-retry-cancel').onPress());
+  expect(mockEdit).toHaveBeenCalledTimes(1);
+  expect(mockRefresh).toHaveBeenCalledTimes(1);
+  expect(retryAlert()).toBeUndefined();
+  expect(all('tag-edit-failure')).toHaveLength(0);
+  await act(async () => root.unmount());
+});
+
+test('R15: a failed rename asks again with the rename copy', async () => {
+  const { root, get } = await open();
+  mockEdit.mockResolvedValueOnce(1);
+  await act(async () => get('tag-name').onTextChange('Office'));
+  await act(async () => get('tag-rename').onPress());
+  await act(async () => get('tag-confirm').onPress());
+  await act(async () => get('tag-edit-failure').onRetry());
+  expect(root.container.queryAll(i => i.type === ('AlertHost' as any)
+    && i.props.title === 'Rename ‘work’ on 2 reminders and 1 boards? 1 read-only lists are skipped.')).toHaveLength(1);
+  await act(async () => get('tag-retry-confirm').onPress());
+  expect(mockEdit).toHaveBeenLastCalledWith(expect.anything(), boards, 'work', 'Office');
   await act(async () => root.unmount());
 });

@@ -177,6 +177,8 @@ export class TaskListController {
   /** Failures the user dismissed: hidden while they repeat unchanged. */
   private readonly dismissed = new Set<string>();
   private readError: string | undefined;
+  /** The last read failed. Unlike `readError`, dismissing the banner does not clear it. */
+  private lastReadFailed = false;
   /** The generic write banner and the uid whose failure it describes. */
   private writeError: { uid: string; message: string } | undefined;
   private readonly acknowledged = new Map<string, Pick<ServerEntry, 'url' | 'task'>>();
@@ -428,6 +430,11 @@ export class TaskListController {
 
   serverEntry(uid: string): ServerEntry | undefined {
     return this.server.get(uid);
+  }
+
+  /** The tasks may be missing or out of date: the list never loaded, or its last read failed. */
+  unread(): boolean {
+    return !this.snapshot.loadedOnce || this.lastReadFailed;
   }
 
   /** The task has a local change that is not on the server yet (e.g. after a failed write). */
@@ -692,11 +699,13 @@ export class TaskListController {
       const ui = this.snapshot.loadedOnce || this.snapshot.ui.editingUid || this.snapshot.ui.draftUid
         ? reducer(this.snapshot.ui, { type: 'setTasks', tasks: next })
         : reducer(this.snapshot.ui, { type: 'load', tasks: next });
+      this.lastReadFailed = false;
       this.set({ ui, loading: false, loadedOnce: true, ...this.errorState() });
       this.log(`refresh: ${fresh.size} tasks`);
       return complete;
     } catch (err) {
       this.readError = errorText(err);
+      this.lastReadFailed = true;
       this.set({ loading: false, ...this.errorState() });
       this.options.onError?.(err);
       throw err;

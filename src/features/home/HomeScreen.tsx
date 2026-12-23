@@ -1,5 +1,5 @@
 import {
-  BottomSheet, Button, Divider, HStack, Image, List, Menu, Section, Spacer, SwipeActions,
+  Alert, BottomSheet, Button, Divider, HStack, Image, List, Menu, Section, Spacer, SwipeActions,
   Text, Toolbar, ToolbarItem, VStack, ZStack, useNativeState,
 } from '@expo/ui/swift-ui';
 import {
@@ -22,7 +22,7 @@ import { EmptyState, ErrorBanner, LoadingState, OfflineBanner } from '../../ui/c
 import { rowChrome, rowHitShape, secondaryText } from '../../ui/theme';
 import { ConfirmDelete, HomeEditor } from './Editor';
 import { KeptSheet, type KeptTarget } from './KeptSheet';
-import { editTagEverywhere, tagFailureText, tagScope } from './tagEdit';
+import { editTagEverywhere, tagConfirmText, tagFailureText, tagScope } from './tagEdit';
 import { TagSettings } from './TagSettings';
 import { myTags } from './home';
 import { useHome, type Editor, type HomeServices } from './useHome';
@@ -166,8 +166,10 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
   const [kept, setKept] = useState<KeptTarget>();
   const closeKept = useCallback(() => setKept(undefined), []);
   const [tagSettings, setTagSettings] = useState<{ tag: string; color: string }>();
-  // The last tag rename or deletion that did not reach every list and board: a refresh repeats it.
+  // The last tag rename or deletion that did not reach every list and board. Its banner's Retry,
+  // and pull-to-refresh while it shows, ask again (`tagRetry`) before repeating it (R15).
   const [tagEdit, setTagEdit] = useState<{ from: string; to: string | null; message: string }>();
+  const [tagRetry, setTagRetry] = useState(false);
   const message = error || snapshot.error || snapshot.dueItemsError || Object.values(snapshot.listErrors)[0];
   async function editTag(from: string, to: string | null) {
     setTagSettings(undefined);
@@ -183,10 +185,24 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
     setTagEdit(failure ? { from, to, message: failure } : undefined);
     await refresh();
   }
+  // Every banner but the tag edit's: a plain refresh that never repeats the tag edit.
   const retry = () => {
     setDismissed('');
-    return tagEdit ? editTag(tagEdit.from, tagEdit.to) : refresh();
+    return refresh();
   };
+  const pull = async () => {
+    if (tagEdit) setTagRetry(true);
+    else await retry();
+  };
+  function cancelTagRetry() {
+    setTagRetry(false);
+    setTagEdit(undefined);
+    void refresh();
+  }
+  function confirmTagRetry() {
+    setTagRetry(false);
+    if (tagEdit) void editTag(tagEdit.from, tagEdit.to);
+  }
   function open(target: Editor) {
     setError('');
     setDismissed('');
@@ -231,7 +247,7 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
               setVisible={shown => { if (!shown) setDeletion(undefined); }}
               confirm={() => { if (deletion) void remove(deletion); setDeletion(undefined); }}>
               {!loaded ? <LoadingState /> : <List modifiers={[
-                refreshable(retry), font({ textStyle: 'body' }), environment('editMode', editing && !query.trim() ? 'active' : 'inactive'),
+                refreshable(pull), font({ textStyle: 'body' }), environment('editMode', editing && !query.trim() ? 'active' : 'inactive'),
                 textInputAutocapitalization('never'),
                 searchable(search, { placement: 'navigationBarDrawer', prompt: 'Search', onChange: setQuery }),
               ]}>
@@ -256,7 +272,7 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
                     action={{ label: 'Open', accessibilityLabel: 'Open ' + name, onPress: () => navigate('tasks:' + url) }} />
                 ))}
                 {tagEdit ? (
-                  <ErrorBanner testID="tag-edit-failure" message={tagEdit.message} onRetry={retry}
+                  <ErrorBanner testID="tag-edit-failure" message={tagEdit.message} onRetry={() => setTagRetry(true)}
                     onDismiss={() => setTagEdit(undefined)} />
                 ) : null}
                 {snapshot.notice ? (
@@ -357,6 +373,20 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
           ) : null}
         </BottomSheet>
         {resultDelete.alert}
+        {tagEdit && tagRetry ? (
+          // The same question as Tag Settings asks, counted again from the current lists and boards.
+          <Alert isPresented onIsPresentedChange={shown => { if (!shown) setTagRetry(false); }}
+            title={tagConfirmText(tagEdit.to === null ? 'delete' : 'rename', tagEdit.from, tagScope(tagEdit.from, snapshot, boards))}>
+            <Alert.Trigger><Text>{''}</Text></Alert.Trigger>
+            <Alert.Actions>
+              <Button label="Cancel" role="cancel" testID="tag-retry-cancel" onPress={cancelTagRetry}
+                modifiers={[accessibilityLabel('Cancel')]} />
+              <Button label={tagEdit.to === null ? 'Delete' : 'Rename'} role={tagEdit.to === null ? 'destructive' : undefined}
+                testID="tag-retry-confirm" onPress={confirmTagRetry}
+                modifiers={[accessibilityLabel((tagEdit.to === null ? 'Delete' : 'Rename') + ' Tag')]} />
+            </Alert.Actions>
+          </Alert>
+        ) : null}
         <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} onUnavailable={setError} />
         <KeptSheet store={services.store} target={kept} onClose={closeKept} />
       </ZStack>

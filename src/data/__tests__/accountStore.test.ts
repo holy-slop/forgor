@@ -1365,4 +1365,46 @@ describe('AccountStore: renaming and deleting a tag everywhere (spec 7)', () => 
     await store.flush();
     expect(tagsOn(todos, 'fly', B)).toEqual(['Holiday', 'work']);
   });
+  // Final review 3: a list that never loaded has no tasks to retag, so success would be a lie.
+  it('editTag counts a writable list that never loaded as failed', async () => {
+    const { todos, store } = tagged();
+    const read = todos.listTodos.bind(todos);
+    jest.spyOn(todos, 'listTodos').mockImplementation(async (url) => {
+      if (url === B) throw new HttpError('Loading the list failed (HTTP 500)', 500);
+      return read(url);
+    });
+    await store.refresh();
+    expect(store.controllerFor(B).getSnapshot().loadedOnce).toBe(false);
+    const result = await store.editTag('travel', 'Holiday');
+    expect(result).toEqual({ changed: 1, skippedReadOnly: 1, failedLists: [B] });
+    expect(tagsOn(todos, 'trip')).toEqual(['Holiday']); // the loaded list is still written
+    expect(tagsOn(todos, 'fly', B)).toEqual(['TRAVEL', 'work']);
+  });
+
+  it('editTag counts a writable list whose last read failed as failed, but still writes what it has', async () => {
+    const { todos, store } = tagged();
+    await store.refresh();
+    const read = todos.listTodos.bind(todos);
+    jest.spyOn(todos, 'listTodos').mockImplementation(async (url) => {
+      if (url === B) throw new HttpError('Loading the list failed (HTTP 500)', 500);
+      return read(url);
+    });
+    await store.refresh({ full: true });
+    expect(store.getSnapshot().listErrors[B]).toBeDefined();
+    const result = await store.editTag('travel', 'Holiday');
+    expect(result).toEqual({ changed: 2, skippedReadOnly: 1, failedLists: [B] });
+    expect(tagsOn(todos, 'fly', B)).toEqual(['Holiday', 'work']);
+  });
+
+  it('editTag does not count a read-only list that never loaded', async () => {
+    const { todos, store } = tagged();
+    const read = todos.listTodos.bind(todos);
+    jest.spyOn(todos, 'listTodos').mockImplementation(async (url) => {
+      if (url === RO) throw new HttpError('Loading the list failed (HTTP 500)', 500);
+      return read(url);
+    });
+    await store.refresh();
+    const result = await store.editTag('travel', 'Holiday');
+    expect(result).toEqual({ changed: 2, skippedReadOnly: 0, failedLists: [] });
+  });
 });

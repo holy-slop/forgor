@@ -323,18 +323,23 @@ export class AccountStore {
    * with only its CATEGORIES changed. Read-only lists carrying it are not touched and are counted in
    * `skippedReadOnly`. A list whose edit is refused or whose writes did not all go through is in
    * `failedLists` (its URL; the edit stays queued there, like any failed write); the other lists
-   * are still written. `changed` counts the tasks edited.
+   * are still written. So is a writable list that never loaded or whose last read failed: its tasks
+   * are missing or may be out of date (what it has is still written). `changed` counts the tasks
+   * edited.
    */
   async editTag(from: string, to: string | null): Promise<{ changed: number; skippedReadOnly: number; failedLists: string[] }> {
     let changed = 0;
     let skippedReadOnly = 0;
     const writes: Promise<string | undefined>[] = [];
+    const unread: string[] = [];
     for (const { url, readOnly } of this.infos) {
       const controller = this.entries.get(url)?.controller;
+      const writable = !readOnly && !controller?.getSnapshot().readOnly;
+      if (writable && (!controller || controller.unread())) unread.push(url);
       if (!controller) continue;
       const { tasks, changed: uids } = retagTasks(controller.getSnapshot().ui.tasks, from, to);
       if (!uids.length) continue;
-      if (readOnly || controller.getSnapshot().readOnly) {
+      if (!writable) {
         skippedReadOnly++;
         continue;
       }
@@ -345,7 +350,8 @@ export class AccountStore {
       changed += uids.length;
       writes.push(controller.flush().then(() => (uids.some((uid) => controller.hasPendingWrite(uid)) ? url : undefined)));
     }
-    const failedLists = (await Promise.all(writes)).filter((url): url is string => url !== undefined);
+    const failed = new Set([...unread, ...(await Promise.all(writes))]);
+    const failedLists = this.infos.map((i) => i.url).filter((url) => failed.has(url));
     return { changed, skippedReadOnly, failedLists };
   }
 
