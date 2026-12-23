@@ -14,8 +14,11 @@ Open Forgor in Expo Go on iOS 26+ and choose **Try with sample data**. Stay in d
 - [ ] Choose Next N Days. The stepper says “Days including today”.
 - [ ] Save, change a filter and reopen the smart list. Results reflect the new filter.
 - [ ] Search by several words and #tag. Only matching reminders appear.
-- [ ] Open a tag on Home. Its count matches the results.
-- [ ] Open Add, Repeat and card menus with no field focused. The keyboard should stay down (it rises in the simulator).
+- [ ] Open a tag under My Tags. Its reminders and the cards carrying it appear.
+- [ ] In Edit mode, tap a list's gear (beside the row). List Settings opens; Cancel changes nothing.
+- [ ] In Edit mode, tap a tag's gear and rename it. The alert names how many reminders and boards change. The new name shows on reminders and cards.
+- [ ] Delete a spare tag from its gear. It leaves every reminder and card.
+- [ ] Open the Home •••, Repeat and board ••• menus with no field focused. The keyboard should stay down.
 
 ## 2. Reminder rows and details
 
@@ -24,12 +27,16 @@ Open Forgor in Expo Go on iOS 26+ and choose **Try with sample data**. Stay in d
 - [ ] Switch rows mid-word and reopen the list. The full edit survives.
 - [ ] Type “Call tomorrow 5pm” and ignore the suggestion. The phrase stays in the title.
 - [ ] Accept the suggestion. The phrase becomes a due date and time.
+- [ ] Type Return in titles, notes and the tag field. No newline flashes before the next row or tag.
 - [ ] Add notes, a link, tags, a timed date and weekly repeat in Details. Save and reopen to verify the values.
+- [ ] Focus the empty tag field. Recently used tags appear below it; typing filters them and Return on a new name creates one.
 - [ ] Tap the notes, date and tags in turn. Each starts title editing without changing the row layout.
 - [ ] Tap the link. It opens in the browser and the row does not enter title editing.
 - [ ] With the keyboard down, scroll to the last row and tap (i). Details opens.
 - [ ] Indent and outdent a child, then drag siblings. Expand the parent to verify their order.
-- [ ] Add a section and try each sort mode. Manual restores your arrangement.
+- [ ] Try each sort mode. Manual restores your arrangement. Adding or removing rows animates without a jump.
+- [ ] Search this list with the magnifier. The field sits above the keyboard; Cancel restores the list.
+- [ ] Open List Settings from the list's •••. Delete List is at the bottom.
 - [ ] Complete the weekly reminder. The next occurrence is one week later.
 - [ ] Select two timed reminders and change the day with Time off. Each keeps its own clock time.
 - [ ] Move a parent with **Move to List**. The success sheet offers **Done**.
@@ -50,20 +57,25 @@ Open Forgor in Expo Go on iOS 26+ and choose **Try with sample data**. Stay in d
 ## 4. Deck and comments
 
 - [ ] Create a board and recolour it using Custom. The new colour persists after reopening.
-- [ ] Add, rename and reorder columns. Swipe and jump in Columns to verify their order.
-- [ ] Swipe past the last column. New Column has its own label outside the page count.
-- [ ] Add a card and use Move to… to change columns. It appears in the destination.
+- [ ] In Board Settings, add, rename, reorder and delete columns. Swipe and use the Jump icon in Columns to verify their order.
+- [ ] In Columns, the page dots sit at the bottom centre and hide while you edit a title. There is no add-column page.
+- [ ] Tap a card title. It edits in place, and the (i) shows only on that row. Return saves and opens a new card row.
+- [ ] Tap a card's (->) in Columns, then change another card's Column in its sheet and tap Done. Each appears in the destination.
+- [ ] Swipe a card left in List view. Archive and Delete ask first. The card sheet has the same two under its Column row.
+- [ ] On a board with a done column, check a card's circle in List view. It moves to the done column; unchecking moves it back to the column before.
+- [ ] Search the board. Title and description matches stay; Cancel restores every card.
 - [ ] Set a due date for today. Today and Scheduled show the card with its board name.
 - [ ] Mark it done in Today. It leaves the open due results.
-- [ ] Edit a long description with bold, a list and a link. Save and reopen Markdown to verify the full text.
-- [ ] Recolour a label and save, then delete a spare label. Each action returns to the Labels manager.
-- [ ] Remove a label from one card. It stays available on the board.
+- [ ] Tap a card's description and type Markdown with bold, a list and a link. Leaving the field shows it as rich text. Tap Done and reopen to verify the full text.
+- [ ] Change a card's title, then tap Cancel and confirm. Nothing changes on the board.
+- [ ] In Board Settings → Tags, recolour a tag, then delete a spare one. Each action returns to the tag list.
+- [ ] Remove a tag from one card and tap Done. It stays available on the board.
 - [ ] Send a comment. Send shows progress and blocks a second submission while posting.
 - [ ] On success, check the composer. The submitted draft clears and the keyboard stays down without a dismissal warning.
 - [ ] If delivery takes time, type a second draft before it finishes. The new text survives.
 - [ ] Long-press your comment to edit it. The revised text appears in the thread.
 - [ ] Delete your comment. The count drops by one.
-- [ ] Start deleting a spare board. The warning names the columns and cards that would go too.
+- [ ] In Board Settings, start deleting a spare board. The warning names the columns and cards that would go too.
 
 ## 5. Display and VoiceOver on iPhone
 
@@ -72,9 +84,9 @@ Open Forgor in Expo Go on iOS 26+ and choose **Try with sample data**. Stay in d
 - [ ] At the largest Dynamic Type size, inspect Home, Edit and Details. Names and date shortcuts fit without mid-word breaks.
 - [ ] Compare Today’s Deck caption to reminder notes. It scales like secondary text.
 - [ ] Check List and Columns. Card previews scale with text size and stay within two lines.
-- [ ] Open Card Details and the description editor. The title, editing controls and comment field remain readable.
+- [ ] Open a card sheet and edit its description. The title, the Markdown field and the comment field remain readable.
 - [ ] With VoiceOver, traverse Home in Edit mode. Reorder announces the list name once.
-- [ ] Toggle Date, Time and card Done. Each announces one named switch and its state.
+- [ ] Toggle Date and Time, and a card's completion circle. Each announces its name and state once.
 - [ ] Select and deselect a reminder. Its spoken name stays stable while the selected state changes.
 - [ ] Traverse the multi-select toolbar and Date and Move to List sheets. Each action including Done has a clear spoken name.
 - [ ] Check column position, comment count and a delete alert. VoiceOver reaches each item in reading order.
@@ -126,8 +138,7 @@ Confirm **Leave demo** to discard sample changes. Sign in yourself with **Sign i
 - Kept texts, drafts and queued edits live in memory only. Restarting the app loses them.
 - Native VoiceOver speech, Dynamic Type, caret continuity and keyboard timing still need phone checks.
 - XCTest hides multi-select toolbar icons and reads “Done Date” / “Done Move to List”. Verify both with VoiceOver.
-- Alert buttons are absent from the simulator accessibility tree, so E2E cannot tap them.
-- At accessibility sizes the Card Details description header stacks centred. This is cosmetic.
+- Alert buttons are absent from the simulator accessibility tree; the E2E scripts tap them by the alert's frame.
 - QA missed comment edit/delete, board and label recolour, Move to column and offline/401/412 flows.
 - Jest only for Move Results/Dismiss (needs a failed move), List Unavailable and Home’s kept-text notice (need a list to vanish while open). Demo cannot trigger these.
 - Verify native taps independently. Show/Copy must never discard, Move Results/Retry Move must never dismiss and Retry must never revert.
@@ -137,4 +148,4 @@ Confirm **Leave demo** to discard sample changes. Sign in yourself with **Sign i
 - A missing read after a PUT without an ETag may preserve only a later title edit. Verify other fields.
 - Deck edits can race and late comment delivery can duplicate a resend. Copy relies on deprecated React Native Clipboard.
 - Recheck embedded time zones after ical.js upgrades. A repeated autumn hour should use its first occurrence.
-- Both merge runs passed all four demo flows. The owner must [link the repository to EAS Workflows](HANDOFF.md#ci) for automatic CI.
+- EAS cloud simulators are no longer used, so the E2E scripts were not run after the December 2026 UI round; they are only checked statically ([CI](HANDOFF.md#ci)). This checklist on the phone replaces them.

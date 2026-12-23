@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create a list, open List Settings from its ••• menu, rename it (Edit mode), delete it from its List Settings.
+# Create a list, open List Settings from its ••• menu, rename it from its gear (Edit mode), delete it from its List Settings.
 source "$(dirname "$0")/../lib.sh"
 ensure_home
 step "Create a list"
@@ -21,9 +21,14 @@ absent 'id="settings-name"'
 back
 visible 'id="home-menu"'
 
-step "Rename it (Edit mode)"
+step "Rename it from its gear (Edit mode)"
+# The gear is its own button beside the row (settings-list-<i>, spoken "<name> Settings"); a tap on the
+# row itself opens the same sheet (delete_list in lib.sh takes that path).
 home_edit
-press 'role=text label="e2e list '"$RUN"'"'
+gear='role=button label="e2e list '"$RUN"' Settings"'
+reveal "$gear"
+ad get attrs "$gear" 2>/dev/null | grep -q 'settings-list-[0-9]' || fail "the gear is not a settings-list-<i> button"
+press "$gear"
 visible 'id="settings-name"'
 ad fill 'id="settings-name"' "e2e renamed $RUN" --settle > /dev/null
 press 'id="settings-save"'

@@ -49,7 +49,7 @@ ensure_home() {
     if [[ -n "${E2E_OPEN_URL:-}" ]]; then ad open "$APP_ID" --platform ios --no-snapshot
     else ad open "$APP_ID" --platform ios --relaunch --no-snapshot; fi
   fi
-  ad wait 'id="try-demo" || id="home-menu" || id="home-edit-done" || label="Lists" || id="details-discard" || id="details-cancel" || id="card-discard" || id="card-cancel" || id="settings-cancel" || label="Close"' 60000 > /dev/null || fail "app did not show login or Home"
+  ad wait 'id="try-demo" || id="home-menu" || id="home-edit-done" || label="Lists" || id="details-discard" || id="details-cancel" || id="card-discard" || id="card-cancel" || id="settings-cancel" || id="tag-cancel" || label="Close"' 60000 > /dev/null || fail "app did not show login or Home"
   if ad is visible 'id="try-demo"' > /dev/null 2>&1; then tap_until 'id="try-demo"' 'id="home-menu"'; fi
   for _ in 1 2 3 4 5 6; do
     ad press 'label="Dismiss"' > /dev/null 2>&1 || true # a dev-only LogBox error screen, if any
@@ -59,8 +59,8 @@ ensure_home() {
       ad scroll top > /dev/null 2>&1 || true # tiles and boards are at the top
       return 0
     fi
-    # a details sheet with unsaved changes asks before Cancel discards them ("Discard Changes")
-    ad press 'id="details-discard" || id="card-discard" || id="cancel-new-label" || id="details-cancel" || id="card-cancel" || id="settings-cancel" || label="Close"' > /dev/null 2>&1 \
+    # a details or settings sheet with unsaved changes asks before Cancel discards them ("Discard Changes")
+    ad press 'id="details-discard" || id="card-discard" || id="settings-cancel-discard" || id="tag-cancel-discard" || id="cancel-new-label" || id="details-cancel" || id="card-cancel" || id="settings-cancel" || id="tag-cancel" || label="Close"' > /dev/null 2>&1 \
       || ad press "$BACK_SELECTOR" > /dev/null 2>&1 || true
     sleep 1
   done

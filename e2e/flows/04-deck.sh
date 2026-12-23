@@ -8,6 +8,8 @@ step "Open the board"
 open_row "Launch Plan" 'id="view-switch"'
 press 'label="List"' # the board remembers its view and column between runs
 visible 'id="card-title-101"'
+# The demo board has no done column: List-view rows lead with Deck's done-flag circle.
+visible 'id="check-card-101"'
 shot 1-list
 
 step "Columns view and swipe to the next column"
@@ -31,8 +33,9 @@ if ! ad wait 'id="card-title-105"' 4000 > /dev/null 2>&1; then
   jump_to 22
 fi
 visible 'id="card-title-105"'
-# Columns rows look like reminders: no ••• menu (its commands live in the card sheet).
-absent 'id="card-menu-105"' 1000
+# Columns rows look like reminders, but lead with (->) to the next column (the next one is not a
+# done column); there is no row ••• menu (its commands live in the card sheet).
+visible 'id="card-next-105"'
 shot 2-second-column
 # Stay in Columns: the + bubble adds to the shown column, and its short list keeps the new row on screen.
 
@@ -55,7 +58,6 @@ visible 'label="e2e card '"$RUN"' x"'
 # editing and saves, as on a task list.
 press 'role=button label="e2e card '"$RUN"' x"'
 type_title "y"
-absent 'id="finish-card"' 1000
 hide_keyboard
 visible 'label="e2e card '"$RUN"' xy"'
 

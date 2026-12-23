@@ -131,7 +131,7 @@ The user tested every round on the phone. These are their explicit preferences:
   - Return on a non-empty row opens a new row below; Return on an empty row ends editing;
   - Backspace on an empty row removes it and moves the cursor to the end of the row above;
   - leaving a list ends editing; the draft is saved, or discarded if blank.
-- **Swipe left:** Delete (full swipe) and Flag.
+- **Swipe left:** Delete (full swipe). There is no Flag (product rule).
 - **Swipe right:** Indent and Outdent, with no full swipe.
   - The user first wanted these replaced by drag and drop. They asked for them back once it was
     clear that drag cannot make a *first* subtask.
@@ -141,6 +141,35 @@ The user tested every round on the phone. These are their explicit preferences:
 - **Deck card descriptions** show up to 12 lines.
 - **Completing a task:** the row stays for 1.5 s, then hides unless Show Completed is on.
 - **Pull to refresh** saves pending writes, then refetches.
+
+From the December 2026 UI round (spec `docs/superpowers/specs/2026-12-22-ui-feedback-round-design.md`):
+- **One ••• menu per screen**, no separate Edit or + buttons. Home's holds New List/Group/Board/Smart
+  List and Edit; while editing, Done takes its place. A list's ••• holds List Settings (and the rest);
+  a board's holds only **Board Settings** and **Refresh**.
+- **Settings sheets, not editors scattered over menus.** One Settings sheet per list, board or group
+  (name, colour, icon), opened from the **gear** in Home's Edit mode. The gear is its own element
+  beside the row, not inside the row's button. List Settings is also in the list's ••• menu and ends
+  with Delete List. Board Settings holds rename and recolour, columns (rename, delete, reorder, add),
+  tags, and Archive/Delete Board. Columns and tags apply at once; name and colour apply on Done.
+- **No sections** in task lists. Row-count changes animate (ease-out, 0.2 s).
+- **"Tags", never "Labels"**, in the UI, for task tags and Deck labels alike. The tag field is a
+  combobox with recently used tags. Home has **My Tags**; a tag opens a view across lists and boards.
+  Rename and delete a tag everywhere from its gear in Home's Edit mode.
+- **Cards open in a details sheet** over the board (Cancel/Done, like Reminders). There is no card
+  screen and no full-screen description editor. The description is read-only rich text; a tap edits
+  the raw Markdown. Nothing is written until Done, and an unchanged field is never written.
+- **Card rows behave like task rows:** tap the title to edit it in place; the (i) shows only on the
+  row being edited, with no Done button beside it; swipe for Archive and Delete (List view). No •••
+  on rows: Archive and Delete also sit in the card sheet, under the Column row, with icons.
+- **A card row's leading control:** in List view a completion circle. On a board with a done column,
+  checked means "in the done column": checking moves the card there, unchecking moves it to the
+  column before. In Columns view a (->) to the next column, or a circle when the next column is the
+  done column.
+- **The empty completion circle** is systemGray2, nudged 2 pt down to centre on the title's first line.
+- **Board screen:** an icon-only Jump control; page dots at the bottom, hidden while editing; board
+  search like list search. No column counts and no "add column" page.
+- **Keyboard:** Return never draws a newline (handled on the UI thread, section 5). The retiring field
+  stays mounted until the new one has focus, and the caret is at the end before focus.
 
 ## 5. Platform knowledge that cost time (reuse it)
 
@@ -159,6 +188,16 @@ The user tested every round on the phone. These are their explicit preferences:
 - Wrapping a row in `ContextMenu` silently disables `List.onMove` drag.
 - `Text` testIDs don't reach the iOS accessibility tree; `Button` testIDs do.
 - An outer `testID` propagates to every element inside it, so put IDs on the controls themselves.
+- The recycling `List.ForEach` (the default) keys rows by slot (`index % capacity`), not by key, so
+  a focused editor remounts (and the keyboard dips) when its index changes. Boards and Home pass
+  `recycling={false}`.
+- `List.ForEach` adds the native `onDelete` only when `onDelete` is passed (`deleteEnabled`), so swipe
+  to delete appears only then.
+- The `.offset` modifier is layout-neutral: it moves the drawing, not the frame (the completion
+  circle's 2 pt nudge uses it).
+- Toolbar items attach to **each sibling** of `Toolbar.Content` inside `<Toolbar>`: keep the screen's
+  views in one container (a `ZStack`) beside it, or every item repeats once per sibling (the doubled
+  "Edit Edit" / "+ +" on Home, two always-mounted sheets).
 
 **Techniques that work:**
 - **Keyboard hand-off between rows** (`TaskListScreen` and `EditableTitle`):
@@ -226,7 +265,8 @@ The user tested every round on the phone. These are their explicit preferences:
 - It has **no drag gesture**. For drag tests, use
   `eas simulator:exec npx agent-device@0.22.4 gesture drag …`.
 
-**Expo Simulators:**
+**Expo Simulators** (no longer used since December 2026: the plan's cloud simulator minutes ran
+out, and the owner tests on the phone through Expo Go; the notes below are kept for reference):
 - Every session costs money and must be stopped explicitly; a CI job ending does not stop it.
 - `--max-idle-time-minutes` is the safety net.
 - `simulator:start` writes `.env.eas-simulator` (session tokens, gitignored); delete it when done.
@@ -329,7 +369,7 @@ This cannot be done with `@expo/ui` in Expo Go. Options:
   `nc:integration` and `nc:fixtures`.
 - **E2E in CI:** `npx eas-cli workflow:run .eas/workflows/e2e-ios.yml`. It uses demo mode only,
   never server credentials.
-- **E2E through Expo Go by hand:**
+- **E2E through Expo Go by hand** (not used any more: no cloud simulator sessions, see section 5):
   1. `eas simulator:start --platform ios --type agent-device --expo-go --open-url exp://<host>`
   2. `E2E_OPEN_URL=exp://<host> e2e/demo-smoke.sh host.exp.Exponent`
   3. `eas simulator:stop`

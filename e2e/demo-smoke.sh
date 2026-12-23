@@ -40,7 +40,10 @@ shot 01-login
 
 step "Open the demo"
 tap_until 'id="try-demo"' 'label="Reminders"'
-visible 'text="Sign in to see your Deck boards."'
+# The demo has a board too ("My Decks"); scroll back up to the lists afterwards.
+ad scroll down 0.6 --until 'role=text label="Launch Plan"' --max-passes 4 > /dev/null \
+  || { echo "FAIL: no demo board on Home" >&2; shot "fail"; exit 1; }
+ad scroll top > /dev/null
 shot 02-lists
 
 step "Nested list renders"
@@ -88,7 +91,18 @@ shot 07-show-completed
 
 step "Leave the demo"
 ad press 'label="Lists"' --settle > /dev/null
+# Leave demo is the last row of Home, below My Lists, My Decks and My Tags.
+ad scroll down 0.6 --until 'label="Leave demo"' --max-passes 8 > /dev/null \
+  || { echo "FAIL: no Leave demo button" >&2; shot "fail"; exit 1; }
 ad press 'label="Leave demo"' --settle > /dev/null
+# It asks first ("Leave the demo?"). Alert buttons may be missing from the accessibility tree: tap the
+# trailing (destructive) button by the alert's frame, as e2e/lib.sh alert_confirm does.
+ad wait 'role=group label="Leave the demo?"' 8000 > /dev/null || { echo "FAIL: no Leave the demo? alert" >&2; shot "fail"; exit 1; }
+if ! { ad press 'role=button label="Leave Demo"' > /dev/null 2>&1 && ad wait 'id="try-demo"' 4000 > /dev/null 2>&1; }; then
+  read -r x y < <(ad get attrs 'role=group label="Leave the demo?"' \
+    | node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8")).rect;console.log(Math.round(r.x+r.width*0.73),Math.round(r.y+r.height-40))')
+  ad press "$x" "$y" > /dev/null
+fi
 ad wait 'id="try-demo"' 10000
 shot 08-left
 
