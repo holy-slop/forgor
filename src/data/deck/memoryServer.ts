@@ -9,6 +9,8 @@
  *   it from the body (E.4); the target stack is renumbered (order.ts), done columns set/clear done;
  * - assigning a label twice duplicates it, one remove removes both (E.6);
  * - unknown ids answer 403, unknown comments 404, writes on an archived board 500;
+ * - a board seeded with `canManage: false` (shared without MANAGE) lists `PERMISSION_MANAGE: false`
+ *   and refuses label, stack and board changes with 403; cards and comments need only EDIT/READ;
  * - comments are listed newest first with limit (max 200) and offset; only authors edit/delete.
  * Every write bumps `lastModified` (strictly increasing seconds here, so tests see each change).
  */
@@ -36,6 +38,8 @@ interface Board {
   deletedAt: number;
   lastModified: number;
   owner: string;
+  /** PERMISSION_MANAGE: labels, stacks and the board itself can be changed. */
+  canManage: boolean;
 }
 
 interface Label {
@@ -236,10 +240,12 @@ export class MemoryDeckServer {
   /** Seeding takes optional explicit ids (stable ids for the demo's UI tests). */
   addBoard(input: {
     id?: number; title: string; color: string; labels?: { id?: number; title: string; color: string }[]; archived?: boolean;
+    /** False for a board shared without MANAGE (default true). */
+    canManage?: boolean;
   }): number {
     const board: Board = {
       id: this.id(input.id), title: input.title, color: input.color, archived: !!input.archived, deletedAt: 0,
-      lastModified: this.tick(), owner: this.user.uid,
+      lastModified: this.tick(), owner: this.user.uid, canManage: input.canManage ?? true,
     };
     this.boards.set(board.id, board);
     for (const l of input.labels ?? DEFAULT_LABELS.map(([title, color]) => ({ id: undefined, title, color }))) {
@@ -340,6 +346,12 @@ export class MemoryDeckServer {
     return board;
   }
 
+  /** Labels and stacks need MANAGE (403 without it, like Deck's permission check). */
+  private managedBoard(id: number): Board {
+    if (!this.liveBoard(id).canManage) throw forbidden();
+    return this.writableBoard(id);
+  }
+
   private liveStack(boardId: number, stackId: number): Stack {
     const stack = this.stacks.get(stackId);
     if (!stack || stack.deletedAt || stack.boardId !== boardId) throw forbidden();
@@ -404,8 +416,8 @@ export class MemoryDeckServer {
     const json: RawBoard & Record<string, unknown> = {
       id: board.id, title: board.title, owner: this.ownerJson(board.owner), color: board.color,
       archived: board.archived, acl: [], permissions: {
-        PERMISSION_READ: true, PERMISSION_EDIT: true, PERMISSION_MANAGE: true, PERMISSION_SHARE: true,
-      }, users: [], shared: 0, deletedAt: board.deletedAt, lastModified: board.lastModified,
+        PERMISSION_READ: true, PERMISSION_EDIT: true, PERMISSION_MANAGE: board.canManage, PERMISSION_SHARE: board.canManage,
+      }, users: [], shared: board.canManage ? 0 : 1, deletedAt: board.deletedAt, lastModified: board.lastModified,
       ETag: this.etag(board.lastModified),
     };
     if (details) json.labels = this.boardLabels(board.id).map((l) => this.labelJson(l, null));
@@ -467,6 +479,7 @@ export class MemoryDeckServer {
 
   private updateBoard(id: number, body: Body) {
     const board = this.liveBoard(id);
+    if (!board.canManage) throw forbidden();
     board.title = requireString(body, 'title', 100);
     board.color = requireString(body, 'color', 6);
     board.archived = body.archived === true; // omitted means false (A.1)
@@ -476,7 +489,7 @@ export class MemoryDeckServer {
 
   private deleteBoard(id: number) {
     const board = this.boards.get(id);
-    if (!board) throw forbidden();
+    if (!board || !board.canManage) throw forbidden();
     if (board.deletedAt) throw bad();
     board.deletedAt = Math.floor(this.now().getTime() / 1000);
     return this.boardJson(board, true);
@@ -493,14 +506,14 @@ export class MemoryDeckServer {
   }
 
   private createStack(boardId: number, body: Body) {
-    this.writableBoard(boardId);
+    this.managedBoard(boardId);
     const id = this.addStack(boardId, { title: requireString(body, 'title', 100), order: requireInt(body, 'order') });
     this.touchBoard(boardId);
     return this.stackJson(this.stacks.get(id)!);
   }
 
   private updateStack(boardId: number, stackId: number, body: Body) {
-    this.writableBoard(boardId);
+    this.managedBoard(boardId);
     const stack = this.stacks.get(stackId);
     if (!stack || stack.boardId !== boardId) throw forbidden();
     stack.title = requireString(body, 'title', 100);
@@ -512,7 +525,7 @@ export class MemoryDeckServer {
   }
 
   private deleteStack(boardId: number, stackId: number) {
-    this.writableBoard(boardId);
+    this.managedBoard(boardId);
     const stack = this.liveStack(boardId, stackId);
     stack.deletedAt = Math.floor(this.now().getTime() / 1000);
     stack.lastModified = this.tick();
@@ -531,7 +544,7 @@ export class MemoryDeckServer {
   }
 
   private createLabel(boardId: number, body: Body) {
-    this.writableBoard(boardId);
+    this.managedBoard(boardId);
     const label: Label = { id: this.id(), boardId, ...this.labelInput(boardId, body), lastModified: this.tick() };
     this.labels.set(label.id, label);
     this.touchBoard(boardId);
@@ -539,7 +552,7 @@ export class MemoryDeckServer {
   }
 
   private updateLabel(boardId: number, labelId: number, body: Body) {
-    this.writableBoard(boardId);
+    this.managedBoard(boardId);
     const label = this.boardLabel(boardId, labelId);
     Object.assign(label, this.labelInput(boardId, body, labelId), { lastModified: this.tick() });
     this.touchBoard(boardId);
@@ -547,7 +560,7 @@ export class MemoryDeckServer {
   }
 
   private deleteLabel(boardId: number, labelId: number) {
-    this.writableBoard(boardId);
+    this.managedBoard(boardId);
     const label = this.boardLabel(boardId, labelId);
     this.labels.delete(labelId);
     for (const card of this.cards.values()) card.labelIds = card.labelIds.filter((id) => id !== labelId);

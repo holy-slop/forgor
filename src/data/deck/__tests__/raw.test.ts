@@ -49,9 +49,18 @@ describe('mapBoard', () => {
   it('keeps labels as {id,title,color} and falls back when a write response has none', () => {
     const labels = [{ id: 3, title: 'Later', color: 'F1DB50', boardId: 1, cardId: null }];
     expect(mapBoard({ id: 1, title: 'B', color: 'ff0000', archived: false, labels })).toEqual({
-      id: 1, title: 'B', color: 'ff0000', archived: false, labels: [{ id: 3, title: 'Later', color: 'F1DB50' }],
+      id: 1, title: 'B', color: 'ff0000', archived: false, labels: [{ id: 3, title: 'Later', color: 'F1DB50' }], canManage: true,
     });
     expect(mapBoard({ id: 1, title: 'B' }, [{ id: 4, title: 'X', color: '000000' }]).labels).toEqual([{ id: 4, title: 'X', color: '000000' }]);
+  });
+
+  it('canManage reads PERMISSION_MANAGE; only a board whose permissions omit it counts as manageable', () => {
+    const perms = (PERMISSION_MANAGE?: boolean) => ({ PERMISSION_READ: true, PERMISSION_EDIT: true, PERMISSION_MANAGE });
+    expect(mapBoard({ id: 1, title: 'B', permissions: perms(false) }).canManage).toBe(false);
+    expect(mapBoard({ id: 1, title: 'B', permissions: perms(true) }).canManage).toBe(true);
+    expect(mapBoard({ id: 1, title: 'B' }).canManage).toBe(true);
+    expect(mapBoard({ id: 1, title: 'B', permissions: [] }).canManage).toBe(true);
+    expect(mapBoard({ id: 1, title: 'B', permissions: { PERMISSION_READ: true } }).canManage).toBe(true);
   });
 });
 

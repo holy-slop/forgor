@@ -39,7 +39,7 @@ describe('editLabelEverywhere', () => {
   it('renames label on every board having it, case-insensitively', async () => {
     const { server, deck, boards, alpha, beta, gamma, work, job, betaWork, x, y } = await setup();
     const before = server.card(x)!.lastModified;
-    expect(await editLabelEverywhere(deck, boards, 'work', 'Office')).toEqual({ boards: 2, failedBoards: [] });
+    expect(await editLabelEverywhere(deck, boards, 'work', 'Office')).toEqual({ boards: 2, failedBoards: [], skippedBoards: [] });
     expect(server.board(alpha)!.labels.map((l) => [l.id, l.title])).toEqual([[work, 'Office'], [job, 'Job']]);
     expect(server.board(beta)!.labels.map((l) => [l.id, l.title])).toEqual([[betaWork, 'Office']]);
     expect(titles(server, gamma)).toEqual(['Home']);
@@ -55,7 +55,7 @@ describe('editLabelEverywhere', () => {
   it('merges into an existing label and moves cards', async () => {
     const { server, deck, boards, alpha, beta, job, betaWork, x, y, z } = await setup();
     const zBefore = server.card(z)!.lastModified;
-    expect(await editLabelEverywhere(deck, boards, 'Work', 'JOB')).toEqual({ boards: 2, failedBoards: [] });
+    expect(await editLabelEverywhere(deck, boards, 'Work', 'JOB')).toEqual({ boards: 2, failedBoards: [], skippedBoards: [] });
     // Alpha already has "Job": its spelling and id stay, Work's cards move to it, Work is gone.
     expect(titles(server, alpha)).toEqual(['Job']);
     expect(labelsOf(server, x)).toEqual([job]);
@@ -67,7 +67,7 @@ describe('editLabelEverywhere', () => {
 
   it('deletes label', async () => {
     const { server, deck, boards, alpha, beta, gamma, job, x, y, w, h, home } = await setup();
-    expect(await editLabelEverywhere(deck, boards, ' WORK ', null)).toEqual({ boards: 2, failedBoards: [] });
+    expect(await editLabelEverywhere(deck, boards, ' WORK ', null)).toEqual({ boards: 2, failedBoards: [], skippedBoards: [] });
     expect(titles(server, alpha)).toEqual(['Job']);
     expect(titles(server, beta)).toEqual([]);
     expect(labelsOf(server, x)).toEqual([]);
@@ -80,17 +80,42 @@ describe('editLabelEverywhere', () => {
 
   it('case-only rename on a board updates, does not merge', async () => {
     const { server, deck, boards, alpha, beta, work, betaWork, x } = await setup();
-    expect(await editLabelEverywhere(deck, boards, 'Work', 'work')).toEqual({ boards: 2, failedBoards: [] });
+    expect(await editLabelEverywhere(deck, boards, 'Work', 'work')).toEqual({ boards: 2, failedBoards: [], skippedBoards: [] });
     expect(server.board(alpha)!.labels.find((l) => l.id === work)?.title).toBe('work');
     expect(server.board(beta)!.labels.map((l) => [l.id, l.title])).toEqual([[betaWork, 'work']]);
     expect(labelsOf(server, x)).toEqual([work]);
     expect(server.calls.some((c) => c.startsWith('DELETE') || c.includes('assignLabel'))).toBe(false);
   });
 
+  it.each(['Office', 'Job', null])('skips a shared board where the user cannot manage labels (to %s): no request, not a failure', async (to) => {
+    const { server, deck, alpha } = await setup();
+    const shared = server.addBoard({ title: 'Shared', color: '0082C9', canManage: false, labels: [
+      { title: 'work', color: 'FF0000' }, { title: 'Job', color: '00FF00' },
+    ] });
+    const [sharedWork] = server.board(shared)!.labels.map((l) => l.id);
+    const card = server.addCard(server.addStack(shared, { title: 'To do', order: 0 }), { title: 's', labelIds: [sharedWork] });
+    const boards = await deck.listBoards();
+    expect(boards.find((b) => b.id === shared)!.canManage).toBe(false);
+    server.calls.length = 0;
+    expect(await editLabelEverywhere(deck, boards, 'work', to)).toEqual({ boards: 2, failedBoards: [], skippedBoards: [shared] });
+    // No request at all for the shared board, not even the merge's stack read.
+    expect(server.calls.filter((c) => c.includes(`/boards/${shared}`))).toEqual([]);
+    expect(titles(server, shared)).toEqual(['work', 'Job']);
+    expect(labelsOf(server, card)).toEqual([sharedWork]);
+    expect(titles(server, alpha)).not.toContain('Work');
+  });
+
+  it('a board without the tag is not skipped, even when it cannot be managed', async () => {
+    const { server, deck } = await setup();
+    server.addBoard({ title: 'Shared', color: '0082C9', canManage: false, labels: [{ title: 'Home', color: 'FF0000' }] });
+    expect(await editLabelEverywhere(deck, await deck.listBoards(), 'work', 'Office'))
+      .toEqual({ boards: 2, failedBoards: [], skippedBoards: [] });
+  });
+
   it('reports a board that failed and goes on with the others', async () => {
     const { server, deck, boards, alpha, beta, work } = await setup();
     server.failNext(500, { method: 'PUT', path: new RegExp(`^/boards/${alpha}/labels/${work}$`) });
-    expect(await editLabelEverywhere(deck, boards, 'work', 'Office')).toEqual({ boards: 1, failedBoards: [alpha] });
+    expect(await editLabelEverywhere(deck, boards, 'work', 'Office')).toEqual({ boards: 1, failedBoards: [alpha], skippedBoards: [] });
     expect(titles(server, alpha)).toEqual(['Work', 'Job']);
     expect(titles(server, beta)).toEqual(['Office']);
   });

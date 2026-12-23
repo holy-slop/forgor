@@ -50,6 +50,29 @@ describe('boards and labels', () => {
     expect(await status(send({ api: 'rest', method: 'POST', path, body: { title: 'Other', color: '#00FF00' } }))).toBe(400);
   });
 
+  it('a shared board without MANAGE says so and refuses label, stack and board changes with 403', async () => {
+    const { server, send } = setup();
+    const shared = server.addBoard({ title: 'Shared', color: '0082C9', canManage: false, labels: [{ title: 'Work', color: 'FF0000' }] });
+    const [label] = server.board(shared)!.labels;
+    const stack = server.addStack(shared, { title: 'To do', order: 0 });
+    const card = server.addCard(stack, { title: 'c' });
+    const listed = (await send({ api: 'rest', method: 'GET', path: '/boards?details=true' })) as (RawBoard & { permissions: Record<string, boolean> })[];
+    expect(listed.find((b) => b.id === shared)!.permissions).toEqual({
+      PERMISSION_READ: true, PERMISSION_EDIT: true, PERMISSION_MANAGE: false, PERMISSION_SHARE: false,
+    });
+    expect(listed.find((b) => b.id !== shared)!.permissions.PERMISSION_MANAGE).toBe(true);
+    const labelPath = `/boards/${shared}/labels/${label.id}`;
+    expect(await status(send({ api: 'rest', method: 'PUT', path: labelPath, body: { title: 'Job', color: 'FF0000' } }))).toBe(403);
+    expect(await status(send({ api: 'rest', method: 'DELETE', path: labelPath }))).toBe(403);
+    expect(await status(send({ api: 'rest', method: 'POST', path: `/boards/${shared}/labels`, body: { title: 'X', color: 'FF0000' } }))).toBe(403);
+    expect(await status(send({ api: 'rest', method: 'POST', path: `/boards/${shared}/stacks`, body: { title: 'X', order: 1 } }))).toBe(403);
+    expect(await status(send({ api: 'rest', method: 'PUT', path: `/boards/${shared}`, body: { title: 'X', color: '000000' } }))).toBe(403);
+    expect(await status(send({ api: 'rest', method: 'DELETE', path: `/boards/${shared}` }))).toBe(403);
+    expect(server.board(shared)!.labels.map((l) => l.title)).toEqual(['Work']);
+    // Cards need only EDIT.
+    expect(await status(send({ api: 'rest', method: 'PUT', path: `${cardPath(shared, stack, card)}/assignLabel`, body: { labelId: label.id } }))).toBe(200);
+  });
+
   it('unknown ids answer 403 like Deck', async () => {
     const { send } = setup();
     expect(await status(send({ api: 'rest', method: 'GET', path: '/boards/999' }))).toBe(403);

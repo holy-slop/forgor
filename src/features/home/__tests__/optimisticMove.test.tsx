@@ -167,7 +167,7 @@ it('list and board settings write only what changed against what the sheet opene
     for (let i = 0; i < 5; i++) await act(async () => { gates.forEach(g => g.resolve()); await tick(); });
     expect(await saved).toBe(true);
     expect(setIcon).not.toHaveBeenCalled();
-    const board = { id: 4, title: 'Plan', color: '0082c9', labels: [], archived: false };
+    const board = { id: 4, title: 'Plan', color: '0082c9', labels: [], archived: false, canManage: true };
     const opened = { name: 'Plan', color: '#0082C9', icon: '' };
     await act(async () => { await box.view.save({ kind: 'Board', item: board }, { ...opened, color: '#0082c9ff', listUrls: [], initial: opened }); });
     expect(updateBoard).not.toHaveBeenCalled();

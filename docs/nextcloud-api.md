@@ -130,7 +130,9 @@ Fields and limits **[src: BoardServiceValidator, BoardService]**:
 
 ### A.2 Board labels
 
-**How Forgor uses this** — Keep board label definitions separate from card assignments.
+**How Forgor uses this** — Keep board label definitions separate from card assignments. Renaming or deleting a tag
+everywhere skips boards whose `permissions.PERMISSION_MANAGE` is `false` (shared without MANAGE):
+Deck would refuse every attempt. A board without that flag counts as manageable.
 
 Labels belong to a board (`board.labels[]` has `{id,title,color,boardId,cardId:null,lastModified,ETag}`
 **[live]**).

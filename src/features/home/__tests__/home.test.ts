@@ -101,9 +101,9 @@ test('pending rows carry the account order their list orders give, so groups are
 
 test('myTags merges task tags and deck labels once, deck spelling first', () => {
   const boards = [
-    { id: 1, title: 'B', color: '', archived: false, labels: [
+    { id: 1, title: 'B', color: '', archived: false, canManage: true, labels: [
       { id: 1, title: 'work', color: '00FF00' }, { id: 2, title: 'Zed', color: '0000FF' }] },
-    { id: 2, title: 'C', color: '', archived: false, labels: [{ id: 3, title: 'WORK', color: 'FF0000' }] },
+    { id: 2, title: 'C', color: '', archived: false, canManage: true, labels: [{ id: 3, title: 'WORK', color: 'FF0000' }] },
   ];
   const result = myTags([{ tag: 'Work', count: 3 }, { tag: 'Äpfel', count: 1 }], boards);
   expect(result.map(t => [t.key, t.tag, t.color])).toEqual([

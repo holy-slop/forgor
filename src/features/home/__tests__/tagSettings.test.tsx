@@ -44,7 +44,11 @@ jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));
 jest.mock('../../smart/SmartEditor', () => ({}));
 jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sheet' }));
 
-const boards = [{ id: 1, title: 'Board', color: '0082C9', labels: [{ id: 5, title: 'work', color: 'FF0000' }] }] as any;
+// Board can be managed; Shared (without MANAGE) is skipped, like the read-only list R.
+const boards = [
+  { id: 1, title: 'Board', color: '0082C9', canManage: true, labels: [{ id: 5, title: 'work', color: 'FF0000' }] },
+  { id: 2, title: 'Shared', color: '0082C9', canManage: false, labels: [{ id: 6, title: 'Work', color: 'FF0000' }] },
+] as any;
 
 async function open() {
   const root = createRoot();
@@ -95,7 +99,7 @@ test('rename: Done with a new name asks, then renames everywhere and reloads ope
   await act(async () => get('tag-name').onTextChange('Office'));
   await act(async () => get('tag-rename').onPress());
   expect(alert()).toMatchObject({
-    isPresented: true, title: 'Rename ‘work’ to ‘Office’ on 2 reminders and 1 boards? 1 read-only lists are skipped.',
+    isPresented: true, title: 'Rename ‘work’ to ‘Office’ on 2 reminders and 1 boards? 2 read-only lists or boards are skipped.',
   });
   expect(mockEdit).not.toHaveBeenCalled();
   await act(async () => get('tag-confirm').onPress());
@@ -124,7 +128,7 @@ test('rename cleans the new name like the tag field and the confirmation names i
   await act(async () => get('tag-name').onTextChange('  #Day  Job, '));
   await act(async () => get('tag-rename').onPress());
   expect(alert()).toMatchObject({
-    isPresented: true, title: 'Rename ‘work’ to ‘Day-Job’ on 2 reminders and 1 boards? 1 read-only lists are skipped.',
+    isPresented: true, title: 'Rename ‘work’ to ‘Day-Job’ on 2 reminders and 1 boards? 2 read-only lists or boards are skipped.',
   });
   await act(async () => get('tag-confirm').onPress());
   expect(mockEdit).toHaveBeenCalledWith('work', 'Day-Job', boards);
@@ -157,7 +161,7 @@ test('a case-only rename still renames', async () => {
   const { root, get, alert } = await open();
   await act(async () => get('tag-name').onTextChange('Work'));
   await act(async () => get('tag-rename').onPress());
-  expect(alert().title).toBe('Rename ‘work’ to ‘Work’ on 2 reminders and 1 boards? 1 read-only lists are skipped.');
+  expect(alert().title).toBe('Rename ‘work’ to ‘Work’ on 2 reminders and 1 boards? 2 read-only lists or boards are skipped.');
   expect(root.container.queryAll(i => typeof i.props.children === 'string' && i.props.children.includes('merged'))).toHaveLength(0);
   await act(async () => get('tag-confirm').onPress());
   expect(mockEdit).toHaveBeenCalledWith('work', 'Work', boards);
@@ -168,7 +172,7 @@ test('a comma is dropped as in the tag field: one tag, not two', async () => {
   const { root, get, alert } = await open();
   await act(async () => get('tag-name').onTextChange('a, b'));
   await act(async () => get('tag-rename').onPress());
-  expect(alert().title).toBe('Rename ‘work’ to ‘a-b’ on 2 reminders and 1 boards? 1 read-only lists are skipped.');
+  expect(alert().title).toBe('Rename ‘work’ to ‘a-b’ on 2 reminders and 1 boards? 2 read-only lists or boards are skipped.');
   await act(async () => get('tag-confirm').onPress());
   expect(mockEdit).toHaveBeenCalledWith('work', 'a-b', boards);
   await act(async () => root.unmount());
@@ -177,7 +181,7 @@ test('a comma is dropped as in the tag field: one tag, not two', async () => {
 test('delete asks, deletes everywhere, and a partial failure shows the banner', async () => {
   const { root, get, alert } = await open();
   await act(async () => get('tag-delete').onPress());
-  expect(alert().title).toBe('Delete ‘work’ from 2 reminders and 1 boards? 1 read-only lists are skipped.');
+  expect(alert().title).toBe('Delete ‘work’ from 2 reminders and 1 boards? 2 read-only lists or boards are skipped.');
   await act(async () => get('tag-confirm-cancel').onPress());
   expect(mockEdit).not.toHaveBeenCalled();
   mockEdit.mockResolvedValueOnce('2 lists or boards couldn’t be updated. Pull to refresh to retry.');
@@ -211,7 +215,7 @@ test('R15: pull while the tag banner shows asks again with fresh counts, and con
   await act(async () => pull());
   expect(mockEdit).toHaveBeenCalledTimes(1);
   expect(retryAlert()).toMatchObject({
-    isPresented: true, title: 'Delete ‘work’ from 3 reminders and 1 boards? 1 read-only lists are skipped.',
+    isPresented: true, title: 'Delete ‘work’ from 3 reminders and 1 boards? 2 read-only lists or boards are skipped.',
   });
   await act(async () => get('tag-retry-confirm').onPress());
   expect(mockEdit).toHaveBeenCalledTimes(2);
@@ -244,7 +248,7 @@ test('R15: a failed rename asks again with the rename copy', async () => {
   await act(async () => get('tag-confirm').onPress());
   await act(async () => get('tag-edit-failure').onRetry());
   expect(root.container.queryAll(i => i.type === ('AlertHost' as any)
-    && i.props.title === 'Rename ‘work’ to ‘Office’ on 2 reminders and 1 boards? 1 read-only lists are skipped.')).toHaveLength(1);
+    && i.props.title === 'Rename ‘work’ to ‘Office’ on 2 reminders and 1 boards? 2 read-only lists or boards are skipped.')).toHaveLength(1);
   await act(async () => get('tag-retry-confirm').onPress());
   expect(mockEdit).toHaveBeenLastCalledWith('work', 'Office', boards);
   await act(async () => root.unmount());

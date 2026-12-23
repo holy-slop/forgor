@@ -4,14 +4,19 @@ import type { LocalMeta } from '../../data/local';
 import { runInSession } from '../../data/session';
 import { tagKey, tagRenameTarget } from '../../model';
 
-/** What renaming or deleting a tag touches: reminders in writable lists, boards, skipped lists. */
+/**
+ * What renaming or deleting a tag touches: reminders in writable lists, boards, and the lists and
+ * boards that are skipped.
+ */
 export interface TagScope {
   /** Reminders (open or completed) carrying the tag in lists that can be written. */
   tasks: number;
-  /** Boards with a label of that name. */
+  /** Boards with a label of that name whose labels can be changed (`canManage`). */
   boards: number;
   /** Read-only lists with reminders carrying the tag: they are left as they are. */
   readOnly: number;
+  /** Boards with a label of that name the user cannot manage (shared without MANAGE): left as they are. */
+  skippedBoards: number;
 }
 
 /** Matched like everywhere else: trimmed, lower case. */
@@ -26,7 +31,9 @@ export function tagScope(tag: string, { tasks, lists }: Pick<AccountSnapshot, 't
     if (readOnly.has(listUrl)) skipped.add(listUrl);
     else count++;
   }
-  return { tasks: count, boards: boards.filter(b => b.labels.some(l => tagKey(l.title) === key)).length, readOnly: skipped.size };
+  const tagged = boards.filter(b => b.labels.some(l => tagKey(l.title) === key));
+  const editable = tagged.filter(b => b.canManage).length;
+  return { tasks: count, boards: editable, readOnly: skipped.size, skippedBoards: tagged.length - editable };
 }
 
 /** The confirmation's copy (spec 7). `to`: the rename's new name, as cleaned (`tagRenameTarget`). */
@@ -34,7 +41,8 @@ export function tagConfirmText(kind: 'rename' | 'delete', tag: string, scope: Ta
   const what = kind === 'rename'
     ? `Rename ‘${tag}’${to ? ` to ‘${to}’` : ''} on ${scope.tasks} reminders and ${scope.boards} boards?`
     : `Delete ‘${tag}’ from ${scope.tasks} reminders and ${scope.boards} boards?`;
-  return scope.readOnly ? `${what} ${scope.readOnly} read-only lists are skipped.` : what;
+  const skipped = scope.readOnly + scope.skippedBoards;
+  return skipped ? `${what} ${skipped} read-only lists or boards are skipped.` : what;
 }
 
 export const tagFailureText = (failed: number) =>

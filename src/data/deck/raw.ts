@@ -57,6 +57,8 @@ export interface RawBoard {
   archived?: boolean;
   deletedAt?: number;
   labels?: RawLabel[] | null;
+  /** The user's rights on the board; PHP sends an empty array (`[]`) when it has none to list. */
+  permissions?: Partial<Record<'PERMISSION_READ' | 'PERMISSION_EDIT' | 'PERMISSION_MANAGE' | 'PERMISSION_SHARE', boolean>> | unknown[];
 }
 
 export interface RawComment {
@@ -155,7 +157,18 @@ export function mapBoard(raw: RawBoard, fallbackLabels: DeckLabel[] = []): DeckB
     color: raw.color ?? '',
     archived: !!raw.archived,
     labels: Array.isArray(raw.labels) ? raw.labels.map(mapLabel) : fallbackLabels,
+    canManage: canManage(raw.permissions),
   };
+}
+
+/**
+ * PERMISSION_MANAGE when the board lists it. Deck sends `permissions` on every board it lists
+ * (A.1, [live]); a board without the flag counts as manageable, so an unexpected shape keeps the
+ * old behaviour (the server still refuses, visibly) instead of silently skipping the board.
+ */
+function canManage(permissions: RawBoard['permissions']): boolean {
+  if (!permissions || Array.isArray(permissions) || typeof permissions.PERMISSION_MANAGE !== 'boolean') return true;
+  return permissions.PERMISSION_MANAGE;
 }
 
 /** `ownUid`: the signed-in user's id, when known, to mark the comments they may edit. */

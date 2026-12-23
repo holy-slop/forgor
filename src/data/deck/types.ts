@@ -10,6 +10,11 @@ export interface DeckBoard {
   color: string;
   archived: boolean;
   labels: DeckLabel[];
+  /**
+   * PERMISSION_MANAGE: labels, columns and the board itself can be changed (a board shared with
+   * edit rights only cannot). True when the server does not say.
+   */
+  canManage: boolean;
 }
 
 export interface DeckStack {

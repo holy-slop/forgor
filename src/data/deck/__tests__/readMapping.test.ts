@@ -10,7 +10,7 @@ it('keeps active Deck results and maps card metadata', async () => {
     .mockResolvedValueOnce(Response.json([{ id: 1, title: 'Board', labels }, { id: 2, archived: true }]))
     .mockResolvedValueOnce(Response.json([{ id: 3, title: 'Stack', cards: [card, { ...card, archived: true }] }]));
   try {
-    expect(await createDeckClient(account).listBoards()).toEqual([{ id: 1, title: 'Board', color: '', archived: false, labels }]);
+    expect(await createDeckClient(account).listBoards()).toEqual([{ id: 1, title: 'Board', color: '', archived: false, labels, canManage: true }]);
     const stacks = await createDeckClient(account).listStacks(1);
     expect(stacks[0].cards).toEqual([{
       id: 4, title: 'Card', stackId: 3, ownerUid: 'user', etag: 'v1', commentsCount: 2,
