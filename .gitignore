@@ -46,3 +46,6 @@ yarn-error.*
 
 # Expo Simulators session tokens (never commit or upload)
 .env.eas-simulator
+
+# Happier client uploads (session media)
+/.happier/uploads/

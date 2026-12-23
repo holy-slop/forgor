@@ -24,6 +24,25 @@ npx expo start --go
 
 Add `--tunnel` (and a fixed `--port` if you like) when the phone is not on the same network; see the Fast Refresh note in [AGENTS.md](AGENTS.md#expoui-quirks).
 
+On the owner's machine the tunnel server runs as a systemd user unit, `~/.config/systemd/user/forgor-expo.service` (not enabled at boot):
+
+```ini
+[Unit]
+Description=Forgor Expo dev server (Expo Go, tunnel)
+
+[Service]
+WorkingDirectory=/home/user/work/forgor
+Environment=CI=0
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/npx expo start --go --tunnel --port 8199
+Restart=no
+
+[Install]
+WantedBy=default.target
+```
+
+Start it with `systemctl --user start forgor-expo`, stop it with `systemctl --user stop forgor-expo`, and read the tunnel address and bundler output with `journalctl --user -u forgor-expo -f`. Every start gives a new `*.on.expo.app` host: open it as `exps://<host>` in Expo Go. Run it from the main checkout (which has its own `node_modules`), and restart it after dependency changes. Agents use this unit instead of a long-running background shell.
+
 For rich text, run Metro from a checkout with its own installed `node_modules`. A worktree symlink to dependencies outside the project can pass tests while Expo DOM components fail to load in development. Use the checkout containing the dependencies and the revision you want to test.
 
 Open the QR code on an iPhone with a compatible Expo Go on the same network.
