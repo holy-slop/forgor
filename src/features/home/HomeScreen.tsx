@@ -12,6 +12,7 @@ import { SmartEditor } from '../smart/SmartEditor';
 import { SearchResults, useResultDelete } from '../smart/Results';
 import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
 import { useCallback, useMemo, useState } from 'react';
+import { errorText } from '../../data/errorText';
 import { PlatformColor, useWindowDimensions } from 'react-native';
 
 import type { DeckBoard, DeckBoardController } from '../../data/deck';
@@ -21,6 +22,8 @@ import { EmptyState, ErrorBanner, LoadingState, OfflineBanner } from '../../ui/c
 import { rowChrome, rowHitShape, secondaryText } from '../../ui/theme';
 import { ConfirmDelete, HomeEditor } from './Editor';
 import { KeptSheet, type KeptTarget } from './KeptSheet';
+import { editTagEverywhere, tagFailureText, tagScope } from './tagEdit';
+import { TagSettings } from './TagSettings';
 import { myTags } from './home';
 import { useHome, type Editor, type HomeServices } from './useHome';
 
@@ -132,12 +135,14 @@ function Row({ title, icon, color, count, id, action, indent, expanded, edit: op
   );
 }
 
-export function HomeScreen({ services, boards, setBoards, boardController, navigate, active, signOutLabel, onSignOut }: {
+export function HomeScreen({ services, boards, setBoards, boardController, onTagEdited, navigate, active, signOutLabel, onSignOut }: {
   services: HomeServices;
   boards: DeckBoard[];
   setBoards: (boards: DeckBoard[]) => void;
   /** The board's controller, for its full Board Settings from the gear (else only name and colour). */
   boardController?: (board: DeckBoard) => DeckBoardController;
+  /** A tag was renamed or deleted everywhere: open boards load their labels and cards again. */
+  onTagEdited?: () => void;
   navigate: (value: string) => void;
   active: boolean;
   signOutLabel: string;
@@ -160,10 +165,27 @@ export function HomeScreen({ services, boards, setBoards, boardController, navig
   const [details, setDetails] = useState<DetailsTarget | null>(null);
   const [kept, setKept] = useState<KeptTarget>();
   const closeKept = useCallback(() => setKept(undefined), []);
+  const [tagSettings, setTagSettings] = useState<{ tag: string; color: string }>();
+  // The last tag rename or deletion that did not reach every list and board: a refresh repeats it.
+  const [tagEdit, setTagEdit] = useState<{ from: string; to: string | null; message: string }>();
   const message = error || snapshot.error || snapshot.dueItemsError || Object.values(snapshot.listErrors)[0];
+  async function editTag(from: string, to: string | null) {
+    setTagSettings(undefined);
+    setTagEdit(undefined);
+    let failure = '';
+    try {
+      const failed = await editTagEverywhere(services, boards, from, to);
+      if (failed) failure = tagFailureText(failed);
+    } catch (e) {
+      failure = errorText(e);
+    }
+    onTagEdited?.();
+    setTagEdit(failure ? { from, to, message: failure } : undefined);
+    await refresh();
+  }
   const retry = () => {
     setDismissed('');
-    return refresh();
+    return tagEdit ? editTag(tagEdit.from, tagEdit.to) : refresh();
   };
   function open(target: Editor) {
     setError('');
@@ -201,8 +223,8 @@ export function HomeScreen({ services, boards, setBoards, boardController, navig
       {/* Exactly one view beside Toolbar.Content: @expo/ui's ToolbarView adds every item to each
           such view, so a second one (KeptSheet's BottomSheet) showed "Edit Edit" and "+ +". */}
       <ZStack>
-        <BottomSheet isPresented={!!editor || creating || !!boardSettings} onIsPresentedChange={shown => {
-          if (!shown) { setEditor(undefined); setCreating(false); setBoardSettings(undefined); }
+        <BottomSheet isPresented={!!editor || creating || !!boardSettings || !!tagSettings} onIsPresentedChange={shown => {
+          if (!shown) { setEditor(undefined); setCreating(false); setBoardSettings(undefined); setTagSettings(undefined); }
         }}
           anchor={
             <ConfirmDelete kind={deletion?.kind ?? 'List'} visible={!!deletion}
@@ -233,6 +255,10 @@ export function HomeScreen({ services, boards, setBoards, boardController, navig
                   <ErrorBanner key={url} testID={'refused-list-' + i} message={refusal} onRetry={retry}
                     action={{ label: 'Open', accessibilityLabel: 'Open ' + name, onPress: () => navigate('tasks:' + url) }} />
                 ))}
+                {tagEdit ? (
+                  <ErrorBanner testID="tag-edit-failure" message={tagEdit.message} onRetry={retry}
+                    onDismiss={() => setTagEdit(undefined)} />
+                ) : null}
                 {snapshot.notice ? (
                   <ErrorBanner testID="move-notice" message={snapshot.notice} onRetry={retry}
                     onDismiss={() => services.store.clearNotice()} />
@@ -299,7 +325,10 @@ export function HomeScreen({ services, boards, setBoards, boardController, navig
                     {tags.map(({ key, tag, color }, i) => (
                       <Row {...rowLayout} key={key} id={'tag-' + i} title={tag} icon="tag.fill" color={color} glyphSize={18}
                         edit={editing} inactive={editing && blocked}
-                        action={() => { if (!editing) navigate('tag:' + tag); }} />
+                        action={() => {
+                          if (!editing) navigate('tag:' + tag);
+                          else setTagSettings({ tag, color });
+                        }} />
                     ))}
                   </Section>
                 ) : null}
@@ -314,6 +343,12 @@ export function HomeScreen({ services, boards, setBoards, boardController, navig
           {creating ? <SmartEditor services={services} close={() => setCreating(false)}
             saved={() => { setCreating(false); void refresh(); }} /> : boardSettings ? (
             <BoardSettings controller={boardSettings} onClose={() => setBoardSettings(undefined)} />
+          ) : tagSettings ? (
+            <TagSettings key={tagSettings.tag} tag={tagSettings.tag} color={tagSettings.color} disabled={blocked}
+              scope={tagScope(tagSettings.tag, snapshot, boards)}
+              others={tags.map(t => t.tag).filter(t => t !== tagSettings.tag)}
+              onRename={to => void editTag(tagSettings.tag, to)} onDelete={() => void editTag(tagSettings.tag, null)}
+              onClose={() => setTagSettings(undefined)} />
           ) : editor ? (
             <HomeEditor editor={editor} lists={calendars} blocked={blocked}
               retryCleanup={!busy && editor.kind === 'List' && !!pendingUrl && editor.item?.url === pendingUrl} error={error}

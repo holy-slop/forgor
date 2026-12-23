@@ -1,5 +1,5 @@
 import { runInSession, type WriteSession } from './session';
-import { compareSiblings, descendantsOf, flattenVisible, type Action, type ListTask, type Task, type TaskMap } from '../model';
+import { compareSiblings, descendantsOf, flattenVisible, retagTasks, type Action, type ListTask, type Task, type TaskMap } from '../model';
 import { compareLists } from './listOrder';
 import type { ListCollections, TaskListInfo, TodoObject, TodoStore } from './caldav';
 import type { DueItem, DueItemsSource } from './dueItems';
@@ -315,6 +315,38 @@ export class AccountStore {
    */
   async flush({ retry = false }: { retry?: boolean } = {}): Promise<void> {
     await Promise.all([...this.entries.values()].map((e) => (retry ? e.controller.retry() : e.controller.flush())));
+  }
+
+  /**
+   * Renames a tag (`to`) or removes it (`to === null`) on every task of every browseable list,
+   * matched by trimmed lower-case key (`retagTasks`). Only tasks carrying the tag are written, each
+   * with only its CATEGORIES changed. Read-only lists carrying it are not touched and are counted in
+   * `skippedReadOnly`. A list whose edit is refused or whose writes did not all go through is in
+   * `failedLists` (its URL; the edit stays queued there, like any failed write); the other lists
+   * are still written. `changed` counts the tasks edited.
+   */
+  async editTag(from: string, to: string | null): Promise<{ changed: number; skippedReadOnly: number; failedLists: string[] }> {
+    let changed = 0;
+    let skippedReadOnly = 0;
+    const writes: Promise<string | undefined>[] = [];
+    for (const { url, readOnly } of this.infos) {
+      const controller = this.entries.get(url)?.controller;
+      if (!controller) continue;
+      const { tasks, changed: uids } = retagTasks(controller.getSnapshot().ui.tasks, from, to);
+      if (!uids.length) continue;
+      if (readOnly || controller.getSnapshot().readOnly) {
+        skippedReadOnly++;
+        continue;
+      }
+      if (!this.dispatch(url, { type: 'setTasks', tasks })) {
+        writes.push(Promise.resolve(url));
+        continue;
+      }
+      changed += uids.length;
+      writes.push(controller.flush().then(() => (uids.some((uid) => controller.hasPendingWrite(uid)) ? url : undefined)));
+    }
+    const failedLists = (await Promise.all(writes)).filter((url): url is string => url !== undefined);
+    return { changed, skippedReadOnly, failedLists };
   }
 
   /** Refresh as the list screen does it: send pending (and refused) writes first, then read every list. */

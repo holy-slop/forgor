@@ -90,3 +90,19 @@ it('noteLabelsUsed keeps its own list of the 10 most recent labels; titles diffe
   expect(await local.getRecentTags()).toEqual(['tag']);
   expect(JSON.parse((await kv.get('recentLabels'))!).version).toBe(1);
 });
+
+it('renameRecentTag renames or drops a tag in the recent tags and labels (spec 7)', async () => {
+  const kv = new MemoryKeyValueStore();
+  const local = new LocalMeta(kv);
+  await local.noteTagsUsed(['home', 'Job', 'work']);
+  await local.noteLabelsUsed(['Bug', 'WORK', 'work', 'Docs']);
+  await local.renameRecentTag('Work', 'Office');
+  expect(await local.getRecentTags()).toEqual(['Office', 'Job', 'home']);
+  expect(await local.getRecentLabels()).toEqual(['Docs', 'Office', 'Bug']);
+  // A rename onto a recent tag keeps one copy: the more recent one, with its spelling (a merge).
+  await local.renameRecentTag('home', 'JOB');
+  expect(await local.getRecentTags()).toEqual(['Office', 'Job']);
+  await local.renameRecentTag(' office ', null);
+  expect(await local.getRecentTags()).toEqual(['Job']);
+  expect(await local.getRecentLabels()).toEqual(['Docs', 'Bug']);
+});

@@ -30,7 +30,7 @@ jest.mock('../useHome', () => ({
     loaded: true, rows: mockRows, save: mockSave,
     home: { rows: mockRows,
       counts: {}, smart: [{ id: 's', name: 'LongCustomSmartListName', count: 3 }], tags: [] },
-    snapshot: { listErrors: {}, blockedLists: [], refusedLists: [] }, setError: jest.fn(), calendars: [{ url: 'a', displayName: 'Work' }],
+    snapshot: { listErrors: {}, blockedLists: [], refusedLists: [], lists: [], tasks: [] }, setError: jest.fn(), calendars: [{ url: 'a', displayName: 'Work' }],
   }),
 }));
 jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));
@@ -102,6 +102,7 @@ test('one full-width Home button navigates or edits according to mode', async ()
   expect(get('settings-tag-0')).toBeDefined();
   await act(async () => get('tag-0').onPress());
   expect(navigate).toHaveBeenCalledTimes(2);
+  expect(get('tag-name').text).toBe('Plans'); // in edit mode the row opens Tag Settings
   await act(async () => root.unmount());
 });
 

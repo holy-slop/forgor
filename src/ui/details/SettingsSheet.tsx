@@ -56,7 +56,7 @@ const DEFAULT_IDS: SettingsTestIDs = {
  * columns and tags all use it. Put it in a `BottomSheet`.
  */
 export function SettingsSheet({
-  title, name, color, icon, badge, placeholder, autoFocus = false, swatches = LIST_SWATCHES, saveDisabled = false,
+  title, name, color, icon, badge, badgeColor, placeholder, autoFocus = false, swatches = LIST_SWATCHES, saveDisabled = false,
   note, error, disabled: blocked = false, editMode = false, tint, footer, testIDs, onChange, onSave, onCancel, children,
 }: {
   title: string;
@@ -64,6 +64,8 @@ export function SettingsSheet({
   color?: string;
   icon?: string;
   badge?: string;
+  /** The badge's and name's colour when the sheet has no colour of its own (a tag's colour). */
+  badgeColor?: string;
   /** The name field's placeholder, also its spoken label. */
   placeholder: string;
   autoFocus?: boolean;
@@ -96,7 +98,7 @@ export function SettingsSheet({
     setDraft(next);
     onChange?.(next);
   };
-  const accent = draft.color || DEFAULT_LIST_COLOR;
+  const accent = draft.color || badgeColor || DEFAULT_LIST_COLOR;
   const preview = icon !== undefined ? draft.icon : badge;
   const off = !draft.name.trim() || blocked || saveDisabled;
   return (

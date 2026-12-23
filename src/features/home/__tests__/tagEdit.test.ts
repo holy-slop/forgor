@@ -1,0 +1,65 @@
+import { createTodoIcs, parseTodo, type Task } from '../../../model';
+import { AccountStore } from '../../../data/accountStore';
+import { MemoryDeckServer, MemoryDeckStore } from '../../../data/deck';
+import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
+import { MemoryTodoStore } from '../../../data/memoryStore';
+import { editTagEverywhere, tagConfirmText, tagFailureText, tagScope } from '../tagEdit';
+
+const A = 'memory://t/a/';
+const RO = 'memory://t/ro/';
+const task = (uid: string, tags: string[], extra: Partial<Task> = {}): Task =>
+  ({ uid, title: uid, tags, completed: false, sortOrder: 1024, ...extra });
+
+async function setup() {
+  const todos = new MemoryTodoStore(A, [RO]);
+  todos.seed('one', createTodoIcs(task('one', ['Work'])));
+  todos.seed('two', createTodoIcs(task('two', ['work', 'home'], { completed: true })));
+  todos.seed('three', createTodoIcs(task('three', ['home'])));
+  todos.seed('ro', createTodoIcs(task('ro', ['WORK'])), RO);
+  const lists = { listTaskLists: async () => [
+    { url: A, displayName: 'A', readOnly: false }, { url: RO, displayName: 'Shared', readOnly: true },
+  ] };
+  const local = new MemoryKeyValueStore();
+  const store = new AccountStore({ local, todos, lists });
+  await store.refresh();
+  const server = new MemoryDeckServer();
+  const board = server.addBoard({ title: 'Board', color: '0082C9', labels: [{ title: 'work', color: 'FF0000' }] });
+  server.addBoard({ title: 'Other', color: '0082C9', labels: [{ title: 'Bug', color: 'FF0000' }] });
+  const deck = new MemoryDeckStore(server);
+  const meta = new LocalMeta(local);
+  return { todos, store, server, board, deck, meta, boards: await deck.listBoards() };
+}
+
+test('the scope counts writable reminders (completed too), boards and skipped read-only lists', async () => {
+  const { store, boards } = await setup();
+  expect(tagScope(' WORK ', store.getSnapshot(), boards)).toEqual({ tasks: 2, boards: 1, readOnly: 1 });
+  expect(tagScope('home', store.getSnapshot(), boards)).toEqual({ tasks: 2, boards: 0, readOnly: 0 });
+});
+
+test('the confirmation and failure copy', () => {
+  expect(tagConfirmText('rename', 'Work', { tasks: 3, boards: 2, readOnly: 0 }))
+    .toBe('Rename ‘Work’ on 3 reminders and 2 boards?');
+  expect(tagConfirmText('delete', 'Work', { tasks: 3, boards: 2, readOnly: 1 }))
+    .toBe('Delete ‘Work’ from 3 reminders and 2 boards? 1 read-only lists are skipped.');
+  expect(tagFailureText(2)).toBe('2 lists or boards couldn’t be updated. Pull to refresh to retry.');
+});
+
+test('editTagEverywhere renames in lists, on boards and in the recent tags', async () => {
+  const { todos, store, server, board, deck, meta, boards } = await setup();
+  await meta.noteTagsUsed(['work', 'home']);
+  await meta.noteLabelsUsed(['work']);
+  expect(await editTagEverywhere({ store, deck, meta }, boards, 'Work', 'Job')).toBe(0);
+  expect(parseTodo(todos.icsOf('one')!)!.task.tags).toEqual(['Job']);
+  expect(parseTodo(todos.icsOf('two')!)!.task.tags).toEqual(['Job', 'home']);
+  expect(parseTodo(todos.icsOf('ro', RO)!)!.task.tags).toEqual(['WORK']);
+  expect(server.board(board)!.labels.map(l => l.title)).toEqual(['Job']);
+  expect(await meta.getRecentTags()).toEqual(['home', 'Job']);
+  expect(await meta.getRecentLabels()).toEqual(['Job']);
+});
+
+test('editTagEverywhere counts the lists and boards that failed', async () => {
+  const { todos, store, server, deck, meta, boards } = await setup();
+  todos.failWhen = (call) => call === 'PUT one.ics' && new Error('boom');
+  server.failNext(500, { method: 'DELETE' });
+  expect(await editTagEverywhere({ store, deck, meta }, boards, 'work', null)).toBe(2);
+});

@@ -6,6 +6,7 @@ import { AuthError, HttpError } from '../errors';
 import { MemoryKeyValueStore, type SmartListDefinition } from '../local';
 import { MemoryTodoStore } from '../memoryStore';
 import type { TaskListController } from '../taskListController';
+import { changedNames } from '../../model/__tests__/icsDiff';
 
 const SEEDED = new Date('2026-12-15T11:00:00Z');
 const NOW = new Date('2026-12-15T12:00:00Z');
@@ -1298,5 +1299,70 @@ describe('AccountStore: typed titles at the membership transition (FX6 fix round
     await store.refresh();
     expect(store.task(B, 'mail')?.title).toBe('Mail');
     expect(store.getSnapshot().pending).toBe(0);
+  });
+});
+
+describe('AccountStore: renaming and deleting a tag everywhere (spec 7)', () => {
+  /** Tags in A (trip: travel), B and the read-only list, as the server has them. */
+  function tagged() {
+    const ctx = setup();
+    ctx.todos.seed('fly', createTodoIcs(task('fly', 'Fly', 8192, { tags: ['TRAVEL', 'work'] }), SEEDED), B);
+    ctx.todos.seed('ro-trip', createTodoIcs(task('ro-trip', 'Shared trip', 2048, { tags: [' Travel '] }), SEEDED), RO);
+    return ctx;
+  }
+  const tagsOn = (todos: MemoryTodoStore, uid: string, list = A) => parseTodo(todos.icsOf(uid, list)!)!.task.tags;
+
+  it('editTag rewrites matching tasks in writable lists only', async () => {
+    const { todos, store } = tagged();
+    await store.refresh();
+    const untouched = Object.fromEntries([...todos.objects].filter(([url]) => !/\/(trip|fly)\.ics$/.test(url)));
+    todos.calls.length = 0;
+    const result = await store.editTag('travel', 'Holiday');
+    expect(result).toEqual({ changed: 2, skippedReadOnly: 1, failedLists: [] });
+    expect(todos.calls.filter((c) => c.startsWith('PUT')).sort()).toEqual(['PUT fly.ics', 'PUT trip.ics']);
+    expect(tagsOn(todos, 'trip')).toEqual(['Holiday']);
+    expect(tagsOn(todos, 'fly', B)).toEqual(['Holiday', 'work']);
+    // Every other object, the read-only list's included, is byte for byte what it was.
+    for (const [url, obj] of Object.entries(untouched)) expect(todos.objects.get(url)).toEqual(obj);
+    expect(store.task(RO, 'ro-trip')?.tags).toEqual([' Travel ']);
+    expect(store.getSnapshot().pending).toBe(0);
+
+    // Delete: the tag goes from every writable task that has it.
+    const removed = await store.editTag('HOLIDAY', null);
+    expect(removed).toEqual({ changed: 2, skippedReadOnly: 0, failedLists: [] });
+    expect(tagsOn(todos, 'trip')).toEqual([]);
+    expect(tagsOn(todos, 'fly', B)).toEqual(['work']);
+  });
+
+  it('editTag preserves unknown properties and PRIORITY', async () => {
+    const { todos, store } = setup();
+    const raw = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other client//EN', 'BEGIN:VTODO', 'UID:odd', 'DTSTAMP:20261201T100000Z',
+      'SUMMARY:Odd one', 'PRIORITY:1', 'X-OTHER-CLIENT;FOO=bar:keep me', 'CATEGORIES:travel,home',
+      'X-APPLE-SORT-ORDER:4096', 'STATUS:NEEDS-ACTION', 'END:VTODO', 'END:VCALENDAR', '',
+    ].join('\r\n');
+    todos.seed('odd', raw);
+    await store.refresh();
+    const result = await store.editTag('Travel', 'Trips');
+    expect(result.changed).toBe(2); // trip and odd
+    const after = todos.icsOf('odd')!;
+    expect(changedNames(raw, after)).toEqual(['CATEGORIES', 'DTSTAMP', 'LAST-MODIFIED']);
+    expect(after).toContain('PRIORITY:1');
+    expect(after).toContain('X-OTHER-CLIENT;FOO=bar:keep me');
+    expect(tagsOn(todos, 'odd')).toEqual(['Trips', 'home']);
+  });
+
+  it('editTag reports a failed list and continues', async () => {
+    const { todos, store } = tagged();
+    await store.refresh();
+    todos.failWhen = (call) => call === 'PUT fly.ics' && new HttpError('Saving the task failed (HTTP 500)', 500);
+    const result = await store.editTag('travel', 'Holiday');
+    expect(result).toEqual({ changed: 2, skippedReadOnly: 1, failedLists: [B] });
+    expect(tagsOn(todos, 'trip')).toEqual(['Holiday']); // the other list was still written
+    expect(tagsOn(todos, 'fly', B)).toEqual(['TRAVEL', 'work']);
+    expect(store.task(B, 'fly')?.tags).toEqual(['Holiday', 'work']); // kept locally, pending a retry
+    todos.failWhen = undefined;
+    await store.flush();
+    expect(tagsOn(todos, 'fly', B)).toEqual(['Holiday', 'work']);
   });
 });

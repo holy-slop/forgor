@@ -109,6 +109,26 @@ export class LocalMeta {
     return recent;
   }
 
+  /**
+   * After a tag was renamed (`to`) or deleted (`to === null`) everywhere: the recent tags and the
+   * recent labels name it under its new name, in its place, or no longer. Matched by trimmed
+   * lower-case key; a name that ends up twice is kept once, where it is most recent.
+   */
+  async renameRecentTag(from: string, to: string | null) {
+    const key = tagKey(from);
+    if (!key) return;
+    const rename = (recent: string[], same: (a: string, b: string) => boolean) => {
+      const out: string[] = [];
+      for (const t of recent) {
+        const next = tagKey(t) === key ? to : t;
+        if (next !== null && !out.some(o => same(o, next))) out.push(next);
+      }
+      return out;
+    };
+    await this.write(RECENT_TAGS, rename(await this.getRecentTags(), (a, b) => tagKey(a) === tagKey(b)));
+    await this.write(RECENT_LABELS, rename(await this.getRecentLabels(), (a, b) => a === b));
+  }
+
   getIcon(url: string) { return this.read<string | null>(`icon:${url}`, null); }
   setIcon(url: string, icon: string | null) {
     return icon === null ? this.store.remove(`icon:${url}`) : this.write(`icon:${url}`, icon);

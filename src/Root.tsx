@@ -251,6 +251,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     <ZStack>
       <NavigationStack path={path} onPathChange={setPath}>
         <HomeScreen services={services} boards={boards} setBoards={setBoards} boardController={boardController}
+          onTagEdited={() => { for (const c of controllers.values()) c.refresh().catch(() => {}); }}
           navigate={navigate} active={!path.length} signOutLabel={signOutLabel} onSignOut={onSignOut} />
         {path.map((value) => (
           <NavigationDestination key={value} value={value}>
