@@ -51,7 +51,6 @@ export function filterFrom(f: Filters): SmartListFilter {
   };
 }
 
-
 /**
  * The tag view's cards: every unarchived card that carries a label named `tag`, on each loaded
  * board, in board and column order.
