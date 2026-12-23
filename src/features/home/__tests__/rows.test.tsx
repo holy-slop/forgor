@@ -18,6 +18,7 @@ jest.mock('@expo/ui/swift-ui', () => {
       return <Host views={views.length}>{children}</Host>;
     }, { Content: 'Content' }),
     Alert: Object.assign(wrapper, { Trigger: 'Trigger', Message: 'Message', Actions: 'Actions' }),
+    ConfirmationDialog: Object.assign(wrapper, { Trigger: 'Trigger', Message: 'Message', Actions: 'Actions' }),
     SwipeActions: Object.assign(wrapper, { Actions: 'Actions' }),
     List: Object.assign(wrapper, { ForEach: ({ data, children }: any) => children({ item: data[0], index: 0 }) }),
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
@@ -42,8 +43,8 @@ test('one full-width Home button navigates or edits according to mode', async ()
     navigate={navigate} active signOutLabel="Leave" onSignOut={jest.fn()} />));
   for (const kind of ['list', 'board', 'group']) {
     await act(async () => get('new-' + kind).onPress());
-    expect(get('editor-name').autoFocus).toBe(true);
-    await act(async () => get('editor-cancel').onPress());
+    expect(get('settings-name').autoFocus).toBe(true);
+    await act(async () => get('settings-cancel').onPress());
   }
   expect(['list-0', 'deck-1', 'tile-today'].map((id) => get(id).children.props.modifiers.at(-1))).toMatchInlineSnapshot(`
 [
@@ -66,7 +67,7 @@ test('one full-width Home button navigates or edits according to mode', async ()
 `);
   await act(async () => get('new-group').onPress());
   expect(get('include-0').children.props.modifiers).toEqual([contentShape(shapes.rectangle())]);
-  await act(async () => get('editor-cancel').onPress());
+  await act(async () => get('settings-cancel').onPress());
   const row = () => get('list-0');
   expect(row().modifiers).toContainEqual(contentShape(shapes.rectangle()));
   await act(async () => row().onPress());
@@ -81,9 +82,9 @@ test('one full-width Home button navigates or edits according to mode', async ()
   expect(row().modifiers).toContainEqual(accessibilityLabel('Work'));
   expect(row().modifiers).toContainEqual(accessibilityHint('Edit Work'));
   await act(async () => row().onPress());
-  expect(get('editor-name').autoFocus).toBe(false);
-  expect(get('editor-name').text).toBe('Work');
-  expect(get('editor-delete').children.props.modifiers).toMatchInlineSnapshot(`
+  expect(get('settings-name').autoFocus).toBe(false);
+  expect(get('settings-name').text).toBe('Work');
+  expect(get('settings-delete').children.props.modifiers).toMatchInlineSnapshot(`
 [
   {
     "$type": "frame",
@@ -112,7 +113,7 @@ test('new Smart List focuses the name, labels days and toggles full-width tag an
   await act(async () => root.render(<HomeScreen services={services as any} boards={[]} setBoards={jest.fn()}
     navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} />));
   await act(async () => get('new-smart').onPress());
-  expect(get('editor-name').autoFocus).toBe(true);
+  expect(get('settings-name').autoFocus).toBe(true);
   await act(async () => get('Date-next').onPress());
   expect(get('filter-days').modifiers).toContainEqual(accessibilityLabel('Number of days including today'));
   for (const [kind, label] of [['tags', '#produce'], ['listUrls', 'Work']]) {
@@ -200,7 +201,53 @@ test('edit mode rows show a gear and no count', async () => {
   expect(all('settings-list-0')).toHaveLength(1);
   expect(get('settings-list-0').children.props.systemName).toBe('gearshape');
   await act(async () => get('settings-list-0').onPress());
-  expect(get('editor-name').text).toBe('Work');
+  expect(get('settings-name').text).toBe('Work');
+  await act(async () => root.unmount());
+});
+
+test('Home gear opens list settings', async () => {
+  const { root, all, get, render } = renderHome();
+  await render();
+  await act(async () => get('home-edit-start').onPress());
+  // The gear is its own control beside the row's button: not inside it, so its label and id stay its own.
+  expect(all('list-0')[0].queryAll(i => i.props.testID === 'settings-list-0')).toHaveLength(0);
+  expect(get('settings-list-0').modifiers).toContainEqual(accessibilityLabel('Work Settings'));
+  await act(async () => get('settings-list-0').onPress());
+  // Reminders' list info: Cancel, a bold title and Done over the name, colours and icons.
+  expect(root.container.queryAll(i => i.props.children === 'List Settings')).toHaveLength(1);
+  expect(get('settings-name').text).toBe('Work');
+  expect(get('settings-cancel').label).toBe('Cancel');
+  expect(get('settings-save').label).toBe('Done');
+  expect(all('settings-color')).toHaveLength(1);
+  expect(all('icon-list.bullet')).toHaveLength(1);
+  expect(get('settings-delete').role).toBe('destructive');
+  await act(async () => get('settings-cancel').onPress());
+  expect(all('settings-name')).toHaveLength(0);
+  // The row keeps its own action: in edit mode it opens the same settings.
+  await act(async () => get('list-0').onPress());
+  expect(get('settings-name').text).toBe('Work');
+  await act(async () => root.unmount());
+});
+
+test('Home board gear opens the full Board Settings', async () => {
+  const board = { id: 1, title: 'Board', color: '00FF00', labels: [] };
+  const snapshot = { board, stacks: [{ id: 7, title: 'To do', order: 0, cards: [] }], loadedOnce: false, loading: false, pending: 0 };
+  const controller = { subscribe: () => () => {}, getSnapshot: () => snapshot, refresh: jest.fn(async () => {}) };
+  const root = createRoot();
+  const all = (id: string) => root.container.queryAll(i => i.props.testID === id);
+  const get = (id: string) => all(id)[0].props;
+  await act(async () => root.render(<HomeScreen services={{} as any} boards={[board as any]} setBoards={jest.fn()}
+    boardController={() => controller as any} navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} />));
+  await act(async () => get('home-edit-start').onPress());
+  await act(async () => get('settings-deck-1').onPress());
+  expect(root.container.queryAll(i => i.props.children === 'Board Settings')).toHaveLength(1);
+  expect(get('settings-name').text).toBe('Board');
+  expect(all('column-rename-7')).toHaveLength(1);
+  expect(all('add-column')).toHaveLength(1);
+  // A board not opened yet loads its columns first.
+  expect(controller.refresh).toHaveBeenCalledTimes(1);
+  await act(async () => get('settings-cancel').onPress());
+  expect(all('settings-name')).toHaveLength(0);
   await act(async () => root.unmount());
 });
 

@@ -14,7 +14,8 @@ import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetai
 import { useCallback, useMemo, useState } from 'react';
 import { PlatformColor, useWindowDimensions } from 'react-native';
 
-import type { DeckBoard } from '../../data/deck';
+import type { DeckBoard, DeckBoardController } from '../../data/deck';
+import { BoardSettings } from '../deck/BoardSettings';
 import { Badge } from '../../ui/components/Badge';
 import { EmptyState, ErrorBanner, LoadingState, OfflineBanner } from '../../ui/components/States';
 import { rowChrome, rowHitShape, secondaryText } from '../../ui/theme';
@@ -85,17 +86,20 @@ function Heading({ children }: { children: string }) {
   return <Text modifiers={[font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle('primary')]}>{children}</Text>;
 }
 
-function Row({ title, icon, color, count, id, action, indent, expanded, edit: opensEditor, editing, accessibilitySize, inactive, glyphSize }: {
+function Row({ title, icon, color, count, id, action, settings, indent, expanded, edit: opensEditor, editing, accessibilitySize, inactive, glyphSize }: {
   title: string; icon: string; color?: string; count?: number; id: string; action: () => void;
+  /** The gear's action in edit mode (default: the row's). */
+  settings?: () => void;
   indent?: boolean; expanded?: boolean; edit?: boolean; inactive?: boolean; glyphSize?: number;
   editing: boolean; accessibilitySize: boolean;
 }) {
   const constrainTitle = editing && accessibilitySize;
   const fixedIcon = editing && !accessibilitySize;
   const hint = expanded === undefined ? '' : expanded ? 'Collapse ' : 'Expand ';
-  return (
+  const row = (
     <Button testID={id} onPress={action} modifiers={[
-      ...rowChrome(0), buttonStyle('plain'), rowHitShape(), disabled(!!inactive), moveDisabled(!!inactive),
+      ...(opensEditor ? [frame({ maxWidth: Infinity, alignment: 'leading' })] : rowChrome(0)),
+      buttonStyle('plain'), rowHitShape(), disabled(!!inactive), ...(opensEditor ? [] : [moveDisabled(!!inactive)]),
       accessibilityElement('combine'), accessibilityLabel((opensEditor ? '' : hint) + title),
       ...(opensEditor ? [accessibilityHint('Edit ' + title)] : []),
       accessibilityValue(count === undefined || editing ? '' : String(count)),
@@ -110,25 +114,34 @@ function Row({ title, icon, color, count, id, action, indent, expanded, edit: op
         ] : []}>{title}</Text>
         {!constrainTitle ? <Spacer /> : null}
         {count !== undefined && !editing ? <Text modifiers={[secondaryText]}>{String(count)}</Text> : null}
-        {opensEditor ? (
-          <Button testID={'settings-' + id} onPress={action}
-            modifiers={[buttonStyle('plain'), disabled(!!inactive), accessibilityLabel(title + ' Settings')]}>
-            <Image systemName="gearshape" size={fixedIcon ? 18 : undefined}
-              modifiers={fixedIcon ? [secondaryText] : [secondaryText, font({ textStyle: 'body' })]} />
-          </Button>
-        ) : (
+        {!opensEditor ? (
           <Image systemName={expanded ? 'chevron.down' : 'chevron.right'} size={fixedIcon ? 13 : undefined}
             modifiers={fixedIcon ? [secondaryText] : [secondaryText, font({ textStyle: 'footnote' })]} />
-        )}
+        ) : null}
       </HStack>
     </Button>
   );
+  if (!opensEditor) return row;
+  // In edit mode the gear is its own control beside the row's button (Task 3 carry-forward): a
+  // control inside the row's button would share its accessibility element and testID.
+  return (
+    <HStack spacing={8} modifiers={[...rowChrome(0), moveDisabled(!!inactive)]}>
+      {row}
+      <Button testID={'settings-' + id} onPress={settings ?? action}
+        modifiers={[buttonStyle('plain'), disabled(!!inactive), accessibilityLabel(title + ' Settings')]}>
+        <Image systemName="gearshape" size={fixedIcon ? 18 : undefined}
+          modifiers={fixedIcon ? [secondaryText] : [secondaryText, font({ textStyle: 'body' })]} />
+      </Button>
+    </HStack>
+  );
 }
 
-export function HomeScreen({ services, boards, setBoards, navigate, active, signOutLabel, onSignOut }: {
+export function HomeScreen({ services, boards, setBoards, boardController, navigate, active, signOutLabel, onSignOut }: {
   services: HomeServices;
   boards: DeckBoard[];
   setBoards: (boards: DeckBoard[]) => void;
+  /** The board's controller, for its full Board Settings from the gear (else only name and colour). */
+  boardController?: (board: DeckBoard) => DeckBoardController;
   navigate: (value: string) => void;
   active: boolean;
   signOutLabel: string;
@@ -141,6 +154,7 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
   const rowLayout = { editing, accessibilitySize: fontScale >= 1.786 };
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [editor, setEditor] = useState<Editor>();
+  const [boardSettings, setBoardSettings] = useState<DeckBoardController>();
   const [deletion, setDeletion] = useState<Editor>();
   const [dismissed, setDismissed] = useState('');
   const search = useNativeState('');
@@ -191,7 +205,9 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
       {/* Exactly one view beside Toolbar.Content: @expo/ui's ToolbarView adds every item to each
           such view, so a second one (KeptSheet's BottomSheet) showed "Edit Edit" and "+ +". */}
       <ZStack>
-        <BottomSheet isPresented={!!editor || creating} onIsPresentedChange={shown => { if (!shown) { setEditor(undefined); setCreating(false); } }}
+        <BottomSheet isPresented={!!editor || creating || !!boardSettings} onIsPresentedChange={shown => {
+          if (!shown) { setEditor(undefined); setCreating(false); setBoardSettings(undefined); }
+        }}
           anchor={
             <ConfirmDelete kind={deletion?.kind ?? 'List'} visible={!!deletion}
               setVisible={shown => { if (!shown) setDeletion(undefined); }}
@@ -275,7 +291,11 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
                   {boards.map(b => (
                     <Row {...rowLayout} key={b.id} id={'deck-' + b.id} title={b.title} icon="rectangle.stack.fill" color={b.color ? '#' + b.color.replace(/^#/, '') : undefined}
                       edit={editing} inactive={editing && blocked}
-                      action={() => editing ? open({ kind: 'Board', item: b }) : navigate('deck:' + b.id)} />
+                      action={() => {
+                        if (!editing) navigate('deck:' + b.id);
+                        else if (boardController) setBoardSettings(boardController(b));
+                        else open({ kind: 'Board', item: b });
+                      }} />
                   ))}
                 </Section>
                 {tags.length ? (
@@ -296,7 +316,9 @@ export function HomeScreen({ services, boards, setBoards, navigate, active, sign
             </ConfirmDelete>
           }>
           {creating ? <SmartEditor services={services} close={() => setCreating(false)}
-            saved={() => { setCreating(false); void refresh(); }} /> : editor ? (
+            saved={() => { setCreating(false); void refresh(); }} /> : boardSettings ? (
+            <BoardSettings controller={boardSettings} onClose={() => setBoardSettings(undefined)} />
+          ) : editor ? (
             <HomeEditor editor={editor} lists={calendars} blocked={blocked}
               retryCleanup={!busy && editor.kind === 'List' && !!pendingUrl && editor.item?.url === pendingUrl} error={error}
               close={() => setEditor(undefined)} save={draft => void save(editor, draft).then(finish)}

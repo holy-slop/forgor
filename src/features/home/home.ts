@@ -1,5 +1,6 @@
 import type { AccountSnapshot } from '../../data/accountStore';
 import { type TaskListInfo } from '../../data/caldav';
+import { compareLists } from '../../data/listOrder';
 import type { ListGroup, SmartListDefinition } from '../../data/local';
 import type { DeckBoard } from '../../data/deck';
 import { evaluateSmartList, foldText, homeCounts, tagIndex, type TagCount } from '../../model';
@@ -76,13 +77,17 @@ export function applyMove<R extends { key: string }>(rows: R[], source: number, 
 }
 
 // Show a pending change before the server confirms it: the moved lists carry their new orders
-// and groups their new positions, so a following drag computes against the pending state.
+// and groups their new positions, so a following drag computes against the pending state. The
+// lists also get the account order those orders will give, which `placeGroups` places groups by.
 export function applyChange<R extends { key: string }>(rows: R[], change: NonNullable<ReturnType<typeof moveRows>>): R[] {
   const orders = new Map(change.orders.map(o => [o.url, o.order]));
   const groups = new Map(change.groups.map(g => [g.id, g]));
-  return (rows as unknown as Row[]).map(r => r.kind === 'group'
+  const next = (rows as unknown as Row[]).map(r => r.kind === 'group'
     ? { ...r, group: groups.get(r.group.id) ?? r.group }
-    : orders.has(r.list.url) ? { ...r, list: { ...r.list, order: orders.get(r.list.url) } } : r) as unknown as R[];
+    : orders.has(r.list.url) ? { ...r, list: { ...r.list, order: orders.get(r.list.url) } } : r);
+  const account = next.flatMap(r => r.kind === 'list' ? [r.list] : []).sort(compareLists);
+  return next.map(r => r.kind === 'list' && account.indexOf(r.list) !== r.accountIndex
+    ? { ...r, accountIndex: account.indexOf(r.list) } : r) as unknown as R[];
 }
 
 // Reuse sibling calendar slots when possible, renumber ties or absent orders.

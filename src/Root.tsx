@@ -250,7 +250,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     <TagColorContext.Provider value={deckLabels}>
     <ZStack>
       <NavigationStack path={path} onPathChange={setPath}>
-        <HomeScreen services={services} boards={boards} setBoards={setBoards}
+        <HomeScreen services={services} boards={boards} setBoards={setBoards} boardController={boardController}
           navigate={navigate} active={!path.length} signOutLabel={signOutLabel} onSignOut={onSignOut} />
         {path.map((value) => (
           <NavigationDestination key={value} value={value}>

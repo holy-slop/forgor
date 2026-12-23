@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deck: open the demo board, List/Columns, swipe to another column (Jump is icon-only), add a card, edit its title
 # in place, card details sheet via the row's (i): label and description (edited in place as Markdown), Done,
-# archive a second card from its details sheet, delete the card with a List-view swipe, back.
+# archive a second card from its details sheet, delete the card with a List-view swipe, Board Settings, back.
 source "$(dirname "$0")/../lib.sh"
 ensure_home
 step "Open the board"
@@ -109,6 +109,15 @@ ad wait 'role=group label="Delete card?"' 1500 > /dev/null 2>&1 || press 'label=
 alert_confirm "Delete card?"
 absent 'label="e2e card '"$RUN"' xy, To review, e2e note"'
 shot 6-card-deleted
+
+step "Board Settings: columns, tags, archive and delete on one page"
+# Board Settings is a button in the ••• menu (no submenu); Cancel closes it without a change.
+menu_item 'id="board-menu"' 'id="board-settings"'
+visible 'id="settings-name"'
+visible 'id="add-column"'
+shot 7-board-settings
+press 'id="settings-cancel"'
+absent 'id="settings-name"'
 
 step "Back"
 back

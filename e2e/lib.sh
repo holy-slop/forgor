@@ -49,7 +49,7 @@ ensure_home() {
     if [[ -n "${E2E_OPEN_URL:-}" ]]; then ad open "$APP_ID" --platform ios --no-snapshot
     else ad open "$APP_ID" --platform ios --relaunch --no-snapshot; fi
   fi
-  ad wait 'id="try-demo" || id="home-menu" || id="home-edit-done" || label="Lists" || id="details-discard" || id="details-cancel" || id="card-discard" || id="card-cancel" || id="editor-cancel" || label="Close"' 60000 > /dev/null || fail "app did not show login or Home"
+  ad wait 'id="try-demo" || id="home-menu" || id="home-edit-done" || label="Lists" || id="details-discard" || id="details-cancel" || id="card-discard" || id="card-cancel" || id="settings-cancel" || label="Close"' 60000 > /dev/null || fail "app did not show login or Home"
   if ad is visible 'id="try-demo"' > /dev/null 2>&1; then tap_until 'id="try-demo"' 'id="home-menu"'; fi
   for _ in 1 2 3 4 5 6; do
     ad press 'label="Dismiss"' > /dev/null 2>&1 || true # a dev-only LogBox error screen, if any
@@ -60,7 +60,7 @@ ensure_home() {
       return 0
     fi
     # a details sheet with unsaved changes asks before Cancel discards them ("Discard Changes")
-    ad press 'id="details-discard" || id="card-discard" || id="cancel-new-label" || id="details-cancel" || id="card-cancel" || id="editor-cancel" || label="Close"' > /dev/null 2>&1 \
+    ad press 'id="details-discard" || id="card-discard" || id="cancel-new-label" || id="details-cancel" || id="card-cancel" || id="settings-cancel" || label="Close"' > /dev/null 2>&1 \
       || ad press "$BACK_SELECTOR" > /dev/null 2>&1 || true
     sleep 1
   done
@@ -114,10 +114,10 @@ reveal() {
 # the info button of low rows (U3 finding), and keeps flows independent of earlier runs.
 new_list() {
   menu_item 'id="home-menu"' 'id="new-list" || label="New List"'
-  visible 'id="editor-name"'
-  press 'id="editor-name"'
+  visible 'id="settings-name"'
+  press 'id="settings-name"'
   ad type "$1"
-  press 'id="editor-save"'
+  press 'id="settings-save"'
   reveal "label=\"$1\""
 }
 # Home's Edit mode: Edit is the last item of the ••• menu; Done replaces the menu while editing.
@@ -127,9 +127,9 @@ delete_list() {
   home_edit
   reveal "role=text label=\"$1\""
   press "role=text label=\"$1\""
-  ad scroll down 0.6 --until 'id="editor-delete"' --max-passes 5 > /dev/null || fail "no Delete button in the editor"
+  ad scroll down 0.6 --until 'id="settings-delete"' --max-passes 5 > /dev/null || fail "no Delete button in the settings"
   for _ in 1 2 3; do
-    tap_leading 'id="editor-delete"' || true
+    tap_leading 'id="settings-delete"' || true
     ad wait 'role=group label="Delete List?"' 3000 > /dev/null 2>&1 && break
   done
   alert_confirm "Delete List?"

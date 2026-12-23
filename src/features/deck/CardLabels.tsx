@@ -1,19 +1,10 @@
-import {
-  BottomSheet, Button, ColorPicker, Form, HStack, Image, Section, Text, TextField, useNativeState, VStack,
-} from '@expo/ui/swift-ui';
-import {
-  accessibilityLabel, background, buttonStyle, font, foregroundStyle, frame, multilineTextAlignment, padding,
-  presentationDetents, shapes, textFieldStyle, textInputAutocapitalization, tint,
-} from '@expo/ui/swift-ui/modifiers';
-import { PlatformColor } from 'react-native';
+import { BottomSheet, Section } from '@expo/ui/swift-ui';
 import { useState, type ReactNode } from 'react';
 
 import type { DeckBoardController, DeckCard, DeckLabel } from '../../data/deck';
-import { Badge } from '../../ui/components/Badge';
-import { SheetHeader } from '../../ui/details/DetailsSheetFrame';
+import { SettingsSheet } from '../../ui/details/SettingsSheet';
 import { TagCombobox } from '../../ui/details/TagCombobox';
 import { TAG_SWATCHES } from '../../ui/tagColor';
-import { fieldFill, rowChrome, secondaryText } from '../../ui/theme';
 import { displayColor } from './board';
 import { labelColorOf, labelIdsOf, labelOptions, labelTitles } from './details';
 
@@ -74,9 +65,9 @@ export function NewLabelSheet({ name, controller, onCreated, onClose, alert }: {
   }
   return (
     <BottomSheet isPresented={name !== undefined} onIsPresentedChange={(open) => { if (!open) onClose(); }}>
-      <NewLabelForm key={shown.seq} initial={shown.name} controller={controller} onClose={onClose}
+      <LabelForm key={shown.seq} initial={shown.name} controller={controller} onClose={onClose}
         alert={name !== undefined ? alert : null}
-        onCreated={(id) => {
+        onDone={(id) => {
           onCreated(id);
           onClose();
         }} />
@@ -84,74 +75,40 @@ export function NewLabelSheet({ name, controller, onCreated, onClose, alert }: {
   );
 }
 
-function NewLabelForm({ initial, controller, onCreated, onClose, alert }: {
+/**
+ * The New Tag and Edit Tag page (a `SettingsSheet` with the tag swatches). Without `label` Done
+ * creates a tag named as typed; with it Done renames and recolours that tag. Either way the board
+ * changes at once and `onDone` gets the tag's id. A name another tag has keeps Done off.
+ */
+export function LabelForm({ initial, label, controller, onDone, onClose, alert }: {
   initial: string;
+  label?: DeckLabel;
   controller: DeckBoardController;
-  onCreated(labelId: number): void;
+  onDone(labelId: number): void;
   onClose(): void;
-  alert: ReactNode;
+  alert?: ReactNode;
 }) {
   const { board } = controller.getSnapshot();
-  const name = useNativeState(initial);
   const [title, setTitle] = useState(initial.trim());
-  const [color, setColor] = useState(displayColor(board.color));
-  const duplicate = labelIdsOf(board.labels, [title]).length > 0;
-  const create = () => {
-    if (!title || duplicate) return;
-    const label = controller.createLabel(title, color);
-    if (label !== undefined) onCreated(label);
-  };
+  const start = displayColor(label?.color ?? board.color);
+  const duplicate = labelIdsOf(board.labels.filter((l) => l.id !== label?.id), [title]).length > 0;
   return (
-    <VStack spacing={0} modifiers={[tint(displayColor(board.color)), presentationDetents(['large'])]}>
-      <SheetHeader title="New Tag" dirty={false} onCancel={onClose} onDone={create} doneDisabled={!title || duplicate}
-        testIDs={{ cancel: 'cancel-new-label', done: 'create-card-label', discard: 'new-label-discard', keep: 'new-label-keep' }} />
-      <Form>
-        <Section>
-          <VStack spacing={14} modifiers={rowChrome(16)}>
-            <Badge icon="tag.fill" color={color} size={88} glyphSize={44} />
-            <TextField autoFocus testID="new-label-title" placeholder="Tag Name" text={name}
-              onTextChange={(v) => setTitle(v.trim())}
-              modifiers={[
-                textFieldStyle('plain'), multilineTextAlignment('center'), font({ textStyle: 'title2', weight: 'bold' }),
-                foregroundStyle(color), padding({ horizontal: 12, vertical: 12 }), fieldFill(12),
-                textInputAutocapitalization('never'), accessibilityLabel('Tag name'),
-              ]} />
-            {duplicate ? (
-              <Text modifiers={[font({ textStyle: 'footnote' }), secondaryText]}>A tag with this name already exists.</Text>
-            ) : null}
-          </VStack>
-        </Section>
-        <Section>
-          <VStack spacing={8} modifiers={rowChrome(10)}>
-            {[0, 6].map((start) => (
-              <HStack key={start} spacing={0}>
-                {TAG_SWATCHES.slice(start, start + 6).map(([label, hex]) => (
-                  <Swatch key={hex} label={label} hex={hex} selected={color.toUpperCase() === hex} onPress={() => setColor(hex)} />
-                ))}
-              </HStack>
-            ))}
-          </VStack>
-          <ColorPicker label="Custom Colour" testID="new-label-color" selection={color} supportsOpacity={false}
-            modifiers={[...rowChrome(10), accessibilityLabel('Custom tag colour')]} onSelectionChange={setColor} />
-        </Section>
-      </Form>
-      {alert}
-    </VStack>
-  );
-}
-
-/** A round colour swatch; the selected one has a grey ring around it, as in Reminders. */
-function Swatch({ label, hex, selected, onPress }: { label: string; hex: string; selected: boolean; onPress(): void }) {
-  return (
-    <Button testID={'new-label-swatch-' + label} onPress={onPress}
-      modifiers={[buttonStyle('plain'), frame({ maxWidth: Infinity, minHeight: 48 }),
-        accessibilityLabel(label + (selected ? ', selected' : ''))]}>
-      <Image systemName="circle.fill" size={32} color={hex} modifiers={[
-        frame({ width: 38, height: 38 }),
-        background(PlatformColor('secondarySystemGroupedBackground'), shapes.circle()),
-        frame({ width: 44, height: 44 }),
-        background(selected ? PlatformColor('systemGray3') : 'clear', shapes.circle()),
-      ]} />
-    </Button>
+    <SettingsSheet title={label ? 'Edit Tag' : 'New Tag'} name={initial} color={start} badge="tag.fill"
+      placeholder="Tag Name" autoFocus swatches={TAG_SWATCHES} tint={displayColor(board.color)}
+      saveDisabled={duplicate} note={duplicate ? 'A tag with this name already exists.' : undefined}
+      footer={alert} onCancel={onClose} onChange={(draft) => setTitle(draft.name.trim())}
+      testIDs={{
+        name: 'new-label-title', color: 'new-label-color', swatch: 'new-label-swatch-',
+        save: label ? 'save-label' : 'create-card-label', cancel: 'cancel-new-label',
+      }}
+      onSave={({ name, color }) => {
+        if (label) {
+          if (name !== label.title || displayColor(color) !== displayColor(label.color)) controller.updateLabel(label.id, name, color);
+          onDone(label.id);
+          return;
+        }
+        const id = controller.createLabel(name, color);
+        if (id !== undefined) onDone(id);
+      }} />
   );
 }

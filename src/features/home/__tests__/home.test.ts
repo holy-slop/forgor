@@ -1,5 +1,5 @@
 import { tagColor } from '../../../ui/tagColor';
-import { applyChange, applyMove, buildHome, moveRows, myTags, replaceGroup } from '../home';
+import { applyChange, applyMove, buildHome, moveRows, myTags, placeGroups, replaceGroup } from '../home';
 
 const lists = ['a', 'b', 'c', 'd'].map((url, order) => ({
   url, displayName: url, order, readOnly: false,
@@ -84,6 +84,19 @@ test('a second drag before the first is saved writes orders relative to the firs
   const second = moveRows(shown, 2, 0)!;
   expect(second.orders).toEqual([{ url: 'c', order: 0 }, { url: 'b', order: 1 }, { url: 'a', order: 2 }]);
   expect(applyChange(applyMove(shown, 2, 0), second).map(r => r.key)).toEqual(['list:c', 'list:b', 'list:a']);
+});
+
+test('pending rows carry the account order their list orders give, so groups are placed against it', () => {
+  // rows: a, g (c), b, d. Dragging d to the top writes d 0, a 1, b 3 and moves g to root index 2.
+  const grouped = { id: 'g', name: 'G', listUrls: ['c'], position: 1 };
+  const { rows } = buildHome({ lists, tasks: [], dueItems: [] }, [grouped], [], now);
+  const change = moveRows(rows, 4, 0)!;
+  const shown = applyChange(applyMove(rows, 4, 0), change);
+  expect(shown.map(r => r.key)).toEqual(['list:d', 'list:a', 'group:g', 'list:c', 'list:b']);
+  expect(shown.flatMap(r => r.kind === 'list' ? [[r.list.url, r.accountIndex]] : []))
+    .toEqual([['d', 0], ['a', 1], ['c', 2], ['b', 3]]);
+  // A group edit saved while the drag is queued keeps the dragged position.
+  expect(placeGroups(shown, [change.groups[0]])[0].position).toBe(change.groups[0].position);
 });
 
 test('myTags merges task tags and deck labels once, deck spelling first', () => {

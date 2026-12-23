@@ -95,3 +95,54 @@ it('rolls back a failed move, skips the move queued behind it and keeps the erro
     await act(async () => { root.unmount(); });
   }
 });
+
+// Task 2 carry-forward: group edits are placed against the queued order, not the last server rows.
+// Rows: a, b, g (c). Stored groups carry their root position.
+const stored = { id: 'g', name: 'G', listUrls: ['c'], position: 2 };
+it('a group saved while moves are queued keeps the moved positions', async () => {
+  const { services, gates } = setup();
+  await services.meta.setGroups([stored]);
+  const { box, root } = await mount(services);
+  try {
+    expect(keys(box.view)).toEqual(['list:a', 'list:b', 'group:g', 'list:c']);
+    await act(async () => { box.view.move([0], 2); await tick(); });
+    await act(async () => { box.view.move([2], 0); await tick(); });
+    expect(keys(box.view)).toEqual(['group:g', 'list:c', 'list:b', 'list:a']);
+    const row = box.view.rows[0];
+    if (row.kind !== 'group') throw new Error('expected the group first');
+    let saved: Promise<boolean> | undefined;
+    await act(async () => {
+      saved = box.view.save({ kind: 'Group', item: row.group }, { name: 'H', color: '', icon: '', listUrls: ['c'] });
+      await tick();
+    });
+    for (let i = 0; i < 5; i++) await act(async () => { gates.forEach(g => g.resolve()); await tick(); });
+    expect(await saved).toBe(true);
+    expect(await services.meta.getGroups()).toEqual([{ id: 'g', name: 'H', listUrls: ['c'], position: 0 }]);
+    expect(keys(box.view)).toEqual(['group:g', 'list:c', 'list:b', 'list:a']);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+it('a group saved behind a move that fails asks to try again instead of guessing the order', async () => {
+  const { services, gates } = setup();
+  await services.meta.setGroups([stored]);
+  const { box, root } = await mount(services);
+  try {
+    await act(async () => { box.view.move([0], 2); await tick(); });
+    const row = box.view.rows.find(r => r.kind === 'group');
+    if (row?.kind !== 'group') throw new Error('expected a group');
+    let saved: Promise<boolean> | undefined;
+    await act(async () => {
+      saved = box.view.save({ kind: 'Group', item: row.group }, { name: 'H', color: '', icon: '', listUrls: ['c'] });
+      await tick();
+    });
+    await act(async () => { gates[0].reject(new Error('boom')); await tick(); });
+    for (let i = 0; i < 5; i++) await act(async () => { gates.forEach(g => g.resolve()); await tick(); });
+    expect(await saved).toBe(false);
+    expect(await services.meta.getGroups()).toEqual([{ id: 'g', name: 'G', listUrls: ['c'], position: 2 }]);
+    expect(box.view.error).toBe('The order of your lists changed. Try again.');
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});

@@ -1,5 +1,5 @@
 import {
-  Button, HStack, Image, List, Menu, Picker, Spacer, TabView, Text, Toolbar, ToolbarItem, VStack, ZStack,
+  BottomSheet, Button, HStack, Image, List, Menu, Picker, Spacer, TabView, Text, Toolbar, ToolbarItem, VStack, ZStack,
 } from '@expo/ui/swift-ui';
 import {
   accessibilityElement, accessibilityLabel, Animation, animation, disabled, buttonStyle, fixedSize, font, foregroundStyle, frame,
@@ -21,7 +21,8 @@ import {
   boardSelection, displayColor, filterCards, hasDoneColumn, loadSelection, pageDots, refreshBoard, rememberSelection,
   runLeading,
 } from './board';
-import { BoardSheet, panelTitle, type Panel } from './BoardSheet';
+import { BoardSettings } from './BoardSettings';
+import { BoardSheet, type Panel } from './BoardSheet';
 import { useCardEntry } from './CardEntry';
 import { Cards, Column, type Actions } from './Cards';
 import type { BoardColumn } from './RowLeading';
@@ -33,8 +34,6 @@ interface BoardProps {
   meta: LocalMeta;
   onOpen: (board: number, card: number) => void;
 }
-
-type Show = (panel: Panel) => void;
 
 /** Lifts the page dots level with the centre of the + bubble, clear of it to the left. */
 const DOTS_BOTTOM = 34;
@@ -65,34 +64,11 @@ function Header({ stack, accent, chrome = true }: { stack: DeckStack; accent: st
   );
 }
 
-// Interim until Task 17's Board Settings sheet: the former board and column commands, one level down.
-const boardCommands = ['Rename/Recolour', 'Labels', 'Add Column', 'Reorder Columns', 'Archive Board', 'Delete Board'] as const;
-
-function BoardMenu({ show, stacks, refresh }: { show: Show; stacks: DeckStack[]; refresh: () => void }) {
+function BoardMenu({ settings, refresh }: { settings: () => void; refresh: () => void }) {
   return (
     <Menu label="Board options" systemImage="ellipsis" testID="board-menu" modifiers={[accessibilityLabel('Board options')]}>
-      <Menu label="Board Settings" systemImage="gearshape" testID="board-settings" modifiers={[accessibilityLabel('Board Settings')]}>
-        {boardCommands.slice(0, 4).map(kind => (
-          <Button key={kind} label={panelTitle(kind)} testID={'board-' + kind.toLowerCase().replace(/[ /]/g, '-')}
-            modifiers={[accessibilityLabel(panelTitle(kind))]} onPress={() => show({ kind })} />
-        ))}
-        {stacks.length ? (['Rename Column', 'Delete Column'] as const).map(kind => (
-          <Menu key={kind} label={kind} testID={kind === 'Rename Column' ? 'rename-column' : 'delete-column'}
-            modifiers={[accessibilityLabel(kind)]}>
-            {stacks.map(stack => (
-              <Button key={stack.id} label={stack.title}
-                testID={`${kind === 'Rename Column' ? 'rename' : 'delete'}-column-${stack.id}`}
-                role={kind === 'Delete Column' ? 'destructive' : undefined}
-                modifiers={[accessibilityLabel(`${kind} ${stack.title}`)]} onPress={() => show({ kind, stack })} />
-            ))}
-          </Menu>
-        )) : null}
-        {boardCommands.slice(4).map(kind => (
-          <Button key={kind} label={panelTitle(kind)} testID={'board-' + kind.toLowerCase().replace(/[ /]/g, '-')}
-            role={kind === 'Delete Board' ? 'destructive' : undefined}
-            modifiers={[accessibilityLabel(panelTitle(kind))]} onPress={() => show({ kind })} />
-        ))}
-      </Menu>
+      <Button label="Board Settings" systemImage="gearshape" testID="board-settings"
+        modifiers={[accessibilityLabel('Board Settings')]} onPress={settings} />
       <Button label="Refresh" systemImage="arrow.clockwise" testID="board-refresh"
         modifiers={[accessibilityLabel('Refresh')]} onPress={refresh} />
     </Menu>
@@ -106,6 +82,8 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
   const [prefs, setPrefs] = useState<BoardPrefs>();
   const [panel, setPanel] = useState<Panel | null>(null);
+  // Board Settings: closed, or open on its main page or on Add Column (the empty board's button).
+  const [settings, setSettings] = useState<'main' | 'Add Column'>();
   // Search this board: undefined while the bottom search field is closed. Bumping the key
   // refocuses an open field (as on the list screen).
   const [search, setSearch] = useState<string>();
@@ -160,11 +138,13 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
 
   function show(next: Panel | null) {
     entry.close();
-    // Anchor an implicit first page by ID before its position can change.
-    if (next?.kind === 'Reorder Columns' && selected !== undefined) {
-      setPrefs({ view, currentStackId: selected });
-    }
     setPanel(next);
+  }
+  function openSettings(page: 'main' | 'Add Column') {
+    entry.close();
+    // Anchor an implicit first page by ID before a column drag can change its position.
+    if (selected !== undefined) setPrefs({ view, currentStackId: selected });
+    setSettings(page);
   }
   function select(id: number) {
     entry.close();
@@ -200,10 +180,10 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
     },
   }), [controller, accent, refresh, onOpen, doneColumn, layout, ask, edit, close]);
 
-  // Until Task 17's Board Settings sheet, the empty board's button opens Add Column directly.
+  // The empty board's button opens Board Settings on its Add Column page.
   const addColumn = (
     <EmptyState symbol="rectangle.stack.badge.plus" title="Add Column" message="Create a column to hold cards."
-      color={accent} action={{ label: 'Add Column', testID: 'add-column', onPress: () => show({ kind: 'Add Column' }) }} />
+      color={accent} action={{ label: 'Add Column', testID: 'add-column', onPress: () => openSettings('Add Column') }} />
   );
   // Dragging the list lowers the keyboard, as on a task list.
   const listModifiers = [listStyle('plain'), scrollDismissesKeyboard('interactively'), refreshable(refresh)];
@@ -282,7 +262,13 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
             onPress={() => entry.start(target.id)} />
         ) : null}
         <BoardSheet panel={panel} show={show} actions={actions} select={select} alert={active ? alert : null} />
-        {active && !panel ? alert : null}
+        <BottomSheet isPresented={!!settings} onIsPresentedChange={shown => { if (!shown) setSettings(undefined); }}>
+          {settings ? (
+            <BoardSettings controller={controller} start={settings === 'main' ? undefined : settings}
+              onClose={() => setSettings(undefined)} alert={active ? alert : null} />
+          ) : null}
+        </BottomSheet>
+        {active && !panel && !settings ? alert : null}
         {removal.alert}
       </ZStack>
       <Toolbar.Content>
@@ -300,7 +286,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
             modifiers={[accessibilityLabel('Search this board'), disabled(!ready)]} onPress={openSearch} />
         </ToolbarItem>
         <ToolbarItem placement="topBarTrailing">
-          <BoardMenu show={show} stacks={stacks} refresh={() => void refresh()} />
+          <BoardMenu settings={() => openSettings('main')} refresh={() => void refresh()} />
         </ToolbarItem>
       </Toolbar.Content>
     </Toolbar>

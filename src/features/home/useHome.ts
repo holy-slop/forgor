@@ -28,6 +28,13 @@ export interface Draft {
   listUrls: string[];
 }
 
+/** A group edit was placed against queued moves, and one of them failed. */
+class StaleOrder extends Error {
+  constructor() {
+    super('The order of your lists changed. Try again.');
+  }
+}
+
 export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[]) => void, active: boolean) {
   const { store, lists, deck, meta, registerList } = services;
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
@@ -88,7 +95,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
       success = true;
     } catch (e) {
       onFailure?.(e);
-      setError(errorText(e));
+      setError(e instanceof StaleOrder ? e.message : errorText(e));
     } finally {
       // A server write may have succeeded even if its readback failed.
       await reload(full);
@@ -120,13 +127,31 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
 
   const rows = optimistic ?? home.rows;
 
+  // Group edits and removals place groups against the order on screen, which includes queued
+  // moves: the server rows would put moved groups back. They run behind those moves in the queue;
+  // if one of them fails, the order they assumed is gone, so they ask to try again.
+  function placement() {
+    const mine = epoch.current;
+    const current = rows;
+    const shown = current.flatMap(r => r.kind === 'group' ? [r.group] : []);
+    return {
+      rows: current,
+      groups: shown,
+      check() {
+        if (mine !== epoch.current) throw new StaleOrder();
+      },
+    };
+  }
+
   function save(editor: Editor, draft: Draft) {
+    const order = placement();
     return run(async () => {
       const { name, icon, color, listUrls } = draft;
       switch (editor.kind) {
         case 'Group': {
+          order.check();
           const group = { ...(editor.item ?? { id: Date.now().toString(36) }), name, listUrls };
-          await meta.setGroups(placeGroups(home.rows, replaceGroup(groups, group)));
+          await meta.setGroups(placeGroups(order.rows, replaceGroup(order.groups, group)));
           break;
         }
         case 'List': {
@@ -145,11 +170,15 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   }
 
   function remove(editor: Editor) {
+    const order = placement();
     return run(async () => {
       if (editor.kind === 'Group' && editor.item) {
-        await meta.setGroups(placeGroups(home.rows, replaceGroup(groups, editor.item, true)));
+        order.check();
+        await meta.setGroups(placeGroups(order.rows, replaceGroup(order.groups, editor.item, true)));
       } else if (editor.kind === 'List' && editor.item) {
-        await removal.remove({ lists, meta }, editor.item.url, home.rows);
+        // A retry after the list is gone only cleans up: it keeps the groups it computed first.
+        if (!removal.pendingUrl) order.check();
+        await removal.remove({ lists, meta }, editor.item.url, order.rows);
       }
     });
   }

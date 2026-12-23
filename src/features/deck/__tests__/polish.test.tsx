@@ -4,7 +4,7 @@ import { DeckBoardController } from '../../../data/deck';
 import { createDemoDeckStore, DEMO_DECK } from '../../../data/demo/deckBoard';
 import { DeckBoardScreen, PageDots } from '../DeckBoardScreen';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
-import { BoardSheet, panelTitle, type Panel } from '../BoardSheet';
+import { BoardSettings } from '../BoardSettings';
 import { useDeckNotices } from '../useDeckNotices';
 import { NEXT_NOTICE_DELAY_MS } from '../../../ui/components/NoticeAlert';
 import { Cards } from '../Cards';
@@ -32,9 +32,10 @@ jest.mock('@expo/ui/swift-ui', () => new Proxy({
   Alert: Object.assign(({ isPresented, title, children }: any) =>
     isPresented ? jest.requireActual('react').createElement('Alert', { title }, children) : null,
     { Trigger: 'Trigger', Actions: 'Actions', Message: 'Message' }),
-  List: Object.assign(({ children }: React.PropsWithChildren) => children, {
-    ForEach: ({ data, children }: any) => data.map((item: unknown, index: number) =>
-      jest.requireActual('react').createElement(jest.requireActual('react').Fragment, { key: index }, children({ item, index }))),
+  List: Object.assign(({ children, modifiers }: any) => jest.requireActual('react').createElement('List', { modifiers }, children), {
+    ForEach: ({ data, children, onMove }: any) => jest.requireActual('react').createElement('ForEach', { onMove },
+      data.map((item: unknown, index: number) =>
+        jest.requireActual('react').createElement(jest.requireActual('react').Fragment, { key: index }, children({ item, index })))),
   }),
   TabView: Object.assign((props: object) => jest.requireActual('react').createElement('TabView', props), { Tab: 'Tab' }),
   Toolbar: Object.assign(({ children }: React.PropsWithChildren) => children, { Content: 'Content' }),
@@ -218,85 +219,6 @@ test('six columns retain five sliding dots and no add page', async () => {
   await act(async () => root.unmount());
 });
 
-test('label changes return to the manager and each deletion describes its consequences', async () => {
-  const controller = await setup();
-  const { board, stacks } = controller.getSnapshot();
-  const label = board.labels[0];
-  const actions = { controller, accent: '#007AFF', open: jest.fn(), move: jest.fn(), edit: jest.fn(), remove: jest.fn(), refresh: jest.fn(),
-    layout: [], lead: jest.fn() };
-  const show = jest.fn();
-  const root = createRoot();
-  const render = (panel: Panel) => act(async () => root.render(
-    <BoardSheet panel={panel} actions={actions} show={show} select={jest.fn()} />));
-  const find = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
-  await render({ kind: 'Add Label' });
-  find('deck-title').text.value = 'New';
-  await act(async () => find('deck-save').onPress());
-  expect(show).toHaveBeenLastCalledWith({ kind: 'Labels' });
-  show.mockClear();
-  await render({ kind: 'Edit Label', label });
-  find('deck-title').text.value = 'Edited';
-  await act(async () => find('deck-save').onPress());
-  expect(show).toHaveBeenLastCalledWith({ kind: 'Labels' });
-  show.mockClear();
-  for (const [panel, message] of [
-    [{ kind: 'Delete Board' }, 'All columns and cards on this board will be deleted.'],
-    [{ kind: 'Delete Column', stack: stacks[0] }, 'All cards in this column will also be deleted.'],
-    [{ kind: 'Delete Label', label }, 'This tag will be removed from all cards.'],
-  ] as const) {
-    await render(panel);
-    const name = 'label' in panel ? label.title : 'stack' in panel ? stacks[0].title : board.title;
-    const title = panel.kind === 'Delete Label' ? 'Delete Tag' : panel.kind;
-    expect(root.container.queryAll(i => i.props.title === `${title} “${name}”?`)).toHaveLength(1);
-    expect(root.container.queryAll(i => i.props.children === message)).toHaveLength(1);
-    expect(find('deck-confirm').role).toBe('destructive');
-    expect(find('deck-cancel-delete').role).toBe('cancel');
-  }
-  await act(async () => find('deck-confirm').onPress());
-  expect(show).toHaveBeenLastCalledWith({ kind: 'Labels' });
-  await render({ kind: 'Reorder Columns' });
-  expect(find('finish-reorder-columns').label).toBe('Done');
-  await render({ kind: 'Rename/Recolour' });
-  expect(root.container.queryAll(i => i.props.testID?.startsWith('color-'))).toHaveLength(12);
-  expect(find('custom-color').selection).toBeDefined();
-  await act(async () => root.unmount());
-});
-
-test('board settings call Deck labels tags in every visible text', async () => {
-  const controller = await setup();
-  const label = controller.getSnapshot().board.labels[0];
-  const actions = { controller, accent: '#007AFF', open: jest.fn(), move: jest.fn(), edit: jest.fn(), remove: jest.fn(), refresh: jest.fn(),
-    layout: [], lead: jest.fn() };
-  const root = createRoot();
-  const render = (panel: Panel) => act(async () => root.render(
-    <BoardSheet panel={panel} actions={actions} show={jest.fn()} select={jest.fn()} />));
-  const find = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
-  const texts = () => root.container.queryAll(i => typeof i.props.children === 'string').map(i => i.props.children as string);
-  const visible = () => [
-    ...texts(),
-    ...root.container.queryAll(i => typeof i.props.label === 'string').map(i => i.props.label as string),
-    ...root.container.queryAll(i => typeof i.props.title === 'string').map(i => i.props.title as string),
-    ...root.container.queryAll(i => Array.isArray(i.props.modifiers)).flatMap(i => i.props.modifiers)
-      .flatMap((m: { accessibilityLabel?: string }) => typeof m?.accessibilityLabel === 'string' ? [m.accessibilityLabel] : []),
-  ].filter(text => !text.includes(label.title));
-  await render({ kind: 'Labels' });
-  expect(texts()).toContain('Tags');
-  expect(find('add-label').label).toBe('Add Tag');
-  await render({ kind: 'Add Label' });
-  expect(texts()).toContain('New Tag');
-  await render({ kind: 'Edit Label', label });
-  expect(texts()).toContain('Edit Tag');
-  await render({ kind: 'Delete Label', label });
-  expect(find('deck-confirm').label).toBe('Delete Tag');
-  for (const panel of [{ kind: 'Labels' }, { kind: 'Add Label' }, { kind: 'Edit Label', label }, { kind: 'Delete Label', label }] as Panel[]) {
-    await render(panel);
-    expect(visible().filter(text => /label/i.test(text))).toEqual([]);
-  }
-  expect(panelTitle('Labels')).toBe('Tags');
-  expect(panelTitle('Add Column')).toBe('Add Column');
-  await act(async () => root.unmount());
-});
-
 test('Deck queues batched controller and local notices without clearing a later event', async () => {
   const controller = await setup();
   const label = controller.getSnapshot().board.labels[0];
@@ -374,7 +296,7 @@ afterEach(async () => {
   mounted.clear();
 });
 
-async function renderBoard(view: 'list' | 'columns', { doneColumn = false } = {}) {
+async function renderBoard(view: 'list' | 'columns', { doneColumn = false, empty = false } = {}) {
   // Due chips re-render on foreground; the react-native mock has no AppState of its own.
   jest.requireMock<Record<string, unknown>>('react-native').AppState ??= { addEventListener: () => ({ remove() {} }) };
   const api = createDemoDeckStore();
@@ -383,6 +305,7 @@ async function renderBoard(view: 'list' | 'columns', { doneColumn = false } = {}
     jest.spyOn(api, 'listStacks').mockImplementation(async (id) =>
       (await list(id)).map(s => s.title === 'Done' ? { ...s, isDoneColumn: true } : s));
   }
+  if (empty) jest.spyOn(api, 'listStacks').mockImplementation(async () => []);
   const controller = new DeckBoardController(api, (await api.listBoards())[0]);
   const meta = new LocalMeta(new MemoryKeyValueStore());
   await meta.setBoardPrefs(controller.boardId, { view });
@@ -552,6 +475,38 @@ test('board toolbar: search before the menu, which holds Board Settings and Refr
   expect(find('board-settings').systemImage).toBe('gearshape');
 });
 
+test('board menu has only Board Settings and Refresh', async () => {
+  const { root, find, all } = await renderBoard('list');
+  // Board Settings is a button now, not a submenu of the former commands.
+  const settings = root.container.queryAll(i => i.props.testID === 'board-settings')[0];
+  expect(settings.type).toBe('Button');
+  expect(settings.children).toHaveLength(0);
+  const menu = root.container.queryAll(i => i.props.testID === 'board-menu')[0];
+  expect(menu.queryAll(i => typeof i.props.testID === 'string').map(i => i.props.testID))
+    .toEqual(['board-settings', 'board-refresh']);
+  expect(all('settings-name')).toHaveLength(0);
+  await act(async () => find('board-settings').onPress());
+  expect(find('settings-name').text.value).toBe('Launch Plan');
+  expect(root.container.queryAll(i => i.props.children === 'Board Settings')).toHaveLength(1);
+  await act(async () => find('settings-cancel').onPress());
+  expect(all('settings-name')).toHaveLength(0);
+});
+
+test('the empty board\'s Add Column opens Board Settings on its Add Column page', async () => {
+  const { root, find } = await renderBoard('list', { empty: true });
+  // The empty state's button is its `actions` prop.
+  const empty = root.container.queryAll(i => i.props.actions?.props.testID === 'add-column')[0];
+  await act(async () => empty.props.actions.props.onPress());
+  expect(root.container.queryAll(i => i.props.children === 'Add Column').length).toBeGreaterThan(0);
+  expect(find('settings-name').text.value).toBe('');
+  await act(async () => find('settings-name').onTextChange('First'));
+  await act(async () => find('settings-save').onPress());
+  // Back on the settings page, with the new column listed.
+  expect(root.container.queryAll(i => i.props.children === 'Board Settings')).toHaveLength(1);
+  expect(root.container.queryAll(i => typeof i.props.testID === 'string' && i.props.testID.startsWith('column-rename-')))
+    .toHaveLength(1);
+});
+
 test.each(['list', 'columns'] as const)('board search filters cards by title and description (%s view)', async view => {
   const { root, all, find } = await renderBoard(view);
   const before = all('card-title-').length;
@@ -577,4 +532,162 @@ test('no page dots while a card entry is open in Columns view', async () => {
   expect(root.container.queryAll(i => i.type === 'EditableTitle')).toHaveLength(1);
   // The keyboard would lift the overlay over the row being typed.
   expect(dots()).toHaveLength(0);
+});
+
+/** Board Settings rendered on its own, with finders for ids, visible texts and the open alert. */
+async function renderSettings(props: Partial<React.ComponentProps<typeof BoardSettings>> = {}) {
+  const controller = await setup();
+  const close = jest.fn();
+  const root = createRoot();
+  mounted.add(root);
+  await act(async () => root.render(<BoardSettings controller={controller} onClose={close} {...props} />));
+  const find = (id: string) => root.container.queryAll(i => i.props.testID === id)[0]?.props;
+  const texts = () => root.container.queryAll(i => typeof i.props.children === 'string').map(i => i.props.children as string);
+  const alerts = () => root.container.queryAll(i => i.type === 'Alert').map(i => i.props.title as string);
+  const press = (id: string) => act(async () => find(id).onPress());
+  const type = (id: string, text: string) => act(async () => find(id).onTextChange(text));
+  return { root, controller, close, find, texts, alerts, press, type };
+}
+
+test('board settings lists columns with add, rename and delete', async () => {
+  const { root, controller, find, texts, alerts, press, type } = await renderSettings();
+  const { board, stacks } = controller.getSnapshot();
+  // Reminders' list info: Cancel, a bold title and Done over a colour badge and the centred name.
+  expect(texts()).toContain('Board Settings');
+  expect(find('settings-cancel').label).toBe('Cancel');
+  expect(find('settings-save').label).toBe('Done');
+  expect(find('settings-name').text.value).toBe(board.title);
+  expect(find('settings-name').modifiers).toContainEqual({ multilineTextAlignment: 'center' });
+  expect(find('settings-name').modifiers).toContainEqual({ textInputAutocapitalization: 'never' });
+  // Every column has rename and delete, then an Add Column row.
+  for (const stack of stacks) {
+    expect(find(`column-rename-${stack.id}`).modifiers).toContainEqual({ accessibilityLabel: 'Rename ' + stack.title });
+    expect(find(`column-delete-${stack.id}`).modifiers).toContainEqual({ accessibilityLabel: 'Delete ' + stack.title });
+  }
+  expect(root.container.queryAll(i => i.type === 'Section').map(i => i.props.title)).toContain('Columns');
+
+  await press('add-column');
+  expect(texts()).toContain('Add Column');
+  expect(find('settings-name').text.value).toBe('');
+  expect(find('settings-save').modifiers).toContainEqual({ disabled: true });
+  await type('settings-name', ' Later ');
+  await press('settings-save');
+  expect(controller.getSnapshot().stacks.map(s => s.title)).toEqual([...stacks.map(s => s.title), 'Later']);
+  expect(texts()).toContain('Board Settings');
+
+  await press(`column-rename-${stacks[1].id}`);
+  expect(texts()).toContain('Rename Column');
+  expect(find('settings-name').text.value).toBe(stacks[1].title);
+  await type('settings-name', 'Doing');
+  await press('settings-save');
+  expect(controller.getSnapshot().stacks[1].title).toBe('Doing');
+  // Cancel on a column page goes back without a change.
+  await press(`column-rename-${stacks[1].id}`);
+  await type('settings-name', 'Nope');
+  await press('settings-cancel');
+  expect(controller.getSnapshot().stacks[1].title).toBe('Doing');
+  expect(texts()).toContain('Board Settings');
+
+  // Delete asks first and says what goes with the column.
+  await press(`column-delete-${stacks[1].id}`);
+  expect(alerts()).toEqual(['Delete Column “Doing”?']);
+  expect(texts()).toContain('All cards in this column will also be deleted.');
+  await press('deck-cancel-delete');
+  expect(alerts()).toEqual([]);
+  await press(`column-delete-${stacks[1].id}`);
+  await press('deck-confirm');
+  expect(controller.getSnapshot().stacks.map(s => s.id)).not.toContain(stacks[1].id);
+
+  // Drag to reorder: the column list reports SwiftUI's gap, the controller gets the final index.
+  const moveStack = jest.spyOn(controller, 'moveStack');
+  const current = controller.getSnapshot().stacks;
+  const columns = root.container.queryAll(i => i.type === 'ForEach')[0];
+  await act(async () => columns.props.onMove([0], 2));
+  expect(moveStack).toHaveBeenCalledWith(current[0].id, 1);
+  // The list is in edit mode so the drag handles show.
+  expect(root.container.queryAll(i => i.type === 'List')[0].props.modifiers)
+    .toContainEqual({ environment: 'editMode' }); // the mock keeps the first argument
+});
+
+test('board settings rename and recolour on Done, and archive and delete ask first', async () => {
+  for (const action of ['archive', 'delete'] as const) {
+    const { controller, close, find, alerts, press, type } = await renderSettings();
+    const { board } = controller.getSnapshot();
+    const update = jest.spyOn(controller, 'updateBoard');
+    // Cancel keeps the board as it was.
+    await type('settings-name', 'Other');
+    await press('settings-cancel');
+    expect(update).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(1);
+    close.mockClear();
+    if (action === 'archive') {
+      // Twelve ringed swatches and a custom colour, as on the New Tag page.
+      await press('color-Red');
+      expect(find('color-Red').modifiers).toContainEqual({ accessibilityLabel: 'Red, selected' });
+      expect(find('settings-color').selection).toBe('#FF3B30');
+      // The column pages keep the draft.
+      await press('add-column');
+      await press('settings-cancel');
+      expect(find('settings-color').selection).toBe('#FF3B30');
+      await type('settings-name', 'Launch');
+      await press('settings-save');
+      expect(update).toHaveBeenCalledWith('Launch', '#FF3B30');
+      expect(close).toHaveBeenCalledTimes(1);
+      close.mockClear();
+    }
+    const kind = action === 'archive' ? 'Archive Board' : 'Delete Board';
+    const remove = jest.spyOn(controller, action === 'archive' ? 'archiveBoard' : 'deleteBoard');
+    await press(action + '-board');
+    expect(alerts()).toEqual([`${kind} “${controller.getSnapshot().board.title}”?`]);
+    expect(remove).not.toHaveBeenCalled();
+    await press('deck-confirm');
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(board).toBeDefined();
+  }
+});
+
+test('board settings edit tags on the New Tag page and never say label', async () => {
+  const { root, controller, find, texts, alerts, press, type } = await renderSettings();
+  const label = controller.getSnapshot().board.labels[0];
+  const visible = () => [
+    ...texts(),
+    ...root.container.queryAll(i => typeof i.props.label === 'string').map(i => i.props.label as string),
+    ...root.container.queryAll(i => typeof i.props.title === 'string').map(i => i.props.title as string),
+    ...root.container.queryAll(i => Array.isArray(i.props.modifiers)).flatMap(i => i.props.modifiers)
+      .flatMap((m: { accessibilityLabel?: string }) => typeof m?.accessibilityLabel === 'string' ? [m.accessibilityLabel] : []),
+  ].filter(text => !text.includes(label.title));
+  const noLabel = () => expect(visible().filter(text => /label/i.test(text))).toEqual([]);
+  expect(root.container.queryAll(i => i.type === 'Section').map(i => i.props.title)).toContain('Tags');
+  expect(find('add-label').modifiers).toContainEqual({ accessibilityLabel: 'Add Tag' });
+  noLabel();
+
+  // New Tag: the same page as from a card, a badge, the centred name and the ringed swatches.
+  await press('add-label');
+  expect(texts()).toContain('New Tag');
+  expect(root.container.queryAll(i => typeof i.props.testID === 'string' && i.props.testID.startsWith('new-label-swatch-')))
+    .toHaveLength(12);
+  noLabel();
+  await type('new-label-title', 'Fresh');
+  await press('new-label-swatch-Purple');
+  await press('create-card-label');
+  expect(controller.getSnapshot().board.labels.find(l => l.title === 'Fresh')?.color).toBe('AF52DE');
+  expect(texts()).toContain('Board Settings');
+
+  // Edit Tag: prefilled; a taken name keeps Done disabled.
+  await press(`edit-label-${label.id}`);
+  expect(texts()).toContain('Edit Tag');
+  expect(find('new-label-title').text.value).toBe(label.title);
+  noLabel();
+  await type('new-label-title', 'Fresh');
+  expect(find('save-label').modifiers).toContainEqual({ disabled: true });
+  await type('new-label-title', 'Renamed');
+  await press('save-label');
+  expect(controller.getSnapshot().board.labels.find(l => l.id === label.id)?.title).toBe('Renamed');
+
+  await press(`delete-label-${label.id}`);
+  expect(alerts()).toEqual(['Delete Tag “Renamed”?']);
+  expect(texts()).toContain('This tag will be removed from all cards.');
+  await press('deck-confirm');
+  expect(controller.getSnapshot().board.labels.map(l => l.id)).not.toContain(label.id);
 });
