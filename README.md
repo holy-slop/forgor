@@ -99,27 +99,13 @@ npx expo lint
 scripts/leak-check.sh
 ```
 
-Jest covers the model and codec, clients and recovery, demo stores, platform adapters, feature interactions, editor round trips and script guards. Tests live beside their modules in `__tests__`. Write a failing test first for model and data changes. For device checks see [Checking on a phone](#checking-on-a-phone). See [AGENTS.md](AGENTS.md) for contributor commands.
+Jest covers the model and codec, clients and recovery, demo stores, platform adapters, feature interactions, description rendering and script guards. Tests live beside their modules in `__tests__`. Write a failing test first for model and data changes. For device checks see [Checking on a phone](#checking-on-a-phone). See [AGENTS.md](AGENTS.md) for contributor commands.
 
 Run the leak check before pushing. It scans committed changes against local `origin/main`, commit messages and staged and unstaged changes. Missing local configuration skips the corresponding checks with a warning. Use sample data for UI checks and CI.
-
-### iOS demo tests (kept, not run)
-
-`e2e/demo-smoke.sh` and `e2e/run-flows.sh [filter]` drive the demo on an Expo Simulators session. **They are no longer run:** cloud simulator sessions cost money and the plan's minutes are used up. Keep them current by static checks: every testID they use must exist in `src/` (grep for it), and `bash -n` must pass.
-
-- The smoke test covers the demo list, the keyboard flow, list search and Show Completed.
-- `01-reminders` checks reminder entry, details (due date, repeat and a tag), completion and repeat, and renaming a tag from its Home gear.
-- `02-lists` creates a list, opens List Settings, renames it from the Home gear and deletes it.
-- `03-today-search` finds a dated reminder in Today and search.
-- `04-deck` covers List and Columns views, the leading circle and (->), in-place title edits, the card sheet's tags, description, Archive and Delete, and Board Settings.
-
-The runner takes a flow name substring (for example `e2e/run-flows.sh today-search`), continues after failures and exits nonzero if any flow failed.
 
 ## CI
 
 EAS Workflows run `.eas/workflows/checks.yml` (Jest, tsc, lint on a Linux worker) on every push and on pull requests targeting main. CI never sees Nextcloud credentials.
-
-`.eas/workflows/e2e-ios.yml` runs both e2e scripts in one paid simulator session. It has no push trigger and runs only by hand (`eas workflow:run`), which is not done. Do not add a push trigger.
 
 **Link EAS Workflows once.** In the Expo dashboard, open the project → GitHub, install the Expo GitHub app, connect the repository and set the base directory if needed. Verify a `checks.yml` run appears on the next push.
 

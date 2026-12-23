@@ -46,7 +46,7 @@ Forgor is an Apple-Reminders-style iOS app for Nextcloud (CalDAV task lists + De
 - **Secrets.** Never put the Nextcloud server URL/host, credentials, tokens, tunnel URLs or personal data in commits, logs, reports, screenshots or CI. Crop the address bar from screenshots of the web apps. Credentials live only in `~/.config/nc-tasks-spike/`. Run `scripts/leak-check.sh` before every `git push`: diffs, file names and commit messages can all disclose secrets. Never send Nextcloud credentials to Expo/EAS/CI.
 - **Sign-in** is only via Nextcloud Login Flow v2; never ask for or handle a main password.
 - **Server writes** only from `scripts/` and only through `scripts/lib/testScope.ts` for CalDAV and `scripts/lib/deckScope.ts` for Deck. Allowed targets include only the list "Spike Test", a Deck board "Spike Test", and throwaway lists/boards/columns whose name starts with "Spike Test" (deleted again by the script). Everything else on the server is read-only for agents. The app itself has no write guard, so never sign the app in to the real server. See [Live scripts](#live-scripts).
-- **Testing the app:** use demo mode ("Try with sample data") only. **Never start EAS cloud simulator sessions** (`eas simulator:*`, `e2e/demo-smoke.sh`, `e2e/run-flows.sh`, `.eas/workflows/e2e-ios.yml`): the plan's simulator minutes are used up. Check e2e flows statically against the testIDs in `src/`; the owner tests on the phone through Expo Go.
+- **Testing the app:** use demo mode ("Try with sample data") only. **Never start EAS cloud simulator sessions** (`eas simulator:*`): the plan's simulator minutes are used up. There are no automated device tests; unit tests cover the UI through the testIDs in `src/`, and the owner tests on the phone through Expo Go.
 - **Checks before you report done:** `npx jest`, `npx tsc --noEmit`, `npx expo lint`.
 - **Before UI work** read [UI preferences](#ui-preferences-the-owners), [SwiftUI List rows](#swiftui-list-rows) and [`@expo/ui` quirks](#expoui-quirks) below.
 
@@ -143,7 +143,7 @@ Checked on `@expo/ui` 58.1.x. Re-check on every SDK upgrade.
 - The `offset` modifier is layout-neutral: it moves the drawing, not the frame (the completion circle's 2 pt nudge uses it).
 - Toolbar items attach to **each sibling** of `Toolbar.Content` inside `<Toolbar>`: keep the screen's views in one container (a `ZStack`) beside it, or every item repeats once per sibling (doubled buttons, sheets mounted twice).
 - In Columns, the paged `TabView` wins the horizontal swipe, so swipe actions exist only in List view.
-- Alert buttons are absent from the simulator accessibility tree; the e2e scripts tap them by the alert's frame. XCTest hides the multi-select toolbar icons and reads "Done Date" / "Done Move to List": verify those with VoiceOver.
+- Alert buttons are absent from the simulator accessibility tree, and XCTest hides the multi-select toolbar icons and reads "Done Date" / "Done Move to List": verify those with VoiceOver.
 
 **Techniques that work**
 - **Keyboard hand-off between rows** (`useKeyboardHandoff`, `EditableTitle`, `CardEntry`):
