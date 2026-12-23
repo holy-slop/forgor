@@ -159,8 +159,8 @@ test('Backspace on an empty new entry removes it and edits the card above; the r
   expect(creates).not.toHaveBeenCalled();
 });
 
-test.each(['return', 'blur', 'done', 'leave'] as const)('an unchanged title writes nothing (%s)', async how => {
-  const { controller, press, editors, find, updates, creates, root } = await renderBoard();
+test.each(['return', 'blur', 'leave'] as const)('an unchanged title writes nothing (%s)', async how => {
+  const { controller, press, editors, updates, creates, root } = await renderBoard();
   const title = controller.card(102)!.title;
   await press('card-title-102');
   const field = editors()[0];
@@ -168,7 +168,6 @@ test.each(['return', 'blur', 'done', 'leave'] as const)('an unchanged title writ
   await act(async () => {
     if (how === 'return') field.onSubmitTitle(field.uid, title + ' ');
     else if (how === 'blur') field.onBlurTitle(field.uid, title + ' ');
-    else if (how === 'done') find('finish-card').onPress();
     else root.unmount();
   });
   if (how === 'leave') mounted.delete(root);
@@ -206,18 +205,68 @@ test('the list rows swipe left to Delete and Archive, each asking first', async 
   expect(find('card-title-101')).toBeUndefined();
 });
 
-test('the Columns ••• menu holds Archive and Delete, which ask first', async () => {
-  const { controller, root, press } = await renderBoard('columns');
-  const remove = jest.spyOn(controller, 'deleteCard');
-  const menu = root.container.queryAll(i => i.props.testID === 'card-menu-101' && typeof i.type === 'string')[0];
-  expect(menu.queryAll(i => typeof i.props.testID === 'string' && i.props.testID !== 'card-menu-101')
-    .map(i => i.props.testID)).toEqual(['move-101', 'done-101', 'archive-101', 'delete-101']);
-  // No swipe in Columns view: a horizontal swipe pages between columns.
+// Stage 5 feedback: Columns rows look like reminders. Their commands live in the card sheet (Column,
+// Archive, Delete) and on the row's leading control; Columns view has no swipe (it pages columns).
+test('Columns-view rows have no ••• menu, no swipe and no row commands', async () => {
+  const { root, find, press } = await renderBoard('columns');
+  const ids = () => root.container.queryAll(i => typeof i.props.testID === 'string').map(i => i.props.testID as string);
+  expect(ids().filter(id => id.startsWith('card-title-')).length).toBeGreaterThan(0);
+  expect(ids().filter(id => /^(card-menu|move|done|archive|delete)-\d+$/.test(id))).toEqual([]);
+  expect(root.container.queryAll(i => i.type === 'Menu' && i.queryAll(j => j.props.testID === 'card-title-101').length > 0))
+    .toHaveLength(0);
   expect(root.container.queryAll(i => i.type === 'SwipeActions')).toHaveLength(0);
-  await press('delete-101');
-  expect(root.container.queryAll(i => i.type === 'Alert')[0].props.title).toBe('Delete card?');
-  await press('confirm-remove-card');
-  expect(remove).toHaveBeenCalledWith(101);
+  // As on a task row: no (i) until the title is tapped, then only on that row.
+  expect(ids().filter(id => id.startsWith('card-info-'))).toEqual([]);
+  await press('card-title-101');
+  expect(ids().filter(id => id.startsWith('card-info-'))).toEqual(['card-info-101']);
+  expect(find('card-menu-101')).toBeUndefined();
+});
+
+test.each(['list', 'columns'] as const)('an edited row has no Done button beside its (i) (%s view)', async view => {
+  const { root, find, press, editors } = await renderBoard(view);
+  await press('card-title-101');
+  expect(editors()).toHaveLength(1);
+  expect(find('finish-card')).toBeUndefined();
+  const [row] = root.container.queryAll(i => i.type === 'HStack' && i.queryAll(j => j.type === 'EditableTitle').length > 0);
+  expect(row.queryAll(i => i.type === 'Button' && i.props.label === 'Done')).toHaveLength(0);
+  // The (i) is the edited row's last element, after the full-width title: it stays at the trailing edge.
+  const kids = row.children.filter((c): c is typeof row => typeof c !== 'string');
+  expect(kids.map(k => k.type)).toEqual([expect.anything(), 'VStack', 'InfoButton']);
+  expect(kids[1].props.modifiers).toContainEqual({ frame: { maxWidth: Infinity, alignment: 'leading' } });
+});
+
+test.each(['return', 'blur', 'leave'] as const)('a changed title is saved when editing ends (%s)', async how => {
+  const { controller, press, editors, updates, root } = await renderBoard();
+  await press('card-title-102');
+  const field = editors()[0];
+  field.drafts.set(field.uid, 'Changed ');
+  await act(async () => {
+    if (how === 'return') field.onSubmitTitle(field.uid, 'Changed ');
+    else if (how === 'blur') field.onBlurTitle(field.uid, 'Changed ');
+    else root.unmount();
+  });
+  if (how === 'leave') mounted.delete(root);
+  await act(async () => controller.flush());
+  expect(updates).toHaveBeenCalledTimes(1);
+  expect(updates).toHaveBeenCalledWith(102, { title: 'Changed' });
+  expect(controller.card(102)!.title).toBe('Changed');
+});
+
+test.each(['return', 'blur'] as const)('a new card is saved when editing ends (%s)', async how => {
+  const { controller, find, editors, creates } = await renderBoard();
+  const [todo] = controller.getSnapshot().stacks;
+  await act(async () => find('add-card').onPress());
+  const field = editors()[0];
+  field.drafts.set(field.uid, 'Fresh');
+  await act(async () => {
+    if (how === 'return') field.onSubmitTitle(field.uid, 'Fresh');
+    else field.onBlurTitle(field.uid, 'Fresh');
+  });
+  await act(async () => controller.flush());
+  expect(creates).toHaveBeenCalledTimes(1);
+  expect(controller.cardsOf(todo.id).at(-1)!.title).toBe('Fresh');
+  // Return opens a new empty row below; blur ends editing.
+  expect(editors()).toHaveLength(how === 'return' ? 2 : 0);
 });
 
 test('Columns view: tapping a title edits it in place there too', async () => {
@@ -249,7 +298,7 @@ test('tapping another card of the column while editing hands the keyboard to it'
 const firstList = (root: Root) => root.container.queryAll(i => i.type === 'ForEach')[0];
 
 test.each(['list', 'columns'] as const)('a column keeps one row list while a title is edited (%s view)', async view => {
-  const { root, press, editors, find } = await renderBoard(view);
+  const { root, press, editors } = await renderBoard(view);
   const before = { mounts: mockForEachMounts.count, recycling: firstList(root).props.recycling };
   expect(firstList(root).props.rowKeys).toContain('101');
   await press('card-title-101');
@@ -257,7 +306,9 @@ test.each(['list', 'columns'] as const)('a column keeps one row list while a tit
   // The edited card's row keeps its key: the row stays, only its content becomes the editor.
   expect(firstList(root).props.rowKeys).toContain('101');
   expect(firstList(root).props.recycling).toBe(before.recycling);
-  await act(async () => find('finish-card').onPress());
+  // A tap elsewhere (or a scroll) ends editing: the field blurs.
+  const field = editors()[0];
+  await act(async () => field.onBlurTitle(field.uid, field.initialTitle));
   expect(editors()).toHaveLength(0);
   expect(firstList(root).props.rowKeys).toContain('101');
   expect(firstList(root).props.recycling).toBe(before.recycling);
@@ -269,7 +320,9 @@ test('a new card entry uses the same row list as the column', async () => {
   const mounts = mockForEachMounts.count;
   await act(async () => find('add-card').onPress());
   expect(editors()).toHaveLength(1);
-  await act(async () => find('finish-card').onPress());
+  // Return on the empty row ends editing and drops it.
+  const field = editors()[0];
+  await act(async () => field.onSubmitTitle(field.uid, ''));
   expect(editors()).toHaveLength(0);
   expect(mockForEachMounts.count).toBe(mounts);
   expect(firstList(root).props.rowKeys).toContain('101');

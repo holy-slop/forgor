@@ -1,8 +1,8 @@
 import {
-  Button, HStack, Section, Text, TextField, type TextFieldRef, useNativeState, VStack,
+  Button, HStack, Section, Spacer, Text, TextField, type TextFieldRef, useNativeState, VStack,
 } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel, buttonStyle, lineLimit, padding, textFieldStyle, textInputAutocapitalization,
+  accessibilityLabel, buttonStyle, foregroundStyle, lineLimit, padding, textFieldStyle, textInputAutocapitalization,
   textSelection,
 } from '@expo/ui/swift-ui/modifiers';
 import { Clipboard, useWindowDimensions } from 'react-native';
@@ -10,10 +10,11 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { cardDraftOf, cardWrites, type CardDraft, type DeckBoardController, type DeckLabel } from '../../data/deck';
 import type { LocalMeta } from '../../data/local';
+import { Badge } from '../../ui/components/Badge';
 import { DetailsSheetFrame } from '../../ui/details/DetailsSheetFrame';
 import { PickerRow } from '../../ui/details/PickerRow';
 import { useReturnKey } from '../../ui/returnKey';
-import { rowChrome } from '../../ui/theme';
+import { rowChrome, rowHitShape } from '../../ui/theme';
 import { DueDatePicker } from '../tasks/details/DueDatePicker';
 import { CompletionCircle } from '../tasks/TaskRowControls';
 import { displayColor, hasDoneColumn } from './board';
@@ -21,12 +22,13 @@ import { Comments, useDiscussion } from './CardComments';
 import { CardDescriptionField } from './CardDescriptionField';
 import { CardLabels, NewLabelSheet } from './CardLabels';
 import { cardDueToPicker, labelTitles, pickerToCardDue } from './details';
+import { type Removal, useCardRemoval } from './useCardRemoval';
 import { useDeckNotices } from './useDeckNotices';
 
 interface SheetProps {
   controller: DeckBoardController;
   cardId: number | null;
-  /** The sheet has gone (after Done or Cancel). */
+  /** The sheet has gone (after Done, Cancel, Archive or Delete). */
   onClose(): void;
   /** Where recently used labels are kept (spec 18); without it the options rank by use only. */
   meta?: LocalMeta;
@@ -36,13 +38,30 @@ interface SheetProps {
  * A Deck card's details, in the same sheet as a task's (spec 14-16, 19-21). Edits to the title,
  * description, due date, labels, done state and column are a draft until Done, which writes only
  * what changed (`cardWrites`), fields first and the move last. Cancel discards the draft (asking
- * first when there are changes). Comments post at once. Archive and Delete are the row's swipe
- * actions (`useCardRemoval`), not part of the sheet.
+ * first when there are changes). Comments post at once. Archive and Delete (with the Column row,
+ * as the Columns view's rows have no commands) act after their alert (`useCardRemoval`) and close
+ * the sheet without applying the draft.
  */
 export function CardDetailsSheet({ controller, cardId, onClose, meta }: SheetProps) {
   return cardId === null ? null : (
     <Presentation key={controller.boardId + ':' + cardId} controller={controller} id={cardId} onClose={onClose}
       meta={meta} />
+  );
+}
+
+/** A command row of the Column section: the Column row's badge, then the label. */
+function ActionRow({ label, spoken, icon, color, testID, destructive = false, onPress }: {
+  label: string; spoken: string; icon: string; color: string; testID: string; destructive?: boolean; onPress(): void;
+}) {
+  return (
+    <Button testID={testID} role={destructive ? 'destructive' : undefined} onPress={onPress}
+      modifiers={[...rowChrome(10), buttonStyle('plain'), accessibilityLabel(spoken)]}>
+      <HStack spacing={12} modifiers={[rowHitShape()]}>
+        <Badge icon={icon} color={color} size={30} glyphSize={17} />
+        <Text modifiers={[foregroundStyle(destructive ? color : 'primary')]}>{label}</Text>
+        <Spacer />
+      </HStack>
+    </Button>
   );
 }
 
@@ -74,6 +93,9 @@ function Presentation({ controller, id, onClose, meta }: {
   const closing = useRef(false);
   const [closed, setClosed] = useState(false);
   const { alert, notify } = useDeckNotices(controller);
+  // Archive and Delete close the sheet without applying the draft: the card is gone (or archived),
+  // so nothing may be written to it afterwards.
+  const removal = useCardRemoval(controller, () => close());
   const discussion = useDiscussion(controller, id, notify);
   const recentLabels = useRecentLabels(meta);
   const failed = controller.descriptionDraft(id);
@@ -140,6 +162,10 @@ function Presentation({ controller, id, onClose, meta }: {
     close();
   }
 
+  function remove(action: Removal) {
+    if (!closing.current) removal.ask(id, action);
+  }
+
   const column = draft && stacks.find((s) => s.id === controller.resolveId(draft.stackId));
   const unsent = controller.commentDraft(id);
 
@@ -155,7 +181,8 @@ function Presentation({ controller, id, onClose, meta }: {
       tint={accent}
       footer={(
         <>
-          {newLabel === undefined ? alert : null}
+          {newLabel === undefined && !removal.asking ? alert : null}
+          {removal.alert}
           <NewLabelSheet name={newLabel} controller={controller} alert={alert}
             onClose={() => setNewLabel(undefined)}
             onCreated={(labelId) => setDraft((current) => current && { ...current, labelIds: [...current.labelIds, labelId] })} />
@@ -221,6 +248,10 @@ function Presentation({ controller, id, onClose, meta }: {
                   onPress={() => patch({ stackId: stack.id })} />
               ))}
             </PickerRow>
+            <ActionRow label="Archive Card" spoken="Archive card" icon="archivebox" color="#FF9500" testID="archive-card"
+              onPress={() => remove('Archive')} />
+            <ActionRow label="Delete Card" spoken="Delete card" icon="trash" color="#FF3B30" testID="delete-card"
+              destructive onPress={() => remove('Delete')} />
           </Section>
         </>
       )}

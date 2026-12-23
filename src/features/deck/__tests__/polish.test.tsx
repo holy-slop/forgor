@@ -440,11 +440,11 @@ test.each([false, true])('Mark Done hidden on done-column boards (done column: %
   for (const view of ['list', 'columns'] as const) {
     const { root, all } = await renderBoard(view, { doneColumn });
     expect(all('card-title-').length).toBeGreaterThan(0);
-    // The Columns ••• menu and the list swipe action.
-    expect(all('done-').length > 0).toBe(!doneColumn);
+    // The List-view swipe action; Columns rows have no row commands (stage 5: no ••• menu).
+    expect(all('done-').length > 0).toBe(view === 'list' && !doneColumn);
     // The row circle stays (owner request after stage 4: it moves the card to the done column).
     expect(root.container.queryAll(i => i.type === 'Circle').length > 0).toBe(true);
-    if (view === 'columns') expect(all('card-menu-').length).toBeGreaterThan(0);
+    expect(all('card-menu-')).toHaveLength(0);
     await act(async () => root.unmount());
     mounted.delete(root);
   }

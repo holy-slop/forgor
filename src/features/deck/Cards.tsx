@@ -1,4 +1,4 @@
-import { Button, HStack, Image, List, Menu, SwipeActions, Text, VStack } from '@expo/ui/swift-ui';
+import { Button, HStack, List, SwipeActions, Text, VStack } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel, Animation, animation, buttonStyle, foregroundStyle, frame, listStyle, padding, scrollDismissesKeyboard,
   refreshable, tint,
@@ -23,7 +23,7 @@ export interface Actions {
   move: (id: number) => void;
   /** A tap on the card's title: edit it in place, like a task row's title. */
   edit: (card: DeckCard) => void;
-  /** Archive or Delete (swipe, or the Columns ••• menu), after an alert. */
+  /** Archive or Delete (a List-view swipe), after an alert. */
   remove: (id: number, action: Removal) => void;
   refresh: () => Promise<void>;
   accent: string;
@@ -55,7 +55,8 @@ interface RowProps {
  * (`CardLines`). Tapping the title edits it in place (`CardEntry`); the (i) of the row being
  * edited opens the card sheet.
  * - List view: swipe left for Delete and Archive, right for Mark Done and Move to;
- * - Columns view: the same commands in the row's ••• menu (a horizontal swipe pages columns).
+ * - Columns view: no row commands, like a reminder (a horizontal swipe pages columns). The card
+ *   sheet holds them: its Column row, completion circle, Archive and Delete.
  */
 const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
   const { controller, accent, doneColumn, layout } = actions;
@@ -63,20 +64,7 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
   const done = !!card.done;
   const description = useMemo(() => shortPreview(card.description), [card.description]);
   const dueText = card.duedate ? formatDue(card.duedate) : undefined;
-  const toggle = () => controller.setDone(id, !done);
   const leading = rowLeading(layout, card.stackId, done, columns ? 'columns' : 'list');
-  const mark = done ? 'Mark Not Done' : 'Mark Done';
-  const move = <Button label="Move to…" testID={`move-${id}`} systemImage="arrow.right.square"
-    modifiers={[accessibilityLabel(`Move ${title}`), tint(accent)]} onPress={() => actions.move(id)} />;
-  const complete = doneColumn ? null : <Button label={mark} testID={`done-${id}`} systemImage={done ? 'circle' : 'checkmark.circle'}
-    modifiers={[accessibilityLabel(`${mark}, ${title}`), tint('#34C759')]} onPress={toggle} />;
-  const archive = <Button label="Archive" testID={`archive-${id}`} systemImage="archivebox"
-    modifiers={[accessibilityLabel(`Archive ${title}`), tint('#FF9500')]} onPress={() => actions.remove(id, 'Archive')} />;
-  // In a swipe, the destructive role makes SwiftUI slide the row away at once, even when the alert
-  // is then cancelled; a red tint looks the same. The menu item keeps the role (red text).
-  const remove = <Button label="Delete" testID={`delete-${id}`} role={columns ? 'destructive' : undefined} systemImage="trash"
-    modifiers={[accessibilityLabel(`Delete ${title}`), ...(columns ? [] : [tint('#FF3B30')])]}
-    onPress={() => actions.remove(id, 'Delete')} />;
   const spoken = [title, ...labels.map(l => l.title), dueText && 'Due ' + dueText,
     commentsCount > 0 && commentsCount + (commentsCount === 1 ? ' comment' : ' comments'), description].filter(Boolean).join(', ');
   const row = (
@@ -92,15 +80,23 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
           <CardLines card={card} />
         </VStack>
       </Button>
-      {columns ? (
-        <Menu label={<Image systemName="ellipsis.circle" size={21} color={accent} />} testID={`card-menu-${id}`}
-          modifiers={[buttonStyle('borderless'), accessibilityLabel(`Actions for ${title}`)]}>
-          {move}{complete}{archive}{remove}
-        </Menu>
-      ) : null}
     </HStack>
   );
   if (columns) return row;
+  // List view's swipe actions.
+  const toggle = () => controller.setDone(id, !done);
+  const mark = done ? 'Mark Not Done' : 'Mark Done';
+  const move = <Button label="Move to…" testID={`move-${id}`} systemImage="arrow.right.square"
+    modifiers={[accessibilityLabel(`Move ${title}`), tint(accent)]} onPress={() => actions.move(id)} />;
+  const complete = doneColumn ? null : <Button label={mark} testID={`done-${id}`} systemImage={done ? 'circle' : 'checkmark.circle'}
+    modifiers={[accessibilityLabel(`${mark}, ${title}`), tint('#34C759')]} onPress={toggle} />;
+  const archive = <Button label="Archive" testID={`archive-${id}`} systemImage="archivebox"
+    modifiers={[accessibilityLabel(`Archive ${title}`), tint('#FF9500')]} onPress={() => actions.remove(id, 'Archive')} />;
+  // In a swipe, the destructive role makes SwiftUI slide the row away at once, even when the alert
+  // is then cancelled; a red tint looks the same.
+  const remove = <Button label="Delete" testID={`delete-${id}`} systemImage="trash"
+    modifiers={[accessibilityLabel(`Delete ${title}`), tint('#FF3B30')]}
+    onPress={() => actions.remove(id, 'Delete')} />;
   return (
     <SwipeActions modifiers={rowChrome(10)}>
       {row}

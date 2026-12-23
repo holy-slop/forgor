@@ -182,16 +182,30 @@ test('sections follow the task sheet order', async () => {
   await setup();
   const order = view.container.queryAll((i: Node) =>
     ['Circle', 'Description', 'Due', 'Tags', 'Comments'].includes(i.type as string) ||
-    ['card-title', 'card-column'].includes(i.props.testID))
+    ['card-title', 'card-column', 'archive-card', 'delete-card'].includes(i.props.testID))
     .map((i: Node) => i.props.testID ?? i.type);
-  expect(order).toEqual(['card-complete', 'card-title', 'Description', 'Due', 'card-labels', 'Comments', 'card-column']);
+  expect(order).toEqual(['card-complete', 'card-title', 'Description', 'Due', 'card-labels', 'Comments', 'card-column',
+    'archive-card', 'delete-card']);
 });
 
-test('the sheet has no Archive or Delete (they are swipe actions on the row)', async () => {
+// Stage 5 feedback: the Columns ••• menu is gone; Archive and Delete live in the sheet again, with
+// the Column row, each with a leading badge like the Column row's.
+test('Archive and Delete sit below the Column row in its section, each with an icon badge', async () => {
   await setup();
-  for (const id of ['archive-card', 'delete-card', 'confirm-remove-card', 'cancel-remove-card']) {
-    expect(byId(id)).toBeUndefined();
-  }
+  const section = view.container.queryAll((i) => i.type === 'Section'
+    && i.queryAll((j) => j.props.testID === 'card-column').length > 0)[0];
+  expect(section.queryAll((i) => ['card-column', 'archive-card', 'delete-card'].includes(i.props.testID))
+    .map((i) => i.props.testID)).toEqual(['card-column', 'archive-card', 'delete-card']);
+  const badge = (id: string) => section.queryAll((i) => i.props.testID === id)[0]
+    .queryAll((i) => i.type === 'Image')[0]?.props;
+  // The Column row's badge: a white glyph on a 30 pt circle.
+  expect(badge('archive-card')).toMatchObject({ systemName: 'archivebox', color: '#FFFFFF', size: 17 });
+  expect(badge('archive-card').modifiers).toContainEqual({ name: 'frame', args: [{ width: 30, height: 30 }] });
+  expect(badge('delete-card')).toMatchObject({ systemName: 'trash', color: '#FFFFFF', size: 17 });
+  expect(badge('delete-card').modifiers).toContainEqual({ name: 'background', args: ['#FF3B30', 'circle'] });
+  expect(byId('delete-card').role).toBe('destructive');
+  expect(byId('archive-card').modifiers).toContainEqual({ name: 'accessibilityLabel', args: ['Archive card'] });
+  expect(byId('delete-card').modifiers).toContainEqual({ name: 'accessibilityLabel', args: ['Delete card'] });
 });
 
 test('due date goes through the picker adapters and is written on Done', async () => {
@@ -310,6 +324,41 @@ test('while a description save is pending the description cannot be edited', asy
   expect(field.recovery).toMatchObject({ pending: false, markdown: '' });
   expect(field.draft).toBe('original');
   expect(controller.card(id)!.description).toBe('original');
+});
+
+test.each(['archive', 'delete'] as const)('%s acts after its alert and closes without applying the draft', async (action) => {
+  const { server, controller, id, writes, onClose } = await setup();
+  await act(async () => byId('card-title').onTextChange('Renamed'));
+  await act(async () => byType('Description').onChange('typed'));
+  await press(action + '-card');
+  expect(byType('Alert').title).toBe((action === 'archive' ? 'Archive' : 'Delete') + ' card?');
+  expect(writesMade(writes)).toEqual([]);
+  await press('confirm-remove-card');
+  expect(writesMade(writes)).toEqual([action === 'archive' ? 'archiveCard' : 'deleteCard']);
+  expect(writes[action === 'archive' ? 'archiveCard' : 'deleteCard']).toHaveBeenCalledWith(id);
+  expect(byType('Alert')).toBeUndefined();
+  expect(sheet().isPresented).toBe(false);
+  // Done after the removal (a late tap) still writes nothing.
+  await press('card-done');
+  await act(async () => sheet().onDismiss());
+  expect(onClose).toHaveBeenCalledTimes(1);
+  await act(async () => controller.flush());
+  expect(writesMade(writes)).toEqual([action === 'archive' ? 'archiveCard' : 'deleteCard']);
+  expect(server.calls.filter((call) => call.startsWith('PUT'))).toEqual(
+    action === 'archive' ? [expect.stringContaining('/archive')] : []);
+});
+
+test('cancelling the Archive or Delete alert keeps the sheet and its draft', async () => {
+  const { writes } = await setup();
+  await act(async () => byId('card-title').onTextChange('Renamed'));
+  await press('delete-card');
+  expect(byType('Alert').title).toBe('Delete card?');
+  await press('cancel-remove-card');
+  expect(byType('Alert')).toBeUndefined();
+  expect(sheet().isPresented).toBe(true);
+  expect(writesMade(writes)).toEqual([]);
+  await press('card-done');
+  expect(writesMade(writes)).toEqual(['updateCard']);
 });
 
 test('a card that is gone shows a Close button and disables Done', async () => {

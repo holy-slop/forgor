@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deck: open the demo board, List/Columns, swipe to another column (Jump is icon-only), add a card, edit its title
 # in place, card details sheet via the row's (i): label and description (edited in place as Markdown), Done,
-# delete the card with a List-view swipe, back.
+# archive a second card from its details sheet, delete the card with a List-view swipe, back.
 source "$(dirname "$0")/../lib.sh"
 ensure_home
 step "Open the board"
@@ -31,6 +31,8 @@ if ! ad wait 'id="card-title-105"' 4000 > /dev/null 2>&1; then
   jump_to 22
 fi
 visible 'id="card-title-105"'
+# Columns rows look like reminders: no ••• menu (its commands live in the card sheet).
+absent 'id="card-menu-105"' 1000
 shot 2-second-column
 # Stay in Columns: the + bubble adds to the shown column, and its short list keeps the new row on screen.
 
@@ -49,9 +51,16 @@ type_title " x"
 ad keyboard enter
 ad keyboard enter
 visible 'label="e2e card '"$RUN"' x"'
+# There is no Done button beside the (i): hiding the keyboard (a tap elsewhere, a scroll) ends
+# editing and saves, as on a task list.
+press 'role=button label="e2e card '"$RUN"' x"'
+type_title "y"
+absent 'id="finish-card"' 1000
+hide_keyboard
+visible 'label="e2e card '"$RUN"' xy"'
 
 step "Card details sheet via the row's (i): label"
-open_card "e2e card $RUN x"
+open_card "e2e card $RUN xy"
 visible 'id="card-title"'
 press 'id="card-labels-field"'
 ad type "To review"
@@ -73,17 +82,33 @@ step "Done saves the card and closes the sheet"
 press 'id="card-done"'
 absent 'id="card-title"'
 # The row's spoken label lists the title, its labels and the description preview.
-visible 'label="e2e card '"$RUN"' x, To review, e2e note"'
+visible 'label="e2e card '"$RUN"' xy, To review, e2e note"'
+
+step "Archive a card from its details sheet"
+# Columns view has no swipe (a horizontal swipe pages) and no row menu: Archive and Delete sit in the
+# card sheet, below its Column row. Archive asks first, then closes the sheet without saving the draft.
+press 'id="add-card"'
+type_title "e2e archive $RUN"
+ad keyboard enter
+ad keyboard enter
+visible 'label="e2e archive '"$RUN"'"'
+open_card "e2e archive $RUN"
+visible 'id="card-title"'
+reveal 'id="archive-card"'
+shot 5-card-sheet-actions
+press 'id="archive-card"'
+alert_confirm "Archive card?"
+absent 'id="card-title"'
+absent 'label="e2e archive '"$RUN"'"'
 
 step "Delete the card with a List-view swipe"
-# Columns view has no swipe (a horizontal swipe pages); its rows' ••• menu holds the same commands.
 press 'label="List"'
-reveal 'label="e2e card '"$RUN"' x, To review, e2e note"'
-swipe_left 'label="e2e card '"$RUN"' x, To review, e2e note"'
-ad wait 'role=group label="Delete card?"' 1500 > /dev/null 2>&1 || press 'label="Delete e2e card '"$RUN"' x" || label="Delete"'
+reveal 'label="e2e card '"$RUN"' xy, To review, e2e note"'
+swipe_left 'label="e2e card '"$RUN"' xy, To review, e2e note"'
+ad wait 'role=group label="Delete card?"' 1500 > /dev/null 2>&1 || press 'label="Delete e2e card '"$RUN"' xy" || label="Delete"'
 alert_confirm "Delete card?"
-absent 'label="e2e card '"$RUN"' x, To review, e2e note"'
-shot 5-card-deleted
+absent 'label="e2e card '"$RUN"' xy, To review, e2e note"'
+shot 6-card-deleted
 
 step "Back"
 back

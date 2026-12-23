@@ -1,5 +1,5 @@
-import { Button, HStack, VStack } from '@expo/ui/swift-ui';
-import { accessibilityLabel, buttonStyle, frame, padding, tint } from '@expo/ui/swift-ui/modifiers';
+import { HStack, VStack } from '@expo/ui/swift-ui';
+import { frame, padding, tint } from '@expo/ui/swift-ui/modifiers';
 import { type ReactElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { DeckBoardController, DeckCard, DeckStack } from '../../data/deck';
@@ -298,14 +298,12 @@ export function useCardEntry(controller: DeckBoardController, options: {
                 onBackspaceEmpty={ops.backspace} />
               {saved ? <CardLines card={saved} /> : null}
             </VStack>
-            {/* Like a task row being edited: its (i) opens the details. */}
+            {/* Like a task row being edited: its (i) opens the details, at the trailing edge. There is
+                no Done button: editing ends as on a task list, with Return on an empty row, a tap
+                elsewhere or a scroll (each blurs the field, which saves). */}
             {saved ? (
               <InfoButton uid={`card-${saved.id}`} testID={`card-info-${saved.id}`} title={saved.title} color={accent}
                 onPress={() => ops.info(saved.id)} />
-            ) : null}
-            {item === field ? (
-              <Button label="Done" testID="finish-card" modifiers={[buttonStyle('borderless'), accessibilityLabel('Finish editing card')]}
-                onPress={() => ops.finish(item.uid, drafts.get(item.uid) ?? item.initial, false)} />
             ) : null}
           </HStack>
         );

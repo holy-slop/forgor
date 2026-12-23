@@ -7,10 +7,11 @@ import type { DeckBoardController } from '../../data/deck';
 export type Removal = 'Archive' | 'Delete';
 
 /**
- * Archive and Delete of a card row (swipe, or the Columns ••• menu), each after an alert naming the
- * card. Moved here from the card sheet, which no longer offers them.
+ * Archive and Delete of a card, each after an alert naming the card: a List-view row's swipe
+ * actions, and the card sheet's Archive Card and Delete Card rows. `onRemoved` runs right after a
+ * confirmed removal (the sheet closes then, without applying its draft).
  */
-export function useCardRemoval(controller: DeckBoardController) {
+export function useCardRemoval(controller: DeckBoardController, onRemoved?: (id: number, action: Removal) => void) {
   const [confirm, setConfirm] = useState<{ action: Removal; id: number; title: string }>();
   const ask = useCallback((id: number, action: Removal) => {
     setConfirm({ action, id, title: controller.card(id)?.title ?? '' });
@@ -27,12 +28,15 @@ export function useCardRemoval(controller: DeckBoardController) {
         <Button label={verb} testID="confirm-remove-card" role="destructive"
           modifiers={[accessibilityLabel(verb + ' card')]}
           onPress={() => {
-            if (confirm?.action === 'Archive') controller.archiveCard(confirm.id);
-            else if (confirm) controller.deleteCard(confirm.id);
+            if (!confirm) return;
+            if (confirm.action === 'Archive') controller.archiveCard(confirm.id);
+            else controller.deleteCard(confirm.id);
             setConfirm(undefined);
+            onRemoved?.(confirm.id, confirm.action);
           }} />
       </Alert.Actions>
     </Alert>
   );
-  return { ask, alert };
+  /** `asking`: the alert is up (another alert of the same screen waits). */
+  return { ask, alert, asking: !!confirm };
 }
