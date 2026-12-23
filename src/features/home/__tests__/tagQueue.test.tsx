@@ -33,10 +33,16 @@ function setup() {
   const listeners = new Set<() => void>();
   // A refresh can be held open (`hold`) to stand for a pull that is still reading.
   let hold: Promise<void> | undefined;
+  const refreshes: { full?: boolean; fresh?: boolean }[] = [];
   const store = {
     subscribe: (l: () => void) => { listeners.add(l); return () => listeners.delete(l); },
     getSnapshot: () => snapshot,
-    refresh: async () => { await hold; snapshot = build(); listeners.forEach(l => l()); },
+    refresh: async (options?: { full?: boolean; fresh?: boolean }) => {
+      refreshes.push(options ?? {});
+      await hold;
+      snapshot = build();
+      listeners.forEach(l => l());
+    },
     flush: async () => {},
     homeWrite: (write: () => Promise<void>) => write(),
   };
@@ -52,7 +58,7 @@ function setup() {
   const deck = { listBoards: async () => [{ id: 1, title: 'Board', labels: labels.map((title, id) => ({ id, title })) }] };
   const services = { store, lists, deck, meta: new LocalMeta(new MemoryKeyValueStore()) } as unknown as HomeServices;
   return {
-    services, gates,
+    services, gates, refreshes,
     holdRefresh(gate: Promise<void> | undefined) { hold = gate; },
     setLabels(next: string[]) { labels = next; },
   };
@@ -169,6 +175,22 @@ it('the reload after a tag edit starts after its writes, not joined to a refresh
     await act(async () => { await pulled; expect(await edited).toBe(''); await tick(); });
     const last = setBoards.mock.calls.at(-1)?.[0];
     expect(last[0].labels.map((l: { title: string }) => l.title)).toEqual(['Job']);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+it('the reload after a write asks the store for a fresh full read; a plain refresh may join one', async () => {
+  const { services, refreshes } = setup();
+  const { box, root } = await mount(services);
+  mockEdit.mockResolvedValue(0);
+  try {
+    refreshes.length = 0;
+    await act(async () => { await box.view.editTag('work', 'Job', []); await tick(); });
+    expect(refreshes).toEqual([{ full: true, fresh: true }]);
+    refreshes.length = 0;
+    await act(async () => { await box.view.refresh(); await tick(); });
+    expect(refreshes).toEqual([{ full: true, fresh: false }]);
   } finally {
     await act(async () => { root.unmount(); });
   }

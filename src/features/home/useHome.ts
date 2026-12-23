@@ -69,9 +69,10 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   // Tag edits queued or running.
   const [tagEdits, setTagEdits] = useState(0);
 
-  const reload = useCallback(async (full: boolean) => {
+  // `fresh`: read after the writes just made, never joining a store refresh already reading.
+  const reload = useCallback(async (full: boolean, fresh: boolean) => {
     const results = await Promise.allSettled([
-      store.refresh({ full }).then(async () => {
+      store.refresh({ full, fresh }).then(async () => {
         const resolved = await resolveIcons(meta, store.getSnapshot().lists);
         setIcons(new Map(resolved.map(l => [l.url, l.icon])));
       }),
@@ -89,7 +90,9 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   }, [store, deck, meta, setBoards]);
 
   // `full`: the reload afterwards reads every list. Only a plain refresh may join a full refresh
-  // already queued; a write's reload must start after its own writes.
+  // already queued; a write's reload must start after its own writes. A full write (a tag edit)
+  // also asks the store for a fresh run, so it does not join a list screen's pull that read before
+  // the writes landed.
   const run = useCallback((write?: () => Promise<void>, full = false, onFailure?: (e: unknown) => void) => queue.run(async () => {
     if (write && store.getSnapshot().moving) return false;
     setBusy(true);
@@ -109,7 +112,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
       setError(failureText(e));
     } finally {
       // A server write may have succeeded even if its readback failed.
-      await reload(full);
+      await reload(full, full && !!write);
       setPendingUrl(removal.pendingUrl);
       setBusy(false);
       setLoaded(true);

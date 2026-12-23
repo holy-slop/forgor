@@ -365,10 +365,13 @@ export class AccountStore {
 
   /**
    * Concurrent calls share one run; a full refresh asked for while an incremental one runs gets its
-   * own run afterwards. Never rejects: failures land in the snapshot.
+   * own run afterwards. `fresh` (implies `full`): the reads must start after this call, e.g. after
+   * writes that just landed, so a run already reading is not joined; one full run follows it, shared
+   * by every fresh request made meanwhile. Never rejects: failures land in the snapshot.
    */
-  refresh(options: { full?: boolean } = {}): Promise<void> {
-    const full = options.full ?? false;
+  refresh(options: { full?: boolean; fresh?: boolean } = {}): Promise<void> {
+    const fresh = options.fresh ?? false;
+    const full = fresh || (options.full ?? false);
     if (!this.refreshing) {
       const run = this.load(full).finally(() => {
         this.refreshing = null;
@@ -376,7 +379,7 @@ export class AccountStore {
       this.refreshing = { run, full };
       return run;
     }
-    if (!full || this.refreshing.full) return this.refreshing.run;
+    if (!fresh && (!full || this.refreshing.full)) return this.refreshing.run;
     if (!this.queuedFull) {
       this.queuedFull = this.refreshing.run.then(() => {
         this.queuedFull = null;

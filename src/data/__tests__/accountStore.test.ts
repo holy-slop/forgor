@@ -177,6 +177,54 @@ describe('AccountStore: loading', () => {
     expect(todos.reports).toEqual([A, B, RO]); // the incremental pass skipped all (unchanged ctags)
   });
 
+  it('a fresh full refresh during a full one runs again afterwards; a plain full request still joins', async () => {
+    const { todos, store, holdLists } = setup();
+    await store.refresh();
+    todos.reports.length = 0;
+    const listing = gate();
+    holdLists(listing.promise);
+    // A pull's full refresh is reading; a write lands; Home asks for a refresh that reads after it.
+    const pulled = store.refresh({ full: true });
+    const joined = store.refresh({ full: true });
+    const fresh = store.refresh({ full: true, fresh: true });
+    expect(joined).toBe(pulled);
+    expect(fresh).not.toBe(pulled);
+    holdLists(undefined);
+    listing.open();
+    await Promise.all([pulled, joined, fresh]);
+    expect(todos.reports).toEqual([A, B, RO, A, B, RO]); // two passes, not one
+  });
+
+  it('fresh requests during a run coalesce into one follow-up pass', async () => {
+    const { todos, store, holdLists } = setup();
+    await store.refresh();
+    todos.reports.length = 0;
+    const listing = gate();
+    holdLists(listing.promise);
+    const running = store.refresh({ full: true });
+    const first = store.refresh({ full: true, fresh: true });
+    const second = store.refresh({ full: true, fresh: true });
+    expect(second).toBe(first);
+    holdLists(undefined);
+    listing.open();
+    await Promise.all([running, first, second]);
+    expect(todos.reports).toEqual([A, B, RO, A, B, RO]);
+  });
+
+  it('a fresh request during an incremental run waits for it and then reads every list', async () => {
+    const { todos, store, holdLists } = setup();
+    await store.refresh();
+    todos.reports.length = 0;
+    const listing = gate();
+    holdLists(listing.promise);
+    const incremental = store.refresh();
+    const fresh = store.refresh({ full: true, fresh: true });
+    holdLists(undefined);
+    listing.open();
+    await Promise.all([incremental, fresh]);
+    expect(todos.reports).toEqual([A, B, RO]);
+  });
+
   it('a screen refresh and the account refresh never let an older REPORT win', async () => {
     const { todos, store } = setup();
     await store.refresh();
