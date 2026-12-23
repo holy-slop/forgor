@@ -44,6 +44,5 @@ yarn-error.*
 # The integration scripts read them from ~/.config/nc-tasks-spike/ instead.
 .nc-credentials*
 
-# Expo Simulators: session tokens (never commit or upload) and local E2E output
+# Expo Simulators session tokens (never commit or upload)
 .env.eas-simulator
-e2e-output/
