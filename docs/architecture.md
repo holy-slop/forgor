@@ -46,7 +46,15 @@ The large controllers are coordinators: each owns its public API and wires focus
 `src/data/sync/scheduler.ts` owns every trigger and runs one pass at a time; a request during a pass queues one follow-up (full if any asked for it).
 
 - **Triggers:** `start()` (the launch pass, full); connectivity going from offline or unknown to online; the app returning to the foreground (full when the last full pass is at least 5 minutes old); local edits (`noteEdit`, debounced 300 ms, skipped while the device is known offline); explicit `run` (pull to refresh, full); and a backoff timer, 5 s doubling to 5 min, after a pass that met an offline failure or left work stalled after a failure another try may get past (a task, list, queued move, board create or Deck write after a 5xx, 429 or timeout, a task conflict that couldn't be stored). A clean pass resets the backoff. Refused and held work waits for the user and arms nothing.
-- **Run order:** (1) the lists' own changes (`collections.flush`); (2) discovery and ctags; (3) each stale list read, then its writes sent; (4) queued moves in FIFO order, then list deletes that waited for them; (5) boards: the listing (a full pass also caches the stacks of every board whose `lastModified` changed), board creates, tag edits made without a listing planned again over this one, then each board with queued ops flushed and read; (6) due items. A failing step doesn't stop the others. A pass started only by an edit skips (5) and (6) while no Deck work waits.
+- **Run order:**
+  1. The lists' own changes (`collections.flush`).
+  2. Discovery and ctags.
+  3. Each stale list read, then its writes sent.
+  4. Queued moves in FIFO order, then list deletes that waited for them.
+  5. Boards: the listing (a full pass also caches the stacks of every board whose `lastModified` changed), board creates, tag edits made without a listing planned again over this one, then each board with queued ops flushed and read.
+  6. Due items.
+
+  A failing step doesn't stop the others. A pass started only by an edit skips steps 5 and 6 while no Deck work waits.
 - **Offline state:** the scheduler's snapshot `offline` is the one source for the status line. It is set by an offline failure of any request (`noteFailure`) or by the device being known offline, and cleared by a pass without one. `AccountStore.followSync` mirrors it into the account snapshot. Other failures stay their owners' banners and refusals; 401 pauses stay the `WriteSession`'s.
 - **Reads outside the scheduler** are accepted readbacks through the same controllers: a task list reads itself when its screen mounts, List Settings' save refreshes the store, a board screen sends and reads its board when it mounts (Board Settings reads one never loaded), tag results read their boards, a due card opened from a smart result sends and reads its board to confirm the card, and Root re-reads the live boards after a tag edit. Pull to refresh on any screen runs a full pass first, then its own read or retry.
 

@@ -105,7 +105,7 @@ stays as `deletedAt > 0` until the cron runs.
 | Op | Request | Notes |
 |---|---|---|
 | List | `GET /boards` (`?details=true` adds labels, stacks metadata, users) | 200 array. Returns an `ETag` header and honours `If-None-Match` (304) and `If-Modified-Since` **[live]**. |
-| Get | `GET /boards/{boardId}` | `ETag` header **[docs]**. The board with its `labels`, also archived; a deleted board comes back with `deletedAt` set (the client treats it as gone) **[docs]**. The board controller reads this one board for tag and board writes (an answer without `labels` takes them from `GET /boards?details=true`, logged); `npm run nc:deck-integration` checks the labels **[live]**. |
+| Get | `GET /boards/{boardId}` | `ETag` header **[docs]**. The board with its `labels`, also archived; a deleted board comes back with `deletedAt` set (the client treats it as gone) **[docs]**. The board controller reads this one board for tag and board writes (an answer without `labels` takes them from `GET /boards?details=true`, logged); `npm run nc:deck-integration` checks the labels **[live, 2026-12-24]**. |
 | Create | `POST /boards` body `{"title": "...", "color": "ff0000"}` | 200 board object. Needs the capability `deck.canCreateBoards` (else 403) **[docs]**. |
 | Update | `PUT /boards/{boardId}` body `{"title": "...", "color": "ff0000", "archived": false}` | 200 board. MANAGE. |
 | Delete | `DELETE /boards/{boardId}` | 200, returns the board with `deletedAt` set (soft). 400 if already deleted. MANAGE. |
