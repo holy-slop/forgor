@@ -115,7 +115,8 @@ describe('TaskListController', () => {
   it('412: an edit made in the web meanwhile wins; the local copy is replaced and a notice is shown', async () => {
     const { store, c } = await setup();
     store.tamper(`${store.listUrl}milk.ics`, (ics) => ics.replace('SUMMARY:Milk', 'SUMMARY:Milk (from web)'));
-    c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat milk' });
+    // Added at the same spot as the web's words: they overlap (without a conflict center the server wins).
+    c.dispatch({ type: 'rename', uid: 'milk', title: 'Milk please' });
     await c.flush();
     expect(store.calls).toEqual(['PUT milk.ics', 'GET']);
     expect(c.getSnapshot().ui.tasks.milk.title).toBe('Milk (from web)');

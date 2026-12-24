@@ -1,4 +1,4 @@
-import { diff3Merge } from 'node-diff3';
+import { diff3Merge, diffIndices } from 'node-diff3';
 
 export type TextUnit = 'words' | 'lines';
 export type TextHunk =
@@ -16,7 +16,60 @@ export function tokenize(text: string, unit: TextUnit): string[] {
   return text.match(pattern) ?? [];
 }
 
-/** Three-way merge of `mine` and `cloud` against their common `base`. */
+/** One side's change inside a region: base tokens [start, end) became `tokens` (start = end: an insertion). */
+interface Change {
+  start: number;
+  end: number;
+  tokens: string[];
+}
+
+function changes(base: readonly string[], side: readonly string[]): Change[] {
+  return diffIndices(base, side).map((d) => ({
+    start: d.buffer1[0],
+    end: d.buffer1[0] + d.buffer1[1],
+    tokens: d.buffer2Content,
+  }));
+}
+
+/**
+ * Two changes clash when they change the same base tokens, insert at the same spot, or one
+ * inserts strictly inside the tokens the other changed (there is no place for it then).
+ */
+function clash(a: Change, b: Change): boolean {
+  const insertA = a.start === a.end;
+  const insertB = b.start === b.end;
+  if (insertA && insertB) return a.start === b.start;
+  if (insertA) return b.start < a.start && a.start < b.end;
+  if (insertB) return a.start < b.start && b.start < a.end;
+  return a.start < b.end && b.start < a.end;
+}
+
+/**
+ * diff3 makes one conflict region of changes that touch (e.g. neighbouring lines). When the base
+ * tokens mine changed and those the cloud changed are disjoint, both apply: the merged tokens, or
+ * undefined when any two changes clash.
+ */
+function mergeDisjoint(base: readonly string[], mine: readonly string[], cloud: readonly string[]): string[] | undefined {
+  const ours = changes(base, mine);
+  const theirs = changes(base, cloud);
+  if (ours.some((a) => theirs.some((b) => clash(a, b)))) return undefined;
+  // In base order; at the same spot an insertion goes before the change of the tokens there.
+  const all = [...ours, ...theirs].sort((a, b) => a.start - b.start || (a.end - a.start) - (b.end - b.start));
+  const out: string[] = [];
+  let at = 0;
+  for (const change of all) {
+    out.push(...base.slice(at, change.start), ...change.tokens);
+    at = change.end;
+  }
+  out.push(...base.slice(at));
+  return out;
+}
+
+/**
+ * Three-way merge of `mine` and `cloud` against their common `base`. Changes merge unless they
+ * change the same base tokens or insert at the same spot: changes on neighbouring lines or words,
+ * which diff3 puts in one region, merge too.
+ */
 export function mergeText(
   base: string,
   mine: string,
@@ -28,7 +81,8 @@ export function mergeText(
   });
   const hunks: TextHunk[] = [];
   for (const region of regions) {
-    if (region.conflict) {
+    const resolved = region.conflict && mergeDisjoint(region.conflict.o, region.conflict.a, region.conflict.b);
+    if (region.conflict && !resolved) {
       hunks.push({
         kind: 'conflict',
         base: region.conflict.o.join(''),
@@ -37,7 +91,7 @@ export function mergeText(
       });
       continue;
     }
-    const text = region.ok.join('');
+    const text = (resolved || region.ok || []).join('');
     if (!text) continue;
     const last = hunks[hunks.length - 1];
     if (last?.kind === 'ok') last.text += text;

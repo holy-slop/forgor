@@ -56,13 +56,13 @@ describe('TaskListController: refresh keeps the base of pending writes', () => {
   it('a failed edit, then a remote edit, then refresh: the next write gets a 412, the server version wins', async () => {
     const { store, c } = await setup();
     store.failNext = (call) => (call === 'PUT milk.ics' ? new TypeError('Network request failed') : false);
-    c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat milk' });
+    c.dispatch({ type: 'rename', uid: 'milk', title: 'Milk please' }); // overlaps the web's addition
     await c.flush();
     expect(c.isDirty('milk')).toBe(true);
 
     remoteRename(store, 'milk', 'Milk (web)');
     await c.refresh();
-    expect(c.getSnapshot().ui.tasks.milk.title).toBe('Oat milk'); // the unsynced edit is still shown
+    expect(c.getSnapshot().ui.tasks.milk.title).toBe('Milk please'); // the unsynced edit is still shown
 
     store.calls.length = 0;
     await c.flush();

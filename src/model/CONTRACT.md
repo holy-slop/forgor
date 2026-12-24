@@ -159,6 +159,14 @@ components survive ical.js reserialization, which can normalize wire formatting.
 sides are not conflicts. `tokenize` splits `'words'` into runs of non-whitespace and runs of
 whitespace, and `'lines'` into lines that keep their `\n` or `\r\n`, so `tokenize(x).join('') === x`.
 
+diff3 puts changes that touch (neighbouring lines or words) into one conflict region. Inside such a
+region each side's changes are diffed against the region's base tokens (`diffIndices`): when no
+change of mine and no change of the cloud clash, both apply and the region is clean. Two changes
+clash when they change the same base tokens, insert at the same position, or one inserts strictly
+inside the tokens the other changed. So `mergeText('a\nb\nc', 'a\nB\nc', 'a\nb\nC', 'lines')` is
+`'a\nB\nC'`, and an insertion next to a token the other side changed goes before (or after) it,
+while the same line edited both ways or two insertions at one spot stay a conflict.
+
 `hunks` alternate between `ok` (adjacent clean chunks coalesced, never empty) and `conflict`
 `{ base, mine, cloud }`. A conflict where one side is empty (a deletion against an edit) is still
 a conflict. `merged` is the joined text, or `undefined` when any hunk conflicts.

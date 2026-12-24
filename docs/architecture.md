@@ -66,7 +66,7 @@ The large controllers are coordinators: each owns its public API and wires focus
 | Sign-in | Login Flow v2 + `expo-web-browser` | The user signs in on the server's own page; the app only ever holds an app password (named "Forgor (iOS)" on the server). |
 | Secrets | `expo-secure-store` | Key `nextcloud.account.v1`, `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`: not backed up, not synced. Signing out revokes the app password on the server, then deletes the key. |
 | Rich text | TipTap v3 in an Expo DOM component | Deck stores Markdown and Expo Go supports the web editor. TipTap and `marked` are pinned together. |
-| Text merge | `node-diff3` | Three-way diff on word or line tokens (`model/textMerge.ts`); identical changes on both sides are no conflict. |
+| Text merge | `node-diff3` | Three-way diff on word or line tokens (`model/textMerge.ts`); identical changes on both sides are no conflict, and disjoint changes diff3 groups together (neighbouring lines or words) merge. |
 | Offline records | `expo-sqlite` (async API, `withTransactionAsync`) | One `records` table; a batch is one transaction. |
 | Connectivity, clipboard | `expo-network`, `expo-clipboard` | Both in Expo Go. `isConnected` and `isInternetReachable` may be undefined: unknown is not offline. Copy uses `setStringAsync` and never rejects. |
 

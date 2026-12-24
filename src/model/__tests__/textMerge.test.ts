@@ -44,6 +44,47 @@ describe('mergeText', () => {
     ]);
   });
 
+  describe('adjacent but disjoint changes inside one diff3 region', () => {
+    it('merges edits on neighbouring lines', () => {
+      const r = mergeText('a\nb\nc', 'a\nB\nc', 'a\nb\nC', 'lines');
+      expect(r.merged).toBe('a\nB\nC');
+      expect(r.hunks).toEqual([{ kind: 'ok', text: 'a\nB\nC' }]);
+    });
+
+    it('merges an edit next to a deletion, and a line added before a line the other side changed', () => {
+      expect(mergeText('1\n2\n3\n4\n', '1\ntwo\n3\n4\n', '1\n2\n4\n', 'lines').merged).toBe('1\ntwo\n4\n');
+      expect(mergeText('1\n2\n3\n', '1\nnew\n2\n3\n', '1\ntwo\n3\n', 'lines').merged).toBe('1\nnew\ntwo\n3\n');
+    });
+
+    it('still conflicts on the same line', () => {
+      const r = mergeText('a\nb\nc', 'a\nX\nc', 'a\nY\nc', 'lines');
+      expect(r.merged).toBeUndefined();
+      expect(r.hunks).toContainEqual({ kind: 'conflict', base: 'b\n', mine: 'X\n', cloud: 'Y\n' });
+    });
+
+    it('still conflicts on two insertions at the same spot', () => {
+      const r = mergeText('a\nc\n', 'a\nb1\nc\n', 'a\nb2\nc\n', 'lines');
+      expect(r.merged).toBeUndefined();
+      expect(r.hunks).toContainEqual({ kind: 'conflict', base: '', mine: 'b1\n', cloud: 'b2\n' });
+    });
+
+    it('still conflicts on overlapping ranges, and on an insertion inside a range the other side changed', () => {
+      expect(mergeText('a\nb\nc\nd\n', 'a\nB\nC\nd\n', 'a\nb\nX\nY\n', 'lines').merged).toBeUndefined();
+      expect(mergeText('a\nb\nc\n', 'a\nb\nnew\nc\n', 'A\nB\nC\n', 'lines').merged).toBeUndefined();
+    });
+
+    it('merges neighbouring words', () => {
+      expect(mergeText('Buy milk', 'Get milk', 'Buy', 'words').merged).toBe('Get');
+      expect(mergeText('Buy milk', 'Buy oat milk', 'Buy cream', 'words').merged).toBe('Buy oat cream');
+      expect(mergeText('one two', 'one  two', 'one three', 'words').merged).toBe('one  three');
+    });
+
+    it('still conflicts on the same word and on two words inserted at the same spot', () => {
+      expect(mergeText('a b', 'a X', 'a Y', 'words').merged).toBeUndefined();
+      expect(mergeText('a c', 'a b1 c', 'a b2 c', 'words').merged).toBeUndefined();
+    });
+  });
+
   it('coalesces adjacent ok chunks and emits no empty ok hunks', () => {
     const r = mergeText('', 'x', 'y', 'words');
     expect(r.hunks).toEqual([{ kind: 'conflict', base: '', mine: 'x', cloud: 'y' }]);

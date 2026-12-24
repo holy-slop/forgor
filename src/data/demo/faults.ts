@@ -60,20 +60,15 @@ export function overlappingEdit(base: string, mine: string, unit: TextUnit): str
   while (from < b.length && from < m.length && b[from] === m[from]) from++;
   let suffix = 0;
   while (suffix < b.length - from && suffix < m.length - from && b[b.length - 1 - suffix] === m[m.length - 1 - suffix]) suffix++;
-  let to = b.length - suffix;
-  // An insertion (or a change of whitespace): the token beside it changes too.
-  if (!b.slice(from, to).some(solid)) {
-    let next = to;
-    while (next < b.length && !solid(b[next])) next++;
-    if (next < b.length) to = next + 1;
-    else {
-      let previous = from - 1;
-      while (previous >= 0 && !solid(b[previous])) previous--;
-      if (previous >= 0) from = previous;
-    }
-  }
+  const to = b.length - suffix;
+  const asks = (cloud: string) => cloud !== base && cloud !== mine && mergeText(base, mine, cloud, unit).merged === undefined;
+  // The same change in the same place, its text changed: an edit or insertion meets one of its own.
+  const put = m.slice(from, m.length - suffix).map((t) => (solid(t) ? cloudToken(t, unit) : t));
+  const same = [...b.slice(0, from), ...put, ...b.slice(to)].join('');
+  if (asks(same)) return same;
+  // A removal: the removed words or lines are changed instead.
   const changed = b.map((t, i) => (i >= from && i < to && solid(t) ? cloudToken(t, unit) : t)).join('');
-  if (changed !== base && mergeText(base, mine, changed, unit).merged === undefined) return changed;
+  if (asks(changed)) return changed;
   const all = b.map((t) => (solid(t) ? cloudToken(t, unit) : t)).join('');
   return all !== base && all ? all : unit === 'words' ? 'Cloud' : ADDED;
 }

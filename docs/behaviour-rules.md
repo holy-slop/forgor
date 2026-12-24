@@ -23,8 +23,8 @@ Rules that are easy to break. Read them before changing editing, dates, sync or 
 
   | What | Rule |
   | --- | --- |
-  | Reminder title, card title, comment | Word merge (`mergeText`); overlapping word changes are a `text` conflict |
-  | Reminder notes, card description | Line merge; overlapping lines are a `text` conflict |
+  | Reminder title, card title, comment | Word merge (`mergeText`); changes to neighbouring words merge; the same words changed both ways, or words added at the same spot, are a `text` conflict |
+  | Reminder notes, card description | Line merge; changes to neighbouring lines merge; the same lines changed both ways, or lines added at the same spot, are a `text` conflict |
   | Reminder due, start and repeat | One unit, a `scalar` conflict ("Date and Repeat"). Instants compare by epoch, so another time-zone form of the same instant is no change; both sides advancing the same occurrence is equal |
   | Card due date | `scalar` conflict (date-only compares as its 23:59 instant) |
   | Completed, done | Never conflicts: the side that flipped wins; when both are done the cloud's timestamp stays |
