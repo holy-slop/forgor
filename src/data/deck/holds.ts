@@ -12,7 +12,17 @@ import { findCard, type BoardState } from './transforms';
  * tag it carries, and board archive or delete; ops on other cards keep running. An op also waits
  * for the creation of an item it names (a temporary id) while that creation is queued after it or
  * waits itself (a resolution can queue a creation behind the op that needs it).
+ *
+ * Comments stand apart from card changes (both ways): a comment op waits only for its card's
+ * creation, for an earlier change of the same comment and for a board-wide hold.
  */
+
+const isComment = (op: DeckOp) => op.kind === 'addComment' || op.kind === 'editComment' || op.kind === 'deleteComment';
+
+/** Both change the same posted comment. */
+function sameComment(a: DeckOp, b: DeckOp): boolean {
+  return 'commentId' in a && 'commentId' in b && a.commentId === b.commentId && a.cardId === b.cardId;
+}
 
 /** The card the op acts on (ids as given). */
 export function cardOf(op: DeckOp): number | undefined {
@@ -87,6 +97,9 @@ export function dependsOn(held: DeckOp, later: DeckOp, view: BoardState): boolea
   if (later.kind === 'archiveBoard' || later.kind === 'deleteBoard') return true;
   // `held` waits for this creation (a restore queues the card after the edit that needs it).
   if ('tempId' in later && tempIds(held).includes(later.tempId)) return false;
+  // A creation that waits holds everything naming its item.
+  const creates = 'tempId' in held && held.tempId < 0 && tempIds(later).includes(held.tempId);
+  if (isComment(held) || isComment(later)) return creates || sameComment(held, later);
   const card = cardOf(held);
   if (card !== undefined) {
     if (cardOf(later) === card) return true;
@@ -102,8 +115,7 @@ export function dependsOn(held: DeckOp, later: DeckOp, view: BoardState): boolea
   const label = labelOf(held);
   if (label !== undefined && (labelOf(later) === label || (later.kind === 'editCard' && !!later.fields.labels?.includes(label)))) return true;
   if (held.kind === 'updateBoard' && later.kind === 'updateBoard') return true;
-  // A creation that waits holds everything naming its item.
-  return 'tempId' in held && held.tempId < 0 && tempIds(later).includes(held.tempId);
+  return creates;
 }
 
 /** The ids of the queued ops that wait (in queue order: the first op not listed runs next). */
@@ -244,9 +256,13 @@ export function withDependents(queue: readonly DeckOp[], dropped: ReadonlySet<st
   return out;
 }
 
-/** The ops (but `except`) acting on card `card` (resolved): a card gone for good takes them along. */
+/**
+ * The ops (but `except`) changing card `card` (resolved): a card gone for good takes them along.
+ * Its comments stay: each asks on its own (#50), so its text can be copied.
+ */
 export function opsOnCard(queue: readonly DeckOp[], card: number, resolve: (id: number) => number, except: string): Set<string> {
-  return new Set(queue.filter((op) => op.opId !== except && cardOf(op) !== undefined && resolve(cardOf(op)!) === card).map((op) => op.opId));
+  return new Set(queue.filter((op) => op.opId !== except && !isComment(op) && cardOf(op) !== undefined && resolve(cardOf(op)!) === card)
+    .map((op) => op.opId));
 }
 
 /** `op` naming `to` wherever it named `from` (ids compared resolved). */

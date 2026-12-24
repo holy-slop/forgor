@@ -21,5 +21,5 @@ Rules that are easy to break. Read them before changing editing, dates, sync or 
 - Show failures as banners and queue one-time notices separately. A permanent refusal lets other tasks proceed. Retry the write explicitly or revert only the unchanged rejected revision (Discard for a new reminder). Offline, authentication, timeout, rate-limit and server failures can resume. Handle 412 as a conflict.
 - Permissions are rechecked; a refused edit rolls back to the confirmed state, so a newly read-only calendar cannot keep accepting writes.
 - Completed → Clear verifies surviving children before deleting parents. Confirmed missing cards refresh the due feed. A transient read failure leaves the row visible.
-- Keep one comment send in flight per card. Clear only the submitted draft revision. Authentication rejection can resume after renewal. Uncertain delivery requires manual review before resending.
+- Send queues a comment and clears only the submitted draft revision; the text stays visible as "Waiting to send" until it posts, also offline and across restarts. Authentication rejection waits for renewal. Uncertain delivery refuses the op ("may already be posted"): only Retry resends it.
 - Wire-level policy (412, lost responses, Deck 404s, 401): [Client recovery policy](nextcloud-api.md#client-recovery-policy).

@@ -4,16 +4,16 @@ import type { Conflict, ConflictCenter, Resolution } from '../sync/conflicts';
 import type { SyncStore } from '../sync/store';
 import type { Timers } from '../sync/writeBehind';
 import { BoardRecords, PERSIST_FAILED } from './boardRecords';
-import { CommentDrafts } from './commentDrafts';
+import { BoardComments, type CommentView } from './comments';
 import { conflictReason, planResolution, type ConflictDraft, type OpProgress } from './conflicts';
 import { normalizeColor } from './dates';
-import { cardRef, runOp, type ExecContext } from './executor';
+import { runOp, type ExecContext } from './executor';
 import { cardOf, DeckHolds } from './holds';
 import { nextOrder } from './order';
-import { classifyFailure, isComment, OpQueue, shownOp, userMessage, type OpMeta } from './opQueue';
+import { classifyFailure, describe, isComment, OpQueue, shownOp, userMessage, type OpMeta } from './opQueue';
 import { resolveOp, type DeckOp, type NewDeckOp } from './ops';
 import { applyOp, findCard, sortStacks, type BoardState } from './transforms';
-import type { DeckApi, DeckBoard, DeckCard, DeckStack } from './types';
+import type { DeckApi, DeckBoard, DeckCard, DeckComment, DeckStack } from './types';
 
 export { MAX_ATTEMPTS } from './opQueue';
 
@@ -39,13 +39,17 @@ export { MAX_ATTEMPTS } from './opQueue';
  * conflict recorded in the `ConflictCenter` (owner `{ kind: 'board', id }`) before the hold is
  * stored. Held ops stay editable and hold what depends on them (holds.ts); the rest runs. The
  * center's resolution changes the queue as an ordinary local change (conflicts.ts). Without a
- * center a conflict refuses the op instead. Comments never wait: one that can't be sent now is
- * dropped with a notice.
+ * center a conflict refuses the op instead.
+ *
+ * Comments (comments.ts) go through the same queue: adds, edits and deletes show at once on top of
+ * the card's last listing (`commentView`) and are sent in turn. A POST whose delivery is uncertain
+ * is refused with a warning, never sent again by itself (executor.ts `UncertainPost`).
  *
  * Persistence (with `records`, boardRecords.ts): the queue (holds and refusals included), the
- * temporary id map and the confirmed state are stored, and `hydrate()` restores them, so the board
- * shows offline and its queue survives a restart. An op is stored before it may be sent, and
- * deleted with its commit. `releaseOrphanHolds` ends holds whose conflict is missing.
+ * temporary id map, the confirmed state and each card's comment listing and draft are stored, and
+ * `hydrate()` restores them, so the board shows offline and its queue survives a restart. An op is
+ * stored before it may be sent, and deleted with its commit. `releaseOrphanHolds` ends holds whose
+ * conflict is missing.
  *
  * New cards, stacks and labels get a negative temporary id until the server answers; every
  * method accepts the temporary id, also afterwards (`resolveId`). A create that may have reached the
@@ -122,7 +126,11 @@ type Outcome = 'commit' | 'stay' | 'wait' | { notice?: string };
 // -- controller --------------------------------------------------------------------------------
 
 export class DeckBoardController {
-  private readonly comments = new CommentDrafts((id) => this.resolveId(id));
+  /** Each card's comment listing and composer draft (stored with the board's records). */
+  private readonly comments = new BoardComments({
+    resolve: (id) => this.resolveId(id),
+    changed: (cardId) => this.records?.markComments(cardId),
+  });
 
   onCommentDraft(cardId: number, changed: () => void) {
     return this.comments.onChange(cardId, changed);
@@ -134,10 +142,6 @@ export class DeckBoardController {
 
   commentDraft(id: number) {
     return this.comments.text(id);
-  }
-
-  sendingComment(id: number) {
-    return this.comments.sending(id);
   }
 
   commentRevision(id: number) {
@@ -199,6 +203,7 @@ export class DeckBoardController {
         what: (opId) => this.queue.what(opId),
         confirmed: () => this.confirmed,
         ids: () => this.idMap,
+        comments: (cardId) => this.comments.stored(cardId),
         changed: () => this.publish(),
         recovered: () => {
           if (this.working) this.resumeAfterWork = true;
@@ -363,8 +368,9 @@ export class DeckBoardController {
   }
 
   private async restore(records: BoardRecords): Promise<void> {
-    const { board, ops, ids, tempFloor } = await records.restore();
+    const { board, ops, ids, tempFloor, comments } = await records.restore();
     for (const [temp, id] of ids) if (!this.idMap.has(temp)) this.idMap.set(temp, id);
+    this.comments.restore(comments);
     this.nextTemp = Math.min(this.nextTemp, tempFloor);
     this.queue.restore(ops);
     if (ops.length) this.stale = true;
@@ -414,8 +420,9 @@ export class DeckBoardController {
 
   // -- the queue -------------------------------------------------------------------------------
 
-  private enqueue(body: NewDeckOp, meta: OpMeta) {
-    if (this.snapshot.removed || this.disposed) return;
+  /** Queues the op (or merges it into a queued edit). Returns the queued op's id; undefined: nothing queued. */
+  private enqueue(body: NewDeckOp, meta: OpMeta): string | undefined {
+    if (this.snapshot.removed || this.disposed) return undefined;
     if (body.kind === 'editCard') {
       const merged = this.queue.coalesce(body, this.running, this.card(body.cardId)?.title ?? body.base.title);
       if (merged) {
@@ -424,12 +431,21 @@ export class DeckBoardController {
         if (merged.retried) this.stale = true;
         this.publish();
         this.kick();
-        return;
+        return merged.op.opId;
       }
     }
-    this.queue.push(body, meta);
+    const { opId } = this.queue.push(body, meta);
     this.publish();
     this.kick();
+    return opId;
+  }
+
+  /**
+   * Queues planned ops as they are (e.g. labels.ts `planLabelEdit` for a tag renamed or deleted
+   * everywhere). Returns the ids of the ops queued.
+   */
+  queueOps(ops: readonly NewDeckOp[]): string[] {
+    return ops.flatMap((op) => this.enqueue(op, { what: describe(op) }) ?? []);
   }
 
   // -- worker ----------------------------------------------------------------------------------
@@ -452,18 +468,10 @@ export class DeckBoardController {
     });
   }
 
-  /** The worker stops with ops left; comments behind them are dropped (their sender is told). Returns false. */
-  private stop(reason: string): false {
+  /** The worker stops with ops left (they wait for the next start). Returns false. */
+  private stop(): false {
     this.stopped = true;
-    this.dropComments(this.queue.ops.filter(isComment), reason);
     return false;
-  }
-
-  /** Comments never wait: they are dropped, and the last one's sender sees the notice. */
-  private dropComments(comments: DeckOp[], reason: string) {
-    if (!comments.length) return;
-    this.queue.remove(new Set(comments.map((op) => op.opId)));
-    this.report(`Couldn't ${this.queue.what(comments.at(-1)!.opId)}. ${reason}`);
   }
 
   /** A failure notice: the signed-in presenter's when there is one, else the board's. */
@@ -480,6 +488,7 @@ export class DeckBoardController {
     created: (tempId, id) => this.created(tempId, id),
     taken: (id) => [...this.idMap.values()].includes(id),
     refreshLater: () => { this.needsRefresh = true; },
+    commented: (cardId, change) => this.comments.apply(cardId, change),
   };
 
   /** The op's draft stays, no longer pending, so it can be saved again. */
@@ -493,8 +502,6 @@ export class DeckBoardController {
   private async work(): Promise<void> {
     if (this.records) await this.hydrate();
     while (!this.disposed) {
-      const waiting = this.queue.waiting(this.view());
-      this.dropComments(this.queue.ops.filter((op) => isComment(op) && waiting.has(op.opId)), 'The card has changes waiting.');
       if (!this.next()) {
         if (!this.needsRefresh) return;
         this.needsRefresh = false;
@@ -527,17 +534,17 @@ export class DeckBoardController {
   private async readyToSend(): Promise<boolean> {
     for (;;) {
       if (this.disposed) return false;
-      if (this.records?.blocked) return this.stop(this.records.storage ?? '');
+      if (this.records?.blocked) return this.stop();
       if (this.stale && !this.confirmed.removed) {
         try {
           await this.readBoard();
-        } catch (err) {
-          return this.stop(userMessage(err));
+        } catch {
+          return this.stop();
         }
         this.stale = false;
         continue;
       }
-      if (this.records && !(await this.records.stored())) return this.stop(this.records.storage ?? '');
+      if (this.records && !(await this.records.stored())) return this.stop();
       return !this.disposed;
     }
   }
@@ -546,7 +553,6 @@ export class DeckBoardController {
     this.running = op.opId;
     try {
       const commit = await runOp(this.api, op, this.ctx);
-      this.queue.succeeded(op.opId);
       this.confirmed = commit(this.confirmed);
       this.commits++;
       // A description draft's edit landed: the draft is done.
@@ -570,16 +576,12 @@ export class DeckBoardController {
         // Its creation failed. Part of the op may have been written: read again.
         this.needsRefresh = true;
         return {};
-      case 'comment':
-        this.needsRefresh = true;
-        this.log(`write failed: ${failure.category}`);
-        return { notice: `Couldn't ${what}. ${failure.reason}` };
       case 'wait':
         // Not sent, or worth another try: it waits, and the board is read before the next one.
         this.log(`write waits: ${failure.category}`);
         if (failure.attempts !== op.attempts) this.queue.replace({ ...op, attempts: failure.attempts });
         this.stale = true;
-        this.stop(failure.reason);
+        this.stop();
         return 'wait';
       case 'refuse':
         this.log(`write refused: ${failure.category}`);
@@ -612,7 +614,7 @@ export class DeckBoardController {
     if (this.disposed) return 'wait';
     if (id === undefined) {
       this.unstoredConflict = op.opId;
-      this.stop(PERSIST_FAILED);
+      this.stop();
       this.publish();
       return 'wait';
     }
@@ -636,7 +638,10 @@ export class DeckBoardController {
     this.queue.finish(op.opId);
     if (this.unstoredConflict === op.opId) this.unstoredConflict = undefined;
     if (this.confirmed !== before) this.records?.markBoard();
+    // A card (or board) gone for good takes its comment records along.
+    if (op.kind === 'deleteCard') this.comments.forget(op.cardId);
     if (this.confirmed.removed) {
+      this.comments.forgetAll();
       this.generation++;
       this.needsRefresh = false;
       this.options.onBoardCommit?.(undefined);
@@ -855,37 +860,63 @@ export class DeckBoardController {
 
   // -- comments --------------------------------------------------------------------------------
 
-  async listComments(cardId: number) {
+  /**
+   * Lists the card's comments (after sending what is queued) and keeps the listing, also on this
+   * device's records. When they can't be read (offline), the last listing is the answer, if any.
+   */
+  async listComments(cardId: number): Promise<DeckComment[]> {
     await this.flush();
-    return runInSession(this.api.session, () => this.api.listComments(cardRef(this.ctx, cardId)));
-  }
-
-  async writeComment(cardId: number, change: CommentChange): Promise<boolean> {
-    if (change.kind !== 'add') return this.queueComment(cardId, change);
-    if (this.sendingComment(cardId)) return false;
-
-    const revision = this.comments.begin(cardId);
-    let confirmed = false;
+    const id = this.resolveId(cardId);
+    // A card not created yet has no comments.
+    if (id < 0) return [];
     try {
-      confirmed = await this.queueComment(cardId, change, revision);
-      return confirmed;
-    } finally {
-      this.comments.finish(cardId, revision, confirmed);
+      const card = findCard(this.confirmed, id);
+      const listed = await runInSession(this.api.session, () =>
+        this.api.listComments({ boardId: this.boardId, stackId: card?.stackId ?? 0, cardId: id }));
+      this.comments.setListing(id, listed);
       this.publish();
+      return listed;
+    } catch (err) {
+      const cached = this.comments.listing(id);
+      if (cached) return cached;
+      throw err;
     }
   }
 
-  private async queueComment(cardId: number, change: CommentChange, draftRev = 0): Promise<boolean> {
-    let saved = false;
+  /**
+   * The card's comments as shown: the last listing with the queued adds, edits and deletes on top
+   * (comments.ts `commentView`). The same object until either changes.
+   */
+  commentView(cardId: number): CommentView {
     const id = this.resolveId(cardId);
-    const body: NewDeckOp = change.kind === 'add'
-      ? { kind: 'addComment', cardId: id, message: change.message, draftRev }
-      : change.kind === 'edit'
-        ? { kind: 'editComment', cardId: id, commentId: change.id, base: change.base, message: change.message }
-        : { kind: 'deleteComment', cardId: id, commentId: change.id };
-    this.enqueue(body, { what: change.kind + ' a comment', onSuccess: () => { saved = true; } });
-    await this.flush();
-    return saved;
+    const ops = this.queue.ops.filter((op) => isComment(op) && this.resolveId(cardOf(op)!) === id);
+    return this.comments.view(id, ops);
+  }
+
+  /**
+   * Queues a comment change; it is sent in turn (now, or once the board can be reached). An added
+   * comment's draft is cleared (the text is in the queue) unless it changed since. Resolves true when
+   * the change was queued.
+   */
+  async writeComment(cardId: number, change: CommentChange): Promise<boolean> {
+    const id = this.resolveId(cardId);
+    let body: NewDeckOp;
+    switch (change.kind) {
+      case 'add':
+        if (!change.message.trim()) return false;
+        body = { kind: 'addComment', cardId: id, message: change.message, draftRev: this.comments.revision(id) };
+        break;
+      case 'edit':
+        body = { kind: 'editComment', cardId: id, commentId: change.id, base: change.base, message: change.message };
+        break;
+      case 'delete':
+        body = { kind: 'deleteComment', cardId: id, commentId: change.id };
+        break;
+    }
+    const revision = this.comments.revision(id);
+    if (this.enqueue(body, { what: describe(body) }) === undefined) return false;
+    if (change.kind === 'add') this.comments.sent(id, revision);
+    return true;
   }
 
   // -- labels (the UI calls them tags; notices say "tag") --------------------------------------

@@ -32,15 +32,20 @@ export const RENAMED_GONE = (what: 'Column' | 'Tag') => [option('recreate', `Rec
 /** #44, #47: deleted (or archived) here while the cloud added cards. */
 export const DELETE_CHANGED = (verb: 'Delete' | 'Archive', keep: 'Column' | 'Board') =>
   [option('delete', `${verb} Anyway`), option('keep', `Keep ${keep}`)];
+/** #50: a comment for a card the cloud deleted (its text is offered to Copy). */
+export const COMMENT_CARD_GONE = [option('discard', 'Discard')];
+/** #49: an own comment edited here and deleted elsewhere. */
+export const COMMENT_GONE = [option('post', 'Post as New Comment'), option('discard', 'Discard')];
 /** #37: moved to different columns on each side. */
 export const MOVE_CLASH = (mine: string, cloud: string) => [option('mine', `Move to ${mine}`), option('cloud', `Keep in ${cloud}`)];
 
-export type ConflictObject = 'card' | 'stack' | 'label' | 'board';
+export type ConflictObject = 'card' | 'stack' | 'label' | 'board' | 'comment';
 
 /** What a conflict records besides its owner and id, plus what the op's hold keeps for its resolution. */
 export interface ConflictDraft {
   kind: Conflict['kind'];
-  object: { type: ConflictObject; id: number; title: string; where?: string };
+  /** `id`: the item's id (a comment not posted yet: `new:<opId>`). */
+  object: { type: ConflictObject; id: number | string; title: string; where?: string };
   fields?: FieldConflict[];
   options?: ConflictOption[];
   detail?: Conflict['detail'];
@@ -68,7 +73,7 @@ export class OpConflict extends Error {
 }
 
 /** The key of a conflict's object within its board (card 5 and column 5 are different objects). */
-export const objectKey = (type: ConflictObject, id: number) => `${type}:${id}`;
+export const objectKey = (type: ConflictObject, id: number | string) => `${type}:${id}`;
 
 /** The card as the op wants it: its base with the op's fields (labels as the op's delta says). */
 export function wantedCard(op: Extract<DeckOp, { kind: 'editCard' }>): DeckCard {
@@ -86,6 +91,8 @@ function mineOf(op: DeckOp, field: string): unknown {
       return (op.fields as Record<string, unknown>)[field];
     case 'renameStack':
       return field === 'title' ? op.title : undefined;
+    case 'editComment':
+      return field === 'message' ? op.message : undefined;
     case 'updateLabel':
     case 'updateBoard':
       return (op.patch as Record<string, unknown>)[field];
@@ -161,6 +168,10 @@ function resolveFields(conflict: Conflict, choices: Extract<Resolution, { kind: 
       const title = picks.find((p) => p.field === 'title');
       return title ? { ...op, title: String(title.value), base: String(title.cloud) } : op;
     }
+    case 'editComment': {
+      const message = picks.find((p) => p.field === 'message');
+      return message ? { ...op, message: String(message.value), base: String(message.cloud) } : op;
+    }
     case 'updateLabel':
     case 'updateBoard': {
       const patch: Record<string, unknown> = { ...op.patch };
@@ -204,6 +215,10 @@ export function planResolution(conflict: Conflict, resolution: Resolution, op: D
         }
         if (choice === 'accept') return {};
       }
+      if (op.kind === 'editComment') {
+        if (choice === 'post') return { add: [{ kind: 'addComment', cardId: op.cardId, message: op.message, draftRev: 0 }] };
+        if (choice === 'discard') return {};
+      }
       if (op.kind === 'updateLabel') {
         const title = op.patch.title ?? op.base?.title;
         const color = op.patch.color ?? op.base?.color;
@@ -234,6 +249,7 @@ export function planResolution(conflict: Conflict, resolution: Resolution, op: D
       break;
     case 'containerGone':
       if (hold.board && choice === 'discard') return { dropAll: true };
+      if ((op.kind === 'addComment' || op.kind === 'editComment') && choice === 'discard') return {};
       if (hold.column && (op.kind === 'createCard' || op.kind === 'moveCard')) {
         if (choice === 'discard') return {};
         if (choice === 'recreate') {
@@ -300,7 +316,8 @@ export function conflictReason(draft: ConflictDraft): string {
     case 'moveClash':
       return 'The card was moved in the cloud.';
     case 'containerGone':
-      return draft.hold?.board ? 'The board was deleted in the cloud.' : 'The column was deleted in the cloud.';
+      if (draft.hold?.board) return 'The board was deleted in the cloud.';
+      return draft.object.type === 'comment' ? 'The card was deleted in the cloud.' : 'The column was deleted in the cloud.';
     case 'containerDeleteChanged':
       return 'Cards were added in the cloud.';
     case 'labelGone':

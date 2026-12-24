@@ -5,18 +5,22 @@ import {
   accessibilityLabel, buttonStyle, disabled, font, lineLimit, padding, textFieldStyle, textInputAutocapitalization,
   textSelection, tint,
 } from '@expo/ui/swift-ui/modifiers';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { errorText } from '../../data/errorText';
-import type { CommentChange, DeckBoardController, DeckComment } from '../../data/deck';
+import type { CommentChange, CommentRow, DeckBoardController, DeckComment, QueuedComment } from '../../data/deck';
 import { fieldFill, rowChrome, secondaryText } from '../../ui/theme';
 import { commentAge } from './details';
 
+/**
+ * The card's comments as shown (the last listing with queued changes on top: `commentView`), the
+ * composer's draft and sending. A comment change is queued (`writeComment`) and sent in turn; the
+ * listing is read again afterwards.
+ */
 export function useDiscussion(controller: DeckBoardController, id: number, notify: (message: string) => void) {
-  const [comments, setComments] = useState<DeckComment[]>();
+  const view = useSyncExternalStore(controller.subscribe, () => controller.commentView(id));
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  const sending = useSyncExternalStore(controller.subscribe, () => controller.sendingComment(id));
   const draft = useMemo(() => ({
     read: () => controller.commentDraft(id),
     write: (value: string) => controller.setCommentDraft(id, value),
@@ -28,11 +32,8 @@ export function useDiscussion(controller: DeckBoardController, id: number, notif
   const reload = useCallback(async () => {
     const current = ++request.current;
     try {
-      const result = await controller.listComments(id);
-      if (current === request.current) {
-        setComments([...result].reverse());
-        setFailed(false);
-      }
+      await controller.listComments(id);
+      if (current === request.current) setFailed(false);
     } catch {
       if (current === request.current) setFailed(true);
     }
@@ -57,7 +58,9 @@ export function useDiscussion(controller: DeckBoardController, id: number, notif
       setBusy(false);
     }
   }
-  return { comments, failed, reload, busy: busy || sending, send, draft };
+  const retry = useCallback((opId: string) => controller.retryOp(opId), [controller]);
+  const discard = useCallback((opId: string) => controller.discardOp(opId), [controller]);
+  return { comments: view.listed || view.rows.length ? view.rows : undefined, failed, reload, busy, send, draft, retry, discard };
 }
 
 type Discussion = ReturnType<typeof useDiscussion>;
@@ -182,6 +185,27 @@ function NativeCommentField({ discussion, large, editing, close, initial = '', o
   );
 }
 
+/**
+ * A queued change's state under its comment: "Waiting to send" (also while it waits on a conflict),
+ * or the server's refusal with Retry and Discard (each borderless: they share the row).
+ */
+function QueuedState({ queued, discussion }: { queued: QueuedComment; discussion: Discussion }) {
+  const caption = [font({ textStyle: 'caption' }), secondaryText];
+  if (queued.state !== 'refused') return <Text modifiers={caption}>Waiting to send</Text>;
+  return (
+    <VStack alignment="leading" spacing={5}>
+      <Text modifiers={caption}>{queued.reason}</Text>
+      <HStack spacing={16}>
+        <Button label="Retry" testID={'retry-comment-' + queued.opId} onPress={() => discussion.retry(queued.opId)}
+          modifiers={[buttonStyle('borderless'), accessibilityLabel('Send comment again')]} />
+        <Button label="Discard" testID={'discard-comment-' + queued.opId} onPress={() => discussion.discard(queued.opId)}
+          modifiers={[buttonStyle('borderless'), accessibilityLabel('Discard unsent comment change')]} />
+        <Spacer />
+      </HStack>
+    </VStack>
+  );
+}
+
 /** The Comments section's rows; the composer is its last row, at every text size (spec 19). */
 export function Comments({ discussion, large, accent }: { discussion: Discussion; large?: boolean; accent?: string }) {
   const { comments, failed, reload, busy, send } = discussion;
@@ -189,7 +213,7 @@ export function Comments({ discussion, large, accent }: { discussion: Discussion
   const draft = useRef('');
   const [missing, setMissing] = useState<{ id: number; message: string }[]>([]);
   useEffect(() => {
-    if (!editing || !comments || comments.some(c => c.id === editing.id)) return;
+    if (!editing || !comments || comments.some(row => row.comment?.id === editing.id)) return;
     const message = draft.current;
     setMissing(previous => [...previous, { id: editing.id, message }]);
     setEditing(undefined);
@@ -199,6 +223,14 @@ export function Comments({ discussion, large, accent }: { discussion: Discussion
     const timer = setInterval(() => setNow(Date.now()), 60000);
     return () => clearInterval(timer);
   }, []);
+
+  // A comment not posted yet: its text, and its state instead of an author and age.
+  const unposted = (row: CommentRow) => (
+    <VStack key={row.key} alignment="leading" spacing={5} modifiers={rowChrome(10)}>
+      <Text modifiers={[textSelection(true)]}>{row.message}</Text>
+      {row.queued ? <QueuedState queued={row.queued} discussion={discussion} /> : null}
+    </VStack>
+  );
 
   return (
     <>
@@ -212,41 +244,55 @@ export function Comments({ discussion, large, accent }: { discussion: Discussion
             onPress={() => setMissing(all => all.filter(item => item.id !== id))} />
         </VStack>
       ))}
-      {failed ? (
+      {failed && !comments ? (
         <Button label="Couldn’t load comments. Retry" testID="retry-comments" onPress={reload}
           modifiers={[...rowChrome(10), accessibilityLabel('Retry loading comments')]} />
       ) : !comments?.length ? (
         <Text modifiers={[...rowChrome(10), secondaryText]}>{comments ? 'No comments yet' : 'Loading…'}</Text>
       ) : null}
-      {comments?.map(comment => {
-        const { id, authorDisplayName, created, message, isOwn } = comment;
+      {comments?.map(row => {
+        const comment = row.comment;
+        if (!comment) return unposted(row);
+        const { id, authorDisplayName, created, isOwn } = comment;
+        const { message, queued } = row;
         if (editing?.id === id) return (
-          <CommentField key={id} large={large} accent={accent} editing={editing} onDraft={value => { draft.current = value; }}
+          <CommentField key={row.key} large={large} accent={accent} editing={editing} onDraft={value => { draft.current = value; }}
             close={() => setEditing(undefined)} discussion={discussion} />
         );
         const body = (
-          <VStack key={id} alignment="leading" spacing={5} modifiers={isOwn ? [] : rowChrome(10)}>
+          <VStack alignment="leading" spacing={5} modifiers={isOwn ? [] : rowChrome(10)}>
             <HStack>
               <Text modifiers={[font({ textStyle: 'subheadline', weight: 'semibold' })]}>{authorDisplayName}</Text>
               <Spacer />
               <Text modifiers={[font({ textStyle: 'caption' }), secondaryText]}>{commentAge(created, now)}</Text>
             </HStack>
             <Text>{message}</Text>
+            {queued?.state === 'refused' ? null : queued ? <QueuedState queued={queued} discussion={discussion} /> : null}
           </VStack>
         );
-        if (!isOwn) return body;
+        // A refused change gets its own row below (its buttons can't sit in the context menu's trigger).
+        const refused = queued?.state === 'refused' ? (
+          <VStack alignment="leading" modifiers={rowChrome(10)}>
+            <QueuedState queued={queued} discussion={discussion} />
+          </VStack>
+        ) : null;
+        if (!isOwn) return <Fragment key={row.key}>{body}{refused}</Fragment>;
         return (
-          <ContextMenu key={id} testID={'comment-' + id} modifiers={[...rowChrome(10),
-            accessibilityLabel(authorDisplayName + ', ' + message + ', comment options')]}>
-            <ContextMenu.Trigger>{body}</ContextMenu.Trigger>
-            <ContextMenu.Items>
-              <Button label="Edit" testID={'edit-comment-' + id} onPress={() => { draft.current = message; setEditing(comment); }}
-                modifiers={[accessibilityLabel('Edit comment'), disabled(busy || !!editing)]} />
-              <Button label="Delete" role="destructive" testID={'delete-comment-' + id}
-                onPress={() => void send({ kind: 'delete', id })}
-                modifiers={[accessibilityLabel('Delete comment'), disabled(busy)]} />
-            </ContextMenu.Items>
-          </ContextMenu>
+          <Fragment key={row.key}>
+            <ContextMenu testID={'comment-' + id} modifiers={[...rowChrome(10),
+              accessibilityLabel(authorDisplayName + ', ' + message + ', comment options')]}>
+              <ContextMenu.Trigger>{body}</ContextMenu.Trigger>
+              <ContextMenu.Items>
+                <Button label="Edit" testID={'edit-comment-' + id}
+                  onPress={() => { draft.current = message; setEditing({ ...comment, message }); }}
+                  modifiers={[accessibilityLabel('Edit comment'), disabled(busy || !!editing)]} />
+                <Button label="Delete" role="destructive" testID={'delete-comment-' + id}
+                  onPress={() => void send({ kind: 'delete', id })}
+                  modifiers={[accessibilityLabel('Delete comment'), disabled(busy)]} />
+              </ContextMenu.Items>
+            </ContextMenu>
+            {refused}
+          </Fragment>
         );
       })}
       <CommentField large={large} accent={accent} discussion={discussion} />

@@ -160,6 +160,8 @@ it.each([401, 997])('retains a comment deletion on OCS %i', async statuscode => 
   expect(runtime.pendingCount()).toBe(1);
   runtime.resume(renewed);
   expect(await saved).toBe(true);
+  await boardWorker.flush();
+  expect(runtime.pendingCount()).toBe(0);
   expect(request.mock.calls.filter(([, i]) => i?.method === 'DELETE')).toHaveLength(2);
   expect(new Headers(request.mock.calls[1][1]?.headers).get('authorization')).toBe(authHeader(renewed));
 });
@@ -237,15 +239,18 @@ it('kicks an idle dirty list once on renewal after an earlier offline failure', 
 it('retries only the readback after a successful comment POST', async () => {
   const { runtime, request, boardWorker, card } = await setupBoard();
   const ok = (data: unknown) => new Response(JSON.stringify({ ocs: { data } }));
-  request.mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok({ id: 'user' }))
+  // The card read (#50) answers from the server; then the listing, the user, the POST, and the readback expires.
+  request.mockImplementationOnce(request.getMockImplementation()!)
+    .mockResolvedValueOnce(ok([])).mockResolvedValueOnce(ok({ id: 'user' }))
     .mockResolvedValueOnce(ok({ id: 8, message: 'Hello', actorId: 'user' }))
     .mockResolvedValueOnce(new Response(null, { status: 401 }));
-  const saved = boardWorker.writeComment(card.id, { kind: 'add', message: 'Hello' });
+  expect(await boardWorker.writeComment(card.id, { kind: 'add', message: 'Hello' })).toBe(true);
   await tick();
   expect(runtime.pendingCount()).toBe(1);
   runtime.resume(renewed);
-  expect(await saved).toBe(true);
-  expect(request.mock.calls.map(([, i]) => i?.method)).toEqual(['GET', 'GET', 'POST', 'GET', 'GET']);
+  await boardWorker.flush();
+  expect(runtime.pendingCount()).toBe(0);
+  expect(request.mock.calls.map(([, i]) => i?.method)).toEqual(['GET', 'GET', 'GET', 'POST', 'GET', 'GET']);
 });
 
 it('counts one move across MOVE and placement PUT, retrying only the failed step', async () => {
@@ -280,16 +285,18 @@ it('resumes verification against the pre-POST baseline after a lost reply and ex
   const { runtime, request, boardWorker, card } = await setupBoard();
   const ok = (data: unknown) => new Response(JSON.stringify({ ocs: { data } }));
   const old = { id: 8, message: 'Hello', actorId: 'user' };
-  request.mockResolvedValueOnce(ok([old])).mockResolvedValueOnce(ok({ id: 'user' }))
+  request.mockImplementationOnce(request.getMockImplementation()!)
+    .mockResolvedValueOnce(ok([old])).mockResolvedValueOnce(ok({ id: 'user' }))
     .mockRejectedValueOnce(new TypeError('Network request failed'))
     .mockResolvedValueOnce(new Response(null, { status: 401 }))
     .mockResolvedValueOnce(ok([old, { ...old, id: 9 }]));
-  const saved = boardWorker.writeComment(card.id, { kind: 'add', message: 'Hello' });
+  expect(await boardWorker.writeComment(card.id, { kind: 'add', message: 'Hello' })).toBe(true);
   await tick();
   expect(runtime.resume(renewed)).toBe(true);
-  expect(await saved).toBe(false);
+  await boardWorker.flush();
   expect(request.mock.calls.filter(([, i]) => i?.method === 'POST')).toHaveLength(1);
-  expect(boardWorker.getSnapshot().notice).toContain('may already be posted');
+  expect(boardWorker.getSnapshot().notice).toContain('may already be posted. Could not reach the server. A matching comment appeared.');
+  expect(boardWorker.getSnapshot().refused).toHaveLength(1);
 });
 
 it('reloads an open board once after expiry', async () => {

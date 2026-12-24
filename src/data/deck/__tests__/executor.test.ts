@@ -1,6 +1,6 @@
-import { AuthError } from '../../errors';
+import { AuthError, OfflineError } from '../../errors';
 import { OpConflict } from '../conflicts';
-import { runOp, SkipOp, type ExecContext } from '../executor';
+import { runOp, SkipOp, UncertainPost, type ExecContext } from '../executor';
 import { MemoryDeckStore } from '../memoryStore';
 import { withOpId, type NewDeckOp } from '../ops';
 import { findCard, type BoardState } from '../transforms';
@@ -330,29 +330,48 @@ describe('labels and the board', () => {
 });
 
 describe('comments', () => {
-  it('addComment lists first (to spot duplicates), posts and reads the card back', async () => {
-    const { run, a, todo, path, card } = await setup();
+  it('addComment reads the card (#50), lists (to spot duplicates), posts and reads the card back', async () => {
+    const { run, a, todo, path, card, ctx } = await setup();
+    const commented = jest.fn();
+    ctx.commented = commented;
     const calls = await run({ kind: 'addComment', cardId: a, message: 'hi', draftRev: 1 });
     expect(calls.filter((c) => !c.includes('/cloud/user'))).toEqual([
-      `GET ${OCS}/cards/${a}/comments?limit=50&offset=0`, `POST ${OCS}/cards/${a}/comments`, `GET ${path(todo, a)}`,
+      `GET ${path(todo, a)}`, `GET ${OCS}/cards/${a}/comments?limit=50&offset=0`, `POST ${OCS}/cards/${a}/comments`, `GET ${path(todo, a)}`,
     ]);
     expect(card(a).commentsCount).toBe(1);
+    expect(commented).toHaveBeenCalledWith(a, { added: expect.objectContaining({ message: 'hi', isOwn: true }) });
   });
 
-  it('editComment and deleteComment', async () => {
+  it('editComment lists, merges and writes; deleteComment deletes and reads the count back', async () => {
     const { run, a, todo, path, server } = await setup();
     const id = server.addComment(a, { message: 'one' });
     const edit = await run({ kind: 'editComment', cardId: a, commentId: id, base: 'one', message: 'two' });
-    expect(edit.filter((c) => !c.includes('/cloud/user'))).toEqual([`PUT ${OCS}/cards/${a}/comments/${id}`, `GET ${path(todo, a)}`]);
+    expect(edit.filter((c) => !c.includes('/cloud/user'))).toEqual([
+      `GET ${OCS}/cards/${a}/comments?limit=50&offset=0`, `PUT ${OCS}/cards/${a}/comments/${id}`,
+    ]);
     expect(await run({ kind: 'deleteComment', cardId: a, commentId: id }))
       .toEqual([`DELETE ${OCS}/cards/${a}/comments/${id}`, `GET ${path(todo, a)}`]);
+  });
+
+  it('an edit the cloud already has writes nothing', async () => {
+    const { run, a, server } = await setup();
+    const id = server.addComment(a, { message: 'two' });
+    const calls = await run({ kind: 'editComment', cardId: a, commentId: id, base: 'one', message: 'two' });
+    expect(calls.filter((c) => !c.startsWith('GET'))).toEqual([]);
   });
 
   it('never retries a POST whose delivery is uncertain', async () => {
     const { run, a, server } = await setup();
     server.gate.fail({ method: 'POST' }, 'offline');
-    await expect(run({ kind: 'addComment', cardId: a, message: 'hi', draftRev: 1 })).rejects.toThrow(/may already be posted/);
+    await expect(run({ kind: 'addComment', cardId: a, message: 'hi', draftRev: 1 })).rejects.toThrow(UncertainPost);
     expect(server.calls.filter((c) => c.startsWith('POST'))).toHaveLength(1);
+  });
+
+  it('a failed read before the POST is no uncertain delivery: the op can wait', async () => {
+    const { run, a, server } = await setup();
+    server.gate.fail({ method: 'GET' }, 'offline');
+    await expect(run({ kind: 'addComment', cardId: a, message: 'hi', draftRev: 1 })).rejects.toBeInstanceOf(OfflineError);
+    expect(server.calls.filter((c) => c.startsWith('POST'))).toEqual([]);
   });
 
   it('a failed readback after a landed comment asks for a refresh instead of failing', async () => {

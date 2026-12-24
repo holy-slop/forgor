@@ -1,7 +1,7 @@
 import { HttpError, OfflineError, toAppError } from '../errors';
 import { errorCategory, errorText, isTransient } from '../errorText';
 import { OpConflict, type ConflictDraft, type OpProgress, type ResolutionPlan } from './conflicts';
-import { sentStamp, SkipOp } from './executor';
+import { sentStamp, SkipOp, UncertainPost } from './executor';
 import { cardOf, opsOnCard, remapOp, waitingOps, withDependents } from './holds';
 import { coalesceEdits, tempIds, withOpId, type DeckOp, type NewDeckOp, type OpHold } from './ops';
 import type { BoardState } from './transforms';
@@ -23,8 +23,6 @@ export const MAX_ATTEMPTS = 5;
 export interface OpMeta {
   /** For notices, e.g. `save "Title"` (stored with the op). */
   what: string;
-  /** The op ran without an error (a comment's sender waits for it; in memory only). */
-  onSuccess?: () => void;
 }
 
 export interface OpQueueHost {
@@ -59,8 +57,6 @@ export type Failure =
   | { kind: 'conflict'; draft: ConflictDraft; progress?: OpProgress }
   /** An item it names was never created: it goes without a notice. */
   | { kind: 'skip' }
-  /** A comment never waits: it goes, and its sender is told. */
-  | { kind: 'comment'; reason: string; category: string }
   /** It stays queued and the worker stops; `attempts` is its new count (counted failures only). */
   | { kind: 'wait'; reason: string; category: string; attempts: number }
   | { kind: 'refuse'; reason: string; category: string; attempts: number };
@@ -68,9 +64,10 @@ export type Failure =
 export function classifyFailure(op: DeckOp, err: unknown): Failure {
   if (err instanceof OpConflict) return { kind: 'conflict', draft: err.draft, ...(err.progress ? { progress: err.progress } : {}) };
   if (err instanceof SkipOp) return { kind: 'skip' };
+  // A comment that may already be posted is never sent again by itself (only Retry sends it).
+  if (err instanceof UncertainPost) return { kind: 'refuse', reason: err.message, category: 'uncertain', attempts: op.attempts };
   const category = errorCategory(err);
   const reason = userMessage(err);
-  if (isComment(op)) return { kind: 'comment', reason, category };
   // Not sent: no attempt is counted.
   if (category === 'offline' || category === 'auth' || category === 'cancelled') {
     return { kind: 'wait', reason, category, attempts: op.attempts };
@@ -83,12 +80,17 @@ export function classifyFailure(op: DeckOp, err: unknown): Failure {
 }
 
 /** The notice wording of a new op. */
-function describe(op: NewDeckOp): string {
+export function describe(op: NewDeckOp): string {
   switch (op.kind) {
     case 'createCard': return `add "${op.title}"`;
     case 'createStack': return `add the column "${op.title}"`;
     case 'createLabel': return `add the tag "${op.title}"`;
     case 'editCard': return `save "${op.fields.title ?? op.base.title}"`;
+    case 'updateLabel': return op.base ? `update the tag "${op.base.title}"` : 'update the tag';
+    case 'deleteLabel': return 'delete the tag';
+    case 'addComment': return 'add a comment';
+    case 'editComment': return 'edit a comment';
+    case 'deleteComment': return 'delete a comment';
     default: return 'save a change';
   }
 }
@@ -120,10 +122,6 @@ export class OpQueue {
 
   what(opId: string): string {
     return this.meta.get(opId)?.what ?? 'save a change';
-  }
-
-  succeeded(opId: string) {
-    this.meta.get(opId)?.onSuccess?.();
   }
 
   /** Stored ops come back in front of anything queued since. */
@@ -201,7 +199,8 @@ export class OpQueue {
       const op = this.ops[i];
       if ('tempId' in op && named.has(op.tempId)) return undefined;
       const card = cardOf(op);
-      if (card === undefined || resolveId(card) !== id) continue;
+      // Comments stand apart from the card's fields (holds.ts): an edit merges past them.
+      if (card === undefined || resolveId(card) !== id || isComment(op)) continue;
       if (op.kind !== 'editCard' || op.opId === running) return undefined;
       let merged = coalesceEdits(op, { ...body, opId: op.opId, attempts: op.attempts });
       const retried = merged.refused !== undefined;
@@ -313,12 +312,13 @@ export class OpQueue {
     for (const body of plan.add ?? []) this.push(body);
   }
 
-  /** The texts of the queued card changes (to Copy before a Discard of the whole board). */
+  /** The texts of the queued card and comment changes (to Copy before a Discard of the whole board). */
   queuedTexts(): string[] {
     const texts = new Set<string>();
     for (const op of this.ops) {
       if (op.kind === 'createCard') texts.add(op.title);
       if (op.kind === 'editCard') for (const t of [op.fields.title, op.fields.description]) if (t?.trim()) texts.add(t);
+      if (op.kind === 'addComment' || op.kind === 'editComment') texts.add(op.message);
     }
     return [...texts];
   }

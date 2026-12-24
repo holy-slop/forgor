@@ -1,6 +1,7 @@
 import { errorCategory } from '../errorText';
 import { CorruptRecordError, type SyncStore } from '../sync/store';
 import { WriteBehind, type Timers } from '../sync/writeBehind';
+import type { StoredComments } from './comments';
 import { tempIds, type DeckOp, type DeckOpKind } from './ops';
 import type { BoardState } from './transforms';
 import type { DeckBoard, DeckStack } from './types';
@@ -14,6 +15,9 @@ import type { DeckBoard, DeckStack } from './types';
  *   10 digits). Written when enqueued or merged, deleted in the same batch as its commit.
  * - `deckids/<boardId>`: the temporary id → server id map, so queued ops that name a temporary id
  *   still find their item after a restart.
+ * - `comments/<boardId>/<cardId>`: the card's last comment listing and its unsent comment draft
+ *   (`StoredComments`), so comments read before show offline and a draft survives a restart. Only
+ *   a cache and a draft: one that can't be read is ignored (and written over by the next change).
  *
  * Writes go behind (`WriteBehind`): everything marked in one turn is one atomic batch. A queued op
  * or id map that can't be read blocks sending for the board (it is never guessed at or
@@ -24,6 +28,8 @@ export const boardKey = (boardId: number) => `board/${boardId}`;
 export const opPrefix = (boardId: number) => `deckop/${boardId}/`;
 export const opKey = (boardId: number, seq: number) => opPrefix(boardId) + String(seq).padStart(10, '0');
 export const idsKey = (boardId: number) => `deckids/${boardId}`;
+export const commentsPrefix = (boardId: number) => `comments/${boardId}/`;
+export const commentsKey = (boardId: number, cardId: number) => commentsPrefix(boardId) + cardId;
 
 /** A queued op as stored: `what` is its notice wording, e.g. `save "Title"`. */
 export interface StoredOp {
@@ -100,6 +106,13 @@ function isIds(v: unknown): v is StoredIds {
     v.ids.every((e) => Array.isArray(e) && e.length === 2 && e.every((n) => typeof n === 'number'));
 }
 
+const comment = (v: unknown) => isObject(v) && num(v.id) && str(v.message) && str(v.authorDisplayName) && str(v.created);
+
+function isComments(v: unknown): v is StoredComments {
+  return isObject(v) && (v.listed === undefined || (Array.isArray(v.listed) && v.listed.every(comment))) &&
+    (v.draft === undefined || (isObject(v.draft) && str(v.draft.text) && num(v.draft.revision)));
+}
+
 function isCache(v: unknown, boardId: number): v is BoardCache {
   return isObject(v) && isObject(v.board) && v.board.id === boardId && Array.isArray(v.board.labels) &&
     Array.isArray(v.stacks) && v.stacks.every((s) => isObject(s) && Array.isArray(s.cards));
@@ -114,6 +127,8 @@ export interface Restored {
   ids: [number, number][];
   /** Below every temporary id the records name: new ones start there. */
   tempFloor: number;
+  /** Each card's comment record (by card id). */
+  comments: [number, StoredComments][];
 }
 
 /** The controller's state the records are built from. */
@@ -123,6 +138,8 @@ export interface BoardRecordsHost {
   what(opId: string): string;
   confirmed(): BoardState;
   ids(): ReadonlyMap<number, number>;
+  /** The card's comment record now (undefined: it goes). */
+  comments(cardId: number): StoredComments | undefined;
   /** `storage` changed. */
   changed(): void;
   /** A failed write went through: what waited for it can be sent. */
@@ -133,6 +150,7 @@ export interface BoardRecordsHost {
 const BOARD = 'board';
 const IDS = 'ids';
 const OP = 'op:';
+const COMMENTS = 'comments:';
 
 export class BoardRecords {
   private readonly writes: WriteBehind;
@@ -189,6 +207,10 @@ export class BoardRecords {
     this.mark(IDS);
   }
 
+  markComments(cardId: number) {
+    this.mark(COMMENTS + cardId);
+  }
+
   private mark(token: string) {
     if (this.off) return;
     if (!this.hydrated) this.early.add(token);
@@ -215,7 +237,7 @@ export class BoardRecords {
 
   /** Reads the board's records once. Never rejects: what can't be read blocks sending. */
   async restore(): Promise<Restored> {
-    const restored: Restored = { ops: [], ids: [], tempFloor: 0 };
+    const restored: Restored = { ops: [], ids: [], tempFloor: 0, comments: [] };
     const prefix = opPrefix(this.boardId);
     try {
       const corrupt: string[] = [];
@@ -228,6 +250,7 @@ export class BoardRecords {
         this.idsUnreadable = true;
       }
       const cache = await this.store.get<unknown>(boardKey(this.boardId)).catch(() => undefined);
+      restored.comments = await this.readComments();
       for (const key of [...corrupt, ...rows.map((r) => r.key)]) {
         const seq = Number(key.slice(prefix.length));
         if (Number.isFinite(seq)) this.seq = Math.max(this.seq, seq);
@@ -260,11 +283,24 @@ export class BoardRecords {
       this.off = true;
       this.early.clear();
       this.host.log(`hydrate failed: ${errorCategory(err)}`);
-      return { ops: [], ids: [], tempFloor: 0 };
+      return { ops: [], ids: [], tempFloor: 0, comments: [] };
     } finally {
       this.hydrated = true;
     }
     return restored;
+  }
+
+  /** The cards' comment records; one that can't be read is left out (it only held a cache and a draft). */
+  private async readComments(): Promise<[number, StoredComments][]> {
+    const prefix = commentsPrefix(this.boardId);
+    const rows = await this.store.scan<unknown>(prefix, { onCorrupt: () => this.host.log('hydrate: a comment record is unreadable') });
+    const out: [number, StoredComments][] = [];
+    for (const { key, value } of rows) {
+      const card = Number(key.slice(prefix.length));
+      if (Number.isInteger(card) && isComments(value)) out.push([card, value]);
+      else this.host.log('hydrate: a comment record is unreadable');
+    }
+    return out;
   }
 
   /** Restored ops that couldn't be used after all: they count as unreadable and block sending. */
@@ -303,6 +339,11 @@ export class BoardRecords {
         else puts.push({ key: boardKey(this.boardId), value: { board, stacks } satisfies BoardCache });
       } else if (token === IDS) {
         if (!this.idsUnreadable) puts.push({ key: idsKey(this.boardId), value: { ids: [...this.host.ids()] } satisfies StoredIds });
+      } else if (token.startsWith(COMMENTS)) {
+        const card = Number(token.slice(COMMENTS.length));
+        const value = this.host.comments(card);
+        if (value) puts.push({ key: commentsKey(this.boardId, card), value });
+        else deletes.push(commentsKey(this.boardId, card));
       } else {
         const opId = token.slice(OP.length);
         const op = queue.find((o) => o.opId === opId);

@@ -169,8 +169,11 @@ test('a pending save shows its progress and keeps the field from being edited', 
 test('a removed comment leaves selectable draft text and unlocks other edits', async () => {
   const root = createRoot();
   const show = (ids: number[]) => act(async () => root.render(<Comments discussion={{
-    comments: ids.map(id => ({ id, message: 'old', isOwn: true, authorId: 'a', authorDisplayName: 'A', created: '' })),
+    comments: ids.map(id => ({
+      key: 'c' + id, message: 'old', comment: { id, message: 'old', isOwn: true, authorId: 'a', authorDisplayName: 'A', created: '' },
+    })),
     busy: false, failed: false, draft: { read: () => 'hello', write: jest.fn(), subscribe: () => jest.fn() }, send: jest.fn(), reload: jest.fn(),
+    retry: jest.fn(), discard: jest.fn(),
   }} />));
   await show([1, 2]);
   await press('edit-comment-1');
@@ -190,6 +193,7 @@ test('Send releases composer focus before the discussion refreshes', async () =>
   const send = jest.fn(async () => true);
   await act(async () => root.render(<CommentField initial="hello" discussion={{
     comments: [], busy: false, failed: false, draft: { read: () => 'hello', write: jest.fn(), subscribe: () => jest.fn() }, reload: jest.fn(), send,
+    retry: jest.fn(), discard: jest.fn(),
   }} />));
   await press('send-comment');
   expect(mockBlur).toHaveBeenCalledTimes(1);
@@ -198,24 +202,23 @@ test('Send releases composer focus before the discussion refreshes', async () =>
   await act(async () => root.unmount());
 });
 
-test.each([false, true])('reopening inherits pending Send and syncs completion (edited %s)', async edited => {
+test.each([false, true])('Send clears the composer at once; the comment waits to send; a reopened composer is free (typed %s)', async typed => {
   const { root, controller, server, id } = await setup();
   controller.setCommentDraft(id, 'hello');
   function Composer() {
     const discussion = useDiscussion(controller, id, jest.fn());
-    return <CommentField initial={controller.commentDraft(id)} discussion={discussion}
-      onDraft={value => controller.setCommentDraft(id, value)} />;
+    return <><Comments discussion={discussion} /></>;
   }
   server.gate.hold({ method: 'POST' });
   await act(async () => root.render(<Composer key="first" />));
   await press('send-comment');
-  mockProgress.mockClear();
+  // The text is in the board's queue, shown "Waiting to send" until it is posted.
+  expect(controller.commentDraft(id)).toBe('');
+  expect(mockText).toHaveBeenCalledWith('Waiting to send');
   await act(async () => root.render(<Composer key="second" />));
-  expect(mockActions.has('send-comment')).toBe(false);
-  expect(mockProgress).toHaveBeenCalled();
   const field = mockField.mock.calls.at(-1)![0];
-  expect(field.text.value).toBe('hello');
-  if (edited) await act(async () => {
+  expect(field.text.value).toBe('');
+  if (typed) await act(async () => {
     field.text.value = 'next';
     field.onTextChange('next');
   });
@@ -223,9 +226,9 @@ test.each([false, true])('reopening inherits pending Send and syncs completion (
     server.gate.release();
     await controller.flush();
   });
-  expect(mockField.mock.calls.at(-1)![0].text.value).toBe(edited ? 'next' : '');
-  expect(mockActions.has('send-comment')).toBe(edited);
-  expect(await controller.listComments(id)).toHaveLength(1);
+  expect(mockField.mock.calls.at(-1)![0].text.value).toBe(typed ? 'next' : '');
+  expect(controller.commentDraft(id)).toBe(typed ? 'next' : '');
+  expect((await controller.listComments(id)).map(c => c.message)).toEqual(['hello']);
   await act(async () => root.unmount());
 });
 
@@ -237,15 +240,16 @@ test('identical retyping in the outgoing composer survives confirmed replacement
   }
   server.gate.hold({ method: 'POST' });
   await act(async () => root.render(<Composer />));
-  await press('send-comment');
   const outgoing = mockField.mock.calls.at(-1)![0];
   const revision = controller.commentRevision(id);
+  // Retyped while Send clears the draft (before the field is replaced).
   const stop = controller.onCommentClear(id, () => {
     outgoing.text.value = '';
     outgoing.text.value = 'hello';
     outgoing.onTextChange('');
     outgoing.onTextChange('hello');
   });
+  await press('send-comment');
   await act(async () => {
     server.gate.release();
     await controller.flush();
@@ -253,6 +257,7 @@ test('identical retyping in the outgoing composer survives confirmed replacement
   stop();
   expect((await controller.listComments(id)).map(c => c.message)).toEqual(['hello']);
   expect([mockField.mock.calls.at(-1)![0].text.value, controller.commentDraft(id)]).toEqual(['hello', 'hello']);
+  // Both events (the clear keeps the revision).
   expect(controller.commentRevision(id)).toBe(revision + 2);
   await act(async () => root.unmount());
 });
@@ -268,13 +273,13 @@ test.each(['before commit', 'after remount', 'after newer typing'])(
     }
     server.gate.hold({ method: 'POST' });
     await act(async () => root.render(<Composer />));
-    await press('send-comment');
     const outgoing = mockField.mock.calls.at(-1)![0];
     // Registered after the field's clear guard, before React commits the replacement.
     const unsubscribe = controller.onCommentClear(id, () => {
       outgoing.text.value = 'hello!';
       if (timing === 'before commit') outgoing.onTextChange('hello!');
     });
+    await press('send-comment');
     await act(async () => {
       server.gate.release();
       await controller.flush();
@@ -297,7 +302,7 @@ test.each(['before commit', 'after remount', 'after newer typing'])(
     await act(async () => root.unmount());
   });
 
-test.each([true, false])('Send samples native text before its event, retyped %s', async retyped => {
+test.each([true, false])('Send samples native text before its event; late events of the replaced field are ignored, retyped %s', async retyped => {
   const { root, controller, server, id } = await setup();
   controller.setCommentDraft(id, 'old');
   function Composer() {
@@ -318,14 +323,14 @@ test.each([true, false])('Send samples native text before its event, retyped %s'
     server.gate.release();
     await controller.flush();
   });
-  const expected = retyped ? 'submitted' : '';
-  expect(controller.commentDraft(id)).toBe(expected);
-  expect(mockField.mock.calls.at(-1)![0].text.value).toBe(expected);
+  // Send cleared the draft and replaced the field at once: the old field's events come too late.
+  expect(controller.commentDraft(id)).toBe('');
+  expect(mockField.mock.calls.at(-1)![0].text.value).toBe('');
   expect((await controller.listComments(id)).map(c => c.message)).toEqual(['submitted']);
   await act(async () => root.unmount());
 });
 
-test.each(['next', 'hello', ''])('completion respects delayed native edits with retained text "%s"', async retained => {
+test.each([true, false])('after Send a fresh composer takes new typing; a late event of the old field is ignored (late %s)', async late => {
   const { root, controller, server, id } = await setup();
   controller.setCommentDraft(id, 'hello');
   function Composer() {
@@ -335,35 +340,24 @@ test.each(['next', 'hello', ''])('completion respects delayed native edits with 
   }
   server.gate.hold({ method: 'POST' });
   await act(async () => root.render(<Composer />));
+  const outgoing = mockField.mock.calls.at(-1)![0];
   await press('send-comment');
-  const field = mockField.mock.calls.at(-1)![0];
-  let native = 'hello';
-  const writes: (() => void)[] = [];
-  Object.defineProperty(field.text, 'value', {
-    get: () => native,
-    set: (value: string) => writes.push(() => { native = value; }),
-  });
-  if (retained === 'next') {
-    native = retained;
-    await act(async () => field.onTextChange(native));
-  }
-  // With no pending edit, type into the cleared composer before any JS writes land.
-  if (retained) native = 'next!';
+  // Send cleared the draft: the field was replaced by an empty one.
+  const active = mockField.mock.calls.at(-1)![0];
+  expect(active.text).not.toBe(outgoing.text);
+  expect(active.text.value).toBe('');
+  if (late) await act(async () => outgoing.onTextChange('hello'));
+  active.text.value = 'next!';
+  await act(async () => active.onTextChange('next!'));
+  expect(controller.commentDraft(id)).toBe('next!');
   await act(async () => {
     server.gate.release();
     await controller.flush();
   });
-  const active = mockField.mock.calls.at(-1)![0];
-  if (!retained) {
-    expect(active.text.value).toBe('');
-    active.text.value = 'next!';
-  }
-  await act(async () => active.onTextChange('next!'));
-  writes.forEach(apply => apply());
-  expect(active.text.value).toBe('next!');
-  expect(controller.commentDraft(id)).toBe('next!');
+  expect(mockField.mock.calls.at(-1)![0].text.value).toBe('next!');
   await press('send-comment');
-  expect((await controller.listComments(id)).map(c => c.message)).toContain('next!');
+  expect((await controller.listComments(id)).map(c => c.message)).toEqual(['next!', 'hello']);
+  expect(controller.commentDraft(id)).toBe('');
   await act(async () => root.unmount());
 });
 
@@ -381,9 +375,14 @@ test.each([true, false])('rejected blur leaves draft handling to send result %s'
   try {
     await act(async () => root.render(<Composer />));
     await press('send-comment');
-    expect(mockField.mock.calls.at(-1)![0].text.value).toBe(success ? '' : 'hello');
-    expect(controller.commentDraft(id)).toBe(success ? '' : 'hello');
-    if (!success) expect(controller.getSnapshot().notice).toContain('comment');
+    await act(async () => { await controller.flush(); });
+    // The text is queued either way; a refused POST keeps it in the queue (Retry, Discard).
+    expect(mockField.mock.calls.at(-1)![0].text.value).toBe('');
+    expect(controller.commentDraft(id)).toBe('');
+    if (!success) {
+      expect(controller.getSnapshot().notice).toContain('comment');
+      expect(controller.getSnapshot().refused).toHaveLength(1);
+    }
     expect(warning).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
   } finally {

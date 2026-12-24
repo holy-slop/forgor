@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AccountStore } from '../../data/accountStore';
 import type { TaskListInfo } from '../../data/caldav';
-import type { DeckApi, DeckBoard } from '../../data/deck';
+import { DeckBoardController, type DeckApi, type DeckBoard } from '../../data/deck';
 import { runInSession } from '../../data/session';
 import { errorCategory, errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
@@ -266,14 +266,16 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
    * Home write: behind moves, settings saves, removals and other tag edits, never beside them. Home
    * reloads in full once its writes are done. Resolves with the failure to show ('' when every list
    * and board was updated). `boards`: the boards on screen, used if they cannot be read again.
+   * `boardController`: the account's board controllers (the tag's label ops go into their queues).
    */
-  function editTag(from: string, to: string | null, boards: readonly DeckBoard[]): Promise<string> {
+  function editTag(from: string, to: string | null, boards: readonly DeckBoard[],
+    boardController: (board: DeckBoard) => DeckBoardController = (board) => new DeckBoardController(deck, board)): Promise<string> {
     // Not run: a cross-list move started while it waited.
     let failure = 'Tags couldn’t be updated while reminders were moving. Try again.';
     setTagEdits(n => n + 1);
     return run(async () => {
       try {
-        const failed = await editTagEverywhere({ store, deck, meta }, boards, from, to);
+        const failed = await editTagEverywhere({ store, deck, meta, boardController }, boards, from, to);
         failure = failed ? tagFailureText(failed) : '';
       } catch (e) {
         failure = errorText(e);

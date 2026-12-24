@@ -2,11 +2,12 @@ import { sameColor, tagKey } from '../../model';
 import { errorCategory, errorText } from '../errorText';
 import { AuthError, HttpError } from '../errors';
 import { runInSession } from '../session';
+import type { CommentChanged } from './comments';
 import {
-  BOARD_GONE, CARD_ARCHIVED, CARD_EDITED, CARD_GONE, COLUMN_GONE, DELETE_CHANGED, LABEL_GONE, MOVE_CLASH, OpConflict,
-  RENAMED_GONE, wantedCard, type ConflictDraft, type OpProgress,
+  BOARD_GONE, CARD_ARCHIVED, CARD_EDITED, CARD_GONE, COLUMN_GONE, COMMENT_CARD_GONE, COMMENT_GONE, DELETE_CHANGED, LABEL_GONE,
+  MOVE_CLASH, OpConflict, RENAMED_GONE, wantedCard, type ConflictDraft, type OpProgress,
 } from './conflicts';
-import { cardFields, mergeCard, mergeNamed, type CardFields } from './merge';
+import { cardFields, mergeCard, mergeComment, mergeNamed, type CardFields } from './merge';
 import { nextOrder } from './order';
 import { resolveOp, type DeckOp, type SentStamp } from './ops';
 import {
@@ -24,7 +25,7 @@ import {
   type BoardState,
   type Commit,
 } from './transforms';
-import type { CardRead, CardRef, CardWriteFields, DeckApi, DeckBoard, DeckCard, DeckLabel, DeckStack } from './types';
+import type { CardRead, CardRef, CardWriteFields, DeckApi, DeckBoard, DeckCard, DeckComment, DeckLabel, DeckStack } from './types';
 
 /**
  * Sends one `DeckOp` and resolves with how its answer folds into the confirmed state. The caller
@@ -56,6 +57,8 @@ export interface ExecContext {
   taken?(id: number): boolean;
   /** The write landed but its readback failed: read the board again later. */
   refreshLater?(): void;
+  /** A comment op's write landed: how the card's comment listing changed. */
+  commented?(cardId: number, change: CommentChanged): void;
 }
 
 export type { Commit };
@@ -664,34 +667,133 @@ async function createBoard(run: Run, op: Op<'createBoard'>): Promise<Commit> {
   return (s) => s;
 }
 
-// -- comments (D4 moves them onto the merge) -----------------------------------------------------
+// -- comments ------------------------------------------------------------------------------------
 
 type CommentOp = Op<'addComment' | 'editComment' | 'deleteComment'>;
 
-async function comment(api: DeckApi, op: CommentOp, ctx: ExecContext): Promise<Commit> {
-  const ref = cardRef(ctx, op.cardId);
-  const call = <T>(request: () => Promise<T>) => runInSession(api.session, request);
-  switch (op.kind) {
-    case 'addComment': await postComment(api, ref, op.message); break;
-    case 'editComment': await call(() => api.updateComment(ref, op.commentId, op.message)); break;
-    case 'deleteComment': await call(() => api.deleteComment(ref, op.commentId)); break;
+/**
+ * A comment POST whose delivery is uncertain (it failed after it may have reached the server): the
+ * op is refused with this warning, never sent again by itself nor adopted by its text (only the
+ * user's Retry sends it again).
+ */
+export class UncertainPost extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UncertainPost';
   }
-  // A failed readback must never invite a duplicate POST.
+}
+
+/**
+ * #49, #50. Each request runs in the write session on its own, so a sign-in resumes that request,
+ * never the op (a POST that landed is not sent again because its readback needed a sign-in).
+ */
+async function comment(api: DeckApi, op: CommentOp, ctx: ExecContext): Promise<Commit> {
+  const run = new Run(api, ctx);
+  const id = realId(ctx, op.cardId);
+  switch (op.kind) {
+    case 'addComment': return addComment(run, op, id);
+    case 'editComment': return editComment(run, op, id);
+    case 'deleteComment': return deleteComment(run, op, id);
+  }
+}
+
+const inSession = <T>(run: Run, request: () => Promise<T>) => runInSession(run.api.session, request);
+
+/** The comment's subject for a conflict: "Comment on “Card”", where the card is. */
+function commentObject(run: Run, key: number | string, cardId: number): ConflictDraft['object'] {
+  const card = findCard(run.ctx.confirmed(), cardId);
+  const title = card ? `Comment on \u201c${card.title}\u201d` : 'Comment';
+  return { type: 'comment', id: key, title, where: card ? run.where(card.stackId) : run.ctx.confirmed().board.title };
+}
+
+/** #50: the card a comment goes to is gone in the cloud (Copy the text, or Discard). */
+function cardGone(run: Run, key: number | string, cardId: number, text: string): OpConflict {
+  return new OpConflict({ kind: 'containerGone', object: commentObject(run, key, cardId), options: COMMENT_CARD_GONE, detail: { texts: [text] } });
+}
+
+/** The card's route as last confirmed (comment routes need only its id). */
+function commentRef(run: Run, cardId: number): CardRef {
+  return run.ref({ id: cardId, stackId: findCard(run.ctx.confirmed(), cardId)?.stackId ?? 0 });
+}
+
+/** After a write: the card's comment count read back. A failed readback must never invite a duplicate POST. */
+async function readBack(run: Run, ref: CardRef): Promise<Commit> {
   try {
-    const fresh = await call(() => api.getCard(ref));
+    const fresh = await inSession(run, () => run.api.getCard(ref));
     return (state) => placeCard(state, fresh);
   } catch {
-    ctx.refreshLater?.();
+    run.ctx.refreshLater?.();
     return (state) => state;
   }
 }
 
-// The baseline excludes older identical posts, including ones in the same second.
-async function postComment(api: DeckApi, ref: CardRef, message: string) {
+/** Never conflicts, unless the card is gone (#50). */
+async function addComment(run: Run, op: Op<'addComment'>, id: number): Promise<Commit> {
+  const read = await inSession(run, () => run.read(id, commentRef(run, id).stackId));
+  if (!read) throw cardGone(run, `new:${op.opId}`, id, op.message);
+  const posted = await postComment(run.api, read.ref, op.message);
+  run.ctx.commented?.(id, { added: posted });
+  return readBack(run, read.ref);
+}
+
+/** The card's comments now; a card gone in the cloud is #50 (its comments went with it). */
+async function listedComments(run: Run, op: CommentOp, id: number, text: string): Promise<DeckComment[]> {
+  const ref = commentRef(run, id);
+  try {
+    return await inSession(run, () => run.api.listComments(ref));
+  } catch (err) {
+    if (!missing(err) || (await inSession(run, () => run.read(id, ref.stackId)))) throw err;
+    throw cardGone(run, 'commentId' in op ? op.commentId : `new:${op.opId}`, id, text);
+  }
+}
+
+/**
+ * #49: my edit three-way on words against the comment as the cloud has it now; an overlap records a
+ * `text` conflict, and a comment deleted in the cloud asks (post my text as a new comment, or discard).
+ */
+async function editComment(run: Run, op: Op<'editComment'>, id: number): Promise<Commit> {
+  const fresh = (await listedComments(run, op, id, op.message)).find((c) => c.id === op.commentId);
+  if (!fresh) {
+    throw new OpConflict({
+      kind: 'editedDeleted', object: commentObject(run, op.commentId, id), options: COMMENT_GONE, detail: { texts: [op.message] },
+    });
+  }
+  const { value, conflicts } = mergeComment(op.base, op.message, fresh.message);
+  if (conflicts.length) throw new OpConflict({ kind: 'fields', object: commentObject(run, op.commentId, id), fields: conflicts });
+  const saved = value === fresh.message ? fresh
+    : await inSession(run, () => run.api.updateComment(commentRef(run, id), op.commentId, value));
+  run.ctx.commented?.(id, { edited: { ...fresh, ...saved, message: value } });
+  return (state) => state;
+}
+
+/** Deletes never conflict: a comment (or card) the cloud deleted too is done. */
+async function deleteComment(run: Run, op: Op<'deleteComment'>, id: number): Promise<Commit> {
+  const ref = commentRef(run, id);
+  try {
+    await inSession(run, () => run.api.deleteComment(ref, op.commentId));
+  } catch (err) {
+    if (!missing(err)) throw err;
+    // Not the author's to delete, or gone: only gone is done.
+    const listed = await listedComments(run, op, id, '').catch((e) => {
+      if (e instanceof OpConflict) return [];
+      throw e;
+    });
+    if (listed.some((c) => c.id === op.commentId)) throw err;
+  }
+  run.ctx.commented?.(id, { deleted: op.commentId });
+  return findCard(run.ctx.confirmed(), id) ? readBack(run, ref) : (state) => state;
+}
+
+/**
+ * Posts once. Any failure but a sign-in may have reached the server: the baseline (listed first)
+ * tells a new matching comment, and the op is refused with the warning (`UncertainPost`).
+ */
+async function postComment(api: DeckApi, ref: CardRef, message: string): Promise<DeckComment> {
   const comments = await runInSession(api.session, () => api.listComments(ref));
+  // The baseline excludes older identical posts, including ones in the same second.
   const before = new Set(comments.map(c => c.id));
   try {
-    await runInSession(api.session, () => api.createComment(ref, message));
+    return await runInSession(api.session, () => api.createComment(ref, message));
   } catch (error) {
     const category = errorCategory(error);
     if (category === 'auth') throw error;
@@ -701,10 +803,9 @@ async function postComment(api: DeckApi, ref: CardRef, message: string) {
       // read can race a late commit, so it cannot rule out a duplicate.
       const after = await runInSession(api.session, () => api.listComments(ref)).catch(() => []);
       if (after.some(c => c.isOwn === true && c.message === message && !before.has(c.id))) {
-        throw new Error(`${warning} A matching comment appeared.`);
+        throw new UncertainPost(`${warning} A matching comment appeared.`);
       }
     }
-    throw new Error(warning);
+    throw new UncertainPost(warning);
   }
 }
-

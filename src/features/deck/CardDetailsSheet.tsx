@@ -39,7 +39,8 @@ interface SheetProps {
  * A Deck card's details, in the same sheet as a task's (spec 14-16, 19-21). Edits to the title,
  * description, due date, labels, done state and column are a draft until Done, which writes only
  * what changed (`cardWrites`), fields first and the move last. Cancel discards the draft (asking
- * first when there are changes). Comments post at once. Archive and Delete (with the Column row,
+ * first when there are changes). Comments are not part of the draft: Send queues them at once
+ * (shown "Waiting to send" until they are posted, also offline). Archive and Delete (with the Column row,
  * as the Columns view's rows have no commands) act after their alert (`useCardRemoval`) and close
  * the sheet without applying the draft.
  */
@@ -169,6 +170,8 @@ function Presentation({ controller, id, onClose, meta }: {
 
   const column = draft && stacks.find((s) => s.id === controller.resolveId(draft.stackId));
   const unsent = controller.commentDraft(id);
+  // Comments queued for a card that is gone: their texts stay at hand (Copy) until they are dealt with.
+  const queuedTexts = missing ? controller.commentView(id).rows.filter((row) => !row.comment) : [];
 
   return (
     <DetailsSheetFrame
@@ -201,6 +204,14 @@ function Presentation({ controller, id, onClose, meta }: {
                   modifiers={[buttonStyle('borderless'), accessibilityLabel('Copy unsent comment')]} />
               </VStack>
             ) : null}
+            {queuedTexts.map((row) => (
+              <VStack key={row.key} alignment="leading" spacing={6}>
+                <Text>Comment waiting to send</Text>
+                <Text modifiers={[textSelection(true)]}>{row.message}</Text>
+                <Button label="Copy" testID={'copy-queued-comment-' + row.key} onPress={() => copyText(row.message)}
+                  modifiers={[buttonStyle('borderless'), accessibilityLabel('Copy comment waiting to send')]} />
+              </VStack>
+            ))}
             <Button label="Close" testID="card-close" onPress={close}
               modifiers={[buttonStyle('borderless'), accessibilityLabel('Close')]} />
           </VStack>

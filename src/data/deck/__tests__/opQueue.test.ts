@@ -1,6 +1,6 @@
 import { HttpError, OfflineError } from '../../errors';
 import { OpConflict } from '../conflicts';
-import { SkipOp } from '../executor';
+import { SkipOp, UncertainPost } from '../executor';
 import { classifyFailure, MAX_ATTEMPTS, OpQueue, shownOp } from '../opQueue';
 import { withOpId, type DeckOp, type NewDeckOp } from '../ops';
 import { DeckRefusal } from '../transport';
@@ -28,11 +28,18 @@ describe('classifyFailure', () => {
     expect(classifyFailure(rename(), new DeckRefusal('This board is archived.'))).toMatchObject({ kind: 'refuse', reason: 'This board is archived.' });
   });
 
-  it('a conflict holds, a skipped op goes, a comment never waits', () => {
+  it('a conflict holds, a skipped op goes', () => {
     const draft = { kind: 'fields' as const, object: { type: 'stack' as const, id: 10, title: 'b' } };
     expect(classifyFailure(rename(), new OpConflict(draft))).toEqual({ kind: 'conflict', draft });
     expect(classifyFailure(rename(), new SkipOp())).toEqual({ kind: 'skip' });
-    expect(classifyFailure(op({ kind: 'deleteComment', cardId: 1, commentId: 2 }), new OfflineError())).toMatchObject({ kind: 'comment' });
+  });
+
+  it('comments wait like any op; a POST that may have landed is refused with its warning at once', () => {
+    const comment = op({ kind: 'addComment', cardId: 1, message: 'hi', draftRev: 0 });
+    expect(classifyFailure(op({ kind: 'deleteComment', cardId: 1, commentId: 2 }), new OfflineError())).toMatchObject({ kind: 'wait' });
+    expect(classifyFailure(comment, new HttpError('x', 503))).toMatchObject({ kind: 'wait', attempts: 1 });
+    expect(classifyFailure(comment, new UncertainPost('This comment may already be posted. Could not reach the server.')))
+      .toEqual({ kind: 'refuse', reason: 'This comment may already be posted. Could not reach the server.', category: 'uncertain', attempts: 0 });
   });
 });
 

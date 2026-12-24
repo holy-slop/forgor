@@ -142,9 +142,11 @@ describe('optimistic edits through one sequential worker', () => {
     const { ctl, deck, a } = await setup();
     jest.spyOn(deck, 'createComment').mockRejectedValue(new HttpError('Forbidden (HTTP 403)', 403));
     await ctl.writeComment(a, { kind: 'add', message: 'one' });
+    await ctl.flush();
     const first = ctl.getSnapshot();
     expect(first.notice).toMatch(/403/);
     await ctl.writeComment(a, { kind: 'add', message: 'one' });
+    await ctl.flush();
     const second = ctl.getSnapshot();
     expect(second.notice).toBe(first.notice);
     expect(second.noticeId).toBeGreaterThan(first.noticeId!);
@@ -686,48 +688,37 @@ test.each(['board', 'label'])('delivers slow %s failure to signed-in presenter a
 });
 
 describe('card discussion', () => {
-  it.each([undefined, 'next', 'one'])('locks a reopened composer and preserves later revision %s', async next => {
-    const { ctl, server, deck, todo, b } = await setup();
+  it.each([undefined, 'next'])('a send clears the draft at once (its text is queued); later typing stays (%s)', async next => {
+    const { ctl, server, todo } = await setup();
     server.gate.hold({ method: 'POST', path: /comments/ });
-    const posting = new Promise<void>(resolve => {
-      const post = deck.createComment.bind(deck);
-      jest.spyOn(deck, 'createComment').mockImplementationOnce((ref, message) => {
-        resolve();
-        return post(ref, message);
-      });
-    });
     const temp = ctl.createCard(todo, 'new');
     ctl.setCommentDraft(temp, 'one');
-    const add = { kind: 'add', message: 'one' } as const;
     const clear = jest.fn();
     ctl.onCommentClear(temp, clear);
     const revisions: string[] = [];
     const stop = ctl.onCommentDraft(temp, () => revisions.push(ctl.commentDraft(temp)));
-    const sent = ctl.writeComment(temp, add);
-    await posting;
-    const reopened = ctl.resolveId(temp);
-    expect(ctl.commentDraft(reopened)).toBe('one');
-    expect(ctl.commentRevision(reopened)).toBe(1);
-    expect(ctl.sendingComment(reopened)).toBe(true);
-    expect(ctl.sendingComment(b)).toBe(false);
-    const duplicate = ctl.writeComment(reopened, add);
-    expect(ctl.getSnapshot().pending).toBe(1);
-    if (next !== undefined) {
-      ctl.setCommentDraft(reopened, '');
-      ctl.setCommentDraft(reopened, next);
-    }
+    expect(await ctl.writeComment(temp, { kind: 'add', message: 'one' })).toBe(true);
+    expect(ctl.commentDraft(temp)).toBe('');
+    expect(clear.mock.calls).toEqual([['one']]);
+    expect(ctl.commentView(temp).rows.map((r) => [r.message, r.queued?.state])).toEqual([['one', 'waiting']]);
+    expect(ctl.getSnapshot().pending).toBe(2);
+    if (next !== undefined) ctl.setCommentDraft(temp, next);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     server.gate.release();
-    expect(await duplicate).toBe(false);
-    expect(await sent).toBe(true);
-    expect(ctl.sendingComment(temp)).toBe(false);
-    expect(ctl.commentDraft(temp)).toBe(next ?? '');
-    expect(ctl.commentRevision(temp)).toBe(next === undefined ? 1 : 3);
+    await ctl.flush();
+    const real = ctl.resolveId(temp);
+    expect(ctl.commentDraft(real)).toBe(next ?? '');
     stop();
     expect(revisions).toEqual(next === undefined ? [''] : ['', next]);
-    expect(clear.mock.calls).toEqual(next === undefined ? [['one']] : []);
-    expect(await ctl.listComments(reopened)).toHaveLength(1);
+    expect((await ctl.listComments(real)).map((c) => c.message)).toEqual(['one']);
+    expect(ctl.commentView(real).rows.map((r) => [r.message, r.queued?.state])).toEqual([['one', undefined]]);
   });
 
+  it('a blank comment is not queued', async () => {
+    const { ctl, a } = await setup();
+    expect(await ctl.writeComment(a, { kind: 'add', message: '  ' })).toBe(false);
+    expect(ctl.getSnapshot().pending).toBe(0);
+  });
 
   it('queues comments behind creation and moves, keeping board counts in sync', async () => {
     const { ctl, todo, doing } = await setup();
@@ -753,23 +744,24 @@ describe('card discussion', () => {
     expect(ctl.card(a)?.commentsCount).toBe(1);
   });
 
-  it('returns failure to preserve composer text and reports through the worker', async () => {
+  it('a POST lost on the way keeps its text in the refused op and reports through the worker', async () => {
     const { ctl, deck, a } = await setup();
     jest.spyOn(deck, 'createComment').mockRejectedValueOnce(new OfflineError());
-    expect(await ctl.writeComment(a, { kind: 'add', message: 'retry' })).toBe(false);
+    expect(await ctl.writeComment(a, { kind: 'add', message: 'retry' })).toBe(true);
+    await ctl.flush();
     expect(ctl.getSnapshot().notice).toContain('comment');
+    expect(ctl.commentView(a).rows.map((r) => [r.message, r.queued?.state])).toEqual([['retry', 'refused']]);
   });
 });
 
 it.each([true, false])('compares the open description across comment readback (remote edit %s)', async remote => {
   const { ctl, server, a } = await setup();
   server.gate.hold({ method: 'POST' });
-  const comment = ctl.writeComment(a, { kind: 'add', message: 'one' });
-  await Promise.resolve();
+  await ctl.writeComment(a, { kind: 'add', message: 'one' });
   const original = ctl.card(a)!.description;
   if (remote) server.tamper(a, { description: 'theirs' });
   server.gate.release();
-  await comment;
+  await ctl.flush();
   expect(ctl.card(a)?.description).toBe(remote ? 'theirs' : original);
   ctl.saveDescription(a, { original, markdown: 'mine', plain: false });
   await ctl.flush();
@@ -809,7 +801,7 @@ it.each(['rename', 'complete'])('an edit of a card deleted in the cloud is refus
   expect(server.card(a)?.deletedAt).toBeGreaterThan(0);
 });
 
-it('warns after a lost POST even with a slow server clock and honors explicit Send', async () => {
+it('warns after a lost POST even with a slow server clock and honors an explicit Retry', async () => {
   const { ctl, deck, a } = await setup(NOW, new Date(NOW.getTime() - 2000));
   const post = deck.createComment.bind(deck);
   const spy = jest.spyOn(deck, 'createComment').mockImplementationOnce(async (ref, message) => {
@@ -818,22 +810,29 @@ it('warns after a lost POST even with a slow server clock and honors explicit Se
   });
   const add = { kind: 'add', message: 'once' } as const;
   ctl.setCommentDraft(a, add.message);
-  expect(await ctl.writeComment(a, add)).toBe(false);
-  expect(ctl.commentDraft(a)).toBe(add.message);
-  expect(ctl.sendingComment(a)).toBe(false);
+  expect(await ctl.writeComment(a, add)).toBe(true);
+  await ctl.flush();
+  // The text is in the refused op (Retry, Discard), not in the composer.
+  expect(ctl.commentDraft(a)).toBe('');
+  expect(ctl.getSnapshot().refused).toEqual([{ opId: expect.any(String), message: expect.stringContaining('This comment may already be posted') }]);
   expect(ctl.getSnapshot().notice).toContain('This comment may already be posted');
   expect(spy).toHaveBeenCalledTimes(1);
   expect(await ctl.listComments(a)).toHaveLength(1);
-  expect(await ctl.writeComment(a, add)).toBe(true);
+  expect(spy).toHaveBeenCalledTimes(1);
+  ctl.retryOp(ctl.getSnapshot().refused[0].opId);
+  await ctl.flush();
   expect(spy).toHaveBeenCalledTimes(2);
+  expect(ctl.getSnapshot()).toMatchObject({ pending: 0, refused: [] });
 });
 
 it('excludes an identical own comment already in the baseline', async () => {
   const { ctl, deck, server, a } = await setup();
   server.addComment(a, { message: 'once' });
   jest.spyOn(deck, 'createComment').mockRejectedValueOnce(new OfflineError());
-  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(false);
+  await ctl.writeComment(a, { kind: 'add', message: 'once' });
+  await ctl.flush();
   expect(ctl.getSnapshot().notice).toContain('Could not reach');
+  expect(ctl.getSnapshot().notice).not.toContain('matching comment appeared');
 });
 
 it('a stale card route (404) is found again in the listing without losing the queued rename', async () => {
@@ -850,7 +849,7 @@ it('a stale card route (404) is found again in the listing without losing the qu
   expect(ctl.getSnapshot()).toMatchObject({ refused: [], pending: 0 });
 });
 
-it('keeps the draft without a second POST when author lookup fails', async () => {
+it('keeps the text without a second POST when author lookup fails', async () => {
   const { ctl, deck, server, a } = await setup();
   for (let i = 0; i < 5; i++) server.gate.fail({ path: /cloud\/user/ }, 503);
   const post = deck.createComment.bind(deck);
@@ -859,9 +858,11 @@ it('keeps the draft without a second POST when author lookup fails', async () =>
     throw new OfflineError();
   });
   const add = { kind: 'add', message: 'once' } as const;
-  expect(await ctl.writeComment(a, add)).toBe(false);
+  await ctl.writeComment(a, add);
+  await ctl.flush();
   expect(spy).toHaveBeenCalledTimes(1);
   expect(ctl.getSnapshot().notice).toContain('This comment may already be posted');
+  expect(ctl.getSnapshot().refused).toHaveLength(1);
 });
 
 it('does not match another device’s comment after a rejected POST', async () => {
@@ -871,18 +872,22 @@ it('does not match another device’s comment after a rejected POST', async () =
     await post(ref, message);
     throw new HttpError('Forbidden (HTTP 403)', 403);
   });
-  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(false);
+  await ctl.writeComment(a, { kind: 'add', message: 'once' });
+  await ctl.flush();
   expect(ctl.getSnapshot().notice).toMatch(/403/);
+  expect(ctl.getSnapshot().notice).not.toContain('matching comment appeared');
 });
 
-it('keeps the draft when an older own comment first appears after a failed POST', async () => {
+it('keeps the text when an older own comment first appears after a failed POST', async () => {
   const { ctl, deck, server, a } = await setup(NOW, new Date(NOW.getTime() - 1000));
   jest.spyOn(deck, 'createComment').mockImplementationOnce(async () => {
     server.addComment(a, { message: 'once' });
     throw new OfflineError();
   });
-  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(false);
+  await ctl.writeComment(a, { kind: 'add', message: 'once' });
+  await ctl.flush();
   expect(ctl.getSnapshot().notice).toContain('This comment may already be posted');
+  expect(ctl.getSnapshot().refused).toHaveLength(1);
   expect(await ctl.listComments(a)).toHaveLength(1);
 });
 
@@ -904,7 +909,7 @@ it('a refused description save goes back to its draft; the move and the column d
   expect(ctl.getSnapshot().stacks.map(stack => stack.id)).toEqual([doing]);
 });
 
-it('warns and keeps the draft when the server commits before a 502', async () => {
+it('warns and keeps the text (refused, not resent) when the server commits before a 502', async () => {
   const { ctl, deck, a } = await setup();
   const post = deck.createComment.bind(deck);
   const spy = jest.spyOn(deck, 'createComment').mockImplementationOnce(async (ref, message) => {
@@ -912,10 +917,10 @@ it('warns and keeps the draft when the server commits before a 502', async () =>
     throw new HttpError('Bad gateway', 502);
   });
   ctl.setCommentDraft(a, 'once');
-  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(false);
+  expect(await ctl.writeComment(a, { kind: 'add', message: 'once' })).toBe(true);
   expect(await ctl.listComments(a)).toHaveLength(1);
   expect(spy).toHaveBeenCalledTimes(1);
-  expect(ctl.commentDraft(a)).toBe('once');
+  expect(ctl.commentView(a).rows.map((r) => [r.message, r.queued?.state])).toEqual([['once', undefined], ['once', 'refused']]);
   expect(ctl.getSnapshot().notice).toContain('may already be posted');
   expect(ctl.getSnapshot().notice).toContain('502');
 });
@@ -926,8 +931,8 @@ it('never resends automatically when a late commit follows empty verification', 
   const post = jest.spyOn(deck, 'createComment').mockRejectedValueOnce(Object.assign(new Error(), { name: 'TimeoutError' }));
   const add = { kind: 'add', message: 'once' } as const;
   ctl.setCommentDraft(a, add.message);
-  expect(await ctl.writeComment(a, add)).toBe(false);
-  expect(ctl.commentDraft(a)).toBe(add.message);
+  expect(await ctl.writeComment(a, add)).toBe(true);
+  await ctl.flush();
   expect(ctl.getSnapshot().notice).toContain('may already be posted');
   expect(ctl.getSnapshot().notice).toContain('Could not reach');
   expect(reads).toHaveBeenCalledTimes(2);
@@ -935,7 +940,8 @@ it('never resends automatically when a late commit follows empty verification', 
   await ctl.flush();
   expect(await ctl.listComments(a)).toHaveLength(1);
   expect(post).toHaveBeenCalledTimes(1);
-  expect(await ctl.writeComment(a, add)).toBe(true);
+  ctl.retryOp(ctl.getSnapshot().refused[0].opId);
+  await ctl.flush();
   expect(post).toHaveBeenCalledTimes(2);
 });
 

@@ -1,3 +1,4 @@
+import { tagKey } from '../../model';
 import { byOrder, endIndex, moveInList, nextOrder, reorderValues } from './order';
 import { labelDelta, type DeckOp } from './ops';
 import type { DeckBoard, DeckCard, DeckLabel, DeckStack } from './types';
@@ -150,6 +151,21 @@ export function withLabel(state: BoardState, id: number, value?: Partial<Omit<De
   };
 }
 
+/** Label `id` merged into `target`: the cards carrying it carry `target` (once), and it is gone. */
+export function mergeLabelState(state: BoardState, id: number, target: DeckLabel): BoardState {
+  const gone = withLabel(state, id);
+  const carried = new Set(state.stacks.flatMap((s) => s.cards).filter((c) => c.labels.some((l) => l.id === id)).map((c) => c.id));
+  if (!carried.size) return gone;
+  return {
+    ...gone,
+    stacks: gone.stacks.map((stack) => ({
+      ...stack,
+      cards: stack.cards.map((c) => (carried.has(c.id) && !c.labels.some((l) => l.id === target.id)
+        ? { ...c, labels: [...c.labels, target] } : c)),
+    })),
+  };
+}
+
 export function renameStackState(state: BoardState, id: number, title: string): BoardState {
   return { ...state, stacks: state.stacks.map((x) => (x.id === id ? { ...x, title } : x)) };
 }
@@ -213,8 +229,13 @@ export function applyOp(state: BoardState, op: DeckOp): BoardState {
     case 'createLabel':
       if (state.board.labels.some((l) => l.id === op.tempId)) return state;
       return { ...state, board: { ...state.board, labels: [...state.board.labels, { id: op.tempId, title: op.title, color: op.color }] } };
-    case 'updateLabel':
-      return withLabel(state, op.labelId, op.patch);
+    case 'updateLabel': {
+      // Renamed onto another tag's name (by key): it merges into that tag, as the executor does (#45).
+      const title = op.patch.title;
+      const other = title === undefined ? undefined
+        : state.board.labels.find((l) => l.id !== op.labelId && tagKey(l.title) === tagKey(title));
+      return other ? mergeLabelState(state, op.labelId, other) : withLabel(state, op.labelId, op.patch);
+    }
     case 'deleteLabel':
       return withLabel(state, op.labelId);
     case 'updateBoard':

@@ -184,17 +184,24 @@ describe('the Deck queue survives a restart', () => {
     expect(shape(second.getSnapshot().stacks)).toBe('To do: a b one two | Doing: u');
   });
 
-  it('a comment queued behind an offline write is not kept to be sent later', async () => {
+  it('a comment queued behind an offline write is kept and sent after a restart (D4)', async () => {
     const w = await world();
     const ctl = await w.loaded();
     w.goOffline();
     ctl.updateCard(w.a, { title: 'x' });
     await ctl.flush();
-    expect(await ctl.writeComment(w.a, { kind: 'add', message: 'hi' })).toBe(false);
-    expect(ctl.getSnapshot().pending).toBe(1);
-    w.goOnline();
+    expect(await ctl.writeComment(w.a, { kind: 'add', message: 'hi' })).toBe(true);
     await ctl.flush();
-    expect(w.writes()).toEqual([`PUT /boards/${w.B}/stacks/${w.todo}/cards/${w.a}`]);
+    await ctl.persisted();
+    expect(ctl.getSnapshot().pending).toBe(2);
+    expect((await w.ops()).map((s) => s.op.kind)).toEqual(['editCard', 'addComment']);
+    ctl.dispose();
+    const again = w.open();
+    await again.hydrate();
+    w.goOnline();
+    await again.flush();
+    expect(w.writes()).toEqual([`PUT /boards/${w.B}/stacks/${w.todo}/cards/${w.a}`, `POST ocs:/apps/deck/api/v1.0/cards/${w.a}/comments`]);
+    expect(again.getSnapshot().pending).toBe(0);
   });
 });
 

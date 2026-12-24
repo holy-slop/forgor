@@ -1,6 +1,6 @@
 import { createTodoIcs, parseTodo, type Task } from '../../../model';
 import { AccountStore } from '../../../data/accountStore';
-import { MemoryDeckStore } from '../../../data/deck';
+import { DeckBoardController, MemoryDeckStore, type DeckBoard } from '../../../data/deck';
 import { gatedDeckServer } from '../../../data/deck/__tests__/helpers/gates';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { MemoryTodoStore } from '../../../data/memoryStore';
@@ -31,7 +31,13 @@ async function setup() {
   const shared = server.addBoard({ title: 'Shared', color: '0082C9', canManage: false, labels: [{ title: 'Work', color: 'FF0000' }] });
   const deck = new MemoryDeckStore(server);
   const meta = new LocalMeta(local);
-  return { todos, store, server, board, shared, deck, meta, boards: await deck.listBoards() };
+  // The account's board controllers, made on first use (the tag's label ops go into their queues).
+  const controllers = new Map<number, DeckBoardController>();
+  const boardController = (b: DeckBoard) => {
+    if (!controllers.has(b.id)) controllers.set(b.id, new DeckBoardController(deck, b));
+    return controllers.get(b.id)!;
+  };
+  return { todos, store, server, board, shared, deck, meta, boardController, controllers, boards: await deck.listBoards() };
 }
 
 test('the scope counts writable reminders (completed too), editable boards and skipped lists and boards', async () => {
@@ -55,10 +61,10 @@ test('the confirmation and failure copy', () => {
 });
 
 test('editTagEverywhere renames in lists, on boards and in the recent tags', async () => {
-  const { todos, store, server, board, shared, deck, meta, boards } = await setup();
+  const { todos, store, server, board, shared, deck, meta, boardController, boards } = await setup();
   await meta.noteTagsUsed(['work', 'home']);
   await meta.noteLabelsUsed(['work']);
-  expect(await editTagEverywhere({ store, deck, meta }, boards, 'Work', 'Job')).toBe(0);
+  expect(await editTagEverywhere({ store, deck, meta, boardController }, boards, 'Work', 'Job')).toBe(0);
   expect(parseTodo(todos.icsOf('one')!)!.task.tags).toEqual(['Job']);
   expect(parseTodo(todos.icsOf('two')!)!.task.tags).toEqual(['Job', 'home']);
   expect(parseTodo(todos.icsOf('ro', RO)!)!.task.tags).toEqual(['WORK']);
@@ -68,27 +74,40 @@ test('editTagEverywhere renames in lists, on boards and in the recent tags', asy
   expect(await meta.getRecentLabels()).toEqual(['Job']);
 });
 
-test('editTagEverywhere counts the lists and boards that failed', async () => {
-  const { todos, store, server, deck, meta, boards } = await setup();
+test('editTagEverywhere counts the lists and boards that failed (a board: refused by the server)', async () => {
+  const { todos, store, server, deck, meta, boardController, boards } = await setup();
   todos.failWhen = (call) => call === 'PUT one.ics' && new Error('boom');
-  server.gate.fail({ method: 'DELETE' }, 500);
-  expect(await editTagEverywhere({ store, deck, meta }, boards, 'work', null)).toBe(2);
+  server.gate.fail({ method: 'DELETE' }, 400);
+  expect(await editTagEverywhere({ store, deck, meta, boardController }, boards, 'work', null)).toBe(2);
+});
+
+test('editTagEverywhere: offline the boards\' changes wait in their queues (not failures) and go once online', async () => {
+  const { store, server, board, deck, meta, boardController, controllers, boards } = await setup();
+  // The board listing and the label op's read find no connection.
+  for (let i = 0; i < 2; i++) server.gate.fail({}, 'offline');
+  await editTagEverywhere({ store, deck, meta, boardController }, boards, 'work', 'Job');
+  const queued = controllers.get(board)!;
+  expect(queued.getSnapshot()).toMatchObject({ pending: 1, refused: [] });
+  expect(queued.getSnapshot().board.labels.map(l => l.title)).toEqual(['Job']);
+  expect(server.board(board)!.labels.map(l => l.title)).toEqual(['work']);
+  await queued.flush();
+  expect(server.board(board)!.labels.map(l => l.title)).toEqual(['Job']);
 });
 
 test('editTagEverywhere cleans the new name like the tag field, in lists and on boards', async () => {
-  const { todos, store, server, board, deck, meta, boards } = await setup();
-  expect(await editTagEverywhere({ store, deck, meta }, boards, 'work', ' #Day  Job, ')).toBe(0);
+  const { todos, store, server, board, deck, meta, boardController, boards } = await setup();
+  expect(await editTagEverywhere({ store, deck, meta, boardController }, boards, 'work', ' #Day  Job, ')).toBe(0);
   expect(parseTodo(todos.icsOf('one')!)!.task.tags).toEqual(['Day-Job']);
   expect(parseTodo(todos.icsOf('two')!)!.task.tags).toEqual(['Day-Job', 'home']);
   expect(server.board(board)!.labels.map(l => l.title)).toEqual(['Day-Job']);
 });
 
 test('editTagEverywhere writes nothing when the new name cleans to the tag or to nothing', async () => {
-  const { todos, store, server, board, deck, meta, boards } = await setup();
+  const { todos, store, server, board, deck, meta, boardController, boards } = await setup();
   todos.calls.length = 0;
   server.calls.length = 0;
   for (const to of ['#work', 'work,', ' # ', '']) {
-    expect(await editTagEverywhere({ store, deck, meta }, boards, 'work', to)).toBe(0);
+    expect(await editTagEverywhere({ store, deck, meta, boardController }, boards, 'work', to)).toBe(0);
   }
   expect(todos.calls.filter(c => !c.startsWith('GET') && !c.startsWith('REPORT'))).toEqual([]);
   expect(server.calls.filter(c => !c.startsWith('GET'))).toEqual([]);
@@ -96,17 +115,18 @@ test('editTagEverywhere writes nothing when the new name cleans to the tag or to
 });
 
 test('editTagEverywhere: a case-only rename renames', async () => {
-  const { todos, store, server, board, deck, meta, boards } = await setup();
-  expect(await editTagEverywhere({ store, deck, meta }, boards, 'work', 'WORK')).toBe(0);
+  const { todos, store, server, board, deck, meta, boardController, boards } = await setup();
+  expect(await editTagEverywhere({ store, deck, meta, boardController }, boards, 'work', 'WORK')).toBe(0);
   expect(parseTodo(todos.icsOf('one')!)!.task.tags).toEqual(['WORK']);
   expect(parseTodo(todos.icsOf('two')!)!.task.tags).toEqual(['WORK', 'home']);
   expect(server.board(board)!.labels.map(l => l.title)).toEqual(['WORK']);
 });
 
 test('editTagEverywhere skips a board that cannot be managed without counting it as failed', async () => {
-  const { store, server, shared, deck, meta, boards } = await setup();
+  const { store, server, shared, deck, meta, boardController, controllers, boards } = await setup();
   server.calls.length = 0;
-  expect(await editTagEverywhere({ store, deck, meta }, boards, 'work', null)).toBe(0);
+  expect(await editTagEverywhere({ store, deck, meta, boardController }, boards, 'work', null)).toBe(0);
   expect(server.calls.filter(c => c.includes(`/boards/${shared}`))).toEqual([]);
   expect(server.board(shared)!.labels.map(l => l.title)).toEqual(['Work']);
+  expect(controllers.has(shared)).toBe(false);
 });

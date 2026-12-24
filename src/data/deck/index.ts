@@ -6,5 +6,6 @@ export * from './order';
 export * from './transport';
 export * from './dueItems';
 export * from './boardController';
+export * from './comments';
 export * from './cardDraft';
 export * from './labels';
