@@ -954,6 +954,33 @@ describe('Queued moves: refusals and failures that last', () => {
     expect(await serverTree(s.todos, A)).toContain('Plan trip');
   });
 
+  it('Keep List on one move asks again about another that kept failing: Try Again or Cancel Move', async () => {
+    const s = await queuedTrip();
+    s.network.set(false);
+    expect((await s.store.moveTask(A, 'milk', B)).placement).toBe('queued');
+    s.store.collections.remove(A);
+    await s.store.flush();
+    s.online();
+    await s.store.refresh();
+    s.todos.failWhen = (call) => (call === 'MOVE trip.ics' ? FORBIDDEN() : call === 'MOVE milk.ics' && BUSY());
+    for (let attempt = 1; attempt <= 5; attempt++) await s.store.runQueued();
+    const milk = (kind: Parameters<typeof conflictId>[2]) => conflictId(owner(A, 'milk', B), 'milk', kind);
+    expect(ids(s).sort()).toEqual([milk('containerDeleteChanged'), trip('containerDeleteChanged')].sort());
+    expect(s.conflicts.getSnapshot().conflicts.find((c) => c.id === milk('containerDeleteChanged'))!.options!.map((o) => o.id))
+      .toEqual(['retry', 'keep', 'delete']);
+
+    await s.conflicts.resolve(trip('containerDeleteChanged'), { kind: 'option', option: 'keep' });
+    // The list stays, so only the failures are left to ask about.
+    expect(ids(s)).toEqual([milk('readOnly')]);
+    expect(optionsOf(s)).toEqual([['retry', 'cancel']]);
+    expect(s.store.controllerFor(A).isMoving('milk')).toBe(true);
+    s.todos.failWhen = undefined;
+    await s.conflicts.resolve(milk('readOnly'), { kind: 'option', option: 'retry' });
+    await s.store.runQueued();
+    expect(await serverTree(s.todos, B)).toEqual(['Report', 'Mail', 'Milk']);
+    expect(s.lists.deleted).toEqual([]);
+  });
+
   it('cancelled requests are not attempts', async () => {
     const s = await queuedTrip();
     s.online();

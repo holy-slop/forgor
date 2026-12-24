@@ -13,6 +13,10 @@ import {
   MemoryListCollections,
 } from '../../../data/demo';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
+import { STILL_MOVING } from '../../../data/movingLocks';
+import { ManualConnectivity } from '../../../data/sync/connectivity';
+import { MemorySyncStore } from '../../../data/sync/store';
+import { transferId } from '../../../data/transfers';
 import { SearchResults, useResultDelete } from '../Results';
 import { SmartScreen } from '../SmartScreen';
 
@@ -73,6 +77,7 @@ async function setup(
   dueItems?: import('../../../data/dueItems').DueItemsSource,
   demo = false,
   deck = createDemoDeckStore(),
+  options: Partial<ConstructorParameters<typeof AccountStore>[0]> = {},
 ) {
   view = createRoot();
   const local = new MemoryKeyValueStore();
@@ -81,7 +86,7 @@ async function setup(
   const lists = new MemoryListCollections(
     demo ? DEMO_LISTS : [{ ...DEMO_LISTS[0], readOnly }, DEMO_LISTS[1], empty].map((l, order) => ({ ...l, order })),
   );
-  store = new AccountStore({ local, todos, lists, dueItems });
+  store = new AccountStore({ local, todos, lists, dueItems, ...options });
   await store.refresh();
   const boardList = new BoardListController({ api: deck });
   const services = { store, lists, deck, meta: new LocalMeta(local), boards: boardList, sync: localSync(store, boardList) };
@@ -733,4 +738,24 @@ test('a due card with a conflict of its own shows the warning mark (F1 review)',
   expect(find('held-card-8')).toBeUndefined();
   await act(async () => { await store.conflicts.drop('board:1|7|fields'); });
   expect(find('held-card-7')).toBeUndefined();
+});
+
+test('a task a queued move brings shows as Moving in smart results; edits say it is still moving; a held move shows the mark', async () => {
+  const network = new ManualConnectivity(true);
+  const { screen } = await setup(false, undefined, false, undefined, { records: new MemorySyncStore(), connectivity: network });
+  const uid = DEMO_TASKS.groceries;
+  network.set(false);
+  expect((await store.moveTask(a, uid, b)).placement).toBe('queued');
+  await screen('All');
+  expect(find('moving-' + uid)).toBeDefined();
+  expect(find('held-task-' + uid)).toBeUndefined();
+  await press('title-' + uid);
+  expect(store.controllerFor(b).getSnapshot().notice).toBe(STILL_MOVING);
+  await act(async () => {
+    await store.conflicts.record({
+      id: `transfer:${transferId(a, uid, b)}|${uid}|moveClash`, owner: { kind: 'transfer', id: transferId(a, uid, b) },
+      kind: 'moveClash', object: { type: 'task', key: uid, title: 'Groceries', where: 'Work' },
+    });
+  });
+  expect(find('held-task-' + uid)).toBeDefined();
 });
