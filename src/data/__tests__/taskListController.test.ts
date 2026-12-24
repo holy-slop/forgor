@@ -239,14 +239,15 @@ it('keeps a second rename after losing the first update response', async () => {
   expect(c.getSnapshot().notice).toBeUndefined();
 });
 
-it('takes remote notes over a concurrent rename', async () => {
+it('merges remote notes with a concurrent rename (#1)', async () => {
   const { c, store } = await setup();
   store.tamper(LIST_URL + 'milk.ics', s => s.replace('SUMMARY:', 'DESCRIPTION:Web\r\nSUMMARY:'));
   c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat' });
   await c.flush();
-  expect(store.icsOf('milk')).toContain('SUMMARY:Milk');
-  expect(c.getSnapshot().notice).toMatch(/changed on the server/);
-  expect(c.getSnapshot().ui.tasks.milk.notes).toBe('Web');
+  expect(store.icsOf('milk')).toContain('SUMMARY:Oat');
+  expect(store.icsOf('milk')).toContain('DESCRIPTION:Web');
+  expect(c.getSnapshot().notice).toBeUndefined();
+  expect(c.getSnapshot().ui.tasks.milk).toMatchObject({ title: 'Oat', notes: 'Web' });
 });
 
 it('limits consecutive update 412s and retains the unsaved edit', async () => {
@@ -277,7 +278,7 @@ it('never adopts a different UID at a colliding create URL', async () => {
   expect(store.icsOf(uid)).toContain('SUMMARY:Other');
 });
 
-it('preserves a remote recurrence edit over a concurrent rename', async () => {
+it('preserves a remote recurrence edit alongside a concurrent rename', async () => {
   const { c, store } = await setup();
   const url = LIST_URL + 'milk.ics';
   store.tamper(url, s => s.replace('SUMMARY:', 'RRULE:FREQ=DAILY\r\nSUMMARY:'));
@@ -285,8 +286,8 @@ it('preserves a remote recurrence edit over a concurrent rename', async () => {
   store.tamper(url, s => s.replace('DAILY', 'WEEKLY'));
   c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat' });
   await c.flush();
-  expect(store.icsOf('milk')).toContain('SUMMARY:Milk');
-  expect(c.getSnapshot().notice).toMatch(/changed on the server/);
+  expect(store.icsOf('milk')).toContain('SUMMARY:Oat');
+  expect(c.getSnapshot().notice).toBeUndefined();
   expect(store.icsOf('milk')).toContain('RRULE:FREQ=WEEKLY');
 });
 
@@ -312,8 +313,9 @@ it.each(['delete', 'remote edit'])('checks an uncertain create before %s', async
     store.tamper(LIST_URL + uid + '.ics', s => s.replace('Mine', 'Remote\r\nDESCRIPTION:Web'));
     c.dispatch({ type: 'setCompleted', uid, completed: true, nowIso: NOW.toISOString() });
     await c.flush();
-    expect(parseTodo(store.icsOf(uid)!)?.task).toMatchObject({ title: 'Remote', notes: 'Web', completed: false });
-    expect(c.getSnapshot().notice).toMatch(/changed on the server/);
+    // Not the lost create: merged with it as the base (the completion is local, the rest remote).
+    expect(parseTodo(store.icsOf(uid)!)?.task).toMatchObject({ title: 'Remote', notes: 'Web', completed: true });
+    expect(c.getSnapshot().notice).toBeUndefined();
   }
   expect(c.getSnapshot().pending).toBe(0);
 });
@@ -337,9 +339,18 @@ it.each([false, true])('protects concurrent changes during ETag readback (replac
   };
   c.dispatch({ type: 'rename', uid: 'milk', title: 'Second' });
   await c.flush();
-  expect(parseTodo(store.icsOf('milk')!)?.task).toMatchObject({ title: 'Second', notes: 'New' });
-  expect(c.serverEntry('milk')?.task.uid).toBe(replace ? undefined : 'milk');
-  expect(c.getSnapshot().notice).toBeDefined();
+  if (replace) {
+    // Another task took the URL: the local one is gone from the server.
+    expect(parseTodo(store.icsOf('milk')!)?.task).toMatchObject({ title: 'Second', notes: 'New' });
+    expect(c.serverEntry('milk')).toBeUndefined();
+    expect(c.getSnapshot().notice).toBeDefined();
+  } else {
+    // The remote note and the edit made during the readback are merged.
+    expect(parseTodo(store.icsOf('milk')!)?.task).toMatchObject({ title: 'Third', notes: 'New' });
+    expect(c.serverEntry('milk')?.task.uid).toBe('milk');
+    expect(c.getSnapshot().notice).toBeUndefined();
+    expect(c.getSnapshot().pending).toBe(0);
+  }
 });
 
 it('keeps rich notes when plain text converges alongside a rename', async () => {
@@ -350,7 +361,8 @@ it('keeps rich notes when plain text converges alongside a rename', async () => 
   c.dispatch({ type: 'setTasks', tasks: { ...tasks, milk: { ...tasks.milk, notes: 'Web', title: 'Local' } } });
   await c.flush();
   expect(store.icsOf('milk')).toContain('X-ALT-DESC;FMTTYPE=text/html:<b>Web</b>');
-  expect(c.getSnapshot().notice).toMatch(/changed on the server/);
+  expect(store.icsOf('milk')).toContain('SUMMARY:Local');
+  expect(c.getSnapshot().notice).toBeUndefined();
 });
 
 it('remembers the first commit through another transport failure', async () => {
@@ -451,7 +463,7 @@ it.each([false, true])('resolves an acknowledged create before delete (already g
   await c.flush();
   expect(store.icsOf(uid)).toBeUndefined();
   expect(store.calls).toEqual(gone ? ['GET'] : ['GET', 'DELETE ' + uid + '.ics']);
-  if (gone) expect(c.getSnapshot().notice).toMatch(/deleted on the server/);
+  expect(c.getSnapshot().notice).toBeUndefined(); // deleted on both sides (#16)
   expect(c.getSnapshot().pending).toBe(0);
 });
 

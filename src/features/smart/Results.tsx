@@ -43,7 +43,8 @@ export function useResultDelete(store: HomeServices['store']) {
       setPending({ listUrl, uid, descendants: new Set(ids) });
       return;
     }
-    store.dispatch(listUrl, { type: 'delete', uid });
+    // Not a plain delete: the write skips a task the server reopened meanwhile (#24).
+    store.controllerFor(listUrl).deleteTasks([uid, ...ids], 'clear');
   }
   const count = pending?.descendants.size;
   const alert = changed ? (

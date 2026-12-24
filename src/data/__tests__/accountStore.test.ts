@@ -827,10 +827,9 @@ describe('AccountStore: move failures and recovery', () => {
     expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
   });
 
-  it('requires an explicit retry after a placement 412', async () => {
+  it('merges a placement 412 and places the task', async () => {
     const { todos, store } = await loaded();
     todos.failNext = call => call === 'PUT trip.ics' && new PreconditionFailedError(`${B}trip.ics`);
-    expect((await store.moveTask(A, 'trip', B)).placement).toBe('pending');
     expect((await store.moveTask(A, 'trip', B)).placement).toBe('done');
     expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
   });

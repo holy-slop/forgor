@@ -9,7 +9,11 @@ import {
   sameFields,
   createTodoIcs,
   updateTodoIcs,
+  mergeTask,
+  mergeText,
+  applyTaskChoices,
   type Action,
+  type FieldConflict,
   type State,
   type Task,
   type TaskMap,
@@ -17,6 +21,7 @@ import {
 import { PreconditionFailedError, withSlash, type TodoObject, type TodoStore } from './caldav';
 import { AuthError, ConflictError, HttpError, toAppError } from './errors';
 import { CorruptRecordError } from './sync/store';
+import { conflictId, ownerKey, type Conflict, type ConflictCenter, type ConflictOwner, type Resolution } from './sync/conflicts';
 import { errorCategory, errorText } from './errorText';
 import type { SyncStore } from './sync/store';
 import { WriteBehind, type Timers, type WriteBatch } from './sync/writeBehind';
@@ -35,7 +40,15 @@ import {
  *   local only      -> PUT If-None-Match:* (skipped while the title is still empty)
  *   server only     -> DELETE If-Match
  *   both, differing -> PUT If-Match with only the changed properties (updateTodoIcs)
- * A 412 takes the server version unless it confirms a transport-failed PUT.
+ * A 412 (or an object gone from the server) first checks the uncertain candidates (a PUT whose
+ * answer was lost). Otherwise the fresh copy is merged three-way (`mergeTask`: the server base,
+ * the local copy, the fresh copy): without conflicts the merged task becomes local and is written
+ * onto the fresh ICS with its ETag. Overlaps, an edit of a task deleted on the server
+ * (`editedDeleted`) and a delete of a task changed on the server (`deletedEdited`) are recorded
+ * in the `ConflictCenter` and **hold** the task: it stays pending and editable but is not sent
+ * until the conflict is resolved through the registered resolver. A Clear (`deleteTasks(...,
+ * 'clear')`) of a task the server reopened, or that got an open subtask, is skipped with a notice.
+ * Without a `ConflictCenter` (scripts) an overlap takes the server's value, with a notice.
  *
  * Failed writes. A transient failure (offline, sign-in, 5xx, 408, 429) stops the worker; the edit
  * stays dirty and `error` says why until the user dismisses it or the write succeeds. Any other
@@ -151,6 +164,10 @@ export interface ControllerOptions {
   records?: SyncStore;
   /** Timers for retrying failed persists (tests). */
   timers?: Timers;
+  /** Records merge conflicts and routes their resolutions here. Absent: overlaps take the server's value. */
+  conflicts?: ConflictCenter;
+  /** The list's display name, for the conflict's "where". */
+  listName?: () => string;
 }
 
 const READ_ONLY_NOTICE = 'This list is read-only.';
@@ -219,6 +236,54 @@ function watchSet(items: Set<string>, onChange: (key: string) => void) {
 
 const sameEntry = (a: ServerEntry, b: ServerEntry) => a.url === b.url && a.etag === b.etag && a.ics === b.ics;
 
+/** At most this many merges per write (the server keeps changing the task): then the write fails. */
+const MERGE_ROUNDS = 3;
+
+/** Equal for every field Forgor shows (sort order, stamps and unknown properties don't count). */
+function sameShown(a: Task, b: Task): boolean {
+  return sameFields(
+    { ...a, sortOrder: b.sortOrder, createdAt: b.createdAt, modifiedAt: b.modifiedAt, completedAt: b.completedAt },
+    b,
+  );
+}
+
+/** A conflicted field's value in `task` (the field ids of `mergeTask`). */
+function fieldValue(field: string, task: Task): unknown {
+  switch (field) {
+    case 'title':
+      return task.title;
+    case 'notes':
+      return task.notes ?? '';
+    case 'schedule':
+      return { due: task.due, start: task.start, recurrence: task.recurrence };
+    case 'url':
+      return task.url;
+    case 'parentUid':
+      return task.parentUid;
+    default:
+      return undefined;
+  }
+}
+
+/** The conflict's fields with `mine` read from the current local task (spec decision 12). */
+function liveFields(fields: readonly FieldConflict[], local: Task): FieldConflict[] {
+  return fields.map((f) => {
+    const mine = fieldValue(f.field, local);
+    if (f.type !== 'text') return { ...f, mine };
+    const unit = f.field === 'title' ? 'words' : 'lines';
+    return { ...f, mine, hunks: mergeText(String(f.base ?? ''), String(mine ?? ''), String(f.cloud ?? ''), unit).hunks };
+  });
+}
+
+const EDITED_DELETED = [
+  { id: 'restore', label: 'Restore with My Edits' },
+  { id: 'accept', label: 'Accept Deletion' },
+];
+const DELETED_EDITED = [
+  { id: 'delete', label: 'Delete Anyway' },
+  { id: 'keep', label: 'Keep Cloud Version' },
+];
+
 function depthOf(tasks: TaskMap, uid: string): number {
   let depth = 0;
   let cursor = effectiveParent(tasks, tasks[uid]);
@@ -232,7 +297,10 @@ function depthOf(tasks: TaskMap, uid: string): number {
 export class TaskListController {
   private snapshot: ControllerSnapshot;
   private readonly listeners = new Set<() => void>();
-  private readonly server = watchMap(new Map<string, ServerEntry>(), (uid) => this.changed(uid), sameEntry);
+  private readonly server = watchMap(new Map<string, ServerEntry>(), (uid) => {
+    this.remote.delete(uid); // a new base supersedes the version seen by a refresh
+    this.changed(uid);
+  }, sameEntry);
   private readonly dirty = watchSet(new Set<string>(), (uid) => this.changed(uid));
   /** Failed writes by uid (display text). Kept until the write succeeds or is given up. */
   private readonly failures = new Map<string, string>();
@@ -264,7 +332,13 @@ export class TaskListController {
   /** The payload of the PUT being sent, recorded as uncertain until its answer arrives. */
   private readonly inFlight = new Map<string, Task>();
   /** Tasks held by an unresolved conflict (restored from records; the merge sets them). Not sent. */
-  private readonly conflictHolds = new Set<string>();
+  private readonly conflictHolds = watchSet(new Set<string>(), (uid) => this.changed(uid));
+  /** Held tasks edited since their conflict was last recorded: its "mine" side is updated. */
+  private readonly heldEdits = new Set<string>();
+  /** Conflict records being written (in order); `persisted` waits for them. */
+  private conflictWrites: Promise<void> = Promise.resolve();
+  /** A newer server version a refresh found under a dirty task (the base is kept; the write merges). */
+  private readonly remote = new Map<string, ServerEntry>();
   /** Why a restored unsent delete was made (kept as stored; default `user`). */
   private readonly deletedReasons = new Map<string, 'user' | 'clear'>();
   private discardedWrite = false;
@@ -334,6 +408,7 @@ export class TaskListController {
         },
       });
     }
+    options.conflicts?.register(ownerKey(this.owner), (conflict, resolution) => this.resolve(conflict, resolution));
     this.snapshot = {
       ui: initialState({}),
       loading: false,
@@ -369,6 +444,7 @@ export class TaskListController {
       ...this.snapshot, ...patch, refused, kept: this.kept, waiting,
       pending: this.dirty.size + kept + Number(writing),
     };
+    if (this.heldEdits.size) this.recordHeldEdits();
     for (const l of this.listeners) l();
   }
 
@@ -419,6 +495,8 @@ export class TaskListController {
   private touch(uid: string) {
     this.dirty.add(uid);
     this.revisions.set(uid, this.revisionOf(uid) + 1);
+    this.deletedReasons.delete(uid); // a delete through the reducer is the user's (`deleteTasks` sets it after)
+    if (this.conflictHolds.has(uid)) this.heldEdits.add(uid);
     if (this.refusals.delete(uid)) {
       this.retryable.delete(uid);
       this.failures.delete(uid);
@@ -577,6 +655,46 @@ export class TaskListController {
     return this.dirty.has(uid);
   }
 
+  /** The task waits on an unresolved conflict: it stays pending and editable but is not sent. */
+  isHeld(uid: string): boolean {
+    return this.conflictHolds.has(uid);
+  }
+
+  /**
+   * A newer server version that a refresh found while the task had unsent changes. The base stays
+   * as it was, so the write meets a 412 and is merged there.
+   */
+  remoteVersion(uid: string): ServerEntry | undefined {
+    return this.remote.get(uid);
+  }
+
+  /**
+   * Deletes exactly these tasks (no cascade: subtasks the caller keeps stay). `reason` `'clear'`
+   * (Clear Completed, smart-result delete) lets the write skip a task the server reopened or that
+   * got an open subtask meanwhile (#24). False when the list refuses edits (read-only, moving).
+   */
+  deleteTasks(uids: readonly string[], reason: 'user' | 'clear'): boolean {
+    const refused = this.readOnly ? READ_ONLY_NOTICE : this.reservation ? MOVING_NOTICE : undefined;
+    if (refused) {
+      this.set(this.noticeState(refused, true));
+      return false;
+    }
+    const prev = this.snapshot.ui;
+    const tasks: Record<string, Task> = { ...prev.tasks };
+    const removed = uids.filter((uid) => tasks[uid]);
+    if (!removed.length) return true;
+    for (const uid of removed) delete tasks[uid];
+    const next = reducer(prev, { type: 'setTasks', tasks });
+    for (const uid of removed) {
+      this.touch(uid);
+      this.deletedReasons.set(uid, reason);
+    }
+    const editingUid = next.editingUid && tasks[next.editingUid] ? next.editingUid : undefined;
+    this.set({ ui: { ...next, editingUid } });
+    void this.flush();
+    return true;
+  }
+
   private readonly inputs = new Map<() => Readonly<Record<string, string>>, () => void>();
   /** Replaced (never mutated) on change, so it can be the snapshot's `kept` as it is. */
   private kept: readonly KeptTitle[] = [];
@@ -674,6 +792,14 @@ export class TaskListController {
     this.acknowledged.clear();
     this.uncertain.clear();
     this.filenames.clear();
+    this.deletedReasons.clear();
+    this.remote.clear();
+    // Held edits are discarded with the rest: their conflicts go too.
+    this.heldEdits.clear();
+    if (this.conflictHolds.size) {
+      this.conflictHolds.clear();
+      this.writeConflict((center) => center.dropOwner(this.owner));
+    }
     this.discardedWrite = !!this.writing;
     this.set({
       readOnly: true,
@@ -706,7 +832,7 @@ export class TaskListController {
 
   /** Resolves when every change recorded so far is stored (waits through failed, retried persists). */
   persisted(): Promise<void> {
-    return this.queue?.persisted() ?? Promise.resolve();
+    return Promise.all([this.queue?.persisted(), this.conflictWrites]).then(() => {});
   }
 
   /**
@@ -1016,7 +1142,10 @@ export class TaskListController {
 
       // Unchanged entries stay (a re-set of an equal entry writes no record).
       for (const uid of [...this.server.keys()]) if (!keep(uid) && !fresh.has(uid)) this.server.delete(uid);
-      for (const [uid, e] of fresh) if (!keep(uid)) this.server.set(uid, e);
+      for (const [uid, e] of fresh) {
+        if (!keep(uid)) this.server.set(uid, e);
+        else if (this.dirty.has(uid) && this.server.get(uid)?.etag !== e.etag) this.remote.set(uid, e);
+      }
 
       const current = this.snapshot.ui.tasks;
       const next: Record<string, Task> = {};
@@ -1201,7 +1330,7 @@ export class TaskListController {
     }
   }
 
-  private async reconcile(uid: string, retry = true, vacancyRetries = 2): Promise<void> {
+  private async reconcile(uid: string, retry = true, vacancyRetries = 2, merges = MERGE_ROUNDS): Promise<void> {
     if (this.discardedWrite) return;
     // Discovery may have revoked access while this worker waited for sign-in.
     if (this.readOnly) {
@@ -1209,8 +1338,9 @@ export class TaskListController {
       return;
     }
     if (this.acknowledged.has(uid)) {
-      const confirmed = await this.readAcknowledged(uid);
-      if (!confirmed || this.discardedWrite) return;
+      // Confirmed, or merged with a newer server copy (then written below): go on.
+      const outcome = await this.readAcknowledged(uid);
+      if (outcome === 'stop' || this.discardedWrite) return;
       if (this.readOnly) {
         this.dirty.add(uid);
         return;
@@ -1235,13 +1365,19 @@ export class TaskListController {
       if (!srv) {
         if (this.uncertain.has(uid)) {
           const url = new URL(`${encodeURIComponent(filename)}.ics`, withSlash(this.listUrl)).href;
-          await this.checkWrite(uid, url, true, retry);
+          await this.checkWrite(uid, url, true, retry, vacancyRetries, merges);
         }
+        return;
+      }
+      // #24: a Clear never removes a task that got an open subtask (it would orphan it).
+      if (this.deletedReasons.get(uid) === 'clear' && this.hasOpenChild(uid)) {
+        this.skipClear(uid, srv, 'has a new open subtask on the server');
         return;
       }
       try {
         await this.store.deleteTodo(srv);
         this.server.delete(uid);
+        this.deletedReasons.delete(uid);
         this.markWritten(uid);
       } catch (err) {
         if (!(err instanceof PreconditionFailedError)) {
@@ -1249,7 +1385,8 @@ export class TaskListController {
           throw err;
         }
         const fresh = await this.store.getTodo(srv.url);
-        if (!this.discardedWrite) this.applyConflict(uid, fresh);
+        if (this.discardedWrite) return;
+        if (await this.merge(uid, srv.task, fresh)) return this.again(uid, srv.url, vacancyRetries, merges);
       }
       return;
     }
@@ -1260,7 +1397,7 @@ export class TaskListController {
     const update = srv && updateTodoIcs(srv.ics, srv.task, local, now);
     if (srv && update && !update.changed.length) {
       // The user may have undone an edit whose response was lost.
-      if (this.uncertain.has(uid)) await this.checkWrite(uid, srv.url, false, retry);
+      if (this.uncertain.has(uid)) await this.checkWrite(uid, srv.url, false, retry, vacancyRetries, merges);
       return;
     }
     const ics = update?.ics ?? createTodoIcs(local, now);
@@ -1289,7 +1426,7 @@ export class TaskListController {
         : await this.store.createTodo(this.listUrl, filename, ics);
     } catch (err) {
       if (err instanceof PreconditionFailedError && (retry || !srv)) {
-        return this.checkWrite(uid, err.url, !srv, retry, vacancyRetries);
+        return this.checkWrite(uid, err.url, !srv, retry, vacancyRetries, merges);
       }
       this.classifyMutation(err, revision);
       if (!this.discardedWrite && errorCategory(err) === 'offline') {
@@ -1309,34 +1446,43 @@ export class TaskListController {
       this.server.set(uid, { url: result.url, etag: result.etag, task, ics });
     } else {
       this.acknowledged.set(uid, { url: result.url, task });
-      await this.readAcknowledged(uid);
+      if ((await this.readAcknowledged(uid)) === 'merged') return this.again(uid, result.url, vacancyRetries, merges);
       return;
     }
     this.markWritten(uid);
   }
 
-  // Keep the acknowledged payload across GET failures. Never reuse the pre-PUT ETag.
-  private async readAcknowledged(uid: string): Promise<boolean> {
+  /**
+   * Keep the acknowledged payload across GET failures. Never reuse the pre-PUT ETag. A server copy
+   * that differs from what was sent was changed after the PUT: it is merged with the sent task as
+   * the base (`merged`: write the result now).
+   */
+  private async readAcknowledged(uid: string): Promise<'confirmed' | 'merged' | 'stop'> {
     const sent = this.acknowledged.get(uid)!;
     const obj = await this.store.getTodo(sent.url);
     const fresh = obj && this.entryFrom(obj);
     this.acknowledged.delete(uid);
     if (!fresh || fresh.task.uid !== uid || !sameFields(sent.task, fresh.task)) {
-      this.applyConflict(uid, obj);
-      return false;
+      if (this.discardedWrite) {
+        this.takeServer(uid, obj); // the pending edits were discarded: show what the server has
+        return 'stop';
+      }
+      return (await this.merge(uid, sent.task, obj)) ? 'merged' : 'stop';
     }
     this.server.set(uid, { ...fresh, task: sent.task });
     this.markWritten(uid);
-    return true;
+    return 'confirmed';
   }
 
-  private async checkWrite(uid: string, url: string, creating: boolean, retry: boolean, vacancyRetries = 2) {
+  private async checkWrite(
+    uid: string, url: string, creating: boolean, retry: boolean, vacancyRetries = 2, merges = MERGE_ROUNDS,
+  ) {
     const obj = await this.store.getTodo(url);
     if (this.discardedWrite) return;
     if (creating && !obj && !this.uncertain.has(uid)) {
       if (!this.snapshot.ui.tasks[uid]) return;
       if (!vacancyRetries) throw new PreconditionFailedError(url);
-      return this.reconcile(uid, retry, vacancyRetries - 1);
+      return this.reconcile(uid, retry, vacancyRetries - 1, merges);
     }
     const fresh = obj && this.entryFrom(obj);
     if (creating && fresh && fresh.task.uid !== uid) {
@@ -1344,29 +1490,245 @@ export class TaskListController {
       if (!this.snapshot.ui.tasks[uid]) return;
       this.filenames.set(uid, defaultNewUid());
       if (!retry) throw new PreconditionFailedError(url);
-      return this.reconcile(uid, false, vacancyRetries);
+      return this.reconcile(uid, false, vacancyRetries, merges);
     }
     if (!fresh && creating && !this.snapshot.ui.tasks[uid]) return;
+    // First: is the server copy one of our writes whose answer was lost?
     const sent = fresh && this.uncertain.get(uid)?.find(task => sameFields(task, fresh.task));
-    if (!fresh || fresh.task.uid !== uid || !sent) return this.applyConflict(uid, obj);
+    if (!fresh || fresh.task.uid !== uid || !sent) {
+      // No: merge with it. The base is the server base; a create has none, so its last candidate
+      // (what an earlier lost create may have put there) stands in.
+      const base = creating ? this.uncertain.get(uid)?.at(-1) : this.server.get(uid)?.task;
+      this.uncertain.delete(uid);
+      if (await this.merge(uid, base, obj)) return this.again(uid, url, vacancyRetries, merges);
+      return;
+    }
 
     this.server.set(uid, { ...fresh, task: sent });
     this.markWritten(uid);
     this.uncertain.delete(uid);
-    if (retry) await this.reconcile(uid, false);
+    if (retry) await this.reconcile(uid, false, undefined, merges);
   }
 
-  private applyConflict(uid: string, fresh: TodoObject | null) {
-    const title = this.server.get(uid)?.task.title || this.snapshot.ui.tasks[uid]?.title || 'A task';
-    const entry = this.takeServer(uid, fresh);
-    this.set(
-      entry
-        ? this.noticeState(`"${title}" was changed on the server. Showing the latest version.`)
-        : this.editDuringWrite
-          ? { refusedEdit: this.editDuringWrite, ...this.noticeState('This task left the list. Your newer change was not saved.') }
-          : this.noticeState(`"${title}" was deleted on the server.`),
-    );
+  /** Writes again after a merge, at most `MERGE_ROUNDS` times for one write. */
+  private again(uid: string, url: string, vacancyRetries: number, merges: number): Promise<void> {
+    if (merges <= 0) return Promise.reject(new PreconditionFailedError(url));
+    return this.reconcile(uid, true, vacancyRetries, merges - 1);
+  }
+
+  // -- merging (spec "Tasks: state-based merge") ----------------------------------------------
+
+  private get owner(): ConflictOwner {
+    return { kind: 'list', url: this.listUrl };
+  }
+
+  /**
+   * The server's copy (`obj`, null when gone) after a 412 that matched no lost write, merged
+   * three-way with `base`. Returns true when the result (the merged task, or the delete) is to be
+   * written now; otherwise the task was settled, skipped or held on a conflict.
+   */
+  private async merge(uid: string, base: Task | undefined, obj: TodoObject | null): Promise<boolean> {
+    const candidate = obj && this.entryFrom(obj);
+    const fresh = candidate?.task.uid === uid ? candidate : null;
+    const local = this.snapshot.ui.tasks[uid];
+    const named = this.server.get(uid)?.task.title || local?.title || 'A task';
+    if (!local) return this.mergeDelete(uid, base, fresh, named);
+    if (!fresh) return this.mergeGone(uid, local, named);
+
+    const { value, conflicts } = mergeTask(base ?? fresh.task, local, fresh.task);
+    this.server.set(uid, fresh);
+    this.markWritten(uid);
+    if (!conflicts.length) {
+      this.showLocal(uid, value);
+      this.log('conflict: merged');
+      return true;
+    }
+    if (!this.options.conflicts) {
+      // Nothing could resolve a hold: where both sides changed, the server's value wins.
+      const cloud = Object.fromEntries(conflicts.map((c) => [c.field, 'cloud' as const]));
+      this.showLocal(uid, applyTaskChoices(value, conflicts, cloud));
+      this.set(this.noticeState(`"${named}" was changed on the server. Showing the latest version.`));
+      this.log('conflict: took the server version');
+      return true;
+    }
+    // The auto-merged fields apply now; the conflicted ones show the local value.
+    this.showLocal(uid, value);
+    await this.hold(uid, 'fields', value.title || named, { fields: conflicts });
+    return false;
+  }
+
+  /** Edited here, gone from the server (#14). */
+  private async mergeGone(uid: string, local: Task, named: string): Promise<boolean> {
+    this.server.delete(uid);
+    this.markWritten(uid);
+    if (this.options.conflicts) {
+      await this.hold(uid, 'editedDeleted', local.title || named, { options: EDITED_DELETED });
+      return false;
+    }
+    const tasks: Record<string, Task> = { ...this.snapshot.ui.tasks };
+    delete tasks[uid];
+    this.dirty.delete(uid);
+    this.set({
+      ui: reducer(this.snapshot.ui, { type: 'setTasks', tasks }),
+      ...(this.editDuringWrite
+        ? { refusedEdit: this.editDuringWrite, ...this.noticeState('This task left the list. Your newer change was not saved.') }
+        : this.noticeState(`"${named}" was deleted on the server.`)),
+    });
     this.log('conflict: took the server version');
+    return false;
+  }
+
+  /** Deleted here; the server's copy changed (#15, #24) or is gone too (#16). */
+  private async mergeDelete(uid: string, base: Task | undefined, fresh: ServerEntry | null, named: string): Promise<boolean> {
+    if (!fresh) {
+      this.server.delete(uid);
+      this.deletedReasons.delete(uid);
+      this.markWritten(uid);
+      return false;
+    }
+    if (this.deletedReasons.get(uid) === 'clear' && base?.completed && !fresh.task.completed) {
+      this.skipClear(uid, fresh, 'was reopened on the server');
+      return false;
+    }
+    this.server.set(uid, fresh);
+    this.markWritten(uid);
+    // Only the order, stamps or properties Forgor doesn't show changed: delete anyway.
+    if (base && sameShown(base, fresh.task)) return true;
+    if (this.options.conflicts) {
+      await this.hold(uid, 'deletedEdited', fresh.task.title || named, { options: DELETED_EDITED });
+      return false;
+    }
+    this.dirty.delete(uid);
+    this.deletedReasons.delete(uid);
+    this.showLocal(uid, fresh.task);
+    this.set(this.noticeState(`"${named}" was changed on the server. Showing the latest version.`));
+    this.log('conflict: took the server version');
+    return false;
+  }
+
+  private hasOpenChild(uid: string): boolean {
+    return Object.values(this.snapshot.ui.tasks).some((t) => t.parentUid === uid && !t.completed);
+  }
+
+  /** A Clear that would lose a change made on the server is not sent: the task comes back (#24). */
+  private skipClear(uid: string, entry: ServerEntry, why: string) {
+    this.server.set(uid, entry);
+    this.markWritten(uid);
+    this.dirty.delete(uid);
+    this.deletedReasons.delete(uid);
+    this.showLocal(uid, entry.task);
+    this.set(this.noticeState(`"${entry.task.title || 'A task'}" ${why}, so it wasn't cleared.`));
+    this.log('clear: skipped a task changed on the server');
+  }
+
+  /** Shows `task` as the local copy without making it a new edit (the running write covers it). */
+  private showLocal(uid: string, task: Task) {
+    if (this.snapshot.ui.tasks[uid] === task) return;
+    const tasks = { ...this.snapshot.ui.tasks, [uid]: task };
+    this.set({ ui: reducer(this.snapshot.ui, { type: 'setTasks', tasks }) });
+    this.changed(uid);
+  }
+
+  /** Holds the task (pending, not sent) and records its conflict. */
+  private async hold(uid: string, kind: Conflict['kind'], title: string, extra: Pick<Conflict, 'fields' | 'options'>) {
+    this.dirty.add(uid);
+    this.conflictHolds.add(uid);
+    this.heldEdits.delete(uid);
+    this.set({});
+    this.log(`conflict: held (${kind})`);
+    const owner = this.owner;
+    const object = { type: 'task' as const, key: uid, title, where: this.options.listName?.() ?? '' };
+    this.writeConflict((center) => center.record({ id: conflictId(owner, uid, kind), owner, object, kind, ...extra }));
+    await this.conflictWrites;
+  }
+
+  /** Queues a write to the conflict center, in order. A failure is logged, never thrown. */
+  private writeConflict(write: (center: ConflictCenter) => Promise<void>) {
+    const center = this.options.conflicts;
+    if (!center) return;
+    this.conflictWrites = this.conflictWrites
+      .then(() => write(center))
+      .catch((err) => this.log(`conflict record failed: ${errorCategory(err)}`));
+  }
+
+  /**
+   * Held tasks were edited: their `fields` conflicts get the new local values as "mine" (spec
+   * decision 12). Read when the write runs, so it follows the conflict's first record.
+   */
+  private recordHeldEdits() {
+    const uids = [...this.heldEdits];
+    this.heldEdits.clear();
+    for (const uid of uids) {
+      this.writeConflict(async (center) => {
+        const id = conflictId(this.owner, uid, 'fields');
+        const conflict = center.getSnapshot().conflicts.find((c) => c.id === id);
+        const local = this.snapshot.ui.tasks[uid];
+        if (!conflict?.fields || !local || !this.conflictHolds.has(uid)) return;
+        const fields = liveFields(conflict.fields, local);
+        if (JSON.stringify(fields) === JSON.stringify(conflict.fields)) return;
+        await center.record({ ...conflict, fields, object: { ...conflict.object, title: local.title || conflict.object.title } });
+      });
+    }
+  }
+
+  /**
+   * The resolver registered with the ConflictCenter. Applies the resolution as a local change: sets
+   * the task, ends the hold and kicks the worker. A write that meets yet another server change
+   * merges again (and may record a new conflict).
+   */
+  private async resolve(conflict: Conflict, resolution: Resolution): Promise<void> {
+    await this.hydrate();
+    while (this.reservation) await this.reservation.ended;
+    const uid = conflict.object.key;
+    const local = this.snapshot.ui.tasks[uid];
+    const entry = this.server.get(uid);
+    // A task this list no longer knows (its list is gone) is left to the owner's cleanup.
+    if (!local && !entry) throw new Error('This task is no longer in this list.');
+    const option = resolution.kind === 'option' ? resolution.option : undefined;
+    const unhold = () => {
+      this.conflictHolds.delete(uid);
+      this.heldEdits.delete(uid);
+    };
+    if (conflict.kind === 'fields' && resolution.kind === 'fields') {
+      unhold();
+      if (local) {
+        const fields = liveFields(conflict.fields ?? [], local);
+        this.dispatchTasks({ ...this.snapshot.ui.tasks, [uid]: applyTaskChoices(local, fields, resolution.choices) });
+      }
+      this.resumeWrites();
+      return;
+    }
+    if (conflict.kind === 'editedDeleted' && option === 'restore' && local) {
+      unhold();
+      this.touch(uid); // no server copy: created again
+      this.set({});
+      this.resumeWrites();
+      return;
+    }
+    if (conflict.kind === 'editedDeleted' && option === 'accept') {
+      unhold();
+      this.dirty.delete(uid);
+      const tasks: Record<string, Task> = { ...this.snapshot.ui.tasks };
+      delete tasks[uid];
+      const ui = reducer(this.snapshot.ui, { type: 'setTasks', tasks });
+      this.set({ ui: ui.editingUid === uid ? { ...ui, editingUid: undefined } : ui });
+      return;
+    }
+    if (conflict.kind === 'deletedEdited' && option === 'delete' && !local) {
+      unhold();
+      this.dirty.add(uid);
+      this.set({});
+      this.resumeWrites();
+      return;
+    }
+    if (conflict.kind === 'deletedEdited' && option === 'keep' && entry) {
+      unhold();
+      this.dirty.delete(uid);
+      this.deletedReasons.delete(uid);
+      this.showLocal(uid, entry.task);
+      return;
+    }
+    throw new Error(`Unsupported resolution for a ${conflict.kind} conflict.`);
   }
 
   /** Replaces the local task with the server's copy (or removes it when the server has none). */

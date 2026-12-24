@@ -38,10 +38,14 @@ test.each(['412', 'offline', 'success'])('Clear waits for child PUT %s', async (
   if (outcome === '412') todos.tamper(from + 'c.ics', (ics) => ics.replace('SUMMARY:c', 'SUMMARY:remote'));
   if (outcome === 'offline') todos.failWhen = (call) => call === 'PUT c.ics';
   const notice = jest.fn();
+  const remove = jest.spyOn(controller, 'deleteTasks');
   await clearVerified(controller, ['b'], notice);
+  if (outcome === 'success') expect(remove).toHaveBeenCalledWith(['b'], 'clear'); // skips cloud reopens (#24)
   await controller.flush();
   expect(todos.calls).toContain('PUT c.ics');
-  expect(parseTodo(todos.icsOf('c')!)!.task.parentUid).toBe(outcome === 'success' ? 'a' : 'b');
+  // A 412 merges the lift with the remote rename, but Clear still stops: the tasks changed.
+  expect(parseTodo(todos.icsOf('c')!)!.task.parentUid).toBe(outcome === 'offline' ? 'b' : 'a');
+  if (outcome === '412') expect(parseTodo(todos.icsOf('c')!)!.task.title).toBe('remote');
   if (outcome === 'success') expect(todos.icsOf('b')).toBeUndefined();
   else {
     expect(todos.icsOf('b')).toBeDefined();

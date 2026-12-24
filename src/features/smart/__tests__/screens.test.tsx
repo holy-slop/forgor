@@ -155,7 +155,9 @@ test('full swipe on a search parent discloses hidden descendants before recursiv
   await press('subtree-cancel');
   expect(ids.every((id) => store.task(a, id))).toBe(true);
   await swipe();
+  const remove = jest.spyOn(store.controllerFor(a), 'deleteTasks');
   await press('subtree-confirm');
+  expect(remove).toHaveBeenCalledWith(expect.arrayContaining(ids), 'clear'); // skips cloud reopens (#24)
   await reload();
   expect(ids.some((id) => store.task(a, id))).toBe(false);
 });
@@ -396,7 +398,7 @@ test('All keeps the completed parent until its last child finishes lingering', a
   expect(order()).toEqual(['title-C']);
 });
 
-test('Completed Clear keeps the parent when its surviving child PUT loses a 412', async () => {
+test('Completed Clear keeps the parent when its surviving child PUT meets a 412', async () => {
   const { screen, todos } = await setup();
   for (const uid of ['root', 'parent', 'child']) {
     todos.seed(uid, createTodoIcs({
@@ -411,7 +413,8 @@ test('Completed Clear keeps the parent when its surviving child PUT loses a 412'
   await press('smart-confirm');
   await act(async () => { await store.flush(); });
   expect(todos.calls).toContain('PUT child.ics');
-  expect(parseTodo(todos.icsOf('child', a)!)!.task.parentUid).toBe('parent');
+  // The lift is merged with the remote rename; Clear still stops because the tasks changed.
+  expect(parseTodo(todos.icsOf('child', a)!)!.task).toMatchObject({ parentUid: 'root', title: 'remote' });
   expect(todos.icsOf('parent', a)).toBeDefined();
   expect(view.container.queryAll(i => i.type === 'Notice')[0].props.message).toContain('Clear stopped');
 });

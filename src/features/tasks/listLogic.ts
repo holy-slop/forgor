@@ -175,7 +175,8 @@ export async function clearVerified(
     )
       return stop();
   }
-  if (!controller.dispatch({ type: 'setTasks', tasks: result })) stop();
+  // A Clear, not a user delete: the write skips a task the server reopened meanwhile (#24).
+  if (!controller.deleteTasks(ids.filter((id) => !result[id] && before[id]), 'clear')) stop();
 }
 
 export function visibleList(all: ListRow[], ready: boolean) {

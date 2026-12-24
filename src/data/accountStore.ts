@@ -7,6 +7,7 @@ import { AuthError, ConflictError, OfflineError, toAppError } from './errors';
 import { errorCategory, errorText } from './errorText';
 import type { KeyValueStore } from './local';
 import type { SyncStore } from './sync/store';
+import type { ConflictCenter } from './sync/conflicts';
 import { TaskListController, type KeptTitle, type TransferLease } from './taskListController';
 
 /**
@@ -100,6 +101,8 @@ export interface AccountStoreOptions {
    * it before its first refresh, and its restored writes are resumed after that refresh.
    */
   records?: SyncStore;
+  /** Records each list's merge conflicts and routes their resolutions (`TaskListController` `conflicts`). */
+  conflicts?: ConflictCenter;
 }
 
 export interface MoveResult {
@@ -266,6 +269,8 @@ export class AccountStore {
           this.noteError(err);
         },
         records: this.options.records,
+        conflicts: this.options.conflicts,
+        listName: () => this.listInfo(listUrl)?.displayName ?? '',
       });
       created.hydrated = created.controller.hydrate();
       created.unsubscribe = created.controller.subscribe(() => this.set({}));
@@ -739,9 +744,9 @@ export class AccountStore {
       ) {
         placement = 'done';
       } else {
-        // Offline, a missing ETag whose GET failed, or (no failure reported) a 412: the controller
-        // took the server's version, changed or deleted elsewhere. Everything moved, so this is
-        // the failure to report (an earlier one was recovered from).
+        // Offline, a missing ETag whose GET failed, or (no failure reported) a 412 the controller
+        // could not merge (deleted elsewhere, held on a conflict, or the server's version taken).
+        // Everything moved, so this is the failure to report (an earlier one was recovered from).
         const error = target.entry.lastError ?? new ConflictError();
         reason = errorText(error); // already classified through the controller's onError
         failure = { error };
