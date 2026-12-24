@@ -420,7 +420,7 @@ export interface RecordBatch {
 }
 
 /** The id a conflict of board `from` has once the board is `to` (its owner, and the board itself as its object). */
-export function movedConflictId(id: string, from: number, to: number): string {
+function movedConflictId(id: string, from: number, to: number): string {
   const owner = (board: number) => `${ownerKey({ kind: 'board', id: board })}|`;
   if (!id.startsWith(owner(from))) return id;
   const rest = id.slice(owner(from).length);
@@ -513,7 +513,3 @@ export async function boardRecordKeys(store: SyncStore, boardId: number): Promis
   return keys;
 }
 
-/** Removes every stored record of the board (its create was discarded). Unreadable ones go too. */
-export async function clearBoardRecords(store: SyncStore, boardId: number): Promise<void> {
-  await store.batch([], await boardRecordKeys(store, boardId));
-}

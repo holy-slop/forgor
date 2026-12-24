@@ -44,7 +44,7 @@ export type TransferHold =
   | { kind: 'readOnly' }
   | { kind: 'containerDeleteChanged'; retry?: boolean };
 
-export const TRANSFER_PREFIX = 'transfer/';
+const TRANSFER_PREFIX = 'transfer/';
 /** The record's id (also its conflicts' owner id): from, uid and to. */
 export const transferId = (from: string, uid: string, to: string) => [from, uid, to].map(encodeURIComponent).join('/');
 export const transferKey = (from: string, uid: string, to: string) => TRANSFER_PREFIX + transferId(from, uid, to);

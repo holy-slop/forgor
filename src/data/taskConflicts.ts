@@ -22,15 +22,15 @@ import type { ServerEntry } from './taskListTypes';
 /** At most this many merges per write (the server keeps changing the task): then the write fails. */
 export const MERGE_ROUNDS = 3;
 
-export const EDITED_DELETED = [
+const EDITED_DELETED = [
   { id: 'restore', label: 'Restore with My Edits' },
   { id: 'accept', label: 'Accept Deletion' },
 ];
-export const DELETED_EDITED = [
+const DELETED_EDITED = [
   { id: 'delete', label: 'Delete Anyway' },
   { id: 'keep', label: 'Keep Cloud Version' },
 ];
-export const ORPHAN = [
+const ORPHAN = [
   { id: 'restoreParent', label: 'Restore Parent' },
   { id: 'topLevel', label: 'Make Top-Level' },
   { id: 'discard', label: 'Discard' },
@@ -55,13 +55,13 @@ export interface ConflictDraft {
  * #17: created or moved here under a parent that is gone. Restore Parent is offered only when the
  * parent's last server text was kept (`restorable`).
  */
-export function orphanDraft(local: Task, restorable: boolean): ConflictDraft {
+function orphanDraft(local: Task, restorable: boolean): ConflictDraft {
   const options = restorable ? ORPHAN : ORPHAN.filter((o) => o.id !== 'restoreParent');
   return { kind: 'orphan', title: local.title, options };
 }
 
 /** #18: deleted here while the cloud added `children` (listed by title, with their keys). */
-export function newChildrenDraft(task: Task, children: readonly Task[]): ConflictDraft {
+function newChildrenDraft(task: Task, children: readonly Task[]): ConflictDraft {
   return {
     kind: 'deletedEdited',
     title: task.title,
@@ -124,7 +124,7 @@ function mergeDetail(detail: Conflict['detail'], added: NonNullable<Conflict['de
 }
 
 /** #20: the parent set here closes a cycle with the cloud's parents: a conflict on the parent. */
-export function cycleDraft(base: Task | undefined, local: Task, cloud: Task | undefined): ConflictDraft {
+function cycleDraft(base: Task | undefined, local: Task, cloud: Task | undefined): ConflictDraft {
   const field: FieldConflict = {
     field: 'parentUid', label: 'Parent', type: 'scalar',
     base: base?.parentUid, mine: local.parentUid, cloud: cloud?.parentUid,
@@ -133,7 +133,7 @@ export function cycleDraft(base: Task | undefined, local: Task, cloud: Task | un
 }
 
 /** Equal for every field Forgor shows (sort order, stamps and unknown properties don't count). */
-export function sameShown(a: Task, b: Task): boolean {
+function sameShown(a: Task, b: Task): boolean {
   return sameFields(
     { ...a, sortOrder: b.sortOrder, createdAt: b.createdAt, modifiedAt: b.modifiedAt, completedAt: b.completedAt },
     b,

@@ -18,7 +18,7 @@ const NOUNS: Record<Conflict['object']['type'], string> = {
 };
 
 /** What happened, in one line, above the choices. */
-export function conflictText(conflict: Conflict): string {
+function conflictText(conflict: Conflict): string {
   const noun = NOUNS[conflict.object.type];
   switch (conflict.kind) {
     case 'fields':

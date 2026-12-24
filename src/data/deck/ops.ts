@@ -175,13 +175,6 @@ export function labelDelta(op: Pick<EditOp, 'base' | 'fields' | 'shownLabels'>):
   };
 }
 
-/** An edit with text or completion: sent against `base` as the card's version (labels alone are not). */
-export function isVersioned(op: DeckOp): op is EditOp {
-  if (op.kind !== 'editCard') return false;
-  const { labels: _, ...versioned } = op.fields;
-  return Object.keys(versioned).length > 0;
-}
-
 /**
  * A later edit of the same card merged into a queued one (spec "Coalescing"): the fields merge, the
  * earliest base and shown labels stay. Tags merge as deltas: the earlier set, plus what the later

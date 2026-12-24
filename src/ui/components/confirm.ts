@@ -12,7 +12,7 @@ export function clearAgeLabel(months: number) {
 }
 
 /** "1 reminder" / "3 reminders". */
-export function reminderCount(count: number) {
+function reminderCount(count: number) {
   return count === 1 ? '1 reminder' : `${count} reminders`;
 }
 

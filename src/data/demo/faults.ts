@@ -109,7 +109,7 @@ function aimedEdit({ base, mine }: Pick<PendingTask, 'base' | 'mine'>, now: Date
 const plural = (n: number, word: string) => (n === 1 ? `1 ${word}` : `${n} ${word}s`);
 
 /** "Changed 3 reminders and 2 cards in the cloud." */
-export function cloudEditSummary(counts: { reminders: number; cards: number; columns: number }): string {
+function cloudEditSummary(counts: { reminders: number; cards: number; columns: number }): string {
   const parts = [
     counts.reminders && plural(counts.reminders, 'reminder'),
     counts.cards && plural(counts.cards, 'card'),

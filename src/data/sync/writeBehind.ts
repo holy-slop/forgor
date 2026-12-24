@@ -5,7 +5,7 @@ export interface Timers {
   set(fn: () => void, ms: number): () => void;
 }
 
-export const realTimers: Timers = {
+const realTimers: Timers = {
   set(fn, ms) {
     const handle = setTimeout(fn, ms);
     return () => clearTimeout(handle);

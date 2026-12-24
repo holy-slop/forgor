@@ -73,11 +73,11 @@ export interface RunOptions {
   join?: boolean;
 }
 
-export const EDIT_DEBOUNCE_MS = 300;
-export const BACKOFF_MIN_MS = 5_000;
-export const BACKOFF_MAX_MS = 300_000;
+const EDIT_DEBOUNCE_MS = 300;
+const BACKOFF_MIN_MS = 5_000;
+const BACKOFF_MAX_MS = 300_000;
 /** Foreground after this long without a full pass runs a full one (decision 11). */
-export const FULL_AFTER_MS = 5 * 60_000;
+const FULL_AFTER_MS = 5 * 60_000;
 
 type Timer = ReturnType<typeof setTimeout>;
 

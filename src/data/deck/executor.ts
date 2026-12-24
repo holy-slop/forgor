@@ -73,15 +73,6 @@ function realId(ctx: ExecContext, id: number): number {
   return real;
 }
 
-/** The card's current route, from the confirmed state. */
-export function cardRef(ctx: ExecContext, cardId: number): CardRef {
-  const id = realId(ctx, cardId);
-  const state = ctx.confirmed();
-  const card = findCard(state, id);
-  if (!card) throw new HttpError('The card no longer exists.', 404);
-  return { boardId: state.board.id, stackId: card.stackId, cardId: id };
-}
-
 /** Deck's answer for an id it doesn't have (or won't show): 403, or 404. */
 function missing(err: unknown): boolean {
   return err instanceof HttpError && !(err instanceof AuthError) && (err.status === 403 || err.status === 404);
@@ -243,7 +234,7 @@ type Op<K extends DeckOp['kind']> = Extract<DeckOp, { kind: K }>;
  * server time: the `known` and `taken` exclusions are the main guard, the recency check only rules
  * out items much older than the POST.
  */
-export const CLOCK_SKEW_SECONDS = 15 * 60;
+const CLOCK_SKEW_SECONDS = 15 * 60;
 
 /** An item made at or after the stamp (by the server's clock, within the skew): it may be the lost one. */
 const sinceStamp = (sent: SentStamp) => (lastModified: number | undefined) =>

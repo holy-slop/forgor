@@ -28,7 +28,7 @@ export function movingRoot(tasks: TaskMap, locks: MovingLocks, uid: string): str
 }
 
 /** Every task of the map that is moving (locked itself or under a locked task). */
-export function movingUids(tasks: TaskMap, locks: MovingLocks): Set<string> {
+function movingUids(tasks: TaskMap, locks: MovingLocks): Set<string> {
   const moving = new Set<string>();
   if (Object.keys(locks).length === 0) return moving;
   for (const uid in tasks) if (movingRoot(tasks, locks, uid) !== undefined) moving.add(uid);

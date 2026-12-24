@@ -575,7 +575,7 @@ export function planMove(source: TaskMap, target: TaskMap, uid: string): { uids:
   return { uids: tops.flatMap((t) => [t.uid, ...descendantsOf(source, t.uid)]), resumed: true };
 }
 
-export function moveNotice(o: {
+function moveNotice(o: {
   moved: number;
   total: number;
   remaining: readonly string[];

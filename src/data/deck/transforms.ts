@@ -81,7 +81,7 @@ export function placeCard(state: BoardState, card: DeckCard): BoardState {
  * gap. Moving into another stack that is a done column marks the card done (keeping an earlier time,
  * like `setDone`; `at` otherwise), moving out of one reopens it, as Deck does on the server.
  */
-export function moveCardState(
+function moveCardState(
   state: BoardState,
   cardId: number,
   stackId: number,
@@ -121,7 +121,7 @@ export function moveIndex(index: number | 'end'): (cards: DeckCard[], cardId: nu
 }
 
 /** Adds and removes labels (board definitions, then `extra`; a label in neither is not added). */
-export function applyLabelDelta(
+function applyLabelDelta(
   card: DeckCard, delta: { added: number[]; removed: number[] }, board: DeckBoard, extra: readonly DeckLabel[] = [],
 ): DeckCard {
   let next = card;
@@ -152,7 +152,7 @@ export function withLabel(state: BoardState, id: number, value?: Partial<Omit<De
 }
 
 /** Label `id` merged into `target`: the cards carrying it carry `target` (once), and it is gone. */
-export function mergeLabelState(state: BoardState, id: number, target: DeckLabel): BoardState {
+function mergeLabelState(state: BoardState, id: number, target: DeckLabel): BoardState {
   const gone = withLabel(state, id);
   const carried = new Set(state.stacks.flatMap((s) => s.cards).filter((c) => c.labels.some((l) => l.id === id)).map((c) => c.id));
   if (!carried.size) return gone;

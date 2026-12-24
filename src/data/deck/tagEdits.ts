@@ -81,7 +81,7 @@ export interface PendingTagEdit {
   planned: boolean;
 }
 
-export const TAG_EDIT_PREFIX = 'tagedit/';
+const TAG_EDIT_PREFIX = 'tagedit/';
 
 const isPendingTagEdit = (v: unknown): v is PendingTagEdit =>
   typeof v === 'object' && v !== null && typeof (v as PendingTagEdit).from === 'string' &&
