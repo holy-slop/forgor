@@ -22,7 +22,7 @@ import {
   MERGE_ROUNDS, TaskHolds, planMerge, planResolution, planStructure, resolutionContext, serverAncestors, skippedNotice,
   type MergePlan,
 } from './taskConflicts';
-import { errorCategory, errorText } from './errorText';
+import { errorCategory, errorText, isTransient } from './errorText';
 import { keepMoving, movingRoot, NO_LOCKS, STILL_MOVING, type MovingLocks } from './movingLocks';
 import type { SyncStore } from './sync/store';
 import { WriteBehind, type Timers, type WriteBatch } from './sync/writeBehind';
@@ -326,6 +326,8 @@ export class TaskListController {
   private readonly deletedReasons = new Map<string, 'user' | 'clear'>();
   private discardedWrite = false;
   private working: Promise<void> | null = null;
+  /** The worker's last run stopped on a failure another try may get past (`stalled`). */
+  private retryWanted = false;
   private readonly now: () => Date;
   private readOnly: boolean;
   private reservation: { ended: Promise<void> } | null = null;
@@ -1414,6 +1416,15 @@ export class TaskListController {
     return true;
   }
 
+  /**
+   * Pending work waits after a failure another try may get past (offline, a 5xx or 429, a timeout,
+   * a conflict that couldn't be stored): the sync scheduler's backoff flushes it again. Refused or
+   * held work (it waits for the user) and a paused sign-in are not stalled.
+   */
+  stalled(): boolean {
+    return this.retryWanted && !this.working && this.dirty.size > 0 && !this.retired;
+  }
+
   /** A running worker already owns its retry. Only restart idle work left by other errors. */
   resumeWrites() {
     if (!this.working && this.dirty.size) void this.flush();
@@ -1422,6 +1433,7 @@ export class TaskListController {
   /** Resolves when every dirty task has been written (or failed). */
   flush(): Promise<void> {
     if (!this.working) {
+      this.retryWanted = false;
       this.working = this.work().finally(() => {
         this.working = null;
         this.set({});
@@ -1488,6 +1500,7 @@ export class TaskListController {
           this.dirty.add(uid);
           if (retrying) this.retryable.add(uid);
           if (err instanceof ConflictNotStoredError) {
+            this.retryWanted = true; // nothing recovers it but another try
             // Like any write failure: a dismissed one stays hidden while it repeats (sync passes).
             const hidden = this.dismissed.has(uid) && this.failures.get(uid) === PERSIST_FAILED;
             this.failures.set(uid, PERSIST_FAILED);
@@ -1535,6 +1548,10 @@ export class TaskListController {
           deferred.add(uid);
           continue;
         }
+        // Offline, 5xx, throttled, timed out: the sync scheduler's backoff tries again (a paused
+        // sign-in waits for the sign-in).
+        const category = errorCategory(err);
+        this.retryWanted = isTransient(err) && category !== 'auth' && category !== 'cancelled';
         return;
       } finally {
         this.editDuringWrite = undefined;

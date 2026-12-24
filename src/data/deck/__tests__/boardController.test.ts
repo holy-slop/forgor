@@ -1057,3 +1057,24 @@ it('reads the board again when an op is skipped after part of it was written', a
   expect(ctl.card(a)?.title).toBe('x');
   expect(ctl.getSnapshot().pending).toBe(0);
 });
+
+describe('stalled work for the sync backoff (E1 review I1)', () => {
+  it('an op waiting after a 503 is stalled until a later flush sends it; a refused one is not', async () => {
+    const { ctl, server, a, b } = await setup();
+    expect(ctl.stalled()).toBe(false);
+    server.gate.fail({ method: 'PUT' }, 503);
+    ctl.updateCard(a, { title: 'later' });
+    await ctl.flush();
+    expect(ctl.getSnapshot().pending).toBe(1);
+    expect(ctl.stalled()).toBe(true);
+    await ctl.flush();
+    expect(server.card(a)!.title).toBe('later');
+    expect(ctl.stalled()).toBe(false);
+
+    server.gate.fail({ method: 'PUT' }, 400);
+    ctl.updateCard(b, { title: 'lost' });
+    await ctl.flush();
+    expect(ctl.getSnapshot().refused).toHaveLength(1);
+    expect(ctl.stalled()).toBe(false);
+  });
+});

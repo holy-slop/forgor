@@ -15,7 +15,7 @@ interface Board {
   pending: number;
 }
 
-function setup(options: { online?: boolean; boards?: Board[]; pending?: number } = {}) {
+function setup(options: { online?: boolean; boards?: Board[] } = {}) {
   const calls: string[] = [];
   /** Step name -> what it throws on its next call. */
   const failures = new Map<string, unknown>();
@@ -31,7 +31,8 @@ function setup(options: { online?: boolean; boards?: Board[]; pending?: number }
       throw failure;
     }
   };
-  const work = { pending: options.pending ?? 1 };
+  /** `stalled`: work waits after a failure a retry may get past; `deck`: Deck work is pending. */
+  const work = { stalled: false, deck: false };
   const boards = (options.boards ?? []).map((b) => ({
     flush: jest.fn(step(`board ${b.name} flush`)),
     refresh: jest.fn(step(`board ${b.name} refresh`)),
@@ -60,7 +61,8 @@ function setup(options: { online?: boolean; boards?: Board[]; pending?: number }
       await step('tag edits')();
     }),
     refreshDue: jest.fn(step('due')),
-    pending: () => work.pending,
+    stalled: () => work.stalled,
+    deckPending: () => work.deck,
   };
   const connectivity = new ManualConnectivity(options.online);
   let time = new Date('2026-12-24T10:00:00Z').getTime();
@@ -88,6 +90,8 @@ function gate() {
 }
 
 const PASS = ['collections', 'lists', 'lists flush', 'queue', 'boards', 'board creates', 'tag edits', 'due'];
+/** An edit's pass without Deck work: the lists only. */
+const EDIT_PASS = ['collections', 'lists', 'lists flush', 'queue'];
 
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
@@ -126,6 +130,7 @@ it('the launch pass is full and waits for the cold start (`ready`)', async () =>
 
 it('three triggers during a pass give exactly one follow-up, full if any asked for it (Review Focus 5)', async () => {
   const s = setup({ online: true });
+  await s.started(); // the edit trigger listens
   const slow = gate();
   s.gates.set('lists', slow.promise);
   const first = s.scheduler.run();
@@ -236,14 +241,112 @@ it('an offline failure reported outside a pass (a worker) sets offline and sched
   expect(s.scheduler.getSnapshot().offline).toBe(false);
 });
 
-it('without waiting work an offline failure schedules no backoff', async () => {
-  const s = setup({ online: true, pending: 0 });
+it('with nothing waiting an offline failure still probes, so the offline line ends (review M1)', async () => {
+  const s = setup({ online: true });
   await s.started();
   s.failures.set('lists', new OfflineError());
   await s.scheduler.run();
   expect(s.scheduler.getSnapshot().offline).toBe(true);
+  await s.clock.advance(5000);
+  expect(s.calls).toEqual([...PASS, ...PASS]);
+  expect(s.scheduler.getSnapshot().offline).toBe(false);
   await s.clock.advance(600_000);
+  expect(s.calls).toHaveLength(PASS.length * 2);
+});
+
+it('while the device is known offline the backoff runs no pass; going online does', async () => {
+  const s = setup({ online: true });
+  await s.started();
+  s.failures.set('lists', new OfflineError());
+  await s.scheduler.run();
+  s.calls.length = 0;
+  s.connectivity.set(false);
+  await s.clock.advance(600_000);
+  expect(s.calls).toEqual([]);
+  s.connectivity.set(true);
+  await s.clock.advance(0);
+  expect(s.calls).toEqual(PASS);
+  s.scheduler.dispose();
+});
+
+it('work stalled after a failure that is not offline (a Deck 503, a conflict not stored) arms the backoff (review I1)', async () => {
+  const s = setup({ online: true });
+  await s.started();
+  const passes = () => s.calls.filter((c) => c === 'collections').length;
+  s.work.stalled = true;
+  await s.scheduler.run();
+  expect(s.scheduler.getSnapshot().offline).toBe(false); // not offline: no status line
+  await s.clock.advance(4999);
+  expect(passes()).toBe(1);
+  await s.clock.advance(1);
+  expect(passes()).toBe(2);
+  await s.clock.advance(10_000); // still stalled: doubled
+  expect(passes()).toBe(3);
+  s.work.stalled = false;
+  await s.clock.advance(20_000); // that pass got through: the backoff ends
+  expect(passes()).toBe(4);
+  await s.clock.advance(600_000);
+  expect(passes()).toBe(4);
+  // Stalled again later: from 5 s again.
+  s.work.stalled = true;
+  await s.scheduler.run();
+  s.work.stalled = false;
+  await s.clock.advance(5000);
+  expect(passes()).toBe(6);
+  s.scheduler.dispose();
+});
+
+it('refused or held work (it waits for the user) arms no timer', async () => {
+  const s = setup({ online: true });
+  await s.started();
+  s.failures.set('boards', new HttpError('Forbidden', 403));
+  await s.scheduler.run(); // stalled() is false: nothing a retry gets past
+  expect(jest.getTimerCount()).toBe(0);
+  s.scheduler.dispose();
+});
+
+it('one launch pass: the device found online after a clean launch pass runs no second one (review M3)', async () => {
+  const s = setup(); // unknown at launch
+  s.scheduler.start();
+  await s.clock.advance(0);
   expect(s.calls).toHaveLength(PASS.length);
+  s.connectivity.set(true);
+  await s.clock.advance(0);
+  expect(s.calls).toHaveLength(PASS.length);
+  // Offline for real, then online: that runs.
+  s.connectivity.set(false);
+  s.connectivity.set(true);
+  await s.clock.advance(0);
+  expect(s.calls).toHaveLength(PASS.length * 2);
+  s.scheduler.dispose();
+});
+
+it('an edit-only pass skips the board listing and the due items while no Deck work is pending (review M5)', async () => {
+  const s = setup({ online: true, boards: [{ name: 'a', pending: 0 }] });
+  await s.started();
+  s.scheduler.noteEdit();
+  await s.clock.advance(300);
+  expect(s.calls).toEqual(EDIT_PASS);
+  s.calls.length = 0;
+  s.work.deck = true;
+  s.scheduler.noteEdit();
+  await s.clock.advance(300);
+  expect(s.calls).toEqual(PASS);
+  s.calls.length = 0;
+  // Joined by any other trigger, the pass is a whole one.
+  s.work.deck = false;
+  const slow = gate();
+  s.gates.set('queue', slow.promise);
+  const first = s.scheduler.run();
+  await s.clock.advance(0);
+  s.scheduler.noteEdit();
+  await s.clock.advance(300);
+  const other = s.scheduler.run();
+  s.gates.delete('queue');
+  slow.open();
+  await Promise.all([first, other]);
+  expect(s.calls).toEqual([...PASS, ...PASS]);
+  s.scheduler.dispose();
 });
 
 it('going online cancels the backoff and runs at once', async () => {
@@ -334,7 +437,7 @@ it('local edits run one pass 300 ms after the last of them', async () => {
   await s.clock.advance(299);
   expect(s.calls).toEqual([]);
   await s.clock.advance(1);
-  expect(s.calls).toEqual(PASS);
+  expect(s.calls).toEqual(EDIT_PASS);
 });
 
 it('foreground: a full pass when the last full one is 5 minutes old (or none), else a quick one', async () => {

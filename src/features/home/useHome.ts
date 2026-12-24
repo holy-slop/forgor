@@ -295,6 +295,8 @@ export function useHome(services: HomeServices, active: boolean, boardController
     setError(message);
   }, []);
   const blocked = !ready || snapshot.moving || !!pendingUrl;
-  return { home, rows, snapshot, calendars, busy, loaded, blocked, pendingUrl, error, setError: dismiss,
+  // Shown once the lists are (restored or read: the pass's lists step), not after the whole pass.
+  const shown = loaded || (ready && snapshot.loadedOnce);
+  return { home, rows, snapshot, calendars, busy, loaded: shown, blocked, pendingUrl, error, setError: dismiss,
     tagging: tagEdits > 0, refresh, save, remove, move, editTag };
 }

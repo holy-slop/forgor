@@ -355,3 +355,17 @@ describe('switching accounts (C7)', () => {
     expect(rows(old).size).toBe(0);
   });
 });
+
+test("the demo's sync passes plan a tag edit made without a board listing again (E1 review M6)", async () => {
+  const home = await demo();
+  const { deck, store, sync } = home.services as HomeServices & { deck: MemoryDeckStore };
+  await act(async () => { await store.tagEdits.add({ from: 'To review', to: 'Check' }, { planned: false }); });
+  await act(async () => {
+    await sync.run();
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+  });
+  const titles = (await deck.listBoards()).flatMap((b) => b.labels.map((l) => l.title));
+  expect(titles).toContain('Check');
+  expect(titles).not.toContain('To review');
+  expect(store.tagEdits.count).toBe(0);
+});

@@ -154,7 +154,9 @@ export class AccountRuntime {
       boardControllers: () => [...this.controllers.values()],
       replayTagEdits: (listing) => this.replayPendingTagEdits(listing),
       refreshDue: () => this.store.refreshDueItems(),
-      pending: () => this.pendingCount() - this.keptCount(),
+      stalled: () => this.store.stalled() || [...this.controllers.values()].some((board) => board.stalled()),
+      deckPending: () => this.boards.getSnapshot().pending > 0 || this.store.tagEdits.count > 0 ||
+        [...this.controllers.values()].some((board) => board.getSnapshot().pending > 0),
     }, storage.connectivity ?? new ManualConnectivity(), {
       // The cold start comes before any pass.
       ready: () => this.hydrate(),

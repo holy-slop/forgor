@@ -29,8 +29,17 @@ export interface SyncParticipants {
   replayTagEdits?(listing: BoardListing): Promise<unknown>;
   /** Step 6: the Deck due items. */
   refreshDue(): Promise<void>;
-  /** Unsent work that will sync: the backoff runs only while there is some. Absent: always. */
-  pending?(): number;
+  /**
+   * Work waits after a failure another try may get past (not offline: e.g. a Deck op after a 5xx,
+   * 429 or timeout, a task edit whose conflict couldn't be stored): the backoff retries it. Work that
+   * waits for the user (refused, held) is not stalled.
+   */
+  stalled?(): boolean;
+  /**
+   * Deck work is waiting (board creates or ops, tag edits to plan again). Without it an edit's pass
+   * skips the board listing and the due items. Absent: always.
+   */
+  deckPending?(): boolean;
 }
 
 export interface SyncedBoard {
@@ -74,6 +83,7 @@ type Timer = ReturnType<typeof setTimeout>;
 
 interface FollowUp {
   full: boolean;
+  edit: boolean;
   promise: Promise<void>;
   resolve: (pass: Promise<void>) => void;
 }
@@ -81,11 +91,16 @@ interface FollowUp {
 /**
  * Owns every sync trigger and runs one ordered pass at a time (spec "Connectivity and scheduling"):
  *
- * - Triggers (once `start` was called): `start` (the launch pass, full), connectivity going from offline or unknown to
- *   online, `foreground` (full when the last full pass is 5 minutes old), local edits (`noteEdit`,
+ * - Triggers (once `start` was called): `start` (the launch pass, full), connectivity going from
+ *   offline or unknown to online (not after a clean pass while it was unknown: launch runs one
+ *   pass), `foreground` (full when the last full pass is 5 minutes old), local edits (`noteEdit`,
  *   debounced 300 ms; skipped while the device is known offline: going online runs), explicit
- *   `run` (pull-to-refresh is full), and a backoff timer (5 s doubling to 5 min) while offline
- *   failures leave work waiting. A pass without an offline failure resets the backoff.
+ *   `run` (pull-to-refresh is full), and a backoff timer (5 s doubling to 5 min) after a pass that
+ *   met an offline failure (a probe too with nothing waiting, so the offline state ends) or left
+ *   work stalled (`stalled`). A clean pass resets it; it runs no pass while the device is known
+ *   offline. Refused and held work waits for the user and arms nothing.
+ * - An edit's own pass skips the board listing and the due items while no Deck work is pending
+ *   (`deckPending`); joined by any other trigger it is a whole pass.
  * - One pass at a time: requests during a pass queue exactly one follow-up (full if any asked for
  *   it), which starts after it; `join` takes the running pass instead. Going online during a pass
  *   asks for a follow-up only if that pass already met an offline failure (its other requests went
@@ -113,6 +128,8 @@ export class SyncScheduler {
   private edit: Timer | undefined;
   private lastFull: Date | undefined;
   private online: boolean | undefined;
+  /** A clean pass ran since the device was last known offline: going online needs no new one. */
+  private fresh = false;
   private unsubscribe: (() => void) | undefined;
   private started = false;
   private disposed = false;
@@ -177,8 +194,11 @@ export class SyncScheduler {
     if (this.disposed) return;
     const was = this.online;
     this.online = online;
+    if (online === false) this.fresh = false;
     this.publish();
     if (online !== true || was === true) return;
+    // Known online after a clean pass (launch: expo-network answered late): nothing waited for it.
+    if (this.fresh && !this.current) return;
     // Back online: what waited goes now.
     this.cancelBackoff();
     this.delay = BACKOFF_MIN_MS;
@@ -191,17 +211,22 @@ export class SyncScheduler {
    * pass it queues the one follow-up instead; `join` takes the running one.
    */
   run(options: RunOptions = {}): Promise<void> {
+    return this.request(options.full ?? false, false, options.join ?? false);
+  }
+
+  /** `edit`: only a local edit asks (the pass may skip the boards and due items). */
+  private request(full: boolean, edit: boolean, join = false): Promise<void> {
     if (this.disposed) return Promise.resolve();
-    const full = options.full ?? false;
-    if (!this.current) return this.begin(full);
-    if (options.join) return this.followUp?.promise ?? this.current;
+    if (!this.current) return this.begin(full, edit);
+    if (join) return this.followUp?.promise ?? this.current;
     if (this.followUp) {
       this.followUp.full ||= full;
+      this.followUp.edit &&= edit;
       return this.followUp.promise;
     }
     let resolve!: (pass: Promise<void>) => void;
     const promise = new Promise<void>((r) => (resolve = r));
-    this.followUp = { full, promise, resolve };
+    this.followUp = { full, edit, promise, resolve };
     return promise;
   }
 
@@ -213,7 +238,7 @@ export class SyncScheduler {
     if (this.online === false) return; // going online runs
     this.edit = this.setTimer(() => {
       this.edit = undefined;
-      void this.run();
+      void this.request(false, true);
     }, EDIT_DEBOUNCE_MS);
   }
 
@@ -228,6 +253,7 @@ export class SyncScheduler {
     if (this.disposed || errorCategory(err) !== 'offline') return;
     this.failures++;
     this.failing = true;
+    this.fresh = false;
     this.publish();
     // A running pass schedules the backoff when it ends.
     if (!this.current && this.backoff === undefined) this.scheduleBackoff();
@@ -248,13 +274,13 @@ export class SyncScheduler {
 
   // -- passes ------------------------------------------------------------------------------------
 
-  private begin(full: boolean): Promise<void> {
-    const pass = this.pass(full).finally(() => {
+  private begin(full: boolean, edit: boolean): Promise<void> {
+    const pass = this.pass(full, edit).finally(() => {
       this.current = null;
       const next = this.followUp;
       this.followUp = null;
       // Started here, so no other caller can start a pass in between.
-      if (next) next.resolve(this.disposed ? Promise.resolve() : this.begin(next.full));
+      if (next) next.resolve(this.disposed ? Promise.resolve() : this.begin(next.full, next.edit));
       this.publish();
     });
     this.current = pass;
@@ -262,7 +288,7 @@ export class SyncScheduler {
     return pass;
   }
 
-  private async pass(full: boolean): Promise<void> {
+  private async pass(full: boolean, edit: boolean): Promise<void> {
     const started = this.now();
     this.passStart = this.failures;
     try {
@@ -276,6 +302,9 @@ export class SyncScheduler {
     await this.step('lists', () => p.store.refresh({ full, due: false }));
     await this.step('list writes', () => p.store.flush());
     await this.step('queued moves', () => p.store.runQueued());
+    // An edit's own pass: the boards and due items only when Deck work waits (spec: each step
+    // skips what has no work).
+    if (edit && !full && !(p.deckPending?.() ?? true)) return this.finish(full, started);
     let listing: BoardListing | undefined;
     await this.step('board listing', async () => {
       listing = await p.boards.refresh({ full });
@@ -288,7 +317,6 @@ export class SyncScheduler {
     await Promise.all(boards.map((board) => this.step('board writes', () => board.flush())));
     await Promise.all(boards.map((board) => this.step('board read', () => board.refresh())));
     await this.step('due items', () => p.refreshDue());
-    if (this.disposed) return;
     this.finish(full, started);
   }
 
@@ -303,24 +331,30 @@ export class SyncScheduler {
   }
 
   private finish(full: boolean, started: Date) {
-    if (this.failures === this.passStart) {
+    if (this.disposed) return;
+    const offline = this.failures !== this.passStart;
+    const stalled = this.p.stalled?.() ?? false;
+    if (!offline) {
       this.failing = false;
-      this.delay = BACKOFF_MIN_MS;
-      this.cancelBackoff();
+      this.fresh = this.online !== false;
       if (full) this.lastFull = started;
+    } else this.failing = true;
+    if (offline || stalled) {
+      if (this.backoff === undefined) this.scheduleBackoff();
       return;
     }
-    this.failing = true;
-    if (this.backoff === undefined) this.scheduleBackoff();
+    this.delay = BACKOFF_MIN_MS;
+    this.cancelBackoff();
   }
 
   private scheduleBackoff() {
-    if (!this.started || (this.p.pending?.() ?? 1) <= 0) return;
+    if (!this.started) return;
     const delay = this.delay;
     this.delay = Math.min(delay * 2, BACKOFF_MAX_MS);
     this.backoff = this.setTimer(() => {
       this.backoff = undefined;
-      void this.run();
+      // Known offline: going online runs the pass.
+      if (this.online !== false) void this.run();
     }, delay);
   }
 

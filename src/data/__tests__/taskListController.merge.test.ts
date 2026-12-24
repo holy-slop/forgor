@@ -548,6 +548,7 @@ describe('TaskListController: three-way merge on a 412', () => {
       expect(c.getSnapshot().error).toBe("Changes couldn't be saved on this device.");
       c.dismissError();
       expect(c.getSnapshot().error).toBeUndefined();
+      expect(c.stalled()).toBe(true); // the scheduler's backoff tries it again
       await c.flush(); // a scheduler pass: the same failure again
       expect(c.getSnapshot().pending).toBe(1);
       expect(c.getSnapshot().error).toBeUndefined();

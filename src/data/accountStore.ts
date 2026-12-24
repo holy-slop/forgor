@@ -702,6 +702,11 @@ export class AccountStore {
     for (const { controller } of this.entries.values()) controller.resumeWrites();
   }
 
+  /** A list's writes wait after a failure another try may get past (`TaskListController.stalled`): the sync backoff retries. */
+  stalled(): boolean {
+    return [...this.entries.values()].some((e) => e.controller.stalled());
+  }
+
   /**
    * Resolves when every list's pending writes were sent (or failed). `retry`: writes the server
    * refused are sent again too (the user asked for it, like Retry on the list screen).

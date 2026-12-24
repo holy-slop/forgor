@@ -1,5 +1,5 @@
 import { runInSession } from '../session';
-import { errorCategory } from '../errorText';
+import { errorCategory, isTransient } from '../errorText';
 import type { Conflict, ConflictCenter, Resolution } from '../sync/conflicts';
 import type { SyncStore } from '../sync/store';
 import type { Timers } from '../sync/writeBehind';
@@ -128,6 +128,12 @@ function withoutUndefined<T extends object>(patch: T): Partial<T> {
 
 type Outcome = 'commit' | 'stay' | 'wait' | { notice?: string };
 
+/** Another try may get past it: not a refusal, nor a paused sign-in. */
+function retryable(err: unknown): boolean {
+  const category = errorCategory(err);
+  return isTransient(err) && category !== 'auth' && category !== 'cancelled';
+}
+
 /** Tag changes committed on any board so far (each board logs its own: `boardOver`). */
 let tagCommits = 0;
 
@@ -178,6 +184,8 @@ export class DeckBoardController {
   /** Pending writes as plain data, oldest first (opQueue.ts). */
   private readonly queue: OpQueue;
   private working: Promise<void> | null = null;
+  /** The worker stopped on a failure another try may get past (`stalled`). */
+  private retryWanted = false;
   /** The op being sent (it can't take a merge). */
   private running: string | undefined;
   /** The worker stopped with ops left (offline, or the store failing): only a new start resumes it. */
@@ -404,6 +412,15 @@ export class DeckBoardController {
     }
   }
 
+  /**
+   * Queued ops wait after a failure another try may get past (offline, a 5xx or 429, a timeout, a
+   * conflict that couldn't be stored): the sync scheduler's backoff flushes the board again.
+   * Refused or held ops (they wait for the user) and a paused sign-in are not stalled.
+   */
+  stalled(): boolean {
+    return this.retryWanted && !this.working && !this.disposed && this.queue.length > 0;
+  }
+
   /** Sends the queue (also one that waited, e.g. offline) and resolves when the worker stops. */
   async flush(): Promise<void> {
     if (this.queue.length) this.kick();
@@ -523,6 +540,7 @@ export class DeckBoardController {
   private kick() {
     if (this.working || this.disposed) return;
     this.stopped = false;
+    this.retryWanted = false;
     // A follow-up refresh can synchronously publish and enqueue before its first await.
     // Install the worker promise before any of that code can run.
     this.working = Promise.resolve().then(() => this.work()).finally(() => {
@@ -604,7 +622,8 @@ export class DeckBoardController {
       if (this.stale && !this.confirmed.removed) {
         try {
           await this.readBoard();
-        } catch {
+        } catch (err) {
+          this.retryWanted = retryable(err);
           return this.stop();
         }
         this.stale = false;
@@ -653,6 +672,7 @@ export class DeckBoardController {
         this.log(`write waits: ${failure.category}`);
         if (failure.attempts !== op.attempts) this.queue.replace({ ...op, attempts: failure.attempts });
         this.stale = true;
+        this.retryWanted = failure.category !== 'auth' && failure.category !== 'cancelled';
         this.stop();
         return 'wait';
       case 'refuse':
@@ -686,6 +706,7 @@ export class DeckBoardController {
     if (this.disposed) return 'wait';
     if (id === undefined) {
       this.unstoredConflict = op.opId;
+      this.retryWanted = true; // only another try stores it
       this.stop();
       this.publish();
       return 'wait';

@@ -9,7 +9,7 @@ import { Alert } from 'react-native';
 import { authHeader, type NextcloudAccount } from './data/account';
 import { AccountStore } from './data/accountStore';
 import { AccountRuntime } from './data/accountRuntime';
-import { BoardListController, DeckBoardController, DeckDueItemsSource, type DeckBoard } from './data/deck';
+import { BoardListController, DeckBoardController, DeckDueItemsSource, type BoardControllerFor, type DeckBoard } from './data/deck';
 import { createDemoStore, DEMO_LISTS, MemoryListCollections, createDemoDeckStore } from './data/demo';
 import { LocalMeta, MemoryKeyValueStore } from './data/local';
 import { localSync } from './data/sync/scheduler';
@@ -176,8 +176,7 @@ function Demo({ onLeave }: { onLeave: () => void }) {
     const store = new AccountStore({ local, todos, lists, dueItems: new DeckDueItemsSource(deck) });
     const boards = new BoardListController({ api: deck, conflicts: store.conflicts });
     store.countPending(boards);
-    // Never offline and never started (no timers to stop): Home's passes read the sample data.
-    return { store, deck, meta: new LocalMeta(local), boards, sync: localSync(store, boards) };
+    return { store, deck, meta: new LocalMeta(local), boards, ...demoSync(store, boards) };
   }, []);
   const leave = useCallback(() => confirmLeaveDemo(onLeave), [onLeave]);
   return <SignedIn services={services} signOutLabel="Leave demo" onSignOut={leave} />;
@@ -210,8 +209,25 @@ function TaskListRoute({ url, services, deletion, leave }: {
   );
 }
 
+/** The demo's board controllers, for its sync passes' tag-edit replay (the account's runtime has its own). */
+type ReplayTo = { set(controllerFor: BoardControllerFor): void };
+
+/**
+ * The demo's scheduler: never offline and never started (no timers to stop), so Home's passes read
+ * the sample data. Tag edits made without a board listing are planned again over the next one, on
+ * the screen's board controllers (`replayTo`, set by SignedIn), as the account's runtime does.
+ */
+function demoSync(store: AccountStore, boards: BoardListController) {
+  let to: BoardControllerFor | undefined;
+  const replayTo: ReplayTo = { set: (controllerFor) => { to = controllerFor; } };
+  const sync = localSync(store, boards, {
+    replay: (listing) => to ? store.tagEdits.replay(listing, to) : Promise.resolve(),
+  });
+  return { sync, replayTo };
+}
+
 function SignedIn({ services, signOutLabel, onSignOut }: {
-  services: HomeServices;
+  services: HomeServices & { replayTo?: ReplayTo };
   signOutLabel: string;
   onSignOut: () => void;
 }) {
@@ -304,6 +320,10 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     }
     return controller;
   }, [services, controllers, deck, store, updateHome, reportFailure, boardList]);
+
+  useEffect(() => {
+    services.replayTo?.set(boardController);
+  }, [services, boardController]);
 
   const sheetController = openCard ? controllers.get(boardList.controllerId(openCard.boardId)) : undefined;
   const fullSync = useCallback(() => services.sync.run({ full: true }), [services]);

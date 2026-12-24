@@ -21,14 +21,18 @@ const settle = async (turns = 40) => {
 
 /** A runtime over a memory Deck server (CalDAV and OCS answer 404: not part of these checks). */
 function world(records = new MemorySyncStore(), server = new MemoryDeckServer({ user: { uid: 'user', displayName: 'User' }, now: () => NOW })) {
-  const net = { offline: false, calls: [] as string[], fail: undefined as number | undefined };
+  const net = { offline: false, calls: [] as string[], fail: undefined as number | undefined, faults: [] as { call: RegExp; status: number; keep?: boolean }[] };
   const request = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (net.offline) throw new TypeError('Network request failed');
     const rest = String(input).split('/index.php/apps/deck/api/v1.0')[1];
     const method = (init?.method ?? 'GET') as 'GET' | 'POST' | 'PUT' | 'DELETE';
     net.calls.push(`${method} ${rest ?? '(other)'}`);
     if (rest === undefined) return new Response('', { status: 404 });
-    if (net.fail) return new Response(JSON.stringify({ message: 'failed' }), { status: net.fail });
+    const at = net.faults.findIndex((f) => f.call.test(`${method} ${rest}`));
+    const found = at >= 0 ? net.faults[at] : undefined;
+    if (found && !found.keep) net.faults.splice(at, 1);
+    const fault = found?.status ?? net.fail;
+    if (fault) return new Response(JSON.stringify({ message: 'failed' }), { status: fault });
     try {
       const data = await server.transport({ api: 'rest', method, path: rest, body: init?.body ? JSON.parse(String(init.body)) : undefined });
       return new Response(JSON.stringify(data));
@@ -153,6 +157,49 @@ describe('the board listing failure (Home shows it after a pass)', () => {
     w.net.fail = undefined;
     await w.runtime.boards.refresh();
     expect(w.runtime.boards.getSnapshot().error).toBeUndefined();
+    w.runtime.dispose();
+  });
+});
+
+describe('the backoff for stalled work (review I1) and edit passes (review M5)', () => {
+  beforeEach(() => jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] }));
+  afterEach(() => jest.useRealTimers());
+
+  it('a board op waiting after a 503 is sent by the backoff, with no other trigger', async () => {
+    const w = world();
+    const board = await w.cloud.createBoard({ title: 'Trip', color: '0082c9' });
+    w.runtime.start();
+    await settle();
+    const controller = w.runtime.boardController(board.id, board);
+    await controller.refresh();
+    // The op's own send, and the edit's pass 300 ms later, meet a 503 (Deck is having trouble).
+    const trouble = { call: /^POST \/boards\/\d+\/stacks$/, status: 503, keep: true };
+    w.net.faults.push(trouble);
+    controller.createStack('To do');
+    await controller.flush();
+    await jest.advanceTimersByTimeAsync(300);
+    await settle();
+    expect(controller.stalled()).toBe(true);
+    expect(await w.cloud.listStacks(board.id)).toEqual([]);
+    expect(w.runtime.sync.getSnapshot().offline).toBe(false);
+    w.net.faults.length = 0; // Deck is back
+    await jest.advanceTimersByTimeAsync(5000);
+    await settle();
+    expect((await w.cloud.listStacks(board.id)).map((s) => s.title)).toEqual(['To do']);
+    expect(controller.stalled()).toBe(false);
+    w.runtime.dispose();
+  });
+
+  it("a list edit's pass skips the board listing and the due items while no Deck work waits", async () => {
+    const w = world();
+    w.runtime.start();
+    await settle();
+    w.net.calls.length = 0;
+    w.runtime.store.collections.create({ displayName: 'Errands', color: '#FF0000' });
+    await jest.advanceTimersByTimeAsync(300);
+    await settle();
+    expect(w.net.calls.some((c) => c.startsWith('GET /boards'))).toBe(false);
+    expect(w.net.calls.length).toBeGreaterThan(0); // the lists' steps ran
     w.runtime.dispose();
   });
 });

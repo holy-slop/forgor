@@ -6,6 +6,8 @@ import { AuthError, HttpError } from '../errors';
 import type { SmartListDefinition } from '../local';
 import { ConflictCenter, conflictId, type Conflict } from '../sync/conflicts';
 import { MemorySyncStore } from '../sync/store';
+import { ManualConnectivity } from '../sync/connectivity';
+import { SyncScheduler } from '../sync/scheduler';
 import { MemoryTodoStore } from '../memoryStore';
 import { TaskListController } from '../taskListController';
 import { TransferRunner } from '../transfers';
@@ -1203,5 +1205,41 @@ describe('AccountStore: the sync scheduler (E1)', () => {
     store.collections.remove(B);
     expect(onEdit).toHaveBeenCalledTimes(4);
     await store.flush();
+  });
+
+  it('an edit whose conflict could not be stored is tried again by the backoff timer (review I1)', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+    try {
+      const conflictStore = new MemorySyncStore();
+      const batch = conflictStore.batch.bind(conflictStore);
+      const control = { fail: true };
+      conflictStore.batch = (puts, deletes) => (control.fail ? Promise.reject(new Error('disk full')) : batch(puts, deletes));
+      const conflicts = new ConflictCenter(conflictStore, () => NOW);
+      const { store, todos } = setup({ options: { conflicts, records: new MemorySyncStore() } });
+      const sync = new SyncScheduler({
+        collections: store.collections, store,
+        boards: { refresh: async () => ({ boards: [], since: 0 }), flush: async () => {} },
+        boardControllers: () => [], refreshDue: async () => {}, stalled: () => store.stalled(),
+      }, new ManualConnectivity(true));
+      store.followSync(sync);
+      sync.start();
+      await jest.advanceTimersByTimeAsync(0); // the launch pass reads the lists
+      await store.refresh();
+      expect(store.stalled()).toBe(false);
+      todos.tamper(A + 'milk.ics', (ics) => ics.replace('SUMMARY:Milk', 'SUMMARY:Soy milk'));
+      store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Oat milk' });
+      await store.flush(); // the 412's merge conflicts; its record can't be stored
+      expect(store.stalled()).toBe(true);
+      await sync.run(); // still stalled: the backoff is armed
+      expect(conflicts.getSnapshot().conflicts).toEqual([]);
+      control.fail = false;
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(conflicts.getSnapshot().conflicts).toHaveLength(1);
+      expect(store.stalled()).toBe(false);
+      sync.dispose();
+      store.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

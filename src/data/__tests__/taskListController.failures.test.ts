@@ -887,3 +887,32 @@ describe('TaskListController: kept titles (FX6 fix round 4: Copy and Discard onl
     expect(store.calls).toEqual([]);
   });
 });
+
+describe('TaskListController: stalled work for the sync backoff (E1 review I1)', () => {
+  it('a write that failed in a way another try may get past (5xx, offline) is stalled until it goes out', async () => {
+    const { store, c } = await setup(t('m'));
+    expect(c.stalled()).toBe(false);
+    store.failWhen = (call) => call === 'PUT m.ics' && new HttpError('Service Unavailable', 503);
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    await c.flush();
+    expect(c.stalled()).toBe(true);
+    store.failWhen = undefined;
+    await c.flush();
+    expect(c.getSnapshot().pending).toBe(0);
+    expect(c.stalled()).toBe(false);
+  });
+
+  it('refused work waits for the user and a paused sign-in waits for it: neither is stalled', async () => {
+    const { store, c } = await setup(t('m'));
+    store.failWhen = refusedPut('m');
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    await c.flush();
+    expect(c.getSnapshot().refused).toHaveLength(1);
+    expect(c.stalled()).toBe(false);
+    store.failWhen = (call) => call === 'PUT m.ics' && new AuthError();
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Oat milk' });
+    await c.flush();
+    expect(c.getSnapshot().pending).toBe(1);
+    expect(c.stalled()).toBe(false);
+  });
+});
