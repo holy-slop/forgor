@@ -128,7 +128,7 @@ function NativeCommentField({ discussion, large, editing, close, initial = '', o
     // Dismissal can remove the native field before blur completes.
     void field.current?.blur().catch(() => {});
     if (editing) {
-      if (message === editing.message || await discussion.send({ kind: 'edit', id: editing.id, message })) close?.();
+      if (message === editing.message || await discussion.send({ kind: 'edit', id: editing.id, message, base: editing.message })) close?.();
     } else {
       await discussion.send({ kind: 'add', message });
     }
