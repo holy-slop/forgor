@@ -1,5 +1,5 @@
 import { ConflictCenter, conflictId, ownerKey, type Conflict, type ConflictOwner } from '../conflicts';
-import { CorruptRecordError, MemorySyncStore } from '../store';
+import { MemorySyncStore } from '../store';
 
 const listOwner: ConflictOwner = { kind: 'list', url: 'https://x/l1/' };
 const boardOwner: ConflictOwner = { kind: 'board', id: 7 };
@@ -165,20 +165,34 @@ describe('ConflictCenter', () => {
     expect(calls).toBe(2);
   });
 
-  it('hydrate skips a corrupt record and keeps the others', async () => {
+  it('hydrate skips corrupt and malformed rows, keeps the rest, and dropOwner never throws on them', async () => {
     const { store, now, center } = setup();
     await center.record(make(listOwner, 'a'));
-    await center.record(make(boardOwner, 'c'));
-    await center.record(make(listOwner, 'z'));
-    const badKey = `conflict/${conflictId(boardOwner, 'c', 'editedDeleted')}`;
-    // Like a real store: a scan whose range contains the corrupt row fails as a whole.
-    const failing: MemorySyncStore = Object.create(store);
-    failing.scan = async <T,>(prefix: string) => {
-      if (badKey.startsWith(prefix) && badKey !== prefix) throw new CorruptRecordError(badKey);
-      return (await store.scan<T>(prefix)).filter((r) => r.key !== badKey);
-    };
-    const other = new ConflictCenter(failing, now);
+    await center.record(make(boardOwner, 'z'));
+    const good = conflictId(listOwner, 'a', 'editedDeleted');
+    await store.batch([
+      { key: 'conflict/junk', value: { id: 'junk' } },
+      { key: 'conflict/x', value: { ...make(listOwner, 'q'), detectedAt: 'now' } }, // id differs from key
+      { key: 'conflict/list:u|nokind|orphan', value: { ...make(listOwner, 'nokind'), id: 'list:u|nokind|orphan', owner: { kind: 'wat' }, detectedAt: 't' } },
+      { key: 'conflict/list:u|\u00e9|orphan', value: { ...make(listOwner, '\u00e9', 'orphan'), id: 'list:u|\u00e9|orphan', detectedAt: 't' } },
+    ]);
+    (store as unknown as { rows: Map<string, string> }).rows.set('conflict/' + good + 'x', '{nope');
+    const other = new ConflictCenter(store, now);
     await other.hydrate();
-    expect(other.getSnapshot().conflicts.map((c) => c.object.key).sort()).toEqual(['a', 'z']);
+    expect(other.getSnapshot().conflicts.map((c) => c.id).sort()).toEqual(
+      [good, conflictId(boardOwner, 'z', 'editedDeleted'), 'list:u|\u00e9|orphan'].sort()
+    );
+    await expect(other.dropOwner(listOwner)).resolves.toBeUndefined();
+    expect(await store.get('conflict/junk')).toBeDefined();
+  });
+
+  it('hydrate does not overwrite a record made while it runs', async () => {
+    const { store, now, center } = setup();
+    await center.record(make(listOwner, 'a'));
+    const other = new ConflictCenter(store, now);
+    const hydrating = other.hydrate();
+    const recording = other.record({ ...make(listOwner, 'a'), detail: { texts: ['new'] } });
+    await Promise.all([hydrating, recording]);
+    expect(other.getSnapshot().conflicts[0].detail).toEqual({ texts: ['new'] });
   });
 });

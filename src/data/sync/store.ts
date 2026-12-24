@@ -6,11 +6,16 @@
 export interface SyncStore {
   get<T>(key: string): Promise<T | undefined>;
   /** Every record whose key starts with `prefix`, ordered by key. */
-  scan<T>(prefix: string): Promise<{ key: string; value: T }[]>;
+  scan<T>(prefix: string, options?: ScanOptions): Promise<{ key: string; value: T }[]>;
   /** Atomic: all puts then all deletes, or nothing. */
   batch(puts: { key: string; value: unknown }[], deletes?: string[]): Promise<void>;
   /** Remove every record of this store's namespace. */
   clear(): Promise<void>;
+}
+
+export interface ScanOptions {
+  /** Given: a corrupt row is reported (un-namespaced key) and skipped. Absent: the scan throws `CorruptRecordError`. */
+  onCorrupt?: (key: string) => void;
 }
 
 /** A stored record is not valid JSON of the expected envelope; the owner must not guess. */
@@ -42,6 +47,19 @@ export function decodeRecord<T>(key: string, text: string): T | undefined {
   return (parsed as unknown as { value: T }).value;
 }
 
+/** Decode one scanned row; with `onCorrupt` a corrupt row is reported and yields `undefined`. */
+export function decodeScanned<T>(key: string, text: string, options?: ScanOptions): T | undefined {
+  try {
+    return decodeRecord<T>(key, text);
+  } catch (error) {
+    if (options?.onCorrupt && error instanceof CorruptRecordError) {
+      options.onCorrupt(key);
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 /** In-memory `SyncStore`. Values are copied through JSON on the way in and out. */
 export class MemorySyncStore implements SyncStore {
   private rows = new Map<string, string>();
@@ -51,10 +69,10 @@ export class MemorySyncStore implements SyncStore {
     return text === undefined ? undefined : decodeRecord<T>(key, text);
   }
 
-  async scan<T>(prefix: string): Promise<{ key: string; value: T }[]> {
+  async scan<T>(prefix: string, options?: ScanOptions): Promise<{ key: string; value: T }[]> {
     const result: { key: string; value: T }[] = [];
     for (const key of [...this.rows.keys()].filter((k) => k.startsWith(prefix)).sort()) {
-      const value = decodeRecord<T>(key, this.rows.get(key)!);
+      const value = decodeScanned<T>(key, this.rows.get(key)!, options);
       if (value !== undefined) result.push({ key, value });
     }
     return result;

@@ -70,6 +70,25 @@ export function syncStoreContract(
       await expect(store.scan('')).rejects.toBeInstanceOf(CorruptRecordError);
     });
 
+    it('reports corrupt rows to onCorrupt and skips them, keeping every valid row', async () => {
+      const { store, raw } = create('a');
+      await store.batch([
+        { key: 'c/a', value: 1 },
+        { key: 'c/b', value: 2 },
+        { key: 'c/b/child', value: 3 },
+        { key: 'c/\u00e9', value: 4 },
+        { key: 'c/z', value: 5 },
+        { key: 'd/x', value: 9 },
+      ]);
+      await raw('c/b', '{nope');
+      await raw('c/q', 'also bad');
+      const corrupt: string[] = [];
+      const rows = await store.scan('c/', { onCorrupt: (key) => corrupt.push(key) });
+      expect(rows.map((r) => r.value).sort()).toEqual([1, 3, 4, 5]);
+      expect(corrupt.sort()).toEqual(['c/b', 'c/q']);
+      await expect(store.scan('c/')).rejects.toBeInstanceOf(CorruptRecordError);
+    });
+
     it('rejects a put of undefined and leaves the batch unapplied', async () => {
       const { store } = create('a');
       await expect(store.batch([{ key: 'a', value: 1 }, { key: 'b', value: undefined }])).rejects.toThrow(TypeError);

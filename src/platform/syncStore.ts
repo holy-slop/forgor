@@ -1,6 +1,6 @@
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 
-import { decodeRecord, encodeRecord, type SyncStore } from '../data/sync/store';
+import { decodeRecord, decodeScanned, encodeRecord, type ScanOptions, type SyncStore } from '../data/sync/store';
 
 /**
  * On-device `SyncStore`: one SQLite file for every account, one key namespace per account
@@ -66,7 +66,7 @@ export class SqliteSyncStore implements SyncStore {
     return row ? decodeRecord<T>(key, row.value) : undefined;
   }
 
-  async scan<T>(prefix: string): Promise<{ key: string; value: T }[]> {
+  async scan<T>(prefix: string, options?: ScanOptions): Promise<{ key: string; value: T }[]> {
     const db = await this.getDatabase();
     const full = this.prefix + prefix;
     const rows = await db.getAllAsync<{ key: string; value: string }>(
@@ -76,7 +76,7 @@ export class SqliteSyncStore implements SyncStore {
     const result: { key: string; value: T }[] = [];
     for (const row of rows) {
       const key = row.key.slice(this.prefix.length);
-      const value = decodeRecord<T>(key, row.value);
+      const value = decodeScanned<T>(key, row.value, options);
       if (value !== undefined) result.push({ key, value });
     }
     return result;

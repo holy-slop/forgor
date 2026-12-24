@@ -1,5 +1,5 @@
 import type { FieldConflict } from '../../model/merge';
-import { CorruptRecordError, type SyncStore } from './store';
+import type { SyncStore } from './store';
 
 export type ConflictOwner =
   | { kind: 'list'; url: string }
@@ -48,7 +48,49 @@ export type Resolution =
 export type ConflictResolver = (conflict: Conflict, resolution: Resolution) => Promise<void>;
 
 const PREFIX = 'conflict/';
-const ASCII = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i));
+const OBJECT_TYPES = ['task', 'list', 'card', 'stack', 'label', 'board', 'comment'];
+const KINDS = [
+  'fields',
+  'editedDeleted',
+  'deletedEdited',
+  'orphan',
+  'moveClash',
+  'containerGone',
+  'containerDeleteChanged',
+  'labelGone',
+  'readOnly',
+];
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
+function isOwner(v: unknown): v is ConflictOwner {
+  if (!isRecord(v)) return false;
+  switch (v.kind) {
+    case 'list':
+      return typeof v.url === 'string';
+    case 'collections':
+      return true;
+    case 'board':
+      return typeof v.id === 'number';
+    case 'transfer':
+      return typeof v.id === 'string';
+    default:
+      return false;
+  }
+}
+
+/** Shape check for a stored record; anything else is skipped like a corrupt row. */
+function isConflict(v: unknown): v is Conflict {
+  if (!isRecord(v) || typeof v.id !== 'string' || typeof v.detectedAt !== 'string') return false;
+  if (!isOwner(v.owner) || !KINDS.includes(v.kind as string)) return false;
+  const o = v.object;
+  if (!isRecord(o) || !OBJECT_TYPES.includes(o.type as string)) return false;
+  if (typeof o.key !== 'string' || typeof o.title !== 'string' || typeof o.where !== 'string') return false;
+  if (v.fields !== undefined && !Array.isArray(v.fields)) return false;
+  if (v.options !== undefined && !Array.isArray(v.options)) return false;
+  if (v.detail !== undefined && !isRecord(v.detail)) return false;
+  return true;
+}
 
 export function ownerKey(owner: ConflictOwner): string {
   switch (owner.kind) {
@@ -91,15 +133,21 @@ export class ConflictCenter {
     private readonly now: () => Date = () => new Date()
   ) {}
 
+  /** Loads the stored records. Corrupt or malformed rows are skipped and stay in the store. */
   async hydrate(): Promise<void> {
-    const rows = await this.scanTolerant(PREFIX);
-    for (const row of rows) {
-      const conflict = row.value;
-      if (!conflict || typeof conflict.id !== 'string') continue;
-      this.records.set(conflict.id, conflict);
-      this.revisions.set(conflict.id, ++this.revision);
-    }
-    this.publish();
+    await this.serial(async () => {
+      const rows = await this.store.scan<unknown>(PREFIX, { onCorrupt: () => undefined });
+      const records = new Map<string, Conflict>();
+      const revisions = new Map<string, number>();
+      for (const row of rows) {
+        if (!isConflict(row.value) || row.value.id !== row.key.slice(PREFIX.length)) continue;
+        records.set(row.value.id, row.value);
+        revisions.set(row.value.id, ++this.revision);
+      }
+      this.records = records;
+      this.revisions = revisions;
+      this.publish();
+    });
   }
 
   subscribe(listener: () => void): () => void {
@@ -175,31 +223,5 @@ export class ConflictCenter {
   private publish(): void {
     this.snapshot = { conflicts: [...this.records.values()].sort(compare) };
     for (const listener of [...this.listeners]) listener();
-  }
-
-  /**
-   * `scan` fails as a whole when one record is corrupt. Narrow the prefix one character at a time
-   * (printable ASCII plus the corrupt key's own next character) so the readable records survive and
-   * only the corrupt one is skipped.
-   */
-  private async scanTolerant(prefix: string): Promise<{ key: string; value: Conflict }[]> {
-    try {
-      return await this.store.scan<Conflict>(prefix);
-    } catch (error) {
-      if (!(error instanceof CorruptRecordError)) throw error;
-      const bad = error.key;
-      if (bad.length <= prefix.length || !bad.startsWith(prefix)) return [];
-      const chars = new Set(ASCII);
-      chars.add(bad[prefix.length]);
-      const result: { key: string; value: Conflict }[] = [];
-      for (const c of chars) result.push(...(await this.scanTolerant(prefix + c)));
-      try {
-        const exact = await this.store.get<Conflict>(prefix);
-        if (exact !== undefined) result.push({ key: prefix, value: exact });
-      } catch {
-        // the exact record is the corrupt one
-      }
-      return result;
-    }
   }
 }
