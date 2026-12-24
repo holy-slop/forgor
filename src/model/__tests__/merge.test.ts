@@ -190,6 +190,49 @@ describe('mergeTask', () => {
     expect(mergeTask(base, mine, cloud).value).toMatchObject({ completed: true, due: '2026-03-04' });
   });
 
+  describe('the advance guard: only an advance to the next occurrence counts as the same completion', () => {
+    const cloudDone = (base: ReturnType<typeof mk>) => ({ ...base, completed: true, completedAt: '2026-03-02T10:00:00.000Z' });
+
+    it('a custom rule ical.js reads advances like any other: moving to its next occurrence is the same completion', () => {
+      const base = mk('a', { due: '2026-03-02', recurrence: { kind: 'custom', raw: 'FREQ=WEEKLY;BYSETPOS=1' } });
+      expect(advance(base)?.due).toBe('2026-03-09');
+      const r = mergeTask(base, { ...base, due: '2026-03-09' }, cloudDone(base));
+      expect(r.conflicts).toEqual([]);
+      expect(r.value).toMatchObject({ completed: false, due: '2026-03-09' });
+    });
+
+    it('a rule that can’t be read never advances: a date move against a cloud completion keeps the completion', () => {
+      const base = mk('a', { due: '2026-03-02', recurrence: { kind: 'custom', raw: 'FREQ=SOMETIMES' } });
+      expect(advance(base)).toBeUndefined();
+      const r = mergeTask(base, { ...base, due: '2026-03-09' }, cloudDone(base));
+      expect(r.conflicts).toEqual([]);
+      expect(r.value).toMatchObject({ completed: true, due: '2026-03-09' });
+    });
+
+    it('an exhausted rule has no next occurrence: a date move against a cloud completion keeps the completion', () => {
+      const once: Recurrence = { kind: 'structured', frequency: 'weekly', interval: 1, end: { kind: 'after', count: 1 } };
+      const base = mk('a', { due: '2026-03-02', recurrence: once });
+      expect(advance(base)).toBeUndefined();
+      const r = mergeTask(base, { ...base, due: '2026-03-09' }, cloudDone(base));
+      expect(r.conflicts).toEqual([]);
+      expect(r.value).toMatchObject({ completed: true, due: '2026-03-09' });
+    });
+
+    it('a task that does not repeat: a date move against a cloud completion keeps the completion', () => {
+      const base = mk('a', { due: '2026-03-02' });
+      const r = mergeTask(base, { ...base, due: '2026-03-09' }, cloudDone(base));
+      expect(r.conflicts).toEqual([]);
+      expect(r.value).toMatchObject({ completed: true, due: '2026-03-09' });
+    });
+
+    it('the cloud moving a task that does not repeat against a local completion keeps the completion', () => {
+      const base = mk('a', { due: '2026-03-02' });
+      const r = mergeTask(base, cloudDone(base), { ...base, due: '2026-03-09' });
+      expect(r.conflicts).toEqual([]);
+      expect(r.value).toMatchObject({ completed: true, due: '2026-03-09' });
+    });
+  });
+
   it('#8 recurring completion against a rule change conflicts on the schedule', () => {
     const base = mk('a', { due: '2026-03-02', recurrence: weekly });
     const mine = advance(base)!;
