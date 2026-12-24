@@ -142,8 +142,9 @@ export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: Boar
   }
   const ask = removal.ask;
   const { edit, close } = entry;
+  const held = snapshot.held;
   const actions = useMemo<Actions>(() => ({
-    controller, accent, refresh, doneColumn, layout,
+    controller, accent, refresh, doneColumn, layout, held,
     open(id) {
       close();
       onOpen(controller.boardId, id);
@@ -162,7 +163,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: Boar
       if (action.kind === 'move') close();
       runLeading(controller, id, action);
     },
-  }), [controller, accent, refresh, onOpen, doneColumn, layout, ask, edit, close]);
+  }), [controller, accent, refresh, onOpen, doneColumn, layout, held, ask, edit, close]);
 
   // The empty board's button opens Board Settings on its Add Column page.
   const addColumn = (

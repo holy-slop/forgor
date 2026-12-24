@@ -20,6 +20,8 @@ import { networkConnectivity } from './platform/connectivity';
 import { createAccountStorage } from './platform/localMeta';
 import { openAccountRecords } from './platform/syncStore';
 import { CardDetailsSheet } from './features/deck/CardDetailsSheet';
+import { ConflictSheet } from './features/conflicts/ConflictSheet';
+import { useConflictPrompt } from './features/conflicts/useConflictPrompt';
 import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeServices } from './features/home/HomeScreen';
 import { createListDeletion, ListDeletionContext, type ListDeletion } from './features/home/listDeletion';
@@ -326,6 +328,12 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   }, [services, boardController]);
 
   const sheetController = openCard ? controllers.get(boardList.controllerId(openCard.boardId)) : undefined;
+  // The account's conflicts (the demo's too): the editor opens by itself when there are new ones
+  // and nothing is being edited, and from Home's ••• menu.
+  const conflictPrompt = useConflictPrompt(store.conflicts);
+  const homeConflicts = useMemo(() => ({ count: conflictPrompt.count, open: conflictPrompt.open }),
+    [conflictPrompt.count, conflictPrompt.open]);
+  const taskTitle = useCallback((listUrl: string, uid: string) => store.task(listUrl, uid)?.title, [store]);
   const fullSync = useCallback(() => services.sync.run({ full: true }), [services]);
 
   const destination = (value: string) => {
@@ -361,7 +369,8 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
       <NavigationStack path={path} onPathChange={setPath}>
         <HomeScreen services={services} boards={boards} boardController={boardController}
           onTagEdited={() => { for (const c of controllers.values()) c.refresh().catch(() => {}); }}
-          navigate={navigate} active={!path.length} signOutLabel={signOutLabel} onSignOut={onSignOut} />
+          navigate={navigate} active={!path.length} signOutLabel={signOutLabel} onSignOut={onSignOut}
+          conflicts={homeConflicts} />
         {path.map((value) => (
           <NavigationDestination key={value} value={value}>
             {destination(value)}
@@ -372,6 +381,8 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
         <CardDetailsSheet controller={sheetController} cardId={openCard?.cardId ?? null} onClose={closeCard}
           meta={services.meta} />
       ) : null}
+      <ConflictSheet center={store.conflicts} isPresented={conflictPrompt.shown} onClose={conflictPrompt.close}
+        taskTitle={taskTitle} />
       <NoticeAlert key={failure?.id} title="Deck" message={failure?.message}
         onDismiss={() => setFailures(queue => queue[0] === failure ? queue.slice(1) : queue)} />
     </ZStack>

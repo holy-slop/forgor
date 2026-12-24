@@ -68,6 +68,7 @@ export function ListRowsSection({
           actions={actions}
           onInfo={onInfo}
           collapsedCount={item.collapsedCount}
+          held={controller.isHeld(item.uid)}
           selected={selection?.has(item.uid)}
           onSelect={selection ? onSelect : undefined}
         />

@@ -1,0 +1,53 @@
+import { act } from 'react';
+import { createRoot } from 'test-renderer';
+import { HomeScreen } from '../HomeScreen';
+
+/** F1: while conflicts exist, Home's ••• menu has "Resolve Conflicts (N)", which opens the editor. */
+
+jest.mock('@expo/ui/swift-ui', () => {
+  const wrapper = ({ children }: any) => children;
+  return new Proxy({
+    useNativeState: String,
+    BottomSheet: (props: any) => jest.requireActual('react').createElement('Sheet', props, props.anchor, props.children),
+    Toolbar: Object.assign(wrapper, { Content: 'Content' }),
+    Alert: Object.assign(wrapper, { Trigger: 'Trigger', Message: 'Message', Actions: 'Actions' }),
+    SwipeActions: Object.assign(wrapper, { Actions: 'Actions' }),
+    List: Object.assign(wrapper, { ForEach: () => null }),
+  }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
+});
+jest.mock('../../../ui/components/States', () => ({
+  ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading', StatusLine: 'Status',
+}));
+jest.mock('../useHome', () => ({
+  useHome: () => ({
+    loaded: true, rows: [],
+    home: { rows: [], counts: {}, smart: [], tags: [] },
+    snapshot: { listErrors: {}, keptLists: [] },
+    error: '', setError: jest.fn(), calendars: [], refresh: jest.fn(),
+  }),
+}));
+jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));
+jest.mock('../../smart/SmartEditor', () => ({}));
+jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sheet' }));
+
+const store = { subscribe: () => () => {}, getSnapshot: () => 0, keptTitles: () => [], discardKept: jest.fn() };
+
+async function render(conflicts?: { count: number; open(): void }) {
+  const root = createRoot();
+  await act(async () => root.render(<HomeScreen services={{ store } as any} boards={[]} boardController={jest.fn()}
+    navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} conflicts={conflicts} />));
+  return root;
+}
+
+test('Resolve Conflicts (N) shows while there are conflicts and opens the editor', async () => {
+  const open = jest.fn();
+  const root = await render({ count: 2, open });
+  const item = root.container.queryAll((i) => i.props.testID === 'home-resolve-conflicts')[0];
+  expect(item.props.label).toBe('Resolve Conflicts (2)');
+  await act(async () => item.props.onPress());
+  expect(open).toHaveBeenCalledTimes(1);
+  await act(async () => root.render(<HomeScreen services={{ store } as any} boards={[]} boardController={jest.fn()}
+    navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} conflicts={{ count: 0, open }} />));
+  expect(root.container.queryAll((i) => i.props.testID === 'home-resolve-conflicts')).toEqual([]);
+  await act(async () => root.unmount());
+});

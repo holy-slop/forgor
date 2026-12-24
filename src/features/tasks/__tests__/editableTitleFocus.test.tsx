@@ -1,5 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
+import { editingActivity } from '../../../ui/editingActivity';
 import { EditableTitle } from '../EditableTitle';
 
 /**
@@ -89,4 +90,16 @@ test('the focus report still puts the caret at the end (UIKit may move it while 
   expect(mockCalls).toEqual(['select 5-5']);
   expect(onFocusTitle).toHaveBeenCalledWith('a', expect.anything());
   await act(async () => root.unmount());
+});
+
+test('a focused title counts as editing (the conflict editor waits for it), until it blurs or unmounts (F1)', async () => {
+  const { root, field } = await setup('Alpha');
+  expect(editingActivity.getSnapshot()).toBe(0);
+  await act(async () => field().onFocusChange(true));
+  expect(editingActivity.getSnapshot()).toBe(1);
+  await act(async () => field().onFocusChange(false));
+  expect(editingActivity.getSnapshot()).toBe(0);
+  await act(async () => field().onFocusChange(true));
+  await act(async () => root.unmount());
+  expect(editingActivity.getSnapshot()).toBe(0);
 });

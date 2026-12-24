@@ -2,6 +2,7 @@ import { BottomSheet, Button, HStack, List, Section, Spacer, Text, VStack } from
 import { accessibilityLabel, buttonStyle, font, padding, presentationDetents } from '@expo/ui/swift-ui/modifiers';
 import { useEffect, useSyncExternalStore } from 'react';
 import { copyText } from '../../platform/clipboard';
+import { useEditingActivity } from '../../ui/editingActivity';
 import type { AccountStore } from '../../data/accountStore';
 
 export type KeptTarget = { url: string; name: string };
@@ -23,6 +24,8 @@ export function KeptSheet({ store, target, onClose }: {
   useSyncExternalStore(target ? store.subscribe : idle, target ? store.getSnapshot : none);
   const kept = target ? store.keptTitles(target.url) : [];
   const empty = !!target && !kept.length;
+  // The conflict editor doesn't open over an open sheet.
+  useEditingActivity(!!target && !empty);
   useEffect(() => {
     if (empty) onClose(); // all discarded (here or elsewhere)
   }, [empty, onClose]);

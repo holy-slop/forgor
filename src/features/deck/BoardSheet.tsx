@@ -1,6 +1,7 @@
 import { BottomSheet, Button, HStack, List, Spacer, Text, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, font, listStyle, padding, tint } from '@expo/ui/swift-ui/modifiers';
 
+import { useEditingActivity } from '../../ui/editingActivity';
 import { rowChrome } from '../../ui/theme';
 import type { Actions } from './Cards';
 
@@ -17,6 +18,8 @@ interface Props {
 
 export function BoardSheet({ alert, panel, show, actions, select }: Props) {
   const { controller, accent } = actions;
+  // The conflict editor doesn't open over an open sheet.
+  useEditingActivity(!!panel);
   const { stacks } = controller.getSnapshot();
   const close = () => show(null);
   const card = panel ? controller.card(panel.card) : undefined;

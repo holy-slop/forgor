@@ -6,6 +6,7 @@ import {
 import { memo, useMemo, type ReactNode } from 'react';
 
 import type { DeckBoardController, DeckCard, DeckLabel, DeckStack } from '../../data/deck';
+import { HeldMark } from '../../ui/components/HeldMark';
 import { TagPill } from '../../ui/components/TagPill';
 import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
@@ -36,6 +37,8 @@ export interface Actions {
   layout: readonly BoardColumn[];
   /** The row's leading control was tapped (`rowLeading`). */
   lead: (id: number, action: LeadingAction) => void;
+  /** Cards waiting on an unresolved conflict (the board snapshot's `held`): they show a warning mark. */
+  held?: readonly number[];
 }
 
 /** A label as a pill in its server colour (the same pill as a task's tag). */
@@ -80,6 +83,7 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
           <CardLines card={card} />
         </VStack>
       </Button>
+      {actions.held?.includes(id) ? <HeldMark id={id} /> : null}
     </HStack>
   );
   if (columns) return row;

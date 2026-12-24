@@ -256,6 +256,7 @@ export function Results({
                   canIndent={item.hasChildren !== undefined && !!targets.get(listUrl)?.has(uid)}
                   onInfo={info}
                   moving={item.moving}
+                  held={store.controllerFor(listUrl).isHeld(uid)}
                 />
               );
             })}

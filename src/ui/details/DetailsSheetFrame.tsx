@@ -12,6 +12,8 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { useState, type ReactNode } from 'react';
 
+import { useEditingActivity } from '../editingActivity';
+
 interface FrameProps {
   isPresented: boolean;
   /** Discard the draft and close. With unsaved changes it runs only after the user confirms. */
@@ -34,8 +36,20 @@ interface FrameProps {
   contentKey?: string;
   /** Anchors that sit next to the form, not in it (alerts). */
   footer?: ReactNode;
-  /** `${testIDPrefix}-cancel`, `-done`, and the discard dialog's `-discard` and `-keep`. */
+  /**
+   * `${testIDPrefix}-cancel` (or `-` and the lower-cased `cancelLabel`), `-done`, and the discard
+   * dialog's `-discard` and `-keep`.
+   */
   testIDPrefix: string;
+  /** The headline; "Details" by default. */
+  title?: string;
+  /** The leading button's word; "Cancel" by default (the conflict editor's "Later"). */
+  cancelLabel?: string;
+  /**
+   * While presented the sheet counts as an editor (`editingActivity`), so the conflict editor
+   * doesn't open over it. Off for the conflict editor itself.
+   */
+  editing?: boolean;
   /** The form's sections. */
   children: ReactNode;
 }
@@ -48,8 +62,11 @@ export interface HeaderTestIDs { cancel: string; done: string; discard: string; 
  * With unsaved changes (`dirty`), Cancel asks before discarding. Other sheets that should look
  * the same (the New Tag page) use it on its own.
  */
-export function SheetHeader({ title, onCancel, onDone, doneDisabled = false, cancelDisabled = false, dirty, testIDs }: {
+export function SheetHeader({
+  title, cancelLabel = 'Cancel', onCancel, onDone, doneDisabled = false, cancelDisabled = false, dirty, testIDs,
+}: {
   title: string;
+  cancelLabel?: string;
   /** Discard and close. With `dirty` it runs only after the user confirms. */
   onCancel(): void;
   onDone(): void;
@@ -65,8 +82,8 @@ export function SheetHeader({ title, onCancel, onDone, doneDisabled = false, can
       <ConfirmationDialog title="Discard changes?" titleVisibility="hidden"
         isPresented={confirming} onIsPresentedChange={setConfirming}>
         <ConfirmationDialog.Trigger>
-          <Button label="Cancel" testID={testIDs.cancel} onPress={cancel}
-            modifiers={[buttonStyle('borderless'), disabled(cancelDisabled), accessibilityLabel('Cancel')]} />
+          <Button label={cancelLabel} testID={testIDs.cancel} onPress={cancel}
+            modifiers={[buttonStyle('borderless'), disabled(cancelDisabled), accessibilityLabel(cancelLabel)]} />
         </ConfirmationDialog.Trigger>
         <ConfirmationDialog.Actions>
           <Button label="Discard Changes" role="destructive" testID={testIDs.discard}
@@ -92,8 +109,10 @@ export function SheetHeader({ title, onCancel, onDone, doneDisabled = false, can
  */
 export function DetailsSheetFrame({
   isPresented, onCancel, onDone, onDismiss, doneDisabled = false, cancelDisabled = false, dirty,
-  dismissDisabled = false, formDisabled = false, tint, contentKey, footer, testIDPrefix, children,
+  dismissDisabled = false, formDisabled = false, tint, contentKey, footer, testIDPrefix, title = 'Details', cancelLabel,
+  editing = true, children,
 }: FrameProps) {
+  useEditingActivity(editing && isPresented);
   return (
     <BottomSheet
       isPresented={isPresented}
@@ -104,9 +123,9 @@ export function DetailsSheetFrame({
         presentationDetents(['large']),
         interactiveDismissDisabled(dirty || dismissDisabled),
       ]}>
-        <SheetHeader title="Details" onCancel={onCancel} onDone={onDone} doneDisabled={doneDisabled}
+        <SheetHeader title={title} cancelLabel={cancelLabel} onCancel={onCancel} onDone={onDone} doneDisabled={doneDisabled}
           cancelDisabled={cancelDisabled} dirty={dirty} testIDs={{
-            cancel: `${testIDPrefix}-cancel`, done: `${testIDPrefix}-done`,
+            cancel: `${testIDPrefix}-${cancelLabel?.toLowerCase() ?? 'cancel'}`, done: `${testIDPrefix}-done`,
             discard: `${testIDPrefix}-discard`, keep: `${testIDPrefix}-keep`,
           }} />
         <Form modifiers={[disabled(formDisabled)]}>{children}</Form>

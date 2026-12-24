@@ -17,6 +17,7 @@ import { HomeEditor } from '../home/Editor';
 import { saveList } from '../home/operations';
 import type { HomeServices } from '../home/useHome';
 import { deleteTitle, destructivePrompt } from '../../ui/components/confirm';
+import { useEditingActivity } from '../../ui/editingActivity';
 import { TagCombobox } from '../../ui/details/TagCombobox';
 import { useTagColor } from '../../ui/TagColorContext';
 import { DueDatePicker } from './details/DueDatePicker';
@@ -77,6 +78,8 @@ export function ListPanel({
   if (found && found !== kept) setKept(found);
   const item = found ?? kept;
   const [presented, setPresented] = useState(true);
+  // An open panel holds a draft: the conflict editor waits for it.
+  useEditingActivity(presented);
   const success = useRef(false);
   const deleted = useRef(false);
   const working = useRef(false);

@@ -11,6 +11,7 @@ import {
 import { memo, useCallback, useRef, useState } from 'react';
 
 import { formatDue } from '../../ui/dateFormat';
+import { useEditingActivity } from '../../ui/editingActivity';
 import { useReturnKey, ZWSP } from '../../ui/returnKey';
 import { parseDatePhrase } from './parseDatePhrase';
 import type { NativeField, TitleEditing } from './useKeyboardHandoff';
@@ -69,6 +70,9 @@ export const EditableTitle = memo(function EditableTitle({
 }: EditableTitleProps) {
   const text = useNativeState(initialTitle === '' ? ZWSP : initialTitle);
   const [suggestion, setSuggestion] = useState<{ input: string; title: string; due: string }>();
+  // A focused title is being edited: the conflict editor doesn't open over it.
+  const [focused, setFocused] = useState(false);
+  useEditingActivity(focused);
   const chip = suggestion ? 'Set due: ' + formatDue(suggestion.due) : '';
   const submitted = useRef(false);
   const removed = useRef(false);
@@ -141,6 +145,7 @@ export const EditableTitle = memo(function EditableTitle({
         placeholder=" "
         onTextChange={onTextChange}
         onFocusChange={(focused) => {
+          setFocused(focused);
           if (registerField && (!handle.current || (focused && !field.current))) return;
           if (blocked?.()) {
             if (focused) field.current?.blur().catch(() => {});

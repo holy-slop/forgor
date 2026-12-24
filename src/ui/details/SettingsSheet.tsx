@@ -7,6 +7,7 @@ import { useState, type ComponentProps, type ReactNode } from 'react';
 import { PlatformColor } from 'react-native';
 
 import { Badge } from '../components/Badge';
+import { useEditingActivity } from '../editingActivity';
 import { DEFAULT_LIST_COLOR, fieldFill, rowChrome, secondaryText } from '../theme';
 import { SheetHeader } from './DetailsSheetFrame';
 
@@ -91,6 +92,8 @@ export function SettingsSheet({
   children?: ReactNode;
 }) {
   const ids = { ...DEFAULT_IDS, ...testIDs };
+  // Mounted only while its sheet shows: the conflict editor waits for it to close.
+  useEditingActivity(true);
   const field = useNativeState(name);
   const [draft, setDraft] = useState<SettingsDraft>({ name, color: color ?? '', icon: icon ?? '' });
   const update = (patch: Partial<SettingsDraft>) => {

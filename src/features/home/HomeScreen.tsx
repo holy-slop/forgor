@@ -27,7 +27,9 @@ import { useHome, type Editor, type HomeServices } from './useHome';
 
 export type { HomeServices } from './useHome';
 
-export function HomeScreen({ services, boards, boardController, onTagEdited, navigate, active, signOutLabel, onSignOut }: {
+export function HomeScreen({
+  services, boards, boardController, onTagEdited, navigate, active, signOutLabel, onSignOut, conflicts,
+}: {
   services: HomeServices;
   /** The board list's boards (`services.boards`), created here ones included. */
   boards: DeckBoard[];
@@ -39,6 +41,8 @@ export function HomeScreen({ services, boards, boardController, onTagEdited, nav
   active: boolean;
   signOutLabel: string;
   onSignOut: () => void;
+  /** The account's unresolved conflicts: while any exist the ••• menu opens the conflict editor. */
+  conflicts?: { count: number; open(): void };
 }) {
   const {
     home, rows, loaded, snapshot, calendars, busy, blocked, tagging, pendingUrl, error, setError, refresh, save, remove, move,
@@ -123,6 +127,12 @@ export function HomeScreen({ services, boards, boardController, onTagEdited, nav
               <Button label="New Smart List" testID="new-smart" modifiers={[accessibilityLabel('New Smart List')]}
                 onPress={() => setCreating(true)} />
               <Divider />
+              {conflicts?.count ? (
+                <Button label={`Resolve Conflicts (${conflicts.count})`} testID="home-resolve-conflicts"
+                  systemImage="exclamationmark.triangle"
+                  modifiers={[accessibilityLabel(`Resolve ${conflicts.count} conflict${conflicts.count === 1 ? '' : 's'}`)]}
+                  onPress={conflicts.open} />
+              ) : null}
               <Button label="Edit" testID="home-edit-start" onPress={() => setEditing(true)}
                 modifiers={[accessibilityLabel('Edit lists and boards')]} />
             </Menu>

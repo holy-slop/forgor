@@ -16,6 +16,7 @@ import {
 import { memo } from 'react';
 
 import type { VisibleRow } from '../../model';
+import { HeldMark } from '../../ui/components/HeldMark';
 import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
 import { openLinkNatively } from '../../platform/openLinkNatively';
@@ -50,6 +51,8 @@ interface TaskRowProps {
    * labelled "Moving" (decision 9). Its `actions` say it is still moving (`stillMoving`).
    */
   moving?: boolean;
+  /** The task waits on an unresolved conflict (`isHeld`): a warning symbol in the trailing area. */
+  held?: boolean;
 }
 
 /**
@@ -68,6 +71,7 @@ export const TaskRow = memo(function TaskRow({
   selected,
   onSelect,
   moving,
+  held,
 }: TaskRowProps) {
   const { task, uid, depth, hasChildren, isCollapsed } = row;
   const completed = task.completed;
@@ -172,6 +176,7 @@ export const TaskRow = memo(function TaskRow({
       {!moving && !onSelect && (isEditing || actions.readOnly) && onInfo ? (
         <InfoButton uid={uid} title={task.title} color={actions.accent} onPress={() => onInfo(uid)} />
       ) : null}
+      {held ? <HeldMark id={uid} /> : null}
       {onSelect ? null : (
         <DisclosureChevron
           uid={uid}

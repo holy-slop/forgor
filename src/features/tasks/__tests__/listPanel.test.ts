@@ -6,6 +6,7 @@ jest.mock('react', () => ({
   useState: (init: unknown) => [typeof init === 'function' ? init() : init, jest.fn()],
   useRef: (current: unknown) => ({ current }),
   useSyncExternalStore: (_: unknown, get: () => unknown) => get(),
+  useEffect: () => {},
 }));
 jest.mock('@expo/ui/swift-ui', () => ({
   Button: 'Button',

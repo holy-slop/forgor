@@ -30,6 +30,7 @@ jest.mock('../features/home/HomeScreen', () => ({ HomeScreen: 'Home' }));
 jest.mock('../features/smart/SmartScreen', () => ({ SmartScreen: 'Smart' }));
 jest.mock('../features/tasks/TaskListScreen', () => ({ TaskListScreen: 'TaskList' }));
 jest.mock('../features/deck/CardDetailsSheet', () => ({ CardDetailsSheet: 'CardSheet' }));
+jest.mock('../features/conflicts/ConflictSheet', () => ({ ConflictSheet: 'ConflictSheet' }));
 jest.mock('../features/deck/DeckBoardScreen', () => ({ DeckBoardScreen: 'Board' }));
 jest.mock('../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
 jest.mock('../ui/components/States', () => ({ LoadingState: 'Loading' }));
@@ -368,4 +369,25 @@ test("the demo's sync passes plan a tag edit made without a board listing again 
   expect(titles).toContain('Check');
   expect(titles).not.toContain('To review');
   expect(store.tagEdits.count).toBe(0);
+});
+
+test('the conflict editor sits over the stack: new conflicts open it, Later closes it, Home’s menu opens it again (F1)', async () => {
+  const home = await demo();
+  const { store } = home.services as HomeServices;
+  const sheet = () => one('ConflictSheet').props;
+  expect(sheet().center).toBe(store.conflicts);
+  expect(sheet().isPresented).toBe(false);
+  expect(one('Home').props.conflicts.count).toBe(0);
+  await act(async () => {
+    await store.conflicts.record({
+      id: 'x', owner: { kind: 'collections' }, kind: 'containerGone',
+      object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' }, options: [{ id: 'discard', label: 'Discard' }],
+    });
+  });
+  expect(sheet().isPresented).toBe(true);
+  expect(one('Home').props.conflicts.count).toBe(1);
+  await act(async () => sheet().onClose());
+  expect(sheet().isPresented).toBe(false);
+  await act(async () => one('Home').props.conflicts.open());
+  expect(sheet().isPresented).toBe(true);
 });

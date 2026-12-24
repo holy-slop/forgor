@@ -3,6 +3,7 @@ import { frame, padding, tint } from '@expo/ui/swift-ui/modifiers';
 import { type ReactElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { DeckBoardController, DeckCard, DeckStack } from '../../data/deck';
+import { useEditingActivity } from '../../ui/editingActivity';
 import { createRetirement, RETIRE_FALLBACK_MS } from '../../ui/fieldRetirement';
 import { rowChrome } from '../../ui/theme';
 import { EditableTitle } from '../tasks/EditableTitle';
@@ -58,6 +59,8 @@ export function useCardEntry(controller: DeckBoardController, options: {
   useEffect(() => () => deadlines.dispose(), [deadlines]);
   const [field, setField] = useState<EntryField>();
   const [retiring, setRetiring] = useState<EntryField>();
+  // A card title is being entered: the conflict editor doesn't open over it.
+  useEditingActivity(!!field);
   // The last field stays here after the entry ends: a late blur still finds it.
   const active = useRef<EntryField | undefined>(undefined);
   const retiringRef = useRef<EntryField | undefined>(undefined);
