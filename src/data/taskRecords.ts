@@ -1,5 +1,5 @@
 import { parseTodo, type Task } from '../model';
-import type { KeptTitle } from './taskListController';
+import type { KeptTitle } from './taskListTypes';
 
 /**
  * The persisted state of one task of a list (spec "Persistence (SyncStore)", key

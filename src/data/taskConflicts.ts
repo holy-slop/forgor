@@ -10,7 +10,7 @@ import {
   type Resolution,
 } from './sync/conflicts';
 import { structuralConflicts } from './structure';
-import type { ServerEntry } from './taskListController';
+import type { ServerEntry } from './taskListTypes';
 
 /**
  * Merging a task list's writes with the server's changes (spec "Tasks: state-based merge"): the
