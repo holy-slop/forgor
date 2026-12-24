@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { PendingTagEdits } from '../../../data/deck';
+import { BoardListController, PendingTagEdits, type DeckApi } from '../../../data/deck';
+import { MemorySyncStore } from '../../../data/sync/store';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { useHome, type HomeServices } from '../useHome';
 
@@ -63,7 +64,8 @@ function setup() {
     tagEdits: new PendingTagEdits(),
   };
   const deck = { listBoards: async () => [] };
-  const services = { store, deck, meta: new LocalMeta(new MemoryKeyValueStore()) } as unknown as HomeServices;
+  const boards = new BoardListController({ api: deck as unknown as DeckApi });
+  const services = { store, deck, meta: new LocalMeta(new MemoryKeyValueStore()), boards } as unknown as HomeServices;
   return { services, writes, gates };
 }
 
@@ -194,6 +196,25 @@ it('list and board settings write only what changed against what the sheet opene
     expect(updateBoard).not.toHaveBeenCalled();
     await act(async () => { await box.view.save({ kind: 'Board', item: board }, { ...opened, name: 'Launch', listUrls: [], initial: opened }); });
     expect(updateBoard.mock.calls).toEqual([[4, { title: 'Launch' }]]);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+// D5: the boards created on this device couldn't be read: a new board is refused with the reason.
+it('New Board says why when the boards created here could not be read', async () => {
+  const { services } = setup();
+  const records = new MemorySyncStore();
+  await records.batch([{ key: 'boardcreates', value: { nonsense: true } }]);
+  const boards = new BoardListController({ api: services.deck, records });
+  await boards.hydrate();
+  const { box, root } = await mount({ ...services, boards });
+  try {
+    let saved: boolean | undefined;
+    await act(async () => { saved = await box.view.save({ kind: 'Board' }, { name: 'Trip', color: '#34C759', icon: '', listUrls: [] }); });
+    expect(saved).toBe(false);
+    expect(box.view.error).toBe("Boards created on this device couldn't be read.");
+    expect(boards.getSnapshot().boards).toEqual([]);
   } finally {
     await act(async () => { root.unmount(); });
   }

@@ -6,6 +6,7 @@
 import { act, useSyncExternalStore } from 'react';
 import { createRoot } from 'test-renderer';
 import { AccountStore } from '../../../data/accountStore';
+import { BoardListController } from '../../../data/deck';
 import { createDemoDeckStore, createDemoStore, DEMO_LISTS, MemoryListCollections } from '../../../data/demo';
 import { HttpError } from '../../../data/errors';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
@@ -87,7 +88,8 @@ async function setup() {
     else hidden.add(url);
     await store.refresh();
   });
-  const services = { store, deck: createDemoDeckStore(), meta };
+  const deck = createDemoDeckStore();
+  const services = { store, deck, meta, boards: new BoardListController({ api: deck }) };
   const screen = (route: string) =>
     act(async () =>
       view.render(<SmartScreen services={services} route={route} active close={jest.fn()} card={async () => {}} />),

@@ -4,7 +4,7 @@ import { conflictId, ownerKey, type Conflict, type ConflictCenter, type Conflict
 import type { SyncStore } from '../sync/store';
 import { WriteBehind, type Timers } from '../sync/writeBehind';
 import type { DeckBoardController } from './boardController';
-import { boardKey, opPrefix, type StoredOp } from './boardRecords';
+import { boardKey, opPrefix, type RecordBatch, type StoredOp } from './boardRecords';
 import { RIGHTS_LOST } from './conflicts';
 import { normalizeColor } from './dates';
 import { runOp, sentStamp } from './executor';
@@ -24,8 +24,13 @@ import type { DeckApi, DeckBoard } from './types';
  *   (`DeckBoardController.boardCreated`). The create is stamped (`sent`) and stored before its POST,
  *   so one whose answer was lost is adopted by title and colour rather than posted twice (decision 8,
  *   executor.ts). Then the board's records, conflicts and controller move to the server id (the
- *   host's `created`) and `current(temp)` leads there, so its routes follow. `boardcreates` stores
- *   the queued creates and the moves not done yet (a restart finishes them).
+ *   host's `created`) and `current(temp)` leads there, so its routes follow (`controllerId` leads
+ *   there as soon as the controller moves). `boardcreates` stores the queued creates and the moves
+ *   not done yet: a move is forgotten in the same batch that moves the board's records, and a
+ *   restart finishes the rest (the host treats one whose records already moved as done).
+ * - A create is stamped only over a live listing (its `known` boards are never adopted).
+ * - A board deleted or archived here before its create ran is dropped with its queue (`cancel`).
+ *   Discard drops the create in the same batch as the board's records.
  * - A create the server refuses waits on a readOnly conflict (owner `{ kind: 'boards' }`): Try
  *   Again, or Discard with the board's texts to Copy. Without a conflict center it is dropped and
  *   reported (`onFailure`).
@@ -34,6 +39,8 @@ import type { DeckApi, DeckBoard } from './types';
  *   cache (`board/<id>`): one stack request per changed board, so every board works offline, in tag
  *   views and tag edits too. Each listed board is also handed to the host (`listed`) to check its
  *   rights (#48).
+ * - `boardcreates` that can't be read: nothing is sent, a new board is refused (`create` throws
+ *   `BoardsUnreadable`), and the account's status line says why (`storageError`).
  */
 
 export interface BoardListSnapshot {
@@ -51,11 +58,16 @@ export interface BoardListSnapshot {
 export interface BoardListHost {
   /**
    * The board made here as `temp` is `id` on the server: its controller, records and conflicts move
-   * there before its queue is sent. Rejects when they couldn't be moved (tried again later).
+   * there before its queue is sent, and `done` (the board list without the move) is stored in the
+   * same batch. Already moved (a restart came after that batch), only `done` is stored. Rejects when
+   * nothing could be moved (tried again later).
    */
-  created(temp: number, id: number, board: DeckBoard): Promise<void>;
-  /** The board's create was discarded: its controller, records and conflicts go. */
-  discarded(temp: number): Promise<void>;
+  created(temp: number, id: number, board: DeckBoard, done: RecordBatch): Promise<void>;
+  /**
+   * The board's create was discarded: its controller, records and conflicts go, in the same batch
+   * as `done` (the board list without the create). Rejects when they couldn't (nothing changed).
+   */
+  discarded(temp: number, done: RecordBatch): Promise<void>;
   /** A board as listed: its queued changes may need rights it no longer gives (#48). */
   listed?(board: DeckBoard): void;
   /** The board's controller, if one was made (a full sync refreshes it instead of writing its cache). */
@@ -98,6 +110,14 @@ const OWNER: ConflictOwner = { kind: 'boards' };
 const UNREADABLE = "Boards created on this device couldn't be read.";
 const PERSIST_FAILED = "Changes couldn't be saved on this device.";
 
+/** A new board while the boards created on this device can't be read (they'd be overwritten). */
+export class BoardsUnreadable extends Error {
+  constructor() {
+    super(UNREADABLE);
+    this.name = 'BoardsUnreadable';
+  }
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const str = (v: unknown): v is string => typeof v === 'string';
@@ -127,6 +147,16 @@ export class BoardListController {
   private moves: Move[] = [];
   /** Temporary id -> server id, once the board's records and controller moved there. */
   private readonly moved = new Map<number, number>();
+  /** Temporary id -> server id while the board's controller moves there (`controllerId`). */
+  private readonly handing = new Map<number, number>();
+  /** A live listing came in this session: creates are stamped over it (their `known` boards). */
+  private live = false;
+  /** Moves and discards in progress: what is marked meanwhile is written after them. */
+  private holding = 0;
+  /** Creates being discarded: never sent. */
+  private readonly dropping = new Set<number>();
+  /** The create whose POST is out (it can't be cancelled meanwhile). */
+  private sending: number | undefined;
   private snapshot: BoardListSnapshot = { boards: [], loaded: false, pending: 0 };
   private readonly listeners = new Set<() => void>();
   private readonly writes: WriteBehind | undefined;
@@ -187,9 +217,33 @@ export class BoardListController {
     return this.snapshot.pending;
   }
 
+  /** For the account's status line: the device store's trouble. */
+  storageError(): string | undefined {
+    return this.snapshot.storage;
+  }
+
   /** Where a board route leads: the server id of a board created here once it moved there. */
   current(id: number): number {
     return this.moved.get(id) ?? id;
+  }
+
+  /**
+   * Where a board's controller is: as `current`, and already while it moves to its server id (the
+   * account's runtime and the demo look controllers up by it, so nothing makes a second one).
+   */
+  controllerId(id: number): number {
+    return this.handing.get(id) ?? this.current(id);
+  }
+
+  /** The board made here as `temp` is found under `id` from now on (its controller moves there). */
+  follow(temp: number, id: number): void {
+    this.handing.set(temp, id);
+  }
+
+  /** Whether the board list has the temporary id (a create, or a move done or not). Unreadable creates: it may. */
+  knows(temp: number): boolean {
+    return this.blocked || this.moved.has(temp) || this.handing.has(temp) ||
+      this.creates.some((op) => op.tempId === temp) || this.moves.some((m) => m.temp === temp);
   }
 
   /** The board as known here (listed, or created here), by its id or temporary id. */
@@ -221,8 +275,21 @@ export class BoardListController {
 
   private mark(token: string) {
     if (!this.writes) return;
-    if (!this.hydrated) this.early.add(token);
+    if (!this.hydrated || this.holding) this.early.add(token);
     else this.writes.mark(token);
+  }
+
+  /** A move or discard ended: what was marked meanwhile is written now. */
+  private release() {
+    if (--this.holding || !this.hydrated) return;
+    for (const token of this.early) this.writes?.mark(token);
+    this.early.clear();
+  }
+
+  /** The `boardcreates` row with these creates and moves, for a batch of the host's. */
+  private createsRow(ops: CreateOp[], moves: Move[]): RecordBatch {
+    if (!this.writes || this.blocked) return { puts: [], deletes: [] };
+    return { puts: [{ key: CREATES, value: { ops, moves } satisfies StoredCreates }], deletes: [] };
   }
 
   private build(tokens: readonly string[]) {
@@ -279,6 +346,11 @@ export class BoardListController {
     this.early.clear();
     this.publish();
     // Moves a restart cut short need no network: finish them.
+    this.resume();
+  }
+
+  /** Finishes the moves a restart (or a failure) left (e.g. once the account's conflicts were read). */
+  resume(): void {
     if (this.moves.length) this.kick();
   }
 
@@ -309,15 +381,23 @@ export class BoardListController {
    */
   async refresh(options: { full?: boolean } = {}): Promise<BoardListing> {
     await this.hydrate();
+    const listing = await this.list();
+    if (this.disposed) return listing;
+    if (this.creates.length || this.moves.length) this.kick();
+    if (options.full) await this.cache(listing.boards);
+    return listing;
+  }
+
+  /** Lists the boards and stores the listing (rejects when they can't be read). */
+  private async list(): Promise<BoardListing> {
     const listing = await liveListing(() => runInSession(this.options.api.session, () => this.options.api.listBoards()));
     if (this.disposed) return listing;
     this.listed = [...listing.boards];
+    this.live = true;
     this.snapshot = { ...this.snapshot, loaded: true };
     this.mark(BOARDS);
     this.publish();
     for (const board of listing.boards) this.host?.listed?.(board);
-    if (this.creates.length || this.moves.length) this.kick();
-    if (options.full) await this.cache(listing.boards);
     return listing;
   }
 
@@ -357,8 +437,12 @@ export class BoardListController {
 
   // -- creates -----------------------------------------------------------------------------------
 
-  /** Queues a new board; it shows at once. Returns its temporary id (its routes follow it: `current`). */
+  /**
+   * Queues a new board; it shows at once. Returns its temporary id (its routes follow it: `current`).
+   * Throws `BoardsUnreadable` while the boards created here can't be read.
+   */
   create(input: { title: string; color: string }): number {
+    if (this.blocked) throw new BoardsUnreadable();
     const tempId = this.nextTemp--;
     const op: CreateOp = {
       kind: 'createBoard', tempId, title: input.title, color: normalizeColor(input.color),
@@ -390,9 +474,9 @@ export class BoardListController {
     this.stopped = true;
   }
 
-  /** The first create that may be sent: not held, not refused. */
+  /** The first create that may be sent: not held, not refused, not being dropped. */
   private next(): CreateOp | undefined {
-    return this.creates.find((op) => !op.hold && op.refused === undefined);
+    return this.creates.find((op) => !op.hold && op.refused === undefined && !this.dropping.has(op.tempId));
   }
 
   private replace(op: CreateOp) {
@@ -409,10 +493,25 @@ export class BoardListController {
         if (!(await this.stored()) || !(await this.move(move))) return this.stop();
         continue;
       }
-      const op = this.next();
-      if (!op) return;
+      if (!this.next()) return;
       if (!(await this.stored())) return this.stop();
+      const op = this.next(); // again: it may have been dropped meanwhile
+      if (!op) continue;
+      if (await this.removedHere(op.tempId)) {
+        await this.drop(op.tempId);
+        continue;
+      }
       if (!op.sent) {
+        // Only a live listing tells which boards exist already: they are never adopted.
+        if (!this.live) {
+          try {
+            await this.list();
+          } catch (err) {
+            this.log(`create waits for a listing: ${errorCategory(err)}`);
+            return this.stop();
+          }
+          continue;
+        }
         // Stamped and stored before its POST (decision 8): a lost answer is adopted later.
         const known = this.listed.map((b) => b.id);
         this.replace({ ...op, sent: sentStamp(op, { board: newBoard(op.tempId, op.title, op.color), stacks: [] }, this.now(), (id) => id, known) });
@@ -425,6 +524,7 @@ export class BoardListController {
   /** Runs the create (executor.ts). False: the worker stops (offline, or not stored). */
   private async send(op: CreateOp): Promise<boolean> {
     let id: number | undefined;
+    this.sending = op.tempId;
     try {
       await runOp(this.options.api, op, {
         resolveId: (x) => x,
@@ -435,6 +535,8 @@ export class BoardListController {
       });
     } catch (err) {
       return this.failed(op, err);
+    } finally {
+      this.sending = undefined;
     }
     if (this.disposed || id === undefined) return false;
     this.creates = this.creates.filter((o) => o.opId !== op.opId);
@@ -466,7 +568,7 @@ export class BoardListController {
     const center = this.options.conflicts;
     if (!center) {
       this.options.onFailure?.(message);
-      await this.discard(op.tempId);
+      await this.drop(op.tempId);
       return true;
     }
     const id = conflictId(OWNER, `board:${op.tempId}`, 'readOnly');
@@ -491,23 +593,53 @@ export class BoardListController {
     return [...new Set([op.title, ...opTexts(rows.flatMap((r) => (r.value?.op ? [r.value.op] : [])))])];
   }
 
-  /** The create ran: the board's records and controller move to its id, then its routes lead there. */
+  /**
+   * The create ran: the board's records and controller move to its id, then its routes lead there.
+   * The move is forgotten in the same batch (the host stores `done` with the board's records).
+   */
   private async move(move: Move): Promise<boolean> {
     const board = this.listed.find((b) => b.id === move.id) ?? newBoard(move.id, move.title, move.color);
+    this.holding++;
     try {
-      await this.host?.created(move.temp, move.id, board);
+      if (!(await this.stored())) return false;
+      await this.host?.created(move.temp, move.id, board, this.createsRow(this.creates, this.moves.filter((m) => m !== move)));
     } catch (err) {
+      this.handing.delete(move.temp);
       this.log(`moving a created board failed: ${errorCategory(err)}`);
       return false;
+    } finally {
+      this.release();
     }
     if (this.disposed) return false;
     this.moves = this.moves.filter((m) => m !== move);
     this.moved.set(move.temp, move.id);
+    this.handing.delete(move.temp);
     if (!this.listed.some((b) => b.id === move.id)) this.listed = [...this.listed, board];
     this.mark(BOARDS);
     this.mark(CREATES);
     this.publish();
     return true;
+  }
+
+  /**
+   * Moves a board's controller to the server id its create got (`DeckBoardController.boardCreated`,
+   * with `done` in its batch). It is found under the new id at once (`controllerId` too), so nothing
+   * makes a second one meanwhile; on failure it goes back. For the account's runtime and the demo.
+   */
+  async moveController(
+    controllers: Map<number, DeckBoardController>, controller: DeckBoardController, temp: number, id: number, done?: RecordBatch,
+  ): Promise<void> {
+    this.follow(temp, id);
+    controllers.delete(temp);
+    controllers.set(id, controller);
+    try {
+      await controller.boardCreated(id, done);
+    } catch (err) {
+      this.handing.delete(temp);
+      controllers.delete(id);
+      controllers.set(temp, controller);
+      throw err;
+    }
   }
 
   /** The `ConflictCenter`'s resolution of a refused create: Try Again or Discard. */
@@ -527,40 +659,57 @@ export class BoardListController {
     }
   }
 
-  /** The create goes, and with it the board and every change queued on it. */
+  /**
+   * The create goes, and with it the board and every change queued on it: in one batch (the host
+   * stores the board list without the create with the board's records). Rejects when that batch
+   * couldn't be stored: nothing changed.
+   */
   private async discard(temp: number): Promise<void> {
-    this.creates = this.creates.filter((o) => o.tempId !== temp);
-    this.mark(CREATES);
-    this.publish();
+    this.dropping.add(temp);
+    this.holding++;
     try {
-      await this.host?.discarded(temp);
+      await this.stored();
+      const done = this.createsRow(this.creates.filter((o) => o.tempId !== temp), this.moves);
+      if (this.host) await this.host.discarded(temp, done);
+      else if (done.puts.length) await this.options.records?.batch(done.puts, done.deletes);
+      this.creates = this.creates.filter((o) => o.tempId !== temp);
+      this.mark(CREATES);
+    } finally {
+      this.dropping.delete(temp);
+      this.release();
+      this.publish();
+    }
+  }
+
+  /** Discards the create outside a resolution: its conflict (if refused) goes too. Never rejects. */
+  private async drop(temp: number): Promise<void> {
+    const op = this.creates.find((o) => o.tempId === temp);
+    try {
+      await this.discard(temp);
+      if (op?.hold) await this.options.conflicts?.drop(op.hold.conflict);
     } catch (err) {
       this.log(`discarding a board failed: ${errorCategory(err)}`);
     }
+  }
+
+  /** The board, not created yet, was deleted or archived here: its create and its queue go (not sent). */
+  cancel(temp: number): void {
+    if (this.sending === temp || this.dropping.has(temp) || !this.creates.some((o) => o.tempId === temp)) return;
+    this.log('dropped a board deleted before its create ran');
+    void this.drop(temp);
+  }
+
+  /** The board's queue ends in its removal (deleted or archived before its create ran). */
+  private async removedHere(temp: number): Promise<boolean> {
+    const shown = this.host?.controller?.(temp);
+    if (shown) return !!shown.getSnapshot().removed;
+    const rows = await this.options.records?.scan<StoredOp>(opPrefix(temp), { onCorrupt: () => undefined }).catch(() => []) ?? [];
+    return rows.some((r) => (r.value?.op.kind === 'deleteBoard' || r.value?.op.kind === 'archiveBoard') && r.value.op.refused === undefined);
   }
 
   dispose(): void {
     this.disposed = true;
     this.writes?.dispose();
     this.unregister?.();
-  }
-}
-
-/**
- * Moves a board's controller to the server id its create got (`DeckBoardController.boardCreated`).
- * It is found under the new id at once, so nothing makes a second one meanwhile; on failure it goes
- * back. Shared by the account's runtime and the demo.
- */
-export async function moveController(
-  controllers: Map<number, DeckBoardController>, controller: DeckBoardController, temp: number, id: number,
-): Promise<void> {
-  controllers.delete(temp);
-  controllers.set(id, controller);
-  try {
-    await controller.boardCreated(id);
-  } catch (err) {
-    controllers.delete(id);
-    controllers.set(temp, controller);
-    throw err;
   }
 }

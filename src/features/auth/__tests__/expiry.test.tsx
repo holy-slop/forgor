@@ -21,6 +21,7 @@ jest.mock('../../deck/DeckBoardScreen', () => ({}));
 jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
 jest.mock('../../../ui/components/States', () => ({ LoadingState: 'Loading' }));
 let mockKept = 0;
+const mockBoards = { boards: [] };
 jest.mock('../../../data/accountRuntime', () => ({
   expiryMessage: (pending: number, kept: number) => (kept ? `${pending} (${kept} kept)` : String(pending)),
   AccountRuntime: class {
@@ -37,6 +38,8 @@ jest.mock('../../../data/accountRuntime', () => ({
     pendingCount = () => 2;
     keptCount = () => mockKept;
     presentBoards = () => () => {};
+    // The board list Root shows (none here).
+    boards = { subscribe: () => () => {}, getSnapshot: () => mockBoards, current: (id: number) => id, controllerId: (id: number) => id };
     dispose = jest.fn();
   },
 }));

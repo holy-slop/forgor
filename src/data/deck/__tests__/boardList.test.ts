@@ -4,7 +4,7 @@ import { LocalMeta, MemoryKeyValueStore } from '../../local';
 import { conflictId } from '../../sync/conflicts';
 import { MemorySyncStore } from '../../sync/store';
 import { DeckBoardController } from '../boardController';
-import { BoardListController, moveController } from '../boardList';
+import { BoardListController } from '../boardList';
 import { boardKey, commentsKey, idsKey, opKey, opPrefix } from '../boardRecords';
 import { MemoryDeckServer } from '../memoryServer';
 import { MemoryDeckStore } from '../memoryStore';
@@ -32,7 +32,9 @@ interface Fault {
 }
 
 /** The account's runtime over a memory Deck server, through its real HTTP client. */
-function world(records = new MemorySyncStore(), server = new MemoryDeckServer({ user: { uid: 'user', displayName: 'User' }, now: () => NOW })) {
+function world(
+  records = new MemorySyncStore(), server = new MemoryDeckServer({ user: { uid: 'user', displayName: 'User' }, now: () => NOW }), log?: (message: string) => void,
+) {
   const net = { offline: false, calls: [] as string[], faults: [] as Fault[], seen: undefined as ((call: string) => void) | undefined };
   const request = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -57,7 +59,7 @@ function world(records = new MemorySyncStore(), server = new MemoryDeckServer({ 
     }
   };
   const local = new MemoryKeyValueStore();
-  const runtime = new AccountRuntime(account, { local, meta: new LocalMeta(local), records }, jest.fn(), request);
+  const runtime = new AccountRuntime(account, { local, meta: new LocalMeta(local), records, log }, jest.fn(), request);
   const posts = () => net.calls.filter((c) => c.startsWith('POST'));
   return { runtime, server, net, records, posts, cloud: new MemoryDeckStore(server) };
 }
@@ -356,9 +358,9 @@ test('without records (the demo) a board created here keeps its queue in memory 
   const boards = new BoardListController({ api });
   const controllers = new Map<number, DeckBoardController>();
   boards.attach({
-    created: async (temp, id) => {
+    created: async (temp, id, _board, done) => {
       const controller = controllers.get(temp);
-      if (controller) await moveController(controllers, controller, temp, id);
+      if (controller) await boards.moveController(controllers, controller, temp, id, done);
     },
     discarded: async () => {},
   });
@@ -383,4 +385,279 @@ test('without records (the demo) a board created here keeps its queue in memory 
   expect(controllers.get(id)).toBe(board);
   expect(spy).toHaveBeenCalledWith(id, 'To do', expect.any(Number));
   expect(board.getSnapshot().pending).toBe(0);
+});
+
+/** Every batch the store is given (keys, and the `boardcreates` row it writes), from now on. */
+function batchesOf(records: MemorySyncStore) {
+  const seen: { puts: { key: string; value: unknown }[]; deletes: string[] }[] = [];
+  const batch = records.batch.bind(records);
+  const spy = jest.spyOn(records, 'batch').mockImplementation(async (puts, deletes) => {
+    seen.push({ puts: [...puts], deletes: [...(deletes ?? [])] });
+    return batch(puts, deletes);
+  });
+  return { seen, spy, batch };
+}
+
+describe('moving a created board to its id is atomic and idempotent', () => {
+  test('the move is forgotten in the same batch that moves the board\'s records', async () => {
+    const { runtime, net, records } = world();
+    await runtime.hydrate();
+    net.offline = true;
+    const temp = runtime.boards.create({ title: 'Trip', color: '34C759' });
+    const board = runtime.boardController(temp);
+    board.createStack('To do');
+    await Promise.all([board.flush(), runtime.boards.flush()]);
+    await Promise.all([board.persisted(), runtime.boards.persisted()]);
+    net.offline = false;
+    const { seen } = batchesOf(records);
+    await runtime.boards.flush();
+    const id = runtime.boards.current(temp);
+    expect(id).toBeGreaterThan(0);
+    const move = seen.find((b) => b.deletes.some((k) => k.startsWith(opPrefix(temp))));
+    expect(move?.puts.map((p) => p.key)).toEqual(expect.arrayContaining([opKey(id, 1), 'boardcreates']));
+    expect(move?.puts.find((p) => p.key === 'boardcreates')?.value).toEqual({ ops: [], moves: [] });
+  });
+
+  test('a restart after the records moved but before the move was forgotten finishes it: one controller, the queue goes out', async () => {
+    const server = new MemoryDeckServer({ user: { uid: 'user', displayName: 'User' }, now: () => NOW });
+    const id = server.addBoard({ title: 'Trip', color: '34C759' });
+    const records = new MemorySyncStore();
+    const temp = -5000;
+    await records.batch([
+      { key: 'boardcreates', value: { ops: [], moves: [{ temp, id, title: 'Trip', color: '34C759' }] } },
+      { key: opKey(id, 1), value: { op: { kind: 'createStack', tempId: -7, title: 'a', order: 0, opId: 'x', attempts: 0 }, what: 'add the column "a"' } },
+    ]);
+    const { runtime, cloud } = world(records, server);
+    await runtime.hydrate();
+    await runtime.boards.flush();
+    await settle();
+    const board = runtime.boardController(id);
+    expect(runtime.boardController(temp)).toBe(board);
+    expect([...runtime.controllers.keys()]).toEqual([id]);
+    await board.flush();
+    board.createStack('b');
+    await board.flush();
+    expect((await cloud.listStacks(id)).map((s) => s.title)).toEqual(['a', 'b']);
+    expect(board.getSnapshot().pending).toBe(0);
+    await runtime.boards.persisted();
+    expect(await records.get('boardcreates')).toEqual({ ops: [], moves: [] });
+  });
+
+  test('a restart before the records moved moves them then', async () => {
+    const server = new MemoryDeckServer({ user: { uid: 'user', displayName: 'User' }, now: () => NOW });
+    const id = server.addBoard({ title: 'Trip', color: '34C759' });
+    const records = new MemorySyncStore();
+    const temp = -5000;
+    await records.batch([
+      { key: 'boardcreates', value: { ops: [], moves: [{ temp, id, title: 'Trip', color: '34C759' }] } },
+      { key: opKey(temp, 1), value: { op: { kind: 'createStack', tempId: -7, title: 'a', order: 0, opId: 'x', attempts: 0 }, what: 'add the column "a"' } },
+    ]);
+    const { runtime, cloud } = world(records, server);
+    await runtime.hydrate();
+    await runtime.boards.flush();
+    const board = runtime.boardController(id);
+    expect(runtime.boardController(temp)).toBe(board);
+    await board.flush();
+    expect((await cloud.listStacks(id)).map((s) => s.title)).toEqual(['a']);
+    expect(await records.scan(opPrefix(temp))).toEqual([]);
+  });
+
+  test('the moved conflicts can be resolved the moment they show under the server id', async () => {
+    const records = new MemorySyncStore();
+    const temp = -5000;
+    const owner = { kind: 'board' as const, id: temp };
+    const held = conflictId(owner, `board:${temp}`, 'readOnly');
+    await records.batch([
+      { key: 'boardcreates', value: { ops: [{ kind: 'createBoard', tempId: temp, title: 'Trip', color: '34C759', opId: 'c', attempts: 0 }], moves: [] } },
+      { key: opKey(temp, 1), value: { op: { kind: 'createStack', tempId: -7, title: 'a', order: 0, opId: 'x', attempts: 0, hold: { conflict: held, board: true } }, what: 'add the column "a"' } },
+      {
+        key: `conflict/${held}`,
+        value: {
+          id: held, owner, kind: 'readOnly', object: { type: 'board', key: String(temp), title: 'Trip', where: 'Boards' },
+          options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }], detectedAt: NOW.toISOString(),
+        },
+      },
+    ]);
+    const { runtime } = world(records);
+    await runtime.hydrate();
+    const failures: unknown[] = [];
+    let tried = false;
+    runtime.store.conflicts.subscribe(() => {
+      const moved = conflictsOf(runtime).find((c) => c.owner.kind === 'board' && c.owner.id > 0);
+      if (!moved || tried) return;
+      tried = true;
+      runtime.store.conflicts.resolve(moved.id, { kind: 'option', option: 'discard' }).catch((err) => failures.push(err));
+    });
+    await runtime.boards.flush();
+    await settle();
+    expect(tried).toBe(true);
+    expect(failures).toEqual([]);
+    expect(conflictsOf(runtime)).toEqual([]);
+    expect(runtime.boardController(temp).getSnapshot().pending).toBe(0);
+  });
+
+  test('waits while the conflicts couldn\'t be read: nothing moves, the board stays pending', async () => {
+    const records = new MemorySyncStore();
+    const scan = records.scan.bind(records);
+    jest.spyOn(records, 'scan').mockImplementation((prefix, options) =>
+      prefix.startsWith('conflict/') ? Promise.reject(new Error('disk')) : scan(prefix, options));
+    const { runtime, net } = world(records);
+    await runtime.hydrate();
+    expect(runtime.store.conflictsLoaded()).toBe(false);
+    net.offline = true;
+    const temp = runtime.boards.create({ title: 'Trip', color: '34C759' });
+    const board = runtime.boardController(temp);
+    board.createStack('To do');
+    await Promise.all([board.flush(), runtime.boards.flush()]);
+    await board.persisted();
+    net.offline = false;
+    await runtime.boards.flush();
+    expect(runtime.boards.current(temp)).toBe(temp);
+    expect(board.boardId).toBe(temp);
+    expect(await records.scan(opPrefix(temp))).toHaveLength(1);
+    expect(runtime.boards.getSnapshot().boards).toEqual([expect.objectContaining({ id: temp })]);
+  });
+
+  test('the board\'s view preferences follow it to its id', async () => {
+    const { runtime, net } = world();
+    await runtime.hydrate();
+    net.offline = true;
+    const temp = runtime.boards.create({ title: 'Trip', color: '34C759' });
+    await runtime.meta.setBoardPrefs(temp, { view: 'columns' });
+    net.offline = false;
+    await runtime.boards.flush();
+    const id = runtime.boards.current(temp);
+    expect(id).toBeGreaterThan(0);
+    expect(await runtime.meta.getBoardPrefs(id)).toEqual({ view: 'columns' });
+    expect(await runtime.meta.getBoardPrefs(temp)).toBeNull();
+  });
+});
+
+describe('a board created here and dropped again', () => {
+  test('Discard is one batch with the create\'s removal; a failed batch keeps the board, its changes and its conflict', async () => {
+    const { runtime, net, records } = world();
+    await runtime.hydrate();
+    net.faults.push({ method: 'POST', path: /^\/boards$/, fail: 403 });
+    const temp = runtime.boards.create({ title: 'Trip', color: '34C759' });
+    const board = runtime.boardController(temp);
+    board.createStack('Ideas');
+    await runtime.boards.flush();
+    await Promise.all([board.persisted(), runtime.boards.persisted()]);
+    const [conflict] = conflictsOf(runtime);
+    const { seen, spy, batch } = batchesOf(records);
+    spy.mockImplementationOnce(() => Promise.reject(new Error('disk full')));
+    await expect(runtime.store.conflicts.resolve(conflict.id, { kind: 'option', option: 'discard' })).rejects.toThrow();
+    expect(runtime.boards.getSnapshot()).toMatchObject({ pending: 1, boards: [expect.objectContaining({ id: temp })] });
+    expect(await records.scan(opPrefix(temp))).toHaveLength(1);
+    expect(conflictsOf(runtime)).toHaveLength(1);
+    expect((await records.get<{ ops: unknown[] }>('boardcreates'))?.ops).toHaveLength(1);
+
+    spy.mockImplementation(async (puts, deletes) => {
+      seen.push({ puts: [...puts], deletes: [...(deletes ?? [])] });
+      return batch(puts, deletes);
+    });
+    await runtime.store.conflicts.resolve(conflict.id, { kind: 'option', option: 'discard' });
+    const clear = seen.find((b) => b.deletes.some((k) => k.startsWith(opPrefix(temp))));
+    expect(clear?.puts).toContainEqual({ key: 'boardcreates', value: { ops: [], moves: [] } });
+    expect(runtime.boards.getSnapshot()).toMatchObject({ pending: 0, boards: [] });
+    expect(await records.scan(opPrefix(temp))).toEqual([]);
+  });
+
+  test('a start clears the records of a board no create knows (a discard an older build cut short) and logs it', async () => {
+    const records = new MemorySyncStore();
+    const temp = -5000;
+    await records.batch([
+      { key: 'boardcreates', value: { ops: [], moves: [] } },
+      { key: opKey(temp, 1), value: { op: { kind: 'createStack', tempId: -7, title: 'a', order: 0, opId: 'x', attempts: 0 }, what: 'add the column "a"' } },
+      { key: idsKey(temp), value: { ids: [] } },
+    ]);
+    const log = jest.fn();
+    const { runtime } = world(records, undefined, log);
+    await runtime.hydrate();
+    expect(await records.scan(opPrefix(temp))).toEqual([]);
+    expect(await records.get(idsKey(temp))).toBeUndefined();
+    expect([...runtime.controllers.keys()]).toEqual([]);
+    expect(runtime.pendingCount()).toBe(0);
+    expect(log).toHaveBeenCalledWith('boards: cleared the records of a board no create knows');
+  });
+
+  test.each(['deleteBoard', 'archiveBoard'] as const)('%s on a board not created yet cancels its create and its queue', async (removal) => {
+    const { runtime, net, records, posts } = world();
+    await runtime.hydrate();
+    net.offline = true;
+    const temp = runtime.boards.create({ title: 'Trip', color: '34C759' });
+    const board = runtime.boardController(temp);
+    board.createStack('To do');
+    board[removal]();
+    await settle();
+    expect(runtime.boards.getSnapshot()).toMatchObject({ pending: 0, boards: [] });
+    expect(runtime.pendingCount()).toBe(0);
+    net.offline = false;
+    await runtime.boards.flush();
+    await runtime.boards.persisted();
+    expect(posts()).toEqual([]);
+    expect(await records.scan(opPrefix(temp))).toEqual([]);
+    expect(await records.get('boardcreates')).toEqual({ ops: [], moves: [] });
+  });
+});
+
+describe('the board list\'s own troubles', () => {
+  test('unreadable creates: a new board is refused with the reason, and the account\'s status line shows it', async () => {
+    const records = new MemorySyncStore();
+    await records.batch([{ key: 'boardcreates', value: { nonsense: true } }]);
+    const { runtime } = world(records);
+    await runtime.hydrate();
+    expect(() => runtime.boards.create({ title: 'Trip', color: '34C759' })).toThrow("Boards created on this device couldn't be read.");
+    expect(runtime.store.getSnapshot().storageError).toBe("Boards created on this device couldn't be read.");
+    expect(runtime.boards.getSnapshot().boards).toEqual([]);
+  });
+
+  test('a create is stamped only over a live listing: a board with its title and colour made elsewhere is not adopted', async () => {
+    const server = new MemoryDeckServer({ user: { uid: 'user', displayName: 'User' } });
+    const other = server.addBoard({ title: 'Trip', color: '34C759' });
+    const { runtime, cloud } = world(new MemorySyncStore(), server);
+    await runtime.hydrate();
+    const temp = runtime.boards.create({ title: 'Trip', color: '34C759' });
+    await runtime.boards.flush();
+    const id = runtime.boards.current(temp);
+    expect(id).toBeGreaterThan(0);
+    expect(id).not.toBe(other);
+    expect((await cloud.listBoards()).filter((b) => b.title === 'Trip')).toHaveLength(2);
+  });
+});
+
+test('a controller asked for while its board moves to its id is the moving one (the demo, without records)', async () => {
+  const server = new MemoryDeckServer({ user: { uid: 'user', displayName: 'User' }, now: () => NOW });
+  const api = new MemoryDeckStore(server);
+  const boards = new BoardListController({ api });
+  const controllers = new Map<number, DeckBoardController>();
+  const make = (id: number) => {
+    const at = boards.controllerId(id);
+    let controller = controllers.get(at);
+    if (!controller) controllers.set(at, controller = new DeckBoardController(api, { ...boards.board(id)!, id: at }));
+    return controller;
+  };
+  let release!: () => void;
+  let during: DeckBoardController | undefined;
+  boards.attach({
+    created: async (temp, id, _board, done) => {
+      const controller = controllers.get(temp)!;
+      const created = controller.boardCreated.bind(controller);
+      jest.spyOn(controller, 'boardCreated').mockImplementationOnce(async (to, batch) => {
+        during = make(temp);
+        await new Promise<void>((resolve) => { release = resolve; });
+        return created(to, batch);
+      });
+      await boards.moveController(controllers, controller, temp, id, done);
+    },
+    discarded: async () => {},
+  });
+  const temp = boards.create({ title: 'Trip', color: '34C759' });
+  const board = make(temp);
+  const flushed = boards.flush();
+  await settle();
+  release();
+  await flushed;
+  expect(during).toBe(board);
+  expect(controllers.get(boards.current(temp))).toBe(board);
 });

@@ -29,7 +29,7 @@ export type { HomeServices } from './useHome';
 
 export function HomeScreen({ services, boards, boardController, onTagEdited, navigate, active, signOutLabel, onSignOut }: {
   services: HomeServices;
-  /** The board list's boards (`boardListOf(services)`), created here ones included. */
+  /** The board list's boards (`services.boards`), created here ones included. */
   boards: DeckBoard[];
   /** The account's board controllers: Board Settings from the gear, and tag edits everywhere. */
   boardController: (board: DeckBoard) => DeckBoardController;

@@ -3,7 +3,7 @@ import { errorCategory } from '../errorText';
 import type { Conflict, ConflictCenter, Resolution } from '../sync/conflicts';
 import type { SyncStore } from '../sync/store';
 import type { Timers } from '../sync/writeBehind';
-import { BoardRecords, movedConflict, movedOp, PERSIST_FAILED } from './boardRecords';
+import { BoardRecords, movedConflict, movedOp, PERSIST_FAILED, type RecordBatch } from './boardRecords';
 import { BoardComments, type CommentView } from './comments';
 import { conflictReason, planResolution, RIGHTS_LOST, type ConflictDraft, type OpProgress } from './conflicts';
 import { normalizeColor } from './dates';
@@ -742,26 +742,39 @@ export class DeckBoardController {
 
   /**
    * The board, made here under its temporary id, was created on the server as `id`: its records
-   * and conflicts move there, and its queue is sent from then on (the board is read first). Rejects
-   * (nothing moved) when the device store fails; the board list tries again.
+   * and conflicts move there, and its queue is sent from then on (the board is read first). `done`
+   * (the board list forgetting the move) is stored in the same batch. Rejects (nothing moved) when
+   * the device store fails; the board list tries again.
    */
-  async boardCreated(id: number): Promise<void> {
+  async boardCreated(id: number, done: RecordBatch = { puts: [], deletes: [] }): Promise<void> {
     const from = this.boardId;
     if (from >= 0 || this.disposed) return;
     await this.hydrate();
     const center = this.options.conflicts;
     const owner = { kind: 'board', id: from } as const;
     const move = (conflict: Conflict) => movedConflict(conflict, from, id);
-    if (this.records) {
-      await this.records.moveTo(id, (batch) =>
-        center ? center.moveOwner(owner, move, batch) : this.options.records!.batch(batch.puts, batch.deletes));
-    } else {
-      await center?.moveOwner(owner, move);
-    }
-    this.holds.moveTo(id);
-    for (const op of this.queue.ops) {
-      const moved = movedOp(op, from, id);
-      if (moved !== op) this.queue.replace(moved);
+    // Resolvable under the server id the moment the conflicts are there.
+    const handover = this.holds.handOver(id);
+    // Once stored: the queue names the server id (its records' marks wait for the move to end).
+    const stored = () => {
+      for (const op of this.queue.ops) {
+        const moved = movedOp(op, from, id);
+        if (moved !== op) this.queue.replace(moved);
+      }
+      handover.done();
+    };
+    const write = async (batch: RecordBatch) => {
+      const all = { puts: [...batch.puts, ...done.puts], deletes: [...batch.deletes, ...done.deletes] };
+      if (center) return center.moveOwner(owner, move, all, stored);
+      await this.options.records?.batch(all.puts, all.deletes);
+      stored();
+    };
+    try {
+      if (this.records) await this.records.moveTo(id, write);
+      else await write({ puts: [], deletes: [] });
+    } catch (err) {
+      handover.undo();
+      throw err;
     }
     this.confirmed = { ...this.confirmed, board: { ...this.confirmed.board, id } };
     this.stale = true;

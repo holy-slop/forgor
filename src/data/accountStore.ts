@@ -108,6 +108,8 @@ export interface AccountSnapshot {
 export interface PendingSource {
   pendingCount(): number;
   subscribe(listener: () => void): () => void;
+  /** Its device store's trouble, for the status line (`storageError`). */
+  storageError?(): string | undefined;
 }
 
 export interface AccountStoreOptions {
@@ -198,6 +200,14 @@ export class AccountStore {
     let count = 0;
     for (const source of this.others ?? []) count += source.pendingCount();
     return count;
+  }
+
+  private otherStorageError(): string | undefined {
+    for (const source of this.others ?? []) {
+      const error = source.storageError?.();
+      if (error) return error;
+    }
+    return undefined;
   }
 
   async homeWrite(write: () => Promise<void>) {
@@ -918,7 +928,7 @@ export class AccountStore {
       keptLists,
       waitingCount: pending - kept + this.homePending + (this.transfers?.pendingCount() ?? 0) + (this.tagEdits?.count ?? 0) +
         this.otherPending(),
-      storageError: this.collections?.getSnapshot().error,
+      storageError: this.collections?.getSnapshot().error ?? this.otherStorageError(),
     };
   }
 

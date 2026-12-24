@@ -128,6 +128,8 @@ export class ConflictCenter {
   /** Bumped on every record(), so resolve can tell whether its record was replaced meanwhile. */
   private revisions = new Map<string, number>();
   private revision = 0;
+  /** Old id -> new id of the conflicts `moveOwner` moved (a resolve begun before finds them). */
+  private renamed = new Map<string, string>();
   private resolvers = new Map<string, ConflictResolver>();
   private listeners = new Set<() => void>();
   private snapshot: { conflicts: readonly Conflict[] } = { conflicts: [] };
@@ -212,11 +214,13 @@ export class ConflictCenter {
     const seen = this.revisions.get(id);
     await resolver(conflict, resolution);
     await this.serial(async () => {
+      // Its owner may have moved meanwhile (`moveOwner`): the record is the moved one now.
+      const now = this.records.has(id) ? id : this.renamed.get(id) ?? id;
       // A resolver may record a fresh conflict under the same id; that one stays.
-      if (!this.records.has(id) || this.revisions.get(id) !== seen) return;
-      await this.store.batch([], [PREFIX + id]);
-      this.records.delete(id);
-      this.revisions.delete(id);
+      if (!this.records.has(now) || this.revisions.get(now) !== seen) return;
+      await this.store.batch([], [PREFIX + now]);
+      this.records.delete(now);
+      this.revisions.delete(now);
       this.publish();
     });
   }
@@ -232,12 +236,14 @@ export class ConflictCenter {
     });
   }
 
-  async dropOwner(owner: ConflictOwner): Promise<void> {
+  /** Removes every record of the owner, in one batch with `extra` (the owner's own records going along). */
+  async dropOwner(owner: ConflictOwner, extra: { puts: { key: string; value: unknown }[]; deletes: string[] } = { puts: [], deletes: [] }): Promise<void> {
     await this.serial(async () => {
       const key = ownerKey(owner);
       const ids = [...this.records.values()].filter((c) => ownerKey(c.owner) === key).map((c) => c.id);
+      if (ids.length === 0 && extra.puts.length === 0 && extra.deletes.length === 0) return;
+      await this.store.batch(extra.puts, [...extra.deletes, ...ids.map((id) => PREFIX + id)]);
       if (ids.length === 0) return;
-      await this.store.batch([], ids.map((id) => PREFIX + id));
       for (const id of ids) {
         this.records.delete(id);
         this.revisions.delete(id);
@@ -250,28 +256,35 @@ export class ConflictCenter {
    * Moves `from`'s conflicts to another owner (a board created here got its server id): `move` gives
    * each one as it is from then on, its new id included. Stored in one batch with `extra` (the
    * owner's own records moving along), so a held op never names a conflict that isn't stored.
+   * `stored` runs once the batch is stored, before anyone sees the moved records (the owner's ops
+   * name the new ids from then on). A resolve begun before the move removes the moved record.
    */
   async moveOwner(
     from: ConflictOwner,
     move: (conflict: Conflict) => Conflict,
     extra: { puts: { key: string; value: unknown }[]; deletes: string[] } = { puts: [], deletes: [] },
+    stored?: () => void,
   ): Promise<void> {
     await this.serial(async () => {
       const key = ownerKey(from);
       const moving = [...this.records.values()].filter((c) => ownerKey(c.owner) === key);
-      const moved = moving.map(move);
-      const kept = new Set(moved.map((c) => c.id));
+      const moved = moving.map((c) => ({ from: c, to: move(c) }));
+      const kept = new Set(moved.map((m) => m.to.id));
       await this.store.batch(
-        [...extra.puts, ...moved.map((c) => ({ key: PREFIX + c.id, value: c }))],
+        [...extra.puts, ...moved.map((m) => ({ key: PREFIX + m.to.id, value: m.to }))],
         [...extra.deletes, ...moving.filter((c) => !kept.has(c.id)).map((c) => PREFIX + c.id)],
       );
+      stored?.();
+      const revisions = new Map(moving.map((c) => [c.id, this.revisions.get(c.id)]));
       for (const c of moving) {
         this.records.delete(c.id);
         this.revisions.delete(c.id);
       }
-      for (const c of moved) {
-        this.records.set(c.id, c);
-        this.revisions.set(c.id, ++this.revision);
+      for (const m of moved) {
+        this.records.set(m.to.id, m.to);
+        // The same conflict: a resolve in progress still removes it.
+        this.revisions.set(m.to.id, revisions.get(m.from.id) ?? ++this.revision);
+        if (m.to.id !== m.from.id) this.renamed.set(m.from.id, m.to.id);
       }
       if (moving.length) this.publish();
     });

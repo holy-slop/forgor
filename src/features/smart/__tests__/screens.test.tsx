@@ -1,5 +1,5 @@
 import { actOnCard } from '../card';
-import { DeckBoardController, DeckDueItemsSource, type DeckBoard } from '../../../data/deck';
+import { BoardListController, DeckBoardController, DeckDueItemsSource, type DeckBoard } from '../../../data/deck';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { createTodoIcs, homeCounts, parseTodo, descendantsOf, reparent } from '../../../model';
@@ -82,7 +82,7 @@ async function setup(
   );
   store = new AccountStore({ local, todos, lists, dueItems });
   await store.refresh();
-  const services = { store, lists, deck, meta: new LocalMeta(local) };
+  const services = { store, lists, deck, meta: new LocalMeta(local), boards: new BoardListController({ api: deck }) };
   const boards = await services.deck.listBoards();
   const controllers = new Map<number, DeckBoardController>();
   function controllerFor(board: DeckBoard) {

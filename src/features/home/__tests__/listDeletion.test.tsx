@@ -3,7 +3,7 @@ import { createRoot } from 'test-renderer';
 import { CollectionController } from '../../../data/collections';
 import { MemoryListCollections } from '../../../data/demo';
 import { HttpError } from '../../../data/errors';
-import { PendingTagEdits } from '../../../data/deck';
+import { BoardListController, PendingTagEdits, type DeckApi } from '../../../data/deck';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { ConflictCenter } from '../../../data/sync/conflicts';
 import { MemorySyncStore } from '../../../data/sync/store';
@@ -47,7 +47,8 @@ function setup({ notify = true } = {}) {
     homeWrite: (write: () => Promise<void>) => write(),
     tagEdits: new PendingTagEdits(),
   };
-  const services = { store, deck: { listBoards: async () => [] }, meta } as unknown as HomeServices;
+  const deck = { listBoards: async () => [] } as unknown as DeckApi;
+  const services = { store, deck, meta, boards: new BoardListController({ api: deck }) } as unknown as HomeServices;
   return { services, lists, meta, collections };
 }
 

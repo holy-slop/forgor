@@ -9,7 +9,7 @@ import { Alert } from 'react-native';
 import { authHeader, type NextcloudAccount } from './data/account';
 import { AccountStore } from './data/accountStore';
 import { AccountRuntime } from './data/accountRuntime';
-import { BoardListController, DeckBoardController, DeckDueItemsSource, moveController, type DeckBoard } from './data/deck';
+import { BoardListController, DeckBoardController, DeckDueItemsSource, type DeckBoard } from './data/deck';
 import { createDemoStore, DEMO_LISTS, MemoryListCollections, createDemoDeckStore } from './data/demo';
 import { LocalMeta, MemoryKeyValueStore } from './data/local';
 import { revokeAppPassword } from './data/loginFlow';
@@ -20,7 +20,6 @@ import { openAccountRecords } from './platform/syncStore';
 import { CardDetailsSheet } from './features/deck/CardDetailsSheet';
 import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeServices } from './features/home/HomeScreen';
-import { boardListOf } from './features/home/useHome';
 import { createListDeletion, ListDeletionContext, type ListDeletion } from './features/home/listDeletion';
 import { LoginScreen } from './features/auth/LoginScreen';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
@@ -220,7 +219,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   const leaveList = useCallback((url: string) => setPath(path => path[0] === 'tasks:' + url ? [] : path), []);
   // The boards (cached; those created here too). A board created here leads to its server id once
   // it has one (`current`): its routes, card sheet and controller follow it.
-  const boardList = boardListOf(services);
+  const boardList = services.boards;
   const boards = useSyncExternalStore(boardList.subscribe, () => boardList.getSnapshot().boards);
   const routeBoard = useCallback((value: string | undefined) =>
     value?.startsWith('deck:') ? boardList.current(Number(value.slice(5))) : undefined, [boardList]);
@@ -240,7 +239,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   // The sheet's Done queued its writes: send them, then rebuild the account's due feed (Today,
   // Scheduled and their counts).
   const closeCard = useCallback(() => {
-    const controller = openCard && controllers.get(boardList.current(openCard.boardId));
+    const controller = openCard && controllers.get(boardList.controllerId(openCard.boardId));
     setOpenCard(null);
     if (!controller) return;
     void controller.flush()
@@ -257,18 +256,19 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
       if (!(services instanceof AccountRuntime)) controllers.get(id)?.dispose();
       controllers.delete(id);
       // Its card sheet goes with it (else every board would stay inactive behind no sheet).
-      setOpenCard(current => current && boardList.current(current.boardId) === id ? null : current);
+      setOpenCard(current => current && boardList.controllerId(current.boardId) === id ? null : current);
     }
     // The account's runtime keeps its board list up to date itself.
     if (!(services instanceof AccountRuntime)) boardList.noteCommit(id, board);
   }, [services, controllers, boardList, routeBoard]);
 
-  // The demo's boards created here move to their server id with their controllers (the account's
-  // runtime does this for its own).
+  // The demo's boards created here move to their server id with their controllers, as the
+  // account's runtime moves its own (`controllerId` leads there while they move).
   useEffect(() => services instanceof AccountRuntime ? undefined : boardList.attach({
-    created: async (temp, id) => {
+    created: async (temp, id, _board, done) => {
       const controller = controllers.get(temp);
-      if (controller) await moveController(controllers, controller, temp, id);
+      if (controller && !controllers.has(id)) await boardList.moveController(controllers, controller, temp, id, done);
+      else boardList.follow(temp, id);
     },
     discarded: async (temp) => updateHome(temp),
     controller: (id) => controllers.get(id),
@@ -281,7 +281,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   // Stable, so a tag view keeps its board subscriptions across renders.
   const boardController = useCallback((board: DeckBoard) => {
     if (services instanceof AccountRuntime) return services.boardController(board.id, board);
-    const id = boardList.current(board.id);
+    const id = boardList.controllerId(board.id);
     let controller = controllers.get(id);
     if (!controller) {
       const made: DeckBoardController = new DeckBoardController(deck, { ...board, id }, {
@@ -297,7 +297,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     return controller;
   }, [services, controllers, deck, store, updateHome, reportFailure, boardList]);
 
-  const sheetController = openCard ? controllers.get(boardList.current(openCard.boardId)) : undefined;
+  const sheetController = openCard ? controllers.get(boardList.controllerId(openCard.boardId)) : undefined;
 
   const destination = (value: string) => {
     if (value.startsWith('tasks:')) {

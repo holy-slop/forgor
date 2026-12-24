@@ -193,6 +193,35 @@ test('a board created here opens at once; its route and card sheet follow it to 
   expect((await deck.listStacks(id)).map((s) => [s.title, s.cards.map((c) => c.title)])).toEqual([['To do', ['Passport']]]);
 });
 
+test('while a demo board moves to its id, a view asking for its controller gets the moving one (D5)', async () => {
+  const home = await demo();
+  const { boards } = home.services as HomeServices & { boards: BoardListController };
+  const controllerFor = () => one('Home').props.boardController({ ...boards.board(temp)!, id: temp });
+  let temp = 0;
+  let release!: () => void;
+  let during: unknown;
+  let controller!: ReturnType<typeof controllerFor>;
+  await act(async () => {
+    // In one turn, before the create runs: the board shows under its temporary id.
+    temp = boards.create({ title: 'Trip', color: '#34C759' });
+    controller = controllerFor();
+    const created = controller.boardCreated.bind(controller);
+    jest.spyOn(controller, 'boardCreated').mockImplementationOnce(async (...args: Parameters<typeof created>) => {
+      during = controllerFor();
+      await new Promise<void>((resolve) => { release = resolve; });
+      return created(...args);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await act(async () => {
+    release();
+    await boards.flush();
+  });
+  expect(during).toBe(controller);
+  expect(controller.boardId).toBe(boards.current(temp));
+  expect(controller.boardId).toBeGreaterThan(0);
+});
+
 // Spec 26: Delete List inside the list goes through Home's removal; Root leaves the list after it.
 test('a list deleted from its own settings pops back to Home; a failed delete stays', async () => {
   const lists = cloudLists();

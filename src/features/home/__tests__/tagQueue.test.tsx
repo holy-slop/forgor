@@ -1,8 +1,8 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { PendingTagEdits } from '../../../data/deck';
+import { BoardListController, PendingTagEdits, type DeckApi } from '../../../data/deck';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
-import { boardListOf, useHome, type HomeServices } from '../useHome';
+import { useHome, type HomeServices } from '../useHome';
 
 /**
  * A tag rename or deletion runs through Home's write queue: one at a time, behind moves and
@@ -67,7 +67,8 @@ function setup() {
   };
   let labels = ['work'];
   const deck = { listBoards: async () => [{ id: 1, title: 'Board', labels: labels.map((title, id) => ({ id, title })) }] };
-  const services = { store, deck, meta: new LocalMeta(new MemoryKeyValueStore()) } as unknown as HomeServices;
+  const boards = new BoardListController({ api: deck as unknown as DeckApi });
+  const services = { store, deck, meta: new LocalMeta(new MemoryKeyValueStore()), boards } as unknown as HomeServices;
   return {
     services, gates, refreshes,
     holdRefresh(gate: Promise<void> | undefined) { hold = gate; },
@@ -186,7 +187,7 @@ it('the reload after a tag edit starts after its writes, not joined to a refresh
     await act(async () => { edited = box.view.editTag('work', 'Job', []); await tick(); });
     await act(async () => { reading.resolve(); await tick(); });
     await act(async () => { await pulled; expect(await edited).toBe(''); await tick(); });
-    const last = boardListOf(services).getSnapshot().boards;
+    const last = services.boards.getSnapshot().boards;
     expect(last[0].labels.map((l: { title: string }) => l.title)).toEqual(['Job']);
   } finally {
     await act(async () => { root.unmount(); });

@@ -2,10 +2,10 @@ import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { createTodoIcs, type Task } from '../../../model';
 import { AccountStore } from '../../../data/accountStore';
-import { DeckBoardController, MemoryDeckServer, MemoryDeckStore, type DeckBoard } from '../../../data/deck';
+import { BoardListController, DeckBoardController, MemoryDeckServer, MemoryDeckStore, type DeckBoard } from '../../../data/deck';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { MemoryTodoStore } from '../../../data/memoryStore';
-import { boardListOf, useHome, type HomeServices } from '../useHome';
+import { useHome, type HomeServices } from '../useHome';
 
 /**
  * A board shared without MANAGE carries the tag: Deck refuses label changes there on every try, so
@@ -27,12 +27,12 @@ async function setup(before?: (store: AccountStore) => Promise<void>) {
   const shared = server.addBoard({ title: 'Shared', color: '0082C9', canManage: false, labels: [{ title: 'work', color: 'FF0000' }] });
   const deck = new MemoryDeckStore(server);
   await before?.(store);
-  const services = { store, lists, deck, meta: new LocalMeta(local) } as unknown as HomeServices;
+  const services = { store, lists, deck, meta: new LocalMeta(local), boards: new BoardListController({ api: deck }) } as unknown as HomeServices;
   const root = createRoot();
   // Home's boards are the board list's (Root shows them).
   const box = {
     view: undefined as unknown as ReturnType<typeof useHome>,
-    get boards() { return boardListOf(services).getSnapshot().boards; },
+    get boards() { return services.boards.getSnapshot().boards; },
   };
   const controllers = new Map<number, DeckBoardController>();
   const boardController = (b: DeckBoard) => {

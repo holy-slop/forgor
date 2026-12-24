@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { AccountStore } from '../../../data/accountStore';
+import { BoardListController } from '../../../data/deck';
 import { createDemoDeckStore, createDemoStore, DEMO_LISTS, MemoryListCollections } from '../../../data/demo';
 import { HttpError } from '../../../data/errors';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
@@ -17,7 +18,8 @@ test('a refusal becomes the list\'s conflict; pull-to-refresh resends it, the au
   const lists = new MemoryListCollections(DEMO_LISTS);
   const local = new MemoryKeyValueStore();
   const store = new AccountStore({ local, todos, lists });
-  const services = { store, deck: createDemoDeckStore(), meta: new LocalMeta(local) };
+  const deck = createDemoDeckStore();
+  const services = { store, deck, meta: new LocalMeta(local), boards: new BoardListController({ api: deck }) };
   let home!: ReturnType<typeof useHome>;
   function Probe({ active }: { active: boolean }) {
     home = useHome(services, active, noController);

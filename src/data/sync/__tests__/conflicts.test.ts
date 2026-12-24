@@ -221,6 +221,35 @@ describe('ConflictCenter', () => {
     expect(await store.get('conflict/junk')).toBeDefined();
   });
 
+  it('a resolve that runs while its owner moves removes the moved record (D5: a board created here got its id)', async () => {
+    const { store, center } = setup();
+    const from: ConflictOwner = { kind: 'board', id: -5 };
+    const to: ConflictOwner = { kind: 'board', id: 9 };
+    await center.record(make(from, 'c1'));
+    const old = conflictId(from, 'c1', 'editedDeleted');
+    const moved = conflictId(to, 'c1', 'editedDeleted');
+    let finish!: () => void;
+    center.register(ownerKey(from), () => new Promise<void>((resolve) => { finish = resolve; }));
+    const resolving = center.resolve(old, { kind: 'option', option: 'mine' });
+    await center.moveOwner(from, (c) => ({ ...c, id: moved, owner: to }));
+    expect(center.getSnapshot().conflicts.map((c) => c.id)).toEqual([moved]);
+    finish();
+    await resolving;
+    expect(center.getSnapshot().conflicts).toEqual([]);
+    expect(await store.get(`conflict/${moved}`)).toBeUndefined();
+  });
+
+  it('moveOwner runs its hook after the batch, before anyone sees the moved records', async () => {
+    const { center } = setup();
+    const from: ConflictOwner = { kind: 'board', id: -5 };
+    const to: ConflictOwner = { kind: 'board', id: 9 };
+    await center.record(make(from, 'c1'));
+    const order: string[] = [];
+    center.subscribe(() => order.push('published'));
+    await center.moveOwner(from, (c) => ({ ...c, id: conflictId(to, 'c1', 'editedDeleted'), owner: to }), undefined, () => order.push('stored'));
+    expect(order).toEqual(['stored', 'published']);
+  });
+
   it('hydrate does not overwrite a record made while it runs', async () => {
     const { store, now, center } = setup();
     await center.record(make(listOwner, 'a'));

@@ -168,11 +168,22 @@ export class DeckHolds {
     this.unregister = host.center?.register(ownerKey(this.owner), host.resolve);
   }
 
-  /** The board (made here) got its server id: its conflicts are owned under it from now on. */
-  moveTo(boardId: number) {
-    this.unregister?.();
-    this.owner = { kind: 'board', id: boardId };
-    this.unregister = this.host.center?.register(ownerKey(this.owner), this.host.resolve);
+  /**
+   * The board (made here) got its server id `boardId`: its conflicts are resolved under it as soon
+   * as they move there, so it is registered now, before they do. `done` (they moved) ends the old
+   * registration and records new ones under the server id; `undo` (they didn't) ends the new one.
+   */
+  handOver(boardId: number): { done(): void; undo(): void } {
+    const owner: ConflictOwner = { kind: 'board', id: boardId };
+    const unregister = this.host.center?.register(ownerKey(owner), this.host.resolve);
+    return {
+      done: () => {
+        this.unregister?.();
+        this.owner = owner;
+        this.unregister = unregister;
+      },
+      undo: () => unregister?.(),
+    };
   }
 
   get recordable(): boolean {

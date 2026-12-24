@@ -319,7 +319,8 @@ export class BoardRecords {
     this.moving = true;
     try {
       await this.writes.persisted();
-      if (!this.off) await write(await movedBoardRecords(this.store, this.boardId, to));
+      // Unreadable records stay where they are; the conflicts and `write`'s own rows still move.
+      await write(this.off ? { puts: [], deletes: [] } : await movedBoardRecords(this.store, this.boardId, to));
       const from = opPrefix(this.boardId);
       for (const [opId, key] of this.keys) this.keys.set(opId, opPrefix(to) + key.slice(from.length));
       this.boardId = to;
@@ -473,12 +474,21 @@ export async function movedBoardRecords(store: SyncStore, from: number, to: numb
   return batch;
 }
 
-/** Removes every stored record of the board (its create was discarded). Unreadable ones go too. */
-export async function clearBoardRecords(store: SyncStore, boardId: number): Promise<void> {
-  const keys = [idsKey(boardId), boardKey(boardId)];
+/** The keys of every stored record of the board, unreadable ones too (they go with it). */
+export async function boardRecordKeys(store: SyncStore, boardId: number): Promise<string[]> {
+  const keys: string[] = [];
   for (const prefix of [opPrefix(boardId), commentsPrefix(boardId)]) {
     const rows = await store.scan<unknown>(prefix, { onCorrupt: (key) => keys.push(key) });
     keys.push(...rows.map((r) => r.key));
   }
-  await store.batch([], keys);
+  for (const key of [idsKey(boardId), boardKey(boardId)]) {
+    // One that can't be read is there too.
+    if (await store.get<unknown>(key).then((v) => v !== undefined, () => true)) keys.push(key);
+  }
+  return keys;
+}
+
+/** Removes every stored record of the board (its create was discarded). Unreadable ones go too. */
+export async function clearBoardRecords(store: SyncStore, boardId: number): Promise<void> {
+  await store.batch([], await boardRecordKeys(store, boardId));
 }
