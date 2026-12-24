@@ -1,28 +1,9 @@
 import {
-  Alert,
-  BottomSheet,
-  Button,
-  Divider,
-  List,
-  Menu,
-  Section,
-  SwipeActions,
-  Text,
-  Toolbar,
-  ToolbarItem,
-  VStack,
-  ZStack,
-  useNativeState,
+  Alert, BottomSheet, Button, Divider, List, Menu, Section, SwipeActions,
+  Text, Toolbar, ToolbarItem, VStack, ZStack, useNativeState,
 } from '@expo/ui/swift-ui';
 import {
-  accessibilityLabel,
-  buttonStyle,
-  disabled,
-  environment,
-  font,
-  navigationTitle,
-  refreshable,
-  searchable,
+  accessibilityLabel, buttonStyle, disabled, environment, font, navigationTitle, refreshable, searchable,
   textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
 import { SmartEditor } from '../smart/SmartEditor';
