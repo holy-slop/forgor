@@ -54,10 +54,9 @@ function setup({ notify = true } = {}) {
 async function mount(services: HomeServices) {
   const deletion = createListDeletion();
   const root = createRoot();
-  const setBoards = jest.fn();
   const view = {} as { home: ReturnType<typeof useHome> };
   function Home() {
-    view.home = useHome(services, setBoards, true, noController);
+    view.home = useHome(services, true, noController);
     return null;
   }
   await act(async () => { root.render(<ListDeletionContext.Provider value={deletion}><Home /></ListDeletionContext.Provider>); });

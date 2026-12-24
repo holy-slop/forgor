@@ -9,7 +9,7 @@ import { Alert } from 'react-native';
 import { authHeader, type NextcloudAccount } from './data/account';
 import { AccountStore } from './data/accountStore';
 import { AccountRuntime } from './data/accountRuntime';
-import { DeckBoardController, DeckDueItemsSource, type DeckBoard } from './data/deck';
+import { BoardListController, DeckBoardController, DeckDueItemsSource, moveController, type DeckBoard } from './data/deck';
 import { createDemoStore, DEMO_LISTS, MemoryListCollections, createDemoDeckStore } from './data/demo';
 import { LocalMeta, MemoryKeyValueStore } from './data/local';
 import { revokeAppPassword } from './data/loginFlow';
@@ -20,6 +20,7 @@ import { openAccountRecords } from './platform/syncStore';
 import { CardDetailsSheet } from './features/deck/CardDetailsSheet';
 import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeServices } from './features/home/HomeScreen';
+import { boardListOf } from './features/home/useHome';
 import { createListDeletion, ListDeletionContext, type ListDeletion } from './features/home/listDeletion';
 import { LoginScreen } from './features/auth/LoginScreen';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
@@ -171,7 +172,9 @@ function Demo({ onLeave }: { onLeave: () => void }) {
     const lists = new MemoryListCollections(DEMO_LISTS, (url) => todos.addList(url));
     const deck = createDemoDeckStore();
     const store = new AccountStore({ local, todos, lists, dueItems: new DeckDueItemsSource(deck) });
-    return { store, deck, meta: new LocalMeta(local) };
+    const boards = new BoardListController({ api: deck, conflicts: store.conflicts });
+    store.countPending(boards);
+    return { store, deck, meta: new LocalMeta(local), boards };
   }, []);
   const leave = useCallback(() => confirmLeaveDemo(onLeave), [onLeave]);
   return <SignedIn services={services} signOutLabel="Leave demo" onSignOut={leave} />;
@@ -215,7 +218,12 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   // Home registers its list removal here; a deleted list's route pops back to Home.
   const [deletion] = useState(createListDeletion);
   const leaveList = useCallback((url: string) => setPath(path => path[0] === 'tasks:' + url ? [] : path), []);
-  const [boards, setBoards] = useState<DeckBoard[]>([]);
+  // The boards (cached; those created here too). A board created here leads to its server id once
+  // it has one (`current`): its routes, card sheet and controller follow it.
+  const boardList = boardListOf(services);
+  const boards = useSyncExternalStore(boardList.subscribe, () => boardList.getSnapshot().boards);
+  const routeBoard = useCallback((value: string | undefined) =>
+    value?.startsWith('deck:') ? boardList.current(Number(value.slice(5))) : undefined, [boardList]);
 
   const deckLabels = useMemo(() => boards.flatMap(b => b.labels), [boards]);
 
@@ -232,27 +240,39 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   // The sheet's Done queued its writes: send them, then rebuild the account's due feed (Today,
   // Scheduled and their counts).
   const closeCard = useCallback(() => {
-    const controller = openCard && controllers.get(openCard.boardId);
+    const controller = openCard && controllers.get(boardList.current(openCard.boardId));
     setOpenCard(null);
     if (!controller) return;
     void controller.flush()
       .then(() => store.refreshDueItems())
       .catch(() => reportFailure('Could not refresh due cards. Refresh the list to try again.'));
-  }, [openCard, controllers, store, reportFailure]);
+  }, [openCard, controllers, store, reportFailure, boardList]);
   // A smart route opens a card only while it is still the top screen.
   const top = useRef<string | undefined>(undefined);
   useEffect(() => { top.current = path.at(-1); }, [path]);
   const updateHome = useCallback((id: number, board?: DeckBoard) => {
     if (!board) {
-      setPath(path => path[0] === `deck:${id}` ? [] : path);
+      setPath(path => routeBoard(path[0]) === id ? [] : path);
       // The demo's own controllers go with their board (the account's are the runtime's to dispose).
       if (!(services instanceof AccountRuntime)) controllers.get(id)?.dispose();
       controllers.delete(id);
       // Its card sheet goes with it (else every board would stay inactive behind no sheet).
-      setOpenCard(current => current?.boardId === id ? null : current);
+      setOpenCard(current => current && boardList.current(current.boardId) === id ? null : current);
     }
-    setBoards(current => board ? current.map(b => b.id === id ? board : b) : current.filter(b => b.id !== id));
-  }, [services, controllers]);
+    // The account's runtime keeps its board list up to date itself.
+    if (!(services instanceof AccountRuntime)) boardList.noteCommit(id, board);
+  }, [services, controllers, boardList, routeBoard]);
+
+  // The demo's boards created here move to their server id with their controllers (the account's
+  // runtime does this for its own).
+  useEffect(() => services instanceof AccountRuntime ? undefined : boardList.attach({
+    created: async (temp, id) => {
+      const controller = controllers.get(temp);
+      if (controller) await moveController(controllers, controller, temp, id);
+    },
+    discarded: async (temp) => updateHome(temp),
+    controller: (id) => controllers.get(id),
+  }), [services, boardList, controllers, updateHome]);
 
   // A signed-in account's board controllers share its records (they show from the board cache).
   useEffect(() => services instanceof AccountRuntime
@@ -260,22 +280,24 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     : undefined, [services, updateHome, reportFailure]);
   // Stable, so a tag view keeps its board subscriptions across renders.
   const boardController = useCallback((board: DeckBoard) => {
-    const id = board.id;
-    if (services instanceof AccountRuntime) return services.boardController(id, board);
+    if (services instanceof AccountRuntime) return services.boardController(board.id, board);
+    const id = boardList.current(board.id);
     let controller = controllers.get(id);
     if (!controller) {
-      controller = new DeckBoardController(deck, board, {
+      const made: DeckBoardController = new DeckBoardController(deck, { ...board, id }, {
         // Conflicts go where the lists' go (the demo store's center).
         conflicts: store.conflicts,
-        onBoardCommit: saved => updateHome(id, saved),
+        // Its id now: a board created here commits under its server id.
+        onBoardCommit: saved => updateHome(made.boardId, saved),
         onWriteFailure: reportFailure,
       });
+      controller = made;
       controllers.set(id, controller);
     }
     return controller;
-  }, [services, controllers, deck, store, updateHome, reportFailure]);
+  }, [services, controllers, deck, store, updateHome, reportFailure, boardList]);
 
-  const sheetController = openCard ? controllers.get(openCard.boardId) : undefined;
+  const sheetController = openCard ? controllers.get(boardList.current(openCard.boardId)) : undefined;
 
   const destination = (value: string) => {
     if (value.startsWith('tasks:')) {
@@ -283,7 +305,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
       return <TaskListRoute key={url} url={url} services={services} deletion={deletion} leave={leaveList} />;
     }
     if (value.startsWith('deck:')) {
-      const id = Number(value.slice(5));
+      const id = routeBoard(value);
       const board = boards.find(b => b.id === id);
       if (!board) return null;
       const controller = boardController(board);
@@ -308,7 +330,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     <ListDeletionContext.Provider value={deletion}>
     <ZStack>
       <NavigationStack path={path} onPathChange={setPath}>
-        <HomeScreen services={services} boards={boards} setBoards={setBoards} boardController={boardController}
+        <HomeScreen services={services} boards={boards} boardController={boardController}
           onTagEdited={() => { for (const c of controllers.values()) c.refresh().catch(() => {}); }}
           navigate={navigate} active={!path.length} signOutLabel={signOutLabel} onSignOut={onSignOut} />
         {path.map((value) => (

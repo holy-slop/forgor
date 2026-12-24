@@ -150,6 +150,7 @@ export function mapBoard(raw: RawBoard, fallbackLabels: DeckLabel[] = []): DeckB
     labels: Array.isArray(raw.labels) ? raw.labels.map(mapLabel) : fallbackLabels,
     canManage: canManage(raw.permissions),
   };
+  if (!canEdit(raw.permissions)) board.canEdit = false;
   if (raw.lastModified !== undefined) board.lastModified = raw.lastModified;
   return board;
 }
@@ -162,6 +163,11 @@ export function mapBoard(raw: RawBoard, fallbackLabels: DeckLabel[] = []): DeckB
 function canManage(permissions: RawBoard['permissions']): boolean {
   if (!permissions || Array.isArray(permissions) || typeof permissions.PERMISSION_MANAGE !== 'boolean') return true;
   return permissions.PERMISSION_MANAGE;
+}
+
+/** PERMISSION_EDIT, read like `canManage`: only an explicit false makes a board read-only. */
+function canEdit(permissions: RawBoard['permissions']): boolean {
+  return !permissions || Array.isArray(permissions) || permissions.PERMISSION_EDIT !== false;
 }
 
 /** `ownUid`: the signed-in user's id, when known, to mark the comments they may edit. */

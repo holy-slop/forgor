@@ -5,6 +5,8 @@ export type ConflictOwner =
   | { kind: 'list'; url: string }
   | { kind: 'collections' }
   | { kind: 'board'; id: number }
+  /** The board list: boards created here whose create the server refused (deck/boardList.ts). */
+  | { kind: 'boards' }
   | { kind: 'transfer'; id: string };
 
 export interface ConflictOption {
@@ -69,6 +71,7 @@ function isOwner(v: unknown): v is ConflictOwner {
     case 'list':
       return typeof v.url === 'string';
     case 'collections':
+    case 'boards':
       return true;
     case 'board':
       return typeof v.id === 'number';
@@ -98,6 +101,8 @@ export function ownerKey(owner: ConflictOwner): string {
       return `list:${owner.url}`;
     case 'collections':
       return 'collections';
+    case 'boards':
+      return 'boards';
     case 'board':
       return `board:${owner.id}`;
     case 'transfer':
@@ -238,6 +243,37 @@ export class ConflictCenter {
         this.revisions.delete(id);
       }
       this.publish();
+    });
+  }
+
+  /**
+   * Moves `from`'s conflicts to another owner (a board created here got its server id): `move` gives
+   * each one as it is from then on, its new id included. Stored in one batch with `extra` (the
+   * owner's own records moving along), so a held op never names a conflict that isn't stored.
+   */
+  async moveOwner(
+    from: ConflictOwner,
+    move: (conflict: Conflict) => Conflict,
+    extra: { puts: { key: string; value: unknown }[]; deletes: string[] } = { puts: [], deletes: [] },
+  ): Promise<void> {
+    await this.serial(async () => {
+      const key = ownerKey(from);
+      const moving = [...this.records.values()].filter((c) => ownerKey(c.owner) === key);
+      const moved = moving.map(move);
+      const kept = new Set(moved.map((c) => c.id));
+      await this.store.batch(
+        [...extra.puts, ...moved.map((c) => ({ key: PREFIX + c.id, value: c }))],
+        [...extra.deletes, ...moving.filter((c) => !kept.has(c.id)).map((c) => PREFIX + c.id)],
+      );
+      for (const c of moving) {
+        this.records.delete(c.id);
+        this.revisions.delete(c.id);
+      }
+      for (const c of moved) {
+        this.records.set(c.id, c);
+        this.revisions.set(c.id, ++this.revision);
+      }
+      if (moving.length) this.publish();
     });
   }
 

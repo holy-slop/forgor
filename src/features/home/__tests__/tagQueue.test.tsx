@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { PendingTagEdits } from '../../../data/deck';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
-import { useHome, type HomeServices } from '../useHome';
+import { boardListOf, useHome, type HomeServices } from '../useHome';
 
 /**
  * A tag rename or deletion runs through Home's write queue: one at a time, behind moves and
@@ -77,15 +77,14 @@ function setup() {
 
 async function mount(services: HomeServices) {
   const root = createRoot();
-  const setBoards = jest.fn();
   const box = { view: undefined as unknown as ReturnType<typeof useHome> };
   function Home() {
-    box.view = useHome(services, setBoards, true, noController);
+    box.view = useHome(services, true, noController);
     return null;
   }
   await act(async () => { root.render(<Home />); });
   await act(async () => { await tick(); });
-  return { box, root, setBoards };
+  return { box, root };
 }
 
 /** Never called: `editTagEverywhere` is mocked here, and no tag edit is pending. */
@@ -174,7 +173,7 @@ it('a failing edit reports its message instead of a Home error', async () => {
 
 it('the reload after a tag edit starts after its writes, not joined to a refresh already reading', async () => {
   const { services, holdRefresh, setLabels } = setup();
-  const { box, root, setBoards } = await mount(services);
+  const { box, root } = await mount(services);
   mockEdit.mockImplementation(async (_s, _b, _from, to) => { setLabels([to ?? '']); return 0; });
   try {
     // A pull is still reading (it has read the boards' old labels) when the rename is confirmed.
@@ -187,7 +186,7 @@ it('the reload after a tag edit starts after its writes, not joined to a refresh
     await act(async () => { edited = box.view.editTag('work', 'Job', []); await tick(); });
     await act(async () => { reading.resolve(); await tick(); });
     await act(async () => { await pulled; expect(await edited).toBe(''); await tick(); });
-    const last = setBoards.mock.calls.at(-1)?.[0];
+    const last = boardListOf(services).getSnapshot().boards;
     expect(last[0].labels.map((l: { title: string }) => l.title)).toEqual(['Job']);
   } finally {
     await act(async () => { root.unmount(); });

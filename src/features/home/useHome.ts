@@ -1,8 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AccountStore } from '../../data/accountStore';
 import type { TaskListInfo } from '../../data/caldav';
-import { liveListing, type BoardControllerFor, type DeckApi, type DeckBoard } from '../../data/deck';
-import { runInSession } from '../../data/session';
+import { BoardListController, type BoardControllerFor, type DeckApi, type DeckBoard } from '../../data/deck';
 import { errorCategory, errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
 import { applyChange, applyMove, buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
@@ -16,6 +15,18 @@ export interface HomeServices {
   store: AccountStore;
   deck: DeckApi;
   meta: LocalMeta;
+  /** The boards, cached, and boards created here (the account's and the demo's). Absent (tests): `boardListOf` makes one. */
+  boards?: BoardListController;
+}
+
+const ownBoardLists = new WeakMap<HomeServices, BoardListController>();
+
+/** The services' board list; without one, one kept per services over their Deck client (memory only). */
+export function boardListOf(services: HomeServices): BoardListController {
+  if (services.boards) return services.boards;
+  let own = ownBoardLists.get(services);
+  if (!own) ownBoardLists.set(services, own = new BoardListController({ api: services.deck }));
+  return own;
 }
 
 export type Editor =
@@ -45,9 +56,9 @@ const failureText = (e: unknown) => e instanceof StaleOrder ? e.message : errorT
  * Home's data and writes. `boardController`: the account's board controllers (stable): tag edits
  * everywhere queue their label ops there, also those planned again after a board listing.
  */
-export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[]) => void, active: boolean,
-  boardController: BoardControllerFor) {
+export function useHome(services: HomeServices, active: boolean, boardController: BoardControllerFor) {
   const { store, deck, meta } = services;
+  const boards = boardListOf(services);
   const { collections } = store;
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [groups, setGroups] = useState<Group[]>([]);
@@ -90,8 +101,8 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
         const resolved = await resolveIcons(meta, store.getSnapshot().lists);
         setIcons(new Map(resolved.map(l => [l.url, l.icon])));
       }),
-      liveListing(() => runInSession(deck.session, () => deck.listBoards())).then((listing) => {
-        setBoards([...listing.boards]);
+      // The board list shows on its own (Root follows it); a full refresh also caches changed boards.
+      boards.refresh({ full }).then((listing) => {
         // A live listing: tag edits made without one are planned again (their failures show on the boards).
         void store.tagEdits.replay(listing, boardController).catch(() => {});
       }),
@@ -106,7 +117,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     setNow(new Date());
     // Offline is the status line's (a state, not an error).
     if (failure && errorCategory(failure.reason) !== 'offline') setError(errorText(failure.reason));
-  }, [store, deck, meta, setBoards, boardController]);
+  }, [store, boards, meta, boardController]);
 
   // `full`: the reload afterwards reads every list. Only a plain refresh may join a full refresh
   // already queued; a write's reload must start after its own writes. A full write (a tag edit)
@@ -195,7 +206,8 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
         }
         case 'Board': {
           const input = { title: name, color };
-          if (!editor.item) await deck.createBoard(input);
+          // Queued: it shows at once and is created now, or once online (boardList.ts).
+          if (!editor.item) boards.create(input);
           else {
             // Only what changed against what the sheet opened with (byte-for-byte rule).
             const patch = {

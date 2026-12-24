@@ -15,6 +15,11 @@ export interface DeckBoard {
    * edit rights only cannot). True when the server does not say.
    */
   canManage: boolean;
+  /**
+   * PERMISSION_EDIT: cards can be changed. Only set (false) for a board shared read-only; absent
+   * means editable.
+   */
+  canEdit?: boolean;
   /** Unix seconds, when the server says (an uncertain create's adoption checks it). */
   lastModified?: number;
 }

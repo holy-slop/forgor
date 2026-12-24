@@ -19,9 +19,8 @@ test('a refusal becomes the list\'s conflict; pull-to-refresh resends it, the au
   const store = new AccountStore({ local, todos, lists });
   const services = { store, deck: createDemoDeckStore(), meta: new LocalMeta(local) };
   let home!: ReturnType<typeof useHome>;
-  const setBoards = () => {};
   function Probe({ active }: { active: boolean }) {
-    home = useHome(services, setBoards, active, noController);
+    home = useHome(services, active, noController);
     return null;
   }
   const root = createRoot();

@@ -10,3 +10,4 @@ export * from './comments';
 export * from './cardDraft';
 export * from './labels';
 export * from './tagEdits';
+export * from './boardList';

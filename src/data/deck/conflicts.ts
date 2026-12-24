@@ -29,6 +29,8 @@ export const COLUMN_GONE = [option('recreate', 'Recreate Column'), option('disca
 export const BOARD_GONE = [option('discard', 'Discard')];
 /** A column or tag renamed here and deleted in the cloud. */
 export const RENAMED_GONE = (what: 'Column' | 'Tag') => [option('recreate', `Recreate ${what}`), option('accept', 'Accept Deletion')];
+/** #48: the board's rights no longer allow the changes waiting here (their texts are offered to Copy). */
+export const RIGHTS_LOST = [option('retry', 'Try Again'), option('discard', 'Discard')];
 /** #44, #47: deleted (or archived) here while the cloud added cards. */
 export const DELETE_CHANGED = (verb: 'Delete' | 'Archive', keep: 'Column' | 'Board') =>
   [option('delete', `${verb} Anyway`), option('keep', `Keep ${keep}`)];
@@ -262,6 +264,10 @@ export function planResolution(conflict: Conflict, resolution: Resolution, op: D
         }
       }
       break;
+    case 'readOnly':
+      if (hold.board && choice === 'discard') return { dropAll: true };
+      if (hold.board && choice === 'retry') return { op: released(op), refresh: true };
+      break;
     case 'labelGone':
       if (op.kind === 'editCard' && op.fields.labels && hold.label) {
         const gone = hold.label.id;
@@ -322,6 +328,8 @@ export function conflictReason(draft: ConflictDraft): string {
       return 'Cards were added in the cloud.';
     case 'labelGone':
       return 'The tag was deleted in the cloud.';
+    case 'readOnly':
+      return 'You can no longer change this board.';
     default:
       return 'It was changed in the cloud.';
   }

@@ -3,6 +3,7 @@ import { conflictId, ownerKey, type ConflictCenter, type ConflictOwner, type Con
 import { liveFields, objectKey, type ConflictDraft } from './conflicts';
 import { isComment, resolveOp, tempIds, type DeckOp } from './ops';
 import { findCard, type BoardState } from './transforms';
+import type { DeckBoard } from './types';
 
 /**
  * Which queued ops wait for the user (spec decision 12) and the board's conflict records.
@@ -158,13 +159,20 @@ export interface DeckHoldsHost {
  * whose conflict is missing are released after a restart (`orphans`).
  */
 export class DeckHolds {
-  readonly owner: ConflictOwner;
+  private owner: ConflictOwner;
   private writes: Promise<void> = Promise.resolve();
-  private readonly unregister: (() => void) | undefined;
+  private unregister: (() => void) | undefined;
 
   constructor(private readonly host: DeckHoldsHost) {
     this.owner = { kind: 'board', id: host.boardId };
     this.unregister = host.center?.register(ownerKey(this.owner), host.resolve);
+  }
+
+  /** The board (made here) got its server id: its conflicts are owned under it from now on. */
+  moveTo(boardId: number) {
+    this.unregister?.();
+    this.owner = { kind: 'board', id: boardId };
+    this.unregister = this.host.center?.register(ownerKey(this.owner), this.host.resolve);
   }
 
   get recordable(): boolean {
@@ -236,6 +244,16 @@ export class DeckHolds {
   private queue(write: () => Promise<void>) {
     this.writes = this.writes.then(write).catch((err) => this.host.log(`conflict write failed: ${errorCategory(err)}`));
   }
+}
+
+/**
+ * #48: some queued op needs a right the board (as listed) no longer gives. Deck changes cards with
+ * edit rights, and columns, tags and the board itself only with manage rights; comments need
+ * neither.
+ */
+export function lacksRights(queue: readonly DeckOp[], board: Pick<DeckBoard, 'canEdit' | 'canManage'>): boolean {
+  const edit = board.canEdit !== false;
+  return queue.some((op) => !isComment(op) && (cardOf(op) !== undefined ? !edit : !edit || !board.canManage));
 }
 
 // -- queue changes for discards and resolutions --------------------------------------------------

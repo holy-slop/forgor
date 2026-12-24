@@ -11,6 +11,8 @@ import { taskKey, toRecord } from '../data/taskRecords';
 import { MemoryListCollections } from '../data/demo';
 import { HttpError } from '../data/errors';
 import { slugOf } from '../data/caldav/collections';
+import type { BoardListController, MemoryDeckStore } from '../data/deck';
+import type { HomeServices } from '../features/home/useHome';
 
 jest.mock('@expo/ui/swift-ui', () => ({
   Host: 'Host', ZStack: 'Stack', NavigationStack: 'Navigation', NavigationDestination: 'Destination',
@@ -91,7 +93,7 @@ test('an open list route keeps its screen and controller when discovery drops th
     await store.refresh();
   });
   expect(store.isBrowseable(url)).toBe(false);
-  await act(async () => home.setBoards([])); // a later Root render (W8g I1)
+  await act(async () => { await home.services.boards.refresh(); }); // a later Root render (W8g I1)
   const screen = one('TaskList');
   expect(screen).toBeDefined();
   expect(screen.props.controller).toBe(opened.controller);
@@ -102,7 +104,7 @@ test('a board opens a card in one details sheet; closing it sends the writes, th
   const home = await demo();
   const { store, deck } = home.services;
   const boards = await deck.listBoards();
-  await act(async () => home.setBoards(boards));
+  await act(async () => { await home.services.boards.refresh(); });
   await act(async () => home.navigate('deck:' + boards[0].id));
   const board = one('Board').props;
   expect(one('CardSheet')).toBeUndefined();
@@ -126,7 +128,7 @@ test('the card sheet closes when its board goes away', async () => {
   const home = await demo();
   const { deck } = home.services;
   const [first] = await deck.listBoards();
-  await act(async () => home.setBoards([first]));
+  await act(async () => { await home.services.boards.refresh(); });
   await act(async () => home.navigate('deck:' + first.id));
   const board = one('Board').props;
   await act(async () => board.onOpen(first.id, 101));
@@ -138,7 +140,7 @@ test('the card sheet closes when its board goes away', async () => {
   expect(one('CardSheet')).toBeUndefined();
   // Another board opens as usual: its screen is active, not left behind a sheet that is gone.
   const next = await deck.createBoard({ title: 'Next', color: '007aff' });
-  await act(async () => home.setBoards([next]));
+  await act(async () => { await home.services.boards.refresh(); });
   await act(async () => home.navigate('deck:' + next.id));
   expect(one('Board').props.active).toBe(true);
 });
@@ -147,7 +149,7 @@ test('the demo disposes the controller of a board that went away', async () => {
   const home = await demo();
   const { deck } = home.services;
   const [first] = await deck.listBoards();
-  await act(async () => home.setBoards([first]));
+  await act(async () => { await home.services.boards.refresh(); });
   await act(async () => home.navigate('deck:' + first.id));
   const { controller } = one('Board').props;
   const dispose = jest.spyOn(controller, 'dispose');
@@ -156,6 +158,39 @@ test('the demo disposes the controller of a board that went away', async () => {
     await controller.flush();
   });
   expect(dispose).toHaveBeenCalled();
+});
+
+test('a board created here opens at once; its route and card sheet follow it to the id its create got (D5)', async () => {
+  const home = await demo();
+  const { deck, boards } = home.services as HomeServices & { deck: MemoryDeckStore; boards: BoardListController };
+  const post = deck.createBoard.bind(deck);
+  let answer!: () => void;
+  jest.spyOn(deck, 'createBoard').mockImplementationOnce(async (input: { title: string; color: string }) => {
+    await new Promise<void>((resolve) => { answer = resolve; });
+    return post(input);
+  });
+  let temp = 0;
+  await act(async () => { temp = boards.create({ title: 'Trip', color: '#34C759' }); });
+  await act(async () => home.navigate('deck:' + temp));
+  const { controller, onOpen } = one('Board').props;
+  expect(controller.boardId).toBe(temp);
+  let card = 0;
+  await act(async () => {
+    card = controller.createCard(controller.createStack('To do'), 'Passport');
+    onOpen(temp, card);
+  });
+  expect(one('CardSheet').props.controller).toBe(controller);
+  await act(async () => {
+    answer();
+    await boards.flush();
+    await controller.flush();
+  });
+  const id = boards.current(temp);
+  expect(id).toBeGreaterThan(0);
+  expect(controller.boardId).toBe(id);
+  expect(one('Board').props.controller).toBe(controller);
+  expect(one('CardSheet').props).toMatchObject({ controller, cardId: card });
+  expect((await deck.listStacks(id)).map((s) => [s.title, s.cards.map((c) => c.title)])).toEqual([['To do', ['Passport']]]);
 });
 
 // Spec 26: Delete List inside the list goes through Home's removal; Root leaves the list after it.

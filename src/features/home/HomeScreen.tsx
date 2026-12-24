@@ -27,10 +27,10 @@ import { useHome, type Editor, type HomeServices } from './useHome';
 
 export type { HomeServices } from './useHome';
 
-export function HomeScreen({ services, boards, setBoards, boardController, onTagEdited, navigate, active, signOutLabel, onSignOut }: {
+export function HomeScreen({ services, boards, boardController, onTagEdited, navigate, active, signOutLabel, onSignOut }: {
   services: HomeServices;
+  /** The board list's boards (`boardListOf(services)`), created here ones included. */
   boards: DeckBoard[];
-  setBoards: (boards: DeckBoard[]) => void;
   /** The account's board controllers: Board Settings from the gear, and tag edits everywhere. */
   boardController: (board: DeckBoard) => DeckBoardController;
   /** A tag was renamed or deleted everywhere: open boards load their labels and cards again. */
@@ -43,7 +43,7 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
   const {
     home, rows, loaded, snapshot, calendars, busy, blocked, tagging, pendingUrl, error, setError, refresh, save, remove, move,
     editTag: queueTagEdit,
-  } = useHome(services, setBoards, active, boardController);
+  } = useHome(services, active, boardController);
   const [editing, setEditing] = useState(false);
   // RN iOS font scales jump from 1.353 (XXXL) to 1.786 (Accessibility Medium).
   const { fontScale } = useWindowDimensions();

@@ -104,6 +104,12 @@ export interface AccountSnapshot {
   noticeId?: number;
 }
 
+/** Unsent work kept outside the account store that it counts (`countPending`). */
+export interface PendingSource {
+  pendingCount(): number;
+  subscribe(listener: () => void): () => void;
+}
+
 export interface AccountStoreOptions {
   session?: WriteSession;
   todos: TodoStore;
@@ -171,7 +177,27 @@ export class AccountStore {
   private noticeSeq = 0;
 
   pendingCount() {
-    return this.snapshot.pending + this.homePending + this.transfers.pendingCount() + this.tagEdits.unplanned;
+    return this.snapshot.pending + this.homePending + this.transfers.pendingCount() + this.tagEdits.unplanned + this.otherPending();
+  }
+
+  /** Other unsent work the account counts (the board list's queued creates, deck/boardList.ts). */
+  private readonly others = new Set<PendingSource>();
+
+  /** Counts `source`'s unsent work toward `pendingCount` and the waiting count. Returns the undo. */
+  countPending(source: PendingSource): () => void {
+    this.others.add(source);
+    const unsubscribe = source.subscribe(() => this.set({})); // waitingCount
+    this.set({});
+    return () => {
+      unsubscribe();
+      if (this.others.delete(source)) this.set({});
+    };
+  }
+
+  private otherPending(): number {
+    let count = 0;
+    for (const source of this.others ?? []) count += source.pendingCount();
+    return count;
   }
 
   async homeWrite(write: () => Promise<void>) {
@@ -890,7 +916,8 @@ export class AccountStore {
       listErrors: errorsSame ? prevErrors : listErrors,
       pending,
       keptLists,
-      waitingCount: pending - kept + this.homePending + (this.transfers?.pendingCount() ?? 0) + (this.tagEdits?.count ?? 0),
+      waitingCount: pending - kept + this.homePending + (this.transfers?.pendingCount() ?? 0) + (this.tagEdits?.count ?? 0) +
+        this.otherPending(),
       storageError: this.collections?.getSnapshot().error,
     };
   }

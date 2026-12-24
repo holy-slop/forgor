@@ -1,8 +1,10 @@
 import { authHeader, type NextcloudAccount } from './account';
 import { AccountStore } from './accountStore';
 import { createCalDav } from './caldav';
-import { createDeckClient, DeckBoardController, DeckDueItemsSource, type BoardListing, type DeckBoard } from './deck';
-import { boardsWithOps } from './deck/boardRecords';
+import {
+  BoardListController, createDeckClient, DeckBoardController, DeckDueItemsSource, moveController, type BoardListing, type DeckBoard,
+} from './deck';
+import { boardsWithOps, clearBoardRecords } from './deck/boardRecords';
 import { AuthError } from './errors';
 import { errorCategory } from './errorText';
 import type { KeyValueStore, LocalMeta } from './local';
@@ -63,11 +65,15 @@ const unknownBoard = (id: number): DeckBoard => ({ id, title: '', color: '', arc
  * records, a same-account sign-in (`resume`, or a new runtime over the same records) keeps them.
  * Call `hydrate()` once at start: the account shows from its records before any request. Board
  * controllers come from `boardController` (they share the records and conflicts and hydrate from
- * the board cache); boards with queued ops get theirs at start.
+ * the board cache); boards with queued ops get theirs at start. The board list (`boards`) caches
+ * the boards and queues new ones; a board created here moves to its server id with its controller
+ * (`boardController` follows it).
  */
 export class AccountRuntime {
   readonly controllers = new Map<number, DeckBoardController>();
   readonly store: AccountStore;
+  /** The boards, cached, and the boards created here (deck/boardList.ts). */
+  readonly boards: BoardListController;
   readonly lists;
   readonly deck;
   readonly meta: LocalMeta;
@@ -76,7 +82,9 @@ export class AccountRuntime {
   private readonly records: ClosableSyncStore | undefined;
   private readonly conflicts: ConflictCenter | undefined;
   /** Every board controller made here (also those the screen dropped): disposed with the runtime. */
-  private readonly boards = new Set<DeckBoardController>();
+  private readonly made = new Set<DeckBoardController>();
+  /** Boards created here: temporary id -> server id, once their controller moved there. */
+  private readonly retargeted = new Map<number, number>();
   private boardEvents: BoardEvents = {};
   /** Failures reported before the screen presents them. */
   private readonly failures: string[] = [];
@@ -113,6 +121,19 @@ export class AccountRuntime {
       connectivity: storage.connectivity,
       log: storage.log,
     });
+    this.boards = new BoardListController({
+      api: this.deck, records, conflicts, log: storage.log, onFailure: (message) => this.reportFailure(message),
+    });
+    this.boards.attach({
+      created: (temp, id, board) => this.boardCreated(temp, id, board),
+      discarded: (temp) => this.boardDiscarded(temp),
+      listed: (board) => {
+        const controller = this.controllers.get(board.id);
+        if (controller?.getSnapshot().pending) void controller.holdForRights(board);
+      },
+      controller: (id) => this.controllers.get(id),
+    });
+    this.store.countPending(this.boards);
   }
 
   /** Restores the account from its records (`AccountStore.hydrate`), then the boards with queued ops. Never rejects. */
@@ -121,6 +142,9 @@ export class AccountRuntime {
     await this.storeHydrated;
     // Boards made before the conflicts were read release their orphan holds now.
     for (const controller of this.controllers.values()) void this.releaseOrphanHolds(controller);
+    await this.boards.hydrate();
+    if (this.disposed) return;
+    if (this.store.conflictsLoaded()) this.boards.releaseOrphanHolds();
     const records = this.records;
     if (!records || this.disposed) return;
     let ids: number[];
@@ -139,26 +163,61 @@ export class AccountRuntime {
    * the board cache (`board` is only what it shows until then; its id is enough). After `dispose`
    * none is made: an inert one comes back (disposed, without records: it queues and sends nothing).
    */
-  boardController(id: number, board: DeckBoard = unknownBoard(id)): DeckBoardController {
+  boardController(boardId: number, shown?: DeckBoard): DeckBoardController {
+    // A board created here leads to its server id once its controller moved there.
+    const id = this.retargeted.get(boardId) ?? this.boards.current(boardId);
+    const board = shown?.id === id ? shown : (this.boards.board(id) ?? (shown ? { ...shown, id } : unknownBoard(id)));
     if (this.disposed) {
       this.inert ??= inertController(this.deck, board);
       return this.inert;
     }
-    let controller = this.controllers.get(id);
-    if (controller) return controller;
-    controller = new DeckBoardController(this.deck, board, {
+    const existing = this.controllers.get(id);
+    if (existing) return existing;
+    const controller: DeckBoardController = new DeckBoardController(this.deck, board, {
       records: this.records,
       conflicts: this.conflicts,
-      onBoardCommit: (saved) => this.boardEvents.onBoardCommit?.(id, saved),
-      onWriteFailure: (message) => {
-        if (this.boardEvents.onWriteFailure) this.boardEvents.onWriteFailure(message);
-        else this.failures.push(message);
+      // Its id now: a board created here commits under its server id.
+      onBoardCommit: (saved) => {
+        this.boards.noteCommit(controller.boardId, saved);
+        this.boardEvents.onBoardCommit?.(controller.boardId, saved);
       },
+      onWriteFailure: (message) => this.reportFailure(message),
     });
     this.controllers.set(id, controller);
-    this.boards.add(controller);
+    this.made.add(controller);
     void this.releaseOrphanHolds(controller);
     return controller;
+  }
+
+  private reportFailure(message: string) {
+    if (this.boardEvents.onWriteFailure) this.boardEvents.onWriteFailure(message);
+    else this.failures.push(message);
+  }
+
+  /** A board created here got its server id: its controller (made now if needed), records and conflicts move there. */
+  private async boardCreated(temp: number, id: number, board: DeckBoard): Promise<void> {
+    if (this.disposed) return;
+    const controller = this.boardController(temp, { ...board, id: temp });
+    this.retargeted.set(temp, id);
+    try {
+      await moveController(this.controllers, controller, temp, id);
+    } catch (err) {
+      this.retargeted.delete(temp);
+      throw err;
+    }
+  }
+
+  /** A board's create was discarded: its controller, records and conflicts go, and its screens close. */
+  private async boardDiscarded(temp: number): Promise<void> {
+    const controller = this.controllers.get(temp);
+    this.controllers.delete(temp);
+    if (controller) {
+      await controller.persisted();
+      controller.dispose();
+    }
+    if (this.records) await clearBoardRecords(this.records, temp);
+    await this.conflicts?.dropOwner({ kind: 'board', id: temp });
+    this.boardEvents.onBoardCommit?.(temp, undefined);
   }
 
   /**
@@ -255,7 +314,8 @@ export class AccountRuntime {
     this.session.stop();
     this.records?.close();
     this.store.dispose();
-    for (const board of this.boards) board.dispose();
+    this.boards.dispose();
+    for (const board of this.made) board.dispose();
     this.controllers.clear();
     this.storage.connectivity?.dispose?.();
   }

@@ -57,11 +57,10 @@ it.each(['cold launch', 'list save', 'reorder'])('resumes Home after expiry duri
     reads.push('boards');
     return new Response(JSON.stringify([{ id: 1, title: 'Board', color: '123456', labels: [] }]));
   });
-  const boards = jest.fn();
   const boardController = (b: DeckBoard) => runtime.boardController(b.id, b);
   let view!: ReturnType<typeof useHome>;
   function Home() {
-    view = useHome(runtime, boards, true, boardController);
+    view = useHome(runtime, true, boardController);
     return null;
   }
   try {
@@ -84,7 +83,7 @@ it.each(['cold launch', 'list save', 'reorder'])('resumes Home after expiry duri
     // The new orders are queued together and sent list by list: the one cut off by expiry goes again.
     if (scenario === 'reorder') expect(patches).toEqual(['/A/', '/B/', '/B/'].map(path => account.server + path));
     expect(view.calendars).toHaveLength(2);
-    expect(boards).toHaveBeenCalledWith([expect.objectContaining({ title: 'Board' })]);
+    expect(runtime.boards.getSnapshot().boards).toEqual([expect.objectContaining({ title: 'Board' })]);
     expect(view.snapshot.listErrors).toEqual({});
     expect(view.error).toBe('');
     expect(view.snapshot.error).toBeUndefined();

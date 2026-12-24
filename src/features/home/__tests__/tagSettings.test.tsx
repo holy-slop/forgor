@@ -56,7 +56,7 @@ const boardController = jest.fn();
 async function open() {
   const root = createRoot();
   const onTagEdited = jest.fn();
-  await act(async () => root.render(<HomeScreen services={{ store: {} } as any} boards={boards} setBoards={jest.fn()}
+  await act(async () => root.render(<HomeScreen services={{ store: {} } as any} boards={boards}
     boardController={boardController} onTagEdited={onTagEdited} navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} />));
   const all = (id: string) => root.container.queryAll(i => i.props.testID === id);
   const get = (id: string) => all(id)[0].props;

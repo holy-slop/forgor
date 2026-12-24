@@ -69,10 +69,9 @@ function setup() {
 
 async function mount(services: HomeServices) {
   const root = createRoot();
-  const setBoards = jest.fn();
   const box = { view: undefined as unknown as ReturnType<typeof useHome> };
   function Home() {
-    box.view = useHome(services, setBoards, true, noController);
+    box.view = useHome(services, true, noController);
     return null;
   }
   await act(async () => { root.render(<Home />); });

@@ -5,7 +5,7 @@ import { AccountStore } from '../../../data/accountStore';
 import { DeckBoardController, MemoryDeckServer, MemoryDeckStore, type DeckBoard } from '../../../data/deck';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { MemoryTodoStore } from '../../../data/memoryStore';
-import { useHome, type HomeServices } from '../useHome';
+import { boardListOf, useHome, type HomeServices } from '../useHome';
 
 /**
  * A board shared without MANAGE carries the tag: Deck refuses label changes there on every try, so
@@ -29,16 +29,18 @@ async function setup(before?: (store: AccountStore) => Promise<void>) {
   await before?.(store);
   const services = { store, lists, deck, meta: new LocalMeta(local) } as unknown as HomeServices;
   const root = createRoot();
-  const box = { view: undefined as unknown as ReturnType<typeof useHome>, boards: [] as DeckBoard[] };
-  // Stable, as on Home: a new callback each render would reload again and again.
-  const setBoards = (boards: DeckBoard[]) => { box.boards = boards; };
+  // Home's boards are the board list's (Root shows them).
+  const box = {
+    view: undefined as unknown as ReturnType<typeof useHome>,
+    get boards() { return boardListOf(services).getSnapshot().boards; },
+  };
   const controllers = new Map<number, DeckBoardController>();
   const boardController = (b: DeckBoard) => {
     if (!controllers.has(b.id)) controllers.set(b.id, new DeckBoardController(deck, b));
     return controllers.get(b.id)!;
   };
   function Home() {
-    box.view = useHome(services, setBoards, true, boardController);
+    box.view = useHome(services, true, boardController);
     return null;
   }
   await act(async () => { root.render(<Home />); });

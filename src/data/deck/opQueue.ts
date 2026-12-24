@@ -327,12 +327,17 @@ export class OpQueue {
 
   /** The texts of the queued card and comment changes (to Copy before a Discard of the whole board). */
   queuedTexts(): string[] {
-    const texts = new Set<string>();
-    for (const op of this.ops) {
-      if (op.kind === 'createCard') texts.add(op.title);
-      if (op.kind === 'editCard') for (const t of [op.fields.title, op.fields.description]) if (t?.trim()) texts.add(t);
-      if (op.kind === 'addComment' || op.kind === 'editComment') texts.add(op.message);
-    }
-    return [...texts];
+    return opTexts(this.ops);
   }
+}
+
+/** The texts of card and comment changes among `ops` (to Copy before they are discarded). */
+export function opTexts(ops: readonly DeckOp[]): string[] {
+  const texts = new Set<string>();
+  for (const op of ops) {
+    if (op.kind === 'createCard') texts.add(op.title);
+    if (op.kind === 'editCard') for (const t of [op.fields.title, op.fields.description]) if (t?.trim()) texts.add(t);
+    if (op.kind === 'addComment' || op.kind === 'editComment') texts.add(op.message);
+  }
+  return [...texts];
 }

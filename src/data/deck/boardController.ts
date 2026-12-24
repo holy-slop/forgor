@@ -3,12 +3,12 @@ import { errorCategory } from '../errorText';
 import type { Conflict, ConflictCenter, Resolution } from '../sync/conflicts';
 import type { SyncStore } from '../sync/store';
 import type { Timers } from '../sync/writeBehind';
-import { BoardRecords, PERSIST_FAILED } from './boardRecords';
+import { BoardRecords, movedConflict, movedOp, PERSIST_FAILED } from './boardRecords';
 import { BoardComments, type CommentView } from './comments';
-import { conflictReason, planResolution, type ConflictDraft, type OpProgress } from './conflicts';
+import { conflictReason, planResolution, RIGHTS_LOST, type ConflictDraft, type OpProgress } from './conflicts';
 import { normalizeColor } from './dates';
 import { INTERRUPTED_POST, runOp, UncertainPost, type ExecContext } from './executor';
-import { cardOf, DeckHolds } from './holds';
+import { cardOf, DeckHolds, lacksRights } from './holds';
 import { nextOrder } from './order';
 import { classifyFailure, describe, OpQueue, shownOp, userMessage, type OpMeta } from './opQueue';
 import { isComment, resolveOp, type DeckOp, type NewDeckOp } from './ops';
@@ -53,7 +53,9 @@ export { MAX_ATTEMPTS } from './opQueue';
  * conflict is missing.
  *
  * New cards, stacks and labels get a negative temporary id until the server answers; every
- * method accepts the temporary id, also afterwards (`resolveId`). A create that may have reached the
+ * method accepts the temporary id, also afterwards (`resolveId`). So does a board created here
+ * (boardList.ts): until it exists on the server nothing is read or sent, and once its create ran
+ * the controller moves to the server id (`boardCreated`). A create that may have reached the
  * server is adopted rather than sent twice (executor.ts, decision 8). Moves refetch the stacks
  * afterwards, because Deck renumbers the whole target stack and bumps the version of every card in it.
  */
@@ -359,6 +361,11 @@ export class DeckBoardController {
   /** Only a completed, current listing can confirm a missing card. */
   private async readBoard(): Promise<boolean> {
     if (this.confirmed.removed) return false;
+    // Created here, not on the server yet: nothing to read, it is all queued.
+    if (this.boardId < 0) {
+      this.publish({ loading: false, loadedOnce: true });
+      return false;
+    }
     const generation = ++this.generation;
     this.publish({ loading: true });
     for (let attempt = 0; ; attempt++) {
@@ -562,8 +569,8 @@ export class DeckBoardController {
         await this.refresh().catch(() => undefined);
         continue;
       }
-      // Without records or a stale board there is nothing to wait for: send in this turn.
-      if ((this.records || this.stale) && !(await this.readyToSend())) return;
+      // With records, a stale board or a board not created yet, the gate decides; otherwise send in this turn.
+      if ((this.records || this.stale || this.boardId < 0) && !(await this.readyToSend())) return;
       let op = this.next(); // read again: it may have taken a merge meanwhile
       if (!op) continue;
       if (this.queue.unstamped(op)) {
@@ -588,7 +595,8 @@ export class DeckBoardController {
   private async readyToSend(): Promise<boolean> {
     for (;;) {
       if (this.disposed) return false;
-      if (this.records?.blocked) return this.stop();
+      // The board's own create hasn't run yet (boardList.ts): its queue waits for it.
+      if (this.records?.blocked || this.boardId < 0) return this.stop();
       if (this.stale && !this.confirmed.removed) {
         try {
           await this.readBoard();
@@ -730,6 +738,50 @@ export class DeckBoardController {
       this.drafts.delete(tempId);
       this.drafts.set(id, draft);
     }
+  }
+
+  /**
+   * The board, made here under its temporary id, was created on the server as `id`: its records
+   * and conflicts move there, and its queue is sent from then on (the board is read first). Rejects
+   * (nothing moved) when the device store fails; the board list tries again.
+   */
+  async boardCreated(id: number): Promise<void> {
+    const from = this.boardId;
+    if (from >= 0 || this.disposed) return;
+    await this.hydrate();
+    const center = this.options.conflicts;
+    const owner = { kind: 'board', id: from } as const;
+    const move = (conflict: Conflict) => movedConflict(conflict, from, id);
+    if (this.records) {
+      await this.records.moveTo(id, (batch) =>
+        center ? center.moveOwner(owner, move, batch) : this.options.records!.batch(batch.puts, batch.deletes));
+    } else {
+      await center?.moveOwner(owner, move);
+    }
+    this.holds.moveTo(id);
+    for (const op of this.queue.ops) {
+      const moved = movedOp(op, from, id);
+      if (moved !== op) this.queue.replace(moved);
+    }
+    this.confirmed = { ...this.confirmed, board: { ...this.confirmed.board, id } };
+    this.stale = true;
+    this.publish();
+    this.kick();
+  }
+
+  /**
+   * #48: the board as listed no longer gives a right some queued change needs (edit rights for
+   * cards; manage rights for columns, tags and the board): the queue waits on a readOnly conflict
+   * (Try Again, Discard; the texts to Copy) rather than each change being refused.
+   */
+  async holdForRights(board: Pick<DeckBoard, 'canEdit' | 'canManage'>): Promise<void> {
+    await this.hydrate();
+    const ops = this.queue.ops;
+    if (this.disposed || !lacksRights(ops, board) || ops.some((op) => op.hold?.board)) return;
+    const op = ops.find((o) => !o.hold && o.refused === undefined && o.opId !== this.running);
+    if (!op) return;
+    const object = { type: 'board' as const, id: this.boardId, title: this.snapshot.board.title, where: 'Boards' };
+    await this.holdOn(op, { kind: 'readOnly', object, options: RIGHTS_LOST, hold: { board: true } });
   }
 
   // -- refused ops and conflicts -----------------------------------------------------------------

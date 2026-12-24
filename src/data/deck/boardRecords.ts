@@ -1,4 +1,5 @@
 import { errorCategory } from '../errorText';
+import { ownerKey, type Conflict } from '../sync/conflicts';
 import { CorruptRecordError, type SyncStore } from '../sync/store';
 import { WriteBehind, type Timers } from '../sync/writeBehind';
 import type { StoredComments } from './comments';
@@ -22,6 +23,9 @@ import type { DeckBoard, DeckStack } from './types';
  * Writes go behind (`WriteBehind`): everything marked in one turn is one atomic batch. A queued op
  * or id map that can't be read blocks sending for the board (it is never guessed at or
  * overwritten); a store that can't be read at all also stops every write.
+ *
+ * A board created here has a temporary (negative) id until its create ran (boardList.ts): then its
+ * records, and its conflicts, move to the server id in one batch (`moveTo`, `movedBoardRecords`).
  */
 
 export const boardKey = (boardId: number) => `board/${boardId}`;
@@ -168,10 +172,12 @@ export class BoardRecords {
   private idsUnreadable = false;
   /** The records couldn't be read at all: nothing is written. */
   private off = false;
+  /** The records are moving to the board's server id (`moveTo`): marks wait until they are there. */
+  private moving = false;
 
   constructor(
     private readonly store: SyncStore,
-    private readonly boardId: number,
+    private boardId: number,
     private readonly host: BoardRecordsHost,
     timers?: Timers,
   ) {
@@ -213,7 +219,7 @@ export class BoardRecords {
 
   private mark(token: string) {
     if (this.off) return;
-    if (!this.hydrated) this.early.add(token);
+    if (!this.hydrated || this.moving) this.early.add(token);
     else this.writes.mark(token);
   }
 
@@ -303,6 +309,26 @@ export class BoardRecords {
     return out;
   }
 
+  /**
+   * The board, made here under a temporary id, was created on the server as `to`: its stored
+   * records move there in one batch (`write` stores it, together with the board's conflicts), and
+   * from then on they are written there. Changes marked meanwhile wait, then are written there.
+   * Rejects when the batch couldn't be stored (nothing moved; it can be tried again).
+   */
+  async moveTo(to: number, write: (batch: RecordBatch) => Promise<void>): Promise<void> {
+    this.moving = true;
+    try {
+      await this.writes.persisted();
+      if (!this.off) await write(await movedBoardRecords(this.store, this.boardId, to));
+      const from = opPrefix(this.boardId);
+      for (const [opId, key] of this.keys) this.keys.set(opId, opPrefix(to) + key.slice(from.length));
+      this.boardId = to;
+    } finally {
+      this.moving = false;
+      if (this.hydrated) this.resume();
+    }
+  }
+
   /** Restored ops that couldn't be used after all: they count as unreadable and block sending. */
   unusable(count: number) {
     this.unreadable += count;
@@ -371,4 +397,88 @@ export async function boardsWithOps(store: SyncStore): Promise<number[]> {
     if (Number.isInteger(id)) ids.add(id);
   }
   return [...ids];
+}
+
+/** Puts and deletes for one atomic `SyncStore.batch`. */
+export interface RecordBatch {
+  puts: { key: string; value: unknown }[];
+  deletes: string[];
+}
+
+/** The id a conflict of board `from` has once the board is `to` (its owner, and the board itself as its object). */
+export function movedConflictId(id: string, from: number, to: number): string {
+  const owner = (board: number) => `${ownerKey({ kind: 'board', id: board })}|`;
+  if (!id.startsWith(owner(from))) return id;
+  const rest = id.slice(owner(from).length);
+  // The board's own key in a conflict about the board itself (`objectKey('board', id)`).
+  const object = `board:${from}|`;
+  return owner(to) + (rest.startsWith(object) ? `board:${to}|${rest.slice(object.length)}` : rest);
+}
+
+/** A conflict of board `from` as it is once the board is `to`. */
+export function movedConflict(conflict: Conflict, from: number, to: number): Conflict {
+  const own = conflict.object.type === 'board' && conflict.object.key === String(from);
+  return {
+    ...conflict,
+    id: movedConflictId(conflict.id, from, to),
+    owner: { kind: 'board', id: to },
+    ...(own ? { object: { ...conflict.object, key: String(to) } } : {}),
+  };
+}
+
+/** A queued op of board `from` as it is once the board is `to` (its board base and its hold). The same op when nothing changes. */
+export function movedOp(op: DeckOp, from: number, to: number): DeckOp {
+  let moved = op;
+  if ((op.kind === 'updateBoard' || op.kind === 'archiveBoard' || op.kind === 'deleteBoard') && op.base.id === from) {
+    moved = { ...op, base: { ...op.base, id: to } };
+  }
+  if (op.hold) {
+    const conflict = movedConflictId(op.hold.conflict, from, to);
+    if (conflict !== op.hold.conflict) moved = { ...moved, hold: { ...op.hold, conflict } };
+  }
+  return moved;
+}
+
+/** Every stored record of the board (its queue, id map, cache and comments), as rows. */
+async function boardRows(store: SyncStore, boardId: number): Promise<{ key: string; value: unknown }[]> {
+  const rows: { key: string; value: unknown }[] = [];
+  for (const prefix of [opPrefix(boardId), commentsPrefix(boardId)]) {
+    rows.push(...await store.scan<unknown>(prefix, { onCorrupt: () => undefined }));
+  }
+  for (const key of [idsKey(boardId), boardKey(boardId)]) {
+    const value = await store.get<unknown>(key).catch(() => undefined);
+    if (value !== undefined) rows.push({ key, value });
+  }
+  return rows;
+}
+
+/**
+ * The batch that moves board `from`'s records to `to` (a board created here got its server id):
+ * the same records under the new id, its ops and cache naming it. A record that can't be read
+ * stays where it is.
+ */
+export async function movedBoardRecords(store: SyncStore, from: number, to: number): Promise<RecordBatch> {
+  const batch: RecordBatch = { puts: [], deletes: [] };
+  const renamed: [string, string][] = [
+    [opPrefix(from), opPrefix(to)], [commentsPrefix(from), commentsPrefix(to)], [idsKey(from), idsKey(to)], [boardKey(from), boardKey(to)],
+  ];
+  for (const { key, value } of await boardRows(store, from)) {
+    const [old, now] = renamed.find(([prefix]) => key.startsWith(prefix))!;
+    let moved = value;
+    if (key.startsWith(opPrefix(from)) && isStoredOp(value)) moved = { ...value, op: movedOp(value.op, from, to) };
+    if (key === boardKey(from) && isCache(value, from)) moved = { ...value, board: { ...value.board, id: to } };
+    batch.puts.push({ key: now + key.slice(old.length), value: moved });
+    batch.deletes.push(key);
+  }
+  return batch;
+}
+
+/** Removes every stored record of the board (its create was discarded). Unreadable ones go too. */
+export async function clearBoardRecords(store: SyncStore, boardId: number): Promise<void> {
+  const keys = [idsKey(boardId), boardKey(boardId)];
+  for (const prefix of [opPrefix(boardId), commentsPrefix(boardId)]) {
+    const rows = await store.scan<unknown>(prefix, { onCorrupt: (key) => keys.push(key) });
+    keys.push(...rows.map((r) => r.key));
+  }
+  await store.batch([], keys);
 }

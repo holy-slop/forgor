@@ -11,6 +11,8 @@
  * - unknown ids answer 403, unknown comments 404, writes on an archived board 500;
  * - a board seeded with `canManage: false` (shared without MANAGE) lists `PERMISSION_MANAGE: false`
  *   and refuses label, stack and board changes with 403; cards and comments need only EDIT/READ;
+ * - a board seeded (or `setRights`) with `canEdit: false` (shared read-only) lists
+ *   `PERMISSION_EDIT: false` and refuses card writes with 403 too;
  * - comments are listed newest first with limit (max 200) and offset; only authors edit/delete.
  * Every write bumps `lastModified` (strictly increasing seconds here, so tests see each change).
  */
@@ -45,6 +47,8 @@ interface Board {
   owner: string;
   /** PERMISSION_MANAGE: labels, stacks and the board itself can be changed. */
   canManage: boolean;
+  /** PERMISSION_EDIT: cards can be changed. */
+  canEdit: boolean;
 }
 
 interface Label {
@@ -223,10 +227,13 @@ export class MemoryDeckServer {
     id?: number; title: string; color: string; labels?: { id?: number; title: string; color: string }[]; archived?: boolean;
     /** False for a board shared without MANAGE (default true); its owner is then someone else, as on a real server. */
     canManage?: boolean;
+    /** False for a board shared read-only (default true). */
+    canEdit?: boolean;
   }): number {
     const board: Board = {
       id: this.id(input.id), title: input.title, color: input.color, archived: !!input.archived, deletedAt: 0,
       lastModified: this.tick(), owner: (input.canManage ?? true) ? this.user.uid : 'someone-else', canManage: input.canManage ?? true,
+      canEdit: input.canEdit ?? true,
     };
     this.boards.set(board.id, board);
     for (const l of input.labels ?? DEFAULT_LABELS.map(([title, color]) => ({ id: undefined, title, color }))) {
@@ -282,6 +289,13 @@ export class MemoryDeckServer {
     return board && clone({ ...board, labels: this.boardLabels(id) });
   }
 
+  /** The board's share changed (e.g. its owner took away edit or manage rights). */
+  setRights(boardId: number, rights: { canEdit?: boolean; canManage?: boolean }): void {
+    const board = this.boards.get(boardId);
+    if (!board) throw new Error(`No board ${boardId}`);
+    Object.assign(board, rights);
+  }
+
   card(id: number): (Card & { boardId: number }) | undefined {
     const card = this.cards.get(id);
     return card && clone({ ...card, boardId: this.stacks.get(card.stackId)?.boardId ?? 0 });
@@ -323,6 +337,7 @@ export class MemoryDeckServer {
 
   private writableBoard(id: number): Board {
     const board = this.liveBoard(id);
+    if (!board.canEdit) throw forbidden();
     if (board.archived) throw notAllowed();
     return board;
   }
@@ -397,7 +412,7 @@ export class MemoryDeckServer {
     const json: RawBoard & Record<string, unknown> = {
       id: board.id, title: board.title, owner: this.ownerJson(board.owner), color: board.color,
       archived: board.archived, acl: [], permissions: {
-        PERMISSION_READ: true, PERMISSION_EDIT: true, PERMISSION_MANAGE: board.canManage, PERMISSION_SHARE: board.canManage,
+        PERMISSION_READ: true, PERMISSION_EDIT: board.canEdit, PERMISSION_MANAGE: board.canManage, PERMISSION_SHARE: board.canManage,
       }, users: [], shared: board.canManage ? 0 : 1, deletedAt: board.deletedAt, lastModified: board.lastModified,
       ETag: this.etag(board.lastModified),
     };
