@@ -321,6 +321,11 @@ export class AccountStore {
   hydrate(): Promise<void> {
     return this.cache.hydrate();
   }
+  /** The conflicts were read by `hydrate`: a board's holds whose conflict is missing may be released. */
+  conflictsLoaded(): boolean {
+    return this.cache.conflictsReady;
+  }
+
 
   // -- lists and controllers ---------------------------------------------------------------------
 

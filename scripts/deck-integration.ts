@@ -119,15 +119,11 @@ async function main() {
     await deck.setDone(r1, false);
     await survived('undone: due, description survive', { done: null, description: `${description}\nmore` });
 
-    // changed-on-server flag (Deck versions have one-second resolution)
-    const baseVersion = await deck.getCard(r1);
-    await sleep(1100);
+    // a write sets only the fields it is given: another client's change to the others survives
     await deck.updateCard(r1, { title: `${prefix} c1 elsewhere` }); // stands in for the web UI
-    const flagged = await deck.updateCard(r1, { description: 'mine' }, baseVersion);
-    check('conflict: flagged as changed on the server, edit still written', flagged.changedOnServer && flagged.description === 'mine');
-    check('conflict: the other change is kept', flagged.title === `${prefix} c1 elsewhere`);
-    const clean = await deck.updateCard(r1, { description: 'mine again' }, flagged);
-    check('conflict: no flag when based on the latest version', !clean.changedOnServer);
+    const written = await deck.updateCard(r1, { description: 'mine' });
+    check('write: the given field is written', written.description === 'mine');
+    check('write: the other change is kept', written.title === `${prefix} c1 elsewhere`);
 
     // 4. labels
     const label = await deck.createLabel(B, { title: `${prefix} L`, color: '#34c759' });

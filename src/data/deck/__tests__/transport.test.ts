@@ -1,5 +1,5 @@
 import { AuthError, ConflictError, HttpError, OfflineError } from '../../errors';
-import { deckHttpError, httpTransport } from '../transport';
+import { DeckRefusal, deckHttpError, httpTransport } from '../transport';
 import commentsPage from './fixtures/comments-page.json';
 
 const account = { server: 'https://cloud.test/nc', loginName: 'alice', appPassword: 'secret-app-password' };
@@ -53,7 +53,7 @@ describe('httpTransport', () => {
 
   it('maps HTTP failures to the shared errors without copying the body or URL', async () => {
     const body = (status: number, message: string) => Response.json({ status, message }, { status });
-    const { fn } = fakeFetch(body(401, 'x'), body(403, 'Permission denied'), body(404, 'nope'), body(500, 'This board is archived.'), body(412, 'x'));
+    const { fn } = fakeFetch(body(401, 'x'), body(403, 'Permission denied'), body(404, 'nope'), body(500, 'Operation not allowed. This board is archived.'), body(500, 'Failed at https://cloud.test/x'), body(412, 'x'));
     const send = httpTransport(account, fn);
     const req = { api: 'rest' as const, method: 'GET' as const, path: '/boards/9' };
     await expect(send(req)).rejects.toBeInstanceOf(AuthError);
@@ -63,7 +63,12 @@ describe('httpTransport', () => {
     await expect(send(req)).rejects.toMatchObject({ status: 404 });
     const archived = (await send(req).catch((e: unknown) => e)) as HttpError;
     expect(archived.status).toBe(500);
-    expect(archived.message).not.toMatch(/archived|cloud\.test/);
+    // Deck's readable refusals map to fixed wording; any other body is never copied.
+    expect(archived).toBeInstanceOf(DeckRefusal);
+    expect(archived.message).toBe('This board is archived.');
+    const other = (await send(req).catch((e: unknown) => e)) as HttpError;
+    expect(other).not.toBeInstanceOf(DeckRefusal);
+    expect(other.message).not.toMatch(/Failed|cloud\.test/);
     await expect(send(req)).rejects.toBeInstanceOf(ConflictError);
   });
 

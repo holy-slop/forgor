@@ -107,7 +107,8 @@ const DECK_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\
 
 const bad = () => deckHttpError(400);
 const forbidden = () => deckHttpError(403);
-const notAllowed = () => deckHttpError(500);
+/** Deck's readable 500 (`StatusException`), with the server's message. */
+const notAllowed = (message = 'Operation not allowed. This board is archived.') => deckHttpError(500, message);
 
 function requireString(body: Body, key: string, max: number): string {
   const v = body[key];
@@ -287,7 +288,7 @@ export class MemoryDeckServer {
   }
 
   /** An edit made by another client (e.g. the Deck web UI). */
-  tamper(cardId: number, patch: Partial<Pick<Card, 'title' | 'description' | 'duedate' | 'done' | 'order'>>): void {
+  tamper(cardId: number, patch: Partial<Pick<Card, 'title' | 'description' | 'duedate' | 'done' | 'order' | 'startdate'>>): void {
     const card = this.cards.get(cardId);
     if (!card) throw new Error(`No card ${cardId}`);
     Object.assign(card, patch, { lastModified: this.tick() });
@@ -551,7 +552,7 @@ export class MemoryDeckServer {
   private assignLabel(cardId: number, body: Body) {
     const card = this.writableCard(cardId);
     const label = this.labels.get(requireInt(body, 'labelId'));
-    if (!label || label.boardId !== this.boardIdOf(card)) throw notAllowed();
+    if (!label || label.boardId !== this.boardIdOf(card)) throw notAllowed('Label does not exist');
     card.labelIds.push(label.id); // not guarded: a second assign duplicates (E.6)
     card.lastModified = this.tick();
     this.touchBoard(label.boardId);
@@ -589,11 +590,11 @@ export class MemoryDeckServer {
   private updateCard(boardId: number, stackId: number, cardId: number, body: Body) {
     const card = this.writableCard(cardId);
     const target = this.liveStack(boardId, stackId);
-    if (target.boardId !== this.boardIdOf(card)) throw notAllowed();
+    if (target.boardId !== this.boardIdOf(card)) throw notAllowed('Operation not allowed');
     const title = requireString(body, 'title', 255);
     const type = requireString(body, 'type', 50);
     requireString(body, 'owner', 64);
-    if (body.archived === true && card.archived) throw notAllowed();
+    if (body.archived === true && card.archived) throw notAllowed('This card is archived.');
     Object.assign(card, {
       title,
       type,
@@ -629,7 +630,7 @@ export class MemoryDeckServer {
 
   private reorder(cardId: number, stackId: number, order: number) {
     const card = this.writableCard(cardId);
-    if (card.archived) throw notAllowed();
+    if (card.archived) throw notAllowed('This card is archived.');
     const boardId = this.boardIdOf(card);
     const target = this.liveStack(boardId, stackId);
     const from = this.stacks.get(card.stackId)!;

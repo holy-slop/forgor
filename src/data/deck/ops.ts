@@ -8,7 +8,12 @@ import type { DeckBoard, DeckCard, DeckLabel, DeckStack } from './types';
  * `base` is what the user saw when the op was made: for `editCard` it is the version the edit is
  * based on (the confirmed card), also for label assign and unassign. Those are `editCard` with
  * `fields.labels`, the card's whole label set, relative to `shownLabels` (the labels the card showed,
- * queued changes included). So edits of one card can merge (`coalesceEdits`).
+ * queued changes included). So edits of one card can merge (`coalesceEdits`). Every `base` is the
+ * item as shown when the op was made (queued changes included), so the merge at run time compares
+ * the cloud with what the user saw (executor.ts).
+ *
+ * An op can wait for the user: `hold` (a conflict in the `ConflictCenter`, spec decision 12) or
+ * `refused` (the server refused it, decision 10: Retry or Discard). Both are stored with the op.
  */
 
 /** The card fields an `editCard` op changes. `done` is the completion instant, or null to reopen. */
@@ -24,34 +29,77 @@ export type NewCardFields = Partial<Pick<DeckCard, 'description' | 'duedate'>>;
 
 type OpBody =
   /** `order` (also `createStack`'s): the order at enqueue time, recorded for later; not used yet. */
-  | { kind: 'createCard'; tempId: number; stackId: number; title: string; order: number; fields: NewCardFields }
+  /** `column`: the column's name when queued (to recreate it if the cloud deleted it, #41). */
+  | { kind: 'createCard'; tempId: number; stackId: number; title: string; order: number; fields: NewCardFields; column?: string }
   | {
     kind: 'editCard'; cardId: number; base: DeckCard; fields: EditCardFields;
     /** The description a description draft started from (counts as the description's base). */
     openedDescription?: string;
     /** With `fields.labels`: the label ids the card showed when they were set (the delta's start). */
     shownLabels?: number[];
+    /** The card was archived in the cloud and the user chose Unarchive and Apply (#39). */
+    unarchive?: boolean;
   }
-  /** `index` is the final index in the target stack, or 'end'. `at` stamps done in a done column. */
-  | { kind: 'moveCard'; cardId: number; base: DeckCard; stackId: number; index: number | 'end'; at: string }
-  | { kind: 'archiveCard' | 'deleteCard'; cardId: number; base: DeckCard }
+  /**
+   * `index` is the final index in the target stack, or 'end'. `at` stamps done in a done column.
+   * `column`: the target's name when queued; `unarchive`: Unarchive and Apply was chosen (#39).
+   */
+  | {
+    kind: 'moveCard'; cardId: number; base: DeckCard; stackId: number; index: number | 'end'; at: string;
+    column?: string; unarchive?: boolean;
+  }
+  /** `force`: the user chose Delete Anyway over the cloud's edits (#40). */
+  | { kind: 'archiveCard' | 'deleteCard'; cardId: number; base: DeckCard; force?: boolean }
   | { kind: 'createStack'; tempId: number; title: string; order: number }
   | { kind: 'renameStack'; stackId: number; base: string; title: string }
   | { kind: 'moveStack'; stackId: number; index: number }
-  | { kind: 'deleteStack'; stackId: number; base: DeckStack }
+  /** `force`: Delete Anyway over cards the cloud added to the column (#44). */
+  | { kind: 'deleteStack'; stackId: number; base: DeckStack; force?: boolean }
   | { kind: 'createLabel'; tempId: number; title: string; color: string }
   /** `base` is null when the label was not shown (the write is still attempted). */
   | { kind: 'updateLabel'; labelId: number; base: DeckLabel | null; patch: Partial<Pick<DeckLabel, 'title' | 'color'>> }
   | { kind: 'deleteLabel'; labelId: number }
   | { kind: 'updateBoard'; base: DeckBoard; patch: Partial<Pick<DeckBoard, 'title' | 'color'>> }
-  | { kind: 'archiveBoard' | 'deleteBoard'; base: DeckBoard }
+  /** `cards`: the card ids shown (cards the cloud adds meanwhile ask first, #47); `force`: go ahead anyway. */
+  | { kind: 'archiveBoard' | 'deleteBoard'; base: DeckBoard; cards?: number[]; force?: boolean }
   /** Queued by the board-list owner. */
   | { kind: 'createBoard'; tempId: number; title: string; color: string }
   | { kind: 'addComment'; cardId: number; message: string; draftRev: number }
   | { kind: 'editComment'; cardId: number; commentId: number; base: string; message: string }
   | { kind: 'deleteComment'; cardId: number; commentId: number };
 
-export type DeckOp = OpBody & { opId: string; attempts: number };
+/** Why an op waits on a conflict, and what its resolution needs (stored with the op). */
+export interface OpHold {
+  /** The conflict's id in the `ConflictCenter`. */
+  conflict: string;
+  /** The conflict is about the board itself (gone in the cloud): every later op waits too. */
+  board?: boolean;
+  /** `labelGone`: the tag to recreate. */
+  label?: DeckLabel;
+  /** `containerGone`: the column to recreate. */
+  column?: { id: number; title: string };
+  /** `moveClash`: the column the cloud moved the card to. */
+  cloudStack?: number;
+}
+
+/**
+ * A create's first attempt (spec decision 8): when it was sent and the ids its container had then.
+ * A later run re-lists the container and adopts a new item with the same title instead of posting.
+ */
+export interface SentStamp {
+  at: string;
+  known: number[];
+}
+
+export type DeckOp = OpBody & {
+  opId: string;
+  /** Transient failures so far (decision 10: the fifth refuses the op). */
+  attempts: number;
+  hold?: OpHold;
+  /** The server refused it (the message to show): it waits for Retry or Discard. */
+  refused?: string;
+  sent?: SentStamp;
+};
 
 export type DeckOpKind = DeckOp['kind'];
 
@@ -62,14 +110,21 @@ export function withOpId(op: NewDeckOp, opId: string): DeckOp {
   return { ...op, opId, attempts: 0 };
 }
 
-/** The op with every id it refers to mapped through `resolve` (temporary ids to server ids). */
+/**
+ * The op with every id it refers to mapped through `resolve` (temporary ids to server ids), a
+ * create's own temporary id included once it has its server id.
+ */
 export function resolveOp(op: DeckOp, resolve: (id: number) => number): DeckOp {
   const card = (c: DeckCard): DeckCard => ({
     ...c, id: resolve(c.id), stackId: resolve(c.stackId), labels: c.labels.map((l) => ({ ...l, id: resolve(l.id) })),
   });
   switch (op.kind) {
     case 'createCard':
-      return { ...op, stackId: resolve(op.stackId) };
+      return { ...op, tempId: resolve(op.tempId), stackId: resolve(op.stackId) };
+    case 'createStack':
+    case 'createLabel':
+    case 'createBoard':
+      return { ...op, tempId: resolve(op.tempId) };
     case 'editCard':
       return {
         ...op, cardId: resolve(op.cardId), base: card(op.base),
@@ -83,11 +138,15 @@ export function resolveOp(op: DeckOp, resolve: (id: number) => number): DeckOp {
       return { ...op, cardId: resolve(op.cardId), base: card(op.base) };
     case 'renameStack':
     case 'moveStack':
-    case 'deleteStack':
       return { ...op, stackId: resolve(op.stackId) };
+    case 'deleteStack':
+      return { ...op, stackId: resolve(op.stackId), base: { ...op.base, cards: op.base.cards.map(card) } };
     case 'updateLabel':
     case 'deleteLabel':
       return { ...op, labelId: resolve(op.labelId) };
+    case 'archiveBoard':
+    case 'deleteBoard':
+      return op.cards ? { ...op, cards: op.cards.map(resolve) } : op;
     case 'addComment':
     case 'editComment':
     case 'deleteComment':

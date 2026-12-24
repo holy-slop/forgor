@@ -20,8 +20,7 @@ import {
 import { httpTransport, type DeckRequest, type DeckTransport } from './transport';
 import type {
   CardRef,
-  CardVersion,
-  CardWriteResult,
+  CardFieldsWrite,
   DeckApi,
   DeckBoard,
   DeckCard,
@@ -37,8 +36,8 @@ export type * from './types';
  * server (`createDeckClient`), memory for the demo and tests (`MemoryDeckStore`).
  *
  * - Card writes re-GET the card and PUT the whole object (Deck 1.19.3 wipes omitted fields),
- *   to the stack the card is in now. A card that changed since the version the edit was based on
- *   is still written; the result says `changedOnServer`.
+ *   to the stack the card is in now. They don't merge: the board controller merges first
+ *   (executor.ts) and writes its merged field set.
  * - Dates go out as UTC with Z (dates.ts). Done is a timestamp set with the card PUT.
  * - Moves use the OCS reorder (body stackId decides, E.4) and fall back to the REST reorder with
  *   the destination in the URL when the server has no OCS route.
@@ -190,6 +189,7 @@ export class DeckClient implements DeckApi {
   async getCard(card: CardRef): Promise<DeckCard> {
     const raw = await this.rest<RawCard>('GET', cardPath(card));
     if (raw.id !== card.cardId || !Number.isSafeInteger(raw.stackId)) throw new Error('Invalid Deck card reference');
+    if (raw.deletedAt) throw new HttpError('The card was deleted on the server.', 404);
     return mapCard(raw);
   }
 
@@ -205,14 +205,14 @@ export class DeckClient implements DeckApi {
     return mapCard(res, { stackId });
   }
 
-  updateCard(card: CardRef, patch: Partial<Pick<DeckCard, 'title' | 'description' | 'duedate'>>, basedOn?: CardVersion): Promise<CardWriteResult> {
-    const { title, description, duedate } = patch;
-    return this.writeCard(card, () => ({ title, description, duedate }), basedOn);
+  updateCard(card: CardRef, fields: CardFieldsWrite): Promise<DeckCard> {
+    const { title, description, duedate, done } = fields;
+    return this.writeCard(card, () => ({ title, description, duedate, done }));
   }
 
   /** Done = completion timestamp (now); completing a done card keeps its timestamp. */
-  setDone(card: CardRef, done: boolean, basedOn?: CardVersion): Promise<CardWriteResult> {
-    return this.writeCard(card, (fresh) => ({ done: done ? (fresh.done ?? this.now().toISOString()) : null }), basedOn);
+  setDone(card: CardRef, done: boolean): Promise<DeckCard> {
+    return this.writeCard(card, (fresh) => ({ done: done ? (fresh.done ?? this.now().toISOString()) : null }));
   }
 
   /** The archive/unarchive endpoints (no body, nothing else can be wiped). */
@@ -243,22 +243,14 @@ export class DeckClient implements DeckApi {
   }
 
   /** Re-GET, apply the patch to the fresh card, PUT everything (R3 A.4.3, D.1). */
-  private async writeCard(card: CardRef, makePatch: (fresh: RawCard) => CardPatch, basedOn?: CardVersion): Promise<CardWriteResult> {
+  private async writeCard(card: CardRef, makePatch: (fresh: RawCard) => CardPatch): Promise<DeckCard> {
     const fresh = await this.rest<RawCard>('GET', cardPath(card));
     if (fresh.deletedAt) throw new HttpError('The card was deleted on the server.', 404);
-    const changedOnServer = !!basedOn && (
-      basedOn.lastModified !== fresh.lastModified ||
-      (basedOn.openedDescription !== undefined && basedOn.openedDescription !== (fresh.description ?? '')) ||
-      (basedOn.etag !== undefined && fresh.ETag !== undefined && basedOn.etag !== fresh.ETag)
-    );
     // The URL stack becomes the card's stack on PUT: use where the card is now, not a stale ref.
     const stackId = fresh.stackId ?? card.stackId;
     const res = await this.rest<RawCard>('PUT', cardPath({ ...card, stackId }), buildCardPutBody(fresh, makePatch(fresh)));
     const before = mapCard(fresh, { stackId });
-    return {
-      ...mapCard(res, { stackId, labels: before.labels, commentsCount: before.commentsCount }),
-      changedOnServer,
-    };
+    return mapCard(res, { stackId, labels: before.labels, commentsCount: before.commentsCount });
   }
 
   // -- comments --------------------------------------------------------------------------------

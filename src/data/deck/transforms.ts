@@ -165,12 +165,15 @@ export function removeBoardState(state: BoardState, archive: boolean): BoardStat
   return { ...state, removed: true, board: archive ? { ...state.board, archived: true } : state.board };
 }
 
-/** The op's optimistic effect. Takes the op with ids resolved (`resolveOp`). */
+/**
+ * The op's optimistic effect. Takes the op with ids resolved (`resolveOp`). A create whose item the
+ * state already has (it got its server id and was read since) adds nothing: the item shows once.
+ */
 export function applyOp(state: BoardState, op: DeckOp): BoardState {
   switch (op.kind) {
     case 'createCard': {
       const stack = state.stacks.find((x) => x.id === op.stackId);
-      if (!stack) return state;
+      if (!stack || findCard(state, op.tempId)) return state;
       return placeCard(state, {
         id: op.tempId, title: op.title, description: op.fields.description ?? '', stackId: op.stackId,
         order: nextOrder(stack.cards), duedate: op.fields.duedate ?? null, done: null, archived: false, labels: [],
@@ -193,6 +196,7 @@ export function applyOp(state: BoardState, op: DeckOp): BoardState {
     case 'deleteCard':
       return withCard(state, op.cardId, () => null);
     case 'createStack':
+      if (state.stacks.some((x) => x.id === op.tempId)) return state;
       return {
         ...state,
         stacks: sortStacks([...state.stacks, { id: op.tempId, title: op.title, order: nextOrder(state.stacks), cards: [] }]),
@@ -204,6 +208,7 @@ export function applyOp(state: BoardState, op: DeckOp): BoardState {
     case 'deleteStack':
       return removeStackState(state, op.stackId);
     case 'createLabel':
+      if (state.board.labels.some((l) => l.id === op.tempId)) return state;
       return { ...state, board: { ...state.board, labels: [...state.board.labels, { id: op.tempId, title: op.title, color: op.color }] } };
     case 'updateLabel':
       return withLabel(state, op.labelId, op.patch);

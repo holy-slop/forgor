@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { DeckBoardController } from '../../../data/deck';
+import { HttpError } from '../../../data/errors';
 import { createDemoDeckStore, DEMO_DECK } from '../../../data/demo/deckBoard';
 import { DeckBoardScreen, PageDots } from '../DeckBoardScreen';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
@@ -316,8 +317,34 @@ async function renderBoard(view: 'list' | 'columns', { doneColumn = false, empty
   await act(async () => { await controller.flush(); await new Promise(r => setTimeout(r, 0)); });
   const all = (id: string) => root.container.queryAll(i => typeof i.props.testID === 'string' && i.props.testID.startsWith(id));
   const find = (id: string) => root.container.queryAll(i => i.props.testID === id)[0]?.props;
-  return { root, controller, all, find };
+  return { root, controller, all, find, api };
 }
+
+test('a refused change shows as a banner with Retry and Discard, as refused reminders do', async () => {
+  const { root, controller, all, find, api } = await renderBoard('list');
+  const card = controller.getSnapshot().stacks[0].cards[0];
+  const refuse = () => jest.spyOn(api, 'updateCard').mockRejectedValueOnce(new HttpError('Bad request (HTTP 400)', 400));
+  refuse();
+  await act(async () => { controller.updateCard(card.id, { title: 'Renamed' }); await controller.flush(); });
+  const [refused] = controller.getSnapshot().refused;
+  const text = (value: string) => root.container.queryAll(i => i.type === 'Text' && i.props.children === value);
+  // The banner, and the one-time notice that tells it (as for refused reminders).
+  expect(text('Couldn\'t save "Renamed". The server refused the request (HTTP 400).')).toHaveLength(2);
+  expect(find('refused-' + refused.opId + '-retry')).toBeDefined();
+  expect(find('refused-' + refused.opId + '-action')).toMatchObject({ label: 'Discard' });
+  expect(find('refused-' + refused.opId + '-action').modifiers).toContainEqual({ buttonStyle: 'borderless' });
+  // Retry sends it again.
+  await act(async () => { find('refused-' + refused.opId + '-retry').onPress(); await controller.flush(); });
+  expect(all('refused-')).toHaveLength(0);
+  expect((await api.getCard({ boardId: controller.boardId, stackId: card.stackId, cardId: card.id })).title).toBe('Renamed');
+  // Discard rolls it back.
+  refuse();
+  await act(async () => { controller.updateCard(card.id, { title: 'Again' }); await controller.flush(); });
+  const [again] = controller.getSnapshot().refused;
+  await act(async () => find('refused-' + again.opId + '-action').onPress());
+  expect(all('refused-')).toHaveLength(0);
+  expect(controller.card(card.id)?.title).toBe('Renamed');
+});
 
 test.each(['list', 'columns'] as const)('column header has no count (%s view)', async view => {
   const { root, controller, all } = await renderBoard(view);

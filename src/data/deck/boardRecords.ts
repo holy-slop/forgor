@@ -79,7 +79,10 @@ function isStoredOp(v: unknown): v is StoredOp {
   if (!isObject(v) || !str(v.what) || !isObject(v.op)) return false;
   const op = v.op;
   const fields = Object.hasOwn(OP_FIELDS, op.kind as string) ? OP_FIELDS[op.kind as DeckOpKind] : undefined;
-  return !!fields && str(op.opId) && num(op.attempts) && fields(op);
+  const hold = op.hold === undefined || (isObject(op.hold) && str(op.hold.conflict));
+  const extra = hold && (op.refused === undefined || str(op.refused)) &&
+    (op.sent === undefined || (isObject(op.sent) && str(op.sent.at) && nums(op.sent.known)));
+  return !!fields && str(op.opId) && num(op.attempts) && extra && fields(op);
 }
 
 /** The op's ids can be read (`tempIds` walks every one of them). */

@@ -138,7 +138,7 @@ describe('the Deck queue survives a restart', () => {
     expect(shape(cached!.stacks)).toBe('To do: a b | Doing: u renamed');
   });
 
-  it('a restored op that fails names it in the notice', async () => {
+  it('a restored op that is refused names it', async () => {
     const w = await world();
     const first = await w.loaded();
     w.goOffline();
@@ -150,10 +150,11 @@ describe('the Deck queue survives a restart', () => {
     const second = w.open();
     await second.hydrate();
     w.goOnline();
-    w.gate.fail({ method: 'PUT' }, 500);
+    w.gate.fail({ method: 'PUT' }, 400);
     await second.flush();
-    expect(second.getSnapshot().notice).toMatch(/^Couldn't save "x"\./);
-    expect(second.getSnapshot().notice).not.toContain('undefined');
+    const [refused] = second.getSnapshot().refused;
+    expect(refused.message).toMatch(/^Couldn't save "x"\./);
+    expect(refused.message).not.toContain('undefined');
   });
 
   it('ids made after a restart are new: temporary ids and op ids', async () => {
@@ -216,7 +217,7 @@ describe('coalescing', () => {
     expect(ctl.card(w.a)?.labels.map((l) => l.id)).toEqual([id]);
   });
 
-  it('merged actions are named by the card in a failure notice', async () => {
+  it('merged actions are named by the card when refused', async () => {
     const w = await world();
     const ctl = await w.loaded();
     w.goOffline();
@@ -224,9 +225,9 @@ describe('coalescing', () => {
     ctl.assignLabel(w.a, w.label);
     await ctl.flush();
     w.goOnline();
-    w.gate.fail({ method: 'PUT' }, 500);
+    w.gate.fail({ method: 'PUT' }, 400);
     await ctl.flush();
-    expect(ctl.getSnapshot().notice).toMatch(/^Couldn't save "a"\./);
+    expect(ctl.getSnapshot().refused).toEqual([{ opId: expect.any(String), message: expect.stringMatching(/^Couldn't save "a"\./) }]);
   });
 
   it('two consecutive edits of a card are one stored op with the earliest base', async () => {
@@ -279,7 +280,7 @@ describe('coalescing', () => {
     expect(w.server.card(w.b)?.title).toBe('bb');
   });
 
-  it('tags merge with a text edit; the base stays the confirmed card and the edit stays versioned', async () => {
+  it('tags merge with a text edit into one op based on the card as it was', async () => {
     const w = await world();
     const ctl = await w.loaded();
     w.goOffline();
@@ -294,11 +295,8 @@ describe('coalescing', () => {
     expect(stored[0].op).toMatchObject({ kind: 'editCard', fields: { title: 'x', labels: [w.other] }, base: { labels: [] } });
     expect(ctl.card(w.a)?.labels.map((l) => l.id)).toEqual([w.other]);
 
-    // Versioned: a 404 on the card is read again and retried once.
     w.goOnline();
-    w.gate.fail({ method: 'GET', path: /\/cards\/\d+$/ }, 404);
     await ctl.flush();
-    expect(ctl.getSnapshot().notice).toMatch(/retry/i);
     expect(w.server.card(w.a)).toMatchObject({ title: 'x', labelIds: [w.other] });
     expect(w.writes().filter((c) => c.endsWith('Label'))).toEqual([
       `PUT /boards/${w.B}/stacks/${w.todo}/cards/${w.a}/assignLabel`,

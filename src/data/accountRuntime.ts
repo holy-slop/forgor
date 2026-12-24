@@ -74,6 +74,8 @@ export class AccountRuntime {
   /** Failures reported before the screen presents them. */
   private readonly failures: string[] = [];
   private disposed = false;
+  /** The store's cold start (conflicts first), once `hydrate` began it. */
+  private storeHydrated: Promise<void> | undefined;
 
   constructor(
     private credentials: NextcloudAccount,
@@ -106,7 +108,10 @@ export class AccountRuntime {
 
   /** Restores the account from its records (`AccountStore.hydrate`), then the boards with queued ops. Never rejects. */
   async hydrate(): Promise<void> {
-    await this.store.hydrate();
+    this.storeHydrated = this.store.hydrate();
+    await this.storeHydrated;
+    // Boards made before the conflicts were read release their orphan holds now.
+    for (const controller of this.controllers.values()) void this.releaseOrphanHolds(controller);
     const records = this.records;
     if (!records || this.disposed) return;
     let ids: number[];
@@ -138,8 +143,19 @@ export class AccountRuntime {
     });
     this.controllers.set(id, controller);
     this.boards.add(controller);
-    void controller.hydrate();
+    void this.releaseOrphanHolds(controller);
     return controller;
+  }
+
+  /**
+   * Once the board and the conflicts have been read, the board's holds whose conflict is missing
+   * end (as the lists' do). Before `hydrate` started there is nothing to compare with: it comes back.
+   */
+  private async releaseOrphanHolds(controller: DeckBoardController): Promise<void> {
+    await controller.hydrate();
+    if (!this.storeHydrated) return;
+    await this.storeHydrated;
+    if (!this.disposed && this.store.conflictsLoaded()) controller.releaseOrphanHolds();
   }
 
   /** The signed-in screen presents board commits and failures (those reported before, too). Returns the undo. */

@@ -263,13 +263,15 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     let controller = controllers.get(id);
     if (!controller) {
       controller = new DeckBoardController(deck, board, {
+        // Conflicts go where the lists' go (the demo store's center).
+        conflicts: store.conflicts,
         onBoardCommit: saved => updateHome(id, saved),
         onWriteFailure: reportFailure,
       });
       controllers.set(id, controller);
     }
     return controller;
-  }, [services, controllers, deck, updateHome, reportFailure]);
+  }, [services, controllers, deck, store, updateHome, reportFailure]);
 
   const sheetController = openCard ? controllers.get(openCard.boardId) : undefined;
 

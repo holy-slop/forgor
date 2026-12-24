@@ -59,7 +59,7 @@ describe('card update = re-GET, then full PUT', () => {
   it('reads the card first and PUTs every field to the stack the card is in now', async () => {
     const fresh = { ...card };
     const { client, calls } = recorded(fresh, { ...fresh, title: 'New title', owner: 'alice', labels: undefined, lastModified: fresh.lastModified + 1 });
-    const result = await client.updateCard({ boardId: 45, stackId: 70, cardId: 501 }, { title: 'New title' }, { lastModified: fresh.lastModified, etag: fresh.ETag });
+    const result = await client.updateCard({ boardId: 45, stackId: 70, cardId: 501 }, { title: 'New title' });
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       'GET https://cloud.test/index.php/apps/deck/api/v1.0/boards/45/stacks/70/cards/501',
       'PUT https://cloud.test/index.php/apps/deck/api/v1.0/boards/45/stacks/71/cards/501',
@@ -68,14 +68,7 @@ describe('card update = re-GET, then full PUT', () => {
       title: 'New title', type: 'plain', owner: 'alice', description: card.description, order: 4,
       duedate: '2026-03-01T09:00:00.000Z', startdate: '2026-02-27T07:00:00.000Z', done: '2026-03-02T08:15:00.000Z',
     });
-    expect(result).toMatchObject({ title: 'New title', changedOnServer: false, labels: [{ id: 193 }], ownerUid: 'alice' });
-  });
-
-  it('flags a card that changed on the server since the edit was based on it, and still writes', async () => {
-    const { client, calls } = recorded(card, card);
-    const result = await client.updateCard({ boardId: 45, stackId: 71, cardId: 501 }, { description: 'x' }, { lastModified: card.lastModified - 5 });
-    expect(result.changedOnServer).toBe(true);
-    expect(calls[1].method).toBe('PUT');
+    expect(result).toMatchObject({ title: 'New title', labels: [{ id: 193 }], ownerUid: 'alice' });
   });
 
   it('keeps description, due and done through edits of other fields (memory server wipes omitted fields)', async () => {
@@ -98,15 +91,18 @@ describe('card update = re-GET, then full PUT', () => {
     expect(server.card(id)).toMatchObject({ order: 7, startdate: '2026-02-01T08:00:00+00:00' });
   });
 
-  it('applies the patch on top of changes made elsewhere and reports them', async () => {
+  it('writes only the fields it is given over the card as it is now (the merge happens before)', async () => {
     const { deck, server, todo, ref } = setup();
     const id = server.addCard(todo, { title: 'Mine', description: 'old' });
-    const base = await deck.getCard(ref(id));
     server.tamper(id, { title: 'Theirs' });
-    const result = await deck.updateCard(ref(id), { description: 'new' }, base);
-    expect(result).toMatchObject({ title: 'Theirs', description: 'new', changedOnServer: true });
-    const again = await deck.updateCard(ref(id), { description: 'newer' }, result);
-    expect(again.changedOnServer).toBe(false);
+    expect(await deck.updateCard(ref(id), { description: 'new' })).toMatchObject({ title: 'Theirs', description: 'new' });
+  });
+
+  it('a deleted card is a 404', async () => {
+    const { deck, server, todo, ref } = setup();
+    const id = server.addCard(todo, { title: 'Card' });
+    await deck.deleteCard(ref(id));
+    await expect(deck.getCard(ref(id))).rejects.toMatchObject({ status: 404 });
   });
 
   it('clears the due date with null', async () => {

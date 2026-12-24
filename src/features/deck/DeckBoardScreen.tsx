@@ -14,7 +14,7 @@ import type { BoardPrefs, LocalMeta } from '../../data/local';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { BottomSearchField } from '../../ui/components/BottomSearchField';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
-import { useDeckNotices } from './useDeckNotices';
+import { RefusedBanners, useDeckNotices } from './useDeckNotices';
 import { EmptyState, ErrorBanner, LoadingState, StatusLine } from '../../ui/components/States';
 import { rowChrome, secondaryText } from '../../ui/theme';
 import { displayColor, filterCards, hasDoneColumn, pageDots, refreshBoard, runLeading } from './board';
@@ -184,6 +184,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
           {error && loadedOnce ? (
             <ErrorBanner message={error} onRetry={refresh} onDismiss={() => controller.clearError()} />
           ) : null}
+          <RefusedBanners controller={controller} refused={snapshot.refused} color={accent} />
           {!ready ? (
             loading || !error ? <LoadingState color={accent} /> : (
               <EmptyState symbol="exclamationmark.triangle" title="Couldn’t load board" message={error}

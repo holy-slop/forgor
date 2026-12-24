@@ -66,14 +66,11 @@ export interface CardRef {
   cardId: number;
 }
 
-/** The version of a card an edit was based on (from the last read or write). */
-export type CardVersion = Pick<DeckCard, 'lastModified' | 'etag'> & { openedDescription?: string };
-
 /**
- * A card write's result. `changedOnServer`: the card had changed on the server since `basedOn`;
- * the edit was still applied on top of the latest version (fields not in the patch kept).
+ * The card fields a write sets (the board controller always gives all four, its merged set). A
+ * field left out keeps the server's value; `done` is the completion instant or null.
  */
-export type CardWriteResult = DeckCard & { changedOnServer: boolean };
+export type CardFieldsWrite = Partial<Pick<DeckCard, 'title' | 'description' | 'duedate' | 'done'>>;
 
 /** Shared by the HTTP and demo clients. Colors are six hex digits without #. */
 export interface DeckApi {
@@ -95,12 +92,16 @@ export interface DeckApi {
   updateStack(boardId: number, stackId: number, patch: Partial<Pick<DeckStack, 'title' | 'order'>>): Promise<DeckStack>;
   deleteStack(boardId: number, stackId: number): Promise<void>;
 
-  /** One card, also when archived. */
+  /** One card, also when archived. A deleted card is a 404. */
   getCard(card: CardRef): Promise<DeckCard>;
   createCard(boardId: number, stackId: number, input: { title: string; order: number } & Partial<CardFields>): Promise<DeckCard>;
-  /** Merge with the current full server representation before PUT, preserving owner, dates and done. */
-  updateCard(card: CardRef, patch: Partial<CardFields>, basedOn?: CardVersion): Promise<CardWriteResult>;
-  setDone(card: CardRef, done: boolean, basedOn?: CardVersion): Promise<CardWriteResult>;
+  /**
+   * Writes `fields` with a full PUT of the card as the server has it now, so the fields Forgor
+   * doesn't edit (start date, owner, order, ...) survive. No merge: the caller merged first.
+   */
+  updateCard(card: CardRef, fields: CardFieldsWrite): Promise<DeckCard>;
+  /** Done = completion timestamp (now); completing a done card keeps its timestamp. */
+  setDone(card: CardRef, done: boolean): Promise<DeckCard>;
   setArchived(card: CardRef, archived: boolean): Promise<DeckCard>;
   deleteCard(card: CardRef): Promise<void>;
   /** `order` is the card's index in the target stack (Deck renumbers that stack around it). */

@@ -5,7 +5,7 @@ import { authHeader } from '../account';
 import { AccountRuntime, expiryMessage } from '../accountRuntime';
 import { createDemoDeckStore } from '../demo';
 import { DeckBoardController } from '../deck';
-import { boardKey } from '../deck/boardRecords';
+import { boardKey, opKey } from '../deck/boardRecords';
 import { LocalMeta, MemoryKeyValueStore } from '../local';
 import { conflictId } from '../sync/conflicts';
 import { ManualConnectivity } from '../sync/connectivity';
@@ -131,14 +131,16 @@ async function setupBoard() {
 
 it('rebuilds the full PUT after expiry using the latest description', async () => {
   const { runtime, request, deck, boardWorker, card } = await setupBoard();
+  // The merge's GET and the PUT's raw GET answer; the PUT finds the session expired.
   request.mockImplementationOnce(request.getMockImplementation()!)
+    .mockImplementationOnce(request.getMockImplementation()!)
     .mockResolvedValueOnce(new Response(null, { status: 401 }));
   boardWorker.updateCard(card.id, { title: 'Edited' });
   await tick();
   deck.server.tamper(card.id, { description: 'Remote' });
   expect(runtime.resume(renewed)).toBe(true);
   await boardWorker.flush();
-  expect(request.mock.calls.map(([, i]) => i?.method)).toEqual(['GET', 'PUT', 'GET', 'PUT']);
+  expect(request.mock.calls.map(([, i]) => i?.method)).toEqual(['GET', 'GET', 'PUT', 'GET', 'PUT']);
   expect(boardWorker.card(card.id)).toMatchObject({ title: 'Edited', description: 'Remote' });
 });
 
@@ -622,6 +624,40 @@ describe('the account records (C7)', () => {
     expect(again.runtime.pendingCount()).toBe(1);
     expect(again.runtime.controllers.get(7)?.card(70)?.title).toBe('Offline');
     again.runtime.dispose();
+  });
+
+  it('at start a board hold whose conflict is missing is released; one whose conflict is there stays (D3)', async () => {
+    const records = new FlakyStore();
+    const board = { id: 7, title: 'Board', color: '0082C9', archived: false, labels: [], canManage: true };
+    const card = (id: number) => ({
+      id, title: `Card ${id}`, description: '', stackId: 71, order: id, duedate: null, done: null, archived: false,
+      labels: [], commentsCount: 0, lastModified: 1, ownerUid: 'user',
+    });
+    const owner = { kind: 'board' as const, id: 7 };
+    const kept = conflictId(owner, 'card:70', 'fields');
+    const edit = (cardId: number, conflict: string, opId: string) => ({
+      op: { kind: 'editCard', opId, attempts: 0, cardId, base: card(cardId), fields: { title: 'Mine' }, hold: { conflict } },
+      what: 'save "Mine"',
+    });
+    await records.batch([
+      { key: boardKey(7), value: { board, stacks: [{ id: 71, title: 'To do', order: 0, cards: [card(70), card(72)] }] } },
+      { key: opKey(7, 1), value: edit(70, kept, 'a') },
+      { key: opKey(7, 2), value: edit(72, conflictId(owner, 'card:72', 'fields'), 'b') },
+      {
+        key: `conflict/${kept}`,
+        value: {
+          id: kept, owner, kind: 'fields', object: { type: 'card', key: '70', title: 'Card 70', where: 'Board' },
+          fields: [{ field: 'title', label: 'Title', type: 'text', base: 'Card 70', mine: 'Mine', cloud: 'Theirs' }],
+          detectedAt: '2026-12-15T12:00:00.000Z',
+        },
+      },
+    ]);
+    const { runtime, goOffline } = signIn(records);
+    goOffline();
+    await runtime.hydrate();
+    await tick();
+    expect(runtime.controllers.get(7)?.getSnapshot().held).toEqual([70]);
+    runtime.dispose();
   });
 
   it('board failures wait for the screen that presents them', () => {

@@ -18,17 +18,51 @@ export interface DeckRequest {
 /** Resolves with the parsed JSON (for OCS: `ocs.data`), rejects with the errors of ../errors. */
 export type DeckTransport = (request: DeckRequest) => Promise<unknown>;
 
-/** Fixed messages: never the response body (it can echo user data) or the URL (it has the host). */
-export function deckHttpError(status: number): Error {
+/**
+ * One of Deck's readable refusals: a 500 whose message says why (docs/nextcloud-api.md, "Error
+ * shape"), e.g. "This board is archived.". Permanent, unlike other 500s; its message is shown.
+ */
+export class DeckRefusal extends HttpError {
+  constructor(message: string) {
+    super(message, 500);
+    this.name = 'DeckRefusal';
+  }
+}
+
+/** Deck's readable 500 messages, matched to fixed wording (the server's text is never echoed). */
+const REFUSALS: [RegExp, string][] = [
+  [/board is archived/i, 'This board is archived.'],
+  [/card is archived/i, 'This card is archived.'],
+  [/label does not exist/i, 'This tag no longer exists.'],
+  [/not allowed/i, 'Deck does not allow this.'],
+];
+
+/**
+ * Fixed messages: never the response body (it can echo user data) or the URL (it has the host).
+ * `serverMessage` (a 500's) only picks one of Deck's readable refusals.
+ */
+export function deckHttpError(status: number, serverMessage?: string): Error {
   if (status === 401) return new AuthError();
   if (status === 412) return new ConflictError();
   if (status === 403) return new HttpError('Not allowed, or it no longer exists (HTTP 403)', 403);
   if (status === 404) return new HttpError('Not found (HTTP 404)', 404);
+  const refusal = status === 500 && serverMessage ? REFUSALS.find(([pattern]) => pattern.test(serverMessage)) : undefined;
+  if (refusal) return new DeckRefusal(refusal[1]);
   return new HttpError(`Deck request failed (HTTP ${status})`, status);
 }
 
+/** The `message` of an error body (REST `{ status, message }`), if it has one. */
+async function bodyMessage(res: Response): Promise<string | undefined> {
+  try {
+    const json = JSON.parse(await res.text()) as { message?: unknown } | null;
+    return typeof json?.message === 'string' ? json.message : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 interface OcsEnvelope {
-  ocs?: { meta?: { status?: string; statuscode?: number }; data?: unknown };
+  ocs?: { meta?: { status?: string; statuscode?: number; message?: string }; data?: unknown };
 }
 
 /** Requests go through the session's account transport (src/data/session.ts): a 401 reaches sign-in. */
@@ -54,7 +88,7 @@ export function httpTransport(account: NextcloudAccount, fetchImpl?: typeof fetc
     } catch (err) {
       throw toAppError(err);
     }
-    if (!res.ok) throw deckHttpError(res.status);
+    if (!res.ok) throw deckHttpError(res.status, res.status === 500 ? await bodyMessage(res) : undefined);
     const text = await res.text();
     let json: unknown = null;
     if (text.trim() !== '') {
@@ -74,7 +108,7 @@ export function httpTransport(account: NextcloudAccount, fetchImpl?: typeof fetc
         if (generation !== undefined) account.session?.rejectLogin(generation);
         throw new AuthError();
       }
-      throw deckHttpError(code >= 400 ? code : 500);
+      throw deckHttpError(code >= 400 ? code : 500, ocs.meta.message);
     }
     return ocs.data ?? null;
   };

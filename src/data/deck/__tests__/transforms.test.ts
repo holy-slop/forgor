@@ -80,7 +80,7 @@ describe('DeckOp data', () => {
       .toMatchObject({ cardId: 11, stackId: 30 });
     expect(resolveOp(op({ kind: 'deleteLabel', labelId: -5 }), resolve)).toMatchObject({ labelId: 101 });
     expect(resolveOp(op({ kind: 'createCard', tempId: -1, stackId: -9, title: 't', order: 0, fields: {} }), resolve))
-      .toMatchObject({ tempId: -1, stackId: 30 });
+      .toMatchObject({ tempId: 11, stackId: 30 }); // once created, a create names its item by the server id
   });
 
   it('reads a label change as added and removed ids against the base', () => {
@@ -99,6 +99,13 @@ describe('applyOp', () => {
   it('createCard in a missing stack changes nothing', () => {
     const s = state();
     expect(applyOp(s, op({ kind: 'createCard', tempId: -1, stackId: 99, title: 'x', order: 0, fields: {} }))).toBe(s);
+  });
+
+  it('a create whose card is there already changes nothing (created before a restart: never shown twice)', () => {
+    const s = state();
+    expect(applyOp(s, op({ kind: 'createCard', tempId: 12, stackId: 10, title: 'x', order: 0, fields: {} }))).toBe(s);
+    expect(applyOp(s, op({ kind: 'createStack', tempId: 30, title: 'Later', order: 2 }))).toBe(s);
+    expect(applyOp(s, op({ kind: 'createLabel', tempId: red.id, title: 'Red', color: 'ff0000' }))).toBe(s);
   });
 
   it('editCard sets text fields and keeps every other card identical', () => {

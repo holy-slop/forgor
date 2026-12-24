@@ -120,13 +120,13 @@ export function testScopedDeck(api: DeckApi): DeckApi {
       await assertTestStack(api, boardId, stackId, true);
       return api.createCard(boardId, stackId, input);
     },
-    async updateCard(ref, patch, basedOn) {
+    async updateCard(ref, fields) {
       await assertTestCard(api, ref);
-      return api.updateCard(ref, patch, basedOn);
+      return api.updateCard(ref, fields);
     },
-    async setDone(ref, done, basedOn) {
+    async setDone(ref, done) {
       await assertTestCard(api, ref);
-      return api.setDone(ref, done, basedOn);
+      return api.setDone(ref, done);
     },
     async setArchived(ref, archived) {
       await assertTestCard(api, ref);

@@ -286,7 +286,7 @@ test('the description is written only on Done, against the server text captured 
 
 test('a failed description save offers Resume and Discard on the sheet', async () => {
   const { server, controller, id, writes, open } = await setup();
-  server.gate.fail({ method: 'PUT' }, 500);
+  server.gate.fail({ method: 'PUT' }, 400);
   await act(async () => byType('Description').onChange('draft'));
   await press('card-done');
   await act(async () => controller.flush());
@@ -304,7 +304,7 @@ test('a failed description save offers Resume and Discard on the sheet', async (
   expect(server.card(id)!.description).toBe('draft');
   expect(controller.descriptionDraft(id)).toBeUndefined();
 
-  server.gate.fail({ method: 'PUT' }, 500);
+  server.gate.fail({ method: 'PUT' }, 400);
   await open();
   await act(async () => byType('Description').onChange('second'));
   await press('card-done');
@@ -322,7 +322,7 @@ test('while a description save is pending the description cannot be edited', asy
   await press('card-done');
   await open();
   expect(byType('Description').recovery).toMatchObject({ pending: true });
-  server.gate.fail({ method: 'PUT' }, 500);
+  server.gate.fail({ method: 'PUT' }, 400);
   server.gate.release();
   await act(async () => controller.flush());
   // The rejected text is not shown as if it were saved: the field goes back to the server text.

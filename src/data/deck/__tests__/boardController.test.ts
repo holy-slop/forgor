@@ -88,28 +88,33 @@ describe('optimistic edits through one sequential worker', () => {
     expect(puts).toHaveLength(1); // consecutive edits of a card merge into one write
   });
 
-  it('rolls back a failed write, sets a notice and refetches', async () => {
+  it('a refused write stays shown with its reason and refetches; Discard rolls it back', async () => {
     const { ctl, server, a, log } = await setup();
-    server.gate.fail({ method: 'PUT' }, 500);
+    server.gate.fail({ method: 'PUT' }, 400);
     ctl.updateCard(a, { title: 'lost' });
     expect(ctl.card(a)?.title).toBe('lost');
     await ctl.flush();
-    expect(ctl.card(a)?.title).toBe('a');
-    expect(ctl.getSnapshot().notice).toMatch(/Couldn't save "lost"/);
+    expect(ctl.card(a)?.title).toBe('lost');
+    expect(ctl.getSnapshot().refused).toEqual([
+      { opId: expect.any(String), message: 'Couldn\'t save "lost". The server refused the request (HTTP 400).' },
+    ]);
+    expect(ctl.getSnapshot().notice).toBe(ctl.getSnapshot().refused[0].message); // told once, as in the task list
     expect(server.calls.at(-1)).toMatch(/\/stacks$/);
     expect(log.join('\n')).not.toMatch(/lost/);
-    ctl.clearNotice();
-    expect(ctl.getSnapshot().notice).toBeUndefined();
+    ctl.discardOp(ctl.getSnapshot().refused[0].opId);
+    expect(ctl.card(a)?.title).toBe('a');
+    expect(ctl.getSnapshot()).toMatchObject({ refused: [], pending: 0 });
   });
 
-  it('only the failed write rolls back; later writes still happen', async () => {
+  it('only the refused write waits; later writes of other cards still happen', async () => {
     const { ctl, server, a, b } = await setup();
-    server.gate.fail({ method: 'PUT' }, 500);
+    server.gate.fail({ method: 'PUT' }, 400);
     ctl.updateCard(a, { title: 'lost' });
     ctl.updateCard(b, { title: 'kept' });
     await ctl.flush();
-    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a kept c | Doing: u');
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: lost kept c | Doing: u');
     expect(server.card(b)!.title).toBe('kept');
+    expect(ctl.getSnapshot().pending).toBe(1);
   });
 
   it('a refresh while a write is pending keeps the optimistic edit (and shows other changes)', async () => {
@@ -124,25 +129,22 @@ describe('optimistic edits through one sequential worker', () => {
     expect(shape(ctl.getSnapshot().stacks)).toBe('To do: mine theirs c | Doing: u');
   });
 
-  it('says so when a card was changed elsewhere, and shows the merged card', async () => {
+  it('merges a change made elsewhere quietly and shows the merged card', async () => {
     const { ctl, server, a } = await setup();
     server.tamper(a, { title: 'theirs' });
     ctl.updateCard(a, { description: 'mine' });
     await ctl.flush();
     expect(ctl.card(a)).toMatchObject({ title: 'theirs', description: 'mine' });
-    expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
+    expect(ctl.getSnapshot().notice).toBeUndefined();
   });
 
-  it('gives identical conflicts distinct IDs and ignores stale acknowledgements', async () => {
-    const { ctl, server, a } = await setup();
-    server.tamper(a, { description: 'one' });
-    ctl.updateCard(a, { duedate: '2026-12-17' });
-    await ctl.flush();
+  it('gives identical notices distinct IDs and ignores stale acknowledgements', async () => {
+    const { ctl, deck, a } = await setup();
+    jest.spyOn(deck, 'createComment').mockRejectedValue(new HttpError('Forbidden (HTTP 403)', 403));
+    await ctl.writeComment(a, { kind: 'add', message: 'one' });
     const first = ctl.getSnapshot();
-    expect(first.notice).toMatch(/changed elsewhere/);
-    server.tamper(a, { description: 'two' });
-    ctl.setDone(a, true);
-    await ctl.flush();
+    expect(first.notice).toMatch(/403/);
+    await ctl.writeComment(a, { kind: 'add', message: 'one' });
     const second = ctl.getSnapshot();
     expect(second.notice).toBe(first.notice);
     expect(second.noticeId).toBeGreaterThan(first.noticeId!);
@@ -190,15 +192,18 @@ describe('cards', () => {
     expect(orders(ctl.getSnapshot().stacks)).toBe(orders(await new MemoryDeckStore(server).listStacks(server.card(real)!.boardId)));
   });
 
-  it('drops follow-up edits of a card whose creation failed, with one notice', async () => {
+  it('holds follow-up edits of a card whose creation was refused; Discard takes them along', async () => {
     const { ctl, server, todo } = await setup();
-    server.gate.fail({ method: 'POST' }, 500);
+    server.gate.fail({ method: 'POST' }, 400);
     const temp = ctl.createCard(todo, 'doomed');
     ctl.updateCard(temp, { title: 'doomed 2' });
     ctl.setDone(temp, true);
     await ctl.flush();
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a b c doomed 2 | Doing: u');
+    expect(ctl.getSnapshot().refused.map((r) => r.message)).toEqual([expect.stringMatching(/^Couldn't add "doomed"\./)]);
+    ctl.discardOp(ctl.getSnapshot().refused[0].opId);
     expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a b c | Doing: u');
-    expect(ctl.getSnapshot().notice).toMatch(/Couldn't add "doomed"/);
+    expect(ctl.getSnapshot().pending).toBe(0);
     expect(server.calls.filter((c) => c.startsWith('PUT'))).toEqual([]);
   });
 
@@ -250,13 +255,14 @@ describe('moving cards', () => {
     expect(shape(await deck.listStacks(boardId))).toBe('To do: a c | Doing: b u');
   });
 
-  it('rolls a failed move back', async () => {
+  it('rolls a refused move back on Discard', async () => {
     const { ctl, server, a, doing } = await setup();
-    server.gate.fail({ path: /reorder$/ }, 500);
+    server.gate.fail({ path: /reorder$/ }, 400);
     ctl.moveCardToStackEnd(a, doing);
     await ctl.flush();
+    expect(ctl.getSnapshot().refused.map((r) => r.message)).toEqual([expect.stringMatching(/^Couldn't move "a"\./)]);
+    ctl.discardOp(ctl.getSnapshot().refused[0].opId);
     expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a b c | Doing: u');
-    expect(ctl.getSnapshot().notice).toMatch(/Couldn't move "a"/);
   });
 });
 
@@ -338,8 +344,9 @@ it('retains the queued description base through a refresh behind another PUT', a
   expect(ctl.card(a)?.description).toBe('mine');
   server.gate.release();
   await ctl.flush();
-  expect(server.card(a)?.description).toBe('mine');
-  expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
+  // The base stayed 'A desc': both sides changed it (no ConflictCenter here: refused with the reason).
+  expect(server.card(a)?.description).toBe('remote');
+  expect(ctl.getSnapshot().refused.map((r) => r.message)).toEqual(['Couldn\'t save "a". The card was changed in the cloud too.']);
 });
 
 it.each(['label', 'move'])('keeps conflict evidence through a %s readback', async operation => {
@@ -355,11 +362,11 @@ it.each(['label', 'move'])('keeps conflict evidence through a %s readback', asyn
   expect(ctl.card(a)?.description).toBe('mine');
   server.gate.release();
   await ctl.flush();
-  expect(server.card(a)?.description).toBe('mine');
-  expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
+  expect(server.card(a)?.description).toBe('remote');
+  expect(ctl.getSnapshot().refused.map((r) => r.message)).toEqual([expect.stringMatching(/The card was changed in the cloud too\.$/)]);
 });
 
-it('warns when a second client adds another label behind a local assignment', async () => {
+it('merges when a second client adds another label behind a local assignment', async () => {
   const { ctl, deck, server, boardId, todo, a, labels } = await setup();
   const other = new MemoryDeckStore(server);
   const assign = deck.assignLabel.bind(deck);
@@ -378,7 +385,7 @@ it('warns when a second client adds another label behind a local assignment', as
   await ctl.flush();
   expect(server.card(a)?.description).toBe('mine');
   expect(server.card(a)?.labelIds).toEqual(expect.arrayContaining([labels[0].id, labels[1].id]));
-  expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
+  expect(ctl.getSnapshot().notice).toBeUndefined();
 });
 
 it.each(['into', 'out of'])('accepts completion when moving %s a done column', async direction => {
@@ -455,24 +462,25 @@ describe('moves and the done column (Task 16c fix round 0)', () => {
     await ctl.flush();
   });
 
-  it('a failed move rolls back the column and done', async () => {
+  it('a refused move rolls back the column and done on Discard', async () => {
     const { ctl, server, boardId, todo, a } = await setup();
     const done = server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
     const id = server.addCard(done, { title: 'finished', order: 0, done: NOW.toISOString() });
     await ctl.refresh();
-    server.gate.fail({ method: 'PUT' }, 500);
-    server.gate.fail({ method: 'PUT' }, 500);
+    server.gate.fail({ method: 'PUT' }, 400);
+    server.gate.fail({ method: 'PUT' }, 400);
     ctl.moveCardToStackEnd(a, done);
     ctl.moveCardToStackEnd(id, todo);
     expect(ctl.card(a)).toMatchObject({ stackId: done, done: NOW.toISOString() });
     expect(ctl.card(id)).toMatchObject({ stackId: todo, done: null });
     await ctl.flush();
+    for (const { opId } of ctl.getSnapshot().refused) ctl.discardOp(opId);
     expect(ctl.card(a)).toMatchObject({ stackId: todo, done: null });
     expect(ctl.card(id)).toMatchObject({ stackId: done, done: NOW.toISOString() });
   });
 });
 
-it('still warns about remote completion on another card renumbered by a move', async () => {
+it('merges a remote completion on another card renumbered by a move', async () => {
   const { ctl, server, boardId, todo, b } = await setup();
   const done = server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
   const id = server.addCard(done, { title: 'finished', order: 0, done: NOW.toISOString() });
@@ -483,7 +491,8 @@ it('still warns about remote completion on another card renumbered by a move', a
   server.tamper(b, { done: NOW.toISOString() });
   server.gate.release();
   await ctl.flush();
-  expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
+  expect(server.card(b)).toMatchObject({ description: 'mine', done: expect.any(String) });
+  expect(ctl.getSnapshot().notice).toBeUndefined();
 });
 
 it('ignores a refresh that finishes after a newer refresh', async () => {
@@ -583,13 +592,14 @@ test.each(['archiveBoard', 'deleteBoard'] as const)('%s pops only on success', a
   const { deck, server } = await setup();
   const committed = jest.fn();
   const ctl = new DeckBoardController(deck, (await deck.listBoards())[0], { onBoardCommit: committed });
-  server.gate.fail({}, 500);
+  server.gate.fail({}, 400);
   ctl[method]();
   expect(ctl.getSnapshot().removed).toBe(true);
   await ctl.flush();
-  expect(ctl.getSnapshot().removed).toBeFalsy();
-  expect(ctl.getSnapshot().notice).toMatch(/500/);
+  expect(ctl.getSnapshot().refused.map((r) => r.message)).toEqual([expect.stringMatching(/400/)]);
   expect(committed).not.toHaveBeenCalled();
+  ctl.discardOp(ctl.getSnapshot().refused[0].opId);
+  expect(ctl.getSnapshot().removed).toBeFalsy();
   ctl[method]();
   await ctl.flush();
   expect(committed).toHaveBeenCalledWith(undefined);
@@ -608,18 +618,19 @@ test('dismissed refresh error stays cleared until another failure', async () => 
   expect(ctl.getSnapshot().error).toMatch(/500/);
 });
 
-test('failed label deletion rolls back badges while a later board edit commits', async () => {
+test('refused label deletion rolls back badges on Discard while a later board edit commits', async () => {
   const { ctl, server, a } = await setup();
   const label = ctl.createLabel('Keep', 'abcdef')!;
   ctl.assignLabel(a, label);
   await ctl.flush();
-  server.gate.fail({ method: 'DELETE' }, 500);
+  server.gate.fail({ method: 'DELETE' }, 400);
   ctl.deleteLabel(label);
   ctl.updateBoard({ title: 'After', color: 'abcdef' });
   expect(ctl.card(a)?.labels).toHaveLength(0);
   await ctl.flush();
   expect(ctl.getSnapshot().board.title).toBe('After');
-  expect(ctl.getSnapshot().notice).toMatch(/Couldn't delete the tag/);
+  expect(ctl.getSnapshot().refused.map((r) => r.message)).toEqual([expect.stringMatching(/^Couldn't delete the tag/)]);
+  ctl.discardOp(ctl.getSnapshot().refused[0].opId);
   expect(ctl.card(a)?.labels[0].title).toBe('Keep');
 });
 
@@ -660,7 +671,7 @@ test.each(['board', 'label'])('delivers slow %s failure to signed-in presenter a
   const board = new DeckBoardController(deck, ctl.getSnapshot().board, { onWriteFailure });
   const leave = board.subscribe(jest.fn());
   server.gate.hold({ method: 'PUT' });
-  server.gate.fail({ method: 'PUT' }, 500);
+  server.gate.fail({ method: 'PUT' }, 400);
   if (kind === 'board') board.updateBoard({ title: 'New', color: '123456' });
   else board.updateLabel(labels[0].id, { title: 'New', color: '123456' });
   await new Promise<void>(resolve => setImmediate(resolve));
@@ -668,7 +679,8 @@ test.each(['board', 'label'])('delivers slow %s failure to signed-in presenter a
   expect(onWriteFailure).not.toHaveBeenCalled();
   server.gate.release();
   await board.flush();
-  expect(onWriteFailure).toHaveBeenCalledWith(expect.stringMatching(/500/));
+  expect(onWriteFailure).toHaveBeenCalledWith(expect.stringMatching(/400/));
+  expect(board.getSnapshot().refused).toHaveLength(1);
   expect(board.getSnapshot().notice).toBeUndefined();
 });
 
@@ -760,14 +772,18 @@ it.each([true, false])('compares the open description across comment readback (r
   expect(ctl.card(a)?.description).toBe(remote ? 'theirs' : original);
   ctl.saveDescription(a, { original, markdown: 'mine', plain: false });
   await ctl.flush();
-  expect(server.card(a)?.description).toBe('mine');
-  expect(ctl.getSnapshot().notice?.includes('changed elsewhere') ?? false).toBe(remote);
+  // Against the description the editor opened with: changed on both sides is a conflict.
+  expect(server.card(a)?.description).toBe(remote ? 'theirs' : 'mine');
+  // Refused without a ConflictCenter: the text goes back to the description draft (Resume, Discard).
+  expect(ctl.getSnapshot().refused).toEqual([]);
+  expect(ctl.getSnapshot().notice?.includes('changed in the cloud too') ?? false).toBe(remote);
+  expect(ctl.descriptionDraft(a)).toEqual(remote ? expect.objectContaining({ markdown: 'mine', pending: false }) : undefined);
 });
 
 it('retains a failed clear across ID resolution until explicitly discarded', async () => {
   const { ctl, server, todo, a } = await setup();
   const temp = ctl.createCard(todo, 'new', { description: 'original' });
-  server.gate.fail({ method: 'PUT' }, 500);
+  server.gate.fail({ method: 'PUT' }, 400);
   ctl.saveDescription(temp, { original: 'original', markdown: '', plain: true });
   ctl.discardDescription(temp);
   expect(ctl.descriptionDraft(temp)?.pending).toBe(true);
@@ -781,14 +797,14 @@ it('retains a failed clear across ID resolution until explicitly discarded', asy
   expect(server.card(real)?.description).toBe('original');
 });
 
-it.each(['rename', 'complete'])('drops deleted cards on %s', async mode => {
+it.each(['rename', 'complete'])('an edit of a card deleted in the cloud is refused without a ConflictCenter (%s)', async mode => {
   const { ctl, server, deck, boardId, todo, a } = await setup();
   await deck.deleteCard({ boardId, stackId: todo, cardId: a });
   if (mode === 'rename') ctl.updateCard(a, { title: 'renamed' });
   else ctl.setDone(a, true);
   await ctl.flush();
   expect(ctl.card(a)).toBeUndefined();
-  expect(ctl.getSnapshot().notice).toMatch(/deleted/i);
+  expect(ctl.getSnapshot().refused.map((r) => r.message)).toEqual([expect.stringMatching(/The card was deleted in the cloud\.$/)]);
   expect(server.card(a)?.deletedAt).toBeGreaterThan(0);
 });
 
@@ -819,7 +835,7 @@ it('excludes an identical own comment already in the baseline', async () => {
   expect(ctl.getSnapshot().notice).toContain('Could not reach');
 });
 
-it('refreshes and retries live cards after 404 without losing the queued rename', async () => {
+it('a stale card route (404) is found again in the listing without losing the queued rename', async () => {
   const { ctl, server, a } = await setup();
   server.calls.length = 0;
   server.gate.fail({ method: 'GET' }, 404);
@@ -830,7 +846,7 @@ it('refreshes and retries live cards after 404 without losing the queued rename'
   expect(server.card(a)?.title).toBe('renamed');
   expect(server.card(a)?.done).toBeTruthy();
   expect(ctl.card(a)).toBeDefined();
-  expect(ctl.getSnapshot().notice).toMatch(/retry/i);
+  expect(ctl.getSnapshot()).toMatchObject({ refused: [], pending: 0 });
 });
 
 it('keeps the draft without a second POST when author lookup fails', async () => {
@@ -869,17 +885,18 @@ it('keeps the draft when an older own comment first appears after a failed POST'
   expect(await ctl.listComments(a)).toHaveLength(1);
 });
 
-it('drops only the failed edit and moves the card before deleting its source column', async () => {
+it('a refused description save goes back to its draft; the move and the column delete go on', async () => {
   const { ctl, server, a, todo, doing } = await setup();
   for (let i = 0; i < 2; i++) server.gate.fail({ path: /\/cards\/\d+$/ }, 404);
   ctl.saveDescription(a, { original: 'A desc', markdown: 'edited', plain: true });
   ctl.moveCardToStackEnd(a, doing);
   ctl.deleteStack(todo);
   await ctl.flush();
+  expect(ctl.descriptionDraft(a)).toMatchObject({ markdown: 'edited', pending: false });
+  expect(ctl.getSnapshot().notice).toMatch(/^Couldn't save "a"\./);
+  expect(ctl.getSnapshot().refused).toEqual([]);
   expect(server.card(a)?.stackId).toBe(doing);
   expect(server.card(a)?.description).toBe('A desc');
-  expect(ctl.descriptionDraft(a)).toMatchObject({ markdown: 'edited', pending: false });
-  expect(ctl.getSnapshot().notice).toContain('save "a" — the server said not found');
   expect(ctl.getSnapshot().pending).toBe(0);
   await ctl.refresh();
   expect(ctl.card(a)?.stackId).toBe(doing);
@@ -1001,11 +1018,12 @@ describe('notices about a stack call it a column, as the UI does', () => {
     ['move', (ctl: DeckBoardController, todo: number) => ctl.moveStack(todo, 1), { method: 'PUT' }, /Couldn't move the column "To do"/],
   ] as const)('%s', async (_name, act, match, notice) => {
     const { ctl, server, todo } = await setup();
-    server.gate.fail(match, 500);
+    server.gate.fail(match, 400);
     act(ctl, todo);
     await ctl.flush();
-    expect(ctl.getSnapshot().notice).toMatch(notice);
-    expect(ctl.getSnapshot().notice).not.toMatch(/\blist\b/i);
+    const [refused] = ctl.getSnapshot().refused;
+    expect(refused.message).toMatch(notice);
+    expect(refused.message).not.toMatch(/\blist\b/i);
   });
 
   it('a card added to a column deleted meanwhile', async () => {
@@ -1013,8 +1031,9 @@ describe('notices about a stack call it a column, as the UI does', () => {
     ctl.deleteStack(todo);
     ctl.createCard(todo, 'late');
     await ctl.flush();
-    expect(ctl.getSnapshot().notice).toMatch(/The column no longer exists/);
-    expect(ctl.getSnapshot().notice).not.toMatch(/\blist\b/i);
+    const [refused] = ctl.getSnapshot().refused;
+    expect(refused.message).toMatch(/column/);
+    expect(refused.message).not.toMatch(/\blist\b/i);
   });
 });
 

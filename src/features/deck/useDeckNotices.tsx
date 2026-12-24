@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react';
 
-import type { DeckBoardController } from '../../data/deck';
+import type { DeckBoardController, RefusedOp } from '../../data/deck';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
+import { ErrorBanner } from '../../ui/components/States';
 
 // Board and card can both be mounted. Observe the controller's single notice
 // slot once, synchronously, so even changes batched into one render are captured.
@@ -64,4 +65,24 @@ export function useDeckNotices(controller: DeckBoardController) {
   const event = useSyncExternalStore(queue.subscribe, queue.first);
   const alert = <NoticeAlert title="Deck" eventKey={event?.key} message={event?.message} onDismiss={queue.dismiss} />;
   return { alert, notify: queue.notify };
+}
+
+/**
+ * Changes the server refused (decision 10), as the task list shows refused writes: Retry sends the
+ * change again, Discard gives it up (it rolls back, with what needs it).
+ */
+export function RefusedBanners({ controller, refused, color }: {
+  controller: DeckBoardController;
+  refused: readonly RefusedOp[];
+  color?: string;
+}) {
+  return (
+    <>
+      {refused.map(r => (
+        <ErrorBanner key={r.opId} testID={'refused-' + r.opId} message={r.message} color={color}
+          onRetry={() => controller.retryOp(r.opId)}
+          action={{ label: 'Discard', accessibilityLabel: 'Discard unsaved change', onPress: () => controller.discardOp(r.opId) }} />
+      ))}
+    </>
+  );
 }

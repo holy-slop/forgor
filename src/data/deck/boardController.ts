@@ -1,18 +1,19 @@
 import { runInSession } from '../session';
-import { HttpError, toAppError } from '../errors';
-import { errorCategory } from '../errorText';
-import type { ConflictCenter } from '../sync/conflicts';
+import { HttpError, OfflineError, toAppError } from '../errors';
+import { errorCategory, errorText } from '../errorText';
+import type { Conflict, ConflictCenter, Resolution } from '../sync/conflicts';
 import type { SyncStore } from '../sync/store';
 import type { Timers } from '../sync/writeBehind';
-import { BoardRecords } from './boardRecords';
+import { BoardRecords, PERSIST_FAILED } from './boardRecords';
 import { CommentDrafts } from './commentDrafts';
+import { conflictReason, OpConflict, planResolution, type ConflictDraft } from './conflicts';
 import { normalizeColor } from './dates';
-import { cardRef, runOp, SkipOp, type ExecContext } from './executor';
+import { cardRef, runOp, sentStamp, SkipOp, type ExecContext } from './executor';
+import { cardOf, DeckHolds, opsOnCard, remapOp, waitingOps, withDependents } from './holds';
 import { nextOrder } from './order';
-import {
-  coalesceEdits, isVersioned, labelDelta, resolveOp, tempIds, withOpId, type DeckOp, type NewDeckOp,
-} from './ops';
-import { applyLabelDelta, applyOp, findCard, sortStacks, type BoardState } from './transforms';
+import { coalesceEdits, resolveOp, tempIds, withOpId, type DeckOp, type NewDeckOp } from './ops';
+import { applyOp, findCard, sortStacks, type BoardState } from './transforms';
+import { DeckRefusal } from './transport';
 import type { DeckApi, DeckBoard, DeckCard, DeckStack } from './types';
 
 /**
@@ -22,32 +23,45 @@ import type { DeckApi, DeckBoard, DeckCard, DeckStack } from './types';
  * State = the last confirmed server state + the queue of pending writes, each a plain `DeckOp`
  * (ops.ts). Each op's optimistic effect (`applyOp`, transforms.ts) is replayed on top of the
  * confirmed state, so the snapshot shows every queued edit at once. Writes run in FIFO order
- * (executor.ts sends each). An edit of a card whose last queued op is an edit not yet running merges
- * into it (`coalesceEdits`). A write that succeeds folds the server's answer into the confirmed
- * state. A write that can't reach the server stays queued (no notice): the worker stops and reads
- * the board before its next send (`flush`, a refresh or a new edit starts it again). A write that
- * fails otherwise is dropped (which rolls back exactly its effect), sets a notice, and the board is
- * refetched once the queue is empty. A refresh replaces the confirmed state; pending writes stay
- * visible on top of it. Comments never wait: one that can't be sent now is dropped with a notice.
+ * (executor.ts sends each, merging with the cloud first). An edit of a card whose last queued op is
+ * an edit not yet running merges into it (`coalesceEdits`). A write that succeeds folds the server's
+ * answer into the confirmed state. A refresh replaces the confirmed state; pending writes stay
+ * visible on top of it.
  *
- * Persistence (with `records`, boardRecords.ts): the queue, the temporary id map and the confirmed
- * state are stored, and `hydrate()` restores them, so the board shows offline and its queue survives
- * a restart. An op is stored before it may be sent, and deleted with its commit.
+ * Failures (spec decision 10): a write that can't reach the server stays queued (no notice): the
+ * worker stops and reads the board before its next send (`flush`, a refresh or a new edit starts it
+ * again). Other transient failures (5xx, 429, timeouts) count an attempt and wait the same way; the
+ * fifth, and every permanent refusal (4xx, Deck's readable 500s such as "This board is archived."),
+ * leaves the op `refused`: shown, not sent, until `retryOp` or `discardOp` (which rolls it back).
+ *
+ * Conflicts (spec "Conflict model", decision 12): an op the executor can't merge is held on a
+ * conflict recorded in the `ConflictCenter` (owner `{ kind: 'board', id }`) before the hold is
+ * stored. Held ops stay editable and hold what depends on them (holds.ts); the rest runs. The
+ * center's resolution changes the queue as an ordinary local change (conflicts.ts). Without a
+ * center a conflict refuses the op instead. Comments never wait: one that can't be sent now is
+ * dropped with a notice.
+ *
+ * Persistence (with `records`, boardRecords.ts): the queue (holds and refusals included), the
+ * temporary id map and the confirmed state are stored, and `hydrate()` restores them, so the board
+ * shows offline and its queue survives a restart. An op is stored before it may be sent, and
+ * deleted with its commit. `releaseOrphanHolds` ends holds whose conflict is missing.
  *
  * New cards, stacks and labels get a negative temporary id until the server answers; every
- * method accepts the temporary id, also afterwards (`resolveId`). Writes that refer to an item
- * whose creation failed are dropped silently (the failed creation already showed a notice).
- *
- * Card edits go through `DeckApi.updateCard` (re-GET + full PUT) with the confirmed version as
- * `basedOn`; a card that changed on the server meanwhile is still written (on top of the latest
- * version) and a notice says so. Moves refetch the stacks afterwards, because Deck renumbers the
- * whole target stack and bumps the version of every card in it.
+ * method accepts the temporary id, also afterwards (`resolveId`). A create that may have reached the
+ * server is adopted rather than sent twice (executor.ts, decision 8). Moves refetch the stacks
+ * afterwards, because Deck renumbers the whole target stack and bumps the version of every card in it.
  */
 
 export interface DescriptionDraft {
   original: string;
   markdown: string;
   plain: boolean;
+}
+
+export interface RefusedOp {
+  opId: string;
+  /** E.g. `Couldn't save "Title". This board is archived.` */
+  message: string;
 }
 
 export interface DeckBoardSnapshot {
@@ -57,9 +71,13 @@ export interface DeckBoardSnapshot {
   stacks: DeckStack[];
   loading: boolean;
   loadedOnce: boolean;
-  /** Queued + in-flight writes. */
+  /** Queued + in-flight writes (held and refused ones included). */
   pending: number;
-  /** Last user-facing message (failed write, change made elsewhere); cleared by `clearNotice`. */
+  /** Writes the server refused: shown with Retry (`retryOp`) and Discard (`discardOp`). */
+  refused: RefusedOp[];
+  /** Cards with an op held on a conflict. */
+  held: number[];
+  /** Last user-facing message (a failed comment, a recovered title); cleared by `clearNotice`. */
   notice?: string;
   /** Identifies this publication even when consecutive messages have the same text. */
   noticeId?: number;
@@ -80,7 +98,7 @@ export interface DeckBoardControllerOptions {
   log?: (message: string) => void;
   /** Persists the queue, the id map and the confirmed board (see `hydrate`). Absent: memory only. */
   records?: SyncStore;
-  /** Where the board's conflicts go (D3). */
+  /** Where the board's conflicts go. Absent: a conflict refuses its op. */
   conflicts?: ConflictCenter;
   /** The records' retry timers (tests). */
   timers?: Timers;
@@ -95,7 +113,7 @@ export type CommentChange =
   | { kind: 'delete'; id: number };
 
 interface OpMeta {
-  /** For the failure notice, e.g. `save "Title"` (stored with the op). */
+  /** For notices, e.g. `save "Title"` (stored with the op). */
   what: string;
   /** The op ran without an error (a comment's sender waits for it; in memory only). */
   onSuccess?: () => void;
@@ -103,34 +121,45 @@ interface OpMeta {
 
 type EditOp = Extract<DeckOp, { kind: 'editCard' }>;
 
+/** Transient failures an op may have before it is refused (decision 10). */
+export const MAX_ATTEMPTS = 5;
+
 const isComment = (op: DeckOp) => op.kind === 'addComment' || op.kind === 'editComment' || op.kind === 'deleteComment';
 
 /** A random op id part: op ids stay unique across restarts. */
 const randomId = () => Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
 
-/** The card whose confirmed version this op's answer replaces. */
-function writtenCard(op: DeckOp): number | undefined {
-  if (op.kind === 'createCard') return op.tempId;
-  return isVersioned(op) ? op.cardId : undefined;
-}
-
-function differsFromReadback(base: DeckCard, saved: DeckCard): boolean {
-  return base.title !== saved.title || base.description !== saved.description ||
-    base.duedate !== saved.duedate || base.done !== saved.done ||
-    base.stackId !== saved.stackId || base.order !== saved.order ||
-    base.archived !== saved.archived || base.ownerUid !== saved.ownerUid ||
-    base.commentsCount !== saved.commentsCount || base.labels.length !== saved.labels.length ||
-    base.labels.some(label => !saved.labels.some(other => other.id === label.id));
-}
-
 function withoutUndefined<T extends object>(patch: T): Partial<T> {
   return Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<T>;
 }
 
-/** The failure's message for a notice (a lost connection says so); logs take `errorCategory` instead. */
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? toAppError(err).message : String(err);
+/** A failure for the user, worded as the task list does (a readable Deck refusal says why). */
+function userMessage(err: unknown): string {
+  const e = toAppError(err);
+  if (e instanceof DeckRefusal) return e.message;
+  if (e instanceof HttpError || e instanceof OfflineError || e.name === 'AbortError') return errorText(e);
+  return e.message;
 }
+
+/** Worth trying again later (offline, sign-in and cancelled waits are not counted as attempts). */
+function transient(err: unknown): boolean {
+  const e = toAppError(err);
+  if (e instanceof DeckRefusal) return false;
+  return !(e instanceof HttpError) || e.status >= 500 || e.status === 408 || e.status === 429;
+}
+
+/** The notice wording of a new op. */
+function describe(op: NewDeckOp, card?: DeckCard): string {
+  switch (op.kind) {
+    case 'createCard': return `add "${op.title}"`;
+    case 'createStack': return `add the column "${op.title}"`;
+    case 'createLabel': return `add the tag "${op.title}"`;
+    case 'editCard': return `save "${op.fields.title ?? card?.title ?? op.base.title}"`;
+    default: return 'save a change';
+  }
+}
+
+type Outcome = 'commit' | 'stay' | 'wait' | { notice?: string };
 
 // -- controller --------------------------------------------------------------------------------
 
@@ -165,12 +194,10 @@ export class DeckBoardController {
   private noticeSeq = 0;
   private snapshot: DeckBoardSnapshot;
   private readonly listeners = new Set<() => void>();
-  /** Pending writes as plain data, oldest first; the head is in flight. */
+  /** Pending writes as plain data, oldest first. */
   private readonly queue: DeckOp[] = [];
   /** In-memory extras per op id: the notice wording and a comment sender's callback. */
   private readonly meta = new Map<string, OpMeta>();
-  /** Queued edits whose base was advanced over a change made elsewhere. */
-  private readonly changedOps = new Set<string>();
   private opSeq = 0;
   private readonly opPrefix = randomId();
   private working: Promise<void> | null = null;
@@ -192,6 +219,9 @@ export class DeckBoardController {
   private nextTemp = -Date.now();
   private readonly now: () => Date;
   private readonly records: BoardRecords | undefined;
+  private readonly holds: DeckHolds;
+  /** A conflict couldn't be stored: shown as the storage trouble until one can. */
+  private conflictStorage: string | undefined;
   private hydration: Promise<void> | null = null;
 
   constructor(
@@ -201,7 +231,7 @@ export class DeckBoardController {
   ) {
     this.now = options.now ?? (() => new Date());
     this.confirmed = { board, stacks: [] };
-    this.snapshot = { board, stacks: [], loading: false, loadedOnce: false, pending: 0 };
+    this.snapshot = { board, stacks: [], loading: false, loadedOnce: false, pending: 0, refused: [], held: [] };
     if (options.records) {
       this.records = new BoardRecords(options.records, board.id, {
         queue: () => this.queue,
@@ -216,6 +246,14 @@ export class DeckBoardController {
         log: (message) => this.log(message),
       }, options.timers);
     }
+    this.holds = new DeckHolds({
+      center: options.conflicts,
+      boardId: board.id,
+      boardTitle: () => this.snapshot.board.title,
+      op: (opId) => this.queue.find((op) => op.opId === opId),
+      resolve: (conflict, resolution) => this.resolveConflict(conflict, resolution),
+      log: (message) => this.log(message),
+    });
   }
 
   get boardId(): number {
@@ -235,12 +273,21 @@ export class DeckBoardController {
     let view = this.confirmed;
     for (const op of this.queue) view = applyOp(view, resolveOp(op, (id) => this.resolveId(id)));
     if ('notice' in patch) patch.noticeId = patch.notice === undefined ? undefined : ++this.noticeSeq;
+    const refused = this.queue.filter((op) => op.refused !== undefined).map((op) => ({ opId: op.opId, message: op.refused! }));
+    const held = this.queue.filter((op) => op.hold && cardOf(op) !== undefined).map((op) => this.resolveId(cardOf(op)!));
     this.snapshot = {
       ...this.snapshot, ...patch, board: view.board, removed: view.removed, stacks: view.stacks,
+      refused: sameRefused(this.snapshot.refused, refused) ? this.snapshot.refused : refused,
+      held: sameIds(this.snapshot.held, held) ? this.snapshot.held : [...new Set(held)],
       // Unreadable records may hold unsent changes: counted, never sent.
-      pending: this.queue.length + (this.records?.unreadable ?? 0), storage: this.records?.storage,
+      pending: this.queue.length + (this.records?.unreadable ?? 0), storage: this.records?.storage ?? this.conflictStorage,
     };
     for (const l of this.listeners) l();
+  }
+
+  /** The board as shown (confirmed state with the queue on top). */
+  private view(): BoardState {
+    return { board: this.snapshot.board, stacks: this.snapshot.stacks };
   }
 
   private log(message: string) {
@@ -307,7 +354,7 @@ export class DeckBoardController {
           Promise.all([this.api.listBoards(), this.api.listStacks(this.boardId)]));
       } catch (err) {
         if (generation !== this.generation) return false;
-        this.publish({ loading: false, error: errorMessage(err) });
+        this.publish({ loading: false, error: userMessage(err) });
         throw err;
       }
       // A write finished meanwhile: this answer may predate it, so ask again.
@@ -380,30 +427,83 @@ export class DeckBoardController {
   }
 
   /**
+   * Ends the holds whose conflict the `ConflictCenter` doesn't have (lost in a crash between the
+   * two writes, or no center at all), so their ops go out. Call once after both the center and this
+   * board have hydrated. Returns how many were released.
+   */
+  releaseOrphanHolds(): number {
+    let released = 0;
+    for (const [i, op] of this.queue.entries()) {
+      if (!op.hold || this.holds.has(op.hold.conflict)) continue;
+      const { hold: _, ...free } = op;
+      this.queue[i] = free as DeckOp;
+      this.records?.markOp(op.opId);
+      released++;
+    }
+    if (!released) return 0;
+    this.log(`conflict: released ${released} holds without a conflict`);
+    this.publish();
+    this.kick();
+    return released;
+  }
+
+  /**
    * The account is gone (signed out or closed): nothing more is sent or stored (a failed write's
    * retry stops). The records are left as they are.
    */
   dispose(): void {
     this.disposed = true;
     this.records?.dispose();
+    this.holds.dispose();
   }
 
-  // -- worker ----------------------------------------------------------------------------------
+  // -- the queue -------------------------------------------------------------------------------
 
-  private enqueue(body: NewDeckOp, meta: OpMeta) {
-    if (this.snapshot.removed || this.disposed) return;
-    if (body.kind === 'editCard' && this.coalesce(body)) return;
+  private indexOf(opId: string): number {
+    return this.queue.findIndex((op) => op.opId === opId);
+  }
+
+  /** Replaces a queued op (same id) and stores it. */
+  private replace(op: DeckOp) {
+    const i = this.indexOf(op.opId);
+    if (i < 0) return;
+    this.queue[i] = op;
+    this.records?.markOp(op.opId);
+  }
+
+  private push(body: NewDeckOp, meta: OpMeta): DeckOp {
     const op = withOpId(body, `${this.opPrefix}-${++this.opSeq}`);
     this.queue.push(op);
     this.meta.set(op.opId, meta);
     this.records?.markOp(op.opId);
+    return op;
+  }
+
+  /** Takes ops out of the queue (their effect rolls back); a held one's conflict goes too. */
+  private remove(ids: ReadonlySet<string>) {
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      const op = this.queue[i];
+      if (!ids.has(op.opId)) continue;
+      this.queue.splice(i, 1);
+      this.meta.delete(op.opId);
+      this.records?.markOp(op.opId);
+      this.draftFailed(op);
+      if (op.hold) this.holds.drop(op.hold.conflict);
+    }
+  }
+
+  private enqueue(body: NewDeckOp, meta: OpMeta) {
+    if (this.snapshot.removed || this.disposed) return;
+    if (body.kind === 'editCard' && this.coalesce(body)) return;
+    this.push(body, meta);
     this.publish();
     this.kick();
   }
 
   /**
-   * Merges an edit into the card's last queued op when that is an edit not yet running, and no op
-   * after it creates an item the edit names (a tag or column made since must exist first).
+   * Merges an edit into the card's last queued op when that is an edit not yet running (also one
+   * held on a conflict: its "mine" side follows), and no op after it creates an item the edit names
+   * (a tag or column made since must exist first).
    */
   private coalesce(body: Omit<EditOp, 'opId' | 'attempts'>): boolean {
     const id = this.resolveId(body.cardId);
@@ -411,18 +511,40 @@ export class DeckBoardController {
     for (let i = this.queue.length - 1; i >= 0; i--) {
       const op = this.queue[i];
       if ('tempId' in op && named.has(op.tempId)) return false;
-      const card = 'cardId' in op ? op.cardId : op.kind === 'createCard' ? op.tempId : undefined;
+      const card = cardOf(op);
       if (card === undefined || this.resolveId(card) !== id) continue;
       if (op.kind !== 'editCard' || op.opId === this.running) return false;
-      const merged = coalesceEdits(op, { ...body, opId: op.opId, attempts: op.attempts });
+      let merged = coalesceEdits(op, { ...body, opId: op.opId, attempts: op.attempts });
+      // A new edit of a refused change is sent again with it (as Retry); a held one stays held.
+      const retry = merged.refused !== undefined;
+      if (retry) {
+        const { refused: _, ...again } = merged;
+        merged = { ...again, attempts: 0 } as typeof merged;
+        this.stale = true;
+      }
       this.queue[i] = merged;
       // Several actions: the notice names the card.
       this.meta.set(op.opId, { what: `save "${merged.fields.title ?? this.card(id)?.title ?? body.base.title}"` });
       this.records?.markOp(op.opId);
+      if (merged.hold) this.holds.noteEdit(op.opId);
       this.publish();
+      if (retry) this.kick();
       return true;
     }
     return false;
+  }
+
+  // -- worker ----------------------------------------------------------------------------------
+
+  /** The ops that wait (held, refused, or behind one of those: holds.ts). */
+  private waiting(): Set<string> {
+    return waitingOps(this.queue, (id) => this.resolveId(id), this.view());
+  }
+
+  /** The first op that may be sent now. */
+  private next(): DeckOp | undefined {
+    const waiting = this.waiting();
+    return this.queue.find((op) => !waiting.has(op.opId));
   }
 
   private kick() {
@@ -434,22 +556,22 @@ export class DeckBoardController {
       this.working = null;
       const resume = this.resumeAfterWork;
       this.resumeAfterWork = false;
-      if (resume || (!this.stopped && (this.queue.length > 0 || this.needsRefresh))) this.kick();
+      if (resume || (!this.stopped && (this.next() || this.needsRefresh))) this.kick();
     });
   }
 
   /** The worker stops with ops left; comments behind them are dropped (their sender is told). Returns false. */
   private stop(reason: string): false {
     this.stopped = true;
-    const comments = this.queue.filter(isComment);
-    if (!comments.length) return false;
-    for (const op of comments) {
-      this.queue.splice(this.queue.indexOf(op), 1);
-      this.meta.delete(op.opId);
-      this.records?.markOp(op.opId);
-    }
-    this.report(`Couldn't ${this.whatOf(comments.at(-1)!)}. ${reason}`);
+    this.dropComments(this.queue.filter(isComment), reason);
     return false;
+  }
+
+  /** Comments never wait: they are dropped, and the last one's sender sees the notice. */
+  private dropComments(comments: DeckOp[], reason: string) {
+    if (!comments.length) return;
+    this.remove(new Set(comments.map((op) => op.opId)));
+    this.report(`Couldn't ${this.whatOf(comments.at(-1)!)}. ${reason}`);
   }
 
   private whatOf(op: DeckOp) {
@@ -468,11 +590,7 @@ export class DeckBoardController {
     confirmed: () => this.confirmed,
     now: () => this.now(),
     created: (tempId, id) => this.created(tempId, id),
-    cardSaved: (op, card) => {
-      // A description draft's edit landed: the draft is done.
-      if (op.kind === 'editCard' && op.openedDescription !== undefined) this.drafts.delete(this.resolveId(op.cardId));
-      if (this.changedOps.has(op.opId) || card.changedOnServer) this.changedElsewhere(card.title);
-    },
+    taken: (id) => [...this.idMap.values()].includes(id),
     refreshLater: () => { this.needsRefresh = true; },
   };
 
@@ -484,10 +602,17 @@ export class DeckBoardController {
     if (draft) this.drafts.set(id, { ...draft, pending: false });
   }
 
+  /** A create not sent before: it is stamped (and the stamp stored) before its POST (decision 8). */
+  private unstamped(op: DeckOp): boolean {
+    return (op.kind === 'createCard' || op.kind === 'createStack') && !op.sent && this.resolveId(op.tempId) < 0;
+  }
+
   private async work(): Promise<void> {
     if (this.records) await this.hydrate();
     while (!this.disposed) {
-      if (!this.queue.length) {
+      const waiting = this.waiting();
+      this.dropComments(this.queue.filter((op) => isComment(op) && waiting.has(op.opId)), 'The card has changes waiting.');
+      if (!this.next()) {
         if (!this.needsRefresh) return;
         this.needsRefresh = false;
         await this.refresh().catch(() => undefined);
@@ -495,12 +620,20 @@ export class DeckBoardController {
       }
       // Without records or a stale board there is nothing to wait for: send in this turn.
       if ((this.records || this.stale) && !(await this.readyToSend())) return;
-      const op = this.queue[0]; // read again: it may have taken a merge meanwhile
+      let op = this.next(); // read again: it may have taken a merge meanwhile
       if (!op) continue;
+      if (this.unstamped(op)) {
+        const sent = sentStamp(op, this.confirmed, this.now(), (id) => this.resolveId(id));
+        this.replace({ ...op, sent } as DeckOp);
+        if (this.records && !(await this.readyToSend())) return;
+        op = this.next();
+        if (!op || this.unstamped(op)) continue;
+      }
       const before = this.confirmed;
       const outcome = await this.send(op);
       if (outcome === 'wait') return;
-      if (outcome !== 'retry') this.finish(op, before, outcome.notice);
+      if (outcome === 'stay') continue;
+      this.finish(op, before, outcome === 'commit' ? undefined : outcome.notice);
     }
   }
 
@@ -517,7 +650,7 @@ export class DeckBoardController {
         try {
           await this.readBoard();
         } catch (err) {
-          return this.stop(errorMessage(err));
+          return this.stop(userMessage(err));
         }
         this.stale = false;
         continue;
@@ -527,16 +660,16 @@ export class DeckBoardController {
     }
   }
 
-  /** Sends the head op: 'wait' (it stays queued and the worker stops), 'retry', or its outcome. */
-  private async send(op: DeckOp): Promise<'wait' | 'retry' | { notice?: string }> {
+  private async send(op: DeckOp): Promise<Outcome> {
     this.running = op.opId;
     try {
-      const commit = await runInSession(this.api.session, () => runOp(this.api, op, this.ctx));
+      const commit = await runOp(this.api, op, this.ctx);
       this.meta.get(op.opId)?.onSuccess?.();
       this.confirmed = commit(this.confirmed);
       this.commits++;
-      this.advanceQueuedBases(op);
-      return {};
+      // A description draft's edit landed: the draft is done.
+      if (op.kind === 'editCard' && op.openedDescription !== undefined) this.drafts.delete(this.resolveId(op.cardId));
+      return 'commit';
     } catch (err) {
       return await this.failed(op, err);
     } finally {
@@ -544,45 +677,104 @@ export class DeckBoardController {
     }
   }
 
-  private async failed(op: DeckOp, err: unknown): Promise<'wait' | 'retry' | { notice?: string }> {
-    if (errorCategory(err) === 'offline' && !isComment(op)) {
+  /** Decision 10, and conflicts: what a failed op does next. */
+  private async failed(op: DeckOp, err: unknown): Promise<Outcome> {
+    if (err instanceof OpConflict) return this.holdOn(op, err.draft);
+    if (err instanceof SkipOp) {
+      // Its creation failed. Part of the op may have been written: read again.
+      this.needsRefresh = true;
+      return {};
+    }
+    const category = errorCategory(err);
+    if (isComment(op)) {
+      this.needsRefresh = true;
+      this.log(`write failed: ${category}`);
+      return { notice: `Couldn't ${this.whatOf(op)}. ${userMessage(err)}` };
+    }
+    if (category === 'offline' || category === 'auth' || category === 'cancelled') {
       // Not sent: it waits, and the board is read before the next try.
-      this.log('write waits: offline');
+      this.log(`write waits: ${category}`);
       this.stale = true;
-      this.stop(errorMessage(err));
+      this.stop(userMessage(err));
       return 'wait';
     }
-    let notice: string | undefined;
-    if (isVersioned(op) && err instanceof HttpError && err.status === 404) {
-      const id = this.resolveId(op.cardId);
-      const refreshed = await this.readBoard().catch(() => false);
-      if (refreshed && !findCard(this.confirmed, id)) {
-        notice = 'The card was deleted on the server. Your change was not saved.';
-      } else if (op.attempts === 0) {
-        this.queue[0] = { ...op, attempts: op.attempts + 1 };
-        this.records?.markOp(op.opId);
-        this.publish({ notice: 'Couldn’t reach the card. Retrying your changes.' });
-        return 'retry';
-      } else {
-        notice = `Couldn't ${this.whatOf(op)} — the server said not found.`;
-      }
-    } else if (err instanceof SkipOp) {
-      // Its creation failed (that showed a notice). Part of the op may have been written: read again.
-      this.needsRefresh = true;
-    } else {
-      notice = `Couldn't ${this.whatOf(op)}. ${errorMessage(err)}`;
-      this.needsRefresh = true;
-      this.log(`write failed: ${errorCategory(err)}`);
+    this.log(`write failed: ${category}`);
+    const attempts = op.attempts + 1;
+    if (transient(err) && attempts < MAX_ATTEMPTS) {
+      this.replace({ ...op, attempts });
+      this.stale = true;
+      this.stop(userMessage(err));
+      return 'wait';
     }
+    this.refuse({ ...op, attempts }, `Couldn't ${this.whatOf(op)}. ${userMessage(err)}`);
+    return 'stay';
+  }
+
+  /**
+   * The op waits for Retry or Discard (listed in `refused`) and, as in the task list, the refusal
+   * is told once as a notice; the board is read again (the cloud may differ).
+   */
+  private refuse(op: DeckOp, message: string) {
     this.draftFailed(op);
-    return { notice };
+    const kept = this.withoutDraft(op);
+    if (kept) this.replace({ ...kept, refused: message });
+    else this.remove(new Set([op.opId]));
+    this.needsRefresh = true;
+    this.report(message);
+  }
+
+  /**
+   * A refused description save leaves its text to the description draft (the card sheet offers
+   * Resume and Discard, and shows the server text meanwhile); the op keeps its other fields.
+   */
+  private withoutDraft(op: DeckOp): DeckOp | undefined {
+    if (op.kind !== 'editCard' || op.openedDescription === undefined || !this.drafts.has(this.resolveId(op.cardId))) return op;
+    const { openedDescription: _, ...rest } = op;
+    const { description: __, ...fields } = op.fields;
+    return Object.keys(fields).length ? { ...rest, fields } : undefined;
+  }
+
+  /**
+   * Holds the op on its conflict, stored first (a hold never points at a missing conflict). When
+   * the conflict can't be stored nothing is held: the storage trouble shows and the worker stops.
+   */
+  private async holdOn(op: DeckOp, draft: ConflictDraft): Promise<Outcome> {
+    this.needsRefresh = true;
+    if (!this.holds.recordable) {
+      this.refuse(op, `Couldn't ${this.whatOf(op)}. ${conflictReason(draft)}`);
+      return 'stay';
+    }
+    const id = await this.holds.record(draft.hold?.board ? { ...draft, detail: { texts: this.queuedTexts() } } : draft);
+    if (this.disposed) return 'wait';
+    if (id === undefined) {
+      this.conflictStorage = PERSIST_FAILED;
+      this.stop(PERSIST_FAILED);
+      this.publish();
+      return 'wait';
+    }
+    this.conflictStorage = undefined;
+    const current = this.queue[this.indexOf(op.opId)] ?? op;
+    this.replace({ ...current, attempts: 0, hold: { conflict: id, ...draft.hold } });
+    this.draftFailed(op);
+    this.publish();
+    return 'stay';
+  }
+
+  /** The texts of the queued card changes (to Copy before a Discard of the whole board). */
+  private queuedTexts(): string[] {
+    const texts = new Set<string>();
+    for (const op of this.queue) {
+      if (op.kind === 'createCard') texts.add(op.title);
+      if (op.kind === 'editCard') for (const t of [op.fields.title, op.fields.description]) if (t?.trim()) texts.add(t);
+    }
+    return [...texts];
   }
 
   /** The op is done (committed or dropped): it leaves the queue and its record goes with the commit. */
   private finish(op: DeckOp, before: BoardState, notice: string | undefined) {
-    this.queue.shift();
+    const i = this.indexOf(op.opId);
+    if (i >= 0) this.queue.splice(i, 1);
     this.meta.delete(op.opId);
-    this.changedOps.delete(op.opId);
     // Deleted in the same batch as its commit.
     this.records?.markOp(op.opId);
     if (this.confirmed !== before) this.records?.markBoard();
@@ -612,55 +804,58 @@ export class DeckBoardController {
     }
   }
 
-  private advanceQueuedBases(op: DeckOp) {
-    // Only local writes to this card (including destination renumbering)
-    // can advance a queued edit. A general refresh cannot.
-    const written = writtenCard(op);
-    for (const [i, pending] of this.queue.entries()) {
-      if (!isVersioned(pending)) continue;
-      const id = this.resolveId(pending.base.id);
-      const saved = findCard(this.confirmed, id);
-      if (!saved) continue;
-      if (written !== undefined && this.resolveId(written) === id) {
-        this.queue[i] = { ...pending, base: saved };
-        this.records?.markOp(pending.opId);
-        continue;
-      }
-      let base = pending.base;
-      if (op.kind === 'editCard' && op.fields.labels && this.resolveId(op.cardId) === id) {
-        const resolved = resolveOp(op, (x) => this.resolveId(x)) as EditOp;
-        base = applyLabelDelta(base, labelDelta(resolved), this.confirmed.board);
-      } else if (op.kind === 'moveCard' && this.resolveId(op.stackId) === saved.stackId) {
-        base = { ...base, stackId: saved.stackId, order: saved.order };
-        // Deck changes completion only for the card crossing columns.
-        if (this.resolveId(op.cardId) === id && pending.base.stackId !== saved.stackId) {
-          const stacks = this.confirmed.stacks;
-          if (stacks.find(s => s.id === saved.stackId)?.isDoneColumn) {
-            if (saved.done === null) this.changedOps.add(pending.opId);
-            else base.done = saved.done;
-          } else if (stacks.find(s => s.id === pending.base.stackId)?.isDoneColumn) {
-            base.done = null;
-          }
+  // -- refused ops and conflicts -----------------------------------------------------------------
+
+  /** Sends a refused op again (Retry); its attempts start over. */
+  retryOp(opId: string) {
+    const op = this.queue[this.indexOf(opId)];
+    if (!op || op.refused === undefined) return;
+    const { refused: _, ...again } = op;
+    this.replace({ ...again, attempts: 0 } as DeckOp);
+    this.stale = true;
+    this.publish();
+    this.kick();
+  }
+
+  /** Gives up a queued op (Discard): its effect rolls back, and what needs its item goes with it. */
+  discardOp(opId: string) {
+    if (opId === this.running || this.indexOf(opId) < 0) return;
+    this.remove(withDependents(this.queue, new Set([opId]), (id) => this.resolveId(id)));
+    this.publish();
+    this.kick();
+  }
+
+  /** The `ConflictCenter`'s resolution of one of this board's conflicts: a local change (conflicts.ts). */
+  private async resolveConflict(conflict: Conflict, resolution: Resolution): Promise<void> {
+    const i = this.queue.findIndex((op) => op.hold?.conflict === conflict.id);
+    // No op waits on it (it was discarded, or a crash came before the hold was stored): nothing to apply.
+    if (i < 0) return;
+    const op = this.queue[i];
+    const plan = planResolution(conflict, resolution, op, { temp: () => this.nextTemp--, view: this.view() });
+    const resolve = (id: number) => this.resolveId(id);
+    // Its conflict is the center's to end (when the op goes, only other holds' conflicts go with it).
+    const { hold: _, ...free } = op;
+    this.queue[i] = free as DeckOp;
+    if (plan.dropAll) {
+      this.remove(new Set(this.queue.map((o) => o.opId)));
+    } else {
+      if (plan.op) this.replace(plan.op);
+      const dropped = new Set(plan.op ? [] : [op.opId]);
+      if (plan.dropCard !== undefined) for (const id of opsOnCard(this.queue, resolve(plan.dropCard), resolve, op.opId)) dropped.add(id);
+      this.remove(withDependents(this.queue, dropped, resolve));
+      if (plan.remap) {
+        const { from, to } = plan.remap;
+        for (const other of [...this.queue]) {
+          if (other.opId === op.opId) continue;
+          const moved = remapOp(other, from, to, resolve);
+          if (JSON.stringify(moved) !== JSON.stringify(other)) this.replace(moved);
         }
-      } else {
-        continue;
       }
-      // Accept the local version bump, but remember unrelated changes even
-      // if another readback arrives before this edit reaches the queue head.
-      if (differsFromReadback(base, saved)) this.changedOps.add(pending.opId);
-      this.queue[i] = { ...pending, base: { ...base, lastModified: saved.lastModified, etag: saved.etag } };
-      this.records?.markOp(pending.opId);
+      for (const body of plan.add ?? []) this.push(body, { what: describe(body) });
     }
-  }
-
-  // Optimistic labels and moves may still be several operations away. Compare
-  // readbacks against confirmed fields, falling back to the draft for a new card.
-  private editBase(card: DeckCard): DeckCard {
-    return findCard(this.confirmed, card.id) ?? card;
-  }
-
-  private changedElsewhere(title: string) {
-    this.publish({ notice: `"${title}" was changed elsewhere too. Your change was saved on top of the latest version.` });
+    if (plan.refresh) this.needsRefresh = true;
+    this.publish();
+    this.kick();
   }
 
   // -- cards -----------------------------------------------------------------------------------
@@ -671,7 +866,7 @@ export class DeckBoardController {
     const stack = this.snapshot.stacks.find((x) => x.id === this.resolveId(stackId));
     this.enqueue({
       kind: 'createCard', tempId, stackId: this.resolveId(stackId), title,
-      order: stack ? nextOrder(stack.cards) : 0, fields: withoutUndefined(fields),
+      order: stack ? nextOrder(stack.cards) : 0, fields: withoutUndefined(fields), ...(stack ? { column: stack.title } : {}),
     }, { what: `add "${title}"` });
     return tempId;
   }
@@ -705,12 +900,13 @@ export class DeckBoardController {
     this.queueEdit(cardId, patch);
   }
 
+  /** Every edit's base is the card as shown (queued changes included): the merge compares the cloud with it. */
   private queueEdit(cardId: number, patch: CardEdit, draft?: DescriptionDraft) {
     const card = this.card(cardId);
     const fields = withoutUndefined(patch);
     if (!card || Object.keys(fields).length === 0) return;
     this.enqueue({
-      kind: 'editCard', cardId: this.resolveId(cardId), base: this.editBase(card), fields,
+      kind: 'editCard', cardId: this.resolveId(cardId), base: card, fields,
       // A comment readback or queued write can advance the version while
       // the open editor still displays an earlier description.
       ...(draft ? { openedDescription: draft.original } : {}),
@@ -721,7 +917,7 @@ export class DeckBoardController {
     const card = this.card(cardId);
     if (!card) return;
     this.enqueue({
-      kind: 'editCard', cardId: this.resolveId(cardId), base: this.editBase(card),
+      kind: 'editCard', cardId: this.resolveId(cardId), base: card,
       fields: { done: done ? this.now().toISOString() : null },
     }, { what: `${done ? 'complete' : 'reopen'} "${card.title}"` });
   }
@@ -752,9 +948,10 @@ export class DeckBoardController {
   private enqueueMove(cardId: number, stackId: number, index: number | 'end') {
     const card = this.card(cardId);
     if (!card) return;
+    const target = this.snapshot.stacks.find((s) => s.id === this.resolveId(stackId));
     this.enqueue({
       kind: 'moveCard', cardId: this.resolveId(cardId), base: card, stackId: this.resolveId(stackId), index,
-      at: this.now().toISOString(),
+      at: this.now().toISOString(), ...(target ? { column: target.title } : {}),
     }, { what: `move "${card.title}"` });
   }
 
@@ -805,11 +1002,20 @@ export class DeckBoardController {
   }
 
   archiveBoard() {
-    this.enqueue({ kind: 'archiveBoard', base: this.snapshot.board }, { what: 'archive the board' });
+    this.enqueue({ kind: 'archiveBoard', base: this.snapshot.board, ...this.shownCards() }, { what: 'archive the board' });
   }
 
   deleteBoard() {
-    this.enqueue({ kind: 'deleteBoard', base: this.snapshot.board }, { what: 'delete the board' });
+    this.enqueue({ kind: 'deleteBoard', base: this.snapshot.board, ...this.shownCards() }, { what: 'delete the board' });
+  }
+
+  /**
+   * The cards shown: cards the cloud adds beyond them ask before the board goes (#47). A board
+   * never loaded here (removed from Home) showed none, so nothing is compared.
+   */
+  private shownCards(): { cards?: number[] } {
+    if (!this.snapshot.loadedOnce) return {};
+    return { cards: this.snapshot.stacks.flatMap((s) => s.cards.map((c) => c.id)) };
   }
 
   // -- comments --------------------------------------------------------------------------------
@@ -859,7 +1065,7 @@ export class DeckBoardController {
     try {
       hex = normalizeColor(color);
     } catch (err) {
-      this.publish({ notice: errorMessage(err) });
+      this.publish({ notice: userMessage(err) });
       return undefined;
     }
     const tempId = this.nextTemp--;
@@ -903,11 +1109,20 @@ export class DeckBoardController {
     this.enqueueLabels(card, card.labels.map((l) => l.id).filter((x) => x !== id));
   }
 
-  /** The card's whole label set, relative to the labels shown; the base is the confirmed card, as for every edit. */
+  /** The card's whole label set, relative to the labels shown (the base). */
   private enqueueLabels(card: DeckCard, labels: number[]) {
     this.enqueue(
-      { kind: 'editCard', cardId: card.id, base: this.editBase(card), fields: { labels }, shownLabels: card.labels.map((l) => l.id) },
+      { kind: 'editCard', cardId: card.id, base: card, fields: { labels }, shownLabels: card.labels.map((l) => l.id) },
       { what: `change the tags of "${card.title}"` },
     );
   }
+}
+
+function sameRefused(a: readonly RefusedOp[], b: readonly RefusedOp[]): boolean {
+  return a.length === b.length && a.every((r, i) => r.opId === b[i].opId && r.message === b[i].message);
+}
+
+function sameIds(a: readonly number[], b: readonly number[]): boolean {
+  const set = new Set(b);
+  return a.length === set.size && a.every((id) => set.has(id));
 }

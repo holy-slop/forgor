@@ -50,6 +50,11 @@ export class AccountCache {
 
   constructor(private readonly records: SyncStore | undefined, private readonly host: ColdStartHost) {}
 
+  /** The conflicts were read at start: holds whose conflict is missing may be released. */
+  get conflictsReady(): boolean {
+    return this.conflictsLoaded;
+  }
+
   /** Never rejects; later calls share the run. */
   hydrate(): Promise<void> {
     this.hydration ??= this.restore();
