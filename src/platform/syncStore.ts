@@ -1,0 +1,84 @@
+import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
+
+import { decodeRecord, encodeRecord, type SyncStore } from '../data/sync/store';
+
+/**
+ * On-device `SyncStore`: one SQLite file for every account, one key namespace per account
+ * (use `accountNamespace`). App-only: Node scripts and demo mode use `MemorySyncStore`.
+ */
+const DATABASE_NAME = 'forgor-sync.db';
+const SEPARATOR = '/';
+/** Above every character that can follow a prefix in a key. */
+const UPPER = '￿';
+
+type Database = Pick<SQLiteDatabase, 'execAsync' | 'runAsync' | 'getAllAsync' | 'getFirstAsync' | 'withTransactionAsync'>;
+
+let sharedDatabase: Promise<Database> | null = null;
+
+/** Opened lazily on first use, then shared (one connection for the whole app). */
+function defaultDatabase(): Promise<Database> {
+  sharedDatabase ??= (async () => {
+    const db = await openDatabaseAsync(DATABASE_NAME);
+    await db.execAsync('CREATE TABLE IF NOT EXISTS records (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)');
+    return db;
+  })().catch((error) => {
+    sharedDatabase = null;
+    throw error;
+  });
+  return sharedDatabase;
+}
+
+export class SqliteSyncStore implements SyncStore {
+  private readonly prefix: string;
+
+  /** @param getDatabase the opened database with its table created; defaults to the app's shared one. */
+  constructor(namespace: string, private readonly getDatabase: () => Promise<Database> = defaultDatabase) {
+    if (!namespace || namespace.includes(SEPARATOR)) {
+      throw new Error(`Invalid sync store namespace: ${JSON.stringify(namespace)}`);
+    }
+    this.prefix = namespace + SEPARATOR;
+  }
+
+  async get<T>(key: string): Promise<T | undefined> {
+    const db = await this.getDatabase();
+    const row = await db.getFirstAsync<{ value: string }>('SELECT value FROM records WHERE key = ?', [this.prefix + key]);
+    return row ? decodeRecord<T>(key, row.value) : undefined;
+  }
+
+  async scan<T>(prefix: string): Promise<{ key: string; value: T }[]> {
+    const db = await this.getDatabase();
+    const full = this.prefix + prefix;
+    const rows = await db.getAllAsync<{ key: string; value: string }>(
+      'SELECT key, value FROM records WHERE key >= ? AND key < ? ORDER BY key',
+      [full, full + UPPER]
+    );
+    const result: { key: string; value: T }[] = [];
+    for (const row of rows) {
+      const key = row.key.slice(this.prefix.length);
+      const value = decodeRecord<T>(key, row.value);
+      if (value !== undefined) result.push({ key, value });
+    }
+    return result;
+  }
+
+  async batch(puts: { key: string; value: unknown }[], deletes: string[] = []): Promise<void> {
+    const encoded = puts.map((put) => [this.prefix + put.key, encodeRecord(put.value)] as const);
+    const db = await this.getDatabase();
+    await db.withTransactionAsync(async () => {
+      for (const [key, text] of encoded) {
+        await db.runAsync('INSERT OR REPLACE INTO records (key, value) VALUES (?, ?)', [key, text]);
+      }
+      for (const key of deletes) await db.runAsync('DELETE FROM records WHERE key = ?', [this.prefix + key]);
+    });
+  }
+
+  async clear(): Promise<void> {
+    const db = await this.getDatabase();
+    await db.runAsync('DELETE FROM records WHERE key >= ? AND key < ?', [this.prefix, this.prefix + UPPER]);
+  }
+}
+
+/** The account's `SyncStore` over the app's shared database; the database opens on first use. */
+export function openSyncStore(namespace: string): SyncStore {
+  return new SqliteSyncStore(namespace);
+}
