@@ -444,10 +444,14 @@ export class TaskListController {
     return (this.refusals.has(uid) && !this.retryable.has(uid)) || this.holds.has(uid) || this.underHeldDelete(uid);
   }
 
-  /** A delete here of a former subtask (by the server's parents) of a task whose delete is held: it waits with it. */
+  /**
+   * A delete here of a former subtask (by the server's parents) of a task whose delete is held (or
+   * waits for its conflict to be stored): it waits with it.
+   */
   private underHeldDelete(uid: string): boolean {
     const tasks = this.snapshot.ui.tasks;
-    return !tasks[uid] && serverAncestors(this.server, uid).some((p) => this.holds.has(p) && !tasks[p]);
+    const waits = (p: string) => (this.holds.has(p) || this.holds.isUnstored(p)) && !tasks[p];
+    return !tasks[uid] && serverAncestors(this.server, uid).some(waits);
   }
 
   private markStale() {
@@ -909,6 +913,7 @@ export class TaskListController {
       if (r.filename !== undefined) this.filenames.set(uid, r.filename);
       if (r.held) this.holds.restore(uid);
       if (r.seed !== undefined) this.seeds.restore(uid, r.seed);
+      if (r.acceptedParent !== undefined) this.holds.accept(uid, r.acceptedParent, true);
       if (r.deleted) this.deletedReasons.set(uid, r.deleted.reason);
       const task = r.dirty ? r.local : r.base?.task;
       if (task) map[uid] = task;
@@ -1003,6 +1008,7 @@ export class TaskListController {
       filename: this.filenames.get(uid),
       held: this.holds.has(uid) ? 'conflict' : undefined,
       seed: this.seeds.get(uid),
+      acceptedParent: this.holds.acceptedParent(uid),
       deletedReason: this.deletedReasons.get(uid),
     });
   }
@@ -1068,6 +1074,7 @@ export class TaskListController {
       this.server.delete(uid);
       this.dirty.delete(uid);
       this.forgetFailure(uid);
+      this.holds.done(uid);
     }
     let ui = reducer(this.snapshot.ui, { type: 'setTasks', tasks });
     if (ui.editingUid && !tasks[ui.editingUid]) ui = { ...ui, editingUid: undefined };
@@ -1252,7 +1259,7 @@ export class TaskListController {
     const tasks = this.snapshot.ui.tasks;
     // Creates/updates parents-first, then deletes.
     // A refused or deferred create holds back its subtasks (they would point at a missing parent).
-    const held = (uid: string) => deferred.has(uid) || this.held(uid);
+    const held = (uid: string) => deferred.has(uid) || this.held(uid) || this.holds.isUnstored(uid);
     const ready = [...this.dirty].filter((uid) => !held(uid) && !this.underHeldCreate(uid, held));
     const live = ready.filter((uid) => tasks[uid]);
     if (live.length > 0) {
@@ -1290,6 +1297,7 @@ export class TaskListController {
         this.uncertain.delete(uid);
         this.filenames.delete(uid);
         this.seeds.prune(); // e.g. a restored parent was created
+        if (!this.dirty.has(uid)) this.holds.done(uid); // sent
         if (!this.dirty.has(uid)) this.forgetFailure(uid);
         this.set(this.errorState());
       } catch (err) {
@@ -1618,9 +1626,12 @@ export class TaskListController {
     }
     const holds: Promise<boolean>[] = [];
     let updated = false;
+    this.holds.recheck();
     try {
       const reasons = new Map([...this.dirty].map((uid) => [uid, this.deletedReasons.get(uid) ?? ('user' as const)]));
-      const found = planStructure(view, reasons, (uid) => this.server.get(uid)?.ics, (uid) => this.seeds.has(uid));
+      const found = planStructure(
+        view, reasons, (uid) => this.server.get(uid)?.ics, (uid) => this.seeds.has(uid), (uid) => this.holds.acceptedParent(uid),
+      );
       for (const { uid, draft, seed } of found) {
         const keepSeed = () => {
           if (seed) this.seeds.keep(seed.uid, seed.ics);
@@ -1632,7 +1643,10 @@ export class TaskListController {
           keepSeed();
           this.holds.update(uid, draft);
           updated = true;
-        } else holds.push(this.holds.holdDeferred(uid, draft, seed ? [seed.uid] : [], keepSeed, () => this.seeds.prune()));
+        } else {
+          const held = this.holds.holdDeferred(uid, draft, seed ? [seed.uid] : [], keepSeed, () => this.seeds.prune());
+          holds.push(held.then((ok) => (ok ? ok : this.notChecked(uid))));
+        }
       }
     } catch (err) {
       this.log(`structure check failed: ${errorCategory(err)}`);
@@ -1641,6 +1655,14 @@ export class TaskListController {
     return Promise.all([...holds, this.holds.settled()])
       .then(() => this.set({}))
       .catch((err) => this.log(`structure check failed: ${errorCategory(err)}`));
+  }
+
+  /** The task's structural conflict couldn't be stored: it isn't sent until a later check (no retry loop). */
+  private notChecked(uid: string): boolean {
+    this.holds.unstoredHold(uid);
+    this.writeError = { uid, message: PERSIST_FAILED };
+    this.set(this.errorState());
+    return false;
   }
 
   /** Applies a merge decision: the new base, the local copy shown, and whether the task is pending. */
@@ -1705,6 +1727,10 @@ export class TaskListController {
     this.holds.release(uid);
     switch (plan.kind) {
       case 'set':
+        // A parent link kept on a cycle conflict (#20) sticks until it is sent.
+        if (conflict.fields?.some((f) => f.field === 'parentUid') && plan.task.parentUid) {
+          this.holds.accept(uid, plan.task.parentUid);
+        }
         this.dispatchTasks({ ...tasks, [uid]: plan.task });
         break;
       case 'send':
@@ -1712,7 +1738,8 @@ export class TaskListController {
         this.set({});
         if (plan.children.length) {
           // The subtrees go with the deleted task.
-          const present = plan.children.filter((child) => tasks[child]);
+          // Only those still under it (a listed child moved away since stays).
+          const present = plan.children.filter((child) => tasks[child]?.parentUid === uid);
           this.deleteTasks([...new Set(present.flatMap((child) => [child, ...descendantsOf(tasks, child)]))], 'user');
         }
         break;

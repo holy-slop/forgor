@@ -604,6 +604,15 @@ describe('task records', () => {
     expect(corrupt).toEqual(['a', 'b', 'c', 'm', 'd', 'e', 'f', 'g']);
   });
 
+  it('an accepted parent link (a cycle kept as "mine", C3) round-trips; a malformed one is reported', () => {
+    const record = toRecord({ base, dirty: true, rev: 2, local: t('m', { parentUid: 'b' }), acceptedParent: 'b' })!;
+    expect(record.acceptedParent).toBe('b');
+    const { tasks } = fromRecords(LIST_URL, [{ key: taskKey(LIST_URL, 'm'), value: record }]);
+    expect(tasks[0].acceptedParent).toBe('b');
+    const bad = fromRecords(LIST_URL, [{ key: taskKey(LIST_URL, 'm'), value: { ...record, acceptedParent: 1 } }]);
+    expect(bad.corrupt).toEqual(['m']);
+  });
+
   it('a seed (the text a deleted parent is restored from, C3) is kept alone and round-trips', () => {
     const seed = createTodoIcs(t('p'), SEEDED);
     const record = toRecord({ dirty: false, rev: 0, seed });

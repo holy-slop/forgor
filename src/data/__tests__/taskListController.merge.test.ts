@@ -1219,3 +1219,94 @@ describe('TaskListController: structural checks, fix round 1 (C3)', () => {
     });
   });
 });
+
+describe('TaskListController: structural checks, fix round 2 (C3)', () => {
+  const stopWrites = (todos: ReturnType<typeof setup>['todos']) => {
+    todos.failWhen = (call) => /^(PUT|DELETE)/.test(call);
+  };
+
+  it('a structural hold that cannot be stored is not sent; a later read holds it', async () => {
+    const { todos, records } = setup(t('p', { title: 'Parent' }));
+    const store = new MemorySyncStore();
+    const batch = store.batch.bind(store);
+    const control = { fail: true };
+    store.batch = (puts, deletes) => (control.fail ? Promise.reject(new Error('disk full')) : batch(puts, deletes));
+    const center = new ConflictCenter(store, () => NOW);
+    const c = new TaskListController(todos, LIST_URL, { records, conflicts: center, now: () => NOW });
+    await c.refresh();
+    stopWrites(todos);
+    c.dispatch({ type: 'setTasks', tasks: { ...c.getSnapshot().ui.tasks, c: t('c', { title: 'Child', parentUid: 'p' }) } });
+    await c.flush();
+    todos.objects.delete(url('p'));
+    todos.failWhen = undefined;
+    c.dismissError();
+    todos.calls.length = 0;
+
+    await c.flush(); // the stale read finds the orphan; its conflict can't be stored
+    await c.persisted();
+    expect(todos.calls).toEqual(['REPORT']);
+    expect(c.isHeld('c')).toBe(false);
+    expect(c.getSnapshot().error).toBe("Changes couldn't be saved on this device.");
+    await c.flush(); // nor in a later run without a read
+    expect(todos.calls).toEqual(['REPORT']);
+
+    control.fail = false;
+    await c.sync();
+    await c.persisted();
+    expect(c.isHeld('c')).toBe(true);
+    expect(todos.calls).not.toContain('PUT-new c');
+  });
+
+  it('a cycle resolved as "mine" after a restart is sent as it is, not asked again', async () => {
+    const { todos, records, c } = setup(t('a', { title: 'A' }), t('b', { title: 'B', sortOrder: 2 }));
+    await c.refresh();
+    stopWrites(todos);
+    const { tasks } = c.getSnapshot().ui;
+    c.dispatch({ type: 'setTasks', tasks: { ...tasks, a: { ...tasks.a, parentUid: 'b' } } });
+    await c.flush();
+    todos.seed('b', createTodoIcs(t('b', { title: 'B', sortOrder: 2, parentUid: 'a' }), SEEDED));
+    todos.failWhen = undefined;
+    c.dismissError();
+    await c.refresh();
+    await c.persisted();
+    expect(c.isHeld('a')).toBe(true);
+
+    const center = new ConflictCenter(records, () => NOW);
+    await center.hydrate();
+    const second = new TaskListController(todos, LIST_URL, { records, conflicts: center, now: () => NOW });
+    await second.hydrate();
+    todos.calls.length = 0;
+    await center.resolve(conflictId(OWNER, 'a', 'fields'), { kind: 'fields', choices: { parentUid: 'mine' } });
+    await second.flush();
+    await second.persisted();
+    expect(todos.calls).toEqual(['REPORT', 'PUT a.ics']);
+    expect(serverTask(todos, 'a').parentUid).toBe('b');
+    expect(conflictOf(center, 'a', 'fields')).toBeUndefined();
+    expect(second.isHeld('a')).toBe(false);
+    expect(second.getSnapshot().pending).toBe(0);
+  });
+
+  it('Delete Anyway leaves a listed new child the user moved away since', async () => {
+    const s = setup(t('d', { title: 'Trip' }), t('q', { title: 'Q', sortOrder: 2 }));
+    await s.c.refresh();
+    stopWrites(s.todos);
+    s.c.dispatch({ type: 'delete', uid: 'd' });
+    await s.c.flush();
+    s.todos.seed('y', createTodoIcs(t('y', { title: 'Pack', parentUid: 'd' }), SEEDED));
+    s.todos.failWhen = undefined;
+    s.c.dismissError();
+    await s.c.refresh();
+    await s.c.persisted();
+    expect(conflictOf(s.center, 'd', 'deletedEdited')?.detail?.keys).toEqual(['y']);
+
+    const { tasks } = s.c.getSnapshot().ui;
+    s.c.dispatch({ type: 'setTasks', tasks: { ...tasks, y: { ...tasks.y, parentUid: 'q' } } });
+    await s.c.flush();
+    await s.center.resolve(conflictId(OWNER, 'd', 'deletedEdited'), { kind: 'option', option: 'delete' });
+    await s.c.flush();
+    expect(s.todos.objects.has(url('d'))).toBe(false);
+    expect(serverTask(s.todos, 'y').parentUid).toBe('q');
+    expect(s.c.getSnapshot().ui.tasks.y).toBeDefined();
+    expect(s.c.getSnapshot().pending).toBe(0);
+  });
+});

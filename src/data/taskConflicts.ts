@@ -81,12 +81,14 @@ export interface StructureHold {
  * last seen, `current` and `next` the local tasks before and after a read, `deleted` the reasons of
  * the unsent deletes. `parentText` is the server text of a parent still in the bases (seen leaving
  * now), `seeded` whether one was kept before. Each orphan's `seed` is kept even when it can't be held.
+ * A cycle edge whose parent link was kept as "mine" (`accepted`) is not asked about again.
  */
 export function planStructure(
   view: { base: TaskMap; cloud: TaskMap; current: TaskMap; next: TaskMap },
   deleted: ReadonlyMap<string, 'user' | 'clear'>,
   parentText: (uid: string) => string | undefined,
   seeded: (uid: string) => boolean,
+  accepted: (uid: string) => string | undefined,
 ): StructureHold[] {
   const { base, cloud, current, next } = view;
   const deletes = new Map([...deleted].filter(([uid]) => !current[uid]));
@@ -101,7 +103,9 @@ export function planStructure(
   for (const { uid, children } of found.deletedWithNewChildren) {
     out.push({ uid, draft: newChildrenDraft(base[uid] ?? cloud[uid], children.map((child) => next[child])) });
   }
-  for (const [uid] of found.cycles) out.push({ uid, draft: cycleDraft(base[uid], next[uid], cloud[uid]) });
+  for (const [uid, parentUid] of found.cycles) {
+    if (accepted(uid) !== parentUid) out.push({ uid, draft: cycleDraft(base[uid], next[uid], cloud[uid]) });
+  }
   return out;
 }
 
@@ -358,6 +362,10 @@ export interface TaskHoldsHost {
  */
 export class TaskHolds {
   private readonly held = new Set<string>();
+  /** Parent links kept as "mine" on a cycle conflict (#20), until sent: not asked about again. */
+  private readonly accepted = new Map<string, string>();
+  /** Tasks whose structural conflict couldn't be stored: not sent until a later check. */
+  private readonly unstored = new Set<string>();
   /** Records waiting until a conflict is stored (uid -> holds waited for, changed meanwhile). */
   private readonly deferred = new Map<string, { count: number; marked: boolean }>();
   /** Held tasks edited since their conflict was last written: its "mine" side is updated. */
@@ -422,6 +430,38 @@ export class TaskHolds {
     }
     this.host.log(`conflict: held (${kind})`);
     return true;
+  }
+
+  /** The parent link kept for the task on a cycle conflict, if any (part of its record). */
+  acceptedParent(uid: string): string | undefined {
+    return this.accepted.get(uid);
+  }
+
+  /** Keeps `parentUid` as the task's parent despite a cycle (`restoring`: from its record). */
+  accept(uid: string, parentUid: string, restoring = false) {
+    this.accepted.set(uid, parentUid);
+    if (!restoring) this.host.changed(uid);
+  }
+
+  /** The task was sent, or left the list: what was kept for it ends. */
+  done(uid: string) {
+    this.unstored.delete(uid);
+    if (this.accepted.delete(uid)) this.host.changed(uid);
+  }
+
+  /** The task's structural conflict couldn't be stored: it waits for the next check. */
+  unstoredHold(uid: string) {
+    this.unstored.add(uid);
+  }
+
+  /** Waits for its conflict to be stored by a later check. */
+  isUnstored(uid: string): boolean {
+    return this.unstored.has(uid);
+  }
+
+  /** A check runs again: every task it can't store is marked anew. */
+  recheck() {
+    this.unstored.clear();
   }
 
   /** The task's record waits for a conflict to be stored: true, and it is written afterwards. */
@@ -525,6 +565,10 @@ export class TaskHolds {
   /** Every hold ends and the list's conflicts are dropped (its pending changes were discarded). */
   dropAll() {
     this.edited.clear();
+    this.unstored.clear();
+    const accepted = [...this.accepted.keys()];
+    this.accepted.clear();
+    accepted.forEach((uid) => this.host.changed(uid));
     if (!this.held.size) return;
     const uids = [...this.held];
     this.held.clear();

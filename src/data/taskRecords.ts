@@ -10,7 +10,8 @@ import type { KeptTitle } from './taskListController';
  * `filename` the object name chosen after a create collision. `held` marks a task waiting on a
  * conflict (written by the merge, C2). `seed` is the text a create starts from: a parent the cloud
  * deleted under a local task (#17) keeps its last server text there (alone while it waits for the
- * conflict's resolution), and Restore Parent creates it from that text (C3).
+ * conflict's resolution), and Restore Parent creates it from that text (C3). `acceptedParent` is a
+ * parent link kept as "mine" on a cycle conflict (#20): it isn't asked about again until it is sent.
  */
 export interface TaskRecord {
   base?: { url: string; etag: string; ics: string };
@@ -23,6 +24,7 @@ export interface TaskRecord {
   filename?: string;
   held?: 'conflict';
   seed?: string;
+  acceptedParent?: string;
 }
 
 /** A task's state in a list controller, the input of `toRecord`. */
@@ -37,6 +39,7 @@ export interface TaskRecordState {
   filename?: string;
   held?: 'conflict';
   seed?: string;
+  acceptedParent?: string;
   /** Why a dirty task without a local copy is deleted. Default `user`. */
   deletedReason?: 'user' | 'clear';
 }
@@ -61,7 +64,7 @@ export const keptSeqKey = (listUrl: string) => `keptseq/${listPart(listUrl)}`;
 
 /** The record to store for a task, or undefined when there is nothing worth keeping (delete it). */
 export function toRecord(state: TaskRecordState): TaskRecord | undefined {
-  const { base, local, dirty, rev, acknowledged, filename, held, seed } = state;
+  const { base, local, dirty, rev, acknowledged, filename, held, seed, acceptedParent } = state;
   const uncertain = state.uncertain?.length ? [...state.uncertain] : undefined;
   const extra =
     uncertain !== undefined || acknowledged !== undefined || filename !== undefined || held !== undefined ||
@@ -79,6 +82,7 @@ export function toRecord(state: TaskRecordState): TaskRecord | undefined {
   if (filename !== undefined) record.filename = filename;
   if (held) record.held = held;
   if (seed !== undefined) record.seed = seed;
+  if (acceptedParent !== undefined) record.acceptedParent = acceptedParent;
   return record;
 }
 
@@ -148,6 +152,10 @@ function restore(uid: string, v: unknown): HydratedTask | null {
   if (v.seed !== undefined) {
     if (typeof v.seed !== 'string' || parseIcs(v.seed)?.task.uid !== uid) return null;
     task.seed = v.seed;
+  }
+  if (v.acceptedParent !== undefined) {
+    if (typeof v.acceptedParent !== 'string' || !v.acceptedParent) return null;
+    task.acceptedParent = v.acceptedParent;
   }
   return task;
 }
