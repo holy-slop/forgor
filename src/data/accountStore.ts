@@ -73,6 +73,8 @@ export interface AccountSnapshot {
   pending: number;
   /** Lists that are not browseable but still hold kept titles (Copy or Discard them). */
   keptLists: readonly { url: string; name: string; count: number }[];
+  /** Counts lists forgotten for good, once their local data (icon, preferences, group) was removed. */
+  forgotten: number;
   /** A move between lists is running: its two lists refuse edits until it ends. */
   moving: boolean;
   /** Last user-facing message from a move; cleared by `clearNotice`. */
@@ -162,6 +164,10 @@ interface Held {
 export class AccountStore {
   private readonly listeners = new Set<() => void>();
   private readonly entries = new Map<string, ListEntry>();
+  /** Lists whose tasks are moving to the URL their create got (`remap`): their retiring entries. */
+  private readonly moving = new Map<string, ListEntry>();
+  /** Old URL -> new URL of finished remaps (until the collections lead there themselves). */
+  private readonly redirects = new Map<string, string>();
   private infos: TaskListInfo[] = [];
   private refreshing: { run: Promise<void>; full: boolean } | null = null;
   private queuedFull: Promise<void> | null = null;
@@ -200,6 +206,7 @@ export class AccountStore {
     listErrors: {},
     pending: 0,
     keptLists: [],
+    forgotten: 0,
     moving: false,
   };
   /** The task lists themselves (create, rename, recolour, reorder, delete; offline too). */
@@ -285,7 +292,10 @@ export class AccountStore {
   }
 
   private entry(requested: string): ListEntry {
-    const listUrl = this.collections.current(requested);
+    const at = this.collections.current(requested);
+    const listUrl = this.redirects.get(at) ?? at;
+    const moving = this.moving.get(listUrl);
+    if (moving) return moving;
     let entry = this.entries.get(listUrl);
     if (!entry) {
       const created = { reread: false, resume: this.options.records !== undefined } as ListEntry;
@@ -411,7 +421,8 @@ export class AccountStore {
     } catch (err) {
       this.log(`forgetting a list failed: ${errorCategory(err)}`);
     }
-    this.set({});
+    // Home re-reads its groups (it may hold the list's membership in memory).
+    this.set({ forgotten: this.snapshot.forgotten + 1 });
   }
 
   private async clearRecords(url: string) {
@@ -431,38 +442,41 @@ export class AccountStore {
    * typed in an open editor is kept for Copy (that editor ends with the old controller).
    */
   private async remap(from: string, to: string) {
-    const entry = this.entries.get(from);
-    let tasks: TaskMap | undefined;
-    if (entry) {
+    // Until the move is done the old URL leads to its retiring (read-only) entry, never a new one.
+    const entry = this.entry(from);
+    this.moving.set(from, entry);
+    try {
       entry.unsubscribe();
       this.entries.delete(from);
       entry.controller.setReadOnly(true, { preservePending: true });
       entry.controller.stageInput();
       await entry.hydrated;
-      tasks = entry.controller.getSnapshot().ui.tasks; // retire() refuses edits from here on
+      const tasks = entry.controller.getSnapshot().ui.tasks; // retire() refuses edits from here on
       await entry.controller.retire();
-    }
-    const records = this.options.records;
-    try {
-      if (records) await moveRecords(records, from, to);
-      await this.options.conflicts?.dropOwner({ kind: 'list', url: from });
-      await new LocalMeta(this.options.local).renameList(from, to);
-    } catch (err) {
-      this.log(`moving a list's records failed: ${errorCategory(err)}`);
-    }
-    if (entry) {
+      const records = this.options.records;
+      try {
+        if (records) await moveRecords(records, from, to);
+        await this.options.conflicts?.dropOwner({ kind: 'list', url: from });
+        await new LocalMeta(this.options.local).renameList(from, to);
+      } catch (err) {
+        this.log(`moving a list's records failed: ${errorCategory(err)}`);
+      }
       const moved = this.entry(to);
       await moved.hydrated;
       // Without records its tasks (all unsent creates: the list was new) are taken over here.
-      if (!records && tasks) moved.controller.dispatch({ type: 'setTasks', tasks });
+      if (!records && Object.keys(tasks).length) moved.controller.dispatch({ type: 'setTasks', tasks });
       moved.controller.releaseOrphanHolds();
       moved.controller.resumeWrites();
+    } finally {
+      // From here the old URL leads to the new one (the collections follow once this resolves).
+      this.redirects.set(from, to);
+      this.moving.delete(from);
+      this.set({});
     }
-    this.set({});
   }
 
   /**
-   * The cloud list (its ctag changed since the delete was queued) has tasks Forgor didn't know: new
+   * The cloud list (at a ctag its tasks weren't fully read at) has tasks Forgor didn't know: new
    * ones, or changed since the last read (#29). Compared with the list's restored server copies.
    */
   private async cloudChanged(url: string): Promise<boolean> {
@@ -656,6 +670,8 @@ export class AccountStore {
           // A REPORT that protected local writes may have skipped newer remote data.
           const complete = await e.controller.refresh();
           e.loadedCtag = complete ? info.ctag : undefined;
+          // Persisted with the list: a later delete skips its task check only at this ctag.
+          this.collections.noteLoaded(info.url, e.loadedCtag);
           e.reread = false;
           if (e.resume) {
             // Spec run order: a list's restored writes go after its refresh.
@@ -664,6 +680,7 @@ export class AccountStore {
           }
         } catch {
           e.loadedCtag = undefined; // already reported through onError; retried next time
+          this.collections.noteLoaded(info.url, undefined);
         }
       })
     );

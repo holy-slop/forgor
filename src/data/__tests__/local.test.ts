@@ -89,6 +89,23 @@ it('removeList forgets the icon and the preferences and leaves its group (positi
   expect(await local.getGroups()).toEqual([{ id: 'g', name: 'G', listUrls: ['x'], position: 2 }, groups[1]]);
 });
 
+it('group writes of every LocalMeta on one store run in order (no lost read-modify-write)', async () => {
+  const kv = new MemoryKeyValueStore();
+  const home = new LocalMeta(kv);
+  const account = new LocalMeta(kv);
+  await home.setGroups([{ id: 'g', name: 'G', listUrls: ['a', 'b'] }]);
+  // The account store forgets 'a' while Home writes its new layout.
+  const removed = account.removeList('a');
+  const placed = home.setGroups([{ id: 'g', name: 'G', listUrls: ['b'], position: 1 } as never]);
+  await Promise.all([removed, placed]);
+  expect(await home.getGroups()).toEqual([{ id: 'g', name: 'G', listUrls: ['b'], position: 1 }]);
+  // A read-modify-write sees every write queued before it.
+  const later = home.setGroups([{ id: 'h', name: 'H', listUrls: ['a', 'c'] }]);
+  const updated = account.updateGroups(groups => groups.map(g => ({ ...g, listUrls: g.listUrls.filter(u => u !== 'a') })));
+  await Promise.all([later, updated]);
+  expect(await home.getGroups()).toEqual([{ id: 'h', name: 'H', listUrls: ['c'] }]);
+});
+
 it('noteTagsUsed keeps 10 most recent, case-insensitively unique', async () => {
   const kv = new MemoryKeyValueStore();
   const local = new LocalMeta(kv);

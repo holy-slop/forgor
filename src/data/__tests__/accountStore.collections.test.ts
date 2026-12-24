@@ -27,16 +27,17 @@ function t(uid: string, extra: Partial<Task> = {}): Task {
   return { uid, title: uid, tags: [], completed: false, sortOrder: 1, ...extra };
 }
 
-/** A demo calendar home whose requests can fail like a lost network. */
+/** A demo calendar home whose requests can fail like a lost network; listings carry the tasks' ctags. */
 class Lists extends MemoryListCollections {
   offline = false;
   refuseCreate?: number;
+  ctags?: (url: string) => string | undefined;
   private gate() {
     if (this.offline) throw OFFLINE();
   }
   override async listTaskLists() {
     this.gate();
-    return super.listTaskLists();
+    return (await super.listTaskLists()).map((l) => ({ ...l, ctag: this.ctags?.(l.url) }));
   }
   override async createList(...args: Parameters<MemoryListCollections['createList']>) {
     this.gate();
@@ -65,10 +66,8 @@ function setup() {
   const todos = instrument(new MemoryTodoStore(WORK, [HOME]));
   todos.seed('report', createTodoIcs(t('report', { title: 'Report' }), SEEDED), WORK);
   todos.seed('milk', createTodoIcs(t('milk', { title: 'Milk' }), SEEDED), HOME);
-  const lists = new Lists(
-    [{ url: WORK, displayName: 'Work', readOnly: false, order: 1 }, { url: HOME, displayName: 'Home', readOnly: false, order: 2 }],
-    (url) => todos.addList(url),
-  );
+  const lists = new Lists(seedLists(), (url) => todos.addList(url));
+  lists.ctags = (url) => todos.ctag(url);
   const records = new MemorySyncStore();
   const conflicts = new ConflictCenter(new MemorySyncStore());
   const local = new MemoryKeyValueStore();
@@ -131,6 +130,34 @@ it('a taken slug moves the new list, its task records and its local data to the 
   expect(retired).toHaveBeenCalled();
   expect(store.controllerFor(moved).getSnapshot().kept).toMatchObject([{ uid: 'pass', listUrl: moved, title: 'Passport and visa' }]);
   expect(store.getSnapshot().pending).toBe(1); // the kept title
+});
+
+it('while its tasks move to the URL it got, the old URL leads to the retiring controller (no new one)', async () => {
+  const { lists, store } = setup();
+  await store.refresh();
+  lists.offline = true;
+  const url = store.collections.create({ displayName: 'Trip', color: '#34C759' });
+  const old = store.controllerFor(url);
+  old.dispatch({ type: 'setTasks', tasks: { pass: t('pass', { title: 'Passport' }) } });
+  await store.flush();
+  const during: { controller?: unknown; accepted?: boolean } = {};
+  const rename = LocalMeta.prototype.renameList;
+  jest.spyOn(LocalMeta.prototype, 'renameList').mockImplementation(async function (this: LocalMeta, from, to) {
+    during.controller = store.controllerFor(url);
+    during.accepted = store.dispatch(url, { type: 'rename', uid: 'pass', title: 'Lost' });
+    return rename.call(this, from, to);
+  });
+  lists.offline = false;
+  lists.refuseCreate = 409;
+  await store.sync();
+  const moved = store.collections.current(url);
+  expect(moved).not.toBe(url);
+  expect(during.controller).toBe(old);
+  expect(during.accepted).toBe(false);
+  expect((store as unknown as { entries: Map<string, unknown> }).entries.has(url)).toBe(false);
+  expect(store.controllerFor(url)).toBe(store.controllerFor(moved));
+  expect(store.task(moved, 'pass')?.title).toBe('Passport');
+  jest.restoreAllMocks();
 });
 
 it('a deleted list leaves no task records or list conflicts behind', async () => {
@@ -206,6 +233,7 @@ it('a delete queued offline goes out after a restart, with no conflict when the 
 
   // Restart with the same records.
   const cloud = new Lists(seedLists());
+  cloud.ctags = (url) => todos.ctag(url);
   const again = new AccountStore({ todos, lists: cloud, local: new MemoryKeyValueStore(), records, conflicts, now: () => NOW });
   await again.refresh();
   await again.flush();
@@ -228,6 +256,7 @@ it('a delete queued offline still asks after a restart when the cloud added a ta
   todos.seed('new', createTodoIcs(t('new', { title: 'Added elsewhere' }), SEEDED), WORK);
 
   const cloud = new Lists(seedLists());
+  cloud.ctags = (url) => todos.ctag(url);
   const again = new AccountStore({ todos, lists: cloud, local: new MemoryKeyValueStore(), records, conflicts, now: () => NOW });
   await again.refresh();
   await again.flush();
@@ -235,6 +264,29 @@ it('a delete queued offline still asks after a restart when the cloud added a ta
   expect(conflicts.has(conflictId(COLLECTIONS, WORK, 'containerDeleteChanged'))).toBe(true);
   expect((await cloud.listTaskLists()).map((l) => l.url)).toContain(WORK);
   again.dispose();
+});
+
+it('a list whose last read failed is checked before its DELETE: tasks added in the cloud hold it (#29)', async () => {
+  const { todos, store, conflict, lists } = setup();
+  await store.refresh();
+  todos.seed('new', createTodoIcs(t('new', { title: 'Added elsewhere' }), SEEDED), WORK);
+  todos.failWhen = (call) => call === 'REPORT' && new HttpError('busy', 503);
+  await store.refresh(); // the listing shows the new ctag; the tasks at it never loaded
+  todos.failWhen = undefined;
+  store.collections.remove(WORK);
+  await store.flush();
+  expect(await conflict(WORK, 'containerDeleteChanged')).toBeDefined();
+  expect((await lists.listTaskLists()).map((l) => l.url)).toContain(WORK);
+});
+
+it('a list read in full at the listed ctag is deleted without reading its tasks again', async () => {
+  const { todos, store, lists } = setup();
+  await store.refresh();
+  todos.calls.length = 0;
+  store.collections.remove(WORK);
+  await store.flush();
+  expect(todos.calls).not.toContain('REPORT');
+  expect((await lists.listTaskLists()).map((l) => l.url)).toEqual([HOME]);
 });
 
 it('a delete with no cloud changes since the last read goes out', async () => {

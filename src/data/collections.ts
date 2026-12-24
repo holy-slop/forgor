@@ -27,9 +27,10 @@ import { WriteBehind, type Timers, type WriteBatch } from './sync/writeBehind';
  *   one and the URL is remapped (`onRemap`); an earlier attempt whose answer was lost is adopted.
  *   A refused create is held (the list turns read-only) on a `readOnly` conflict: Try Again or
  *   Discard.
- * - **Delete.** The record's base is frozen when the delete is queued. Before the DELETE the cloud
- *   list is checked: a ctag other than the base's asks `tasks.cloudChanged`, and new or changed
- *   tasks Forgor didn't know hold it on `containerDeleteChanged` (#29).
+ * - **Delete.** The record keeps the ctag its tasks were last fully loaded at (`noteLoaded`), frozen
+ *   when the delete is queued. Before the DELETE the cloud list is checked: any other ctag (or none
+ *   known) asks `tasks.cloudChanged`, and new or changed tasks Forgor didn't know hold it on
+ *   `containerDeleteChanged` (#29).
  * - **Gone or read-only.** A list missing from discovery with pending work (`tasks.work`) is held
  *   on `containerGone` (#28), without work it is forgotten. A read-only list with pending work is
  *   held on `readOnly` (#30); so is a list whose task writes the server refused, or whose saved
@@ -71,6 +72,8 @@ export interface CollectionRecord {
   gone?: boolean;
   /** Queued create the server refused: not sent again until Try Again (`readOnly` conflict). */
   createRefused?: boolean;
+  /** The ctag the list's tasks were last fully loaded at (unknown: never, or the last read failed). */
+  loadedCtag?: string;
 }
 
 /** One list's task work, as the list controllers report it. */
@@ -155,18 +158,18 @@ function same(field: ListField, a: unknown, b: unknown): boolean {
   return a === b;
 }
 
-/** A permanent refusal (4xx but sign-in, 404, 408, 412 and 429; 507, out of space). */
+/** A permanent refusal (4xx but sign-in, 404, 408, 412 and 429). */
 function isRefusal(err: unknown): boolean {
   const e = toAppError(err);
-  if (!(e instanceof HttpError) || e instanceof AuthError) return false;
-  return e.status === 507 || (e.status >= 400 && e.status < 500 && ![404, 408, 412, 429].includes(e.status));
+  return e instanceof HttpError && !(e instanceof AuthError) && e.status >= 400 && e.status < 500 &&
+    ![404, 408, 412, 429].includes(e.status);
 }
 
-/** Offline, sign-in or passing server trouble: the whole run stops and the work waits (the scheduler retries). */
+/** Offline, sign-in or server trouble: the whole run stops and the work waits (the scheduler retries). */
 function stopsRun(err: unknown): boolean {
   const e = toAppError(err);
-  return e instanceof OfflineError || e instanceof AuthError || !(e instanceof HttpError) ||
-    (e.status >= 500 && e.status !== 507) || e.status === 408 || e.status === 429;
+  return e instanceof OfflineError || e instanceof AuthError || !(e instanceof HttpError) || e.status >= 500 ||
+    e.status === 408 || e.status === 429;
 }
 
 const statusOf = (err: unknown) => {
@@ -298,6 +301,19 @@ export class CollectionController {
     return this.failures.get(this.current(url));
   }
 
+  /**
+   * The list's tasks were fully read at `ctag` (undefined: the read failed or was incomplete). Kept
+   * with the record for the check before a DELETE; frozen once the delete is queued.
+   */
+  noteLoaded(requested: string, ctag: string | undefined): void {
+    const url = this.current(requested);
+    const rec = this.records.get(url);
+    if (!rec || rec.op || rec.loadedCtag === ctag) return;
+    if (ctag === undefined) delete rec.loadedCtag;
+    else rec.loadedCtag = ctag;
+    this.changed(url);
+  }
+
   /** Try Again: clears the list's refusal; a held create goes out with the next flush. */
   retry(requested: string): void {
     const url = this.current(requested);
@@ -380,11 +396,17 @@ export class CollectionController {
   /** The lists as discovery returned them: merges their fields and detects gone and read-only lists. */
   applyDiscovery(lists: readonly TaskListInfo[]): void {
     const listed = new Map(lists.map((l) => [l.url, l]));
+    const adopted = new Set<string>();
     for (const rec of [...this.records.values()]) {
       const cloud = listed.get(rec.url);
       if (rec.op === 'create') {
-        // Its MKCALENDAR went out but the answer was lost: the list is there.
-        if (cloud && rec.attempted) void this.created(rec, cloud);
+        // Its MKCALENDAR went out but the answer was lost: the list is there, at the slug it was
+        // sent with (after a taken slug, the list at the record's URL is another client's).
+        const made = rec.attempted ? lists.find((l) => slugOf(l.url) === rec.slug) : undefined;
+        if (made) {
+          adopted.add(made.url);
+          void this.created(rec, made);
+        }
         continue;
       }
       if (!cloud) {
@@ -417,7 +439,7 @@ export class CollectionController {
       this.syncConflicts(rec.url);
     }
     for (const [url, cloud] of listed) {
-      if (this.records.has(url)) continue;
+      if (this.records.has(url) || adopted.has(url)) continue;
       this.records.set(url, { url, base: { ...cloud } });
       this.changed(url);
     }
@@ -656,10 +678,14 @@ export class CollectionController {
     return true;
   }
 
-  /** A failed request: false stops the run (offline, sign-in, server trouble). */
-  private failed(url: string, err: unknown): boolean {
+  private reported(err: unknown) {
     this.log(`list write failed: ${errorCategory(err)}`);
     this.options.onError?.(err);
+  }
+
+  /** A failed request: false stops the run (offline, sign-in, server trouble). */
+  private failed(url: string, err: unknown): boolean {
+    this.reported(err);
     if (stopsRun(err)) return false;
     this.failures.set(url, toAppError(err));
     return true;
@@ -701,10 +727,15 @@ export class CollectionController {
     return this.createFailed(rec, new HttpError('No free list address', 409));
   }
 
-  /** A refused create is held until Try Again (its list turns read-only); others just wait. */
+  /**
+   * A refused create (or 507: no space for a new calendar) is held until Try Again (its list turns
+   * read-only); other failures just wait.
+   */
   private createFailed(rec: CollectionRecord, err: unknown): boolean {
-    if (!this.failed(rec.url, err)) return false;
-    if (isRefusal(err) && this.records.get(rec.url) === rec) {
+    if (!isRefusal(err) && statusOf(err) !== 507) return this.failed(rec.url, err);
+    this.reported(err);
+    this.failures.set(rec.url, toAppError(err));
+    if (this.records.get(rec.url) === rec) {
       rec.createRefused = true;
       this.changed(rec.url);
       this.syncConflicts(rec.url);
@@ -816,8 +847,8 @@ export class CollectionController {
           await this.forget(url);
           return true;
         }
-        // The same ctag as when the delete was queued: nothing changed in the cloud since.
-        const unchanged = cloud.ctag !== undefined && cloud.ctag === rec.base?.ctag;
+        // The ctag its tasks were fully read at: nothing changed in the cloud since.
+        const unchanged = cloud.ctag !== undefined && cloud.ctag === rec.loadedCtag;
         if (!unchanged && (await this.host.cloudChanged(url, cloud))) {
           if (rec.op !== 'delete') return true;
           rec.deleteHeld = true;

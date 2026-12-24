@@ -33,9 +33,21 @@ const RECENT_TAGS = 'recentTags';
 const RECENT_LABELS = 'recentLabels';
 const MAX_RECENT_TAGS = 10;
 
+/** Per store and key: the tail of its serialised reads and writes (shared by every `LocalMeta`). */
+const queues = new WeakMap<KeyValueStore, Map<string, Promise<unknown>>>();
+
 /** Each entry is an independent JSON snapshot. Storage failures propagate to the caller. */
 export class LocalMeta {
   constructor(private readonly store: KeyValueStore) {}
+
+  /** Runs after every earlier serialised task on this store's key (of any `LocalMeta` instance). */
+  private serial<T>(key: string, task: () => Promise<T>): Promise<T> {
+    let tails = queues.get(this.store);
+    if (!tails) queues.set(this.store, (tails = new Map()));
+    const run = (tails.get(key) ?? Promise.resolve()).then(task);
+    tails.set(key, run.catch(() => undefined));
+    return run;
+  }
 
   private async read<T>(key: string, fallback: T): Promise<T> {
     const raw = await this.store.get(key);
@@ -52,8 +64,19 @@ export class LocalMeta {
     return this.store.set(key, JSON.stringify({ version: 1, value }));
   }
 
-  getGroups() { return this.read<ListGroup[]>('groups', []); }
-  setGroups(groups: ListGroup[]) { return this.write('groups', groups); }
+  /** Groups are written by Home and by the account store (a forgotten list): reads and writes run in order. */
+  getGroups() { return this.serial('groups', () => this.read<ListGroup[]>('groups', [])); }
+  setGroups(groups: ListGroup[]) { return this.serial('groups', () => this.write('groups', groups)); }
+
+  /** Read-modify-write of the groups, with no other group write in between. Returns the stored groups. */
+  updateGroups<G extends ListGroup>(change: (groups: G[]) => G[]) {
+    return this.serial('groups', async () => {
+      const stored = await this.read<G[]>('groups', []);
+      const groups = change(stored);
+      if (JSON.stringify(groups) !== JSON.stringify(stored)) await this.write('groups', groups);
+      return groups;
+    });
+  }
 
   getSmartLists() { return this.read<SmartListDefinition[]>('smartLists', []); }
   setSmartLists(lists: SmartListDefinition[]) { return this.write('smartLists', lists); }
@@ -138,10 +161,8 @@ export class LocalMeta {
    * goes and it leaves its group. Other group fields (e.g. Home's positions) stay as they are.
    */
   async removeList(url: string) {
-    const groups = await this.getGroups();
-    if (groups.some(g => g.listUrls.includes(url))) {
-      await this.setGroups(groups.map(g => ({ ...g, listUrls: g.listUrls.filter(u => u !== url) })));
-    }
+    await this.updateGroups(groups => groups.map(g => g.listUrls.includes(url)
+      ? { ...g, listUrls: g.listUrls.filter(u => u !== url) } : g));
     await this.forgetList(url);
   }
 
@@ -151,10 +172,8 @@ export class LocalMeta {
     if (icon !== null) await this.setIcon(to, icon);
     const prefs = await this.getListPrefs(from);
     if (prefs) await this.setListPrefs(to, prefs);
-    const groups = await this.getGroups();
-    if (groups.some(g => g.listUrls.includes(from))) {
-      await this.setGroups(groups.map(g => ({ ...g, listUrls: g.listUrls.map(u => u === from ? to : u) })));
-    }
+    await this.updateGroups(groups => groups.map(g => g.listUrls.includes(from)
+      ? { ...g, listUrls: g.listUrls.map(u => u === from ? to : u) } : g));
     await this.forgetList(from);
   }
 

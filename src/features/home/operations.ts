@@ -91,8 +91,7 @@ export class ListRemoval {
   async cleanup(meta: LocalMeta) {
     if (!this.pending) return;
     const { positions } = this.pending;
-    const groups: Group[] = await meta.getGroups();
-    await meta.setGroups(groups.map(g => positions.has(g.id) ? { ...g, position: positions.get(g.id) } : g));
+    await meta.updateGroups<Group>(groups => groups.map(g => positions.has(g.id) ? { ...g, position: positions.get(g.id) } : g));
     this.pending = undefined;
   }
 

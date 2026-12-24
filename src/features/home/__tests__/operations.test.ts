@@ -69,12 +69,12 @@ test('local copy survives a successful icon patch followed by property loss', as
   expect(await services.meta.getIcon('A')).toBe('star');
 });
 
-test('retry after a setGroups failure skips DELETE', async () => {
+test('retry after a groups write failure skips DELETE', async () => {
   const services = await setup();
   const removal = new ListRemoval();
   const del = jest.spyOn(services.lists, 'deleteList');
   await services.meta.setGroups(groups);
-  jest.spyOn(services.meta, 'setGroups').mockRejectedValueOnce(new Error('local'));
+  jest.spyOn(services.meta, 'updateGroups').mockRejectedValueOnce(new Error('local'));
   await expect(removal.remove(services, 'A', rows())).rejects.toThrow('local');
   await removal.remove(services, 'A', rows(groups, calendars.slice(1)));
   expect(del).toHaveBeenCalledTimes(1);
@@ -154,7 +154,7 @@ test('the layout keeps group membership the account store changed meanwhile', as
   const removal = new ListRemoval();
   const member = [{ ...first, listUrls: ['B'] }, second];
   await services.meta.setGroups(member);
-  jest.spyOn(services.meta, 'setGroups').mockRejectedValueOnce(new Error('local'));
+  jest.spyOn(services.meta, 'updateGroups').mockRejectedValueOnce(new Error('local'));
   await expect(removal.remove(services, 'A', rows(member))).rejects.toThrow('local');
   await services.meta.setGroups([{ ...first, listUrls: [] }, second]); // B was forgotten meanwhile
   await removal.cleanup(services.meta);

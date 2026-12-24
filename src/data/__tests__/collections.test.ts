@@ -234,6 +234,50 @@ describe('create', () => {
     expect(await records.get(`coll/${encodeURIComponent(to)}`)).toBeDefined();
   });
 
+  it('after a taken slug, discovery never adopts the other list at the first URL', async () => {
+    const { api, controller, remaps, discover } = await ready();
+    const url = controller.create({ displayName: 'Clash', color: '#34C759' });
+    api.lists.set(url, info(url, 'Someone else')); // created meanwhile by another client
+    const create = api.createList.bind(api);
+    jest.spyOn(api, 'createList')
+      .mockRejectedValueOnce(new HttpError('exists', 405))
+      .mockRejectedValueOnce(new HttpError('busy', 503))
+      .mockImplementation(create);
+    await controller.flush();
+    expect(remaps).toEqual([]);
+    await discover();
+    expect(remaps).toEqual([]);
+    expect(controller.exists(url)).toBe(false);
+    expect(api.lists.get(url)!.displayName).toBe('Someone else');
+    await controller.flush();
+    expect(remaps).toHaveLength(1);
+    expect(api.lists.get(remaps[0][1])).toMatchObject({ displayName: 'Clash' });
+    expect(api.lists.get(url)!.displayName).toBe('Someone else');
+  });
+
+  it('a lost answer at a new slug is adopted by discovery (and remapped)', async () => {
+    const { api, controller, remaps, discover } = await ready();
+    const url = controller.create({ displayName: 'Clash', color: '#34C759' });
+    api.lists.set(url, info(url, 'Someone else'));
+    api.refuse = { method: 'MKCALENDAR', status: 409 };
+    api.loseCreateAnswer = false;
+    const create = api.createList.bind(api);
+    jest.spyOn(api, 'createList').mockImplementationOnce(create).mockImplementationOnce(async (input, slug) => {
+      await create(input, slug);
+      throw new TypeError('Network request failed'); // made, answer lost
+    });
+    await controller.flush();
+    expect(remaps).toEqual([]);
+    await discover();
+    await settle();
+    expect(remaps).toHaveLength(1);
+    const to = remaps[0][1];
+    expect(controller.exists(url)).toBe(true);
+    expect(controller.current(url)).toBe(to);
+    expect(controller.getSnapshot().lists.filter((l) => l.displayName === 'Clash').map((l) => l.url)).toEqual([to]);
+    expect([...api.lists.values()].filter((l) => l.displayName === 'Clash')).toHaveLength(1);
+  });
+
   it('the old URL has no server copy until the remap has moved its tasks', async () => {
     let existed: boolean | undefined;
     const box: { controller?: CollectionController } = {};
@@ -419,6 +463,19 @@ describe('fields', () => {
     expect(controller.getSnapshot().pending).toBe(0);
   });
 
+  it.each(['PROPPATCH', 'DELETE'])('507 on %s is passing trouble: the change waits, no failure', async (method) => {
+    const { api, controller } = await ready();
+    api.refuse = { method, status: 507 };
+    if (method === 'PROPPATCH') controller.update(WORK, { displayName: 'Job' });
+    else controller.remove(WORK);
+    await controller.flush();
+    expect(controller.failure(WORK)).toBeUndefined();
+    expect(controller.getSnapshot().pending).toBe(1);
+    await controller.flush();
+    if (method === 'PROPPATCH') expect(api.lists.get(WORK)!.displayName).toBe('Job');
+    else expect(api.lists.has(WORK)).toBe(false);
+  });
+
   it('a refused icon (dead property) is dropped quietly', async () => {
     const { api, controller } = await ready();
     controller.update(WORK, { icon: 'star' });
@@ -518,10 +575,12 @@ describe('gone, deleted and read-only lists', () => {
     expect(host.forget).toHaveBeenCalledWith(WORK);
   });
 
-  it('a queued delete keeps the ctag it was made against: unchanged, no task check is needed', async () => {
+  it('a queued delete keeps the ctag its tasks were loaded at: unchanged, no task check is needed', async () => {
     const api = new FakeLists([info(WORK, 'Work', { ctag: 'c1' }), info(SHOP, 'Shop', { order: 2 })]);
     const { controller, host, discover } = await ready({ api, cloudChanged: true });
+    controller.noteLoaded(WORK, 'c1');
     controller.remove(WORK);
+    controller.noteLoaded(WORK, 'c2'); // a read finishing after the delete was queued: ignored
     api.offline = true;
     await controller.flush();
     api.offline = false;
@@ -534,6 +593,7 @@ describe('gone, deleted and read-only lists', () => {
   it('a queued delete whose list changed in the cloud since asks the tasks, even after a discovery', async () => {
     const api = new FakeLists([info(WORK, 'Work', { ctag: 'c1' }), info(SHOP, 'Shop', { order: 2 })]);
     const { controller, host, discover, conflict } = await ready({ api, cloudChanged: true });
+    controller.noteLoaded(WORK, 'c1');
     controller.remove(WORK);
     api.offline = true;
     await controller.flush();
@@ -545,6 +605,31 @@ describe('gone, deleted and read-only lists', () => {
     await settle();
     expect(conflict(WORK, 'containerDeleteChanged')).toBeDefined();
     expect(api.lists.has(WORK)).toBe(true);
+  });
+
+  it.each([['never loaded', undefined], ['last read incomplete', 'c1']])(
+    'a discovery ctag whose tasks were not loaded (%s) still asks the tasks', async (_case, loaded) => {
+      const api = new FakeLists([info(WORK, 'Work', { ctag: 'c1' }), info(SHOP, 'Shop', { order: 2 })]);
+      const { controller, host } = await ready({ api, cloudChanged: false });
+      if (loaded) controller.noteLoaded(WORK, loaded);
+      controller.noteLoaded(WORK, undefined); // the read at the discovered ctag failed (or none ran)
+      controller.remove(WORK);
+      await controller.flush();
+      expect(host.cloudChanged).toHaveBeenCalledTimes(1);
+      expect(api.lists.has(WORK)).toBe(false);
+    });
+
+  it('the loaded ctag survives a restart', async () => {
+    const api = new FakeLists([info(WORK, 'Work', { ctag: 'c1' }), info(SHOP, 'Shop', { order: 2 })]);
+    const first = await ready({ api, cloudChanged: true });
+    first.controller.noteLoaded(WORK, 'c1');
+    first.controller.remove(WORK);
+    await settle();
+    const second = setup({ api, records: first.records, cloudChanged: true });
+    await second.controller.hydrate();
+    await second.controller.flush();
+    expect(second.host.cloudChanged).not.toHaveBeenCalled();
+    expect(api.lists.has(WORK)).toBe(false);
   });
 
   it('a failing forget is logged, not left unhandled', async () => {

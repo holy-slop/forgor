@@ -14,13 +14,19 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function setup() {
   const lists = new MemoryListCollections(['a', 'b'].map((url, order) => ({ url, displayName: url, order, readOnly: false })));
-  let snapshot = { lists: [] as unknown[], tasks: [], dueItems: [], listErrors: {}, keptLists: [], moving: false };
+  let snapshot = { lists: [] as unknown[], tasks: [], dueItems: [], listErrors: {}, keptLists: [], moving: false, forgotten: 0 };
   const listeners = new Set<() => void>();
   const meta = new LocalMeta(new MemoryKeyValueStore());
   // As the account store does: a list's local data goes when it is forgotten.
   const collections = new CollectionController({
     api: lists, records: new MemorySyncStore(), conflicts: new ConflictCenter(new MemorySyncStore()),
-    tasks: { forget: url => meta.removeList(url) },
+    tasks: {
+      forget: async url => {
+        await meta.removeList(url);
+        snapshot = { ...snapshot, forgotten: snapshot.forgotten + 1 };
+        listeners.forEach(l => l());
+      },
+    },
   });
   const store = {
     collections,
@@ -36,20 +42,21 @@ function setup() {
     homeWrite: (write: () => Promise<void>) => write(),
   };
   const services = { store, deck: { listBoards: async () => [] }, meta } as unknown as HomeServices;
-  return { services, lists, meta };
+  return { services, lists, meta, collections };
 }
 
 async function mount(services: HomeServices) {
   const deletion = createListDeletion();
   const root = createRoot();
   const setBoards = jest.fn();
+  const view = {} as { home: ReturnType<typeof useHome> };
   function Home() {
-    useHome(services, setBoards, true);
+    view.home = useHome(services, setBoards, true);
     return null;
   }
   await act(async () => { root.render(<ListDeletionContext.Provider value={deletion}><Home /></ListDeletionContext.Provider>); });
   await act(async () => { await tick(); });
-  return { deletion, root };
+  return { deletion, root, view };
 }
 
 test('Home registers its list removal: success resolves with no message and forgets the list', async () => {
@@ -78,6 +85,24 @@ test('a refused removal resolves with the error to show', async () => {
     await act(async () => { result = await deletion.remove('a'); });
     expect(result).toBe('The server refused the request (HTTP 403).');
     expect((await lists.listTaskLists()).map(l => l.url)).toEqual(['a', 'b']);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+test('a list forgotten later (its delete sent in the background) leaves Home\'s groups too', async () => {
+  const { services, lists, meta, collections } = setup();
+  await meta.setGroups([{ id: 'g', name: 'G', listUrls: ['a', 'b'] }]);
+  const { deletion, root, view } = await mount(services);
+  try {
+    const offline = jest.spyOn(lists, 'deleteList').mockRejectedValue(new TypeError('Network request failed'));
+    await act(async () => { await deletion.remove('a'); });
+    const members = () => view.home.home.rows.flatMap(r => r.kind === 'group' ? [r.group.listUrls] : []);
+    expect(members()).toEqual([['a', 'b']]); // queued: a kept delete (#29) would keep its group
+    offline.mockRestore();
+    await act(async () => { await collections.flush(); await tick(); });
+    expect((await meta.getGroups()).map(g => g.listUrls)).toEqual([['b']]);
+    expect(members()).toEqual([['b']]);
   } finally {
     await act(async () => { root.unmount(); });
   }

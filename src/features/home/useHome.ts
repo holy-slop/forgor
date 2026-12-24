@@ -68,6 +68,14 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   const [icons, setIcons] = useState(new Map<string, string>());
   // Tag edits queued or running.
   const [tagEdits, setTagEdits] = useState(0);
+  // The account store forgot a list (e.g. its delete went out later): it left its group.
+  const { forgotten } = snapshot;
+  useEffect(() => {
+    if (!forgotten) return;
+    let current = true;
+    meta.getGroups().then(stored => { if (current) setGroups(stored); }, () => {});
+    return () => { current = false; };
+  }, [meta, forgotten]);
 
   // `fresh`: read after the writes just made, never joining a store refresh already reading.
   const reload = useCallback(async (full: boolean, fresh: boolean) => {
