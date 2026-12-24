@@ -1,17 +1,16 @@
 import { runInSession, type WriteSession } from './session';
-import {
-  compareSiblings, descendantsOf, flattenVisible, parseTodo, retagTasks, type Action, type ListTask, type Task, type TaskMap,
-} from '../model';
-import type { TaskListInfo, TaskListsApi, TodoObject, TodoStore } from './caldav';
+import { flattenVisible, parseTodo, retagTasks, type Action, type ListTask, type Task, type TaskMap } from '../model';
+import type { TaskListInfo, TaskListsApi, TodoStore } from './caldav';
 import { CollectionController, type CollectionTasksHost, type ListWork } from './collections';
 import type { DueItem, DueItemsSource } from './dueItems';
-import { AuthError, ConflictError, OfflineError, toAppError } from './errors';
+import { AuthError, OfflineError, toAppError } from './errors';
 import { errorCategory, errorText } from './errorText';
 import { LocalMeta, type KeyValueStore } from './local';
 import { MemorySyncStore, type SyncStore } from './sync/store';
 import { ConflictCenter } from './sync/conflicts';
-import { TaskListController, type KeptTitle, type TransferLease } from './taskListController';
+import { TaskListController, type KeptTitle } from './taskListController';
 import { keptPrefix, keptSeqKey, taskPrefix } from './taskRecords';
+import { TransferRunner, type MoveResult, type TransferList } from './transfers';
 
 /**
  * Every task list of one account. UI-agnostic, `useSyncExternalStore` protocol like
@@ -25,8 +24,8 @@ import { keptPrefix, keptSeqKey, taskPrefix } from './taskRecords';
  *   sends no ctag); `refresh({ full: true })` fetches every list. Reads of one list never overlap
  *   (the controller serializes them, whoever asks), so an older answer never wins.
  * - Edits made from a smart list go to the owning list's controller (`dispatch(listUrl, action)`).
- * - `moveTask` moves a task and its subtree to another list (WebDAV MOVE). Both lists are held for
- *   the whole move: edits to either are refused (`moving`, `ControllerSnapshot.reserved`).
+ * - `moveTask` moves a task and its subtree to another list (`TransferRunner`, transfers.ts). Both
+ *   lists are held for the whole move: edits to either are refused (`moving`, `ControllerSnapshot.reserved`).
  * - Account-level failures from any request: `AuthError` sets `signedOut` (the app password is no
  *   longer valid: sign in again), `OfflineError` sets `offline` until a later listing succeeds in a
  *   refresh without network failures.
@@ -112,56 +111,21 @@ export interface AccountStoreOptions {
   conflicts?: ConflictCenter;
 }
 
-export interface MoveResult {
-  /** UIDs this call put into the target list (confirmed by the server), parents before children. */
-  moved: string[];
-  /** UIDs of the subtree still in the source list: move the task again to finish. */
-  remaining: string[];
-  /**
-   * The task as the last top-level task of the target list: `done` (confirmed by the server),
-   * `pending` (the task reached the target but is not placed yet: move it again), `none` (the task
-   * did not reach the target, or the move was refused), or `unverified` (root response and recovery unavailable).
-   */
-  placement: 'done' | 'pending' | 'none' | 'unverified';
-  /**
-   * Why the move was refused or did not finish (display text). `uid`: the task whose MOVE failed.
-   * Absent when everything moved and the task was placed.
-   */
-  failed?: { uid?: string; message: string };
-}
-
-const READ_ONLY = 'This list is read-only.';
-const GONE = 'The task no longer exists.';
-const UNSAVED = 'Changes to this task are not saved yet. Try again.';
-const UID_TAKEN = 'The target list already has a task with the same identity.';
-
 const unsupported = () => Promise.reject(new Error('Changing task lists is not supported here'));
 
-interface ListEntry {
+interface ListEntry extends TransferList {
   controller: TaskListController;
   unsubscribe: () => void;
   /** The controller's hydration (resolved at once without `records`). */
   hydrated: Promise<void>;
   /** Writes restored by hydration are resumed after the first successful refresh. */
   resume: boolean;
-  /** ctag of the listing that preceded the last successful load. */
-  loadedCtag?: string;
   /** The list existed and was shown when last checked: a change of either resumes its writes. */
   live: boolean;
   /** What the list-level conflicts depend on, when last reviewed. */
   reviewed?: string;
-  /** A move could not read the list after a failure: it is read before the next move. */
-  reread: boolean;
-  /** The controller's last failure (a move checks it after placing the task). */
-  lastError?: unknown;
   /** Cached pre-order of the controller's tasks (by identity of its task map). */
   order?: { tasks: TaskMap; items: ListTask[] };
-}
-
-/** A list held by a move. */
-interface Held {
-  entry: ListEntry;
-  lease: TransferLease;
 }
 
 export class AccountStore {
@@ -178,14 +142,10 @@ export class AccountStore {
   private offlineFailures = 0;
   private dueRequest = 0;
   private homePending = 0;
-  private movePending = 0;
-  private placing?: { controller: TaskListController; uid: string };
   private noticeSeq = 0;
 
   pendingCount() {
-    const placement = this.placing;
-    const placementWrites = placement?.controller.hasPendingWrite(placement.uid) ? 1 : 0;
-    return this.snapshot.pending + this.homePending + this.movePending - placementWrites;
+    return this.snapshot.pending + this.homePending + this.transfers.pendingCount();
   }
 
   async homeWrite(write: () => Promise<void>) {
@@ -197,7 +157,6 @@ export class AccountStore {
     }
   }
 
-  private moves: Promise<unknown> = Promise.resolve();
   private snapshot: AccountSnapshot = {
     lists: [],
     tasks: [],
@@ -216,6 +175,7 @@ export class AccountStore {
   readonly collections: CollectionController;
   /** Where list-level conflicts go (`options.conflicts`, or the store's own). */
   readonly conflicts: ConflictCenter;
+  private readonly transfers: TransferRunner;
   private readonly unsubscribeCollections: () => void;
   private shownLists: readonly TaskListInfo[] = [];
 
@@ -240,6 +200,19 @@ export class AccountStore {
       tasks: this.collectionHost(),
     });
     this.unsubscribeCollections = this.collections.subscribe(() => this.collectionsChanged());
+    this.transfers = new TransferRunner({
+      todos: options.todos,
+      session: options.session,
+      local: options.local,
+      records: options.records,
+      log: options.log,
+      host: {
+        list: (url) => this.entry(url),
+        noteError: (err) => this.noteError(err),
+        setMoving: (moving) => this.set({ moving }),
+        setNotice: (notice) => this.setNotice(notice),
+      },
+    });
   }
 
   // -- store protocol (useSyncExternalStore) ---------------------------------------------------
@@ -265,8 +238,8 @@ export class AccountStore {
     if (id === this.snapshot.noticeId) this.set({ notice: undefined, noticeId: undefined });
   }
 
-  private setNotice(notice: string) {
-    this.set({ notice, noticeId: ++this.noticeSeq });
+  private setNotice(notice: string | undefined) {
+    this.set({ notice, noticeId: notice === undefined ? undefined : ++this.noticeSeq });
   }
 
   /** Stops listening to the controllers (the store is not used afterwards). */
@@ -781,277 +754,10 @@ export class AccountStore {
 
   // -- moving between lists --------------------------------------------------------------------
 
-  /**
-   * Moves a task with all its subtasks to the end of another list's top level. Moves run one after
-   * another.
-   *
-   * 1. Both lists are reserved: edits to either are refused from now on, the running read finishes
-   *    and pending writes are saved (a write that fails refuses the move). Lists never loaded, or
-   *    left unread by an earlier failed move, are read.
-   * 2. The task moves first, then its descendants (pre-order); UIDs and RELATED-TO stay as they
-   *    are, so the subtree stays intact. Objects whose ETag is unknown are fetched.
-   * 3. The task is made top level and last in the target (one PUT) and checked against the
-   *    server's answer.
-   *
-   * After any failure both lists are read again (a list that cannot be read is read before the
-   * next move), the result says what really moved and a "Partially moved" notice is shown. Moving
-   * the task again finishes the job: when the task is already in the target, the call moves the
-   * rest of its subtree (under their moved parents, never promoted to top level) and places it.
-   */
+  /** Moves a task with all its subtasks to the end of another list's top level (`TransferRunner.moveTask`). */
   moveTask(fromListUrl: string, uid: string, toListUrl: string): Promise<MoveResult> {
-    this.movePending++;
-    const run = this.moves.then(() => this.move(fromListUrl, uid, toListUrl))
-      .finally(() => { this.placing = undefined; this.movePending--; });
-    this.moves = run.catch(() => {});
-    return run;
+    return this.transfers.moveTask(fromListUrl, uid, toListUrl);
   }
-
-  private refuse(message: string): MoveResult {
-    this.setNotice(message);
-    return { moved: [], remaining: [], placement: 'none', failed: { message } };
-  }
-
-  private async move(fromListUrl: string, uid: string, toListUrl: string): Promise<MoveResult> {
-    if (fromListUrl === toListUrl) return { moved: [], remaining: [], placement: 'none' };
-    const source = this.entry(fromListUrl);
-    const target = this.entry(toListUrl);
-    if (source.controller.getSnapshot().readOnly || target.controller.getSnapshot().readOnly) {
-      return this.refuse(READ_ONLY);
-    }
-
-    this.set({ moving: true });
-    const [src, dst] = await Promise.allSettled([source.controller.reserve(), target.controller.reserve()]);
-    try {
-      if (src.status === 'rejected') throw src.reason;
-      if (dst.status === 'rejected') throw dst.reason;
-      return await this.transfer({ entry: source, lease: src.value }, uid, { entry: target, lease: dst.value }, toListUrl);
-    } finally {
-      try {
-        if (src.status === 'fulfilled') src.value.end();
-      } finally {
-        try {
-          if (dst.status === 'fulfilled') dst.value.end();
-        } finally {
-          this.set({ moving: false });
-        }
-      }
-    }
-  }
-
-  private async transfer(source: Held, uid: string, target: Held, toListUrl: string): Promise<MoveResult> {
-    const both = [source, target];
-    const unread = both.filter((h) => h.entry.reread || !h.entry.controller.getSnapshot().loadedOnce);
-    const readFailures = await this.readAgain(unread);
-    if (readFailures.length > 0) return this.refuse(errorText(readFailures[0]));
-
-    const src = source.entry.controller;
-    const dst = target.entry.controller;
-    const sourceTasks = src.getSnapshot().ui.tasks;
-    const { local } = this.options;
-    const key = 'transfer.v1.' + JSON.stringify([src.listUrl, uid, toListUrl]);
-    const raw = await local.get(key);
-    const prior: { uids: string[]; url?: string } | null = raw === null ? null : JSON.parse(raw);
-    let rootUrl = prior?.url;
-    const matchesTransfer = () => {
-      const destination = dst.serverEntry(uid);
-      return !!destination && (!rootUrl || destination.url === rootUrl);
-    };
-    const plan = planMove(sourceTasks, dst.getSnapshot().ui.tasks, uid);
-    if (!plan || (plan.resumed && (!prior || !matchesTransfer()))) {
-      if (prior) await local.remove(key);
-      return this.refuse(GONE);
-    }
-    const savedPlan = plan.resumed ? prior?.uids : undefined;
-    if (savedPlan) {
-      // Only resume the planned subtree. Do not silently finish if a member disappeared.
-      const linked = new Set(plan.uids);
-      if (savedPlan.some((u) => !linked.has(u) && !dst.serverEntry(u))) {
-        return this.refuse('Partially moved: an expected task could not be found.');
-      }
-      plan.uids = savedPlan.filter((u) => linked.has(u));
-    }
-    // Rows still being typed (empty title, never created on the server) are not moved.
-    const isDraft = (u: string) => !src.serverEntry(u) && sourceTasks[u].title.trim() === '';
-    const toMove = plan.uids.filter((u) => !isDraft(u));
-    const drafts = plan.uids.filter(isDraft);
-    if (!plan.resumed && !toMove.includes(uid)) return this.refuse(UNSAVED);
-    if (toMove.some((u) => src.isDirty(u) || !src.serverEntry(u))) return this.refuse(UNSAVED);
-    if (toMove.some((u) => dst.getSnapshot().ui.tasks[u])) return this.refuse(UID_TAKEN);
-
-    // Record intent before the first MOVE. Its reply can be lost even after the server commits.
-    const uids = savedPlan ?? toMove;
-    if (plan.resumed) rootUrl = dst.serverEntry(uid)!.url;
-    else {
-      rootUrl = undefined;
-      await local.set(key, JSON.stringify({ uids }));
-    }
-
-    // MOVE, parents first. Stops at the first failure.
-    let failure: { uid?: string; error: unknown } | undefined;
-    const confirmed: string[] = [];
-    const arrived: TodoObject[] = [];
-    for (const u of toMove) {
-      const entry = src.serverEntry(u)!;
-      try {
-        const res = await runInSession(this.options.session, () => this.options.todos.moveTodo(entry, toListUrl));
-        if (u === uid) rootUrl = res.url;
-        confirmed.push(u);
-        arrived.push({ url: res.url, etag: res.etag ?? '', ics: entry.ics });
-      } catch (error) {
-        failure = { uid: u, error };
-        break;
-      }
-    }
-    // A MOVE response has no ETag header; when none was known, take the object as the server has
-    // it. After a failure the lists are read again instead.
-    const adopted: TodoObject[] = [];
-    for (const obj of arrived) {
-      if (obj.etag) adopted.push(obj);
-      else if (!failure) {
-        try {
-          const fetched = await runInSession(this.options.session, () => this.options.todos.getTodo(obj.url));
-          if (!fetched) throw new ConflictError();
-          adopted.push(fetched);
-        } catch (error) {
-          failure = { error };
-        }
-      }
-    }
-    source.lease.release(confirmed.length === toMove.length ? [...confirmed, ...drafts] : confirmed);
-    target.lease.adopt(adopted);
-
-    let reason = failure ? this.noteError(failure.error) : undefined;
-    let moved = confirmed;
-    let remaining = toMove.filter((u) => !confirmed.includes(u));
-    const recovered = failure && (await this.readAgain(both)).length === 0;
-    const unverified = failure?.uid === uid && !recovered;
-    if (unverified) remaining = remaining.filter((u) => u !== uid);
-    if (recovered) {
-      // Both lists as the server has them now: a lost MOVE response shows up here.
-      const inSource = src.getSnapshot().ui.tasks;
-      const inTarget = dst.getSnapshot().ui.tasks;
-      moved = toMove.filter((u) => inTarget[u] && !inSource[u]);
-      if (failure?.uid === uid) {
-        if (!inSource[uid] && matchesTransfer()) {
-          rootUrl = dst.serverEntry(uid)!.url;
-        } else {
-          moved = [];
-        }
-      }
-      remaining = toMove.filter((u) => inSource[u]);
-    }
-
-    const rootArrived = plan.resumed || moved.includes(uid);
-    let placement: MoveResult['placement'] = unverified ? 'unverified' : rootArrived ? 'pending' : 'none';
-    if (rootArrived && moved.length === toMove.length && matchesTransfer() && !target.entry.reread) {
-      target.entry.lastError = undefined;
-      // Placement is the last step of this move, already counted in the dirty queue.
-      this.placing = { controller: dst, uid };
-      const placed = target.lease.placeAtEnd(uid);
-      await target.lease.flush();
-      const srv = dst.serverEntry(uid);
-      if (
-        placed &&
-        !dst.isDirty(uid) &&
-        srv !== undefined &&
-        srv.task.parentUid === undefined &&
-        srv.task.sortOrder === placed.sortOrder
-      ) {
-        placement = 'done';
-      } else {
-        // Offline, a missing ETag whose GET failed, or (no failure reported) a 412 the controller
-        // could not merge (deleted elsewhere, held on a conflict, or the server's version taken).
-        // Everything moved, so this is the failure to report (an earlier one was recovered from).
-        const error = target.entry.lastError ?? new ConflictError();
-        reason = errorText(error); // already classified through the controller's onError
-        failure = { error };
-        await this.readAgain(both);
-      }
-    }
-
-    if (!unverified && !target.entry.reread && !matchesTransfer()) {
-      placement = 'none';
-    }
-    if (placement === 'done' || placement === 'none') await local.remove(key);
-    else if (rootUrl) await local.set(key, JSON.stringify({ uids, url: rootUrl }));
-    this.log(
-      `move: ${moved.length} of ${toMove.length} moved, ${remaining.length} left, placement ${placement}` +
-        (failure ? ` (${errorCategory(failure.error)})` : '')
-    );
-    if (remaining.length === 0 && placement === 'done') {
-      this.set({ notice: undefined, noticeId: undefined });
-      return { moved, remaining, placement };
-    }
-    const message = reason ?? errorText(new ConflictError());
-    let notice = moveNotice({ moved: moved.length, total: toMove.length, remaining, resumed: plan.resumed, message });
-    if (unverified) notice = `Partially moved: could not verify the transfer. ${message} Move the task again to check.`;
-    else if (recovered && moved.length + remaining.length < toMove.length) {
-      notice = `Partially moved: an expected task could not be found. ${message}`;
-    }
-    this.setNotice(notice);
-    const failedUid = failure?.uid;
-    return { moved, remaining, placement, failed: failedUid === undefined ? { message } : { uid: failedUid, message } };
-  }
-
-  /**
-   * Reads the held lists (in parallel). A list that cannot be read is marked to be read before the
-   * next move (and by the next refresh). Returns the failures.
-   */
-  private async readAgain(lists: readonly Held[]): Promise<unknown[]> {
-    const results = await Promise.allSettled(lists.map((h) => runInSession(this.options.session, () => h.lease.refresh())));
-    const failures: unknown[] = [];
-    results.forEach((r, i) => {
-      const entry = lists[i].entry;
-      if (r.status === 'fulfilled') {
-        entry.reread = false;
-      } else {
-        entry.reread = true;
-        entry.loadedCtag = undefined;
-        failures.push(r.reason);
-      }
-    });
-    return failures;
-  }
-}
-
-/**
- * What is left to move, parents before children. Normally the task and its subtree. When the task
- * is already in the target (an earlier move stopped part-way), the tasks still in the source whose
- * parent chain (through either list) leads to it, each with its subtree. Undefined: the task is in
- * neither list.
- */
-function planMove(source: TaskMap, target: TaskMap, uid: string): { uids: string[]; resumed: boolean } | undefined {
-  if (source[uid]) return { uids: [uid, ...descendantsOf(source, uid)], resumed: false };
-  if (!target[uid]) return undefined;
-  const leadsToTask = (start: string | undefined) => {
-    const seen = new Set<string>();
-    for (let p = start; p !== undefined && !seen.has(p); p = (source[p] ?? target[p])?.parentUid) {
-      if (p === uid) return true;
-      seen.add(p);
-    }
-    return false;
-  };
-  const tops = Object.values(source)
-    .filter((t) => !(t.parentUid && source[t.parentUid]) && leadsToTask(t.parentUid))
-    .sort(compareSiblings);
-  return { uids: tops.flatMap((t) => [t.uid, ...descendantsOf(source, t.uid)]), resumed: true };
-}
-
-function moveNotice(o: {
-  moved: number;
-  total: number;
-  remaining: readonly string[];
-  resumed: boolean;
-  message: string;
-}): string {
-  const again = 'Move the task again to finish.';
-  if (o.remaining.length === 0) return `Partially moved: the task is not at the end of the list yet. ${o.message} ${again}`;
-  if (o.resumed) {
-    const left = o.remaining.length === 1 ? '1 subtask is' : `${o.remaining.length} subtasks are`;
-    return `Partially moved: ${left} still in the old list. ${o.message} ${again}`;
-  }
-  if (o.moved === 0) return `Could not move the task. ${o.message}`;
-  return `Partially moved: ${o.moved} of ${o.total} tasks. ${o.message} ${again}`;
 }
 
 /** Every task of a list in tree pre-order (completed included). */

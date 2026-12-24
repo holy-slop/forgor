@@ -1,4 +1,4 @@
-import type { MoveResult } from '../../data/accountStore';
+import type { MoveResult } from '../../data/transfers';
 import { descendantsOf, type TaskMap } from '../../model';
 import { ancestors, roots } from './treeLogic';
 
