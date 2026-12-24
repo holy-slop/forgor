@@ -2,7 +2,7 @@ import { Section, Text } from '@expo/ui/swift-ui';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { errorText } from '../../data/errorText';
-import type { Conflict, ConflictCenter } from '../../data/sync/conflicts';
+import { ResolutionRefused, type Conflict, type ConflictCenter } from '../../data/sync/conflicts';
 import { DetailsSheetFrame } from '../../ui/details/DetailsSheetFrame';
 import { ConflictSection } from './ConflictSection';
 import { draftKey, EMPTY_DRAFT, resolutionOf, type ConflictDraft } from './draft';
@@ -56,7 +56,7 @@ export function ConflictSheet({ center, isPresented, onClose, taskTitle }: {
       try {
         await center.resolve(id, resolution);
       } catch (err) {
-        failed[id] = 'Couldn’t apply this: ' + errorText(err);
+        failed[id] = 'Couldn’t apply this: ' + (err instanceof ResolutionRefused ? err.message : errorText(err));
       }
     }
     setErrors(failed);

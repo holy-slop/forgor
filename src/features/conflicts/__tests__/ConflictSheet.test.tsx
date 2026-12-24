@@ -6,7 +6,7 @@ import { AccountStore } from '../../../data/accountStore';
 import { MemoryListCollections } from '../../../data/demo/collections';
 import { MemoryKeyValueStore } from '../../../data/local';
 import { MemoryTodoStore } from '../../../data/memoryStore';
-import { ConflictCenter, conflictId, type Conflict, type Resolution } from '../../../data/sync/conflicts';
+import { ConflictCenter, conflictId, ResolutionRefused, type Conflict, type Resolution } from '../../../data/sync/conflicts';
 import { MemorySyncStore } from '../../../data/sync/store';
 import { copyText } from '../../../platform/clipboard';
 import { mergeText } from '../../../model/textMerge';
@@ -44,11 +44,11 @@ const base = (id: string, extra: Partial<Conflict>): Conflict => ({
 });
 
 /** A center that keeps the given conflicts; a resolve removes one (or fails, for ids in `failing`). */
-function fakeCenter(initial: Conflict[], failing: string[] = []) {
+function fakeCenter(initial: Conflict[], failing: string[] = [], failure: () => Error = () => new Error('nope')) {
   const listeners = new Set<() => void>();
   let snapshot = { conflicts: initial as readonly Conflict[], loaded: true };
   const resolve = jest.fn(async (id: string, _resolution: Resolution) => {
-    if (failing.includes(id)) throw new Error('nope');
+    if (failing.includes(id)) throw failure();
     snapshot = { ...snapshot, conflicts: snapshot.conflicts.filter((c) => c.id !== id) };
     for (const l of [...listeners]) l();
   });
@@ -160,6 +160,23 @@ test('Done applies the sections that have their choices; the others stay, and th
   expect(texts().some((t: unknown) => typeof t === 'string' && t.startsWith('Couldn’t apply this:'))).toBe(true);
   expect(onClose).not.toHaveBeenCalled();
   expect(sheet().isPresented).toBe(true);
+});
+
+test('a refused resolution says why; another failure says what errorText says', async () => {
+  const options = [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep Cloud Version' }];
+  const center = fakeCenter([base('a', { kind: 'deletedEdited', options })], ['a'],
+    () => new ResolutionRefused('This list is read-only.'));
+  await render(center);
+  await pick('conflict-option-a', 'keep');
+  await press('conflict-done');
+  expect(texts()).toContain('Couldn’t apply this: This list is read-only.');
+  await act(async () => view.unmount());
+  const other = fakeCenter([base('b', { kind: 'deletedEdited', options })], ['b'], () => new Error('internal detail'));
+  await render(other);
+  await pick('conflict-option-b', 'keep');
+  await press('conflict-done');
+  expect(texts()).toContain('Couldn’t apply this: Something went wrong.');
+  expect(texts().some((t: unknown) => typeof t === 'string' && t.includes('internal detail'))).toBe(false);
 });
 
 test('Copy copies a text and never resolves anything', async () => {

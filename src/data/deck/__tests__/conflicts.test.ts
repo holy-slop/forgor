@@ -1,4 +1,4 @@
-import type { Conflict, Resolution } from '../../sync/conflicts';
+import { ResolutionRefused, type Conflict, type Resolution } from '../../sync/conflicts';
 import { mergeText } from '../../../model';
 import { liveFields, planResolution, type ResolutionContext } from '../conflicts';
 import { withOpId, type DeckOp, type NewDeckOp } from '../ops';
@@ -61,6 +61,13 @@ it('#40 Restore: a new card with my version, its tags and done, and later ops fo
   ]);
   expect(plan.remap).toEqual({ from: 11, to: -100 });
   expect(plan.op).toBeUndefined(); // the held edit goes
+});
+
+it('#40 Restore on a board without columns is refused with a reason the editor shows', () => {
+  const op = held({ kind: 'editCard', cardId: 11, base: card(11, 10), fields: { title: 'mine' } });
+  const plan = () => planResolution(conflict('editedDeleted'), option('restore'), op, { temp: () => -100, view: { ...view, stacks: [] } });
+  expect(plan).toThrow(ResolutionRefused);
+  expect(plan).toThrow('The board has no column to restore the card in.');
 });
 
 it('#40 Accept Deletion drops every op on the card', () => {

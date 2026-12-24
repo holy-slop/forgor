@@ -62,6 +62,17 @@ export interface ConflictSnapshot {
   loaded: boolean;
 }
 
+/**
+ * A resolution its owner can't apply now, with a reason for the user (the conflict editor shows
+ * the message as it is, e.g. "This list is read-only."). Other errors show as `errorText` says.
+ */
+export class ResolutionRefused extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ResolutionRefused';
+  }
+}
+
 export type ConflictResolver = (conflict: Conflict, resolution: Resolution) => Promise<void>;
 
 const PREFIX = 'conflict/';

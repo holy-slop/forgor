@@ -3,7 +3,7 @@ import { AccountStore } from '../accountStore';
 import { OfflineError } from '../errors';
 import { MemoryKeyValueStore } from '../local';
 import { MemoryTodoStore } from '../memoryStore';
-import { ConflictCenter, conflictId, type Conflict } from '../sync/conflicts';
+import { ConflictCenter, conflictId, ResolutionRefused, type Conflict } from '../sync/conflicts';
 import { MemorySyncStore } from '../sync/store';
 import { TaskListController } from '../taskListController';
 import { taskKey, type TaskRecord } from '../taskRecords';
@@ -496,7 +496,10 @@ describe('TaskListController: three-way merge on a 412', () => {
     await s.c.persisted();
     s.c.setReadOnly(true, { preservePending: true });
     const id = conflictId(OWNER, 'm', 'fields');
-    await expect(s.center.resolve(id, { kind: 'fields', choices: { title: 'cloud' } })).rejects.toThrow('This list is read-only.');
+    const refused = s.center.resolve(id, { kind: 'fields', choices: { title: 'cloud' } });
+    await expect(refused).rejects.toThrow('This list is read-only.');
+    // A reason the conflict editor shows as it is.
+    await expect(refused).rejects.toBeInstanceOf(ResolutionRefused);
     expect(s.center.has(id)).toBe(true);
     expect(s.c.isHeld('m')).toBe(true);
     expect(s.c.getSnapshot().ui.tasks.m.title).toBe('buy oat milk');

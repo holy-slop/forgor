@@ -1,7 +1,7 @@
 import { descendantsOf, type Task, type TaskMap } from '../model';
 import type { TodoObject } from './caldav';
 import { errorCategory } from './errorText';
-import type { Conflict, Resolution } from './sync/conflicts';
+import { ResolutionRefused, type Conflict, type Resolution } from './sync/conflicts';
 import { planMerge, planResolution, planStructure, resolutionContext } from './taskConflicts';
 import { entryFrom, type TaskListState } from './taskListState';
 import { ConflictNotStoredError, type TaskListStorage } from './taskListStorage';
@@ -145,13 +145,13 @@ export class TaskListConflicts {
     const s = this.state;
     await this.storage.hydrate();
     for (let r = this.host.reservation(); r; r = this.host.reservation()) await r.ended;
-    if (s.readOnly) throw new Error(READ_ONLY_NOTICE);
-    if (s.blocked) throw new Error(UNREADABLE_RECORDS);
+    if (s.readOnly) throw new ResolutionRefused(READ_ONLY_NOTICE);
+    if (s.blocked) throw new ResolutionRefused(UNREADABLE_RECORDS);
     const uid = conflict.object.key;
     const local = s.snapshot.ui.tasks[uid];
     const entry = s.server.get(uid);
     // A task this list no longer knows (its list is gone) is left to the owner's cleanup.
-    if (!local && !entry) throw new Error('This task is no longer in this list.');
+    if (!local && !entry) throw new ResolutionRefused('This task is no longer in this list.');
     const tasks = s.snapshot.ui.tasks;
     const seeded = (parentUid: string) => s.seeds.has(parentUid);
     const context = resolutionContext(uid, { tasks, server: s.server, dirty: s.dirty, seeded });

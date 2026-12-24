@@ -1,6 +1,6 @@
 import { descendantsOf, reparent, type TaskMap } from '../model';
 import { errorCategory } from './errorText';
-import { conflictId, ownerKey, type Conflict, type ConflictCenter, type ConflictOption, type Resolution } from './sync/conflicts';
+import { conflictId, ownerKey, ResolutionRefused, type Conflict, type ConflictCenter, type ConflictOption, type Resolution } from './sync/conflicts';
 import type { Connectivity } from './sync/connectivity';
 import { keyOf, ownerOf, type TransferHold, type TransferRecord, type TransferRecords } from './transferRecords';
 import type { MoveResult, TransferHost, TransferList } from './transfers';
@@ -489,7 +489,7 @@ export class TransferQueue {
       tasks = reparent(tasks, record.rootUid, undefined, Number.MAX_SAFE_INTEGER);
     }
     if (!target.dispatch({ type: 'setTasks', tasks })) {
-      throw new Error(target.getSnapshot().notice ?? 'The reminder could not be restored.');
+      throw new ResolutionRefused(target.getSnapshot().notice ?? 'The reminder could not be restored.');
     }
   }
 }

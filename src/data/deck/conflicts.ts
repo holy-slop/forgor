@@ -1,5 +1,5 @@
 import { mergeText, type FieldConflict } from '../../model';
-import type { Conflict, ConflictOption, Resolution } from '../sync/conflicts';
+import { ResolutionRefused, type Conflict, type ConflictOption, type Resolution } from '../sync/conflicts';
 import { cardFields } from './merge';
 import { nextOrder } from './order';
 import { labelDelta, type DeckOp, type NewDeckOp, type OpHold } from './ops';
@@ -295,7 +295,7 @@ export function planResolution(conflict: Conflict, resolution: Resolution, op: D
 function restoreCard(op: Extract<DeckOp, { kind: 'editCard' | 'moveCard' }>, ctx: ResolutionContext): ResolutionPlan {
   const card = op.kind === 'editCard' ? wantedCard(op) : { ...op.base, stackId: op.stackId };
   const column = ctx.view.stacks.find((s) => s.id === card.stackId) ?? ctx.view.stacks[0];
-  if (!column) throw new Error('The board has no column to restore the card in.');
+  if (!column) throw new ResolutionRefused('The board has no column to restore the card in.');
   const tempId = ctx.temp();
   const { title, description, duedate, done, labels } = cardFields(card);
   const add: NewDeckOp[] = [{ kind: 'createCard', tempId, stackId: column.id, title, order: 0, fields: { description, duedate } }];
