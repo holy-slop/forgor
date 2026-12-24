@@ -160,8 +160,8 @@ export class TaskListConflicts {
     s.holds.release(uid);
     switch (plan.kind) {
       case 'set':
-        // A parent link kept on a cycle conflict (#20) sticks until it is sent.
-        if (conflict.fields?.some((f) => f.field === 'parentUid') && plan.task.parentUid) {
+        // A parent link kept (mine) on a cycle conflict (#20) sticks until it is sent.
+        if (resolution.kind === 'fields' && resolution.choices.parentUid === 'mine' && plan.task.parentUid) {
           s.holds.accept(uid, plan.task.parentUid);
         }
         this.host.dispatchTasks({ ...tasks, [uid]: plan.task });

@@ -915,6 +915,27 @@ describe('TaskListController: structural checks after a refresh (C3)', () => {
       expect(c.getSnapshot().pending).toBe(0);
     });
 
+    it("choosing the cloud's parent on a parent conflict keeps no parent link against cycles", async () => {
+      const s = setup(t('a', { title: 'A' }), t('b', { title: 'B', sortOrder: 2 }), t('c', { title: 'C', sortOrder: 3 }));
+      await s.c.refresh();
+      stopWrites(s.todos);
+      const { tasks } = s.c.getSnapshot().ui;
+      s.c.dispatch({ type: 'setTasks', tasks: { ...tasks, a: { ...tasks.a, title: 'A mine', parentUid: 'b' } } });
+      await s.c.flush();
+      s.todos.tamper(url('a'), (ics) => ics.replace(/^SUMMARY:A$/m, 'SUMMARY:A cloud\r\nRELATED-TO;RELTYPE=PARENT:c'));
+      await reread(s);
+      await s.c.flush();
+      await s.c.persisted();
+      const conflict = conflictOf(s.center, 'a', 'fields');
+      expect(conflict!.fields!.map((f) => f.field)).toEqual(['title', 'parentUid']);
+      stopWrites(s.todos); // the resolved task waits to be sent: what it keeps shows in its record
+      await s.center.resolve(conflict!.id, { kind: 'fields', choices: { title: 'mine', parentUid: 'cloud' } });
+      await s.c.flush();
+      await s.c.persisted();
+      expect(s.c.getSnapshot().ui.tasks.a).toMatchObject({ title: 'A mine', parentUid: 'c' });
+      expect((await s.records.get<TaskRecord>(taskKey(LIST_URL, 'a')))?.acceptedParent).toBeUndefined();
+    });
+
     it('a task already held on a fields conflict gets the parent field added', async () => {
       const s = setup(t('a', { title: 'buy milk' }), t('b', { title: 'B', sortOrder: 2 }));
       await s.c.refresh();
