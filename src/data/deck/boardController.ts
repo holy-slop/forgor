@@ -21,6 +21,10 @@ export type {
   CardEdit, CommentChange, DeckBoardControllerOptions, DeckBoardSnapshot, DescriptionDraft, RefusedOp,
 } from './boardTypes';
 
+function withoutUndefined<T extends object>(patch: T): Partial<T> {
+  return Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
 /**
  * One Deck board: stacks, cards and labels. UI-agnostic: the screen subscribes with
  * useSyncExternalStore (same protocol as TaskListController); scripts drive it directly.
@@ -67,11 +71,6 @@ export type {
  * snapshot), boardSync.ts (restore, reads and the write worker), descriptionDrafts.ts and
  * tagLog.ts.
  */
-
-function withoutUndefined<T extends object>(patch: T): Partial<T> {
-  return Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<T>;
-}
-
 export class DeckBoardController {
   private readonly core: BoardCore;
   private readonly sync: BoardSync;
@@ -353,7 +352,7 @@ export class DeckBoardController {
     if (!op) return;
     const plan = planResolution(conflict, resolution, op, { temp: () => core.nextTemp--, view: core.view() });
     core.queue.applyPlan(op, plan);
-    // The board is gone: its comment drafts went into the conflict's texts (`lostWithBoard`).
+    // The board is gone: its comment drafts went into the conflict's texts (`BoardSync.lostWithBoard`).
     if (plan.dropAll) core.comments.forgetAll();
     if (plan.refresh) core.needsRefresh = true;
     core.publish();

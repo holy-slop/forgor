@@ -15,7 +15,8 @@ import type { ServerEntry } from './taskListTypes';
 /**
  * Merging a task list's writes with the server's changes (spec "Tasks: state-based merge"): the
  * pure decisions (`planMerge`, the structural drafts, `planResolution`) and the held tasks with
- * their conflict records (`TaskHolds`). `TaskListController` applies the decisions to its state.
+ * their conflict records (`TaskHolds`). `TaskListConflicts` (taskListConflicts.ts) applies the
+ * decisions to the list's state.
  */
 
 /** At most this many merges per write (the server keeps changing the task): then the write fails. */

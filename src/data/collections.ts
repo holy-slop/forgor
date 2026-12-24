@@ -12,44 +12,6 @@ import type { Timers } from './sync/writeBehind';
 
 export type { CollectionRecord, ListField, ListFields } from './collectionRecords';
 
-/**
- * The task lists themselves, offline (spec "Lists (collections)", catalogue #26–#31). UI-agnostic,
- * `useSyncExternalStore` protocol.
- *
- * Each list has a record (`coll/<encoded url>`): its `base` (the last discovery or write), the
- * `local` fields changed here and not sent yet, and a queued `create` or `delete`. The snapshot is
- * the local view: bases with local fields over them, lists created here included, lists deleted
- * here left out. `flush()` sends creates, then field patches, then deletes, one list at a time, each
- * only once its record is stored.
- *
- * - **Fields.** `applyDiscovery` merges each changed field three-way (`scalar3`): name, colour and
- *   icon changed on both sides to different values are held on a `fields` conflict (#26); order
- *   never conflicts, the local one wins (#27).
- * - **Create.** The slug is chosen locally (`listSlug`), so tasks of a new list know its URL at
- *   once; list controllers hold their writes until `exists(url)`. A taken slug (405/409) gets a new
- *   one and the URL is remapped (`onRemap`); an earlier attempt whose answer was lost is adopted.
- *   A refused create is held (the list turns read-only) on a `readOnly` conflict: Try Again or
- *   Discard.
- * - **Delete.** The record keeps the ctag its tasks were last fully loaded at (`noteLoaded`), frozen
- *   when the delete is queued. Before the DELETE the cloud list is checked: any other ctag (or none
- *   known) asks `tasks.cloudChanged`, and new or changed tasks Forgor didn't know hold it on
- *   `containerDeleteChanged` (#29). While `tasks.blocked(url)` the delete waits unsent (the
- *   account store blocks it while queued moves still leave the list).
- * - **Gone or read-only.** A list missing from discovery with pending work (`tasks.work`) is held
- *   on `containerGone` (#28), without work it is forgotten. A read-only list with pending work is
- *   held on `readOnly` (#30); so is a list whose task writes the server refused, or whose saved
- *   changes couldn't be read (`review`).
- *
- * Conflicts are derived from the records and the lists' work, so they are recorded again whenever
- * missing (e.g. after a crash) and dropped once they no longer apply. A failed request leaves the
- * work queued: offline and sign-in failures stop the run, a refusal undoes that change and is
- * reported through `failure(url)`.
- *
- * Parts: `collectionRecords` (the record shape, its view and the field merge),
- * `collectionStorage` (the records on the device), `collectionSender` (the run that sends the
- * queued changes) and `collectionConflicts` (the conflicts each list should have, and their writes).
- */
-
 /** One list's task work, as the list controllers report it. */
 export interface ListWork {
   /** Unsent task work (writes, kept titles, unreadable records). */
@@ -108,6 +70,43 @@ export interface CollectionSnapshot {
 /** Placeholder home while no list's URL is known; the create's answer gives the real URL. */
 const PENDING_HOME = 'forgor-pending://lists/';
 
+/**
+ * The task lists themselves, offline (spec "Lists (collections)", catalogue #26–#31). UI-agnostic,
+ * `useSyncExternalStore` protocol.
+ *
+ * Each list has a record (`coll/<encoded url>`): its `base` (the last discovery or write), the
+ * `local` fields changed here and not sent yet, and a queued `create` or `delete`. The snapshot is
+ * the local view: bases with local fields over them, lists created here included, lists deleted
+ * here left out. `flush()` sends creates, then field patches, then deletes, one list at a time, each
+ * only once its record is stored.
+ *
+ * - **Fields.** `applyDiscovery` merges each changed field three-way (`scalar3`): name, colour and
+ *   icon changed on both sides to different values are held on a `fields` conflict (#26); order
+ *   never conflicts, the local one wins (#27).
+ * - **Create.** The slug is chosen locally (`listSlug`), so tasks of a new list know its URL at
+ *   once; list controllers hold their writes until `exists(url)`. A taken slug (405/409) gets a new
+ *   one and the URL is remapped (`onRemap`); an earlier attempt whose answer was lost is adopted.
+ *   A refused create is held (the list turns read-only) on a `readOnly` conflict: Try Again or
+ *   Discard.
+ * - **Delete.** The record keeps the ctag its tasks were last fully loaded at (`noteLoaded`), frozen
+ *   when the delete is queued. Before the DELETE the cloud list is checked: any other ctag (or none
+ *   known) asks `tasks.cloudChanged`, and new or changed tasks Forgor didn't know hold it on
+ *   `containerDeleteChanged` (#29). While `tasks.blocked(url)` the delete waits unsent (the
+ *   account store blocks it while queued moves still leave the list).
+ * - **Gone or read-only.** A list missing from discovery with pending work (`tasks.work`) is held
+ *   on `containerGone` (#28), without work it is forgotten. A read-only list with pending work is
+ *   held on `readOnly` (#30); so is a list whose task writes the server refused, or whose saved
+ *   changes couldn't be read (`review`).
+ *
+ * Conflicts are derived from the records and the lists' work, so they are recorded again whenever
+ * missing (e.g. after a crash) and dropped once they no longer apply. A failed request leaves the
+ * work queued: offline and sign-in failures stop the run, a refusal undoes that change and is
+ * reported through `failure(url)`.
+ *
+ * Parts: `collectionRecords` (the record shape, its view and the field merge),
+ * `collectionStorage` (the records on the device), `collectionSender` (the run that sends the
+ * queued changes) and `collectionConflicts` (the conflicts each list should have, and their writes).
+ */
 export class CollectionController {
   private readonly records = new Map<string, CollectionRecord>();
   private readonly listeners = new Set<() => void>();

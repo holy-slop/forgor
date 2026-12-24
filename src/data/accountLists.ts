@@ -24,6 +24,10 @@ export interface AccountListsHost {
   groupsChanged(): void;
   /** The store was disposed: no controller is made or kept any more. */
   disposed(): boolean;
+  /** The parts below are made after the lists: read when used. */
+  collections(): CollectionController;
+  transfers(): TransferRunner;
+  cache(): AccountCache;
 }
 
 export interface AccountListsOptions {
@@ -36,9 +40,6 @@ export interface AccountListsOptions {
   onEdit?: () => void;
   /** The store's records (closed by its `dispose`). */
   records: SyncStore | undefined;
-  collections: CollectionController;
-  transfers: TransferRunner;
-  cache: AccountCache;
 }
 
 /**
@@ -49,13 +50,14 @@ export interface AccountListsOptions {
  * went (`locate`), and a tag renamed or removed on every list (`retag`).
  */
 export class AccountLists {
+  /** The list controllers by list URL. */
+  private readonly byUrl = new Map<string, ListEntry>();
   /** Lists whose tasks are moving to the URL their create got (`remap`): their retiring entries. */
-  readonly moving = new Map<string, ListEntry>();
+  private readonly moving = new Map<string, ListEntry>();
   /** Old URL -> new URL of finished remaps, until the collections lead there themselves. */
   private readonly redirects = new Map<string, string>();
 
   constructor(
-    private readonly entries: Map<string, ListEntry>,
     private readonly options: AccountListsOptions,
     private readonly host: AccountListsHost,
   ) {}
@@ -64,14 +66,41 @@ export class AccountLists {
     this.options.log?.(message);
   }
 
+  /** The list controllers by list URL (the moving ones not included). */
+  get entries(): ReadonlyMap<string, ListEntry> {
+    return this.byUrl;
+  }
+
+  /**
+   * Drops the controllers of lists neither `listed` nor known to the collections and without work
+   * (made read-only first: an open screen may still hold one).
+   */
+  dropUnlisted(listed: ReadonlySet<string>) {
+    for (const [url, e] of this.byUrl) {
+      if (listed.has(url) || this.host.collections().urls().includes(url) || e.controller.getSnapshot().pending) continue;
+      e.controller.setReadOnly(true, { preservePending: true });
+      e.unsubscribe();
+      this.byUrl.delete(url);
+    }
+  }
+
+  /** Stops every controller, moving ones included, and forgets them (the store is disposed). */
+  disposeAll() {
+    for (const e of [...this.byUrl.values(), ...this.moving.values()]) {
+      e.unsubscribe();
+      e.controller.dispose();
+    }
+    this.byUrl.clear();
+  }
+
   /** The list's entry: its controller, created on first use (read-only when the listing says so). */
   entry(requested: string): ListEntry {
-    const { collections } = this.options;
+    const collections = this.host.collections();
     const at = collections.current(requested);
     const listUrl = this.redirects.get(at) ?? at;
     const moving = this.moving.get(listUrl);
     if (moving) return moving;
-    let entry = this.entries.get(listUrl);
+    let entry = this.byUrl.get(listUrl);
     if (!entry) {
       const created = { reread: false, resume: this.options.records !== undefined } as ListEntry;
       created.controller = new TaskListController(this.options.todos, listUrl, {
@@ -96,12 +125,12 @@ export class AccountLists {
         created.controller.dispose();
         return created;
       }
-      this.options.cache.created(created.controller, created.hydrated);
+      this.host.cache().created(created.controller, created.hydrated);
       created.unsubscribe = created.controller.subscribe(() => {
         this.review(listUrl, created);
         this.host.changed();
       });
-      this.entries.set(listUrl, created);
+      this.byUrl.set(listUrl, created);
       entry = created;
     }
     return entry;
@@ -109,17 +138,17 @@ export class AccountLists {
 
   /** The list exists on the server and is shown: its writes can go out. */
   private isLive(url: string): boolean {
-    return this.options.collections.exists(url) && this.host.listInfo(url) !== undefined;
+    return this.host.collections().exists(url) && this.host.listInfo(url) !== undefined;
   }
 
   /** The list's work changed in a way its list-level conflicts depend on. */
   private review(url: string, entry: ListEntry) {
-    if (this.entries.get(url) !== entry) return;
+    if (this.byUrl.get(url) !== entry) return;
     const snap = entry.controller.getSnapshot();
     const key = `${snap.pending}|${snap.refused.length}|${entry.controller.unreadableRecords()}|${snap.readOnly}`;
     if (key === entry.reviewed) return;
     entry.reviewed = key;
-    this.options.collections.review(url);
+    this.host.collections().review(url);
   }
 
   /**
@@ -127,7 +156,7 @@ export class AccountLists {
    * a list discovered at the old URL (another client's) is that URL's list.
    */
   pruneRedirects() {
-    const { collections } = this.options;
+    const collections = this.host.collections();
     for (const from of [...this.redirects.keys()]) {
       if (collections.current(from) !== from || !collections.has(from)) this.redirects.delete(from);
     }
@@ -135,9 +164,10 @@ export class AccountLists {
 
   /** The lists' controllers follow the collections: read-only, or writable and sending. */
   applyAccess() {
-    const { collections, transfers } = this.options;
+    const collections = this.host.collections();
+    const transfers = this.host.transfers();
     const known = new Set(collections.urls());
-    for (const [url, e] of this.entries) {
+    for (const [url, e] of this.byUrl) {
       if (!known.has(url)) continue; // never listed: load decides
       const info = this.host.listInfo(url);
       // Unsent work of a list that is gone or read-only waits for its conflict (preserved). A list
@@ -152,7 +182,7 @@ export class AccountLists {
 
   /** A queued move brings the task to this list (it is still in its source). */
   movingInto(listUrl: string, uid: string): boolean {
-    return [...this.entries.values()].some((e) => e.controller.movingTarget(uid) === listUrl);
+    return [...this.byUrl.values()].some((e) => e.controller.movingTarget(uid) === listUrl);
   }
 
   /** How the collections see the lists' task work, and act on it. */
@@ -161,16 +191,16 @@ export class AccountLists {
       work: (url) => this.work(url),
       forget: (url) => this.forget(url),
       discard: (url) => this.discardWork(url),
-      retry: (url) => void this.entries.get(url)?.controller.retry(),
+      retry: (url) => void this.byUrl.get(url)?.controller.retry(),
       recreate: (url) => this.entry(url).controller.recreateTasks(),
       cloudChanged: (url) => this.cloudChanged(url),
       // A list's delete waits for the queued moves that leave it (`runQueued` sends it after them).
-      blocked: (url) => this.options.transfers.isSource(url),
+      blocked: (url) => this.host.transfers().isSource(url),
     };
   }
 
   private work(url: string): ListWork {
-    const controller = this.entries.get(url)?.controller;
+    const controller = this.byUrl.get(url)?.controller;
     if (!controller) return { pending: 0, texts: [], refused: 0, unreadable: 0 };
     const snap = controller.getSnapshot();
     const titles = Object.values(snap.ui.tasks)
@@ -186,7 +216,7 @@ export class AccountLists {
 
   /** Discard on a `readOnly` conflict: unreadable records, then pending work (read-only) or refused writes. */
   private async discardWork(url: string) {
-    const controller = this.entries.get(url)?.controller;
+    const controller = this.byUrl.get(url)?.controller;
     if (!controller) return;
     await controller.discardUnreadable().catch((err) => this.log(`discard failed: ${errorCategory(err)}`));
     if (controller.getSnapshot().readOnly) {
@@ -204,17 +234,17 @@ export class AccountLists {
    */
   private async forget(url: string) {
     // Queued moves from or to it are dropped (their subtrees editable again), before a queued run reaches them.
-    const transfers = this.options.transfers.forget(url).catch((err) => this.log(`forgetting a list's moves failed: ${errorCategory(err)}`));
-    const entry = this.entries.get(url);
+    const transfers = this.host.transfers().forget(url).catch((err) => this.log(`forgetting a list's moves failed: ${errorCategory(err)}`));
+    const entry = this.byUrl.get(url);
     if (entry) {
       entry.unsubscribe();
-      this.entries.delete(url);
+      this.byUrl.delete(url);
       this.host.changed();
       await entry.hydrated;
       await entry.controller.retire();
     }
     try {
-      await this.options.cache.forget(url);
+      await this.host.cache().forget(url);
       await this.options.conflicts?.dropOwner({ kind: 'list', url });
       // Only now: a delete held on #29 and kept, or refused, keeps the icon, preferences and group.
       await new LocalMeta(this.options.local).removeList(url);
@@ -237,7 +267,7 @@ export class AccountLists {
     this.moving.set(from, entry);
     try {
       entry.unsubscribe();
-      this.entries.delete(from);
+      this.byUrl.delete(from);
       entry.controller.setReadOnly(true, { preservePending: true });
       entry.controller.stageInput();
       await entry.hydrated;
@@ -245,7 +275,7 @@ export class AccountLists {
       await entry.controller.retire();
       const records = this.options.records;
       try {
-        await this.options.cache.move(from, to);
+        await this.host.cache().move(from, to);
         await this.options.conflicts?.dropOwner({ kind: 'list', url: from });
         await new LocalMeta(this.options.local).renameList(from, to);
       } catch (err) {
@@ -258,7 +288,7 @@ export class AccountLists {
       moved.controller.releaseOrphanHolds();
       moved.controller.resumeWrites();
       // Queued moves from or to the list follow it (their subtrees are locked again there).
-      await this.options.transfers.remap(from, to).catch((err) => this.log(`moving a list's transfers failed: ${errorCategory(err)}`));
+      await this.host.transfers().remap(from, to).catch((err) => this.log(`moving a list's transfers failed: ${errorCategory(err)}`));
     } finally {
       // From here the old URL leads to the new one, until the collections lead there themselves.
       this.redirects.set(from, to);
@@ -312,7 +342,7 @@ export class AccountLists {
     const writes: Promise<string | undefined>[] = [];
     const unread: string[] = [];
     for (const { url, readOnly } of this.host.listed()) {
-      const controller = this.entries.get(url)?.controller;
+      const controller = this.byUrl.get(url)?.controller;
       const writable = !readOnly && !controller?.getSnapshot().readOnly;
       if (writable && (!controller || controller.unread())) unread.push(url);
       if (!controller) continue;

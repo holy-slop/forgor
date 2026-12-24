@@ -3,7 +3,7 @@ import type { SyncStore } from '../sync/store';
 import type { Timers } from '../sync/writeBehind';
 import type { DeckBoard, DeckCard, DeckStack } from './types';
 
-/** The public shapes of a Deck board controller (boardController.ts). */
+// The public shapes of a Deck board controller (boardController.ts).
 
 export interface DescriptionDraft {
   original: string;

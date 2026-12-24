@@ -100,9 +100,13 @@ export class TaskListStorage {
     while (!queue.idle) if (!(await queue.settle())) throw new NotStoredError();
   }
 
-  /** One write attempt of what is marked: true when it was stored. */
-  settle(): Promise<boolean> {
-    return this.queue!.settle();
+  /**
+   * Waits until every recorded change is stored, or until one write attempt failed (the queue's
+   * retry takes it from there). Unlike `stored`, it never throws.
+   */
+  async drain(): Promise<void> {
+    const queue = this.queue;
+    if (queue) while (!queue.idle && (await queue.settle()));
   }
 
   /** Nothing more is stored (the list is retired, or the account is gone). */

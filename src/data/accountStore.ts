@@ -20,51 +20,6 @@ import { TransferRunner, type MoveResult } from './transfers';
 
 export type { PendingSource } from './accountPending';
 
-/**
- * Every task list of one account. UI-agnostic, `useSyncExternalStore` protocol like
- * `TaskListController`: screens subscribe to the merged snapshot (smart lists, search, tags) or to
- * one list's controller (`controllerFor`).
- *
- * - One `TaskListController` per list, kept for the store's lifetime (list screens keep their
- *   state across pushes; permission changes from the listing are applied to it in place).
- * - `refresh()` lists the collections, then fetches the lists in parallel. A list is fetched again
- *   only when its ctag changed since its last successful load (or it never loaded, or the server
- *   sends no ctag); `refresh({ full: true })` fetches every list. Reads of one list never overlap
- *   (the controller serializes them, whoever asks), so an older answer never wins.
- * - Edits made from a smart list go to the owning list's controller (`dispatch(listUrl, action)`).
- * - `moveTask` moves a task and its subtree to another list (`TransferRunner`, transfers.ts). Both
- *   lists are held for the whole move: edits to either are refused (`moving`, `ControllerSnapshot.reserved`).
- *   Offline (with `records`) the move is queued and `runQueued` runs it later. Until then `tasks`
- *   shows the subtree at the end of the target (`moving: true`) instead of in its source, and an
- *   edit of it made through the target (`dispatch`) is refused by its source.
- * - Account-level failures from any request: `AuthError` sets `signedOut` (the app password is no
- *   longer valid: sign in again), `OfflineError` sets `offline` until a later listing succeeds in a
- *   refresh without network failures. In the app the sync scheduler owns `offline` (`followSync`):
- *   the failure goes to it, and its state is shown. Offline is a state, not an error: it sets no `error` or
- *   `dueItemsError` text, and while the account is offline a list's failure to reach the server is
- *   no `listErrors` text either (screens show the offline status line, `waitingCount`).
- * - Cold start (with `records`): `hydrate()` restores the conflicts, the lists (their last
- *   discovery), queued moves, every list's tasks and the due items before any request, so the
- *   account shows offline as it was (accountCache.ts). `refresh` hydrates first.
- * - Everything shown or logged is safe: fixed texts, error categories and HTTP status codes, never
- *   a raw exception message (those can carry the server URL or the login name).
- * - The lists themselves go through `collections` (`CollectionController`): created, renamed,
- *   recoloured, reordered and deleted offline, sent before discovery on each refresh. The
- *   browseable inventory is `lists`: its local view (lists created here included, lists deleted
- *   here left out). Tasks, list errors and so every count and smart result come only from
- *   browseable lists. A list created here holds its task writes until the list exists.
- * - A list that left the listing (or became read-only) with unsaved work keeps its controller,
- *   read-only, for its `containerGone` (or `readOnly`) conflict: Recreate List or Discard. Refused
- *   task writes and unreadable records are offered as a `readOnly` conflict too (Try Again or
- *   Discard). A list without work is forgotten: its controller (still held by an open screen)
- *   refuses edits, and its records and conflicts are removed.
- *
- * Parts (this class wires them and keeps the public API): accountLists.ts (the list controllers
- * and the glue the collections and moves call), accountView.ts (the merged task view),
- * accountPending.ts (unsent work besides the lists'), accountCache.ts (cold start), collections.ts
- * and transfers.ts.
- */
-
 export interface AccountSnapshot {
   /**
    * The browseable lists: what the last listing returned as present. Display order: `order`
@@ -157,9 +112,52 @@ const unsupported = () => Promise.reject(new Error('Changing task lists is not s
 
 const MOVES_UNREADABLE = "Moves made offline couldn't be read on this device. Deleted lists wait until they can.";
 
+/**
+ * Every task list of one account. UI-agnostic, `useSyncExternalStore` protocol like
+ * `TaskListController`: screens subscribe to the merged snapshot (smart lists, search, tags) or to
+ * one list's controller (`controllerFor`).
+ *
+ * - One `TaskListController` per list, kept for the store's lifetime (list screens keep their
+ *   state across pushes; permission changes from the listing are applied to it in place).
+ * - `refresh()` lists the collections, then fetches the lists in parallel. A list is fetched again
+ *   only when its ctag changed since its last successful load (or it never loaded, or the server
+ *   sends no ctag); `refresh({ full: true })` fetches every list. Reads of one list never overlap
+ *   (the controller serializes them, whoever asks), so an older answer never wins.
+ * - Edits made from a smart list go to the owning list's controller (`dispatch(listUrl, action)`).
+ * - `moveTask` moves a task and its subtree to another list (`TransferRunner`, transfers.ts). Both
+ *   lists are held for the whole move: edits to either are refused (`moving`, `ControllerSnapshot.reserved`).
+ *   Offline (with `records`) the move is queued and `runQueued` runs it later. Until then `tasks`
+ *   shows the subtree at the end of the target (`moving: true`) instead of in its source, and an
+ *   edit of it made through the target (`dispatch`) is refused by its source.
+ * - Account-level failures from any request: `AuthError` sets `signedOut` (the app password is no
+ *   longer valid: sign in again), `OfflineError` sets `offline` until a later listing succeeds in a
+ *   refresh without network failures. In the app the sync scheduler owns `offline` (`followSync`):
+ *   the failure goes to it, and its state is shown. Offline is a state, not an error: it sets no `error` or
+ *   `dueItemsError` text, and while the account is offline a list's failure to reach the server is
+ *   no `listErrors` text either (screens show the offline status line, `waitingCount`).
+ * - Cold start (with `records`): `hydrate()` restores the conflicts, the lists (their last
+ *   discovery), queued moves, every list's tasks and the due items before any request, so the
+ *   account shows offline as it was (accountCache.ts). `refresh` hydrates first.
+ * - Everything shown or logged is safe: fixed texts, error categories and HTTP status codes, never
+ *   a raw exception message (those can carry the server URL or the login name).
+ * - The lists themselves go through `collections` (`CollectionController`): created, renamed,
+ *   recoloured, reordered and deleted offline, sent before discovery on each refresh. The
+ *   browseable inventory is `lists`: its local view (lists created here included, lists deleted
+ *   here left out). Tasks, list errors and so every count and smart result come only from
+ *   browseable lists. A list created here holds its task writes until the list exists.
+ * - A list that left the listing (or became read-only) with unsaved work keeps its controller,
+ *   read-only, for its `containerGone` (or `readOnly`) conflict: Recreate List or Discard. Refused
+ *   task writes and unreadable records are offered as a `readOnly` conflict too (Try Again or
+ *   Discard). A list without work is forgotten: its controller (still held by an open screen)
+ *   refuses edits, and its records and conflicts are removed.
+ *
+ * Parts (this class wires them and keeps the public API): accountLists.ts (the list controllers
+ * and the glue the collections and moves call), accountView.ts (the merged task view),
+ * accountPending.ts (unsent work besides the lists'), accountCache.ts (cold start), collections.ts
+ * and transfers.ts.
+ */
 export class AccountStore {
   private readonly listeners = new Set<() => void>();
-  private readonly entries = new Map<string, ListEntry>();
   private infos: TaskListInfo[] = [];
   private refreshing: { run: Promise<void>; full: boolean } | null = null;
   private queuedFull: Promise<void> | null = null;
@@ -228,14 +226,18 @@ export class AccountStore {
   private readonly cache: AccountCache;
   /** The lists' controllers. */
   private readonly lists: AccountLists;
+
+  /** The list controllers by list URL (owned by `lists`). */
+  private get entries(): ReadonlyMap<string, ListEntry> {
+    return this.lists.entries;
+  }
   /** `dispose` was called: no controller is made or kept any more. */
   private disposed = false;
 
   constructor(private readonly options: AccountStoreOptions) {
     this.records = options.records && new ClosableSyncStore(options.records);
     this.conflicts = options.conflicts ?? new ConflictCenter(new MemorySyncStore());
-    const store = this;
-    this.lists = new AccountLists(this.entries, {
+    this.lists = new AccountLists({
       session: options.session,
       todos: options.todos,
       local: options.local,
@@ -244,10 +246,6 @@ export class AccountStore {
       conflicts: options.conflicts,
       onEdit: options.onEdit,
       records: this.records,
-      // Made below; read when used.
-      get collections() { return store.collections; },
-      get transfers() { return store.transfers; },
-      get cache() { return store.cache; },
     }, {
       listInfo: (url) => this.listInfo(url),
       listed: () => this.infos,
@@ -255,6 +253,9 @@ export class AccountStore {
       changed: () => this.set({}),
       groupsChanged: () => this.set({ groupsRevision: this.snapshot.groupsRevision + 1 }),
       disposed: () => this.disposed,
+      collections: () => this.collections,
+      transfers: () => this.transfers,
+      cache: () => this.cache,
     });
     const { lists } = options;
     const api: TaskListsApi = {
@@ -349,11 +350,7 @@ export class AccountStore {
   dispose() {
     this.disposed = true;
     this.records?.close();
-    for (const e of [...this.entries.values(), ...this.lists.moving.values()]) {
-      e.unsubscribe();
-      e.controller.dispose();
-    }
-    this.entries.clear();
+    this.lists.disposeAll();
     this.unsubscribeCollections();
     this.unsubscribeTagEdits();
     this.unsubscribeConflicts();
@@ -566,13 +563,8 @@ export class AccountStore {
     }
     // Merges fields, records gone and read-only lists' conflicts, forgets lists gone without work.
     this.collections.applyDiscovery(lists);
-    for (const [url, e] of this.entries) {
-      if (listed.has(url) || this.collections.urls().includes(url) || e.controller.getSnapshot().pending) continue;
-      // Never listed and without work: an open screen may still hold the (read-only) controller.
-      e.controller.setReadOnly(true, { preservePending: true });
-      e.unsubscribe();
-      this.entries.delete(url);
-    }
+    // Never listed and without work: an open screen may still hold the (read-only) controller.
+    this.lists.dropUnlisted(listed);
     // The listing worked; a network failure elsewhere in this run (e.g. Deck) still counts. (A
     // followed scheduler clears `offline` itself, after a whole pass.)
     this.set({ lists: this.infos, error: undefined, ...(this.feed ? {} : { offline: this.offlineFailures !== offlineBefore }) });

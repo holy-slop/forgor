@@ -19,6 +19,8 @@ export type {
   ControllerOptions, ControllerSnapshot, KeptTitle, RefusedWrite, ServerEntry, TransferLease,
 } from './taskListTypes';
 
+const MOVING_NOTICE = 'Tasks are being moved. Try again when the move has finished.';
+
 /**
  * One task list, backed by a CalDAV collection. UI-agnostic: the screen subscribes with
  * useSyncExternalStore; the Node integration script drives it directly.
@@ -81,9 +83,6 @@ export type {
  * taskListConflicts.ts (merge, structural checks, resolutions), taskListStorage.ts (records),
  * keptTitles.ts (kept titles) and taskListMoves.ts (moves between lists).
  */
-
-const MOVING_NOTICE = 'Tasks are being moved. Try again when the move has finished.';
-
 export class TaskListController {
   private readonly state: TaskListState;
   private readonly storage: TaskListStorage;
@@ -420,7 +419,7 @@ export class TaskListController {
     s.retired = true;
     s.set({ readOnly: true });
     const storage = this.storage;
-    while (!storage.idle && (await storage.settle()));
+    if (!storage.idle) await storage.drain(); // nothing waiting: stops in this same tick
     storage.stop();
     this.discardPending({ quiet: true }); // in memory only: an open screen shows nothing unsent
   }

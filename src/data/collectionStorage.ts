@@ -26,8 +26,7 @@ export class CollectionStorage {
   private readonly queue: WriteBehind;
   private hydration: Promise<void> | null = null;
   private restoring = false;
-  /** The records couldn't be scanned: nothing is written (nothing unread is overwritten). */
-  persistOff = false;
+  private off = false;
   private persistError: string | undefined;
   private storageError: string | undefined;
 
@@ -49,6 +48,11 @@ export class CollectionStorage {
     });
   }
 
+  /** The records couldn't be scanned: nothing is written (nothing unread is overwritten). */
+  get persistOff(): boolean {
+    return this.off;
+  }
+
   /** Device storage trouble (display text). */
   get error(): string | undefined {
     return this.storageError ?? this.persistError;
@@ -66,7 +70,7 @@ export class CollectionStorage {
     try {
       rows = await this.store.scan<unknown>(PREFIX, { onCorrupt: (key) => corrupt.push(key) });
     } catch (err) {
-      this.persistOff = true;
+      this.off = true;
       this.storageError = UNREADABLE;
       this.host.log(`hydrate failed: ${errorCategory(err)}`);
       this.host.changed();
@@ -97,7 +101,7 @@ export class CollectionStorage {
 
   /** The list's record changed: it is written with the next batch. */
   changed(url: string) {
-    if (this.restoring || this.persistOff) return;
+    if (this.restoring || this.off) return;
     this.queue.mark(url);
   }
 

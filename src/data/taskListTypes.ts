@@ -6,7 +6,7 @@ import type { ConflictCenter } from './sync/conflicts';
 import type { SyncStore } from './sync/store';
 import type { Timers } from './sync/writeBehind';
 
-/** The public shapes of a task list controller (taskListController.ts) and the texts its parts share. */
+// The public shapes of a task list controller (taskListController.ts) and the texts its parts share.
 
 export interface ServerEntry {
   url: string;

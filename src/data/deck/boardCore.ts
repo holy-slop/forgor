@@ -47,7 +47,7 @@ export class BoardCore {
   readonly holds: DeckHolds;
   /** Each card's comment listing and composer draft (stored with the board's records). */
   readonly comments: BoardComments;
-  // The signed-in account owns this controller, even after the card route closes.
+  /** Unsent description drafts by card: kept after the card's sheet closes (the account owns the board controller). */
   readonly drafts: DescriptionDrafts;
   /** This board's last committed tag changes (for `boardOver`). */
   readonly tagLog = new TagLog();
