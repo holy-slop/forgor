@@ -61,7 +61,7 @@ describe('mergeTask', () => {
     expect(r.value.title).toBe('a X c');
     expect(r.conflicts).toEqual([
       {
-        field: 'title', label: 'Title', type: 'text', base: 'a b c', mine: 'a X c', cloud: 'a Y c',
+        field: 'title', label: 'Title', type: 'text', unit: 'words', base: 'a b c', mine: 'a X c', cloud: 'a Y c',
         hunks: [
           { kind: 'ok', text: 'a ' },
           { kind: 'conflict', base: 'b', mine: 'X', cloud: 'Y' },
@@ -81,7 +81,7 @@ describe('mergeTask', () => {
     expect(r.value.notes).toBe('1\n3\n');
     expect(r.conflicts).toEqual([
       {
-        field: 'notes', label: 'Notes', type: 'text', base: '1\n2\n3\n', mine: '1\n3\n', cloud: '1\n two\n3\n',
+        field: 'notes', label: 'Notes', type: 'text', unit: 'lines', base: '1\n2\n3\n', mine: '1\n3\n', cloud: '1\n two\n3\n',
         hunks: [
           { kind: 'ok', text: '1\n' },
           { kind: 'conflict', base: '2\n', mine: '', cloud: ' two\n' },

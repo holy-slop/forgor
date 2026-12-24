@@ -162,7 +162,7 @@ export function liveFields(fields: readonly FieldConflict[], local: Task): Field
   return fields.map((f) => {
     const mine = fieldValue(f.field, local);
     if (f.type !== 'text') return { ...f, mine };
-    const unit = f.field === 'title' ? 'words' : 'lines';
+    const unit = f.unit ?? 'words';
     return { ...f, mine, hunks: mergeText(String(f.base ?? ''), String(mine ?? ''), String(f.cloud ?? ''), unit).hunks };
   });
 }

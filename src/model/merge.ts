@@ -14,6 +14,8 @@ export interface FieldConflict {
   field: string;
   label: string;
   type: 'scalar' | 'text';
+  /** type 'text': the unit the text was merged in (joinHunks and re-plans use it). */
+  unit?: TextUnit;
   base: unknown;
   mine: unknown;
   cloud: unknown;
@@ -153,7 +155,7 @@ function textField(
   if (!simple.conflict) return simple.value;
   const { merged, hunks } = mergeText(base, mine, cloud, unit);
   if (merged !== undefined) return merged;
-  conflicts.push({ field, label: LABELS[field], type: 'text', base, mine, cloud, hunks });
+  conflicts.push({ field, label: LABELS[field], type: 'text', unit, base, mine, cloud, hunks });
   return mine;
 }
 

@@ -42,7 +42,7 @@ function textField(
   if (!simple.conflict) return simple.value;
   const { merged, hunks } = mergeText(base, mine, cloud, unit);
   if (merged !== undefined) return merged;
-  conflicts.push({ field, label, type: 'text', base, mine, cloud, hunks });
+  conflicts.push({ field, label, type: 'text', unit, base, mine, cloud, hunks });
   return mine;
 }
 

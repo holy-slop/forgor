@@ -1,5 +1,6 @@
 import type { Conflict, Resolution } from '../../sync/conflicts';
-import { planResolution, type ResolutionContext } from '../conflicts';
+import { mergeText } from '../../../model';
+import { liveFields, planResolution, type ResolutionContext } from '../conflicts';
 import { withOpId, type DeckOp, type NewDeckOp } from '../ops';
 import { findCard, type BoardState } from '../transforms';
 import type { DeckCard } from '../types';
@@ -138,4 +139,14 @@ it('#40/#44/#47 deleting anyway forces the delete; keeping reads the board again
 it('a resolution that does not fit the conflict throws', () => {
   const op = held({ kind: 'deleteStack', stackId: 10, base: view.stacks[0] });
   expect(() => planResolution(conflict('moveClash'), option('mine'), op, ctx())).toThrow(/does not fit/);
+});
+
+it('liveFields re-plans a text field with its stored unit, not one inferred from the field name', () => {
+  const op = withOpId({ kind: 'editComment', cardId: 11, commentId: 5, base: 'a b c', message: 'a X c' }, 'op-1');
+  const [f] = liveFields(
+    [{ field: 'message', label: 'Comment', type: 'text', unit: 'lines', base: 'a b c', mine: 'old', cloud: 'a Y c' }],
+    op,
+  );
+  expect(f.unit).toBe('lines');
+  expect(f.hunks).toEqual(mergeText('a b c', 'a X c', 'a Y c', 'lines').hunks);
 });

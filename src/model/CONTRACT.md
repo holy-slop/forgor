@@ -164,7 +164,7 @@ whitespace, and `'lines'` into lines that keep their `\n` or `\r\n`, so `tokeniz
 a conflict. `merged` is the joined text, or `undefined` when any hunk conflicts.
 
 `joinHunks(hunks, choices, unit)` resolves conflicts in order with `'mine'`, `'cloud'` or `'both'`;
-the unit is required (hunks do not carry it). `'both'` is mine then cloud. Words: one space,
+the unit is required (hunks do not carry it; a `text` `FieldConflict` has it as `unit`). `'both'` is mine then cloud. Words: one space,
 none added when mine ends or cloud starts with whitespace. Lines: exactly one line ending
 between them (none added when mine already ends with one; CRLF if either side uses it). An empty
 side yields the other unchanged. A missing choice means `'mine'`.
@@ -190,8 +190,9 @@ cloud's value, and differing changes follow the field's rule (`scalar3(base, min
 | `sortOrder` | Never conflicts: mine if it changed, else the cloud's |
 | `createdAt`, `modifiedAt` | Always the cloud's (unknown properties survive through the codec writing onto the cloud ICS) |
 
-`FieldConflict { field, label, type: 'scalar' | 'text', base, mine, cloud, hunks? }`; `field` is
-`'title' | 'notes' | 'schedule' | 'url' | 'parentUid'`, in that order.
+`FieldConflict { field, label, type: 'scalar' | 'text', unit?, base, mine, cloud, hunks? }`; `field` is
+`'title' | 'notes' | 'schedule' | 'url' | 'parentUid'`, in that order. A `text` conflict carries the
+`unit` it was merged in (`'words'` for titles, `'lines'` for notes): re-plans and `joinHunks` use it.
 `applyTaskChoices(merged, conflicts, choices)` resolves by field: `'mine'` / `'cloud'` takes that
 side's value (`schedule` sets due, start and recurrence together; an absent value removes the
 field), `{ text }` sets a text field and is ignored for a `scalar` conflict. A missing choice keeps the merged value (mine).

@@ -108,7 +108,7 @@ export function liveFields(fields: readonly FieldConflict[], op: DeckOp): FieldC
   return fields.map((f) => {
     const mine = mineOf(op, f.field) ?? f.mine;
     if (f.type !== 'text') return { ...f, mine };
-    const unit = f.field === 'description' ? 'lines' : 'words';
+    const unit = f.unit ?? 'words';
     return { ...f, mine, hunks: mergeText(String(f.base ?? ''), String(mine ?? ''), String(f.cloud ?? ''), unit).hunks };
   });
 }
