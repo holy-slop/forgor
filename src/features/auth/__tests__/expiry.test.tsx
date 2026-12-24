@@ -43,7 +43,7 @@ jest.mock('../../../data/accountRuntime', () => ({
     keptCount = () => mockKept;
     presentBoards = () => () => {};
     // The account's conflicts (none here), for the conflict editor.
-    store = { conflicts: { subscribe: () => () => {}, getSnapshot: () => ({ conflicts: [] }) } };
+    store = { conflicts: { subscribe: () => () => {}, getSnapshot: () => ({ conflicts: [], loaded: true }) } };
     // The board list Root shows (none here).
     boards = { subscribe: () => () => {}, getSnapshot: () => mockBoards, current: (id: number) => id, controllerId: (id: number) => id };
     dispose = jest.fn();

@@ -1,7 +1,8 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'test-renderer';
 
-import type { Conflict } from '../../../data/sync/conflicts';
+import { ConflictCenter, type Conflict } from '../../../data/sync/conflicts';
+import { MemorySyncStore } from '../../../data/sync/store';
 import { createEditingActivity } from '../../../ui/editingActivity';
 import { useConflictPrompt } from '../useConflictPrompt';
 
@@ -9,9 +10,10 @@ import { useConflictPrompt } from '../useConflictPrompt';
 
 function fakeCenter() {
   const listeners = new Set<() => void>();
-  let snapshot: { conflicts: readonly Conflict[] } = { conflicts: [] };
+  let snapshot: { conflicts: readonly Conflict[]; loaded: boolean } = { conflicts: [], loaded: true };
   const set = (n: number) => {
     snapshot = {
+      loaded: true,
       conflicts: Array.from({ length: n }, (_, i) => ({
         id: 'c' + i, owner: { kind: 'collections' }, kind: 'containerGone',
         object: { type: 'list', key: 'l' + i, title: 'L' + i, where: 'Lists' }, detectedAt: String(i),
@@ -128,4 +130,28 @@ test('after Later, a count that grows during editing shows once editing ends', a
   act(() => leave());
   expect(prompt.shown).toBe(true);
   expect(prompt.count).toBe(3);
+});
+
+test('conflicts restored by the cold start after it mounted do not open it; one recorded later does', async () => {
+  // Session 1 left a conflict unresolved (and the user chose Later).
+  const store = new MemorySyncStore();
+  const owner = { kind: 'collections' } as const;
+  const conflict = (key: string) => ({
+    id: 'collections|' + key + '|containerGone', owner, kind: 'containerGone' as const,
+    object: { type: 'list' as const, key, title: key, where: 'Lists' },
+  });
+  await new ConflictCenter(store).record(conflict('l1'));
+  // Session 2: the editor mounts before the center has read its records.
+  const center = new ConflictCenter(store);
+  function Probe() {
+    prompt = useConflictPrompt(center, createEditingActivity());
+    return null;
+  }
+  view = createRoot();
+  await act(async () => view.render(createElement(Probe)));
+  await act(async () => center.hydrate());
+  expect(prompt.count).toBe(1);
+  expect(prompt.shown).toBe(false);
+  await act(async () => center.record(conflict('l2')));
+  expect(prompt.shown).toBe(true);
 });

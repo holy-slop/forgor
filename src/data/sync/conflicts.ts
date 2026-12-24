@@ -56,6 +56,12 @@ export type Resolution =
   | { kind: 'fields'; choices: Record<string, 'mine' | 'cloud' | { text: string }> }
   | { kind: 'option'; option: string };
 
+export interface ConflictSnapshot {
+  conflicts: readonly Conflict[];
+  /** The stored conflicts were read (`hydrate`); until then the list may still grow by old ones. */
+  loaded: boolean;
+}
+
 export type ConflictResolver = (conflict: Conflict, resolution: Resolution) => Promise<void>;
 
 const PREFIX = 'conflict/';
@@ -141,7 +147,9 @@ export class ConflictCenter {
   private renamed = new Map<string, string>();
   private resolvers = new Map<string, ConflictResolver>();
   private listeners = new Set<() => void>();
-  private snapshot: { conflicts: readonly Conflict[] } = { conflicts: [] };
+  /** `loaded`: `hydrate` ran (even if reading failed), so the conflicts listed are all there are. */
+  private snapshot: ConflictSnapshot = { conflicts: [], loaded: false };
+  private loaded = false;
   private writes: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -149,20 +157,27 @@ export class ConflictCenter {
     private readonly now: () => Date = () => new Date()
   ) {}
 
-  /** Loads the stored records. Corrupt or malformed rows are skipped and stay in the store. */
+  /**
+   * Loads the stored records. Corrupt or malformed rows are skipped and stay in the store. The
+   * snapshot is `loaded` afterwards, also when reading failed (the editor then counts from here).
+   */
   async hydrate(): Promise<void> {
     await this.serial(async () => {
-      const rows = await this.store.scan<unknown>(PREFIX, { onCorrupt: () => undefined });
-      const records = new Map<string, Conflict>();
-      const revisions = new Map<string, number>();
-      for (const row of rows) {
-        if (!isConflict(row.value) || row.value.id !== row.key.slice(PREFIX.length)) continue;
-        records.set(row.value.id, row.value);
-        revisions.set(row.value.id, ++this.revision);
+      try {
+        const rows = await this.store.scan<unknown>(PREFIX, { onCorrupt: () => undefined });
+        const records = new Map<string, Conflict>();
+        const revisions = new Map<string, number>();
+        for (const row of rows) {
+          if (!isConflict(row.value) || row.value.id !== row.key.slice(PREFIX.length)) continue;
+          records.set(row.value.id, row.value);
+          revisions.set(row.value.id, ++this.revision);
+        }
+        this.records = records;
+        this.revisions = revisions;
+      } finally {
+        this.loaded = true;
+        this.publish();
       }
-      this.records = records;
-      this.revisions = revisions;
-      this.publish();
     });
   }
 
@@ -173,7 +188,7 @@ export class ConflictCenter {
     };
   }
 
-  getSnapshot(): { conflicts: readonly Conflict[] } {
+  getSnapshot(): ConflictSnapshot {
     return this.snapshot;
   }
 
@@ -306,7 +321,7 @@ export class ConflictCenter {
   }
 
   private publish(): void {
-    this.snapshot = { conflicts: [...this.records.values()].sort(compare) };
+    this.snapshot = { conflicts: [...this.records.values()].sort(compare), loaded: this.loaded };
     for (const listener of [...this.listeners]) listener();
   }
 }

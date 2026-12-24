@@ -259,4 +259,19 @@ describe('ConflictCenter', () => {
     await Promise.all([hydrating, recording]);
     expect(other.getSnapshot().conflicts[0].detail).toEqual({ texts: ['new'] });
   });
+
+  it('is loaded once hydrate ran, even when reading the records failed', async () => {
+    const { store, now, center } = setup();
+    expect(center.getSnapshot().loaded).toBe(false);
+    await center.record(make(listOwner, 'a'));
+    expect(center.getSnapshot().loaded).toBe(false);
+    await center.hydrate();
+    expect(center.getSnapshot().loaded).toBe(true);
+    const broken = Object.assign(Object.create(store) as MemorySyncStore, { scan: () => Promise.reject(new Error('disk')) });
+    const failing = new ConflictCenter(broken, now);
+    const published: boolean[] = [];
+    failing.subscribe(() => published.push(failing.getSnapshot().loaded));
+    await expect(failing.hydrate()).rejects.toThrow('disk');
+    expect(published).toEqual([true]);
+  });
 });

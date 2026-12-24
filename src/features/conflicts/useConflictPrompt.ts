@@ -15,21 +15,24 @@ export function useConflictPrompt(center: Center, activity: Pick<EditingActivity
   // The center's methods are not bound (a ConflictCenter is a class).
   const subscribe = useCallback((listener: () => void) => center.subscribe(listener), [center]);
   const count = useSyncExternalStore(subscribe, () => center.getSnapshot().conflicts.length);
+  const loaded = useSyncExternalStore(subscribe, () => center.getSnapshot().loaded);
   const editing = useSyncExternalStore(activity.subscribe, activity.getSnapshot);
-  // `seen`: the count the user has already been shown (or that was there when this mounted).
-  const [state, setState] = useState(() => ({ shown: false, seen: count }));
+  // `seen`: the count the user has already been shown, or the count once the center had read its
+  // stored conflicts (`based`): the cold start restores those after this mounts, and they open nothing.
+  const [state, setState] = useState(() => ({ shown: false, seen: count, based: loaded }));
   let next = state;
+  if (!next.based && (count !== next.seen || loaded)) next = { ...next, seen: count, based: loaded };
   // Resolved conflicts lower the mark, so the next new one shows again.
   if (count < next.seen) next = { ...next, seen: count };
-  if (count > next.seen && (next.shown || editing === 0)) next = { shown: true, seen: count };
+  if (count > next.seen && (next.shown || editing === 0)) next = { ...next, shown: true, seen: count };
   if (next !== state) setState(next);
 
   const open = useCallback(() => {
-    setState({ shown: true, seen: center.getSnapshot().conflicts.length });
+    setState((s) => ({ ...s, shown: true, seen: center.getSnapshot().conflicts.length }));
   }, [center]);
   const close = useCallback(() => {
     const now = center.getSnapshot().conflicts.length;
-    setState((s) => ({ shown: false, seen: Math.max(s.seen, now) }));
+    setState((s) => ({ ...s, shown: false, seen: Math.max(s.seen, now) }));
   }, [center]);
   return { count, shown: next.shown, open, close };
 }

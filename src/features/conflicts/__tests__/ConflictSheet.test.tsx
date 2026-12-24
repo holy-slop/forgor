@@ -46,10 +46,10 @@ const base = (id: string, extra: Partial<Conflict>): Conflict => ({
 /** A center that keeps the given conflicts; a resolve removes one (or fails, for ids in `failing`). */
 function fakeCenter(initial: Conflict[], failing: string[] = []) {
   const listeners = new Set<() => void>();
-  let snapshot = { conflicts: initial as readonly Conflict[] };
+  let snapshot = { conflicts: initial as readonly Conflict[], loaded: true };
   const resolve = jest.fn(async (id: string, _resolution: Resolution) => {
     if (failing.includes(id)) throw new Error('nope');
-    snapshot = { conflicts: snapshot.conflicts.filter((c) => c.id !== id) };
+    snapshot = { ...snapshot, conflicts: snapshot.conflicts.filter((c) => c.id !== id) };
     for (const l of [...listeners]) l();
   });
   return {
