@@ -6,6 +6,7 @@ import type { DueItem, DueItemsSource } from './dueItems';
 import { AuthError, ConflictError, OfflineError, toAppError } from './errors';
 import { errorCategory, errorText } from './errorText';
 import type { KeyValueStore } from './local';
+import type { SyncStore } from './sync/store';
 import { TaskListController, type KeptTitle, type TransferLease } from './taskListController';
 
 /**
@@ -94,6 +95,11 @@ export interface AccountStoreOptions {
   now?: () => Date;
   /** Never receives task contents, credentials, URLs or raw error messages. */
   log?: (message: string) => void;
+  /**
+   * Persists each list's tasks (`TaskListController` `records`). Each controller is hydrated from
+   * it before its first refresh, and its restored writes are resumed after that refresh.
+   */
+  records?: SyncStore;
 }
 
 export interface MoveResult {
@@ -128,6 +134,10 @@ function refusedText(name: string, count: number) {
 interface ListEntry {
   controller: TaskListController;
   unsubscribe: () => void;
+  /** The controller's hydration (resolved at once without `records`). */
+  hydrated: Promise<void>;
+  /** Writes restored by hydration are resumed after the first successful refresh. */
+  resume: boolean;
   /** ctag of the listing that preceded the last successful load. */
   loadedCtag?: string;
   blockedName?: string;
@@ -245,7 +255,7 @@ export class AccountStore {
   private entry(listUrl: string): ListEntry {
     let entry = this.entries.get(listUrl);
     if (!entry) {
-      const created = { reread: false } as ListEntry;
+      const created = { reread: false, resume: this.options.records !== undefined } as ListEntry;
       created.controller = new TaskListController(this.options.todos, listUrl, {
         session: this.options.session,
         readOnly: this.listInfo(listUrl)?.readOnly ?? false,
@@ -255,7 +265,9 @@ export class AccountStore {
           created.lastError = err;
           this.noteError(err);
         },
+        records: this.options.records,
       });
+      created.hydrated = created.controller.hydrate();
       created.unsubscribe = created.controller.subscribe(() => this.set({}));
       this.entries.set(listUrl, created);
       entry = created;
@@ -442,10 +454,16 @@ export class AccountStore {
       stale.map(async (info) => {
         const e = this.entry(info.url);
         try {
+          if (this.options.records) await e.hydrated;
           // A REPORT that protected local writes may have skipped newer remote data.
           const complete = await e.controller.refresh();
           e.loadedCtag = complete ? info.ctag : undefined;
           e.reread = false;
+          if (e.resume) {
+            // Spec run order: a list's restored writes go after its refresh.
+            e.resume = false;
+            e.controller.resumeWrites();
+          }
         } catch {
           e.loadedCtag = undefined; // already reported through onError; retried next time
         }
