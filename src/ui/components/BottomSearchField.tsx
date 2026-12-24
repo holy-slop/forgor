@@ -10,6 +10,7 @@ import {
   textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
 
+import { useEditingActivity } from '../editingActivity';
 import { secondaryText } from '../theme';
 
 /**
@@ -17,7 +18,8 @@ import { secondaryText } from '../theme';
  * `searchable` has no bottom placement a pushed screen can open from its own button (no
  * `isPresented`, no focus binding), so this is a plain `TextField`. Place it last in a
  * `ZStack` with bottom alignment; SwiftUI's keyboard avoidance lifts it with the keyboard.
- * Mount it to open the search (it takes focus), unmount it on Cancel.
+ * Mount it to open the search (it takes focus), unmount it on Cancel. While open it counts as an
+ * editor (`editingActivity`), so the conflict editor doesn't cover it.
  */
 export function BottomSearchField({
   query,
@@ -30,6 +32,7 @@ export function BottomSearchField({
   onCancel: () => void;
   placeholder?: string;
 }) {
+  useEditingActivity(true);
   // Seeded once: the field owns its text and reports every edit through onChange.
   const text = useNativeState(query);
   return (

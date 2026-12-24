@@ -16,6 +16,7 @@ import type { DeckBoard, DeckBoardController } from '../../data/deck';
 import type { DemoFaults } from '../../data/demo';
 import { BoardSettings } from '../deck/BoardSettings';
 import { EmptyState, ErrorBanner, LoadingState, StatusLine } from '../../ui/components/States';
+import { useEditingActivity } from '../../ui/editingActivity';
 import { statusLines } from '../../ui/statusLine';
 import { rowChrome } from '../../ui/theme';
 import { Heading, Row, Tiles } from './HomeRows';
@@ -63,6 +64,8 @@ export function HomeScreen({
   const [dismissed, setDismissed] = useState('');
   const search = useNativeState('');
   const [query, setQuery] = useState('');
+  // `searchable` doesn't report focus: a typed search counts as editing (the conflict editor waits).
+  useEditingActivity(query !== '');
   const [creating, setCreating] = useState(false);
   const resultDelete = useResultDelete(services.store);
   const [details, setDetails] = useState<DetailsTarget | null>(null);
