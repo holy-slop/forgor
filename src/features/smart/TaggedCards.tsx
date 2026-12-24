@@ -4,6 +4,7 @@ import { Fragment, useEffect, useMemo, useState, useSyncExternalStore } from 're
 
 import { tagKey } from '../../model';
 import type { DeckBoard, DeckBoardController, DeckBoardSnapshot, DeckCard, DeckStack } from '../../data/deck';
+import { HeldMark } from '../../ui/components/HeldMark';
 import { TagPill } from '../../ui/components/TagPill';
 import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
@@ -89,8 +90,10 @@ export function useTaggedCards(deck: TagDeck | undefined, tags: readonly string[
  * A card in the tag view, which is a list view: the board's List-view circle (`rowLeading`), so on a
  * board with a done column it moves the card into that column or back out.
  */
-function TaggedCardRow({ card, accent, stacks, onLead, onOpen }: {
+function TaggedCardRow({ card, accent, stacks, held, onLead, onOpen }: {
   card: TaggedCard;
+  /** Waits on a conflict (the board snapshot's `held`). */
+  held: boolean;
   accent: string;
   stacks: readonly DeckStack[];
   onLead: (action: LeadingAction) => void;
@@ -117,6 +120,7 @@ function TaggedCardRow({ card, accent, stacks, onLead, onOpen }: {
           ) : null}
         </VStack>
       </Button>
+      {held ? <HeldMark id={card.id} /> : null}
     </HStack>
   );
 }
@@ -132,7 +136,7 @@ export function TaggedCards({ cards, boards, controllers, open, onLead }: {
 }) {
   return (
     <>
-      {boards.map(({ board, stacks }) => {
+      {boards.map(({ board, stacks, held }) => {
         const shown = cards.filter((c) => c.boardId === board.id);
         const controller = controllers.find((c) => c.boardId === board.id);
         if (!shown.length || !controller) return null;
@@ -143,7 +147,7 @@ export function TaggedCards({ cards, boards, controllers, open, onLead }: {
               <Text modifiers={[font({ textStyle: 'title3', weight: 'bold' }), foregroundStyle(accent)]}>{board.title}</Text>
             </HStack>
             {shown.map((card) => (
-              <TaggedCardRow key={card.id} card={card} accent={accent} stacks={stacks}
+              <TaggedCardRow key={card.id} card={card} accent={accent} stacks={stacks} held={held.includes(card.id)}
                 onLead={(action) => onLead(controller, card, action)} onOpen={() => open(board.id, card.id)} />
             ))}
           </Fragment>

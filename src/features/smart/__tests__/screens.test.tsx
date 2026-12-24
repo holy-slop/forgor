@@ -714,3 +714,23 @@ test('the tag view lists cards carrying a label of that name and opens them in t
   expect(view.container.queryAll((i) => typeof i.props.testID === 'string' && i.props.testID.startsWith('tag-card-')))
     .toHaveLength(0);
 });
+
+test('a due card with a conflict of its own shows the warning mark (F1 review)', async () => {
+  const { screen } = await setup(false, {
+    listDueItems: async () => [7, 8].map((cardId) => ({
+      kind: 'deckCard', boardId: 1, boardTitle: 'Launch', stackId: 1, cardId, title: 'Card ' + cardId, due: '2001-01-01', done: null,
+    })),
+  });
+  await screen('Today');
+  expect(find('held-card-7')).toBeUndefined();
+  await act(async () => {
+    await store.conflicts.record({
+      id: 'board:1|7|fields', owner: { kind: 'board', id: 1 }, kind: 'fields',
+      object: { type: 'card', key: '7', title: 'Card 7', where: 'Launch › To do' }, fields: [],
+    });
+  });
+  expect(find('held-card-7')).toBeDefined();
+  expect(find('held-card-8')).toBeUndefined();
+  await act(async () => { await store.conflicts.drop('board:1|7|fields'); });
+  expect(find('held-card-7')).toBeUndefined();
+});

@@ -363,7 +363,7 @@ describe('create', () => {
     expect(conflict(url, 'readOnly')).toMatchObject({
       object: { type: 'list', key: url, title: 'Refused' },
       options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }],
-      detail: { texts: ['Refused'] },
+      detail: { texts: ['Refused'], reason: 'createRefused' },
     });
 
     await conflicts.resolve(conflictId(OWNER, url, 'readOnly'), { kind: 'option', option: 'retry' });
@@ -714,7 +714,9 @@ describe('gone, deleted and read-only lists', () => {
     api.edit(WORK, { readOnly: true });
     await discover();
     await settle();
-    expect(conflict(WORK, 'readOnly')).toMatchObject({ options: [{ id: 'discard' }], detail: { texts: ['Buy milk'] } });
+    expect(conflict(WORK, 'readOnly')).toMatchObject({
+      options: [{ id: 'discard' }], detail: { texts: ['Buy milk'], reason: 'becameReadOnly' },
+    });
     expect(controller.getSnapshot().lists.find((l) => l.url === WORK)!.readOnly).toBe(true);
 
     api.edit(WORK, { readOnly: false });
@@ -739,6 +741,9 @@ describe('gone, deleted and read-only lists', () => {
     await settle();
     expect(conflict(WORK, 'readOnly')!.options!.map((o) => o.id)).toEqual(['retry', 'discard']);
     expect(conflict(SHOP, 'readOnly')!.options!.map((o) => o.id)).toEqual(['discard']);
+    // Each says why, for the editor's copy.
+    expect(conflict(WORK, 'readOnly')!.detail?.reason).toBe('refused');
+    expect(conflict(SHOP, 'readOnly')!.detail?.reason).toBe('unreadable');
     await conflicts.resolve(conflictId(OWNER, WORK, 'readOnly'), { kind: 'option', option: 'retry' });
     expect(host.retry).toHaveBeenCalledWith(WORK);
     work[WORK] = {};

@@ -67,7 +67,12 @@ export function TextMergeRows({ conflictId, field, draft, onDraft }: {
         <Text modifiers={[small, secondaryText]}>Result</Text>
         <TextField testID={`conflict-text-${id}`} text={text} axis="vertical" placeholder={field.label}
           onTextChange={(value) => update(editText(field, latest.current, value))}
-          modifiers={[textFieldStyle('plain'), textInputAutocapitalization('never'), accessibilityLabel(field.label + ', result')]} />
+          modifiers={[
+            textFieldStyle('plain'),
+            // Titles stay as typed, like everywhere in the app; notes and descriptions are prose.
+            ...(field.unit === 'lines' ? [] : [textInputAutocapitalization('never')]),
+            accessibilityLabel(field.label + ', result'),
+          ]} />
       </VStack>
     </>
   );

@@ -9,6 +9,12 @@ export type ConflictOwner =
   | { kind: 'boards' }
   | { kind: 'transfer'; id: string };
 
+/**
+ * Why a `readOnly` conflict exists (the editor's copy): the server refused to create the list or
+ * board, the list became read-only, the server refused its writes, or its records can't be read.
+ */
+export type ConflictReason = 'createRefused' | 'becameReadOnly' | 'refused' | 'unreadable';
+
 export interface ConflictOption {
   id: string;
   label: string;
@@ -38,8 +44,11 @@ export interface Conflict {
   fields?: FieldConflict[];
   /** The other kinds: two or three named choices, the first one is "mine". */
   options?: ConflictOption[];
-  /** E.g. new children, texts available to Copy. `keys`: the affected objects' keys, in the same order. */
-  detail?: { affected?: string[]; keys?: string[]; texts?: string[] };
+  /**
+   * E.g. new children, texts available to Copy. `keys`: the affected objects' keys, in the same
+   * order. `reason`: why a `readOnly` conflict exists, where its owner has several causes.
+   */
+  detail?: { affected?: string[]; keys?: string[]; texts?: string[]; reason?: ConflictReason };
   detectedAt: string;
 }
 

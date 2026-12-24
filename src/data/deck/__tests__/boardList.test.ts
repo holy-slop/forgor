@@ -210,7 +210,7 @@ describe('a board created offline', () => {
     expect(conflict).toMatchObject({
       owner: { kind: 'boards' }, kind: 'readOnly', object: { type: 'board', title: 'Trip' },
       options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }],
-      detail: { texts: expect.arrayContaining(['Trip']) },
+      detail: { texts: expect.arrayContaining(['Trip']), reason: 'createRefused' },
     });
     expect(runtime.boards.getSnapshot()).toMatchObject({ pending: 1, boards: [expect.objectContaining({ id: temp })] });
     await runtime.store.conflicts.resolve(conflict.id, { kind: 'option', option: 'retry' });
@@ -801,7 +801,7 @@ describe('fix round 3', () => {
     const [conflict] = conflictsOf(runtime);
     expect(conflict).toMatchObject({
       owner: { kind: 'boards' }, kind: 'readOnly', object: { type: 'board', title: 'Trip' },
-      options: [{ id: 'discard', label: 'Discard' }], detail: { texts: expect.arrayContaining(['Trip']) },
+      options: [{ id: 'discard', label: 'Discard' }], detail: { texts: expect.arrayContaining(['Trip']), reason: 'unreadable' },
     });
 
     await runtime.store.conflicts.resolve(conflict.id, { kind: 'option', option: 'discard' });

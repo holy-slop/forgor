@@ -40,12 +40,28 @@ export function conflictText(conflict: Conflict): string {
     case 'labelGone':
       return 'A tag on this card was deleted in the cloud.';
     case 'readOnly':
-      if (conflict.object.type === 'board') {
-        return conflict.owner.kind === 'boards'
-          ? 'The server didn’t create this board, so it and its changes can’t be sent.'
-          : 'You can no longer change this board, so its changes can’t be sent.';
-      }
-      if (conflict.object.type === 'task') return 'The server didn’t accept this move.';
+      return readOnlyText(conflict, noun);
+  }
+}
+
+/** readOnly has several causes: the producer says which (`detail.reason`), the owner tells boards apart. */
+function readOnlyText(conflict: Conflict, noun: string): string {
+  const reason = conflict.detail?.reason;
+  if (reason === 'unreadable') return `This ${noun}’s saved changes can’t be read on this device, so they can’t be sent.`;
+  if (conflict.object.type === 'board') {
+    return conflict.owner.kind === 'boards'
+      ? 'The server didn’t create this board, so it and its changes can’t be sent.'
+      : 'You can no longer change this board, so its changes can’t be sent.';
+  }
+  if (conflict.object.type === 'task') return 'The server didn’t accept this move.';
+  switch (reason) {
+    case 'createRefused':
+      return `The server didn’t create this ${noun}, so it and its changes can’t be sent.`;
+    case 'becameReadOnly':
+      return `This ${noun} became read-only, so its changes can’t be sent.`;
+    case 'refused':
+      return `The server didn’t accept some changes in this ${noun}.`;
+    default:
       return `The server didn’t accept changes to this ${noun} (it may be read-only or no longer yours).`;
   }
 }

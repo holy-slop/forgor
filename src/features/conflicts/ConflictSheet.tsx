@@ -70,7 +70,7 @@ export function ConflictSheet({ center, isPresented, onClose, taskTitle }: {
 
   return (
     <DetailsSheetFrame isPresented={isPresented} onCancel={onClose} onDone={() => void done()} dirty={false}
-      title="Conflicts" cancelLabel="Later" testIDPrefix="conflict" editing={false}
+      title="Conflicts" cancelLabel="Later" testIDPrefix="conflict" cancelTestID="conflict-later" editing={false}
       doneDisabled={busy || !ready.length} dismissDisabled={busy} formDisabled={busy}>
       {conflicts.length ? conflicts.map((conflict) => {
         const key = draftKey(conflict);

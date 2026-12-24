@@ -634,7 +634,7 @@ export class BoardListController {
       await center.record({
         id, owner: OWNER, kind: 'readOnly',
         object: { type: 'board', key: String(op.tempId), title: op.title, where: 'Boards' },
-        options: RIGHTS_LOST, detail: { texts: await this.texts(op) },
+        options: RIGHTS_LOST, detail: { texts: await this.texts(op), reason: 'createRefused' },
       });
     } catch (err) {
       this.log(`conflict record failed: ${errorCategory(err)}`);
@@ -728,7 +728,7 @@ export class BoardListController {
         id, owner: OWNER, kind: 'readOnly',
         object: { type: 'board', key: String(move.temp), title: move.title, where: 'Boards' },
         options: [{ id: 'discard', label: 'Discard' }],
-        detail: { texts: await this.texts({ tempId: move.temp, title: move.title }) },
+        detail: { texts: await this.texts({ tempId: move.temp, title: move.title }), reason: 'unreadable' },
       });
     } catch (err) {
       this.log(`conflict record failed: ${errorCategory(err)}`);

@@ -5,7 +5,9 @@ import { AuthError, HttpError, toAppError } from './errors';
 import { errorCategory, isTransient } from './errorText';
 import { compareLists, nextOrder } from './listOrder';
 import { runInSession, type WriteSession } from './session';
-import { conflictId, ownerKey, type Conflict, type ConflictCenter, type Resolution } from './sync/conflicts';
+import {
+  conflictId, ownerKey, type Conflict, type ConflictCenter, type ConflictOption, type ConflictReason, type Resolution,
+} from './sync/conflicts';
 import type { SyncStore } from './sync/store';
 import { WriteBehind, type Timers, type WriteBatch } from './sync/writeBehind';
 
@@ -540,7 +542,9 @@ export class CollectionController {
     if (rec.createRefused) {
       // The list's name and its tasks' titles, to Copy before a Discard.
       const name = rec.local?.displayName?.trim();
-      out.push(make('readOnly', { options: [retry, discard], detail: { texts: [...(name ? [name] : []), ...work.texts] } }));
+      out.push(make('readOnly', {
+        options: [retry, discard], detail: { texts: [...(name ? [name] : []), ...work.texts], reason: 'createRefused' },
+      }));
     }
     if (rec.op) return out;
     const texts = work.texts.length ? { detail: { texts: work.texts } } : {};
@@ -552,9 +556,12 @@ export class CollectionController {
       }
       return out;
     }
-    if (rec.base?.readOnly && work.pending > 0) out.push(make('readOnly', { options: [discard], ...texts }));
-    else if (work.refused > 0) out.push(make('readOnly', { options: [retry, discard], ...texts }));
-    else if (work.unreadable > 0) out.push(make('readOnly', { options: [discard], ...texts }));
+    // `reason`: which of these it is, for the editor's copy.
+    const readOnly = (options: ConflictOption[], reason: ConflictReason) =>
+      make('readOnly', { options, detail: { ...(work.texts.length ? { texts: work.texts } : {}), reason } });
+    if (rec.base?.readOnly && work.pending > 0) out.push(readOnly([discard], 'becameReadOnly'));
+    else if (work.refused > 0) out.push(readOnly([retry, discard], 'refused'));
+    else if (work.unreadable > 0) out.push(readOnly([discard], 'unreadable'));
     return out;
   }
 

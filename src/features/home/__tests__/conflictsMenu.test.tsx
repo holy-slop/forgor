@@ -1,5 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
+import { disabled } from '@expo/ui/swift-ui/modifiers';
 import { HomeScreen } from '../HomeScreen';
 
 /** F1: while conflicts exist, Home's ••• menu has "Resolve Conflicts (N)", which opens the editor. */
@@ -18,9 +19,10 @@ jest.mock('@expo/ui/swift-ui', () => {
 jest.mock('../../../ui/components/States', () => ({
   ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading', StatusLine: 'Status',
 }));
+let mockBlocked = false;
 jest.mock('../useHome', () => ({
   useHome: () => ({
-    loaded: true, rows: [],
+    loaded: true, rows: [], blocked: mockBlocked,
     home: { rows: [], counts: {}, smart: [], tags: [] },
     snapshot: { listErrors: {}, keptLists: [] },
     error: '', setError: jest.fn(), calendars: [], refresh: jest.fn(),
@@ -49,5 +51,18 @@ test('Resolve Conflicts (N) shows while there are conflicts and opens the editor
   await act(async () => root.render(<HomeScreen services={{ store } as any} boards={[]} boardController={jest.fn()}
     navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} conflicts={{ count: 0, open }} />));
   expect(root.container.queryAll((i) => i.props.testID === 'home-resolve-conflicts')).toEqual([]);
+  await act(async () => root.unmount());
+});
+
+test('while Home is busy (a move, a list being saved) only Resolve Conflicts stays enabled', async () => {
+  mockBlocked = true;
+  const root = await render({ count: 1, open: jest.fn() });
+  const modifiers = (id: string) => root.container.queryAll((i) => i.props.testID === id)[0].props.modifiers ?? [];
+  expect(modifiers('home-menu')).not.toContainEqual(disabled(true));
+  expect(modifiers('home-resolve-conflicts')).not.toContainEqual(disabled(true));
+  for (const id of ['new-list', 'new-group', 'new-board', 'new-smart', 'home-edit-start']) {
+    expect(modifiers(id)).toContainEqual(disabled(true));
+  }
+  mockBlocked = false;
   await act(async () => root.unmount());
 });

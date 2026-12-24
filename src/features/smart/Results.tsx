@@ -7,7 +7,9 @@ import type { DueItem } from '../../data/dueItems';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { EmptyState } from '../../ui/components/States';
 import { formatDue } from '../../ui/dateFormat';
+import { HeldMark } from '../../ui/components/HeldMark';
 import { rowChrome, secondaryText, DEFAULT_LIST_COLOR } from '../../ui/theme';
+import { useHeldItems } from '../conflicts/useHeldItems';
 import type { HomeServices } from '../home/useHome';
 import { STILL_MOVING } from '../../data/movingLocks';
 import { TaskRow } from '../tasks/TaskRow';
@@ -92,7 +94,7 @@ export function useResultDelete(store: HomeServices['store']) {
 
 export type CardAction = (card: DueItem, done: boolean) => void;
 
-function CardRow({ card, action }: { card: DueItem; action: CardAction }) {
+function CardRow({ card, action, held }: { card: DueItem; action: CardAction; held: boolean }) {
   const overdue = useDue(card.due, !!card.done)?.overdue;
   const caption = 'Deck · ' + card.boardTitle + ' · ' + formatDue(card.due);
   return (
@@ -123,6 +125,7 @@ function CardRow({ card, action }: { card: DueItem; action: CardAction }) {
           </HStack>
         </VStack>
       </Button>
+      {held ? <HeldMark id={'card-' + card.cardId} /> : null}
     </HStack>
   );
 }
@@ -190,6 +193,8 @@ export function Results({
 }) {
   const { store } = services;
   const { groups, rows } = results;
+  // Cards and moving tasks waiting on a conflict their row can't see from here.
+  const held = useHeldItems(store.conflicts);
   const targets = new Map([...rows].map(([url, list]) => [url, indentTargets(list)]));
   return (
     <>
@@ -229,7 +234,9 @@ export function Results({
             </HStack>
             {group.items.map((item) => {
               if (item.kind === 'deck')
-                return card ? <CardRow key={item.key} card={item.card} action={card} /> : null;
+                return card ? (
+                  <CardRow key={item.key} card={item.card} action={card} held={held.card(item.card.boardId, item.card.cardId)} />
+                ) : null;
               const props = results.props(item, group);
               if (!props) return null;
               const {
@@ -256,7 +263,7 @@ export function Results({
                   canIndent={item.hasChildren !== undefined && !!targets.get(listUrl)?.has(uid)}
                   onInfo={info}
                   moving={item.moving}
-                  held={store.controllerFor(listUrl).isHeld(uid)}
+                  held={store.controllerFor(listUrl).isHeld(uid) || (!!item.moving && held.moving(uid))}
                 />
               );
             })}

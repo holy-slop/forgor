@@ -119,12 +119,13 @@ export function HomeScreen({
             <Button label="Done" testID="home-edit-done" onPress={() => setEditing(false)}
               modifiers={[accessibilityLabel('Done')]} />
           ) : (
-            <Menu label="More" systemImage="ellipsis" testID="home-menu" modifiers={[accessibilityLabel('More'), disabled(blocked)]}>
+            // Only the items that change lists wait while Home is busy: Resolve Conflicts stays open.
+            <Menu label="More" systemImage="ellipsis" testID="home-menu" modifiers={[accessibilityLabel('More')]}>
               {(['List', 'Group', 'Board'] as const).map(kind => (
                 <Button key={kind} label={'New ' + kind} testID={'new-' + kind.toLowerCase()}
-                  modifiers={[accessibilityLabel('New ' + kind)]} onPress={() => open({ kind })} />
+                  modifiers={[accessibilityLabel('New ' + kind), disabled(blocked)]} onPress={() => open({ kind })} />
               ))}
-              <Button label="New Smart List" testID="new-smart" modifiers={[accessibilityLabel('New Smart List')]}
+              <Button label="New Smart List" testID="new-smart" modifiers={[accessibilityLabel('New Smart List'), disabled(blocked)]}
                 onPress={() => setCreating(true)} />
               <Divider />
               {conflicts?.count ? (
@@ -134,7 +135,7 @@ export function HomeScreen({
                   onPress={conflicts.open} />
               ) : null}
               <Button label="Edit" testID="home-edit-start" onPress={() => setEditing(true)}
-                modifiers={[accessibilityLabel('Edit lists and boards')]} />
+                modifiers={[accessibilityLabel('Edit lists and boards'), disabled(blocked)]} />
             </Menu>
           )}
         </ToolbarItem>

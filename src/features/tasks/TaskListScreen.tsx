@@ -19,6 +19,7 @@ import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { useNoticeQueue } from '../../ui/components/useNoticeQueue';
 import { DEFAULT_LIST_COLOR } from '../../ui/theme';
+import { useHeldItems } from '../conflicts/useHeldItems';
 import type { HomeServices } from '../home/useHome';
 import { TaskDetailsSheet, type DetailsTarget } from './details/TaskDetailsSheet';
 import { ListBanners } from './list/ListBanners';
@@ -117,6 +118,8 @@ export function TaskListScreen({
     () => arrivingRows(account.tasks, url, state.showCompleted),
     [account.tasks, url, state.showCompleted],
   );
+  // A queued move waiting on a conflict (the transfer queue's) marks its arriving rows.
+  const held = useHeldItems(store.conflicts);
   const arrivals = useMemo((): TaskMap => Object.fromEntries(arriving.map((row) => [row.uid, row.task])), [arriving]);
   const { rows, targets, shown, filtering } = useListRows({
     state: staying, retiring, retiringUid, lingering, sort, draft, ready: local.ready, search,
@@ -234,6 +237,7 @@ export function TaskListScreen({
                   key={'moving ' + row.uid}
                   row={row}
                   moving
+                  held={held.moving(row.uid)}
                   isEditing={false}
                   canIndent={false}
                   actions={movingActions}

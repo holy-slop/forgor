@@ -36,11 +36,10 @@ interface FrameProps {
   contentKey?: string;
   /** Anchors that sit next to the form, not in it (alerts). */
   footer?: ReactNode;
-  /**
-   * `${testIDPrefix}-cancel` (or `-` and the lower-cased `cancelLabel`), `-done`, and the discard
-   * dialog's `-discard` and `-keep`.
-   */
+  /** `${testIDPrefix}-cancel` (unless `cancelTestID`), `-done`, and the discard dialog's `-discard` and `-keep`. */
   testIDPrefix: string;
+  /** The leading button's id when it isn't `${testIDPrefix}-cancel` (the conflict editor's Later). */
+  cancelTestID?: string;
   /** The headline; "Details" by default. */
   title?: string;
   /** The leading button's word; "Cancel" by default (the conflict editor's "Later"). */
@@ -109,8 +108,8 @@ export function SheetHeader({
  */
 export function DetailsSheetFrame({
   isPresented, onCancel, onDone, onDismiss, doneDisabled = false, cancelDisabled = false, dirty,
-  dismissDisabled = false, formDisabled = false, tint, contentKey, footer, testIDPrefix, title = 'Details', cancelLabel,
-  editing = true, children,
+  dismissDisabled = false, formDisabled = false, tint, contentKey, footer, testIDPrefix, cancelTestID, title = 'Details',
+  cancelLabel, editing = true, children,
 }: FrameProps) {
   useEditingActivity(editing && isPresented);
   return (
@@ -125,7 +124,7 @@ export function DetailsSheetFrame({
       ]}>
         <SheetHeader title={title} cancelLabel={cancelLabel} onCancel={onCancel} onDone={onDone} doneDisabled={doneDisabled}
           cancelDisabled={cancelDisabled} dirty={dirty} testIDs={{
-            cancel: `${testIDPrefix}-${cancelLabel?.toLowerCase() ?? 'cancel'}`, done: `${testIDPrefix}-done`,
+            cancel: cancelTestID ?? `${testIDPrefix}-cancel`, done: `${testIDPrefix}-done`,
             discard: `${testIDPrefix}-discard`, keep: `${testIDPrefix}-keep`,
           }} />
         <Form modifiers={[disabled(formDisabled)]}>{children}</Form>

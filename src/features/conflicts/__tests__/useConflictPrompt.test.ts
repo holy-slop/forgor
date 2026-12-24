@@ -100,3 +100,32 @@ test('conflicts there when it mounted do not open it by themselves', async () =>
   expect(prompt.count).toBe(3);
   expect(prompt.shown).toBe(false);
 });
+
+test('shown, it stays shown when the count grows during editing; the new count is the one seen', async () => {
+  const { center, activity } = await setup();
+  act(() => center.set(1));
+  expect(prompt.shown).toBe(true);
+  let leave!: () => void;
+  act(() => { leave = activity.enter(); });
+  act(() => center.set(2));
+  expect(prompt.shown).toBe(true);
+  act(() => prompt.close());
+  act(() => leave());
+  // Already seen at 2: closing doesn't bring it back.
+  expect(prompt.shown).toBe(false);
+});
+
+test('after Later, a count that grows during editing shows once editing ends', async () => {
+  const { center, activity } = await setup();
+  act(() => center.set(1));
+  act(() => prompt.close());
+  let leave!: () => void;
+  act(() => { leave = activity.enter(); });
+  act(() => center.set(2));
+  expect(prompt.shown).toBe(false);
+  act(() => center.set(3));
+  expect(prompt.shown).toBe(false);
+  act(() => leave());
+  expect(prompt.shown).toBe(true);
+  expect(prompt.count).toBe(3);
+});

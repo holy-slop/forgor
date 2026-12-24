@@ -196,16 +196,32 @@ test.each<[string, Partial<Conflict>, string[], RegExp]>([
   }, ['Recreate List', 'Discard'], /deleted in the cloud/],
   ['a refused list create', {
     owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Trip', where: 'Lists' },
-    options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }],
-  }, ['Try Again', 'Discard'], /didn’t accept changes to this list/],
+    options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }], detail: { reason: 'createRefused' },
+  }, ['Try Again', 'Discard'], /didn’t create this list/],
+  ['a list that became read-only (#30)', {
+    owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Shared', where: 'Lists' },
+    options: [{ id: 'discard', label: 'Discard' }], detail: { reason: 'becameReadOnly' },
+  }, ['Discard'], /became read-only/],
+  ['a list whose writes the server refused', {
+    owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' },
+    options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }], detail: { reason: 'refused' },
+  }, ['Try Again', 'Discard'], /didn’t accept some changes in this list/],
+  ['a list whose saved changes can’t be read', {
+    owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' },
+    options: [{ id: 'discard', label: 'Discard' }], detail: { reason: 'unreadable' },
+  }, ['Discard'], /list’s saved changes can’t be read/],
   ['a list deleted here and changed in the cloud (#29)', {
     owner: { kind: 'collections' }, kind: 'containerDeleteChanged', object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' },
     options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep List' }],
   }, ['Delete Anyway', 'Keep List'], /You deleted this list here/],
   ['a refused board create', {
     owner: { kind: 'boards' }, kind: 'readOnly', object: { type: 'board', key: '-1', title: 'Plans', where: 'Boards' },
-    options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }],
+    options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }], detail: { reason: 'createRefused' },
   }, ['Try Again', 'Discard'], /didn’t create this board/],
+  ['a board created here whose saved changes can’t be read', {
+    owner: { kind: 'boards' }, kind: 'readOnly', object: { type: 'board', key: '-1', title: 'Plans', where: 'Boards' },
+    options: [{ id: 'discard', label: 'Discard' }], detail: { reason: 'unreadable' },
+  }, ['Discard'], /board’s saved changes can’t be read/],
   ['lost edit rights on a board (#48)', {
     owner: { kind: 'board', id: 7 }, kind: 'readOnly', object: { type: 'board', key: '7', title: 'Plans', where: 'Boards' },
     options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }],
@@ -249,4 +265,26 @@ test('end to end: Keep List on a list deleted here and changed in the cloud keep
   expect(store.isBrowseable(WORK)).toBe(true);
   expect(onClose).toHaveBeenCalled();
   store.dispose?.();
+});
+
+test('the Affected list shows the items a choice touches (e.g. new children, #18)', async () => {
+  const center = fakeCenter([base('d', {
+    kind: 'deletedEdited', options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep Cloud Version' }],
+    detail: { affected: ['Buy bread', ''], keys: ['b', 'c'] },
+  })]);
+  await render(center);
+  const t = texts();
+  expect(t.indexOf('Affected')).toBeGreaterThan(-1);
+  expect(t.slice(t.indexOf('Affected') + 1, t.indexOf('Affected') + 3)).toEqual(['Buy bread', 'Untitled']);
+});
+
+test('the merged result keeps titles as typed and capitalises prose (notes, descriptions)', async () => {
+  const text = (unit: 'words' | 'lines', field: string) => ({
+    field, label: field, type: 'text' as const, unit, base: 'a', mine: 'b', cloud: 'c',
+    hunks: mergeText('a', 'b', 'c', unit).hunks,
+  });
+  await render(fakeCenter([base('t', { fields: [text('words', 'title'), text('lines', 'notes')] })]));
+  const caps = (id: string) => byId(id).modifiers.some((m: { name: string }) => m.name === 'textInputAutocapitalization');
+  expect(caps('conflict-text-t-title')).toBe(true);
+  expect(caps('conflict-text-t-notes')).toBe(false);
 });
