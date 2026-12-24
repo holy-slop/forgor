@@ -113,6 +113,12 @@ export interface ControllerSnapshot {
    * text, never the raw exception message. Cleared by `dismissError` or when the write succeeds.
    */
   error?: string;
+  /**
+   * The device store's trouble while it lasts (records unreadable, so nothing is sent; or saving
+   * fails, so writes wait): display text for the status line. `dismissError` hides it from `error`
+   * only, until the next such failure.
+   */
+  storage?: string;
   /** Writes the server refused (permanent 4xx). The edits are kept until `sync` or `revert`. */
   refused: readonly RefusedWrite[];
   /**
@@ -348,7 +354,8 @@ export class TaskListController {
   private unreadableKeptKeys: string[] = [];
   /** The list is gone for good (`retire`): nothing is read, sent or stored any more. */
   private retired = false;
-  private storageError: string | undefined;
+  /** The storage trouble was dismissed from `error` (`storage` still shows it). */
+  private storageDismissed = false;
   /** The last persist failed (it is retried). */
   private persistError: string | undefined;
   /** The device store recovered while the worker ran: resume the writes once it has finished. */
@@ -376,6 +383,7 @@ export class TaskListController {
           const message = err === undefined ? undefined : PERSIST_FAILED;
           if (message !== this.persistError) {
             this.persistError = message;
+            this.storageDismissed = false;
             this.set(this.errorState());
           }
           // Recovered: the writes that waited for their records go out now. A worker that is
@@ -519,8 +527,9 @@ export class TaskListController {
   }
 
   /** The `error` patch: a read failure wins over a write failure. */
-  private errorState(): Pick<ControllerSnapshot, 'error'> {
-    return { error: this.readError ?? this.writeError?.message ?? this.storageError ?? this.persistError };
+  private errorState(): Pick<ControllerSnapshot, 'error' | 'storage'> {
+    const storage = this.blocked ? UNREADABLE_RECORDS : this.persistError;
+    return { error: this.readError ?? this.writeError?.message ?? (this.storageDismissed ? undefined : storage), storage };
   }
 
   /**
@@ -570,7 +579,7 @@ export class TaskListController {
   dismissError() {
     this.readError = undefined;
     this.writeError = undefined;
-    this.storageError = undefined; // sending stays blocked
+    this.storageDismissed = true; // `storage` keeps saying why sending waits
     for (const uid of this.failures.keys()) this.dismissed.add(uid);
     this.set(this.errorState());
   }
@@ -874,10 +883,7 @@ export class TaskListController {
     for (const uid of uids) this.unreadable.delete(uid);
     this.unreadableKept = 0;
     this.unreadableKeptKeys = [];
-    if (!this.persistOff) {
-      this.blocked = false;
-      this.storageError = undefined;
-    }
+    if (!this.persistOff) this.blocked = false;
     this.log(`discarded ${keys.length} unreadable records`);
     this.set(this.errorState());
     this.resumeWrites();
@@ -897,6 +903,22 @@ export class TaskListController {
     this.persistOff = true;
     queue?.dispose();
     this.discardPending({ quiet: true }); // in memory only: an open screen shows nothing unsent
+  }
+
+  /**
+   * The account is gone (signed out or closed): nothing more is read, sent or stored (the retry of a
+   * failed persist stops), so a cleared store stays cleared. Unlike `retire`, the records and the
+   * view are left as they are.
+   */
+  dispose(): void {
+    this.retired = true;
+    this.persistOff = true;
+    this.queue?.dispose();
+  }
+
+  /** The list was read before (its records are all it had): it shows as loaded, even when empty. */
+  markLoaded(): void {
+    if (!this.snapshot.loadedOnce) this.set({ loadedOnce: true });
   }
 
   private markWritten(uid: string) {
@@ -940,7 +962,7 @@ export class TaskListController {
   private blockUnreadable(stopWrites: boolean) {
     if (stopWrites) this.persistOff = true;
     this.blocked = true;
-    this.storageError = UNREADABLE_RECORDS;
+    this.storageDismissed = false;
   }
 
   private async restore(records: SyncStore): Promise<void> {
@@ -1410,7 +1432,7 @@ export class TaskListController {
   }
 
   private nextDirty(deferred: Set<string>): string | undefined {
-    if (this.readOnly || this.blocked || !this.exists()) return;
+    if (this.readOnly || this.blocked || this.retired || !this.exists()) return;
     const tasks = this.snapshot.ui.tasks;
     // Creates/updates parents-first, then deletes.
     // A refused or deferred create holds back its subtasks (they would point at a missing parent).

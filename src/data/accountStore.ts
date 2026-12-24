@@ -1,17 +1,17 @@
 import { runInSession, type WriteSession } from './session';
 import { flattenVisible, parseTodo, retagTasks, type Action, type ListTask, type Task, type TaskMap } from '../model';
+import { AccountCache } from './accountCache';
 import type { TaskListInfo, TaskListsApi, TodoStore } from './caldav';
 import { CollectionController, type CollectionTasksHost, type ListWork } from './collections';
 import type { DueItem, DueItemsSource } from './dueItems';
 import { AuthError, OfflineError, toAppError } from './errors';
-import { errorCategory, errorText } from './errorText';
+import { errorCategory, errorText, OFFLINE_TEXT } from './errorText';
 import { LocalMeta, type KeyValueStore } from './local';
 import { arriving, NO_LOCKS, STILL_MOVING, withoutMoving, type MovingLocks } from './movingLocks';
-import { MemorySyncStore, type SyncStore } from './sync/store';
+import { ClosableSyncStore, MemorySyncStore, type SyncStore } from './sync/store';
 import { ConflictCenter } from './sync/conflicts';
 import type { Connectivity } from './sync/connectivity';
 import { TaskListController, type KeptTitle } from './taskListController';
-import { keptPrefix, keptSeqKey, taskPrefix } from './taskRecords';
 import { TransferRunner, type MoveResult, type TransferList } from './transfers';
 
 /**
@@ -33,7 +33,11 @@ import { TransferRunner, type MoveResult, type TransferList } from './transfers'
  *   edit of it made through the target (`dispatch`) is refused by its source.
  * - Account-level failures from any request: `AuthError` sets `signedOut` (the app password is no
  *   longer valid: sign in again), `OfflineError` sets `offline` until a later listing succeeds in a
- *   refresh without network failures.
+ *   refresh without network failures. Offline is a state, not an error: it sets no `error`,
+ *   `dueItemsError` or `listErrors` text (screens show the offline status line, `waitingCount`).
+ * - Cold start (with `records`): `hydrate()` restores the conflicts, the lists (their last
+ *   discovery), queued moves, every list's tasks and the due items before any request, so the
+ *   account shows offline as it was (accountCache.ts). `refresh` hydrates first.
  * - Everything shown or logged is safe: fixed texts, error categories and HTTP status codes, never
  *   a raw exception message (those can carry the server URL or the login name).
  * - The lists themselves go through `collections` (`CollectionController`): created, renamed,
@@ -69,7 +73,9 @@ export interface AccountSnapshot {
   signedOut: boolean;
   /** The last refresh (or a later request) could not reach the server. */
   offline: boolean;
-  /** Why the list of lists could not be loaded (display text). */
+  /** Unsent work of the account's lists (`pendingCount`): the offline status line counts it. */
+  waitingCount: number;
+  /** Why the list of lists could not be loaded (display text; never for being offline). */
   error?: string;
   /** Why the Deck due items could not be loaded (display text). */
   dueItemsError?: string;
@@ -181,6 +187,7 @@ export class AccountStore {
     loadedOnce: false,
     signedOut: false,
     offline: false,
+    waitingCount: 0,
     listErrors: {},
     pending: 0,
     keptLists: [],
@@ -194,8 +201,12 @@ export class AccountStore {
   private readonly transfers: TransferRunner;
   private readonly unsubscribeCollections: () => void;
   private shownLists: readonly TaskListInfo[] = [];
+  /** `options.records`, closed by `dispose`: nothing is stored after it. */
+  private readonly records: ClosableSyncStore | undefined;
+  private readonly cache: AccountCache;
 
   constructor(private readonly options: AccountStoreOptions) {
+    this.records = options.records && new ClosableSyncStore(options.records);
     this.conflicts = options.conflicts ?? new ConflictCenter(new MemorySyncStore());
     const { lists } = options;
     const api: TaskListsApi = {
@@ -206,7 +217,7 @@ export class AccountStore {
     };
     this.collections = new CollectionController({
       api,
-      records: options.records ?? new MemorySyncStore(),
+      records: this.records ?? new MemorySyncStore(),
       conflicts: this.conflicts,
       session: options.session,
       now: options.now,
@@ -220,7 +231,7 @@ export class AccountStore {
       todos: options.todos,
       session: options.session,
       local: options.local,
-      records: options.records,
+      records: this.records,
       conflicts: this.conflicts,
       connectivity: options.connectivity,
       log: options.log,
@@ -235,6 +246,18 @@ export class AccountStore {
         listName: (url) => this.listInfo(url)?.displayName ?? this.collections.name(url) ?? '',
         locate: (uid, except) => this.locate(uid, except),
       },
+    });
+    this.cache = new AccountCache(this.records, {
+      conflicts: this.conflicts,
+      collections: this.collections,
+      hydrateQueue: () => this.hydrateQueue(),
+      list: (url) => this.entry(url),
+      lists: () => [...this.entries],
+      restored: (dueItems, lists) => {
+        this.applyAccess(); // restored lists that are gone or read-only send nothing
+        this.set({ ...(dueItems ? { dueItems } : {}), ...(lists ? { loadedOnce: true } : {}) });
+      },
+      log: (message) => this.log(message),
     });
   }
 
@@ -265,13 +288,28 @@ export class AccountStore {
     this.set({ notice, noticeId: notice === undefined ? undefined : ++this.noticeSeq });
   }
 
-  /** Stops listening to the controllers (the store is not used afterwards). */
+  /**
+   * Stops listening to the controllers and stops their retry timers (the store is not used
+   * afterwards). Nothing is stored from here on, so a store cleared at sign-out stays empty.
+   */
   dispose() {
-    for (const e of this.entries.values()) e.unsubscribe();
+    this.records?.close();
+    for (const e of [...this.entries.values(), ...this.moving.values()]) {
+      e.unsubscribe();
+      e.controller.dispose();
+    }
     this.entries.clear();
     this.unsubscribeCollections();
     this.collections.dispose();
     this.listeners.clear();
+  }
+
+  /**
+   * Restores the account from its records once, before any request (`AccountCache`; later calls
+   * share the run, `refresh` calls it first). Never rejects.
+   */
+  hydrate(): Promise<void> {
+    return this.cache.hydrate();
   }
 
   // -- lists and controllers ---------------------------------------------------------------------
@@ -297,7 +335,7 @@ export class AccountStore {
     if (moving) return moving;
     let entry = this.entries.get(listUrl);
     if (!entry) {
-      const created = { reread: false, resume: this.options.records !== undefined } as ListEntry;
+      const created = { reread: false, resume: this.records !== undefined } as ListEntry;
       created.controller = new TaskListController(this.options.todos, listUrl, {
         session: this.options.session,
         readOnly: this.listInfo(listUrl)?.readOnly ?? false,
@@ -307,13 +345,14 @@ export class AccountStore {
           created.lastError = err;
           this.noteError(err);
         },
-        records: this.options.records,
+        records: this.records,
         conflicts: this.options.conflicts,
         listName: () => this.listInfo(listUrl)?.displayName ?? '',
         exists: () => this.collections.exists(listUrl),
       });
       created.live = this.isLive(listUrl);
       created.hydrated = created.controller.hydrate();
+      this.cache.created(created.controller, created.hydrated);
       created.unsubscribe = created.controller.subscribe(() => {
         this.review(listUrl, created);
         this.set({});
@@ -429,7 +468,7 @@ export class AccountStore {
       await entry.controller.retire();
     }
     try {
-      await this.clearRecords(url);
+      await this.cache.forget(url);
       await this.options.conflicts?.dropOwner({ kind: 'list', url });
       // Only now: a delete held on #29 and kept, or refused, keeps the icon, preferences and group.
       await new LocalMeta(this.options.local).removeList(url);
@@ -439,17 +478,6 @@ export class AccountStore {
     await transfers;
     // Home re-reads its groups (it may hold the list's membership in memory).
     this.set({ groupsRevision: this.snapshot.groupsRevision + 1 });
-  }
-
-  private async clearRecords(url: string) {
-    const records = this.options.records;
-    if (!records) return;
-    const keys: string[] = [keptSeqKey(url)];
-    for (const prefix of [taskPrefix(url), keptPrefix(url)]) {
-      const rows = await records.scan<unknown>(prefix, { onCorrupt: (key) => keys.push(key) });
-      keys.push(...rows.map((r) => r.key));
-    }
-    await records.batch([], keys);
   }
 
   /**
@@ -469,9 +497,9 @@ export class AccountStore {
       await entry.hydrated;
       const tasks = entry.controller.getSnapshot().ui.tasks; // retire() refuses edits from here on
       await entry.controller.retire();
-      const records = this.options.records;
+      const records = this.records;
       try {
-        if (records) await moveRecords(records, from, to);
+        await this.cache.move(from, to);
         await this.options.conflicts?.dropOwner({ kind: 'list', url: from });
         await new LocalMeta(this.options.local).renameList(from, to);
       } catch (err) {
@@ -673,8 +701,9 @@ export class AccountStore {
   private async load(full: boolean): Promise<void> {
     this.set({ loading: true });
     const offlineBefore = this.offlineFailures;
-    // Spec run order: the lists' own changes (create, fields, delete) go before discovery.
-    await this.collections.hydrate();
+    // Cold start first (conflicts, lists, records); then, spec run order: the lists' own changes
+    // (create, fields, delete) go before discovery.
+    await this.hydrate();
     // Queued moves lock their subtrees before the lists show them.
     await this.hydrateQueue();
     await this.collections.flush();
@@ -686,7 +715,7 @@ export class AccountStore {
 
     const listed = new Set(lists.map((info) => info.url));
     // Lists known from before (e.g. restored records) count their work once they are hydrated.
-    if (this.options.records) for (const url of this.collections.urls()) if (!listed.has(url)) this.entry(url);
+    if (this.records) for (const url of this.collections.urls()) if (!listed.has(url)) this.entry(url);
     await Promise.all([...this.entries.values()].map((e) => e.hydrated));
     for (const [url, e] of this.entries) {
       if (listed.has(url) || !this.collections.exists(url)) continue;
@@ -725,9 +754,10 @@ export class AccountStore {
       stale.map(async (info) => {
         const e = this.entry(info.url);
         try {
-          if (this.options.records) await e.hydrated;
+          if (this.records) await e.hydrated;
           // A REPORT that protected local writes may have skipped newer remote data.
           const complete = await e.controller.refresh();
+          await this.cache.read(info.url);
           e.loadedCtag = complete ? info.ctag : undefined;
           // Persisted with the list: a later delete skips its task check only at this ctag.
           this.collections.noteLoaded(info.url, e.loadedCtag);
@@ -752,7 +782,7 @@ export class AccountStore {
       return await runInSession(this.options.session, () => this.options.lists.listTaskLists());
     } catch (err) {
       this.log(`listing lists failed: ${errorCategory(err)}`);
-      this.set({ error: this.noteError(err) });
+      this.set({ error: this.shownError(err) });
       return null;
     }
   }
@@ -766,11 +796,18 @@ export class AccountStore {
       const dueItems = await runInSession(this.options.session, () => source.listDueItems());
       if (request !== this.dueRequest) return;
       this.set({ dueItems, dueItemsError: undefined });
+      await this.cache.due(dueItems);
     } catch (err) {
       if (request !== this.dueRequest) return;
       this.log(`due items failed: ${errorCategory(err)}`);
-      this.set({ dueItemsError: this.noteError(err) });
+      this.set({ dueItemsError: this.shownError(err) });
     }
+  }
+
+  /** Notes the failure (`noteError`); its display text, none for being offline (a state, not an error). */
+  private shownError(err: unknown): string | undefined {
+    const text = this.noteError(err);
+    return text === OFFLINE_TEXT ? undefined : text;
   }
 
   /** Classifies a failure into the account-level flags; returns its display text. */
@@ -787,7 +824,7 @@ export class AccountStore {
   // -- merged snapshot -------------------------------------------------------------------------
 
   /** The derived parts of the snapshot; keeps `tasks` identical while no list's tasks changed. */
-  private merged(): Pick<AccountSnapshot, 'tasks' | 'listErrors' | 'pending' | 'keptLists'> {
+  private merged(): Pick<AccountSnapshot, 'tasks' | 'listErrors' | 'pending' | 'keptLists' | 'waitingCount'> {
     const keptLists: { url: string; name: string; count: number }[] = [];
     const chunks = new Map<string, ListTask[]>();
     const arrivals = new Map<string, ListTask[]>();
@@ -807,8 +844,8 @@ export class AccountStore {
         continue;
       }
       chunks.set(url, e.order.items);
-      // Display text (the controller never keeps raw messages).
-      if (snap.error) listErrors[url] = snap.error;
+      // Display text (the controller never keeps raw messages). Offline is the status line's.
+      if (snap.error && snap.error !== OFFLINE_TEXT) listErrors[url] = snap.error;
     }
     const prev = this.snapshot?.tasks;
     const flat = [...chunks].flatMap(([url, items]) => [...items, ...(arrivals.get(url) ?? [])]);
@@ -823,6 +860,7 @@ export class AccountStore {
       listErrors: errorsSame ? prevErrors : listErrors,
       pending,
       keptLists,
+      waitingCount: pending + this.homePending + (this.transfers?.pendingCount() ?? 0),
     };
   }
 
@@ -875,26 +913,4 @@ function listView(url: string, tasks: TaskMap, locks: MovingLocks): NonNullable<
   if (locks === NO_LOCKS) return { tasks, locks, items: preorder(url, tasks), leaving: new Map() };
   const leaving = new Map([...arriving(tasks, locks)].map(([to, moving]) => [to, preorder(to, moving, true)]));
   return { tasks, locks, items: preorder(url, withoutMoving(tasks, locks)), leaving };
-}
-
-/** Moves a list's task records and kept titles to another list URL (one batch). */
-async function moveRecords(records: SyncStore, from: string, to: string) {
-  const puts: { key: string; value: unknown }[] = [];
-  const deletes: string[] = [];
-  const tasks = await records.scan<unknown>(taskPrefix(from), { onCorrupt: () => undefined });
-  for (const { key, value } of tasks) {
-    puts.push({ key: taskPrefix(to) + key.slice(taskPrefix(from).length), value });
-    deletes.push(key);
-  }
-  const kept = await records.scan<KeptTitle>(keptPrefix(from), { onCorrupt: () => undefined });
-  for (const { key, value } of kept) {
-    puts.push({ key: keptPrefix(to) + key.slice(keptPrefix(from).length), value: { ...value, listUrl: to } });
-    deletes.push(key);
-  }
-  const seq = await records.get<unknown>(keptSeqKey(from)).catch(() => undefined);
-  if (seq !== undefined) {
-    puts.push({ key: keptSeqKey(to), value: seq });
-    deletes.push(keptSeqKey(from));
-  }
-  await records.batch(puts, deletes);
 }

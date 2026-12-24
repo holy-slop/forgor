@@ -158,4 +158,23 @@ describe('WriteBehind', () => {
     expect(await queue.settle()).toBe(true);
     expect(queue.idle).toBe(true);
   });
+  it('dispose() is final: no retry, no later write, and waiters are released (C7)', async () => {
+    const { store, state, clock, queue } = setup();
+    const batch = jest.spyOn(store, 'batch').mockRejectedValueOnce(new Error('disk'));
+    state.set('a', '1');
+    queue.mark('a');
+    let done = false;
+    void queue.persisted().then(() => (done = true));
+    await settle();
+    expect(clock.due()).toEqual([1000]);
+    queue.dispose();
+    expect(clock.due()).toEqual([]);
+    queue.mark('b'); // e.g. a late answer of a request: never written
+    await settle();
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(clock.due()).toEqual([]);
+    expect(await store.get('a')).toBeUndefined();
+    expect(done).toBe(true);
+    expect(await queue.settle()).toBe(false);
+  });
 });

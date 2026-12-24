@@ -14,7 +14,8 @@ import { useWindowDimensions } from 'react-native';
 
 import type { DeckBoard, DeckBoardController } from '../../data/deck';
 import { BoardSettings } from '../deck/BoardSettings';
-import { EmptyState, ErrorBanner, LoadingState, OfflineBanner } from '../../ui/components/States';
+import { EmptyState, ErrorBanner, LoadingState, StatusLine } from '../../ui/components/States';
+import { statusLines } from '../../ui/statusLine';
 import { rowChrome } from '../../ui/theme';
 import { Heading, Row, Tiles } from './HomeRows';
 import { ConfirmDelete, HomeEditor } from './Editor';
@@ -67,6 +68,7 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
   const loadError = error || snapshot.error || snapshot.dueItemsError || Object.values(snapshot.listErrors)[0];
   // Moves made offline that can't be read rank last and never hide the empty states.
   const message = loadError || snapshot.movesError;
+  const status = statusLines({ offline: snapshot.offline, waiting: snapshot.waitingCount });
   // Queued with Home's other writes; Home reloads once its writes are done (`useHome.editTag`).
   async function editTag(from: string, to: string | null) {
     setTagSettings(undefined);
@@ -141,7 +143,7 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
                 textInputAutocapitalization('never'),
                 searchable(search, { placement: 'navigationBarDrawer', prompt: 'Search', onChange: setQuery }),
               ]}>
-                {snapshot.offline ? <OfflineBanner onRetry={retry} /> : null}
+                {status.length ? <StatusLine lines={status} /> : null}
                 {message && message !== dismissed ? (
                   <ErrorBanner message={message} onRetry={retry} onDismiss={() => { setDismissed(message); setError(''); }} />
                 ) : null}

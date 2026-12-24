@@ -19,7 +19,7 @@ jest.mock('@expo/ui/swift-ui', () => {
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
 jest.mock('../../../ui/components/States', () => ({
-  ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading', OfflineBanner: 'Offline',
+  ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading', StatusLine: 'Status',
 }));
 const mockRefresh = jest.fn(async () => {});
 const mockTasks: any[] = [];
@@ -195,12 +195,13 @@ test('delete asks, deletes everywhere, and a partial failure shows the banner', 
 test('R15: every other banner\'s Retry only refreshes; the failed tag edit is not repeated', async () => {
   const { root, get, all } = await failedDelete();
   mockRefresh.mockClear();
-  const others = root.container.queryAll(i => i.type === ('Offline' as any))
-    .concat(all('move-notice'));
-  expect(others).toHaveLength(2);
+  // Offline is a status line without buttons (C7): the move notice is the other banner.
+  expect(root.container.queryAll(i => i.type === ('Status' as any))).toHaveLength(1);
+  const others = all('move-notice');
+  expect(others).toHaveLength(1);
   for (const banner of others) await act(async () => banner.props.onRetry());
   expect(mockEdit).toHaveBeenCalledTimes(1);
-  expect(mockRefresh).toHaveBeenCalledTimes(2);
+  expect(mockRefresh).toHaveBeenCalledTimes(1);
   expect(get('tag-edit-failure')).toBeTruthy();
   expect(all('tag-retry-confirm')).toHaveLength(0);
   await act(async () => root.unmount());

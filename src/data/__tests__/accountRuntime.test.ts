@@ -7,6 +7,8 @@ import { createDemoDeckStore } from '../demo';
 import { DeckBoardController } from '../deck';
 import { LocalMeta, MemoryKeyValueStore } from '../local';
 import { conflictId } from '../sync/conflicts';
+import { ManualConnectivity } from '../sync/connectivity';
+import { MemorySyncStore } from '../sync/store';
 
 const account = { server: 'https://example.test', loginName: 'user', appPassword: 'first' };
 const renewed = { ...account, appPassword: 'second' };
@@ -496,4 +498,100 @@ it('FX6 breaker ruling: the expiry prompt never counts kept titles as changes th
     'Sign in again to continue syncing. 1 unsaved title is kept on this device for copying; it won’t sync.',
   );
   expect(expiryMessage(0, 0)).toBe('Sign in again to continue syncing.');
+});
+
+describe('the account records (C7)', () => {
+  const list = { url, displayName: 'Tasks', readOnly: false };
+  const multistatus = () =>
+    new Response('<d:multistatus xmlns:d="DAV:"/>', { status: 207, headers: { 'Content-Type': 'application/xml' } });
+
+  /** A store that can be made to fail its writes. */
+  class FlakyStore extends MemorySyncStore {
+    failing = false;
+    override async batch(puts: { key: string; value: unknown }[], deletes?: string[]) {
+      if (this.failing) throw new Error('disk full');
+      return super.batch(puts, deletes);
+    }
+    get size() {
+      return (this as unknown as { rows: Map<string, string> }).rows.size;
+    }
+  }
+
+  function signIn(records: FlakyStore, connectivity = new ManualConnectivity(true)) {
+    const local = new MemoryKeyValueStore();
+    const storage = { local, meta: new LocalMeta(local), records, connectivity };
+    let offline = false;
+    let expired = false;
+    const request = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (offline) throw new TypeError('Network request failed');
+      if (expired) return new Response(null, { status: 401 });
+      if (init?.method === 'REPORT') return multistatus();
+      return new Response('[]', { headers: { etag: '"saved"' } });
+    });
+    const runtime = new AccountRuntime(renewed, storage, jest.fn(), request);
+    jest.spyOn(runtime.lists, 'listTaskLists').mockResolvedValue([list]);
+    const controller = runtime.store.controllerFor(url);
+    return { runtime, controller, request, goOffline: () => (offline = true), expire: (on = true) => (expired = on), storage };
+  }
+
+  function add(controller: ReturnType<AccountRuntime['store']['controllerFor']>, title: string) {
+    controller.dispatch({ type: 'addAtEnd' });
+    const uid = controller.getSnapshot().ui.editingUid!;
+    controller.dispatch({ type: 'blurEdit', uid, title });
+  }
+
+  it('a same-account sign-in resumes the unsent work from the records', async () => {
+    const records = new FlakyStore();
+    const first = signIn(records);
+    await first.runtime.store.refresh();
+    first.goOffline();
+    add(first.controller, 'Offline');
+    await first.runtime.store.flush();
+    await first.controller.persisted();
+    expect(first.runtime.pendingCount()).toBe(1);
+    first.runtime.dispose(); // the app closed: nothing was discarded
+
+    const again = signIn(records);
+    again.goOffline();
+    await again.runtime.hydrate();
+    expect(again.runtime.pendingCount()).toBe(1);
+    expect(Object.values(again.runtime.store.controllerFor(url).getSnapshot().ui.tasks).map((t) => t.title)).toEqual(['Offline']);
+  });
+
+  it('Discard clears the records; a retry that was waiting writes nothing back', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+    try {
+      const records = new FlakyStore();
+      const connectivity = Object.assign(new ManualConnectivity(true), { dispose: jest.fn() });
+      const { runtime, controller } = signIn(records, connectivity);
+      await runtime.store.refresh();
+      expect(records.size).toBeGreaterThan(0);
+      records.failing = true;
+      add(controller, 'Unsaved');
+      await tick(); // its record failed: a retry is scheduled
+      await runtime.discard(async () => {});
+      expect(records.size).toBe(0);
+      expect(connectivity.dispose).toHaveBeenCalledTimes(1);
+      records.failing = false;
+      jest.advanceTimersByTime(10 * 60_000);
+      await tick();
+      expect(records.size).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a renewed sign-in of the same account keeps the records', async () => {
+    const records = new FlakyStore();
+    const { runtime, expire } = signIn(records);
+    await runtime.store.refresh();
+    const before = records.size;
+    expect(before).toBeGreaterThan(0);
+    expire();
+    await expect(runtime.deck.listBoards()).rejects.toBeInstanceOf(AuthError);
+    expire(false);
+    expect(runtime.resume({ ...renewed, appPassword: 'third' })).toBe(true);
+    expect(records.size).toBe(before);
+    runtime.dispose();
+  });
 });

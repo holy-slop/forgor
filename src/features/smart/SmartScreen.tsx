@@ -20,7 +20,8 @@ import type { SmartListDefinition } from '../../data/local';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
-import { LoadingState, ErrorBanner } from '../../ui/components/States';
+import { LoadingState, ErrorBanner, StatusLine } from '../../ui/components/States';
+import { statusLines } from '../../ui/statusLine';
 import { DEFAULT_LIST_COLOR } from '../../ui/theme';
 import type { HomeServices } from '../home/useHome';
 import { runLeading } from '../deck/board';
@@ -192,6 +193,7 @@ export function SmartScreen({
     Object.values(account.listErrors)[0] ||
     (today || scheduled ? account.dueItemsError : undefined);
 
+  const status = statusLines({ offline: account.offline, waiting: account.waitingCount });
   const showBubble = !locked && url && (today || scheduled || all);
   return (
     <Toolbar modifiers={[navigationTitle(titleInBar ? title : ''), toolbarTitleDisplayMode('inline')]}>
@@ -229,6 +231,7 @@ export function SmartScreen({
           ]}
         >
           <ListHeading title={title} color={accent} onGeometry={onHeadingGeometry} />
+          {status.length ? <StatusLine lines={status} /> : null}
           {message && message !== dismissed ? (
             <ErrorBanner message={message} onRetry={refresh} onDismiss={() => setDismissed(message)} />
           ) : null}

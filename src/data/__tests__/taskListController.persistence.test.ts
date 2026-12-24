@@ -653,3 +653,83 @@ describe('AccountStore with a SyncStore', () => {
     expect(second.getSnapshot().pending).toBe(0);
   });
 });
+
+describe('TaskListController: device storage state and dispose (C7)', () => {
+  const PERSIST = "Changes couldn't be saved on this device.";
+
+  it('a dismissed storage error stays in `storage` while sending waits: unreadable records', async () => {
+    const { todos, records } = stores(t('m'), t('n'));
+    const first = controller(todos, records);
+    await first.refresh();
+    await first.persisted();
+    rows(records).set(taskKey(LIST_URL, 'n'), '{nope');
+    const c = controller(todos, records);
+    await c.hydrate();
+    expect(c.getSnapshot()).toMatchObject({ error: UNREADABLE, storage: UNREADABLE });
+    c.dismissError();
+    expect(c.getSnapshot().error).toBeUndefined();
+    expect(c.getSnapshot().storage).toBe(UNREADABLE); // sending stays blocked: the status line says why
+    await c.discardUnreadable();
+    expect(c.getSnapshot().storage).toBeUndefined();
+  });
+
+  it('a failing device store is dismissed like the other storage error and shows again after recovery', async () => {
+    const { todos, records } = stores(t('m'));
+    const clock = manualTimers();
+    const c = controller(todos, records, false, clock.timers);
+    await c.refresh();
+    await c.persisted();
+    const batch = jest.spyOn(records, 'batch').mockRejectedValue(new Error('disk'));
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    await c.flush();
+    expect(c.getSnapshot()).toMatchObject({ error: PERSIST, storage: PERSIST });
+    c.dismissError();
+    expect(c.getSnapshot().error).toBeUndefined();
+    expect(c.getSnapshot().storage).toBe(PERSIST);
+    clock.fire(); // still failing: stays dismissed
+    await settle(50);
+    expect(c.getSnapshot().error).toBeUndefined();
+    batch.mockRestore();
+    clock.fire();
+    await settle(200);
+    expect(c.getSnapshot().storage).toBeUndefined();
+    jest.spyOn(records, 'batch').mockRejectedValue(new Error('disk'));
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Oat milk' });
+    await c.flush();
+    expect(c.getSnapshot()).toMatchObject({ error: PERSIST, storage: PERSIST }); // a new failure shows
+  });
+
+  it('after dispose nothing is stored: the waiting retry stops and later changes are not written', async () => {
+    const { todos, records } = stores(t('m'));
+    const clock = manualTimers();
+    const c = controller(todos, records, false, clock.timers);
+    await c.refresh();
+    await c.persisted();
+    const batch = jest.spyOn(records, 'batch').mockRejectedValue(new Error('disk'));
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    await c.flush();
+    expect(clock.due()).toEqual([1000]);
+    const attempts = batch.mock.calls.length;
+    c.dispose();
+    expect(clock.due()).toEqual([]);
+    batch.mockRestore(); // the store works again: still nothing is written, nor sent
+    const write = jest.spyOn(records, 'batch');
+    todos.calls.length = 0;
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Oat milk' });
+    await c.flush();
+    await settle(50);
+    expect(attempts).toBeGreaterThan(0);
+    expect(write).not.toHaveBeenCalled();
+    expect(todos.calls).toEqual([]);
+    expect((await records.get<TaskRecord>(taskKey(LIST_URL, 'm')))?.dirty).toBe(false);
+  });
+
+  it('markLoaded: a list read before shows as loaded (empty) after a restart', async () => {
+    const { todos, records } = stores();
+    const c = controller(todos, records);
+    await c.hydrate();
+    expect(c.getSnapshot().loadedOnce).toBe(false);
+    c.markLoaded();
+    expect(c.getSnapshot()).toMatchObject({ loadedOnce: true, ui: { tasks: {} } });
+  });
+});

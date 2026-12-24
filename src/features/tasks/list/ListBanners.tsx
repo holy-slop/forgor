@@ -1,7 +1,9 @@
 import { Button, HStack, Spacer, Text } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle } from '@expo/ui/swift-ui/modifiers';
+import { OFFLINE_TEXT } from '../../../data/errorText';
 import type { TaskListController } from '../../../data/taskListController';
-import { ErrorBanner } from '../../../ui/components/States';
+import { ErrorBanner, StatusLine } from '../../../ui/components/States';
+import { statusLines } from '../../../ui/statusLine';
 import { rowChrome } from '../../../ui/theme';
 import type { MoveBatch } from '../listLogic';
 import type { Panel } from '../ListPanel';
@@ -10,12 +12,14 @@ import { KeptRows } from './KeptRows';
 type Snapshot = ReturnType<TaskListController['getSnapshot']>;
 
 /**
- * What sits above the rows: the sync error, refused reminders, titles that could not be kept,
- * and the pending move. Rendered as a fragment: these are List children.
+ * What sits above the rows: the status line (offline with the list's waiting changes, or the device
+ * store's trouble), the sync error, refused reminders, titles that could not be kept, and the
+ * pending move. Rendered as a fragment: these are List children.
  */
 export function ListBanners({
   controller,
   snap,
+  offline,
   accent,
   batch,
   sync,
@@ -24,16 +28,22 @@ export function ListBanners({
 }: {
   controller: TaskListController;
   snap: Snapshot;
+  /** The account is offline: a failure to reach the server is the status line, not a banner. */
+  offline: boolean;
   accent: string;
   batch?: MoveBatch;
   sync: () => void;
   openPanel: (panel: Panel) => void;
   dismissBatch: () => void;
 }) {
+  const error = offline && snap.error === OFFLINE_TEXT ? undefined : snap.error;
+  // The storage trouble stays said once its banner is dismissed (sending waits for it).
+  const lines = statusLines({ offline, waiting: snap.pending, storage: snap.storage !== error ? snap.storage : undefined });
   return (
     <>
-      {snap.error ? (
-        <ErrorBanner testID="sync-error" message={snap.error} color={accent} onRetry={sync}
+      {lines.length ? <StatusLine lines={lines} /> : null}
+      {error ? (
+        <ErrorBanner testID="sync-error" message={error} color={accent} onRetry={sync}
           onDismiss={() => controller.dismissError()} />
       ) : null}
       {snap.refused.map((r) => (

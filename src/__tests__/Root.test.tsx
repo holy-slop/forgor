@@ -14,6 +14,8 @@ jest.mock('../platform/accountStorage', () => ({
   loadStoredAccount: jest.fn(), storeAccount: jest.fn(), forgetAccount: jest.fn(),
 }));
 jest.mock('../platform/localMeta', () => ({ createAccountStorage: jest.fn() }));
+jest.mock('../platform/syncStore', () => ({ openAccountRecords: jest.fn() }));
+jest.mock('../platform/connectivity', () => ({ networkConnectivity: jest.fn() }));
 jest.mock('../features/auth/LoginScreen', () => ({ LoginScreen: 'Login' }));
 jest.mock('../features/auth/ExpiredSession', () => ({ ExpiredSession: 'Expired' }));
 jest.mock('../features/home/HomeScreen', () => ({ HomeScreen: 'Home' }));

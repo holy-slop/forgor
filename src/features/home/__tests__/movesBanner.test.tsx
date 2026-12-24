@@ -19,9 +19,12 @@ jest.mock('@expo/ui/swift-ui', () => {
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
 jest.mock('../../../ui/components/States', () => ({
-  ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading', OfflineBanner: 'Offline',
+  ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading', StatusLine: 'Status',
 }));
-const mockSnapshot: { listErrors: Record<string, string>; keptLists: never[]; movesError?: string; dueItemsError?: string } = {
+const mockSnapshot: {
+  listErrors: Record<string, string>; keptLists: never[]; movesError?: string; dueItemsError?: string;
+  offline?: boolean; waitingCount?: number;
+} = {
   listErrors: {},
   keptLists: [],
 };
@@ -55,6 +58,18 @@ async function mount() {
 afterEach(() => {
   delete mockSnapshot.movesError;
   delete mockSnapshot.dueItemsError;
+  delete mockSnapshot.offline;
+  delete mockSnapshot.waitingCount;
+});
+
+test('C7: offline is the quiet status line with the changes waiting, not a banner', async () => {
+  mockSnapshot.offline = true;
+  mockSnapshot.waitingCount = 2;
+  const { root, banners } = await mount();
+  const status = () => root.container.queryAll((i) => (i.type as unknown) === 'Status').map((i) => i.props.lines);
+  expect(status()).toEqual([['Offline · 2 changes waiting']]);
+  expect(banners()).toEqual([]);
+  await act(async () => root.unmount());
 });
 
 test('the moves error shows in the banner without hiding the empty states', async () => {

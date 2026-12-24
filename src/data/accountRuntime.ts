@@ -5,6 +5,9 @@ import { createDeckClient, DeckDueItemsSource, type DeckBoardController } from '
 import { AuthError } from './errors';
 import type { KeyValueStore, LocalMeta } from './local';
 import { sessionAction, WriteSession } from './session';
+import { ConflictCenter } from './sync/conflicts';
+import type { Connectivity } from './sync/connectivity';
+import { ClosableSyncStore, type SyncStore } from './sync/store';
 
 /**
  * `pending` is all unsaved work; `kept` the part of it that is kept titles (FX6), which never
@@ -21,7 +24,24 @@ export function expiryMessage(pending: number, kept = 0) {
     : `${sync} ${kept} unsaved titles are kept on this device for copying; they won’t sync.`;
 }
 
-/** One mounted account. Only storage outlives sign-out. */
+/** What a mounted account keeps on the device, and how it sees the network. */
+export interface AccountStorage {
+  local: KeyValueStore;
+  meta: LocalMeta;
+  /**
+   * The account's sync records (on the device: SQLite, `openSyncStore`): unsent work, conflicts and
+   * the cache for an offline start. Absent: nothing outlives the runtime.
+   */
+  records?: SyncStore;
+  /** The runtime owns it: disposed with the runtime. */
+  connectivity?: Connectivity & { dispose?(): void };
+}
+
+/**
+ * One mounted account. Only storage outlives sign-out; Discard (`discard`) clears the account's
+ * records, a same-account sign-in (`resume`, or a new runtime over the same records) keeps them.
+ * Call `hydrate()` once at start: the account shows from its records before any request.
+ */
 export class AccountRuntime {
   readonly controllers = new Map<number, DeckBoardController>();
   readonly store: AccountStore;
@@ -29,10 +49,12 @@ export class AccountRuntime {
   readonly deck;
   readonly meta: LocalMeta;
   private readonly session: WriteSession;
+  /** The account's records as this runtime writes them: closed by `dispose`. */
+  private readonly records: ClosableSyncStore | undefined;
 
   constructor(
     private credentials: NextcloudAccount,
-    storage: { local: KeyValueStore; meta: LocalMeta },
+    private readonly storage: AccountStorage,
     expire: () => void,
     private readonly send: typeof fetch = globalThis.fetch,
   ) {
@@ -42,7 +64,23 @@ export class AccountRuntime {
     this.lists = lists;
     this.meta = storage.meta;
     this.deck = createDeckClient(account);
-    this.store = new AccountStore({ session: this.session, local: storage.local, todos, lists, dueItems: new DeckDueItemsSource(this.deck) });
+    const records = storage.records && new ClosableSyncStore(storage.records);
+    this.records = records;
+    this.store = new AccountStore({
+      session: this.session,
+      local: storage.local,
+      todos,
+      lists,
+      dueItems: new DeckDueItemsSource(this.deck),
+      records,
+      conflicts: records && new ConflictCenter(records),
+      connectivity: storage.connectivity,
+    });
+  }
+
+  /** Restores the account from its records (`AccountStore.hydrate`). Never rejects. */
+  hydrate(): Promise<void> {
+    return this.store.hydrate();
   }
 
   pendingCount() {
@@ -80,18 +118,23 @@ export class AccountRuntime {
     return true;
   }
 
+  /** Sign-out with Discard: stops everything, runs `cleanup`, then clears the account's records. */
   async discard(cleanup: () => Promise<void>) {
     this.session.stop();
     try {
       await cleanup();
     } finally {
       this.dispose();
+      // Nothing writes any more (`dispose`): the cleared store stays empty.
+      await this.storage.records?.clear().catch(() => undefined);
     }
   }
 
   dispose() {
     this.session.stop();
+    this.records?.close();
     this.store.dispose();
     this.controllers.clear();
+    this.storage.connectivity?.dispose?.();
   }
 }

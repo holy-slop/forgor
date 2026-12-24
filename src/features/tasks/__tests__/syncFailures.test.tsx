@@ -3,6 +3,7 @@ import { createRoot } from 'test-renderer';
 import { HttpError } from '../../../data/errors';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { MemoryTodoStore } from '../../../data/memoryStore';
+import { MemorySyncStore } from '../../../data/sync/store';
 import { TaskListController } from '../../../data/taskListController';
 import { createTodoIcs, type Task } from '../../../model';
 import { TaskListScreen } from '../TaskListScreen';
@@ -37,7 +38,7 @@ jest.mock('../../../ui/components/ListHeading', () => ({
   useTitleInBar: () => ({}),
 }));
 jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Alert' }));
-jest.mock('../../../ui/components/States', () => ({ ErrorBanner: 'Banner' }));
+jest.mock('../../../ui/components/States', () => ({ ErrorBanner: 'Banner', StatusLine: 'Status' }));
 jest.mock('../../../ui/components/AddBubble', () => ({
   ...jest.requireActual('../../../ui/components/AddBubble'),
   AddBubble: 'Add',
@@ -47,13 +48,13 @@ jest.mock('../details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Details' })
 const url = 'memory://test/a/';
 const t = (uid: string): Task => ({ uid, title: uid, completed: false, tags: [], sortOrder: 1 });
 
-async function setup() {
+async function setup(records?: MemorySyncStore) {
   const todos = instrument(new MemoryTodoStore(url));
   todos.seed('m', createTodoIcs(t('m'), new Date()));
   todos.seed('n', createTodoIcs(t('n'), new Date()));
-  const controller = new TaskListController(todos, url);
+  const controller = new TaskListController(todos, url, { records });
   // The open list is browseable (FX6: a list missing from the inventory is unavailable).
-  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], tasks: [], moving: false };
+  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], tasks: [], moving: false, offline: false };
   const services: any = {
     meta: new LocalMeta(new MemoryKeyValueStore()),
     store: {
@@ -68,7 +69,10 @@ async function setup() {
   });
   const get = (id: string): any =>
     root.container.queryAll((i) => i.type === id || i.props.testID === id)[0]?.props;
-  return { todos, controller, root, get };
+  const rerender = () => act(async () => {
+    root.render(<TaskListScreen title="Test" controller={controller} services={services} />);
+  });
+  return { todos, controller, root, get, account, rerender };
 }
 
 test('a failing write is a dismissible banner, and a conflict notice is still presented', async () => {
@@ -176,4 +180,33 @@ test('a stale acknowledgment clears nothing', async () => {
   await act(async () => get('Alert').onDismiss('local:999'));
   expect(get('Alert').message).toMatch(/changed on the server/);
   await act(async () => root.unmount());
+});
+
+test('C7: offline, a failed write is the status line with the list\'s waiting changes, not a banner', async () => {
+  const { todos, controller, get, account, rerender } = await setup();
+  todos.failWhen = (call) => call === 'PUT m.ics' && new TypeError('Network request failed');
+  await act(async () => {
+    controller.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    await controller.flush();
+  });
+  account.offline = true; // the account store notes the offline failure
+  await rerender();
+  expect(get('sync-error')).toBeUndefined();
+  expect(get('Status')).toMatchObject({ lines: ['Offline · 1 change waiting'] });
+});
+
+test('C7: a dismissed storage error still says why sending waits', async () => {
+  const records = new MemorySyncStore();
+  jest.spyOn(records, 'batch').mockRejectedValue(new Error('disk'));
+  const { controller, get } = await setup(records);
+  await act(async () => {
+    controller.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    await controller.flush();
+  });
+  const text = "Changes couldn't be saved on this device.";
+  expect(get('sync-error').message).toBe(text);
+  await act(async () => get('sync-error').onDismiss());
+  expect(get('sync-error')).toBeUndefined();
+  expect(get('Status')).toMatchObject({ lines: [text] });
+  controller.dispose();
 });

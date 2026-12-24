@@ -3,7 +3,7 @@ import type { AccountStore } from '../../data/accountStore';
 import type { TaskListInfo } from '../../data/caldav';
 import type { DeckApi, DeckBoard } from '../../data/deck';
 import { runInSession } from '../../data/session';
-import { errorText } from '../../data/errorText';
+import { errorCategory, errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
 import { applyChange, applyMove, buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
 import { sameColor } from '../../model/color';
@@ -95,7 +95,8 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     if (results[0].status === 'rejected' || results[2].status === 'rejected') setReady(false);
     const failure = results.find(r => r.status === 'rejected');
     setNow(new Date());
-    if (failure) setError(errorText(failure.reason));
+    // Offline is the status line's (a state, not an error).
+    if (failure && errorCategory(failure.reason) !== 'offline') setError(errorText(failure.reason));
   }, [store, deck, meta, setBoards]);
 
   // `full`: the reload afterwards reads every list. Only a plain refresh may join a full refresh

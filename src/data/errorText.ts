@@ -24,11 +24,14 @@ export function isTransient(err: unknown): boolean {
     e.status === 408 || e.status === 429;
 }
 
+/** What `errorText` says for an offline failure (screens show the offline status line instead). */
+export const OFFLINE_TEXT = 'Could not reach the server.';
+
 /** A short, safe sentence for the user. */
 export function errorText(err: unknown): string {
   const e = toAppError(err);
   if (e instanceof AuthError) return 'Sign in again.';
-  if (e instanceof OfflineError) return 'Could not reach the server.';
+  if (e instanceof OfflineError) return OFFLINE_TEXT;
   if (e instanceof ConflictError) return 'The task was changed on the server.';
   if (e instanceof HttpError) return `The server refused the request (HTTP ${e.status}).`;
   if (e.name === 'AbortError') return 'The request was cancelled.';

@@ -49,6 +49,8 @@ export class WriteBehind {
   private delay: number;
   private cancelRetry: (() => void) | null = null;
   private failed = false;
+  /** `dispose()` was called: nothing more is written. */
+  private closed = false;
   private readonly timers: Timers;
   private readonly minDelay: number;
   private readonly maxDelay: number;
@@ -65,6 +67,7 @@ export class WriteBehind {
 
   /** The token's state changed: it is written with the next batch. */
   mark(token: string): void {
+    if (this.closed) return;
     this.marked.add(token);
     this.schedule();
   }
@@ -81,7 +84,7 @@ export class WriteBehind {
 
   /** Resolves when every token marked so far is stored; waits through failures and retries. */
   persisted(): Promise<void> {
-    if (this.idle) return Promise.resolve();
+    if (this.idle || this.closed) return Promise.resolve();
     return new Promise((resolve) => this.waiters.push(resolve));
   }
 
@@ -92,13 +95,25 @@ export class WriteBehind {
    * request until its state is stored without hanging while the store keeps failing.
    */
   settle(): Promise<boolean> {
+    if (this.closed) return Promise.resolve(false);
     if (this.idle) return Promise.resolve(true);
     if (this.busy === 0) return Promise.resolve(false); // failed tokens wait for the retry
     return new Promise((resolve) => this.attempts.push(resolve));
   }
 
-  /** Stops a pending retry (the owner is gone). Marked tokens stay unwritten. */
+  /**
+   * The owner is gone: the pending retry stops and nothing more is written (a batch already being
+   * stored finishes). Marked tokens stay unwritten; `persisted()` waiters are released and `settle()`
+   * answers false.
+   */
   dispose(): void {
+    this.closed = true;
+    this.stopRetry();
+    this.marked.clear();
+    if (this.busy === 0) for (const resolve of this.waiters.splice(0)) resolve();
+  }
+
+  private stopRetry() {
     this.cancelRetry?.();
     this.cancelRetry = null;
   }
@@ -116,17 +131,19 @@ export class WriteBehind {
     this.marked.clear();
     let stored = false;
     try {
+      if (this.closed) return;
       const batch = this.options.build(tokens);
       if (batch.puts.length || batch.deletes.length) await this.store.batch(batch.puts, batch.deletes);
       batch.written?.();
       stored = true;
       this.delay = this.minDelay;
-      this.dispose();
+      this.stopRetry();
       if (this.failed) {
         this.failed = false;
-        this.options.onFailure?.(undefined);
+        if (!this.closed) this.options.onFailure?.(undefined);
       }
     } catch (error) {
+      if (this.closed) return;
       for (const token of tokens) this.marked.add(token);
       this.failed = true;
       this.retryLater();

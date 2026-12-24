@@ -25,7 +25,7 @@ jest.mock('../TaskListToolbar', () => ({ TaskListToolbar: 'Bar' }));
 jest.mock('../TaskRow', () => ({ TaskRow: 'Row' }));
 jest.mock('../../../ui/components/ListHeading', () => ({ ListHeading: 'Heading', useTitleInBar: () => ({}) }));
 jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Alert' }));
-jest.mock('../../../ui/components/States', () => ({ ErrorBanner: 'Banner', EmptyState: 'Empty' }));
+jest.mock('../../../ui/components/States', () => ({ ErrorBanner: 'Banner', EmptyState: 'Empty', StatusLine: 'Status' }));
 jest.mock('../../../ui/components/AddBubble', () => ({
   ...jest.requireActual('../../../ui/components/AddBubble'),
   AddBubble: 'Add',

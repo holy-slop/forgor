@@ -14,7 +14,9 @@ import { createDemoStore, DEMO_LISTS, MemoryListCollections, createDemoDeckStore
 import { LocalMeta, MemoryKeyValueStore } from './data/local';
 import { revokeAppPassword } from './data/loginFlow';
 import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
+import { networkConnectivity } from './platform/connectivity';
 import { createAccountStorage } from './platform/localMeta';
+import { openAccountRecords } from './platform/syncStore';
 import { CardDetailsSheet } from './features/deck/CardDetailsSheet';
 import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeServices } from './features/home/HomeScreen';
@@ -25,7 +27,7 @@ import { TagColorContext } from './ui/TagColorContext';
 import { NoticeAlert } from './ui/components/NoticeAlert';
 import { LoadingState } from './ui/components/States';
 
-type AccountStorage = ReturnType<typeof createAccountStorage>;
+type AccountStorage = ReturnType<typeof createAccountStorage> & { records: ReturnType<typeof openAccountRecords> };
 
 type Session = { kind: 'nextcloud'; generation: number; account: NextcloudAccount; runtime: AccountRuntime; expired: boolean }
   | { kind: 'demo' };
@@ -41,13 +43,16 @@ export function Root() {
   const startSession = useCallback((account: NextcloudAccount) => {
     active.current?.dispose();
     const key = JSON.stringify([account.server, account.loginName]);
-    const storage = accounts.get(key) ?? createAccountStorage(account);
+    const storage = accounts.get(key) ?? { ...createAccountStorage(account), records: openAccountRecords(account) };
     accounts.set(key, storage);
-    const runtime = new AccountRuntime(account, storage, () => {
+    // The runtime owns its connectivity (disposed with it).
+    const runtime = new AccountRuntime(account, { ...storage, connectivity: networkConnectivity() }, () => {
       setSession(current => current?.kind === 'nextcloud' && current.runtime === runtime
         ? { ...current, expired: true } : current);
     });
     active.current = runtime;
+    // The account shows from its records before any request (offline too).
+    void runtime.hydrate();
     setSession({ kind: 'nextcloud', runtime, generation: ++generation.current, account, expired: false });
   }, [accounts]);
 

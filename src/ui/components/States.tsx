@@ -1,8 +1,8 @@
 import { Button, ContentUnavailableView, HStack, ProgressView, Text } from '@expo/ui/swift-ui';
-import { accessibilityLabel, buttonStyle, tint } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, buttonStyle, font, foregroundStyle, tint } from '@expo/ui/swift-ui/modifiers';
 import type { ComponentProps } from 'react';
 
-import { DEFAULT_LIST_COLOR, rowChrome } from '../theme';
+import { DEFAULT_LIST_COLOR, rowChrome, SECONDARY } from '../theme';
 
 type Accent = { color?: string };
 
@@ -33,7 +33,7 @@ export type BannerAction = { label: string; onPress: () => void; accessibilityLa
 
 function Banner({ message, kind, testID = kind, onRetry, onDismiss, action, color = DEFAULT_LIST_COLOR }: RetryProps & {
   message: string;
-  kind: 'error' | 'offline';
+  kind: 'error';
   onDismiss?: () => void;
   action?: BannerAction;
 }) {
@@ -41,7 +41,7 @@ function Banner({ message, kind, testID = kind, onRetry, onDismiss, action, colo
     <HStack spacing={12} modifiers={[...rowChrome(10), tint(color), buttonStyle('borderless')]}>
       <Text>{message}</Text>
       <Button label="Retry" testID={testID + '-retry'} onPress={onRetry}
-        modifiers={[buttonStyle('borderless'), accessibilityLabel(kind === 'offline' ? 'Retry connection' : 'Retry failed action')]} />
+        modifiers={[buttonStyle('borderless'), accessibilityLabel('Retry failed action')]} />
       {action && (
         <Button label={action.label} testID={testID + '-action'} onPress={action.onPress}
           modifiers={[buttonStyle('borderless'), accessibilityLabel(action.accessibilityLabel)]} />
@@ -59,8 +59,20 @@ export function ErrorBanner(props: RetryProps & { message: string; onDismiss?: (
   return <Banner kind="error" {...props} />;
 }
 
-export function OfflineBanner(props: RetryProps) {
-  return <Banner kind="offline" message="You're offline. Changes will be sent when you're back online." {...props} />;
+/**
+ * The quiet status line (`statusLines`): one secondary footnote row per line, no buttons (pull to
+ * refresh tries again). Render it only when there are lines.
+ */
+export function StatusLine({ lines }: { lines: readonly string[] }) {
+  return (
+    <>
+      {lines.map((line) => (
+        <Text key={line} modifiers={[...rowChrome(6), font({ textStyle: 'footnote' }), foregroundStyle(SECONDARY)]}>
+          {line}
+        </Text>
+      ))}
+    </>
+  );
 }
 
 export function LoadingState({ color = DEFAULT_LIST_COLOR }: Accent) {

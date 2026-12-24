@@ -1,13 +1,16 @@
-import { createTodoIcs, parseTodo, todayList, type SmartListFilter } from '../../model';
+import { createTodoIcs, homeCounts, parseTodo, todayList, type SmartListFilter } from '../../model';
 import { AccountStore } from '../accountStore';
+import { CollectionController } from '../collections';
 import type { DueItem } from '../dueItems';
 import { AuthError, HttpError } from '../errors';
 import type { SmartListDefinition } from '../local';
-import { conflictId, type Conflict } from '../sync/conflicts';
+import { ConflictCenter, conflictId, type Conflict } from '../sync/conflicts';
+import { MemorySyncStore } from '../sync/store';
 import { MemoryTodoStore } from '../memoryStore';
-import type { TaskListController } from '../taskListController';
+import { TaskListController } from '../taskListController';
+import { TransferRunner } from '../transfers';
 import { changedNames } from '../../model/__tests__/icsDiff';
-import { todoIcs } from './helpers/caldav';
+import { listEntry, todoIcs } from './helpers/caldav';
 import { A, B, gate, HOME, MARKER, NOW, OFFLINE, RO, SEEDED, serverTree, setup, task, tick, titlesOf } from './helpers/account';
 
 const COLLECTIONS = { kind: 'collections' } as const;
@@ -287,11 +290,9 @@ describe('AccountStore: account-level errors', () => {
     const offline = setup();
     offline.failLists(OFFLINE());
     await offline.store.refresh();
-    expect(offline.store.getSnapshot()).toMatchObject({
-      offline: true,
-      signedOut: false,
-      error: 'Could not reach the server.',
-    });
+    // Offline is a status (the quiet status line), not an error banner.
+    expect(offline.store.getSnapshot()).toMatchObject({ offline: true, signedOut: false });
+    expect(offline.store.getSnapshot().error).toBeUndefined();
     offline.failLists(undefined);
     await offline.store.refresh();
     expect(offline.store.getSnapshot()).toMatchObject({ offline: false });
@@ -316,7 +317,8 @@ describe('AccountStore: account-level errors', () => {
     await tick();
     deck.open();
     await refreshing;
-    expect(store.getSnapshot()).toMatchObject({ offline: true, dueItemsError: 'Could not reach the server.' });
+    expect(store.getSnapshot()).toMatchObject({ offline: true });
+    expect(store.getSnapshot().dueItemsError).toBeUndefined();
   });
 
   it('a failed write is classified too (offline flag, signed out on 401)', async () => {
@@ -496,7 +498,7 @@ describe('AccountStore: the browseable inventory (FX6, W8g I1/I2)', () => {
   it('a removed list with pending work feeds only its containerGone conflict, not tasks or list errors', async () => {
     const { todos, store, setLists } = setup();
     await store.refresh();
-    todos.failWhen = (call) => call === 'PUT mail.ics' && OFFLINE();
+    todos.failWhen = (call) => call === 'PUT mail.ics' && new HttpError('Server error', 500);
     store.dispatch(B, { type: 'rename', uid: 'mail', title: 'Post' });
     await store.flush();
     expect(store.getSnapshot().listErrors[B]).toBeDefined();
@@ -588,7 +590,7 @@ describe('AccountStore: the browseable inventory (FX6, W8g I1/I2)', () => {
     store.dispatch(B, { type: 'rename', uid: 'mail', title: 'Post' });
     store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Oat milk' });
     await store.flush();
-    failLists(OFFLINE()); // a later discovery error must not mask them
+    failLists(new HttpError('Server error', 500)); // a later discovery error must not mask them
     await store.refresh();
     expect(store.getSnapshot().error).toBeDefined();
     expect(await listConflict(store, A, 'readOnly')).toMatchObject({
@@ -910,5 +912,158 @@ describe('AccountStore: renaming and deleting a tag everywhere (spec 7)', () => 
     await store.refresh();
     const result = await store.editTag('travel', 'Holiday');
     expect(result).toEqual({ changed: 2, skippedReadOnly: 0, failedLists: [] });
+  });
+});
+
+describe('AccountStore: offline cold start (C7)', () => {
+  const DUE: DueItem[] = [
+    { kind: 'deckCard', boardId: 1, boardTitle: 'Board', cardId: 7, stackId: 2, title: 'Card', due: '2026-12-15', done: null },
+  ];
+  const EMPTY = `${HOME}empty/`;
+  const NEVER = `${HOME}never/`;
+  const ALL = ['A:Plan trip', 'A:Book hotel', 'A:Compare prices', 'A:Pack bags', 'A:Milk', 'B:Report', 'B:Mail', 'R:Shared'];
+
+  /**
+   * A first session that read everything online (plus an empty list, and a list whose read
+   * failed), then a new store over the same records while the network is gone.
+   */
+  async function restarted({ prepare }: { prepare?: (first: ReturnType<typeof setup>) => Promise<void> } = {}) {
+    const records = new MemorySyncStore();
+    let deckOffline = false;
+    const dueItems = {
+      listDueItems: jest.fn(async () => {
+        if (deckOffline) throw OFFLINE();
+        return DUE;
+      }),
+    };
+    const first = setup({ dueItems, options: { records, conflicts: new ConflictCenter(records, () => NOW) } });
+    first.todos.addList(EMPTY);
+    first.todos.addList(NEVER);
+    first.setLists([
+      listEntry(B, 'Work', { order: 2 }),
+      listEntry(A, 'Home', { order: 1 }),
+      listEntry(RO, 'Shared', { readOnly: true, order: 3 }),
+      listEntry(EMPTY, 'Empty', { order: 4 }),
+      listEntry(NEVER, 'Never', { order: 5 }),
+    ]);
+    const read = first.todos.listTodos.bind(first.todos);
+    jest.spyOn(first.todos, 'listTodos').mockImplementation(async (url) => {
+      if (url === NEVER) throw new HttpError('Loading the list failed (HTTP 500)', 500);
+      return read(url);
+    });
+    await first.store.refresh();
+    await prepare?.(first);
+    for (const url of [A, B, RO, EMPTY]) await first.store.controllerFor(url).persisted();
+    const online = first.store.getSnapshot();
+    first.store.dispose();
+
+    first.failLists(OFFLINE());
+    first.todos.failWhen = () => OFFLINE();
+    deckOffline = true;
+    const conflicts = new ConflictCenter(records, () => NOW);
+    const store = new AccountStore({
+      local: first.local, todos: first.todos, lists: first.lists, dueItems, now: () => NOW, records, conflicts,
+    });
+    return { ...first, online, records, conflicts, store };
+  }
+
+  it('shows the cached lists, tasks and due items (and Home counts) with no error text', async () => {
+    const { store, online, lists } = await restarted();
+    const calls = lists.calls;
+    await store.hydrate();
+    expect(lists.calls).toBe(calls); // from the device only
+    let snap = store.getSnapshot();
+    expect(snap.lists.map((l) => l.displayName)).toEqual(['Home', 'Work', 'Shared', 'Empty', 'Never']);
+    expect(titlesOf(store)).toEqual(ALL);
+    expect(snap.dueItems).toEqual(DUE);
+    expect(snap.loadedOnce).toBe(true);
+    expect(homeCounts(snap.tasks, snap.dueItems, { now: NOW })).toEqual(homeCounts(online.tasks, online.dueItems, { now: NOW }));
+
+    await store.refresh();
+    snap = store.getSnapshot();
+    expect(snap).toMatchObject({ offline: true, signedOut: false, loading: false, loadedOnce: true, listErrors: {}, waitingCount: 0 });
+    expect(snap.error).toBeUndefined();
+    expect(snap.dueItemsError).toBeUndefined();
+    expect(titlesOf(store)).toEqual(ALL);
+    expect(snap.dueItems).toEqual(DUE);
+  });
+
+  it('an empty list that was read shows as loaded; a list never read does not', async () => {
+    const { store } = await restarted();
+    await store.hydrate();
+    expect(store.controllerFor(EMPTY).getSnapshot()).toMatchObject({ loadedOnce: true, ui: { tasks: {} } });
+    expect(store.controllerFor(NEVER).getSnapshot().loadedOnce).toBe(false);
+  });
+
+  it('counts the changes waiting while offline (the status line)', async () => {
+    const { store } = await restarted();
+    await store.refresh();
+    store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Oat milk' });
+    await store.flush();
+    expect(store.getSnapshot()).toMatchObject({ offline: true, waitingCount: 1 });
+    expect(store.getSnapshot().waitingCount).toBe(store.pendingCount());
+    expect(store.getSnapshot().listErrors).toEqual({}); // the failed write is offline: no banner text
+  });
+
+  /** Milk renamed here and in the cloud: held on a `fields` conflict. */
+  const overlap = async ({ store, todos }: ReturnType<typeof setup>) => {
+    todos.tamper(`${A}milk.ics`, (ics) => ics.replace('SUMMARY:Milk', 'SUMMARY:Soy Milk'));
+    store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Oat Milk' });
+    await store.flush();
+    expect(store.controllerFor(A).isHeld('milk')).toBe(true);
+  };
+
+  it('a held task stays held over a restart, its conflict restored', async () => {
+    const { store, conflicts } = await restarted({ prepare: overlap });
+    await store.hydrate();
+    expect(store.controllerFor(A).isHeld('milk')).toBe(true);
+    expect(conflicts.has(conflictId({ kind: 'list', url: A }, 'milk', 'fields'))).toBe(true);
+  });
+
+  it('a hold whose conflict record was lost is released at startup', async () => {
+    const { store, records } = await restarted({ prepare: overlap });
+    const lost = await records.scan('conflict/');
+    expect(lost).toHaveLength(1);
+    await records.batch([], lost.map((r) => r.key));
+    await store.hydrate();
+    expect(store.controllerFor(A).isHeld('milk')).toBe(false);
+    expect(store.getSnapshot().pending).toBe(1); // sent when back online
+  });
+
+  it('hydrates in order: conflicts, lists, queued moves and list records, orphan holds, then the first request', async () => {
+    const { store, lists } = await restarted();
+    const order: string[] = [];
+    const track = <T extends object>(proto: T, name: keyof T & string, label: string) => {
+      const original = proto[name] as unknown as (...args: unknown[]) => unknown;
+      jest.spyOn(proto, name as never).mockImplementation(function (this: unknown, ...args: unknown[]) {
+        order.push(label);
+        const result = original.apply(this, args);
+        if (result instanceof Promise) return result.then((value) => (order.push(label + ' done'), value));
+        return result;
+      } as never);
+    };
+    track(ConflictCenter.prototype, 'hydrate', 'conflicts');
+    track(CollectionController.prototype, 'hydrate', 'collections');
+    track(TransferRunner.prototype, 'hydrate', 'queue');
+    track(TaskListController.prototype, 'hydrate', 'list');
+    track(TaskListController.prototype, 'releaseOrphanHolds', 'orphans');
+    const listing = lists.listTaskLists;
+    lists.listTaskLists = () => (order.push('request'), listing());
+    try {
+      await store.refresh();
+    } finally {
+      jest.restoreAllMocks();
+    }
+    const first = (label: string) => order.indexOf(label);
+    const last = (label: string) => order.lastIndexOf(label);
+    expect(first('conflicts')).toBe(0);
+    expect(last('conflicts done')).toBeLessThan(first('collections'));
+    expect(first('collections done')).toBeLessThan(first('queue'));
+    expect(first('queue done')).toBeLessThan(first('list'));
+    expect(order.filter((l) => l === 'list done')).toHaveLength(5);
+    expect(last('list done')).toBeLessThan(first('orphans'));
+    expect(order.filter((l) => l === 'orphans')).toHaveLength(5);
+    expect(last('orphans')).toBeLessThan(first('request'));
+    expect(order.filter((l) => l === 'conflicts')).toHaveLength(1); // once per store
   });
 });
