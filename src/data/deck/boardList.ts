@@ -4,7 +4,7 @@ import { conflictId, ownerKey, type Conflict, type ConflictCenter, type Conflict
 import type { SyncStore } from '../sync/store';
 import { WriteBehind, type Timers } from '../sync/writeBehind';
 import type { DeckBoardController } from './boardController';
-import { boardKey, opPrefix, type RecordBatch, type StoredOp } from './boardRecords';
+import { boardKey, BoardRecordsUnreadable, opPrefix, type RecordBatch, type StoredOp } from './boardRecords';
 import { RIGHTS_LOST } from './conflicts';
 import { normalizeColor } from './dates';
 import { runOp, sentStamp } from './executor';
@@ -109,6 +109,7 @@ const CREATES = 'boardcreates';
 const OWNER: ConflictOwner = { kind: 'boards' };
 const UNREADABLE = "Boards created on this device couldn't be read.";
 const PERSIST_FAILED = "Changes couldn't be saved on this device.";
+const STUCK = "Changes to a new board couldn't be read on this device.";
 
 /** A new board while the boards created on this device can't be read (they'd be overwritten). */
 export class BoardsUnreadable extends Error {
@@ -157,8 +158,16 @@ export class BoardListController {
   private readonly dropping = new Set<number>();
   /** The create whose POST is out (it can't be cancelled meanwhile). */
   private sending: number | undefined;
-  /** Creates whose drop couldn't be stored: tried again by the worker only (the status line says why). */
+  /**
+   * Creates whose drop couldn't be stored (the status line says why until one is stored): the worker
+   * tries them again when it next runs (a flush, the store's recovery); a board change doesn't.
+   */
   private readonly failedDrops = new Set<number>();
+  /**
+   * Moves whose board records can't be read: left as they are (a restart tries again), skipped by the
+   * worker, and waiting on a readOnly conflict whose Discard drops them (`discardMove`).
+   */
+  private readonly stuck = new Set<number>();
   /** Moves and discards run one at a time: each builds its `boardcreates` row after the last one. */
   private section: Promise<unknown> = Promise.resolve();
   private snapshot: BoardListSnapshot = { boards: [], loaded: false, pending: 0 };
@@ -269,8 +278,9 @@ export class BoardListController {
     this.snapshot = {
       boards,
       loaded: this.snapshot.loaded,
-      pending: this.creates.length + (this.blocked ? 1 : 0),
-      storage: this.blocked ? UNREADABLE : this.persistError ?? (this.failedDrops.size ? PERSIST_FAILED : undefined),
+      pending: this.creates.length + this.stuck.size + (this.blocked ? 1 : 0),
+      storage: this.blocked ? UNREADABLE : this.stuck.size ? STUCK
+        : this.persistError ?? (this.failedDrops.size ? PERSIST_FAILED : undefined),
     };
     for (const l of [...this.listeners]) l();
   }
@@ -477,8 +487,22 @@ export class BoardListController {
     this.stopped = false;
     this.working = Promise.resolve().then(() => this.work()).finally(() => {
       this.working = null;
-      if (!this.stopped && (this.moves.length || this.next())) this.kick();
+      if (!this.stopped && (this.nextMove() || this.nextDrop() !== undefined || this.next())) this.kick();
     });
+  }
+
+  /** The first move that may be done: not one whose records can't be read. */
+  private nextMove(): Move | undefined {
+    return this.moves.find((m) => !this.stuck.has(m.temp));
+  }
+
+  /** A create whose drop couldn't be stored before (forgotten once its create is gone). */
+  private nextDrop(): number | undefined {
+    for (const temp of this.failedDrops) {
+      if (this.creates.some((o) => o.tempId === temp)) return temp;
+      this.failedDrops.delete(temp);
+    }
+    return undefined;
   }
 
   private stop() {
@@ -499,9 +523,14 @@ export class BoardListController {
     await this.hydrate();
     while (!this.disposed) {
       if (this.blocked) return this.stop();
-      const move = this.moves[0];
+      const move = this.nextMove();
       if (move) {
         if (!(await this.stored()) || !(await this.move(move))) return this.stop();
+        continue;
+      }
+      const failed = this.nextDrop();
+      if (failed !== undefined) {
+        if (!(await this.drop(failed))) return this.stop();
         continue;
       }
       if (!this.next()) return;
@@ -599,7 +628,7 @@ export class BoardListController {
   }
 
   /** The board's name and its queued card and comment texts (from its stored queue). */
-  private async texts(op: CreateOp): Promise<string[]> {
+  private async texts(op: Pick<CreateOp, 'tempId' | 'title'>): Promise<string[]> {
     const rows = await this.options.records?.scan<StoredOp>(opPrefix(op.tempId), { onCorrupt: () => undefined }).catch(() => []) ?? [];
     return [...new Set([op.title, ...opTexts(rows.flatMap((r) => (r.value?.op ? [r.value.op] : [])))])];
   }
@@ -621,11 +650,20 @@ export class BoardListController {
     } catch (err) {
       this.handing.delete(move.temp);
       this.log(`moving a created board failed: ${errorCategory(err)}`);
-      return false;
+      if (!(err instanceof BoardRecordsUnreadable)) return false;
+      // It stays as it is; the others go on.
+      await this.stick(move);
+      return true;
     } finally {
       this.release();
     }
     if (this.disposed) return false;
+    // It had waited on unreadable records before (a restart read them): that conflict goes.
+    this.stuck.delete(move.temp);
+    const waited = conflictId(OWNER, `board:${move.temp}`, 'readOnly');
+    if (this.options.conflicts?.has(waited)) {
+      await this.options.conflicts.drop(waited).catch((err) => this.log(`dropping a conflict failed: ${errorCategory(err)}`));
+    }
     this.moves = this.moves.filter((m) => m !== move);
     this.moved.set(move.temp, move.id);
     this.handing.delete(move.temp);
@@ -657,11 +695,63 @@ export class BoardListController {
     }
   }
 
-  /** The `ConflictCenter`'s resolution of a refused create: Try Again or Discard. */
+  /**
+   * A move whose board records can't be read: counted, shown on the status line, and waiting on a
+   * readOnly conflict (Discard; the board's readable texts to Copy).
+   */
+  private async stick(move: Move): Promise<void> {
+    this.stuck.add(move.temp);
+    this.publish();
+    const center = this.options.conflicts;
+    if (!center) return;
+    const id = conflictId(OWNER, `board:${move.temp}`, 'readOnly');
+    try {
+      await center.record({
+        id, owner: OWNER, kind: 'readOnly',
+        object: { type: 'board', key: String(move.temp), title: move.title, where: 'Boards' },
+        options: [{ id: 'discard', label: 'Discard' }],
+        detail: { texts: await this.texts({ tempId: move.temp, title: move.title }) },
+      });
+    } catch (err) {
+      this.log(`conflict record failed: ${errorCategory(err)}`);
+    }
+  }
+
+  /**
+   * Discard on a move whose records can't be read: the board's records here go (the unreadable ones
+   * too) with the move, in one batch; the board itself exists on the server and shows from there.
+   */
+  private discardMove(move: Move): Promise<void> {
+    return this.exclusive(async () => {
+      this.holding++;
+      try {
+        await this.stored();
+        const done = this.createsRow(this.creates, this.moves.filter((m) => m !== move));
+        if (this.host) await this.host.discarded(move.temp, done);
+        else if (done.puts.length) await this.options.records?.batch(done.puts, done.deletes);
+        this.moves = this.moves.filter((m) => m !== move);
+        this.stuck.delete(move.temp);
+        this.moved.set(move.temp, move.id);
+        if (!this.listed.some((b) => b.id === move.id)) this.listed = [...this.listed, newBoard(move.id, move.title, move.color)];
+        this.mark(BOARDS);
+        this.mark(CREATES);
+      } finally {
+        this.release();
+        this.publish();
+      }
+    });
+  }
+
+  /** The `ConflictCenter`'s resolution of a refused create (Try Again, Discard) or of a move that can't be read (Discard). */
   private async resolve(conflict: Conflict, resolution: Resolution): Promise<void> {
-    const op = this.creates.find((o) => o.hold?.conflict === conflict.id);
-    if (!op) return;
     const choice = resolution.kind === 'option' ? resolution.option : undefined;
+    const op = this.creates.find((o) => o.hold?.conflict === conflict.id);
+    if (!op) {
+      const move = this.moves.find((m) => conflictId(OWNER, `board:${m.temp}`, 'readOnly') === conflict.id);
+      if (!move) return;
+      if (choice !== 'discard') throw new Error(`The resolution does not fit the conflict (${conflict.kind}).`);
+      return this.discardMove(move);
+    }
     if (choice === 'retry') {
       const { hold: _, ...free } = op;
       this.replace({ ...free, attempts: 0 });
@@ -690,6 +780,7 @@ export class BoardListController {
           if (this.host) await this.host.discarded(temp, done);
           else if (done.puts.length) await this.options.records?.batch(done.puts, done.deletes);
           this.creates = this.creates.filter((o) => o.tempId !== temp);
+          this.failedDrops.delete(temp);
           this.mark(CREATES);
         } finally {
           this.release();
@@ -715,7 +806,6 @@ export class BoardListController {
       this.publish();
       return false;
     }
-    if (this.failedDrops.delete(temp)) this.publish();
     if (op?.hold) await this.options.conflicts?.drop(op.hold.conflict).catch((err) => this.log(`dropping a conflict failed: ${errorCategory(err)}`));
     return true;
   }

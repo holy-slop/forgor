@@ -321,7 +321,7 @@ export class BoardRecords {
     try {
       await this.writes.persisted();
       // Records that can't be read would stay behind (and go as garbage): the move waits for them.
-      if (this.off || this.blocked) throw new Error("The board's records can't be read.");
+      if (this.off || this.blocked) throw new BoardRecordsUnreadable();
       await write(await movedBoardRecords(this.store, this.boardId, to));
       const from = opPrefix(this.boardId);
       for (const [opId, key] of this.keys) this.keys.set(opId, opPrefix(to) + key.slice(from.length));
@@ -402,6 +402,17 @@ export async function boardsWithOps(store: SyncStore): Promise<number[]> {
   return [...ids];
 }
 
+/**
+ * A board made here can't move to its server id: one of its records can't be read (it would be
+ * left behind). It stays where it is until a restart reads it again, or the user discards it.
+ */
+export class BoardRecordsUnreadable extends Error {
+  constructor() {
+    super("The board's records can't be read.");
+    this.name = 'BoardRecordsUnreadable';
+  }
+}
+
 /** Puts and deletes for one atomic `SyncStore.batch`. */
 export interface RecordBatch {
   puts: { key: string; value: unknown }[];
@@ -474,7 +485,10 @@ export async function movedBoardRecords(store: SyncStore, from: number, to: numb
   const renamed: [string, string][] = [
     [opPrefix(from), opPrefix(to)], [commentsPrefix(from), commentsPrefix(to)], [idsKey(from), idsKey(to)], [boardKey(from), boardKey(to)],
   ];
-  for (const { key, value } of await boardRows(store, from, batch.deletes)) {
+  const rows = await boardRows(store, from, batch.deletes).catch((err) => {
+    throw err instanceof CorruptRecordError ? new BoardRecordsUnreadable() : err;
+  });
+  for (const { key, value } of rows) {
     const [old, now] = renamed.find(([prefix]) => key.startsWith(prefix))!;
     let moved = value;
     if (key.startsWith(opPrefix(from)) && isStoredOp(value)) moved = { ...value, op: movedOp(value.op, from, to) };

@@ -712,8 +712,9 @@ describe('fix round 2', () => {
       { key: 'boardcreates', value: { ops: [{ kind: 'createBoard', tempId: temp, title: 'Trip', color: '34C759', opId: 'c', attempts: 0 }], moves: [] } },
       { key: opKey(temp, 2), value: { op: { kind: 'createStack', tempId: -7, title: 'a', order: 0, opId: 'x', attempts: 0 }, what: 'add the column "a"' } },
     ]);
-    const raw = (records as unknown as { rows: Map<string, string> }).rows;
-    raw.set(opKey(temp, 1), '{nope');
+    // The store replaces its row map on every batch: read it afresh.
+    const raw = () => (records as unknown as { rows: Map<string, string> }).rows;
+    raw().set(opKey(temp, 1), '{nope');
     const first = world(records);
     await first.runtime.hydrate();
     await first.runtime.boards.flush();
@@ -727,7 +728,7 @@ describe('fix round 2', () => {
     await again.runtime.hydrate();
     await again.runtime.boards.flush();
     await settle();
-    expect(raw.get(opKey(temp, 1))).toBe('{nope');
+    expect(raw().get(opKey(temp, 1))).toBe('{nope');
     expect(await records.get(opKey(temp, 2))).toBeDefined();
   });
 
@@ -769,5 +770,138 @@ describe('fix round 2', () => {
     expect(rows.length).toBeGreaterThanOrEqual(2);
     expect(rows.at(-1)).toEqual({ ops: [], moves: [] });
     expect(boards.getSnapshot().boards.map((b) => b.id)).not.toContain(refused);
+  });
+});
+
+describe('fix round 3', () => {
+  test('a board whose records can\'t be read doesn\'t hold up later creates; it shows, counts, and Discard clears it', async () => {
+    const records = new MemorySyncStore();
+    const temp = -5000;
+    await records.batch([
+      { key: 'boardcreates', value: { ops: [{ kind: 'createBoard', tempId: temp, title: 'Trip', color: '34C759', opId: 'c', attempts: 0 }], moves: [] } },
+      { key: opKey(temp, 2), value: { op: { kind: 'createStack', tempId: -7, title: 'a', order: 0, opId: 'x', attempts: 0 }, what: 'add the column "a"' } },
+    ]);
+    // The store replaces its row map on every batch: read it afresh.
+    const raw = () => (records as unknown as { rows: Map<string, string> }).rows;
+    raw().set(opKey(temp, 1), '{nope');
+    const { runtime, posts } = world(records);
+    await runtime.hydrate();
+    await runtime.boards.flush();
+    await settle();
+    const second = runtime.boards.create({ title: 'Second', color: '0082C9' });
+    await runtime.boards.flush();
+    await settle();
+    expect(posts()).toEqual(['POST /boards', 'POST /boards']);
+    expect(runtime.boards.current(second)).toBeGreaterThan(0);
+    const stuck = runtime.boards.current(temp);
+    expect(stuck).toBe(temp);
+    expect(runtime.boards.getSnapshot().storage).toMatch(/couldn't be read/);
+    expect(runtime.boards.getSnapshot().pending).toBe(1);
+    expect(runtime.store.getSnapshot().storageError).toMatch(/couldn't be read/);
+    const [conflict] = conflictsOf(runtime);
+    expect(conflict).toMatchObject({
+      owner: { kind: 'boards' }, kind: 'readOnly', object: { type: 'board', title: 'Trip' },
+      options: [{ id: 'discard', label: 'Discard' }], detail: { texts: expect.arrayContaining(['Trip']) },
+    });
+
+    await runtime.store.conflicts.resolve(conflict.id, { kind: 'option', option: 'discard' });
+    await runtime.boards.persisted();
+    expect(raw().has(opKey(temp, 1))).toBe(false);
+    expect(await records.scan(opPrefix(temp))).toEqual([]);
+    expect(runtime.boards.getSnapshot()).toMatchObject({ pending: 0, storage: undefined });
+    expect(runtime.boards.getSnapshot().boards.map((b) => b.id)).not.toContain(temp);
+    expect((await records.get<{ moves: unknown[] }>('boardcreates'))?.moves).toEqual([]);
+    expect(conflictsOf(runtime)).toEqual([]);
+  });
+
+  async function heldAndFailedDrop() {
+    const env = world();
+    await env.runtime.hydrate();
+    env.net.faults.push({ method: 'POST', path: /^\/boards$/, fail: 403 });
+    const temp = env.runtime.boards.create({ title: 'Trip', color: '34C759' });
+    const board = env.runtime.boardController(temp);
+    board.createStack('Ideas');
+    await env.runtime.boards.flush();
+    await Promise.all([board.persisted(), env.runtime.boards.persisted()]);
+    const batch = env.records.batch.bind(env.records);
+    const spy = jest.spyOn(env.records, 'batch').mockImplementation(async (puts, deletes) => {
+      if ((deletes ?? []).some((k) => k.startsWith(opPrefix(temp)))) throw new Error('disk full');
+      return batch(puts, deletes);
+    });
+    board.deleteBoard();
+    await settle(60);
+    expect(env.runtime.boards.getSnapshot().storage).toBe("Changes couldn't be saved on this device.");
+    spy.mockImplementation(batch);
+    return { ...env, temp };
+  }
+
+  test('a held create whose drop failed: Discard clears the storage trouble', async () => {
+    const { runtime } = await heldAndFailedDrop();
+    const [conflict] = conflictsOf(runtime);
+    await runtime.store.conflicts.resolve(conflict.id, { kind: 'option', option: 'discard' });
+    expect(runtime.boards.getSnapshot()).toMatchObject({ pending: 0, boards: [], storage: undefined });
+  });
+
+  test('a held create whose drop failed is dropped by the next flush', async () => {
+    const { runtime, records, temp } = await heldAndFailedDrop();
+    await runtime.boards.flush();
+    await settle();
+    expect(runtime.boards.getSnapshot()).toMatchObject({ pending: 0, boards: [], storage: undefined });
+    expect(conflictsOf(runtime)).toEqual([]);
+    expect(await records.scan(opPrefix(temp))).toEqual([]);
+  });
+
+  test('a controller made for the board while its Discard is stored is disposed with it', async () => {
+    const { runtime, net, records } = world();
+    await runtime.hydrate();
+    net.faults.push({ method: 'POST', path: /^\/boards$/, fail: 403 });
+    const temp = runtime.boards.create({ title: 'Trip', color: '34C759' });
+    await runtime.boards.flush();
+    await runtime.boards.persisted();
+    const [conflict] = conflictsOf(runtime);
+    const batch = records.batch.bind(records);
+    let release!: () => void;
+    let made: DeckBoardController | undefined;
+    jest.spyOn(records, 'batch').mockImplementation(async (puts, deletes) => {
+      // The Discard's batch: the board list without the create.
+      if (!made && puts.some((p) => p.key === 'boardcreates' && (p.value as { ops: unknown[] }).ops.length === 0)) {
+        made = runtime.boardController(temp);
+        await new Promise<void>((resolve) => { release = resolve; });
+      }
+      return batch(puts, deletes);
+    });
+    const discarding = runtime.store.conflicts.resolve(conflict.id, { kind: 'option', option: 'discard' });
+    await settle();
+    expect(made).toBeDefined();
+    release();
+    await discarding;
+    expect(runtime.controllers.has(temp)).toBe(false);
+    expect(await made!.stored()).toBe(false);
+  });
+
+  test('Discard doesn\'t wait for a board controller whose own writes keep failing', async () => {
+    const { runtime, net, records } = world();
+    await runtime.hydrate();
+    net.faults.push({ method: 'POST', path: /^\/boards$/, fail: 403 });
+    const temp = runtime.boards.create({ title: 'Trip', color: '34C759' });
+    const board = runtime.boardController(temp);
+    await runtime.boards.flush();
+    await Promise.all([board.persisted(), runtime.boards.persisted()]);
+    const batch = records.batch.bind(records);
+    jest.spyOn(records, 'batch').mockImplementation(async (puts, deletes) => {
+      if (puts.some((p) => p.key.startsWith(opPrefix(temp)))) throw new Error('disk full');
+      return batch(puts, deletes);
+    });
+    board.createStack('Ideas');
+    await settle();
+    const [conflict] = conflictsOf(runtime);
+    let done = false;
+    const discarding = runtime.store.conflicts.resolve(conflict.id, { kind: 'option', option: 'discard' }).then(() => { done = true; });
+    await settle(60);
+    expect(done).toBe(true);
+    await discarding;
+    expect(runtime.boards.getSnapshot()).toMatchObject({ pending: 0, boards: [] });
+    expect(await records.scan(opPrefix(temp))).toEqual([]);
+    runtime.dispose();
   });
 });

@@ -273,16 +273,20 @@ export class AccountRuntime {
    */
   private async boardDiscarded(temp: number, done: RecordBatch): Promise<void> {
     const controller = this.controllers.get(temp);
-    // Its changes so far are stored (those marked before it hydrated too), so the batch has them all.
+    // One try to store its changes so far (those marked before it hydrated too): the batch then
+    // has their keys. Discard means drop, so one that couldn't be stored doesn't hold it up.
     if (controller) {
       await controller.hydrate();
-      await controller.persisted();
+      await controller.stored();
     }
     await this.dropBoard(temp, done);
-    // Only once that is stored: a failed Discard leaves its screen a live controller. (A change
-    // stored meanwhile is left under the temporary id: the next start clears it as garbage.)
-    if (this.controllers.get(temp) === controller) this.controllers.delete(temp);
+    // Only once that is stored: a failed Discard leaves its screen a live controller. One a screen
+    // made meanwhile goes too. (A change stored meanwhile is left under the temporary id: the next
+    // start clears it as garbage.)
+    const now = this.controllers.get(temp);
+    this.controllers.delete(temp);
     controller?.dispose();
+    now?.dispose();
     await this.meta.forgetBoard(temp).catch(() => undefined);
     this.boardEvents.onBoardCommit?.(temp, undefined);
   }
