@@ -437,3 +437,27 @@ it('shows the device store’s trouble with the board’s saved changes as a sta
   const texts = root.container.queryAll(i => i.type === 'Text').map(i => i.props.children);
   expect(texts).toContain("Saved changes for this board couldn't be read.");
 });
+
+it('shows the account’s offline status line with the changes waiting, under the storage line', async () => {
+  const api = createDemoDeckStore();
+  const board = (await api.listBoards())[0];
+  const records = new MemorySyncStore();
+  (records as unknown as { rows: Map<string, string> }).rows.set(opKey(board.id, 1), '{nope');
+  const controller = new DeckBoardController(api, board, { records });
+  await controller.hydrate();
+  const listeners = new Set<() => void>();
+  let snapshot = { offline: true, waitingCount: 2 };
+  const account = { subscribe: (l: () => void) => (listeners.add(l), () => void listeners.delete(l)), getSnapshot: () => snapshot };
+  const root = createRoot();
+  mounted.add(root);
+  await act(async () => root.render(<DeckBoardScreen controller={controller} meta={new LocalMeta(new MemoryKeyValueStore())}
+    onOpen={jest.fn()} active account={account} />));
+  const texts = () => root.container.queryAll(i => i.type === 'Text').map(i => i.props.children);
+  expect(texts()).toEqual(expect.arrayContaining(["Saved changes for this board couldn't be read.", 'Offline · 2 changes waiting']));
+  expect(texts().indexOf("Saved changes for this board couldn't be read.")).toBeLessThan(texts().indexOf('Offline · 2 changes waiting'));
+  act(() => {
+    snapshot = { offline: false, waitingCount: 2 };
+    for (const l of [...listeners]) l();
+  });
+  expect(texts().some(t => typeof t === 'string' && t.startsWith('Offline'))).toBe(false);
+});

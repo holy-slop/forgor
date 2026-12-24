@@ -83,7 +83,7 @@ In demo mode Home's ••• menu ends with a **Demo** submenu (`features/home/
 
 Leaving the demo discards its data, so restart survival can't be checked in demo (Jest covers it). In demo, check:
 
-- **Status line.** Go Offline, then edit: Home, the list and smart results show "Offline · N changes waiting" (just "Offline" with nothing waiting), N follows each edit and no error banner appears. A board shows no offline line. Go Online: the line goes and the changes sync.
+- **Status line.** Go Offline, then edit: Home, the list, smart results and a board show "Offline · N changes waiting" (just "Offline" with nothing waiting), N follows each edit and no error banner appears. Go Online: the line goes and the changes sync.
 - **Conflicts on Go Online.** Offline, edit the titles of three reminders, the descriptions of two cards, and move two other cards to different columns; Simulate Cloud Edits; Go Online. The editor opens with one section per conflict (an overlapping title, a reminder deleted in the cloud, an overlapping description, a card archived in the cloud, a move clash, a column gone); the rescheduled reminder merges on its own.
 - **Editor gate.** Repeat with a title field focused, or a details, settings or card sheet open, when going online: the editor waits until you close it. **Later** closes the editor; Home's ••• → **Resolve Conflicts (N)** reopens it, also while Home's own list actions are disabled.
 - **Warning triangles** on held rows: reminders in their list, cards on their board, and both in smart results and tag results.

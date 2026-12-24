@@ -16,6 +16,7 @@ import { BottomSearchField } from '../../ui/components/BottomSearchField';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { RefusedBanners, useDeckNotices } from './useDeckNotices';
 import { EmptyState, ErrorBanner, LoadingState, StatusLine } from '../../ui/components/States';
+import { statusLines } from '../../ui/statusLine';
 import { rowChrome, secondaryText } from '../../ui/theme';
 import { displayColor, filterCards, hasDoneColumn, pageDots, refreshBoard, runLeading } from './board';
 import { BoardSettings } from './BoardSettings';
@@ -26,6 +27,14 @@ import { useBoardPrefs } from './useBoardPrefs';
 import { useCardRemoval } from './useCardRemoval';
 import { useColumnPages } from './useColumnPages';
 
+interface AccountStatus {
+  subscribe(listener: () => void): () => void;
+  getSnapshot(): { offline: boolean; waitingCount: number };
+}
+
+const ONLINE = { offline: false, waitingCount: 0 };
+const idle = () => () => {};
+
 interface BoardProps {
   active: boolean;
   controller: DeckBoardController;
@@ -33,6 +42,8 @@ interface BoardProps {
   onOpen: (board: number, card: number) => void;
   /** Pull-to-refresh's full sync pass (the account's scheduler), before the board is read again. */
   sync?: () => Promise<void>;
+  /** The account's offline state and changes waiting (the status line); none: never offline. */
+  account?: AccountStatus;
 }
 
 /** Lifts the page dots level with the centre of the + bubble, clear of it to the left. */
@@ -75,8 +86,11 @@ function BoardMenu({ settings, refresh }: { settings: () => void; refresh: () =>
   );
 }
 
-export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: BoardProps) {
+export function DeckBoardScreen({ controller, meta, onOpen, active, sync, account }: BoardProps) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  // Offline the board shows no error (its reads are quiet): the account's status line says so.
+  const { offline, waitingCount } = useSyncExternalStore(account?.subscribe ?? idle, account?.getSnapshot ?? (() => ONLINE));
+  const status = statusLines({ offline, waiting: waitingCount, storage: snapshot.storage });
   const { board, stacks, error, loadedOnce, loading } = snapshot;
   const accent = displayColor(board.color);
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
@@ -188,7 +202,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: Boar
     <Toolbar modifiers={[navigationTitle(view === 'columns' || titleInBar ? board.title : ''), toolbarTitleDisplayMode('inline')]}>
       <ZStack alignment="bottomTrailing" modifiers={[disabled(!!snapshot.removed)]}>
         <VStack spacing={0} modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
-          {snapshot.storage ? <StatusLine lines={[snapshot.storage]} /> : null}
+          {status.length ? <StatusLine lines={status} /> : null}
           {error && loadedOnce ? (
             <ErrorBanner message={error} onRetry={refresh} onDismiss={() => controller.clearError()} />
           ) : null}
