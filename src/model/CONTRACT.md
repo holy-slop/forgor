@@ -152,7 +152,7 @@ ancestor rules. Never create exceptions. Preserve other clients' exceptions
 and skip resources containing only exceptions. Other properties and nested
 components survive ical.js reserialization, which can normalize wire formatting.
 
-## textMerge.ts
+## `textMerge.ts`
 
 `mergeText(base, mine, cloud, unit)` is a three-way merge on tokens using `node-diff3`
 (`diff3Merge(mine, base, cloud, { excludeFalseConflicts: true })`). Identical changes on both
@@ -169,7 +169,7 @@ none added when mine ends or cloud starts with whitespace. Lines: exactly one li
 between them (none added when mine already ends with one; CRLF if either side uses it). An empty
 side yields the other unchanged. A missing choice means `'mine'`.
 
-## merge.ts
+## `merge.ts`
 
 Three-way merge of one task for offline sync: `mergeTask(base, mine, cloud)` → `{ value, conflicts }`.
 `value` has every auto-merged field applied; a conflicted field holds mine. The result is built from

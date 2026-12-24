@@ -66,9 +66,30 @@ Device checks happen on the owner's iPhone: open Forgor in Expo Go on iOS 26+, c
 
 - Native VoiceOver speech, Dynamic Type at the largest size, light and dark mode, 12/24-hour time, caret continuity and keyboard timing.
 - Taps on multi-button rows (see [SwiftUI List rows](expo-ui.md#swiftui-list-rows)).
-- Comment edit and delete, board and tag recolour, Move to column and the offline, 401 and 412 flows were never covered by an automated or QA run.
-- Move Results/Dismiss (needs a failed move), List Unavailable and Home's kept-text notice (need a list to vanish while open) are covered only by Jest; demo cannot trigger them.
+- Comment edit and delete, board and tag recolour, Move to column and the 401 flow were never covered by an automated or QA run.
+- Offline sync and conflicts: see the checklist below.
 - Interop with tasks *created in the Nextcloud Tasks web app* is still proven only by fixtures modelled on the web's source. Pending on a real account: recurrence end dates ("ends on" day near midnight), whether the web still shows a repeat badge after the final occurrence, and tags containing an escaped comma.
+
+### Demo menu
+
+In demo mode Home's ••• menu ends with a **Demo** submenu (`features/home/DemoMenu.tsx` over `data/demo/faults.ts`). It is not shown for a real account.
+
+- **Go Offline / Go Online.** Offline, the in-memory CalDAV and Deck servers fail every request the way `fetch` does without a network, and the demo's connectivity says offline. Going online runs a sync pass.
+- **Simulate Cloud Edits.** Edits "another device" makes, aimed at your pending changes so each kind of conflict can be produced: the first pending reminder is changed where you changed it (overlapping title words or notes lines, another date or URL; any change if you deleted it), the second is deleted and the third rescheduled; the first edited card's description (or title) is changed where you changed it, the first moved card is moved to another column, the second moved card's target column is deleted and the second edited card is archived. With nothing pending it adds a line to the first open reminder's notes and the first card's description, which merge with your next edits. An alert says what changed; while offline the edits arrive when you go online.
+- **Fail Next Move.** The next move to another list fails once with server trouble, for Move Results and Retry Move. Use it online: an offline move is queued instead.
+- **Hide a List.** Hides the first list after 10 seconds, so there is time to open it and start typing: the list turns into List Unavailable and the typed title is kept for Copy or Discard. Pull to refresh on Home lists it again.
+
+### Offline and conflicts on the phone
+
+Leaving the demo discards its data, so restart survival can't be checked in demo (Jest covers it). In demo, check:
+
+- **Status line.** Go Offline, then edit: Home, the list and smart results show "Offline · N changes waiting" (just "Offline" with nothing waiting), N follows each edit and no error banner appears. A board shows no offline line. Go Online: the line goes and the changes sync.
+- **Conflicts on Go Online.** Offline, edit the titles of three reminders, the descriptions of two cards, and move two other cards to different columns; Simulate Cloud Edits; Go Online. The editor opens with one section per conflict (an overlapping title, a reminder deleted in the cloud, an overlapping description, a card archived in the cloud, a move clash, a column gone); the rescheduled reminder merges on its own.
+- **Editor gate.** Repeat with a title field focused, or a details, settings or card sheet open, when going online: the editor waits until you close it. **Later** closes the editor; Home's ••• → **Resolve Conflicts (N)** reopens it, also while Home's own list actions are disabled.
+- **Warning triangles** on held rows: reminders in their list, cards on their board, and both in smart results and tag results.
+- **Pickers.** The segmented Mine/Cloud picker starts with no selection and takes the first tap; the inline option picker (Restore with My Edits, Delete Anyway, Recreate List…) starts unselected inside the sheet's Form. A text conflict shows Mine/Cloud/Both per change and the result field regenerates until edited by hand.
+- **Copy rows.** Copy is a borderless button beside the text: tapping it copies and does nothing else (it never resolves or discards).
+- **Demo menu.** The Demo submenu opens nested inside Home's •••. Hide a List takes 10 seconds; Fail Next Move shows Move Results and Retry Move.
 
 ### Known gaps
 
