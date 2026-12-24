@@ -1,4 +1,5 @@
 import { isAllDay } from './due';
+import { advance } from './recurrence';
 import { tagKey } from './tags';
 import { mergeText, type TextHunk, type TextUnit } from './textMerge';
 import type { Recurrence, Task } from './types';
@@ -112,6 +113,27 @@ function sameSchedule(a: Schedule, b: Schedule): boolean {
 const schedule = (t: Task): Schedule => ({ due: t.due, start: t.start, recurrence: t.recurrence });
 const optional = (a: string | undefined, b: string | undefined) => (a ?? '') === (b ?? '');
 
+/** `side` completed `base` without touching its schedule. */
+function plainlyCompleted(base: Task, side: Task): boolean {
+  return side.completed && !base.completed && sameSchedule(schedule(side), schedule(base));
+}
+
+/** `side` advanced the open recurring `base` to its next occurrence (and stays open). */
+function advancedFrom(base: Task, side: Task): boolean {
+  if (!base.recurrence || base.completed || side.completed) return false;
+  if (sameSchedule(schedule(side), schedule(base))) return false;
+  const next = advance(base);
+  return !!next && sameSchedule(schedule(side), schedule(next));
+}
+
+/** One side advanced a recurring task, the other completed it plainly: the same occurrence. */
+function sameOccurrenceDone(base: Task, mine: Task, cloud: Task): boolean {
+  return (
+    (plainlyCompleted(base, cloud) && advancedFrom(base, mine)) ||
+    (plainlyCompleted(base, mine) && advancedFrom(base, cloud))
+  );
+}
+
 /** Sets or, for undefined, removes keys, so absent optional fields stay absent. */
 function assign(task: Task, patch: Partial<Task>): Task {
   const out: Record<string | symbol, unknown> = { ...task, ...patch };
@@ -159,8 +181,11 @@ export function mergeTask(base: Task, mine: Task, cloud: Task): MergeResult<Task
   const dates = scalarField('schedule', schedule(base), schedule(mine), schedule(cloud), conflicts, sameSchedule);
   const url = scalarField('url', base.url, mine.url, cloud.url, conflicts, optional);
   const parentUid = scalarField('parentUid', base.parentUid, mine.parentUid, cloud.parentUid, conflicts, optional);
-  // A boolean cannot diverge three-way: both sides flipping means the same value.
-  const completed = mine.completed !== base.completed ? mine.completed : cloud.completed;
+  // A boolean cannot diverge three-way: both sides flipping means the same value. An advance on
+  // one side and a plain completion on the other completed the same occurrence: keep the advance.
+  const completed = sameOccurrenceDone(base, mine, cloud)
+    ? false
+    : mine.completed !== base.completed ? mine.completed : cloud.completed;
   const completedAt = !completed ? undefined : cloud.completed ? cloud.completedAt : mine.completedAt;
   const value = assign(mine, {
     title,
@@ -180,7 +205,7 @@ export function mergeTask(base: Task, mine: Task, cloud: Task): MergeResult<Task
 
 /**
  * Resolves `conflicts` from `mergeTask`: 'mine' or 'cloud' takes that side's value, `{ text }`
- * sets a text field, and `schedule` sets due, start and recurrence together. A missing choice
+ * sets a text field (ignored for scalar conflicts), and `schedule` sets due, start and recurrence together. A missing choice
  * keeps the merged value (mine).
  */
 export function applyTaskChoices(
@@ -191,7 +216,7 @@ export function applyTaskChoices(
   let task = merged;
   for (const c of conflicts) {
     const choice = choices[c.field];
-    if (choice === undefined) continue;
+    if (choice === undefined || (typeof choice === 'object' && c.type !== 'text')) continue;
     const picked = typeof choice === 'object' ? choice.text : choice === 'mine' ? c.mine : c.cloud;
     if (c.field === 'schedule') {
       const s = picked as Schedule;

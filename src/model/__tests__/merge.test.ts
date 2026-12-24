@@ -24,6 +24,12 @@ describe('mergeTask', () => {
     expect(Date.parse(r.value.due!)).toBe(Date.parse('2026-03-01T09:00:00Z'));
   });
 
+  it('#2 treats an offset spelling of the same instant as equal', () => {
+    const base = mk('a', { due: '2026-02-01T09:00:00Z' });
+    const r = mergeTask(base, { ...base, due: '2026-03-01T09:00:00Z' }, { ...base, due: '2026-03-01T10:00:00+01:00' });
+    expect(r.conflicts).toEqual([]);
+  });
+
   it('#2 a date-only due equals only the same date string', () => {
     const base = mk('a');
     expect(mergeTask(base, { ...base, due: '2026-03-01' }, { ...base, due: '2026-03-01' }).conflicts).toEqual([]);
@@ -157,6 +163,33 @@ describe('mergeTask', () => {
     expect((r.value as AdvancedTask)[advancedTo]).toBe('2026-03-09');
   });
 
+  it('#7 mine advancing against a plain cloud completion keeps the advanced open task', () => {
+    const base = mk('a', { due: '2026-03-02', recurrence: weekly });
+    const mine = advance(base)!;
+    const cloud = { ...base, completed: true, completedAt: '2026-03-02T10:00:00.000Z' };
+    const r = mergeTask(base, mine, cloud);
+    expect(r.conflicts).toEqual([]);
+    expect(r.value).toMatchObject({ completed: false, due: '2026-03-09' });
+    expect(r.value.completedAt).toBeUndefined();
+  });
+
+  it('#7 a cloud advance against a plain local completion keeps the cloud advanced open task', () => {
+    const base = mk('a', { due: '2026-03-02', recurrence: weekly });
+    const mine = { ...base, completed: true, completedAt: '2026-03-02T10:00:00.000Z' };
+    const cloud = { ...base, due: '2026-03-09' };
+    const r = mergeTask(base, mine, cloud);
+    expect(r.conflicts).toEqual([]);
+    expect(r.value).toMatchObject({ completed: false, due: '2026-03-09' });
+    expect(r.value.completedAt).toBeUndefined();
+  });
+
+  it('a manual date move against a plain cloud completion keeps the completion', () => {
+    const base = mk('a', { due: '2026-03-02', recurrence: weekly });
+    const mine = { ...base, due: '2026-03-04' };
+    const cloud = { ...base, completed: true, completedAt: '2026-03-02T10:00:00.000Z' };
+    expect(mergeTask(base, mine, cloud).value).toMatchObject({ completed: true, due: '2026-03-04' });
+  });
+
   it('#8 recurring completion against a rule change conflicts on the schedule', () => {
     const base = mk('a', { due: '2026-03-02', recurrence: weekly });
     const mine = advance(base)!;
@@ -246,6 +279,11 @@ describe('applyTaskChoices', () => {
     const t = applyTaskChoices(r.value, r.conflicts, { parentUid: 'cloud', notes: 'cloud' });
     expect(t.parentUid).toBeUndefined();
     expect(t.notes).toBeUndefined();
+  });
+
+  it('ignores { text } for a scalar conflict', () => {
+    const t = applyTaskChoices(value, conflicts, { url: { text: 'https://example.com/t' }, schedule: { text: 'x' } });
+    expect(t).toEqual(value);
   });
 
   it('ignores choices for fields without a conflict', () => {

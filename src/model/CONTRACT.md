@@ -184,7 +184,7 @@ cloud's value, and differing changes follow the field's rule (`scalar3(base, min
 | `title` | `mergeText` on words; an overlap is a `text` conflict "Title" with `hunks` |
 | `notes` | `mergeText` on lines (missing ≡ `''`, an empty result is absent); overlap → `text` conflict "Notes" |
 | `due`, `start`, `recurrence` | One unit `{ due, start, recurrence }`, `scalar` conflict "Date and Repeat". Instants compare by epoch, all-day dates by string (never equal to an instant), structured rules by frequency, interval, end and weekday set (not `raw`), custom rules by `raw`. A recurring completion is a schedule change, so both advancing alike merges and advancing against a rule or date edit conflicts |
-| `completed`, `completedAt` | Cannot diverge: the side that flipped wins. Completed → the cloud's `completedAt` if the cloud is completed, else mine; open → no `completedAt` |
+| `completed`, `completedAt` | Cannot diverge: the side that flipped wins. Completed → the cloud's `completedAt` if the cloud is completed, else mine; open → no `completedAt`. When one side advanced an open recurring base to its next occurrence (`advance(base)`'s schedule) and the other only completed it (schedule unchanged), both completed the same occurrence: the advanced open version wins, without `completedAt` |
 | `tags` | Never conflicts: `mergeTagSets` by `tagKey`. A one-sided change is taken exactly; otherwise base minus removals on either side plus additions on either side, cloud order and spelling first, local additions appended, no key twice |
 | `url`, `parentUid` | `scalar` conflict "URL" / "Parent" (missing ≡ `''`) |
 | `sortOrder` | Never conflicts: mine if it changed, else the cloud's |
@@ -194,7 +194,7 @@ cloud's value, and differing changes follow the field's rule (`scalar3(base, min
 `'title' | 'notes' | 'schedule' | 'url' | 'parentUid'`, in that order.
 `applyTaskChoices(merged, conflicts, choices)` resolves by field: `'mine'` / `'cloud'` takes that
 side's value (`schedule` sets due, start and recurrence together; an absent value removes the
-field), `{ text }` sets a text field. A missing choice keeps the merged value (mine).
+field), `{ text }` sets a text field and is ignored for a `scalar` conflict. A missing choice keeps the merged value (mine).
 
 `sameFields(a, b)`: equal for every field the codec writes (`completedAt` at second precision);
 the list controller uses it to match server versions and uncertain candidates.
