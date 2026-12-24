@@ -143,6 +143,21 @@ test('the card sheet closes when its board goes away', async () => {
   expect(one('Board').props.active).toBe(true);
 });
 
+test('the demo disposes the controller of a board that went away', async () => {
+  const home = await demo();
+  const { deck } = home.services;
+  const [first] = await deck.listBoards();
+  await act(async () => home.setBoards([first]));
+  await act(async () => home.navigate('deck:' + first.id));
+  const { controller } = one('Board').props;
+  const dispose = jest.spyOn(controller, 'dispose');
+  await act(async () => {
+    controller.deleteBoard();
+    await controller.flush();
+  });
+  expect(dispose).toHaveBeenCalled();
+});
+
 // Spec 26: Delete List inside the list goes through Home's removal; Root leaves the list after it.
 test('a list deleted from its own settings pops back to Home; a failed delete stays', async () => {
   const lists = cloudLists();

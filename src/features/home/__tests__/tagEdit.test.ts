@@ -1,6 +1,6 @@
 import { createTodoIcs, parseTodo, type Task } from '../../../model';
 import { AccountStore } from '../../../data/accountStore';
-import { DeckBoardController, MemoryDeckStore, type DeckBoard } from '../../../data/deck';
+import { DeckBoardController, liveListing, MemoryDeckStore, type DeckBoard } from '../../../data/deck';
 import { gatedDeckServer } from '../../../data/deck/__tests__/helpers/gates';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { MemorySyncStore } from '../../../data/sync/store';
@@ -187,10 +187,22 @@ test('offline, a tag edit everywhere is remembered; the next listing plans it ag
   expect(await records.scan('tagedit/')).toHaveLength(1);
 
   // The network is back and a listing arrives: the edit is planned again, then forgotten.
-  expect(await store.tagEdits.replay(await deck.listBoards(), boardController)).toBe(0);
+  expect(await store.tagEdits.replay(await liveListing(() => deck.listBoards()), boardController)).toBe(0);
   expect(server.board(other.id)!.labels.map(l => l.title).sort()).toEqual(['Bug', 'Job']);
   expect(server.board(board)!.labels.map(l => l.title)).toEqual(['Job']);
   expect(store.tagEdits.count).toBe(0);
   expect(store.getSnapshot().waitingCount).toBe(0);
   expect(await records.scan('tagedit/')).toEqual([]);
+});
+
+test('a listing refused for good (not offline or transient) is reported, and nothing is remembered', async () => {
+  const records = new MemorySyncStore();
+  const { todos, store, server, board, deck, meta, boardController, boards } = await setup({ records });
+  server.gate.fail({ path: /^\/boards\?/ }, 403);
+  await expect(editTagEverywhere({ store, deck, meta, boardController }, boards, 'work', 'Job')).rejects.toMatchObject({ status: 403 });
+  expect(store.tagEdits.count).toBe(0);
+  expect(await records.scan('tagedit/')).toEqual([]);
+  // The lists are renamed; the boards are left as they are.
+  expect(parseTodo(todos.icsOf('one')!)!.task.tags).toEqual(['Job']);
+  expect(server.board(board)!.labels.map(l => l.title)).toEqual(['work']);
 });

@@ -124,6 +124,20 @@ function withoutUndefined<T extends object>(patch: T): Partial<T> {
 
 type Outcome = 'commit' | 'stay' | 'wait' | { notice?: string };
 
+/** Tag changes committed on any board so far (each board logs its own: `boardOver`). */
+let tagCommits = 0;
+
+/**
+ * A mark of the tag changes committed so far, on every board. Take it before listing the boards: a
+ * board then shows its tags over that listing with the changes it committed since (`boardOver`).
+ */
+export function commitMark(): number {
+  return tagCommits;
+}
+
+/** The tag changes a board keeps for `boardOver` (a listing older than that many is rare). */
+const TAG_LOG = 50;
+
 // -- controller --------------------------------------------------------------------------------
 
 export class DeckBoardController {
@@ -172,6 +186,8 @@ export class DeckBoardController {
   private needsRefresh = false;
   /** Successful writes so far: a refresh that overlapped one is repeated. */
   private commits = 0;
+  /** This board's last committed tag changes, with their `commitMark` (for `boardOver`). */
+  private readonly tagLog: { mark: number; op: DeckOp }[] = [];
   private generation = 0;
   private readonly idMap = new Map<number, number>();
   /** Below every temporary id handed out before, also before a restart (`hydrate` lowers it further). */
@@ -247,11 +263,26 @@ export class DeckBoardController {
   }
 
   /**
-   * `listed` (this board as just listed, fresher than its last read) with the queued changes on top:
-   * what a plan over the whole board starts from (a tag edited everywhere, tagEdit.ts).
+   * `listed` (this board as listed after `commitMark()` gave `since`) with the tag changes committed
+   * here since then and the queued ones on top: what a plan over the whole board starts from (a tag
+   * edited everywhere, tagEdits.ts). The tag changes are idempotent, so one the listing has already
+   * changes nothing.
    */
-  boardOver(listed: DeckBoard): DeckBoard {
-    return this.shown({ board: listed, stacks: this.confirmed.stacks }).board;
+  boardOver(listed: DeckBoard, since: number): DeckBoard {
+    let state: BoardState = { board: listed, stacks: this.confirmed.stacks };
+    for (const { mark, op } of this.tagLog) {
+      if (mark > since) state = applyOp(state, resolveOp(op, (id) => this.resolveId(id)));
+    }
+    return this.shown(state).board;
+  }
+
+  /**
+   * Every change queued so far is stored on the device. False: the records are blocked or failing
+   * (or the controller is disposed). Without records nothing outlives the controller: true.
+   */
+  async stored(): Promise<boolean> {
+    if (!this.records) return !this.disposed;
+    return !this.disposed && !this.records.blocked && await this.records.stored();
   }
 
   private publish(patch: Partial<DeckBoardSnapshot> = {}) {
@@ -578,6 +609,10 @@ export class DeckBoardController {
       const commit = await runOp(this.api, op, this.ctx);
       this.confirmed = commit(this.confirmed);
       this.commits++;
+      if (op.kind === 'createLabel' || op.kind === 'updateLabel' || op.kind === 'deleteLabel') {
+        this.tagLog.push({ mark: ++tagCommits, op });
+        if (this.tagLog.length > TAG_LOG) this.tagLog.shift();
+      }
       // A description draft's edit landed: the draft is done.
       if (op.kind === 'editCard' && op.openedDescription !== undefined) this.drafts.delete(this.resolveId(op.cardId));
       return 'commit';
@@ -911,9 +946,11 @@ export class DeckBoardController {
       const card = findCard(this.confirmed, id);
       const listed = await runInSession(this.api.session, () =>
         this.api.listComments({ boardId: this.boardId, stackId: card?.stackId ?? 0, cardId: id }));
-      const kept = this.comments.answered(id, generation, listed);
+      const { listing, outdated } = this.comments.answered(id, generation, listed);
       this.publish();
-      return kept;
+      // Kept for want of a newer one: read again, it may miss a change sent meanwhile.
+      if (outdated) void this.listComments(id).catch(() => undefined);
+      return listing;
     } catch (err) {
       const cached = this.comments.listing(id);
       if (cached) return cached;

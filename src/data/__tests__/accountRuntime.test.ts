@@ -709,7 +709,7 @@ it('keeps a tag edit made without a board listing across a restart, counts it as
   const request = jest.fn(async () => new Response('[]'));
   const first = new AccountRuntime(account, storage, jest.fn(), request);
   await first.hydrate();
-  await first.store.tagEdits.add({ from: 'work', to: 'Job' });
+  await first.store.tagEdits.add({ from: 'work', to: 'Job' }, { planned: false });
   expect(first.store.getSnapshot().waitingCount).toBe(1);
   first.dispose();
 
@@ -718,12 +718,41 @@ it('keeps a tag edit made without a board listing across a restart, counts it as
   expect(second.store.getSnapshot().waitingCount).toBe(1);
   expect(second.pendingCount()).toBe(1);
   // A listing arrived: the edit is planned again (here no board has the tag) and forgotten.
-  expect(await second.replayPendingTagEdits([])).toBe(0);
+  expect(await second.replayPendingTagEdits({ boards: [], since: 0 })).toBe(0);
   expect(second.store.getSnapshot().waitingCount).toBe(0);
   expect(await records.scan('tagedit/')).toEqual([]);
 
-  await second.store.tagEdits.add({ from: 'home', to: null });
+  await second.store.tagEdits.add({ from: 'home', to: null }, { planned: false });
   expect(await records.scan('tagedit/')).toHaveLength(1);
   await second.discard(async () => {});
   expect(await records.scan('tagedit/')).toEqual([]);
+});
+
+it('counts a remembered tag edit once: as waiting always, toward the Discard warning only while no board has its changes', async () => {
+  const local = new MemoryKeyValueStore();
+  const storage = { local, meta: new LocalMeta(local), records: new MemorySyncStore() };
+  const runtime = new AccountRuntime(account, storage, jest.fn(), jest.fn(async () => new Response('[]')));
+  await runtime.hydrate();
+  // Planned onto a board (its queued ops count there).
+  await runtime.store.tagEdits.add({ from: 'work', to: 'Job' }, { planned: true });
+  expect(runtime.store.getSnapshot().waitingCount).toBe(1);
+  expect(runtime.pendingCount()).toBe(0);
+  // Planned onto no board: only the record holds it.
+  await runtime.store.tagEdits.add({ from: 'home', to: null }, { planned: false });
+  expect(runtime.store.getSnapshot().waitingCount).toBe(2);
+  expect(runtime.pendingCount()).toBe(1);
+  expect(expiryMessage(runtime.pendingCount())).toBe('1 change will sync after you sign in to this account.');
+  runtime.dispose();
+});
+
+it('makes no board controller after dispose', async () => {
+  const { runtime, request } = setup();
+  runtime.dispose();
+  const calls = request.mock.calls.length;
+  const controller = runtime.boardController(7);
+  expect(runtime.controllers.size).toBe(0);
+  controller.createStack('x');
+  await controller.flush();
+  expect(controller.getSnapshot().pending).toBe(0);
+  expect(request.mock.calls.length).toBe(calls);
 });

@@ -407,6 +407,27 @@ describe('the listing and texts that would be lost', () => {
     expect(shown(ctl, w.a)).toEqual([['hi', '']]);
   });
 
+  it('a late listing kept for want of one is listed again: a comment sent meanwhile shows', async () => {
+    const w = await world();
+    const api = new MemoryDeckStore(w.server);
+    const ctl = await w.loaded(api);
+    const list = api.listComments.bind(api);
+    let answer!: () => void;
+    // The listing is read before the comment is posted, and answered after.
+    jest.spyOn(api, 'listComments').mockImplementationOnce(async (ref) => {
+      const before = await list(ref);
+      return new Promise((resolve) => { answer = () => resolve(before); });
+    });
+    const first = ctl.listComments(w.a);
+    await until(() => answer !== undefined);
+    await ctl.writeComment(w.a, { kind: 'add', message: 'hi' });
+    await ctl.flush();
+    answer();
+    await first;
+    await until(() => shown(ctl, w.a).length === 1);
+    expect(shown(ctl, w.a)).toEqual([['hi', '']]);
+  });
+
   it('discarding a card never created keeps its comments: each asks on its own (#50) with its text to Copy', async () => {
     const w = await world();
     const ctl = await w.loaded();

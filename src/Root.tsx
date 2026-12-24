@@ -245,12 +245,14 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   const updateHome = useCallback((id: number, board?: DeckBoard) => {
     if (!board) {
       setPath(path => path[0] === `deck:${id}` ? [] : path);
+      // The demo's own controllers go with their board (the account's are the runtime's to dispose).
+      if (!(services instanceof AccountRuntime)) controllers.get(id)?.dispose();
       controllers.delete(id);
       // Its card sheet goes with it (else every board would stay inactive behind no sheet).
       setOpenCard(current => current?.boardId === id ? null : current);
     }
     setBoards(current => board ? current.map(b => b.id === id ? board : b) : current.filter(b => b.id !== id));
-  }, [controllers]);
+  }, [services, controllers]);
 
   // A signed-in account's board controllers share its records (they show from the board cache).
   useEffect(() => services instanceof AccountRuntime

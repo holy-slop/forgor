@@ -171,7 +171,7 @@ export class AccountStore {
   private noticeSeq = 0;
 
   pendingCount() {
-    return this.snapshot.pending + this.homePending + this.transfers.pendingCount() + this.tagEdits.count;
+    return this.snapshot.pending + this.homePending + this.transfers.pendingCount() + this.tagEdits.unplanned;
   }
 
   async homeWrite(write: () => Promise<void>) {

@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AccountStore } from '../../data/accountStore';
 import type { TaskListInfo } from '../../data/caldav';
-import type { BoardControllerFor, DeckApi, DeckBoard } from '../../data/deck';
+import { liveListing, type BoardControllerFor, type DeckApi, type DeckBoard } from '../../data/deck';
 import { runInSession } from '../../data/session';
 import { errorCategory, errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
@@ -90,10 +90,10 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
         const resolved = await resolveIcons(meta, store.getSnapshot().lists);
         setIcons(new Map(resolved.map(l => [l.url, l.icon])));
       }),
-      runInSession(deck.session, () => deck.listBoards()).then((listed) => {
-        setBoards(listed);
+      liveListing(() => runInSession(deck.session, () => deck.listBoards())).then((listing) => {
+        setBoards([...listing.boards]);
         // A live listing: tag edits made without one are planned again (their failures show on the boards).
-        void store.tagEdits.replay(listed, boardController).catch(() => {});
+        void store.tagEdits.replay(listing, boardController).catch(() => {});
       }),
       Promise.all([meta.getGroups(), meta.getSmartLists()]).then(([localGroups, definitions]) => {
         setGroups(localGroups);

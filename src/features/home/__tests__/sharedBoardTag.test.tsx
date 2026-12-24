@@ -64,7 +64,7 @@ it('a tag edit skips a board the user cannot manage and reports no failure', asy
 });
 
 it('Home’s board listing plans a tag edit made without one again (then it is forgotten)', async () => {
-  const { root, box, server, own } = await setup(async (store) => { await store.tagEdits.add({ from: 'work', to: 'Office' }); });
+  const { root, box, server, own } = await setup(async (store) => { await store.tagEdits.add({ from: 'work', to: 'Office' }, { planned: false }); });
   try {
     for (let i = 0; i < 5 && server.board(own)!.labels[0].title !== 'Office'; i++) await act(async () => { await tick(); });
     expect(server.board(own)!.labels.map(l => l.title)).toEqual(['Office']);

@@ -1,7 +1,7 @@
 import { authHeader, type NextcloudAccount } from './account';
 import { AccountStore } from './accountStore';
 import { createCalDav } from './caldav';
-import { createDeckClient, DeckBoardController, DeckDueItemsSource, type DeckBoard } from './deck';
+import { createDeckClient, DeckBoardController, DeckDueItemsSource, type BoardListing, type DeckBoard } from './deck';
 import { boardsWithOps } from './deck/boardRecords';
 import { AuthError } from './errors';
 import { errorCategory } from './errorText';
@@ -48,6 +48,13 @@ export interface BoardEvents {
   onWriteFailure?(message: string): void;
 }
 
+/** A disposed controller without records: every write is refused, nothing is sent or stored. */
+function inertController(deck: ConstructorParameters<typeof DeckBoardController>[0], board: DeckBoard) {
+  const controller = new DeckBoardController(deck, board);
+  controller.dispose();
+  return controller;
+}
+
 /** A board known only by its id until its cache or a read fills it in. */
 const unknownBoard = (id: number): DeckBoard => ({ id, title: '', color: '', archived: false, labels: [], canManage: true });
 
@@ -74,6 +81,8 @@ export class AccountRuntime {
   /** Failures reported before the screen presents them. */
   private readonly failures: string[] = [];
   private disposed = false;
+  /** What `boardController` gives after `dispose`. */
+  private inert: DeckBoardController | undefined;
   /** The store's cold start (conflicts first), once `hydrate` began it. */
   private storeHydrated: Promise<void> | undefined;
 
@@ -127,9 +136,14 @@ export class AccountRuntime {
 
   /**
    * The board's controller, made on first use. With records it hydrates at once, so it shows from
-   * the board cache (`board` is only what it shows until then; its id is enough).
+   * the board cache (`board` is only what it shows until then; its id is enough). After `dispose`
+   * none is made: an inert one comes back (disposed, without records: it queues and sends nothing).
    */
   boardController(id: number, board: DeckBoard = unknownBoard(id)): DeckBoardController {
+    if (this.disposed) {
+      this.inert ??= inertController(this.deck, board);
+      return this.inert;
+    }
     let controller = this.controllers.get(id);
     if (controller) return controller;
     controller = new DeckBoardController(this.deck, board, {
@@ -178,7 +192,7 @@ export class AccountRuntime {
    * it, on this account's board controllers, then forgotten (deck/tagEdits.ts). Returns how many
    * boards refused a change.
    */
-  replayPendingTagEdits(listing: readonly DeckBoard[]): Promise<number> {
+  replayPendingTagEdits(listing: BoardListing): Promise<number> {
     return this.store.tagEdits.replay(listing, (board) => this.boardController(board.id, board));
   }
 

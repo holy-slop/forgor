@@ -159,13 +159,16 @@ export class BoardComments {
 
   /**
    * A listing request (`generation`) answered: kept unless a later request or a sent change came
-   * meanwhile, and the card has a listing already (a late one beats none). Returns the card's
-   * listing now.
+   * meanwhile and the card has a listing already. A late one is kept when there is none (better
+   * than nothing); then `outdated`: list again, it may miss a change sent meanwhile. Returns the
+   * card's listing now.
    */
-  answered(cardId: number, generation: number, listed: DeckComment[]): DeckComment[] {
+  answered(cardId: number, generation: number, listed: DeckComment[]): { listing: DeckComment[]; outdated: boolean } {
     const id = this.host.resolve(cardId);
-    if (this.generations.get(id) === generation || !this.listings.has(id)) this.setListing(id, listed);
-    return this.listings.get(id) ?? listed;
+    const current = this.generations.get(id) === generation;
+    const outdated = !current && !this.listings.has(id);
+    if (current || outdated) this.setListing(id, listed);
+    return { listing: this.listings.get(id) ?? listed, outdated };
   }
 
   private setListing(id: number, listed: DeckComment[]) {
