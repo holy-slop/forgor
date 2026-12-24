@@ -1,0 +1,184 @@
+import { ConflictCenter, conflictId, ownerKey, type Conflict, type ConflictOwner } from '../conflicts';
+import { CorruptRecordError, MemorySyncStore } from '../store';
+
+const listOwner: ConflictOwner = { kind: 'list', url: 'https://x/l1/' };
+const boardOwner: ConflictOwner = { kind: 'board', id: 7 };
+
+function make(owner: ConflictOwner, objectKey: string, kind: Conflict['kind'] = 'editedDeleted'): Omit<Conflict, 'detectedAt'> {
+  return {
+    id: conflictId(owner, objectKey, kind),
+    owner,
+    object: { type: 'task', key: objectKey, title: objectKey, where: 'Reminders' },
+    kind,
+    options: [{ id: 'mine', label: 'Keep mine' }, { id: 'cloud', label: 'Accept deletion' }],
+  };
+}
+
+function setup(start = '2026-01-01T00:00:00.000Z') {
+  const store = new MemorySyncStore();
+  let t = Date.parse(start);
+  const now = () => new Date((t += 1000));
+  return { store, now, center: new ConflictCenter(store, now) };
+}
+
+describe('ids', () => {
+  it('builds owner keys and ids', () => {
+    expect(ownerKey(listOwner)).toBe('list:https://x/l1/');
+    expect(ownerKey({ kind: 'collections' })).toBe('collections');
+    expect(ownerKey(boardOwner)).toBe('board:7');
+    expect(ownerKey({ kind: 'transfer', id: 'abc' })).toBe('transfer:abc');
+    expect(conflictId(boardOwner, 'c1', 'orphan')).toBe('board:7|c1|orphan');
+  });
+});
+
+describe('ConflictCenter', () => {
+  it('persists a record and a new instance reloads it after hydrate', async () => {
+    const { store, now, center } = setup();
+    await center.record(make(listOwner, 'a'));
+    expect(await store.get(`conflict/${conflictId(listOwner, 'a', 'editedDeleted')}`)).toBeDefined();
+    const other = new ConflictCenter(store, now);
+    expect(other.getSnapshot().conflicts).toHaveLength(0);
+    await other.hydrate();
+    expect(other.getSnapshot().conflicts.map((c) => c.id)).toEqual([conflictId(listOwner, 'a', 'editedDeleted')]);
+    expect(other.has(conflictId(listOwner, 'a', 'editedDeleted'))).toBe(true);
+  });
+
+  it('keeps detectedAt on re-record and replaces the content', async () => {
+    const { center } = setup();
+    await center.record(make(listOwner, 'a'));
+    const first = center.getSnapshot().conflicts[0];
+    await center.record({ ...make(listOwner, 'a'), detail: { texts: ['x'] } });
+    const second = center.getSnapshot().conflicts[0];
+    expect(second.detectedAt).toBe(first.detectedAt);
+    expect(second.detail).toEqual({ texts: ['x'] });
+    expect(center.getSnapshot().conflicts).toHaveLength(1);
+  });
+
+  it('sorts by detectedAt then id and keeps the snapshot stable between changes', async () => {
+    const { center } = setup();
+    await center.record(make(listOwner, 'b'));
+    await center.record(make(listOwner, 'a'));
+    const snap = center.getSnapshot();
+    expect(snap.conflicts.map((c) => c.object.key)).toEqual(['b', 'a']);
+    expect(center.getSnapshot()).toBe(snap);
+  });
+
+  it('breaks detectedAt ties by id', async () => {
+    const store = new MemorySyncStore();
+    const center = new ConflictCenter(store, () => new Date('2026-01-01T00:00:00.000Z'));
+    await center.record(make(listOwner, 'b'));
+    await center.record(make(listOwner, 'a'));
+    expect(center.getSnapshot().conflicts.map((c) => c.object.key)).toEqual(['a', 'b']);
+  });
+
+  it('routes resolve to the owner resolver and removes the record', async () => {
+    const { store, center } = setup();
+    const calls: string[] = [];
+    center.register(ownerKey(listOwner), async (c, r) => void calls.push(`list:${c.id}:${JSON.stringify(r)}`));
+    center.register(ownerKey(boardOwner), async (c) => void calls.push(`board:${c.id}`));
+    await center.record(make(listOwner, 'a'));
+    await center.record(make(boardOwner, 'c'));
+    const id = conflictId(listOwner, 'a', 'editedDeleted');
+    await center.resolve(id, { kind: 'option', option: 'mine' });
+    expect(calls).toEqual([`list:${id}:{"kind":"option","option":"mine"}`]);
+    expect(center.has(id)).toBe(false);
+    expect(await store.get(`conflict/${id}`)).toBeUndefined();
+    expect(center.getSnapshot().conflicts).toHaveLength(1);
+  });
+
+  it('keeps the record when the resolver throws', async () => {
+    const { store, center } = setup();
+    center.register(ownerKey(listOwner), async () => {
+      throw new Error('boom');
+    });
+    await center.record(make(listOwner, 'a'));
+    const id = conflictId(listOwner, 'a', 'editedDeleted');
+    await expect(center.resolve(id, { kind: 'option', option: 'mine' })).rejects.toThrow('boom');
+    expect(center.has(id)).toBe(true);
+    expect(await store.get(`conflict/${id}`)).toBeDefined();
+  });
+
+  it('throws without a registered resolver and keeps the record', async () => {
+    const { center } = setup();
+    await center.record(make(listOwner, 'a'));
+    const id = conflictId(listOwner, 'a', 'editedDeleted');
+    await expect(center.resolve(id, { kind: 'option', option: 'mine' })).rejects.toThrow();
+    expect(center.has(id)).toBe(true);
+  });
+
+  it('throws for an unknown id', async () => {
+    const { center } = setup();
+    await expect(center.resolve('nope', { kind: 'option', option: 'mine' })).rejects.toThrow();
+  });
+
+  it('unregister removes the resolver', async () => {
+    const { center } = setup();
+    const off = center.register(ownerKey(listOwner), async () => {});
+    off();
+    await center.record(make(listOwner, 'a'));
+    await expect(center.resolve(conflictId(listOwner, 'a', 'editedDeleted'), { kind: 'option', option: 'mine' })).rejects.toThrow();
+  });
+
+  it('does not delete a conflict the resolver re-recorded under the same id', async () => {
+    const { store, center } = setup();
+    const id = conflictId(listOwner, 'a', 'editedDeleted');
+    center.register(ownerKey(listOwner), async () => {
+      await center.record({ ...make(listOwner, 'a'), detail: { texts: ['again'] } });
+    });
+    await center.record(make(listOwner, 'a'));
+    await center.resolve(id, { kind: 'option', option: 'mine' });
+    expect(center.has(id)).toBe(true);
+    expect(center.getSnapshot().conflicts[0].detail).toEqual({ texts: ['again'] });
+    expect(await store.get(`conflict/${id}`)).toBeDefined();
+  });
+
+  it('dropOwner removes only that owner records', async () => {
+    const { store, center } = setup();
+    await center.record(make(listOwner, 'a'));
+    await center.record(make(listOwner, 'b', 'orphan'));
+    await center.record(make(boardOwner, 'c'));
+    await center.dropOwner(listOwner);
+    expect(center.getSnapshot().conflicts.map((c) => c.object.key)).toEqual(['c']);
+    expect((await store.scan('conflict/')).map((r) => r.key)).toEqual([`conflict/${conflictId(boardOwner, 'c', 'editedDeleted')}`]);
+  });
+
+  it('fires listeners once per change, persisting first', async () => {
+    const { store, center } = setup();
+    center.register(ownerKey(listOwner), async () => {});
+    let calls = 0;
+    let storedAtNotify: unknown = 'unset';
+    const id = conflictId(listOwner, 'a', 'editedDeleted');
+    const off = center.subscribe(() => {
+      calls += 1;
+      if (calls === 1) void store.get(`conflict/${id}`).then((v) => (storedAtNotify = v));
+    });
+    await center.record(make(listOwner, 'a'));
+    expect(calls).toBe(1);
+    await Promise.resolve();
+    expect(storedAtNotify).toBeDefined();
+    await center.resolve(id, { kind: 'option', option: 'mine' });
+    expect(calls).toBe(2);
+    await center.dropOwner(listOwner);
+    expect(calls).toBe(2);
+    off();
+    await center.record(make(listOwner, 'z'));
+    expect(calls).toBe(2);
+  });
+
+  it('hydrate skips a corrupt record and keeps the others', async () => {
+    const { store, now, center } = setup();
+    await center.record(make(listOwner, 'a'));
+    await center.record(make(boardOwner, 'c'));
+    await center.record(make(listOwner, 'z'));
+    const badKey = `conflict/${conflictId(boardOwner, 'c', 'editedDeleted')}`;
+    // Like a real store: a scan whose range contains the corrupt row fails as a whole.
+    const failing: MemorySyncStore = Object.create(store);
+    failing.scan = async <T,>(prefix: string) => {
+      if (badKey.startsWith(prefix) && badKey !== prefix) throw new CorruptRecordError(badKey);
+      return (await store.scan<T>(prefix)).filter((r) => r.key !== badKey);
+    };
+    const other = new ConflictCenter(failing, now);
+    await other.hydrate();
+    expect(other.getSnapshot().conflicts.map((c) => c.object.key).sort()).toEqual(['a', 'z']);
+  });
+});
