@@ -15,6 +15,7 @@ import { isAllDay, tagIndex } from '../../model';
 import { HomeEditor } from '../home/Editor';
 import { saveList } from '../home/operations';
 import type { HomeServices } from '../home/useHome';
+import { deleteTitle, destructivePrompt } from '../../ui/components/confirm';
 import { TagCombobox } from '../../ui/details/TagCombobox';
 import { useTagColor } from '../../ui/TagColorContext';
 import { DueDatePicker } from './details/DueDatePicker';
@@ -95,9 +96,7 @@ export function ListPanel({
           ? 'Add Tags'
           : panel.kind === 'clear'
             ? 'Clear Completed'
-            : targets.length === 1 ? 'Delete Reminder' : 'Delete Reminders';
-  const reminderCount = targets.length === 1 ? '1 reminder' : `${targets.length} reminders`;
-  const subtasks = targets.length === 1 ? ' and its subtasks' : ' and their subtasks';
+            : deleteTitle(targets.length);
   const invalid =
     panel.kind === 'move'
       ? !plan?.items.length || plan.to === url || !!refused
@@ -224,13 +223,7 @@ export function ListPanel({
             </HStack>
             {error ? <Text>{error}</Text> : null}
             <Form modifiers={[disabled(locked)]}>
-              {destructive ? (
-                <Text>
-                  {targets.length
-                    ? `Permanently delete ${reminderCount}${panel.kind === 'delete' ? subtasks : ''}?`
-                    : 'No eligible completed reminders.'}
-                </Text>
-              ) : null}
+              {destructive ? <Text>{destructivePrompt(panel.kind === 'delete' ? 'delete' : 'clear', targets.length)}</Text> : null}
               {panel.kind === 'tag' ? (
                 <Section title="Tags">
                   <TagCombobox

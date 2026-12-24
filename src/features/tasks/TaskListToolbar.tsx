@@ -1,11 +1,13 @@
 import { Button, Menu, Toggle, Image, Toolbar, ToolbarItem } from '@expo/ui/swift-ui';
 import { accessibilityLabel, disabled } from '@expo/ui/swift-ui/modifiers';
 
+import { CLEAR_AGES } from '../../ui/components/confirm';
 import type { Sort } from './listLogic';
 import type { Panel } from './ListPanel';
 
 const sorts = { manual: 'Manual', due: 'Due Date', created: 'Creation Date', title: 'Title' } as const;
-export const ages = ['All', 'Older than a Month', 'Older than 6 Months', 'Older than a Year'];
+/** The Clear Completed ages (SmartScreen still reads the labels here until it adopts `CLEAR_AGES`). */
+export const ages = CLEAR_AGES.map((a) => a.label);
 const buttons = [
   ['complete', 'Complete', 'checkmark.circle'],
   ['move', 'Move to List', 'folder'],
@@ -145,14 +147,14 @@ export function TaskListToolbar({
               testID="clear-completed"
               modifiers={[accessibilityLabel('Clear completed reminders')]}
             >
-              {ages.map((label, i) => (
+              {CLEAR_AGES.map(({ label, months }, i) => (
                 <Button
                   key={label}
                   label={label}
                   testID={'clear-' + i}
                   role="destructive"
                   modifiers={[accessibilityLabel(label)]}
-                  onPress={() => open({ kind: 'clear', months: [0, 1, 6, 12][i] })}
+                  onPress={() => open({ kind: 'clear', months })}
                 />
               ))}
             </Menu>
