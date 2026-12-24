@@ -13,12 +13,14 @@ import { useCallback, useMemo, useState } from 'react';
 import { useWindowDimensions } from 'react-native';
 
 import type { DeckBoard, DeckBoardController } from '../../data/deck';
+import type { DemoFaults } from '../../data/demo';
 import { BoardSettings } from '../deck/BoardSettings';
 import { EmptyState, ErrorBanner, LoadingState, StatusLine } from '../../ui/components/States';
 import { statusLines } from '../../ui/statusLine';
 import { rowChrome } from '../../ui/theme';
 import { Heading, Row, Tiles } from './HomeRows';
 import { ConfirmDelete, HomeEditor } from './Editor';
+import { DemoMenu } from './DemoMenu';
 import { KeptSheet, type KeptTarget } from './KeptSheet';
 import { tagConfirmText, tagScope } from './tagEdit';
 import { TagSettings } from './TagSettings';
@@ -28,7 +30,7 @@ import { useHome, type Editor, type HomeServices } from './useHome';
 export type { HomeServices } from './useHome';
 
 export function HomeScreen({
-  services, boards, boardController, onTagEdited, navigate, active, signOutLabel, onSignOut, conflicts,
+  services, boards, boardController, onTagEdited, navigate, active, signOutLabel, onSignOut, conflicts, demo,
 }: {
   services: HomeServices;
   /** The board list's boards (`services.boards`), created here ones included. */
@@ -43,6 +45,8 @@ export function HomeScreen({
   onSignOut: () => void;
   /** The account's unresolved conflicts: while any exist the ••• menu opens the conflict editor. */
   conflicts?: { count: number; open(): void };
+  /** Demo mode's network switch and fault hooks: the ••• menu gets a Demo submenu. */
+  demo?: DemoFaults;
 }) {
   const {
     home, rows, loaded, snapshot, calendars, busy, blocked, tagging, pendingUrl, error, setError, refresh, save, remove, move,
@@ -136,6 +140,8 @@ export function HomeScreen({
               ) : null}
               <Button label="Edit" testID="home-edit-start" onPress={() => setEditing(true)}
                 modifiers={[accessibilityLabel('Edit lists and boards'), disabled(blocked)]} />
+              {demo ? <Divider /> : null}
+              {demo ? <DemoMenu faults={demo} /> : null}
             </Menu>
           )}
         </ToolbarItem>

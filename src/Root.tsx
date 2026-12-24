@@ -7,12 +7,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Alert } from 'react-native';
 
 import { authHeader, type NextcloudAccount } from './data/account';
-import { AccountStore } from './data/accountStore';
 import { AccountRuntime } from './data/accountRuntime';
-import { BoardListController, DeckBoardController, DeckDueItemsSource, type BoardControllerFor, type DeckBoard } from './data/deck';
-import { createDemoStore, DEMO_LISTS, MemoryListCollections, createDemoDeckStore } from './data/demo';
-import { LocalMeta, MemoryKeyValueStore } from './data/local';
-import { localSync } from './data/sync/scheduler';
+import { DeckBoardController, type BoardControllerFor, type DeckBoard } from './data/deck';
+import { createDemo, type DemoFaults } from './data/demo';
 import { revokeAppPassword } from './data/loginFlow';
 import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
 import { onForeground } from './platform/appState';
@@ -169,19 +166,18 @@ export function confirmLeaveDemo(leave: () => void) {
   ]);
 }
 
+/**
+ * The demo runs like an account in memory (data/demo/runtime.ts): its scheduler starts once mounted
+ * and stops when the demo is left. Home's ••• menu has the Demo submenu (network switch, faults).
+ */
 function Demo({ onLeave }: { onLeave: () => void }) {
-  const services = useMemo(() => {
-    const local = new MemoryKeyValueStore();
-    const todos = createDemoStore();
-    const lists = new MemoryListCollections(DEMO_LISTS, (url) => todos.addList(url));
-    const deck = createDemoDeckStore();
-    const store = new AccountStore({ local, todos, lists, dueItems: new DeckDueItemsSource(deck) });
-    const boards = new BoardListController({ api: deck, conflicts: store.conflicts });
-    store.countPending(boards);
-    return { store, deck, meta: new LocalMeta(local), boards, ...demoSync(store, boards) };
-  }, []);
+  const [demo] = useState(() => createDemo());
+  useEffect(() => {
+    demo.start();
+    return () => demo.dispose();
+  }, [demo]);
   const leave = useCallback(() => confirmLeaveDemo(onLeave), [onLeave]);
-  return <SignedIn services={services} signOutLabel="Leave demo" onSignOut={leave} />;
+  return <SignedIn services={demo} demo={demo.faults} signOutLabel="Leave demo" onSignOut={leave} />;
 }
 
 /**
@@ -214,22 +210,11 @@ function TaskListRoute({ url, services, deletion, leave }: {
 /** The demo's board controllers, for its sync passes' tag-edit replay (the account's runtime has its own). */
 type ReplayTo = { set(controllerFor: BoardControllerFor): void };
 
-/**
- * The demo's scheduler: never offline and never started (no timers to stop), so Home's passes read
- * the sample data. Tag edits made without a board listing are planned again over the next one, on
- * the screen's board controllers (`replayTo`, set by SignedIn), as the account's runtime does.
- */
-function demoSync(store: AccountStore, boards: BoardListController) {
-  let to: BoardControllerFor | undefined;
-  const replayTo: ReplayTo = { set: (controllerFor) => { to = controllerFor; } };
-  const sync = localSync(store, boards, {
-    replay: (listing) => to ? store.tagEdits.replay(listing, to) : Promise.resolve(),
-  });
-  return { sync, replayTo };
-}
-
-function SignedIn({ services, signOutLabel, onSignOut }: {
-  services: HomeServices & { replayTo?: ReplayTo };
+function SignedIn({ services, demo, signOutLabel, onSignOut }: {
+  /** `controllers`: the board controllers the demo's scheduler flushes (the account's are the runtime's). */
+  services: HomeServices & { replayTo?: ReplayTo; controllers?: Map<number, DeckBoardController> };
+  /** Demo mode's network switch and fault hooks (Home's Demo menu). */
+  demo?: DemoFaults;
   signOutLabel: string;
   onSignOut: () => void;
 }) {
@@ -253,8 +238,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   const reportFailure = useCallback((message: string) => {
     setFailures(queue => [...queue, { id: (queue.at(-1)?.id ?? 0) + 1, message }]);
   }, []);
-  const [controllers] = useState(() => services instanceof AccountRuntime
-    ? services.controllers : new Map<number, DeckBoardController>());
+  const [controllers] = useState(() => services.controllers ?? new Map<number, DeckBoardController>());
   // Cards open in a details sheet over the current screen (board or smart results).
   const [openCard, setOpenCard] = useState<{ boardId: number; cardId: number } | null>(null);
   const openCardSheet = useCallback((boardId: number, cardId: number) => setOpenCard({ boardId, cardId }), []);
@@ -370,7 +354,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
         <HomeScreen services={services} boards={boards} boardController={boardController}
           onTagEdited={() => { for (const c of controllers.values()) c.refresh().catch(() => {}); }}
           navigate={navigate} active={!path.length} signOutLabel={signOutLabel} onSignOut={onSignOut}
-          conflicts={homeConflicts} />
+          conflicts={homeConflicts} demo={demo} />
         {path.map((value) => (
           <NavigationDestination key={value} value={value}>
             {destination(value)}

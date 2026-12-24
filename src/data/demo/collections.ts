@@ -5,17 +5,29 @@ import { DEMO_LIST } from './sampleTasks';
 
 export class MemoryListCollections implements ListCollections {
   private readonly lists = new Map<string, TaskListInfo>();
+  /** The device's network as the demo switches it (`DemoFaults`): offline, every call fails as `fetch` does. */
+  network?: { online: boolean };
+  /** Lists the listing leaves out (the demo's Hide a List: as if unshared elsewhere); they stay writable. */
+  readonly hidden = new Set<string>();
 
   /** `onCreate`: a list was created (the demo's task store learns its URL). */
   constructor(seed: readonly TaskListInfo[] = [DEMO_LIST], private readonly onCreate?: (url: string) => void) {
     for (const item of seed) this.lists.set(item.url, { ...item, order: item.order ?? 0 });
   }
 
+  private reach() {
+    if (this.network && !this.network.online) throw new TypeError('Network request failed');
+  }
+
   async listTaskLists() {
-    return Array.from(this.lists.values(), item => ({ ...item })).sort(compareLists);
+    this.reach();
+    return Array.from(this.lists.values(), item => ({ ...item }))
+      .filter(item => !this.hidden.has(item.url))
+      .sort(compareLists);
   }
 
   async createList(input: Parameters<ListCollections['createList']>[0], slug?: string) {
+    this.reach();
     const url = 'memory://demo/' + encodeURIComponent(slug ?? listSlug(input.displayName)) + '/';
     if (this.lists.has(url)) throw new HttpError('Collection exists', 405);
     const list = { ...input, url, readOnly: false, serverDisplayName: input.displayName,
@@ -34,6 +46,7 @@ export class MemoryListCollections implements ListCollections {
   }
 
   async updateList(url: string, patch: Parameters<ListCollections['updateList']>[1]) {
+    this.reach();
     const list = { ...this.writable(url) };
     if (patch.displayName !== undefined) list.displayName = list.serverDisplayName = patch.displayName;
     if (patch.color !== undefined) list.color = listColor(patch.color);
@@ -44,6 +57,7 @@ export class MemoryListCollections implements ListCollections {
   }
 
   async deleteList(url: string) {
+    this.reach();
     this.writable(url);
     this.lists.delete(url);
   }

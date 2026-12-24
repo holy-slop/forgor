@@ -352,6 +352,11 @@ export class DeckBoardController {
     return findCard(this.snapshot, this.resolveId(id));
   }
 
+  /** The ops waiting to be sent, oldest first, held and refused ones too (a copy). */
+  queuedOps(): readonly DeckOp[] {
+    return [...this.queue.ops];
+  }
+
   cardsOf(stackId: number): DeckCard[] {
     return this.snapshot.stacks.find((s) => s.id === this.resolveId(stackId))?.cards ?? [];
   }
@@ -368,8 +373,12 @@ export class DeckBoardController {
     if (this.queue.length) this.kick();
   }
 
-  /** Only a completed, current listing can confirm a missing card. */
-  private async readBoard(): Promise<boolean> {
+  /**
+   * Only a completed, current listing can confirm a missing card. `beforeSend`: the read the worker
+   * makes before sending a waiting op; offline, its failure is the op's waiting (the status line
+   * says offline), not a load error.
+   */
+  private async readBoard(beforeSend = false): Promise<boolean> {
     if (this.confirmed.removed) return false;
     // Created here, not on the server yet: nothing to read, it is all queued.
     if (this.boardId < 0) {
@@ -387,7 +396,8 @@ export class DeckBoardController {
           Promise.all([this.api.listBoards(), this.api.listStacks(this.boardId)]));
       } catch (err) {
         if (generation !== this.generation) return false;
-        this.publish({ loading: false, error: userMessage(err) });
+        const quiet = beforeSend && errorCategory(err) === 'offline';
+        this.publish({ loading: false, ...(quiet ? {} : { error: userMessage(err) }) });
         throw err;
       }
       // A write finished meanwhile: this answer may predate it, so ask again.
@@ -621,7 +631,7 @@ export class DeckBoardController {
       if (this.records?.blocked || this.boardId < 0) return this.stop();
       if (this.stale && !this.confirmed.removed) {
         try {
-          await this.readBoard();
+          await this.readBoard(true);
         } catch (err) {
           this.retryWanted = retryable(err);
           return this.stop();

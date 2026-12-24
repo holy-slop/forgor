@@ -35,6 +35,8 @@ export interface MemoryDeckOptions {
    * fails the request, which is still logged in `calls`.
    */
   beforeRequest?: (req: DeckRequest) => void | Promise<void>;
+  /** The device's network (`MemoryDeckServer.network`). */
+  network?: { online: boolean };
 }
 
 interface Board {
@@ -142,6 +144,11 @@ export class MemoryDeckServer {
   readonly calls: string[] = [];
   readonly user: MemoryDeckUser;
   readonly now: () => Date;
+  /**
+   * The device's network as the demo switches it (`DemoFaults`): while `online` is false every
+   * request fails with what `fetch` throws offline (still logged in `calls`), before it is served.
+   */
+  network?: { online: boolean };
   private readonly users = new Map<string, string>();
   private readonly boards = new Map<number, Board>();
   private readonly labels = new Map<number, Label>();
@@ -158,6 +165,7 @@ export class MemoryDeckServer {
     this.users.set(this.user.uid, this.user.displayName);
     this.now = options.now ?? (() => new Date());
     this.beforeRequest = options.beforeRequest;
+    this.network = options.network;
     const n = '(\\d+)';
     const card = `^/boards/${n}/stacks/${n}/cards/${n}`;
     const ocs = '^/apps/deck/api/v1.0';
@@ -202,12 +210,22 @@ export class MemoryDeckServer {
   readonly transport: DeckTransport = async (req) => {
     const log = () => this.calls.push(`${req.method} ${req.api === 'ocs' ? 'ocs:' : ''}${req.path}`);
     try {
+      if (this.network && !this.network.online) throw new TypeError('Network request failed');
       await (this.beforeRequest?.(req) ?? Promise.resolve());
     } catch (error) {
       log();
       throw error;
     }
     log();
+    return this.serve(req);
+  };
+
+  /**
+   * Serves a request at once, as the transport does: also one made by another client (the Deck
+   * web UI, the demo's cloud edits), which neither the network switch nor `beforeRequest` stop and
+   * `calls` doesn't log. Throws the server's errors.
+   */
+  serve(req: DeckRequest): unknown {
     const [path, search = ''] = req.path.split('?');
     for (const [api, method, pattern, handler] of this.routes) {
       if (api !== req.api || method !== req.method) continue;
@@ -218,7 +236,7 @@ export class MemoryDeckServer {
       return clone(handler(params, typeof body === 'object' && body !== null ? body : {}, new URLSearchParams(search)));
     }
     throw new HttpError(`No such route (HTTP 404): ${req.method} ${path}`, 404);
-  };
+  }
 
   // -- seeding and inspection (no request) -----------------------------------------------------
 

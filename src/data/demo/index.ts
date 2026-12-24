@@ -7,3 +7,5 @@ export * from './sampleTasks';
 export * from './store';
 export * from './collections';
 export * from './deckBoard';
+export * from './faults';
+export * from './runtime';

@@ -22,6 +22,11 @@ export class MemoryTodoStore implements TodoStore {
   beforeRequest?: (call: string) => void | Promise<void>;
   /** Called after a write took effect, before its response returns; a throw loses the response. */
   afterRequest?: (call: string) => void | Promise<void>;
+  /**
+   * The device's network as the demo switches it (`DemoFaults`): while `online` is false every call
+   * fails with what `fetch` throws offline, before it is served.
+   */
+  network?: { online: boolean };
   private readonly lists = new Map<string, number>();
   private counter = 0;
 
@@ -54,6 +59,7 @@ export class MemoryTodoStore implements TodoStore {
 
   private record(call: string) {
     this.calls.push(call);
+    if (this.network && !this.network.online) throw new TypeError('Network request failed');
     return this.beforeRequest?.(call);
   }
 
@@ -75,6 +81,12 @@ export class MemoryTodoStore implements TodoStore {
     const obj = this.objects.get(url);
     if (!obj) throw new Error(`No object at ${url}`);
     this.objects.set(url, { etag: this.etag(), ics: edit(obj.ics) });
+    this.touch(url);
+  }
+
+  /** Simulates a delete made elsewhere. */
+  tamperDelete(url: string) {
+    if (!this.objects.delete(url)) throw new Error(`No object at ${url}`);
     this.touch(url);
   }
 

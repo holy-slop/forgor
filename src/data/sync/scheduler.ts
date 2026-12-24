@@ -365,8 +365,9 @@ export class SyncScheduler {
 }
 
 /**
- * A scheduler over a store and board list of their own (the demo, screen tests): always online and
- * never started, so it sets no timers; the store follows its offline state.
+ * A scheduler over a store and board list of their own (screen tests; the demo has its own in
+ * data/demo/runtime.ts): always online and never started, so it sets no timers; the store follows
+ * its offline state.
  */
 export function localSync(
   store: SyncParticipants['store'] & {
