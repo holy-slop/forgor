@@ -3,15 +3,23 @@ import { createRoot } from 'test-renderer';
 import { NoticeAlert } from '../NoticeAlert';
 import { useNoticeQueue, type NoticeQueue } from '../useNoticeQueue';
 
-jest.mock('@expo/ui/swift-ui', () => ({
-  Alert: Object.assign((props: any) => jest.requireActual('react').createElement('Alert', props, props.children), {
+jest.mock('@expo/ui/swift-ui', () => {
+  const { createElement } = jest.requireActual('react');
+  return {
+  Alert: Object.assign((props: any) => createElement('Alert', props, props.children), {
     Trigger: 'Trigger',
     Message: 'Message',
     Actions: 'Actions',
   }),
   Button: 'Button',
   Text: 'Text',
-}));
+  };
+});
+
+const roots: ReturnType<typeof createRoot>[] = [];
+afterEach(async () => {
+  await act(async () => roots.splice(0).forEach((r) => r.unmount()));
+});
 
 let latest: NoticeQueue;
 let cleared: string[];
@@ -35,6 +43,7 @@ function Screen({ lists, paused }: { lists: { key: string; id: number; message: 
 async function mount(lists: { key: string; id: number; message: string }[]) {
   cleared = [];
   const root = createRoot();
+  roots.push(root);
   await act(async () => root.render(<Screen lists={lists} />));
   return root;
 }
@@ -80,6 +89,7 @@ test('a notice cleared at its source while its alert is open keeps the alert unt
     return <NoticeAlert title="Note" {...queue} />;
   }
   const root = createRoot();
+  roots.push(root);
   await act(async () => root.render(<Shown held />));
   const alert = () => root.container.queryAll((i) => i.type === 'Alert')[0].props;
   const text = () => root.container.queryAll((i) => i.type === 'Text').map((t) => t.props.children);
