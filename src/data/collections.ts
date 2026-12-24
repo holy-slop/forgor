@@ -203,6 +203,8 @@ export class CollectionController {
   private readonly recorded = new Map<string, string>();
   /** Lists created here that got another URL (their slug was taken): old URL -> new URL. */
   private readonly moved = new Map<string, string>();
+  /** URLs of lists forgotten in this session (`forgotten`). */
+  private readonly forgot = new Set<string>();
   /** Creates whose tasks are moving to the URL they got (`onRemap` running). */
   private readonly adopting = new Set<CollectionRecord>();
 
@@ -275,9 +277,22 @@ export class CollectionController {
 
   // -- queries ----------------------------------------------------------------------------------
 
-  /** The list's URL now: a list created here may have got another one (its slug was taken). */
+  /**
+   * The list's URL now: a list created here may have got another one (its slug was taken). A list
+   * known at the URL itself (e.g. the other client's list that took the slug) wins.
+   */
   current(url: string): string {
-    return this.moved.get(url) ?? url;
+    return this.records.has(url) ? url : this.moved.get(url) ?? url;
+  }
+
+  /** A list is known at this URL (shown, gone, or waiting to be created or deleted). */
+  has(url: string): boolean {
+    return this.records.has(url);
+  }
+
+  /** The list at this URL was forgotten here (deleted or discarded) and no list is known there now. */
+  forgotten(url: string): boolean {
+    return this.forgot.has(url) && !this.records.has(url);
   }
 
   /** The list has a server copy (false while its create is queued). Unknown lists exist. */
@@ -627,6 +642,7 @@ export class CollectionController {
   /** The list is gone for good: its record, conflicts and task state go. Never rejects. */
   private async forget(url: string) {
     this.records.delete(url);
+    this.forgot.add(url);
     this.unreadable.delete(url);
     this.failures.delete(url);
     this.changed(url);

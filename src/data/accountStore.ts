@@ -73,8 +73,11 @@ export interface AccountSnapshot {
   pending: number;
   /** Lists that are not browseable but still hold kept titles (Copy or Discard them). */
   keptLists: readonly { url: string; name: string; count: number }[];
-  /** Counts lists forgotten for good, once their local data (icon, preferences, group) was removed. */
-  forgotten: number;
+  /**
+   * Counts the account store's changes to the stored groups: a list forgotten for good (it left its
+   * group) or moved to the URL its create got. Home re-reads its groups when it changes.
+   */
+  groupsRevision: number;
   /** A move between lists is running: its two lists refuse edits until it ends. */
   moving: boolean;
   /** Last user-facing message from a move; cleared by `clearNotice`. */
@@ -166,7 +169,7 @@ export class AccountStore {
   private readonly entries = new Map<string, ListEntry>();
   /** Lists whose tasks are moving to the URL their create got (`remap`): their retiring entries. */
   private readonly moving = new Map<string, ListEntry>();
-  /** Old URL -> new URL of finished remaps (until the collections lead there themselves). */
+  /** Old URL -> new URL of finished remaps, until the collections lead there themselves. */
   private readonly redirects = new Map<string, string>();
   private infos: TaskListInfo[] = [];
   private refreshing: { run: Promise<void>; full: boolean } | null = null;
@@ -206,7 +209,7 @@ export class AccountStore {
     listErrors: {},
     pending: 0,
     keptLists: [],
-    forgotten: 0,
+    groupsRevision: 0,
     moving: false,
   };
   /** The task lists themselves (create, rename, recolour, reorder, delete; offline too). */
@@ -342,6 +345,11 @@ export class AccountStore {
 
   /** The collections' view changed: lists shown, gone or back, created or read-only. */
   private collectionsChanged() {
+    // A redirect is only needed until the collections lead from the old URL themselves; after
+    // that a list discovered at the old URL (another client's) is that URL's list.
+    for (const from of [...this.redirects.keys()]) {
+      if (this.collections.current(from) !== from || !this.collections.has(from)) this.redirects.delete(from);
+    }
     const lists = this.collections.getSnapshot().lists;
     if (lists === this.shownLists) return this.set({});
     this.shownLists = lists;
@@ -422,7 +430,7 @@ export class AccountStore {
       this.log(`forgetting a list failed: ${errorCategory(err)}`);
     }
     // Home re-reads its groups (it may hold the list's membership in memory).
-    this.set({ forgotten: this.snapshot.forgotten + 1 });
+    this.set({ groupsRevision: this.snapshot.groupsRevision + 1 });
   }
 
   private async clearRecords(url: string) {
@@ -468,10 +476,10 @@ export class AccountStore {
       moved.controller.releaseOrphanHolds();
       moved.controller.resumeWrites();
     } finally {
-      // From here the old URL leads to the new one (the collections follow once this resolves).
+      // From here the old URL leads to the new one, until the collections lead there themselves.
       this.redirects.set(from, to);
       this.moving.delete(from);
-      this.set({});
+      this.set({ groupsRevision: this.snapshot.groupsRevision + 1 }); // its group membership moved
     }
   }
 

@@ -8,7 +8,7 @@ import type { LocalMeta, SmartListDefinition } from '../../data/local';
 import { applyChange, applyMove, buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
 import { sameColor } from '../../model/color';
 import { ListDeletionContext } from './listDeletion';
-import { HomeQueue, ListRemoval, resolveIcons, saveList, type ListProgress } from './operations';
+import { HomeQueue, ListRemoval, resolveIcons, saveList, writeGroups, type ListProgress } from './operations';
 import { editTagEverywhere, tagFailureText } from './tagEdit';
 
 export interface HomeServices {
@@ -68,14 +68,15 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
   const [icons, setIcons] = useState(new Map<string, string>());
   // Tag edits queued or running.
   const [tagEdits, setTagEdits] = useState(0);
-  // The account store forgot a list (e.g. its delete went out later): it left its group.
-  const { forgotten } = snapshot;
+  // The account store changed the stored groups (a list forgotten, e.g. its delete went out later,
+  // or moved to the URL its create got): Home's copy follows.
+  const { groupsRevision } = snapshot;
   useEffect(() => {
-    if (!forgotten) return;
+    if (!groupsRevision) return;
     let current = true;
     meta.getGroups().then(stored => { if (current) setGroups(stored); }, () => {});
     return () => { current = false; };
-  }, [meta, forgotten]);
+  }, [meta, groupsRevision]);
 
   // `fresh`: read after the writes just made, never joining a store refresh already reading.
   const reload = useCallback(async (full: boolean, fresh: boolean) => {
@@ -173,7 +174,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
         case 'Group': {
           order.check();
           const group = { ...(editor.item ?? { id: Date.now().toString(36) }), name, listUrls };
-          await meta.setGroups(placeGroups(order.rows, replaceGroup(order.groups, group)));
+          await writeGroups(meta, collections, placeGroups(order.rows, replaceGroup(order.groups, group)));
           break;
         }
         case 'List': {
@@ -203,7 +204,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     return run(async () => {
       if (editor.kind === 'Group' && editor.item) {
         order.check();
-        await meta.setGroups(placeGroups(order.rows, replaceGroup(order.groups, editor.item, true)));
+        await writeGroups(meta, collections, placeGroups(order.rows, replaceGroup(order.groups, editor.item, true)));
       } else if (editor.kind === 'List' && editor.item) {
         // A retry after the list is gone only cleans up: it keeps the groups it computed first.
         if (!removal.pendingUrl) order.check();
@@ -255,7 +256,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
       await collections.flush();
       const refused = pending.orders.map(({ url }) => collections.failure(url)).find(Boolean);
       if (refused) throw refused;
-      await meta.setGroups(pending.groups);
+      await writeGroups(meta, collections, pending.groups);
     }
   }
 

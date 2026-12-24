@@ -5,6 +5,7 @@ import { Root } from '../Root';
 import { loadStoredAccount } from '../platform/accountStorage';
 import { MemoryListCollections } from '../data/demo';
 import { HttpError } from '../data/errors';
+import { slugOf } from '../data/caldav/collections';
 
 jest.mock('@expo/ui/swift-ui', () => ({
   Host: 'Host', ZStack: 'Stack', NavigationStack: 'Navigation', NavigationDestination: 'Destination',
@@ -34,7 +35,10 @@ function cloudLists() {
     box.cloud = this;
     return listing.call(this);
   });
-  return { deleteList: (url: string) => box.cloud!.deleteList(url) };
+  return {
+    deleteList: (url: string) => box.cloud!.deleteList(url),
+    createList: (...args: Parameters<MemoryListCollections['createList']>) => box.cloud!.createList(...args),
+  };
 }
 
 async function demo() {
@@ -172,4 +176,11 @@ test('an open list created here follows it to the address it got when its slug w
   expect(screen.controller).toBe(store.controllerFor(moved));
   expect(screen.controller.getSnapshot().readOnly).toBe(false);
   expect(screen.title).toBe('Trip');
+  // The other client's list at the taken address turns up: the open screen stays on ours.
+  const lists = cloudLists();
+  await act(async () => { await store.refresh(); }); // catches the demo's list API
+  await act(async () => { await lists.createList({ displayName: 'Someone else', color: '#FF9500' }, slugOf(url)); });
+  await act(async () => { await store.refresh(); });
+  expect(store.collections.current(url)).toBe(url);
+  expect(one('TaskList').props.controller).toBe(store.controllerFor(moved));
 });

@@ -234,6 +234,35 @@ describe('create', () => {
     expect(await records.get(`coll/${encodeURIComponent(to)}`)).toBeDefined();
   });
 
+  it('once the other client\'s list at the taken URL is discovered, that URL means that list again', async () => {
+    const { api, controller, remaps, discover } = await ready();
+    const url = controller.create({ displayName: 'Clash', color: '#34C759' });
+    api.lists.set(url, info(url, 'Someone else'));
+    api.refuse = { method: 'MKCALENDAR', status: 409 };
+    await controller.flush();
+    const to = remaps[0][1];
+    expect(controller.current(url)).toBe(to); // until discovery shows a list there
+    await discover();
+    expect(controller.current(url)).toBe(url);
+    expect(controller.name(url)).toBe('Someone else');
+    expect(controller.exists(url)).toBe(true);
+    controller.update(url, { displayName: 'Theirs, renamed' });
+    await controller.flush();
+    expect(api.lists.get(url)!.displayName).toBe('Theirs, renamed');
+    expect(api.lists.get(to)!.displayName).toBe('Clash');
+  });
+
+  it('forgotten(url): a list forgotten here, unless a list is known there again', async () => {
+    const { api, controller, discover } = await ready();
+    expect(controller.forgotten(WORK)).toBe(false);
+    controller.remove(WORK);
+    await controller.flush();
+    expect(controller.forgotten(WORK)).toBe(true);
+    api.lists.set(WORK, info(WORK, 'Work again'));
+    await discover();
+    expect(controller.forgotten(WORK)).toBe(false);
+  });
+
   it('after a taken slug, discovery never adopts the other list at the first URL', async () => {
     const { api, controller, remaps, discover } = await ready();
     const url = controller.create({ displayName: 'Clash', color: '#34C759' });

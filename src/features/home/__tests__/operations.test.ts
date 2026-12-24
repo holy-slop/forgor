@@ -5,7 +5,7 @@ import { HttpError } from '../../../data/errors';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { ConflictCenter } from '../../../data/sync/conflicts';
 import { MemorySyncStore } from '../../../data/sync/store';
-import { resolveIcons, saveList, ListRemoval, HomeQueue } from '../operations';
+import { resolveIcons, saveList, ListRemoval, HomeQueue, writeGroups } from '../operations';
 import { buildHome, placeGroups, replaceGroup, type Group } from '../home';
 
 const calendars = ['A', 'B', 'C'].map((url, order) => ({ url, displayName: url, order, readOnly: false }));
@@ -327,4 +327,11 @@ describe('saving list settings writes only changed fields', () => {
     expect(update).not.toHaveBeenCalled();
     expect(setIcon).not.toHaveBeenCalled();
   });
+});
+
+test('writeGroups names a moved list at its new URL and leaves out a forgotten one, as of the write', async () => {
+  const meta = new LocalMeta(new MemoryKeyValueStore());
+  const collections = { current: (url: string) => url === 'old' ? 'new' : url, forgotten: (url: string) => url === 'gone' };
+  await writeGroups(meta, collections, [{ id: 'g', name: 'G', listUrls: ['old', 'gone', 'b', 'new'], position: 1 } as Group]);
+  expect(await meta.getGroups()).toEqual([{ id: 'g', name: 'G', listUrls: ['new', 'b'], position: 1 }]);
 });

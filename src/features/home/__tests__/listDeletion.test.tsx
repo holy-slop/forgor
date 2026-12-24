@@ -12,9 +12,9 @@ import { useHome, type HomeServices } from '../useHome';
 // Spec 26: List Settings inside a list deletes through Home's removal (ListRemoval, HomeQueue).
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function setup() {
+function setup({ notify = true } = {}) {
   const lists = new MemoryListCollections(['a', 'b'].map((url, order) => ({ url, displayName: url, order, readOnly: false })));
-  let snapshot = { lists: [] as unknown[], tasks: [], dueItems: [], listErrors: {}, keptLists: [], moving: false, forgotten: 0 };
+  let snapshot = { lists: [] as unknown[], tasks: [], dueItems: [], listErrors: {}, keptLists: [], moving: false, groupsRevision: 0 };
   const listeners = new Set<() => void>();
   const meta = new LocalMeta(new MemoryKeyValueStore());
   // As the account store does: a list's local data goes when it is forgotten.
@@ -23,7 +23,8 @@ function setup() {
     tasks: {
       forget: async url => {
         await meta.removeList(url);
-        snapshot = { ...snapshot, forgotten: snapshot.forgotten + 1 };
+        if (!notify) return;
+        snapshot = { ...snapshot, groupsRevision: snapshot.groupsRevision + 1 };
         listeners.forEach(l => l());
       },
     },
@@ -103,6 +104,22 @@ test('a list forgotten later (its delete sent in the background) leaves Home\'s 
     await act(async () => { await collections.flush(); await tick(); });
     expect((await meta.getGroups()).map(g => g.listUrls)).toEqual([['b']]);
     expect(members()).toEqual([['b']]);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+test('a group write Home computed before a list was forgotten does not put the list back', async () => {
+  const { services, meta, collections } = setup({ notify: false }); // Home hasn't re-read yet
+  await meta.setGroups([{ id: 'g', name: 'G', listUrls: ['b'] }, { id: 'h', name: 'H', listUrls: ['a'] }]);
+  const { root, view } = await mount(services);
+  try {
+    collections.remove('a'); // e.g. a Delete List sent in the background
+    await act(async () => { await collections.flush(); });
+    expect((await meta.getGroups()).map(g => g.listUrls)).toEqual([['b'], []]);
+    const g = view.home.home.rows.flatMap(r => r.kind === 'group' && r.group.id === 'g' ? [r.group] : [])[0];
+    await act(async () => { await view.home.save({ kind: 'Group', item: g }, { name: 'Renamed', color: '', icon: '', listUrls: ['b'] }); });
+    expect((await meta.getGroups()).map(x => [x.name, x.listUrls])).toEqual([['Renamed', ['b']], ['H', []]]);
   } finally {
     await act(async () => { root.unmount(); });
   }

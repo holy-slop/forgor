@@ -47,6 +47,7 @@ function setup() {
     },
     failure: (url: string) => failures[url],
     current: (url: string) => url,
+    forgotten: () => false,
   };
   const store = {
     collections,

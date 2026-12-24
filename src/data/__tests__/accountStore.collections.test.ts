@@ -3,6 +3,7 @@ import { AccountStore } from '../accountStore';
 import { MemoryListCollections } from '../demo/collections';
 import { HttpError } from '../errors';
 import { LocalMeta, MemoryKeyValueStore } from '../local';
+import { slugOf } from '../caldav/collections';
 import { MemoryTodoStore } from '../memoryStore';
 import { ConflictCenter, conflictId, type Conflict } from '../sync/conflicts';
 import { MemorySyncStore } from '../sync/store';
@@ -130,6 +131,35 @@ it('a taken slug moves the new list, its task records and its local data to the 
   expect(retired).toHaveBeenCalled();
   expect(store.controllerFor(moved).getSnapshot().kept).toMatchObject([{ uid: 'pass', listUrl: moved, title: 'Passport and visa' }]);
   expect(store.getSnapshot().pending).toBe(1); // the kept title
+});
+
+it('a remap makes Home re-read its groups; the other client\'s list at the taken URL is that URL\'s list', async () => {
+  const { lists, store, todos } = setup();
+  await store.refresh();
+  lists.offline = true;
+  const url = store.collections.create({ displayName: 'Trip', color: '#34C759' });
+  store.controllerFor(url).dispatch({ type: 'setTasks', tasks: { pass: t('pass', { title: 'Passport' }) } });
+  await store.flush();
+  const revision = store.getSnapshot().groupsRevision;
+  lists.offline = false;
+  lists.refuseCreate = 409;
+  await store.sync();
+  const moved = store.collections.current(url);
+  expect(moved).not.toBe(url);
+  expect(store.getSnapshot().groupsRevision).toBeGreaterThan(revision);
+
+  // Another client made the list at the taken URL.
+  await lists.createList({ displayName: 'Someone else', color: '#FF9500' }, slugOf(url));
+  todos.seed('theirs', createTodoIcs(t('theirs', { title: 'Their task' }), SEEDED), url);
+  await store.refresh();
+  expect(store.controllerFor(url)).not.toBe(store.controllerFor(moved));
+  expect(store.task(url, 'theirs')?.title).toBe('Their task');
+  expect(store.task(moved, 'pass')?.title).toBe('Passport');
+  store.collections.update(url, { displayName: 'Theirs, renamed' });
+  await store.flush();
+  const names = Object.fromEntries((await lists.listTaskLists()).map((l) => [l.url, l.displayName]));
+  expect(names[url]).toBe('Theirs, renamed');
+  expect(names[moved]).toBe('Trip');
 });
 
 it('while its tasks move to the URL it got, the old URL leads to the retiring controller (no new one)', async () => {

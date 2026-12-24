@@ -25,6 +25,17 @@ export interface ListProgress {
   localIcon?: string;
 }
 
+/**
+ * Writes Home's groups with the membership as it stands when the write runs (inside the serialised
+ * group update): a list moved to the URL its create got is named there, and a list forgotten
+ * meanwhile (e.g. its delete went out in the background) is left out instead of being put back.
+ */
+export function writeGroups(meta: LocalMeta, collections: Pick<CollectionController, 'current' | 'forgotten'>, groups: Group[]) {
+  return meta.updateGroups<Group>(() => groups.map(g => ({
+    ...g, listUrls: [...new Set(g.listUrls.map(url => collections.current(url)))].filter(url => !collections.forgotten(url)),
+  })));
+}
+
 /** Sends the lists' queued changes; a refusal of this list's change is thrown (offline just waits). */
 async function sent(collections: Collections, ...urls: string[]) {
   await collections.flush();
