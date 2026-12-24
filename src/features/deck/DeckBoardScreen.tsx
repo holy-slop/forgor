@@ -108,6 +108,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
 
   const refresh = useCallback(() => refreshBoard(controller, notify), [controller, notify]);
 
+  // `meta` only feeds the prefs load (useBoardPrefs); a refresh does not depend on it.
   useEffect(() => {
     void refresh();
   }, [refresh]);

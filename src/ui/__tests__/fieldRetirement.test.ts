@@ -4,12 +4,12 @@ describe('createRetirement', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
 
-  it('is released when the next field reports focus', () => {
+  it('is released when focus arrives (cancel)', () => {
     const expire = jest.fn();
     const r = createRetirement({ fallbackMs: 800 });
     r.retire('a', expire);
     expect(r.pending()).toEqual(['a']);
-    r.focused('b');
+    r.cancel('a');
     expect(r.pending()).toEqual([]);
     jest.advanceTimersByTime(1000);
     expect(expire).not.toHaveBeenCalled();

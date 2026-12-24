@@ -11,11 +11,11 @@ Read before UI work, together with [UI preferences](ui-preferences.md).
 
 ## `@expo/ui` quirks
 
-Checked on `@expo/ui` 58.1.x. Re-check on every SDK upgrade.
+Checked on `@expo/ui` 58.2.x. Re-check on every SDK upgrade.
 
 ### Missing
 
-Focus binding (`.focused`/`FocusState`), `draggable`/`dropDestination`/drag gestures, `onKeyPress`, `.transition`, `sensoryFeedback`, `listSectionSeparator`. Scrolling a List to an off-screen draft row: `scrollPosition(state)` with `id()` exists (58.2.x) and is documented for `ScrollView` and lazy stacks, but nothing shows it positions a SwiftUI `List` or leaves the focused editor mounted (and the repo cannot test it off a phone), so a new row added off screen is not scrolled into view; it keeps its place until it mounts or the entry is cancelled. `environment` takes only editMode, colorScheme, locale and timeZone.
+Focus binding (`.focused`/`FocusState`), `draggable`/`dropDestination`/drag gestures, `onKeyPress`, `.transition`, `sensoryFeedback`, `listSectionSeparator`. Scrolling a List to an off-screen draft row: the `scrollPosition(state)` and `id()` modifiers type-check on a `List` (checked in 58.2.1: `build/swift-ui/modifiers/scrollPosition.d.ts`, `List`, `ScrollView`; its docs name only `ScrollView`, lazy stacks and `scrollTargetLayout`), but natively `scrollPosition` is SwiftUI's `.scrollPosition(id:)` over a `String` id, and `List.ForEach` rows are identified by `childIdentity` (tagged with their `itemKey`, `ios/ListForEachView.swift`), not by an `id()` in the row. There is no `scrollTo`/`ScrollViewReader` equivalent. So there is no supported way to scroll a List to a row, and a draft added off screen is not scrolled into view; it keeps its place until it mounts or the entry is cancelled. `environment` takes only editMode, colorScheme, locale and timeZone.
 
 ### Behaviours that look like bugs
 

@@ -8,9 +8,7 @@
 export interface Retirement {
   /** Starts (or restarts) the deadline of `id`; `onExpire` runs if no field reports focus in time. */
   retire(id: string, onExpire?: (id: string) => void): void;
-  /** A field took focus: every retiring field is released and its deadline cancelled. */
-  focused(id: string): void;
-  /** Cancels the deadline of `id` without releasing the others. */
+  /** Cancels the deadline of `id` (focus arrived: the hooks cancel it when their retiring state clears). */
   cancel(id: string): void;
   /** The ids whose deadline is still running. */
   pending(): string[];
@@ -35,7 +33,6 @@ export function createRetirement({ fallbackMs }: { fallbackMs: number }): Retire
         onExpire?.(id);
       }, fallbackMs));
     },
-    focused: dispose,
     cancel,
     pending: () => [...timers.keys()],
     dispose,
