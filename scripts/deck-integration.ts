@@ -17,6 +17,7 @@ import {
   DeckDueItemsSource,
   httpTransport,
   toDeckDate,
+  writeCardFields,
   type CardRef,
   type DeckCard,
   type DeckStack,
@@ -98,36 +99,39 @@ async function main() {
       if (startdate && rc.startdate?.slice(0, 19) !== '2026-12-01T08:00:00') wrong.push('startdate');
       check(step, wrong.length === 0, wrong.length ? `wrong: ${wrong.join(', ')}` : '');
     };
-    await deck.updateCard(r1, { title: `${prefix} c1 edited` });
+    await writeCardFields(deck, r1, { title: `${prefix} c1 edited` });
     await survived('edit title: description, due, start date, order survive', {
       title: `${prefix} c1 edited`, description, duedate: '2026-12-24', order: 0, done: null,
     });
     const doneCard = await deck.setDone(r1, true);
     check('done: set as a timestamp', !!doneCard.done && Math.abs(Date.parse(doneCard.done) - Date.now()) < 10 * 60_000, String(doneCard.done));
-    await deck.updateCard(r1, { description: `${description}\nmore` });
+    await writeCardFields(deck, r1, { description: `${description}\nmore` });
     await survived('edit description: done, due, title survive', {
       description: `${description}\nmore`, duedate: '2026-12-24', done: doneCard.done, title: `${prefix} c1 edited`,
     });
-    await deck.updateCard(r1, { duedate: '2026-12-24T09:30:00.000Z' });
+    await writeCardFields(deck, r1, { duedate: '2026-12-24T09:30:00.000Z' });
     await survived('edit timed due: round-trips; done, description survive', {
       duedate: '2026-12-24T09:30:00.000Z', done: doneCard.done, description: `${description}\nmore`,
     });
     const stillDone = await deck.setDone(r1, true);
     check('done: completing again keeps the first timestamp', stillDone.done === doneCard.done);
-    await deck.updateCard(r1, { duedate: null });
+    await writeCardFields(deck, r1, { duedate: null });
     await survived('clear due: done and description survive', { duedate: null, done: doneCard.done, description: `${description}\nmore` });
     await deck.setDone(r1, false);
     await survived('undone: due, description survive', { done: null, description: `${description}\nmore` });
 
     // a write sets only the fields it is given: another client's change to the others survives
-    await deck.updateCard(r1, { title: `${prefix} c1 elsewhere` }); // stands in for the web UI
-    const written = await deck.updateCard(r1, { description: 'mine' });
+    await writeCardFields(deck, r1, { title: `${prefix} c1 elsewhere` }); // stands in for the web UI
+    const written = await writeCardFields(deck, r1, { description: 'mine' });
     check('write: the given field is written', written.description === 'mine');
     check('write: the other change is kept', written.title === `${prefix} c1 elsewhere`);
 
     // 4. labels
     const label = await deck.createLabel(B, { title: `${prefix} L`, color: '#34c759' });
     check('labels: created with a normalised colour', label.color === '34C759', label.color);
+    // The board controller reads one board (its tags included) instead of listing every board.
+    const one = await deck.getBoard(B);
+    check('board: one board reads with its tags', one.id === B && one.labels.some((l) => l.id === label.id));
     const beforeLabel = await deck.getCard(r1);
     await sleep(1100);
     await deck.assignLabel(r1, label.id);
@@ -198,7 +202,7 @@ async function main() {
     check('comments: deleted', comments.length === 0 && (await deck.getCard(rc2)).commentsCount === 0);
 
     // 8. Today / Scheduled
-    await deck.updateCard(rc2, { duedate: localDay(1) });
+    await writeCardFields(deck, rc2, { duedate: localDay(1) });
     const upcoming = await client.listOverviewCards();
     const hit = upcoming.find((c) => c.id === c2.id);
     check('upcoming: overview lists the card with board and day', !!hit && hit.boardId === B && hit.duedate === localDay(1));

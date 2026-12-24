@@ -1,4 +1,4 @@
-import { DeckClient } from '../../../src/data/deck/client';
+import { DeckClient, writeCardFields } from '../../../src/data/deck/client';
 import { trackDeckRun } from '../deckCleanup';
 import { MemoryDeckServer } from '../../../src/data/deck/memoryServer';
 import { MemoryDeckStore } from '../../../src/data/deck/memoryStore';
@@ -64,7 +64,7 @@ describe('testScopedDeck', () => {
     const personalLabel = server.board(personal)!.labels[0].id;
     const testLabel = server.board(test)!.labels[0].id;
     const p = ref(personalCard);
-    await refused(deck.updateCard(p, { title: 'x' }));
+    await refused(writeCardFields(deck, p, { title: 'x' }));
     await refused(deck.setDone(p, true));
     await refused(deck.setArchived(p, true));
     await refused(deck.deleteCard(p));
@@ -74,16 +74,17 @@ describe('testScopedDeck', () => {
     await refused(deck.assignLabel(ref(testCard), personalLabel));
     await refused(deck.deleteLabel(personal, personalLabel));
     expect(writes()).toEqual([]);
-    await deck.updateCard(ref(testCard), { title: 'ok' });
+    await writeCardFields(deck, ref(testCard), { title: 'ok' });
     await deck.assignLabel(ref(testCard), testLabel);
     await deck.createComment(ref(testCard), 'ok');
     expect(writes().length).toBe(3);
   });
 
   it('checks where a card really is, not the board and stack the caller names', async () => {
-    const { deck, writes, test, testStack, personalCard } = setup();
+    const { deck, inner, writes, test, testStack, personalCard } = setup();
     const lying: CardRef = { boardId: test, stackId: testStack, cardId: personalCard };
-    await refused(deck.updateCard(lying, { title: 'x' }));
+    const read = { ...(await inner.readCard(lying)), ref: lying };
+    await refused(deck.updateCard(read, { ...read.card, title: 'x' }));
     await refused(deck.createComment(lying, 'x'));
     await refused(assertTestCard(deck, lying));
     expect(writes()).toEqual([]);

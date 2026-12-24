@@ -1,6 +1,7 @@
 import { mergeText, type FieldConflict } from '../../model';
 import type { Conflict, ConflictOption, Resolution } from '../sync/conflicts';
 import { cardFields } from './merge';
+import { nextOrder } from './order';
 import { labelDelta, type DeckOp, type NewDeckOp, type OpHold } from './ops';
 import type { BoardState } from './transforms';
 import type { DeckCard } from './types';
@@ -96,7 +97,7 @@ export function liveFields(fields: readonly FieldConflict[], op: DeckOp): FieldC
  * - `op`: the op goes on like this (its hold ended), or undefined: it is dropped with its effect;
  * - `add`: new ops queued at the end (the op waits for the temporary ids they create);
  * - `dropCard`: the card is gone for good, so later ops on it go too;
- * - `remap`: later ops naming the card or column `from` name `to` instead;
+ * - `remap`: later ops naming the card, column or tag `from` name `to` (a recreated one) instead;
  * - `dropAll`: every op of the board goes (the board is gone);
  * - `refresh`: read the board afterwards (to show the cloud's version again).
  */
@@ -163,13 +164,13 @@ function resolveFields(conflict: Conflict, choices: Extract<Resolution, { kind: 
   }
 }
 
-/** The plan for `resolution` of `conflict`, on which `op` is held. Throws when they don't fit. */
 /** The op with its hold ended (and its attempts starting over). */
 function released<T extends DeckOp>(op: T): T {
   const { hold: _, ...rest } = op;
   return { ...rest, attempts: 0 } as T;
 }
 
+/** The plan for `resolution` of `conflict`, on which `op` is held. Throws when they don't fit. */
 export function planResolution(conflict: Conflict, resolution: Resolution, op: DeckOp, ctx: ResolutionContext): ResolutionPlan {
   if (conflict.kind === 'fields' && resolution.kind === 'fields') return { op: resolveFields(conflict, resolution.choices, released(op)) };
   const choice = resolution.kind === 'option' ? resolution.option : undefined;
@@ -182,13 +183,22 @@ export function planResolution(conflict: Conflict, resolution: Resolution, op: D
         if (choice === 'accept' || choice === 'keepArchived') return { dropCard: op.cardId };
       }
       if (op.kind === 'renameStack') {
-        if (choice === 'recreate') return { add: [{ kind: 'createStack', tempId: ctx.temp(), title: op.title, order: nextOrder(ctx.view) }] };
+        if (choice === 'recreate') {
+          const tempId = ctx.temp();
+          return {
+            add: [{ kind: 'createStack', tempId, title: op.title, order: nextOrder(ctx.view.stacks) }],
+            remap: { from: op.stackId, to: tempId },
+          };
+        }
         if (choice === 'accept') return {};
       }
       if (op.kind === 'updateLabel') {
         const title = op.patch.title ?? op.base?.title;
         const color = op.patch.color ?? op.base?.color;
-        if (choice === 'recreate' && title && color) return { add: [{ kind: 'createLabel', tempId: ctx.temp(), title, color }] };
+        if (choice === 'recreate' && title && color) {
+          const tempId = ctx.temp();
+          return { add: [{ kind: 'createLabel', tempId, title, color }], remap: { from: op.labelId, to: tempId } };
+        }
         if (choice === 'accept') return {};
       }
       break;
@@ -217,7 +227,7 @@ export function planResolution(conflict: Conflict, resolution: Resolution, op: D
         if (choice === 'recreate') {
           const tempId = ctx.temp();
           return {
-            add: [{ kind: 'createStack', tempId, title: hold.column.title, order: nextOrder(ctx.view) }],
+            add: [{ kind: 'createStack', tempId, title: hold.column.title, order: nextOrder(ctx.view.stacks) }],
             op: { ...released(op), stackId: tempId },
             remap: { from: hold.column.id, to: tempId },
           };
@@ -235,16 +245,13 @@ export function planResolution(conflict: Conflict, resolution: Resolution, op: D
           return {
             add: [{ kind: 'createLabel', tempId, title: hold.label.title, color: hold.label.color }],
             op: { ...released(op), fields: { ...op.fields, labels: op.fields.labels.map((id) => (id === gone ? tempId : id)) } },
+            remap: { from: gone, to: tempId },
           };
         }
       }
       break;
   }
   throw new Error(`The resolution does not fit the conflict (${conflict.kind}).`);
-}
-
-function nextOrder(view: BoardState): number {
-  return view.stacks.reduce((max, s) => Math.max(max, s.order + 1), 0);
 }
 
 /**

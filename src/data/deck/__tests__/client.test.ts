@@ -1,5 +1,5 @@
 import { AuthError } from '../../errors';
-import { DeckClient, createDeckClient } from '../client';
+import { DeckClient, createDeckClient, writeCardFields } from '../client';
 import { toDeckDate } from '../dates';
 import { gatedDeckServer } from './helpers/gates';
 import { MemoryDeckStore } from '../memoryStore';
@@ -53,13 +53,40 @@ describe('boards', () => {
     await deck.deleteBoard(board.id);
     expect((await deck.listBoards()).map((b) => b.id)).not.toContain(board.id);
   });
+
+  it('getBoard reads one board with its tags, also an archived one; a deleted one is refused', async () => {
+    const { deck, server, boardId } = setup();
+    const start = server.calls.length;
+    expect(await deck.getBoard(boardId)).toMatchObject({ id: boardId, title: 'Board', archived: false, labels: expect.any(Array) });
+    expect((await deck.getBoard(boardId)).labels).toHaveLength(4);
+    expect(server.calls.slice(start)).toEqual([`GET /boards/${boardId}`, `GET /boards/${boardId}`]);
+    const archived = server.addBoard({ title: 'Old', color: '000000', archived: true });
+    expect(await deck.getBoard(archived)).toMatchObject({ archived: true });
+    await deck.deleteBoard(archived);
+    await expect(deck.getBoard(archived)).rejects.toMatchObject({ status: expect.any(Number) });
+  });
+
+  it('getBoard treats a board the server returns deleted (deletedAt) as gone', async () => {
+    const { client } = recorded({ id: 9, title: 'B', color: '000000', archived: false, deletedAt: 1700000000, labels: [] });
+    await expect(client.getBoard(9)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('updateBoard given the board as just read writes without reading again (the rest sent as read)', async () => {
+    const { deck, server, boardId } = setup();
+    const current = await deck.getBoard(boardId);
+    const start = server.calls.length;
+    expect(await deck.updateBoard(boardId, { title: 'T' }, current)).toMatchObject({ title: 'T', color: '0082C9', archived: false });
+    expect(server.calls.slice(start)).toEqual([`PUT /boards/${boardId}`]);
+  });
 });
 
-describe('card update = re-GET, then full PUT', () => {
-  it('reads the card first and PUTs every field to the stack the card is in now', async () => {
+describe('card update = read, then one full PUT over the read', () => {
+  it('reads the card (where it is now), then PUTs every field there without a second read', async () => {
     const fresh = { ...card };
     const { client, calls } = recorded(fresh, { ...fresh, title: 'New title', owner: 'alice', labels: undefined, lastModified: fresh.lastModified + 1 });
-    const result = await client.updateCard({ boardId: 45, stackId: 70, cardId: 501 }, { title: 'New title' });
+    const read = await client.readCard({ boardId: 45, stackId: 70, cardId: 501 });
+    expect(read.ref).toEqual({ boardId: 45, stackId: 71, cardId: 501 });
+    const result = await client.updateCard(read, { ...read.card, title: 'New title' });
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       'GET https://cloud.test/index.php/apps/deck/api/v1.0/boards/45/stacks/70/cards/501',
       'PUT https://cloud.test/index.php/apps/deck/api/v1.0/boards/45/stacks/71/cards/501',
@@ -74,10 +101,10 @@ describe('card update = re-GET, then full PUT', () => {
   it('keeps description, due and done through edits of other fields (memory server wipes omitted fields)', async () => {
     const { deck, server, todo, ref } = setup();
     const id = server.addCard(todo, { title: 'Card' });
-    await deck.updateCard(ref(id), { description: '# Notes', duedate: '2026-03-01T09:00:00.000Z' });
+    await writeCardFields(deck, ref(id), { description: '# Notes', duedate: '2026-03-01T09:00:00.000Z' });
     await deck.setDone(ref(id), true);
-    await deck.updateCard(ref(id), { title: 'Renamed' });
-    await deck.updateCard(ref(id), { duedate: '2026-03-05' });
+    await writeCardFields(deck, ref(id), { title: 'Renamed' });
+    await writeCardFields(deck, ref(id), { duedate: '2026-03-05' });
     expect(await deck.getCard(ref(id))).toMatchObject({
       title: 'Renamed', description: '# Notes', duedate: '2026-03-05', done: NOW.toISOString(),
     });
@@ -87,15 +114,26 @@ describe('card update = re-GET, then full PUT', () => {
   it('keeps a start date set elsewhere and the card order', async () => {
     const { deck, server, todo, ref } = setup();
     const id = server.addCard(todo, { title: 'Card', order: 7, startdate: '2026-02-01T08:00:00+00:00' });
-    await deck.updateCard(ref(id), { title: 'x' });
+    await writeCardFields(deck, ref(id), { title: 'x' });
     expect(server.card(id)).toMatchObject({ order: 7, startdate: '2026-02-01T08:00:00+00:00' });
   });
 
-  it('writes only the fields it is given over the card as it is now (the merge happens before)', async () => {
+  it('sends an unchanged field as read, also a due the app shows as a day (local 23:59:30)', async () => {
     const { deck, server, todo, ref } = setup();
-    const id = server.addCard(todo, { title: 'Mine', description: 'old' });
-    server.tamper(id, { title: 'Theirs' });
-    expect(await deck.updateCard(ref(id), { description: 'new' })).toMatchObject({ title: 'Theirs', description: 'new' });
+    const due = new Date(2026, 2, 5, 23, 59, 30).toISOString();
+    const id = server.addCard(todo, { title: 'Card', duedate: due });
+    expect((await deck.readCard(ref(id))).card.duedate).toBe('2026-03-05');
+    await writeCardFields(deck, ref(id), { title: 'x' });
+    expect(Date.parse(server.card(id)!.duedate!)).toBe(Date.parse(due));
+  });
+
+  it('updateCard itself reads nothing', async () => {
+    const { deck, server, todo, ref } = setup();
+    const id = server.addCard(todo, { title: 'Card' });
+    const read = await deck.readCard(ref(id));
+    const start = server.calls.length;
+    await deck.updateCard(read, { ...read.card, description: 'new' });
+    expect(server.calls.slice(start)).toEqual([`PUT /boards/${ref(id).boardId}/stacks/${todo}/cards/${id}`]);
   });
 
   it('a deleted card is a 404', async () => {
@@ -103,12 +141,13 @@ describe('card update = re-GET, then full PUT', () => {
     const id = server.addCard(todo, { title: 'Card' });
     await deck.deleteCard(ref(id));
     await expect(deck.getCard(ref(id))).rejects.toMatchObject({ status: 404 });
+    await expect(deck.readCard(ref(id))).rejects.toMatchObject({ status: 404 });
   });
 
   it('clears the due date with null', async () => {
     const { deck, server, todo, ref } = setup();
     const id = server.addCard(todo, { title: 'Card', duedate: '2026-03-01T09:00:00+00:00' });
-    expect((await deck.updateCard(ref(id), { duedate: null })).duedate).toBeNull();
+    expect((await writeCardFields(deck, ref(id), { duedate: null })).duedate).toBeNull();
   });
 });
 
@@ -193,6 +232,14 @@ describe('labels', () => {
     expect(await deck.updateLabel(boardId, label.id, { color: '00ff00' })).toMatchObject({ title: 'Very urgent', color: '00FF00' });
     await deck.deleteLabel(boardId, label.id);
     expect((await deck.listBoards())[0].labels.map((l) => l.id)).not.toContain(label.id);
+  });
+
+  it('updateLabel given the label as just read writes without reading again (the rest sent as read)', async () => {
+    const { deck, server, boardId } = setup();
+    const label = await deck.createLabel(boardId, { title: 'Urgent', color: '#f00' });
+    const start = server.calls.length;
+    expect(await deck.updateLabel(boardId, label.id, { title: 'U' }, label)).toMatchObject({ title: 'U', color: 'FF0000' });
+    expect(server.calls.slice(start)).toEqual([`PUT /boards/${boardId}/labels/${label.id}`]);
   });
 });
 

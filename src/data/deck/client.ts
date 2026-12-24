@@ -10,6 +10,7 @@ import {
   mapLabel,
   mapStack,
   mapStacks,
+  patchCardPutBody,
   type CardPatch,
   type RawBoard,
   type RawCard,
@@ -19,8 +20,9 @@ import {
 } from './raw';
 import { httpTransport, type DeckRequest, type DeckTransport } from './transport';
 import type {
+  CardRead,
   CardRef,
-  CardFieldsWrite,
+  CardWriteFields,
   DeckApi,
   DeckBoard,
   DeckCard,
@@ -35,9 +37,10 @@ export type * from './types';
  * Nextcloud Deck, read-write (R3 Part A; live results in Part E), over a transport: HTTP for a
  * server (`createDeckClient`), memory for the demo and tests (`MemoryDeckStore`).
  *
- * - Card writes re-GET the card and PUT the whole object (Deck 1.19.3 wipes omitted fields),
- *   to the stack the card is in now. They don't merge: the board controller merges first
- *   (executor.ts) and writes its merged field set.
+ * - A card write is one PUT of the whole object (Deck 1.19.3 wipes omitted fields) over a read
+ *   (`readCard`), to the stack the card was in then. It doesn't merge: the board controller reads,
+ *   merges (executor.ts) and writes its merged field set; a field it leaves goes out as read.
+ * - Board and tag PUTs need every field: given the item as just read, they write without reading again.
  * - Dates go out as UTC with Z (dates.ts). Done is a timestamp set with the card PUT.
  * - Moves use the OCS reorder (body stackId decides, E.4) and fall back to the REST reorder with
  *   the destination in the URL when the server has no OCS route.
@@ -87,15 +90,29 @@ export class DeckClient implements DeckApi {
     return mapBoard(await this.rest<RawBoard>('POST', '/boards', { title: input.title, color: normalizeColor(input.color) }));
   }
 
-  /** PUT needs title, colour and archived (omitted archived un-archives), so the board is read first. */
-  async updateBoard(boardId: number, patch: Partial<{ title: string; color: string; archived: boolean }>): Promise<DeckBoard> {
-    const fresh = await this.rest<RawBoard>('GET', `/boards/${boardId}`);
+  /** One board with its labels (also archived). A board the server returns deleted is a 404. */
+  async getBoard(boardId: number): Promise<DeckBoard> {
+    const raw = await this.rest<RawBoard>('GET', `/boards/${boardId}`);
+    if (raw.id !== boardId) throw new Error('Invalid Deck board reference');
+    if (raw.deletedAt) throw new HttpError('The board was deleted on the server.', 404);
+    if (!Array.isArray(raw.labels)) throw new Error('Deck board details missing labels');
+    return mapBoard(raw);
+  }
+
+  /**
+   * PUT needs title, colour and archived (omitted archived un-archives): the fields not in the patch
+   * go out as `current` has them (the board as the caller just read it), else as read here first.
+   */
+  async updateBoard(
+    boardId: number, patch: Partial<{ title: string; color: string; archived: boolean }>, current?: DeckBoard,
+  ): Promise<DeckBoard> {
+    const fresh = current ?? mapBoard(await this.rest<RawBoard>('GET', `/boards/${boardId}`));
     const res = await this.rest<RawBoard>('PUT', `/boards/${boardId}`, {
       title: patch.title ?? fresh.title,
       color: patch.color !== undefined ? normalizeColor(patch.color) : fresh.color,
-      archived: patch.archived ?? !!fresh.archived,
+      archived: patch.archived ?? fresh.archived,
     });
-    return mapBoard(res, mapBoard(fresh).labels);
+    return mapBoard(res, fresh.labels);
   }
 
   async deleteBoard(boardId: number): Promise<void> {
@@ -111,10 +128,15 @@ export class DeckClient implements DeckApi {
     }));
   }
 
-  /** PUT needs both title and colour, so the label is read first. */
-  async updateLabel(boardId: number, labelId: number, patch: Partial<{ title: string; color: string }>): Promise<DeckLabel> {
+  /**
+   * PUT needs both title and colour: the field not in the patch goes out as `current` has it (the
+   * label as the caller just read it), else as read here first.
+   */
+  async updateLabel(
+    boardId: number, labelId: number, patch: Partial<{ title: string; color: string }>, current?: DeckLabel,
+  ): Promise<DeckLabel> {
     const path = `/boards/${boardId}/labels/${labelId}`;
-    const fresh = await this.rest<RawLabel>('GET', path);
+    const fresh = current ?? mapLabel(await this.rest<RawLabel>('GET', path));
     return mapLabel(await this.rest<RawLabel>('PUT', path, {
       title: patch.title ?? fresh.title,
       color: patch.color !== undefined ? normalizeColor(patch.color) : fresh.color,
@@ -187,10 +209,15 @@ export class DeckClient implements DeckApi {
   // -- cards -----------------------------------------------------------------------------------
 
   async getCard(card: CardRef): Promise<DeckCard> {
+    return (await this.readCard(card)).card;
+  }
+
+  async readCard(card: CardRef): Promise<CardRead> {
     const raw = await this.rest<RawCard>('GET', cardPath(card));
     if (raw.id !== card.cardId || !Number.isSafeInteger(raw.stackId)) throw new Error('Invalid Deck card reference');
     if (raw.deletedAt) throw new HttpError('The card was deleted on the server.', 404);
-    return mapCard(raw);
+    // The URL stack becomes the card's stack on PUT: write where the card is, not to a stale ref.
+    return { ref: { ...card, stackId: raw.stackId! }, card: mapCard(raw), put: buildCardPutBody(raw) };
   }
 
   async createCard(
@@ -205,14 +232,21 @@ export class DeckClient implements DeckApi {
     return mapCard(res, { stackId });
   }
 
-  updateCard(card: CardRef, fields: CardFieldsWrite): Promise<DeckCard> {
-    const { title, description, duedate, done } = fields;
-    return this.writeCard(card, () => ({ title, description, duedate, done }));
+  async updateCard(read: CardRead, fields: CardWriteFields): Promise<DeckCard> {
+    const { ref, card, put } = read;
+    const patch: CardPatch = {};
+    for (const field of ['title', 'description', 'duedate', 'done'] as const) {
+      if (fields[field] !== card[field]) (patch as Record<string, unknown>)[field] = fields[field];
+    }
+    const res = await this.rest<RawCard>('PUT', cardPath(ref), patchCardPutBody(put, patch));
+    return mapCard(res, { stackId: ref.stackId, labels: card.labels, commentsCount: card.commentsCount });
   }
 
   /** Done = completion timestamp (now); completing a done card keeps its timestamp. */
-  setDone(card: CardRef, done: boolean): Promise<DeckCard> {
-    return this.writeCard(card, (fresh) => ({ done: done ? (fresh.done ?? this.now().toISOString()) : null }));
+  async setDone(card: CardRef, done: boolean): Promise<DeckCard> {
+    const read = await this.readCard(card);
+    const { title, description, duedate } = read.card;
+    return this.updateCard(read, { title, description, duedate, done: done ? (read.card.done ?? this.now().toISOString()) : null });
   }
 
   /** The archive/unarchive endpoints (no body, nothing else can be wiped). */
@@ -240,17 +274,6 @@ export class DeckClient implements DeckApi {
         stackId: target.stackId,
       });
     }
-  }
-
-  /** Re-GET, apply the patch to the fresh card, PUT everything (R3 A.4.3, D.1). */
-  private async writeCard(card: CardRef, makePatch: (fresh: RawCard) => CardPatch): Promise<DeckCard> {
-    const fresh = await this.rest<RawCard>('GET', cardPath(card));
-    if (fresh.deletedAt) throw new HttpError('The card was deleted on the server.', 404);
-    // The URL stack becomes the card's stack on PUT: use where the card is now, not a stale ref.
-    const stackId = fresh.stackId ?? card.stackId;
-    const res = await this.rest<RawCard>('PUT', cardPath({ ...card, stackId }), buildCardPutBody(fresh, makePatch(fresh)));
-    const before = mapCard(fresh, { stackId });
-    return mapCard(res, { stackId, labels: before.labels, commentsCount: before.commentsCount });
   }
 
   // -- comments --------------------------------------------------------------------------------
@@ -357,6 +380,19 @@ export class DeckClient implements DeckApi {
 }
 
 export type UpcomingCard = DeckCard & { boardId: number; boardTitle: string; duedate: string };
+
+/**
+ * Reads the card and writes `fields` over it, the others as read: one edit made by hand (the scripts,
+ * and tests standing in for another client). The app's edits go through the board controller,
+ * which merges with the read first.
+ */
+export async function writeCardFields(
+  api: Pick<DeckApi, 'readCard' | 'updateCard'>, ref: CardRef, fields: Partial<CardWriteFields>,
+): Promise<DeckCard> {
+  const read = await api.readCard(ref);
+  const { title, description, duedate, done } = read.card;
+  return api.updateCard(read, { title, description, duedate, done, ...fields });
+}
 
 function cardPath(card: CardRef): string {
   return `/boards/${card.boardId}/stacks/${card.stackId}/cards/${card.cardId}`;

@@ -5,7 +5,7 @@
  */
 import { fromDeckDate, toDeckDate, toUtcInstant } from './dates';
 import { byOrder } from './order';
-import type { DeckBoard, DeckCard, DeckComment, DeckLabel, DeckStack } from './types';
+import type { CardPutBody, DeckBoard, DeckCard, DeckComment, DeckLabel, DeckStack } from './types';
 
 export interface RawLabel {
   id: number;
@@ -47,6 +47,7 @@ export interface RawStack {
   order?: number;
   deletedAt?: number;
   isDoneColumn?: boolean;
+  lastModified?: number;
   cards?: RawCard[] | null;
 }
 
@@ -57,6 +58,7 @@ export interface RawBoard {
   archived?: boolean;
   deletedAt?: number;
   labels?: RawLabel[] | null;
+  lastModified?: number;
   /** The user's rights on the board; PHP sends an empty array (`[]`) when it has none to list. */
   permissions?: Partial<Record<'PERMISSION_READ' | 'PERMISSION_EDIT' | 'PERMISSION_MANAGE' | 'PERMISSION_SHARE', boolean>> | unknown[];
 }
@@ -69,18 +71,6 @@ export interface RawComment {
   actorType?: string;
   actorDisplayName?: string;
   creationDateTime: string;
-}
-
-/** The PUT body of a card: every key Deck 1.19.3 would otherwise wipe (E.3). */
-interface CardPutBody {
-  title: string;
-  type: string;
-  owner: string;
-  description: string;
-  order: number;
-  duedate: string | null;
-  startdate: string | null;
-  done: string | null;
 }
 
 /** Card fields an edit can change. Dates use the model's format; done is an instant. */
@@ -142,6 +132,7 @@ export function mapStack(raw: RawStack): DeckStack {
       .sort(byOrder),
   };
   if (raw.isDoneColumn !== undefined) stack.isDoneColumn = raw.isDoneColumn;
+  if (raw.lastModified !== undefined) stack.lastModified = raw.lastModified;
   return stack;
 }
 
@@ -151,7 +142,7 @@ export function mapStacks(raw: readonly RawStack[]): DeckStack[] {
 }
 
 export function mapBoard(raw: RawBoard, fallbackLabels: DeckLabel[] = []): DeckBoard {
-  return {
+  const board: DeckBoard = {
     id: raw.id,
     title: raw.title,
     color: raw.color ?? '',
@@ -159,6 +150,8 @@ export function mapBoard(raw: RawBoard, fallbackLabels: DeckLabel[] = []): DeckB
     labels: Array.isArray(raw.labels) ? raw.labels.map(mapLabel) : fallbackLabels,
     canManage: canManage(raw.permissions),
   };
+  if (raw.lastModified !== undefined) board.lastModified = raw.lastModified;
+  return board;
 }
 
 /**
@@ -190,18 +183,25 @@ export function mapComment(raw: RawComment, ownUid?: string): DeckComment {
  * always sent, in UTC with Z. `archived` is left out on purpose: omitted it stays unchanged, while
  * sending `true` for an archived card is refused (500); archiving has its own endpoints.
  */
-export function buildCardPutBody(fresh: RawCard, patch: CardPatch): CardPutBody {
-  return {
-    title: patch.title ?? fresh.title,
+export function buildCardPutBody(fresh: RawCard, patch: CardPatch = {}): CardPutBody {
+  return patchCardPutBody({
+    title: fresh.title,
     type: fresh.type ?? 'plain',
     owner: ownerUid(fresh),
-    description: patch.description ?? fresh.description ?? '',
+    description: fresh.description ?? '',
     order: fresh.order ?? 0,
-    duedate:
-      patch.duedate !== undefined
-        ? patch.duedate === null ? null : toDeckDate(patch.duedate)
-        : toUtcInstant(fresh.duedate),
+    duedate: toUtcInstant(fresh.duedate),
     startdate: toUtcInstant(fresh.startdate),
-    done: patch.done !== undefined ? toUtcInstant(patch.done) : toUtcInstant(fresh.done),
-  };
+    done: toUtcInstant(fresh.done),
+  }, patch);
+}
+
+/** `body` with the patched fields replaced (a due in the model's format goes out as UTC with Z). */
+export function patchCardPutBody(body: CardPutBody, patch: CardPatch): CardPutBody {
+  const next = { ...body };
+  if (patch.title !== undefined) next.title = patch.title;
+  if (patch.description !== undefined) next.description = patch.description;
+  if (patch.duedate !== undefined) next.duedate = patch.duedate === null ? null : toDeckDate(patch.duedate);
+  if (patch.done !== undefined) next.done = toUtcInstant(patch.done);
+  return next;
 }

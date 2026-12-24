@@ -1,3 +1,4 @@
+import { AuthError } from '../../errors';
 import { OpConflict } from '../conflicts';
 import { runOp, SkipOp, type ExecContext } from '../executor';
 import { MemoryDeckStore } from '../memoryStore';
@@ -53,11 +54,11 @@ describe('cards', () => {
     expect(findCard(state(), id)).toMatchObject({ title: 'new', stackId: todo });
   });
 
-  it('editCard reads the card, merges and writes text fields with a full PUT', async () => {
+  it('editCard reads the card, merges and writes the result with one full PUT', async () => {
     const { run, a, todo, path, card, server } = await setup();
     const calls = await run({ kind: 'editCard', cardId: a, base: card(a), fields: { title: 'renamed' } });
-    // The merge reads the card; the full PUT reads it raw (every field echoed).
-    expect(calls).toEqual([`GET ${path(todo, a)}`, `GET ${path(todo, a)}`, `PUT ${path(todo, a)}`]);
+    // The PUT goes over the read the merge made: no second GET.
+    expect(calls).toEqual([`GET ${path(todo, a)}`, `PUT ${path(todo, a)}`]);
     expect(server.card(a)).toMatchObject({ title: 'renamed', description: 'A desc' });
     expect(card(a).title).toBe('renamed');
   });
@@ -75,11 +76,40 @@ describe('cards', () => {
     expect(server.card(a)!.description).toBe('mine');
   });
 
-  it('editCard hands the client only the fields the merge changed (the rest stay as the cloud has them)', async () => {
-    const { run, api, a, card } = await setup();
+  it('editCard hands the client the whole merged field set over its read', async () => {
+    const { run, api, a, card, server } = await setup();
+    const base = card(a);
+    server.tamper(a, { description: 'theirs' });
     const update = jest.spyOn(api, 'updateCard');
-    await run({ kind: 'editCard', cardId: a, base: card(a), fields: { title: 'renamed', description: 'A desc' } });
-    expect(update.mock.calls[0][1]).toEqual({ title: 'renamed' });
+    await run({ kind: 'editCard', cardId: a, base, fields: { title: 'renamed' } });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0][0].card).toMatchObject({ id: a, description: 'theirs' });
+    expect(update.mock.calls[0][1]).toEqual({ title: 'renamed', description: 'theirs', duedate: null, done: null });
+  });
+
+  it('editCard: an auth renewal runs the whole op again from its read, so a change made meanwhile is merged', async () => {
+    const { a, card, ctx, api, server, todo, path } = await setup();
+    const base = card(a);
+    // A session that renews once: the cloud changes while the user signs in again.
+    const session = {
+      run: jest.fn(async <T>(op: () => Promise<T>) => {
+        try {
+          return await op();
+        } catch (err) {
+          if (!(err instanceof AuthError)) throw err;
+          server.tamper(a, { description: 'Remote' });
+          return op();
+        }
+      }),
+    };
+    const sessioned = Object.assign(Object.create(api) as typeof api, { session });
+    server.gate.fail({ method: 'PUT' }, new AuthError());
+    const start = server.calls.length;
+    await runOp(sessioned, withOpId({ kind: 'editCard', cardId: a, base, fields: { title: 'Edited' } }, 'op'), ctx);
+    // The refused PUT, then the whole op again: a fresh read and the PUT over it.
+    expect(server.calls.slice(start)).toEqual([`GET ${path(todo, a)}`, `PUT ${path(todo, a)}`, `GET ${path(todo, a)}`, `PUT ${path(todo, a)}`]);
+    expect(server.card(a)).toMatchObject({ title: 'Edited', description: 'Remote' });
+    expect(session.run).toHaveBeenCalledTimes(1);
   });
 
   it('editCard writes nothing when the cloud has the result already', async () => {
@@ -92,28 +122,39 @@ describe('cards', () => {
   it('editCard done completes and reopens through the card PUT', async () => {
     const { run, a, todo, path, card, server } = await setup();
     expect(await run({ kind: 'editCard', cardId: a, base: card(a), fields: { done: NOW.toISOString() } }))
-      .toEqual([`GET ${path(todo, a)}`, `GET ${path(todo, a)}`, `PUT ${path(todo, a)}`]);
+      .toEqual([`GET ${path(todo, a)}`, `PUT ${path(todo, a)}`]);
     expect(server.card(a)!.done).toBe('2026-12-15T12:00:00+00:00');
     await run({ kind: 'editCard', cardId: a, base: card(a), fields: { done: null } });
     expect(server.card(a)!.done).toBeNull();
   });
 
-  it('editCard labels assigns and removes against the base, then reads the card back', async () => {
+  it('editCard labels assigns and removes against the base; the tags it knows need no readback', async () => {
     const { run, a, todo, path, card, labels, server } = await setup();
     const [first, second] = labels;
     const assign = await run({ kind: 'editCard', cardId: a, base: card(a), fields: { labels: [first.id] } });
-    // An added tag is looked up on the board first (#36: deleted in the cloud?); the client's assign checks the card.
-    expect(assign).toEqual([
-      `GET ${path(todo, a)}`, `GET /boards?details=true`, `GET ${path(todo, a)}`, `PUT ${path(todo, a)}/assignLabel`, `GET ${path(todo, a)}`,
-    ]);
-    expect(card(a).labels.map((l) => l.id)).toEqual([first.id]);
+    // No board listing per assign (a deleted tag shows in the assign's answer); the client's assign checks the card.
+    expect(assign).toEqual([`GET ${path(todo, a)}`, `GET ${path(todo, a)}`, `PUT ${path(todo, a)}/assignLabel`]);
+    expect(card(a).labels).toEqual([first]);
     const swap = await run({ kind: 'editCard', cardId: a, base: card(a), fields: { labels: [second.id] } });
     expect(swap).toEqual([
-      `GET ${path(todo, a)}`, `GET /boards?details=true`, `GET ${path(todo, a)}`, `PUT ${path(todo, a)}/assignLabel`,
-      `PUT ${path(todo, a)}/removeLabel`, `GET ${path(todo, a)}`,
+      `GET ${path(todo, a)}`, `GET ${path(todo, a)}`, `PUT ${path(todo, a)}/assignLabel`, `PUT ${path(todo, a)}/removeLabel`,
     ]);
     expect(server.card(a)!.labelIds).toEqual([second.id]);
     expect(card(a).labels.map((l) => l.id)).toEqual([second.id]);
+  });
+
+  it('editCard: a tag the cloud deleted shows in its assign and asks before the card PUT (#36)', async () => {
+    const { run, api, a, B, todo, path, card, labels, server } = await setup();
+    const base = card(a);
+    await api.deleteLabel(B, labels[0].id);
+    const start = server.calls.length;
+    const err = await run({ kind: 'editCard', cardId: a, base, fields: { title: 'renamed', labels: [labels[0].id] } }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OpConflict);
+    expect((err as OpConflict).draft).toMatchObject({ kind: 'labelGone', hold: { label: { id: labels[0].id } } });
+    expect(server.calls.slice(start)).toEqual([
+      `GET ${path(todo, a)}`, `GET ${path(todo, a)}`, `PUT ${path(todo, a)}/assignLabel`, `GET /boards/${B}`,
+    ]);
+    expect(server.card(a)!.title).toBe('a');
   });
 
   it('editCard labels are relative to the labels shown when the op carries them', async () => {
@@ -126,7 +167,7 @@ describe('cards', () => {
     expect(server.card(a)!.labelIds).toEqual([second.id]);
   });
 
-  it('editCard: every request runs in the session on its own', async () => {
+  it('editCard: the whole op runs in one session run', async () => {
     const { a, card, labels, ctx, api } = await setup();
     let inSession = false;
     const session = {
@@ -141,7 +182,7 @@ describe('cards', () => {
     };
     const sessioned = Object.assign(Object.create(api) as typeof api, { session });
     const seen: string[] = [];
-    for (const name of ['getCard', 'updateCard', 'assignLabel'] as const) {
+    for (const name of ['readCard', 'updateCard', 'assignLabel'] as const) {
       const original = api[name].bind(api) as (...args: unknown[]) => Promise<unknown>;
       jest.spyOn(sessioned, name).mockImplementation((...args: unknown[]) => {
         seen.push(`${name}${inSession ? ' (session)' : ''}`);
@@ -151,8 +192,9 @@ describe('cards', () => {
     await runOp(sessioned, withOpId({
       kind: 'editCard', cardId: a, base: card(a), fields: { title: 'x', done: NOW.toISOString(), labels: [labels[0].id] },
     }, 'op'), ctx);
-    // Done goes with the card PUT.
-    expect(seen).toEqual(['getCard (session)', 'updateCard (session)', 'assignLabel (session)', 'getCard (session)']);
+    // Done goes with the card PUT; the tag's assign is checked by its answer, not read back.
+    expect(seen).toEqual(['readCard (session)', 'assignLabel (session)', 'updateCard (session)']);
+    expect(session.run).toHaveBeenCalledTimes(1);
   });
 
   it('moveCard reorders into the target stack and takes the server stacks', async () => {
@@ -225,12 +267,12 @@ describe('labels and the board', () => {
   it('createLabel, updateLabel and deleteLabel', async () => {
     const { run, B, created, state, a, card } = await setup();
     // The board's tags are read first: one with the same name is adopted (#45).
-    expect(await run({ kind: 'createLabel', tempId: -3, title: 'Green', color: '00ff00' })).toEqual(['GET /boards?details=true', `POST /boards/${B}/labels`]);
+    expect(await run({ kind: 'createLabel', tempId: -3, title: 'Green', color: '00ff00' })).toEqual([`GET /boards/${B}`, `POST /boards/${B}/labels`]);
     const id = created.mock.calls[0][1] as number;
     expect(state().board.labels.at(-1)).toMatchObject({ id, title: 'Green' });
     await run({ kind: 'editCard', cardId: a, base: card(a), fields: { labels: [id] } });
     expect(await run({ kind: 'updateLabel', labelId: -3, base: state().board.labels.at(-1)!, patch: { title: 'Lime' } }))
-      .toEqual(['GET /boards?details=true', `GET /boards/${B}/labels/${id}`, `PUT /boards/${B}/labels/${id}`]);
+      .toEqual([`GET /boards/${B}`, `PUT /boards/${B}/labels/${id}`]);
     expect(card(a).labels).toEqual([expect.objectContaining({ id, title: 'Lime' })]);
     expect(await run({ kind: 'deleteLabel', labelId: id })).toEqual([`DELETE /boards/${B}/labels/${id}`]);
     expect(state().board.labels.some((l) => l.id === id)).toBe(false);
@@ -240,16 +282,16 @@ describe('labels and the board', () => {
   it('updateBoard, archiveBoard and deleteBoard', async () => {
     const { run, B, state, server } = await setup();
     expect(await run({ kind: 'updateBoard', base: state().board, patch: { title: 'Renamed' } }))
-      .toEqual(['GET /boards?details=true', `GET /boards/${B}`, `PUT /boards/${B}`]);
+      .toEqual([`GET /boards/${B}`, `PUT /boards/${B}`]);
     expect(state().board.title).toBe('Renamed');
-    await run({ kind: 'archiveBoard', base: state().board });
+    expect(await run({ kind: 'archiveBoard', base: state().board })).toEqual([`GET /boards/${B}`, `PUT /boards/${B}`]);
     expect(server.board(B)!.archived).toBe(true);
     expect(state()).toMatchObject({ removed: true, board: { archived: true } });
   });
 
   it('deleteBoard deletes it', async () => {
     const { run, B, state } = await setup();
-    expect(await run({ kind: 'deleteBoard', base: state().board })).toEqual(['GET /boards?details=true', `DELETE /boards/${B}`]);
+    expect(await run({ kind: 'deleteBoard', base: state().board })).toEqual([`GET /boards/${B}`, `DELETE /boards/${B}`]);
     expect(state().removed).toBe(true);
   });
 
@@ -262,6 +304,14 @@ describe('labels and the board', () => {
     // A board known before the POST is someone else's: the op posts its own.
     const again = await run({ kind: 'createBoard', tempId: -6, title: 'Other', color: 'abcdef', sent: { at: NOW.toISOString(), known: [B, id] } } as NewDeckOp);
     expect(again).toEqual(['GET /boards?details=true', 'POST /boards']);
+  });
+
+  it('a board much older than the createBoard stamp is not the lost one', async () => {
+    const { run, server, B } = await setup();
+    server.addBoard({ title: 'Other', color: 'ABCDEF' }); // made at NOW
+    const later = new Date(NOW.getTime() + 3600_000).toISOString();
+    const calls = await run({ kind: 'createBoard', tempId: -4, title: 'Other', color: 'abcdef', sent: { at: later, known: [B] } } as NewDeckOp);
+    expect(calls).toEqual(['GET /boards?details=true', 'POST /boards']);
   });
 
   it('createBoard posts a board and reports its id', async () => {

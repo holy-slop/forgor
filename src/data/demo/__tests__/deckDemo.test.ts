@@ -1,4 +1,5 @@
 import { isOverdue } from '../../../model';
+import { writeCardFields } from '../../deck/client';
 import { createDemoDeckStore, DEMO_DECK } from '..';
 
 const NOW = new Date(2026, 11, 15, 12, 0); // local noon, so "today" is the same day in every zone
@@ -61,7 +62,7 @@ describe('demo Deck board', () => {
     const deck = setup();
     const card = { boardId: DEMO_DECK.board, stackId: DEMO_DECK.stacks.todo, cardId: DEMO_DECK.cards.announcement };
     const before = await deck.getCard(card);
-    await deck.updateCard(card, { title: 'Draft the launch post' });
+    await writeCardFields(deck, card, { title: 'Draft the launch post' });
     expect(await deck.getCard(card)).toMatchObject({ title: 'Draft the launch post', description: before.description, duedate: before.duedate });
   });
 

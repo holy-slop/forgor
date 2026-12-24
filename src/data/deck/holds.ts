@@ -93,10 +93,14 @@ export function dependsOn(held: DeckOp, later: DeckOp, view: BoardState): boolea
     if (later.kind === 'deleteStack' && columnsOf(held, view).has(later.stackId)) return true;
     if (later.kind === 'deleteLabel' && labelsOf(held, view).has(later.labelId)) return true;
   }
+  // A held column or tag op: later ops on it, cards put into it, edits assigning it (a Recreate
+  // carries them over to the new one).
   const stack = stackOf(held);
-  if (stack !== undefined && stackOf(later) === stack) return true;
+  if (stack !== undefined && (stackOf(later) === stack || ((later.kind === 'createCard' || later.kind === 'moveCard') && later.stackId === stack))) {
+    return true;
+  }
   const label = labelOf(held);
-  if (label !== undefined && labelOf(later) === label) return true;
+  if (label !== undefined && (labelOf(later) === label || (later.kind === 'editCard' && !!later.fields.labels?.includes(label)))) return true;
   if (held.kind === 'updateBoard' && later.kind === 'updateBoard') return true;
   // A creation that waits holds everything naming its item.
   return 'tempId' in held && held.tempId < 0 && tempIds(later).includes(held.tempId);

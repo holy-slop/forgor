@@ -24,19 +24,21 @@ import {
   type BoardState,
   type Commit,
 } from './transforms';
-import type { CardFieldsWrite, CardRef, DeckApi, DeckBoard, DeckCard, DeckLabel, DeckStack } from './types';
+import type { CardRead, CardRef, CardWriteFields, DeckApi, DeckBoard, DeckCard, DeckLabel, DeckStack } from './types';
 
 /**
  * Sends one `DeckOp` and resolves with how its answer folds into the confirmed state. The caller
- * (the board controller's single FIFO worker) runs ops one at a time; each request runs in the
- * write session on its own, so a sign-in in the middle never repeats a write that already landed.
+ * (the board controller's single FIFO worker) runs ops one at a time.
  *
  * Every op reads what it changes first and merges with it (spec "Deck: one serializable queue"):
  * the op's `base` is what the user saw, the fresh read is the cloud. Where both changed and no rule
- * decides, the op throws `OpConflict` before writing anything; the controller holds it. So an op that
- * stopped part-way (offline) runs again from the start without asking: what it wrote already is the
- * cloud's value now and equals its own. A missing item (Deck answers 403 or 404) is told apart from
- * a forbidden one by listing the board again; a gone item goes through the existence cases.
+ * decides, the op throws `OpConflict`, as a rule before writing anything (a tag deleted in the cloud
+ * shows only in its assign's answer); the controller holds it. So an op that stopped part-way
+ * (offline, signed out, held) runs again from the start without asking: what it wrote already is
+ * the cloud's value now and equals its own. That is also how a sign-in resumes it: the whole op runs
+ * in the write session and runs again from its reads, so a write is always built on a fresh read.
+ * A missing item (Deck answers 403 or 404) is told apart from a forbidden one by reading its
+ * container again; a gone item goes through the existence cases.
  *
  * A create that was sent before (`sent`, spec decision 8) lists its container first and adopts a new
  * item with its title (and colour, for a board) instead of posting a second one.
@@ -107,10 +109,6 @@ class Run {
     this.boardId = ctx.confirmed().board.id;
   }
 
-  call<T>(request: () => Promise<T>): Promise<T> {
-    return runInSession(this.api.session, request);
-  }
-
   ref(card: Pick<DeckCard, 'id' | 'stackId'>): CardRef {
     return { boardId: this.boardId, stackId: card.stackId, cardId: card.id };
   }
@@ -131,17 +129,26 @@ class Run {
     });
   }
 
-  /** The board as the cloud has it now (its tags included). */
+  /** The board as the cloud has it now (also archived), or undefined when it is deleted. */
+  async fetchBoard(): Promise<DeckBoard | undefined> {
+    try {
+      return await this.api.getBoard(this.boardId);
+    } catch (err) {
+      if (missing(err)) return undefined;
+      throw err;
+    }
+  }
+
+  /** The board as the cloud has it now, its tags included; archived or deleted it is gone (#47). */
   async board(): Promise<DeckBoard> {
-    const boards = await this.call(() => this.api.listBoards());
-    const board = boards.find((b) => b.id === this.boardId);
-    if (!board) throw this.boardGone();
+    const board = await this.fetchBoard();
+    if (!board || board.archived) throw this.boardGone();
     return board;
   }
 
   async stacks(): Promise<DeckStack[]> {
     try {
-      return await this.call(() => this.api.listStacks(this.boardId));
+      return await this.api.listStacks(this.boardId);
     } catch (err) {
       if (missing(err)) await this.board();
       throw err;
@@ -149,17 +156,17 @@ class Run {
   }
 
   /** The card as the cloud has it now (also archived), or null when it is gone. */
-  async card(id: number, stackHint: number): Promise<DeckCard | null> {
+  async read(id: number, stackHint: number): Promise<CardRead | null> {
     const stackId = findCard(this.ctx.confirmed(), id)?.stackId ?? stackHint;
     try {
-      return await this.call(() => this.api.getCard(this.ref({ id, stackId })));
+      return await this.api.readCard(this.ref({ id, stackId }));
     } catch (err) {
       if (!missing(err)) throw err;
     }
     // Deleted, or the route was stale: the listing says (a card still listed is read at its place).
     const listed = findCard({ stacks: await this.stacks() }, id);
     if (!listed) return null;
-    return this.call(() => this.api.getCard(this.ref(listed)));
+    return this.api.readCard(this.ref(listed));
   }
 
   /** The column's name: from the op, else as last confirmed. */
@@ -184,7 +191,12 @@ export async function runOp(api: DeckApi, op: DeckOp, ctx: ExecContext): Promise
     ctx.refreshLater?.();
     return (s) => s;
   }
-  const run = new Run(api, ctx);
+  if (op.kind === 'addComment' || op.kind === 'editComment' || op.kind === 'deleteComment') return comment(api, op, ctx);
+  // After a sign-in the whole op runs again, from its reads (see above).
+  return runInSession(api.session, () => send(new Run(api, ctx), op));
+}
+
+function send(run: Run, op: Exclude<DeckOp, CommentOp>): Promise<Commit> {
   switch (op.kind) {
     case 'createCard':
       return createCard(run, op);
@@ -216,17 +228,21 @@ export async function runOp(api: DeckApi, op: DeckOp, ctx: ExecContext): Promise
       return removeBoard(run, op);
     case 'createBoard':
       return createBoard(run, op);
-    case 'addComment':
-    case 'editComment':
-    case 'deleteComment':
-      return comment(api, op, ctx);
   }
 }
 
 type Op<K extends DeckOp['kind']> = Extract<DeckOp, { kind: K }>;
 
-/** The second the stamp was made, as Deck's `lastModified`. */
-const stampSeconds = (sent: SentStamp) => Math.floor(Date.parse(sent.at) / 1000);
+/**
+ * How far this device's clock may be off the server's. The stamp is device time and `lastModified`
+ * server time: the `known` and `taken` exclusions are the main guard, the recency check only rules
+ * out items much older than the POST.
+ */
+export const CLOCK_SKEW_SECONDS = 15 * 60;
+
+/** An item made at or after the stamp (by the server's clock, within the skew): it may be the lost one. */
+const sinceStamp = (sent: SentStamp) => (lastModified: number | undefined) =>
+  lastModified === undefined || lastModified >= Math.floor(Date.parse(sent.at) / 1000) - CLOCK_SKEW_SECONDS;
 
 // -- cards ---------------------------------------------------------------------------------------
 
@@ -238,9 +254,9 @@ async function createCard(run: Run, op: Op<'createCard'>): Promise<Commit> {
     // A POST went out before and its answer may be lost: a new card with the title is that one.
     stacks = await run.stacks();
     const known = new Set(op.sent.known);
-    const since = stampSeconds(op.sent);
+    const recent = sinceStamp(op.sent);
     const found = stacks.find((s) => s.id === sid)?.cards.find((c) =>
-      !known.has(c.id) && !ctx.taken?.(c.id) && c.title === op.title && c.lastModified >= since);
+      !known.has(c.id) && !ctx.taken?.(c.id) && c.title === op.title && recent(c.lastModified));
     if (found) {
       ctx.created?.(op.tempId, found.id);
       return (s) => placeCard(s, found);
@@ -253,7 +269,7 @@ async function createCard(run: Run, op: Op<'createCard'>): Promise<Commit> {
   const order = nextOrder(stack.cards);
   let created: DeckCard;
   try {
-    created = await run.call(() => run.api.createCard(run.boardId, sid, { title: op.title, order, ...op.fields }));
+    created = await run.api.createCard(run.boardId, sid, { title: op.title, order, ...op.fields });
   } catch (err) {
     if (missing(err) && !(await run.stacks()).some((x) => x.id === sid)) throw gone();
     throw err;
@@ -268,15 +284,15 @@ function cardObject(run: Run, card: DeckCard): ConflictDraft['object'] {
 }
 
 /** Reads the card for an edit or a move: gone (#40) and archived (#39) ask first. */
-async function editable(run: Run, op: Op<'editCard' | 'moveCard'>, id: number): Promise<DeckCard> {
-  const fresh = await run.card(id, op.base.stackId);
+async function editable(run: Run, op: Op<'editCard' | 'moveCard'>, id: number): Promise<CardRead> {
+  const read = await run.read(id, op.base.stackId);
   const mine = op.kind === 'editCard' ? wantedCard(op) : op.base;
   const object = cardObject(run, { ...mine, id });
-  if (!fresh) throw new OpConflict({ kind: 'editedDeleted', object, options: CARD_GONE, detail: { texts: texts(mine) } });
-  if (!fresh.archived) return fresh;
+  if (!read) throw new OpConflict({ kind: 'editedDeleted', object, options: CARD_GONE, detail: { texts: texts(mine) } });
+  if (!read.card.archived) return read;
   if (!op.unarchive) throw new OpConflict({ kind: 'editedDeleted', object, options: CARD_ARCHIVED });
-  await run.call(() => run.api.setArchived(run.ref(fresh), false));
-  return run.call(() => run.api.getCard(run.ref(fresh)));
+  await run.api.setArchived(read.ref, false);
+  return run.api.readCard(read.ref);
 }
 
 /** A card's texts to Copy before a choice that drops them. */
@@ -285,15 +301,16 @@ function texts(card: Pick<DeckCard, 'title' | 'description'>): string[] {
 }
 
 /**
- * #32-#36, #42: three-way merge of the fields Forgor edits (`mergeCard`), then one full PUT of the
- * merged text, due and done over the fresh card (fields Forgor doesn't edit stay the cloud's), and
- * the tag set by assign and remove calls. Nothing unchanged is written.
+ * #32-#36, #42: three-way merge of the fields Forgor edits (`mergeCard`), then the tag set by assign
+ * and remove calls and one full PUT of the merged text, due and done over the read (fields Forgor
+ * doesn't edit go back as read). Nothing unchanged is written.
  */
 async function editCard(run: Run, raw: Op<'editCard'>): Promise<Commit> {
-  const { ctx } = run;
+  const { ctx, api } = run;
   const op = resolveOp(raw, ctx.resolveId) as Op<'editCard'>;
   const id = realId(ctx, op.cardId);
-  const fresh = await editable(run, op, id);
+  const read = await editable(run, op, id);
+  const fresh = read.card;
   const base: CardFields = {
     ...cardFields(op.base), description: op.openedDescription ?? op.base.description,
     ...(op.shownLabels ? { labels: op.shownLabels } : {}),
@@ -306,32 +323,40 @@ async function editCard(run: Run, raw: Op<'editCard'>): Promise<Commit> {
   if (conflicts.length) throw new OpConflict({ kind: 'fields', object: cardObject(run, fresh), fields: conflicts });
 
   const cloudLabels = fresh.labels.map((l) => l.id);
-  const add = value.labels.filter((l) => !cloudLabels.includes(l)).map((l) => realId(ctx, l));
-  const remove = cloudLabels.filter((l) => !value.labels.includes(l));
-  if (add.length) {
-    // #36: a tag assigned here that the cloud deleted.
-    const board = await run.board();
-    const gone = add.find((l) => !board.labels.some((x) => x.id === l));
-    if (gone !== undefined) {
-      const label = labelInfo(ctx, op, gone);
-      throw new OpConflict({
-        kind: 'labelGone', object: cardObject(run, fresh), options: LABEL_GONE, detail: { affected: [label.title] }, hold: { label },
-      });
+  const labelIds = value.labels.map((l) => realId(ctx, l));
+  for (const l of labelIds.filter((x) => !cloudLabels.includes(x))) {
+    try {
+      await api.assignLabel(read.ref, l);
+    } catch (err) {
+      // #36: a tag assigned here that the cloud deleted (Deck refuses the assign).
+      if (err instanceof HttpError && !(err instanceof AuthError) && !(await run.board()).labels.some((x) => x.id === l)) {
+        const label = labelInfo(ctx, op, l);
+        throw new OpConflict({
+          kind: 'labelGone', object: cardObject(run, fresh), options: LABEL_GONE, detail: { affected: [label.title] }, hold: { label },
+        });
+      }
+      throw err;
     }
   }
-  let saved = fresh;
-  // Only what the merge changed: the client fills the rest from its own fresh read, so a cloud
-  // change between the two reads (or before a replay after sign-in) is not overwritten.
-  const write: CardFieldsWrite = {};
-  for (const field of ['title', 'description', 'duedate', 'done'] as const) {
-    if (value[field] !== fresh[field]) (write as Record<string, unknown>)[field] = value[field];
+  for (const l of cloudLabels.filter((x) => !labelIds.includes(x))) await api.removeLabel(read.ref, l);
+  const { title, description, duedate, done } = value;
+  const write: CardWriteFields = { title, description, duedate, done };
+  const same = (Object.keys(write) as (keyof CardWriteFields)[]).every((f) => write[f] === fresh[f]);
+  const saved = same ? fresh : await api.updateCard(read, write);
+  const labels = await savedLabels(run, op, read, labelIds);
+  return (s) => placeCard(s, { ...saved, labels });
+}
+
+/** The card's tags after the edit: from the tags known here, or read back when one is new to the app. */
+async function savedLabels(run: Run, op: Op<'editCard'>, read: CardRead, ids: number[]): Promise<DeckLabel[]> {
+  const known = new Map<number, DeckLabel>();
+  for (const l of [...op.base.labels, ...run.ctx.confirmed().board.labels, ...read.card.labels]) {
+    const id = run.ctx.resolveId(l.id);
+    known.set(id, { ...l, id });
   }
-  if (Object.keys(write).length) saved = await run.call(() => run.api.updateCard(run.ref(fresh), write));
-  for (const l of add) await run.call(() => run.api.assignLabel(run.ref(fresh), l));
-  for (const l of remove) await run.call(() => run.api.removeLabel(run.ref(fresh), l));
-  if (add.length || remove.length) saved = await run.call(() => run.api.getCard(run.ref(fresh)));
-  const card = saved;
-  return (s) => placeCard(s, card);
+  const labels = ids.map((id) => known.get(id));
+  if (labels.every((l) => l !== undefined)) return labels as DeckLabel[];
+  return (await run.api.getCard(read.ref)).labels;
 }
 
 /** A tag's name and colour as last known (to recreate it). */
@@ -349,7 +374,8 @@ async function moveCard(run: Run, raw: Op<'moveCard'>): Promise<Commit> {
   const op = resolveOp(raw, ctx.resolveId) as Op<'moveCard'>;
   const id = realId(ctx, op.cardId);
   const sid = realId(ctx, op.stackId);
-  const fresh = await editable(run, op, id);
+  const read = await editable(run, op, id);
+  const fresh = read.card;
   const stacks = await run.stacks();
   const target = stacks.find((s) => s.id === sid);
   if (!target) throw run.columnGone(sid, op.column, fresh);
@@ -360,10 +386,12 @@ async function moveCard(run: Run, raw: Op<'moveCard'>): Promise<Commit> {
       kind: 'moveClash', object: cardObject(run, fresh), options: MOVE_CLASH(target.title, cloud), hold: { cloudStack: fresh.stackId },
     });
   }
-  if (fresh.stackId === sid && base !== sid) return (s) => ({ ...s, stacks: sortStacks(stacks) }); // moved already
-  await run.call(() => run.api.moveCard(run.ref(fresh), { stackId: sid, order: moveIndex(op.index)(target.cards, id) }));
+  const index = moveIndex(op.index)(target.cards, id);
+  // There already (the cloud made the same move, or this op ran before): only the index is applied (#38).
+  if (target.cards.findIndex((c) => c.id === id) === index) return (s) => ({ ...s, stacks: sortStacks(stacks) });
+  await run.api.moveCard(read.ref, { stackId: sid, order: index });
   // Deck renumbered the target stack and bumped every card in it: take its answer.
-  const after = await run.call(() => run.api.listStacks(run.boardId));
+  const after = await run.api.listStacks(run.boardId);
   return (s) => ({ ...s, stacks: sortStacks(after) });
 }
 
@@ -380,16 +408,17 @@ async function removeCard(run: Run, op: Op<'archiveCard' | 'deleteCard'>): Promi
   const { ctx } = run;
   const id = realId(ctx, op.cardId);
   const gone: Commit = (s) => withCard(s, id, () => null);
-  const fresh = await run.card(id, op.base.stackId);
-  if (!fresh) return gone; // gone on both sides
+  const read = await run.read(id, op.base.stackId);
+  if (!read) return gone; // gone on both sides
+  const fresh = read.card;
   if (op.kind === 'archiveCard') {
-    if (!fresh.archived) await run.call(() => run.api.setArchived(run.ref(fresh), true));
+    if (!fresh.archived) await run.api.setArchived(read.ref, true);
     return gone;
   }
   if (!op.force && shownChanged(op.base, fresh, ctx.resolveId)) {
     throw new OpConflict({ kind: 'deletedEdited', object: cardObject(run, fresh), options: CARD_EDITED });
   }
-  await run.call(() => run.api.deleteCard(run.ref(fresh)));
+  await run.api.deleteCard(read.ref);
   return gone;
 }
 
@@ -404,14 +433,15 @@ async function createStack(run: Run, op: Op<'createStack'>): Promise<Commit> {
   if (op.sent) {
     stacks = await run.stacks();
     const known = new Set(op.sent.known);
-    const found = stacks.find((x) => !known.has(x.id) && !ctx.taken?.(x.id) && x.title === op.title);
+    const recent = sinceStamp(op.sent);
+    const found = stacks.find((x) => !known.has(x.id) && !ctx.taken?.(x.id) && x.title === op.title && recent(x.lastModified));
     if (found) {
       ctx.created?.(op.tempId, found.id);
       return add(found);
     }
   }
   const order = nextOrder(stacks ?? ctx.confirmed().stacks);
-  const created = await run.call(() => run.api.createStack(run.boardId, op.title, order));
+  const created = await run.api.createStack(run.boardId, op.title, order);
   ctx.created?.(op.tempId, created.id);
   return add(created);
 }
@@ -430,7 +460,7 @@ async function renameStack(run: Run, op: Op<'renameStack'>): Promise<Commit> {
   }
   const { value, conflicts } = mergeNamed({ title: op.base }, { title: op.title }, { title: fresh.title });
   if (conflicts.length) throw new OpConflict({ kind: 'fields', object: namedObject(run, 'stack', id, fresh.title), fields: conflicts });
-  if (value.title !== fresh.title) await run.call(() => run.api.updateStack(run.boardId, id, { title: value.title }));
+  if (value.title !== fresh.title) await run.api.updateStack(run.boardId, id, { title: value.title });
   return (s) => renameStackState(s, id, value.title);
 }
 
@@ -441,7 +471,7 @@ async function moveStack(run: Run, op: Op<'moveStack'>): Promise<Commit> {
   if (!stacks.some((s) => s.id === id)) return (s) => s; // gone: nothing to order
   const before = new Map(stacks.map((x) => [x.id, x.order]));
   const changed = reorderStacks(stacks, id, op.index).filter((x) => before.get(x.id) !== x.order);
-  for (const x of changed) await run.call(() => run.api.updateStack(run.boardId, x.id, { order: x.order }));
+  for (const x of changed) await run.api.updateStack(run.boardId, x.id, { order: x.order });
   const orders = new Map(changed.map((x) => [x.id, x.order]));
   return (s) => ({
     ...s,
@@ -464,7 +494,7 @@ async function deleteStack(run: Run, op: Op<'deleteStack'>): Promise<Commit> {
       detail: { affected: added.map((c) => c.title), keys: added.map((c) => String(c.id)) },
     });
   }
-  await run.call(() => run.api.deleteStack(run.boardId, id));
+  await run.api.deleteStack(run.boardId, id);
   return removed;
 }
 
@@ -483,14 +513,15 @@ async function createLabel(run: Run, op: Op<'createLabel'>): Promise<Commit> {
     run.ctx.created?.(op.tempId, same.id);
     return withBoardLabel(same);
   }
-  const label = await run.call(() => run.api.createLabel(run.boardId, { title: op.title, color: op.color }));
+  const label = await run.api.createLabel(run.boardId, { title: op.title, color: op.color });
   run.ctx.created?.(op.tempId, label.id);
   return withBoardLabel(label);
 }
 
 /**
  * #46: name and colour three-way. #45: renamed to a name another tag has, it merges into that tag
- * (its cards get the other tag, then it is deleted, as in labels.ts). Only changed fields are sent.
+ * (its cards get the other tag, then it is deleted, as in labels.ts). Only changed fields are sent
+ * (the PUT takes the others from the read).
  */
 async function updateLabel(run: Run, op: Op<'updateLabel'>): Promise<Commit> {
   const id = realId(run.ctx, op.labelId);
@@ -510,7 +541,7 @@ async function updateLabel(run: Run, op: Op<'updateLabel'>): Promise<Commit> {
     ...(!sameColor(value.color, fresh.color) ? { color: value.color } : {}),
   };
   if (!Object.keys(patch).length) return (s) => withLabel(s, id, fresh);
-  const label = await run.call(() => run.api.updateLabel(run.boardId, id, patch));
+  const label = await run.api.updateLabel(run.boardId, id, patch, fresh);
   return (s) => withLabel(s, id, label);
 }
 
@@ -518,9 +549,9 @@ async function updateLabel(run: Run, op: Op<'updateLabel'>): Promise<Commit> {
 async function mergeLabelInto(run: Run, id: number, target: DeckLabel): Promise<Commit> {
   const stacks = await run.stacks();
   for (const card of stacks.flatMap((s) => s.cards)) {
-    if (card.labels.some((l) => l.id === id)) await run.call(() => run.api.assignLabel(run.ref(card), target.id));
+    if (card.labels.some((l) => l.id === id)) await run.api.assignLabel(run.ref(card), target.id);
   }
-  await run.call(() => run.api.deleteLabel(run.boardId, id));
+  await run.api.deleteLabel(run.boardId, id);
   return (s) => {
     const merged = withLabel(withBoardLabel(target)(s), id);
     const carried = new Set(stacks.flatMap((x) => x.cards).filter((c) => c.labels.some((l) => l.id === id)).map((c) => c.id));
@@ -538,7 +569,7 @@ async function mergeLabelInto(run: Run, id: number, target: DeckLabel): Promise<
 async function deleteLabel(run: Run, op: Op<'deleteLabel'>): Promise<Commit> {
   const id = realId(run.ctx, op.labelId);
   try {
-    await run.call(() => run.api.deleteLabel(run.boardId, id));
+    await run.api.deleteLabel(run.boardId, id);
   } catch (err) {
     // Deleted in the cloud too: done.
     if (!missing(err) || (await run.board()).labels.some((l) => l.id === id)) throw err;
@@ -548,7 +579,7 @@ async function deleteLabel(run: Run, op: Op<'deleteLabel'>): Promise<Commit> {
 
 // -- the board -----------------------------------------------------------------------------------
 
-/** #47: name and colour three-way; only changed fields are sent. */
+/** #47: name and colour three-way; only changed fields are sent (the PUT takes the others from the read). */
 async function updateBoard(run: Run, op: Op<'updateBoard'>): Promise<Commit> {
   const fresh = await run.board();
   const { value, conflicts } = mergeNamed(op.base, op.patch, fresh);
@@ -560,7 +591,7 @@ async function updateBoard(run: Run, op: Op<'updateBoard'>): Promise<Commit> {
     ...(!sameColor(value.color, fresh.color) ? { color: value.color } : {}),
   };
   if (!Object.keys(patch).length) return (s) => withBoard(s, fresh);
-  const board = await run.call(() => run.api.updateBoard(run.boardId, patch));
+  const board = await run.api.updateBoard(run.boardId, patch, fresh);
   return (s) => withBoard(s, board);
 }
 
@@ -568,24 +599,25 @@ async function updateBoard(run: Run, op: Op<'updateBoard'>): Promise<Commit> {
 async function removeBoard(run: Run, op: Op<'archiveBoard' | 'deleteBoard'>): Promise<Commit> {
   const archive = op.kind === 'archiveBoard';
   const done: Commit = (s) => removeBoardState(s, archive);
-  const listed = (await run.call(() => run.api.listBoards())).find((b) => b.id === run.boardId);
-  if (!listed && archive) return done; // archived or deleted in the cloud
-  if (listed && op.cards && !op.force) {
+  const fresh = await run.fetchBoard();
+  const live = fresh && !fresh.archived ? fresh : undefined;
+  if (!live && archive) return done; // archived or deleted in the cloud
+  if (live && op.cards && !op.force) {
     const known = new Set(op.cards.map(run.ctx.resolveId));
     const added = (await run.stacks()).flatMap((s) => s.cards).filter((c) => !known.has(c.id));
     if (added.length) {
       throw new OpConflict({
-        kind: 'containerDeleteChanged', object: { type: 'board', id: listed.id, title: listed.title, where: 'Boards' },
+        kind: 'containerDeleteChanged', object: { type: 'board', id: live.id, title: live.title, where: 'Boards' },
         options: DELETE_CHANGED(archive ? 'Archive' : 'Delete', 'Board'),
         detail: { affected: added.map((c) => c.title), keys: added.map((c) => String(c.id)) },
       });
     }
   }
   try {
-    if (archive) await run.call(() => run.api.updateBoard(run.boardId, { archived: true }));
-    else await run.call(() => run.api.deleteBoard(run.boardId));
+    if (live && archive) await run.api.updateBoard(run.boardId, { archived: true }, live);
+    else await run.api.deleteBoard(run.boardId);
   } catch (err) {
-    if (!missing(err) || listed) throw err;
+    if (!missing(err) || live) throw err;
   }
   return done;
 }
@@ -595,14 +627,16 @@ async function createBoard(run: Run, op: Op<'createBoard'>): Promise<Commit> {
   const { ctx } = run;
   if (op.sent) {
     const known = new Set(op.sent.known);
-    const boards = await run.call(() => run.api.listBoards());
-    const found = boards.find((b) => !known.has(b.id) && !ctx.taken?.(b.id) && b.title === op.title && sameColor(b.color, op.color));
+    const boards = await run.api.listBoards();
+    const recent = sinceStamp(op.sent);
+    const found = boards.find((b) =>
+      !known.has(b.id) && !ctx.taken?.(b.id) && b.title === op.title && sameColor(b.color, op.color) && recent(b.lastModified));
     if (found) {
       ctx.created?.(op.tempId, found.id);
       return (s) => s;
     }
   }
-  const board = await run.call(() => run.api.createBoard({ title: op.title, color: op.color }));
+  const board = await run.api.createBoard({ title: op.title, color: op.color });
   ctx.created?.(op.tempId, board.id);
   return (s) => s;
 }

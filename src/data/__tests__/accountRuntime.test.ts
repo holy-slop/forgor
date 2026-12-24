@@ -75,6 +75,13 @@ it('counts Deck operations alongside tasks and retains the board cache', async (
   const [board] = await deck.listBoards();
   const controller = new DeckBoardController(runtime.deck, board);
   runtime.controllers.set(board.id, controller);
+  // The delete reads the board first; every other request answers an empty list.
+  const answer = request.getMockImplementation()!;
+  request.mockImplementation(async (input, init) => {
+    const response = await answer(input, init);
+    if (response.ok && String(input).endsWith(`/boards/${board.id}`) && (init?.method ?? 'GET') === 'GET') return Response.json(board);
+    return response;
+  });
   add('Task');
   await new Promise(resolve => setImmediate(resolve));
   expect(expiryMessage(runtime.pendingCount())).toBe('1 change will sync after you sign in to this account.');
@@ -131,16 +138,15 @@ async function setupBoard() {
 
 it('rebuilds the full PUT after expiry using the latest description', async () => {
   const { runtime, request, deck, boardWorker, card } = await setupBoard();
-  // The merge's GET and the PUT's raw GET answer; the PUT finds the session expired.
+  // The op's GET answers; its PUT finds the session expired, and the renewed session runs the whole op again.
   request.mockImplementationOnce(request.getMockImplementation()!)
-    .mockImplementationOnce(request.getMockImplementation()!)
     .mockResolvedValueOnce(new Response(null, { status: 401 }));
   boardWorker.updateCard(card.id, { title: 'Edited' });
   await tick();
   deck.server.tamper(card.id, { description: 'Remote' });
   expect(runtime.resume(renewed)).toBe(true);
   await boardWorker.flush();
-  expect(request.mock.calls.map(([, i]) => i?.method)).toEqual(['GET', 'GET', 'PUT', 'GET', 'PUT']);
+  expect(request.mock.calls.map(([, i]) => i?.method)).toEqual(['GET', 'PUT', 'GET', 'PUT']);
   expect(boardWorker.card(card.id)).toMatchObject({ title: 'Edited', description: 'Remote' });
 });
 

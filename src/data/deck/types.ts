@@ -15,6 +15,8 @@ export interface DeckBoard {
    * edit rights only cannot). True when the server does not say.
    */
   canManage: boolean;
+  /** Unix seconds, when the server says (an uncertain create's adoption checks it). */
+  lastModified?: number;
 }
 
 export interface DeckStack {
@@ -24,6 +26,8 @@ export interface DeckStack {
   cards: DeckCard[];
   /** Deck >= 1.18: moving a card into this stack marks it done on the server. */
   isDoneColumn?: boolean;
+  /** Unix seconds, when the server says (an uncertain create's adoption checks it). */
+  lastModified?: number;
 }
 
 /**
@@ -66,23 +70,46 @@ export interface CardRef {
   cardId: number;
 }
 
+/** The card fields Forgor writes: all four in every write (`done` is the completion instant or null). */
+export type CardWriteFields = Pick<DeckCard, 'title' | 'description' | 'duedate' | 'done'>;
+
+/** The PUT body of a card: every key Deck 1.19.3 would otherwise wipe (E.3), dates in UTC with Z. */
+export interface CardPutBody {
+  title: string;
+  type: string;
+  owner: string;
+  description: string;
+  order: number;
+  duedate: string | null;
+  startdate: string | null;
+  done: string | null;
+}
+
 /**
- * The card fields a write sets (the board controller always gives all four, its merged set). A
- * field left out keeps the server's value; `done` is the completion instant or null.
+ * A card read for a write (`readCard`): its route now, the card, and its PUT body as read (what a
+ * write sends for every field it leaves as it is, so an unchanged field is sent exactly as read).
  */
-export type CardFieldsWrite = Partial<Pick<DeckCard, 'title' | 'description' | 'duedate' | 'done'>>;
+export interface CardRead {
+  ref: CardRef;
+  card: DeckCard;
+  put: CardPutBody;
+}
 
 /** Shared by the HTTP and demo clients. Colors are six hex digits without #. */
 export interface DeckApi {
   readonly session?: import('../session').WriteSession;
   /** Request board details (?details=true) so labels are loaded even when empty. */
   listBoards(): Promise<DeckBoard[]>;
+  /** One board with its labels, also when archived. A deleted board is a 403 or 404. */
+  getBoard(boardId: number): Promise<DeckBoard>;
   createBoard(input: NamedColor): Promise<DeckBoard>;
-  updateBoard(boardId: number, patch: Partial<NamedColor & { archived: boolean }>): Promise<DeckBoard>;
+  /** `current`: the board as just read (the fields not in the patch are sent as it has them; no read). */
+  updateBoard(boardId: number, patch: Partial<NamedColor & { archived: boolean }>, current?: DeckBoard): Promise<DeckBoard>;
   deleteBoard(boardId: number): Promise<void>;
 
   createLabel(boardId: number, input: NamedColor): Promise<DeckLabel>;
-  updateLabel(boardId: number, labelId: number, patch: Partial<NamedColor>): Promise<DeckLabel>;
+  /** `current`: the label as just read (the field not in the patch is sent as it has it; no read). */
+  updateLabel(boardId: number, labelId: number, patch: Partial<NamedColor>, current?: DeckLabel): Promise<DeckLabel>;
   deleteLabel(boardId: number, labelId: number): Promise<void>;
   assignLabel(card: CardRef, labelId: number): Promise<void>;
   removeLabel(card: CardRef, labelId: number): Promise<void>;
@@ -95,11 +122,13 @@ export interface DeckApi {
   /** One card, also when archived. A deleted card is a 404. */
   getCard(card: CardRef): Promise<DeckCard>;
   createCard(boardId: number, stackId: number, input: { title: string; order: number } & Partial<CardFields>): Promise<DeckCard>;
+  /** The card, and what a full PUT of it sends back unchanged (`updateCard`). A deleted card is a 404. */
+  readCard(card: CardRef): Promise<CardRead>;
   /**
-   * Writes `fields` with a full PUT of the card as the server has it now, so the fields Forgor
-   * doesn't edit (start date, owner, order, ...) survive. No merge: the caller merged first.
+   * One full PUT of `fields` over the card as `read` (no read of its own: the caller read and merged
+   * first), so the fields Forgor doesn't edit (start date, owner, order, ...) survive.
    */
-  updateCard(card: CardRef, fields: CardFieldsWrite): Promise<DeckCard>;
+  updateCard(read: CardRead, fields: CardWriteFields): Promise<DeckCard>;
   /** Done = completion timestamp (now); completing a done card keeps its timestamp. */
   setDone(card: CardRef, done: boolean): Promise<DeckCard>;
   setArchived(card: CardRef, archived: boolean): Promise<DeckCard>;

@@ -71,7 +71,9 @@ export function testScopedDeck(api: DeckApi): DeckApi {
   return {
     listBoards: () => api.listBoards(),
     listStacks: (boardId) => api.listStacks(boardId),
+    getBoard: (boardId) => api.getBoard(boardId),
     getCard: (ref) => api.getCard(ref),
+    readCard: (ref) => api.readCard(ref),
     listComments: (ref) => api.listComments(ref),
     listUpcomingCards: () => api.listUpcomingCards(),
 
@@ -83,9 +85,9 @@ export function testScopedDeck(api: DeckApi): DeckApi {
       await assertTestBoard(api, boardId);
       return api.createLabel(boardId, input);
     },
-    async updateLabel(boardId, labelId, patch) {
+    async updateLabel(boardId, labelId, patch, current) {
       await assertTestLabel(api, boardId, labelId);
-      return api.updateLabel(boardId, labelId, patch);
+      return api.updateLabel(boardId, labelId, patch, current);
     },
     async deleteLabel(boardId, labelId) {
       await assertTestLabel(api, boardId, labelId);
@@ -120,9 +122,9 @@ export function testScopedDeck(api: DeckApi): DeckApi {
       await assertTestStack(api, boardId, stackId, true);
       return api.createCard(boardId, stackId, input);
     },
-    async updateCard(ref, fields) {
-      await assertTestCard(api, ref);
-      return api.updateCard(ref, fields);
+    async updateCard(read, fields) {
+      await assertTestCard(api, read.ref);
+      return api.updateCard(read, fields);
     },
     async setDone(ref, done) {
       await assertTestCard(api, ref);

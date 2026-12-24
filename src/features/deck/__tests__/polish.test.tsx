@@ -346,6 +346,27 @@ test('a refused change shows as a banner with Retry and Discard, as refused remi
   expect(controller.card(card.id)?.title).toBe('Renamed');
 });
 
+test.each(['archiveBoard', 'deleteBoard'] as const)('a refused %s leaves the board usable: Retry and Discard can be pressed', async (method) => {
+  const { root, controller, find, api } = await renderBoard('list');
+  const call = method === 'archiveBoard' ? 'updateBoard' : 'deleteBoard';
+  jest.spyOn(api, call).mockRejectedValueOnce(new HttpError('Bad request (HTTP 400)', 400));
+  await act(async () => { controller[method](); await controller.flush(); });
+  const [refused] = controller.getSnapshot().refused;
+  expect(controller.getSnapshot().removed).toBeFalsy();
+  // Nothing around the banner is disabled.
+  const retry = root.container.queryAll(i => i.props.testID === 'refused-' + refused.opId + '-retry')[0];
+  for (let node = retry.parent; node; node = node.parent) {
+    expect(node.props.modifiers ?? []).not.toContainEqual({ disabled: true });
+  }
+  // Edits are taken meanwhile.
+  const card = controller.getSnapshot().stacks[0].cards[0];
+  await act(async () => controller.updateCard(card.id, { title: 'Still here' }));
+  expect(controller.card(card.id)?.title).toBe('Still here');
+  await act(async () => { find('refused-' + refused.opId + '-action').onPress(); await controller.flush(); });
+  expect(controller.getSnapshot()).toMatchObject({ refused: [], pending: 0 });
+  expect(controller.getSnapshot().removed).toBeFalsy();
+});
+
 test.each(['list', 'columns'] as const)('column header has no count (%s view)', async view => {
   const { root, controller, all } = await renderBoard(view);
   const { stacks } = controller.getSnapshot();

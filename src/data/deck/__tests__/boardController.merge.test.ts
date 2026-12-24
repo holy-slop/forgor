@@ -2,7 +2,9 @@ import { HttpError, OfflineError } from '../../errors';
 import { ConflictCenter, type Conflict } from '../../sync/conflicts';
 import { MemorySyncStore } from '../../sync/store';
 import { DeckBoardController, MAX_ATTEMPTS } from '../boardController';
+import { writeCardFields } from '../client';
 import { MemoryDeckStore } from '../memoryStore';
+import type { OpQueue } from '../opQueue';
 import { DeckRefusal, deckHttpError } from '../transport';
 import type { DeckStack } from '../types';
 import { gatedDeckServer } from './helpers/gates';
@@ -14,8 +16,9 @@ import { gatedDeckServer } from './helpers/gates';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
 
-async function world() {
-  const server = gatedDeckServer({ user: { uid: 'alice', displayName: 'Alice' }, now: () => NOW });
+/** `device`: this device's clock; `server`: the server's (each may be off). */
+async function world({ device = () => NOW, server: serverNow = () => NOW }: { device?: () => Date; server?: () => Date } = {}) {
+  const server = gatedDeckServer({ user: { uid: 'alice', displayName: 'Alice' }, now: serverNow });
   const B = server.addBoard({ title: 'Board', color: '0082C9' });
   const todo = server.addStack(B, { title: 'To do', order: 0 });
   const doing = server.addStack(B, { title: 'Doing', order: 1 });
@@ -29,7 +32,7 @@ async function world() {
   const records = new MemorySyncStore();
   const conflicts = new ConflictCenter(records, () => NOW);
   const [board] = await deck.listBoards();
-  const ctl = new DeckBoardController(deck, board, { records, conflicts, now: () => NOW });
+  const ctl = new DeckBoardController(deck, board, { records, conflicts, now: device });
   await ctl.hydrate();
   await ctl.refresh();
   const labels = server.board(B)!.labels;
@@ -54,7 +57,7 @@ const shape = (stacks: DeckStack[]) =>
 describe('card fields (#32-#35, #42)', () => {
   it('#32 merges word changes to the title and line changes to the description', async () => {
     const w = await world();
-    await w.cloud.updateCard(w.ref(w.a), { title: 'Buy milk today please', description: 'one\ntwo\nthree\nfour' });
+    await writeCardFields(w.cloud, w.ref(w.a), { title: 'Buy milk today please', description: 'one\ntwo\nthree\nfour' });
     w.ctl.updateCard(w.a, { title: 'Buy oat milk today', description: 'zero\none\ntwo\nthree' });
     await w.settle();
     expect(w.server.card(w.a)).toMatchObject({ title: 'Buy oat milk today please', description: 'zero\none\ntwo\nthree\nfour' });
@@ -66,7 +69,7 @@ describe('card fields (#32-#35, #42)', () => {
 
   it('#32 an overlapping title edit holds the card on a text conflict; a text choice resolves it', async () => {
     const w = await world();
-    await w.cloud.updateCard(w.ref(w.a), { title: 'Buy soy milk today' });
+    await writeCardFields(w.cloud, w.ref(w.a), { title: 'Buy soy milk today' });
     w.ctl.updateCard(w.a, { title: 'Buy oat milk today' });
     await w.settle();
     const conflict = w.only('fields');
@@ -88,7 +91,7 @@ describe('card fields (#32-#35, #42)', () => {
 
   it('a held card stays editable: the conflict shows the new "mine", which Keep Mine applies', async () => {
     const w = await world();
-    await w.cloud.updateCard(w.ref(w.a), { title: 'Buy soy milk today' });
+    await writeCardFields(w.cloud, w.ref(w.a), { title: 'Buy soy milk today' });
     w.ctl.updateCard(w.a, { title: 'Buy oat milk today' });
     await w.settle();
     w.ctl.updateCard(w.a, { title: 'Buy almond milk today', description: 'mine' });
@@ -104,10 +107,10 @@ describe('card fields (#32-#35, #42)', () => {
 
   it('a resolution that meets a newer cloud change gives a new conflict', async () => {
     const w = await world();
-    await w.cloud.updateCard(w.ref(w.a), { title: 'Buy soy milk today' });
+    await writeCardFields(w.cloud, w.ref(w.a), { title: 'Buy soy milk today' });
     w.ctl.updateCard(w.a, { title: 'Buy oat milk today' });
     await w.settle();
-    await w.cloud.updateCard(w.ref(w.a), { title: 'Buy rice milk today' });
+    await writeCardFields(w.cloud, w.ref(w.a), { title: 'Buy rice milk today' });
     await w.conflicts.resolve(w.only().id, { kind: 'fields', choices: { title: 'mine' } });
     await w.settle();
     expect(w.only('fields').fields?.[0]).toMatchObject({ base: 'Buy soy milk today', cloud: 'Buy rice milk today' });
@@ -116,7 +119,7 @@ describe('card fields (#32-#35, #42)', () => {
 
   it('#33 the due date changed on both sides is a scalar conflict; Use Cloud writes nothing', async () => {
     const w = await world();
-    await w.cloud.updateCard(w.ref(w.a), { duedate: '2026-12-20' });
+    await writeCardFields(w.cloud, w.ref(w.a), { duedate: '2026-12-20' });
     w.ctl.updateCard(w.a, { duedate: '2026-12-22', title: 'Buy milk' });
     await w.settle();
     const conflict = w.only('fields');
@@ -132,7 +135,7 @@ describe('card fields (#32-#35, #42)', () => {
 
   it('#34 done here and an edit in the cloud merge; both done keeps the cloud time', async () => {
     const w = await world();
-    await w.cloud.updateCard(w.ref(w.a), { title: 'Buy milk' });
+    await writeCardFields(w.cloud, w.ref(w.a), { title: 'Buy milk' });
     w.ctl.setDone(w.a, true);
     await w.settle();
     expect(w.server.card(w.a)).toMatchObject({ title: 'Buy milk', done: '2026-12-15T12:00:00+00:00' });
@@ -142,7 +145,7 @@ describe('card fields (#32-#35, #42)', () => {
     await w.settle();
     expect(w.server.card(w.b)!.done).toBe(cloudDone);
     // Reopened here while the cloud changed something else: reopened.
-    await w.cloud.updateCard(w.ref(w.a), { description: 'cloud' });
+    await writeCardFields(w.cloud, w.ref(w.a), { description: 'cloud' });
     w.ctl.setDone(w.a, false);
     await w.settle();
     expect(w.server.card(w.a)).toMatchObject({ done: null, description: 'cloud' });
@@ -173,11 +176,11 @@ describe('card fields (#32-#35, #42)', () => {
 
   it('an op that stopped part-way runs again quietly: what it wrote is no conflict', async () => {
     const w = await world();
-    w.server.gate.fail({ method: 'PUT', path: /assignLabel$/ }, 'offline');
+    w.server.gate.fail({ method: 'PUT', path: /cards\/\d+$/ }, 'offline');
     w.ctl.updateCard(w.a, { title: 'Buy oat milk today' });
     w.ctl.assignLabel(w.a, w.labels[0].id);
     await w.ctl.flush();
-    expect(w.server.card(w.a)?.title).toBe('Buy oat milk today'); // the PUT landed before the failure
+    expect(w.server.card(w.a)?.labelIds).toEqual([w.labels[0].id]); // the assign landed before the failure
     expect(w.ctl.getSnapshot().pending).toBe(1);
     await w.settle();
     expect(w.server.card(w.a)).toMatchObject({ title: 'Buy oat milk today', labelIds: [w.labels[0].id] });
@@ -241,6 +244,16 @@ describe('tags gone, moves and order (#36-#38)', () => {
   });
 });
 
+it('#38 the cloud made the same column move: the local index still applies', async () => {
+  const w = await world();
+  await w.cloud.moveCard(w.ref(w.a), { stackId: w.doing, order: 1 }); // cloud: Doing u a
+  w.ctl.moveCard(w.a, w.doing, 0);
+  await w.settle();
+  await w.ctl.refresh();
+  expect(shape(w.ctl.getSnapshot().stacks)).toBe('To do: b c | Doing: Buy milk today u');
+  expect(w.conflicts.getSnapshot().conflicts).toEqual([]);
+});
+
 describe('cards gone or archived (#39-#41)', () => {
   it.each(['unarchive', 'keepArchived'])('#39 edited here, archived in the cloud: %s', async (choice) => {
     const w = await world();
@@ -288,7 +301,7 @@ describe('cards gone or archived (#39-#41)', () => {
   it.each(['delete', 'keep'])('#40 deleted here, edited in the cloud: %s', async (choice) => {
     const w = await world();
     w.ctl.deleteCard(w.a);
-    await w.cloud.updateCard(w.ref(w.a), { title: 'Buy milk tomorrow' });
+    await writeCardFields(w.cloud, w.ref(w.a), { title: 'Buy milk tomorrow' });
     await w.settle();
     const conflict = w.only('deletedEdited');
     expect(conflict.options?.map((o) => o.id)).toEqual(['delete', 'keep']);
@@ -368,6 +381,46 @@ describe('columns, tags and the board (#43-#47)', () => {
     await w.ctl.refresh();
     expect(w.ctl.getSnapshot().stacks.map((s) => s.title)).toEqual(['In progress', 'Third', 'To do']);
     expect(w.conflicts.getSnapshot().conflicts).toEqual([]);
+  });
+
+  it.each(['recreate', 'accept'])('#43 a column renamed here and deleted in the cloud: %s; a card added to it later follows', async (choice) => {
+    const w = await world();
+    w.ctl.renameStack(w.doing, 'In progress');
+    w.ctl.createCard(w.doing, 'later card');
+    await w.cloud.deleteStack(w.B, w.doing);
+    await w.settle();
+    const conflict = w.only('editedDeleted');
+    expect(conflict.options?.map((o) => o.id)).toEqual(['recreate', 'accept']);
+    expect(w.server.calls.filter((c) => c.startsWith('POST'))).toEqual([]); // the card waits for the column
+    await w.conflicts.resolve(conflict.id, { kind: 'option', option: choice });
+    await w.settle();
+    if (choice === 'recreate') {
+      expect(shape(w.ctl.getSnapshot().stacks)).toBe('To do: Buy milk today b c | In progress: later card');
+      expect(w.ctl.getSnapshot()).toMatchObject({ pending: 0, held: [] });
+    } else {
+      // The card's column is gone: its own question comes next.
+      expect(w.only('containerGone').object.title).toBe('later card');
+    }
+  });
+
+  it.each(['recreate', 'accept'])('#46 a tag renamed here and deleted in the cloud: %s; a later assignment follows', async (choice) => {
+    const w = await world();
+    const tag = w.labels[0];
+    w.ctl.updateLabel(tag.id, { title: 'Crimson' });
+    w.ctl.assignLabel(w.b, tag.id);
+    await w.cloud.deleteLabel(w.B, tag.id);
+    await w.settle();
+    const conflict = w.only('editedDeleted');
+    await w.conflicts.resolve(conflict.id, { kind: 'option', option: choice });
+    await w.settle();
+    if (choice === 'recreate') {
+      const crimson = w.server.board(w.B)!.labels.find((l) => l.title === 'Crimson');
+      expect(crimson).toBeDefined();
+      expect(w.server.card(w.b)?.labelIds).toEqual([crimson!.id]);
+      expect(w.ctl.getSnapshot()).toMatchObject({ pending: 0, held: [] });
+    } else {
+      expect(w.only('labelGone').object.title).toBe('b');
+    }
   });
 
   it.each(['delete', 'keep'])('#44 a column deleted here while the cloud added a card: %s', async (choice) => {
@@ -471,7 +524,7 @@ describe('columns, tags and the board (#43-#47)', () => {
 describe('hold rules (decision 12)', () => {
   it('a held card edit holds a later move of the card and a delete of its column; another card’s edit runs', async () => {
     const w = await world();
-    await w.cloud.updateCard(w.ref(w.a), { title: 'Buy soy milk today' });
+    await writeCardFields(w.cloud, w.ref(w.a), { title: 'Buy soy milk today' });
     w.ctl.updateCard(w.a, { title: 'Buy oat milk today' });
     w.ctl.moveCardToStackEnd(w.a, w.doing);
     w.ctl.updateCard(w.b, { title: 'bb' });
@@ -492,7 +545,7 @@ describe('hold rules (decision 12)', () => {
 
   it('holds survive a restart; a hold whose conflict is missing is released', async () => {
     const w = await world();
-    await w.cloud.updateCard(w.ref(w.a), { title: 'Buy soy milk today' });
+    await writeCardFields(w.cloud, w.ref(w.a), { title: 'Buy soy milk today' });
     w.ctl.updateCard(w.a, { title: 'Buy oat milk today' });
     await w.settle();
     await w.ctl.persisted();
@@ -520,7 +573,7 @@ describe('hold rules (decision 12)', () => {
   it('a conflict that can’t be stored holds nothing: the storage trouble shows and nothing is sent', async () => {
     const w = await world();
     const record = jest.spyOn(w.conflicts, 'record').mockRejectedValueOnce(new Error('disk full'));
-    await w.cloud.updateCard(w.ref(w.a), { title: 'Buy soy milk today' });
+    await writeCardFields(w.cloud, w.ref(w.a), { title: 'Buy soy milk today' });
     w.ctl.updateCard(w.a, { title: 'Buy oat milk today' });
     await w.ctl.flush();
     expect(w.ctl.getSnapshot()).toMatchObject({ held: [], storage: "Changes couldn't be saved on this device." });
@@ -528,6 +581,34 @@ describe('hold rules (decision 12)', () => {
     record.mockRestore();
     await w.settle();
     expect(w.ctl.getSnapshot()).toMatchObject({ held: [w.a] });
+    expect(w.ctl.getSnapshot().storage).toBeUndefined();
+  });
+});
+
+describe('a conflict that couldn\'t be stored', () => {
+  async function unstored() {
+    const w = await world();
+    jest.spyOn(w.conflicts, 'record').mockRejectedValueOnce(new Error('disk full'));
+    await writeCardFields(w.cloud, w.ref(w.a), { title: 'Buy soy milk today' });
+    w.ctl.updateCard(w.a, { title: 'Buy oat milk today' });
+    await w.ctl.flush();
+    expect(w.ctl.getSnapshot().storage).toBe("Changes couldn't be saved on this device.");
+    return w;
+  }
+
+  it('its storage line goes when the op is discarded', async () => {
+    const w = await unstored();
+    // Not refused nor held: no banner offers it, so the test reaches into the queue for its id.
+    const [op] = (w.ctl as unknown as { queue: OpQueue }).queue.ops;
+    w.ctl.discardOp(op.opId);
+    expect(w.ctl.getSnapshot().storage).toBeUndefined();
+  });
+
+  it('its storage line goes when the op is sent after all (the cloud went back)', async () => {
+    const w = await unstored();
+    await writeCardFields(w.cloud, w.ref(w.a), { title: 'Buy milk today' });
+    await w.settle();
+    expect(w.server.card(w.a)?.title).toBe('Buy oat milk today');
     expect(w.ctl.getSnapshot().storage).toBeUndefined();
   });
 });
@@ -639,6 +720,40 @@ describe('uncertain creates (decision 8)', () => {
     expect(w.server.card(w.ctl.resolveId(temp))?.title).toBe('new');
   });
 
+  it('a device clock ahead of the server still adopts the lost card (decision 8)', async () => {
+    const w = await world({ device: () => new Date(NOW.getTime() + 5 * 60_000) });
+    const post = w.deck.createCard.bind(w.deck);
+    jest.spyOn(w.deck, 'createCard').mockImplementationOnce(async (...args) => {
+      await post(...args);
+      throw new OfflineError();
+    });
+    w.ctl.createCard(w.todo, 'new');
+    await w.ctl.flush();
+    await w.settle();
+    expect(w.server.calls.filter((call) => call.startsWith('POST'))).toHaveLength(1);
+    expect(shape(w.ctl.getSnapshot().stacks)).toBe('To do: Buy milk today b c new | Doing: u');
+  });
+
+  it('a column the cloud had long before the POST is not taken for the lost one', async () => {
+    let serverNow = new Date(NOW.getTime() - 3600_000);
+    const w = await world({ server: () => serverNow });
+    await w.cloud.createStack(w.B, 'Later', 5); // an hour old, not yet read here
+    serverNow = NOW;
+    w.server.calls.length = 0;
+    const post = w.deck.createStack.bind(w.deck);
+    jest.spyOn(w.deck, 'createStack').mockImplementationOnce(async (...args) => {
+      await post(...args);
+      throw new OfflineError();
+    });
+    const temp = w.ctl.createStack('Later');
+    await w.ctl.flush();
+    await w.settle();
+    const later = (await w.cloud.listStacks(w.B)).filter((x) => x.title === 'Later');
+    expect(later).toHaveLength(2);
+    expect(w.ctl.resolveId(temp)).toBe(Math.max(...later.map((x) => x.id)));
+    expect(w.server.calls.filter((call) => call.startsWith('POST'))).toHaveLength(1);
+  });
+
   it('a column POST whose answer was lost is adopted too', async () => {
     const w = await world();
     const post = w.deck.createStack.bind(w.deck);
@@ -677,7 +792,7 @@ it('a conflict on a board without a ConflictCenter refuses the op with the reaso
   const w = await world();
   const ctl = new DeckBoardController(w.deck, w.ctl.getSnapshot().board, { now: () => NOW });
   await ctl.refresh();
-  await w.cloud.updateCard(w.ref(w.a), { title: 'Buy soy milk today' });
+  await writeCardFields(w.cloud, w.ref(w.a), { title: 'Buy soy milk today' });
   ctl.updateCard(w.a, { title: 'Buy oat milk today' });
   await ctl.flush();
   expect(ctl.getSnapshot().refused).toEqual([

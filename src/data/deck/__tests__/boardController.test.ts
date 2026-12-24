@@ -585,7 +585,8 @@ test('board and assigned label edits serialize and commit without a refresh', as
   ctl.deleteLabel(label);
   expect(ctl.card(a)?.labels).toHaveLength(0);
   await ctl.flush();
-  expect(ctl.getSnapshot().board).toEqual((await deck.listBoards())[0]);
+  // lastModified is the server's version stamp (a tag change bumps it): the rest is the same.
+  expect(ctl.getSnapshot().board).toEqual({ ...(await deck.listBoards())[0], lastModified: expect.any(Number) });
 });
 
 test.each(['archiveBoard', 'deleteBoard'] as const)('%s pops only on success', async method => {
@@ -951,7 +952,8 @@ test.each([
   ctl.updateBoard(patch);
   expect(ctl.getSnapshot().board).toEqual({ ...before, ...sent });
   await ctl.flush();
-  expect(put.mock.calls).toEqual([[ctl.boardId, sent]]);
+  // The board as the op read it fills in the rest (no second read).
+  expect(put.mock.calls).toEqual([[ctl.boardId, sent, expect.objectContaining({ id: ctl.boardId })]]);
 });
 
 test('updateBoard with nothing to change sends nothing', async () => {
@@ -979,7 +981,7 @@ test.each([
   expect(ctl.getSnapshot().board.labels.find(l => l.id === id)).toEqual({ ...before, ...sent });
   expect(ctl.card(a)?.labels).toEqual([{ ...before, ...sent }]);
   await ctl.flush();
-  expect(put.mock.calls).toEqual([[ctl.boardId, id, sent]]);
+  expect(put.mock.calls).toEqual([[ctl.boardId, id, sent, before]]);
   expect(ctl.getSnapshot().board.labels.find(l => l.id === id)).toEqual({ ...before, ...sent });
 });
 
