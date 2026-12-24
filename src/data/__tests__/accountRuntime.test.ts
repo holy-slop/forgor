@@ -742,18 +742,18 @@ it('keeps a tag edit made without a board listing across a restart, counts it as
   expect(await records.scan('tagedit/')).toEqual([]);
 });
 
-it('counts a remembered tag edit once: as waiting always, toward the Discard warning only while no board has its changes', async () => {
+it('counts a remembered tag edit once: only while no board has its changes (a planned one counts as its boards’ ops)', async () => {
   const local = new MemoryKeyValueStore();
   const storage = { local, meta: new LocalMeta(local), records: new MemorySyncStore() };
   const runtime = new AccountRuntime(account, storage, jest.fn(), jest.fn(async () => new Response('[]')));
   await runtime.hydrate();
-  // Planned onto a board (its queued ops count there).
+  // Planned onto a board: its queued ops count there, so the record adds nothing.
   await runtime.store.tagEdits.add({ from: 'work', to: 'Job' }, { planned: true });
-  expect(runtime.store.getSnapshot().waitingCount).toBe(1);
+  expect(runtime.store.getSnapshot().waitingCount).toBe(0);
   expect(runtime.pendingCount()).toBe(0);
   // Planned onto no board: only the record holds it.
   await runtime.store.tagEdits.add({ from: 'home', to: null }, { planned: false });
-  expect(runtime.store.getSnapshot().waitingCount).toBe(2);
+  expect(runtime.store.getSnapshot().waitingCount).toBe(1);
   expect(runtime.pendingCount()).toBe(1);
   expect(expiryMessage(runtime.pendingCount())).toBe('1 change will sync after you sign in to this account.');
   runtime.dispose();

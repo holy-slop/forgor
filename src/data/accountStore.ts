@@ -669,9 +669,9 @@ export class AccountStore {
       listErrors: view.listErrors,
       pending,
       keptLists: view.keptLists,
-      // As `pendingCount`, without the kept titles (they never sync), and with every remembered tag
-      // edit (a planned one also waits to be planned again over the next listing, D4).
-      waitingCount: pending - view.kept + this.unsent.outside(this.tagEdits?.count ?? 0),
+      // As `pendingCount`, without the kept titles (they never sync). A planned tag edit counts as
+      // its boards' queued ops, so only the unplanned ones add to it.
+      waitingCount: pending - view.kept + this.unsent.outside(this.tagEdits?.unplanned ?? 0),
       storageError: this.collections?.getSnapshot().error ?? this.unsent.otherStorageError(),
     };
   }
