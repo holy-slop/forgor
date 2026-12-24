@@ -877,6 +877,24 @@ describe('Queued moves: refusals and failures that last', () => {
     expect(await queued(s.records)).toEqual([]);
   });
 
+  it('a move waiting on server trouble stalls the account (the sync backoff retries) until it is held', async () => {
+    const s = await queuedTrip();
+    expect(s.store.stalled()).toBe(false); // offline: the scheduler waits for the network instead
+    s.online();
+    s.todos.failWhen = (call) => call === 'MOVE trip.ics' && BUSY();
+    for (let attempt = 1; attempt < 5; attempt++) {
+      await s.store.runQueued();
+      expect(s.store.stalled()).toBe(true);
+    }
+    await s.store.runQueued();
+    expect(ids(s)).toEqual([trip('readOnly')]);
+    expect(s.store.stalled()).toBe(false); // held: it waits for the user
+    s.todos.failWhen = undefined;
+    await s.conflicts.resolve(trip('readOnly'), { kind: 'option', option: 'retry' });
+    await s.store.runQueued();
+    expect(s.store.stalled()).toBe(false);
+  });
+
   it('a local failure counts too; Cancel Move ends the move and the subtree stays in its list', async () => {
     const s = await queuedTrip();
     s.online();

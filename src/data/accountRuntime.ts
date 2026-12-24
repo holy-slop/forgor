@@ -156,7 +156,7 @@ export class AccountRuntime {
       boardControllers: () => [...this.controllers.values()],
       replayTagEdits: (listing) => this.replayPendingTagEdits(listing),
       refreshDue: () => this.store.refreshDueItems(),
-      stalled: () => this.store.stalled() || [...this.controllers.values()].some((board) => board.stalled()),
+      stalled: () => this.stalled(),
       deckPending: () => this.boards.getSnapshot().pending > 0 || this.store.tagEdits.count > 0 ||
         [...this.controllers.values()].some((board) => board.getSnapshot().pending > 0),
     }, storage.connectivity ?? new ManualConnectivity(), {
@@ -165,6 +165,14 @@ export class AccountRuntime {
       log: storage.log,
     });
     this.undo.push(this.store.followSync(this.sync));
+  }
+
+  /**
+   * Work waits after a failure another try may get past (the sync scheduler's backoff retries it):
+   * the account store's (lists, list changes, queued moves), a board create's or a board's queue.
+   */
+  stalled(): boolean {
+    return this.store.stalled() || this.boards.stalled() || [...this.controllers.values()].some((board) => board.stalled());
   }
 
   /**

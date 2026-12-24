@@ -227,6 +227,11 @@ export class TransferRunner {
     return this.queue.runAll();
   }
 
+  /** See `TransferQueue.stalled`. */
+  stalled(): boolean {
+    return this.queue.stalled();
+  }
+
   /**
    * A list is gone for good: queued moves from or to it are dropped (their subtrees unlocked), and
    * so are its other records. Runs after the moves already asked for.

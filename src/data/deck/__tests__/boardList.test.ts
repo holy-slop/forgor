@@ -617,6 +617,23 @@ describe('the board list\'s own troubles', () => {
     expect(runtime.boards.getSnapshot().boards).toEqual([]);
   });
 
+  test('a create waiting on server trouble stalls the account (the sync backoff retries) until it is sent', async () => {
+    const { runtime, net } = world();
+    await runtime.hydrate();
+    expect(runtime.boards.stalled()).toBe(false);
+    await runtime.boards.refresh(); // a listing: the create is stamped over it
+    net.faults.push({ method: 'POST', path: /^\/boards$/, fail: 503 });
+    const temp = runtime.boards.create({ title: 'Trip', color: '34C759' });
+    await runtime.boards.flush();
+    expect(runtime.boards.current(temp)).toBe(temp);
+    expect(runtime.boards.stalled()).toBe(true);
+    expect(runtime.stalled()).toBe(true);
+    await runtime.boards.flush();
+    expect(runtime.boards.current(temp)).toBeGreaterThan(0);
+    expect(runtime.boards.stalled()).toBe(false);
+    expect(runtime.stalled()).toBe(false);
+  });
+
   test('a create is stamped only over a live listing: a board with its title and colour made elsewhere is not adopted', async () => {
     const server = new MemoryDeckServer({ user: { uid: 'user', displayName: 'User' } });
     const other = server.addBoard({ title: 'Trip', color: '34C759' });

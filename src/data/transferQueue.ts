@@ -68,6 +68,8 @@ export class TransferQueue {
   private stopped = false;
   /** The stored queue was read: until then every list delete waits (`isSource`). */
   private loaded = false;
+  /** The last run stopped on a failure another try may get past (`stalled`). */
+  private retryWanted = false;
 
   constructor(private readonly options: TransferQueueOptions) {}
 
@@ -116,6 +118,15 @@ export class TransferQueue {
   }
 
   /**
+   * A queued move waits after a failure another try may get past (offline, server trouble): the
+   * sync scheduler's backoff retries. Held moves (they wait for the user) and a paused sign-in are
+   * not stalled; after `MAX_ATTEMPTS` counted runs the move is held.
+   */
+  stalled(): boolean {
+    return this.retryWanted && [...this.queue.values()].some((r) => !r.held);
+  }
+
+  /**
    * Runs the queued moves in the order they were made. Moves held on a conflict wait for it; a
    * move that stops offline or on server trouble stays queued, and so does the rest of the queue.
    * Never rejects.
@@ -124,6 +135,7 @@ export class TransferQueue {
     return this.options.runner
       .serial(async () => {
         if (this.options.connectivity?.online === false) return;
+        this.retryWanted = false;
         const order = [...this.queue.values()].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
         for (const record of order) {
           if (this.queue.get(keyOf(record)) !== record || record.held) continue;
@@ -267,7 +279,9 @@ export class TransferQueue {
     const reason = this.host.noteError(error);
     const tasks = record.tasks ?? record.uids.flatMap((u) => (before[u] ? [before[u]] : []));
     this.options.log(`move: ${moved.length} of ${record.uids.length} moved, queued (${errorCategory(error)})`);
-    await this.tryLater({ ...record, state: 'queued', seq: record.seq ?? ++this.seq, tasks }, reason, counts(error));
+    const category = errorCategory(error);
+    await this.tryLater({ ...record, state: 'queued', seq: record.seq ?? ++this.seq, tasks }, reason, counts(error),
+      category !== 'auth' && category !== 'cancelled');
     return { moved, remaining: [], placement: 'queued' };
   }
 
@@ -275,7 +289,7 @@ export class TransferQueue {
    * The queued move waits for the next run, and so does the rest of the queue. `counted`: the run
    * is an attempt, with `reason` as the move's notice; the last one holds the move instead.
    */
-  private async tryLater(record: TransferRecord, reason: string, counted: boolean): Promise<void> {
+  private async tryLater(record: TransferRecord, reason: string, counted: boolean, retry = counted): Promise<void> {
     this.stopped = true;
     const attempts = (record.attempts ?? 0) + (counted ? 1 : 0);
     const next: TransferRecord = { ...record, ...(attempts ? { attempts } : {}) };
@@ -283,6 +297,7 @@ export class TransferQueue {
       await this.refused(next, `Could not move “${this.titleOf(record)}”. ${reason}`, { retry: true });
       return;
     }
+    this.retryWanted ||= retry;
     await this.keep(next);
     if (counted) this.host.setNotice(`“${this.titleOf(record)}” is not moved yet. ${reason} It will be tried again.`);
   }

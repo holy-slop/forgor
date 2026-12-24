@@ -498,6 +498,14 @@ export class CollectionController {
 
   // -- sending ----------------------------------------------------------------------------------
 
+  /**
+   * The lists' changes wait after a failure another try may get past (offline, server trouble): the
+   * sync scheduler's backoff retries. Refused changes and a paused sign-in are not stalled.
+   */
+  stalled(): boolean {
+    return this.sender.retryWanted && !this.running && this.snapshot.pending > 0;
+  }
+
   /** Sends creates, field patches, then deletes. Never rejects; calls during a run get one follow-up run. */
   flush(): Promise<void> {
     if (!this.running) {

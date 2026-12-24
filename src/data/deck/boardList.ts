@@ -187,6 +187,8 @@ export class BoardListController {
   private working: Promise<void> | null = null;
   /** The worker stopped with work left (offline, store trouble): only a new start resumes it. */
   private stopped = false;
+  /** The worker's last run stopped on a failure another try may get past (`stalled`). */
+  private retryWanted = false;
   private disposed = false;
   private nextTemp = -Date.now();
   private seq = 0;
@@ -507,9 +509,19 @@ export class BoardListController {
     while (this.working) await this.working;
   }
 
+  /**
+   * A create waits after a failure another try may get past (offline, server trouble, a listing
+   * that failed): the sync scheduler's backoff retries. Held or refused creates (they wait for the
+   * user) and a paused sign-in are not stalled; a create is refused after 5 such tries (opQueue.ts).
+   */
+  stalled(): boolean {
+    return this.retryWanted && !this.working && !this.disposed && this.next() !== undefined;
+  }
+
   private kick() {
     if (this.working || this.disposed) return;
     this.stopped = false;
+    this.retryWanted = false;
     this.working = Promise.resolve().then(() => this.work()).finally(() => {
       this.working = null;
       if (!this.stopped && (this.nextMove() || this.nextDrop() !== undefined || this.next())) this.kick();
@@ -573,7 +585,9 @@ export class BoardListController {
           try {
             await this.list();
           } catch (err) {
-            this.log(`create waits for a listing: ${errorCategory(err)}`);
+            const category = errorCategory(err);
+            this.log(`create waits for a listing: ${category}`);
+            this.retryWanted = category !== 'auth' && category !== 'cancelled';
             return this.stop();
           }
           continue;
@@ -619,6 +633,7 @@ export class BoardListController {
     if (failure.kind === 'wait') {
       this.log(`create waits: ${failure.category}`);
       if (failure.attempts !== op.attempts) this.replace({ ...op, attempts: failure.attempts });
+      this.retryWanted = failure.category !== 'auth' && failure.category !== 'cancelled';
       return false;
     }
     const reason = failure.kind === 'refuse' ? failure.reason : 'It was refused.';

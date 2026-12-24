@@ -80,7 +80,7 @@ export class DemoRuntime {
       boardControllers: boards,
       replayTagEdits: (listing) => this.controllerFor ? this.store.tagEdits.replay(listing, this.controllerFor) : Promise.resolve(),
       refreshDue: () => this.store.refreshDueItems(),
-      stalled: () => this.store.stalled() || boards().some((board) => board.stalled()),
+      stalled: () => this.store.stalled() || this.boards.stalled() || boards().some((board) => board.stalled()),
       deckPending: () => this.boards.getSnapshot().pending > 0 || this.store.tagEdits.count > 0 ||
         boards().some((board) => board.getSnapshot().pending > 0),
     }, this.connectivity);

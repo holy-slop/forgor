@@ -458,9 +458,14 @@ export class AccountStore {
     for (const { controller } of this.entries.values()) controller.resumeWrites();
   }
 
-  /** A list's writes wait after a failure another try may get past (`TaskListController.stalled`): the sync backoff retries. */
+  /**
+   * Work waits after a failure another try may get past: a list's writes (`TaskListController.stalled`),
+   * the lists' own changes (`CollectionController.stalled`) or a queued move (`TransferQueue.stalled`).
+   * The sync backoff retries.
+   */
   stalled(): boolean {
-    return [...this.entries.values()].some((e) => e.controller.stalled());
+    return [...this.entries.values()].some((e) => e.controller.stalled()) || this.collections.stalled() ||
+      this.transfers.stalled();
   }
 
   /**

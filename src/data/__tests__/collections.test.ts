@@ -410,6 +410,28 @@ describe('create', () => {
     expect(controller.exists(url)).toBe(true);
   });
 
+  it('a failure another try may get past stalls the work (the sync backoff retries); a refusal or success does not', async () => {
+    const { api, controller } = await ready();
+    expect(controller.stalled()).toBe(false);
+    api.refuse = { method: 'MKCALENDAR', status: 503 };
+    const url = controller.create({ displayName: 'Later', color: '#34C759' });
+    await controller.flush();
+    expect(controller.stalled()).toBe(true);
+    await controller.flush();
+    expect(controller.exists(url)).toBe(true);
+    expect(controller.stalled()).toBe(false);
+    // A refused patch waits for the user, not for another try.
+    api.refuse = { method: 'PROPPATCH', status: 403 };
+    controller.update(WORK, { displayName: 'Job' });
+    await controller.flush();
+    expect(controller.stalled()).toBe(false);
+    // Offline: the same as any transient failure.
+    api.offline = true;
+    controller.update(SHOP, { displayName: 'Store' });
+    await controller.flush();
+    expect(controller.stalled()).toBe(true);
+  });
+
   it('#31: created here and in the cloud with the same name: both kept', async () => {
     const { api, controller, discover } = await ready();
     const mine = controller.create({ displayName: 'Groceries', color: '#34C759' });

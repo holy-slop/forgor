@@ -51,6 +51,8 @@ export interface CollectionSenderHost {
 export class CollectionSender {
   /** Creates whose tasks are moving to the URL they got (`onRemap` running). */
   private readonly adopting = new Set<CollectionRecord>();
+  /** The last run stopped on a failure another try may get past (`CollectionController.stalled`). */
+  retryWanted = false;
 
   constructor(
     private readonly state: CollectionSendState,
@@ -65,6 +67,7 @@ export class CollectionSender {
 
   /** One run over every list's queued change. */
   async run(): Promise<void> {
+    this.retryWanted = false;
     await this.storage.hydrate();
     if (this.storage.persistOff) return;
     const { records } = this.state;
@@ -88,7 +91,11 @@ export class CollectionSender {
   /** A failed request: false stops the run (offline, sign-in, server trouble). */
   private failed(url: string, err: unknown): boolean {
     this.reported(err);
-    if (stopsRun(err)) return false;
+    if (stopsRun(err)) {
+      const category = errorCategory(err);
+      this.retryWanted = category !== 'auth' && category !== 'cancelled';
+      return false;
+    }
     this.state.failures.set(url, toAppError(err));
     return true;
   }
