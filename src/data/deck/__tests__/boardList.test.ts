@@ -291,6 +291,25 @@ describe('the board cache (decision 11)', () => {
     }
   });
 
+  test('pruning a board no longer listed keeps the comment records with an unsent draft', async () => {
+    const { server, b } = seeded();
+    const { runtime, records, cloud } = world(new MemorySyncStore(), server);
+    await runtime.hydrate();
+    await runtime.boards.refresh({ full: true });
+    await records.batch([
+      { key: commentsKey(b, 1), value: { comments: [], draft: { text: 'Call the plumber', revision: 3 } } },
+      { key: commentsKey(b, 2), value: { comments: [], draft: { text: '  ', revision: 1 } } },
+      { key: commentsKey(b, 3), value: { comments: [] } },
+    ]);
+    await cloud.deleteBoard(b);
+
+    await runtime.boards.refresh({ full: true });
+    expect(await records.get(boardKey(b))).toBeUndefined();
+    expect(await records.get(commentsKey(b, 1))).toEqual({ comments: [], draft: { text: 'Call the plumber', revision: 3 } });
+    expect(await records.get(commentsKey(b, 2))).toBeUndefined();
+    expect(await records.get(commentsKey(b, 3))).toBeUndefined();
+  });
+
   test('a tag view works offline on a board never opened: the boards and its cards come from the cache', async () => {
     const { server, a } = seeded();
     const records = new MemorySyncStore();

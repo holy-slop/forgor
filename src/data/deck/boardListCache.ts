@@ -1,11 +1,18 @@
 import { errorCategory, errorText } from '../errorText';
 import { runInSession } from '../session';
+import { isObject, isString } from '../sync/guards';
 import { boardKey, opPrefix } from './boardRecords';
 import { BOARDS, type BoardListCore } from './boardListCore';
 import { liveListing, type BoardListing } from './tagEdits';
 import type { DeckBoard } from './types';
 
 /** The board list's listing, the boards' offline cache and its pruning (boardList.ts). */
+/** A card's comment record whose composer still holds text (`StoredComments.draft`). */
+function hasDraft(key: string, value: unknown): boolean {
+  if (!key.startsWith('comments/') || !isObject(value) || !isObject(value.draft)) return false;
+  return isString(value.draft.text) && value.draft.text.trim() !== '';
+}
+
 export class BoardListCache {
   constructor(private readonly core: BoardListCore) {}
 
@@ -62,7 +69,8 @@ export class BoardListCache {
   /**
    * After a full listing: the cached cards (`board/<id>`) and comments (`comments/<id>/…`) of boards
    * no longer listed (deleted, archived or unshared in the cloud) go, unless the board still has
-   * queued changes, a create or move here, conflicts, or a live controller. Unreadable rows stay.
+   * queued changes, a create or move here, conflicts, or a live controller. Unreadable rows stay,
+   * and so do the comment records holding an unsent draft (its text isn't lost unasked).
    */
   async prune(listed: readonly DeckBoard[]): Promise<void> {
     const records = this.core.options.records;
@@ -82,9 +90,9 @@ export class BoardListCache {
       const rows = [...(await records.scan('board/', { onCorrupt: () => undefined })),
         ...(await records.scan('comments/', { onCorrupt: () => undefined }))];
       const byBoard = new Map<number, string[]>();
-      for (const { key } of rows) {
+      for (const { key, value } of rows) {
         const id = Number(key.split('/')[1]);
-        if (!Number.isSafeInteger(id) || shown.has(id)) continue;
+        if (!Number.isSafeInteger(id) || shown.has(id) || hasDraft(key, value)) continue;
         byBoard.set(id, [...(byBoard.get(id) ?? []), key]);
       }
       const deletes: string[] = [];
