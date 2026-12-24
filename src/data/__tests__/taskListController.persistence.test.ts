@@ -391,19 +391,16 @@ describe('TaskListController persistence: robustness (review round 1)', () => {
     expect(todos.calls).toEqual(['PUT m.ics']);
   });
 
-  it('a failed persist is retried with backoff; the PUT waits for it and the error is shown meanwhile', async () => {
+  it('a failed persist is retried with backoff; the PUT waits for it (flush settles) and the error is shown meanwhile', async () => {
     const { todos, records } = stores(t('m'));
     const clock = manualTimers();
     const c = controller(todos, records, false, clock.timers);
     await c.refresh();
     await c.persisted();
-    const batch = jest.spyOn(records, 'batch');
-    // The edit's batch and the worker's next one fail at once; the first retry fails too.
-    for (let i = 0; i < 3; i++) batch.mockRejectedValueOnce(new Error('disk'));
+    const batch = jest.spyOn(records, 'batch').mockRejectedValue(new Error('disk'));
     todos.calls.length = 0;
     c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
-    const done = c.flush();
-    await settle(50);
+    await c.flush();
     expect(todos.calls).toEqual([]);
     expect(c.getSnapshot().error).toBe("Changes couldn't be saved on this device.");
     expect(clock.due()).toEqual([1000]);
@@ -411,11 +408,74 @@ describe('TaskListController persistence: robustness (review round 1)', () => {
     await settle(50);
     expect(todos.calls).toEqual([]);
     expect(clock.due()).toEqual([2000]);
+    batch.mockRestore();
     clock.fire();
-    await done;
+    await settle(50);
+    await c.flush();
     expect(todos.calls).toEqual(['PUT m.ics']);
     expect(c.getSnapshot().error).toBeUndefined();
     await c.persisted();
+    expect((await records.get<TaskRecord>(taskKey(LIST_URL, 'm')))?.dirty).toBe(false);
+  });
+
+  it('while the device store keeps failing, flush settles, nothing is sent and the error is shown', async () => {
+    const { todos, records } = stores(t('m'), t('n'));
+    const clock = manualTimers();
+    const c = controller(todos, records, false, clock.timers);
+    await c.refresh();
+    await c.persisted();
+    jest.spyOn(records, 'batch').mockRejectedValue(new Error('disk'));
+    todos.calls.length = 0;
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    c.dispatch({ type: 'delete', uid: 'n' });
+    await c.flush();
+    expect(todos.calls).toEqual([]);
+    expect(c.getSnapshot().error).toBe("Changes couldn't be saved on this device.");
+    expect(c.getSnapshot().pending).toBe(2);
+    expect(c.isDirty('m') && c.isDirty('n')).toBe(true);
+    // Retry/Refresh settles too: the read works, incomplete because of the waiting edits.
+    await expect(c.sync()).resolves.toBe(false);
+    expect(todos.calls.filter((call) => !call.startsWith('REPORT'))).toEqual([]);
+  });
+
+  it('a move can reserve the list while the device store fails', async () => {
+    const { todos, records } = stores(t('m'));
+    const clock = manualTimers();
+    const c = controller(todos, records, false, clock.timers);
+    await c.refresh();
+    await c.persisted();
+    jest.spyOn(records, 'batch').mockRejectedValue(new Error('disk'));
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    const lease = await c.reserve();
+    expect(c.getSnapshot().reserved).toBe(true);
+    await lease.refresh();
+    lease.end();
+    expect(c.getSnapshot().reserved).toBe(false);
+    expect(todos.calls.filter((call) => call.startsWith('PUT'))).toEqual([]);
+  });
+
+  it('when the device store recovers, the retry sends the waiting writes by itself', async () => {
+    const { todos, records } = stores(t('m'), t('n'));
+    const clock = manualTimers();
+    const c = controller(todos, records, false, clock.timers);
+    await c.refresh();
+    await c.persisted();
+    const batch = jest.spyOn(records, 'batch').mockRejectedValue(new Error('disk'));
+    todos.calls.length = 0;
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    c.dispatch({ type: 'delete', uid: 'n' });
+    await c.flush();
+    expect(todos.calls).toEqual([]);
+    batch.mockRestore();
+    clock.fire();
+    await settle(100);
+    await c.flush();
+    expect(todos.calls.sort()).toEqual(['DELETE n.ics', 'PUT m.ics']);
+    expect(serverTitle(todos, 'm')).toBe('Milk');
+    expect(c.getSnapshot().error).toBeUndefined();
+    expect(c.getSnapshot().pending).toBe(0);
+    await c.persisted();
+    expect(await records.get(taskKey(LIST_URL, 'n'))).toBeUndefined();
     expect((await records.get<TaskRecord>(taskKey(LIST_URL, 'm')))?.dirty).toBe(false);
   });
 
@@ -436,7 +496,7 @@ describe('TaskListController persistence: robustness (review round 1)', () => {
     expect(batch).not.toHaveBeenCalled();
   });
 
-  it('a corrupt kept-title counter blocks the list, is not overwritten, and ids are not reused', async () => {
+  it('a corrupt kept-title counter does not block sending, is not overwritten, and ids are not reused', async () => {
     const { todos, records } = stores(t('m'));
     const first = controller(todos, records, true);
     await first.refresh();
@@ -450,13 +510,22 @@ describe('TaskListController persistence: robustness (review round 1)', () => {
 
     const second = controller(todos, records, true);
     await second.hydrate();
-    expect(second.getSnapshot().error).toBe(UNREADABLE);
+    expect(second.getSnapshot().error).toBeUndefined();
+    expect(second.getSnapshot().pending).toBe(0);
     second.watchInput(() => ({ m: 'Typed again' }));
     second.stageInput();
     await second.persisted();
     const [next] = second.getSnapshot().kept;
     expect(next.id).toBeGreaterThan(kept.id);
     expect(await records.get(keptKey(LIST_URL, next.id))).toEqual(next);
+    expect(rows(records).get(keptSeqKey(LIST_URL))).toBe('{nope');
+
+    // Sending is not blocked: a writable controller on the same records sends an edit.
+    const third = controller(todos, records);
+    await third.refresh();
+    third.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    await third.flush();
+    expect(serverTitle(todos, 'm')).toBe('Milk');
     expect(rows(records).get(keptSeqKey(LIST_URL))).toBe('{nope');
   });
 

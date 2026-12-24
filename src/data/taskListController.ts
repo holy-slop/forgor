@@ -156,6 +156,14 @@ export interface ControllerOptions {
 const READ_ONLY_NOTICE = 'This list is read-only.';
 const UNREADABLE_RECORDS = "Saved changes for this list couldn't be read.";
 const PERSIST_FAILED = "Changes couldn't be saved on this device.";
+
+/** A write waits because its records couldn't be stored; it is sent once the device store recovers. */
+class NotStoredError extends Error {
+  constructor() {
+    super('Records not stored');
+    this.name = 'NotStoredError';
+  }
+}
 const MOVING_NOTICE = 'Tasks are being moved. Try again when the move has finished.';
 
 /** Offline, sign-in, server errors and throttling are retried later; other 4xx (but 412) are refusals. */
@@ -311,9 +319,12 @@ export class TaskListController {
         onFailure: (err) => {
           if (err !== undefined) this.log(`persist failed: ${errorCategory(err)}`);
           const message = err === undefined ? undefined : PERSIST_FAILED;
-          if (message === this.persistError) return;
-          this.persistError = message;
-          this.set(this.errorState());
+          if (message !== this.persistError) {
+            this.persistError = message;
+            this.set(this.errorState());
+          }
+          // Recovered: the writes that waited for their records go out now.
+          if (err === undefined) this.resumeWrites();
         },
       });
     }
@@ -692,6 +703,17 @@ export class TaskListController {
     return this.queue?.persisted() ?? Promise.resolve();
   }
 
+  /**
+   * Waits until every recorded change is stored, one write attempt at a time. Throws
+   * `NotStoredError` when an attempt fails: the worker stops (the write stays dirty) instead of
+   * waiting for the retry, and the queue's recovery resumes it. Callers decide synchronously after it.
+   */
+  private async stored(): Promise<void> {
+    const queue = this.queue;
+    if (!queue) return;
+    while (!queue.idle) if (!(await queue.settle())) throw new NotStoredError();
+  }
+
   /** Something couldn't be read: send nothing, and (`stopWrites`) overwrite nothing. */
   private blockUnreadable(stopWrites: boolean) {
     if (stopWrites) this.persistOff = true;
@@ -747,7 +769,9 @@ export class TaskListController {
     for (const uid of [...corruptTasks, ...corrupt]) this.unreadable.add(uid);
     const seqValid = typeof storedSeq === 'number' && Number.isInteger(storedSeq) && storedSeq >= 0;
     this.keptSeqUnreadable = !seqValid;
-    this.unreadableKept = corruptKept.length + kept.corrupt.length + Number(!seqValid);
+    // An unreadable counter is recoverable (ids continue above it, see below): it blocks nothing.
+    this.unreadableKept = corruptKept.length + kept.corrupt.length;
+    if (!seqValid) this.log('hydrate: kept-title counter unreadable');
 
     const map: Record<string, Task> = { ...this.snapshot.ui.tasks };
     let restored = 0;
@@ -1110,6 +1134,12 @@ export class TaskListController {
         this.set(this.errorState());
       } catch (err) {
         if (this.discardedWrite) continue;
+        if (err instanceof NotStoredError) {
+          // Nothing was sent. The edit waits; `persistError` says why, and recovery resumes it.
+          this.dirty.add(uid);
+          if (retrying) this.retryable.add(uid);
+          return;
+        }
         this.dirty.add(uid); // retry with the next flush (refresh, next edit)
         this.log(`write failed: ${errorCategory(err)}`);
         this.options.onError?.(err);
@@ -1178,7 +1208,7 @@ export class TaskListController {
     }
     if (this.queue && !this.queue.idle) {
       // Write ordering: what is sent below (decided synchronously after this) is stored first.
-      while (!this.queue.idle) await this.queue.persisted();
+      await this.stored();
       if (this.discardedWrite) return;
       if (this.readOnly) {
         this.dirty.add(uid);
@@ -1228,7 +1258,13 @@ export class TaskListController {
       // The payload is stored as uncertain before it is sent (a crash before the answer).
       this.inFlight.set(uid, parseTodo(ics)!.task);
       this.changed(uid);
-      while (!this.queue.idle) await this.queue.persisted();
+      try {
+        await this.stored();
+      } catch (err) {
+        this.inFlight.delete(uid);
+        this.changed(uid);
+        throw err;
+      }
       if (this.discardedWrite || this.readOnly) {
         this.inFlight.delete(uid);
         this.changed(uid);

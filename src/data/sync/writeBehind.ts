@@ -44,6 +44,8 @@ export class WriteBehind {
   private busy = 0;
   private tail: Promise<void> = Promise.resolve();
   private waiters: (() => void)[] = [];
+  /** `settle()` callers, told the outcome of the next write. */
+  private attempts: ((stored: boolean) => void)[] = [];
   private delay: number;
   private cancelRetry: (() => void) | null = null;
   private failed = false;
@@ -83,6 +85,18 @@ export class WriteBehind {
     return new Promise((resolve) => this.waiters.push(resolve));
   }
 
+  /**
+   * Waits for at most one write attempt, never for a retry: true when it stored its batch (or
+   * nothing was pending; check `idle` for later marks), false when it failed (or failed tokens wait
+   * for the retry timer). Lets an owner hold a
+   * request until its state is stored without hanging while the store keeps failing.
+   */
+  settle(): Promise<boolean> {
+    if (this.idle) return Promise.resolve(true);
+    if (this.busy === 0) return Promise.resolve(false); // failed tokens wait for the retry
+    return new Promise((resolve) => this.attempts.push(resolve));
+  }
+
   /** Stops a pending retry (the owner is gone). Marked tokens stay unwritten. */
   dispose(): void {
     this.cancelRetry?.();
@@ -100,10 +114,12 @@ export class WriteBehind {
     this.scheduled = false;
     const tokens = [...this.marked];
     this.marked.clear();
+    let stored = false;
     try {
       const batch = this.options.build(tokens);
       if (batch.puts.length || batch.deletes.length) await this.store.batch(batch.puts, batch.deletes);
       batch.written?.();
+      stored = true;
       this.delay = this.minDelay;
       this.dispose();
       if (this.failed) {
@@ -117,6 +133,7 @@ export class WriteBehind {
       this.options.onFailure?.(error);
     } finally {
       this.busy--;
+      for (const resolve of this.attempts.splice(0)) resolve(stored);
       if (this.idle) for (const resolve of this.waiters.splice(0)) resolve();
     }
   }

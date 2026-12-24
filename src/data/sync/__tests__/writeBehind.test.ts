@@ -143,4 +143,19 @@ describe('WriteBehind', () => {
     expect(built.at(-1)?.sort()).toEqual(['a', 'b']);
     expect(await store.get('b')).toBe('2');
   });
+
+  it('settle() waits for one attempt only: true when stored, false while failing (never hangs)', async () => {
+    const { store, state, clock, queue } = setup();
+    expect(await queue.settle()).toBe(true); // idle
+    const batch = jest.spyOn(store, 'batch').mockRejectedValue(new Error('disk'));
+    state.set('a', '1');
+    queue.mark('a');
+    expect(await queue.settle()).toBe(false);
+    expect(queue.idle).toBe(false);
+    expect(await queue.settle()).toBe(false); // waiting for the retry timer: answers at once
+    batch.mockRestore();
+    clock.fire();
+    expect(await queue.settle()).toBe(true);
+    expect(queue.idle).toBe(true);
+  });
 });
