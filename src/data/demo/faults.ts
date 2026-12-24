@@ -63,7 +63,12 @@ export function overlappingEdit(base: string, mine: string, unit: TextUnit): str
   const to = b.length - suffix;
   const asks = (cloud: string) => cloud !== base && cloud !== mine && mergeText(base, mine, cloud, unit).merged === undefined;
   // The same change in the same place, its text changed: an edit or insertion meets one of its own.
-  const put = m.slice(from, m.length - suffix).map((t) => (solid(t) ? cloudToken(t, unit) : t));
+  const mineChanged = m.slice(from, m.length - suffix);
+  // Only whitespace changed: the cloud changes that whitespace too, with a word (or line) in it. A
+  // word sits between mine's whitespace, which differs from the base's, so it replaces the same spot.
+  const spaced = !mineChanged.some(solid);
+  const put = mineChanged.map((t) =>
+    solid(t) ? cloudToken(t, unit) : !spaced ? t : unit === 'words' ? `${t}(cloud)${t}` : `(cloud)${/\r?\n$/.exec(t)?.[0] ?? ''}`);
   const same = [...b.slice(0, from), ...put, ...b.slice(to)].join('');
   if (asks(same)) return same;
   // A removal: the removed words or lines are changed instead.

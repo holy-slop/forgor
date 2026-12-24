@@ -64,6 +64,7 @@ describe('overlappingEdit', () => {
     ['Plan trip', 'Plan summer trip', 'words'],
     ['Plan trip', 'Plan trip today', 'words'],
     ['Plan trip', 'Book', 'words'],
+    ['Plan trip', 'Plan  trip', 'words'],
     ['Milk\nEggs\nBread', 'Milk\nTwo eggs\nBread', 'lines'],
     ['Milk\nEggs\nBread', 'Milk\nEggs\nBread\nButter', 'lines'],
   ] as const)('changes what %j → %j changed, so the merge asks', async (base, mine, unit) => {
