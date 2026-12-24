@@ -13,8 +13,8 @@ import type { ServerEntry } from './taskListController';
 
 /**
  * Merging a task list's writes with the server's changes (spec "Tasks: state-based merge"): the
- * pure decisions (`planMerge`, `planResolution`) and the held tasks with their conflict records
- * (`TaskHolds`). `TaskListController` applies the decisions to its state.
+ * pure decisions (`planMerge`, the structural drafts, `planResolution`) and the held tasks with
+ * their conflict records (`TaskHolds`). `TaskListController` applies the decisions to its state.
  */
 
 /** At most this many merges per write (the server keeps changing the task): then the write fails. */
@@ -28,9 +28,14 @@ export const DELETED_EDITED = [
   { id: 'delete', label: 'Delete Anyway' },
   { id: 'keep', label: 'Keep Cloud Version' },
 ];
+export const ORPHAN = [
+  { id: 'restoreParent', label: 'Restore Parent' },
+  { id: 'topLevel', label: 'Make Top-Level' },
+  { id: 'discard', label: 'Discard' },
+];
 
 /** The conflict kinds a task list records. */
-const TASK_KINDS = ['fields', 'editedDeleted', 'deletedEdited'] as const;
+const TASK_KINDS = ['fields', 'editedDeleted', 'deletedEdited', 'orphan'] as const;
 type TaskConflictKind = (typeof TASK_KINDS)[number];
 
 /** What a held task's conflict records besides its id, owner and object key. */
@@ -39,6 +44,33 @@ export interface ConflictDraft {
   title: string;
   fields?: FieldConflict[];
   options?: Conflict['options'];
+  detail?: Conflict['detail'];
+}
+
+// -- structural checks after a refresh (structure.ts finds them) ---------------------------------
+
+/** #17: created or moved here under a parent the cloud deleted. */
+export function orphanDraft(local: Task): ConflictDraft {
+  return { kind: 'orphan', title: local.title, options: ORPHAN };
+}
+
+/** #18: deleted here while the cloud added children; `affected` lists all of the task's children. */
+export function newChildrenDraft(base: Task, children: readonly Task[]): ConflictDraft {
+  return {
+    kind: 'deletedEdited',
+    title: base.title,
+    options: DELETED_EDITED,
+    detail: { affected: children.map((t) => t.title) },
+  };
+}
+
+/** #20: the parent set here closes a cycle with the cloud's parents: a conflict on the parent. */
+export function cycleDraft(base: Task | undefined, local: Task, cloud: Task | undefined): ConflictDraft {
+  const field: FieldConflict = {
+    field: 'parentUid', label: 'Parent', type: 'scalar',
+    base: base?.parentUid, mine: local.parentUid, cloud: cloud?.parentUid,
+  };
+  return { kind: 'fields', title: local.title, fields: [field] };
 }
 
 /** Equal for every field Forgor shows (sort order, stamps and unknown properties don't count). */
@@ -153,30 +185,57 @@ function planDelete({ base, fresh, reason, named, recordable }: MergeInput): Mer
 
 /**
  * A resolution as a local change: `set` the task (an edit), `send` the pending write as it is
- * (restore a deleted task, delete anyway, or fields resolved on a task deleted meanwhile),
- * `remove` the local copy (accept a deletion) or `takeServer` (keep the cloud version).
+ * (restore a deleted task, delete anyway, or fields resolved on a task deleted meanwhile) and
+ * delete the `children` with it, `remove` the local copy (accept a deletion), `takeServer` (keep
+ * the cloud version), `release` (only end the hold), `restoreParent` (create the parent again from
+ * its last server text) or `discard` (drop a local create; its subtasks move to the top level).
  * Undefined: the resolution doesn't fit the conflict or the task's state.
  */
-export type ResolutionPlan = { kind: 'set'; task: Task } | { kind: 'send' } | { kind: 'remove' } | { kind: 'takeServer' };
+export type ResolutionPlan =
+  | { kind: 'set'; task: Task }
+  | { kind: 'send'; children: readonly string[] }
+  | { kind: 'remove' }
+  | { kind: 'takeServer' }
+  | { kind: 'release' }
+  | { kind: 'restoreParent'; parentUid: string }
+  | { kind: 'discard' };
+
+/** The task's state when a resolution arrives. */
+export interface ResolutionContext {
+  local: Task | undefined;
+  onServer: boolean;
+  /** The local tasks whose parent is this task. */
+  children: readonly string[];
+  /** The local copy's parent: here, restorable from its last server text, or neither. */
+  parent: 'present' | 'restorable' | 'missing';
+}
 
 export function planResolution(
   conflict: Conflict,
   resolution: Resolution,
-  local: Task | undefined,
-  onServer: boolean,
+  { local, onServer, children, parent }: ResolutionContext,
 ): ResolutionPlan | undefined {
   if (conflict.kind === 'fields' && resolution.kind === 'fields') {
-    if (!local) return { kind: 'send' };
+    if (!local) return { kind: 'send', children: [] };
     return { kind: 'set', task: applyTaskChoices(local, liveFields(conflict.fields ?? [], local), resolution.choices) };
   }
   const option = resolution.kind === 'option' ? resolution.option : undefined;
   if (conflict.kind === 'editedDeleted') {
-    if (option === 'restore' && local) return { kind: 'send' };
+    if (option === 'restore' && local) return { kind: 'send', children: [] };
     if (option === 'accept') return { kind: 'remove' };
   }
   if (conflict.kind === 'deletedEdited') {
-    if (option === 'delete' && !local) return { kind: 'send' };
+    // Every local child of a task deleted here came from the cloud (#18): it goes with the task.
+    if (option === 'delete' && !local) return { kind: 'send', children };
     if (option === 'keep' && onServer) return { kind: 'takeServer' };
+  }
+  if (conflict.kind === 'orphan' && local) {
+    if (option === 'restoreParent' && local.parentUid) {
+      if (parent === 'present') return { kind: 'release' };
+      if (parent === 'restorable') return { kind: 'restoreParent', parentUid: local.parentUid };
+    }
+    if (option === 'topLevel') return { kind: 'set', task: { ...local, parentUid: undefined } };
+    if (option === 'discard') return onServer ? { kind: 'takeServer' } : { kind: 'discard' };
   }
   return undefined;
 }
@@ -267,6 +326,27 @@ export class TaskHolds {
   release(uid: string) {
     this.edited.delete(uid);
     if (this.held.delete(uid)) this.host.changed(uid);
+  }
+
+  /**
+   * The held task's conflict of `draft.kind` was found again (a structural check after a refresh):
+   * stores what is new, i.e. fields it doesn't list yet and a changed `detail`. A task held on
+   * another kind of conflict is left alone.
+   */
+  update(uid: string, draft: ConflictDraft) {
+    const center = this.host.center;
+    if (!center) return;
+    this.queue(async () => {
+      const id = conflictId(this.owner, uid, draft.kind);
+      const conflict = center.getSnapshot().conflicts.find((c) => c.id === id);
+      if (!conflict || !this.held.has(uid)) return;
+      const known = new Set((conflict.fields ?? []).map((f) => f.field));
+      const added = (draft.fields ?? []).filter((f) => !known.has(f.field));
+      const patch: Partial<Pick<Conflict, 'fields' | 'detail'>> = {};
+      if (added.length) patch.fields = [...(conflict.fields ?? []), ...added];
+      if (draft.detail && JSON.stringify(draft.detail) !== JSON.stringify(conflict.detail)) patch.detail = draft.detail;
+      if (patch.fields || patch.detail) await center.update(id, patch);
+    });
   }
 
   /** The held task was edited locally. */

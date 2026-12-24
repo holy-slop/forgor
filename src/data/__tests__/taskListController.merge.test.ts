@@ -596,3 +596,316 @@ describe('TaskListController: three-way merge on a 412', () => {
     store.dispose();
   });
 });
+
+describe('TaskListController: structural checks after a refresh (C3)', () => {
+  /** Writes fail (not offline: no uncertain candidates), so local changes stay pending. */
+  const stopWrites = (todos: ReturnType<typeof setup>['todos']) => {
+    todos.failWhen = (call) => /^(PUT|DELETE)/.test(call);
+  };
+
+  /** Refreshes with writes working again; the structural check runs with this read. */
+  async function reread(s: ReturnType<typeof setup>) {
+    s.c.dismissError();
+    s.todos.failWhen = undefined;
+    await s.c.refresh();
+    await s.c.persisted();
+  }
+
+  describe('#17: created here under a parent the cloud deleted', () => {
+    async function orphan() {
+      const s = setup(t('p', { title: 'Parent' }));
+      s.todos.tamper(url('p'), (ics) => ics.replace(/^SUMMARY:.*$/m, 'SUMMARY:Parent\r\nX-FOO:1'));
+      await s.c.refresh();
+      stopWrites(s.todos);
+      const { tasks } = s.c.getSnapshot().ui;
+      s.c.dispatch({
+        type: 'setTasks',
+        tasks: { ...tasks, c: t('c', { title: 'Child', parentUid: 'p' }), k: t('k', { title: 'Grandchild', parentUid: 'c' }) },
+      });
+      await s.c.flush();
+      s.todos.objects.delete(url('p'));
+      await reread(s);
+      s.todos.calls.length = 0;
+      return s;
+    }
+    const resolve = (center: ConflictCenter, option: string) =>
+      center.resolve(conflictId(OWNER, 'c', 'orphan'), { kind: 'option', option });
+
+    it('records an orphan conflict and holds the create; its subtask waits', async () => {
+      const { todos, records, center, c } = await orphan();
+      expect(conflictOf(center, 'c', 'orphan')).toMatchObject({
+        owner: OWNER,
+        kind: 'orphan',
+        object: { type: 'task', key: 'c', title: 'Child', where: 'Groceries' },
+        options: [
+          { id: 'restoreParent', label: 'Restore Parent' },
+          { id: 'topLevel', label: 'Make Top-Level' },
+          { id: 'discard', label: 'Discard' },
+        ],
+      });
+      expect(c.isHeld('c')).toBe(true);
+      expect(c.getSnapshot().ui.tasks.p).toBeUndefined();
+      expect(c.getSnapshot().waiting).toBe(2);
+      expect((await records.get<TaskRecord>(taskKey(LIST_URL, 'c')))?.held).toBe('conflict');
+
+      await c.flush();
+      expect(todos.calls).toEqual([]);
+    });
+
+    it('a later refresh does not record it again', async () => {
+      const { center, c } = await orphan();
+      const record = jest.spyOn(center, 'record');
+      const update = jest.spyOn(center, 'update');
+      await c.refresh();
+      await c.persisted();
+      expect(record).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+      expect(c.isHeld('c')).toBe(true);
+    });
+
+    it('Make Top-Level clears the parent and sends the create, then its subtask', async () => {
+      const { todos, center, c } = await orphan();
+      await resolve(center, 'topLevel');
+      await c.flush();
+      expect(todos.calls).toEqual(['PUT-new c', 'PUT-new k']);
+      expect(serverTask(todos, 'c').parentUid).toBeUndefined();
+      expect(serverTask(todos, 'k').parentUid).toBe('c');
+      expect(c.isHeld('c')).toBe(false);
+      expect(c.getSnapshot().pending).toBe(0);
+    });
+
+    it('Restore Parent re-creates the parent from its base text, then the tasks under it', async () => {
+      const { todos, center, records, c } = await orphan();
+      await resolve(center, 'restoreParent');
+      await c.flush();
+      await c.persisted();
+      expect(todos.calls).toEqual(['PUT-new p', 'PUT-new c', 'PUT-new k']);
+      expect(todos.objects.get(url('p'))!.ics).toMatch(/^X-FOO:1\r?$/m);
+      expect(serverTask(todos, 'p').title).toBe('Parent');
+      expect(serverTask(todos, 'c').parentUid).toBe('p');
+      expect(c.getSnapshot().ui.tasks.p.title).toBe('Parent');
+      expect(c.getSnapshot().pending).toBe(0);
+      expect((await records.get<TaskRecord>(taskKey(LIST_URL, 'p')))?.seed).toBeUndefined();
+    });
+
+    it('Discard drops the create; its subtask moves to the top level', async () => {
+      const { todos, center, records, c } = await orphan();
+      await resolve(center, 'discard');
+      await c.flush();
+      await c.persisted();
+      expect(todos.calls).toEqual(['PUT-new k']);
+      expect(c.getSnapshot().ui.tasks.c).toBeUndefined();
+      expect(serverTask(todos, 'k').parentUid).toBeUndefined();
+      expect(c.getSnapshot().pending).toBe(0);
+      // The parent's text is no longer needed.
+      expect(await records.get(taskKey(LIST_URL, 'p'))).toBeUndefined();
+    });
+
+    it('a restart keeps the parent restorable', async () => {
+      const { todos, records } = await orphan();
+      const center = new ConflictCenter(records, () => NOW);
+      await center.hydrate();
+      const second = new TaskListController(todos, LIST_URL, { records, conflicts: center, now: () => NOW });
+      await second.hydrate();
+      expect(second.releaseOrphanHolds()).toBe(0);
+      expect(second.isHeld('c')).toBe(true);
+      await resolve(center, 'restoreParent');
+      await second.flush();
+      expect(todos.calls).toEqual(['PUT-new p', 'PUT-new c', 'PUT-new k']);
+      expect(todos.objects.get(url('p'))!.ics).toMatch(/^X-FOO:1\r?$/m);
+    });
+
+    it('a parent back in the cloud drops its kept text; Restore Parent then only ends the hold', async () => {
+      const { todos, center, records, c } = await orphan();
+      todos.seed('p', createTodoIcs(t('p', { title: 'Parent' }), SEEDED));
+      await c.refresh();
+      await c.persisted();
+      expect((await records.get<TaskRecord>(taskKey(LIST_URL, 'p')))?.seed).toBeUndefined();
+      todos.calls.length = 0;
+      await resolve(center, 'restoreParent');
+      await c.flush();
+      expect(todos.calls).toEqual(['PUT-new c', 'PUT-new k']);
+      expect(serverTask(todos, 'c').parentUid).toBe('p');
+    });
+
+    it('a task moved here under a deleted parent is an orphan too; Discard keeps the cloud version', async () => {
+      const s = setup(t('p', { title: 'Parent' }), t('m', { title: 'Milk' }));
+      await s.c.refresh();
+      stopWrites(s.todos);
+      const { tasks } = s.c.getSnapshot().ui;
+      s.c.dispatch({ type: 'setTasks', tasks: { ...tasks, m: { ...tasks.m, parentUid: 'p' } } });
+      await s.c.flush();
+      s.todos.objects.delete(url('p'));
+      await reread(s);
+      expect(conflictOf(s.center, 'm', 'orphan')).toBeDefined();
+      expect(s.c.isHeld('m')).toBe(true);
+
+      s.todos.calls.length = 0;
+      await s.center.resolve(conflictId(OWNER, 'm', 'orphan'), { kind: 'option', option: 'discard' });
+      await s.c.flush();
+      expect(s.todos.calls).toEqual([]);
+      expect(s.c.getSnapshot().ui.tasks.m.parentUid).toBeUndefined();
+      expect(s.c.getSnapshot().pending).toBe(0);
+    });
+
+    it('an orphan conflict that cannot be stored holds nothing and keeps no parent text', async () => {
+      const { todos, records } = setup(t('p', { title: 'Parent' }));
+      const store = new MemorySyncStore();
+      store.batch = () => Promise.reject(new Error('disk full'));
+      const c = new TaskListController(todos, LIST_URL, { records, conflicts: new ConflictCenter(store, () => NOW), now: () => NOW });
+      await c.refresh();
+      stopWrites(todos);
+      c.dispatch({ type: 'setTasks', tasks: { ...c.getSnapshot().ui.tasks, c: t('c', { title: 'Child', parentUid: 'p' }) } });
+      await c.flush();
+      todos.objects.delete(url('p'));
+      c.dismissError();
+      todos.failWhen = undefined;
+      await c.refresh();
+      await c.persisted();
+      expect(c.isHeld('c')).toBe(false);
+      expect(await records.get(taskKey(LIST_URL, 'p'))).toBeUndefined();
+      expect((await records.get<TaskRecord>(taskKey(LIST_URL, 'c')))?.held).toBeUndefined();
+    });
+  });
+
+  describe('#18: deleted here, the cloud added children', () => {
+    async function deletedWithChild() {
+      const s = setup(t('d', { title: 'Trip' }));
+      await s.c.refresh();
+      stopWrites(s.todos);
+      s.c.dispatch({ type: 'delete', uid: 'd' });
+      await s.c.flush();
+      s.todos.seed('x', createTodoIcs(t('x', { title: 'Book hotel', parentUid: 'd' }), SEEDED));
+      await reread(s);
+      s.todos.calls.length = 0;
+      return s;
+    }
+    const resolve = (center: ConflictCenter, option: string) =>
+      center.resolve(conflictId(OWNER, 'd', 'deletedEdited'), { kind: 'option', option });
+
+    it('records deletedEdited listing the new children and holds the delete', async () => {
+      const { todos, center, c } = await deletedWithChild();
+      expect(conflictOf(center, 'd', 'deletedEdited')).toMatchObject({
+        object: { type: 'task', key: 'd', title: 'Trip', where: 'Groceries' },
+        options: [
+          { id: 'delete', label: 'Delete Anyway' },
+          { id: 'keep', label: 'Keep Cloud Version' },
+        ],
+        detail: { affected: ['Book hotel'] },
+      });
+      expect(c.isHeld('d')).toBe(true);
+      await c.flush();
+      expect(todos.calls).toEqual([]);
+      expect(todos.objects.has(url('d'))).toBe(true);
+    });
+
+    it('Delete Anyway deletes the task and its new children', async () => {
+      const { todos, center, c } = await deletedWithChild();
+      await resolve(center, 'delete');
+      await c.flush();
+      expect(todos.objects.has(url('d'))).toBe(false);
+      expect(todos.objects.has(url('x'))).toBe(false);
+      expect(c.getSnapshot().ui.tasks.x).toBeUndefined();
+      expect(c.getSnapshot().pending).toBe(0);
+    });
+
+    it('Keep Cloud Version shows the task again with its new child', async () => {
+      const { todos, center, c } = await deletedWithChild();
+      await resolve(center, 'keep');
+      await c.flush();
+      expect(todos.calls).toEqual([]);
+      expect(c.getSnapshot().ui.tasks.d.title).toBe('Trip');
+      expect(c.getSnapshot().ui.tasks.x.parentUid).toBe('d');
+      expect(c.getSnapshot().pending).toBe(0);
+    });
+
+    it('another new child later updates the listed children; an unchanged refresh writes nothing', async () => {
+      const { todos, center, c } = await deletedWithChild();
+      const record = jest.spyOn(center, 'record');
+      const update = jest.spyOn(center, 'update');
+      await c.refresh();
+      await c.persisted();
+      expect(record).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+
+      todos.seed('y', createTodoIcs(t('y', { title: 'Pack', parentUid: 'd', sortOrder: 2 }), SEEDED));
+      await c.refresh();
+      await c.persisted();
+      expect(record).not.toHaveBeenCalled();
+      expect(conflictOf(center, 'd', 'deletedEdited')?.detail).toEqual({ affected: ['Book hotel', 'Pack'] });
+    });
+  });
+
+  it('#19: a parent completed here and an open child added in the cloud need nothing', async () => {
+    const s = setup(t('p', { title: 'Parent' }));
+    await s.c.refresh();
+    stopWrites(s.todos);
+    s.c.dispatch({ type: 'setCompleted', uid: 'p', completed: true, nowIso: NOW.toISOString() });
+    await s.c.flush();
+    s.todos.seed('x', createTodoIcs(t('x', { title: 'Kid', parentUid: 'p' }), SEEDED));
+    await reread(s);
+    await s.c.flush();
+    await s.c.persisted();
+    expect(s.center.getSnapshot().conflicts).toEqual([]);
+    expect(serverTask(s.todos, 'p').completed).toBe(true);
+    expect(serverTask(s.todos, 'x').completed).toBe(false);
+    expect(s.c.getSnapshot().ui.tasks.x).toMatchObject({ completed: false, parentUid: 'p' });
+    expect(s.c.getSnapshot().pending).toBe(0);
+  });
+
+  describe('#20: each side made one of A and B the child of the other', () => {
+    async function cycle() {
+      const s = setup(t('a', { title: 'A' }), t('b', { title: 'B', sortOrder: 2 }));
+      await s.c.refresh();
+      stopWrites(s.todos);
+      const { tasks } = s.c.getSnapshot().ui;
+      s.c.dispatch({ type: 'setTasks', tasks: { ...tasks, a: { ...tasks.a, parentUid: 'b' } } });
+      await s.c.flush();
+      s.todos.seed('b', createTodoIcs(t('b', { title: 'B', sortOrder: 2, parentUid: 'a' }), SEEDED));
+      await reread(s);
+      s.todos.calls.length = 0;
+      return s;
+    }
+
+    it("records a fields conflict on the local task's parent and holds it", async () => {
+      const { todos, center, c } = await cycle();
+      const conflict = conflictOf(center, 'a', 'fields');
+      expect(conflict).toMatchObject({ object: { type: 'task', key: 'a', title: 'A', where: 'Groceries' } });
+      expect(conflict!.fields).toEqual([
+        expect.objectContaining({ field: 'parentUid', label: 'Parent', type: 'scalar', mine: 'b' }),
+      ]);
+      expect(conflict!.fields![0].cloud ?? '').toBe('');
+      expect(conflictOf(center, 'b', 'fields')).toBeUndefined();
+      expect(c.isHeld('a')).toBe(true);
+      await c.flush();
+      expect(todos.calls).toEqual([]);
+    });
+
+    it("choosing the cloud's parent ends the cycle", async () => {
+      const { todos, center, c } = await cycle();
+      await center.resolve(conflictId(OWNER, 'a', 'fields'), { kind: 'fields', choices: { parentUid: 'cloud' } });
+      await c.flush();
+      expect(todos.calls).toEqual([]); // a is as the server has it again
+      expect(c.getSnapshot().ui.tasks.a.parentUid).toBeUndefined();
+      expect(c.getSnapshot().ui.tasks.b.parentUid).toBe('a');
+      expect(c.isHeld('a')).toBe(false);
+      expect(c.getSnapshot().pending).toBe(0);
+    });
+
+    it('a task already held on a fields conflict gets the parent field added', async () => {
+      const s = setup(t('a', { title: 'buy milk' }), t('b', { title: 'B', sortOrder: 2 }));
+      await s.c.refresh();
+      retitle(s.todos, 'a', 'buy soy milk');
+      s.c.dispatch({ type: 'rename', uid: 'a', title: 'buy oat milk' });
+      await s.c.flush();
+      await s.c.persisted();
+      expect(s.c.isHeld('a')).toBe(true);
+      const { tasks } = s.c.getSnapshot().ui;
+      s.c.dispatch({ type: 'setTasks', tasks: { ...tasks, a: { ...tasks.a, parentUid: 'b' } } });
+      s.todos.seed('b', createTodoIcs(t('b', { title: 'B', sortOrder: 2, parentUid: 'a' }), SEEDED));
+      await s.c.refresh();
+      await s.c.persisted();
+      expect(conflictOf(s.center, 'a', 'fields')!.fields!.map((f) => f.field)).toEqual(['title', 'parentUid']);
+    });
+  });
+});

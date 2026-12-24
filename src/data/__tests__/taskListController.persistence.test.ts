@@ -603,6 +603,21 @@ describe('task records', () => {
     expect(tasks).toEqual([]);
     expect(corrupt).toEqual(['a', 'b', 'c', 'm', 'd', 'e', 'f', 'g']);
   });
+
+  it('a seed (the text a deleted parent is restored from, C3) is kept alone and round-trips', () => {
+    const seed = createTodoIcs(t('p'), SEEDED);
+    const record = toRecord({ dirty: false, rev: 0, seed });
+    expect(record).toEqual({ dirty: false, rev: 0, seed });
+    const { tasks, corrupt } = fromRecords(LIST_URL, [{ key: taskKey(LIST_URL, 'p'), value: record }]);
+    expect(corrupt).toEqual([]);
+    expect(tasks).toEqual([{ uid: 'p', dirty: false, rev: 0, seed }]);
+
+    const bad = fromRecords(LIST_URL, [
+      { key: taskKey(LIST_URL, 'a'), value: { dirty: false, rev: 0, seed: 'junk' } },
+      { key: taskKey(LIST_URL, 'b'), value: { dirty: false, rev: 0, seed } }, // the seed of another uid
+    ]);
+    expect(bad.corrupt).toEqual(['a', 'b']);
+  });
 });
 
 describe('AccountStore with a SyncStore', () => {

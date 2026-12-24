@@ -8,7 +8,9 @@ import type { KeptTitle } from './taskListController';
  * unsent local delete. `uncertain` holds the payloads of writes whose answer was never seen (a PUT
  * in flight is recorded before it is sent), `acknowledged` a PUT answered without an ETag,
  * `filename` the object name chosen after a create collision. `held` marks a task waiting on a
- * conflict (written by the merge, C2).
+ * conflict (written by the merge, C2). `seed` is the text a create starts from: a parent the cloud
+ * deleted under a local task (#17) keeps its last server text there (alone while it waits for the
+ * conflict's resolution), and Restore Parent creates it from that text (C3).
  */
 export interface TaskRecord {
   base?: { url: string; etag: string; ics: string };
@@ -20,6 +22,7 @@ export interface TaskRecord {
   acknowledged?: { url: string; task: Task };
   filename?: string;
   held?: 'conflict';
+  seed?: string;
 }
 
 /** A task's state in a list controller, the input of `toRecord`. */
@@ -33,6 +36,7 @@ export interface TaskRecordState {
   acknowledged?: { url: string; task: Task };
   filename?: string;
   held?: 'conflict';
+  seed?: string;
   /** Why a dirty task without a local copy is deleted. Default `user`. */
   deletedReason?: 'user' | 'clear';
 }
@@ -57,9 +61,11 @@ export const keptSeqKey = (listUrl: string) => `keptseq/${listPart(listUrl)}`;
 
 /** The record to store for a task, or undefined when there is nothing worth keeping (delete it). */
 export function toRecord(state: TaskRecordState): TaskRecord | undefined {
-  const { base, local, dirty, rev, acknowledged, filename, held } = state;
+  const { base, local, dirty, rev, acknowledged, filename, held, seed } = state;
   const uncertain = state.uncertain?.length ? [...state.uncertain] : undefined;
-  const extra = uncertain !== undefined || acknowledged !== undefined || filename !== undefined || held !== undefined;
+  const extra =
+    uncertain !== undefined || acknowledged !== undefined || filename !== undefined || held !== undefined ||
+    seed !== undefined;
   if (!base && !extra) {
     // A local-only task is worth keeping only once it can be sent: blank rows are never sent, and
     // a task created and deleted before it was sent leaves nothing behind.
@@ -72,6 +78,7 @@ export function toRecord(state: TaskRecordState): TaskRecord | undefined {
   if (acknowledged) record.acknowledged = acknowledged;
   if (filename !== undefined) record.filename = filename;
   if (held) record.held = held;
+  if (seed !== undefined) record.seed = seed;
   return record;
 }
 
@@ -137,6 +144,10 @@ function restore(uid: string, v: unknown): HydratedTask | null {
   if (v.held !== undefined) {
     if (v.held !== 'conflict') return null;
     task.held = v.held;
+  }
+  if (v.seed !== undefined) {
+    if (typeof v.seed !== 'string' || parseIcs(v.seed)?.task.uid !== uid) return null;
+    task.seed = v.seed;
   }
   return task;
 }
