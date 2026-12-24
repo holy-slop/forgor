@@ -59,7 +59,7 @@ Use \`launch_\` as the event prefix.`;
 export function createDemoDeckStore(
   now = new Date(),
   clock: () => Date = () => new Date(),
-  /** The server's request seam; tests plug in a `RequestGate`. */
+  /** The server's request seam; tests plug in a `DeckGate`. */
   beforeRequest?: MemoryDeckOptions['beforeRequest']
 ): MemoryDeckStore {
   const server = new MemoryDeckServer({ user: { uid: 'demo', displayName: 'You' }, now: clock, beforeRequest });

@@ -1,9 +1,9 @@
-import { instrument } from './helpers/caldav';
 import { createTodoIcs, flattenVisible, parseTodo, type Task } from '../../model';
 import { changedNames } from '../../model/__tests__/icsDiff';
 import { HttpError } from '../errors';
 import { MemoryTodoStore } from '../memoryStore';
 import { TaskListController } from '../taskListController';
+import { instrument } from './helpers/caldav';
 
 /**
  * The controller hooks the account store uses: error reporting, permissions, and the transfer
@@ -125,7 +125,7 @@ describe('TaskListController: transfer lease', () => {
 
   it('reserve waits for writes in flight (the worker is drained before the snapshot)', async () => {
     const { store, a } = await setup();
-    store.hold((call) => call.startsWith('PUT '));
+    store.gate.hold((call) => call.startsWith('PUT '));
     a.dispatch({ type: 'rename', uid: 'milk', title: 'Oat milk' });
     let reserved = false;
     const leasing = a.reserve().then((l) => {
@@ -134,7 +134,7 @@ describe('TaskListController: transfer lease', () => {
     });
     await tick();
     expect(reserved).toBe(false);
-    store.release();
+    store.gate.release();
     const lease = await leasing;
     expect(a.isDirty('milk')).toBe(false);
     expect(a.serverEntry('milk')!.ics).toContain('SUMMARY:Oat milk');
@@ -213,7 +213,7 @@ describe('TaskListController: transfer lease', () => {
   });
 
   it('placeAtEnd in a read-only list never writes', async () => {
-    const store = instrument(new MemoryTodoStore(A));
+    const store = new MemoryTodoStore(A);
     store.seed('x', createTodoIcs(task('x', 'X', 1024, { parentUid: 'gone' }), SEEDED));
     const ro = new TaskListController(store, A, { readOnly: true, now: () => NOW });
     await ro.refresh();

@@ -1,10 +1,10 @@
-import { instrument, type CalDavFaults } from './helpers/caldav';
 import { HttpError } from '../errors';
 import { PreconditionFailedError } from '../caldav';
 import { createTodoIcs, flattenVisible, parseTodo, type Task } from '../../model';
 import { changedNames } from '../../model/__tests__/icsDiff';
 import { MemoryTodoStore } from '../memoryStore';
 import { TaskListController } from '../taskListController';
+import { instrument, type CalDavFaults } from './helpers/caldav';
 
 const SEEDED = new Date('2026-12-15T11:00:00Z');
 const NOW = new Date('2026-12-15T12:00:00Z');

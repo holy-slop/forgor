@@ -1,4 +1,3 @@
-import { instrument, type CalDavFaults } from '../../../data/__tests__/helpers/caldav';
 /**
  * FX6: smart results come from the browseable inventory only, smart Refresh flushes (and resends
  * refused writes) before reading, and the Smart notice alert acknowledges the event it showed.
@@ -14,6 +13,7 @@ import { buildHome } from '../../home/home';
 import { sectionsFor } from '../sections';
 import { SmartScreen } from '../SmartScreen';
 import { useSmartRows } from '../useSmartRows';
+import { instrument, type CalDavFaults } from '../../../data/__tests__/helpers/caldav';
 
 jest.mock('@expo/ui/swift-ui', () => {
   const wrapper = ({ children }: React.PropsWithChildren) => children;

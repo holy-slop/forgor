@@ -27,11 +27,8 @@ export class MemoryTodoStore implements TodoStore {
 
   constructor(
     readonly listUrl: string,
-    otherLists: readonly string[] = [],
-    hooks: Pick<MemoryTodoStore, 'beforeRequest' | 'afterRequest'> = {}
+    otherLists: readonly string[] = []
   ) {
-    this.beforeRequest = hooks.beforeRequest;
-    this.afterRequest = hooks.afterRequest;
     for (const url of [listUrl, ...otherLists]) this.addList(url);
   }
 
@@ -86,7 +83,8 @@ export class MemoryTodoStore implements TodoStore {
   }
 
   async listTodos(listUrl: string): Promise<TodoObject[]> {
-    await this.record('REPORT');
+    const hook = this.record('REPORT');
+    if (hook) await hook;
     if (!this.lists.has(listUrl)) throw new Error(`Unknown list ${listUrl}`);
     return [...this.objects]
       .filter(([url]) => collectionOf(url) === listUrl)
@@ -94,47 +92,55 @@ export class MemoryTodoStore implements TodoStore {
   }
 
   async getTodo(url: string): Promise<TodoObject | null> {
-    await this.record('GET');
+    const hook = this.record('GET');
+    if (hook) await hook;
     const o = this.objects.get(url);
     return o ? { url, etag: o.etag, ics: o.ics } : null;
   }
 
   async createTodo(listUrl: string, uid: string, ics: string) {
-    await this.record(`PUT-new ${uid}`);
+    const hook = this.record(`PUT-new ${uid}`);
+    if (hook) await hook;
     const url = `${listUrl}${uid}.ics`;
     if (this.objects.has(url)) throw new PreconditionFailedError(url);
     const etag = this.etag();
     this.objects.set(url, { etag, ics });
     this.touch(url);
-    await this.answered(`PUT-new ${uid}`);
+    const lost = this.answered(`PUT-new ${uid}`);
+    if (lost) await lost;
     return { url, etag: this.returnEtags ? etag : undefined };
   }
 
   async updateTodo(obj: { url: string; etag: string }, ics: string) {
-    await this.record(`PUT ${obj.url.split('/').pop()}`);
+    const hook = this.record(`PUT ${obj.url.split('/').pop()}`);
+    if (hook) await hook;
     const cur = this.objects.get(obj.url);
     if (!cur || cur.etag !== obj.etag) throw new PreconditionFailedError(obj.url);
     const etag = this.etag();
     this.objects.set(obj.url, { etag, ics });
     this.touch(obj.url);
-    await this.answered(`PUT ${obj.url.split('/').pop()}`);
+    const lost = this.answered(`PUT ${obj.url.split('/').pop()}`);
+    if (lost) await lost;
     return { etag: this.returnEtags ? etag : undefined };
   }
 
   async deleteTodo(obj: { url: string; etag: string }) {
-    await this.record(`DELETE ${obj.url.split('/').pop()}`);
+    const hook = this.record(`DELETE ${obj.url.split('/').pop()}`);
+    if (hook) await hook;
     const cur = this.objects.get(obj.url);
     if (!cur) return;
     if (cur.etag !== obj.etag) throw new PreconditionFailedError(obj.url);
     this.objects.delete(obj.url);
     this.touch(obj.url);
-    await this.answered(`DELETE ${obj.url.split('/').pop()}`);
+    const lost = this.answered(`DELETE ${obj.url.split('/').pop()}`);
+    if (lost) await lost;
   }
 
   /** Like Sabre's MOVE with `Overwrite: F` (CalDavBackend::moveCalendarObject keeps the ETag). */
   async moveTodo(obj: { url: string; etag: string }, targetListUrl: string) {
     const name = obj.url.slice(obj.url.lastIndexOf('/') + 1);
-    await this.record(`MOVE ${name}`);
+    const hook = this.record(`MOVE ${name}`);
+    if (hook) await hook;
     const cur = this.objects.get(obj.url);
     if (!cur) throw new HttpError('Moving the task failed (HTTP 404)', 404);
     if (!this.lists.has(targetListUrl)) throw new HttpError('Moving the task failed (HTTP 409)', 409);
@@ -150,7 +156,8 @@ export class MemoryTodoStore implements TodoStore {
     this.objects.set(destination, cur);
     this.touch(obj.url);
     this.touch(destination);
-    await this.answered(`MOVE ${name}`);
+    const lost = this.answered(`MOVE ${name}`);
+    if (lost) await lost;
     return { url: destination, etag: this.returnEtags ? obj.etag || undefined : undefined };
   }
 }

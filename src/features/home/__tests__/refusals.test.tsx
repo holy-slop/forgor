@@ -1,4 +1,3 @@
-import { instrument } from '../../../data/__tests__/helpers/caldav';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { AccountStore } from '../../../data/accountStore';
@@ -6,6 +5,7 @@ import { createDemoDeckStore, createDemoStore, DEMO_LISTS, MemoryListCollections
 import { HttpError } from '../../../data/errors';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { useHome } from '../useHome';
+import { instrument } from '../../../data/__tests__/helpers/caldav';
 
 /** FX6: Home names a list with refused writes, and its explicit refresh sends them again. */
 test('Home surfaces a refusal; pull-to-refresh resends it, the automatic refresh does not', async () => {

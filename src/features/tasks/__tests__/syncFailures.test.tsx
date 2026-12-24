@@ -1,4 +1,3 @@
-import { instrument } from '../../../data/__tests__/helpers/caldav';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { HttpError } from '../../../data/errors';
@@ -7,6 +6,7 @@ import { MemoryTodoStore } from '../../../data/memoryStore';
 import { TaskListController } from '../../../data/taskListController';
 import { createTodoIcs, type Task } from '../../../model';
 import { TaskListScreen } from '../TaskListScreen';
+import { instrument } from '../../../data/__tests__/helpers/caldav';
 
 /** FX3: sync failures are banners (state), one-off notices are alerts shown one after another. */
 

@@ -1,4 +1,3 @@
-import { instrument } from '../../../data/__tests__/helpers/caldav';
 import { act } from 'react';
 import { Clipboard } from 'react-native';
 import { createRoot } from 'test-renderer';
@@ -7,6 +6,7 @@ import { createDemoStore, DEMO_LISTS, MemoryListCollections } from '../../../dat
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { LIST_UNAVAILABLE } from '../listLogic';
 import { TaskListScreen } from '../TaskListScreen';
+import { instrument } from '../../../data/__tests__/helpers/caldav';
 
 /** W8g I1 / FX6: an open list that leaves the browseable inventory becomes unavailable. */
 

@@ -1,6 +1,7 @@
 import { OfflineError } from '../../errors';
 import type { TaskListInfo } from '../../caldav';
 import type { MemoryTodoStore } from '../../memoryStore';
+import { RequestGate } from './requestGate';
 
 /**
  * A VTODO from property lines: `{ UID: 'a', SUMMARY: 'A', 'X-OTHER;FOO=bar': 'keep' }` becomes
@@ -28,7 +29,7 @@ export const listEntry = (
   extra: Partial<TaskListInfo> = {}
 ): TaskListInfo => ({ url, displayName, readOnly: false, ...extra });
 
-/** What `instrument` adds to a store: fault hooks, each a predicate over the call's log entry. */
+/** What `instrument` adds to a store: fault hooks (predicates over the call's log entry) and a gate. */
 export interface CalDavFaults {
   /** The first call it matches fails (with the returned Error, or a generic one); then it clears. */
   failNext?: (call: string) => boolean | Error;
@@ -36,34 +37,23 @@ export interface CalDavFaults {
   failWhen?: (call: string) => boolean | Error;
   /** Like `failNext`, but the write takes effect before it fails (the response is lost), once. */
   failAfter?: (call: string) => boolean | Error;
-  /** Holds the calls it matches (default: all) before they are served, until `release()`. */
-  hold(match?: (call: string) => boolean): void;
-  release(): void;
+  /** Holds calls before they are served (`gate.hold(call => ...)`), or fails the next one. */
+  gate: RequestGate<string>;
 }
 
-/** Adds the fault hooks and request gate to a memory store through its `beforeRequest` seam. */
+/** Adds the fault hooks and a request gate to a memory store through its `beforeRequest` seam. */
 export function instrument<T extends MemoryTodoStore>(store: T): T & CalDavFaults {
-  let held: { match: (call: string) => boolean; promise: Promise<void>; open: () => void } | null = null;
+  const gate = new RequestGate<string>();
   const injected = (fail: true | Error, call: string) =>
     fail instanceof Error ? fail : new Error(`Injected failure: ${call}`);
   const faults = Object.assign(store, {
     failNext: undefined as CalDavFaults['failNext'],
     failWhen: undefined as CalDavFaults['failWhen'],
     failAfter: undefined as CalDavFaults['failAfter'],
-    hold(match: (call: string) => boolean = () => true) {
-      if (held) return;
-      let open = () => {};
-      const promise = new Promise<void>((resolve) => (open = resolve));
-      held = { match, promise, open };
-    },
-    release() {
-      const gate = held;
-      held = null;
-      gate?.open();
-    },
+    gate,
   });
   store.beforeRequest = async (call) => {
-    if (held?.match(call)) await held.promise;
+    await gate.beforeRequest(call);
     const persistent = faults.failWhen?.(call);
     if (persistent) throw injected(persistent, call);
     const fail = faults.failNext?.(call);

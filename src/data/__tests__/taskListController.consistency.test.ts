@@ -1,7 +1,7 @@
-import { instrument } from './helpers/caldav';
 import { createTodoIcs, type Task } from '../../model';
 import { MemoryTodoStore } from '../memoryStore';
 import { TaskListController } from '../taskListController';
+import { instrument } from './helpers/caldav';
 
 /**
  * Reads and writes overlap: a REPORT must never swap the server base (ETag) under a pending or
@@ -74,11 +74,11 @@ describe('TaskListController: refresh keeps the base of pending writes', () => {
 
   it('a REPORT answered while a PUT is in flight does not replace that task', async () => {
     const { store, c } = await setup();
-    store.hold((call) => call.startsWith('PUT '));
+    store.gate.hold((call) => call.startsWith('PUT '));
     c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat milk' });
     await c.refresh(); // sent and answered before the PUT reaches the server
     expect(c.getSnapshot().ui.tasks.milk.title).toBe('Oat milk');
-    store.release();
+    store.gate.release();
     await c.flush();
     store.calls.length = 0;
     c.dispatch({ type: 'rename', uid: 'milk', title: 'Soy milk' });
@@ -141,12 +141,12 @@ describe('TaskListController: reads are serialized', () => {
 
 it('does not requeue an in-flight failure or send later edits after losing write access', async () => {
   const { c, store } = await setup();
-  store.hold((call) => call.startsWith('PUT '));
+  store.gate.hold((call) => call.startsWith('PUT '));
   store.failNext = () => true;
   c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat' });
   c.dispatch({ type: 'delete', uid: 'eggs' });
   c.setReadOnly(true);
-  store.release();
+  store.gate.release();
   await c.flush();
   expect(c.getSnapshot().pending).toBe(0);
   expect(c.getSnapshot().ui.tasks.eggs.title).toBe('Eggs');

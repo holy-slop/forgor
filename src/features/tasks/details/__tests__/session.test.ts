@@ -1,9 +1,9 @@
-import { instrument } from '../../../../data/__tests__/helpers/caldav';
 import { AccountStore } from '../../../../data/accountStore';
 import { LocalMeta, MemoryKeyValueStore } from '../../../../data/local';
 import { MemoryTodoStore } from '../../../../data/memoryStore';
 import { createTodoIcs } from '../../../../model';
 import { DetailsSession, frameDirty } from '../session';
+import { instrument } from '../../../../data/__tests__/helpers/caldav';
 
 const a = 'memory://test/a/';
 const b = 'memory://test/b/';

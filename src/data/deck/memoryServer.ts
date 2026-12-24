@@ -29,7 +29,7 @@ export interface MemoryDeckOptions {
   user?: MemoryDeckUser;
   now?: () => Date;
   /**
-   * Test seam (see `RequestGate`): awaited before each request is served; a rejection or throw
+   * Test seam (see `DeckGate`): awaited before each request is served; a rejection or throw
    * fails the request, which is still logged in `calls`.
    */
   beforeRequest?: (req: DeckRequest) => void | Promise<void>;
@@ -145,8 +145,7 @@ export class MemoryDeckServer {
   private readonly comments = new Map<number, Comment>();
   private nextId = 1;
   private clock = 0;
-  /** See `MemoryDeckOptions.beforeRequest`. */
-  beforeRequest?: (req: DeckRequest) => void | Promise<void>;
+  private readonly beforeRequest?: (req: DeckRequest) => void | Promise<void>;
   private readonly routes: [DeckRequest['api'], DeckRequest['method'], RegExp, Handler][];
 
   constructor(options: MemoryDeckOptions = {}) {

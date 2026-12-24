@@ -1,9 +1,9 @@
-import { instrument } from '../../../data/__tests__/helpers/caldav';
 import { AccountStore } from '../../../data/accountStore';
 import { MemoryKeyValueStore } from '../../../data/local';
 import { MemoryTodoStore } from '../../../data/memoryStore';
 import { createTodoIcs, parseTodo, reparent, type Task } from '../../../model';
 import { clearVerified, moveBatch, planMove } from '../listLogic';
+import { instrument } from '../../../data/__tests__/helpers/caldav';
 
 const from = 'memory://test/a/',
   to = 'memory://test/b/';

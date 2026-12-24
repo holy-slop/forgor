@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { DeckBoardController } from '../../../data/deck';
-import { RequestGate } from '../../../data/deck/__tests__/helpers/gates';
+import { DeckGate } from '../../../data/deck/__tests__/helpers/gates';
 import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import type { EditableTitleProps } from '../../tasks/EditableTitle';
@@ -83,7 +83,7 @@ afterEach(async () => {
 });
 
 async function renderBoard() {
-  const gate = new RequestGate();
+  const gate = new DeckGate();
   const api = createDemoDeckStore(new Date(), () => new Date(), gate.beforeRequest);
   const controller = new DeckBoardController(api, (await api.listBoards())[0]);
   const meta = new LocalMeta(new MemoryKeyValueStore());

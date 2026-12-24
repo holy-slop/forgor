@@ -1,7 +1,7 @@
-import { instrument } from './helpers/caldav';
 import { createTodoIcs, parseTodo, type Task } from '../../model';
 import { PreconditionFailedError } from '../caldav';
 import { MemoryTodoStore } from '../memoryStore';
+import { instrument } from './helpers/caldav';
 
 const HOME = 'memory://test/';
 const A = `${HOME}a/`;
@@ -13,7 +13,7 @@ const ics = (uid: string, extra: Partial<Task> = {}) =>
 
 describe('MemoryTodoStore with several lists', () => {
   it('keeps lists apart; unknown lists are refused', async () => {
-    const store = instrument(new MemoryTodoStore(A, [B]));
+    const store = new MemoryTodoStore(A, [B]);
     store.seed('x', ics('x'));
     store.seed('y', ics('y'), B);
     expect((await store.listTodos(A)).map((o) => o.url)).toEqual([`${A}x.ics`]);
@@ -25,7 +25,7 @@ describe('MemoryTodoStore with several lists', () => {
   });
 
   it('ctag changes with every write to that list only', async () => {
-    const store = instrument(new MemoryTodoStore(A, [B]));
+    const store = new MemoryTodoStore(A, [B]);
     const a0 = store.ctag(A);
     const b0 = store.ctag(B);
     const { url, etag } = await store.createTodo(A, 'x', ics('x'));
@@ -66,7 +66,7 @@ describe('MemoryTodoStore.moveTodo (Sabre-like MOVE, Overwrite: F)', () => {
     store.seed('x', ics('other'), B);
     await expect(store.moveTodo(obj, B)).rejects.toBeInstanceOf(PreconditionFailedError);
 
-    const other = instrument(new MemoryTodoStore(A, [B]));
+    const other = new MemoryTodoStore(A, [B]);
     other.seed('x', ics('x'));
     other.seed('renamed', ics('x'), B);
     const [o] = await other.listTodos(A);
@@ -100,6 +100,20 @@ describe('MemoryTodoStore fault injection', () => {
     await expect(store.listTodos(A)).resolves.toEqual([]);
   });
 
+  it('the gate holds matching calls until released and fails the next match once', async () => {
+    const store = instrument(new MemoryTodoStore(A));
+    store.gate.hold((call) => call === 'REPORT');
+    let answered = false;
+    const pending = store.listTodos(A).then(() => (answered = true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(answered).toBe(false);
+    store.gate.release();
+    await pending;
+    store.gate.fail((call) => call === 'GET', new TypeError('Network request failed'));
+    await expect(store.getTodo(`${A}x.ics`)).rejects.toThrow(TypeError);
+    await expect(store.getTodo(`${A}x.ics`)).resolves.toBeNull();
+  });
+
   it('failAfter applies the call, then fails it once (a lost response)', async () => {
     const store = instrument(new MemoryTodoStore(A, [B]));
     store.seed('x', ics('x'));
@@ -111,7 +125,7 @@ describe('MemoryTodoStore fault injection', () => {
   });
 
   it('MOVE answers without an ETag when returnEtags is false', async () => {
-    const store = instrument(new MemoryTodoStore(A, [B]));
+    const store = new MemoryTodoStore(A, [B]);
     store.seed('x', ics('x'));
     const [obj] = await store.listTodos(A);
     store.returnEtags = false;

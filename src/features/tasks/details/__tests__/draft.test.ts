@@ -1,9 +1,9 @@
-import { todoIcs } from '../../../../data/__tests__/helpers/caldav';
 import { parseTodo, updateTodoIcs } from '../../../../model';
 import type { Task, TaskMap } from '../../../../model';
 import { parseRule, ruleValue } from '../../../../model/recurrence';
 import { addTag } from '../../../../model/tags';
 import { applyDraft, draftFromTask, isDraftDirty, tagOptions, type TaskDraft } from '../draft';
+import { todoIcs } from '../../../../data/__tests__/helpers/caldav';
 
 const base = (over: Partial<Task> = {}): Task =>
   ({ uid: 'a', title: 'Pay rent', completed: false, tags: [], sortOrder: 1024, ...over });

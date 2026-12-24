@@ -1,4 +1,3 @@
-import { instrument, listEntry, todoIcs } from './helpers/caldav';
 import { createTodoIcs, parseTodo, todayList, type SmartListFilter, type Task } from '../../model';
 import { AccountStore } from '../accountStore';
 import { PreconditionFailedError, type TaskListInfo, type TodoStore } from '../caldav';
@@ -8,6 +7,7 @@ import { MemoryKeyValueStore, type SmartListDefinition } from '../local';
 import { MemoryTodoStore } from '../memoryStore';
 import type { TaskListController } from '../taskListController';
 import { changedNames } from '../../model/__tests__/icsDiff';
+import { instrument, listEntry, todoIcs } from './helpers/caldav';
 
 const SEEDED = new Date('2026-12-15T11:00:00Z');
 const NOW = new Date('2026-12-15T12:00:00Z');
@@ -31,13 +31,13 @@ function gate() {
 /** Records which list each REPORT was for; REPORTs and single MOVEs can be held. */
 class RecordingStore extends MemoryTodoStore {
   readonly reports: string[] = [];
-  gate?: Promise<void>;
+  reportGate?: Promise<void>;
   holdMove?: { name: string; until: Promise<void> };
   /** The answer carries the data of the moment it was sent, even when it is held. */
   override async listTodos(listUrl: string) {
     this.reports.push(listUrl);
     const data = await super.listTodos(listUrl);
-    await this.gate;
+    await this.reportGate;
     return data;
   }
   override async moveTodo(obj: { url: string; etag: string }, targetListUrl: string) {
@@ -117,7 +117,7 @@ describe('AccountStore: loading', () => {
   it('loads every list in parallel and merges them in list order, each in tree order', async () => {
     const { todos, store } = setup();
     let open!: () => void;
-    todos.gate = new Promise((resolve) => (open = resolve));
+    todos.reportGate = new Promise((resolve) => (open = resolve));
     const done = store.refresh();
     await tick();
     expect(todos.reports).toEqual([A, B, RO]); // all three REPORTs started before any finished
@@ -252,10 +252,10 @@ describe('AccountStore: loading', () => {
     await store.refresh();
     const slow = gate();
     // The screen's pull to refresh takes the old data now and answers late.
-    todos.gate = slow.promise;
+    todos.reportGate = slow.promise;
     const screen = store.controllerFor(B).refresh();
     await tick();
-    todos.gate = undefined;
+    todos.reportGate = undefined;
     todos.tamper(`${B}mail.ics`, (ics) => ics.replace('SUMMARY:Mail', 'SUMMARY:Mail (web)'));
     const account = store.refresh();
     await tick();

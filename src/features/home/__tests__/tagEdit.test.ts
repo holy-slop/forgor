@@ -1,4 +1,3 @@
-import { instrument } from '../../../data/__tests__/helpers/caldav';
 import { createTodoIcs, parseTodo, type Task } from '../../../model';
 import { AccountStore } from '../../../data/accountStore';
 import { MemoryDeckStore } from '../../../data/deck';
@@ -6,6 +5,7 @@ import { gatedDeckServer } from '../../../data/deck/__tests__/helpers/gates';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { MemoryTodoStore } from '../../../data/memoryStore';
 import { editTagEverywhere, tagConfirmText, tagFailureText, tagScope } from '../tagEdit';
+import { instrument } from '../../../data/__tests__/helpers/caldav';
 
 const A = 'memory://t/a/';
 const RO = 'memory://t/ro/';
