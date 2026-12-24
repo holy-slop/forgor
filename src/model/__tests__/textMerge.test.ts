@@ -1,4 +1,4 @@
-import { joinHunks, mergeText, tokenize } from '../textMerge';
+import { joinHunks, mergeText, tokenize, type TextHunk } from '../textMerge';
 
 describe('mergeText', () => {
   it('merges non-overlapping word edits', () => {
@@ -57,17 +57,27 @@ describe('mergeText', () => {
 describe('joinHunks', () => {
   const hunks = mergeText('a b c', 'a X c', 'a Y c', 'words').hunks;
   it('joins words with both as mine, space, cloud', () => {
-    expect(joinHunks(hunks, ['both'])).toBe('a X Y c');
+    expect(joinHunks(hunks, ['both'], 'words')).toBe('a X Y c');
   });
   it('picks mine or cloud', () => {
-    expect(joinHunks(hunks, ['mine'])).toBe('a X c');
-    expect(joinHunks(hunks, ['cloud'])).toBe('a Y c');
+    expect(joinHunks(hunks, ['mine'], 'words')).toBe('a X c');
+    expect(joinHunks(hunks, ['cloud'], 'words')).toBe('a Y c');
   });
   it('joins lines with a newline for both', () => {
     const h = mergeText('1\n2\n3', '1\nA\n3', '1\nB\n3', 'lines').hunks;
-    expect(joinHunks(h, ['both'])).toBe('1\nA\nB\n3');
+    expect(joinHunks(h, ['both'], 'lines')).toBe('1\nA\nB\n3');
     const crlf = mergeText('1\r\n2\r\n3', '1\r\nA\r\n3', '1\r\nB\r\n3', 'lines').hunks;
-    expect(joinHunks(crlf, ['both'])).toBe('1\r\nA\r\nB\r\n3');
+    expect(joinHunks(crlf, ['both'], 'lines')).toBe('1\r\nA\r\nB\r\n3');
+  });
+  it('adds one newline when the last line has none', () => {
+    const h = mergeText('1\n2', '1\nA', '1\nB', 'lines').hunks;
+    expect(joinHunks(h, ['both'], 'lines')).toBe('1\nA\nB');
+  });
+  it('does not double whitespace for words', () => {
+    const h: TextHunk[] = [{ kind: 'conflict', base: '', mine: 'X ', cloud: 'Y' }];
+    expect(joinHunks(h, ['both'], 'words')).toBe('X Y');
+    const h2: TextHunk[] = [{ kind: 'conflict', base: '', mine: 'X', cloud: ' Y' }];
+    expect(joinHunks(h2, ['both'], 'words')).toBe('X Y');
   });
 });
 

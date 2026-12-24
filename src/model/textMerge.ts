@@ -53,14 +53,20 @@ export function mergeText(
 function both(mine: string, cloud: string, unit: TextUnit): string {
   if (!mine) return cloud;
   if (!cloud) return mine;
-  if (unit === 'words') return `${mine} ${cloud}`;
-  if (mine.endsWith('\n')) return mine + cloud;
+  if (unit === 'words') {
+    return /\s$/.test(mine) || /^\s/.test(cloud) ? mine + cloud : `${mine} ${cloud}`;
+  }
+  if (/\n$/.test(mine)) return mine + cloud;
   const eol = mine.includes('\r\n') || cloud.includes('\r\n') ? '\r\n' : '\n';
   return mine + eol + cloud;
 }
 
 /** Joins hunks; `choices` is indexed by conflict hunk order. 'both' is mine, then cloud. */
-export function joinHunks(hunks: TextHunk[], choices: ('mine' | 'cloud' | 'both')[]): string {
+export function joinHunks(
+  hunks: TextHunk[],
+  choices: ('mine' | 'cloud' | 'both')[],
+  unit: TextUnit,
+): string {
   let index = 0;
   let out = '';
   for (const hunk of hunks) {
@@ -71,12 +77,7 @@ export function joinHunks(hunks: TextHunk[], choices: ('mine' | 'cloud' | 'both'
     const choice = choices[index++] ?? 'mine';
     if (choice === 'mine') out += hunk.mine;
     else if (choice === 'cloud') out += hunk.cloud;
-    else out += both(hunk.mine, hunk.cloud, inferUnit(hunk));
+    else out += both(hunk.mine, hunk.cloud, unit);
   }
   return out;
-}
-
-// The hunk carries no unit; a conflict whose sides end in a line break came from line tokens.
-function inferUnit(hunk: Extract<TextHunk, { kind: 'conflict' }>): TextUnit {
-  return /\n$/.test(hunk.mine) || /\n$/.test(hunk.cloud) ? 'lines' : 'words';
 }

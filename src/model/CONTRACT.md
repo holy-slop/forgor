@@ -163,7 +163,8 @@ whitespace, and `'lines'` into lines that keep their `\n` or `\r\n`, so `tokeniz
 `{ base, mine, cloud }`. A conflict where one side is empty (a deletion against an edit) is still
 a conflict. `merged` is the joined text, or `undefined` when any hunk conflicts.
 
-`joinHunks(hunks, choices)` resolves conflicts in order with `'mine'`, `'cloud'` or `'both'`.
-`'both'` is mine then cloud: separated by a space for words, by the line ending for lines (none
-added when mine already ends with one; CRLF if either side uses it). A missing choice means
-`'mine'`. Hunks carry no unit, so `'both'` treats a conflict whose sides end in `\n` as lines.
+`joinHunks(hunks, choices, unit)` resolves conflicts in order with `'mine'`, `'cloud'` or `'both'`;
+the unit is required (hunks do not carry it). `'both'` is mine then cloud. Words: one space,
+none added when mine ends or cloud starts with whitespace. Lines: exactly one line ending
+between them (none added when mine already ends with one; CRLF if either side uses it). An empty
+side yields the other unchanged. A missing choice means `'mine'`.
