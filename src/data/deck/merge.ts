@@ -89,6 +89,16 @@ function mergeIds(base: number[], mine: number[], cloud: number[]): number[] {
   return out;
 }
 
+/** Done is a boolean three-way by truthiness; it never conflicts. */
+function mergeDone(base: string | null, mine: string | null, cloud: string | null): string | null {
+  // Mine left done as it was: the cloud's state and timestamp stand.
+  if (!!mine === !!base) return cloud;
+  // Both sides are done now (mine completed, the cloud too): keep the cloud's timestamp.
+  if (mine && cloud) return cloud;
+  // Mine flipped it and the cloud did not end up in the same state: mine wins.
+  return mine;
+}
+
 /** Fields absent from `mine` are unchanged by the local edit. Done never conflicts. */
 export function mergeCard(base: CardFields, mine: Partial<CardFields>, cloud: CardFields): MergeResult<CardFields> {
   const conflicts: FieldConflict[] = [];
@@ -96,12 +106,15 @@ export function mergeCard(base: CardFields, mine: Partial<CardFields>, cloud: Ca
   const title = textField('title', 'Title', 'words', base.title, m.title, cloud.title, conflicts);
   const description = textField('description', 'Description', 'lines', base.description, m.description, cloud.description, conflicts);
   const duedate = scalarField('duedate', 'Due Date', base.duedate, m.duedate, cloud.duedate, conflicts, sameDue);
-  const done = !!m.done !== !!base.done ? (cloud.done && m.done ? cloud.done : m.done) : cloud.done;
+  const done = mergeDone(base.done, m.done, cloud.done);
   const labels = mergeIds(base.labels, m.labels, cloud.labels);
   return { value: { title, description, duedate, done, labels }, conflicts };
 }
 
-/** Board, column or tag: name and colour are scalars; every other field is the cloud's. */
+/**
+ * Board, column or tag: name and colour are scalars; every other field is the cloud's. A field
+ * absent from `mine` means unchanged, so clearing a field (undefined) cannot be expressed.
+ */
 export function mergeNamed<T extends { title: string; color?: string }>(
   base: T,
   mine: Partial<T>,

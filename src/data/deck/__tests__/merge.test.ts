@@ -77,12 +77,29 @@ describe('mergeCard', () => {
     expect(r.conflicts).toEqual([]);
   });
 
-  it('#34 done here, undone in the cloud never conflicts (mine wins when changed)', () => {
+  it('#34 base done, mine done unchanged, cloud undone: the cloud wins (null)', () => {
     const b = { ...base, done: '2026-03-01T10:00:00.000Z' };
-    const r = mergeCard(b, { done: null }, b);
+    const r = mergeCard(b, { done: '2026-03-01T10:00:00.000Z' }, { ...b, done: null });
     expect(r.value.done).toBeNull();
-    const r2 = mergeCard(base, { done: '2026-03-02T00:00:00.000Z' }, { ...base });
-    expect(r2.conflicts).toEqual([]);
+    expect(r.conflicts).toEqual([]);
+  });
+
+  it('#34 base done, mine absent, cloud undone: null', () => {
+    const b = { ...base, done: '2026-03-01T10:00:00.000Z' };
+    const r = mergeCard(b, {}, { ...b, done: null });
+    expect(r.value.done).toBeNull();
+    expect(r.conflicts).toEqual([]);
+  });
+
+  it('#34 base done, mine undone, cloud unchanged: mine (null)', () => {
+    const b = { ...base, done: '2026-03-01T10:00:00.000Z' };
+    expect(mergeCard(b, { done: null }, b).value.done).toBeNull();
+  });
+
+  it('#34 base open, mine done, cloud done with another timestamp: the cloud timestamp', () => {
+    const r = mergeCard(base, { done: '2026-03-01T10:00:00.000Z' }, { ...base, done: '2026-03-02T09:00:00.000Z' });
+    expect(r.value.done).toBe('2026-03-02T09:00:00.000Z');
+    expect(r.conflicts).toEqual([]);
   });
 
   it('#34 cloud done and mine unchanged: cloud', () => {
