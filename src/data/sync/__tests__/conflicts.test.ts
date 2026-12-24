@@ -132,6 +132,30 @@ describe('ConflictCenter', () => {
     expect(await store.get(`conflict/${id}`)).toBeDefined();
   });
 
+  it('update changes a record in place: same detectedAt, and a resolve in progress still removes it', async () => {
+    const { store, center } = setup();
+    const id = conflictId(listOwner, 'a', 'editedDeleted');
+    await center.record(make(listOwner, 'a'));
+    const detectedAt = center.getSnapshot().conflicts[0].detectedAt;
+    center.register(ownerKey(listOwner), async () => {
+      // E.g. the live "mine" side changed while the owner applied the resolution.
+      await center.update(id, { detail: { texts: ['live'] } });
+      expect(center.getSnapshot().conflicts[0]).toMatchObject({ detectedAt, detail: { texts: ['live'] } });
+      expect((await store.get<Conflict>(`conflict/${id}`))?.detail).toEqual({ texts: ['live'] });
+    });
+    await center.resolve(id, { kind: 'option', option: 'mine' });
+    expect(center.has(id)).toBe(false);
+    expect(await store.get(`conflict/${id}`)).toBeUndefined();
+  });
+
+  it('update of an unknown or resolved id does nothing', async () => {
+    const { store, center } = setup();
+    const id = conflictId(listOwner, 'a', 'editedDeleted');
+    await center.update(id, { detail: { texts: ['late'] } });
+    expect(center.has(id)).toBe(false);
+    expect(await store.get(`conflict/${id}`)).toBeUndefined();
+  });
+
   it('dropOwner removes only that owner records', async () => {
     const { store, center } = setup();
     await center.record(make(listOwner, 'a'));

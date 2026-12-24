@@ -183,6 +183,22 @@ export class ConflictCenter {
     });
   }
 
+  /**
+   * Changes a recorded conflict in place, e.g. its live "mine" side after an edit of the held item.
+   * It stays the same conflict: `detectedAt` is kept, and a resolve in progress still removes it
+   * (unlike `record`, which replaces it). An unknown or already resolved id is left alone.
+   */
+  async update(id: string, patch: Partial<Pick<Conflict, 'object' | 'fields' | 'options' | 'detail'>>): Promise<void> {
+    await this.serial(async () => {
+      const existing = this.records.get(id);
+      if (!existing) return;
+      const next: Conflict = { ...existing, ...patch };
+      await this.store.batch([{ key: PREFIX + id, value: next }]);
+      this.records.set(id, next);
+      this.publish();
+    });
+  }
+
   async resolve(id: string, resolution: Resolution): Promise<void> {
     const conflict = this.records.get(id);
     if (!conflict) throw new Error(`Unknown conflict: ${id}`);
