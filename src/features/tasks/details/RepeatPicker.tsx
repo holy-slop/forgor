@@ -1,10 +1,11 @@
-import { Button, DatePicker, HStack, Menu, Section, Spacer, Text } from '@expo/ui/swift-ui';
+import { Button, DatePicker, HStack, Label, Menu, Section, Spacer, Text } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
   buttonStyle,
   controlSize,
   datePickerStyle,
   font,
+  foregroundStyle,
   disabled,
   tint,
 } from '@expo/ui/swift-ui/modifiers';
@@ -76,7 +77,7 @@ export function RepeatPicker({
   return (
     <Section>
       <Menu modifiers={[...rowChrome(10), tint(accent)]} label={
-        <HStack modifiers={[rowHitShape()]} testID="repeat-picker"><Text>Repeat</Text><Spacer />
+        <HStack modifiers={[rowHitShape()]} testID="repeat-picker"><RowLabel title="Repeat" icon="repeat" /><Spacer />
           <Text>{REPEAT_PRESETS.find(p => p.preset === preset)?.label}</Text>
         </HStack>
       }>
@@ -94,6 +95,18 @@ export function RepeatPicker({
       {preset === 'custom' && rule ? <CustomEditor rule={rule} due={due} accent={accent} onChange={onChange} /> : null}
       {end ? <EndRepeat value={value} end={end} due={due} accent={accent} onChange={onChange} /> : null}
     </Section>
+  );
+}
+
+/**
+ * A menu row's label, like the Date and Time rows: the Menu's tint colours the icon and the value,
+ * while the title stays primary instead of taking the tint.
+ */
+function RowLabel({ title, icon }: { title: string; icon: 'repeat' | 'calendar.badge.checkmark' }) {
+  return (
+    <Label title={title} systemImage={icon}>
+      <Text modifiers={[foregroundStyle('primary')]}>{title}</Text>
+    </Label>
   );
 }
 
@@ -182,7 +195,9 @@ function EndRepeat({
   return (
     <>
       <Menu modifiers={[...rowChrome(10), tint(accent)]} label={
-        <HStack modifiers={[rowHitShape()]} testID="end-repeat-picker"><Text>End Repeat</Text><Spacer /><Text>{endLabel(end)}</Text></HStack>
+        <HStack modifiers={[rowHitShape()]} testID="end-repeat-picker">
+          <RowLabel title="End Repeat" icon="calendar.badge.checkmark" /><Spacer /><Text>{endLabel(end)}</Text>
+        </HStack>
       }>
         {(['never', 'onDate', 'after'] as const).map(kind => {
           const label = kind === 'never' ? 'Never' : kind === 'onDate' ? 'On Date' : 'After';

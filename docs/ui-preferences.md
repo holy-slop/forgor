@@ -29,7 +29,8 @@ The owner tests every round on the phone. Keep these unless the owner changes th
 ## Home and tags
 
 - Section headings "My Lists", "My Decks" and "My Tags" (title2 bold, primary colour); list icons 25 pt, rows grow with the icon.
-- **Date and Time rows** (tasks and cards): the value as a blue subtitle; tapping the row collapses or expands the calendar or wheel; the quick pills (Today, Tomorrow, This Weekend, Next Week) sit in one row that scrolls sideways rather than wrapping.
+- **Date and Time rows** (tasks and cards): the value as a blue subtitle; tapping the row collapses or expands the calendar or wheel; the quick pills (Today, Tomorrow, This Weekend, Next Week) show only while the calendar is open, in one row that scrolls sideways rather than wrapping.
+- **Repeat and End Repeat rows** have icons like the Date and Time rows (`repeat`, `calendar.badge.checkmark`); their labels are primary (white in dark mode), never tinted blue.
 - **Tag combobox:** focused and empty it lists up to 5 recently used tags (a per-account list of 10 in local metadata, falling back to the most used); typing filters all tags case-insensitively; Return on a new name creates it (for a Deck label it opens the New Tag page with the name filled in, since a label needs a colour).
 - **"Tags", never "Labels"**, in the UI, for task tags and Deck labels alike. The tag field is a combobox with recently used tags. A tag opens a view across lists and boards. Rename and delete a tag everywhere from its gear in Home's Edit mode.
 

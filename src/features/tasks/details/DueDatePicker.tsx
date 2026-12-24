@@ -26,7 +26,8 @@ import {
  *
  * Each row shows its date or time as a subtitle. Switching a row on opens its calendar or wheel;
  * tapping the row's label while on collapses or expands it (view state only: it never calls
- * `onChange`). An existing date opens collapsed, like Reminders. The quick picks stay visible.
+ * `onChange`). An existing date opens collapsed, like Reminders. The quick picks show only with the
+ * calendar.
  */
 export function DueDatePicker({
   value,
@@ -65,37 +66,39 @@ export function DueDatePicker({
       />
       {parts ? (
         <>
-          {/* One row of pills from the rows' text inset; it scrolls instead of wrapping. */}
-          <ScrollView axes="horizontal" showsIndicators={false} modifiers={rowChrome(10, 0)}>
-            <HStack spacing={8} modifiers={[padding({ leading: ROW_SIDE_INSET, trailing: ROW_SIDE_INSET })]}>
-              {QUICK_PICKS.map((pick) => (
-                <Button
-                  key={pick.kind}
-                  testID={`quick-${pick.kind}`}
-                  label={pick.label}
-                  onPress={() => onChange(setDay(value, quickPickDay(pick.kind, clock())))}
-                  modifiers={[
-                    buttonStyle(parts.day === quickPickDay(pick.kind, clock()) ? 'borderedProminent' : 'bordered'),
-                    controlSize('small'),
-                    font({ textStyle: 'subheadline' }),
-                    lineLimit(1),
-                    minimumScaleFactor(0.5),
-                    tint(accent),
-                    accessibilityLabel(pick.label),
-                  ]}
-                />
-              ))}
-            </HStack>
-          </ScrollView>
           {calendarOpen ? (
-            <DatePicker
-              testID="due-date-picker"
-              title="Date"
-              selection={date}
-              displayedComponents={['date']}
-              onDateChange={(d) => onChange(setDay(value, dayString(d)))}
-              modifiers={[...rowChrome(10), datePickerStyle('graphical'), tint(accent)]}
-            />
+            <>
+              {/* One row of pills from the rows' text inset; it scrolls instead of wrapping. */}
+              <ScrollView axes="horizontal" showsIndicators={false} modifiers={rowChrome(10, 0)}>
+                <HStack spacing={8} modifiers={[padding({ leading: ROW_SIDE_INSET, trailing: ROW_SIDE_INSET })]}>
+                  {QUICK_PICKS.map((pick) => (
+                    <Button
+                      key={pick.kind}
+                      testID={`quick-${pick.kind}`}
+                      label={pick.label}
+                      onPress={() => onChange(setDay(value, quickPickDay(pick.kind, clock())))}
+                      modifiers={[
+                        buttonStyle(parts.day === quickPickDay(pick.kind, clock()) ? 'borderedProminent' : 'bordered'),
+                        controlSize('small'),
+                        font({ textStyle: 'subheadline' }),
+                        lineLimit(1),
+                        minimumScaleFactor(0.5),
+                        tint(accent),
+                        accessibilityLabel(pick.label),
+                      ]}
+                    />
+                  ))}
+                </HStack>
+              </ScrollView>
+              <DatePicker
+                testID="due-date-picker"
+                title="Date"
+                selection={date}
+                displayedComponents={['date']}
+                onDateChange={(d) => onChange(setDay(value, dayString(d)))}
+                modifiers={[...rowChrome(10), datePickerStyle('graphical'), tint(accent)]}
+              />
+            </>
           ) : null}
           <DetailToggle
             testID="due-time-toggle"

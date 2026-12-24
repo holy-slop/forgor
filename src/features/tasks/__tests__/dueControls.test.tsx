@@ -83,11 +83,14 @@ test('tapping the Date row collapses and expands the calendar', async () => {
   expect(byId(root, 'due-date-picker')).toHaveLength(1);
 
   // Tapping the row while on collapses and expands it without touching the value.
-  await press(root, 'due-date-row');
-  expect(byId(root, 'due-date-picker')).toHaveLength(0);
+  // The quick picks go with the calendar.
   expect(byId(root, 'quick-today')).toHaveLength(1);
   await press(root, 'due-date-row');
+  expect(byId(root, 'due-date-picker')).toHaveLength(0);
+  expect(byId(root, 'quick-today')).toHaveLength(0);
+  await press(root, 'due-date-row');
   expect(byId(root, 'due-date-picker')).toHaveLength(1);
+  expect(byId(root, 'quick-today')).toHaveLength(1);
   expect(onChange).toHaveBeenCalledTimes(1);
 
   // Tapping the Time row while off switches Time on, which opens the wheel.
@@ -112,6 +115,7 @@ test('an existing date opens collapsed, like Reminders', async () => {
   ));
   expect(byId(root, 'due-date-picker')).toHaveLength(0);
   expect(byId(root, 'due-time-picker')).toHaveLength(0);
+  expect(byId(root, 'quick-today')).toHaveLength(0);
   await press(root, 'due-date-row');
   const [calendar] = byId(root, 'due-date-picker');
   expect(calendar.props.modifiers).toContainEqual(
@@ -125,6 +129,7 @@ test('quick picks render in one HStack', async () => {
   await act(async () => root.render(
     <DueDatePicker value="2026-01-01" onChange={jest.fn()} accent="#007AFF" now={new Date(2026, 0, 1, 8)} />,
   ));
+  await press(root, 'due-date-row');
   const ids = ['quick-today', 'quick-tomorrow', 'quick-weekend', 'quick-nextWeek'];
   const holds = (stack: TestInstance) => ids.every(id => stack.queryAll(i => i.props.testID === id).length > 0);
   const [row, ...others] = root.container.queryAll(i => i.type === 'HStack' && holds(i))
@@ -156,6 +161,24 @@ test.each([undefined, '2026-01-01', setTime('2027-03-01', 9, 5)])(
     const inside = (id: string) => sections[0].queryAll(i => i.props.testID === id).length;
     expect(inside('due-date-toggle')).toBeGreaterThan(0);
     expect(inside('due-time-toggle') > 0).toBe(value !== undefined);
-    if (value) expect(inside('quick-today')).toBeGreaterThan(0);
+    if (value) {
+      await press(root, 'due-date-row');
+      expect(inside('quick-today')).toBeGreaterThan(0);
+    }
     await act(async () => root.unmount());
   });
+
+test('Today reads the clock when pressed', async () => {
+  const onChange = jest.fn();
+  const root = createRoot();
+  await act(async () => root.render(<DueDatePicker value="2026-02-01" onChange={onChange} accent="#007AFF" />));
+  await press(root, 'due-date-row');
+  jest.useFakeTimers().setSystemTime(new Date(2026, 1, 2, 1));
+  try {
+    byId(root, 'quick-today')[0].props.onPress();
+  } finally {
+    jest.useRealTimers();
+  }
+  expect(onChange).toHaveBeenCalledWith('2026-02-02');
+  await act(async () => root.unmount());
+});

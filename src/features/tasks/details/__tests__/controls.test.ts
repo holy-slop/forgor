@@ -1,4 +1,4 @@
-import { isValidElement, type ComponentProps, type ReactNode } from 'react';
+import { Children, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { TaskRow } from '../../TaskRow';
 import { DueDatePicker } from '../DueDatePicker';
 import { FieldText } from '../FieldText';
@@ -50,17 +50,6 @@ function controls(tree: ReactNode) {
 }
 
 const accent = '#007AFF';
-test('Today reads the clock when pressed', () => {
-  jest.useFakeTimers().setSystemTime(new Date(2026,1,1,23));
-  try {
-    const onChange = jest.fn();
-    const rows = controls(DueDatePicker({ value:'2026-02-01', accent, onChange }));
-    jest.setSystemTime(new Date(2026,1,2,1));
-    rows.get('quick-today')!.onPress!();
-    expect(onChange).toHaveBeenCalledWith('2026-02-02');
-  } finally { jest.useRealTimers(); }
-});
-
 test('read-only info entry requires no editor', () => {
   const onInfo = jest.fn();
   const rows = controls(TaskRow({
@@ -89,6 +78,23 @@ test('picker choices and step controls are individually identified buttons', () 
   }
   rows.get('list-option-0')!.onPress!();
   expect(onChange).toHaveBeenCalledWith('b');
+});
+
+test('Repeat and End Repeat show an icon and a primary-coloured label', () => {
+  const rows = controls(RepeatPicker({ due:'2026-01-01', accent, onChange:jest.fn(),
+    value:{ kind:'structured', frequency:'weekly', interval:3, weekdays:['MO'], end:{ kind:'after', count:3 } } }));
+  for (const [id, title, systemImage] of [
+    ['repeat-picker', 'Repeat', 'repeat'], ['end-repeat-picker', 'End Repeat', 'calendar.badge.checkmark'],
+  ]) {
+    const [node] = Children.toArray(rows.get(id)!.children) as ReactElement<Props & { title: string }>[];
+    const label = (typeof node.type === 'function' ? (node.type as (p: unknown) => ReactNode)(node.props) : node) as
+      ReactElement<Props & { title: string }>;
+    expect(label.type).toBe('Label');
+    expect(label.props).toMatchObject({ title, systemImage });
+    // The Menu's tint colours the icon; the title itself stays primary (white in dark mode).
+    const text = label.props.children as ReactElement<Props>;
+    expect(text.props).toMatchObject({ children: title, modifiers: [{ name:'foregroundStyle', value:'primary' }] });
+  }
 });
 
 test('details use shared row treatment', () => {
