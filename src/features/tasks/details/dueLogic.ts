@@ -1,4 +1,5 @@
 import { dueDate, isAllDay } from '../../../model';
+import { formatDay, formatTime } from '../../../ui/dateFormat';
 
 /**
  * Pure date/time helpers for the due picker. A due value is the codec's `Task.due`: an all-day
@@ -103,7 +104,7 @@ export function dueSubtitle(due: string | undefined, locale?: string): { date?: 
   if (!due) return {};
   const d = dueDate(due);
   if (isNaN(d.getTime())) return {};
-  const date = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(d);
+  const date = formatDay(dayString(d), 'full', locale);
   if (isAllDay(due)) return { date };
-  return { date, time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(d) };
+  return { date, time: formatTime(due, locale) };
 }

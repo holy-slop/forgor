@@ -1,30 +1,10 @@
 import { Image, HStack, Text } from '@expo/ui/swift-ui';
 import { accessibilityLabel, font, foregroundStyle, lineLimit } from '@expo/ui/swift-ui/modifiers';
-import { dueDate, isAllDay, isOverdue, type Task } from '../../model';
+import { isOverdue, type Task } from '../../model';
 import { TagPill } from '../../ui/components/TagPill';
 import { useTagColor } from '../../ui/TagColorContext';
+import { formatDue } from '../../ui/dateFormat';
 import { SECONDARY, secondaryText } from '../../ui/theme';
-import { dayString, quickPickDay } from './details/dueLogic';
-
-export function formatDue(due: string, now = new Date()) {
-  const d = dueDate(due);
-  const day = dayString(d);
-  const label =
-    day === dayString(now)
-      ? 'Today'
-      : day === quickPickDay('tomorrow', now)
-        ? 'Tomorrow'
-        : d > now && d < new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7)
-          ? d.toLocaleDateString(undefined, { weekday: 'long' })
-          : d.toLocaleDateString(undefined, {
-              month: 'short',
-              day: 'numeric',
-              year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric',
-            });
-  return isAllDay(due)
-    ? label
-    : label + ' ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-}
 
 const small = font({ textStyle: 'footnote' });
 /** Text pieces of the metadata line; tags are shown as pills instead. */

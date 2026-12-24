@@ -10,7 +10,7 @@ import { rowChrome, secondaryText, DEFAULT_LIST_COLOR } from '../../ui/theme';
 import type { HomeServices } from '../home/useHome';
 import { TaskRow } from '../tasks/TaskRow';
 import { CompletionCircle } from '../tasks/TaskRowControls';
-import { formatDue } from '../tasks/TaskRowDetails';
+import { formatDue } from '../../ui/dateFormat';
 import type { DetailsTarget } from '../tasks/details/TaskDetailsSheet';
 import { useSmartRows } from './useSmartRows';
 import { sectionsFor, type Section } from './sections';

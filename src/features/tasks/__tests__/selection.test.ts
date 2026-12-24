@@ -1,6 +1,6 @@
 import { openLinkNatively } from '../../../platform/openLinkNatively';
 import { accessibilityLabel, accessibilityValue, buttonStyle } from '@expo/ui/swift-ui/modifiers';
-import { formatDue } from '../TaskRowDetails';
+import { formatDue } from '../../../ui/dateFormat';
 import { TaskRow } from '../TaskRow';
 import { MemoryTodoStore } from '../../../data/memoryStore';
 import { TaskListController } from '../../../data/taskListController';

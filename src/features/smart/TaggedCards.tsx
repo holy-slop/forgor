@@ -9,7 +9,7 @@ import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme
 import { displayColor, rowLeading, type LeadingAction } from '../deck/board';
 import { LeadingControl } from '../deck/RowLeading';
 import { useDue } from '../deck/useDue';
-import { formatDue } from '../tasks/TaskRowDetails';
+import { formatDue } from '../../ui/dateFormat';
 import { cardsWithLabel } from './logic';
 
 /** What a tag view needs from Root to show Deck cards: the boards, their shared controllers, the card sheet. */

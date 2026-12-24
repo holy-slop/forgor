@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import type { DeckCard } from '../../data/deck';
 import { TagPill } from '../../ui/components/TagPill';
 import { secondaryText } from '../../ui/theme';
-import { formatDue } from '../tasks/TaskRowDetails';
+import { formatDue } from '../../ui/dateFormat';
 import { shortPreview } from './preview';
 import { useDue } from './useDue';
 

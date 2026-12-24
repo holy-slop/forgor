@@ -12,7 +12,7 @@ import { memo, useCallback, useRef, useState } from 'react';
 
 import { useReturnKey, ZWSP } from '../../ui/returnKey';
 import { parseDatePhrase } from './parseDatePhrase';
-import { formatDue } from './TaskRowDetails';
+import { formatDue } from '../../ui/dateFormat';
 import type { NativeField, TitleEditing } from './useKeyboardHandoff';
 
 export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked' | 'registerField'>> {

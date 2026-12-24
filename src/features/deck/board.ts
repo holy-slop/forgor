@@ -2,7 +2,8 @@ import type { DeckBoardController, DeckCard, DeckStack } from '../../data/deck';
 import { normalizeColor } from '../../data/deck/dates';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
 import { dueDate, isAllDay, isOverdue } from '../../model/due';
-import { foldText } from '../../model';
+import { foldText, localDayOf } from '../../model';
+import { formatDay, formatTime } from '../../ui/dateFormat';
 
 export async function refreshBoard(controller: DeckBoardController, notify: (message: string) => void) {
   try {
@@ -92,9 +93,8 @@ export { badgeBackground, badgeInk } from '../../ui/theme';
 export { preview } from './preview';
 
 export function dueChip(due: string, done: boolean, now: Date, locale?: string) {
-  const date = dueDate(due);
-  const day = date.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
-  const time = isAllDay(due) ? '' : ' ' + date.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+  const day = formatDay(localDayOf(dueDate(due)), 'short', locale);
+  const time = isAllDay(due) ? '' : ' ' + formatTime(due, locale);
   return { text: day + time, overdue: !done && isOverdue(due, now) };
 }
 
