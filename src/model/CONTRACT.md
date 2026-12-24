@@ -168,3 +168,33 @@ the unit is required (hunks do not carry it). `'both'` is mine then cloud. Words
 none added when mine ends or cloud starts with whitespace. Lines: exactly one line ending
 between them (none added when mine already ends with one; CRLF if either side uses it). An empty
 side yields the other unchanged. A missing choice means `'mine'`.
+
+## merge.ts
+
+Three-way merge of one task for offline sync: `mergeTask(base, mine, cloud)` → `{ value, conflicts }`.
+`value` has every auto-merged field applied; a conflicted field holds mine. The result is built from
+`mine`, so the internal edit symbols (`advancedTo`, `movedDue`) travel with a local change that wins.
+Inputs are never mutated; absent optional fields stay absent.
+
+Every field is three-way: a side equal to the base loses to the other side, equal sides give the
+cloud's value, and differing changes follow the field's rule (`scalar3(base, mine, cloud, equal?)`).
+
+| Field | Both changed differently |
+|---|---|
+| `title` | `mergeText` on words; an overlap is a `text` conflict "Title" with `hunks` |
+| `notes` | `mergeText` on lines (missing ≡ `''`, an empty result is absent); overlap → `text` conflict "Notes" |
+| `due`, `start`, `recurrence` | One unit `{ due, start, recurrence }`, `scalar` conflict "Date and Repeat". Instants compare by epoch, all-day dates by string (never equal to an instant), structured rules by frequency, interval, end and weekday set (not `raw`), custom rules by `raw`. A recurring completion is a schedule change, so both advancing alike merges and advancing against a rule or date edit conflicts |
+| `completed`, `completedAt` | Cannot diverge: the side that flipped wins. Completed → the cloud's `completedAt` if the cloud is completed, else mine; open → no `completedAt` |
+| `tags` | Never conflicts: `mergeTagSets` by `tagKey`. A one-sided change is taken exactly; otherwise base minus removals on either side plus additions on either side, cloud order and spelling first, local additions appended, no key twice |
+| `url`, `parentUid` | `scalar` conflict "URL" / "Parent" (missing ≡ `''`) |
+| `sortOrder` | Never conflicts: mine if it changed, else the cloud's |
+| `createdAt`, `modifiedAt` | Always the cloud's (unknown properties survive through the codec writing onto the cloud ICS) |
+
+`FieldConflict { field, label, type: 'scalar' | 'text', base, mine, cloud, hunks? }`; `field` is
+`'title' | 'notes' | 'schedule' | 'url' | 'parentUid'`, in that order.
+`applyTaskChoices(merged, conflicts, choices)` resolves by field: `'mine'` / `'cloud'` takes that
+side's value (`schedule` sets due, start and recurrence together; an absent value removes the
+field), `{ text }` sets a text field. A missing choice keeps the merged value (mine).
+
+`sameFields(a, b)`: equal for every field the codec writes (`completedAt` at second precision);
+the list controller uses it to match server versions and uncertain candidates.

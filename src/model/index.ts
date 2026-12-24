@@ -11,3 +11,4 @@ export * from './search';
 export * from './tags';
 export * from './color';
 export * from './textMerge';
+export * from './merge';

@@ -6,6 +6,7 @@ import {
   parseTodo,
   reducer,
   reparent,
+  sameFields,
   createTodoIcs,
   updateTodoIcs,
   type Action,
@@ -1005,21 +1006,4 @@ export class TaskListController {
     this.set({ ui: reducer(this.snapshot.ui, { type: 'setTasks', tasks }) });
     return entry;
   }
-}
-
-/** Equal for every field the codec writes (completedAt uses server precision). */
-function sameFields(a: Task, b: Task): boolean {
-  return (
-    a.title === b.title &&
-    (a.notes ?? '') === (b.notes ?? '') &&
-    a.completed === b.completed &&
-    (a.due ?? '') === (b.due ?? '') &&
-    a.start === b.start && a.url === b.url &&
-    a.createdAt === b.createdAt && a.modifiedAt === b.modifiedAt &&
-    a.completedAt?.slice(0, 19) === b.completedAt?.slice(0, 19) &&
-    JSON.stringify(a.tags) === JSON.stringify(b.tags) &&
-    JSON.stringify(a.recurrence) === JSON.stringify(b.recurrence) &&
-    (a.parentUid ?? '') === (b.parentUid ?? '') &&
-    a.sortOrder === b.sortOrder
-  );
 }
