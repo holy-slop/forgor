@@ -3,7 +3,7 @@ import { errorCategory, errorText, isTransient } from '../errorText';
 import { OpConflict, type ConflictDraft, type OpProgress, type ResolutionPlan } from './conflicts';
 import { sentStamp, SkipOp, UncertainPost } from './executor';
 import { cardOf, opsOnCard, remapOp, waitingOps, withDependents } from './holds';
-import { coalesceEdits, tempIds, withOpId, type DeckOp, type NewDeckOp, type OpHold } from './ops';
+import { coalesceEdits, isComment, tempIds, withOpId, type DeckOp, type NewDeckOp, type OpHold } from './ops';
 import type { BoardState } from './transforms';
 import { DeckRefusal } from './transport';
 
@@ -38,8 +38,6 @@ export interface OpQueueHost {
 }
 
 type EditOp = Extract<DeckOp, { kind: 'editCard' }>;
-
-export const isComment = (op: DeckOp) => op.kind === 'addComment' || op.kind === 'editComment' || op.kind === 'deleteComment';
 
 /** A random op id part: op ids stay unique across restarts. */
 const randomId = () => Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
@@ -236,11 +234,14 @@ export class OpQueue {
     return Object.keys(fields).length ? { ...rest, fields } : undefined;
   }
 
-  /** Retry: a refused op is sent again, its attempts starting over. False: no such refused op. */
+  /**
+   * Retry: a refused op is sent again, its attempts starting over (a comment is posted again: the
+   * user chose to). False: no such refused op.
+   */
   retry(opId: string): boolean {
     const op = this.get(opId);
     if (!op || op.refused === undefined) return false;
-    const { refused: _, ...again } = op;
+    const { refused: _, ...again } = op.kind === 'addComment' ? this.unstamp(op) : op;
     this.replace({ ...again, attempts: 0 } as DeckOp);
     return true;
   }
@@ -275,13 +276,25 @@ export class OpQueue {
     return released;
   }
 
-  /** A create not sent before: it is stamped (and the stamp stored) before its POST (decision 8). */
+  /**
+   * A create or comment not sent before: it is stamped (and the stamp stored) before its POST
+   * (decision 8). A stamped create adopts what its lost POST made; a stamped comment is refused
+   * (it may already be posted).
+   */
   unstamped(op: DeckOp): boolean {
+    if (op.kind === 'addComment') return !op.sent;
     return (op.kind === 'createCard' || op.kind === 'createStack') && !op.sent && this.host.resolveId(op.tempId) < 0;
   }
 
   stamp(op: DeckOp, confirmed: BoardState, now: Date) {
     this.replace({ ...op, sent: sentStamp(op, confirmed, now, this.host.resolveId) } as DeckOp);
+  }
+
+  /** The op's POST was not sent after all (it failed before, or at sign-in): its stamp goes. */
+  unstamp(op: DeckOp): DeckOp {
+    const { sent: _, ...unsent } = op;
+    this.replace(unsent as DeckOp);
+    return unsent as DeckOp;
   }
 
   /**

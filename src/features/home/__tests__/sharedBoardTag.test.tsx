@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { createTodoIcs, type Task } from '../../../model';
 import { AccountStore } from '../../../data/accountStore';
-import { MemoryDeckServer, MemoryDeckStore, type DeckBoard } from '../../../data/deck';
+import { DeckBoardController, MemoryDeckServer, MemoryDeckStore, type DeckBoard } from '../../../data/deck';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { MemoryTodoStore } from '../../../data/memoryStore';
 import { useHome, type HomeServices } from '../useHome';
@@ -37,16 +37,16 @@ async function setup() {
   }
   await act(async () => { root.render(<Home />); });
   await act(async () => { await tick(); });
-  return { root, box, server, own, shared };
+  return { root, box, server, own, shared, deck };
 }
 
 it('a tag edit skips a board the user cannot manage and reports no failure', async () => {
-  const { root, box, server, own, shared } = await setup();
+  const { root, box, server, own, shared, deck } = await setup();
   try {
     expect(box.boards.find(b => b.id === shared)?.canManage).toBe(false);
     server.calls.length = 0;
     let message: string | undefined;
-    await act(async () => { message = await box.view.editTag('work', 'Office', box.boards); });
+    await act(async () => { message = await box.view.editTag('work', 'Office', box.boards, (b) => new DeckBoardController(deck, b)); });
     expect(message).toBe('');
     expect(box.view.error).toBe('');
     expect(server.board(own)!.labels.map(l => l.title)).toEqual(['Office']);

@@ -170,8 +170,9 @@ function Presentation({ controller, id, onClose, meta }: {
 
   const column = draft && stacks.find((s) => s.id === controller.resolveId(draft.stackId));
   const unsent = controller.commentDraft(id);
-  // Comments queued for a card that is gone: their texts stay at hand (Copy) until they are dealt with.
-  const queuedTexts = missing ? controller.commentView(id).rows.filter((row) => !row.comment) : [];
+  // Comments queued for a card that is gone (new ones and edits): their texts stay at hand (Copy) until they are dealt with.
+  const queuedTexts = missing
+    ? controller.commentView(id).rows.filter((row) => row.queued && row.message !== row.comment?.message) : [];
 
   return (
     <DetailsSheetFrame

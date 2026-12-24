@@ -404,7 +404,7 @@ test('a rejected comment write keeps the draft and allows retry', async () => {
   await act(async () => root.render(<Composer />));
   await press('send-comment');
   expect(notify).toHaveBeenCalledTimes(1);
-  expect(notify).toHaveBeenCalledWith(expect.stringMatching(/may already be posted.*503/));
+  expect(notify).toHaveBeenCalledWith(expect.stringMatching(/^Couldn’t save the comment\. .*503/));
   expect(mockField.mock.calls.at(-1)![0].text.value).toBe('hello');
   await press('send-comment');
   expect(write).toHaveBeenCalledTimes(2);

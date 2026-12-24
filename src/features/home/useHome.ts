@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AccountStore } from '../../data/accountStore';
 import type { TaskListInfo } from '../../data/caldav';
-import { DeckBoardController, type DeckApi, type DeckBoard } from '../../data/deck';
+import type { DeckApi, DeckBoard, DeckBoardController } from '../../data/deck';
 import { runInSession } from '../../data/session';
 import { errorCategory, errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
@@ -269,7 +269,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
    * `boardController`: the account's board controllers (the tag's label ops go into their queues).
    */
   function editTag(from: string, to: string | null, boards: readonly DeckBoard[],
-    boardController: (board: DeckBoard) => DeckBoardController = (board) => new DeckBoardController(deck, board)): Promise<string> {
+    boardController: (board: DeckBoard) => DeckBoardController): Promise<string> {
     // Not run: a cross-list move started while it waited.
     let failure = 'Tags couldn’t be updated while reminders were moving. Try again.';
     setTagEdits(n => n + 1);

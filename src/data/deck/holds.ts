@@ -1,7 +1,7 @@
 import { errorCategory } from '../errorText';
 import { conflictId, ownerKey, type ConflictCenter, type ConflictOwner, type ConflictResolver } from '../sync/conflicts';
 import { liveFields, objectKey, type ConflictDraft } from './conflicts';
-import { resolveOp, tempIds, type DeckOp } from './ops';
+import { isComment, resolveOp, tempIds, type DeckOp } from './ops';
 import { findCard, type BoardState } from './transforms';
 
 /**
@@ -16,8 +16,6 @@ import { findCard, type BoardState } from './transforms';
  * Comments stand apart from card changes (both ways): a comment op waits only for its card's
  * creation, for an earlier change of the same comment and for a board-wide hold.
  */
-
-const isComment = (op: DeckOp) => op.kind === 'addComment' || op.kind === 'editComment' || op.kind === 'deleteComment';
 
 /** Both change the same posted comment. */
 function sameComment(a: DeckOp, b: DeckOp): boolean {
@@ -244,13 +242,14 @@ export class DeckHolds {
 
 /**
  * The ops that go with `dropped` (op ids): those naming an item a dropped op creates, and so on
- * (a card added to a discarded column, an edit of a discarded card).
+ * (a card added to a discarded column, an edit of a discarded card). Comments stay: one on a card
+ * never created asks on its own (#50), so its text can be copied.
  */
 export function withDependents(queue: readonly DeckOp[], dropped: ReadonlySet<string>, resolve: (id: number) => number): Set<string> {
   const out = new Set(dropped);
   const lost = new Set<number>();
   for (const op of queue) {
-    if (!out.has(op.opId) && tempIds(op).some((t) => lost.has(t) && resolve(t) < 0)) out.add(op.opId);
+    if (!out.has(op.opId) && !isComment(op) && tempIds(op).some((t) => lost.has(t) && resolve(t) < 0)) out.add(op.opId);
     if (out.has(op.opId) && 'tempId' in op && resolve(op.tempId) < 0) lost.add(op.tempId);
   }
   return out;

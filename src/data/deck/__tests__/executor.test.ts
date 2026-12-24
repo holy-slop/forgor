@@ -330,16 +330,28 @@ describe('labels and the board', () => {
 });
 
 describe('comments', () => {
-  it('addComment reads the card (#50), lists (to spot duplicates), posts and reads the card back', async () => {
+  it('addComment reads the card (#50), lists (to spot duplicates) and posts; the count follows without a readback', async () => {
     const { run, a, todo, path, card, ctx } = await setup();
     const commented = jest.fn();
     ctx.commented = commented;
     const calls = await run({ kind: 'addComment', cardId: a, message: 'hi', draftRev: 1 });
     expect(calls.filter((c) => !c.includes('/cloud/user'))).toEqual([
-      `GET ${path(todo, a)}`, `GET ${OCS}/cards/${a}/comments?limit=50&offset=0`, `POST ${OCS}/cards/${a}/comments`, `GET ${path(todo, a)}`,
+      `GET ${path(todo, a)}`, `GET ${OCS}/cards/${a}/comments?limit=50&offset=0`, `POST ${OCS}/cards/${a}/comments`,
     ]);
     expect(card(a).commentsCount).toBe(1);
     expect(commented).toHaveBeenCalledWith(a, { added: expect.objectContaining({ message: 'hi', isOwn: true }) });
+  });
+
+  it('addComment reads the card back when its count and the listing disagree (another comment came meanwhile)', async () => {
+    const { run, api, a, todo, path, card, server } = await setup();
+    const list = api.listComments.bind(api);
+    jest.spyOn(api, 'listComments').mockImplementationOnce(async (ref) => {
+      server.addComment(a, { message: 'elsewhere' });
+      return list(ref);
+    });
+    const calls = await run({ kind: 'addComment', cardId: a, message: 'hi', draftRev: 1 });
+    expect(calls.filter((c) => !c.includes('/cloud/user')).at(-1)).toBe(`GET ${path(todo, a)}`);
+    expect(card(a).commentsCount).toBe(2);
   });
 
   it('editComment lists, merges and writes; deleteComment deletes and reads the count back', async () => {
@@ -365,6 +377,14 @@ describe('comments', () => {
     server.gate.fail({ method: 'POST' }, 'offline');
     await expect(run({ kind: 'addComment', cardId: a, message: 'hi', draftRev: 1 })).rejects.toThrow(UncertainPost);
     expect(server.calls.filter((c) => c.startsWith('POST'))).toHaveLength(1);
+  });
+
+  it('an add to a card that was never created asks with its text (#50), posting nothing', async () => {
+    const { run, server } = await setup();
+    await expect(run({ kind: 'addComment', cardId: -7, message: 'hi', draftRev: 1 })).rejects.toMatchObject({
+      draft: { kind: 'containerGone', object: { type: 'comment' }, detail: { texts: ['hi'] } },
+    });
+    expect(server.calls.filter((c) => c.startsWith('POST'))).toEqual([]);
   });
 
   it('a failed read before the POST is no uncertain delivery: the op can wait', async () => {

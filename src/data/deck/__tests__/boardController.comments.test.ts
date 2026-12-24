@@ -5,7 +5,7 @@ import { DeckBoardController, type DeckBoardControllerOptions } from '../boardCo
 import { commentsPrefix, opPrefix, type StoredOp } from '../boardRecords';
 import { MemoryDeckServer } from '../memoryServer';
 import { MemoryDeckStore } from '../memoryStore';
-import type { DeckBoard } from '../types';
+import type { DeckBoard, DeckComment } from '../types';
 import { DeckGate } from './helpers/gates';
 
 /**
@@ -15,6 +15,12 @@ import { DeckGate } from './helpers/gates';
  */
 
 const NOW = new Date('2026-12-15T12:00:00Z');
+
+/** Waits (a few turns at most) until `done` holds. */
+const until = async (done: () => boolean) => {
+  for (let i = 0; i < 50 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(done()).toBe(true);
+};
 
 const settle = async () => {
   for (let i = 0; i < 3; i++) {
@@ -298,6 +304,53 @@ describe('uncertain delivery', () => {
     expect(ctl.getSnapshot()).toMatchObject({ pending: 0, refused: [] });
   });
 
+  it('a POST cut short by a restart is refused after it: posted once, never sent again by itself', async () => {
+    const w = await world();
+    const api = new MemoryDeckStore(w.server);
+    const first = await w.loaded(api);
+    // The POST lands; the app is closed before its answer comes back, so the records still have the op.
+    const post = api.createComment.bind(api);
+    jest.spyOn(api, 'createComment').mockImplementationOnce(async (ref, message) => {
+      await post(ref, message);
+      return new Promise<never>(() => undefined);
+    });
+    await first.writeComment(w.a, { kind: 'add', message: 'once' });
+    await until(() => w.posts().length === 1);
+    await first.persisted();
+    first.dispose();
+
+    const second = w.open();
+    await second.hydrate();
+    await second.flush();
+    expect(w.posts()).toHaveLength(1);
+    expect(serverComments(w.server, w.a)).toEqual(['once']);
+    const [refused] = second.getSnapshot().refused;
+    expect(refused.message).toMatch(/^Couldn't add a comment\. This comment may already be posted\./);
+    expect(shown(second, w.a)).toEqual([['once', 'refused']]);
+    // Retry is the explicit resend.
+    second.retryOp(refused.opId);
+    await second.flush();
+    expect(serverComments(w.server, w.a)).toEqual(['once', 'once']);
+    expect(second.getSnapshot()).toMatchObject({ pending: 0, refused: [] });
+  });
+
+  it('Discard of a refused comment puts its text back in an empty composer, never over a new draft', async () => {
+    const w = await world();
+    const ctl = await w.loaded();
+    w.gate.fail({ method: 'POST' }, 'offline');
+    await ctl.writeComment(w.a, { kind: 'add', message: 'first' });
+    await ctl.flush();
+    ctl.discardOp(ctl.getSnapshot().refused[0].opId);
+    expect(ctl.commentDraft(w.a)).toBe('first');
+    ctl.setCommentDraft(w.a, 'second');
+    w.gate.fail({ method: 'POST' }, 'offline');
+    await ctl.writeComment(w.a, { kind: 'add', message: 'second' });
+    await ctl.flush();
+    ctl.setCommentDraft(w.a, 'typing');
+    ctl.discardOp(ctl.getSnapshot().refused[0].opId);
+    expect(ctl.commentDraft(w.a)).toBe('typing');
+  });
+
   it('a refused comment survives a restart, still refused', async () => {
     const w = await world();
     const ctl = await w.loaded();
@@ -316,5 +369,55 @@ describe('uncertain delivery', () => {
     again.discardOp(again.getSnapshot().refused[0].opId);
     expect(again.getSnapshot().pending).toBe(0);
     expect(shown(again, w.a)).toEqual([]);
+  });
+});
+
+describe('the listing and texts that would be lost', () => {
+  it('a listing answered late does not replace a newer one', async () => {
+    const w = await world();
+    const api = new MemoryDeckStore(w.server);
+    const ctl = await w.loaded(api);
+    let answer!: (comments: DeckComment[]) => void;
+    jest.spyOn(api, 'listComments').mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const older = ctl.listComments(w.a);
+    await until(() => answer !== undefined);
+    w.server.addComment(w.a, { message: 'new' });
+    await ctl.listComments(w.a);
+    answer([]);
+    expect((await older).map((c) => c.message)).toEqual(['new']);
+    expect(shown(ctl, w.a)).toEqual([['new', '']]);
+  });
+
+  it('discarding a card never created keeps its comments: each asks on its own (#50) with its text to Copy', async () => {
+    const w = await world();
+    const ctl = await w.loaded();
+    w.gate.fail({ method: 'POST', path: /\/cards$/ }, 400);
+    const card = ctl.createCard(w.todo, 'New card');
+    await ctl.writeComment(card, { kind: 'add', message: 'about the new card' });
+    await ctl.flush();
+    const [refused] = ctl.getSnapshot().refused;
+    expect(refused.message).toMatch(/New card/);
+    ctl.discardOp(refused.opId);
+    await ctl.flush();
+    await settle();
+    expect(w.only('containerGone')).toMatchObject({ object: { type: 'comment' }, detail: { texts: ['about the new card'] } });
+    expect(w.posts()).toEqual([]);
+  });
+
+  it('a board gone in the cloud offers the unsent composer drafts for Copy too; Discard forgets them', async () => {
+    const w = await world();
+    const ctl = await w.loaded();
+    ctl.setCommentDraft(w.b, 'half a thought');
+    ctl.updateCard(w.a, { title: 'x' });
+    await w.cloud.deleteBoard(w.B);
+    await ctl.flush();
+    await settle();
+    const conflict = w.only('containerGone');
+    expect(conflict.detail?.texts).toEqual(['x', 'half a thought']);
+    await w.conflicts.resolve(conflict.id, { kind: 'option', option: 'discard' });
+    await settle();
+    expect(ctl.commentDraft(w.b)).toBe('');
+    await ctl.persisted();
+    expect(await w.records.scan(commentsPrefix(w.B))).toEqual([]);
   });
 });

@@ -379,6 +379,22 @@ test('a card that is gone shows a Close button and disables Done', async () => {
   expect(onClose).toHaveBeenCalled();
 });
 
+test('a card that is gone offers its queued comment edits for Copy too', async () => {
+  const { server, controller, id } = await setup();
+  const comment = server.addComment(id, { message: 'original' });
+  await act(async () => { await controller.listComments(id); });
+  // The edit is on its way while the card is deleted elsewhere.
+  server.gate.hold({ method: 'PUT' });
+  await act(async () => { await controller.writeComment(id, { kind: 'edit', id: comment, base: 'original', message: 'edited' }); });
+  await new MemoryDeckStore(server).deleteCard({ boardId: controller.boardId, stackId: server.card(id)!.stackId, cardId: id });
+  await act(async () => controller.refresh());
+  expect(byId('card-close')).toBeDefined();
+  await press('copy-queued-comment-c' + comment);
+  expect(jest.requireMock('../../../platform/clipboard').copyText).toHaveBeenCalledWith('edited');
+  server.gate.release();
+  await act(async () => controller.flush());
+});
+
 test('no card id renders nothing', async () => {
   const { controller } = await setup();
   await act(async () => view.render(<CardDetailsSheet controller={controller} cardId={null} onClose={jest.fn()} />));

@@ -31,8 +31,8 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
   services: HomeServices;
   boards: DeckBoard[];
   setBoards: (boards: DeckBoard[]) => void;
-  /** The board's controller, for its full Board Settings from the gear (else only name and colour). */
-  boardController?: (board: DeckBoard) => DeckBoardController;
+  /** The account's board controllers: Board Settings from the gear, and tag edits everywhere. */
+  boardController: (board: DeckBoard) => DeckBoardController;
   /** A tag was renamed or deleted everywhere: open boards load their labels and cards again. */
   onTagEdited?: () => void;
   navigate: (value: string) => void;
@@ -216,8 +216,7 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
                       edit={editing} inactive={editing && blocked}
                       action={() => {
                         if (!editing) navigate('deck:' + b.id);
-                        else if (boardController) setBoardSettings(boardController(b));
-                        else open({ kind: 'Board', item: b });
+                        else setBoardSettings(boardController(b));
                       }} />
                   ))}
                 </Section>

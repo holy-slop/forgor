@@ -47,7 +47,7 @@ async function mount() {
   const store = { subscribe: () => () => {}, getSnapshot: () => 0, keptTitles: () => [] };
   const root = createRoot();
   const render = () =>
-    act(async () => root.render(<HomeScreen services={{ store } as any} boards={[]} setBoards={jest.fn()}
+    act(async () => root.render(<HomeScreen services={{ store } as any} boards={[]} setBoards={jest.fn()} boardController={jest.fn()}
       navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} />));
   await render();
   const banners = () => root.container.queryAll((i) => (i.type as unknown) === 'Banner' && !i.props.testID).map((i) => i.props);

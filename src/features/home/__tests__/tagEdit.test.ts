@@ -3,6 +3,7 @@ import { AccountStore } from '../../../data/accountStore';
 import { DeckBoardController, MemoryDeckStore, type DeckBoard } from '../../../data/deck';
 import { gatedDeckServer } from '../../../data/deck/__tests__/helpers/gates';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
+import { MemorySyncStore } from '../../../data/sync/store';
 import { MemoryTodoStore } from '../../../data/memoryStore';
 import { editTagEverywhere, tagConfirmText, tagFailureText, tagScope } from '../tagEdit';
 import { instrument } from '../../../data/__tests__/helpers/caldav';
@@ -129,4 +130,24 @@ test('editTagEverywhere skips a board that cannot be managed without counting it
   expect(server.calls.filter(c => c.includes(`/boards/${shared}`))).toEqual([]);
   expect(server.board(shared)!.labels.map(l => l.title)).toEqual(['Work']);
   expect(controllers.has(shared)).toBe(false);
+});
+
+test('editTagEverywhere plans from the fresh listing: a tag the cloud added since the board was cached is renamed too', async () => {
+  const { store, server, deck, meta } = await setup();
+  const records = new MemorySyncStore();
+  const other = (await deck.listBoards()).find(b => b.title === 'Other')!;
+  // The board was read once and cached (without "work")...
+  const before = new DeckBoardController(deck, other, { records });
+  await before.refresh();
+  await before.persisted();
+  before.dispose();
+  // ...then the cloud added "work" to it.
+  await deck.createLabel(other.id, { title: 'work', color: '00FF00' });
+  const controllers = new Map<number, DeckBoardController>();
+  const boardController = (b: DeckBoard) => {
+    if (!controllers.has(b.id)) controllers.set(b.id, new DeckBoardController(deck, b, { records }));
+    return controllers.get(b.id)!;
+  };
+  expect(await editTagEverywhere({ store, deck, meta, boardController }, [], 'work', 'Job')).toBe(0);
+  expect(server.board(other.id)!.labels.map(l => l.title).sort()).toEqual(['Bug', 'Job']);
 });

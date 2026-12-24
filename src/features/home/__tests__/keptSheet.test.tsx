@@ -64,7 +64,7 @@ function fakeStore() {
 test('Show opens a sheet with each kept title, Copy and Discard per title, and Discard All', async () => {
   const store = fakeStore();
   const root = createRoot();
-  await act(async () => root.render(<HomeScreen services={{ store } as any} boards={[]} setBoards={jest.fn()}
+  await act(async () => root.render(<HomeScreen services={{ store } as any} boards={[]} setBoards={jest.fn()} boardController={jest.fn()}
     navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} />));
   const find = (id: string): any => root.container.queryAll((i) => i.props.testID === id)[0]?.props;
   const sheet = () => find('kept-sheet');

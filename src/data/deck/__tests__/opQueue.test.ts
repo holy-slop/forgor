@@ -69,6 +69,22 @@ describe('OpQueue', () => {
     expect(q.length).toBe(0);
   });
 
+  it('an add is stamped before its POST; Retry and a failure before the POST take the stamp off', () => {
+    const { q } = queue();
+    const empty = { board: { id: 1, title: 'B', color: '0082c9', archived: false, labels: [], canManage: true }, stacks: [] };
+    const add = q.push({ kind: 'addComment', cardId: 5, message: 'hi', draftRev: 1 });
+    expect(q.unstamped(add)).toBe(true);
+    q.stamp(add, empty, new Date(0));
+    expect(q.get(add.opId)?.sent).toEqual({ at: new Date(0).toISOString(), known: [] });
+    expect(q.unstamped(q.get(add.opId)!)).toBe(false);
+    q.unstamp(q.get(add.opId)!);
+    expect(q.get(add.opId)?.sent).toBeUndefined();
+    q.stamp(q.get(add.opId)!, empty, new Date(0));
+    q.refuse(q.get(add.opId)!, 'Couldn\'t add a comment. This comment may already be posted.', 0);
+    q.retry(add.opId);
+    expect(q.get(add.opId)?.sent).toBeUndefined();
+  });
+
   it('a removed held op ends its conflict; orphan holds are released', () => {
     const { q, dropped } = queue();
     const a = q.push({ kind: 'renameStack', stackId: 10, base: 'a', title: 'b' });

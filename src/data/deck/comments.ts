@@ -82,6 +82,8 @@ export function commentView(listed: readonly DeckComment[] | undefined, ops: rea
 export class BoardComments {
   private readonly drafts = new Map<number, Draft>();
   private readonly listings = new Map<number, DeckComment[]>();
+  /** Per card: the latest listing request or sent change (an older listing's answer is stale). */
+  private readonly generations = new Map<number, number>();
   private readonly changedListeners = new Set<(id: number) => void>();
   private readonly cleared = new Set<(id: number, submitted: string) => void>();
   private readonly views = new Map<number, { listed: unknown; ops: string; view: CommentView }>();
@@ -123,6 +125,11 @@ export class BoardComments {
     for (const listener of this.changedListeners) listener(id);
   }
 
+  /** The unsent drafts' texts (to Copy before they go with the board). */
+  draftTexts(): string[] {
+    return [...this.drafts.values()].map((d) => d.text).filter((text) => text.trim());
+  }
+
   /** The draft's text was queued as a comment: it is cleared unless it changed since `revision`. */
   sent(cardId: number, revision: number) {
     const id = this.host.resolve(cardId);
@@ -142,8 +149,25 @@ export class BoardComments {
     return this.listings.get(this.host.resolve(cardId));
   }
 
-  setListing(cardId: number, listed: DeckComment[]) {
+  /** A listing request starts: returns its generation, for `answered`. */
+  asking(cardId: number): number {
     const id = this.host.resolve(cardId);
+    const generation = (this.generations.get(id) ?? 0) + 1;
+    this.generations.set(id, generation);
+    return generation;
+  }
+
+  /**
+   * A listing request (`generation`) answered: kept unless a later request or a sent change came
+   * meanwhile. Returns the card's listing now.
+   */
+  answered(cardId: number, generation: number, listed: DeckComment[]): DeckComment[] {
+    const id = this.host.resolve(cardId);
+    if (this.generations.get(id) === generation) this.setListing(id, listed);
+    return this.listings.get(id) ?? listed;
+  }
+
+  private setListing(id: number, listed: DeckComment[]) {
     this.listings.set(id, listed);
     this.host.changed(id);
   }
@@ -151,6 +175,8 @@ export class BoardComments {
   /** A sent op's answer, folded into the listing (when the card's comments were listed). */
   apply(cardId: number, change: CommentChanged) {
     const id = this.host.resolve(cardId);
+    // A listing asked for before this change may not have it.
+    this.asking(id);
     const listed = this.listings.get(id);
     if (!listed) return;
     let next: DeckComment[];

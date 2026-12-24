@@ -87,7 +87,7 @@ function missing(err: unknown): boolean {
   return err instanceof HttpError && !(err instanceof AuthError) && (err.status === 403 || err.status === 404);
 }
 
-/** A create's first attempt: now, and the ids its container has in `state` (spec decision 8). */
+/** A create's (or comment's) first attempt: now, and the ids its container has in `state` (spec decision 8). */
 export function sentStamp(op: DeckOp, state: BoardState, now: Date, resolve: (id: number) => number, boards: number[] = []): SentStamp | undefined {
   const at = now.toISOString();
   switch (op.kind) {
@@ -99,6 +99,8 @@ export function sentStamp(op: DeckOp, state: BoardState, now: Date, resolve: (id
       return { at, known: state.stacks.map((s) => s.id) };
     case 'createBoard':
       return { at, known: boards };
+    case 'addComment':
+      return { at, known: [] };
     default:
       return undefined;
   }
@@ -683,17 +685,21 @@ export class UncertainPost extends Error {
   }
 }
 
+const UNCERTAIN = 'This comment may already be posted.';
+
+/** Why a comment stamped before a restart (its POST cut short) is refused instead of sent. */
+export const INTERRUPTED_POST = `${UNCERTAIN} Sending it was interrupted.`;
+
 /**
  * #49, #50. Each request runs in the write session on its own, so a sign-in resumes that request,
  * never the op (a POST that landed is not sent again because its readback needed a sign-in).
  */
 async function comment(api: DeckApi, op: CommentOp, ctx: ExecContext): Promise<Commit> {
   const run = new Run(api, ctx);
-  const id = realId(ctx, op.cardId);
   switch (op.kind) {
-    case 'addComment': return addComment(run, op, id);
-    case 'editComment': return editComment(run, op, id);
-    case 'deleteComment': return deleteComment(run, op, id);
+    case 'addComment': return addComment(run, op);
+    case 'editComment': return editComment(run, op, realId(ctx, op.cardId));
+    case 'deleteComment': return deleteComment(run, op, realId(ctx, op.cardId));
   }
 }
 
@@ -727,12 +733,16 @@ async function readBack(run: Run, ref: CardRef): Promise<Commit> {
   }
 }
 
-/** Never conflicts, unless the card is gone (#50). */
-async function addComment(run: Run, op: Op<'addComment'>, id: number): Promise<Commit> {
+/** Never conflicts, unless the card is gone (#50), also when it was never created (its create was discarded). */
+async function addComment(run: Run, op: Op<'addComment'>): Promise<Commit> {
+  const id = run.ctx.resolveId(op.cardId);
+  if (id < 0) throw cardGone(run, `new:${op.opId}`, id, op.message);
   const read = await inSession(run, () => run.read(id, commentRef(run, id).stackId));
   if (!read) throw cardGone(run, `new:${op.opId}`, id, op.message);
-  const posted = await postComment(run.api, read.ref, op.message);
+  const { posted, listed } = await postComment(run.api, read.ref, op.message);
   run.ctx.commented?.(id, { added: posted });
+  // The listing accounts for the card's count: the card as read, with this comment counted.
+  if (listed === read.card.commentsCount) return (state) => placeCard(state, { ...read.card, commentsCount: listed + 1 });
   return readBack(run, read.ref);
 }
 
@@ -786,18 +796,19 @@ async function deleteComment(run: Run, op: Op<'deleteComment'>, id: number): Pro
 
 /**
  * Posts once. Any failure but a sign-in may have reached the server: the baseline (listed first)
- * tells a new matching comment, and the op is refused with the warning (`UncertainPost`).
+ * tells a new matching comment, and the op is refused with the warning (`UncertainPost`). Returns
+ * the comment and how many the baseline listed.
  */
-async function postComment(api: DeckApi, ref: CardRef, message: string): Promise<DeckComment> {
+async function postComment(api: DeckApi, ref: CardRef, message: string): Promise<{ posted: DeckComment; listed: number }> {
   const comments = await runInSession(api.session, () => api.listComments(ref));
   // The baseline excludes older identical posts, including ones in the same second.
   const before = new Set(comments.map(c => c.id));
   try {
-    return await runInSession(api.session, () => api.createComment(ref, message));
+    return { posted: await runInSession(api.session, () => api.createComment(ref, message)), listed: comments.length };
   } catch (error) {
     const category = errorCategory(error);
     if (category === 'auth') throw error;
-    const warning = `This comment may already be posted. ${errorText(error)}`;
+    const warning = `${UNCERTAIN} ${errorText(error)}`;
     if (category === 'offline') {
       // Only verification can resume after an ambiguous POST. Even an empty
       // read can race a late commit, so it cannot rule out a duplicate.

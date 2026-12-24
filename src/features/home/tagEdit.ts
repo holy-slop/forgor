@@ -76,21 +76,25 @@ export async function editTagEverywhere(
     to = tagRenameTarget(from, rename);
     if (!to) return 0; // unchanged, or nothing left once cleaned
   }
-  const fresh = await runInSession(deck.session, () => deck.listBoards()).catch(() => boards);
-  const [lists, failedBoards] = await Promise.all([store.editTag(from, to), editBoards(boardController, fresh, from, to)]);
+  const fresh = await runInSession(deck.session, () => deck.listBoards()).catch(() => undefined);
+  const [lists, failedBoards] = await Promise.all([
+    store.editTag(from, to), editBoards(boardController, fresh ?? boards, fresh !== undefined, from, to),
+  ]);
   await meta.renameRecentTag(from, to).catch(() => {});
   return lists.failedLists.length + failedBoards;
 }
 
 /**
  * Queues each board's plan (`planLabelEdit`, label ops) on the board's controller, skipping boards
- * whose labels the user cannot manage, then sends what can go now. A board read before plans with
- * its own view (queued changes included), one never read with the listing. Returns how many boards
+ * whose labels the user cannot manage, then sends what can go now. A board plans with the `fresh`
+ * listing's tags and its queued changes on top; without a fresh listing (offline) with its own view
+ * when it was read before (its cache), else with the listing it has. Returns how many boards
  * refused a change.
  */
 async function editBoards(
   controllerFor: (board: DeckBoard) => DeckBoardController,
   boards: readonly DeckBoard[],
+  fresh: boolean,
   from: string,
   to: string | null,
 ): Promise<number> {
@@ -101,7 +105,8 @@ async function editBoards(
     const controller = controllerFor(listed);
     await controller.hydrate();
     const view = controller.getSnapshot();
-    const board = view.loadedOnce ? { ...view.board, canManage: listed.canManage } : listed;
+    const board = fresh ? controller.boardOver(listed)
+      : view.loadedOnce ? { ...view.board, canManage: listed.canManage } : listed;
     const ids = controller.queueOps(planLabelEdit(board, from, to));
     if (ids.length) queued.push({ controller, ids });
   }

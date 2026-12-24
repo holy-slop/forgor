@@ -113,4 +113,10 @@ describe('withDependents', () => {
     const out = withDependents([create, into, editNew, other], new Set([create.opId]), resolve);
     expect([...out].sort()).toEqual([create.opId, into.opId, editNew.opId].sort());
   });
+
+  it('comments on a dropped card stay: each asks on its own (#50), so its text can be copied', () => {
+    const create = op({ kind: 'createCard', tempId: -4, stackId: 10, title: 'n', order: 0, fields: {} });
+    const comment = op({ kind: 'addComment', cardId: -4, message: 'hi', draftRev: 1 });
+    expect([...withDependents([create, comment], new Set([create.opId]), resolve)]).toEqual([create.opId]);
+  });
 });

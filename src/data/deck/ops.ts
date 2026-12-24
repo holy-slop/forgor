@@ -85,6 +85,7 @@ export interface OpHold {
 /**
  * A create's first attempt (spec decision 8): when it was sent and the ids its container had then.
  * A later run re-lists the container and adopts a new item with the same title instead of posting.
+ * A comment's stamp (no ids) says its POST may have been sent: it is never posted again by itself.
  */
 export interface SentStamp {
   at: string;
@@ -102,6 +103,10 @@ export type DeckOp = OpBody & {
 };
 
 export type DeckOpKind = DeckOp['kind'];
+
+/** A comment op: it stands apart from its card's other ops (holds.ts). */
+export const isComment = (op: DeckOp): op is Extract<DeckOp, { kind: 'addComment' | 'editComment' | 'deleteComment' }> =>
+  op.kind === 'addComment' || op.kind === 'editComment' || op.kind === 'deleteComment';
 
 /** An op as built, before the queue gives it an id. */
 export type NewDeckOp = OpBody;

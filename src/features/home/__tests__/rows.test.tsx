@@ -40,7 +40,7 @@ test('one full-width Home button navigates or edits according to mode', async ()
   const root = createRoot();
   const navigate = jest.fn();
   const get = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
-  await act(async () => root.render(<HomeScreen services={{} as any} boards={[{ id: 1, title: 'Board', labels: [{ id: 1, title: 'Plans', color: '00FF00' }] } as any]} setBoards={jest.fn()}
+  await act(async () => root.render(<HomeScreen services={{} as any} boards={[{ id: 1, title: 'Board', labels: [{ id: 1, title: 'Plans', color: '00FF00' }] } as any]} setBoards={jest.fn()} boardController={jest.fn()}
     navigate={navigate} active signOutLabel="Leave" onSignOut={jest.fn()} />));
   for (const kind of ['list', 'board', 'group']) {
     await act(async () => get('new-' + kind).onPress());
@@ -112,7 +112,7 @@ test('new Smart List focuses the name, labels days and toggles full-width tag an
   const services = { store: { getSnapshot: () => ({
     lists: [{ url: 'a', displayName: 'Work' }], tasks: [{ task: { tags: ['produce'] } }],
   }) } };
-  await act(async () => root.render(<HomeScreen services={services as any} boards={[]} setBoards={jest.fn()}
+  await act(async () => root.render(<HomeScreen services={services as any} boards={[]} setBoards={jest.fn()} boardController={jest.fn()}
     navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} />));
   await act(async () => get('new-smart').onPress());
   expect(get('settings-name').autoFocus).toBe(true);
@@ -139,7 +139,7 @@ test.each([1, 1.353, 1.786, 2.643])('Home edit layout at font scale %s', async s
   const root = createRoot();
   const navigate = jest.fn();
   const get = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
-  await act(async () => root.render(<HomeScreen services={{} as any} boards={[]} setBoards={jest.fn()}
+  await act(async () => root.render(<HomeScreen services={{} as any} boards={[]} setBoards={jest.fn()} boardController={jest.fn()}
     navigate={navigate} active signOutLabel="Leave" onSignOut={jest.fn()} />));
   const checkLayout = (constrained: boolean) => {
     for (const id of ['list-0', 'custom-0']) {
@@ -170,7 +170,7 @@ function renderHome() {
   const root = createRoot();
   const all = (id: string) => root.container.queryAll(i => i.props.testID === id);
   const get = (id: string) => all(id)[0].props;
-  const render = () => act(async () => root.render(<HomeScreen services={{} as any} boards={[]} setBoards={jest.fn()}
+  const render = () => act(async () => root.render(<HomeScreen services={{} as any} boards={[]} setBoards={jest.fn()} boardController={jest.fn()}
     navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} />));
   return { root, all, get, render };
 }

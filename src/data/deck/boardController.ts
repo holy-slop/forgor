@@ -7,11 +7,11 @@ import { BoardRecords, PERSIST_FAILED } from './boardRecords';
 import { BoardComments, type CommentView } from './comments';
 import { conflictReason, planResolution, type ConflictDraft, type OpProgress } from './conflicts';
 import { normalizeColor } from './dates';
-import { runOp, type ExecContext } from './executor';
+import { INTERRUPTED_POST, runOp, UncertainPost, type ExecContext } from './executor';
 import { cardOf, DeckHolds } from './holds';
 import { nextOrder } from './order';
-import { classifyFailure, describe, isComment, OpQueue, shownOp, userMessage, type OpMeta } from './opQueue';
-import { resolveOp, type DeckOp, type NewDeckOp } from './ops';
+import { classifyFailure, describe, OpQueue, shownOp, userMessage, type OpMeta } from './opQueue';
+import { isComment, resolveOp, type DeckOp, type NewDeckOp } from './ops';
 import { applyOp, findCard, sortStacks, type BoardState } from './transforms';
 import type { DeckApi, DeckBoard, DeckCard, DeckComment, DeckStack } from './types';
 
@@ -43,7 +43,8 @@ export { MAX_ATTEMPTS } from './opQueue';
  *
  * Comments (comments.ts) go through the same queue: adds, edits and deletes show at once on top of
  * the card's last listing (`commentView`) and are sent in turn. A POST whose delivery is uncertain
- * is refused with a warning, never sent again by itself (executor.ts `UncertainPost`).
+ * is refused with a warning, never sent again by itself (executor.ts `UncertainPost`); an add is
+ * stamped (`sent`) before its POST, so one a restart cut short is refused too.
  *
  * Persistence (with `records`, boardRecords.ts): the queue (holds and refusals included), the
  * temporary id map, the confirmed state and each card's comment listing and draft are stored, and
@@ -235,12 +236,27 @@ export class DeckBoardController {
 
   getSnapshot = (): DeckBoardSnapshot => this.snapshot;
 
-  private publish(patch: Partial<DeckBoardSnapshot> = {}) {
-    let view = this.confirmed;
+  /** `state` with the queued changes on top. */
+  private shown(state: BoardState): BoardState {
     const ops = this.queue.ops;
     const removal = ops.some((op) => op.kind === 'archiveBoard' || op.kind === 'deleteBoard');
-    const waiting = removal ? this.queue.waiting(this.confirmed) : new Set<string>();
+    const waiting = removal ? this.queue.waiting(state) : new Set<string>();
+    let view = state;
     for (const op of ops) if (shownOp(op, waiting)) view = applyOp(view, resolveOp(op, (id) => this.resolveId(id)));
+    return view;
+  }
+
+  /**
+   * `listed` (this board as just listed, fresher than its last read) with the queued changes on top:
+   * what a plan over the whole board starts from (a tag edited everywhere, tagEdit.ts).
+   */
+  boardOver(listed: DeckBoard): DeckBoard {
+    return this.shown({ board: listed, stacks: this.confirmed.stacks }).board;
+  }
+
+  private publish(patch: Partial<DeckBoardSnapshot> = {}) {
+    const view = this.shown(this.confirmed);
+    const ops = this.queue.ops;
     if ('notice' in patch) patch.noticeId = patch.notice === undefined ? undefined : ++this.noticeSeq;
     const refused = ops.filter((op) => op.refused !== undefined).map((op) => ({ opId: op.opId, message: op.refused! }));
     const held = ops.filter((op) => op.hold && cardOf(op) !== undefined).map((op) => this.resolveId(cardOf(op)!));
@@ -386,6 +402,13 @@ export class DeckBoardController {
       this.queue.unrestore(ops.length);
       records.unusable(ops.length);
       this.publish(cached ? { loadedOnce: true } : {});
+      return;
+    }
+    // A comment stamped before the restart: its POST was cut short and may have landed.
+    for (const { op } of ops) {
+      if (op.kind === 'addComment' && op.sent && op.refused === undefined && !op.hold) {
+        this.refuse(op, `Couldn't ${this.queue.what(op.opId)}. ${INTERRUPTED_POST}`);
+      }
     }
   }
 
@@ -567,6 +590,8 @@ export class DeckBoardController {
 
   /** What a failed op does next (opQueue.ts `classifyFailure`). */
   private async failed(op: DeckOp, err: unknown): Promise<Outcome> {
+    // A comment that failed before its POST (or at sign-in) was not posted: it may be sent again.
+    if (op.kind === 'addComment' && op.sent && !(err instanceof UncertainPost)) op = this.queue.unstamp(op);
     const failure = classifyFailure(op, err);
     const what = this.queue.what(op.opId);
     switch (failure.kind) {
@@ -610,7 +635,7 @@ export class DeckBoardController {
       this.refuse(op, `Couldn't ${this.queue.what(op.opId)}. ${conflictReason(draft)}`);
       return 'stay';
     }
-    const id = await this.holds.record(draft.hold?.board ? { ...draft, detail: { texts: this.queue.queuedTexts() } } : draft);
+    const id = await this.holds.record(draft.hold?.board ? { ...draft, detail: { texts: this.lostWithBoard() } } : draft);
     if (this.disposed) return 'wait';
     if (id === undefined) {
       this.unstoredConflict = op.opId;
@@ -623,6 +648,11 @@ export class DeckBoardController {
     this.draftFailed(op);
     this.publish();
     return 'stay';
+  }
+
+  /** The texts a board gone in the cloud would take along: queued changes and unsent comment drafts (to Copy). */
+  private lostWithBoard(): string[] {
+    return [...new Set([...this.queue.queuedTexts(), ...this.comments.draftTexts()])];
   }
 
   /** What the op wrote before its conflict: confirmed, and the op moves past it (conflicts.ts `OpProgress`). */
@@ -677,9 +707,14 @@ export class DeckBoardController {
     this.kick();
   }
 
-  /** Gives up a queued op (Discard): its effect rolls back, and what needs its item goes with it. */
+  /**
+   * Gives up a queued op (Discard): its effect rolls back, and what needs its item goes with it. A
+   * comment's text goes back to its card's composer when that is empty.
+   */
   discardOp(opId: string) {
+    const op = this.queue.get(opId);
     if (opId === this.running || !this.queue.discard(opId)) return;
+    if (op?.kind === 'addComment' && !this.comments.text(op.cardId).trim()) this.comments.set(op.cardId, op.message);
     // The conflict that couldn't be stored is moot once its op is gone.
     if (this.unstoredConflict !== undefined && !this.queue.get(this.unstoredConflict)) this.unstoredConflict = undefined;
     this.publish();
@@ -693,6 +728,8 @@ export class DeckBoardController {
     if (!op) return;
     const plan = planResolution(conflict, resolution, op, { temp: () => this.nextTemp--, view: this.view() });
     this.queue.applyPlan(op, plan);
+    // The board is gone: its comment drafts went into the conflict's texts (`lostWithBoard`).
+    if (plan.dropAll) this.comments.forgetAll();
     if (plan.refresh) this.needsRefresh = true;
     this.publish();
     this.kick();
@@ -869,13 +906,14 @@ export class DeckBoardController {
     const id = this.resolveId(cardId);
     // A card not created yet has no comments.
     if (id < 0) return [];
+    const generation = this.comments.asking(id);
     try {
       const card = findCard(this.confirmed, id);
       const listed = await runInSession(this.api.session, () =>
         this.api.listComments({ boardId: this.boardId, stackId: card?.stackId ?? 0, cardId: id }));
-      this.comments.setListing(id, listed);
+      const kept = this.comments.answered(id, generation, listed);
       this.publish();
-      return listed;
+      return kept;
     } catch (err) {
       const cached = this.comments.listing(id);
       if (cached) return cached;

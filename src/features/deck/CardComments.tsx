@@ -50,8 +50,8 @@ export function useDiscussion(controller: DeckBoardController, id: number, notif
       await reload();
       return saved;
     } catch (error) {
-      notify(change.kind === 'add' ? `This comment may already be posted. ${errorText(error)}`
-        : 'Could not confirm the comment change. Refresh and try again.');
+      // Nothing was queued (a send's own failures show on its row).
+      notify(`Couldn’t save the comment. ${errorText(error)}`);
       return false;
     } finally {
       writing.current = false;
