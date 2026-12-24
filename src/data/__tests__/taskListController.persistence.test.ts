@@ -4,6 +4,7 @@ import { OfflineError } from '../errors';
 import { MemoryKeyValueStore } from '../local';
 import { MemoryTodoStore } from '../memoryStore';
 import { MemorySyncStore } from '../sync/store';
+import type { Timers } from '../sync/writeBehind';
 import { TaskListController } from '../taskListController';
 import { fromRecords, keptKey, keptSeqKey, taskKey, taskPrefix, toRecord, type TaskRecord } from '../taskRecords';
 import { instrument, listEntry } from './helpers/caldav';
@@ -28,9 +29,28 @@ function stores(...tasks: Task[]) {
   return { todos, records: new MemorySyncStore() };
 }
 
-function controller(todos: MemoryTodoStore, records: MemorySyncStore, readOnly = false) {
-  return new TaskListController(todos, LIST_URL, { records, readOnly, now: () => NOW });
+function controller(todos: MemoryTodoStore, records: MemorySyncStore, readOnly = false, timers?: Timers) {
+  return new TaskListController(todos, LIST_URL, { records, readOnly, now: () => NOW, timers });
 }
+
+/** Retry timers run by hand. */
+function manualTimers() {
+  const pending: { fn: () => void; ms: number }[] = [];
+  const timers: Timers = {
+    set(fn, ms) {
+      const entry = { fn, ms };
+      pending.push(entry);
+      return () => {
+        const i = pending.indexOf(entry);
+        if (i >= 0) pending.splice(i, 1);
+      };
+    },
+  };
+  return { timers, due: () => pending.map((p) => p.ms), fire: () => pending.shift()?.fn() };
+}
+
+const UNREADABLE = "Saved changes for this list couldn't be read.";
+const rows = (records: MemorySyncStore) => (records as unknown as { rows: Map<string, string> }).rows;
 
 /** Lets queued promise callbacks (the store's async calls, the write-behind batch) run. */
 const settle = async (turns = 20) => {
@@ -332,6 +352,125 @@ describe('TaskListController persistence', () => {
     expect(todos.calls.filter((c) => c.startsWith('PUT'))).toEqual([]);
     jest.restoreAllMocks();
     expect(await records.scan('')).toEqual(before);
+  });
+});
+
+describe('TaskListController persistence: robustness (review round 1)', () => {
+  it('a refresh without server changes writes no records', async () => {
+    const { todos, records } = stores(t('m'), t('n'));
+    const c = controller(todos, records);
+    await c.refresh();
+    await c.persisted();
+    const batch = jest.spyOn(records, 'batch');
+    await c.refresh();
+    await settle();
+    await c.persisted();
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it('no PUT is sent until the batch carrying its uncertain payload is stored', async () => {
+    const { todos, records } = stores(t('m'));
+    const c = controller(todos, records);
+    await c.refresh();
+    await c.persisted();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const original = records.batch.bind(records);
+    jest.spyOn(records, 'batch').mockImplementation(async (puts, deletes) => {
+      if (puts.some((p) => (p.value as TaskRecord).uncertain)) await held;
+      return original(puts, deletes);
+    });
+    todos.calls.length = 0;
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    const done = c.flush();
+    await settle(50);
+    expect(todos.calls).toEqual([]);
+    expect((await records.get<TaskRecord>(taskKey(LIST_URL, 'm')))?.local?.title).toBe('Milk'); // earlier batch went through
+    release();
+    await done;
+    expect(todos.calls).toEqual(['PUT m.ics']);
+  });
+
+  it('a failed persist is retried with backoff; the PUT waits for it and the error is shown meanwhile', async () => {
+    const { todos, records } = stores(t('m'));
+    const clock = manualTimers();
+    const c = controller(todos, records, false, clock.timers);
+    await c.refresh();
+    await c.persisted();
+    const batch = jest.spyOn(records, 'batch');
+    // The edit's batch and the worker's next one fail at once; the first retry fails too.
+    for (let i = 0; i < 3; i++) batch.mockRejectedValueOnce(new Error('disk'));
+    todos.calls.length = 0;
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    const done = c.flush();
+    await settle(50);
+    expect(todos.calls).toEqual([]);
+    expect(c.getSnapshot().error).toBe("Changes couldn't be saved on this device.");
+    expect(clock.due()).toEqual([1000]);
+    clock.fire();
+    await settle(50);
+    expect(todos.calls).toEqual([]);
+    expect(clock.due()).toEqual([2000]);
+    clock.fire();
+    await done;
+    expect(todos.calls).toEqual(['PUT m.ics']);
+    expect(c.getSnapshot().error).toBeUndefined();
+    await c.persisted();
+    expect((await records.get<TaskRecord>(taskKey(LIST_URL, 'm')))?.dirty).toBe(false);
+  });
+
+  it('hydrate never rejects: a restored record that throws while applied blocks the list', async () => {
+    const { todos, records } = stores(t('m'));
+    const local = t('x', { title: 'X' });
+    Object.defineProperty(local, 'parentUid', { get: () => { throw new Error('bad'); }, enumerable: false });
+    jest.spyOn(records, 'scan').mockImplementation(async (prefix) =>
+      prefix.startsWith('task/') ? [{ key: taskKey(LIST_URL, 'x'), value: { dirty: true, rev: 1, local } as never }] : []);
+    const c = controller(todos, records);
+    await expect(c.hydrate()).resolves.toBeUndefined();
+    expect(c.getSnapshot().error).toBe(UNREADABLE);
+    const batch = jest.spyOn(records, 'batch');
+    await c.refresh();
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    await c.flush();
+    expect(todos.calls.filter((call) => call.startsWith('PUT'))).toEqual([]);
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it('a corrupt kept-title counter blocks the list, is not overwritten, and ids are not reused', async () => {
+    const { todos, records } = stores(t('m'));
+    const first = controller(todos, records, true);
+    await first.refresh();
+    first.watchInput(() => ({ m: 'Typed' }));
+    first.stageInput();
+    await first.persisted();
+    const [kept] = first.getSnapshot().kept;
+    first.discardKept(kept.id);
+    await first.persisted();
+    rows(records).set(keptSeqKey(LIST_URL), '{nope');
+
+    const second = controller(todos, records, true);
+    await second.hydrate();
+    expect(second.getSnapshot().error).toBe(UNREADABLE);
+    second.watchInput(() => ({ m: 'Typed again' }));
+    second.stageInput();
+    await second.persisted();
+    const [next] = second.getSnapshot().kept;
+    expect(next.id).toBeGreaterThan(kept.id);
+    expect(await records.get(keptKey(LIST_URL, next.id))).toEqual(next);
+    expect(rows(records).get(keptSeqKey(LIST_URL))).toBe('{nope');
+  });
+
+  it('a restored delete keeps its stored reason', async () => {
+    const { todos, records } = stores(t('m'));
+    const obj = todos.objects.get(`${LIST_URL}m.ics`)!;
+    const base = { url: `${LIST_URL}m.ics`, etag: obj.etag, ics: obj.ics };
+    await records.batch([{ key: taskKey(LIST_URL, 'm'), value: { base, dirty: true, rev: 2, deleted: { reason: 'clear' } } }]);
+    const c = controller(todos, records);
+    await c.hydrate();
+    todos.failWhen = (call) => call.startsWith('DELETE') && offline();
+    await c.flush();
+    await c.persisted();
+    expect(await records.get(taskKey(LIST_URL, 'm'))).toEqual({ base, dirty: true, rev: 2, deleted: { reason: 'clear' } });
   });
 });
 

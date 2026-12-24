@@ -16,8 +16,10 @@ import {
 } from '../model';
 import { PreconditionFailedError, withSlash, type TodoObject, type TodoStore } from './caldav';
 import { AuthError, ConflictError, HttpError, toAppError } from './errors';
+import { CorruptRecordError } from './sync/store';
 import { errorCategory, errorText } from './errorText';
 import type { SyncStore } from './sync/store';
+import { WriteBehind, type Timers, type WriteBatch } from './sync/writeBehind';
 import {
   fromRecords, keptFromRecords, keptKey, keptPrefix, keptSeqKey, taskKey, taskPrefix, toRecord,
   type TaskRecord,
@@ -54,10 +56,11 @@ import {
  * Persistence (with `records`). Every change of a task's base, local copy, dirty state or write
  * bookkeeping is written behind to its `task/<list>/<uid>` record (taskRecords.ts), one batch per
  * microtask turn; kept titles go to `kept/<list>/<id>`. `hydrate()` restores them (reads and the
- * worker wait for it). The worker sends a request only after every recorded change is persisted,
- * and a PUT's payload is persisted as `uncertain` before it is sent, so a crash before its answer
- * is recognised by the next 412 (spec "Write ordering"). A record that can't be read blocks sending
- * for the list and stays out of view; it is never overwritten.
+ * worker wait for it). The worker sends a request only after every recorded change is stored,
+ * and a PUT's payload is stored as `uncertain` before it is sent, so a crash before its answer is
+ * recognised by the next 412 (spec "Write ordering"). A failed persist is retried with backoff
+ * (`WriteBehind`) and writes wait for it. A record that can't be read blocks sending for the list
+ * and stays out of view; it is never overwritten.
  */
 
 export interface ServerEntry {
@@ -146,10 +149,13 @@ export interface ControllerOptions {
   onError?: (err: unknown) => void;
   /** Persists the list's task records and kept titles (see `hydrate`). Absent: memory only. */
   records?: SyncStore;
+  /** Timers for retrying failed persists (tests). */
+  timers?: Timers;
 }
 
 const READ_ONLY_NOTICE = 'This list is read-only.';
 const UNREADABLE_RECORDS = "Saved changes for this list couldn't be read.";
+const PERSIST_FAILED = "Changes couldn't be saved on this device.";
 const MOVING_NOTICE = 'Tasks are being moved. Try again when the move has finished.';
 
 /** Offline, sign-in, server errors and throttling are retried later; other 4xx (but 412) are refusals. */
@@ -251,6 +257,8 @@ export class TaskListController {
   private readonly inFlight = new Map<string, Task>();
   /** Tasks held by an unresolved conflict (restored from records; the merge sets them). Not sent. */
   private readonly conflictHolds = new Set<string>();
+  /** Why a restored unsent delete was made (kept as stored; default `user`). */
+  private readonly deletedReasons = new Map<string, 'user' | 'clear'>();
   private discardedWrite = false;
   private working: Promise<void> | null = null;
   private readonly now: () => Date;
@@ -280,14 +288,14 @@ export class TaskListController {
   private readonly unreadable = new Set<string>();
   private unreadableKept = 0;
   private storageError: string | undefined;
-  private readonly toPersist = new Set<string>();
-  private keptChanged = false;
-  private persistScheduled = false;
-  /** Batches scheduled or being written; `persistTail` settles after the last one. */
-  private persistBusy = 0;
-  private persistTail: Promise<void> = Promise.resolve();
+  /** The last persist failed (it is retried). */
+  private persistError: string | undefined;
+  /** The write-behind queue of the records (tokens: task keys, and the kept counter key for kept titles). */
+  private readonly queue: WriteBehind | undefined;
   private storedKept = new Set<number>();
   private storedKeptSeq = 0;
+  /** The stored kept counter couldn't be read: it is never written (ids continue above `now`). */
+  private keptSeqUnreadable = false;
 
   constructor(
     private readonly store: TodoStore,
@@ -296,6 +304,19 @@ export class TaskListController {
   ) {
     this.now = options.now ?? (() => new Date());
     this.readOnly = options.readOnly ?? false;
+    if (options.records) {
+      this.queue = new WriteBehind(options.records, {
+        build: (tokens) => this.buildBatch(tokens),
+        timers: options.timers,
+        onFailure: (err) => {
+          if (err !== undefined) this.log(`persist failed: ${errorCategory(err)}`);
+          const message = err === undefined ? undefined : PERSIST_FAILED;
+          if (message === this.persistError) return;
+          this.persistError = message;
+          this.set(this.errorState());
+        },
+      });
+    }
     this.snapshot = {
       ui: initialState({}),
       loading: false,
@@ -395,7 +416,7 @@ export class TaskListController {
 
   /** The `error` patch: a read failure wins over a write failure. */
   private errorState(): Pick<ControllerSnapshot, 'error'> {
-    return { error: this.readError ?? this.writeError?.message ?? this.storageError };
+    return { error: this.readError ?? this.writeError?.message ?? this.storageError ?? this.persistError };
   }
 
   /**
@@ -666,9 +687,16 @@ export class TaskListController {
     return this.hydration;
   }
 
-  /** Resolves when every change recorded so far is written to `records` (or its write failed). */
-  async persisted(): Promise<void> {
-    while (this.persistBusy) await this.persistTail;
+  /** Resolves when every change recorded so far is stored (waits through failed, retried persists). */
+  persisted(): Promise<void> {
+    return this.queue?.persisted() ?? Promise.resolve();
+  }
+
+  /** Something couldn't be read: send nothing, and (`stopWrites`) overwrite nothing. */
+  private blockUnreadable(stopWrites: boolean) {
+    if (stopWrites) this.persistOff = true;
+    this.blocked = true;
+    this.storageError = UNREADABLE_RECORDS;
   }
 
   private async restore(records: SyncStore): Promise<void> {
@@ -676,62 +704,81 @@ export class TaskListController {
     const keptRows: { key: string; value: unknown }[] = [];
     const corruptTasks: string[] = [];
     const corruptKept: string[] = [];
-    let storedSeq = 0;
+    let storedSeq: unknown;
     try {
       const tasks = taskPrefix(this.listUrl);
       const kept = keptPrefix(this.listUrl);
       taskRows.push(...await records.scan<unknown>(tasks, { onCorrupt: (key) => corruptTasks.push(key.slice(tasks.length)) }));
       keptRows.push(...await records.scan<unknown>(kept, { onCorrupt: (key) => corruptKept.push(key.slice(kept.length)) }));
-      const seq = await records.get<unknown>(keptSeqKey(this.listUrl)).catch(() => undefined);
-      if (typeof seq === 'number' && Number.isInteger(seq) && seq > 0) storedSeq = seq;
+      try {
+        storedSeq = (await records.get<unknown>(keptSeqKey(this.listUrl))) ?? 0;
+      } catch (err) {
+        if (!(err instanceof CorruptRecordError)) throw err;
+        storedSeq = undefined;
+      }
     } catch (err) {
-      // Nothing is known about what is stored: send nothing and overwrite nothing.
-      this.persistOff = true;
-      this.blocked = true;
-      this.storageError = UNREADABLE_RECORDS;
+      this.blockUnreadable(true);
       this.log(`hydrate failed: ${errorCategory(err)}`);
       this.set(this.errorState());
       return;
     }
+    this.restoring = true;
+    try {
+      this.apply(taskRows, keptRows, corruptTasks, corruptKept, storedSeq);
+    } catch (err) {
+      // A record passed the checks but can't be used: treat the list like an unreadable store.
+      this.blockUnreadable(true);
+      this.log(`hydrate failed: ${errorCategory(err)}`);
+      this.set(this.errorState());
+    } finally {
+      this.restoring = false;
+    }
+  }
 
+  private apply(
+    taskRows: { key: string; value: unknown }[],
+    keptRows: { key: string; value: unknown }[],
+    corruptTasks: string[],
+    corruptKept: string[],
+    storedSeq: unknown,
+  ) {
     const { tasks, corrupt } = fromRecords(this.listUrl, taskRows);
     const kept = keptFromRecords(this.listUrl, keptRows);
     for (const uid of [...corruptTasks, ...corrupt]) this.unreadable.add(uid);
-    this.unreadableKept = corruptKept.length + kept.corrupt.length;
+    const seqValid = typeof storedSeq === 'number' && Number.isInteger(storedSeq) && storedSeq >= 0;
+    this.keptSeqUnreadable = !seqValid;
+    this.unreadableKept = corruptKept.length + kept.corrupt.length + Number(!seqValid);
 
     const map: Record<string, Task> = { ...this.snapshot.ui.tasks };
     let restored = 0;
-    this.restoring = true;
-    try {
-      for (const r of tasks) {
-        const { uid } = r;
-        if (this.server.has(uid) || map[uid] || this.dirty.has(uid) || this.writing === uid) continue;
-        restored++;
-        if (r.base) this.server.set(uid, r.base);
-        if (r.dirty) this.dirty.add(uid);
-        if (r.rev) this.revisions.set(uid, r.rev);
-        if (r.uncertain) this.uncertain.set(uid, r.uncertain);
-        if (r.acknowledged) this.acknowledged.set(uid, r.acknowledged);
-        if (r.filename !== undefined) this.filenames.set(uid, r.filename);
-        if (r.held) this.conflictHolds.add(uid);
-        const task = r.dirty ? r.local : r.base?.task;
-        if (task) map[uid] = task;
-      }
-    } finally {
-      this.restoring = false;
+    for (const r of tasks) {
+      const { uid } = r;
+      if (this.server.has(uid) || map[uid] || this.dirty.has(uid) || this.writing === uid) continue;
+      restored++;
+      if (r.base) this.server.set(uid, r.base);
+      if (r.dirty) this.dirty.add(uid);
+      if (r.rev) this.revisions.set(uid, r.rev);
+      if (r.uncertain) this.uncertain.set(uid, r.uncertain);
+      if (r.acknowledged) this.acknowledged.set(uid, r.acknowledged);
+      if (r.filename !== undefined) this.filenames.set(uid, r.filename);
+      if (r.held) this.conflictHolds.add(uid);
+      if (r.deleted) this.deletedReasons.set(uid, r.deleted.reason);
+      const task = r.dirty ? r.local : r.base?.task;
+      if (task) map[uid] = task;
     }
 
     const ids = new Set(this.kept.map((k) => k.id));
     const restoredKept = kept.titles.filter((k) => !ids.has(k.id));
     this.storedKept = new Set(kept.titles.map((k) => k.id));
-    this.storedKeptSeq = storedSeq;
+    this.storedKeptSeq = seqValid ? storedSeq : 0;
     const unreadableIds = [...corruptKept, ...kept.corrupt].map(Number).filter(Number.isFinite);
-    this.keptSeq = Math.max(this.keptSeq, storedSeq, ...this.storedKept, ...unreadableIds);
+    // An unreadable counter may be above every stored id: continue above any counter value.
+    const floor = seqValid ? storedSeq : this.now().getTime();
+    this.keptSeq = Math.max(this.keptSeq, floor, ...this.storedKept, ...unreadableIds);
     if (restoredKept.length) this.kept = [...restoredKept, ...this.kept];
 
     if (this.unreadable.size || this.unreadableKept) {
-      this.blocked = true;
-      this.storageError = UNREADABLE_RECORDS;
+      this.blockUnreadable(false);
       this.log(`hydrate: ${this.unreadable.size + this.unreadableKept} unreadable records`);
     }
     const any = restored > 0 || restoredKept.length > 0;
@@ -747,78 +794,65 @@ export class TaskListController {
 
   /** The task's persisted state changed: its record is written with the next batch. */
   private changed(uid: string) {
-    if (!this.records || this.restoring || this.persistOff) return;
-    this.toPersist.add(uid);
-    this.schedulePersist();
+    if (this.restoring || this.persistOff) return;
+    this.queue?.mark(taskKey(this.listUrl, uid));
   }
 
-  /** The kept titles changed. */
+  /** The kept titles changed (token: the counter's key). */
   private keptMoved() {
-    if (!this.records || this.restoring || this.persistOff) return;
-    this.keptChanged = true;
-    this.schedulePersist();
+    if (this.restoring || this.persistOff) return;
+    this.queue?.mark(keptSeqKey(this.listUrl));
   }
 
-  /** One batch per microtask turn, written after the previous one (so they land in order). */
-  private schedulePersist() {
-    if (this.persistScheduled) return;
-    this.persistScheduled = true;
-    this.persistBusy++;
-    this.persistTail = this.persistTail.then(() => this.writeRecords());
-  }
-
-  private async writeRecords(): Promise<void> {
-    this.persistScheduled = false;
-    const uids = [...this.toPersist];
-    this.toPersist.clear();
-    const keptChanged = this.keptChanged;
-    this.keptChanged = false;
-    try {
-      const puts: { key: string; value: unknown }[] = [];
-      const deletes: string[] = [];
-      for (const uid of uids) {
-        if (this.unreadable.has(uid)) continue; // left as it is
-        const key = taskKey(this.listUrl, uid);
-        const record = this.recordOf(uid);
-        if (record) puts.push({ key, value: record });
-        else deletes.push(key);
+  /** The records for the marked tokens, from the current state. */
+  private buildBatch(tokens: readonly string[]): WriteBatch {
+    const puts: { key: string; value: unknown }[] = [];
+    const deletes: string[] = [];
+    const prefix = taskPrefix(this.listUrl);
+    const keptToken = keptSeqKey(this.listUrl);
+    let keptChanged = false;
+    for (const token of tokens) {
+      if (token === keptToken) {
+        keptChanged = true;
+        continue;
       }
-      const keptIds = new Set(this.kept.map((k) => k.id));
-      const seq = this.keptSeq;
-      if (keptChanged) {
-        for (const k of this.kept) if (!this.storedKept.has(k.id)) puts.push({ key: keptKey(this.listUrl, k.id), value: k });
-        for (const id of this.storedKept) if (!keptIds.has(id)) deletes.push(keptKey(this.listUrl, id));
-        if (seq > this.storedKeptSeq) puts.push({ key: keptSeqKey(this.listUrl), value: seq });
-      }
-      if (!puts.length && !deletes.length) return;
-      try {
-        await this.records!.batch(puts, deletes);
-        if (keptChanged) {
-          this.storedKept = keptIds;
-          this.storedKeptSeq = Math.max(this.storedKeptSeq, seq);
-        }
-      } catch (err) {
-        // Kept for the next batch. The worker goes on: a failing device store must not stop sync.
-        for (const uid of uids) this.toPersist.add(uid);
-        if (keptChanged) this.keptChanged = true;
-        this.log(`persist failed: ${errorCategory(err)}`);
-      }
-    } finally {
-      this.persistBusy--;
+      const uid = token.slice(prefix.length);
+      if (this.unreadable.has(uid)) continue; // left as it is
+      const record = this.recordOf(uid);
+      if (record) puts.push({ key: token, value: record });
+      else deletes.push(token);
     }
+    if (!keptChanged) return { puts, deletes };
+    const keptIds = new Set(this.kept.map((k) => k.id));
+    const seq = this.keptSeq;
+    for (const k of this.kept) if (!this.storedKept.has(k.id)) puts.push({ key: keptKey(this.listUrl, k.id), value: k });
+    for (const id of this.storedKept) if (!keptIds.has(id)) deletes.push(keptKey(this.listUrl, id));
+    if (!this.keptSeqUnreadable && seq > this.storedKeptSeq) puts.push({ key: keptToken, value: seq });
+    return {
+      puts,
+      deletes,
+      written: () => {
+        this.storedKept = keptIds;
+        this.storedKeptSeq = Math.max(this.storedKeptSeq, seq);
+      },
+    };
   }
 
   private recordOf(uid: string): TaskRecord | undefined {
     const inFlight = this.inFlight.get(uid);
+    const local = this.snapshot.ui.tasks[uid];
+    const dirty = this.dirty.has(uid) || (this.writing === uid && !this.discardedWrite);
+    if (!dirty || local) this.deletedReasons.delete(uid); // no longer an unsent delete
     return toRecord({
       base: this.server.get(uid),
-      local: this.snapshot.ui.tasks[uid],
-      dirty: this.dirty.has(uid) || (this.writing === uid && !this.discardedWrite),
+      local,
+      dirty,
       rev: this.revisionOf(uid),
       uncertain: [...(this.uncertain.get(uid) ?? []), ...(inFlight ? [inFlight] : [])],
       acknowledged: this.acknowledged.get(uid),
       filename: this.filenames.get(uid),
       held: this.conflictHolds.has(uid) ? 'conflict' : undefined,
+      deletedReason: this.deletedReasons.get(uid),
     });
   }
 
@@ -950,7 +984,8 @@ export class TaskListController {
       const keep = (uid: string) =>
         this.dirty.has(uid) || this.writing === uid || (this.lastWrite.get(uid) ?? 0) > sentAt;
 
-      for (const uid of [...this.server.keys()]) if (!keep(uid)) this.server.delete(uid);
+      // Unchanged entries stay (a re-set of an equal entry writes no record).
+      for (const uid of [...this.server.keys()]) if (!keep(uid) && !fresh.has(uid)) this.server.delete(uid);
       for (const [uid, e] of fresh) if (!keep(uid)) this.server.set(uid, e);
 
       const current = this.snapshot.ui.tasks;
@@ -1141,9 +1176,9 @@ export class TaskListController {
         return;
       }
     }
-    if (this.persistBusy) {
-      // Write ordering: what is sent below (decided synchronously after this) is persisted first.
-      while (this.persistBusy) await this.persistTail;
+    if (this.queue && !this.queue.idle) {
+      // Write ordering: what is sent below (decided synchronously after this) is stored first.
+      while (!this.queue.idle) await this.queue.persisted();
       if (this.discardedWrite) return;
       if (this.readOnly) {
         this.dirty.add(uid);
@@ -1189,11 +1224,11 @@ export class TaskListController {
       return;
     }
     const ics = update?.ics ?? createTodoIcs(local, now);
-    if (this.records) {
-      // The payload is persisted as uncertain before it is sent (a crash before the answer).
+    if (this.queue && !this.persistOff) {
+      // The payload is stored as uncertain before it is sent (a crash before the answer).
       this.inFlight.set(uid, parseTodo(ics)!.task);
       this.changed(uid);
-      while (this.persistBusy) await this.persistTail;
+      while (!this.queue.idle) await this.queue.persisted();
       if (this.discardedWrite || this.readOnly) {
         this.inFlight.delete(uid);
         this.changed(uid);

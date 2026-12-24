@@ -77,13 +77,17 @@ export function toRecord(state: TaskRecordState): TaskRecord | undefined {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+const OPTIONAL_TEXT = ['parentUid', 'notes', 'completedAt', 'due', 'start', 'url', 'createdAt', 'modifiedAt'] as const;
+
 /** Enough of a `Task` to show and write it; `uid`, when given, must match. */
 function isTask(v: unknown, uid?: string): v is Task {
   return (
     isObject(v) && typeof v.uid === 'string' && (uid === undefined || v.uid === uid) &&
     typeof v.title === 'string' && typeof v.completed === 'boolean' &&
     Array.isArray(v.tags) && v.tags.every((tag) => typeof tag === 'string') &&
-    typeof v.sortOrder === 'number' && Number.isFinite(v.sortOrder)
+    typeof v.sortOrder === 'number' && Number.isFinite(v.sortOrder) &&
+    OPTIONAL_TEXT.every((field) => v[field] === undefined || typeof v[field] === 'string') &&
+    (v.recurrence === undefined || isObject(v.recurrence))
   );
 }
 

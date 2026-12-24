@@ -1,0 +1,133 @@
+import type { SyncStore } from './store';
+
+/** Schedules `fn` after `ms`; returns a cancel function. Injectable for tests. */
+export interface Timers {
+  set(fn: () => void, ms: number): () => void;
+}
+
+export const realTimers: Timers = {
+  set(fn, ms) {
+    const handle = setTimeout(fn, ms);
+    return () => clearTimeout(handle);
+  },
+};
+
+/** What one write consists of. `written` runs only after the batch was stored. */
+export interface WriteBatch {
+  puts: { key: string; value: unknown }[];
+  deletes: string[];
+  written?: () => void;
+}
+
+export interface WriteBehindOptions {
+  /** Builds the batch for the marked tokens from the owner's state at write time. */
+  build(tokens: readonly string[]): WriteBatch;
+  /** Every failed write (with its error), and the first success after failures (`undefined`). */
+  onFailure?(error: unknown): void;
+  timers?: Timers;
+  /** Retry delay after the first failure, doubling up to `maxDelay`. Defaults 1 s and 30 s. */
+  minDelay?: number;
+  maxDelay?: number;
+}
+
+/**
+ * A write-behind queue for an owner's records in a `SyncStore` (spec "Persistence", write
+ * ordering). The owner marks opaque tokens as changed; the tokens marked in one synchronous turn
+ * are written as one atomic batch in the next microtask, after the previous batch. A failed batch
+ * keeps its tokens and is retried with backoff until it succeeds. `persisted()` resolves only when
+ * every marked token was stored, so an owner can hold a request until its state is on disk.
+ */
+export class WriteBehind {
+  private readonly marked = new Set<string>();
+  private scheduled = false;
+  /** Batches scheduled or being written. */
+  private busy = 0;
+  private tail: Promise<void> = Promise.resolve();
+  private waiters: (() => void)[] = [];
+  private delay: number;
+  private cancelRetry: (() => void) | null = null;
+  private failed = false;
+  private readonly timers: Timers;
+  private readonly minDelay: number;
+  private readonly maxDelay: number;
+
+  constructor(
+    private readonly store: SyncStore,
+    private readonly options: WriteBehindOptions,
+  ) {
+    this.timers = options.timers ?? realTimers;
+    this.minDelay = options.minDelay ?? 1000;
+    this.maxDelay = options.maxDelay ?? 30_000;
+    this.delay = this.minDelay;
+  }
+
+  /** The token's state changed: it is written with the next batch. */
+  mark(token: string): void {
+    this.marked.add(token);
+    this.schedule();
+  }
+
+  /** Every marked token is stored (checked synchronously, e.g. right before sending a request). */
+  get idle(): boolean {
+    return this.busy === 0 && this.marked.size === 0;
+  }
+
+  /** The last write failed (it is retried). */
+  get failing(): boolean {
+    return this.failed;
+  }
+
+  /** Resolves when every token marked so far is stored; waits through failures and retries. */
+  persisted(): Promise<void> {
+    if (this.idle) return Promise.resolve();
+    return new Promise((resolve) => this.waiters.push(resolve));
+  }
+
+  /** Stops a pending retry (the owner is gone). Marked tokens stay unwritten. */
+  dispose(): void {
+    this.cancelRetry?.();
+    this.cancelRetry = null;
+  }
+
+  private schedule() {
+    if (this.scheduled) return;
+    this.scheduled = true;
+    this.busy++;
+    this.tail = this.tail.then(() => this.write());
+  }
+
+  private async write(): Promise<void> {
+    this.scheduled = false;
+    const tokens = [...this.marked];
+    this.marked.clear();
+    try {
+      const batch = this.options.build(tokens);
+      if (batch.puts.length || batch.deletes.length) await this.store.batch(batch.puts, batch.deletes);
+      batch.written?.();
+      this.delay = this.minDelay;
+      this.dispose();
+      if (this.failed) {
+        this.failed = false;
+        this.options.onFailure?.(undefined);
+      }
+    } catch (error) {
+      for (const token of tokens) this.marked.add(token);
+      this.failed = true;
+      this.retryLater();
+      this.options.onFailure?.(error);
+    } finally {
+      this.busy--;
+      if (this.idle) for (const resolve of this.waiters.splice(0)) resolve();
+    }
+  }
+
+  private retryLater() {
+    if (this.cancelRetry) return;
+    const ms = this.delay;
+    this.delay = Math.min(this.delay * 2, this.maxDelay);
+    this.cancelRetry = this.timers.set(() => {
+      this.cancelRetry = null;
+      if (this.marked.size) this.schedule();
+    }, ms);
+  }
+}
