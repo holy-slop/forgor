@@ -6,7 +6,7 @@ import type { DueItem, DueItemsSource } from './dueItems';
 import { AuthError, OfflineError, toAppError } from './errors';
 import { errorCategory, errorText } from './errorText';
 import { LocalMeta, type KeyValueStore } from './local';
-import { arriving, NO_LOCKS, withoutMoving, type MovingLocks } from './movingLocks';
+import { arriving, NO_LOCKS, STILL_MOVING, withoutMoving, type MovingLocks } from './movingLocks';
 import { MemorySyncStore, type SyncStore } from './sync/store';
 import { ConflictCenter } from './sync/conflicts';
 import type { Connectivity } from './sync/connectivity';
@@ -226,9 +226,9 @@ export class AccountStore {
         setMoving: (moving) => this.set({ moving }),
         setNotice: (notice) => this.setNotice(notice),
         ready: (url) => this.collections.exists(url) && this.isBrowseable(url),
+        leaving: (url) => this.collections.exists(url) && this.collections.deleting(url),
         listName: (url) => this.listInfo(url)?.displayName ?? this.collections.name(url) ?? '',
-        locate: (uid, except) =>
-          [...this.entries].find(([url, e]) => !except.includes(url) && this.isBrowseable(url) && e.controller.serverEntry(uid))?.[0],
+        locate: (uid, except) => this.locate(uid, except),
       },
     });
   }
@@ -345,17 +345,24 @@ export class AccountStore {
     if (lists === this.shownLists) return this.set({});
     this.shownLists = lists;
     this.infos = [...lists];
+    this.applyAccess();
+    this.set({ lists: this.infos });
+  }
+
+  /** The lists' controllers follow the collections: read-only, or writable and sending. */
+  private applyAccess() {
     const known = new Set(this.collections.urls());
     for (const [url, e] of this.entries) {
       if (!known.has(url)) continue; // never listed: load decides
       const info = this.listInfo(url);
-      // Unsent work of a list that is gone or read-only waits for its conflict (preserved).
-      e.controller.setReadOnly(info?.readOnly ?? true, { preservePending: true });
+      // Unsent work of a list that is gone or read-only waits for its conflict (preserved). A list
+      // waiting to be deleted stays writable while queued moves leave it (they send its edits first).
+      const leaving = this.collections.deleting(url) && this.transfers.isSource(url);
+      e.controller.setReadOnly(info?.readOnly ?? !leaving, { preservePending: true });
       const live = this.isLive(url);
       if (live && !e.live) e.controller.resumeWrites(); // created, back, or kept
       e.live = live;
     }
-    this.set({ lists: this.infos });
   }
 
   /** How the collections see the lists' task work, and act on it. */
@@ -367,6 +374,8 @@ export class AccountStore {
       retry: (url) => void this.entries.get(url)?.controller.retry(),
       recreate: (url) => this.entry(url).controller.recreateTasks(),
       cloudChanged: (url) => this.cloudChanged(url),
+      // A list's delete waits for the queued moves that leave it (`runQueued` sends it after them).
+      blocked: (url) => this.transfers.isSource(url),
     };
   }
 
@@ -480,6 +489,29 @@ export class AccountStore {
   }
 
   /**
+   * The browseable list other than `except` whose server copy has the task (a queued move's task
+   * the cloud moved, #22). Lists never read, or whose last read failed, are read first. `null`: no
+   * list has it; `undefined`: a list could not be read (it may be there).
+   */
+  private async locate(uid: string, except: readonly string[]): Promise<string | null | undefined> {
+    let unknown = false;
+    for (const { url } of this.infos) {
+      if (except.includes(url)) continue;
+      const { controller, hydrated } = this.entry(url);
+      if (controller.unread()) {
+        await hydrated;
+        await controller.refresh().catch(() => undefined); // reported through onError
+        if (controller.unread()) {
+          unknown = true;
+          continue;
+        }
+      }
+      if (controller.serverEntry(uid)) return url;
+    }
+    return unknown ? undefined : null;
+  }
+
+  /**
    * The cloud list (at a ctag its tasks weren't fully read at) has tasks Forgor didn't know: new
    * ones, or changed since the last read (#29). Compared with the list's restored server copies.
    */
@@ -502,16 +534,20 @@ export class AccountStore {
   /**
    * An edit made outside the list screen (smart list, search, tag view) goes to the owning list.
    * Refused there (with a notice on that controller) while the list is read-only or held by a move.
+   * A task shown moving into the list can't be edited until it has synced (a notice on this list).
    */
   dispatch(listUrl: string, action: Action): boolean {
     const controller = this.controllerFor(listUrl);
-    // A task shown moving into this list is still its source's: that list refuses the edit.
-    if ('uid' in action && !controller.getSnapshot().ui.tasks[action.uid]) {
-      for (const e of this.entries.values()) {
-        if (e.controller.movingTarget(action.uid) === listUrl) return e.controller.dispatch(action);
-      }
+    if ('uid' in action && !controller.getSnapshot().ui.tasks[action.uid] && this.isMovingInto(listUrl, action.uid)) {
+      controller.note(STILL_MOVING);
+      return false;
     }
     return controller.dispatch(action);
+  }
+
+  /** A queued move brings the task to this list (it is still in its source). */
+  private isMovingInto(listUrl: string, uid: string): boolean {
+    return [...this.entries.values()].some((e) => e.controller.movingTarget(uid) === listUrl);
   }
 
   /** Kept titles over all lists (part of `pendingCount`): they are never sent. */
@@ -567,9 +603,8 @@ export class AccountStore {
       const writable = !readOnly && !controller?.getSnapshot().readOnly;
       if (writable && (!controller || controller.unread())) unread.push(url);
       if (!controller) continue;
-      // A subtree a queued move takes away is locked: it keeps its tags (not this list's to edit).
-      const { ui, movingTo } = controller.getSnapshot();
-      const retagged = retagTasks(withoutMoving(ui.tasks, movingTo), from, to);
+      const { ui } = controller.getSnapshot();
+      const retagged = retagTasks(ui.tasks, from, to);
       const uids = retagged.changed;
       if (!uids.length) continue;
       const tasks = { ...ui.tasks };
@@ -578,7 +613,8 @@ export class AccountStore {
         skippedReadOnly++;
         continue;
       }
-      if (!this.dispatch(url, { type: 'setTasks', tasks })) {
+      // Also a subtree a queued move takes away: the edit is sent before its move.
+      if (!controller.dispatchWithMoving({ type: 'setTasks', tasks })) {
         writes.push(Promise.resolve(url));
         continue;
       }
@@ -635,7 +671,7 @@ export class AccountStore {
     // Spec run order: the lists' own changes (create, fields, delete) go before discovery.
     await this.collections.hydrate();
     // Queued moves lock their subtrees before the lists show them.
-    await this.transfers.hydrate().catch((err) => this.log(`loading queued moves failed: ${errorCategory(err)}`));
+    await this.hydrateQueue();
     await this.collections.flush();
     const [lists] = await Promise.all([this.listLists(), this.refreshDueItems()]);
     if (!lists) {
@@ -798,9 +834,20 @@ export class AccountStore {
     return this.transfers.moveTask(fromListUrl, uid, toListUrl);
   }
 
-  /** Runs the moves queued offline, in FIFO order (`TransferRunner.runQueued`; the scheduler calls it). */
-  runQueued(): Promise<void> {
-    return this.transfers.runQueued();
+  /**
+   * Runs the moves queued offline, in FIFO order (`TransferRunner.runQueued`; the scheduler calls
+   * it), then sends the list deletes that waited for them. Never rejects.
+   */
+  async runQueued(): Promise<void> {
+    await this.hydrateQueue();
+    await this.transfers.runQueued();
+    await this.collections.flush();
+  }
+
+  /** Loads the queued moves (their subtrees lock); the lists they leave stay writable for them. */
+  private async hydrateQueue() {
+    await this.transfers.hydrate().catch((err) => this.log(`loading queued moves failed: ${errorCategory(err)}`));
+    this.applyAccess();
   }
 }
 

@@ -6,7 +6,6 @@ import {
   buttonStyle,
   Animation,
   animation,
-  disabled,
   font,
   lineLimit,
   foregroundStyle,
@@ -47,8 +46,8 @@ interface TaskRowProps {
   /** Opens the details sheet; the ⓘ shows on the row being edited, like Reminders. */
   onInfo?: (uid: string) => void;
   /**
-   * A queued move is bringing the task here (it syncs when the app is back online): dimmed,
-   * labelled "Moving", and nothing on it can be tapped (decision 9).
+   * A queued move is bringing the task here (it syncs when the app is back online): dimmed and
+   * labelled "Moving" (decision 9). Its `actions` say it is still moving (`stillMoving`).
    */
   moving?: boolean;
 }
@@ -73,7 +72,7 @@ export const TaskRow = memo(function TaskRow({
   const { task, uid, depth, hasChildren, isCollapsed } = row;
   const completed = task.completed;
 
-  const titleButton = moving ? undefined : titleAction ?? (!actions.readOnly && !onSelect
+  const titleButton = titleAction ?? (!actions.readOnly && !onSelect
     ? { label: 'Edit ' + (task.title || 'reminder'), onPress: () => actions.startEditing(uid) }
     : undefined);
   const title = (
@@ -103,7 +102,7 @@ export const TaskRow = memo(function TaskRow({
     <HStack
       alignment="firstTextBaseline"
       spacing={12}
-      modifiers={[padding({ leading: depth * INDENT, vertical: 2 })]}
+      modifiers={[padding({ leading: depth * INDENT, vertical: 2 }), ...(moving ? [opacity(0.5)] : [])]}
     >
       {onSelect ? (
         <SelectionCircle selected={selected} color={actions.accent} />
@@ -185,10 +184,6 @@ export const TaskRow = memo(function TaskRow({
     </HStack>
   );
 
-  if (moving)
-    return (
-      <Group modifiers={[...taskRowChrome, disabled(true), opacity(0.5)]}>{content}</Group>
-    );
   if (onSelect)
     return (
       <Group modifiers={taskRowChrome}>

@@ -1,5 +1,5 @@
 import type { MoveResult } from '../../data/transfers';
-import { descendantsOf, type ListTask, type TaskMap, type VisibleRow } from '../../model';
+import { descendantsOf, type TaskMap } from '../../model';
 import { ancestors, roots } from './treeLogic';
 
 /** `Pending`: queued offline; it moves when the app is back online (not a failure, not retried). */
@@ -99,29 +99,4 @@ export async function moveBatch(
     item.status = 'Moved';
   }
   return { from, to, items };
-}
-
-/**
- * The rows a queued move brings to this list (`ListTask.moving`, still in their source list),
- * shown dimmed at its end: nested under their moving parents, completed ones only when shown.
- */
-export function arrivingRows(tasks: readonly ListTask[], listUrl: string, showCompleted: boolean): VisibleRow[] {
-  const arriving = tasks.filter((t) => t.listUrl === listUrl && t.moving && (showCompleted || !t.task.completed)).map((t) => t.task);
-  const byUid = new Map(arriving.map((t) => [t.uid, t]));
-  const depthOf = (uid: string) => {
-    const seen = new Set([uid]);
-    let depth = 0;
-    for (let p = byUid.get(uid)?.parentUid; p !== undefined && byUid.has(p) && !seen.has(p); p = byUid.get(p)?.parentUid) {
-      seen.add(p);
-      depth++;
-    }
-    return depth;
-  };
-  return arriving.map((task) => ({
-    uid: task.uid,
-    task,
-    depth: depthOf(task.uid),
-    hasChildren: arriving.some((t) => t.parentUid === task.uid),
-    isCollapsed: false,
-  }));
 }

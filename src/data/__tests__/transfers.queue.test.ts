@@ -1,4 +1,4 @@
-import { createTodoIcs, parseTodo, updateTask } from '../../model';
+import { createTodoIcs, moveWithinParent, parseTodo, reparent, updateTask } from '../../model';
 import { AccountStore } from '../accountStore';
 import { MemoryListCollections } from '../demo/collections';
 import { HttpError } from '../errors';
@@ -169,10 +169,10 @@ describe('Queued moves: offline', () => {
     a.clearNotice();
     expect(a.deleteTasks(['prices'], 'user')).toBe(false);
     a.clearNotice();
-    // From a smart list the row belongs to the target: the edit goes to the list it is moving from.
+    // From a smart list the row belongs to the target: that list says it is still moving.
     expect(store.dispatch(B, { type: 'rename', uid: 'trip', title: 'Plan a trip' })).toBe(false);
-    expect(a.getSnapshot().notice).toBe(LOCKED);
-    a.clearNotice();
+    expect(store.controllerFor(B).getSnapshot().notice).toBe(LOCKED);
+    store.controllerFor(B).clearNotice();
     expect(a.getSnapshot().ui.tasks.hotel.title).toBe('Book hotel');
 
     expect(store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Oat milk' })).toBe(true);
@@ -180,14 +180,21 @@ describe('Queued moves: offline', () => {
     expect(store.controllerFor(B).getSnapshot().notice).toBeUndefined();
   });
 
-  it('renaming a tag everywhere leaves the moving subtree alone and renames the rest', async () => {
+  it('renaming a tag everywhere renames it in the moving subtree too: sent before the move', async () => {
     const s = await queuedTrip();
-    s.online();
     const tasks = s.store.controllerFor(A).getSnapshot().ui.tasks;
     s.store.dispatch(A, { type: 'setTasks', tasks: updateTask(tasks, 'milk', { tags: ['travel'] }) });
-    expect(await s.store.editTag('travel', 'trips')).toEqual({ changed: 1, skippedReadOnly: 0, failedLists: [] });
+    const result = await s.store.editTag('travel', 'trips');
+    expect([result.changed, result.skippedReadOnly]).toEqual([2, 0]);
     const now = s.store.controllerFor(A).getSnapshot().ui.tasks;
-    expect([now.milk.tags, now.trip.tags]).toEqual([['trips'], ['travel']]);
+    expect([now.milk.tags, now.trip.tags]).toEqual([['trips'], ['trips']]);
+    expect(s.store.getSnapshot().tasks.find((t) => t.task.uid === 'trip')).toMatchObject({ listUrl: B, moving: true });
+
+    s.online();
+    s.todos.calls.length = 0;
+    await s.store.runQueued();
+    expect(s.todos.calls.indexOf('PUT trip.ics')).toBeLessThan(s.todos.calls.indexOf('MOVE trip.ics'));
+    expect(parseTodo(s.todos.icsOf('trip', B)!)!.task.tags).toEqual(['trips']);
   });
 
   it('moving a subtask of a queued move on its own is refused', async () => {
@@ -215,6 +222,85 @@ describe('Queued moves: offline', () => {
     expect(await serverTree(s.todos, A)).toEqual(['Milk']);
     expect(await queued(s.records)).toEqual([]);
     expect(again.pendingCount()).toBe(0);
+  });
+});
+
+describe('Queued moves: edits around the moving subtree', () => {
+  async function queuedHotel() {
+    const s = queueSetup();
+    await s.store.refresh();
+    s.offline();
+    expect((await s.store.moveTask(A, 'hotel', B)).placement).toBe('queued');
+    return s;
+  }
+  const now = NOW.toISOString();
+
+  it('completing the parent of a queued subtask completes the rest; the subtask stays as it is', async () => {
+    const s = await queuedHotel();
+    expect(s.store.dispatch(A, { type: 'setCompleted', uid: 'trip', completed: true, nowIso: now })).toBe(true);
+    const tasks = s.store.controllerFor(A).getSnapshot().ui.tasks;
+    expect([tasks.trip.completed, tasks.hotel.completed, tasks.prices.completed]).toEqual([true, false, false]);
+
+    s.online();
+    await s.store.flush();
+    await s.store.runQueued();
+    expect(await serverTree(s.todos, B)).toEqual(['Report', 'Mail', 'Book hotel', '  Compare prices']);
+    const moved = s.store.controllerFor(B).getSnapshot().ui.tasks;
+    expect([moved.hotel.completed, moved.prices.completed]).toEqual([false, false]);
+    expect(s.store.controllerFor(A).getSnapshot().ui.tasks.trip.completed).toBe(true);
+  });
+
+  it('deleting the parent of a queued subtask deletes the rest; the subtask still moves', async () => {
+    const s = await queuedHotel();
+    expect(s.store.dispatch(A, { type: 'delete', uid: 'trip' })).toBe(true);
+    expect(Object.keys(s.store.controllerFor(A).getSnapshot().ui.tasks).sort()).toEqual(['hotel', 'milk', 'prices']);
+    expect(view(s.store)).toEqual(['A:Milk', 'B:Report', 'B:Mail', 'B:Book hotel (moving)', 'B:Compare prices (moving)', 'R:Shared']);
+
+    s.online();
+    await s.store.flush();
+    await s.store.runQueued();
+    expect(await serverTree(s.todos, A)).toEqual(['Milk']);
+    expect(await serverTree(s.todos, B)).toEqual(['Report', 'Mail', 'Book hotel', '  Compare prices']);
+  });
+
+  it('deleting a selection with a moving task in it deletes the rest', async () => {
+    const s = await queuedHotel();
+    const a = s.store.controllerFor(A);
+    expect(a.deleteTasks(['prices', 'milk'], 'user')).toBe(true);
+    expect(Object.keys(a.getSnapshot().ui.tasks).sort()).toEqual(['bags', 'hotel', 'prices', 'trip']);
+    expect(a.getSnapshot().notice).toBe(LOCKED);
+  });
+
+  it('a reorder that renumbers a hidden moving sibling goes through; the moving task keeps its place', async () => {
+    const s = queueSetup();
+    s.todos.seed('eggs', createTodoIcs(task('eggs', 'Eggs', 4096), NOW));
+    await s.store.refresh();
+    const a = s.store.controllerFor(A);
+    // No room between the top-level tasks: a reorder renumbers them.
+    let tasks = a.getSnapshot().ui.tasks;
+    for (const [uid, sortOrder] of [['trip', 1], ['milk', 2], ['eggs', 3]] as const) tasks = { ...tasks, [uid]: { ...tasks[uid], sortOrder } };
+    expect(a.dispatch({ type: 'setTasks', tasks })).toBe(true);
+    await s.store.flush();
+    s.offline();
+    expect((await s.store.moveTask(A, 'milk', B)).placement).toBe('queued');
+
+    const before = a.getSnapshot().ui.tasks;
+    const reordered = moveWithinParent(before, 'eggs', 1); // under trip, as the screen shows it
+    expect(reordered.milk.sortOrder).not.toBe(before.milk.sortOrder);
+    expect(a.dispatch({ type: 'setTasks', tasks: reordered })).toBe(true);
+    const after = a.getSnapshot().ui.tasks;
+    expect(after.eggs.sortOrder).toBe(reordered.eggs.sortOrder);
+    expect(after.milk).toBe(before.milk);
+    expect(a.getSnapshot().notice).toBeUndefined();
+  });
+
+  it('putting a task under a moving one is refused', async () => {
+    const s = await queuedHotel();
+    const a = s.store.controllerFor(A);
+    const tasks = a.getSnapshot().ui.tasks;
+    expect(a.dispatch({ type: 'setTasks', tasks: reparent(tasks, 'milk', 'hotel', 1) })).toBe(false);
+    expect(a.getSnapshot().notice).toBe(LOCKED);
+    expect(a.getSnapshot().ui.tasks.milk.parentUid).toBeUndefined();
   });
 });
 
@@ -363,6 +449,42 @@ describe('Queued moves: #22 conflicts', () => {
     expect(s.store.pendingCount()).toBe(0);
   });
 
+  it('a task the cloud already moved to the same target merges automatically: placed there, nothing asked', async () => {
+    const s = await queuedTrip();
+    s.online();
+    for (const uid of SUBTREE) {
+      const url = `${A}${uid}.ics`;
+      await s.todos.moveTodo({ url, etag: s.todos.objects.get(url)!.etag }, B);
+    }
+    await s.store.refresh();
+    s.todos.calls.length = 0;
+    await s.store.runQueued();
+    expect(s.todos.calls.filter((c) => c.startsWith('MOVE'))).toEqual([]);
+    expect(s.conflicts.getSnapshot().conflicts).toEqual([]);
+    expect(await queued(s.records)).toEqual([]);
+    expect(await serverTree(s.todos, B)).toEqual(TRIP_IN_B);
+    expect(view(s.store)).toEqual(['A:Milk', 'B:Report', 'B:Mail', 'B:Plan trip', 'B:Book hotel', 'B:Compare prices', 'B:Pack bags', 'R:Shared']);
+    expect(s.store.pendingCount()).toBe(0);
+  });
+
+  it('a task missing from both lists waits while another list could not be read (the task may be there)', async () => {
+    const s = await queuedTrip();
+    s.online();
+    for (const uid of SUBTREE) {
+      const url = `${A}${uid}.ics`;
+      await s.todos.moveTodo({ url, etag: s.todos.objects.get(url)!.etag }, C);
+    }
+    s.todos.failWhen = (call) => call === 'REPORT' && s.todos.reports.at(-1) === C && new HttpError('Server error', 503);
+    await s.store.refresh();
+    await s.store.runQueued();
+    expect(s.conflicts.getSnapshot().conflicts).toEqual([]);
+    expect((await queued(s.records)).map((r) => r.value)).toEqual([expect.not.objectContaining({ held: expect.anything() })]);
+
+    s.todos.failWhen = undefined;
+    await s.store.runQueued(); // reads that list first
+    expect(s.conflicts.getSnapshot().conflicts.map((c) => c.id)).toEqual([conflictId(owner(A, 'trip', B), 'trip', 'moveClash')]);
+  });
+
   async function deletedInCloud() {
     const s = await queuedTrip();
     s.online();
@@ -400,6 +522,31 @@ describe('Queued moves: #22 conflicts', () => {
     expect(await serverTree(s.todos, B)).toEqual(TRIP_IN_B);
     expect(await queued(s.records)).toEqual([]);
     expect(s.store.pendingCount()).toBe(0);
+  });
+});
+
+describe('Queued moves: the source list asks first', () => {
+  it('a queued root edited here and deleted in the cloud is asked about once, by its list', async () => {
+    const s = queueSetup();
+    await s.store.refresh();
+    s.offline();
+    expect(s.store.dispatch(A, { type: 'rename', uid: 'trip', title: 'Plan a trip' })).toBe(true);
+    expect((await s.store.moveTask(A, 'trip', B)).placement).toBe('queued');
+    s.online();
+    for (const uid of SUBTREE) s.todos.objects.delete(`${A}${uid}.ics`);
+    await s.store.refresh();
+    await s.store.flush();
+    await s.store.runQueued();
+    const listConflict = conflictId({ kind: 'list', url: A }, 'trip', 'editedDeleted');
+    expect(s.conflicts.getSnapshot().conflicts.map((c) => c.id)).toEqual([listConflict]);
+
+    await s.conflicts.resolve(listConflict, { kind: 'option', option: 'accept' });
+    await s.store.flush();
+    await s.store.runQueued();
+    expect(s.conflicts.getSnapshot().conflicts).toEqual([]);
+    expect(await queued(s.records)).toEqual([]);
+    expect(s.store.pendingCount()).toBe(0);
+    expect(view(s.store)).toEqual(['A:Milk', 'B:Report', 'B:Mail', 'R:Shared']);
   });
 });
 
@@ -445,6 +592,75 @@ describe('Queued moves: moving again', () => {
 });
 
 describe('Queued moves: lists that go or move', () => {
+  async function sourceDeleted() {
+    const s = await queuedTrip();
+    s.store.collections.remove(A);
+    await s.store.flush(); // offline: the delete waits
+    s.online();
+    return s;
+  }
+
+  it('deleting the source list of a queued move: its delete waits until the move has landed', async () => {
+    const s = await sourceDeleted();
+    await s.store.refresh(); // sends the lists' own changes first: not this delete yet
+    expect(s.lists.deleted).toEqual([]);
+    expect(s.store.collections.has(A)).toBe(true);
+
+    await s.store.runQueued();
+    expect(await serverTree(s.todos, B)).toEqual(TRIP_IN_B);
+    expect(s.lists.deleted).toEqual([A]);
+    expect(s.store.collections.has(A)).toBe(false);
+    expect(await queued(s.records)).toEqual([]);
+    expect(view(s.store)).toEqual(['B:Report', 'B:Mail', 'B:Plan trip', 'B:Book hotel', 'B:Compare prices', 'B:Pack bags', 'R:Shared']);
+  });
+
+  it('a move out of a deleted list sends the subtree\'s pending edits first', async () => {
+    const s = queueSetup();
+    await s.store.refresh();
+    s.offline();
+    s.store.dispatch(A, { type: 'rename', uid: 'hotel', title: 'Book a hotel' });
+    expect((await s.store.moveTask(A, 'trip', B)).placement).toBe('queued');
+    s.store.collections.remove(A);
+    await s.store.flush();
+    s.online();
+    await s.store.refresh();
+    await s.store.runQueued();
+    expect(await serverTree(s.todos, B)).toEqual(TRIP_IN_B.map((t) => t.replace('Book hotel', 'Book a hotel')));
+    expect(s.lists.deleted).toEqual([A]);
+  });
+
+  it('a move that fails on server trouble stays queued, and so does the delete of its source', async () => {
+    const s = await sourceDeleted();
+    await s.store.refresh();
+    s.todos.failNext = (call) => call === 'MOVE trip.ics' && new HttpError('Server error', 503);
+    await s.store.runQueued();
+    expect(s.lists.deleted).toEqual([]);
+    expect((await queued(s.records)).map((r) => r.value.state)).toEqual(['queued']);
+    expect(await serverTree(s.todos, A)).toContain('Plan trip');
+
+    await s.store.runQueued();
+    expect(await serverTree(s.todos, B)).toEqual(TRIP_IN_B);
+    expect(s.lists.deleted).toEqual([A]);
+  });
+
+  it('a move held on a conflict keeps the delete of its source waiting until it is resolved', async () => {
+    const s = await sourceDeleted();
+    for (const uid of SUBTREE) {
+      const url = `${A}${uid}.ics`;
+      await s.todos.moveTodo({ url, etag: s.todos.objects.get(url)!.etag }, C);
+    }
+    await s.store.refresh();
+    await s.store.runQueued();
+    const id = conflictId(owner(A, 'trip', B), 'trip', 'moveClash');
+    expect(s.conflicts.getSnapshot().conflicts.map((c) => c.id)).toEqual([id]);
+    expect(s.lists.deleted).toEqual([]);
+
+    await s.conflicts.resolve(id, { kind: 'option', option: 'mine' });
+    await s.store.runQueued();
+    expect(await serverTree(s.todos, B)).toEqual(TRIP_IN_B);
+    expect(s.lists.deleted).toEqual([A]);
+  });
+
   it('forgetting the target list drops the queued move and unlocks the subtree', async () => {
     const s = await queuedTrip(C);
     s.online();
@@ -467,9 +683,11 @@ describe('Queued moves: lists that go or move', () => {
     expect(s.store.pendingCount()).toBe(0);
   });
 
-  it('a list created offline that gets another URL takes its queued moves along', async () => {
-    const WORK = 'memory://demo/work/';
-    const HOME = 'memory://demo/home/';
+  const WORK = 'memory://demo/work/';
+  const HOME = 'memory://demo/home/';
+
+  /** A list created offline (its create not sent yet) that Report was moved to, queued. */
+  async function createdOffline() {
     const todos = instrument(new MemoryTodoStore(WORK, [HOME]));
     todos.seed('report', createTodoIcs(task('report', 'Report', 1), NOW), WORK);
     class Lists extends MemoryListCollections {
@@ -496,13 +714,14 @@ describe('Queued moves: lists that go or move', () => {
       (url) => todos.addList(url)
     );
     const records = new MemorySyncStore();
+    const conflicts = new ConflictCenter(new MemorySyncStore(), () => NOW);
     const network = new ManualConnectivity(true);
     const store = new AccountStore({
       todos,
       lists,
       local: new MemoryKeyValueStore(),
       records,
-      conflicts: new ConflictCenter(new MemorySyncStore()),
+      conflicts,
       connectivity: network,
       now: () => NOW,
     });
@@ -512,6 +731,11 @@ describe('Queued moves: lists that go or move', () => {
     const url = store.collections.create({ displayName: 'Trip', color: '#34C759' });
     expect((await store.moveTask(WORK, 'report', url)).placement).toBe('queued');
 
+    return { todos, lists, records, conflicts, network, store, url };
+  }
+
+  it('a list created offline that gets another URL takes its queued moves along', async () => {
+    const { todos, lists, records, network, store, url } = await createdOffline();
     lists.offline = false;
     lists.refuseCreate = true;
     network.set(true);
@@ -523,6 +747,49 @@ describe('Queued moves: lists that go or move', () => {
     await store.runQueued();
     expect(todos.icsOf('report', moved)).toContain('SUMMARY:Report');
     expect(await queued(records)).toEqual([]);
+  });
+
+  it('a held queued move that follows its list to another URL is held no more: the queue looks again', async () => {
+    const { todos, lists, records, conflicts, network, store, url } = await createdOffline();
+    store.dispose();
+    // Held on the cloud's deletion, with its conflict.
+    const key = transferKey(WORK, 'report', url);
+    await records.batch([{ key, value: { ...(await records.get<object>(key)), held: { kind: 'editedDeleted' } } }]);
+    const transfer = owner(WORK, 'report', url);
+    await conflicts.record({
+      id: conflictId(transfer, 'report', 'editedDeleted'),
+      owner: transfer,
+      object: { type: 'task', key: 'report', title: 'Report', where: 'Trip' },
+      kind: 'editedDeleted',
+      options: [],
+    });
+    const again = new AccountStore({ todos, lists, local: new MemoryKeyValueStore(), records, conflicts, connectivity: network, now: () => NOW });
+    lists.offline = false;
+    lists.refuseCreate = true;
+    network.set(true);
+    await again.sync();
+    const moved = again.getSnapshot().lists.find((l) => l.displayName === 'Trip')!.url;
+    expect((await queued(records)).map((r) => r.value)).toEqual([
+      expect.not.objectContaining({ held: expect.anything() }),
+    ]);
+    expect(conflicts.getSnapshot().conflicts).toEqual([]);
+
+    await again.runQueued();
+    expect(todos.icsOf('report', moved)).toContain('SUMMARY:Report');
+    expect(await queued(records)).toEqual([]);
+  });
+
+  it('a queued move stored as held without its conflict is held no more after a restart', async () => {
+    const s = await queuedTrip();
+    s.store.dispose();
+    const key = transferKey(A, 'trip', B);
+    await s.records.batch([{ key, value: { ...(await s.records.get<object>(key)), held: { kind: 'moveClash', list: C } } }]);
+    s.online();
+    const again = s.reopen();
+    await again.refresh();
+    expect((await queued(s.records)).map((r) => r.value)).toEqual([expect.not.objectContaining({ held: expect.anything() })]);
+    await again.runQueued();
+    expect(await serverTree(s.todos, B)).toEqual(TRIP_IN_B);
   });
 });
 

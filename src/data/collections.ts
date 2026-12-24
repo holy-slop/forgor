@@ -1,8 +1,8 @@
 import { sameColor } from '../model/color';
 import { scalar3, type FieldConflict } from '../model/merge';
 import { listSlug, slugOf, type TaskListInfo, type TaskListsApi } from './caldav/collections';
-import { AuthError, HttpError, OfflineError, toAppError } from './errors';
-import { errorCategory } from './errorText';
+import { AuthError, HttpError, toAppError } from './errors';
+import { errorCategory, isTransient } from './errorText';
 import { compareLists, nextOrder } from './listOrder';
 import { runInSession, type WriteSession } from './session';
 import { conflictId, ownerKey, type Conflict, type ConflictCenter, type Resolution } from './sync/conflicts';
@@ -30,7 +30,8 @@ import { WriteBehind, type Timers, type WriteBatch } from './sync/writeBehind';
  * - **Delete.** The record keeps the ctag its tasks were last fully loaded at (`noteLoaded`), frozen
  *   when the delete is queued. Before the DELETE the cloud list is checked: any other ctag (or none
  *   known) asks `tasks.cloudChanged`, and new or changed tasks Forgor didn't know hold it on
- *   `containerDeleteChanged` (#29).
+ *   `containerDeleteChanged` (#29). While `tasks.blocked(url)` the delete waits unsent (the
+ *   account store blocks it while queued moves still leave the list).
  * - **Gone or read-only.** A list missing from discovery with pending work (`tasks.work`) is held
  *   on `containerGone` (#28), without work it is forgotten. A read-only list with pending work is
  *   held on `readOnly` (#30); so is a list whose task writes the server refused, or whose saved
@@ -101,6 +102,8 @@ export interface CollectionTasksHost {
   recreate(url: string): void;
   /** The cloud list (whose ctag changed) has tasks Forgor didn't know: added or changed since its last read. */
   cloudChanged(url: string, cloud: TaskListInfo): Promise<boolean>;
+  /** The list's queued delete waits (not sent, not failed): e.g. queued moves leave the list first. */
+  blocked(url: string): boolean;
 }
 
 export interface CollectionOptions {
@@ -166,11 +169,7 @@ function isRefusal(err: unknown): boolean {
 }
 
 /** Offline, sign-in or server trouble: the whole run stops and the work waits (the scheduler retries). */
-function stopsRun(err: unknown): boolean {
-  const e = toAppError(err);
-  return e instanceof OfflineError || e instanceof AuthError || !(e instanceof HttpError) || e.status >= 500 ||
-    e.status === 408 || e.status === 429;
-}
+const stopsRun = isTransient;
 
 const statusOf = (err: unknown) => {
   const e = toAppError(err);
@@ -272,6 +271,7 @@ export class CollectionController {
       retry: tasks.retry ?? (() => {}),
       recreate: tasks.recreate ?? (() => {}),
       cloudChanged: tasks.cloudChanged ?? (async () => false),
+      blocked: tasks.blocked ?? (() => false),
     };
   }
 
@@ -298,6 +298,11 @@ export class CollectionController {
   /** The list has a server copy (false while its create is queued). Unknown lists exist. */
   exists(url: string): boolean {
     return this.records.get(this.current(url))?.op !== 'create';
+  }
+
+  /** The list waits to be deleted (its delete is queued, held or blocked). */
+  deleting(url: string): boolean {
+    return this.records.get(this.current(url))?.op === 'delete';
   }
 
   /** Every list with a record (shown, gone, or waiting to be created or deleted). */
@@ -683,7 +688,7 @@ export class CollectionController {
     for (const rec of recs().filter((r) => r.base && !r.op && !r.gone && !r.base.readOnly)) {
       if (this.records.get(rec.url) === rec && !(await this.sendPatch(rec))) return;
     }
-    for (const rec of recs().filter((r) => r.op === 'delete' && !r.deleteHeld)) {
+    for (const rec of recs().filter((r) => r.op === 'delete' && !r.deleteHeld && !this.host.blocked(r.url))) {
       if (this.records.get(rec.url) === rec && !(await this.sendDelete(rec))) return;
     }
   }

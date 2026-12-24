@@ -20,6 +20,23 @@ export interface RowActions extends Omit<TitleEditing, 'handOffToNewRow' | 'susp
   drafts: Map<string, string>;
 }
 
+/**
+ * Overrides for the actions of a row a queued move brings to the list (it is still in its source
+ * list): every edit only says so (`note`, the list's notice). Selecting it for Move to List still
+ * works. Use as `{ ...actions, ...stillMoving(note) }`.
+ */
+export function stillMoving(note: () => void): Partial<RowActions> {
+  return {
+    acceptDue: undefined,
+    startEditing: note,
+    toggleCompleted: note,
+    toggleCollapsed: note,
+    remove: note,
+    indent: note,
+    outdent: note,
+  };
+}
+
 export function useRowActions({
   controller,
   latest,

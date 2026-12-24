@@ -9,7 +9,9 @@ import { EmptyState } from '../../ui/components/States';
 import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, secondaryText, DEFAULT_LIST_COLOR } from '../../ui/theme';
 import type { HomeServices } from '../home/useHome';
+import { STILL_MOVING } from '../../data/movingLocks';
 import { TaskRow } from '../tasks/TaskRow';
+import { stillMoving } from '../tasks/useRowActions';
 import { CompletionCircle } from '../tasks/TaskRowControls';
 import type { DetailsTarget } from '../tasks/details/TaskDetailsSheet';
 import { useSmartRows } from './useSmartRows';
@@ -238,14 +240,17 @@ export function Results({
               const info = async () => {
                 if ((await results.finish()) && store.task(listUrl, uid)) details({ listUrl, uid });
               };
+              const actions = { ...props.actions, remove: (id: string) => remove(listUrl, id) };
+              // A task a queued move brings to its list: every edit says it is still moving.
+              const note = () => store.controllerFor(listUrl).note(STILL_MOVING);
               return (
                 <TaskRow
                   key={item.key}
                   {...props}
-                  actions={{ ...props.actions, remove: (id) => remove(listUrl, id) }}
+                  actions={item.moving ? { ...actions, ...stillMoving(note) } : actions}
                   titleAction={{
                     label: (edit ? 'Edit ' : 'Open ') + (item.task.title || 'reminder'),
-                    onPress: edit ? () => props.actions.startEditing(uid) : info,
+                    onPress: item.moving ? note : edit ? () => props.actions.startEditing(uid) : info,
                   }}
                   listName={store.listInfo(listUrl)?.displayName}
                   canIndent={item.hasChildren !== undefined && !!targets.get(listUrl)?.has(uid)}

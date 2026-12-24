@@ -76,11 +76,18 @@ export function setup({
   let listsGate: Promise<void> | undefined;
   const lists = {
     calls: 0,
+    /** Lists deleted through `deleteList`, in order. */
+    deleted: [] as string[],
     async listTaskLists() {
       lists.calls++;
       await listsGate;
       if (listsFailure) throw listsFailure;
       return infos.map((l) => (withCtags ? { ...l, ctag: todos.ctag(l.url) } : l));
+    },
+    async deleteList(url: string) {
+      if (listsFailure) throw listsFailure;
+      lists.deleted.push(url);
+      infos = infos.filter((l) => l.url !== url);
     },
   };
   const local = new MemoryKeyValueStore();

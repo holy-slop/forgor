@@ -17,6 +17,7 @@ import {
   hasTag,
   setCompleted,
   type FlattenOptions,
+  type ListTask,
   type Task,
   type TaskMap,
   type VisibleRow,
@@ -119,6 +120,31 @@ export function filterRows(
     if (tasks[uid]) for (const ancestor of ancestors(tasks, uid)) keep.add(ancestor);
   }
   return rows.filter((row) => keep.has(row.uid));
+}
+
+/**
+ * The rows a queued move brings to this list (`ListTask.moving`, still in their source list),
+ * shown dimmed at its end: nested under their moving parents, completed ones only when shown.
+ */
+export function arrivingRows(tasks: readonly ListTask[], listUrl: string, showCompleted: boolean): VisibleRow[] {
+  const arriving = tasks.filter((t) => t.listUrl === listUrl && t.moving && (showCompleted || !t.task.completed)).map((t) => t.task);
+  const byUid = new Map(arriving.map((t) => [t.uid, t]));
+  const depthOf = (uid: string) => {
+    const seen = new Set([uid]);
+    let depth = 0;
+    for (let p = byUid.get(uid)?.parentUid; p !== undefined && byUid.has(p) && !seen.has(p); p = byUid.get(p)?.parentUid) {
+      seen.add(p);
+      depth++;
+    }
+    return depth;
+  };
+  return arriving.map((task) => ({
+    uid: task.uid,
+    task,
+    depth: depthOf(task.uid),
+    hasChildren: arriving.some((t) => t.parentUid === task.uid),
+    isCollapsed: false,
+  }));
 }
 
 export function clearIds(tasks: TaskMap, months: number, now: Date) {

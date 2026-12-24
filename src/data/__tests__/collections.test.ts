@@ -124,6 +124,7 @@ function setup({ api = new FakeLists([info(WORK, 'Work', { order: 1 }), info(SHO
     retry: jest.fn(),
     recreate: jest.fn(),
     cloudChanged: jest.fn(async () => cloudChanged),
+    blocked: jest.fn((_url: string) => false),
   } satisfies CollectionTasksHost;
   const errors: unknown[] = [];
   const logs: string[] = [];
@@ -250,6 +251,21 @@ describe('create', () => {
     await controller.flush();
     expect(api.lists.get(url)!.displayName).toBe('Theirs, renamed');
     expect(api.lists.get(to)!.displayName).toBe('Clash');
+  });
+
+  it('a delete waits while the host blocks it (queued moves leave the list first), then goes out', async () => {
+    const { api, controller, host } = await ready();
+    let blocked = true;
+    host.blocked.mockImplementation((url) => blocked && url === WORK);
+    controller.remove(WORK);
+    expect(controller.deleting(WORK)).toBe(true);
+    await controller.flush();
+    expect(api.lists.has(WORK)).toBe(true);
+    expect(controller.has(WORK)).toBe(true);
+    blocked = false;
+    await controller.flush();
+    expect(api.lists.has(WORK)).toBe(false);
+    expect(controller.deleting(WORK)).toBe(false);
   });
 
   it('forgotten(url): a list forgotten here, unless a list is known there again', async () => {

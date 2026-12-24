@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { A, B, setup } from '../../../data/__tests__/helpers/account';
+import { A, B, RO, setup } from '../../../data/__tests__/helpers/account';
+import { STILL_MOVING } from '../../../data/movingLocks';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { ManualConnectivity } from '../../../data/sync/connectivity';
 import { MemorySyncStore } from '../../../data/sync/store';
@@ -40,6 +41,11 @@ jest.mock('../../../ui/components/AddBubble', () => ({
   AddBubble: 'Add',
 }));
 jest.mock('../details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Details' }));
+jest.mock('../../home/Editor', () => ({ HomeEditor: 'Editor' }));
+jest.mock('../details/ListPicker', () => ({ ListPicker: 'Picker' }));
+jest.mock('../details/FieldText', () => ({ FieldText: 'Field' }));
+jest.mock('../../../ui/details/TagCombobox', () => ({ TagCombobox: 'Tag' }));
+jest.mock('../details/DueDatePicker', () => ({ DueDatePicker: 'Date' }));
 
 async function queued() {
   const network = new ManualConnectivity(true);
@@ -57,7 +63,9 @@ async function queued() {
       .queryAll((i) => (i.type as unknown) === 'Row')
       .map((i) => `${i.props.row.task.title}${i.props.moving ? ' (moving)' : ''}@${i.props.row.depth}`);
   };
-  return { render, root };
+  const get = (id: string): any => root.container.queryAll((i) => (i.type as unknown) === id || i.props.testID === id)[0]?.props;
+  const row = (uid: string): any => root.container.queryAll((i) => (i.type as unknown) === 'Row' && i.props.row.uid === uid)[0]?.props;
+  return { render, root, get, row, store: s.store };
 }
 
 test('the source list screen no longer shows the moving subtree', async () => {
@@ -76,5 +84,61 @@ test('the target list screen shows it at the end, dimmed and nested', async () =
     'Book hotel (moving)@1',
     'Compare prices (moving)@2',
   ]);
+  await act(async () => root.unmount());
+});
+
+test('an edit of an arriving row (tap, check or swipe) says it is still moving', async () => {
+  const { render, root, row, get, store } = await queued();
+  await render(B);
+  const b = store.controllerFor(B);
+  await act(async () => row('trip').actions.startEditing('trip'));
+  expect(b.getSnapshot().notice).toBe(STILL_MOVING);
+  expect(get('Alert').message).toBe(STILL_MOVING);
+  await act(async () => b.clearNotice());
+  await act(async () => row('hotel').actions.toggleCompleted('hotel', true));
+  expect(b.getSnapshot().notice).toBe(STILL_MOVING);
+  await act(async () => b.clearNotice());
+  await act(async () => row('trip').actions.remove('trip'));
+  expect(b.getSnapshot().notice).toBe(STILL_MOVING);
+  expect(store.controllerFor(A).getSnapshot().ui.tasks.trip.completed).toBe(false);
+  await act(async () => root.unmount());
+});
+
+test('arriving rows can be selected and moved back to their list: the queued move is cancelled', async () => {
+  const { render, root, row, get, store } = await queued();
+  await render(B);
+  await act(async () => get('Bar').select(true));
+  await act(async () => row('trip').onSelect('trip'));
+  expect(row('trip').selected).toBe(true);
+  await act(async () => get('Bar').open({ kind: 'move' }));
+  await act(async () => get('Picker').onChange(A));
+  await act(async () => get('panel-done').onPress());
+  expect(store.controllerFor(A).isMoving('trip')).toBe(false);
+  expect(store.getSnapshot().tasks.some((t) => t.moving)).toBe(false);
+  expect(store.pendingCount()).toBe(0);
+  await act(async () => root.unmount());
+});
+
+test('arriving rows moved on to another list retarget the queued move', async () => {
+  const { render, root, row, get, store } = await queued();
+  const moveTask = jest.spyOn(store, 'moveTask');
+  await render(B);
+  await act(async () => get('Bar').select(true));
+  await act(async () => row('trip').onSelect('trip'));
+  await act(async () => get('Bar').open({ kind: 'move' }));
+  await act(async () => get('Picker').onChange(RO));
+  await act(async () => get('panel-done').onPress());
+  expect(moveTask).toHaveBeenCalledWith(B, 'trip', RO);
+  await act(async () => root.unmount());
+});
+
+test('other bulk edits of a selection with arriving rows say they are still moving', async () => {
+  const { render, root, row, get, store } = await queued();
+  await render(B);
+  await act(async () => get('Bar').select(true));
+  await act(async () => row('trip').onSelect('trip'));
+  await act(async () => get('Bar').complete());
+  expect(store.controllerFor(B).getSnapshot().notice).toBe(STILL_MOVING);
+  expect(store.controllerFor(A).getSnapshot().ui.tasks.trip.completed).toBe(false);
   await act(async () => root.unmount());
 });

@@ -45,6 +45,33 @@ export function withoutMoving(tasks: TaskMap, locks: MovingLocks): TaskMap {
 }
 
 /**
+ * An edit of a list with moving tasks, from `prev` to `next` (the reducer's result). Refused
+ * (undefined) when it edits a moving task itself (`uid`, the action's own task), puts a task under
+ * a moving one, or changes nothing else. Otherwise the moving tasks it changed along the way (a
+ * cascade: completing or deleting their parent, a reorder renumbering their siblings) are put back
+ * as they were: the tasks to apply.
+ */
+export function keepMoving(prev: TaskMap, next: TaskMap, locks: MovingLocks, uid?: string): TaskMap | undefined {
+  const moving = (u: string) => movingRoot(prev, locks, u) !== undefined;
+  if (uid !== undefined && moving(uid)) return undefined;
+  const changed = [...new Set([...Object.keys(prev), ...Object.keys(next)])].filter((u) => prev[u] !== next[u]);
+  const kept = changed.filter(moving);
+  const rest = changed.filter((u) => !moving(u));
+  for (const u of rest) {
+    const parent = next[u]?.parentUid;
+    if (parent !== undefined && parent !== prev[u]?.parentUid && moving(parent)) return undefined;
+  }
+  if (kept.length === 0) return next;
+  if (rest.length === 0) return undefined;
+  const tasks: Record<string, Task> = { ...next };
+  for (const u of kept) {
+    if (prev[u]) tasks[u] = prev[u];
+    else delete tasks[u];
+  }
+  return tasks;
+}
+
+/**
  * The moving tasks per list they move to, as they will arrive: each moving subtree's top task is
  * top level and last (like the placement after the MOVE), its subtasks stay under it.
  */

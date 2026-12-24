@@ -17,6 +17,13 @@ export function errorCategory(err: unknown): string {
   return 'error';
 }
 
+/** Offline, sign-in, server trouble, timeouts and throttling (and unknown failures): worth trying again later. */
+export function isTransient(err: unknown): boolean {
+  const e = toAppError(err);
+  return e instanceof OfflineError || e instanceof AuthError || !(e instanceof HttpError) || e.status >= 500 ||
+    e.status === 408 || e.status === 429;
+}
+
 /** A short, safe sentence for the user. */
 export function errorText(err: unknown): string {
   const e = toAppError(err);

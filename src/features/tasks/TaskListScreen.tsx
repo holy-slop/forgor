@@ -10,9 +10,9 @@ import {
   toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { withoutMoving } from '../../data/movingLocks';
+import { STILL_MOVING, withoutMoving } from '../../data/movingLocks';
 import type { TaskListController } from '../../data/taskListController';
-import type { VisibleRow } from '../../model';
+import type { TaskMap, VisibleRow } from '../../model';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { BottomSearchField } from '../../ui/components/BottomSearchField';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
@@ -28,18 +28,14 @@ import { UnavailableList } from './list/UnavailableList';
 import { useListRows } from './list/useListRows';
 import { useMoveBatch } from './list/useMoveBatch';
 import { useBulkApply, useSelection } from './list/useSelection';
-import {
-  activePosition,
-  arrivingRows,
-  type DraftPosition,
-} from './listLogic';
+import { activePosition, arrivingRows, type Bulk, type DraftPosition } from './listLogic';
 import { ListPanel, type Panel } from './ListPanel';
 import { TaskListToolbar } from './TaskListToolbar';
 import { TaskRow } from './TaskRow';
 import { useKeyboardHandoff } from './useKeyboardHandoff';
 import { useLingeringCompletion } from './useLingeringCompletion';
 import { useListMeta } from './useListMeta';
-import { useRowActions } from './useRowActions';
+import { stillMoving, useRowActions } from './useRowActions';
 
 const keyExtractor = (row: VisibleRow) => row.uid;
 
@@ -120,6 +116,7 @@ export function TaskListScreen({
     () => arrivingRows(account.tasks, url, state.showCompleted),
     [account.tasks, url, state.showCompleted],
   );
+  const arrivals = useMemo((): TaskMap => Object.fromEntries(arriving.map((row) => [row.uid, row.task])), [arriving]);
   const { rows, targets, shown, filtering } = useListRows({
     state: staying, retiring, retiringUid, lingering, sort, draft, ready: local.ready, search,
   });
@@ -127,8 +124,14 @@ export function TaskListScreen({
     latest.current = { state, rows };
   }, [state, rows]);
   const actions = useRowActions({ controller, latest, targets, editing, drafts, linger, readOnly, accent });
-  const apply = useBulkApply(controller, local.notify, linger);
-  const ids = selection ? [...selection].filter((id) => state.tasks[id]) : [];
+  const applyBulk = useBulkApply(controller, local.notify, linger);
+  // Arriving rows can be selected to move them on (or back); other bulk edits say they are moving.
+  const apply = (targets: string[], action: Bulk) => {
+    if (!targets.some((id) => arrivals[id])) return applyBulk(targets, action);
+    controller.note(STILL_MOVING);
+    return false;
+  };
+  const ids = selection ? [...selection].filter((id) => state.tasks[id] || arrivals[id]) : [];
   const locked = !local.ready || moving || !!details || !!panel || snap.reserved || account.moving;
   async function open(next: Panel) {
     if (
@@ -177,6 +180,7 @@ export function TaskListScreen({
         setPosition({ uid: editingUid, after: uid, order });
     },
   };
+  const movingActions = { ...rowActions, ...stillMoving(() => controller.note(STILL_MOVING)) };
   return (
     <Toolbar
       modifiers={[
@@ -224,7 +228,16 @@ export function TaskListScreen({
           {filtering
             ? null
             : arriving.map((row) => (
-                <TaskRow key={'moving ' + row.uid} row={row} moving isEditing={false} canIndent={false} actions={rowActions} />
+                <TaskRow
+                  key={'moving ' + row.uid}
+                  row={row}
+                  moving
+                  isEditing={false}
+                  canIndent={false}
+                  actions={movingActions}
+                  selected={selection?.has(row.uid)}
+                  onSelect={selection ? toggle : undefined}
+                />
               ))}
           {showBubble || search !== undefined ? <AddBubbleInset /> : null}
         </List>
@@ -247,6 +260,7 @@ export function TaskListScreen({
             services={services}
             controller={controller}
             ids={ids}
+            arriving={arrivals}
             accent={accent}
             icon={icon}
             apply={apply}

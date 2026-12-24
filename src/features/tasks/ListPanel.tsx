@@ -10,9 +10,9 @@ import {
   tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { useRef, useState, useSyncExternalStore } from 'react';
-import { withoutMoving } from '../../data/movingLocks';
+import { STILL_MOVING, withoutMoving } from '../../data/movingLocks';
 import type { TaskListController } from '../../data/taskListController';
-import { isAllDay, tagIndex } from '../../model';
+import { isAllDay, tagIndex, type TaskMap } from '../../model';
 import { HomeEditor } from '../home/Editor';
 import { saveList } from '../home/operations';
 import type { HomeServices } from '../home/useHome';
@@ -24,6 +24,8 @@ import { tagOptions } from './details/draft';
 import { ListPicker } from './details/ListPicker';
 import { useRecentTags } from './details/useRecentTags';
 import { planMove, blocksMove, datePatch, type MoveBatch, clearIds, type Bulk } from './listLogic';
+
+const NONE: TaskMap = {};
 
 export type Panel =
   | { kind: 'clear'; months: number }
@@ -37,6 +39,7 @@ export function ListPanel({
   services,
   accent,
   ids,
+  arriving = NONE,
   apply,
   onClose,
   icon,
@@ -51,6 +54,8 @@ export function ListPanel({
   services: HomeServices;
   accent: string;
   ids: string[];
+  /** Selected rows a queued move brings here (still in their source list): they can only be moved. */
+  arriving?: TaskMap;
   apply: (ids: string[], action: Bulk) => boolean;
   onClose: (success: boolean) => void;
   icon?: string;
@@ -81,7 +86,7 @@ export function ListPanel({
   const patch = datePatch(due);
   const [tags, setTags] = useState<string[]>([]);
   const [list, setList] = useState(url);
-  const plan = panel.kind === 'move' ? (batch ?? planMove(snap.ui.tasks, ids, url, list)) : undefined;
+  const plan = panel.kind === 'move' ? (batch ?? planMove({ ...snap.ui.tasks, ...arriving }, ids, url, list)) : undefined;
   const refused = plan && blocksMove(plan, snap.ui.tasks, snap.refusedEdit?.uid);
   const complete = !moving && !!batch && !batch.message;
   const [now] = useState(() => new Date());
@@ -135,6 +140,8 @@ export function ListPanel({
       return;
     } else if (destructive && controller.getSnapshot().ui.tasks !== snap.ui.tasks) {
       throw new Error('Reminders changed. Check the selection and try again.');
+    } else if (targets.some((id) => arriving[id])) {
+      throw new Error(STILL_MOVING);
     } else if (
       panel.kind === 'info' ||
       !apply(

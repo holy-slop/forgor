@@ -23,7 +23,7 @@ import {
   type MergePlan,
 } from './taskConflicts';
 import { errorCategory, errorText } from './errorText';
-import { movingRoot, NO_LOCKS, STILL_MOVING, type MovingLocks } from './movingLocks';
+import { keepMoving, movingRoot, NO_LOCKS, STILL_MOVING, type MovingLocks } from './movingLocks';
 import type { SyncStore } from './sync/store';
 import { WriteBehind, type Timers, type WriteBatch } from './sync/writeBehind';
 import { TaskSeeds } from './taskSeeds';
@@ -688,20 +688,23 @@ export class TaskListController {
    * got an open subtask meanwhile (#24). False when the list refuses edits (read-only, moving).
    */
   deleteTasks(uids: readonly string[], reason: 'user' | 'clear'): boolean {
+    // Tasks a queued move takes away are left out (with a notice); only them: refused.
+    const staying = uids.filter((uid) => !this.isMoving(uid));
     const refused = this.readOnly
       ? READ_ONLY_NOTICE
       : this.reservation
         ? MOVING_NOTICE
-        : uids.some((uid) => this.isMoving(uid))
+        : uids.length > 0 && staying.length === 0
           ? STILL_MOVING
           : undefined;
     if (refused) {
       this.set(this.noticeState(refused, true));
       return false;
     }
+    if (staying.length < uids.length) this.set(this.noticeState(STILL_MOVING, true));
     const prev = this.snapshot.ui;
     const tasks: Record<string, Task> = { ...prev.tasks };
-    const removed = uids.filter((uid) => tasks[uid]);
+    const removed = staying.filter((uid) => tasks[uid]);
     if (!removed.length) return true;
     for (const uid of removed) delete tasks[uid];
     const next = reducer(prev, { type: 'setTasks', tasks });
@@ -1333,8 +1336,23 @@ export class TaskListController {
 
   // -- actions ---------------------------------------------------------------------------------
 
+  /** A one-off message for this list's screen (e.g. an edit refused elsewhere on its behalf). */
+  note(message: string): void {
+    this.set(this.noticeState(message, true));
+  }
+
   /** False means the caller should retain the edit. */
-  dispatch = (action: Action): boolean => {
+  dispatch = (action: Action): boolean => this.applyAction(action, false);
+
+  /**
+   * Like `dispatch`, but the edit also reaches tasks a queued move takes away: for account-wide
+   * edits (a tag renamed everywhere). It is sent before the move, like any pending edit (#21).
+   */
+  dispatchWithMoving(action: Action): boolean {
+    return this.applyAction(action, true);
+  }
+
+  private applyAction(action: Action, withMoving: boolean): boolean {
     const prev = this.snapshot.ui;
     const refused = this.readOnly ? READ_ONLY_NOTICE : this.reservation ? MOVING_NOTICE : undefined;
 
@@ -1348,24 +1366,28 @@ export class TaskListController {
       return false;
     }
 
-    const next = reducer(prev, action);
+    let next = reducer(prev, action);
+    const locks = this.snapshot.movingTo;
+    if (locks !== NO_LOCKS && !withMoving && next.tasks !== prev.tasks && action.type !== 'load') {
+      // Tasks a queued move takes away stay as they are (movingLocks.ts).
+      const tasks = keepMoving(prev.tasks, next.tasks, locks, 'uid' in action ? action.uid : undefined);
+      if (!tasks) {
+        this.set({ ...this.noticeState(STILL_MOVING, true), ...('title' in action ? { refusedEdit: action } : {}) });
+        return false;
+      }
+      if (tasks !== next.tasks) next = { ...next, tasks };
+    }
     const changed =
       next.tasks !== prev.tasks && action.type !== 'load'
         ? [...new Set([...Object.keys(prev.tasks), ...Object.keys(next.tasks)])].filter((uid) => prev.tasks[uid] !== next.tasks[uid])
         : [];
-    const locks = this.snapshot.movingTo;
-    const locked = (uid: string) => (movingRoot(prev.tasks, locks, uid) ?? movingRoot(next.tasks, locks, uid)) !== undefined;
-    if (locks !== NO_LOCKS && changed.some(locked)) {
-      this.set({ ...this.noticeState(STILL_MOVING, true), ...('title' in action ? { refusedEdit: action } : {}) });
-      return false;
-    }
     for (const uid of changed) this.touch(uid); // a new edit is worth another attempt
     if ('title' in action && action.uid === this.writing) this.editDuringWrite = action;
     const reapplied = 'title' in action && this.snapshot.refusedEdit?.uid === action.uid;
     this.set({ ui: next, ...(reapplied ? { refusedEdit: undefined } : {}) });
     if (this.dirty.size > 0) void this.flush();
     return true;
-  };
+  }
 
   /** A running worker already owns its retry. Only restart idle work left by other errors. */
   resumeWrites() {
