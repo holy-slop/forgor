@@ -24,10 +24,15 @@ export function relativeDayName(day: string, today: string): 'Today' | 'Tomorrow
   return undefined;
 }
 
+/** Local noon of a calendar day (`YYYY-MM-DD`), built from its parts (never parsed, which would be UTC). */
+export function dayNoon(day: string): Date {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(y, m - 1, d, 12);
+}
+
 /** A calendar day (`YYYY-MM-DD`) in the given style; read at local noon so no zone moves it. */
 export function formatDay(day: string, style: DayStyle, locale?: string): string {
-  const [y, m, d] = day.split('-').map(Number);
-  return new Date(y, m - 1, d, 12).toLocaleDateString(locale, DAY_OPTIONS[style]);
+  return dayNoon(day).toLocaleDateString(locale, DAY_OPTIONS[style]);
 }
 
 /** The local time of day of a due instant. */
@@ -36,14 +41,14 @@ export function formatTime(instant: string, locale?: string): string {
 }
 
 /** A due value as Reminders words it: "Today", "Tomorrow", a weekday within a week, or a date; plus the time when timed. */
-export function formatDue(due: string, now: Date = new Date()): string {
+export function formatDue(due: string, now: Date = new Date(), locale?: string): string {
   const d = dueDate(due);
   const day = localDayOf(d);
   const today = localDayOf(now);
   const label =
     relativeDayName(day, today) ??
     (d > now && d < new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7)
-      ? formatDay(day, 'weekday')
-      : formatDay(day, d.getFullYear() === now.getFullYear() ? 'short' : 'shortYear'));
-  return isAllDay(due) ? label : label + ' ' + formatTime(due);
+      ? formatDay(day, 'weekday', locale)
+      : formatDay(day, d.getFullYear() === now.getFullYear() ? 'short' : 'shortYear', locale));
+  return isAllDay(due) ? label : label + ' ' + formatTime(due, locale);
 }

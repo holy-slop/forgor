@@ -1,5 +1,5 @@
 import type { DeckBoard, DeckCard, DeckStack } from '../../data/deck';
-import { formatDay, relativeDayName } from '../../ui/dateFormat';
+import { dayNoon, formatDay, relativeDayName } from '../../ui/dateFormat';
 import { shiftDay, tagKey, type SmartListFilter, type TodayGroupId } from '../../model';
 
 export const todayLabels: Record<TodayGroupId, string> = {
@@ -13,7 +13,7 @@ export const todayLabels: Record<TodayGroupId, string> = {
 export function dayLabel(day: string, today: string) {
   const name = relativeDayName(day, today);
   if (name) return name;
-  const weekday = new Date(today + 'T12:00:00').getDay();
+  const weekday = dayNoon(today).getDay();
   const thisWeek = day > today && day <= shiftDay(today, (7 - weekday) % 7);
   return formatDay(day, thisWeek ? 'weekday' : 'shortYear', 'en-US');
 }

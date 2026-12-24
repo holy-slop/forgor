@@ -1,5 +1,5 @@
 /** @jest-environment ./src/model/__tests__/timeZone.cjs */
-import { formatDay, formatDue, formatTime, relativeDayName } from '../dateFormat';
+import { dayNoon, formatDay, formatDue, formatTime, relativeDayName } from '../dateFormat';
 
 declare function setTimeZone(zone: string): void;
 
@@ -33,18 +33,30 @@ describe.each(zones)('formatting in %s', (zone) => {
 
   test('formatDue words all-day dates around midnight', () => {
     const now = new Date(2026, 11, 31, 23, 59);
-    expect(formatDue('2026-12-31', now)).toBe('Today');
-    expect(formatDue('2027-01-01', now)).toBe('Tomorrow');
-    expect(formatDue('2026-12-30', now)).toBe(formatDay('2026-12-30', 'short'));
-    expect(formatDue('2027-01-05', now)).toBe(formatDay('2027-01-05', 'weekday'));
-    expect(formatDue('2027-02-05', now)).toBe(formatDay('2027-02-05', 'shortYear'));
+    expect(formatDue('2026-12-31', now, 'en-US')).toBe('Today');
+    expect(formatDue('2027-01-01', now, 'en-US')).toBe('Tomorrow');
+    expect(formatDue('2026-12-30', now, 'en-US')).toBe('Dec 30');
+    expect(formatDue('2027-02-05', now, 'en-US')).toBe('Feb 5, 2027');
+  });
+
+  test('formatDue uses a weekday name through day 6 and a date from day 7', () => {
+    const now = new Date(2027, 2, 1, 10); // Monday
+    expect(formatDue('2027-03-02', now, 'en-US')).toBe('Tomorrow');
+    expect(formatDue('2027-03-03', now, 'en-US')).toBe('Wednesday');
+    expect(formatDue('2027-03-07', now, 'en-US')).toBe('Sunday');
+    expect(formatDue('2027-03-08', now, 'en-US')).toBe('Mar 8');
   });
 
   test('formatDue adds the time to timed values and follows the local day', () => {
     const now = new Date(2026, 11, 31, 23, 59);
     const late = new Date(2026, 11, 31, 23, 30).toISOString();
     const early = new Date(2027, 0, 1, 0, 30).toISOString();
-    expect(formatDue(late, now)).toBe('Today ' + formatTime(late));
-    expect(formatDue(early, now)).toBe('Tomorrow ' + formatTime(early));
+    expect(formatDue(late, now, 'en-US')).toBe('Today 11:30 PM');
+    expect(formatDue(early, now, 'en-US')).toBe('Tomorrow 12:30 AM');
   });
+});
+
+test('dayNoon is local noon of the day', () => {
+  expect(dayNoon('2027-03-01').getHours()).toBe(12);
+  expect(dayNoon('2027-03-01').getDate()).toBe(1);
 });

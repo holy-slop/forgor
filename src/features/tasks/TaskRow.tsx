@@ -15,11 +15,11 @@ import {
 import { memo } from 'react';
 
 import type { VisibleRow } from '../../model';
+import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
 import { openLinkNatively } from '../../platform/openLinkNatively';
 import { EditableTitle } from './EditableTitle';
 import { CompletionCircle, DisclosureChevron, InfoButton, SelectionCircle } from './TaskRowControls';
-import { formatDue } from '../../ui/dateFormat';
 import { rowMetadata, TaskRowDetails } from './TaskRowDetails';
 import { TaskSwipeActions } from './TaskSwipeActions';
 import type { RowActions } from './useRowActions';

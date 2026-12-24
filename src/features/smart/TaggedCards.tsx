@@ -5,11 +5,11 @@ import { Fragment, useEffect, useMemo, useState, useSyncExternalStore } from 're
 import { tagKey } from '../../model';
 import type { DeckBoard, DeckBoardController, DeckBoardSnapshot, DeckCard, DeckStack } from '../../data/deck';
 import { TagPill } from '../../ui/components/TagPill';
+import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
 import { displayColor, rowLeading, type LeadingAction } from '../deck/board';
 import { LeadingControl } from '../deck/RowLeading';
 import { useDue } from '../deck/useDue';
-import { formatDue } from '../../ui/dateFormat';
 import { cardsWithLabel } from './logic';
 
 /** What a tag view needs from Root to show Deck cards: the boards, their shared controllers, the card sheet. */

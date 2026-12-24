@@ -7,8 +7,8 @@ import { memo, useMemo, type ReactNode } from 'react';
 
 import type { DeckBoardController, DeckCard, DeckLabel, DeckStack } from '../../data/deck';
 import { TagPill } from '../../ui/components/TagPill';
-import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
 import { formatDue } from '../../ui/dateFormat';
+import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
 import { dropIndex, rowLeading, type LeadingAction } from './board';
 import { rowKey, type CardEntry } from './CardEntry';
 import { CardLines } from './CardLines';
