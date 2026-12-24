@@ -1,4 +1,4 @@
-import { applyTaskChoices, mergeTask, mergeText, sameFields, type FieldConflict, type Task, type TaskMap } from '../model';
+import { applyTaskChoices, mergeTask, sameFields, withMine, type FieldConflict, type Task, type TaskMap } from '../model';
 import { errorCategory } from './errorText';
 import {
   conflictId,
@@ -160,12 +160,7 @@ function fieldValue(field: string, task: Task): unknown {
 
 /** The conflict's fields with `mine` read from the current local task (spec decision 12). */
 export function liveFields(fields: readonly FieldConflict[], local: Task): FieldConflict[] {
-  return fields.map((f) => {
-    const mine = fieldValue(f.field, local);
-    if (f.type !== 'text') return { ...f, mine };
-    const unit = f.unit ?? 'words';
-    return { ...f, mine, hunks: mergeText(String(f.base ?? ''), String(mine ?? ''), String(f.cloud ?? ''), unit).hunks };
-  });
+  return fields.map((f) => withMine(f, fieldValue(f.field, local)));
 }
 
 export interface MergeInput {

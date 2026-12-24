@@ -69,18 +69,26 @@ export function mergeTagSets(
   cloud: string[],
   key: (t: string) => string = tagKey,
 ): string[] {
-  const same = (a: string[], b: string[]) => a.length === b.length && a.every((t, i) => t === b[i]);
+  return mergeSets(base, mine, cloud, key);
+}
+
+/**
+ * Set merge: base minus what either side removed plus what either added, by `key` (identity by
+ * default). Cloud order first, then my additions; a side that changed nothing takes the other.
+ */
+export function mergeSets<T>(base: T[], mine: T[], cloud: T[], key: (t: T) => unknown = (t) => t): T[] {
+  const same = (a: T[], b: T[]) => a.length === b.length && a.every((t, i) => t === b[i]);
   if (same(mine, base) || same(mine, cloud)) return [...cloud];
   if (same(cloud, base)) return [...mine];
   const baseKeys = new Set(base.map(key));
   const mineKeys = new Set(mine.map(key));
-  const out = cloud.filter(t => !(baseKeys.has(key(t)) && !mineKeys.has(key(t))));
+  const out = cloud.filter((t) => !(baseKeys.has(key(t)) && !mineKeys.has(key(t))));
   const seen = new Set(out.map(key));
-  for (const tag of mine) {
-    const k = key(tag);
+  for (const item of mine) {
+    const k = key(item);
     if (baseKeys.has(k) || seen.has(k)) continue;
     seen.add(k);
-    out.push(tag);
+    out.push(item);
   }
   return out;
 }
@@ -143,8 +151,10 @@ function assign(task: Task, patch: Partial<Task>): Task {
   return out as unknown as Task;
 }
 
-function textField(
-  field: 'title' | 'notes',
+/** Text three-way: a one-sided change wins, otherwise a text merge, otherwise a conflict (mine kept). */
+export function mergeTextField(
+  field: string,
+  label: string,
   unit: TextUnit,
   base: string,
   mine: string,
@@ -155,12 +165,14 @@ function textField(
   if (!simple.conflict) return simple.value;
   const { merged, hunks } = mergeText(base, mine, cloud, unit);
   if (merged !== undefined) return merged;
-  conflicts.push({ field, label: LABELS[field], type: 'text', unit, base, mine, cloud, hunks });
+  conflicts.push({ field, label, type: 'text', unit, base, mine, cloud, hunks });
   return mine;
 }
 
-function scalarField<T>(
-  field: TaskField,
+/** Scalar three-way (`scalar3`); a conflict is recorded and mine kept. */
+export function mergeScalarField<T>(
+  field: string,
+  label: string,
   base: T,
   mine: T,
   cloud: T,
@@ -168,8 +180,15 @@ function scalarField<T>(
   equal?: (a: T, b: T) => boolean,
 ): T {
   const r = scalar3(base, mine, cloud, equal);
-  if (r.conflict) conflicts.push({ field, label: LABELS[field], type: 'scalar', base, mine, cloud });
+  if (r.conflict) conflicts.push({ field, label, type: 'scalar', base, mine, cloud });
   return r.value;
+}
+
+/** The conflict with "mine" as the item is now; a text conflict's hunks are recomputed. */
+export function withMine(conflict: FieldConflict, mine: unknown): FieldConflict {
+  if (conflict.type !== 'text') return { ...conflict, mine };
+  const { base, cloud, unit = 'words' } = conflict;
+  return { ...conflict, mine, hunks: mergeText(String(base ?? ''), String(mine ?? ''), String(cloud ?? ''), unit).hunks };
 }
 
 /**
@@ -178,11 +197,11 @@ function scalarField<T>(
  */
 export function mergeTask(base: Task, mine: Task, cloud: Task): MergeResult<Task> {
   const conflicts: FieldConflict[] = [];
-  const title = textField('title', 'words', base.title, mine.title, cloud.title, conflicts);
-  const notes = textField('notes', 'lines', base.notes ?? '', mine.notes ?? '', cloud.notes ?? '', conflicts);
-  const dates = scalarField('schedule', schedule(base), schedule(mine), schedule(cloud), conflicts, sameSchedule);
-  const url = scalarField('url', base.url, mine.url, cloud.url, conflicts, optional);
-  const parentUid = scalarField('parentUid', base.parentUid, mine.parentUid, cloud.parentUid, conflicts, optional);
+  const title = mergeTextField('title', LABELS.title, 'words', base.title, mine.title, cloud.title, conflicts);
+  const notes = mergeTextField('notes', LABELS.notes, 'lines', base.notes ?? '', mine.notes ?? '', cloud.notes ?? '', conflicts);
+  const dates = mergeScalarField('schedule', LABELS.schedule, schedule(base), schedule(mine), schedule(cloud), conflicts, sameSchedule);
+  const url = mergeScalarField('url', LABELS.url, base.url, mine.url, cloud.url, conflicts, optional);
+  const parentUid = mergeScalarField('parentUid', LABELS.parentUid, base.parentUid, mine.parentUid, cloud.parentUid, conflicts, optional);
   // A boolean cannot diverge three-way: both sides flipping means the same value. An advance on
   // one side and a plain completion on the other completed the same occurrence: keep the advance.
   const completed = sameOccurrenceDone(base, mine, cloud)

@@ -1,5 +1,6 @@
 import type { FieldConflict } from '../../model/merge';
 import type { SyncStore } from './store';
+import { isObject } from './guards';
 
 export type ConflictOwner =
   | { kind: 'list'; url: string }
@@ -89,10 +90,8 @@ const KINDS = [
   'readOnly',
 ];
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
-
 function isOwner(v: unknown): v is ConflictOwner {
-  if (!isRecord(v)) return false;
+  if (!isObject(v)) return false;
   switch (v.kind) {
     case 'list':
       return typeof v.url === 'string';
@@ -110,14 +109,14 @@ function isOwner(v: unknown): v is ConflictOwner {
 
 /** Shape check for a stored record; anything else is skipped like a corrupt row. */
 function isConflict(v: unknown): v is Conflict {
-  if (!isRecord(v) || typeof v.id !== 'string' || typeof v.detectedAt !== 'string') return false;
+  if (!isObject(v) || typeof v.id !== 'string' || typeof v.detectedAt !== 'string') return false;
   if (!isOwner(v.owner) || !KINDS.includes(v.kind as string)) return false;
   const o = v.object;
-  if (!isRecord(o) || !OBJECT_TYPES.includes(o.type as string)) return false;
+  if (!isObject(o) || !OBJECT_TYPES.includes(o.type as string)) return false;
   if (typeof o.key !== 'string' || typeof o.title !== 'string' || typeof o.where !== 'string') return false;
   if (v.fields !== undefined && !Array.isArray(v.fields)) return false;
   if (v.options !== undefined && !Array.isArray(v.options)) return false;
-  if (v.detail !== undefined && !isRecord(v.detail)) return false;
+  if (v.detail !== undefined && !isObject(v.detail)) return false;
   return true;
 }
 

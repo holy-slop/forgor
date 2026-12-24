@@ -3,7 +3,7 @@ import { errorCategory } from './errorText';
 import { CorruptRecordError, type SyncStore } from './sync/store';
 import { WriteBehind, type Timers, type WriteBatch } from './sync/writeBehind';
 import type { TaskListState } from './taskListState';
-import { PERSIST_FAILED } from './taskListTypes';
+import { PERSIST_FAILED } from './sync/messages';
 import { fromRecords, keptPrefix, keptSeqKey, taskKey, taskPrefix, toRecord, type TaskRecord } from './taskRecords';
 
 /** A write waits because its records couldn't be stored; it is sent once the device store recovers. */

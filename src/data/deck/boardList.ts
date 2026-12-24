@@ -1,6 +1,8 @@
 import { errorCategory, errorText } from '../errorText';
 import { runInSession } from '../session';
 import { conflictId, ownerKey, type Conflict, type ConflictCenter, type ConflictOwner, type Resolution } from '../sync/conflicts';
+import { isFiniteNumber, isObject, isString } from '../sync/guards';
+import { PERSIST_FAILED } from '../sync/messages';
 import type { SyncStore } from '../sync/store';
 import { WriteBehind, type Timers } from '../sync/writeBehind';
 import type { DeckBoardController } from './boardController';
@@ -112,7 +114,6 @@ const BOARDS = 'boards';
 const CREATES = 'boardcreates';
 const OWNER: ConflictOwner = { kind: 'boards' };
 const UNREADABLE = "Boards created on this device couldn't be read.";
-const PERSIST_FAILED = "Changes couldn't be saved on this device.";
 const STUCK = "Changes to a new board couldn't be read on this device.";
 
 /** A new board while the boards created on this device can't be read (they'd be overwritten). */
@@ -123,20 +124,19 @@ export class BoardsUnreadable extends Error {
   }
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
-const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const str = (v: unknown): v is string => typeof v === 'string';
-
 function isBoards(v: unknown): v is DeckBoard[] {
-  return Array.isArray(v) && v.every((b) => isObject(b) && num(b.id) && str(b.title) && Array.isArray(b.labels));
+  return Array.isArray(v) && v.every((b) => isObject(b) && isFiniteNumber(b.id) && isString(b.title) && Array.isArray(b.labels));
 }
 
 function isCreates(v: unknown): v is StoredCreates {
-  const op = (o: unknown) => isObject(o) && o.kind === 'createBoard' && num(o.tempId) && str(o.title) && str(o.color) &&
-    str(o.opId) && num(o.attempts) && (o.hold === undefined || (isObject(o.hold) && str(o.hold.conflict))) &&
-    (o.refused === undefined || str(o.refused)) &&
-    (o.sent === undefined || (isObject(o.sent) && str(o.sent.at) && Array.isArray(o.sent.known) && o.sent.known.every(num)));
-  const move = (m: unknown) => isObject(m) && num(m.temp) && num(m.id) && str(m.title) && str(m.color);
+  const op = (o: unknown) => isObject(o) && o.kind === 'createBoard' && isFiniteNumber(o.tempId) && isString(o.title) &&
+    isString(o.color) && isString(o.opId) && isFiniteNumber(o.attempts) &&
+    (o.hold === undefined || (isObject(o.hold) && isString(o.hold.conflict))) &&
+    (o.refused === undefined || isString(o.refused)) &&
+    (o.sent === undefined ||
+      (isObject(o.sent) && isString(o.sent.at) && Array.isArray(o.sent.known) && o.sent.known.every(isFiniteNumber)));
+  const move = (m: unknown) =>
+    isObject(m) && isFiniteNumber(m.temp) && isFiniteNumber(m.id) && isString(m.title) && isString(m.color);
   return isObject(v) && Array.isArray(v.ops) && v.ops.every(op) && Array.isArray(v.moves) && v.moves.every(move);
 }
 

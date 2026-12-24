@@ -7,9 +7,10 @@ import { STILL_MOVING } from './movingLocks';
 import { runInSession, type WriteSession } from './session';
 import type { ConflictCenter } from './sync/conflicts';
 import type { Connectivity } from './sync/connectivity';
+import { READ_ONLY_LIST } from './sync/messages';
 import type { SyncStore } from './sync/store';
 import type { TaskListController, TransferLease } from './taskListController';
-import { GONE, queuedResult, READ_ONLY, TransferQueue, UID_TAKEN } from './transferQueue';
+import { GONE, queuedResult, TransferQueue, UID_TAKEN } from './transferQueue';
 import { TransferRecords, type TransferRecord } from './transferRecords';
 
 export { transferId, transferKey, type TransferRecord } from './transferRecords';
@@ -271,7 +272,7 @@ export class TransferRunner {
     const source = this.host.list(fromListUrl);
     const target = this.host.list(toListUrl);
     if (source.controller.getSnapshot().readOnly || target.controller.getSnapshot().readOnly) {
-      return this.refuse(READ_ONLY);
+      return this.refuse(READ_ONLY_LIST);
     }
     if (this.queueing && this.options.connectivity?.online === false) return this.enqueue(source, uid, target, toListUrl);
     return this.holding(source, target, (src, dst) => this.transfer(src, uid, dst, toListUrl));

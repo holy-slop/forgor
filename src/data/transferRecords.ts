@@ -1,6 +1,7 @@
 import type { Task } from '../model';
 import type { KeyValueStore } from './local';
 import type { ConflictOwner } from './sync/conflicts';
+import { isObject } from './sync/guards';
 import type { SyncStore } from './sync/store';
 
 /**
@@ -54,7 +55,6 @@ const legacyKey = (from: string, uid: string, to: string) => 'transfer.v1.' + JS
 const INVALID = 'move: an invalid transfer record was dropped';
 
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((u) => typeof u === 'string');
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
 /** Shape check for a stored record; anything else is reported and left out. */
 function isTransferRecord(v: unknown): v is TransferRecord {

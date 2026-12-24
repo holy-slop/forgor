@@ -4,13 +4,13 @@ import { errorText } from './errorText';
 import type { TitleSource } from './keptTitles';
 import { keepMoving, NO_LOCKS, STILL_MOVING } from './movingLocks';
 import { runInSession } from './session';
+import { READ_ONLY_LIST } from './sync/messages';
 import { TaskListConflicts } from './taskListConflicts';
 import { TaskListMoves } from './taskListMoves';
 import { TaskListReader } from './taskListReader';
 import { TaskListState } from './taskListState';
 import { TaskListStorage } from './taskListStorage';
 import {
-  READ_ONLY_NOTICE,
   type ControllerOptions, type ControllerSnapshot, type ServerEntry, type TransferLease,
 } from './taskListTypes';
 import { TaskListWriter } from './taskListWriter';
@@ -275,7 +275,7 @@ export class TaskListController {
     // Tasks a queued move takes away are left out (with a notice); only them: refused.
     const staying = uids.filter((uid) => !this.isMoving(uid));
     const refused = s.readOnly
-      ? READ_ONLY_NOTICE
+      ? READ_ONLY_LIST
       : this.moves.reservation
         ? MOVING_NOTICE
         : uids.length > 0 && staying.length === 0
@@ -514,7 +514,7 @@ export class TaskListController {
   private applyAction(action: Action, withMoving: boolean): boolean {
     const s = this.state;
     const prev = s.snapshot.ui;
-    const refused = s.readOnly ? READ_ONLY_NOTICE : this.moves.reservation ? MOVING_NOTICE : undefined;
+    const refused = s.readOnly ? READ_ONLY_LIST : this.moves.reservation ? MOVING_NOTICE : undefined;
 
     const missing = 'uid' in action && action.type !== 'toggleCollapsed' && !prev.tasks[action.uid];
     const mutation = !['toggleCollapsed', 'setShowCompleted', 'stopEditing', 'load'].includes(action.type);

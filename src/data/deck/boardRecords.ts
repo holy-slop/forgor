@@ -1,5 +1,7 @@
 import { errorCategory } from '../errorText';
 import { ownerKey, type Conflict } from '../sync/conflicts';
+import { isFiniteNumber, isObject, isString } from '../sync/guards';
+import { PERSIST_FAILED } from '../sync/messages';
 import { CorruptRecordError, type SyncStore } from '../sync/store';
 import { WriteBehind, type Timers } from '../sync/writeBehind';
 import type { StoredComments } from './comments';
@@ -50,49 +52,44 @@ export interface StoredIds {
   ids: [number, number][];
 }
 
-export const PERSIST_FAILED = "Changes couldn't be saved on this device.";
 export const UNREADABLE = "Saved changes for this board couldn't be read.";
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
-
-const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const str = (v: unknown): v is string => typeof v === 'string';
-const nums = (v: unknown) => Array.isArray(v) && v.every(num);
-const card = (v: unknown) => isObject(v) && num(v.id) && num(v.stackId) && str(v.title) && Array.isArray(v.labels);
-const named = (v: unknown) => isObject(v) && num(v.id);
+const nums = (v: unknown) => Array.isArray(v) && v.every(isFiniteNumber);
+const card = (v: unknown) => isObject(v) && isFiniteNumber(v.id) && isFiniteNumber(v.stackId) && isString(v.title) && Array.isArray(v.labels);
+const named = (v: unknown) => isObject(v) && isFiniteNumber(v.id);
 
 /** The fields each op kind needs, checked before an op is restored (anything else is unreadable). */
 const OP_FIELDS: { [K in DeckOpKind]: (op: Record<string, unknown>) => boolean } = {
-  createCard: (o) => num(o.tempId) && num(o.stackId) && str(o.title) && isObject(o.fields),
-  editCard: (o) => num(o.cardId) && card(o.base) && isObject(o.fields) &&
+  createCard: (o) => isFiniteNumber(o.tempId) && isFiniteNumber(o.stackId) && isString(o.title) && isObject(o.fields),
+  editCard: (o) => isFiniteNumber(o.cardId) && card(o.base) && isObject(o.fields) &&
     (o.fields.labels === undefined || nums(o.fields.labels)) && (o.shownLabels === undefined || nums(o.shownLabels)),
-  moveCard: (o) => num(o.cardId) && card(o.base) && num(o.stackId) && (num(o.index) || o.index === 'end') && str(o.at),
-  archiveCard: (o) => num(o.cardId) && card(o.base),
-  deleteCard: (o) => num(o.cardId) && card(o.base),
-  createStack: (o) => num(o.tempId) && str(o.title),
-  renameStack: (o) => num(o.stackId) && str(o.title),
-  moveStack: (o) => num(o.stackId) && num(o.index),
-  deleteStack: (o) => num(o.stackId) && named(o.base),
-  createLabel: (o) => num(o.tempId) && str(o.title) && str(o.color),
-  updateLabel: (o) => num(o.labelId) && isObject(o.patch),
-  deleteLabel: (o) => num(o.labelId),
+  moveCard: (o) => isFiniteNumber(o.cardId) && card(o.base) && isFiniteNumber(o.stackId) && (isFiniteNumber(o.index) || o.index === 'end') && isString(o.at),
+  archiveCard: (o) => isFiniteNumber(o.cardId) && card(o.base),
+  deleteCard: (o) => isFiniteNumber(o.cardId) && card(o.base),
+  createStack: (o) => isFiniteNumber(o.tempId) && isString(o.title),
+  renameStack: (o) => isFiniteNumber(o.stackId) && isString(o.title),
+  moveStack: (o) => isFiniteNumber(o.stackId) && isFiniteNumber(o.index),
+  deleteStack: (o) => isFiniteNumber(o.stackId) && named(o.base),
+  createLabel: (o) => isFiniteNumber(o.tempId) && isString(o.title) && isString(o.color),
+  updateLabel: (o) => isFiniteNumber(o.labelId) && isObject(o.patch),
+  deleteLabel: (o) => isFiniteNumber(o.labelId),
   updateBoard: (o) => named(o.base) && isObject(o.patch),
   archiveBoard: (o) => named(o.base),
   deleteBoard: (o) => named(o.base),
-  createBoard: (o) => num(o.tempId) && str(o.title) && str(o.color),
-  addComment: (o) => num(o.cardId) && str(o.message) && num(o.draftRev),
-  editComment: (o) => num(o.cardId) && num(o.commentId) && str(o.base) && str(o.message),
-  deleteComment: (o) => num(o.cardId) && num(o.commentId),
+  createBoard: (o) => isFiniteNumber(o.tempId) && isString(o.title) && isString(o.color),
+  addComment: (o) => isFiniteNumber(o.cardId) && isString(o.message) && isFiniteNumber(o.draftRev),
+  editComment: (o) => isFiniteNumber(o.cardId) && isFiniteNumber(o.commentId) && isString(o.base) && isString(o.message),
+  deleteComment: (o) => isFiniteNumber(o.cardId) && isFiniteNumber(o.commentId),
 };
 
 function isStoredOp(v: unknown): v is StoredOp {
-  if (!isObject(v) || !str(v.what) || !isObject(v.op)) return false;
+  if (!isObject(v) || !isString(v.what) || !isObject(v.op)) return false;
   const op = v.op;
   const fields = Object.hasOwn(OP_FIELDS, op.kind as string) ? OP_FIELDS[op.kind as DeckOpKind] : undefined;
-  const hold = op.hold === undefined || (isObject(op.hold) && str(op.hold.conflict));
-  const extra = hold && (op.refused === undefined || str(op.refused)) &&
-    (op.sent === undefined || (isObject(op.sent) && str(op.sent.at) && nums(op.sent.known)));
-  return !!fields && str(op.opId) && num(op.attempts) && extra && fields(op);
+  const hold = op.hold === undefined || (isObject(op.hold) && isString(op.hold.conflict));
+  const extra = hold && (op.refused === undefined || isString(op.refused)) &&
+    (op.sent === undefined || (isObject(op.sent) && isString(op.sent.at) && nums(op.sent.known)));
+  return !!fields && isString(op.opId) && isFiniteNumber(op.attempts) && extra && fields(op);
 }
 
 /** The op's ids can be read (`tempIds` walks every one of them). */
@@ -110,11 +107,11 @@ function isIds(v: unknown): v is StoredIds {
     v.ids.every((e) => Array.isArray(e) && e.length === 2 && e.every((n) => typeof n === 'number'));
 }
 
-const comment = (v: unknown) => isObject(v) && num(v.id) && str(v.message) && str(v.authorDisplayName) && str(v.created);
+const comment = (v: unknown) => isObject(v) && isFiniteNumber(v.id) && isString(v.message) && isString(v.authorDisplayName) && isString(v.created);
 
 function isComments(v: unknown): v is StoredComments {
   return isObject(v) && (v.listed === undefined || (Array.isArray(v.listed) && v.listed.every(comment))) &&
-    (v.draft === undefined || (isObject(v.draft) && str(v.draft.text) && num(v.draft.revision)));
+    (v.draft === undefined || (isObject(v.draft) && isString(v.draft.text) && isFiniteNumber(v.draft.revision)));
 }
 
 function isCache(v: unknown, boardId: number): v is BoardCache {

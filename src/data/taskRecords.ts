@@ -1,4 +1,5 @@
 import { parseTodo, type Task } from '../model';
+import { isPlainObject } from './sync/guards';
 import type { KeptTitle } from './taskListTypes';
 
 /**
@@ -86,19 +87,17 @@ export function toRecord(state: TaskRecordState): TaskRecord | undefined {
   return record;
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-
 const OPTIONAL_TEXT = ['parentUid', 'notes', 'completedAt', 'due', 'start', 'url', 'createdAt', 'modifiedAt'] as const;
 
 /** Enough of a `Task` to show and write it; `uid`, when given, must match. */
 function isTask(v: unknown, uid?: string): v is Task {
   return (
-    isObject(v) && typeof v.uid === 'string' && (uid === undefined || v.uid === uid) &&
+    isPlainObject(v) && typeof v.uid === 'string' && (uid === undefined || v.uid === uid) &&
     typeof v.title === 'string' && typeof v.completed === 'boolean' &&
     Array.isArray(v.tags) && v.tags.every((tag) => typeof tag === 'string') &&
     typeof v.sortOrder === 'number' && Number.isFinite(v.sortOrder) &&
     OPTIONAL_TEXT.every((field) => v[field] === undefined || typeof v[field] === 'string') &&
-    (v.recurrence === undefined || isObject(v.recurrence))
+    (v.recurrence === undefined || isPlainObject(v.recurrence))
   );
 }
 
@@ -112,11 +111,11 @@ function parseIcs(ics: string) {
 
 /** One stored record, or null when it is malformed. */
 function restore(uid: string, v: unknown): HydratedTask | null {
-  if (!isObject(v) || typeof v.dirty !== 'boolean' || typeof v.rev !== 'number' || !Number.isFinite(v.rev)) return null;
+  if (!isPlainObject(v) || typeof v.dirty !== 'boolean' || typeof v.rev !== 'number' || !Number.isFinite(v.rev)) return null;
   const task: HydratedTask = { uid, dirty: v.dirty, rev: v.rev };
   if (v.base !== undefined) {
     const b = v.base;
-    if (!isObject(b) || typeof b.url !== 'string' || typeof b.etag !== 'string' || typeof b.ics !== 'string') return null;
+    if (!isPlainObject(b) || typeof b.url !== 'string' || typeof b.etag !== 'string' || typeof b.ics !== 'string') return null;
     const parsed = parseIcs(b.ics);
     if (!parsed || parsed.task.uid !== uid) return null;
     task.base = { url: b.url, etag: b.etag, ics: b.ics, task: parsed.task };
@@ -127,7 +126,7 @@ function restore(uid: string, v: unknown): HydratedTask | null {
   }
   if (v.deleted !== undefined) {
     const d = v.deleted;
-    if (!v.dirty || task.local || !isObject(d) || (d.reason !== 'user' && d.reason !== 'clear')) return null;
+    if (!v.dirty || task.local || !isPlainObject(d) || (d.reason !== 'user' && d.reason !== 'clear')) return null;
     task.deleted = { reason: d.reason };
   }
   // A dirty task is either a local copy or a delete.
@@ -138,7 +137,7 @@ function restore(uid: string, v: unknown): HydratedTask | null {
   }
   if (v.acknowledged !== undefined) {
     const a = v.acknowledged;
-    if (!isObject(a) || typeof a.url !== 'string' || !isTask(a.task, uid)) return null;
+    if (!isPlainObject(a) || typeof a.url !== 'string' || !isTask(a.task, uid)) return null;
     task.acknowledged = { url: a.url, task: a.task };
   }
   if (v.filename !== undefined) {
@@ -196,7 +195,7 @@ export function keptFromRecords(
     if (!key.startsWith(prefix)) continue;
     const id = key.slice(prefix.length);
     const valid =
-      isObject(v) && typeof v.id === 'number' && Number.isInteger(v.id) && String(v.id) === id &&
+      isPlainObject(v) && typeof v.id === 'number' && Number.isInteger(v.id) && String(v.id) === id &&
       typeof v.uid === 'string' && v.listUrl === listUrl && typeof v.title === 'string' && typeof v.at === 'string';
     if (valid) titles.push({ id: v.id as number, uid: v.uid as string, listUrl, title: v.title as string, at: v.at as string });
     else corrupt.push(id);

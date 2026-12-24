@@ -1,6 +1,6 @@
 import { HttpError } from '../account';
 import { PreconditionFailedError } from '../caldav';
-import { AuthError, ConflictError, OfflineError, toAppError } from '../errors';
+import { AuthError, ConflictError, isRefusal, OfflineError, toAppError } from '../errors';
 
 it.each([[401, AuthError], [412, ConflictError], [503, HttpError]] as const)(
   'classifies HTTP %i', (status, type) => {
@@ -34,4 +34,19 @@ it.each([
   Object.assign(new TypeError('Network request failed'), { name: 'AbortError' }),
 ])('preserves %s without reporting offline', error => {
   expect(toAppError(error)).toBe(error);
+});
+
+describe('isRefusal', () => {
+  it('is a 4xx other than sign-in, 408, 412 and 429; offline and 5xx are not', () => {
+    expect([400, 403, 404, 405, 409, 410, 413].map((s) => isRefusal(new HttpError('x', s)))).toEqual(Array(7).fill(true));
+    expect([401, 408, 412, 429, 500, 503].map((s) => isRefusal(new HttpError('x', s)))).toEqual(Array(6).fill(false));
+    expect(isRefusal(new AuthError())).toBe(false);
+    expect(isRefusal(new ConflictError())).toBe(false);
+    expect(isRefusal(new TypeError('Network request failed'))).toBe(false);
+  });
+
+  it('leaves out the statuses a caller handles otherwise (the lists: 404, the list is gone)', () => {
+    expect(isRefusal(new HttpError('x', 404), [404])).toBe(false);
+    expect(isRefusal(new HttpError('x', 403), [404])).toBe(true);
+  });
 });

@@ -2,6 +2,7 @@ import { descendantsOf, reparent, type TaskMap } from '../model';
 import { errorCategory } from './errorText';
 import { conflictId, ownerKey, ResolutionRefused, type Conflict, type ConflictCenter, type ConflictOption, type Resolution } from './sync/conflicts';
 import type { Connectivity } from './sync/connectivity';
+import { READ_ONLY_LIST } from './sync/messages';
 import { keyOf, ownerOf, type TransferHold, type TransferRecord, type TransferRecords } from './transferRecords';
 import type { MoveResult, TransferHost, TransferList } from './transfers';
 
@@ -20,7 +21,6 @@ import type { MoveResult, TransferHost, TransferList } from './transfers';
  * and every delete waits until the queue was loaded.
  */
 
-export const READ_ONLY = 'This list is read-only.';
 export const GONE = 'The task no longer exists.';
 export const UID_TAKEN = 'The target list already has a task with the same identity.';
 
@@ -229,7 +229,7 @@ export class TransferQueue {
       return { moved: [], remaining: [], placement: 'done' };
     }
     const target = this.host.list(toListUrl).controller.getSnapshot();
-    if (target.readOnly) return this.options.runner.refuse(READ_ONLY);
+    if (target.readOnly) return this.options.runner.refuse(READ_ONLY_LIST);
     if (record.uids.some((u) => target.ui.tasks[u])) return this.options.runner.refuse(UID_TAKEN);
     await this.keep({ ...record, to: toListUrl, held: undefined }, record);
     return queuedResult();
@@ -245,7 +245,7 @@ export class TransferQueue {
     const source = this.host.list(record.from);
     const target = this.host.list(record.to);
     if (source.controller.getSnapshot().readOnly || target.controller.getSnapshot().readOnly) {
-      await this.refused(record, READ_ONLY);
+      await this.refused(record, READ_ONLY_LIST);
       return;
     }
     // Restore with My Edits (#22) takes the subtree as it was before the cloud deleted it.

@@ -2,18 +2,14 @@ import { listSlug, slugOf, type TaskListInfo } from './caldav/collections';
 import { fieldOf, same, type CollectionRecord, type ListField, type ListFields } from './collectionRecords';
 import type { CollectionOptions, CollectionTasksHost } from './collections';
 import type { CollectionStorage } from './collectionStorage';
-import { AuthError, HttpError, toAppError } from './errors';
+import { HttpError, isRefusal as isHttpRefusal, toAppError } from './errors';
 import { errorCategory, isTransient } from './errorText';
 import { runInSession } from './session';
 
 const TAKEN_RETRIES = 3;
 
-/** A permanent refusal (4xx but sign-in, 404, 408, 412 and 429). */
-function isRefusal(err: unknown): boolean {
-  const e = toAppError(err);
-  return e instanceof HttpError && !(e instanceof AuthError) && e.status >= 400 && e.status < 500 &&
-    ![404, 408, 412, 429].includes(e.status);
-}
+/** A permanent refusal (`errors.ts`); a 404 is not one here: the list is gone, which discovery handles. */
+const isRefusal = (err: unknown) => isHttpRefusal(err, [404]);
 
 /** Offline, sign-in or server trouble: the whole run stops and the work waits (the scheduler retries). */
 const stopsRun = isTransient;

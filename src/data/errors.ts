@@ -51,3 +51,13 @@ export function toAppError(err: unknown): Error {
   }
   return new Error('Unknown failure');
 }
+
+/**
+ * A permanent refusal: a 4xx other than sign-in (401), 408, 412 (a changed copy, merged instead)
+ * and 429. `notRefusals`: statuses the caller handles otherwise (the lists' 404: the list is gone).
+ */
+export function isRefusal(err: unknown, notRefusals: readonly number[] = []): boolean {
+  const e = toAppError(err);
+  if (!(e instanceof HttpError) || e instanceof AuthError || e instanceof ConflictError) return false;
+  return e.status >= 400 && e.status < 500 && ![408, 412, 429, ...notRefusals].includes(e.status);
+}

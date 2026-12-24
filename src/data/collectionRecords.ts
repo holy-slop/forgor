@@ -1,6 +1,7 @@
 import { sameColor } from '../model/color';
 import { scalar3 } from '../model/merge';
 import type { TaskListInfo } from './caldav/collections';
+import { isObject } from './sync/guards';
 
 export type ListField = 'displayName' | 'color' | 'icon' | 'order';
 
@@ -39,14 +40,13 @@ export interface CollectionRecord {
 export const PREFIX = 'coll/';
 
 export const keyOf = (url: string) => PREFIX + encodeURIComponent(url);
-const isRecordValue = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
 /** A stored value is a usable record. */
 export function valid(v: unknown): v is CollectionRecord {
-  if (!isRecordValue(v) || typeof v.url !== 'string') return false;
-  if (v.base !== undefined && (!isRecordValue(v.base) || typeof v.base.url !== 'string' || typeof v.base.displayName !== 'string')) return false;
-  if (v.local !== undefined && !isRecordValue(v.local)) return false;
-  if (v.held !== undefined && !isRecordValue(v.held)) return false;
+  if (!isObject(v) || typeof v.url !== 'string') return false;
+  if (v.base !== undefined && (!isObject(v.base) || typeof v.base.url !== 'string' || typeof v.base.displayName !== 'string')) return false;
+  if (v.local !== undefined && !isObject(v.local)) return false;
+  if (v.held !== undefined && !isObject(v.held)) return false;
   return v.op === undefined || v.op === 'create' || v.op === 'delete';
 }
 

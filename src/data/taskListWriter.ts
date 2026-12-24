@@ -1,19 +1,13 @@
 import { defaultNewUid, effectiveParent, parseTodo, sameFields, updateTodoIcs, type Task, type TaskMap } from '../model';
 import { PreconditionFailedError, withSlash, type TodoObject, type TodoStore } from './caldav';
-import { AuthError, ConflictError, HttpError, toAppError } from './errors';
+import { isRefusal } from './errors';
 import { errorCategory, errorText, isTransient } from './errorText';
 import { runInSession } from './session';
+import { PERSIST_FAILED } from './sync/messages';
 import { MERGE_ROUNDS, serverAncestors, skippedNotice } from './taskConflicts';
 import { entryFrom, type TaskListState } from './taskListState';
 import { ConflictNotStoredError, NotStoredError, type TaskListStorage } from './taskListStorage';
-import { PERSIST_FAILED, type ControllerOptions } from './taskListTypes';
-
-/** Offline, sign-in, server errors and throttling are retried later; other 4xx (but 412) are refusals. */
-function isRefusal(err: unknown): boolean {
-  const e = toAppError(err);
-  if (!(e instanceof HttpError) || e instanceof AuthError || e instanceof ConflictError) return false;
-  return e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;
-}
+import type { ControllerOptions } from './taskListTypes';
 
 function depthOf(tasks: TaskMap, uid: string): number {
   let depth = 0;

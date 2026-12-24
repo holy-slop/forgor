@@ -205,5 +205,12 @@ cloud's value, and differing changes follow the field's rule (`scalar3(base, min
 side's value (`schedule` sets due, start and recurrence together; an absent value removes the
 field), `{ text }` sets a text field and is ignored for a `scalar` conflict. A missing choice keeps the merged value (mine).
 
+The field rules are shared with Deck's card merge (`data/deck/merge.ts`): `mergeTextField(field,
+label, unit, base, mine, cloud, conflicts)` (a one-sided change wins, else `mergeText`, else a
+`text` conflict keeping mine), `mergeScalarField(field, label, base, mine, cloud, conflicts, equal?)`
+(`scalar3`, else a `scalar` conflict keeping mine) and `mergeSets(base, mine, cloud, key?)` (the set
+rule of `mergeTagSets`, by any key; identity by default, e.g. tag ids). `withMine(conflict, mine)`
+is the conflict with another "mine" (the item as it is now), a text conflict's hunks recomputed.
+
 `sameFields(a, b)`: equal for every field the codec writes (`completedAt` at second precision);
 the list controller uses it to match server versions and uncertain candidates.

@@ -1,9 +1,9 @@
 import { hasLocal, keyOf, PREFIX, valid, type CollectionRecord } from './collectionRecords';
 import { errorCategory } from './errorText';
+import { PERSIST_FAILED } from './sync/messages';
 import type { SyncStore } from './sync/store';
 import { WriteBehind, type Timers, type WriteBatch } from './sync/writeBehind';
 
-const PERSIST_FAILED = "Changes couldn't be saved on this device.";
 const UNREADABLE = "Saved list changes couldn't be read.";
 
 export interface CollectionStorageHost {

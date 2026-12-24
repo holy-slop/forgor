@@ -1,5 +1,6 @@
 import type { ConflictResolver } from '../sync/conflicts';
-import { BoardRecords, PERSIST_FAILED } from './boardRecords';
+import { PERSIST_FAILED } from '../sync/messages';
+import { BoardRecords } from './boardRecords';
 import type { DeckBoardControllerOptions, DeckBoardSnapshot, RefusedOp } from './boardTypes';
 import { BoardComments } from './comments';
 import { DescriptionDrafts } from './descriptionDrafts';

@@ -117,6 +117,4 @@ export interface ControllerOptions {
   onEdit?: () => void;
 }
 
-export const READ_ONLY_NOTICE = 'This list is read-only.';
 export const UNREADABLE_RECORDS = "Saved changes for this list couldn't be read.";
-export const PERSIST_FAILED = "Changes couldn't be saved on this device.";

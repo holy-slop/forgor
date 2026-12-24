@@ -2,10 +2,11 @@ import { descendantsOf, type Task, type TaskMap } from '../model';
 import type { TodoObject } from './caldav';
 import { errorCategory } from './errorText';
 import { ResolutionRefused, type Conflict, type Resolution } from './sync/conflicts';
+import { PERSIST_FAILED, READ_ONLY_LIST } from './sync/messages';
 import { planMerge, planResolution, planStructure, resolutionContext } from './taskConflicts';
 import { entryFrom, type TaskListState } from './taskListState';
 import { ConflictNotStoredError, type TaskListStorage } from './taskListStorage';
-import { PERSIST_FAILED, READ_ONLY_NOTICE, UNREADABLE_RECORDS } from './taskListTypes';
+import { UNREADABLE_RECORDS } from './taskListTypes';
 
 export interface TaskListConflictsHost {
   /** A move holds the list (`TaskListMoves.reservation`): resolutions wait for its end. */
@@ -145,7 +146,7 @@ export class TaskListConflicts {
     const s = this.state;
     await this.storage.hydrate();
     for (let r = this.host.reservation(); r; r = this.host.reservation()) await r.ended;
-    if (s.readOnly) throw new ResolutionRefused(READ_ONLY_NOTICE);
+    if (s.readOnly) throw new ResolutionRefused(READ_ONLY_LIST);
     if (s.blocked) throw new ResolutionRefused(UNREADABLE_RECORDS);
     const uid = conflict.object.key;
     const local = s.snapshot.ui.tasks[uid];

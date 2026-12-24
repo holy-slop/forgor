@@ -1,4 +1,4 @@
-import { mergeText, type FieldConflict } from '../../model';
+import { withMine, type FieldConflict } from '../../model';
 import { ResolutionRefused, type Conflict, type ConflictOption, type Resolution } from '../sync/conflicts';
 import { cardFields } from './merge';
 import { nextOrder } from './order';
@@ -105,12 +105,7 @@ function mineOf(op: DeckOp, field: string): unknown {
 
 /** The conflict's fields with "mine" read from the op as it is now (text hunks recomputed). */
 export function liveFields(fields: readonly FieldConflict[], op: DeckOp): FieldConflict[] {
-  return fields.map((f) => {
-    const mine = mineOf(op, f.field) ?? f.mine;
-    if (f.type !== 'text') return { ...f, mine };
-    const unit = f.unit ?? 'words';
-    return { ...f, mine, hunks: mergeText(String(f.base ?? ''), String(mine ?? ''), String(f.cloud ?? ''), unit).hunks };
-  });
+  return fields.map((f) => withMine(f, mineOf(op, f.field) ?? f.mine));
 }
 
 /**

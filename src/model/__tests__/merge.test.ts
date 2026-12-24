@@ -1,4 +1,4 @@
-import { applyTaskChoices, mergeTagSets, mergeTask, sameFields, scalar3, type FieldConflict } from '../merge';
+import { applyTaskChoices, mergeScalarField, mergeSets, mergeTagSets, mergeTask, mergeTextField, sameFields, scalar3, withMine, type FieldConflict } from '../merge';
 import { advance, advancedTo, type AdvancedTask } from '../recurrence';
 import type { Recurrence } from '../types';
 import { mk } from './helpers';
@@ -365,5 +365,27 @@ describe('sameFields', () => {
     expect(sameFields(a, { ...a, completedAt: '2026-03-01T10:00:00Z' })).toBe(true);
     expect(sameFields(a, { ...a, notes: '' })).toBe(true);
     expect(sameFields(a, { ...a, title: 'other' })).toBe(false);
+  });
+});
+
+describe('shared field merges', () => {
+  it('mergeSets merges any items by key; mergeTagSets is it with the tag key', () => {
+    expect(mergeSets([1, 2], [1, 2, 3], [2, 4])).toEqual([2, 4, 3]);
+    expect(mergeSets(['a'], ['a', 'B'], ['a', 'b'], (t) => t.toLowerCase())).toEqual(['a', 'b']);
+  });
+
+  it('mergeTextField and mergeScalarField record a conflict with the given field and label', () => {
+    const conflicts: FieldConflict[] = [];
+    expect(mergeTextField('description', 'Description', 'lines', 'a\n', 'b\n', 'c\n', conflicts)).toBe('b\n');
+    expect(mergeScalarField('duedate', 'Due Date', 1, 2, 3, conflicts)).toBe(2);
+    expect(conflicts.map((c) => [c.field, c.label, c.type])).toEqual([['description', 'Description', 'text'], ['duedate', 'Due Date', 'scalar']]);
+    expect(mergeTextField('title', 'Title', 'words', 'a b', 'A b', 'a B', conflicts)).toBe('A B');
+  });
+
+  it('withMine reads mine again and recomputes a text conflict’s hunks', () => {
+    const text: FieldConflict = { field: 'title', label: 'Title', type: 'text', unit: 'words', base: 'a', mine: 'b', cloud: 'c', hunks: [] };
+    expect(withMine(text, 'd')).toMatchObject({ mine: 'd', hunks: [{ kind: 'conflict', base: 'a', mine: 'd', cloud: 'c' }] });
+    const scalar: FieldConflict = { field: 'url', label: 'URL', type: 'scalar', base: 1, mine: 2, cloud: 3 };
+    expect(withMine(scalar, 4)).toEqual({ ...scalar, mine: 4 });
   });
 });

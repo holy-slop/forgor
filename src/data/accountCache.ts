@@ -2,6 +2,7 @@ import type { CollectionController } from './collections';
 import type { DueItem } from './dueItems';
 import { errorCategory } from './errorText';
 import type { ConflictCenter } from './sync/conflicts';
+import { isObject } from './sync/guards';
 import type { SyncStore } from './sync/store';
 import type { KeptTitle, TaskListController } from './taskListController';
 import { keptPrefix, keptSeqKey, taskPrefix } from './taskRecords';
@@ -135,10 +136,8 @@ const LOADED_PREFIX = 'loaded/';
 
 const loadedKey = (url: string) => LOADED_PREFIX + encodeURIComponent(url);
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
-
 function isDueItem(v: unknown): v is DueItem {
-  return isRecord(v) && v.kind === 'deckCard' && typeof v.boardId === 'number' && typeof v.cardId === 'number' &&
+  return isObject(v) && v.kind === 'deckCard' && typeof v.boardId === 'number' && typeof v.cardId === 'number' &&
     typeof v.stackId === 'number' && typeof v.title === 'string' && typeof v.boardTitle === 'string' &&
     typeof v.due === 'string' && (v.done === null || typeof v.done === 'string');
 }
