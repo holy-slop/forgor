@@ -63,6 +63,12 @@ export function cardRef(ctx: ExecContext, cardId: number): CardRef {
 
 export async function runOp(api: DeckApi, op: DeckOp, ctx: ExecContext): Promise<Commit> {
   const boardId = ctx.confirmed().board.id;
+  if ('tempId' in op && ctx.resolveId(op.tempId) > 0) {
+    // It was created before (its id was stored, then the app stopped before the op was done):
+    // adopt that item instead of creating a second one, and read the board to show it.
+    ctx.refreshLater?.();
+    return (s) => s;
+  }
   switch (op.kind) {
     case 'createCard': {
       const sid = realId(ctx, op.stackId);

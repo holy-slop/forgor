@@ -1,6 +1,6 @@
 import { runInSession } from '../session';
-import { HttpError } from '../errors';
-import { errorCategory, errorText } from '../errorText';
+import { HttpError, toAppError } from '../errors';
+import { errorCategory } from '../errorText';
 import type { ConflictCenter } from '../sync/conflicts';
 import type { SyncStore } from '../sync/store';
 import type { Timers } from '../sync/writeBehind';
@@ -10,7 +10,7 @@ import { normalizeColor } from './dates';
 import { cardRef, runOp, SkipOp, type ExecContext } from './executor';
 import { nextOrder } from './order';
 import {
-  coalesceEdits, isVersioned, labelDelta, resolveOp, withOpId, type DeckOp, type NewDeckOp,
+  coalesceEdits, isVersioned, labelDelta, resolveOp, tempIds, withOpId, type DeckOp, type NewDeckOp,
 } from './ops';
 import { applyLabelDelta, applyOp, findCard, sortStacks, type BoardState } from './transforms';
 import type { DeckApi, DeckBoard, DeckCard, DeckStack } from './types';
@@ -127,8 +127,9 @@ function withoutUndefined<T extends object>(patch: T): Partial<T> {
   return Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as Partial<T>;
 }
 
+/** The failure's message for a notice (a lost connection says so); logs take `errorCategory` instead. */
 function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return err instanceof Error ? toAppError(err).message : String(err);
 }
 
 // -- controller --------------------------------------------------------------------------------
@@ -361,7 +362,16 @@ export class DeckBoardController {
     if (cached) this.confirmed = { board: board.board, stacks: sortStacks(board.stacks) };
     records.resume();
     this.log(`hydrate: ${ops.length} ops${cached ? ', cached board' : ''}`);
-    this.publish(cached ? { loadedOnce: true } : {});
+    try {
+      this.publish(cached ? { loadedOnce: true } : {});
+    } catch (err) {
+      // An op passed the checks but can't be shown: it counts as unreadable (kept, never sent).
+      this.log(`hydrate: stored ops unusable: ${errorCategory(err)}`);
+      this.queue.splice(0, ops.length);
+      for (const { op } of ops) this.meta.delete(op.opId);
+      records.unusable(ops.length);
+      this.publish(cached ? { loadedOnce: true } : {});
+    }
   }
 
   /** Resolves when every change recorded so far is stored (waits through failed, retried writes). */
@@ -382,7 +392,7 @@ export class DeckBoardController {
 
   private enqueue(body: NewDeckOp, meta: OpMeta) {
     if (this.snapshot.removed || this.disposed) return;
-    if (body.kind === 'editCard' && this.coalesce(body, meta)) return;
+    if (body.kind === 'editCard' && this.coalesce(body)) return;
     const op = withOpId(body, `${this.opPrefix}-${++this.opSeq}`);
     this.queue.push(op);
     this.meta.set(op.opId, meta);
@@ -391,16 +401,23 @@ export class DeckBoardController {
     this.kick();
   }
 
-  /** Merges an edit into the card's last queued op when that is an edit not yet running. */
-  private coalesce(body: Omit<EditOp, 'opId' | 'attempts'>, meta: OpMeta): boolean {
+  /**
+   * Merges an edit into the card's last queued op when that is an edit not yet running, and no op
+   * after it creates an item the edit names (a tag or column made since must exist first).
+   */
+  private coalesce(body: Omit<EditOp, 'opId' | 'attempts'>): boolean {
     const id = this.resolveId(body.cardId);
+    const named = new Set(tempIds({ ...body, opId: '', attempts: 0 }));
     for (let i = this.queue.length - 1; i >= 0; i--) {
       const op = this.queue[i];
+      if ('tempId' in op && named.has(op.tempId)) return false;
       const card = 'cardId' in op ? op.cardId : op.kind === 'createCard' ? op.tempId : undefined;
       if (card === undefined || this.resolveId(card) !== id) continue;
       if (op.kind !== 'editCard' || op.opId === this.running) return false;
-      this.queue[i] = coalesceEdits(op, { ...body, opId: op.opId, attempts: op.attempts });
-      this.meta.set(op.opId, { ...this.meta.get(op.opId), what: meta.what });
+      const merged = coalesceEdits(op, { ...body, opId: op.opId, attempts: op.attempts });
+      this.queue[i] = merged;
+      // Several actions: the notice names the card.
+      this.meta.set(op.opId, { what: `save "${merged.fields.title ?? this.card(id)?.title ?? body.base.title}"` });
       this.records?.markOp(op.opId);
       this.publish();
       return true;
@@ -421,17 +438,18 @@ export class DeckBoardController {
     });
   }
 
-  /** The worker stops with ops left; comments behind them are dropped (their sender is told). */
-  private stop(reason: string) {
+  /** The worker stops with ops left; comments behind them are dropped (their sender is told). Returns false. */
+  private stop(reason: string): false {
     this.stopped = true;
     const comments = this.queue.filter(isComment);
-    if (!comments.length) return;
+    if (!comments.length) return false;
     for (const op of comments) {
       this.queue.splice(this.queue.indexOf(op), 1);
       this.meta.delete(op.opId);
       this.records?.markOp(op.opId);
     }
     this.report(`Couldn't ${this.whatOf(comments.at(-1)!)}. ${reason}`);
+    return false;
   }
 
   private whatOf(op: DeckOp) {
@@ -468,92 +486,118 @@ export class DeckBoardController {
 
   private async work(): Promise<void> {
     if (this.records) await this.hydrate();
-    for (;;) {
-      if (this.disposed) return;
-      if (this.queue.length) {
-        if (this.records?.blocked) return this.stop(this.records.storage ?? '');
-        if (this.stale && !this.confirmed.removed) {
-          // Read before sending: a failed read sends nothing (the queue waits).
-          try {
-            await this.readBoard();
-          } catch (err) {
-            return this.stop(errorText(err));
-          }
-          this.stale = false;
-          continue;
-        }
-        // Sent only once stored (spec "Write ordering"); the store's recovery resumes it.
-        if (this.records && !(await this.records.stored())) return this.stop(this.records.storage ?? '');
-        if (this.disposed) return;
-      }
-      const op = this.queue[0];
-      if (op) {
-        const meta = this.meta.get(op.opId);
-        const before = this.confirmed;
-        let notice: string | undefined;
-        this.running = op.opId;
-        try {
-          const commit = await runInSession(this.api.session, () => runOp(this.api, op, this.ctx));
-          meta?.onSuccess?.();
-          this.confirmed = commit(this.confirmed);
-          this.commits++;
-          this.advanceQueuedBases(op);
-        } catch (err) {
-          this.running = undefined;
-          if (errorCategory(err) === 'offline' && !isComment(op)) {
-            // Not sent: it waits, and the board is read before the next try.
-            this.log(`write waits: ${errorCategory(err)}`);
-            this.stale = true;
-            return this.stop(errorText(err));
-          }
-          if (isVersioned(op) && err instanceof HttpError && err.status === 404) {
-            const id = this.resolveId(op.cardId);
-            const refreshed = await this.readBoard().catch(() => false);
-            if (refreshed && !findCard(this.confirmed, id)) {
-              notice = 'The card was deleted on the server. Your change was not saved.';
-            } else if (op.attempts === 0) {
-              this.queue[0] = { ...op, attempts: op.attempts + 1 };
-              this.records?.markOp(op.opId);
-              this.publish({ notice: 'Couldn’t reach the card. Retrying your changes.' });
-              continue;
-            } else {
-              notice = `Couldn't ${this.whatOf(op)} — the server said not found.`;
-            }
-          } else if (!(err instanceof SkipOp)) {
-            notice = `Couldn't ${this.whatOf(op)}. ${errorMessage(err)}`;
-            this.needsRefresh = true;
-            this.log(`write failed: ${errorMessage(err)}`);
-          }
-          this.draftFailed(op);
-        }
-        this.running = undefined;
-        this.queue.shift();
-        this.meta.delete(op.opId);
-        this.changedOps.delete(op.opId);
-        // Deleted in the same batch as its commit.
-        this.records?.markOp(op.opId);
-        if (this.confirmed !== before) this.records?.markBoard();
-        if (this.confirmed.removed) {
-          this.generation++;
-          this.needsRefresh = false;
-          this.options.onBoardCommit?.(undefined);
-        } else if (before.board !== this.confirmed.board) {
-          this.options.onBoardCommit?.(this.confirmed.board);
-        }
-        if (notice && this.options.onWriteFailure) {
-          this.options.onWriteFailure(notice);
-          notice = undefined;
-        }
-        this.publish(this.confirmed.removed ? { loading: false } : notice ? { notice } : {});
-        continue;
-      }
-      if (this.needsRefresh) {
+    while (!this.disposed) {
+      if (!this.queue.length) {
+        if (!this.needsRefresh) return;
         this.needsRefresh = false;
         await this.refresh().catch(() => undefined);
         continue;
       }
-      return;
+      // Without records or a stale board there is nothing to wait for: send in this turn.
+      if ((this.records || this.stale) && !(await this.readyToSend())) return;
+      const op = this.queue[0]; // read again: it may have taken a merge meanwhile
+      if (!op) continue;
+      const before = this.confirmed;
+      const outcome = await this.send(op);
+      if (outcome === 'wait') return;
+      if (outcome !== 'retry') this.finish(op, before, outcome.notice);
     }
+  }
+
+  /**
+   * The gate before each send: nothing is sent while records are unreadable, a stale board is read
+   * first, and the queue is stored first (spec "Write ordering"; the store's recovery resumes it).
+   * False: the worker stopped.
+   */
+  private async readyToSend(): Promise<boolean> {
+    for (;;) {
+      if (this.disposed) return false;
+      if (this.records?.blocked) return this.stop(this.records.storage ?? '');
+      if (this.stale && !this.confirmed.removed) {
+        try {
+          await this.readBoard();
+        } catch (err) {
+          return this.stop(errorMessage(err));
+        }
+        this.stale = false;
+        continue;
+      }
+      if (this.records && !(await this.records.stored())) return this.stop(this.records.storage ?? '');
+      return !this.disposed;
+    }
+  }
+
+  /** Sends the head op: 'wait' (it stays queued and the worker stops), 'retry', or its outcome. */
+  private async send(op: DeckOp): Promise<'wait' | 'retry' | { notice?: string }> {
+    this.running = op.opId;
+    try {
+      const commit = await runInSession(this.api.session, () => runOp(this.api, op, this.ctx));
+      this.meta.get(op.opId)?.onSuccess?.();
+      this.confirmed = commit(this.confirmed);
+      this.commits++;
+      this.advanceQueuedBases(op);
+      return {};
+    } catch (err) {
+      return await this.failed(op, err);
+    } finally {
+      this.running = undefined;
+    }
+  }
+
+  private async failed(op: DeckOp, err: unknown): Promise<'wait' | 'retry' | { notice?: string }> {
+    if (errorCategory(err) === 'offline' && !isComment(op)) {
+      // Not sent: it waits, and the board is read before the next try.
+      this.log('write waits: offline');
+      this.stale = true;
+      this.stop(errorMessage(err));
+      return 'wait';
+    }
+    let notice: string | undefined;
+    if (isVersioned(op) && err instanceof HttpError && err.status === 404) {
+      const id = this.resolveId(op.cardId);
+      const refreshed = await this.readBoard().catch(() => false);
+      if (refreshed && !findCard(this.confirmed, id)) {
+        notice = 'The card was deleted on the server. Your change was not saved.';
+      } else if (op.attempts === 0) {
+        this.queue[0] = { ...op, attempts: op.attempts + 1 };
+        this.records?.markOp(op.opId);
+        this.publish({ notice: 'Couldn’t reach the card. Retrying your changes.' });
+        return 'retry';
+      } else {
+        notice = `Couldn't ${this.whatOf(op)} — the server said not found.`;
+      }
+    } else if (err instanceof SkipOp) {
+      // Its creation failed (that showed a notice). Part of the op may have been written: read again.
+      this.needsRefresh = true;
+    } else {
+      notice = `Couldn't ${this.whatOf(op)}. ${errorMessage(err)}`;
+      this.needsRefresh = true;
+      this.log(`write failed: ${errorCategory(err)}`);
+    }
+    this.draftFailed(op);
+    return { notice };
+  }
+
+  /** The op is done (committed or dropped): it leaves the queue and its record goes with the commit. */
+  private finish(op: DeckOp, before: BoardState, notice: string | undefined) {
+    this.queue.shift();
+    this.meta.delete(op.opId);
+    this.changedOps.delete(op.opId);
+    // Deleted in the same batch as its commit.
+    this.records?.markOp(op.opId);
+    if (this.confirmed !== before) this.records?.markBoard();
+    if (this.confirmed.removed) {
+      this.generation++;
+      this.needsRefresh = false;
+      this.options.onBoardCommit?.(undefined);
+    } else if (before.board !== this.confirmed.board) {
+      this.options.onBoardCommit?.(this.confirmed.board);
+    }
+    if (notice && this.options.onWriteFailure) {
+      this.options.onWriteFailure(notice);
+      notice = undefined;
+    }
+    this.publish(this.confirmed.removed ? { loading: false } : notice ? { notice } : {});
   }
 
   /** A creation answered: later calls and drafts use the server id. */

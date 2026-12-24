@@ -162,6 +162,24 @@ describe('cards', () => {
 });
 
 describe('stacks', () => {
+  it.each([
+    { kind: 'createCard', title: 'new', order: 0, fields: {} },
+    { kind: 'createStack', title: 'new', order: 0 },
+    { kind: 'createLabel', title: 'new', color: 'abcdef' },
+    { kind: 'createBoard', title: 'new', color: 'abcdef' },
+  ] as const)('$kind whose temporary id already has a server id adopts it without a request', async (body) => {
+    const { ctx, api, server, todo, refreshLater, created, state } = await setup();
+    const resolve = ctx.resolveId;
+    ctx.resolveId = (id) => (id === -5 ? 42 : resolve(id));
+    const before = state();
+    const start = server.calls.length;
+    const commit = await runOp(api, withOpId({ ...body, tempId: -5, ...(body.kind === 'createCard' ? { stackId: todo } : {}) } as NewDeckOp, 'op'), ctx);
+    expect(server.calls.slice(start)).toEqual([]);
+    expect(commit(before)).toBe(before);
+    expect(refreshLater).toHaveBeenCalled();
+    expect(created).not.toHaveBeenCalled();
+  });
+
   it('createStack posts after the last stack and reports the server id', async () => {
     const { run, B, created, state } = await setup();
     expect(await run({ kind: 'createStack', tempId: -2, title: 'Later', order: 0 })).toEqual([`POST /boards/${B}/stacks`]);

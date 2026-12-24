@@ -76,7 +76,7 @@ describe('optimistic edits through one sequential worker', () => {
     expect(ctl.getSnapshot().pending).toBe(0);
   });
 
-  it('runs writes one at a time, in order', async () => {
+  it('merges consecutive edits of a card into one write', async () => {
     const { ctl, server, a } = await setup();
     ctl.updateCard(a, { title: 'one' });
     ctl.updateCard(a, { description: 'two' });
@@ -1016,4 +1016,17 @@ describe('notices about a stack call it a column, as the UI does', () => {
     expect(ctl.getSnapshot().notice).toMatch(/The column no longer exists/);
     expect(ctl.getSnapshot().notice).not.toMatch(/\blist\b/i);
   });
+});
+
+it('reads the board again when an op is skipped after part of it was written', async () => {
+  const { ctl, server, a } = await setup();
+  server.gate.fail({ method: 'POST' }, 500);
+  const temp = ctl.createLabel('Fresh', 'abcdef')!;
+  await ctl.flush();
+  ctl.updateCard(a, { title: 'x' });
+  ctl.assignLabel(a, temp); // the tag's creation failed: only the title can be written
+  await ctl.flush();
+  expect(server.card(a)?.title).toBe('x');
+  expect(ctl.card(a)?.title).toBe('x');
+  expect(ctl.getSnapshot().pending).toBe(0);
 });

@@ -5,6 +5,7 @@ import { DeckBoardController, type DeckBoardControllerOptions } from '../boardCo
 import { boardKey, idsKey, opKey, opPrefix, type StoredOp } from '../boardRecords';
 import { MemoryDeckServer } from '../memoryServer';
 import { MemoryDeckStore } from '../memoryStore';
+import * as transforms from '../transforms';
 import type { DeckBoard, DeckStack } from '../types';
 import { DeckGate } from './helpers/gates';
 
@@ -197,6 +198,37 @@ describe('the Deck queue survives a restart', () => {
 });
 
 describe('coalescing', () => {
+  it('an edit never merges ahead of the creation of a tag it assigns', async () => {
+    const w = await world();
+    const ctl = await w.loaded();
+    w.goOffline();
+    ctl.updateCard(w.a, { title: 'x' });
+    const temp = ctl.createLabel('Fresh', 'abcdef')!;
+    ctl.assignLabel(w.a, temp);
+    await ctl.flush();
+    await ctl.persisted();
+    expect((await w.ops()).map((s) => s.op.kind)).toEqual(['editCard', 'createLabel', 'editCard']);
+    w.goOnline();
+    await ctl.flush();
+    const id = ctl.resolveId(temp);
+    expect(id).toBeGreaterThan(0);
+    expect(w.server.card(w.a)).toMatchObject({ title: 'x', labelIds: [id] });
+    expect(ctl.card(w.a)?.labels.map((l) => l.id)).toEqual([id]);
+  });
+
+  it('merged actions are named by the card in a failure notice', async () => {
+    const w = await world();
+    const ctl = await w.loaded();
+    w.goOffline();
+    ctl.setDone(w.a, true);
+    ctl.assignLabel(w.a, w.label);
+    await ctl.flush();
+    w.goOnline();
+    w.gate.fail({ method: 'PUT' }, 500);
+    await ctl.flush();
+    expect(ctl.getSnapshot().notice).toMatch(/^Couldn't save "a"\./);
+  });
+
   it('two consecutive edits of a card are one stored op with the earliest base', async () => {
     const w = await world();
     const ctl = await w.loaded();
@@ -287,6 +319,85 @@ describe('coalescing', () => {
     w.goOnline();
     await ctl.flush();
     expect(w.server.card(w.a)).toMatchObject({ stackId: w.doing, labelIds: [w.other] });
+  });
+});
+
+describe('a create that already got its server id', () => {
+  it('is not sent again after a restart: the stored id is adopted', async () => {
+    const w = await world();
+    const first = await w.loaded();
+    w.goOffline();
+    const temp = first.createCard(w.todo, 'new');
+    first.updateCard(temp, { title: 'renamed' });
+    await first.flush();
+    await first.persisted();
+    first.dispose();
+    // A crash after the POST's answer and the stored id map, before the op's deletion.
+    const id = w.server.addCard(w.todo, { title: 'new' });
+    await w.records.batch([{ key: idsKey(w.B), value: { ids: [[temp, id]] } }]);
+
+    const second = w.open();
+    await second.hydrate();
+    w.goOnline();
+    await second.flush();
+    expect(w.writes()).toEqual([`PUT /boards/${w.B}/stacks/${w.todo}/cards/${id}`]);
+    expect(w.server.card(id)?.title).toBe('renamed');
+    expect(shape(second.getSnapshot().stacks)).toBe('To do: a b renamed | Doing: u');
+    expect(second.getSnapshot().pending).toBe(0);
+  });
+});
+
+describe('records that pass the checks but can’t be used', () => {
+  it('a malformed op blocks sending; hydrate resolves and the board still shows', async () => {
+    const w = await world();
+    const first = await w.loaded();
+    first.dispose();
+    await w.records.batch([{ key: opKey(w.B, 1), value: { op: { kind: 'moveCard', opId: 'x', attempts: 0 }, what: 'move' } }]);
+    const second = w.open();
+    await second.hydrate();
+    expect(second.getSnapshot().storage).toBe("Saved changes for this board couldn't be read.");
+    expect(shape(second.getSnapshot().stacks)).toBe('To do: a b | Doing: u');
+  });
+
+  it('an op that throws when read counts as unreadable', async () => {
+    const w = await world();
+    const first = await w.loaded();
+    const base = first.card(w.a)!;
+    first.dispose();
+    const op = { kind: 'editCard', opId: 'x', attempts: 0, cardId: w.a, base: { ...base, labels: [null] }, fields: { title: 'x' } };
+    await w.records.batch([{ key: opKey(w.B, 1), value: { op, what: 'save "x"' } }]);
+    const second = w.open();
+    await expect(second.hydrate()).resolves.toBeUndefined();
+    expect(second.getSnapshot().storage).toBe("Saved changes for this board couldn't be read.");
+    expect(second.getSnapshot().pending).toBe(1);
+    expect(shape(second.getSnapshot().stacks)).toBe('To do: a b | Doing: u');
+    second.updateCard(w.b, { title: 'bb' });
+    expect(second.card(w.b)?.title).toBe('bb');
+    w.server.calls.length = 0;
+    await second.flush();
+    expect(w.writes()).toEqual([]);
+    expect(w.records.raw.has(opKey(w.B, 1))).toBe(true);
+  });
+});
+
+describe('an op that passes the checks but fails to show', () => {
+  it('counts as unreadable: hydrate resolves and nothing is sent', async () => {
+    const w = await world();
+    const first = await w.loaded();
+    w.goOffline();
+    first.updateCard(w.a, { title: 'x' });
+    await first.flush();
+    await first.persisted();
+    first.dispose();
+    const second = w.open();
+    jest.spyOn(transforms, 'applyOp').mockImplementationOnce(() => { throw new TypeError('bad op'); });
+    await expect(second.hydrate()).resolves.toBeUndefined();
+    expect(second.getSnapshot()).toMatchObject({ pending: 1, storage: "Saved changes for this board couldn't be read." });
+    expect(shape(second.getSnapshot().stacks)).toBe('To do: a b | Doing: u');
+    w.goOnline();
+    await second.flush();
+    expect(w.writes()).toEqual([]);
+    expect(await w.ops()).toHaveLength(1);
   });
 });
 

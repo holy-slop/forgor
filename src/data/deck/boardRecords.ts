@@ -43,18 +43,53 @@ export interface StoredIds {
 export const PERSIST_FAILED = "Changes couldn't be saved on this device.";
 export const UNREADABLE = "Saved changes for this board couldn't be read.";
 
-const KINDS: readonly DeckOpKind[] = [
-  'createCard', 'editCard', 'moveCard', 'archiveCard', 'deleteCard', 'createStack', 'renameStack', 'moveStack',
-  'deleteStack', 'createLabel', 'updateLabel', 'deleteLabel', 'updateBoard', 'archiveBoard', 'deleteBoard',
-  'createBoard', 'addComment', 'editComment', 'deleteComment',
-];
-
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const str = (v: unknown): v is string => typeof v === 'string';
+const nums = (v: unknown) => Array.isArray(v) && v.every(num);
+const card = (v: unknown) => isObject(v) && num(v.id) && num(v.stackId) && str(v.title) && Array.isArray(v.labels);
+const named = (v: unknown) => isObject(v) && num(v.id);
+
+/** The fields each op kind needs, checked before an op is restored (anything else is unreadable). */
+const OP_FIELDS: { [K in DeckOpKind]: (op: Record<string, unknown>) => boolean } = {
+  createCard: (o) => num(o.tempId) && num(o.stackId) && str(o.title) && isObject(o.fields),
+  editCard: (o) => num(o.cardId) && card(o.base) && isObject(o.fields) &&
+    (o.fields.labels === undefined || nums(o.fields.labels)) && (o.shownLabels === undefined || nums(o.shownLabels)),
+  moveCard: (o) => num(o.cardId) && card(o.base) && num(o.stackId) && (num(o.index) || o.index === 'end') && str(o.at),
+  archiveCard: (o) => num(o.cardId) && card(o.base),
+  deleteCard: (o) => num(o.cardId) && card(o.base),
+  createStack: (o) => num(o.tempId) && str(o.title),
+  renameStack: (o) => num(o.stackId) && str(o.title),
+  moveStack: (o) => num(o.stackId) && num(o.index),
+  deleteStack: (o) => num(o.stackId) && named(o.base),
+  createLabel: (o) => num(o.tempId) && str(o.title) && str(o.color),
+  updateLabel: (o) => num(o.labelId) && isObject(o.patch),
+  deleteLabel: (o) => num(o.labelId),
+  updateBoard: (o) => named(o.base) && isObject(o.patch),
+  archiveBoard: (o) => named(o.base),
+  deleteBoard: (o) => named(o.base),
+  createBoard: (o) => num(o.tempId) && str(o.title) && str(o.color),
+  addComment: (o) => num(o.cardId) && str(o.message) && num(o.draftRev),
+  editComment: (o) => num(o.cardId) && num(o.commentId) && str(o.base) && str(o.message),
+  deleteComment: (o) => num(o.cardId) && num(o.commentId),
+};
+
 function isStoredOp(v: unknown): v is StoredOp {
-  if (!isObject(v) || typeof v.what !== 'string' || !isObject(v.op)) return false;
-  const { kind, opId, attempts } = v.op;
-  return KINDS.includes(kind as DeckOpKind) && typeof opId === 'string' && typeof attempts === 'number';
+  if (!isObject(v) || !str(v.what) || !isObject(v.op)) return false;
+  const op = v.op;
+  const fields = Object.hasOwn(OP_FIELDS, op.kind as string) ? OP_FIELDS[op.kind as DeckOpKind] : undefined;
+  return !!fields && str(op.opId) && num(op.attempts) && fields(op);
+}
+
+/** The op's ids can be read (`tempIds` walks every one of them). */
+function usable(op: DeckOp): boolean {
+  try {
+    tempIds(op);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isIds(v: unknown): v is StoredIds {
@@ -195,7 +230,7 @@ export class BoardRecords {
         if (Number.isFinite(seq)) this.seq = Math.max(this.seq, seq);
       }
       for (const { key, value } of rows) {
-        if (!isStoredOp(value)) {
+        if (!isStoredOp(value) || !usable(value.op)) {
           corrupt.push(key);
           continue;
         }
@@ -227,6 +262,13 @@ export class BoardRecords {
       this.hydrated = true;
     }
     return restored;
+  }
+
+  /** Restored ops that couldn't be used after all: they count as unreadable and block sending. */
+  unusable(count: number) {
+    this.unreadable += count;
+    this.blocked = true;
+    this.host.changed();
   }
 
   /** After the restored state was applied: what was marked meanwhile is stored now. */
