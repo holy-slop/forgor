@@ -257,7 +257,7 @@ it('limits consecutive update 412s and retains the unsaved edit', async () => {
   store.failWhen = call => call === 'PUT milk.ics' && new PreconditionFailedError(LIST_URL + 'milk.ics');
   c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat' });
   await c.flush();
-  expect(store.calls).toEqual(['PUT milk.ics', 'GET', 'PUT milk.ics']);
+  expect(store.calls).toEqual(['REPORT', 'PUT milk.ics', 'GET', 'PUT milk.ics']); // a write failed in transit: the list is read first
   expect(c.getSnapshot().pending).toBe(1);
   expect(c.getSnapshot().ui.tasks.milk.title).toBe('Oat');
 });
@@ -444,7 +444,7 @@ it('resolves an acknowledged update before saving the next rename', async () => 
   c.dispatch({ type: 'rename', uid: 'milk', title: 'Second' });
   await c.flush();
   expect(store.icsOf('milk')).toContain('SUMMARY:Second');
-  expect(store.calls).toEqual(['GET', 'PUT milk.ics', 'GET']);
+  expect(store.calls).toEqual(['REPORT', 'GET', 'PUT milk.ics', 'GET']); // a write failed in transit: the list is read first
   expect(c.getSnapshot().notice).toBeUndefined();
 });
 
@@ -462,7 +462,7 @@ it.each([false, true])('resolves an acknowledged create before delete (already g
   c.dispatch({ type: 'delete', uid });
   await c.flush();
   expect(store.icsOf(uid)).toBeUndefined();
-  expect(store.calls).toEqual(gone ? ['GET'] : ['GET', 'DELETE ' + uid + '.ics']);
+  expect(store.calls).toEqual(gone ? ['REPORT', 'GET'] : ['REPORT', 'GET', 'DELETE ' + uid + '.ics']); // a write failed in transit: the list is read first
   expect(c.getSnapshot().notice).toBeUndefined(); // deleted on both sides (#16)
   expect(c.getSnapshot().pending).toBe(0);
 });
@@ -507,7 +507,7 @@ it('accepts deletion between an uncertain create’s 412 and GET without recreat
   };
   await c.flush();
   await c.flush();
-  expect(store.calls).toEqual(['PUT-new ' + uid, 'GET']);
+  expect(store.calls).toEqual(['REPORT', 'PUT-new ' + uid, 'GET']); // a write failed in transit: the list is read first
   expect(store.icsOf(uid)).toBeUndefined();
   expect(c.getSnapshot().ui.tasks[uid]).toBeUndefined();
   expect(c.getSnapshot().notice).toMatch(/Mine.*deleted on the server/);

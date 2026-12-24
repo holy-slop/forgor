@@ -211,10 +211,15 @@ it('kicks an idle dirty list once on renewal after an earlier offline failure', 
   add('Offline');
   await tick();
   await expect(runtime.deck.listBoards()).rejects.toBeInstanceOf(AuthError);
+  // The failed write may have been out: the list is read (REPORT) before it is sent again.
+  request.mockImplementationOnce(async () =>
+    new Response('<d:multistatus xmlns:d="DAV:"/>', { status: 207, headers: { 'Content-Type': 'application/xml' } }));
   runtime.resume(renewed);
   await tick();
+  await tick(); // the read, then the write
   expect(runtime.pendingCount()).toBe(0);
-  expect(request).toHaveBeenCalledTimes(3);
+  expect(request).toHaveBeenCalledTimes(4);
+  expect(request.mock.calls.map(([, init]) => init?.method).slice(-2)).toEqual(['REPORT', 'PUT']);
 });
 
 it('retries only the readback after a successful comment POST', async () => {

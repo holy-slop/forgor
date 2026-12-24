@@ -5,9 +5,9 @@ import { compareSiblings, type Task, type TaskMap } from '../model';
  * #17–#20). Pure: the list controller turns the result into conflicts.
  */
 export interface StructuralConflicts {
-  /** #17: tasks created or moved here under a parent the cloud deleted. */
+  /** #17: tasks created or moved here under a parent that is neither in the cloud nor here. */
   orphans: string[];
-  /** #18: tasks deleted here (not sent yet) that got new children in the cloud, with all their children. */
+  /** #18: tasks deleted here (not sent yet) that got new children in the cloud, with those children. */
   deletedWithNewChildren: { uid: string; children: string[] }[];
   /** #20: `[task, parent]` for each parent link made here that closes a cycle with the cloud's links. */
   cycles: [string, string][];
@@ -41,9 +41,9 @@ function orphans(base: TaskMap, local: TaskMap, cloud: TaskMap): string[] {
   const out: string[] = [];
   for (const uid in local) {
     const parentUid = local[uid].parentUid;
-    // The parent was on the server and is gone from the cloud and from here (a parent kept here
-    // has a pending change of its own, whose write decides).
-    if (!parentUid || !base[parentUid] || cloud[parentUid] || local[parentUid]) continue;
+    // Only the current state counts, so a case missed once (a task in flight, or held on another
+    // conflict) is found again. A parent kept here has a pending change of its own, whose write decides.
+    if (!parentUid || cloud[parentUid] || local[parentUid]) continue;
     // A task gone from the cloud itself is decided by its own write (editedDeleted).
     if (base[uid] && !cloud[uid]) continue;
     if (linkedHere(uid, parentUid, base, cloud)) out.push(uid);
@@ -62,10 +62,11 @@ function deletedWithNewChildren(
     // Gone from the cloud too: deleted on both sides (#16).
     if (!cloud[uid]) continue;
     const children = Object.values(local).filter((t) => t.parentUid === uid).sort(compareSiblings);
-    if (!children.some((t) => base[t.uid]?.parentUid !== uid)) continue;
+    const added = children.filter((t) => base[t.uid]?.parentUid !== uid);
+    if (!added.length) continue;
     // A Clear never removes a task with an open subtask: its write skips it with a notice (#24).
     if (reason === 'clear' && children.some((t) => !t.completed)) continue;
-    out.push({ uid, children: children.map((t) => t.uid) });
+    out.push({ uid, children: added.map((t) => t.uid) });
   }
   return out;
 }

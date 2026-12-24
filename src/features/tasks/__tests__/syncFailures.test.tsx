@@ -112,7 +112,7 @@ test('a refused write gets its own banner with Revert', async () => {
   await act(async () => root.unmount());
 });
 
-test('Retry, More → Refresh and pull-to-refresh all flush, then read', async () => {
+test('Retry, More → Refresh and pull-to-refresh all read, then flush', async () => {
   const { todos, controller, root, get } = await setup();
   todos.failWhen = (call) => call === 'PUT m.ics' && new HttpError('Service Unavailable', 503);
   await act(async () => {
@@ -129,7 +129,7 @@ test('Retry, More → Refresh and pull-to-refresh all flush, then read', async (
   todos.failWhen = undefined;
   todos.calls.length = 0;
   await act(async () => get('Bar').onRefresh());
-  expect(todos.calls).toEqual(['PUT m.ics', 'REPORT']);
+  expect(todos.calls).toEqual(['REPORT', 'PUT m.ics']);
   expect(get('sync-error')).toBeUndefined();
   await act(async () => root.unmount());
 });

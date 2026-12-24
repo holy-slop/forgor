@@ -140,7 +140,7 @@ test('Home counts and a custom Smart List whose only source list vanished count 
   expect(view.container.queryAll((i) => i.type === 'Empty')).toHaveLength(1);
 });
 
-test.each(['pull', 'menu'])('smart Refresh (%s) resends refused writes before it reads', async (how) => {
+test.each(['pull', 'menu'])('smart Refresh (%s) reads, then resends refused writes', async (how) => {
   const { todos, screen } = await setup();
   const [uid] = Object.keys(store.controllerFor(groceries.url).getSnapshot().ui.tasks);
   todos.failWhen = (call) => call === `PUT ${uid}.ics` && new HttpError('Forbidden', 403);
@@ -158,8 +158,8 @@ test.each(['pull', 'menu'])('smart Refresh (%s) resends refused writes before it
     const refresh = list.props.modifiers.find((m: unknown) => typeof m === 'function');
     await act(async () => refresh());
   }
-  expect(todos.calls[0]).toBe(`PUT ${uid}.ics`);
-  expect(todos.calls.slice(1)).toContain('REPORT');
+  expect(todos.calls.at(-1)).toBe(`PUT ${uid}.ics`);
+  expect(todos.calls.slice(0, -1)).toContain('REPORT');
   expect(store.getSnapshot().refusedLists).toEqual([]);
   expect(find('refused-list-0')).toBeUndefined();
 });

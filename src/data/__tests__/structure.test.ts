@@ -41,22 +41,26 @@ describe('structuralConflicts', () => {
       expect(structuralConflicts(map(t('p')), kept, map(), none).orphans).toEqual([]);
     });
 
-    it("the cloud's own parent link, a parent never known and a task gone itself are no orphan cases", () => {
+    it('a parent never on the server (or already gone from the old base) is an orphan case too', () => {
+      expect(structuralConflicts(map(), map(t('c', { parentUid: 'x' })), map(), none).orphans).toEqual(['c']);
+      // Found on any later refresh: only the current state counts.
+      expect(structuralConflicts(map(t('c')), map(t('c', { parentUid: 'p' })), map(t('c')), none).orphans).toEqual(['c']);
+    });
+
+    it("the cloud's own parent link and a task gone itself are no orphan cases", () => {
       // The cloud put c under p and deleted p: that is the cloud's structure.
       const cloud = map(t('c', { parentUid: 'p' }));
       expect(structuralConflicts(map(t('p'), t('c')), cloud, cloud, none).orphans).toEqual([]);
       // Unchanged here.
       const same = map(t('p'), t('c', { parentUid: 'p' }));
       expect(structuralConflicts(same, map(t('c', { parentUid: 'p' })), map(t('c', { parentUid: 'p' })), none).orphans).toEqual([]);
-      // The parent was never on the server.
-      expect(structuralConflicts(map(), map(t('c', { parentUid: 'x' })), map(), none).orphans).toEqual([]);
       // The moved task is gone from the cloud too: its own write records editedDeleted.
       expect(structuralConflicts(map(t('p'), t('c')), map(t('c', { parentUid: 'p' })), map(), none).orphans).toEqual([]);
     });
   });
 
   describe('#18: deleted here, the cloud added children', () => {
-    it('reports the delete with its children', () => {
+    it('reports the delete with its new children', () => {
       const base = map(t('d'));
       const cloud = map(t('d'), t('x', { parentUid: 'd' }), t('y', { parentUid: 'd', completed: true }));
       const local = map(t('x', { parentUid: 'd' }), t('y', { parentUid: 'd', completed: true }));
@@ -64,6 +68,14 @@ describe('structuralConflicts', () => {
       expect(structuralConflicts(base, local, cloud, deleted).deletedWithNewChildren).toEqual([
         { uid: 'd', children: ['x', 'y'] },
       ]);
+    });
+
+    it('lists only the new children, not one known before and kept here', () => {
+      const base = map(t('d'), t('k', { parentUid: 'd' }));
+      const cloud = map(t('d'), t('k', { parentUid: 'd' }), t('x', { parentUid: 'd' }));
+      const local = map(t('k', { parentUid: 'd' }), t('x', { parentUid: 'd' }));
+      const deleted = new Map([['d', 'user' as const]]);
+      expect(structuralConflicts(base, local, cloud, deleted).deletedWithNewChildren).toEqual([{ uid: 'd', children: ['x'] }]);
     });
 
     it('a child the cloud moved under the deleted task counts as new', () => {

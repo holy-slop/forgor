@@ -404,7 +404,7 @@ describe('TaskListController: three-way merge on a 412', () => {
     todos.calls.length = 0;
     await second.flush();
     await second.persisted();
-    expect(todos.calls).toEqual(['PUT m.ics', 'GET']); // the 412 matched the candidate
+    expect(todos.calls).toEqual(['REPORT', 'PUT m.ics', 'GET']); // restored: read first; the 412 matched the candidate
     expect(center.getSnapshot().conflicts).toEqual([]);
     expect(second.getSnapshot().notice).toBeUndefined();
     expect(second.isHeld('m')).toBe(false);
@@ -443,7 +443,7 @@ describe('TaskListController: three-way merge on a 412', () => {
     c.dispatch({ type: 'delete', uid: 'm' });
     await c.flush();
     await c.persisted();
-    expect(todos.calls).toEqual(['DELETE m.ics', 'GET', 'DELETE m.ics']);
+    expect(todos.calls).toEqual(['REPORT', 'DELETE m.ics', 'GET', 'DELETE m.ics']); // a write failed in transit: the list is read first
     expect(todos.objects.has(url('m'))).toBe(false);
     expect(center.getSnapshot().conflicts).toEqual([]);
     expect(c.isHeld('m')).toBe(false);
@@ -711,7 +711,8 @@ describe('TaskListController: structural checks after a refresh (C3)', () => {
       expect(second.isHeld('c')).toBe(true);
       await resolve(center, 'restoreParent');
       await second.flush();
-      expect(todos.calls).toEqual(['PUT-new p', 'PUT-new c', 'PUT-new k']);
+      // Restored from the device: the list is read (and checked) before anything is sent.
+      expect(todos.calls).toEqual(['REPORT', 'PUT-new p', 'PUT-new c', 'PUT-new k']);
       expect(todos.objects.get(url('p'))!.ics).toMatch(/^X-FOO:1\r?$/m);
     });
 
@@ -748,7 +749,7 @@ describe('TaskListController: structural checks after a refresh (C3)', () => {
       expect(s.c.getSnapshot().pending).toBe(0);
     });
 
-    it('an orphan conflict that cannot be stored holds nothing and keeps no parent text', async () => {
+    it('an orphan conflict that cannot be stored holds nothing; the parent text stays while the create is pending', async () => {
       const { todos, records } = setup(t('p', { title: 'Parent' }));
       const store = new MemorySyncStore();
       store.batch = () => Promise.reject(new Error('disk full'));
@@ -763,7 +764,7 @@ describe('TaskListController: structural checks after a refresh (C3)', () => {
       await c.refresh();
       await c.persisted();
       expect(c.isHeld('c')).toBe(false);
-      expect(await records.get(taskKey(LIST_URL, 'p'))).toBeUndefined();
+      expect((await records.get<TaskRecord>(taskKey(LIST_URL, 'p')))?.base).toBeUndefined();
       expect((await records.get<TaskRecord>(taskKey(LIST_URL, 'c')))?.held).toBeUndefined();
     });
   });
@@ -791,7 +792,7 @@ describe('TaskListController: structural checks after a refresh (C3)', () => {
           { id: 'delete', label: 'Delete Anyway' },
           { id: 'keep', label: 'Keep Cloud Version' },
         ],
-        detail: { affected: ['Book hotel'] },
+        detail: { affected: ['Book hotel'], keys: ['x'] },
       });
       expect(c.isHeld('d')).toBe(true);
       await c.flush();
@@ -832,7 +833,7 @@ describe('TaskListController: structural checks after a refresh (C3)', () => {
       await c.refresh();
       await c.persisted();
       expect(record).not.toHaveBeenCalled();
-      expect(conflictOf(center, 'd', 'deletedEdited')?.detail).toEqual({ affected: ['Book hotel', 'Pack'] });
+      expect(conflictOf(center, 'd', 'deletedEdited')?.detail).toEqual({ affected: ['Book hotel', 'Pack'], keys: ['x', 'y'] });
     });
   });
 
@@ -906,6 +907,315 @@ describe('TaskListController: structural checks after a refresh (C3)', () => {
       await s.c.refresh();
       await s.c.persisted();
       expect(conflictOf(s.center, 'a', 'fields')!.fields!.map((f) => f.field)).toEqual(['title', 'parentUid']);
+    });
+  });
+});
+
+describe('TaskListController: structural checks, fix round 1 (C3)', () => {
+  const stopWrites = (todos: ReturnType<typeof setup>['todos']) => {
+    todos.failWhen = (call) => /^(PUT|DELETE)/.test(call);
+  };
+  const option = (center: ConflictCenter, uid: string, kind: Conflict['kind'], id: string) =>
+    center.resolve(conflictId(OWNER, uid, kind), { kind: 'option', option: id });
+
+  /** p on the server; c created under it while writes fail; then p is deleted in the cloud. */
+  async function offlineOrphan() {
+    const s = setup(t('p', { title: 'Parent' }));
+    await s.c.refresh();
+    stopWrites(s.todos);
+    s.c.dispatch({ type: 'setTasks', tasks: { ...s.c.getSnapshot().ui.tasks, c: t('c', { title: 'Child', parentUid: 'p' }) } });
+    await s.c.flush();
+    s.todos.objects.delete(url('p'));
+    s.todos.failWhen = undefined;
+    s.c.dismissError();
+    s.todos.calls.length = 0;
+    return s;
+  }
+
+  describe('reads come before writes (Important 1)', () => {
+    it('sync() reads first: the orphan is held and never sent', async () => {
+      const { todos, center, c } = await offlineOrphan();
+      await c.sync();
+      await c.persisted();
+      expect(todos.calls).toEqual(['REPORT']);
+      expect(conflictOf(center, 'c', 'orphan')).toBeDefined();
+      expect(c.isHeld('c')).toBe(true);
+    });
+
+    it('sync() reads first: a delete whose task got a new child in the cloud is held', async () => {
+      const s = setup(t('d', { title: 'Trip' }));
+      await s.c.refresh();
+      stopWrites(s.todos);
+      s.c.dispatch({ type: 'delete', uid: 'd' });
+      await s.c.flush();
+      s.todos.seed('y', createTodoIcs(t('y', { title: 'Pack', parentUid: 'd' }), SEEDED));
+      s.todos.failWhen = undefined;
+      s.todos.calls.length = 0;
+      await s.c.sync();
+      await s.c.persisted();
+      expect(s.todos.calls).toEqual(['REPORT']);
+      expect(s.c.isHeld('d')).toBe(true);
+      expect(s.todos.objects.has(url('d'))).toBe(true);
+    });
+
+    it('after a failed write the worker reads once before its next send', async () => {
+      const { todos, center, c } = await offlineOrphan();
+      await c.flush();
+      await c.persisted();
+      expect(todos.calls).toEqual(['REPORT']);
+      expect(conflictOf(center, 'c', 'orphan')).toBeDefined();
+    });
+
+    it('a read that fails offline sends nothing and leaves the read pending', async () => {
+      const { todos, c } = await offlineOrphan();
+      todos.failWhen = (call) => call === 'REPORT' && offline();
+      await c.flush();
+      expect(todos.calls).toEqual(['REPORT']);
+      expect(c.isDirty('c')).toBe(true);
+      todos.failWhen = undefined;
+      todos.calls.length = 0;
+      await c.flush();
+      expect(todos.calls).toEqual(['REPORT']);
+      expect(c.isHeld('c')).toBe(true);
+    });
+
+    it('a successful read clears it: the next write goes straight out', async () => {
+      const { todos, c } = setup(t('m', { title: 'Milk' }));
+      await c.refresh();
+      stopWrites(todos);
+      c.dispatch({ type: 'rename', uid: 'm', title: 'Oat milk' });
+      await c.flush();
+      todos.failWhen = undefined;
+      todos.calls.length = 0;
+      await c.flush();
+      expect(todos.calls).toEqual(['REPORT', 'PUT m.ics']);
+      todos.calls.length = 0;
+      c.dispatch({ type: 'rename', uid: 'm', title: 'Soy milk' });
+      await c.flush();
+      expect(todos.calls).toEqual(['PUT m.ics']);
+    });
+
+    it('AccountStore.sync reads before it sends', async () => {
+      const todos = instrument(new MemoryTodoStore(LIST_URL));
+      todos.seed('p', createTodoIcs(t('p', { title: 'Parent' }), SEEDED));
+      const records = new MemorySyncStore();
+      const conflicts = new ConflictCenter(records, () => NOW);
+      const lists = { listTaskLists: async () => [listEntry(LIST_URL, 'Groceries')] };
+      const store = new AccountStore({ todos, lists, local: new MemoryKeyValueStore(), conflicts, now: () => NOW });
+      await store.refresh();
+      const c = store.controllerFor(LIST_URL);
+      todos.failWhen = (call) => /^PUT/.test(call);
+      store.dispatch(LIST_URL, { type: 'setTasks', tasks: { ...c.getSnapshot().ui.tasks, c: t('c', { title: 'Child', parentUid: 'p' }) } });
+      await store.flush();
+      todos.objects.delete(url('p'));
+      todos.failWhen = undefined;
+      todos.calls.length = 0;
+      await store.sync();
+      await c.persisted();
+      expect(todos.calls.filter((call) => call.startsWith('PUT'))).toEqual([]);
+      expect(c.isHeld('c')).toBe(true);
+      store.dispose();
+    });
+  });
+
+  describe('an orphan is found from the current state (Important 2)', () => {
+    it('after a write that was in flight at the refresh fails', async () => {
+      const { todos, center, c } = setup(t('p', { title: 'Parent' }));
+      await c.refresh();
+      todos.gate.hold((call) => call === 'PUT-new c');
+      todos.gate.fail((call) => call === 'PUT-new c', new Error('lost'));
+      c.dispatch({ type: 'setTasks', tasks: { ...c.getSnapshot().ui.tasks, c: t('c', { title: 'Child', parentUid: 'p' }) } });
+      const writing = c.flush();
+      while (!todos.calls.includes('PUT-new c')) await Promise.resolve();
+      todos.objects.delete(url('p'));
+      await c.refresh();
+      expect(c.isHeld('c')).toBe(false); // being written: it can't be held now
+      todos.gate.release();
+      await writing;
+      c.dismissError();
+      todos.calls.length = 0;
+      await c.flush();
+      await c.persisted();
+      expect(todos.calls).toEqual(['REPORT']);
+      expect(conflictOf(center, 'c', 'orphan')?.options?.map((o) => o.id)).toEqual(['restoreParent', 'topLevel', 'discard']);
+    });
+
+    it('when a hold of another kind is released', async () => {
+      const s = setup(t('p', { title: 'Parent' }), t('m', { title: 'buy milk' }));
+      await s.c.refresh();
+      retitle(s.todos, 'm', 'buy soy milk');
+      const { tasks } = s.c.getSnapshot().ui;
+      s.c.dispatch({ type: 'setTasks', tasks: { ...tasks, m: { ...tasks.m, title: 'buy oat milk', parentUid: 'p' } } });
+      await s.c.flush();
+      await s.c.persisted();
+      expect(s.c.isHeld('m')).toBe(true); // a fields conflict on the title
+      s.todos.objects.delete(url('p'));
+      await s.c.refresh();
+      await s.c.persisted();
+      expect(conflictOf(s.center, 'm', 'orphan')).toBeUndefined(); // held on another kind
+
+      s.todos.calls.length = 0;
+      await s.center.resolve(conflictId(OWNER, 'm', 'fields'), { kind: 'fields', choices: { title: 'cloud' } });
+      await s.c.flush();
+      await s.c.persisted();
+      expect(conflictOf(s.center, 'm', 'orphan')?.options?.map((o) => o.id)).toEqual(['restoreParent', 'topLevel', 'discard']);
+      expect(s.c.isHeld('m')).toBe(true);
+      expect(s.todos.calls).toEqual([]);
+    });
+
+    it('Accept Deletion of a parent edited here orphans its local subtask create', async () => {
+      const { todos, center, c } = setup(t('p', { title: 'Parent' }));
+      await c.refresh();
+      todos.objects.delete(url('p'));
+      const { tasks } = c.getSnapshot().ui;
+      c.dispatch({ type: 'setTasks', tasks: { ...tasks, p: { ...tasks.p, title: 'Parent!' }, k: t('k', { title: 'Kid', parentUid: 'p' }) } });
+      await c.flush();
+      await c.persisted();
+      expect(c.isHeld('p')).toBe(true);
+
+      todos.calls.length = 0;
+      await option(center, 'p', 'editedDeleted', 'accept');
+      await c.flush();
+      await c.persisted();
+      expect(todos.calls).toEqual([]);
+      expect(c.isHeld('k')).toBe(true);
+      // Its parent's text was never kept: it can't be restored.
+      expect(conflictOf(center, 'k', 'orphan')?.options?.map((o) => o.id)).toEqual(['topLevel', 'discard']);
+    });
+
+    it('two orphans under one parent: both held, the parent restored once', async () => {
+      const s = setup(t('p', { title: 'Parent' }));
+      await s.c.refresh();
+      stopWrites(s.todos);
+      const { tasks } = s.c.getSnapshot().ui;
+      s.c.dispatch({
+        type: 'setTasks',
+        tasks: { ...tasks, c1: t('c1', { title: 'One', parentUid: 'p' }), c2: t('c2', { title: 'Two', parentUid: 'p', sortOrder: 2 }) },
+      });
+      await s.c.flush();
+      s.todos.objects.delete(url('p'));
+      s.todos.failWhen = undefined;
+      s.c.dismissError();
+      await s.c.refresh();
+      await s.c.persisted();
+      expect(s.c.isHeld('c1') && s.c.isHeld('c2')).toBe(true);
+      expect((await s.records.get<TaskRecord>(taskKey(LIST_URL, 'p')))?.seed).toBeDefined();
+
+      s.todos.calls.length = 0;
+      await option(s.center, 'c1', 'orphan', 'restoreParent');
+      await option(s.center, 'c2', 'orphan', 'restoreParent');
+      await s.c.flush();
+      expect(s.todos.calls[0]).toBe('PUT-new p');
+      expect(s.todos.calls.slice(1).sort()).toEqual(['PUT-new c1', 'PUT-new c2']);
+      expect(serverTask(s.todos, 'c2').parentUid).toBe('p');
+      expect(s.c.getSnapshot().pending).toBe(0);
+    });
+
+    it('Discard returns a server task moved under the create to its old parent', async () => {
+      const s = setup(t('p', { title: 'Parent' }), t('q', { title: 'Q', sortOrder: 2 }), t('m', { title: 'Milk', parentUid: 'q' }));
+      await s.c.refresh();
+      stopWrites(s.todos);
+      const { tasks } = s.c.getSnapshot().ui;
+      s.c.dispatch({
+        type: 'setTasks',
+        tasks: { ...tasks, c: t('c', { title: 'Child', parentUid: 'p' }), m: { ...tasks.m, parentUid: 'c' } },
+      });
+      await s.c.flush();
+      s.todos.objects.delete(url('p'));
+      s.todos.failWhen = undefined;
+      s.c.dismissError();
+      await s.c.refresh();
+      await s.c.persisted();
+      s.todos.calls.length = 0;
+      await option(s.center, 'c', 'orphan', 'discard');
+      await s.c.flush();
+      expect(s.todos.calls).toEqual([]);
+      expect(s.c.getSnapshot().ui.tasks.m.parentUid).toBe('q');
+      expect(s.c.getSnapshot().pending).toBe(0);
+    });
+  });
+
+  describe('subtasks deleted with a held delete wait with it (Important 3)', () => {
+    /** d with a known subtask x; deleted here (cascading), then the cloud changes d or adds y. */
+    async function cascade(cloud: 'edit' | 'child') {
+      const s = setup(t('d', { title: 'Trip' }), t('x', { title: 'Tickets', parentUid: 'd' }));
+      await s.c.refresh();
+      stopWrites(s.todos);
+      s.c.dispatch({ type: 'delete', uid: 'd' });
+      await s.c.flush();
+      expect(s.c.getSnapshot().ui.tasks.x).toBeUndefined();
+      if (cloud === 'edit') retitle(s.todos, 'd', 'Trip (web)');
+      else s.todos.seed('y', createTodoIcs(t('y', { title: 'Pack', parentUid: 'd' }), SEEDED));
+      s.todos.failWhen = undefined;
+      s.c.dismissError();
+      s.todos.calls.length = 0;
+      await s.c.flush();
+      await s.c.persisted();
+      expect(s.c.isHeld('d')).toBe(true);
+      expect(s.todos.objects.has(url('x'))).toBe(true);
+      expect(s.c.getSnapshot().waiting).toBe(2);
+      return s;
+    }
+
+    for (const cloud of ['edit', 'child'] as const) {
+      const name = cloud === 'edit' ? '#15' : '#18';
+
+      it(`${name}: Keep Cloud Version brings the subtask back`, async () => {
+        const { todos, center, c } = await cascade(cloud);
+        await option(center, 'd', 'deletedEdited', 'keep');
+        await c.flush();
+        expect(todos.objects.has(url('x'))).toBe(true);
+        expect(c.getSnapshot().ui.tasks.x).toMatchObject({ title: 'Tickets', parentUid: 'd' });
+        expect(c.getSnapshot().ui.tasks.d).toBeDefined();
+        expect(c.getSnapshot().pending).toBe(0);
+      });
+
+      it(`${name}: Delete Anyway deletes the subtask too`, async () => {
+        const { todos, center, c } = await cascade(cloud);
+        await option(center, 'd', 'deletedEdited', 'delete');
+        await c.flush();
+        expect(todos.objects.has(url('d'))).toBe(false);
+        expect(todos.objects.has(url('x'))).toBe(false);
+        expect(todos.objects.has(url('y'))).toBe(false);
+        expect(c.getSnapshot().pending).toBe(0);
+      });
+    }
+
+    it('#18 for a delete without a server base (a create whose answer was lost) names the cloud version', async () => {
+      const { todos, center, c } = setup();
+      await c.refresh();
+      todos.failAfter = (call) => call === 'PUT-new d'; // lands; the answer is lost
+      c.dispatch({ type: 'setTasks', tasks: { d: t('d', { title: 'Trip' }) } });
+      await c.flush();
+      todos.failWhen = (call) => /^(PUT|DELETE|GET)/.test(call);
+      c.dispatch({ type: 'delete', uid: 'd' });
+      await c.flush();
+      expect(c.serverEntry('d')).toBeUndefined();
+      todos.seed('y', createTodoIcs(t('y', { title: 'Pack', parentUid: 'd' }), SEEDED));
+      todos.failWhen = undefined;
+      await expect(c.refresh()).resolves.toEqual(expect.any(Boolean));
+      await c.persisted();
+      expect(conflictOf(center, 'd', 'deletedEdited')?.object.title).toBe('Trip');
+      expect(c.isHeld('d')).toBe(true);
+    });
+
+    it('#18 lists only the new child; Delete Anyway keeps a known subtask that was not deleted here', async () => {
+      const s = setup(t('d', { title: 'Trip' }), t('k', { title: 'Visa', parentUid: 'd' }));
+      await s.c.refresh();
+      stopWrites(s.todos);
+      s.c.deleteTasks(['d'], 'user'); // no cascade: k stays
+      await s.c.flush();
+      s.todos.seed('y', createTodoIcs(t('y', { title: 'Pack', parentUid: 'd' }), SEEDED));
+      s.todos.failWhen = undefined;
+      s.c.dismissError();
+      await s.c.refresh();
+      await s.c.persisted();
+      expect(conflictOf(s.center, 'd', 'deletedEdited')?.detail).toEqual({ affected: ['Pack'], keys: ['y'] });
+      await option(s.center, 'd', 'deletedEdited', 'delete');
+      await s.c.flush();
+      expect(s.todos.objects.has(url('d'))).toBe(false);
+      expect(s.todos.objects.has(url('y'))).toBe(false);
+      expect(s.todos.objects.has(url('k'))).toBe(true);
     });
   });
 });

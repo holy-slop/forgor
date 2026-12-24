@@ -372,10 +372,13 @@ export class AccountStore {
     return { changed, skippedReadOnly, failedLists };
   }
 
-  /** Refresh as the list screen does it: send pending (and refused) writes first, then read every list. */
+  /**
+   * Refresh as the list screen does it: read every list first (spec run order: the structural
+   * checks see the cloud before anything is sent), then send pending (and refused) writes.
+   */
   async sync(): Promise<void> {
-    await this.flush({ retry: true });
     await this.refresh({ full: true });
+    await this.flush({ retry: true });
   }
 
   // -- loading ---------------------------------------------------------------------------------

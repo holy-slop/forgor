@@ -1190,7 +1190,7 @@ describe('AccountStore: the browseable inventory (FX6, W8g I1/I2)', () => {
     expect(store.getSnapshot().refusedLists.map((r) => r.url)).toEqual([A]);
   });
 
-  it('sync() resends refused writes first, then reads every list', async () => {
+  it('sync() reads every list first, then resends refused writes', async () => {
     const { todos, store } = setup();
     await store.refresh();
     todos.failWhen = refused('mail');
@@ -1202,7 +1202,8 @@ describe('AccountStore: the browseable inventory (FX6, W8g I1/I2)', () => {
     await store.flush(); // a plain flush leaves a refusal alone
     expect(todos.calls).toEqual([]);
     await store.sync();
-    expect(todos.calls[0]).toBe('PUT mail.ics');
+    expect(todos.calls.at(-1)).toBe('PUT mail.ics');
+    expect(todos.calls.slice(0, -1).every((call) => call === 'REPORT')).toBe(true);
     expect([...todos.reports].sort()).toEqual([A, B, RO].sort());
     expect(todos.icsOf('mail', B)).toContain('SUMMARY:Post');
     expect(store.getSnapshot().refusedLists).toEqual([]);

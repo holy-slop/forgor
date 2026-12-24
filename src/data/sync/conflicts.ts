@@ -36,8 +36,8 @@ export interface Conflict {
   fields?: FieldConflict[];
   /** The other kinds: two or three named choices, the first one is "mine". */
   options?: ConflictOption[];
-  /** E.g. new children, texts available to Copy. */
-  detail?: { affected?: string[]; texts?: string[] };
+  /** E.g. new children, texts available to Copy. `keys`: the affected objects' keys, in the same order. */
+  detail?: { affected?: string[]; keys?: string[]; texts?: string[] };
   detectedAt: string;
 }
 

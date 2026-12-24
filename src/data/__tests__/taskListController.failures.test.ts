@@ -112,7 +112,7 @@ describe('TaskListController: sync errors are dismissible state (W8a2 I2, W8g I3
     expect(c.getSnapshot().notice).toBeUndefined();
   });
 
-  it('sync() flushes the failed write, then reads', async () => {
+  it('sync() reads, then sends the failed write', async () => {
     const { store, c } = await setup(t('m'));
     store.failNext = (call) => call === 'PUT m.ics' && new TypeError('Network request failed');
     c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
@@ -120,7 +120,7 @@ describe('TaskListController: sync errors are dismissible state (W8a2 I2, W8g I3
     expect(c.getSnapshot().error).toBe('Could not reach the server.');
     store.calls.length = 0;
     await c.sync();
-    expect(store.calls).toEqual(['PUT m.ics', 'REPORT']);
+    expect(store.calls).toEqual(['REPORT', 'PUT m.ics']);
     expect(c.getSnapshot().error).toBeUndefined();
     expect(c.getSnapshot().pending).toBe(0);
   });
@@ -232,7 +232,7 @@ describe('TaskListController: a permanently refused write does not stall the que
     store.failWhen = undefined;
     store.calls.length = 0;
     await c.sync();
-    expect(store.calls).toEqual(['PUT m.ics', 'REPORT']);
+    expect(store.calls).toEqual(['REPORT', 'PUT m.ics']);
     expect(c.getSnapshot().refused).toEqual([]);
     expect(c.getSnapshot().pending).toBe(0);
   });
@@ -386,7 +386,7 @@ describe('TaskListController: fix round 1 (FX3 review)', () => {
     await c.flush();
     store.calls.length = 0;
     await c.sync();
-    expect(store.calls).toEqual(['PUT p.ics', 'REPORT']);
+    expect(store.calls).toEqual(['REPORT', 'PUT p.ics']);
     expect(c.getSnapshot().refused.map((r) => r.uid)).toEqual(['c']);
     // Still eligible: once p goes through, the same Retry request reaches c.
     store.failWhen = refusedPut('c');
@@ -417,7 +417,7 @@ describe('TaskListController: fix round 1 (FX3 review)', () => {
     store.failWhen = undefined;
     store.calls.length = 0;
     await c.flush();
-    expect(store.calls).toEqual(['GET']); // verifies the acknowledged create, no second PUT
+    expect(store.calls).toEqual(['REPORT', 'GET']); // read first, then verifies the acknowledged create, no second PUT
     expect(c.getSnapshot().pending).toBe(0);
     expect(c.getSnapshot().error).toBeUndefined();
   });

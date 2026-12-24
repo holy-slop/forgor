@@ -8,7 +8,6 @@ import {
   reducer,
   reparent,
   sameFields,
-  createTodoIcs,
   updateTodoIcs,
   type Action,
   type State,
@@ -19,14 +18,14 @@ import { PreconditionFailedError, withSlash, type TodoObject, type TodoStore } f
 import { AuthError, ConflictError, HttpError, toAppError } from './errors';
 import { CorruptRecordError } from './sync/store';
 import type { Conflict, ConflictCenter, Resolution } from './sync/conflicts';
-import { structuralConflicts } from './structure';
 import {
-  MERGE_ROUNDS, TaskHolds, cycleDraft, newChildrenDraft, orphanDraft, planMerge, planResolution, skippedNotice,
-  type ConflictDraft, type MergePlan,
+  MERGE_ROUNDS, TaskHolds, planMerge, planResolution, planStructure, resolutionContext, serverAncestors, skippedNotice,
+  type MergePlan,
 } from './taskConflicts';
 import { errorCategory, errorText } from './errorText';
 import type { SyncStore } from './sync/store';
 import { WriteBehind, type Timers, type WriteBatch } from './sync/writeBehind';
+import { TaskSeeds } from './taskSeeds';
 import {
   fromRecords, keptFromRecords, keptKey, keptPrefix, keptSeqKey, taskKey, taskPrefix, toRecord,
   type TaskRecord,
@@ -53,11 +52,14 @@ import {
  * Without a `ConflictCenter` (scripts) an overlap takes the server's value, with a notice.
  *
  * Structural checks (C3). Each successful read while anything is pending or held checks the
- * structure (structure.ts): a task created or moved here under a parent the cloud deleted is held
- * on an `orphan` conflict (the parent's last server text is kept as a `seed`, so Restore Parent
- * creates it again with the properties Forgor doesn't edit), a delete here of a task that got new
- * children in the cloud is held on `deletedEdited` listing them, and a parent set here that closes
- * a cycle with the cloud's is held on a `fields` conflict on the parent.
+ * structure (structure.ts), and so does each resolution against the known server state: a task
+ * created or moved here under a parent that is gone is held on an `orphan` conflict (a parent seen
+ * leaving the server keeps its last text as a seed, taskSeeds.ts, so Restore Parent creates it
+ * again), a delete here of a task that got new children in the cloud is held on `deletedEdited`
+ * listing them, and a parent set here that closes a cycle with the cloud's is held on a `fields`
+ * conflict on the parent. A held delete holds the deletes of its former subtasks with it. Reads
+ * come before writes: after hydrating, and after a write failed (not refused; it is retried later),
+ * the list is `stale` and the worker reads it (running the checks) before it sends anything.
  *
  * Failed writes. A transient failure (offline, sign-in, 5xx, 408, 429) stops the worker; the edit
  * stays dirty and `error` says why until the user dismisses it or the write succeeds. Any other
@@ -293,13 +295,15 @@ export class TaskListController {
   private readonly inFlight = new Map<string, Task>();
   /** Tasks held by an unresolved conflict (restored from records; the merge sets them). Not sent. */
   private readonly holds: TaskHolds;
+  /** The texts creates start from: deleted parents of orphans (#17). */
+  private readonly seeds: TaskSeeds;
   /**
-   * Tasks whose record waits until their conflict is stored (uid -> conflicts waited for, and
-   * whether it changed meanwhile), so the hold is never stored before its conflict.
+   * The list must be read before the next send (restored from the device, or a write failed and
+   * time passes before its retry), so the structural checks see the cloud first. `staleMark` counts the reasons: a read
+   * clears `stale` only if none came up while it ran.
    */
-  private readonly deferredRecords = new Map<string, { count: number; marked: boolean }>();
-  /** The text a create starts from: a parent the cloud deleted under an orphan (#17), see `TaskRecord.seed`. */
-  private readonly seeds = new Map<string, string>();
+  private stale = false;
+  private staleMark = 0;
   /** Why a restored unsent delete was made (kept as stored; default `user`). */
   private readonly deletedReasons = new Map<string, 'user' | 'clear'>();
   private discardedWrite = false;
@@ -377,6 +381,13 @@ export class TaskListController {
       log: (message) => this.log(message),
       resolve: (conflict, resolution) => this.resolve(conflict, resolution),
     });
+    this.seeds = new TaskSeeds({
+      tasks: () => this.snapshot.ui.tasks,
+      onServer: (uid) => this.server.has(uid),
+      pending: (uid) => this.dirty.has(uid) || this.writing === uid,
+      held: (uid) => this.holds.has(uid),
+      changed: (uid) => this.changed(uid),
+    });
     this.snapshot = {
       ui: initialState({}),
       loading: false,
@@ -428,9 +439,20 @@ export class TaskListController {
     return same ? previous : next;
   }
 
-  /** A refused write the user hasn't asked to send again: it is skipped by the worker. */
+  /** A refused write the user hasn't asked to send again, or a held one: it is skipped by the worker. */
   private held(uid: string): boolean {
-    return (this.refusals.has(uid) && !this.retryable.has(uid)) || this.holds.has(uid);
+    return (this.refusals.has(uid) && !this.retryable.has(uid)) || this.holds.has(uid) || this.underHeldDelete(uid);
+  }
+
+  /** A delete here of a former subtask (by the server's parents) of a task whose delete is held: it waits with it. */
+  private underHeldDelete(uid: string): boolean {
+    const tasks = this.snapshot.ui.tasks;
+    return !tasks[uid] && serverAncestors(this.server, uid).some((p) => this.holds.has(p) && !tasks[p]);
+  }
+
+  private markStale() {
+    this.stale = true;
+    this.staleMark++;
   }
 
   /** Not sendable until the user acts: a held refusal, or under a held refused create. */
@@ -535,12 +557,14 @@ export class TaskListController {
   }
 
   /**
-   * Retry / Refresh: sends every pending write (refused ones too), then reads the list.
-   * Rejects when the read fails (like `refresh`).
+   * Retry / Refresh: reads the list, then sends every pending write (refused ones too). Rejects,
+   * sending nothing, when the read fails (like `refresh`).
    */
   async sync(): Promise<boolean> {
+    // Read first (spec run order): the structural checks see the cloud before anything is sent.
+    const complete = await this.refresh();
     await this.retry();
-    return this.refresh();
+    return complete;
   }
 
   /** The write half of `sync`: sends every pending write (refused ones too), without a read. */
@@ -765,9 +789,7 @@ export class TaskListController {
     this.filenames.clear();
     this.deletedReasons.clear();
     this.holds.dropAll(); // held edits are discarded with the rest: their conflicts go too
-    const seeds = [...this.seeds.keys()];
     this.seeds.clear();
-    seeds.forEach((uid) => this.changed(uid));
     this.discardedWrite = !!this.writing;
     this.set({
       readOnly: true,
@@ -886,7 +908,7 @@ export class TaskListController {
       if (r.acknowledged) this.acknowledged.set(uid, r.acknowledged);
       if (r.filename !== undefined) this.filenames.set(uid, r.filename);
       if (r.held) this.holds.restore(uid);
-      if (r.seed !== undefined) this.seeds.set(uid, r.seed);
+      if (r.seed !== undefined) this.seeds.restore(uid, r.seed);
       if (r.deleted) this.deletedReasons.set(uid, r.deleted.reason);
       const task = r.dirty ? r.local : r.base?.task;
       if (task) map[uid] = task;
@@ -906,6 +928,8 @@ export class TaskListController {
       this.blockUnreadable(false);
       this.log(`hydrate: ${this.unreadable.size + this.unreadableKept} unreadable records`);
     }
+    // The cache may be out of date: read before the next send.
+    this.markStale();
     const any = restored > 0 || restoredKept.length > 0;
     const { ui: state } = this.snapshot;
     const ui = !any
@@ -920,11 +944,7 @@ export class TaskListController {
   /** The task's persisted state changed: its record is written with the next batch. */
   private changed(uid: string) {
     if (this.restoring || this.persistOff) return;
-    const deferred = this.deferredRecords.get(uid);
-    if (deferred) {
-      deferred.marked = true;
-      return;
-    }
+    if (this.holds.deferring(uid)) return; // written once its conflict is stored
     this.queue?.mark(taskKey(this.listUrl, uid));
   }
 
@@ -1018,7 +1038,7 @@ export class TaskListController {
     return {
       refresh: () => {
         live();
-        return this.read().then(() => {});
+        return this.readAlone().then(() => {});
       },
       release: (uids) => {
         live();
@@ -1052,7 +1072,7 @@ export class TaskListController {
     let ui = reducer(this.snapshot.ui, { type: 'setTasks', tasks });
     if (ui.editingUid && !tasks[ui.editingUid]) ui = { ...ui, editingUid: undefined };
     this.set({ ui });
-    this.pruneSeeds();
+    this.seeds.prune();
   }
 
   private adopt(objects: readonly TodoObject[]): void {
@@ -1087,16 +1107,22 @@ export class TaskListController {
   refresh(): Promise<boolean> {
     const run = this.reads.then(async () => {
       while (this.reservation) await this.reservation.ended;
-      const read = this.read();
-      this.currentRead = read;
-      try {
-        return await read;
-      } finally {
-        if (this.currentRead === read) this.currentRead = null;
-      }
+      return this.readAlone();
     });
     this.reads = run.catch(() => {});
     return run;
+  }
+
+  /** Reads once no other read runs (reads never overlap; the worker's own read doesn't queue behind a move). */
+  private async readAlone(): Promise<boolean> {
+    while (this.currentRead) await this.currentRead.catch(() => {});
+    const read = this.read();
+    this.currentRead = read;
+    try {
+      return await read;
+    } finally {
+      if (this.currentRead === read) this.currentRead = null;
+    }
   }
 
   private async read(): Promise<boolean> {
@@ -1104,6 +1130,7 @@ export class TaskListController {
     this.readError = undefined;
     this.set({ loading: true, ...this.errorState() });
     const sentAt = this.writeSeq;
+    const staleMark = this.staleMark;
     try {
       const objects = await runInSession(this.options.session, () => this.store.listTodos(this.listUrl));
       const fresh = new Map<string, ServerEntry>();
@@ -1131,7 +1158,9 @@ export class TaskListController {
         else if (!fresh.has(uid) && current[uid].title.trim() === '') next[uid] = current[uid];
       }
       // Before the bases change: an orphan keeps its deleted parent's last server text.
-      const structure = this.checkStructure(fresh, current, next);
+      const cloud: Record<string, Task> = {};
+      for (const [uid, entry] of fresh) cloud[uid] = entry.task;
+      const structure = this.checkStructure({ base: this.serverTasks(), cloud, current, next });
 
       // Unchanged entries stay (a re-set of an equal entry writes no record).
       for (const uid of [...this.server.keys()]) if (!keep(uid) && !fresh.has(uid)) this.server.delete(uid);
@@ -1147,8 +1176,9 @@ export class TaskListController {
         : reducer(this.snapshot.ui, { type: 'load', tasks: next });
       this.lastReadFailed = false;
       this.readOnce = true;
+      if (this.staleMark === staleMark) this.stale = false;
       this.set({ ui, loading: false, loadedOnce: true, ...this.errorState() });
-      this.pruneSeeds(); // e.g. a deleted parent is back
+      this.seeds.prune(); // e.g. a deleted parent is back
       this.log(`refresh: ${fresh.size} tasks`);
       await structure;
       return complete;
@@ -1228,13 +1258,23 @@ export class TaskListController {
     if (live.length > 0) {
       return live.sort((a, b) => depthOf(tasks, a) - depthOf(tasks, b))[0];
     }
-    return ready[0];
+    // Deletes parents-first too (by the server's parents), so a held delete holds its subtasks' deletes.
+    return ready.sort((a, b) => serverAncestors(this.server, a).length - serverAncestors(this.server, b).length)[0];
   }
 
   private async work(): Promise<void> {
     if (this.records) await this.hydrate();
     const deferred = new Set<string>();
     for (let uid = this.nextDirty(deferred); uid !== undefined; uid = this.nextDirty(deferred)) {
+      if (this.stale) {
+        // Read (and check the structure) first; a failed read sends nothing and stays stale.
+        try {
+          await this.readAlone();
+        } catch {
+          return;
+        }
+        continue; // the read may have held tasks: choose again
+      }
       this.dirty.delete(uid);
       this.writing = uid;
       this.discardedWrite = false;
@@ -1249,7 +1289,7 @@ export class TaskListController {
         }
         this.uncertain.delete(uid);
         this.filenames.delete(uid);
-        if (this.server.has(uid)) this.seeds.delete(uid); // created: its record is written below
+        this.seeds.prune(); // e.g. a restored parent was created
         if (!this.dirty.has(uid)) this.forgetFailure(uid);
         this.set(this.errorState());
       } catch (err) {
@@ -1282,7 +1322,9 @@ export class TaskListController {
           this.set(this.errorState());
           continue;
         }
-        // Any other failure replaces a refusal of this uid (its outcome changed).
+        // Any other failure replaces a refusal of this uid (its outcome changed). The write may
+        // have been out for a while: read before the next send.
+        this.markStale();
         this.refusals.delete(uid);
         this.retryable.delete(uid);
         const createConflict = err instanceof PreconditionFailedError && !this.server.has(uid);
@@ -1390,7 +1432,7 @@ export class TaskListController {
       if (this.uncertain.has(uid)) await this.checkWrite(uid, srv.url, false, retry, vacancyRetries, merges);
       return;
     }
-    const ics = update?.ics ?? this.createIcs(uid, local, now);
+    const ics = update?.ics ?? this.seeds.createIcs(uid, local, now);
     if (this.queue && !this.persistOff) {
       // The payload is stored as uncertain before it is sent (a crash before the answer).
       this.inFlight.set(uid, parseTodo(ics)!.task);
@@ -1542,7 +1584,7 @@ export class TaskListController {
       this.applyPlan(uid, plan);
       return plan.next === 'write';
     }
-    const held = await this.holdOn(uid, plan.conflict!, [], () => this.applyPlan(uid, plan), () => {
+    const held = await this.holds.holdDeferred(uid, plan.conflict!, [], () => this.applyPlan(uid, plan), () => {
       if (previous) this.server.set(uid, previous);
       else this.server.delete(uid);
     });
@@ -1551,113 +1593,54 @@ export class TaskListController {
     return false;
   }
 
-  /**
-   * Holds `uid` on a conflict. The records of `uid` and `related` (changed by `apply` and the hold)
-   * are written only once the conflict is stored; when it can't be stored the hold is undone and
-   * `undo` runs first. The hold applies in memory before the first await.
-   */
-  private async holdOn(
-    uid: string, draft: ConflictDraft, related: readonly string[], apply: () => void, undo: () => void,
-  ): Promise<boolean> {
-    const done = this.deferRecords([uid, ...related]);
-    let held = false;
-    try {
-      apply();
-      held = await this.holds.hold(uid, draft);
-      if (!held) undo();
-    } finally {
-      done();
-    }
-    return held;
+  // -- structural checks (C3; the decisions are in structure.ts and taskConflicts.ts) -------------
+
+  private serverTasks(): Record<string, Task> {
+    const tasks: Record<string, Task> = {};
+    for (const [uid, entry] of this.server) tasks[uid] = entry.task;
+    return tasks;
   }
 
-  /** Defers the records of `uids` (see `deferredRecords`); the returned function ends it. */
-  private deferRecords(uids: readonly string[]): () => void {
-    for (const uid of uids) {
-      const deferred = this.deferredRecords.get(uid);
-      if (deferred) deferred.count++;
-      else this.deferredRecords.set(uid, { count: 1, marked: false });
-    }
-    return () => {
-      for (const uid of uids) {
-        const deferred = this.deferredRecords.get(uid)!;
-        if (--deferred.count) continue;
-        this.deferredRecords.delete(uid);
-        if (deferred.marked) this.changed(uid);
-      }
-    };
-  }
-
-  // -- structural checks after a refresh (C3; the decisions are in structure.ts and taskConflicts.ts)
-
   /**
-   * Checks the structure a read brings (`fresh`: the listing, `current`: the local tasks before it,
-   * `next`: after it), while the server bases are still the old ones. Holds what it finds; a task
+   * Checks the structure (`base`: the server bases, `cloud`: the cloud as last seen, `current` and
+   * `next`: the local tasks before and after a read). Holds what it finds (except `skip`: the kind
+   * of conflict a resolution of that task just ended, e.g. a cycle kept on purpose); a task
    * already held on the same kind of conflict gets that conflict updated instead (a task held on
-   * another kind is left alone). Resolves when the conflicts are stored; never rejects.
+   * another kind is checked again once it is released). A parent seen leaving the server keeps its
+   * text while a task here needs it. Resolves when the conflicts are stored; never fails.
    */
-  private checkStructure(fresh: Map<string, ServerEntry>, current: TaskMap, next: TaskMap): Promise<void> {
-    if (!this.holds.recordable || this.readOnly || this.blocked || (!this.dirty.size && !this.holds.size)) {
+  private checkStructure(view: {
+    base: TaskMap; cloud: TaskMap; current: TaskMap; next: TaskMap; skip?: { uid: string; kind: Conflict['kind'] };
+  }): Promise<void> {
+    const pending = this.dirty.size || this.holds.size || this.writing !== undefined;
+    if (!this.holds.recordable || this.readOnly || this.blocked || !pending) {
       return Promise.resolve();
     }
-    const base: Record<string, Task> = {};
-    for (const [uid, entry] of this.server) base[uid] = entry.task;
-    const cloud: Record<string, Task> = {};
-    for (const [uid, entry] of fresh) cloud[uid] = entry.task;
-    const deleted = new Map<string, 'user' | 'clear'>();
-    for (const uid of this.dirty) if (!current[uid]) deleted.set(uid, this.deletedReasons.get(uid) ?? 'user');
-    const found = structuralConflicts(base, next, cloud, deleted);
-
     const holds: Promise<boolean>[] = [];
     let updated = false;
-    const hold = (uid: string, draft: ConflictDraft, related: string[] = [], apply = () => {}, undo = () => {}) => {
-      // Only a pending change that is not being sent right now can wait.
-      if (!this.dirty.has(uid) || this.writing === uid) return;
-      if (this.holds.has(uid)) {
-        this.holds.update(uid, draft);
-        updated = true;
-      } else holds.push(this.holdOn(uid, draft, related, apply, undo));
-    };
-    for (const uid of found.orphans) {
-      const parentUid = next[uid].parentUid!;
-      const seed = this.server.get(parentUid)!.ics;
-      const keepSeed = () => {
-        this.seeds.set(parentUid, seed);
-        this.changed(parentUid);
-      };
-      hold(uid, orphanDraft(next[uid]), [parentUid], keepSeed, () => this.pruneSeeds());
+    try {
+      const reasons = new Map([...this.dirty].map((uid) => [uid, this.deletedReasons.get(uid) ?? ('user' as const)]));
+      const found = planStructure(view, reasons, (uid) => this.server.get(uid)?.ics, (uid) => this.seeds.has(uid));
+      for (const { uid, draft, seed } of found) {
+        const keepSeed = () => {
+          if (seed) this.seeds.keep(seed.uid, seed.ics);
+        };
+        const skipped = view.skip?.uid === uid && view.skip.kind === draft.kind;
+        // Only a pending change that is not being sent right now can wait.
+        if (skipped || !this.dirty.has(uid) || this.writing === uid) keepSeed();
+        else if (this.holds.has(uid)) {
+          keepSeed();
+          this.holds.update(uid, draft);
+          updated = true;
+        } else holds.push(this.holds.holdDeferred(uid, draft, seed ? [seed.uid] : [], keepSeed, () => this.seeds.prune()));
+      }
+    } catch (err) {
+      this.log(`structure check failed: ${errorCategory(err)}`);
     }
-    for (const { uid, children } of found.deletedWithNewChildren) {
-      hold(uid, newChildrenDraft(base[uid], children.map((child) => next[child])));
-    }
-    for (const [uid] of found.cycles) hold(uid, cycleDraft(base[uid], next[uid], cloud[uid]));
     if (!holds.length && !updated) return Promise.resolve();
     return Promise.all([...holds, this.holds.settled()])
       .then(() => this.set({}))
       .catch((err) => this.log(`structure check failed: ${errorCategory(err)}`));
-  }
-
-  /**
-   * Drops the parent texts (#17) nothing needs any more: no held task is under the parent, or the
-   * parent is here again and on the server (or not waiting to be created).
-   */
-  private pruneSeeds() {
-    const tasks = this.snapshot.ui.tasks;
-    for (const uid of [...this.seeds.keys()]) {
-      const needed = tasks[uid]
-        ? !this.server.has(uid) && (this.dirty.has(uid) || this.writing === uid)
-        : Object.values(tasks).some((t) => t.parentUid === uid && this.holds.has(t.uid));
-      if (needed) continue;
-      this.seeds.delete(uid);
-      this.changed(uid);
-    }
-  }
-
-  /** A create's payload; a restored parent starts from its seed, keeping what Forgor doesn't edit. */
-  private createIcs(uid: string, task: Task, now: Date): string {
-    const seed = this.seeds.get(uid);
-    const parsed = seed === undefined ? null : parseTodo(seed);
-    return seed !== undefined && parsed ? updateTodoIcs(seed, parsed.task, task, now).ics : createTodoIcs(task, now);
   }
 
   /** Applies a merge decision: the new base, the local copy shown, and whether the task is pending. */
@@ -1715,13 +1698,9 @@ export class TaskListController {
     // A task this list no longer knows (its list is gone) is left to the owner's cleanup.
     if (!local && !entry) throw new Error('This task is no longer in this list.');
     const tasks = this.snapshot.ui.tasks;
-    const parentUid = local?.parentUid;
-    const plan = planResolution(conflict, resolution, {
-      local,
-      onServer: entry !== undefined,
-      children: Object.values(tasks).filter((t) => t.parentUid === uid).map((t) => t.uid),
-      parent: !parentUid ? 'missing' : tasks[parentUid] ? 'present' : this.seeds.has(parentUid) ? 'restorable' : 'missing',
-    });
+    const seeded = (parentUid: string) => this.seeds.has(parentUid);
+    const context = resolutionContext(uid, { tasks, server: this.server, dirty: this.dirty, seeded });
+    const plan = planResolution(conflict, resolution, context);
     if (!plan) throw new Error(`Unsupported resolution for a ${conflict.kind} conflict.`);
     this.holds.release(uid);
     switch (plan.kind) {
@@ -1733,21 +1712,20 @@ export class TaskListController {
         this.set({});
         if (plan.children.length) {
           // The subtrees go with the deleted task.
-          const subtrees = plan.children.flatMap((child) => [child, ...descendantsOf(tasks, child)]);
-          this.deleteTasks([...new Set(subtrees)], 'user');
+          const present = plan.children.filter((child) => tasks[child]);
+          this.deleteTasks([...new Set(present.flatMap((child) => [child, ...descendantsOf(tasks, child)]))], 'user');
         }
         break;
       case 'release':
         this.set({});
         break;
       case 'restoreParent':
-        this.dispatchTasks({ ...tasks, [plan.parentUid]: parseTodo(this.seeds.get(plan.parentUid)!)!.task });
+        this.dispatchTasks({ ...tasks, [plan.parentUid]: this.seeds.task(plan.parentUid)! });
         break;
       case 'discard': {
-        // The local create goes; its subtasks move to the top level (its parent is gone).
         const rest: Record<string, Task> = { ...tasks };
         delete rest[uid];
-        for (const child of Object.values(rest)) if (child.parentUid === uid) rest[child.uid] = { ...child, parentUid: undefined };
+        for (const [child, parent] of plan.moves) rest[child] = { ...rest[child], parentUid: parent };
         this.dirty.delete(uid);
         this.dispatchTasks(rest);
         break;
@@ -1757,13 +1735,22 @@ export class TaskListController {
         this.showLocal(uid, null);
         break;
       case 'takeServer':
-        this.dirty.delete(uid);
-        this.deletedReasons.delete(uid);
-        this.showLocal(uid, entry!.task);
+        for (const restored of [uid, ...plan.also]) {
+          const server = this.server.get(restored);
+          if (!server) continue;
+          this.dirty.delete(restored);
+          this.deletedReasons.delete(restored);
+          this.showLocal(restored, server.task);
+        }
         break;
     }
-    this.pruneSeeds();
+    this.seeds.prune();
+    // What the resolution released is checked against the known server state before it is sent.
+    const now = this.snapshot.ui.tasks;
+    const known = this.serverTasks();
+    const structure = this.checkStructure({ base: known, cloud: known, current: now, next: now, skip: { uid, kind: conflict.kind } });
     this.resumeWrites();
+    await structure;
   }
 
   /** Replaces the local task with the server's copy (or removes it when the server has none). */
