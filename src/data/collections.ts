@@ -1,15 +1,16 @@
-import { sameColor } from '../model/color';
-import { scalar3, type FieldConflict } from '../model/merge';
 import { listSlug, slugOf, type TaskListInfo, type TaskListsApi } from './caldav/collections';
-import { AuthError, HttpError, toAppError } from './errors';
-import { errorCategory, isTransient } from './errorText';
+import { CollectionConflictWrites, desiredConflicts, OWNER } from './collectionConflicts';
+import { fieldOf, hasLocal, mergeFields, same, viewOf, type CollectionRecord, type ListField, type ListFields } from './collectionRecords';
+import { CollectionSender } from './collectionSender';
+import { CollectionStorage } from './collectionStorage';
+import { errorCategory } from './errorText';
 import { compareLists, nextOrder } from './listOrder';
-import { runInSession, type WriteSession } from './session';
-import {
-  conflictId, ownerKey, type Conflict, type ConflictCenter, type ConflictOption, type ConflictReason, type Resolution,
-} from './sync/conflicts';
+import type { WriteSession } from './session';
+import { ownerKey, type Conflict, type ConflictCenter, type Resolution } from './sync/conflicts';
 import type { SyncStore } from './sync/store';
-import { WriteBehind, type Timers, type WriteBatch } from './sync/writeBehind';
+import type { Timers } from './sync/writeBehind';
+
+export type { CollectionRecord, ListField, ListFields } from './collectionRecords';
 
 /**
  * The task lists themselves, offline (spec "Lists (collections)", catalogue #26–#31). UI-agnostic,
@@ -43,41 +44,11 @@ import { WriteBehind, type Timers, type WriteBatch } from './sync/writeBehind';
  * missing (e.g. after a crash) and dropped once they no longer apply. A failed request leaves the
  * work queued: offline and sign-in failures stop the run, a refusal undoes that change and is
  * reported through `failure(url)`.
+ *
+ * Parts: `collectionRecords` (the record shape, its view and the field merge),
+ * `collectionStorage` (the records on the device), `collectionSender` (the run that sends the
+ * queued changes) and `collectionConflicts` (the conflicts each list should have, and their writes).
  */
-
-export type ListField = 'displayName' | 'color' | 'icon' | 'order';
-
-/** Local field values; a present key is a change not sent yet. No icon is `''`. */
-export interface ListFields {
-  displayName?: string;
-  color?: string;
-  icon?: string;
-  order?: number;
-}
-
-/** The persisted state of one list (`coll/<encoded url>`). */
-export interface CollectionRecord {
-  url: string;
-  base?: TaskListInfo;
-  local?: ListFields;
-  op?: 'create' | 'delete';
-  /** Queued create: the slug to make it at. */
-  slug?: string;
-  /** Queued create: a MKCALENDAR was sent (its answer may have been lost). */
-  attempted?: boolean;
-  /** Fields held on a `fields` conflict, with the values it was found with. */
-  held?: Partial<Record<ListField, { base: unknown; cloud: unknown }>>;
-  /** Queued delete held on `containerDeleteChanged`. */
-  deleteHeld?: boolean;
-  /** Delete Anyway: no check before the DELETE. */
-  forceDelete?: boolean;
-  /** Missing from the last discovery while it had pending work (`containerGone`). */
-  gone?: boolean;
-  /** Queued create the server refused: not sent again until Try Again (`readOnly` conflict). */
-  createRefused?: boolean;
-  /** The ctag the list's tasks were last fully loaded at (unknown: never, or the last read failed). */
-  loadedCtag?: string;
-}
 
 /** One list's task work, as the list controllers report it. */
 export interface ListWork {
@@ -134,94 +105,43 @@ export interface CollectionSnapshot {
   error?: string;
 }
 
-const PREFIX = 'coll/';
-const OWNER = { kind: 'collections' } as const;
-const LABELS: Record<ListField, string> = { displayName: 'Name', color: 'Colour', icon: 'Icon', order: 'Order' };
 /** Placeholder home while no list's URL is known; the create's answer gives the real URL. */
 const PENDING_HOME = 'forgor-pending://lists/';
-const PERSIST_FAILED = "Changes couldn't be saved on this device.";
-const UNREADABLE = "Saved list changes couldn't be read.";
-const TAKEN_RETRIES = 3;
-
-const keyOf = (url: string) => PREFIX + encodeURIComponent(url);
-const isRecordValue = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
-
-function valid(v: unknown): v is CollectionRecord {
-  if (!isRecordValue(v) || typeof v.url !== 'string') return false;
-  if (v.base !== undefined && (!isRecordValue(v.base) || typeof v.base.url !== 'string' || typeof v.base.displayName !== 'string')) return false;
-  if (v.local !== undefined && !isRecordValue(v.local)) return false;
-  if (v.held !== undefined && !isRecordValue(v.held)) return false;
-  return v.op === undefined || v.op === 'create' || v.op === 'delete';
-}
-
-function fieldOf(info: TaskListInfo | undefined, field: ListField): unknown {
-  if (field === 'displayName') return info?.displayName;
-  if (field === 'order') return info?.order;
-  return info?.[field] ?? '';
-}
-
-function same(field: ListField, a: unknown, b: unknown): boolean {
-  if (field === 'color') return sameColor(a as string | undefined, b as string | undefined) || (!a && !b);
-  return a === b;
-}
-
-/** A permanent refusal (4xx but sign-in, 404, 408, 412 and 429). */
-function isRefusal(err: unknown): boolean {
-  const e = toAppError(err);
-  return e instanceof HttpError && !(e instanceof AuthError) && e.status >= 400 && e.status < 500 &&
-    ![404, 408, 412, 429].includes(e.status);
-}
-
-/** Offline, sign-in or server trouble: the whole run stops and the work waits (the scheduler retries). */
-const stopsRun = isTransient;
-
-const statusOf = (err: unknown) => {
-  const e = toAppError(err);
-  return e instanceof HttpError ? e.status : undefined;
-};
-
-function hasLocal(rec: CollectionRecord): boolean {
-  return !!rec.local && Object.keys(rec.local).length > 0;
-}
 
 export class CollectionController {
   private readonly records = new Map<string, CollectionRecord>();
-  /** URLs whose stored record couldn't be read: never overwritten until changed here. */
-  private readonly unreadable = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private snapshot: CollectionSnapshot = { lists: [], pending: 0 };
-  private readonly queue: WriteBehind;
-  private hydration: Promise<void> | null = null;
-  private restoring = false;
-  /** The records couldn't be scanned: nothing is written (nothing unread is overwritten). */
-  private persistOff = false;
-  private persistError: string | undefined;
-  private storageError: string | undefined;
   private readonly failures = new Map<string, unknown>();
   private running: Promise<void> | null = null;
   private again: Promise<void> | null = null;
-  /** Conflict writes, in order (failures are logged; the conflict is recorded again later). */
-  private writes: Promise<void> = Promise.resolve();
-  /** What was last stored per conflict id (signature), so unchanged conflicts aren't rewritten. */
-  private readonly recorded = new Map<string, string>();
   /** Lists created here that got another URL (their slug was taken): old URL -> new URL. */
   private readonly moved = new Map<string, string>();
   /** URLs of lists forgotten in this session (`forgotten`). */
   private readonly forgot = new Set<string>();
-  /** Creates whose tasks are moving to the URL they got (`onRemap` running). */
-  private readonly adopting = new Set<CollectionRecord>();
+  private readonly storage: CollectionStorage;
+  private readonly conflictWrites: CollectionConflictWrites;
+  private readonly sender: CollectionSender;
 
   constructor(private readonly options: CollectionOptions) {
-    this.queue = new WriteBehind(options.records, {
-      build: (tokens) => this.buildBatch(tokens),
-      timers: options.timers,
-      onFailure: (err) => {
-        if (err !== undefined) this.log(`persist failed: ${errorCategory(err)}`);
-        this.persistError = err === undefined ? undefined : PERSIST_FAILED;
-        this.publish();
-        if (err === undefined) void this.flush();
-      },
+    const log = (message: string) => this.log(message);
+    this.storage = new CollectionStorage(this.records, options.records, options.timers, {
+      changed: () => this.publish(),
+      recovered: () => void this.flush(),
+      log,
     });
+    this.conflictWrites = new CollectionConflictWrites(options.conflicts, log);
+    this.sender = new CollectionSender(
+      { records: this.records, failures: this.failures, moved: this.moved },
+      this.storage,
+      options,
+      {
+        publish: () => this.publish(),
+        syncConflicts: (url) => this.syncConflicts(url),
+        forget: (url) => this.forget(url),
+        tasks: () => this.host,
+      },
+    );
     options.conflicts.register(ownerKey(OWNER), (conflict, resolution) => this.resolve(conflict, resolution));
   }
 
@@ -239,27 +159,12 @@ export class CollectionController {
     let pending = 0;
     for (const rec of this.records.values()) {
       if (rec.op || hasLocal(rec)) pending++;
-      const view = this.view(rec);
+      const view = viewOf(rec);
       if (view) lists.push(view);
     }
     lists.sort(compareLists);
-    this.snapshot = { lists, pending, error: this.storageError ?? this.persistError };
+    this.snapshot = { lists, pending, error: this.storage.error };
     for (const l of [...this.listeners]) l();
-  }
-
-  /** The list as shown: its base with the local fields over it (undefined: not shown). */
-  private view(rec: CollectionRecord): TaskListInfo | undefined {
-    if (rec.gone || rec.op === 'delete') return undefined;
-    if (!rec.base && rec.op !== 'create') return undefined;
-    const local = rec.local ?? {};
-    const info: TaskListInfo = rec.base
-      ? { ...rec.base }
-      : { url: rec.url, displayName: local.displayName ?? '', serverDisplayName: local.displayName, readOnly: !!rec.createRefused };
-    if (local.displayName !== undefined) info.displayName = local.displayName;
-    if (local.color !== undefined) info.color = local.color || undefined;
-    if (local.icon !== undefined) info.icon = local.icon || undefined;
-    if (local.order !== undefined) info.order = local.order;
-    return info;
   }
 
   private log(message: string) {
@@ -323,7 +228,7 @@ export class CollectionController {
   /** The list's name as last known (also of a list that is gone). */
   name(url: string): string | undefined {
     const rec = this.records.get(this.current(url));
-    return rec && (this.view(rec) ?? rec.base)?.displayName;
+    return rec && (viewOf(rec) ?? rec.base)?.displayName;
   }
 
   /** The last refusal of a change of this list (cleared by its next success or local change). */
@@ -451,7 +356,7 @@ export class CollectionController {
         const made = rec.attempted ? lists.find((l) => slugOf(l.url) === rec.slug) : undefined;
         if (made) {
           adopted.add(made.url);
-          void this.created(rec, made);
+          void this.sender.created(rec, made);
         }
         continue;
       }
@@ -477,7 +382,7 @@ export class CollectionController {
         this.syncConflicts(rec.url);
         continue;
       }
-      this.merge(rec, cloud);
+      if (mergeFields(rec, cloud)) this.changed(rec.url);
       if (JSON.stringify(rec.base) !== JSON.stringify(cloud)) {
         rec.base = { ...cloud };
         this.changed(rec.url);
@@ -492,119 +397,20 @@ export class CollectionController {
     this.publish();
   }
 
-  /** Three-way merge of the local fields with the cloud's (base: the record's base). */
-  private merge(rec: CollectionRecord, cloud: TaskListInfo) {
-    if (!rec.local) return;
-    const before = JSON.stringify([rec.local, rec.held]);
-    for (const field of Object.keys(rec.local) as ListField[]) {
-      if (rec.held?.[field]) continue; // its conflict decides
-      const base = fieldOf(rec.base, field);
-      const mine = rec.local[field];
-      const theirs = fieldOf(cloud, field);
-      if (field === 'order') {
-        if (same(field, mine, theirs)) delete rec.local.order; // #27: local wins otherwise
-        continue;
-      }
-      const { value, conflict } = scalar3<unknown>(base, mine, theirs, (a, b) => same(field, a, b));
-      if (conflict) {
-        rec.held = { ...rec.held, [field]: { base, cloud: theirs } };
-      } else if (same(field, value, theirs)) {
-        delete rec.local[field];
-      }
-    }
-    if (JSON.stringify([rec.local, rec.held]) !== before) this.changed(rec.url);
-  }
-
   // -- conflicts --------------------------------------------------------------------------------
 
   private workOf(url: string, rec: CollectionRecord): boolean {
     return this.host.work(url).pending > 0 || hasLocal(rec);
   }
 
-  /** The conflicts the list should have now. */
-  private desired(url: string): Omit<Conflict, 'detectedAt'>[] {
-    const rec = this.records.get(url);
-    if (!rec) return [];
-    const title = (this.view(rec) ?? rec.base)?.displayName ?? '';
-    const make = (kind: Conflict['kind'], extra: Partial<Conflict>): Omit<Conflict, 'detectedAt'> => ({
-      id: conflictId(OWNER, url, kind), owner: OWNER, object: { type: 'list', key: url, title, where: 'Lists' }, kind, ...extra,
-    });
-    const out: Omit<Conflict, 'detectedAt'>[] = [];
-    const held = Object.entries(rec.held ?? {}) as [ListField, { base: unknown; cloud: unknown }][];
-    if (held.length) {
-      const fields: FieldConflict[] = held.map(([field, { base, cloud }]) => ({
-        field, label: LABELS[field], type: 'scalar', base, mine: rec.local?.[field], cloud,
-      }));
-      out.push(make('fields', { fields }));
-    }
-    if (rec.deleteHeld) {
-      out.push(make('containerDeleteChanged', {
-        options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep List' }],
-      }));
-    }
-    const work = this.host.work(url);
-    const discard = { id: 'discard', label: 'Discard' };
-    const retry = { id: 'retry', label: 'Try Again' };
-    if (rec.createRefused) {
-      // The list's name and its tasks' titles, to Copy before a Discard.
-      const name = rec.local?.displayName?.trim();
-      out.push(make('readOnly', {
-        options: [retry, discard], detail: { texts: [...(name ? [name] : []), ...work.texts], reason: 'createRefused' },
-      }));
-    }
-    if (rec.op) return out;
-    const texts = work.texts.length ? { detail: { texts: work.texts } } : {};
-    if (rec.gone) {
-      if (work.pending > 0 || hasLocal(rec)) {
-        out.push(make('containerGone', {
-          options: [{ id: 'recreate', label: 'Recreate List' }, { id: 'discard', label: 'Discard' }], ...texts,
-        }));
-      }
-      return out;
-    }
-    // `reason`: which of these it is, for the editor's copy.
-    const readOnly = (options: ConflictOption[], reason: ConflictReason) =>
-      make('readOnly', { options, detail: { ...(work.texts.length ? { texts: work.texts } : {}), reason } });
-    if (rec.base?.readOnly && work.pending > 0) out.push(readOnly([discard], 'becameReadOnly'));
-    else if (work.refused > 0) out.push(readOnly([retry, discard], 'refused'));
-    else if (work.unreadable > 0) out.push(readOnly([discard], 'unreadable'));
-    return out;
-  }
-
-  /** Records, updates or drops the list's conflicts to match `desired`. */
+  /** Records, updates or drops the list's conflicts to match what it should have now. */
   private syncConflicts(url: string) {
-    const center = this.options.conflicts;
-    const wanted = this.desired(url);
-    for (const kind of ['fields', 'containerGone', 'containerDeleteChanged', 'readOnly'] as const) {
-      const id = conflictId(OWNER, url, kind);
-      const want = wanted.find((c) => c.kind === kind);
-      const signature = want && JSON.stringify(want);
-      if (signature === this.recorded.get(id) && center.has(id) === !!want) continue;
-      this.recorded.delete(id);
-      this.queueConflict(async () => {
-        if (!want) {
-          await center.drop(id);
-          return;
-        }
-        const current = center.getSnapshot().conflicts.find((c) => c.id === id);
-        // A live "mine" keeps the conflict (and a resolve in progress still removes it); other
-        // changes replace it.
-        const sameShape = current && current.kind === 'fields' &&
-          JSON.stringify(current.fields?.map((f) => f.field)) === JSON.stringify(want.fields?.map((f) => f.field));
-        if (sameShape) await center.update(id, { object: want.object, fields: want.fields });
-        else await center.record(want);
-        this.recorded.set(id, signature!);
-      });
-    }
-  }
-
-  private queueConflict(write: () => Promise<void>) {
-    this.writes = this.writes.then(write).catch((err) => this.log(`conflict write failed: ${errorCategory(err)}`));
+    this.conflictWrites.sync(url, desiredConflicts(url, this.records.get(url), () => this.host.work(url)));
   }
 
   /** Resolves when every conflict write made so far has finished. */
   settled(): Promise<void> {
-    return this.writes;
+    return this.conflictWrites.settled();
   }
 
   private async resolve(conflict: Conflict, resolution: Resolution): Promise<void> {
@@ -679,7 +485,7 @@ export class CollectionController {
   private async forget(url: string) {
     this.records.delete(url);
     this.forgot.add(url);
-    this.unreadable.delete(url);
+    this.storage.forget(url);
     this.failures.delete(url);
     this.changed(url);
     this.syncConflicts(url);
@@ -696,7 +502,7 @@ export class CollectionController {
   /** Sends creates, field patches, then deletes. Never rejects; calls during a run get one follow-up run. */
   flush(): Promise<void> {
     if (!this.running) {
-      this.running = this.run().finally(() => {
+      this.running = this.sender.run().finally(() => {
         this.running = null;
         this.publish();
       });
@@ -709,292 +515,16 @@ export class CollectionController {
     return this.again;
   }
 
-  private async run(): Promise<void> {
-    await this.hydrate();
-    if (this.persistOff) return;
-    const recs = () => [...this.records.values()];
-    for (const rec of recs().filter((r) => r.op === 'create' && !r.createRefused)) {
-      if (this.records.get(rec.url) === rec && !(await this.sendCreate(rec))) return;
-    }
-    for (const rec of recs().filter((r) => r.base && !r.op && !r.gone && !r.base.readOnly)) {
-      if (this.records.get(rec.url) === rec && !(await this.sendPatch(rec))) return;
-    }
-    for (const rec of recs().filter((r) => r.op === 'delete' && !r.deleteHeld && !this.host.blocked(r.url))) {
-      if (this.records.get(rec.url) === rec && !(await this.sendDelete(rec))) return;
-    }
-  }
-
-  /** Waits until every recorded change is stored, one attempt at a time; false when one failed. */
-  private async stored(): Promise<boolean> {
-    while (!this.queue.idle) if (!(await this.queue.settle())) return false;
-    return true;
-  }
-
-  private reported(err: unknown) {
-    this.log(`list write failed: ${errorCategory(err)}`);
-    this.options.onError?.(err);
-  }
-
-  /** A failed request: false stops the run (offline, sign-in, server trouble). */
-  private failed(url: string, err: unknown): boolean {
-    this.reported(err);
-    if (stopsRun(err)) return false;
-    this.failures.set(url, toAppError(err));
-    return true;
-  }
-
-  private async sendCreate(rec: CollectionRecord): Promise<boolean> {
-    for (let tries = 0; tries <= TAKEN_RETRIES; tries++) {
-      if (rec.op !== 'create' || rec.createRefused) return true;
-      const earlier = rec.attempted === true;
-      rec.attempted = true;
-      this.changed(rec.url);
-      if (!(await this.stored())) return false;
-      const local = rec.local ?? {};
-      const input = { displayName: local.displayName ?? '', color: local.color || undefined, order: local.order };
-      try {
-        const info = await runInSession(this.options.session, () => this.options.api.createList(input, rec.slug));
-        await this.created(rec, info, input);
-        return true;
-      } catch (err) {
-        const status = statusOf(err);
-        if (status !== 405 && status !== 409) return this.createFailed(rec, err);
-        // Taken: by this list (an earlier answer was lost) or by another one.
-        let listed: TaskListInfo[];
-        try {
-          listed = await runInSession(this.options.session, () => this.options.api.listTaskLists());
-        } catch (listErr) {
-          return this.createFailed(rec, listErr);
-        }
-        const there = listed.find((l) => slugOf(l.url) === rec.slug);
-        if (there && earlier) {
-          await this.created(rec, there, input);
-          return true;
-        }
-        rec.slug = listSlug(local.displayName ?? '');
-        rec.attempted = false;
-        this.changed(rec.url);
-      }
-    }
-    return this.createFailed(rec, new HttpError('No free list address', 409));
-  }
-
-  /**
-   * A refused create (or 507: no space for a new calendar) is held until Try Again (its list turns
-   * read-only); other failures just wait.
-   */
-  private createFailed(rec: CollectionRecord, err: unknown): boolean {
-    if (!isRefusal(err) && statusOf(err) !== 507) return this.failed(rec.url, err);
-    this.reported(err);
-    this.failures.set(rec.url, toAppError(err));
-    if (this.records.get(rec.url) === rec) {
-      rec.createRefused = true;
-      this.changed(rec.url);
-      this.syncConflicts(rec.url);
-      this.publish();
-    }
-    return true;
-  }
-
-  /**
-   * The list exists on the server now (`info`); `sent`: the fields it was created with. At another
-   * URL its tasks move there first (`onRemap`): until then the old URL still has no server copy.
-   */
-  private async created(rec: CollectionRecord, info: TaskListInfo, sent: Partial<ListFields> = {}) {
-    if (this.adopting.has(rec)) return;
-    const oldUrl = rec.url;
-    if (info.url !== oldUrl) {
-      this.adopting.add(rec);
-      this.log('list create: remapped to a new address');
-      try {
-        await this.options.onRemap?.(oldUrl, info.url);
-      } catch (err) {
-        this.log(`list remap failed: ${errorCategory(err)}`);
-      } finally {
-        this.adopting.delete(rec);
-      }
-      if (this.records.get(oldUrl) !== rec || rec.op !== 'create') return;
-    }
-    delete rec.op;
-    delete rec.slug;
-    delete rec.attempted;
-    rec.base = { ...info };
-    if (rec.local) {
-      for (const field of ['displayName', 'color', 'order'] as const) {
-        if (field in sent && same(field, rec.local[field], sent[field] ?? '')) delete rec.local[field];
-      }
-      for (const field of Object.keys(rec.local) as ListField[]) {
-        if (field !== 'icon' && same(field, rec.local[field], fieldOf(info, field))) delete rec.local[field];
-      }
-    }
-    this.failures.delete(oldUrl);
-    if (info.url !== oldUrl) {
-      this.records.delete(oldUrl);
-      this.changed(oldUrl);
-      rec.url = info.url;
-      this.records.set(info.url, rec);
-      for (const [old, target] of this.moved) if (target === oldUrl) this.moved.set(old, info.url);
-      this.moved.set(oldUrl, info.url);
-    }
-    this.changed(rec.url);
-    this.publish();
-  }
-
-  private async sendPatch(rec: CollectionRecord): Promise<boolean> {
-    const url = rec.url;
-    const ready = (Object.keys(rec.local ?? {}) as ListField[]).filter((f) => !rec.held?.[f]);
-    const main = ready.filter((f) => f !== 'icon');
-    if (main.length) {
-      if (!(await this.stored())) return false;
-      const patch: ListFields = {};
-      for (const f of main) (patch as Record<string, unknown>)[f] = rec.local![f];
-      try {
-        const info = await runInSession(this.options.session, () => this.options.api.updateList(url, patch));
-        this.patched(rec, info, patch);
-      } catch (err) {
-        if (!this.failed(url, err)) return false;
-        if (isRefusal(err)) this.dropSent(rec, patch);
-      }
-    }
-    if (ready.includes('icon') && this.records.get(url) === rec) {
-      if (!(await this.stored())) return false;
-      const patch: ListFields = { icon: rec.local!.icon };
-      try {
-        const info = await runInSession(this.options.session, () => this.options.api.updateList(url, { icon: patch.icon || undefined }));
-        this.patched(rec, info, patch);
-      } catch (err) {
-        // Some servers refuse custom DAV properties: the icon stays a local fallback (Home's meta).
-        if (stopsRun(err)) return this.failed(url, err);
-        this.log(`list icon refused: ${errorCategory(err)}`);
-        this.dropSent(rec, patch);
-      }
-    }
-    return true;
-  }
-
-  private patched(rec: CollectionRecord, info: TaskListInfo, sent: ListFields) {
-    if (this.records.get(rec.url) !== rec) return;
-    rec.base = { ...info };
-    this.dropSent(rec, sent);
-    this.failures.delete(rec.url);
-  }
-
-  /** The sent fields are done (written or refused) unless they changed meanwhile. */
-  private dropSent(rec: CollectionRecord, sent: ListFields) {
-    if (!rec.local) return;
-    for (const field of Object.keys(sent) as ListField[]) {
-      if (same(field, rec.local[field], sent[field])) delete rec.local[field];
-    }
-    this.changed(rec.url);
-    this.publish();
-  }
-
-  private async sendDelete(rec: CollectionRecord): Promise<boolean> {
-    const url = rec.url;
-    if (!rec.forceDelete) {
-      try {
-        const listed = await runInSession(this.options.session, () => this.options.api.listTaskLists());
-        const cloud = listed.find((l) => l.url === url);
-        if (!cloud) {
-          await this.forget(url);
-          return true;
-        }
-        // The ctag its tasks were fully read at: nothing changed in the cloud since.
-        const unchanged = cloud.ctag !== undefined && cloud.ctag === rec.loadedCtag;
-        if (!unchanged && (await this.host.cloudChanged(url, cloud))) {
-          if (rec.op !== 'delete') return true;
-          rec.deleteHeld = true;
-          this.changed(url);
-          this.syncConflicts(url);
-          this.publish();
-          return true;
-        }
-      } catch (err) {
-        return this.failed(url, err);
-      }
-    }
-    if (rec.op !== 'delete' || rec.deleteHeld) return true;
-    if (!(await this.stored())) return false;
-    try {
-      await runInSession(this.options.session, () => this.options.api.deleteList(url));
-    } catch (err) {
-      if (statusOf(err) !== 404) {
-        if (!this.failed(url, err)) return false;
-        if (isRefusal(err)) {
-          // Refused: the list stays.
-          delete rec.op;
-          delete rec.forceDelete;
-          this.changed(url);
-          this.publish();
-        }
-        return true;
-      }
-    }
-    await this.forget(url);
-    return true;
-  }
-
   // -- persistence ------------------------------------------------------------------------------
 
   /** Restores the records once (later calls share the run). Never rejects. */
   hydrate(): Promise<void> {
-    this.hydration ??= this.restore();
-    return this.hydration;
-  }
-
-  private async restore(): Promise<void> {
-    let rows: { key: string; value: unknown }[];
-    const corrupt: string[] = [];
-    try {
-      rows = await this.options.records.scan<unknown>(PREFIX, { onCorrupt: (key) => corrupt.push(key) });
-    } catch (err) {
-      this.persistOff = true;
-      this.storageError = UNREADABLE;
-      this.log(`hydrate failed: ${errorCategory(err)}`);
-      this.publish();
-      return;
-    }
-    this.restoring = true;
-    try {
-      for (const { key, value } of rows) {
-        if (!valid(value) || keyOf(value.url) !== key) {
-          corrupt.push(key);
-          continue;
-        }
-        if (!this.records.has(value.url)) this.records.set(value.url, value);
-      }
-      for (const key of corrupt) {
-        try {
-          this.unreadable.add(decodeURIComponent(key.slice(PREFIX.length)));
-        } catch {
-          // A key that isn't one of ours: left alone.
-        }
-      }
-      if (corrupt.length) this.log(`hydrate: ${corrupt.length} unreadable list records`);
-    } finally {
-      this.restoring = false;
-    }
-    this.publish();
+    return this.storage.hydrate();
   }
 
   /** The list's record changed: it is written with the next batch. */
   private changed(url: string) {
-    if (this.restoring || this.persistOff) return;
-    this.queue.mark(url);
-  }
-
-  private buildBatch(tokens: readonly string[]): WriteBatch {
-    const puts: { key: string; value: unknown }[] = [];
-    const deletes: string[] = [];
-    for (const url of tokens) {
-      const rec = this.records.get(url);
-      // An unreadable record is overwritten only by a change made here (the user acted on the list).
-      if (this.unreadable.has(url) && !(rec && (rec.op || hasLocal(rec)))) continue;
-      this.unreadable.delete(url);
-      if (rec) puts.push({ key: keyOf(url), value: rec });
-      else deletes.push(keyOf(url));
-    }
-    return { puts, deletes };
+    this.storage.changed(url);
   }
 
   /** The calendar home: the parent of any known list's URL. */
@@ -1009,6 +539,6 @@ export class CollectionController {
 
   /** Stops the retry timer (the controller is not used afterwards). */
   dispose() {
-    this.queue.dispose();
+    this.storage.dispose();
   }
 }
