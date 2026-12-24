@@ -517,9 +517,9 @@ describe('the account records (C7)', () => {
     }
   }
 
-  function signIn(records: FlakyStore, connectivity = new ManualConnectivity(true)) {
+  function signIn(records: FlakyStore, connectivity = new ManualConnectivity(true), log?: (message: string) => void) {
     const local = new MemoryKeyValueStore();
-    const storage = { local, meta: new LocalMeta(local), records, connectivity };
+    const storage = { local, meta: new LocalMeta(local), records, connectivity, log };
     let offline = false;
     let expired = false;
     const request = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -579,6 +579,20 @@ describe('the account records (C7)', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('a failed clear rejects Discard (logged by category) and can be tried again', async () => {
+    const records = new FlakyStore();
+    const log = jest.fn();
+    const { runtime } = signIn(records, undefined, log);
+    await runtime.store.refresh();
+    jest.spyOn(records, 'clear').mockRejectedValueOnce(new Error('disk full at /secret/path'));
+    await expect(runtime.discard(async () => {})).rejects.toThrow();
+    expect(log).toHaveBeenCalledWith("clearing the account's records failed: error");
+    expect(log.mock.calls.flat().join()).not.toContain('secret');
+    expect(records.size).toBeGreaterThan(0);
+    await runtime.clearRecords();
+    expect(records.size).toBe(0);
   });
 
   it('a renewed sign-in of the same account keeps the records', async () => {

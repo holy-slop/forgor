@@ -2,7 +2,12 @@ import { act } from 'react';
 import { Alert } from 'react-native';
 import { createRoot } from 'test-renderer';
 import { Root } from '../Root';
-import { loadStoredAccount } from '../platform/accountStorage';
+import { loadStoredAccount, storeAccount } from '../platform/accountStorage';
+import { createAccountStorage } from '../platform/localMeta';
+import { openAccountRecords } from '../platform/syncStore';
+import { LocalMeta, MemoryKeyValueStore } from '../data/local';
+import { MemorySyncStore } from '../data/sync/store';
+import { taskKey, toRecord } from '../data/taskRecords';
 import { MemoryListCollections } from '../data/demo';
 import { HttpError } from '../data/errors';
 import { slugOf } from '../data/caldav/collections';
@@ -185,4 +190,64 @@ test('an open list created here follows it to the address it got when its slug w
   await act(async () => { await store.refresh(); });
   expect(store.collections.current(url)).toBe(url);
   expect(one('TaskList').props.controller).toBe(store.controllerFor(moved));
+});
+
+describe('switching accounts (C7)', () => {
+  const first = { server: 'https://one.test', loginName: 'one', appPassword: 'a' };
+  const second = { ...first, loginName: 'two' };
+  const listUrl = first.server + '/tasks/';
+  const rows = (records: MemorySyncStore) => (records as unknown as { rows: Map<string, string> }).rows;
+
+  /** The first account, with an unsent reminder in its records and an expired sign-in. */
+  async function expiredWithWork() {
+    const stores = new Map<string, MemorySyncStore>();
+    jest.mocked(openAccountRecords).mockImplementation((account) => {
+      const key = account.loginName;
+      return stores.get(key) ?? stores.set(key, new MemorySyncStore()).get(key)!;
+    });
+    jest.mocked(createAccountStorage).mockImplementation(() => {
+      const local = new MemoryKeyValueStore();
+      return { local, meta: new LocalMeta(local) };
+    });
+    const old = openAccountRecords(first) as MemorySyncStore;
+    await old.batch([
+      { key: 'coll/' + encodeURIComponent(listUrl), value: { url: listUrl, base: { url: listUrl, displayName: 'Tasks', readOnly: false } } },
+      { key: taskKey(listUrl, 'u'), value: toRecord({ dirty: true, rev: 1, local: { uid: 'u', title: 'Unsent', tags: [], completed: false, sortOrder: 1 } }) },
+    ]);
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 401 }));
+    jest.mocked(loadStoredAccount).mockResolvedValue(first);
+    view = createRoot();
+    await act(async () => view.render(<Root />));
+    const runtime = one('Home').props.services;
+    await act(async () => runtime.hydrate());
+    expect(runtime.pendingCount()).toBe(1);
+    await act(async () => runtime.deck.listBoards().catch(() => undefined)); // 401: the sign-in expired
+    expect(one('Expired')).toBeDefined();
+    return { old, runtime };
+  }
+
+  test('Discard and Switch clears the old account\'s records before the new one starts', async () => {
+    const { old, runtime } = await expiredWithWork();
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+      buttons?.find((b) => b.text === 'Discard and switch')?.onPress?.();
+    });
+    await act(async () => one('Expired').props.onSignedIn(second));
+    expect(alert).toHaveBeenCalledWith('Switch accounts?', expect.anything(), expect.anything());
+    expect(rows(old).size).toBe(0);
+    expect(storeAccount).toHaveBeenCalledWith(second);
+    expect(one('Home').props.services).not.toBe(runtime);
+  });
+
+  test('a failed clear is tried again after an alert', async () => {
+    const { old } = await expiredWithWork();
+    const clear = jest.spyOn(old, 'clear').mockRejectedValueOnce(new Error('disk'));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+      const button = buttons?.find((b) => b.text === 'Discard and switch' || b.text === 'Retry');
+      button?.onPress?.();
+    });
+    await act(async () => one('Expired').props.onSignedIn(second));
+    expect(alert.mock.calls.map(([title]) => title)).toEqual(['Switch accounts?', "Could not remove this account's data."]);
+    expect(clear).toHaveBeenCalledTimes(2);
+    expect(rows(old).size).toBe(0);
+  });
 });

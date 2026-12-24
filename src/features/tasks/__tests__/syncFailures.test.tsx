@@ -210,3 +210,17 @@ test('C7: a dismissed storage error still says why sending waits', async () => {
   expect(get('Status')).toMatchObject({ lines: [text] });
   controller.dispose();
 });
+
+test('C7: kept titles are not changes waiting (they never sync)', async () => {
+  const { controller, get, account, rerender } = await setup();
+  await act(async () => {
+    await controller.refresh();
+    controller.watchInput(() => ({ m: 'Typed' }));
+    controller.setReadOnly(true, { preservePending: true });
+    controller.stageInput();
+  });
+  expect(controller.getSnapshot()).toMatchObject({ pending: 1, kept: [expect.objectContaining({ title: 'Typed' })] });
+  account.offline = true;
+  await rerender();
+  expect(get('Status')).toMatchObject({ lines: ['Offline'] });
+});

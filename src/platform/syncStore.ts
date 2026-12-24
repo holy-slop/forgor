@@ -19,8 +19,10 @@ function upperBound(prefix: string): string {
 }
 
 /**
- * Every write and transaction of the app goes through this queue: one shared connection cannot
- * interleave statements of two transactions. A failed task does not block the next one.
+ * Every read, write and transaction of the app goes through this queue: one shared connection
+ * cannot interleave statements of two transactions, and a read sees every write queued before it
+ * (e.g. the next runtime of an account reads after the last batch of the one before). A failed
+ * task does not block the next one.
  */
 let writeQueue: Promise<unknown> = Promise.resolve();
 function serialized<T>(task: () => Promise<T>): Promise<T> {
@@ -64,16 +66,20 @@ export class SqliteSyncStore implements SyncStore {
 
   async get<T>(key: string): Promise<T | undefined> {
     const db = await this.getDatabase();
-    const row = await db.getFirstAsync<{ value: string }>('SELECT value FROM records WHERE key = ?', [this.prefix + key]);
+    const row = await serialized(() =>
+      db.getFirstAsync<{ value: string }>('SELECT value FROM records WHERE key = ?', [this.prefix + key])
+    );
     return row ? decodeRecord<T>(key, row.value) : undefined;
   }
 
   async scan<T>(prefix: string, options?: ScanOptions): Promise<{ key: string; value: T }[]> {
     const db = await this.getDatabase();
     const full = this.prefix + prefix;
-    const rows = await db.getAllAsync<{ key: string; value: string }>(
-      'SELECT key, value FROM records WHERE key >= ? AND key < ? ORDER BY key',
-      [full, upperBound(full)]
+    const rows = await serialized(() =>
+      db.getAllAsync<{ key: string; value: string }>(
+        'SELECT key, value FROM records WHERE key >= ? AND key < ? ORDER BY key',
+        [full, upperBound(full)]
+      )
     );
     const result: { key: string; value: T }[] = [];
     for (const row of rows) {

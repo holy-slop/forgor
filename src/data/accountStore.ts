@@ -33,8 +33,9 @@ import { TransferRunner, type MoveResult, type TransferList } from './transfers'
  *   edit of it made through the target (`dispatch`) is refused by its source.
  * - Account-level failures from any request: `AuthError` sets `signedOut` (the app password is no
  *   longer valid: sign in again), `OfflineError` sets `offline` until a later listing succeeds in a
- *   refresh without network failures. Offline is a state, not an error: it sets no `error`,
- *   `dueItemsError` or `listErrors` text (screens show the offline status line, `waitingCount`).
+ *   refresh without network failures. Offline is a state, not an error: it sets no `error` or
+ *   `dueItemsError` text, and while the account is offline a list's failure to reach the server is
+ *   no `listErrors` text either (screens show the offline status line, `waitingCount`).
  * - Cold start (with `records`): `hydrate()` restores the conflicts, the lists (their last
  *   discovery), queued moves, every list's tasks and the due items before any request, so the
  *   account shows offline as it was (accountCache.ts). `refresh` hydrates first.
@@ -73,8 +74,10 @@ export interface AccountSnapshot {
   signedOut: boolean;
   /** The last refresh (or a later request) could not reach the server. */
   offline: boolean;
-  /** Unsent work of the account's lists (`pendingCount`): the offline status line counts it. */
+  /** Unsent work that will sync (`pendingCount` without kept titles): the offline status line counts it. */
   waitingCount: number;
+  /** The device store's trouble with the lists themselves (their changes wait): the status line's, never dismissed. */
+  storageError?: string;
   /** Why the list of lists could not be loaded (display text; never for being offline). */
   error?: string;
   /** Why the Deck due items could not be loaded (display text). */
@@ -172,10 +175,12 @@ export class AccountStore {
 
   async homeWrite(write: () => Promise<void>) {
     this.homePending++;
+    this.set({}); // waitingCount
     try {
       await runInSession(this.options.session, write);
     } finally {
       this.homePending--;
+      this.set({});
     }
   }
 
@@ -204,6 +209,8 @@ export class AccountStore {
   /** `options.records`, closed by `dispose`: nothing is stored after it. */
   private readonly records: ClosableSyncStore | undefined;
   private readonly cache: AccountCache;
+  /** `dispose` was called: no controller is made or kept any more. */
+  private disposed = false;
 
   constructor(private readonly options: AccountStoreOptions) {
     this.records = options.records && new ClosableSyncStore(options.records);
@@ -252,6 +259,7 @@ export class AccountStore {
       collections: this.collections,
       hydrateQueue: () => this.hydrateQueue(),
       list: (url) => this.entry(url),
+      disposed: () => this.disposed,
       lists: () => [...this.entries],
       restored: (dueItems, lists) => {
         this.applyAccess(); // restored lists that are gone or read-only send nothing
@@ -271,7 +279,8 @@ export class AccountStore {
   getSnapshot = (): AccountSnapshot => this.snapshot;
 
   private set(patch: Partial<AccountSnapshot>) {
-    this.snapshot = { ...this.snapshot, ...patch, ...this.merged() };
+    const next = { ...this.snapshot, ...patch };
+    this.snapshot = { ...next, ...this.merged(next.offline) };
     for (const l of this.listeners) l();
   }
 
@@ -293,6 +302,7 @@ export class AccountStore {
    * afterwards). Nothing is stored from here on, so a store cleared at sign-out stays empty.
    */
   dispose() {
+    this.disposed = true;
     this.records?.close();
     for (const e of [...this.entries.values(), ...this.moving.values()]) {
       e.unsubscribe();
@@ -352,6 +362,11 @@ export class AccountStore {
       });
       created.live = this.isLive(listUrl);
       created.hydrated = created.controller.hydrate();
+      if (this.disposed) {
+        // Asked for after dispose (e.g. by a screen still unmounting): it never stores or sends.
+        created.controller.dispose();
+        return created;
+      }
       this.cache.created(created.controller, created.hydrated);
       created.unsubscribe = created.controller.subscribe(() => {
         this.review(listUrl, created);
@@ -704,6 +719,7 @@ export class AccountStore {
     // Cold start first (conflicts, lists, records); then, spec run order: the lists' own changes
     // (create, fields, delete) go before discovery.
     await this.hydrate();
+    if (this.disposed) return;
     // Queued moves lock their subtrees before the lists show them.
     await this.hydrateQueue();
     await this.collections.flush();
@@ -824,17 +840,19 @@ export class AccountStore {
   // -- merged snapshot -------------------------------------------------------------------------
 
   /** The derived parts of the snapshot; keeps `tasks` identical while no list's tasks changed. */
-  private merged(): Pick<AccountSnapshot, 'tasks' | 'listErrors' | 'pending' | 'keptLists' | 'waitingCount'> {
+  private merged(offline: boolean): Pick<AccountSnapshot, 'tasks' | 'listErrors' | 'pending' | 'keptLists' | 'waitingCount' | 'storageError'> {
     const keptLists: { url: string; name: string; count: number }[] = [];
     const chunks = new Map<string, ListTask[]>();
     const arrivals = new Map<string, ListTask[]>();
     const listErrors: Record<string, string> = {};
     let pending = this.collections?.getSnapshot().pending ?? 0;
+    let kept = 0;
     for (const url of this.orderedUrls()) {
       const e = this.entries.get(url)!;
       const snap = e.controller.getSnapshot();
       if (e.order?.tasks !== snap.ui.tasks || e.order.locks !== snap.movingTo) e.order = listView(url, snap.ui.tasks, snap.movingTo);
       pending += snap.pending;
+      kept += snap.kept.length;
       // Also from a list that is not shown (e.g. waiting to be deleted): its moves still arrive.
       for (const [to, rows] of e.order.leaving) arrivals.set(to, [...(arrivals.get(to) ?? []), ...rows]);
       const info = this.listInfo(url);
@@ -844,8 +862,8 @@ export class AccountStore {
         continue;
       }
       chunks.set(url, e.order.items);
-      // Display text (the controller never keeps raw messages). Offline is the status line's.
-      if (snap.error && snap.error !== OFFLINE_TEXT) listErrors[url] = snap.error;
+      // Display text (the controller never keeps raw messages). Offline, it is the status line's.
+      if (snap.error && !(offline && snap.error === OFFLINE_TEXT)) listErrors[url] = snap.error;
     }
     const prev = this.snapshot?.tasks;
     const flat = [...chunks].flatMap(([url, items]) => [...items, ...(arrivals.get(url) ?? [])]);
@@ -860,7 +878,8 @@ export class AccountStore {
       listErrors: errorsSame ? prevErrors : listErrors,
       pending,
       keptLists,
-      waitingCount: pending + this.homePending + (this.transfers?.pendingCount() ?? 0),
+      waitingCount: pending - kept + this.homePending + (this.transfers?.pendingCount() ?? 0),
+      storageError: this.collections?.getSnapshot().error,
     };
   }
 

@@ -1066,4 +1066,71 @@ describe('AccountStore: offline cold start (C7)', () => {
     expect(last('orphans')).toBeLessThan(first('request'));
     expect(order.filter((l) => l === 'conflicts')).toHaveLength(1); // once per store
   });
+  it("unreadable list records are a storage error on the account (sending list changes waits)", async () => {
+    const { store, records } = await restarted();
+    const scan = records.scan.bind(records);
+    jest.spyOn(records, 'scan').mockImplementation(async (prefix, options) => {
+      if (prefix === 'coll/') throw new Error('disk');
+      return scan(prefix, options);
+    });
+    await store.hydrate();
+    expect(store.getSnapshot().storageError).toBe("Saved list changes couldn't be read.");
+    await store.refresh();
+    expect(store.getSnapshot().storageError).toBe("Saved list changes couldn't be read."); // it stays: not an error to dismiss
+  });
+
+  it('a dispose during the cold start stops it: no list controller is made afterwards', async () => {
+    const { store, records } = await restarted();
+    const held = gate();
+    const scan = records.scan.bind(records);
+    jest.spyOn(records, 'scan').mockImplementation(async (prefix, options) => {
+      if (prefix === 'conflict/') await held.promise;
+      return scan(prefix, options);
+    });
+    const hydrate = jest.spyOn(TaskListController.prototype, 'hydrate');
+    const dispose = jest.spyOn(TaskListController.prototype, 'dispose');
+    const done = store.hydrate();
+    await tick();
+    store.dispose();
+    held.open();
+    await done;
+    expect(hydrate).not.toHaveBeenCalled();
+    // A controller asked for after dispose is disposed at once (no retry timer outlives the store).
+    const late = store.controllerFor(A);
+    expect(dispose.mock.contexts).toContain(late);
+  });
+
+  it('kept titles are not changes waiting: they never sync', async () => {
+    const { store } = await restarted();
+    await store.refresh();
+    const controller = store.controllerFor(A);
+    controller.watchInput(() => ({ milk: 'Typed' }));
+    controller.setReadOnly(true, { preservePending: true });
+    controller.stageInput();
+    expect(store.keptCount()).toBe(1);
+    expect(store.pendingCount()).toBe(1);
+    expect(store.getSnapshot().waitingCount).toBe(0);
+  });
+
+  it('a Home write counts as waiting while it runs', async () => {
+    const { store } = await restarted();
+    const held = gate();
+    const write = store.homeWrite(() => held.promise);
+    expect(store.getSnapshot().waitingCount).toBe(1);
+    held.open();
+    await write;
+    expect(store.getSnapshot().waitingCount).toBe(0);
+  });
+
+  it("a list's offline failure is the status line only while the account is offline", async () => {
+    const { store, todos } = setup();
+    await store.refresh();
+    todos.failNext = (call) => (call === 'PUT milk.ics' ? OFFLINE() : false);
+    store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Oat milk' });
+    await store.flush();
+    expect(store.getSnapshot()).toMatchObject({ offline: true, listErrors: {} });
+    await store.refresh(); // the listing works again; the write still waits
+    expect(store.getSnapshot().offline).toBe(false);
+    expect(store.getSnapshot().listErrors[A]).toBe('Could not reach the server.');
+  });
 });

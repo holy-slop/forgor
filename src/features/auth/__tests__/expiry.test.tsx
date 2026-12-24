@@ -32,6 +32,8 @@ jest.mock('../../../data/accountRuntime', () => ({
     }
     resume = jest.fn(() => false);
     hydrate = jest.fn(async () => {});
+    discard = jest.fn(async () => this.dispose());
+    clearRecords = jest.fn(async () => {});
     pendingCount = () => 2;
     keptCount = () => mockKept;
     dispose = jest.fn();
@@ -70,13 +72,15 @@ test.each([false, true])('switching at expiry waits for discard approval (confir
     await attempt;
   });
   if (confirm) {
-    expect(previous.dispose).toHaveBeenCalledTimes(1);
+    expect(previous.discard).toHaveBeenCalledTimes(1); // its records go before the switch
+    expect(previous.dispose).toHaveBeenCalled();
     expect(storeAccount).toHaveBeenCalledWith(replacement);
     expect(runtime().account).toEqual(replacement);
     expect(prompt).toHaveBeenCalledTimes(1);
   } else {
     expect(runtime()).toBe(previous);
     expect(previous.dispose).not.toHaveBeenCalled();
+    expect(previous.discard).not.toHaveBeenCalled();
     expect(storeAccount).not.toHaveBeenCalled();
     expect(prompt).toHaveBeenCalledTimes(2);
     expect(prompt.mock.calls[1][1]).toBe('2');

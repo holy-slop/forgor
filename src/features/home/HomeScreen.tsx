@@ -68,7 +68,8 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
   const loadError = error || snapshot.error || snapshot.dueItemsError || Object.values(snapshot.listErrors)[0];
   // Moves made offline that can't be read rank last and never hide the empty states.
   const message = loadError || snapshot.movesError;
-  const status = statusLines({ offline: snapshot.offline, waiting: snapshot.waitingCount });
+  // The lists' storage trouble stays said (their changes wait for it); it is not dismissed.
+  const status = statusLines({ offline: snapshot.offline, waiting: snapshot.waitingCount, storage: snapshot.storageError });
   // Queued with Home's other writes; Home reloads once its writes are done (`useHome.editTag`).
   async function editTag(from: string, to: string | null) {
     setTagSettings(undefined);

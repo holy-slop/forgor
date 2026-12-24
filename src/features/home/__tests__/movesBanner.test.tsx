@@ -23,7 +23,7 @@ jest.mock('../../../ui/components/States', () => ({
 }));
 const mockSnapshot: {
   listErrors: Record<string, string>; keptLists: never[]; movesError?: string; dueItemsError?: string;
-  offline?: boolean; waitingCount?: number;
+  offline?: boolean; waitingCount?: number; storageError?: string;
 } = {
   listErrors: {},
   keptLists: [],
@@ -60,6 +60,18 @@ afterEach(() => {
   delete mockSnapshot.dueItemsError;
   delete mockSnapshot.offline;
   delete mockSnapshot.waitingCount;
+  delete mockSnapshot.storageError;
+});
+
+test("C7: the lists' storage trouble stays on the status line (no Dismiss), before offline", async () => {
+  mockSnapshot.offline = true;
+  mockSnapshot.waitingCount = 1;
+  mockSnapshot.storageError = "Saved list changes couldn't be read.";
+  const { root, banners } = await mount();
+  const status = root.container.queryAll((i) => (i.type as unknown) === 'Status').map((i) => i.props.lines);
+  expect(status).toEqual([["Saved list changes couldn't be read.", 'Offline · 1 change waiting']]);
+  expect(banners()).toEqual([]);
+  await act(async () => root.unmount());
 });
 
 test('C7: offline is the quiet status line with the changes waiting, not a banner', async () => {

@@ -28,7 +28,7 @@ export function ListBanners({
 }: {
   controller: TaskListController;
   snap: Snapshot;
-  /** The account is offline: a failure to reach the server is the status line, not a banner. */
+  /** The account is offline: a failure to reach the server is the status line, not a banner (as on Home). */
   offline: boolean;
   accent: string;
   batch?: MoveBatch;
@@ -37,8 +37,13 @@ export function ListBanners({
   dismissBatch: () => void;
 }) {
   const error = offline && snap.error === OFFLINE_TEXT ? undefined : snap.error;
-  // The storage trouble stays said once its banner is dismissed (sending waits for it).
-  const lines = statusLines({ offline, waiting: snap.pending, storage: snap.storage !== error ? snap.storage : undefined });
+  // The storage trouble stays said once its banner is dismissed (sending waits for it). Kept titles
+  // never sync: they are not changes waiting.
+  const lines = statusLines({
+    offline,
+    waiting: snap.pending - snap.kept.length,
+    storage: snap.storage !== error ? snap.storage : undefined,
+  });
   return (
     <>
       {lines.length ? <StatusLine lines={lines} /> : null}

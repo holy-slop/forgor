@@ -3,6 +3,7 @@ import { AccountStore } from './accountStore';
 import { createCalDav } from './caldav';
 import { createDeckClient, DeckDueItemsSource, type DeckBoardController } from './deck';
 import { AuthError } from './errors';
+import { errorCategory } from './errorText';
 import type { KeyValueStore, LocalMeta } from './local';
 import { sessionAction, WriteSession } from './session';
 import { ConflictCenter } from './sync/conflicts';
@@ -24,7 +25,7 @@ export function expiryMessage(pending: number, kept = 0) {
     : `${sync} ${kept} unsaved titles are kept on this device for copying; they won’t sync.`;
 }
 
-/** What a mounted account keeps on the device, and how it sees the network. */
+/** What a mounted account keeps on the device, how it sees the network, and where it logs. */
 export interface AccountStorage {
   local: KeyValueStore;
   meta: LocalMeta;
@@ -35,6 +36,8 @@ export interface AccountStorage {
   records?: SyncStore;
   /** The runtime owns it: disposed with the runtime. */
   connectivity?: Connectivity & { dispose?(): void };
+  /** Never receives task contents, credentials, URLs or raw error messages (also the account store's). */
+  log?: (message: string) => void;
 }
 
 /**
@@ -51,6 +54,7 @@ export class AccountRuntime {
   private readonly session: WriteSession;
   /** The account's records as this runtime writes them: closed by `dispose`. */
   private readonly records: ClosableSyncStore | undefined;
+  private disposed = false;
 
   constructor(
     private credentials: NextcloudAccount,
@@ -75,6 +79,7 @@ export class AccountRuntime {
       records,
       conflicts: records && new ConflictCenter(records),
       connectivity: storage.connectivity,
+      log: storage.log,
     });
   }
 
@@ -118,19 +123,33 @@ export class AccountRuntime {
     return true;
   }
 
-  /** Sign-out with Discard: stops everything, runs `cleanup`, then clears the account's records. */
+  /**
+   * Discard (sign-out or switching accounts): stops everything, runs `cleanup`, then clears the
+   * account's records. Rejects when they couldn't be cleared: `clearRecords` tries again.
+   */
   async discard(cleanup: () => Promise<void>) {
     this.session.stop();
     try {
       await cleanup();
     } finally {
       this.dispose();
-      // Nothing writes any more (`dispose`): the cleared store stays empty.
-      await this.storage.records?.clear().catch(() => undefined);
+    }
+    await this.clearRecords();
+  }
+
+  /** Clears the account's records (after `dispose`: nothing writes them back). Rejects on a store failure. */
+  async clearRecords(): Promise<void> {
+    try {
+      await this.storage.records?.clear();
+    } catch (err) {
+      this.storage.log?.(`clearing the account's records failed: ${errorCategory(err)}`);
+      throw err;
     }
   }
 
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     this.session.stop();
     this.records?.close();
     this.store.dispose();

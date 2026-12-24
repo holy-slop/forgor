@@ -82,6 +82,20 @@ describe('SqliteSyncStore', () => {
     expect(await b.get('k')).toBe(2);
   });
 
+  it('reads wait for the writes queued before them, also from another store of the namespace (C7)', async () => {
+    const db = new FakeDatabase();
+    db.delay = 5;
+    const old = new SqliteSyncStore('a', async () => db as never);
+    const fresh = new SqliteSyncStore('a', async () => db as never); // the next runtime of the account
+    const write = old.batch([{ key: 'task/x', value: 1 }]);
+    const [one, all] = await Promise.all([fresh.get('task/x'), fresh.scan('task/'), write]);
+    expect(one).toBe(1);
+    expect(all).toEqual([{ key: 'task/x', value: 1 }]);
+    const cleared = old.clear();
+    expect(await fresh.get('task/x')).toBeUndefined();
+    await cleared;
+  });
+
   it('does not let a failing batch block the next one', async () => {
     const db = new FakeDatabase();
     const store = new SqliteSyncStore('a', async () => db as never);

@@ -24,6 +24,8 @@ export interface ColdStartHost {
   hydrateQueue(): Promise<void>;
   /** The list's controller and its hydration (created on first use). */
   list(url: string): { controller: TaskListController; hydrated: Promise<void> };
+  /** The account store was disposed: the cold start stops. */
+  disposed(): boolean;
   /** Every list controller so far, by URL. */
   lists(): [string, { controller: TaskListController; hydrated: Promise<void> }][];
   /** The cache is shown: due items (unless fresher ones came meanwhile) and whether lists were cached. */
@@ -62,19 +64,24 @@ export class AccountCache {
     } catch (err) {
       host.log(`loading conflicts failed: ${errorCategory(err)}`); // holds stay: nothing is sent unasked
     }
+    if (host.disposed()) return;
     await host.collections.hydrate();
+    if (host.disposed()) return;
     await host.hydrateQueue();
     const loaded = records ? await readLoaded(records).catch(() => new Set<string>()) : new Set<string>();
+    if (host.disposed()) return;
     for (const url of loaded) this.marks.add(url);
     if (records) for (const url of host.collections.urls()) host.list(url);
     this.restored = true;
     const lists = host.lists();
     await Promise.all(lists.map(([, l]) => l.hydrated));
+    if (host.disposed()) return;
     for (const [url, { controller }] of lists) {
       if (loaded.has(url)) controller.markLoaded();
       this.release(controller);
     }
     const due = records && !this.dueFresh ? await readDueItems(records).catch(() => undefined) : undefined;
+    if (host.disposed()) return;
     host.restored(this.dueFresh ? undefined : due, host.collections.urls().length > 0);
   }
 

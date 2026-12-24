@@ -29,6 +29,37 @@ import { LoadingState } from './ui/components/States';
 
 type AccountStorage = ReturnType<typeof createAccountStorage> & { records: ReturnType<typeof openAccountRecords> };
 
+/** An alert with only Retry; resolves when it is tapped. */
+const askRetry = (title: string) =>
+  new Promise<void>(resolve => Alert.alert(title, undefined, [{ text: 'Retry', onPress: () => resolve() }]));
+
+/** Runs `action` until it succeeds: after each failure an alert offers Retry. */
+async function retrying(action: () => Promise<void>, title: string) {
+  for (;;) {
+    try {
+      return await action();
+    } catch {
+      await askRetry(title);
+    }
+  }
+}
+
+const CLEAR_FAILED = "Could not remove this account's data.";
+
+/**
+ * Discards an account's runtime (sign-out or switching): its unsent work and its records on the
+ * device go, so signing in to it again later sends nothing that was discarded.
+ */
+async function discardAccount(runtime: AccountRuntime, cleanup: () => Promise<void> = async () => {}) {
+  try {
+    await runtime.discard(cleanup);
+  } catch {
+    // Only clearing the records can fail here (the runtime has stopped): ask, then try that again.
+    await askRetry(CLEAR_FAILED);
+    await retrying(() => runtime.clearRecords(), CLEAR_FAILED);
+  }
+}
+
 type Session = { kind: 'nextcloud'; generation: number; account: NextcloudAccount; runtime: AccountRuntime; expired: boolean }
   | { kind: 'demo' };
 
@@ -77,6 +108,8 @@ export function Root() {
     }
     async function replace() {
       if (previous !== active.current) return false;
+      // The discarded account's records go before the new session starts (same account too).
+      if (previous) await discardAccount(previous);
       await storeAccount(account);
       startSession(account);
       return true;
@@ -89,17 +122,9 @@ export function Root() {
       const { account, runtime, expired } = session;
       async function discard() {
         if (runtime !== active.current) return false;
-        await runtime.discard(async () => {
+        await discardAccount(runtime, async () => {
           if (expired) return; // ExpiredSession already cleared Keychain before prompting.
-          for (;;) {
-            try {
-              await forgetAccount();
-              break;
-            } catch {
-              await new Promise<void>(resolve => Alert.alert('Could not remove the saved account.', undefined,
-                [{ text: 'Retry', onPress: () => resolve() }]));
-            }
-          }
+          await retrying(forgetAccount, 'Could not remove the saved account.');
           void revokeAppPassword(account, authHeader(account)).catch(() => {});
         });
         active.current = null;
