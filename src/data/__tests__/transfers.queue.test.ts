@@ -900,6 +900,70 @@ describe('Queued moves: refusals and failures that last', () => {
     expect(s.lists.deleted).toEqual([]);
   });
 
+  it('a subtree that landed whole is not asked about when only its placement is refused: the delete goes out', async () => {
+    const s = await sourceDeleted();
+    await s.store.refresh();
+    s.todos.failWhen = (call) => call === 'PUT trip.ics' && FORBIDDEN();
+    await s.store.runQueued();
+    expect(ids(s)).not.toContain(trip('containerDeleteChanged'));
+    expect(await queued(s.records)).toEqual([]);
+    expect(s.lists.deleted).toEqual([A]);
+    expect(await serverTree(s.todos, B)).toEqual(expect.arrayContaining(['Plan trip', '  Book hotel']));
+  });
+
+  it('Keep List on one move releases the other moves from that list: they are queued again', async () => {
+    const s = await queuedTrip();
+    s.network.set(false);
+    expect((await s.store.moveTask(A, 'milk', B)).placement).toBe('queued');
+    s.store.collections.remove(A);
+    await s.store.flush();
+    s.online();
+    await s.store.refresh();
+    s.todos.failWhen = (call) => (call === 'MOVE trip.ics' || call === 'MOVE milk.ics') && FORBIDDEN();
+    await s.store.runQueued();
+    const milk = conflictId(owner(A, 'milk', B), 'milk', 'containerDeleteChanged');
+    expect(ids(s).sort()).toEqual([milk, trip('containerDeleteChanged')].sort());
+
+    await s.conflicts.resolve(trip('containerDeleteChanged'), { kind: 'option', option: 'keep' });
+    expect(ids(s)).toEqual([]);
+    const [milkRecord, ...others] = (await queued(s.records)).map((r) => r.value as unknown as { rootUid: string; state: string; held?: unknown });
+    expect(others).toEqual([]);
+    expect([milkRecord.rootUid, milkRecord.state, milkRecord.held]).toEqual(['milk', 'queued', undefined]);
+    s.todos.failWhen = undefined;
+    await s.store.runQueued();
+    expect(await serverTree(s.todos, B)).toEqual(['Report', 'Mail', 'Milk']);
+    expect(s.lists.deleted).toEqual([]);
+    expect(await serverTree(s.todos, A)).toContain('Plan trip');
+  });
+
+  it('cancelled requests are not attempts', async () => {
+    const s = await queuedTrip();
+    s.online();
+    s.todos.failWhen = (call) => call === 'MOVE trip.ics' && Object.assign(new Error('aborted'), { name: 'AbortError' });
+    for (let attempt = 1; attempt <= 6; attempt++) await s.store.runQueued();
+    expect(ids(s)).toEqual([]);
+    expect((await queued(s.records)).map((r) => r.value)).toEqual([expect.not.objectContaining({ attempts: expect.anything() })]);
+  });
+
+  it('a list that stays unreadable while the task is missing counts too: after 5 runs, Try Again or Cancel Move', async () => {
+    const s = await queuedTrip();
+    s.online();
+    for (const uid of SUBTREE) {
+      const url = `${A}${uid}.ics`;
+      await s.todos.moveTodo({ url, etag: s.todos.objects.get(url)!.etag }, C);
+    }
+    s.todos.failWhen = (call) => call === 'REPORT' && s.todos.reports.at(-1) === C && BUSY();
+    await s.store.refresh();
+    for (let attempt = 1; attempt < 5; attempt++) {
+      await s.store.runQueued();
+      expect(s.store.getSnapshot().notice).toContain("couldn't be read");
+      s.store.clearNotice();
+    }
+    expect(ids(s)).toEqual([]);
+    await s.store.runQueued();
+    expect(ids(s)).toEqual([trip('readOnly')]);
+  });
+
   it('list deletes wait until the queued moves could be read; the trouble is shown', async () => {
     const records = new MemorySyncStore();
     const scan = records.scan.bind(records);

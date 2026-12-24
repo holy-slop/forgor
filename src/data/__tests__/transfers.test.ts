@@ -3,6 +3,8 @@ import { AccountStore } from '../accountStore';
 import { PreconditionFailedError, type TodoStore } from '../caldav';
 import { HttpError } from '../errors';
 import { MemoryTodoStore } from '../memoryStore';
+import { MemoryKeyValueStore } from '../local';
+import { TransferRunner, type TransferHost } from '../transfers';
 import { MemorySyncStore } from '../sync/store';
 import { A, B, gate, NOW, OFFLINE, RO, SEEDED, serverTree, setup, task, tick, titlesOf, TRIP_IN_B } from './helpers/account';
 
@@ -581,5 +583,19 @@ describe('Moves: transfer records', () => {
     expect(await local.get(legacyKey)).toBeNull();
     expect(await serverTree(todos, B)).toEqual(TRIP_IN_B);
     expect(await serverTree(todos, A)).toEqual(['Milk']);
+  });
+});
+
+describe('TransferRunner without a ConflictCenter', () => {
+  it('loads its queue: list deletes are not held', async () => {
+    const runner = new TransferRunner({
+      todos: new MemoryTodoStore(A),
+      local: new MemoryKeyValueStore(),
+      records: new MemorySyncStore(),
+      host: {} as TransferHost,
+    });
+    expect(runner.isSource(A)).toBe(true); // not read yet
+    await runner.hydrate();
+    expect(runner.isSource(A)).toBe(false);
   });
 });

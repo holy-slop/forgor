@@ -64,7 +64,9 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
   // and pull-to-refresh while it shows, ask again (`tagRetry`) before repeating it (R15).
   const [tagEdit, setTagEdit] = useState<{ from: string; to: string | null; message: string }>();
   const [tagRetry, setTagRetry] = useState(false);
-  const message = error || snapshot.error || snapshot.movesError || snapshot.dueItemsError || Object.values(snapshot.listErrors)[0];
+  const loadError = error || snapshot.error || snapshot.dueItemsError || Object.values(snapshot.listErrors)[0];
+  // Moves made offline that can't be read rank last and never hide the empty states.
+  const message = loadError || snapshot.movesError;
   // Queued with Home's other writes; Home reloads once its writes are done (`useHome.editTag`).
   async function editTag(from: string, to: string | null) {
     setTagSettings(undefined);
@@ -162,7 +164,7 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
                 {query.trim() ? <SearchResults remove={resultDelete.remove} key={query} query={query} services={services} details={setDetails} /> : <>
                 <Tiles counts={home.counts} navigate={navigate} />
                 <Section header={<Heading>My Lists</Heading>}>
-                  {loaded && !message && !rows.length && !home.smart.length ? (
+                  {loaded && !loadError && !rows.length && !home.smart.length ? (
                     <EmptyState title="No lists" symbol="list.bullet" message="Use the ••• menu to create your first list." />
                   ) : null}
                   <List.ForEach data={visible} keyExtractor={row => row.key} recycling={false}
@@ -203,7 +205,7 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
                   ))}
                 </Section>
                 <Section header={<Heading>My Decks</Heading>}>
-                  {loaded && !message && !boards.length ? (
+                  {loaded && !loadError && !boards.length ? (
                     <EmptyState title="No boards" symbol="rectangle.stack" message="Use the ••• menu to create a board." />
                   ) : null}
                   {boards.map(b => (

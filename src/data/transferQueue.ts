@@ -32,8 +32,9 @@ const retried = ({ held: _held, attempts: _attempts, ...record }: TransferRecord
 
 /** Runs in a row that stopped on a failure that may pass before the move is held (decision 10). */
 export const MAX_ATTEMPTS = 5;
-/** Offline or signed out the move just waits: those runs are not attempts. */
-const counts = (error: unknown) => !['offline', 'auth'].includes(errorCategory(error));
+/** Offline, signed out or cancelled the move just waits: those runs are not attempts. */
+const counts = (error: unknown) => !['offline', 'auth', 'cancelled'].includes(errorCategory(error));
+const UNKNOWN_PLACE = "Another list couldn't be read, so where the reminder is now isn't known.";
 const option = (id: string, label: string): ConflictOption => ({ id, label });
 
 /** What the queue needs from the runner that owns it. */
@@ -98,7 +99,10 @@ export class TransferQueue {
       this.enter(record);
     }
     const conflicts = this.options.conflicts;
-    if (!conflicts) return;
+    if (!conflicts) {
+      this.loaded = true;
+      return;
+    }
     for (const record of [...this.queue.values()]) {
       if (record.held && !conflicts.has(conflictId(ownerOf(record), record.rootUid, record.held.kind))) {
         await this.keep(unheld(record));
@@ -255,18 +259,26 @@ export class TransferQueue {
       list.loadedCtag = undefined;
     }
     const reason = this.host.noteError(error);
-    this.stopped = true;
     const tasks = record.tasks ?? record.uids.flatMap((u) => (before[u] ? [before[u]] : []));
-    const attempts = (record.attempts ?? 0) + (counts(error) ? 1 : 0);
-    const next: TransferRecord = { ...record, state: 'queued', seq: record.seq ?? ++this.seq, tasks, ...(attempts ? { attempts } : {}) };
     this.options.log(`move: ${moved.length} of ${record.uids.length} moved, queued (${errorCategory(error)})`);
+    await this.tryLater({ ...record, state: 'queued', seq: record.seq ?? ++this.seq, tasks }, reason, counts(error));
+    return { moved, remaining: [], placement: 'queued' };
+  }
+
+  /**
+   * The queued move waits for the next run, and so does the rest of the queue. `counted`: the run
+   * is an attempt, with `reason` as the move's notice; the last one holds the move instead.
+   */
+  private async tryLater(record: TransferRecord, reason: string, counted: boolean): Promise<void> {
+    this.stopped = true;
+    const attempts = (record.attempts ?? 0) + (counted ? 1 : 0);
+    const next: TransferRecord = { ...record, ...(attempts ? { attempts } : {}) };
     if (attempts >= MAX_ATTEMPTS) {
       await this.refused(next, `Could not move “${this.titleOf(record)}”. ${reason}`, { retry: true });
-      return { moved, remaining: [], placement: 'queued' };
+      return;
     }
     await this.keep(next);
-    if (counts(error)) this.host.setNotice(`“${this.titleOf(record)}” is not moved yet. ${reason} It will be tried again.`);
-    return { moved, remaining: [], placement: 'queued' };
+    if (counted) this.host.setNotice(`“${this.titleOf(record)}” is not moved yet. ${reason} It will be tried again.`);
   }
 
   /**
@@ -302,6 +314,7 @@ export class TransferQueue {
     if (elsewhere === undefined) {
       // Another list could not be read: the task may be there. The next run asks again.
       this.options.log('move: waiting, a list could not be read');
+      await this.tryLater(record, UNKNOWN_PLACE, true);
       return queuedResult();
     }
     if (!elsewhere && record.askedInList) {
@@ -417,6 +430,7 @@ export class TransferQueue {
         this.host.keepList(record.from);
         if (record.url) await this.unqueue(record, record);
         else await this.drop(record);
+        await this.released(record.from);
         return undefined;
       }
       if (held.kind === 'editedDeleted' && choice === 'restore') this.restore(record);
@@ -426,6 +440,19 @@ export class TransferQueue {
     });
     // An ordinary move from where the cloud put it (queued again when offline).
     if (next) await this.options.runner.moveTask(next.from, next.uid, next.to);
+  }
+
+  /**
+   * The list no longer waits to be deleted (Keep List): its other moves held on that question are
+   * queued again, or (one that kept failing) asked about with Try Again / Cancel Move.
+   */
+  private async released(url: string) {
+    for (const record of [...this.queue.values()]) {
+      if (record.from !== url || record.held?.kind !== 'containerDeleteChanged') continue;
+      await this.options.conflicts?.dropOwner(ownerOf(record));
+      if (record.held.retry) await this.holdOn(record, { kind: 'readOnly' });
+      else await this.keep(unheld(record));
+    }
   }
 
   /** Restore with My Edits: the subtree's tasks that are gone are created again at the end of the target. */

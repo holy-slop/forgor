@@ -490,7 +490,8 @@ export class TransferRunner {
       placement = 'none';
     }
     const message = reason ?? errorText(new ConflictError());
-    if (queued && placement !== 'done' && this.host.leaving(queued.from)) {
+    const leftBehind = remaining.length > 0 || placement === 'unverified';
+    if (queued && placement !== 'done' && leftBehind && this.host.leaving(queued.from)) {
       // Refused while its source waits to be deleted: held, so the delete can't take the rest along.
       this.log(`move: ${moved.length} of ${toMove.length} moved, refused while its list waits to be deleted`);
       return this.queue.refused(record(rootUrl ?? queued.url), message);
