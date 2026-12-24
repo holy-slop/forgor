@@ -85,7 +85,7 @@ describe('optimistic edits through one sequential worker', () => {
     expect(server.card(a)).toMatchObject({ title: 'one', description: 'two' });
     expect(ctl.card(a)).toMatchObject({ title: 'one', description: 'two', duedate: '2026-12-24' });
     const puts = server.calls.filter((c) => c.startsWith('PUT'));
-    expect(puts).toHaveLength(3);
+    expect(puts).toHaveLength(1); // consecutive edits of a card merge into one write
   });
 
   it('rolls back a failed write, sets a notice and refetches', async () => {
@@ -725,7 +725,7 @@ describe('card discussion', () => {
     expect(await sent).toBe(true);
     expect(comment).toMatchObject({ message: 'one', isOwn: true });
     expect(ctl.card(id)?.commentsCount).toBe(1);
-    await ctl.writeComment(id, { kind: 'edit', id: comment.id, message: 'two' });
+    await ctl.writeComment(id, { kind: 'edit', id: comment.id, message: 'two', base: 'one' });
     expect((await ctl.listComments(id))[0].message).toBe('two');
     await ctl.writeComment(id, { kind: 'delete', id: comment.id });
     expect(await ctl.listComments(id)).toEqual([]);

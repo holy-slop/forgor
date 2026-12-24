@@ -36,6 +36,7 @@ jest.mock('../../../data/accountRuntime', () => ({
     clearRecords = jest.fn(async () => {});
     pendingCount = () => 2;
     keptCount = () => mockKept;
+    presentBoards = () => () => {};
     dispose = jest.fn();
   },
 }));

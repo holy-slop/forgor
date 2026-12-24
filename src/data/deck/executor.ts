@@ -30,6 +30,7 @@ export interface ExecContext {
   resolveId(id: number): number;
   /** The last confirmed server state of the board. */
   confirmed(): BoardState;
+  /** Recorded for later (uncertain creates, spec decision 8); not used yet. */
   now(): Date;
   /** A creation answered: `tempId` is now `id`. */
   created?(tempId: number, id: number): void;
@@ -167,14 +168,24 @@ async function editCard(api: DeckApi, op: EditOp, ctx: ExecContext): Promise<Com
   let version: CardVersion | undefined = op.openedDescription !== undefined
     ? { ...op.base, openedDescription: op.openedDescription }
     : op.base;
+  // The worker's session covers the op's first request; each later one resumes on its own, so a
+  // sign-in in the middle never repeats a write that already landed.
+  let first = true;
+  const send = <T>(write: () => Promise<T>): Promise<T> => {
+    if (!first) return runInSession(api.session, write);
+    first = false;
+    return write();
+  };
   if (Object.keys(text).length) {
-    const result = await api.updateCard(ref, text, version);
+    const basedOn = version;
+    const result = await send(() => api.updateCard(ref, text, basedOn));
     ctx.cardSaved?.(op, result);
     saved = stripResult(result);
     version = saved;
   }
   if (done !== undefined) {
-    const result = await api.setDone(ref, done !== null, version);
+    const basedOn = version;
+    const result = await send(() => api.setDone(ref, done !== null, basedOn));
     ctx.cardSaved?.(op, result);
     saved = stripResult(result);
   }
@@ -182,13 +193,6 @@ async function editCard(api: DeckApi, op: EditOp, ctx: ExecContext): Promise<Com
     const { added, removed } = labelDelta(op);
     const add = added.map((id) => realId(ctx, id));
     const remove = removed.map((id) => realId(ctx, id));
-    // The worker's session covers the op's first request; each later one resumes on its own.
-    let first = saved === undefined;
-    const send = (write: () => Promise<void>) => {
-      if (!first) return runInSession(api.session, write);
-      first = false;
-      return write();
-    };
     for (const id of add) await send(() => api.assignLabel(ref, id));
     for (const id of remove) await send(() => api.removeLabel(ref, id));
     // Label changes bump the card's version: read it back so later edits are not flagged.

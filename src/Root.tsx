@@ -252,9 +252,14 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
     setBoards(current => board ? current.map(b => b.id === id ? board : b) : current.filter(b => b.id !== id));
   }, [controllers]);
 
+  // A signed-in account's board controllers share its records (they show from the board cache).
+  useEffect(() => services instanceof AccountRuntime
+    ? services.presentBoards({ onBoardCommit: updateHome, onWriteFailure: reportFailure })
+    : undefined, [services, updateHome, reportFailure]);
   // Stable, so a tag view keeps its board subscriptions across renders.
   const boardController = useCallback((board: DeckBoard) => {
     const id = board.id;
+    if (services instanceof AccountRuntime) return services.boardController(id, board);
     let controller = controllers.get(id);
     if (!controller) {
       controller = new DeckBoardController(deck, board, {
@@ -264,7 +269,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
       controllers.set(id, controller);
     }
     return controller;
-  }, [controllers, deck, updateHome, reportFailure]);
+  }, [services, controllers, deck, updateHome, reportFailure]);
 
   const sheetController = openCard ? controllers.get(openCard.boardId) : undefined;
 

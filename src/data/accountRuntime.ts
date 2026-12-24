@@ -1,7 +1,8 @@
 import { authHeader, type NextcloudAccount } from './account';
 import { AccountStore } from './accountStore';
 import { createCalDav } from './caldav';
-import { createDeckClient, DeckDueItemsSource, type DeckBoardController } from './deck';
+import { createDeckClient, DeckBoardController, DeckDueItemsSource, type DeckBoard } from './deck';
+import { boardsWithOps } from './deck/boardRecords';
 import { AuthError } from './errors';
 import { errorCategory } from './errorText';
 import type { KeyValueStore, LocalMeta } from './local';
@@ -40,10 +41,22 @@ export interface AccountStorage {
   log?: (message: string) => void;
 }
 
+/** Where an account's board controllers report: the signed-in screen (`presentBoards`). */
+export interface BoardEvents {
+  /** A write changed the board (`undefined`: it was archived or deleted). */
+  onBoardCommit?(id: number, board?: DeckBoard): void;
+  onWriteFailure?(message: string): void;
+}
+
+/** A board known only by its id until its cache or a read fills it in. */
+const unknownBoard = (id: number): DeckBoard => ({ id, title: '', color: '', archived: false, labels: [], canManage: true });
+
 /**
  * One mounted account. Only storage outlives sign-out; Discard (`discard`) clears the account's
  * records, a same-account sign-in (`resume`, or a new runtime over the same records) keeps them.
- * Call `hydrate()` once at start: the account shows from its records before any request.
+ * Call `hydrate()` once at start: the account shows from its records before any request. Board
+ * controllers come from `boardController` (they share the records and conflicts and hydrate from
+ * the board cache); boards with queued ops get theirs at start.
  */
 export class AccountRuntime {
   readonly controllers = new Map<number, DeckBoardController>();
@@ -54,6 +67,12 @@ export class AccountRuntime {
   private readonly session: WriteSession;
   /** The account's records as this runtime writes them: closed by `dispose`. */
   private readonly records: ClosableSyncStore | undefined;
+  private readonly conflicts: ConflictCenter | undefined;
+  /** Every board controller made here (also those the screen dropped): disposed with the runtime. */
+  private readonly boards = new Set<DeckBoardController>();
+  private boardEvents: BoardEvents = {};
+  /** Failures reported before the screen presents them. */
+  private readonly failures: string[] = [];
   private disposed = false;
 
   constructor(
@@ -70,6 +89,8 @@ export class AccountRuntime {
     this.deck = createDeckClient(account);
     const records = storage.records && new ClosableSyncStore(storage.records);
     this.records = records;
+    const conflicts = records && new ConflictCenter(records);
+    this.conflicts = conflicts;
     this.store = new AccountStore({
       session: this.session,
       local: storage.local,
@@ -77,15 +98,57 @@ export class AccountRuntime {
       lists,
       dueItems: new DeckDueItemsSource(this.deck),
       records,
-      conflicts: records && new ConflictCenter(records),
+      conflicts,
       connectivity: storage.connectivity,
       log: storage.log,
     });
   }
 
-  /** Restores the account from its records (`AccountStore.hydrate`). Never rejects. */
-  hydrate(): Promise<void> {
-    return this.store.hydrate();
+  /** Restores the account from its records (`AccountStore.hydrate`), then the boards with queued ops. Never rejects. */
+  async hydrate(): Promise<void> {
+    await this.store.hydrate();
+    const records = this.records;
+    if (!records || this.disposed) return;
+    let ids: number[];
+    try {
+      ids = await boardsWithOps(records);
+    } catch (err) {
+      this.storage.log?.(`loading queued board changes failed: ${errorCategory(err)}`);
+      return;
+    }
+    if (this.disposed) return;
+    await Promise.all(ids.map((id) => this.boardController(id).hydrate()));
+  }
+
+  /**
+   * The board's controller, made on first use. With records it hydrates at once, so it shows from
+   * the board cache (`board` is only what it shows until then; its id is enough).
+   */
+  boardController(id: number, board: DeckBoard = unknownBoard(id)): DeckBoardController {
+    let controller = this.controllers.get(id);
+    if (controller) return controller;
+    controller = new DeckBoardController(this.deck, board, {
+      records: this.records,
+      conflicts: this.conflicts,
+      onBoardCommit: (saved) => this.boardEvents.onBoardCommit?.(id, saved),
+      onWriteFailure: (message) => {
+        if (this.boardEvents.onWriteFailure) this.boardEvents.onWriteFailure(message);
+        else this.failures.push(message);
+      },
+    });
+    this.controllers.set(id, controller);
+    this.boards.add(controller);
+    void controller.hydrate();
+    return controller;
+  }
+
+  /** The signed-in screen presents board commits and failures (those reported before, too). Returns the undo. */
+  presentBoards(events: BoardEvents): () => void {
+    this.boardEvents = events;
+    for (const message of this.failures.splice(0)) events.onWriteFailure?.(message);
+    return () => {
+      if (this.boardEvents === events) this.boardEvents = {};
+    };
   }
 
   pendingCount() {
@@ -153,6 +216,7 @@ export class AccountRuntime {
     this.session.stop();
     this.records?.close();
     this.store.dispose();
+    for (const board of this.boards) board.dispose();
     this.controllers.clear();
     this.storage.connectivity?.dispose?.();
   }

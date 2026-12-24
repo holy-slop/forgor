@@ -97,6 +97,44 @@ describe('cards', () => {
     expect(card(a).labels.map((l) => l.id)).toEqual([second.id]);
   });
 
+  it('editCard labels are relative to the labels shown when the op carries them', async () => {
+    const { run, a, card, labels, server } = await setup();
+    const [first, second] = labels;
+    await run({ kind: 'editCard', cardId: a, base: card(a), fields: { labels: [first.id] } });
+    // Base: an older confirmed card without labels; shown: the first label.
+    const base = { ...card(a), labels: [] };
+    await run({ kind: 'editCard', cardId: a, base, fields: { labels: [second.id] }, shownLabels: [first.id] });
+    expect(server.card(a)!.labelIds).toEqual([second.id]);
+  });
+
+  it('editCard: each request after the first resumes in the session on its own', async () => {
+    const { a, card, labels, ctx, api } = await setup();
+    let inSession = false;
+    const session = {
+      run: jest.fn(async <T>(op: () => Promise<T>) => {
+        inSession = true;
+        try {
+          return await op();
+        } finally {
+          inSession = false;
+        }
+      }),
+    };
+    const sessioned = Object.assign(Object.create(api) as typeof api, { session });
+    const seen: string[] = [];
+    for (const name of ['updateCard', 'setDone', 'assignLabel'] as const) {
+      const original = api[name].bind(api) as (...args: unknown[]) => Promise<unknown>;
+      jest.spyOn(sessioned, name).mockImplementation((...args: unknown[]) => {
+        seen.push(`${name}${inSession ? ' (session)' : ''}`);
+        return original(...args) as never;
+      });
+    }
+    await runOp(sessioned, withOpId({
+      kind: 'editCard', cardId: a, base: card(a), fields: { title: 'x', done: NOW.toISOString(), labels: [labels[0].id] },
+    }, 'op'), ctx);
+    expect(seen).toEqual(['updateCard', 'setDone (session)', 'assignLabel (session)']);
+  });
+
   it('moveCard reorders into the target stack and takes the server stacks', async () => {
     const { run, a, b, doing, B, card, server, state } = await setup();
     const calls = await run({ kind: 'moveCard', cardId: a, base: card(a), stackId: doing, index: 'end', at: NOW.toISOString() });

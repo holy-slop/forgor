@@ -2,6 +2,8 @@ import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { DeckBoardController } from '../../../data/deck';
+import { opKey } from '../../../data/deck/boardRecords';
+import { MemorySyncStore } from '../../../data/sync/store';
 import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import type { EditableTitleProps } from '../../tasks/EditableTitle';
@@ -419,4 +421,19 @@ test.each(['list', 'columns'] as const)('dragging the %s view list dismisses the
   const lists = root.container.queryAll(i => i.type === 'List');
   expect(lists.length).toBeGreaterThan(0);
   for (const list of lists) expect(list.props.modifiers).toContainEqual({ scrollDismissesKeyboard: 'interactively' });
+});
+
+it('shows the device store’s trouble with the board’s saved changes as a status line', async () => {
+  const api = createDemoDeckStore();
+  const board = (await api.listBoards())[0];
+  const records = new MemorySyncStore();
+  (records as unknown as { rows: Map<string, string> }).rows.set(opKey(board.id, 1), '{nope');
+  const controller = new DeckBoardController(api, board, { records });
+  await controller.hydrate();
+  const root = createRoot();
+  mounted.add(root);
+  await act(async () => root.render(<DeckBoardScreen controller={controller} meta={new LocalMeta(new MemoryKeyValueStore())}
+    onOpen={jest.fn()} active />));
+  const texts = root.container.queryAll(i => i.type === 'Text').map(i => i.props.children);
+  expect(texts).toContain("Saved changes for this board couldn't be read.");
 });

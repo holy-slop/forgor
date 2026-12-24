@@ -15,7 +15,7 @@ import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { BottomSearchField } from '../../ui/components/BottomSearchField';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { useDeckNotices } from './useDeckNotices';
-import { EmptyState, ErrorBanner, LoadingState } from '../../ui/components/States';
+import { EmptyState, ErrorBanner, LoadingState, StatusLine } from '../../ui/components/States';
 import { rowChrome, secondaryText } from '../../ui/theme';
 import { displayColor, filterCards, hasDoneColumn, pageDots, refreshBoard, runLeading } from './board';
 import { BoardSettings } from './BoardSettings';
@@ -180,6 +180,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
     <Toolbar modifiers={[navigationTitle(view === 'columns' || titleInBar ? board.title : ''), toolbarTitleDisplayMode('inline')]}>
       <ZStack alignment="bottomTrailing" modifiers={[disabled(!!snapshot.removed)]}>
         <VStack spacing={0} modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
+          {snapshot.storage ? <StatusLine lines={[snapshot.storage]} /> : null}
           {error && loadedOnce ? (
             <ErrorBanner message={error} onRetry={refresh} onDismiss={() => controller.clearError()} />
           ) : null}

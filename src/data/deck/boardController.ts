@@ -1,9 +1,17 @@
 import { runInSession } from '../session';
 import { HttpError } from '../errors';
+import { errorCategory, errorText } from '../errorText';
+import type { ConflictCenter } from '../sync/conflicts';
+import type { SyncStore } from '../sync/store';
+import type { Timers } from '../sync/writeBehind';
+import { BoardRecords } from './boardRecords';
+import { CommentDrafts } from './commentDrafts';
 import { normalizeColor } from './dates';
 import { cardRef, runOp, SkipOp, type ExecContext } from './executor';
 import { nextOrder } from './order';
-import { labelDelta, resolveOp, withOpId, type DeckOp, type NewDeckOp } from './ops';
+import {
+  coalesceEdits, isVersioned, labelDelta, resolveOp, withOpId, type DeckOp, type NewDeckOp,
+} from './ops';
 import { applyLabelDelta, applyOp, findCard, sortStacks, type BoardState } from './transforms';
 import type { DeckApi, DeckBoard, DeckCard, DeckStack } from './types';
 
@@ -14,9 +22,17 @@ import type { DeckApi, DeckBoard, DeckCard, DeckStack } from './types';
  * State = the last confirmed server state + the queue of pending writes, each a plain `DeckOp`
  * (ops.ts). Each op's optimistic effect (`applyOp`, transforms.ts) is replayed on top of the
  * confirmed state, so the snapshot shows every queued edit at once. Writes run in FIFO order
- * (executor.ts sends each). A write that succeeds folds the server's answer into the confirmed state; a write that fails is dropped
- * (which rolls back exactly its effect), sets a notice, and the board is refetched once the queue
- * is empty. A refresh replaces the confirmed state; pending writes stay visible on top of it.
+ * (executor.ts sends each). An edit of a card whose last queued op is an edit not yet running merges
+ * into it (`coalesceEdits`). A write that succeeds folds the server's answer into the confirmed
+ * state. A write that can't reach the server stays queued (no notice): the worker stops and reads
+ * the board before its next send (`flush`, a refresh or a new edit starts it again). A write that
+ * fails otherwise is dropped (which rolls back exactly its effect), sets a notice, and the board is
+ * refetched once the queue is empty. A refresh replaces the confirmed state; pending writes stay
+ * visible on top of it. Comments never wait: one that can't be sent now is dropped with a notice.
+ *
+ * Persistence (with `records`, boardRecords.ts): the queue, the temporary id map and the confirmed
+ * state are stored, and `hydrate()` restores them, so the board shows offline and its queue survives
+ * a restart. An op is stored before it may be sent, and deleted with its commit.
  *
  * New cards, stacks and labels get a negative temporary id until the server answers; every
  * method accepts the temporary id, also afterwards (`resolveId`). Writes that refer to an item
@@ -51,6 +67,8 @@ export interface DeckBoardSnapshot {
   recoveredTitle?: string;
   /** Loading failed, or the board is gone. */
   error?: string;
+  /** The device store's trouble while it lasts (records unreadable, or saving them fails): nothing is sent meanwhile. */
+  storage?: string;
 }
 
 export interface DeckBoardControllerOptions {
@@ -60,6 +78,12 @@ export interface DeckBoardControllerOptions {
   now?: () => Date;
   /** Called with a message for logs; never receives card contents or credentials. */
   log?: (message: string) => void;
+  /** Persists the queue, the id map and the confirmed board (see `hydrate`). Absent: memory only. */
+  records?: SyncStore;
+  /** Where the board's conflicts go (D3). */
+  conflicts?: ConflictCenter;
+  /** The records' retry timers (tests). */
+  timers?: Timers;
 }
 
 export type CardEdit = Partial<Pick<DeckCard, 'title' | 'description' | 'duedate'>>;
@@ -67,25 +91,22 @@ export type CardEdit = Partial<Pick<DeckCard, 'title' | 'description' | 'duedate
 export type CommentChange =
   | { kind: 'add'; message: string }
   /** `base`: the message the edit started from. */
-  | { kind: 'edit'; id: number; message: string; base?: string }
+  | { kind: 'edit'; id: number; message: string; base: string }
   | { kind: 'delete'; id: number };
 
 interface OpMeta {
-  /** For the failure notice, e.g. `save "Title"`. */
+  /** For the failure notice, e.g. `save "Title"` (stored with the op). */
   what: string;
-  /** The card write landed (before its notice). */
-  onSaved?: () => void;
-  /** The op ran without an error. */
+  /** The op ran without an error (a comment's sender waits for it; in memory only). */
   onSuccess?: () => void;
-  onFailure?: () => void;
 }
 
-/** An edit sent with its base as the version; earlier local writes advance that base. */
-type VersionedEdit = Extract<DeckOp, { kind: 'editCard' }>;
+type EditOp = Extract<DeckOp, { kind: 'editCard' }>;
 
-function isVersioned(op: DeckOp): op is VersionedEdit {
-  return op.kind === 'editCard' && op.fields.labels === undefined;
-}
+const isComment = (op: DeckOp) => op.kind === 'addComment' || op.kind === 'editComment' || op.kind === 'deleteComment';
+
+/** A random op id part: op ids stay unique across restarts. */
+const randomId = () => Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
 
 /** The card whose confirmed version this op's answer replaces. */
 function writtenCard(op: DeckOp): number | undefined {
@@ -113,45 +134,30 @@ function errorMessage(err: unknown): string {
 // -- controller --------------------------------------------------------------------------------
 
 export class DeckBoardController {
-  // Keep the revision even for empty drafts and across composer remounts.
-  private readonly commentDrafts = new Map<number, { text: string; sending: boolean; revision: number }>();
-
-  private readonly draftListeners = new Set<(id: number) => void>();
+  private readonly comments = new CommentDrafts((id) => this.resolveId(id));
 
   onCommentDraft(cardId: number, changed: () => void) {
-    const listener = (id: number) => {
-      if (this.resolveId(cardId) === id) changed();
-    };
-    this.draftListeners.add(listener);
-    return () => { this.draftListeners.delete(listener); };
+    return this.comments.onChange(cardId, changed);
   }
 
-  private readonly commentClears = new Set<(id: number, submitted: string) => void>();
-
   onCommentClear(cardId: number, clear: (submitted: string) => void) {
-    const listener = (id: number, submitted: string) => {
-      if (this.resolveId(cardId) === id) clear(submitted);
-    };
-    this.commentClears.add(listener);
-    return () => { this.commentClears.delete(listener); };
+    return this.comments.onClear(cardId, clear);
   }
 
   commentDraft(id: number) {
-    return this.commentDrafts.get(this.resolveId(id))?.text ?? '';
+    return this.comments.text(id);
   }
 
   sendingComment(id: number) {
-    return this.commentDrafts.get(this.resolveId(id))?.sending ?? false;
+    return this.comments.sending(id);
   }
 
   commentRevision(id: number) {
-    return this.commentDrafts.get(this.resolveId(id))?.revision ?? 0;
+    return this.comments.revision(id);
   }
 
   setCommentDraft(id: number, text: string) {
-    id = this.resolveId(id);
-    this.commentDrafts.set(id, { text, sending: this.sendingComment(id), revision: this.commentRevision(id) + 1 });
-    for (const listener of this.draftListeners) listener(id);
+    this.comments.set(id, text);
   }
 
   private confirmed: BoardState;
@@ -160,20 +166,32 @@ export class DeckBoardController {
   private readonly listeners = new Set<() => void>();
   /** Pending writes as plain data, oldest first; the head is in flight. */
   private readonly queue: DeckOp[] = [];
-  /** In-memory extras per op id: the notice wording and draft callbacks. */
+  /** In-memory extras per op id: the notice wording and a comment sender's callback. */
   private readonly meta = new Map<string, OpMeta>();
   /** Queued edits whose base was advanced over a change made elsewhere. */
-  private readonly conflicts = new Set<string>();
+  private readonly changedOps = new Set<string>();
   private opSeq = 0;
-  private readonly opPrefix = Math.random().toString(36).slice(2, 8);
+  private readonly opPrefix = randomId();
   private working: Promise<void> | null = null;
+  /** The op being sent (it can't take a merge). */
+  private running: string | undefined;
+  /** The worker stopped with ops left (offline, or the store failing): only a new start resumes it. */
+  private stopped = false;
+  /** The store recovered while the worker ran: start it again once it has finished. */
+  private resumeAfterWork = false;
+  /** The confirmed state may be out of date: read the board before the next send. */
+  private stale = false;
+  private disposed = false;
   private needsRefresh = false;
   /** Successful writes so far: a refresh that overlapped one is repeated. */
   private commits = 0;
   private generation = 0;
   private readonly idMap = new Map<number, number>();
-  private nextTemp = -1;
+  /** Below every temporary id handed out before, also before a restart (`hydrate` lowers it further). */
+  private nextTemp = -Date.now();
   private readonly now: () => Date;
+  private readonly records: BoardRecords | undefined;
+  private hydration: Promise<void> | null = null;
 
   constructor(
     private readonly api: DeckApi,
@@ -183,6 +201,20 @@ export class DeckBoardController {
     this.now = options.now ?? (() => new Date());
     this.confirmed = { board, stacks: [] };
     this.snapshot = { board, stacks: [], loading: false, loadedOnce: false, pending: 0 };
+    if (options.records) {
+      this.records = new BoardRecords(options.records, board.id, {
+        queue: () => this.queue,
+        what: (opId) => this.meta.get(opId)?.what ?? '',
+        confirmed: () => this.confirmed,
+        ids: () => this.idMap,
+        changed: () => this.publish(),
+        recovered: () => {
+          if (this.working) this.resumeAfterWork = true;
+          else if (this.queue.length) this.kick();
+        },
+        log: (message) => this.log(message),
+      }, options.timers);
+    }
   }
 
   get boardId(): number {
@@ -202,7 +234,11 @@ export class DeckBoardController {
     let view = this.confirmed;
     for (const op of this.queue) view = applyOp(view, resolveOp(op, (id) => this.resolveId(id)));
     if ('notice' in patch) patch.noticeId = patch.notice === undefined ? undefined : ++this.noticeSeq;
-    this.snapshot = { ...this.snapshot, ...patch, board: view.board, removed: view.removed, stacks: view.stacks, pending: this.queue.length };
+    this.snapshot = {
+      ...this.snapshot, ...patch, board: view.board, removed: view.removed, stacks: view.stacks,
+      // Unreadable records may hold unsent changes: counted, never sent.
+      pending: this.queue.length + (this.records?.unreadable ?? 0), storage: this.records?.storage,
+    };
     for (const l of this.listeners) l();
   }
 
@@ -246,9 +282,14 @@ export class DeckBoardController {
 
   // -- loading ---------------------------------------------------------------------------------
 
-  /** Fetches the board's stacks, cards and labels (pull to refresh). Pending writes stay on top. */
+  /**
+   * Fetches the board's stacks, cards and labels (pull to refresh). Pending writes stay on top, and
+   * a queue that waited (e.g. offline) is sent again.
+   */
   async refresh(): Promise<void> {
+    if (this.records) await this.hydrate();
     await this.readBoard();
+    if (this.queue.length) this.kick();
   }
 
   /** Only a completed, current listing can confirm a missing card. */
@@ -278,6 +319,8 @@ export class DeckBoardController {
       }
       const board = boards.find((b) => b.id === this.boardId);
       this.confirmed = { board: board ?? this.confirmed.board, stacks: sortStacks(stacks) };
+      this.stale = false;
+      this.records?.markBoard();
       this.publish({
         loading: false,
         loadedOnce: true,
@@ -288,29 +331,118 @@ export class DeckBoardController {
     }
   }
 
+  /** Sends the queue (also one that waited, e.g. offline) and resolves when the worker stops. */
   async flush(): Promise<void> {
+    if (this.queue.length) this.kick();
     while (this.working) await this.working;
+  }
+
+  // -- persistence -----------------------------------------------------------------------------
+
+  /**
+   * Restores the stored queue, id map and confirmed board once (later calls share the first run;
+   * reads and the worker wait for it). A board read before shows as loaded. Never rejects:
+   * unreadable records block sending and set `storage`.
+   */
+  hydrate(): Promise<void> {
+    if (!this.records) return Promise.resolve();
+    this.hydration ??= this.restore(this.records);
+    return this.hydration;
+  }
+
+  private async restore(records: BoardRecords): Promise<void> {
+    const { board, ops, ids, tempFloor } = await records.restore();
+    for (const [temp, id] of ids) if (!this.idMap.has(temp)) this.idMap.set(temp, id);
+    this.nextTemp = Math.min(this.nextTemp, tempFloor);
+    for (const { op, what } of ops) this.meta.set(op.opId, { what });
+    this.queue.unshift(...ops.map((stored) => stored.op));
+    if (ops.length) this.stale = true;
+    const cached = board && !this.snapshot.loadedOnce;
+    if (cached) this.confirmed = { board: board.board, stacks: sortStacks(board.stacks) };
+    records.resume();
+    this.log(`hydrate: ${ops.length} ops${cached ? ', cached board' : ''}`);
+    this.publish(cached ? { loadedOnce: true } : {});
+  }
+
+  /** Resolves when every change recorded so far is stored (waits through failed, retried writes). */
+  persisted(): Promise<void> {
+    return this.records?.persisted() ?? Promise.resolve();
+  }
+
+  /**
+   * The account is gone (signed out or closed): nothing more is sent or stored (a failed write's
+   * retry stops). The records are left as they are.
+   */
+  dispose(): void {
+    this.disposed = true;
+    this.records?.dispose();
   }
 
   // -- worker ----------------------------------------------------------------------------------
 
   private enqueue(body: NewDeckOp, meta: OpMeta) {
-    if (this.snapshot.removed) return;
+    if (this.snapshot.removed || this.disposed) return;
+    if (body.kind === 'editCard' && this.coalesce(body, meta)) return;
     const op = withOpId(body, `${this.opPrefix}-${++this.opSeq}`);
     this.queue.push(op);
     this.meta.set(op.opId, meta);
+    this.records?.markOp(op.opId);
     this.publish();
     this.kick();
   }
 
+  /** Merges an edit into the card's last queued op when that is an edit not yet running. */
+  private coalesce(body: Omit<EditOp, 'opId' | 'attempts'>, meta: OpMeta): boolean {
+    const id = this.resolveId(body.cardId);
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      const op = this.queue[i];
+      const card = 'cardId' in op ? op.cardId : op.kind === 'createCard' ? op.tempId : undefined;
+      if (card === undefined || this.resolveId(card) !== id) continue;
+      if (op.kind !== 'editCard' || op.opId === this.running) return false;
+      this.queue[i] = coalesceEdits(op, { ...body, opId: op.opId, attempts: op.attempts });
+      this.meta.set(op.opId, { ...this.meta.get(op.opId), what: meta.what });
+      this.records?.markOp(op.opId);
+      this.publish();
+      return true;
+    }
+    return false;
+  }
+
   private kick() {
-    if (this.working) return;
+    if (this.working || this.disposed) return;
+    this.stopped = false;
     // A follow-up refresh can synchronously publish and enqueue before its first await.
     // Install the worker promise before any of that code can run.
     this.working = Promise.resolve().then(() => this.work()).finally(() => {
       this.working = null;
-      if (this.queue.length > 0 || this.needsRefresh) this.kick();
+      const resume = this.resumeAfterWork;
+      this.resumeAfterWork = false;
+      if (resume || (!this.stopped && (this.queue.length > 0 || this.needsRefresh))) this.kick();
     });
+  }
+
+  /** The worker stops with ops left; comments behind them are dropped (their sender is told). */
+  private stop(reason: string) {
+    this.stopped = true;
+    const comments = this.queue.filter(isComment);
+    if (!comments.length) return;
+    for (const op of comments) {
+      this.queue.splice(this.queue.indexOf(op), 1);
+      this.meta.delete(op.opId);
+      this.records?.markOp(op.opId);
+    }
+    this.report(`Couldn't ${this.whatOf(comments.at(-1)!)}. ${reason}`);
+  }
+
+  private whatOf(op: DeckOp) {
+    return this.meta.get(op.opId)?.what ?? 'save a change';
+  }
+
+  /** A failure notice: the signed-in presenter's when there is one, else the board's. */
+  private report(notice: string) {
+    if (!this.options.onWriteFailure) return this.publish({ notice });
+    this.options.onWriteFailure(notice);
+    this.publish();
   }
 
   private readonly ctx: ExecContext = {
@@ -319,19 +451,47 @@ export class DeckBoardController {
     now: () => this.now(),
     created: (tempId, id) => this.created(tempId, id),
     cardSaved: (op, card) => {
-      this.meta.get(op.opId)?.onSaved?.();
-      if (this.conflicts.has(op.opId) || card.changedOnServer) this.changedElsewhere(card.title);
+      // A description draft's edit landed: the draft is done.
+      if (op.kind === 'editCard' && op.openedDescription !== undefined) this.drafts.delete(this.resolveId(op.cardId));
+      if (this.changedOps.has(op.opId) || card.changedOnServer) this.changedElsewhere(card.title);
     },
     refreshLater: () => { this.needsRefresh = true; },
   };
 
+  /** The op's draft stays, no longer pending, so it can be saved again. */
+  private draftFailed(op: DeckOp) {
+    if (op.kind !== 'editCard' || op.openedDescription === undefined) return;
+    const id = this.resolveId(op.cardId);
+    const draft = this.drafts.get(id);
+    if (draft) this.drafts.set(id, { ...draft, pending: false });
+  }
+
   private async work(): Promise<void> {
+    if (this.records) await this.hydrate();
     for (;;) {
+      if (this.disposed) return;
+      if (this.queue.length) {
+        if (this.records?.blocked) return this.stop(this.records.storage ?? '');
+        if (this.stale && !this.confirmed.removed) {
+          // Read before sending: a failed read sends nothing (the queue waits).
+          try {
+            await this.readBoard();
+          } catch (err) {
+            return this.stop(errorText(err));
+          }
+          this.stale = false;
+          continue;
+        }
+        // Sent only once stored (spec "Write ordering"); the store's recovery resumes it.
+        if (this.records && !(await this.records.stored())) return this.stop(this.records.storage ?? '');
+        if (this.disposed) return;
+      }
       const op = this.queue[0];
       if (op) {
         const meta = this.meta.get(op.opId);
         const before = this.confirmed;
         let notice: string | undefined;
+        this.running = op.opId;
         try {
           const commit = await runInSession(this.api.session, () => runOp(this.api, op, this.ctx));
           meta?.onSuccess?.();
@@ -339,6 +499,13 @@ export class DeckBoardController {
           this.commits++;
           this.advanceQueuedBases(op);
         } catch (err) {
+          this.running = undefined;
+          if (errorCategory(err) === 'offline' && !isComment(op)) {
+            // Not sent: it waits, and the board is read before the next try.
+            this.log(`write waits: ${errorCategory(err)}`);
+            this.stale = true;
+            return this.stop(errorText(err));
+          }
           if (isVersioned(op) && err instanceof HttpError && err.status === 404) {
             const id = this.resolveId(op.cardId);
             const refreshed = await this.readBoard().catch(() => false);
@@ -346,21 +513,26 @@ export class DeckBoardController {
               notice = 'The card was deleted on the server. Your change was not saved.';
             } else if (op.attempts === 0) {
               this.queue[0] = { ...op, attempts: op.attempts + 1 };
+              this.records?.markOp(op.opId);
               this.publish({ notice: 'Couldn’t reach the card. Retrying your changes.' });
               continue;
             } else {
-              notice = `Couldn't ${meta?.what} — the server said not found.`;
+              notice = `Couldn't ${this.whatOf(op)} — the server said not found.`;
             }
           } else if (!(err instanceof SkipOp)) {
-            notice = `Couldn't ${meta?.what}. ${errorMessage(err)}`;
+            notice = `Couldn't ${this.whatOf(op)}. ${errorMessage(err)}`;
             this.needsRefresh = true;
             this.log(`write failed: ${errorMessage(err)}`);
           }
-          meta?.onFailure?.();
+          this.draftFailed(op);
         }
+        this.running = undefined;
         this.queue.shift();
         this.meta.delete(op.opId);
-        this.conflicts.delete(op.opId);
+        this.changedOps.delete(op.opId);
+        // Deleted in the same batch as its commit.
+        this.records?.markOp(op.opId);
+        if (this.confirmed !== before) this.records?.markBoard();
         if (this.confirmed.removed) {
           this.generation++;
           this.needsRefresh = false;
@@ -387,11 +559,8 @@ export class DeckBoardController {
   /** A creation answered: later calls and drafts use the server id. */
   private created(tempId: number, id: number) {
     this.idMap.set(tempId, id);
-    const comment = this.commentDrafts.get(tempId);
-    if (comment) {
-      this.commentDrafts.delete(tempId);
-      this.commentDrafts.set(id, comment);
-    }
+    this.records?.markIds();
+    this.comments.move(tempId, id);
     const draft = this.drafts.get(tempId);
     if (draft) {
       this.drafts.delete(tempId);
@@ -410,11 +579,12 @@ export class DeckBoardController {
       if (!saved) continue;
       if (written !== undefined && this.resolveId(written) === id) {
         this.queue[i] = { ...pending, base: saved };
+        this.records?.markOp(pending.opId);
         continue;
       }
       let base = pending.base;
       if (op.kind === 'editCard' && op.fields.labels && this.resolveId(op.cardId) === id) {
-        const resolved = resolveOp(op, (x) => this.resolveId(x)) as VersionedEdit;
+        const resolved = resolveOp(op, (x) => this.resolveId(x)) as EditOp;
         base = applyLabelDelta(base, labelDelta(resolved), this.confirmed.board);
       } else if (op.kind === 'moveCard' && this.resolveId(op.stackId) === saved.stackId) {
         base = { ...base, stackId: saved.stackId, order: saved.order };
@@ -422,7 +592,7 @@ export class DeckBoardController {
         if (this.resolveId(op.cardId) === id && pending.base.stackId !== saved.stackId) {
           const stacks = this.confirmed.stacks;
           if (stacks.find(s => s.id === saved.stackId)?.isDoneColumn) {
-            if (saved.done === null) this.conflicts.add(pending.opId);
+            if (saved.done === null) this.changedOps.add(pending.opId);
             else base.done = saved.done;
           } else if (stacks.find(s => s.id === pending.base.stackId)?.isDoneColumn) {
             base.done = null;
@@ -433,8 +603,9 @@ export class DeckBoardController {
       }
       // Accept the local version bump, but remember unrelated changes even
       // if another readback arrives before this edit reaches the queue head.
-      if (differsFromReadback(base, saved)) this.conflicts.add(pending.opId);
+      if (differsFromReadback(base, saved)) this.changedOps.add(pending.opId);
       this.queue[i] = { ...pending, base: { ...base, lastModified: saved.lastModified, etag: saved.etag } };
+      this.records?.markOp(pending.opId);
     }
   }
 
@@ -499,15 +670,7 @@ export class DeckBoardController {
       // A comment readback or queued write can advance the version while
       // the open editor still displays an earlier description.
       ...(draft ? { openedDescription: draft.original } : {}),
-    }, {
-      what: `save "${fields.title ?? card.title}"`,
-      onSaved: () => {
-        if (draft) this.drafts.delete(this.resolveId(cardId));
-      },
-      onFailure: () => {
-        if (draft) this.drafts.set(this.resolveId(cardId), { ...draft, pending: false });
-      },
-    });
+    }, { what: `save "${fields.title ?? card.title}"` });
   }
 
   setDone(cardId: number, done: boolean): void {
@@ -616,22 +779,13 @@ export class DeckBoardController {
     if (change.kind !== 'add') return this.queueComment(cardId, change);
     if (this.sendingComment(cardId)) return false;
 
-    const submitted = { text: this.commentDraft(cardId), sending: true, revision: this.commentRevision(cardId) };
-    this.commentDrafts.set(this.resolveId(cardId), submitted);
+    const revision = this.comments.begin(cardId);
     let confirmed = false;
     try {
-      confirmed = await this.queueComment(cardId, change, submitted.revision);
+      confirmed = await this.queueComment(cardId, change, revision);
       return confirmed;
     } finally {
-      const id = this.resolveId(cardId);
-      const current = this.commentDrafts.get(id)!;
-      current.sending = false;
-      if (confirmed && current.revision === submitted.revision) {
-        const sent = current.text;
-        current.text = '';
-        for (const listener of this.draftListeners) listener(id);
-        for (const clear of this.commentClears) clear(id, sent);
-      }
+      this.comments.finish(cardId, revision, confirmed);
       this.publish();
     }
   }
@@ -642,7 +796,7 @@ export class DeckBoardController {
     const body: NewDeckOp = change.kind === 'add'
       ? { kind: 'addComment', cardId: id, message: change.message, draftRev }
       : change.kind === 'edit'
-        ? { kind: 'editComment', cardId: id, commentId: change.id, base: change.base ?? '', message: change.message }
+        ? { kind: 'editComment', cardId: id, commentId: change.id, base: change.base, message: change.message }
         : { kind: 'deleteComment', cardId: id, commentId: change.id };
     this.enqueue(body, { what: change.kind + ' a comment', onSuccess: () => { saved = true; } });
     await this.flush();
@@ -705,10 +859,10 @@ export class DeckBoardController {
     this.enqueueLabels(card, card.labels.map((l) => l.id).filter((x) => x !== id));
   }
 
-  /** The card's whole label set, relative to the card as shown (its base). */
+  /** The card's whole label set, relative to the labels shown; the base is the confirmed card, as for every edit. */
   private enqueueLabels(card: DeckCard, labels: number[]) {
     this.enqueue(
-      { kind: 'editCard', cardId: card.id, base: card, fields: { labels } },
+      { kind: 'editCard', cardId: card.id, base: this.editBase(card), fields: { labels }, shownLabels: card.labels.map((l) => l.id) },
       { what: `change the tags of "${card.title}"` },
     );
   }

@@ -5,6 +5,7 @@ import { authHeader } from '../account';
 import { AccountRuntime, expiryMessage } from '../accountRuntime';
 import { createDemoDeckStore } from '../demo';
 import { DeckBoardController } from '../deck';
+import { boardKey } from '../deck/boardRecords';
 import { LocalMeta, MemoryKeyValueStore } from '../local';
 import { conflictId } from '../sync/conflicts';
 import { ManualConnectivity } from '../sync/connectivity';
@@ -593,6 +594,48 @@ describe('the account records (C7)', () => {
     expect(records.size).toBeGreaterThan(0);
     await runtime.clearRecords();
     expect(records.size).toBe(0);
+  });
+
+  it('a board shows from its cache, and its queued changes come back at start (D2)', async () => {
+    const records = new FlakyStore();
+    const board = { id: 7, title: 'Board', color: '0082C9', archived: false, labels: [], canManage: true };
+    const card = {
+      id: 70, title: 'Card', description: '', stackId: 71, order: 0, duedate: null, done: null, archived: false,
+      labels: [], commentsCount: 0, lastModified: 1, ownerUid: 'user',
+    };
+    await records.batch([{ key: boardKey(7), value: { board, stacks: [{ id: 71, title: 'To do', order: 0, cards: [card] }] } }]);
+    const first = signIn(records);
+    first.goOffline();
+    const controller = first.runtime.boardController(7);
+    expect(first.runtime.boardController(7)).toBe(controller);
+    await controller.hydrate();
+    expect(controller.getSnapshot()).toMatchObject({ loadedOnce: true, board: { title: 'Board' } });
+    controller.updateCard(70, { title: 'Offline' });
+    await controller.flush();
+    await controller.persisted();
+    expect(first.runtime.pendingCount()).toBe(1);
+    first.runtime.dispose();
+
+    const again = signIn(records);
+    again.goOffline();
+    await again.runtime.hydrate();
+    expect(again.runtime.pendingCount()).toBe(1);
+    expect(again.runtime.controllers.get(7)?.card(70)?.title).toBe('Offline');
+    again.runtime.dispose();
+  });
+
+  it('board failures wait for the screen that presents them', () => {
+    const { runtime } = signIn(new FlakyStore());
+    const controller = runtime.boardController(7);
+    const options = (controller as unknown as { options: { onWriteFailure(message: string): void } }).options;
+    options.onWriteFailure('early');
+    const seen: string[] = [];
+    const stop = runtime.presentBoards({ onWriteFailure: (message) => seen.push(message) });
+    options.onWriteFailure('late');
+    stop();
+    options.onWriteFailure('after');
+    expect(seen).toEqual(['early', 'late']);
+    runtime.dispose();
   });
 
   it('a renewed sign-in of the same account keeps the records', async () => {
