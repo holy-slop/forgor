@@ -13,6 +13,7 @@ import { CardDetailsSheet } from '../CardDetailsSheet';
 import { NewLabelSheet } from '../CardLabels';
 import { shortPreview } from '../preview';
 
+jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
 jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle', InfoButton: 'InfoButton' }));
 jest.mock('../../tasks/EditableTitle', () => ({ EditableTitle: 'EditableTitle' }));
 jest.mock('../CardDescriptionField', () => ({ CardDescriptionField: 'CardDescriptionField' }));

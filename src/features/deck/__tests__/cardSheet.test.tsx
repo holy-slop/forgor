@@ -30,8 +30,9 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
     : (...args: unknown[]) => ({ name, args }),
 }));
 jest.mock('react-native', () => ({
-  useWindowDimensions: () => ({ fontScale: 1 }), Clipboard: { setString: jest.fn() }, PlatformColor: String,
+  useWindowDimensions: () => ({ fontScale: 1 }), PlatformColor: String,
 }));
+jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
 jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
 jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle' }));
 jest.mock('../../tasks/details/DueDatePicker', () => ({ DueDatePicker: 'Due' }));

@@ -1,7 +1,7 @@
 import { Button, HStack, Text, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle } from '@expo/ui/swift-ui/modifiers';
 import { useSyncExternalStore } from 'react';
-import { Clipboard } from 'react-native';
+import { copyText } from '../../../platform/clipboard';
 import type { TaskListController } from '../../../data/taskListController';
 import { rowChrome } from '../../../ui/theme';
 
@@ -16,7 +16,7 @@ export function KeptRows({ controller }: { controller: TaskListController }) {
       <Text testID={'kept-' + id}>{'Unsaved title: ' + title}</Text>
       <HStack spacing={16}>
         <Button label="Copy" testID={'kept-copy-' + id} modifiers={[buttonStyle('borderless'), accessibilityLabel('Copy unsaved title')]}
-          onPress={() => Clipboard.setString(title)} />
+          onPress={() => copyText(title)} />
         <Button label="Discard" role="destructive" testID={'kept-discard-' + id}
           modifiers={[buttonStyle('borderless'), accessibilityLabel('Discard unsaved title')]} onPress={() => controller.discardKept(id)} />
       </HStack>

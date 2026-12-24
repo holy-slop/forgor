@@ -1,7 +1,7 @@
 import { BottomSheet, Button, HStack, List, Section, Spacer, Text, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, font, padding, presentationDetents } from '@expo/ui/swift-ui/modifiers';
 import { useEffect, useSyncExternalStore } from 'react';
-import { Clipboard } from 'react-native';
+import { copyText } from '../../platform/clipboard';
 import type { AccountStore } from '../../data/accountStore';
 
 export type KeptTarget = { url: string; name: string };
@@ -44,7 +44,7 @@ export function KeptSheet({ store, target, onClose }: {
                 <Text testID={'home-kept-' + id}>{title}</Text>
                 <HStack spacing={16}>
                   <Button label="Copy" testID={'home-kept-copy-' + id}
-                    modifiers={[buttonStyle('borderless'), accessibilityLabel('Copy unsaved title')]} onPress={() => Clipboard.setString(title)} />
+                    modifiers={[buttonStyle('borderless'), accessibilityLabel('Copy unsaved title')]} onPress={() => copyText(title)} />
                   <Button label="Discard" role="destructive" testID={'home-kept-discard-' + id}
                     modifiers={[buttonStyle('borderless'), accessibilityLabel('Discard unsaved title')]}
                     onPress={() => target && store.discardKept(target.url, id)} />

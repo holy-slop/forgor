@@ -5,7 +5,8 @@ import {
   accessibilityLabel, buttonStyle, foregroundStyle, lineLimit, padding, textFieldStyle, textInputAutocapitalization,
   textSelection,
 } from '@expo/ui/swift-ui/modifiers';
-import { Clipboard, useWindowDimensions } from 'react-native';
+import { useWindowDimensions } from 'react-native';
+import { copyText } from '../../platform/clipboard';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { cardDraftOf, cardWrites, type CardDraft, type DeckBoardController, type DeckLabel } from '../../data/deck';
@@ -196,7 +197,7 @@ function Presentation({ controller, id, onClose, meta }: {
               <VStack alignment="leading" spacing={6}>
                 <Text>Unsent comment</Text>
                 <Text modifiers={[textSelection(true)]}>{unsent}</Text>
-                <Button label="Copy" testID="copy-unsent-comment" onPress={() => Clipboard.setString(unsent)}
+                <Button label="Copy" testID="copy-unsent-comment" onPress={() => copyText(unsent)}
                   modifiers={[buttonStyle('borderless'), accessibilityLabel('Copy unsent comment')]} />
               </VStack>
             ) : null}

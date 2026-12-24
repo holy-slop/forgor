@@ -1,7 +1,9 @@
 import { act } from 'react';
-import { Clipboard } from 'react-native';
+import { copyText } from '../../../platform/clipboard';
 import { createRoot } from 'test-renderer';
 import { HomeScreen } from '../HomeScreen';
+
+jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
 
 /** FX6 round 5: Home's notice for a list that is gone lets the user read, Copy and Discard kept titles. */
 
@@ -77,7 +79,7 @@ test('Show opens a sheet with each kept title, Copy and Discard per title, and D
   expect(find('home-kept-1').children).toBe('First typed');
   expect(find('home-kept-2').children).toBe('Second typed');
   expect(['home-kept-copy-1', 'home-kept-discard-1', 'home-kept-copy-2', 'home-kept-discard-2'].every(borderless)).toBe(true);
-  const copy = jest.spyOn(Clipboard, 'setString').mockImplementation(() => {});
+  const copy = copyText as jest.Mock;
   await act(async () => find('home-kept-copy-2').onPress());
   expect(copy).toHaveBeenCalledWith('Second typed');
   await act(async () => find('home-kept-discard-1').onPress());

@@ -1,5 +1,5 @@
 import { act } from 'react';
-import { Clipboard } from 'react-native';
+import { copyText } from '../../../platform/clipboard';
 import { createRoot } from 'test-renderer';
 import { AccountStore } from '../../../data/accountStore';
 import { createDemoStore, DEMO_LISTS, MemoryListCollections } from '../../../data/demo';
@@ -7,6 +7,8 @@ import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { LIST_UNAVAILABLE } from '../listLogic';
 import { TaskListScreen } from '../TaskListScreen';
 import { instrument } from '../../../data/__tests__/helpers/caldav';
+
+jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
 
 /** W8g I1 / FX6: an open list that leaves the browseable inventory becomes unavailable. */
 
@@ -141,7 +143,7 @@ test.each([false, true])('C1: a title typed but not committed survives removal a
   // Its own record, shown with Copy and Discard; the task keeps its server title.
   const [{ id }] = controller.getSnapshot().kept;
   expect(get('kept-' + id).children).toBe('Unsaved title: Typed in the editor');
-  const copy = jest.spyOn(Clipboard, 'setString').mockImplementation(() => {});
+  const copy = copyText as jest.Mock;
   await act(async () => get('kept-copy-' + id).onPress());
   expect(copy).toHaveBeenCalledWith('Typed in the editor');
   expect(todos.calls.filter((c) => c !== 'REPORT')).toEqual([]);

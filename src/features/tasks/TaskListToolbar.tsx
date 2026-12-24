@@ -6,8 +6,6 @@ import type { Sort } from './listLogic';
 import type { Panel } from './ListPanel';
 
 const sorts = { manual: 'Manual', due: 'Due Date', created: 'Creation Date', title: 'Title' } as const;
-/** The Clear Completed ages (SmartScreen still reads the labels here until it adopts `CLEAR_AGES`). */
-export const ages = CLEAR_AGES.map((a) => a.label);
 const buttons = [
   ['complete', 'Complete', 'checkmark.circle'],
   ['move', 'Move to List', 'folder'],
