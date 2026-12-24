@@ -1,19 +1,24 @@
-import { runInSession, type WriteSession } from './session';
-import { flattenVisible, parseTodo, retagTasks, type Action, type ListTask, type Task, type TaskMap } from '../model';
+import { type Action, type ListTask, type Task } from '../model';
 import { AccountCache } from './accountCache';
-import { PendingTagEdits } from './deck/tagEdits';
+import { AccountLists } from './accountLists';
+import { AccountPending, type PendingSource } from './accountPending';
+import { listsView, type ListEntry } from './accountView';
 import type { TaskListInfo, TaskListsApi, TodoStore } from './caldav';
-import { CollectionController, type CollectionTasksHost, type ListWork } from './collections';
+import { CollectionController } from './collections';
+import { PendingTagEdits } from './deck/tagEdits';
 import type { DueItem, DueItemsSource } from './dueItems';
 import { AuthError, OfflineError, toAppError } from './errors';
 import { errorCategory, errorText, OFFLINE_TEXT } from './errorText';
-import { LocalMeta, type KeyValueStore } from './local';
-import { arriving, NO_LOCKS, STILL_MOVING, withoutMoving, type MovingLocks } from './movingLocks';
+import type { KeyValueStore } from './local';
+import { STILL_MOVING } from './movingLocks';
+import { runInSession, type WriteSession } from './session';
 import { ClosableSyncStore, MemorySyncStore, type SyncStore } from './sync/store';
-import { ConflictCenter, type Conflict } from './sync/conflicts';
+import { ConflictCenter } from './sync/conflicts';
 import type { Connectivity } from './sync/connectivity';
-import { TaskListController, type KeptTitle } from './taskListController';
-import { TransferRunner, type MoveResult, type TransferList } from './transfers';
+import type { KeptTitle, TaskListController } from './taskListController';
+import { TransferRunner, type MoveResult } from './transfers';
+
+export type { PendingSource } from './accountPending';
 
 /**
  * Every task list of one account. UI-agnostic, `useSyncExternalStore` protocol like
@@ -53,6 +58,11 @@ import { TransferRunner, type MoveResult, type TransferList } from './transfers'
  *   task writes and unreadable records are offered as a `readOnly` conflict too (Try Again or
  *   Discard). A list without work is forgotten: its controller (still held by an open screen)
  *   refuses edits, and its records and conflicts are removed.
+ *
+ * Parts (this class wires them and keeps the public API): accountLists.ts (the list controllers
+ * and the glue the collections and moves call), accountView.ts (the merged task view),
+ * accountPending.ts (unsent work besides the lists'), accountCache.ts (cold start), collections.ts
+ * and transfers.ts.
  */
 
 export interface AccountSnapshot {
@@ -105,16 +115,6 @@ export interface AccountSnapshot {
   noticeId?: number;
 }
 
-/** Unsent work kept outside the account store that it counts (`countPending`). */
-export interface PendingSource {
-  pendingCount(): number;
-  subscribe(listener: () => void): () => void;
-  /** Its device store's trouble, for the status line (`storageError`). */
-  storageError?(): string | undefined;
-  /** The conflict holds work counted in `pendingCount` (so it isn't counted again). */
-  covers?(conflict: Conflict): boolean;
-}
-
 export interface AccountStoreOptions {
   session?: WriteSession;
   todos: TodoStore;
@@ -155,33 +155,11 @@ export interface OfflineFeed {
 
 const unsupported = () => Promise.reject(new Error('Changing task lists is not supported here'));
 
-interface ListEntry extends TransferList {
-  controller: TaskListController;
-  unsubscribe: () => void;
-  /** The controller's hydration (resolved at once without `records`). */
-  hydrated: Promise<void>;
-  /** Writes restored by hydration are resumed after the first successful refresh. */
-  resume: boolean;
-  /** The list existed and was shown when last checked: a change of either resumes its writes. */
-  live: boolean;
-  /** What the list-level conflicts depend on, when last reviewed. */
-  reviewed?: string;
-  /**
-   * Cached pre-order of the controller's tasks (by identity of its task map and locks), without the
-   * subtrees queued moves take away, and those subtrees per list they move to.
-   */
-  order?: { tasks: TaskMap; locks: MovingLocks; items: ListTask[]; leaving: Map<string, ListTask[]> };
-}
-
 const MOVES_UNREADABLE = "Moves made offline couldn't be read on this device. Deleted lists wait until they can.";
 
 export class AccountStore {
   private readonly listeners = new Set<() => void>();
   private readonly entries = new Map<string, ListEntry>();
-  /** Lists whose tasks are moving to the URL their create got (`remap`): their retiring entries. */
-  private readonly moving = new Map<string, ListEntry>();
-  /** Old URL -> new URL of finished remaps, until the collections lead there themselves. */
-  private readonly redirects = new Map<string, string>();
   private infos: TaskListInfo[] = [];
   private refreshing: { run: Promise<void>; full: boolean } | null = null;
   private queuedFull: Promise<void> | null = null;
@@ -190,8 +168,16 @@ export class AccountStore {
   /** The sync scheduler, once followed: it owns `offline` (`followSync`). */
   private feed: OfflineFeed | undefined;
   private dueRequest = 0;
-  private homePending = 0;
   private noticeSeq = 0;
+  /** Unsent work besides the lists' own (Home's writes, queued moves, other sources, bare conflicts). */
+  private readonly unsent = new AccountPending({
+    changed: () => this.set({}),
+    session: () => this.options.session,
+    controller: (url) => this.entries.get(url)?.controller,
+    collections: () => this.collections,
+    transfers: () => this.transfers,
+    conflicts: () => this.conflicts?.getSnapshot().conflicts ?? [],
+  });
 
   /**
    * Unsent work (the Discard warning): the lists' (kept titles too), Home's writes, queued moves, tag
@@ -199,79 +185,16 @@ export class AccountStore {
    * list, the live board controllers) and conflicts no counted work stands behind.
    */
   pendingCount() {
-    return this.snapshot.pending + this.homePending + this.transfers.pendingCount() + this.tagEdits.unplanned +
-      this.otherPending() + this.bareConflicts();
+    return this.snapshot.pending + this.unsent.outside(this.tagEdits.unplanned);
   }
-
-  /**
-   * Open conflicts that hold no work counted elsewhere ("Conflicts count toward pending", each item
-   * once). A conflicted task or card is held and stays pending in its list or board, so it counts
-   * there; a list conflict is its list's own change or the tasks' work it keeps; a move's conflict
-   * is its queued move; the board list's are its creates and moves. Restored ones without their work (e.g. a board with no live controller) count here.
-   */
-  private bareConflicts(): number {
-    let count = 0;
-    for (const conflict of this.conflicts?.getSnapshot().conflicts ?? []) if (!this.covered(conflict)) count++;
-    return count;
-  }
-
-  private covered(conflict: Conflict): boolean {
-    const { owner, object } = conflict;
-    switch (owner.kind) {
-      case 'list': {
-        const controller = this.entries.get(owner.url)?.controller;
-        return !!controller && (controller.hasPendingWrite(object.key) || controller.isHeld(object.key));
-      }
-      case 'collections': {
-        // The list's own change, or its tasks' work the conflict keeps (gone or read-only lists).
-        if (this.collections?.hasChange(object.key)) return true;
-        return (this.entries.get(object.key)?.controller.getSnapshot().pending ?? 0) > 0;
-      }
-      case 'transfer':
-        return this.transfers?.holds(owner.id) ?? false;
-      default:
-        for (const source of this.others ?? []) if (source.covers?.(conflict)) return true;
-        return false;
-    }
-  }
-
-  /** Other unsent work the account counts (the board list's queued creates, deck/boardList.ts). */
-  private readonly others = new Set<PendingSource>();
 
   /** Counts `source`'s unsent work toward `pendingCount` and the waiting count. Returns the undo. */
   countPending(source: PendingSource): () => void {
-    this.others.add(source);
-    const unsubscribe = source.subscribe(() => this.set({})); // waitingCount
-    this.set({});
-    return () => {
-      unsubscribe();
-      if (this.others.delete(source)) this.set({});
-    };
+    return this.unsent.countPending(source);
   }
 
-  private otherPending(): number {
-    let count = 0;
-    for (const source of this.others ?? []) count += source.pendingCount();
-    return count;
-  }
-
-  private otherStorageError(): string | undefined {
-    for (const source of this.others ?? []) {
-      const error = source.storageError?.();
-      if (error) return error;
-    }
-    return undefined;
-  }
-
-  async homeWrite(write: () => Promise<void>) {
-    this.homePending++;
-    this.set({}); // waitingCount
-    try {
-      await runInSession(this.options.session, write);
-    } finally {
-      this.homePending--;
-      this.set({});
-    }
+  homeWrite(write: () => Promise<void>): Promise<void> {
+    return this.unsent.homeWrite(write);
   }
 
   private snapshot: AccountSnapshot = {
@@ -303,12 +226,36 @@ export class AccountStore {
   /** `options.records`, closed by `dispose`: nothing is stored after it. */
   private readonly records: ClosableSyncStore | undefined;
   private readonly cache: AccountCache;
+  /** The lists' controllers. */
+  private readonly lists: AccountLists;
   /** `dispose` was called: no controller is made or kept any more. */
   private disposed = false;
 
   constructor(private readonly options: AccountStoreOptions) {
     this.records = options.records && new ClosableSyncStore(options.records);
     this.conflicts = options.conflicts ?? new ConflictCenter(new MemorySyncStore());
+    const store = this;
+    this.lists = new AccountLists(this.entries, {
+      session: options.session,
+      todos: options.todos,
+      local: options.local,
+      now: options.now,
+      log: options.log,
+      conflicts: options.conflicts,
+      onEdit: options.onEdit,
+      records: this.records,
+      // Made below; read when used.
+      get collections() { return store.collections; },
+      get transfers() { return store.transfers; },
+      get cache() { return store.cache; },
+    }, {
+      listInfo: (url) => this.listInfo(url),
+      listed: () => this.infos,
+      noteError: (err) => this.noteError(err),
+      changed: () => this.set({}),
+      groupsChanged: () => this.set({ groupsRevision: this.snapshot.groupsRevision + 1 }),
+      disposed: () => this.disposed,
+    });
     const { lists } = options;
     const api: TaskListsApi = {
       listTaskLists: () => lists.listTaskLists(),
@@ -324,9 +271,9 @@ export class AccountStore {
       now: options.now,
       log: options.log,
       onError: (err) => this.noteError(err),
-      onRemap: (from, to) => this.remap(from, to),
+      onRemap: (from, to) => this.lists.remap(from, to),
       onEdit: options.onEdit,
-      tasks: this.collectionHost(),
+      tasks: this.lists.tasksHost(),
     });
     this.unsubscribeCollections = this.collections.subscribe(() => this.collectionsChanged());
     this.tagEdits = new PendingTagEdits(this.records, options.log);
@@ -341,7 +288,7 @@ export class AccountStore {
       connectivity: options.connectivity,
       log: options.log,
       host: {
-        list: (url) => this.entry(url),
+        list: (url) => this.lists.entry(url),
         noteError: (err) => this.noteError(err),
         setMoving: (moving) => this.set({ moving }),
         setNotice: (notice) => this.setNotice(notice),
@@ -349,18 +296,18 @@ export class AccountStore {
         leaving: (url) => this.collections.exists(url) && this.collections.deleting(url),
         keepList: (url) => this.collections.keep(url),
         listName: (url) => this.listInfo(url)?.displayName ?? this.collections.name(url) ?? '',
-        locate: (uid, except) => this.locate(uid, except),
+        locate: (uid, except) => this.lists.locate(uid, except),
       },
     });
     this.cache = new AccountCache(this.records, {
       conflicts: this.conflicts,
       collections: this.collections,
       hydrateQueue: () => this.hydrateQueue(),
-      list: (url) => this.entry(url),
+      list: (url) => this.lists.entry(url),
       disposed: () => this.disposed,
       lists: () => [...this.entries],
       restored: (dueItems, lists) => {
-        this.applyAccess(); // restored lists that are gone or read-only send nothing
+        this.lists.applyAccess(); // restored lists that are gone or read-only send nothing
         this.set({ ...(dueItems ? { dueItems } : {}), ...(lists ? { loadedOnce: true } : {}) });
       },
       log: (message) => this.log(message),
@@ -402,7 +349,7 @@ export class AccountStore {
   dispose() {
     this.disposed = true;
     this.records?.close();
-    for (const e of [...this.entries.values(), ...this.moving.values()]) {
+    for (const e of [...this.entries.values(), ...this.lists.moving.values()]) {
       e.unsubscribe();
       e.controller.dispose();
     }
@@ -460,244 +407,18 @@ export class AccountStore {
 
   /** The list's controller (created on first use; read-only when the listing says so). */
   controllerFor(listUrl: string): TaskListController {
-    return this.entry(listUrl).controller;
-  }
-
-  private entry(requested: string): ListEntry {
-    const at = this.collections.current(requested);
-    const listUrl = this.redirects.get(at) ?? at;
-    const moving = this.moving.get(listUrl);
-    if (moving) return moving;
-    let entry = this.entries.get(listUrl);
-    if (!entry) {
-      const created = { reread: false, resume: this.records !== undefined } as ListEntry;
-      created.controller = new TaskListController(this.options.todos, listUrl, {
-        session: this.options.session,
-        readOnly: this.listInfo(listUrl)?.readOnly ?? false,
-        now: this.options.now,
-        log: this.options.log,
-        onError: (err) => {
-          created.lastError = err;
-          this.noteError(err);
-        },
-        records: this.records,
-        conflicts: this.options.conflicts,
-        listName: () => this.listInfo(listUrl)?.displayName ?? '',
-        exists: () => this.collections.exists(listUrl),
-        onEdit: this.options.onEdit,
-      });
-      created.live = this.isLive(listUrl);
-      created.hydrated = created.controller.hydrate();
-      if (this.disposed) {
-        // Asked for after dispose (e.g. by a screen still unmounting): it never stores or sends.
-        created.controller.dispose();
-        return created;
-      }
-      this.cache.created(created.controller, created.hydrated);
-      created.unsubscribe = created.controller.subscribe(() => {
-        this.review(listUrl, created);
-        this.set({});
-      });
-      this.entries.set(listUrl, created);
-      entry = created;
-    }
-    return entry;
-  }
-
-  /** The list exists on the server and is shown: its writes can go out. */
-  private isLive(url: string): boolean {
-    return this.collections.exists(url) && this.listInfo(url) !== undefined;
-  }
-
-  /** The list's work changed in a way its list-level conflicts depend on. */
-  private review(url: string, entry: ListEntry) {
-    if (this.entries.get(url) !== entry) return;
-    const snap = entry.controller.getSnapshot();
-    const key = `${snap.pending}|${snap.refused.length}|${entry.controller.unreadableRecords()}|${snap.readOnly}`;
-    if (key === entry.reviewed) return;
-    entry.reviewed = key;
-    this.collections.review(url);
+    return this.lists.entry(listUrl).controller;
   }
 
   /** The collections' view changed: lists shown, gone or back, created or read-only. */
   private collectionsChanged() {
-    // A redirect is only needed until the collections lead from the old URL themselves; after
-    // that a list discovered at the old URL (another client's) is that URL's list.
-    for (const from of [...this.redirects.keys()]) {
-      if (this.collections.current(from) !== from || !this.collections.has(from)) this.redirects.delete(from);
-    }
+    this.lists.pruneRedirects();
     const lists = this.collections.getSnapshot().lists;
     if (lists === this.shownLists) return this.set({});
     this.shownLists = lists;
     this.infos = [...lists];
-    this.applyAccess();
+    this.lists.applyAccess();
     this.set({ lists: this.infos });
-  }
-
-  /** The lists' controllers follow the collections: read-only, or writable and sending. */
-  private applyAccess() {
-    const known = new Set(this.collections.urls());
-    for (const [url, e] of this.entries) {
-      if (!known.has(url)) continue; // never listed: load decides
-      const info = this.listInfo(url);
-      // Unsent work of a list that is gone or read-only waits for its conflict (preserved). A list
-      // waiting to be deleted stays writable while queued moves leave it (they send its edits first).
-      const leaving = this.collections.deleting(url) && this.transfers.isSource(url);
-      e.controller.setReadOnly(info?.readOnly ?? !leaving, { preservePending: true });
-      const live = this.isLive(url);
-      if (live && !e.live) e.controller.resumeWrites(); // created, back, or kept
-      e.live = live;
-    }
-  }
-
-  /** How the collections see the lists' task work, and act on it. */
-  private collectionHost(): CollectionTasksHost {
-    return {
-      work: (url) => this.work(url),
-      forget: (url) => this.forget(url),
-      discard: (url) => this.discardWork(url),
-      retry: (url) => void this.entries.get(url)?.controller.retry(),
-      recreate: (url) => this.entry(url).controller.recreateTasks(),
-      cloudChanged: (url) => this.cloudChanged(url),
-      // A list's delete waits for the queued moves that leave it (`runQueued` sends it after them).
-      blocked: (url) => this.transfers.isSource(url),
-    };
-  }
-
-  private work(url: string): ListWork {
-    const controller = this.entries.get(url)?.controller;
-    if (!controller) return { pending: 0, texts: [], refused: 0, unreadable: 0 };
-    const snap = controller.getSnapshot();
-    const titles = Object.values(snap.ui.tasks)
-      .filter((t) => controller.hasPendingWrite(t.uid) && t.title.trim())
-      .map((t) => t.title);
-    return {
-      pending: snap.pending,
-      texts: [...titles, ...snap.kept.map((k) => k.title)],
-      refused: snap.refused.length,
-      unreadable: controller.unreadableRecords(),
-    };
-  }
-
-  /** Discard on a `readOnly` conflict: unreadable records, then pending work (read-only) or refused writes. */
-  private async discardWork(url: string) {
-    const controller = this.entries.get(url)?.controller;
-    if (!controller) return;
-    await controller.discardUnreadable().catch((err) => this.log(`discard failed: ${errorCategory(err)}`));
-    if (controller.getSnapshot().readOnly) {
-      controller.discardPending();
-      return;
-    }
-    for (const { uid } of controller.getSnapshot().refused) {
-      await controller.revert(uid).catch(() => undefined); // reported through the controller
-    }
-  }
-
-  /**
-   * The list is gone for good (deleted, or discarded after the cloud deleted it): its controller
-   * stops (an open screen still holding it can't edit), its records and its conflicts go.
-   */
-  private async forget(url: string) {
-    // Queued moves from or to it are dropped (their subtrees editable again), before a queued run reaches them.
-    const transfers = this.transfers.forget(url).catch((err) => this.log(`forgetting a list's moves failed: ${errorCategory(err)}`));
-    const entry = this.entries.get(url);
-    if (entry) {
-      entry.unsubscribe();
-      this.entries.delete(url);
-      this.set({});
-      await entry.hydrated;
-      await entry.controller.retire();
-    }
-    try {
-      await this.cache.forget(url);
-      await this.options.conflicts?.dropOwner({ kind: 'list', url });
-      // Only now: a delete held on #29 and kept, or refused, keeps the icon, preferences and group.
-      await new LocalMeta(this.options.local).removeList(url);
-    } catch (err) {
-      this.log(`forgetting a list failed: ${errorCategory(err)}`);
-    }
-    await transfers;
-    // Home re-reads its groups (it may hold the list's membership in memory).
-    this.set({ groupsRevision: this.snapshot.groupsRevision + 1 });
-  }
-
-  /**
-   * A list created here got another URL (its slug was taken): its controller, task records, kept
-   * titles and local data (icon, preferences, group) move there; the old URL leads to it. Text
-   * typed in an open editor is kept for Copy (that editor ends with the old controller).
-   */
-  private async remap(from: string, to: string) {
-    // Until the move is done the old URL leads to its retiring (read-only) entry, never a new one.
-    const entry = this.entry(from);
-    this.moving.set(from, entry);
-    try {
-      entry.unsubscribe();
-      this.entries.delete(from);
-      entry.controller.setReadOnly(true, { preservePending: true });
-      entry.controller.stageInput();
-      await entry.hydrated;
-      const tasks = entry.controller.getSnapshot().ui.tasks; // retire() refuses edits from here on
-      await entry.controller.retire();
-      const records = this.records;
-      try {
-        await this.cache.move(from, to);
-        await this.options.conflicts?.dropOwner({ kind: 'list', url: from });
-        await new LocalMeta(this.options.local).renameList(from, to);
-      } catch (err) {
-        this.log(`moving a list's records failed: ${errorCategory(err)}`);
-      }
-      const moved = this.entry(to);
-      await moved.hydrated;
-      // Without records its tasks (all unsent creates: the list was new) are taken over here.
-      if (!records && Object.keys(tasks).length) moved.controller.dispatch({ type: 'setTasks', tasks });
-      moved.controller.releaseOrphanHolds();
-      moved.controller.resumeWrites();
-      // Queued moves from or to the list follow it (their subtrees are locked again there).
-      await this.transfers.remap(from, to).catch((err) => this.log(`moving a list's transfers failed: ${errorCategory(err)}`));
-    } finally {
-      // From here the old URL leads to the new one, until the collections lead there themselves.
-      this.redirects.set(from, to);
-      this.moving.delete(from);
-      this.set({ groupsRevision: this.snapshot.groupsRevision + 1 }); // its group membership moved
-    }
-  }
-
-  /**
-   * The browseable list other than `except` whose server copy has the task (a queued move's task
-   * the cloud moved, #22). Lists never read, or whose last read failed, are read first. `null`: no
-   * list has it; `undefined`: a list could not be read (it may be there).
-   */
-  private async locate(uid: string, except: readonly string[]): Promise<string | null | undefined> {
-    let unknown = false;
-    for (const { url } of this.infos) {
-      if (except.includes(url)) continue;
-      const { controller, hydrated } = this.entry(url);
-      if (controller.unread()) {
-        await hydrated;
-        await controller.refresh().catch(() => undefined); // reported through onError
-        if (controller.unread()) {
-          unknown = true;
-          continue;
-        }
-      }
-      if (controller.serverEntry(uid)) return url;
-    }
-    return unknown ? undefined : null;
-  }
-
-  /**
-   * The cloud list (at a ctag its tasks weren't fully read at) has tasks Forgor didn't know: new
-   * ones, or changed since the last read (#29). Compared with the list's restored server copies.
-   */
-  private async cloudChanged(url: string): Promise<boolean> {
-    const { controller, hydrated } = this.entry(url);
-    await hydrated;
-    const objects = await runInSession(this.options.session, () => this.options.todos.listTodos(url));
-    return objects.some((obj) => {
-      const uid = parseTodo(obj.ics)?.task.uid;
-      const known = uid ? controller.serverEntry(uid) : undefined;
-      return !known || known.etag !== obj.etag;
-    });
   }
 
   /** The current local copy of a task. */
@@ -712,16 +433,11 @@ export class AccountStore {
    */
   dispatch(listUrl: string, action: Action): boolean {
     const controller = this.controllerFor(listUrl);
-    if ('uid' in action && !controller.getSnapshot().ui.tasks[action.uid] && this.isMovingInto(listUrl, action.uid)) {
+    if ('uid' in action && !controller.getSnapshot().ui.tasks[action.uid] && this.lists.movingInto(listUrl, action.uid)) {
       controller.note(STILL_MOVING);
       return false;
     }
     return controller.dispatch(action);
-  }
-
-  /** A queued move brings the task to this list (it is still in its source). */
-  private isMovingInto(listUrl: string, uid: string): boolean {
-    return [...this.entries.values()].some((e) => e.controller.movingTarget(uid) === listUrl);
   }
 
   /** Kept titles over all lists (part of `pendingCount`): they are never sent. */
@@ -772,37 +488,8 @@ export class AccountStore {
    * are missing or may be out of date (what it has is still written). `changed` counts the tasks
    * edited.
    */
-  async editTag(from: string, to: string | null): Promise<{ changed: number; skippedReadOnly: number; failedLists: string[] }> {
-    let changed = 0;
-    let skippedReadOnly = 0;
-    const writes: Promise<string | undefined>[] = [];
-    const unread: string[] = [];
-    for (const { url, readOnly } of this.infos) {
-      const controller = this.entries.get(url)?.controller;
-      const writable = !readOnly && !controller?.getSnapshot().readOnly;
-      if (writable && (!controller || controller.unread())) unread.push(url);
-      if (!controller) continue;
-      const { ui } = controller.getSnapshot();
-      const retagged = retagTasks(ui.tasks, from, to);
-      const uids = retagged.changed;
-      if (!uids.length) continue;
-      const tasks = { ...ui.tasks };
-      for (const uid of uids) tasks[uid] = retagged.tasks[uid];
-      if (!writable) {
-        skippedReadOnly++;
-        continue;
-      }
-      // Also a subtree a queued move takes away: the edit is sent before its move.
-      if (!controller.dispatchWithMoving({ type: 'setTasks', tasks })) {
-        writes.push(Promise.resolve(url));
-        continue;
-      }
-      changed += uids.length;
-      writes.push(controller.flush().then(() => (uids.some((uid) => controller.hasPendingWrite(uid)) ? url : undefined)));
-    }
-    const failed = new Set([...unread, ...(await Promise.all(writes))]);
-    const failedLists = this.infos.map((i) => i.url).filter((url) => failed.has(url));
-    return { changed, skippedReadOnly, failedLists };
+  editTag(from: string, to: string | null): Promise<{ changed: number; skippedReadOnly: number; failedLists: string[] }> {
+    return this.lists.retag(from, to);
   }
 
   /**
@@ -864,7 +551,7 @@ export class AccountStore {
 
     const listed = new Set(lists.map((info) => info.url));
     // Lists known from before (e.g. restored records) count their work once they are hydrated.
-    if (this.records) for (const url of this.collections.urls()) if (!listed.has(url)) this.entry(url);
+    if (this.records) for (const url of this.collections.urls()) if (!listed.has(url)) this.lists.entry(url);
     await Promise.all([...this.entries.values()].map((e) => e.hydrated));
     for (const [url, e] of this.entries) {
       if (listed.has(url) || !this.collections.exists(url)) continue;
@@ -891,7 +578,7 @@ export class AccountStore {
     this.set({ lists: this.infos, error: undefined, ...(this.feed ? {} : { offline: this.offlineFailures !== offlineBefore }) });
 
     const stale = this.infos.filter((info) => {
-      const e = this.entry(info.url);
+      const e = this.lists.entry(info.url);
       return (
         full ||
         info.ctag === undefined ||
@@ -902,7 +589,7 @@ export class AccountStore {
     });
     await Promise.all(
       stale.map(async (info) => {
-        const e = this.entry(info.url);
+        const e = this.lists.entry(info.url);
         try {
           if (this.records) await e.hydrated;
           // A REPORT that protected local writes may have skipped newer remote data.
@@ -974,50 +661,26 @@ export class AccountStore {
 
   // -- merged snapshot -------------------------------------------------------------------------
 
-  /** The derived parts of the snapshot; keeps `tasks` identical while no list's tasks changed. */
+  /** The derived parts of the snapshot (accountView.ts); keeps `tasks` identical while no list's tasks changed. */
   private merged(offline: boolean): Pick<AccountSnapshot, 'tasks' | 'listErrors' | 'pending' | 'keptLists' | 'waitingCount' | 'storageError'> {
-    const keptLists: { url: string; name: string; count: number }[] = [];
-    const chunks = new Map<string, ListTask[]>();
-    const arrivals = new Map<string, ListTask[]>();
-    const listErrors: Record<string, string> = {};
-    let pending = this.collections?.getSnapshot().pending ?? 0;
-    let kept = 0;
-    for (const url of this.orderedUrls()) {
-      const e = this.entries.get(url)!;
-      const snap = e.controller.getSnapshot();
-      if (e.order?.tasks !== snap.ui.tasks || e.order.locks !== snap.movingTo) e.order = listView(url, snap.ui.tasks, snap.movingTo);
-      pending += snap.pending;
-      kept += snap.kept.length;
-      // Also from a list that is not shown (e.g. waiting to be deleted): its moves still arrive.
-      for (const [to, rows] of e.order.leaving) arrivals.set(to, [...(arrivals.get(to) ?? []), ...rows]);
-      const info = this.listInfo(url);
-      if (!info) {
-        // Retained for its conflict only; its kept titles stay reachable.
-        if (snap.kept.length) keptLists.push({ url, name: this.collections.name(url) ?? 'List', count: snap.kept.length });
-        continue;
-      }
-      chunks.set(url, e.order.items);
-      // Display text (the controller never keeps raw messages). Offline, it is the status line's.
-      if (snap.error && !(offline && snap.error === OFFLINE_TEXT)) listErrors[url] = snap.error;
-    }
-    const prev = this.snapshot?.tasks;
-    const flat = [...chunks].flatMap(([url, items]) => [...items, ...(arrivals.get(url) ?? [])]);
-    const same = prev && prev.length === flat.length && flat.every((t, i) => t === prev[i]);
-    const prevErrors = this.snapshot?.listErrors;
-    const errorsSame =
-      prevErrors &&
-      Object.keys(prevErrors).length === Object.keys(listErrors).length &&
-      Object.entries(listErrors).every(([k, v]) => prevErrors[k] === v);
+    const view = listsView({
+      urls: this.orderedUrls(),
+      entry: (url) => this.entries.get(url)!,
+      info: (url) => this.listInfo(url),
+      name: (url) => this.collections.name(url),
+      offline,
+      previous: this.snapshot,
+    });
+    const pending = (this.collections?.getSnapshot().pending ?? 0) + view.pending;
     return {
-      tasks: same ? prev : flat,
-      listErrors: errorsSame ? prevErrors : listErrors,
+      tasks: view.tasks,
+      listErrors: view.listErrors,
       pending,
-      keptLists,
+      keptLists: view.keptLists,
       // As `pendingCount`, without the kept titles (they never sync), and with every remembered tag
       // edit (a planned one also waits to be planned again over the next listing, D4).
-      waitingCount: pending - kept + this.homePending + (this.transfers?.pendingCount() ?? 0) + (this.tagEdits?.count ?? 0) +
-        this.otherPending() + this.bareConflicts(),
-      storageError: this.collections?.getSnapshot().error ?? this.otherStorageError(),
+      waitingCount: pending - view.kept + this.unsent.outside(this.tagEdits?.count ?? 0),
+      storageError: this.collections?.getSnapshot().error ?? this.unsent.otherStorageError(),
     };
   }
 
@@ -1055,19 +718,6 @@ export class AccountStore {
       this.log(`loading queued moves failed: ${errorCategory(err)}`);
       this.set({ movesError: MOVES_UNREADABLE });
     }
-    this.applyAccess();
+    this.lists.applyAccess();
   }
-}
-
-/** Every task of a list in tree pre-order (completed included). */
-function preorder(listUrl: string, tasks: TaskMap, moving = false): ListTask[] {
-  const rows = flattenVisible(tasks, { collapsed: new Set(), showCompleted: true });
-  return rows.map((r) => (moving ? { listUrl, task: r.task, moving } : { listUrl, task: r.task }));
-}
-
-/** A list's rows without the subtrees queued moves take away, and those subtrees per list they move to. */
-function listView(url: string, tasks: TaskMap, locks: MovingLocks): NonNullable<ListEntry['order']> {
-  if (locks === NO_LOCKS) return { tasks, locks, items: preorder(url, tasks), leaving: new Map() };
-  const leaving = new Map([...arriving(tasks, locks)].map(([to, moving]) => [to, preorder(to, moving, true)]));
-  return { tasks, locks, items: preorder(url, withoutMoving(tasks, locks)), leaving };
 }
