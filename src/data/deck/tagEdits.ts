@@ -1,8 +1,9 @@
 import { tagKey } from '../../model';
 import { errorCategory } from '../errorText';
 import type { SyncStore } from '../sync/store';
-import { commitMark, type DeckBoardController } from './boardController';
+import type { DeckBoardController } from './boardController';
 import { planLabelEdit } from './labels';
+import { commitMark } from './tagLog';
 import type { DeckBoard } from './types';
 
 /**

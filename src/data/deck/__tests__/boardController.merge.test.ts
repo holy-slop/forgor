@@ -4,7 +4,6 @@ import { MemorySyncStore } from '../../sync/store';
 import { DeckBoardController, MAX_ATTEMPTS } from '../boardController';
 import { writeCardFields } from '../client';
 import { MemoryDeckStore } from '../memoryStore';
-import type { OpQueue } from '../opQueue';
 import { DeckRefusal, deckHttpError } from '../transport';
 import type { DeckStack } from '../types';
 import { gatedDeckServer } from './helpers/gates';
@@ -656,8 +655,8 @@ describe('a conflict that couldn\'t be stored', () => {
 
   it('its storage line goes when the op is discarded', async () => {
     const w = await unstored();
-    // Not refused nor held: no banner offers it, so the test reaches into the queue for its id.
-    const [op] = (w.ctl as unknown as { queue: OpQueue }).queue.ops;
+    // Not refused nor held: no banner offers it, so the test takes its id from the queue.
+    const [op] = w.ctl.queuedOps();
     w.ctl.discardOp(op.opId);
     expect(w.ctl.getSnapshot().storage).toBeUndefined();
   });
@@ -665,7 +664,7 @@ describe('a conflict that couldn\'t be stored', () => {
   it('it stays when an unrelated op is discarded', async () => {
     const w = await unstored();
     w.ctl.updateCard(w.b, { title: 'b2' });
-    const other = (w.ctl as unknown as { queue: OpQueue }).queue.ops.find((o) => o.kind === 'editCard' && o.cardId === w.b)!;
+    const other = w.ctl.queuedOps().find((o) => o.kind === 'editCard' && o.cardId === w.b)!;
     w.ctl.discardOp(other.opId);
     expect(w.ctl.getSnapshot().storage).toBe("Changes couldn't be saved on this device.");
   });
