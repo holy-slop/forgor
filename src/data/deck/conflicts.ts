@@ -3,7 +3,7 @@ import type { Conflict, ConflictOption, Resolution } from '../sync/conflicts';
 import { cardFields } from './merge';
 import { nextOrder } from './order';
 import { labelDelta, type DeckOp, type NewDeckOp, type OpHold } from './ops';
-import type { BoardState } from './transforms';
+import type { BoardState, Commit } from './transforms';
 import type { DeckCard } from './types';
 
 /**
@@ -47,9 +47,21 @@ export interface ConflictDraft {
   hold?: Omit<OpHold, 'conflict'>;
 }
 
-/** The executor found a conflict: the op waits on it (it wrote nothing that a re-run doesn't repeat). */
+/**
+ * What an op wrote before it found its conflict: the op moved past those writes (its base includes
+ * them, so a re-run reads them as its own) and how they fold into the confirmed state.
+ */
+export interface OpProgress {
+  op: DeckOp;
+  commit: Commit;
+}
+
+/**
+ * The executor found a conflict: the op waits on it. As a rule it wrote nothing yet; `progress`
+ * says what it did write (assigns before a tag found gone, #36).
+ */
 export class OpConflict extends Error {
-  constructor(readonly draft: ConflictDraft) {
+  constructor(readonly draft: ConflictDraft, readonly progress?: OpProgress) {
     super(`Deck conflict: ${draft.kind}`);
     this.name = 'OpConflict';
   }

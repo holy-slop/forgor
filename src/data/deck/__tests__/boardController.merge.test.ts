@@ -216,6 +216,28 @@ describe('tags gone, moves and order (#36-#38)', () => {
     expect(w.ctl.getSnapshot()).toMatchObject({ pending: 0, held: [] });
   });
 
+  it.each(['recreate', 'drop'])('#36 found after another assign landed: a removal made while held is kept after %s', async (choice) => {
+    const w = await world();
+    const [kept, gone] = w.labels;
+    w.ctl.assignLabel(w.a, kept.id);
+    w.ctl.assignLabel(w.a, gone.id);
+    await w.cloud.deleteLabel(w.B, gone.id);
+    await w.settle();
+    const conflict = w.only('labelGone');
+    // The first assign landed before the second found its tag gone.
+    expect(w.server.card(w.a)?.labelIds).toEqual([kept.id]);
+    expect(w.ctl.card(w.a)?.labels.map((l) => l.id)).toContain(kept.id);
+    // The user takes the landed tag off again while the edit waits.
+    w.ctl.unassignLabel(w.a, kept.id);
+    await w.conflicts.resolve(conflict.id, { kind: 'option', option: choice });
+    await w.settle();
+    // The removal wins over the assign that landed. (The deleted tag isn't shown while it waits, so
+    // the later edit's tag set no longer names it: Recreate makes the tag without assigning it.)
+    expect(w.server.card(w.a)?.labelIds).toEqual([]);
+    expect(w.ctl.card(w.a)?.labels).toEqual([]);
+    expect(w.ctl.getSnapshot()).toMatchObject({ pending: 0, held: [] });
+  });
+
   it.each(['mine', 'cloud'])('#37 moved to different columns on each side: %s', async (choice) => {
     const w = await world();
     const done = w.server.addStack(w.B, { title: 'Done', order: 2 });
@@ -602,6 +624,14 @@ describe('a conflict that couldn\'t be stored', () => {
     const [op] = (w.ctl as unknown as { queue: OpQueue }).queue.ops;
     w.ctl.discardOp(op.opId);
     expect(w.ctl.getSnapshot().storage).toBeUndefined();
+  });
+
+  it('it stays when an unrelated op is discarded', async () => {
+    const w = await unstored();
+    w.ctl.updateCard(w.b, { title: 'b2' });
+    const other = (w.ctl as unknown as { queue: OpQueue }).queue.ops.find((o) => o.kind === 'editCard' && o.cardId === w.b)!;
+    w.ctl.discardOp(other.opId);
+    expect(w.ctl.getSnapshot().storage).toBe("Changes couldn't be saved on this device.");
   });
 
   it('its storage line goes when the op is sent after all (the cloud went back)', async () => {

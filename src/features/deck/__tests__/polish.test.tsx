@@ -367,6 +367,23 @@ test.each(['archiveBoard', 'deleteBoard'] as const)('a refused %s leaves the boa
   expect(controller.getSnapshot().removed).toBeFalsy();
 });
 
+test.each(['archiveBoard', 'deleteBoard'] as const)('a %s behind a refused edit waits with the board usable; Discard of the edit lets it run', async (method) => {
+  const { root, controller, find, api } = await renderBoard('list');
+  const card = controller.getSnapshot().stacks[0].cards[0];
+  jest.spyOn(api, 'updateCard').mockRejectedValueOnce(new HttpError('Bad request (HTTP 400)', 400));
+  await act(async () => { controller.updateCard(card.id, { title: 'Refused' }); await controller.flush(); });
+  const [refused] = controller.getSnapshot().refused;
+  await act(async () => { controller[method](); await controller.flush(); });
+  expect(controller.getSnapshot()).toMatchObject({ pending: 2 });
+  expect(controller.getSnapshot().removed).toBeFalsy();
+  const retry = root.container.queryAll(i => i.props.testID === 'refused-' + refused.opId + '-retry')[0];
+  for (let node = retry.parent; node; node = node.parent) {
+    expect(node.props.modifiers ?? []).not.toContainEqual({ disabled: true });
+  }
+  await act(async () => { find('refused-' + refused.opId + '-action').onPress(); await controller.flush(); });
+  expect(controller.getSnapshot()).toMatchObject({ removed: true, pending: 0 });
+});
+
 test.each(['list', 'columns'] as const)('column header has no count (%s view)', async view => {
   const { root, controller, all } = await renderBoard(view);
   const { stacks } = controller.getSnapshot();

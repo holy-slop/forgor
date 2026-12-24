@@ -52,16 +52,20 @@ export interface DeckClientOptions {
   session?: NextcloudAccount['session'];
   /** Clock for completion timestamps. */
   now?: () => Date;
+  /** Never receives contents, credentials, URLs or raw error messages. */
+  log?: (message: string) => void;
 }
 
 export class DeckClient implements DeckApi {
   readonly session?: NextcloudAccount['session'];
   private userId?: Promise<string | undefined>;
   private readonly now: () => Date;
+  private readonly log?: (message: string) => void;
 
   constructor(private readonly send: DeckTransport, options: DeckClientOptions = {}) {
     this.session = options.session;
     this.now = options.now ?? (() => new Date());
+    this.log = options.log;
   }
 
   private rest<T>(method: DeckRequest['method'], path: string, body?: unknown): Promise<T> {
@@ -90,13 +94,18 @@ export class DeckClient implements DeckApi {
     return mapBoard(await this.rest<RawBoard>('POST', '/boards', { title: input.title, color: normalizeColor(input.color) }));
   }
 
-  /** One board with its labels (also archived). A board the server returns deleted is a 404. */
+  /**
+   * One board with its labels (also archived). A board the server returns deleted is a 404. An
+   * answer without labels takes them from the board listing (the request pattern before getBoard).
+   */
   async getBoard(boardId: number): Promise<DeckBoard> {
     const raw = await this.rest<RawBoard>('GET', `/boards/${boardId}`);
     if (raw.id !== boardId) throw new Error('Invalid Deck board reference');
     if (raw.deletedAt) throw new HttpError('The board was deleted on the server.', 404);
-    if (!Array.isArray(raw.labels)) throw new Error('Deck board details missing labels');
-    return mapBoard(raw);
+    if (Array.isArray(raw.labels)) return mapBoard(raw);
+    this.log?.('Deck board read without labels: took them from the board list');
+    const listed = (await this.listBoards()).find((b) => b.id === boardId);
+    return mapBoard(raw, listed?.labels ?? []);
   }
 
   /**

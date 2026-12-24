@@ -1,6 +1,6 @@
 import { HttpError, OfflineError, toAppError } from '../errors';
 import { errorCategory, errorText, isTransient } from '../errorText';
-import { OpConflict, type ConflictDraft, type ResolutionPlan } from './conflicts';
+import { OpConflict, type ConflictDraft, type OpProgress, type ResolutionPlan } from './conflicts';
 import { sentStamp, SkipOp } from './executor';
 import { cardOf, opsOnCard, remapOp, waitingOps, withDependents } from './holds';
 import { coalesceEdits, tempIds, withOpId, type DeckOp, type NewDeckOp, type OpHold } from './ops';
@@ -56,7 +56,7 @@ export function userMessage(err: unknown): string {
 
 /** What a failed op does next (decision 10; a conflict holds it). */
 export type Failure =
-  | { kind: 'conflict'; draft: ConflictDraft }
+  | { kind: 'conflict'; draft: ConflictDraft; progress?: OpProgress }
   /** An item it names was never created: it goes without a notice. */
   | { kind: 'skip' }
   /** A comment never waits: it goes, and its sender is told. */
@@ -66,7 +66,7 @@ export type Failure =
   | { kind: 'refuse'; reason: string; category: string; attempts: number };
 
 export function classifyFailure(op: DeckOp, err: unknown): Failure {
-  if (err instanceof OpConflict) return { kind: 'conflict', draft: err.draft };
+  if (err instanceof OpConflict) return { kind: 'conflict', draft: err.draft, ...(err.progress ? { progress: err.progress } : {}) };
   if (err instanceof SkipOp) return { kind: 'skip' };
   const category = errorCategory(err);
   const reason = userMessage(err);
@@ -93,9 +93,12 @@ function describe(op: NewDeckOp): string {
   }
 }
 
-/** A board removal that waits (refused or held) is not shown: the board stays usable for Retry and Discard. */
-export function shownOp(op: DeckOp): boolean {
-  return !((op.kind === 'archiveBoard' || op.kind === 'deleteBoard') && (op.refused !== undefined || !!op.hold));
+/**
+ * A board removal that waits (refused, held, or behind an op that is: `waiting`, see holds.ts) is
+ * not shown: the board stays usable for Retry and Discard. It shows once it can run.
+ */
+export function shownOp(op: DeckOp, waiting: ReadonlySet<string>): boolean {
+  return !((op.kind === 'archiveBoard' || op.kind === 'deleteBoard') && waiting.has(op.opId));
 }
 
 export class OpQueue {

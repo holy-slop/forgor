@@ -4,7 +4,7 @@ import { AuthError, HttpError } from '../errors';
 import { runInSession } from '../session';
 import {
   BOARD_GONE, CARD_ARCHIVED, CARD_EDITED, CARD_GONE, COLUMN_GONE, DELETE_CHANGED, LABEL_GONE, MOVE_CLASH, OpConflict,
-  RENAMED_GONE, wantedCard, type ConflictDraft,
+  RENAMED_GONE, wantedCard, type ConflictDraft, type OpProgress,
 } from './conflicts';
 import { cardFields, mergeCard, mergeNamed, type CardFields } from './merge';
 import { nextOrder } from './order';
@@ -324,16 +324,19 @@ async function editCard(run: Run, raw: Op<'editCard'>): Promise<Commit> {
 
   const cloudLabels = fresh.labels.map((l) => l.id);
   const labelIds = value.labels.map((l) => realId(ctx, l));
+  const landed: number[] = [];
   for (const l of labelIds.filter((x) => !cloudLabels.includes(x))) {
     try {
       await api.assignLabel(read.ref, l);
+      landed.push(l);
     } catch (err) {
       // #36: a tag assigned here that the cloud deleted (Deck refuses the assign).
       if (err instanceof HttpError && !(err instanceof AuthError) && !(await run.board()).labels.some((x) => x.id === l)) {
         const label = labelInfo(ctx, op, l);
-        throw new OpConflict({
+        const draft: ConflictDraft = {
           kind: 'labelGone', object: cardObject(run, fresh), options: LABEL_GONE, detail: { affected: [label.title] }, hold: { label },
-        });
+        };
+        throw new OpConflict(draft, landed.length ? assigned(run, raw, read, landed) : undefined);
       }
       throw err;
     }
@@ -343,20 +346,40 @@ async function editCard(run: Run, raw: Op<'editCard'>): Promise<Commit> {
   const write: CardWriteFields = { title, description, duedate, done };
   const same = (Object.keys(write) as (keyof CardWriteFields)[]).every((f) => write[f] === fresh[f]);
   const saved = same ? fresh : await api.updateCard(read, write);
-  const labels = await savedLabels(run, op, read, labelIds);
+  const labels = await savedLabels(run, op.base, read, labelIds);
   return (s) => placeCard(s, { ...saved, labels });
 }
 
-/** The card's tags after the edit: from the tags known here, or read back when one is new to the app. */
-async function savedLabels(run: Run, op: Op<'editCard'>, read: CardRead, ids: number[]): Promise<DeckLabel[]> {
+/** The tags an edit can name by id: its base card's, the board's as confirmed, the card's as read. */
+function knownLabels(run: Run, base: DeckCard, read: CardRead): Map<number, DeckLabel> {
   const known = new Map<number, DeckLabel>();
-  for (const l of [...op.base.labels, ...run.ctx.confirmed().board.labels, ...read.card.labels]) {
+  for (const l of [...base.labels, ...run.ctx.confirmed().board.labels, ...read.card.labels]) {
     const id = run.ctx.resolveId(l.id);
     known.set(id, { ...l, id });
   }
+  return known;
+}
+
+/** The card's tags after the edit: from the tags known here, or read back when one is new to the app. */
+async function savedLabels(run: Run, base: DeckCard, read: CardRead, ids: number[]): Promise<DeckLabel[]> {
+  const known = knownLabels(run, base, read);
   const labels = ids.map((id) => known.get(id));
   if (labels.every((l) => l !== undefined)) return labels as DeckLabel[];
   return (await run.api.getCard(read.ref)).labels;
+}
+
+/**
+ * #36 found after other assigns landed: the op's shown tags take them in (so the re-run reads a
+ * later removal of one as a removal, not as the cloud's add), and the confirmed card has them.
+ */
+function assigned(run: Run, raw: Op<'editCard'>, read: CardRead, landed: number[]): OpProgress {
+  const shown = raw.shownLabels ?? raw.base.labels.map((l) => l.id);
+  const known = knownLabels(run, raw.base, read);
+  const add = landed.map((id) => known.get(id)).filter((l): l is DeckLabel => l !== undefined);
+  return {
+    op: { ...raw, shownLabels: [...new Set([...shown, ...landed])] },
+    commit: (s) => withCard(s, read.card.id, (c) => ({ ...c, labels: [...c.labels, ...add.filter((l) => !c.labels.some((x) => x.id === l.id))] })),
+  };
 }
 
 /** A tag's name and colour as last known (to recreate it). */
@@ -600,24 +623,24 @@ async function removeBoard(run: Run, op: Op<'archiveBoard' | 'deleteBoard'>): Pr
   const archive = op.kind === 'archiveBoard';
   const done: Commit = (s) => removeBoardState(s, archive);
   const fresh = await run.fetchBoard();
-  const live = fresh && !fresh.archived ? fresh : undefined;
-  if (!live && archive) return done; // archived or deleted in the cloud
-  if (live && op.cards && !op.force) {
+  // Deleted in the cloud (or, for an archive, archived there): done.
+  if (!fresh || (archive && fresh.archived)) return done;
+  if (!fresh.archived && op.cards && !op.force) {
     const known = new Set(op.cards.map(run.ctx.resolveId));
     const added = (await run.stacks()).flatMap((s) => s.cards).filter((c) => !known.has(c.id));
     if (added.length) {
       throw new OpConflict({
-        kind: 'containerDeleteChanged', object: { type: 'board', id: live.id, title: live.title, where: 'Boards' },
+        kind: 'containerDeleteChanged', object: { type: 'board', id: fresh.id, title: fresh.title, where: 'Boards' },
         options: DELETE_CHANGED(archive ? 'Archive' : 'Delete', 'Board'),
         detail: { affected: added.map((c) => c.title), keys: added.map((c) => String(c.id)) },
       });
     }
   }
   try {
-    if (live && archive) await run.api.updateBoard(run.boardId, { archived: true }, live);
+    if (archive) await run.api.updateBoard(run.boardId, { archived: true }, fresh);
     else await run.api.deleteBoard(run.boardId);
   } catch (err) {
-    if (!missing(err) || live) throw err;
+    if (!missing(err) || !fresh.archived) throw err;
   }
   return done;
 }

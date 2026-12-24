@@ -88,7 +88,7 @@ export class AccountRuntime {
     const { todos, lists } = createCalDav(account);
     this.lists = lists;
     this.meta = storage.meta;
-    this.deck = createDeckClient(account);
+    this.deck = createDeckClient(account, undefined, { log: storage.log });
     const records = storage.records && new ClosableSyncStore(storage.records);
     this.records = records;
     const conflicts = records && new ConflictCenter(records);

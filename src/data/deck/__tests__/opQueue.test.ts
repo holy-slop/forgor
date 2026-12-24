@@ -75,9 +75,20 @@ describe('OpQueue', () => {
   });
 
   it('a waiting board removal is not shown (the board stays usable for Retry and Discard)', () => {
-    expect(shownOp(op({ kind: 'archiveBoard', base: board }))).toBe(true);
-    expect(shownOp(op({ kind: 'archiveBoard', base: board }, { refused: 'no' }))).toBe(false);
-    expect(shownOp(op({ kind: 'deleteBoard', base: board }, { hold: { conflict: 'c' } }))).toBe(false);
-    expect(shownOp(rename({ refused: 'no' }))).toBe(true);
+    const none = new Set<string>();
+    expect(shownOp(op({ kind: 'archiveBoard', base: board }), none)).toBe(true);
+    expect(shownOp(op({ kind: 'archiveBoard', base: board }), new Set(['op-1']))).toBe(false);
+    expect(shownOp(rename({ refused: 'no' }), new Set(['op-1']))).toBe(true);
+  });
+
+  it('a board removal behind a refused op waits unshown; once nothing is before it, it shows', () => {
+    const { q } = queue();
+    const view = { board, stacks: [] };
+    const edit = q.push({ kind: 'renameStack', stackId: 10, base: 'a', title: 'b' });
+    q.refuse(edit, 'no', 1);
+    const archive = q.push({ kind: 'archiveBoard', base: board });
+    expect(shownOp(q.get(archive.opId)!, q.waiting(view))).toBe(false);
+    q.discard(edit.opId);
+    expect(shownOp(q.get(archive.opId)!, q.waiting(view))).toBe(true);
   });
 });

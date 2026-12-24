@@ -295,6 +295,14 @@ describe('labels and the board', () => {
     expect(state().removed).toBe(true);
   });
 
+  it('deleteBoard of a board the cloud deleted already is done without a DELETE', async () => {
+    const { run, api, B, state } = await setup();
+    const base = state().board;
+    await api.deleteBoard(B);
+    expect(await run({ kind: 'deleteBoard', base })).toEqual([`GET /boards/${B}`]);
+    expect(state().removed).toBe(true);
+  });
+
   it('a createBoard sent before whose answer was lost adopts the board the re-list finds (decision 8)', async () => {
     const { run, created, server, B } = await setup();
     const id = server.addBoard({ title: 'Other', color: 'ABCDEF' });

@@ -5,7 +5,7 @@ import type { SyncStore } from '../sync/store';
 import type { Timers } from '../sync/writeBehind';
 import { BoardRecords, PERSIST_FAILED } from './boardRecords';
 import { CommentDrafts } from './commentDrafts';
-import { conflictReason, planResolution, type ConflictDraft } from './conflicts';
+import { conflictReason, planResolution, type ConflictDraft, type OpProgress } from './conflicts';
 import { normalizeColor } from './dates';
 import { cardRef, runOp, type ExecContext } from './executor';
 import { cardOf, DeckHolds } from './holds';
@@ -174,8 +174,8 @@ export class DeckBoardController {
   private readonly now: () => Date;
   private readonly records: BoardRecords | undefined;
   private readonly holds: DeckHolds;
-  /** A conflict couldn't be stored: shown as the storage trouble until one can. */
-  private conflictStorage: string | undefined;
+  /** The op whose conflict couldn't be stored: the storage trouble shows until that op is done or gone. */
+  private unstoredConflict: string | undefined;
   private hydration: Promise<void> | null = null;
 
   constructor(
@@ -233,7 +233,9 @@ export class DeckBoardController {
   private publish(patch: Partial<DeckBoardSnapshot> = {}) {
     let view = this.confirmed;
     const ops = this.queue.ops;
-    for (const op of ops) if (shownOp(op)) view = applyOp(view, resolveOp(op, (id) => this.resolveId(id)));
+    const removal = ops.some((op) => op.kind === 'archiveBoard' || op.kind === 'deleteBoard');
+    const waiting = removal ? this.queue.waiting(this.confirmed) : new Set<string>();
+    for (const op of ops) if (shownOp(op, waiting)) view = applyOp(view, resolveOp(op, (id) => this.resolveId(id)));
     if ('notice' in patch) patch.noticeId = patch.notice === undefined ? undefined : ++this.noticeSeq;
     const refused = ops.filter((op) => op.refused !== undefined).map((op) => ({ opId: op.opId, message: op.refused! }));
     const held = ops.filter((op) => op.hold && cardOf(op) !== undefined).map((op) => this.resolveId(cardOf(op)!));
@@ -242,7 +244,7 @@ export class DeckBoardController {
       refused: sameRefused(this.snapshot.refused, refused) ? this.snapshot.refused : refused,
       held: sameIds(this.snapshot.held, held) ? this.snapshot.held : [...new Set(held)],
       // Unreadable records may hold unsent changes: counted, never sent.
-      pending: this.queue.length + (this.records?.unreadable ?? 0), storage: this.records?.storage ?? this.conflictStorage,
+      pending: this.queue.length + (this.records?.unreadable ?? 0), storage: this.records?.storage ?? (this.unstoredConflict ? PERSIST_FAILED : undefined),
     };
     for (const l of this.listeners) l();
   }
@@ -563,7 +565,7 @@ export class DeckBoardController {
     const what = this.queue.what(op.opId);
     switch (failure.kind) {
       case 'conflict':
-        return this.holdOn(op, failure.draft);
+        return this.holdOn(failure.progress ? this.advance(failure.progress) : op, failure.draft);
       case 'skip':
         // Its creation failed. Part of the op may have been written: read again.
         this.needsRefresh = true;
@@ -609,23 +611,30 @@ export class DeckBoardController {
     const id = await this.holds.record(draft.hold?.board ? { ...draft, detail: { texts: this.queue.queuedTexts() } } : draft);
     if (this.disposed) return 'wait';
     if (id === undefined) {
-      this.conflictStorage = PERSIST_FAILED;
+      this.unstoredConflict = op.opId;
       this.stop(PERSIST_FAILED);
       this.publish();
       return 'wait';
     }
-    this.conflictStorage = undefined;
+    this.unstoredConflict = undefined;
     this.queue.hold(op.opId, id, draft.hold);
     this.draftFailed(op);
     this.publish();
     return 'stay';
   }
 
+  /** What the op wrote before its conflict: confirmed, and the op moves past it (conflicts.ts `OpProgress`). */
+  private advance(progress: OpProgress): DeckOp {
+    this.confirmed = progress.commit(this.confirmed);
+    this.records?.markBoard();
+    this.queue.replace(progress.op);
+    return progress.op;
+  }
+
   /** The op is done (committed or dropped): it leaves the queue and its record goes with the commit. */
   private finish(op: DeckOp, before: BoardState, notice: string | undefined) {
     this.queue.finish(op.opId);
-    // The conflict that couldn't be stored was this op's (the worker sends nothing past it).
-    this.conflictStorage = undefined;
+    if (this.unstoredConflict === op.opId) this.unstoredConflict = undefined;
     if (this.confirmed !== before) this.records?.markBoard();
     if (this.confirmed.removed) {
       this.generation++;
@@ -666,8 +675,8 @@ export class DeckBoardController {
   /** Gives up a queued op (Discard): its effect rolls back, and what needs its item goes with it. */
   discardOp(opId: string) {
     if (opId === this.running || !this.queue.discard(opId)) return;
-    // The conflict that couldn't be stored, if it was this op's, is moot now.
-    this.conflictStorage = undefined;
+    // The conflict that couldn't be stored is moot once its op is gone.
+    if (this.unstoredConflict !== undefined && !this.queue.get(this.unstoredConflict)) this.unstoredConflict = undefined;
     this.publish();
     this.kick();
   }

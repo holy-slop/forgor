@@ -66,6 +66,21 @@ describe('boards', () => {
     await expect(deck.getBoard(archived)).rejects.toMatchObject({ status: expect.any(Number) });
   });
 
+  it('getBoard without labels takes them from the board listing (and logs it)', async () => {
+    const calls: string[] = [];
+    const log = jest.fn();
+    const fetchImpl = (async (url: string) => {
+      calls.push(url.replace(/^.*\/api\/v1\.0/, ''));
+      return Response.json(url.endsWith('/boards/9')
+        ? { id: 9, title: 'B', color: '000000', archived: false }
+        : [{ id: 9, title: 'B', color: '000000', archived: false, labels: [{ id: 3, title: 'T', color: 'FF0000' }] }]);
+    }) as unknown as typeof fetch;
+    const client = createDeckClient({ server: 'https://cloud.test', loginName: 'alice', appPassword: 'pw' }, fetchImpl, { log });
+    expect((await client.getBoard(9)).labels).toEqual([{ id: 3, title: 'T', color: 'FF0000' }]);
+    expect(calls).toEqual(['/boards/9', '/boards?details=true']);
+    expect(log).toHaveBeenCalledWith('Deck board read without labels: took them from the board list');
+  });
+
   it('getBoard treats a board the server returns deleted (deletedAt) as gone', async () => {
     const { client } = recorded({ id: 9, title: 'B', color: '000000', archived: false, deletedAt: 1700000000, labels: [] });
     await expect(client.getBoard(9)).rejects.toMatchObject({ status: 404 });
