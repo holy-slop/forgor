@@ -1,0 +1,37 @@
+import { useEffect, useState } from 'react';
+
+import type { DeckBoardController, DeckStack } from '../../data/deck';
+import type { BoardPrefs, LocalMeta } from '../../data/local';
+import { boardSelection, loadSelection, rememberSelection } from './board';
+
+/**
+ * The board's view (List or Columns) and selected column: loaded from the device when the screen
+ * opens, and remembered again whenever they change once the board has loaded. `prefs` stays
+ * undefined until the load finished.
+ */
+export function useBoardPrefs(controller: DeckBoardController, meta: LocalMeta, stacks: DeckStack[],
+  loadedOnce: boolean, notify: (message: string) => void) {
+  const [prefs, setPrefs] = useState<BoardPrefs>();
+  const view = prefs?.view ?? 'list';
+  const selected = boardSelection(prefs?.currentStackId, stacks.map(s => s.id), id => controller.resolveId(id));
+
+  useEffect(() => {
+    let live = true;
+    loadSelection(meta, controller).then(value => {
+      if (live) setPrefs(value ?? { view: 'list' });
+    }).catch(() => {
+      if (live) {
+        setPrefs({ view: 'list' });
+        notify('Could not load the board view.');
+      }
+    });
+    return () => { live = false; };
+  }, [controller, meta, notify]);
+
+  useEffect(() => {
+    if (!prefs || !loadedOnce) return;
+    rememberSelection(meta, controller, view, selected).catch(() => notify('Could not remember the board view.'));
+  }, [controller, loadedOnce, meta, prefs, selected, view, notify]);
+
+  return { prefs, setPrefs, view, selected };
+}

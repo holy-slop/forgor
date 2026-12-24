@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 
 import type { TaskListController } from '../../data/taskListController';
 import type { State, Task, VisibleRow } from '../../model';
+import { createRetirement, RETIRE_FALLBACK_MS } from '../../ui/fieldRetirement';
 
 /** The latest state and visible rows, for event handlers (kept current by the screen). */
 export type LatestList = RefObject<{ state: State; rows: readonly VisibleRow[] }>;
@@ -24,8 +25,6 @@ export interface TitleEditing {
   /** Call before the + button adds a row, so the keyboard moves straight to the new row. */
   handOffToNewRow: () => Task | undefined;
 }
-
-const RETIRE_FALLBACK_MS = 800;
 
 /**
  * Reminders' keyboard flow without the keyboard dipping between rows.
@@ -51,6 +50,8 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
   const suspended = useRef(false);
   const [fields] = useState(() => new Map<string, NativeField>());
   const [drafts] = useState(() => new Map<string, string>());
+  const [deadlines] = useState(() => createRetirement({ fallbackMs: RETIRE_FALLBACK_MS }));
+  useEffect(() => () => deadlines.dispose(), [deadlines]);
 
   const [retiring, setRetiring] = useState<{ uid: string; snapshot?: Task }>();
   const retiringUid = retiring?.uid;
@@ -185,19 +186,19 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
 
   useEffect(() => {
     if (!retiringUid) return;
-    const id = setTimeout(() => {
+    deadlines.retire(retiringUid, uid => {
       if (suspended.current || controller.getSnapshot().reserved) return;
-      if (removingRef.current === retiringUid) removingRef.current = undefined;
-      const draft = drafts.get(retiringUid);
+      if (removingRef.current === uid) removingRef.current = undefined;
+      const draft = drafts.get(uid);
       // A detached draft has its own deadline, which may have just restarted.
-      if (draft !== undefined && controller.getSnapshot().ui.draftUid !== retiringUid) {
-        drafts.delete(retiringUid);
-        dispatch({ type: 'blurEdit', uid: retiringUid, title: draft });
+      if (draft !== undefined && controller.getSnapshot().ui.draftUid !== uid) {
+        drafts.delete(uid);
+        dispatch({ type: 'blurEdit', uid, title: draft });
       }
       setRetiring(undefined);
-    }, RETIRE_FALLBACK_MS);
-    return () => clearTimeout(id);
-  }, [controller, retiringUid, drafts, dispatch]);
+    });
+    return () => deadlines.cancel(retiringUid);
+  }, [controller, retiringUid, drafts, dispatch, deadlines]);
 
   const blocked = useMemo(() => () => {
     const snap = controller.getSnapshot();

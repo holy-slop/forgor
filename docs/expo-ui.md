@@ -15,7 +15,7 @@ Checked on `@expo/ui` 58.1.x. Re-check on every SDK upgrade.
 
 ### Missing
 
-Focus binding (`.focused`/`FocusState`), `draggable`/`dropDestination`/drag gestures, `onKeyPress`, `.transition`, `sensoryFeedback`, `listSectionSeparator`. `environment` takes only editMode, colorScheme, locale and timeZone.
+Focus binding (`.focused`/`FocusState`), `draggable`/`dropDestination`/drag gestures, `onKeyPress`, `.transition`, `sensoryFeedback`, `listSectionSeparator`. Scrolling a List to an off-screen draft row: `scrollPosition(state)` with `id()` exists (58.2.x) and is documented for `ScrollView` and lazy stacks, but nothing shows it positions a SwiftUI `List` or leaves the focused editor mounted (and the repo cannot test it off a phone), so a new row added off screen is not scrolled into view; it keeps its place until it mounts or the entry is cancelled. `environment` takes only editMode, colorScheme, locale and timeZone.
 
 ### Behaviours that look like bugs
 
@@ -35,7 +35,7 @@ Focus binding (`.focused`/`FocusState`), `draggable`/`dropDestination`/drag gest
 - **Keyboard hand-off between rows** (`useKeyboardHandoff`, `EditableTitle`, `CardEntry`):
   - the `TextField` uses `axis="vertical"`, and a `"\n"` in `onTextChange` means Return (`onSubmit` resigns first responder);
   - `onTextChange` is a `'worklet'` (`src/ui/returnKey.ts`, `useReturnKey`, needs `react-native-worklets`, bundled in Expo Go): `@expo/ui` runs it synchronously on the UI thread inside the native text update, so the `"\n"` is stripped (and the U+200B put back) before it is drawn; JS hears about it through `scheduleOnRN`. A plain JS `onTextChange` draws the newline and jumps back a round trip later. Every Return-submitting field (`EditableTitle`, `TagCombobox`, `FieldText`, the card title) uses it;
-  - the old field stays mounted ("retiring") until the new one reports focus, with an 800 ms fallback;
+  - the old field stays mounted ("retiring") until the new one reports focus, with an 800 ms fallback (`createRetirement` in `src/ui/fieldRetirement.ts`, shared by `useKeyboardHandoff` and `CardEntry`);
   - no `autoFocus`: an `onAppear` modifier calls `setSelection(end, end)` and then `focus()`, because `TextField` only applies a selection that changes after its first render; the focus report repeats `setSelection(end, end)` as a safety net;
   - an empty field holds a zero-width space (U+200B), so Backspace on an empty row is detectable and the caret sits on the text line; strip it from every value read. The placeholder is a single space, not empty.
 - **Hiding the line a plain list draws above its first row:** `listRowSeparatorTint('clear')` on the rows (plus `listRowSeparator('hidden')`). Inset-grouped also hides it but shifts the content about 35 pt down and 16 pt right.

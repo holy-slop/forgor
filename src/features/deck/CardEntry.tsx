@@ -3,6 +3,7 @@ import { frame, padding, tint } from '@expo/ui/swift-ui/modifiers';
 import { type ReactElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { DeckBoardController, DeckCard, DeckStack } from '../../data/deck';
+import { createRetirement, RETIRE_FALLBACK_MS } from '../../ui/fieldRetirement';
 import { rowChrome } from '../../ui/theme';
 import { EditableTitle } from '../tasks/EditableTitle';
 import { InfoButton } from '../tasks/TaskRowControls';
@@ -34,8 +35,6 @@ export type EntryRow = DeckCard | EntryField;
 
 export const rowKey = (row: EntryRow) => 'id' in row ? String(row.id) : row.key;
 
-const RETIRE_FALLBACK_MS = 800;
-
 /**
  * Keyboard entry on a board: a new card at the end of a column (the + bubble), or a card's title
  * edited in place (a tap on it), then Reminders' flow from row to row. Every editor is an
@@ -55,6 +54,8 @@ export function useCardEntry(controller: DeckBoardController, options: {
   const [drafts] = useState(() => new Map<string, string>());
   // The mounted native field per UID (`EditableTitle` registers it), to tell a stale blur apart.
   const [fields] = useState(() => new Map<string, NativeField>());
+  const [deadlines] = useState(() => createRetirement({ fallbackMs: RETIRE_FALLBACK_MS }));
+  useEffect(() => () => deadlines.dispose(), [deadlines]);
   const [field, setField] = useState<EntryField>();
   const [retiring, setRetiring] = useState<EntryField>();
   // The last field stays here after the entry ends: a late blur still finds it.
@@ -220,12 +221,12 @@ export function useCardEntry(controller: DeckBoardController, options: {
 
   useEffect(() => {
     if (!retiring) return;
-    const timeout = setTimeout(() => {
+    deadlines.retire(retiring.uid, () => {
       retiringRef.current = undefined;
       setRetiring(undefined);
-    }, RETIRE_FALLBACK_MS);
-    return () => clearTimeout(timeout);
-  }, [retiring]);
+    });
+    return () => deadlines.cancel(retiring.uid);
+  }, [retiring, deadlines]);
 
   // The field's card left its column (refresh, another device): save or keep the text, end.
   const visible = !field || entryStillVisible(controller, field.stack, field);

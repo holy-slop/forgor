@@ -17,16 +17,14 @@ import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { useDeckNotices } from './useDeckNotices';
 import { EmptyState, ErrorBanner, LoadingState } from '../../ui/components/States';
 import { rowChrome, secondaryText } from '../../ui/theme';
-import {
-  boardSelection, displayColor, filterCards, hasDoneColumn, loadSelection, pageDots, refreshBoard, rememberSelection,
-  runLeading,
-} from './board';
+import { displayColor, filterCards, hasDoneColumn, pageDots, refreshBoard, runLeading } from './board';
 import { BoardSettings } from './BoardSettings';
 import { BoardSheet, type Panel } from './BoardSheet';
 import { useCardEntry } from './CardEntry';
 import { Cards, Column, type Actions } from './Cards';
-import type { BoardColumn } from './RowLeading';
+import { useBoardPrefs } from './useBoardPrefs';
 import { useCardRemoval } from './useCardRemoval';
+import { useColumnPages } from './useColumnPages';
 
 interface BoardProps {
   active: boolean;
@@ -80,7 +78,6 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   const { board, stacks, error, loadedOnce, loading } = snapshot;
   const accent = displayColor(board.color);
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
-  const [prefs, setPrefs] = useState<BoardPrefs>();
   const [panel, setPanel] = useState<Panel | null>(null);
   // Board Settings: closed, or open on its main page or on Add Column (the empty board's button).
   const [settings, setSettings] = useState<'main' | 'Add Column'>();
@@ -95,17 +92,11 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   const entry = useCardEntry(controller, {
     accent, onActiveFocus: () => setSearch(undefined), onInfo: id => onOpen(controller.boardId, id),
   });
-  const view = prefs?.view ?? 'list';
-  const selected = boardSelection(prefs?.currentStackId, stacks.map(s => s.id), id => controller.resolveId(id));
-  const current = stacks.find(s => s.id === selected);
-  const target = view === 'list' ? stacks[0] : current;
+  const { prefs, setPrefs, view, selected } = useBoardPrefs(controller, meta, stacks, loadedOnce, notify);
+  const { current, target, layout } = useColumnPages(stacks, view, selected);
   const entryStack = entry.active?.stack;
   const editing = entryStack === undefined ? undefined : stacks.find(s => s.id === controller.resolveId(entryStack));
   const doneColumn = hasDoneColumn(stacks);
-  // The columns without their cards, kept while only cards change: every row's actions use them.
-  const layoutKey = JSON.stringify(stacks.map(s => [s.id, s.title, s.isDoneColumn === true]));
-  const layout = useMemo(() => (JSON.parse(layoutKey) as [number, string, boolean][])
-    .map(([id, title, isDoneColumn]): BoardColumn => ({ id, title, isDoneColumn })), [layoutKey]);
   const filtering = !!search?.trim();
   const shown = useMemo(() => filtering && search
     ? stacks.map(stack => ({ ...stack, cards: filterCards(stack.cards, search) }))
@@ -118,23 +109,8 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   const refresh = useCallback(() => refreshBoard(controller, notify), [controller, notify]);
 
   useEffect(() => {
-    let live = true;
-    loadSelection(meta, controller).then(value => {
-      if (live) setPrefs(value ?? { view: 'list' });
-    }).catch(() => {
-      if (live) {
-        setPrefs({ view: 'list' });
-        notify('Could not load the board view.');
-      }
-    });
     void refresh();
-    return () => { live = false; };
-  }, [controller, meta, refresh, notify]);
-
-  useEffect(() => {
-    if (!prefs || !loadedOnce) return;
-    rememberSelection(meta, controller, view, selected).catch(() => notify('Could not remember the board view.'));
-  }, [controller, loadedOnce, meta, prefs, selected, view, notify]);
+  }, [refresh]);
 
   function show(next: Panel | null) {
     entry.close();
