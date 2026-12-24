@@ -234,6 +234,13 @@ export class BoardListController {
     return this.snapshot.pending;
   }
 
+  /** A refused create's or a stuck move's conflict: the create or move counts in `pendingCount`. */
+  covers(conflict: Conflict): boolean {
+    if (conflict.owner.kind !== 'boards') return false;
+    const temp = Number(conflict.object.key);
+    return this.creates.some((op) => op.tempId === temp) || this.stuck.has(temp);
+  }
+
   /** For the account's status line: the device store's trouble. */
   storageError(): string | undefined {
     return this.snapshot.storage;

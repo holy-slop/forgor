@@ -132,3 +132,36 @@ describe('MemoryTodoStore fault injection', () => {
     await expect(store.moveTodo(obj, B)).resolves.toEqual({ url: `${B}x.ics`, etag: undefined });
   });
 });
+
+/** The demo's hooks (data/demo/faults.ts): product code, unlike the test instrumentation above. */
+describe('MemoryTodoStore demo hooks', () => {
+  it('failNextMove fails the next MOVE once, leaving the object where it was', async () => {
+    const store = new MemoryTodoStore(A, [B]);
+    store.seed('x', ics('x'));
+    const [obj] = await store.listTodos(A);
+    const failure = new Error('Moving the task failed');
+    store.failNextMove = failure;
+    await expect(store.moveTodo(obj, B)).rejects.toBe(failure);
+    expect(store.objects.has(`${A}x.ics`)).toBe(true);
+    expect(store.failNextMove).toBeUndefined();
+    await expect(store.moveTodo(obj, B)).resolves.toMatchObject({ url: `${B}x.ics` });
+  });
+
+  it('failNextMove survives a test seam assigned later', async () => {
+    const store = instrument(new MemoryTodoStore(A, [B]));
+    store.seed('x', ics('x'));
+    const [obj] = await store.listTodos(A);
+    store.failNextMove = new Error('Moving the task failed');
+    store.beforeRequest = () => undefined;
+    await expect(store.moveTodo(obj, B)).rejects.toThrow('Moving the task failed');
+  });
+
+  it('tamperDelete deletes as another client does (the ctag changes)', () => {
+    const store = new MemoryTodoStore(A);
+    const url = store.seed('x', ics('x'));
+    const before = store.ctag(A);
+    store.tamperDelete(url);
+    expect(store.objects.has(url)).toBe(false);
+    expect(store.ctag(A)).not.toBe(before);
+  });
+});

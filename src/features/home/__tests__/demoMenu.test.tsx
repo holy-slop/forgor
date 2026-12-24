@@ -100,6 +100,14 @@ test('Simulate Cloud Edits says what changed', async () => {
     'Changed 1 reminder and 1 card in the cloud. Go online to see them arrive.');
 });
 
+test('Simulate Cloud Edits that fail say so (no unhandled rejection)', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  jest.spyOn(demo.faults, 'simulateCloudEdits').mockRejectedValue(new Error('broken'));
+  await render(true);
+  await act(async () => item('demo-cloud-edits').onPress());
+  expect(alert).toHaveBeenCalledWith('Simulate Cloud Edits', 'The cloud edits could not be made.');
+});
+
 test('Fail Next Move arms the fault and says what happens', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const fail = jest.spyOn(demo.faults, 'failNextMove');

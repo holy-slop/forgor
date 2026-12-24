@@ -184,6 +184,20 @@ it('blocks queued deletion synchronously while confirmed discard clears Keychain
   await cleanup;
 });
 
+it('counts the live board controllers\' queued ops once: in the waiting count and toward the Discard warning', async () => {
+  const { runtime, request, boardWorker, card } = await setupBoard();
+  request.mockRejectedValue(new TypeError('Network request failed'));
+  boardWorker.updateCard(card.id, { title: 'Offline' });
+  await boardWorker.flush();
+  expect(boardWorker.getSnapshot().pending).toBe(1);
+  expect(runtime.store.getSnapshot().waitingCount).toBe(1);
+  expect(runtime.pendingCount()).toBe(1);
+  runtime.controllers.delete(boardWorker.boardId); // its board went away
+  expect(runtime.store.getSnapshot().waitingCount).toBe(0);
+  expect(runtime.pendingCount()).toBe(0);
+  runtime.dispose();
+});
+
 it('counts a Home creation through expiry until discard and counts queued moves', async () => {
   const { runtime, request } = setup();
   const creation = runtime.store.homeWrite(async () => {

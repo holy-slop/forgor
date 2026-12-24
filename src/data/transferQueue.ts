@@ -185,6 +185,12 @@ export class TransferQueue {
     return [...this.queue.values()].find((r) => r.rootUid === uid && (r.from === listUrl || r.to === listUrl));
   }
 
+  /** A queued move (held ones too) whose conflicts have this owner id. */
+  holds(id: string): boolean {
+    const key = ownerKey({ kind: 'transfer', id });
+    return [...this.queue.values()].some((r) => ownerKey(ownerOf(r)) === key);
+  }
+
   /** Queued moves (held ones too) take tasks out of the list; also any list until the queue was read. */
   isSource(url: string): boolean {
     return !this.loaded || [...this.queue.values()].some((r) => r.from === url);

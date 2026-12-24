@@ -352,6 +352,11 @@ export class DeckBoardController {
     return findCard(this.snapshot, this.resolveId(id));
   }
 
+  /** An op waits on this conflict (it counts in `pending`). */
+  holdsConflict(conflictId: string): boolean {
+    return this.queue.heldOn(conflictId) !== undefined;
+  }
+
   /** The ops waiting to be sent, oldest first, held and refused ones too (a copy). */
   queuedOps(): readonly DeckOp[] {
     return [...this.queue.ops];
@@ -374,11 +379,11 @@ export class DeckBoardController {
   }
 
   /**
-   * Only a completed, current listing can confirm a missing card. `beforeSend`: the read the worker
-   * makes before sending a waiting op; offline, its failure is the op's waiting (the status line
-   * says offline), not a load error.
+   * Only a completed, current listing can confirm a missing card. An offline failure of a board
+   * already shown (loaded or restored) sets no error: the status line says offline (spec goal 3:
+   * quiet while offline); a board never shown says it couldn't load.
    */
-  private async readBoard(beforeSend = false): Promise<boolean> {
+  private async readBoard(): Promise<boolean> {
     if (this.confirmed.removed) return false;
     // Created here, not on the server yet: nothing to read, it is all queued.
     if (this.boardId < 0) {
@@ -396,7 +401,7 @@ export class DeckBoardController {
           Promise.all([this.api.listBoards(), this.api.listStacks(this.boardId)]));
       } catch (err) {
         if (generation !== this.generation) return false;
-        const quiet = beforeSend && errorCategory(err) === 'offline';
+        const quiet = errorCategory(err) === 'offline' && this.snapshot.loadedOnce;
         this.publish({ loading: false, ...(quiet ? {} : { error: userMessage(err) }) });
         throw err;
       }
@@ -631,7 +636,7 @@ export class DeckBoardController {
       if (this.records?.blocked || this.boardId < 0) return this.stop();
       if (this.stale && !this.confirmed.removed) {
         try {
-          await this.readBoard(true);
+          await this.readBoard();
         } catch (err) {
           this.retryWanted = retryable(err);
           return this.stop();

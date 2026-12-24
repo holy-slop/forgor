@@ -10,7 +10,7 @@ import { errorCategory, errorText, OFFLINE_TEXT } from './errorText';
 import { LocalMeta, type KeyValueStore } from './local';
 import { arriving, NO_LOCKS, STILL_MOVING, withoutMoving, type MovingLocks } from './movingLocks';
 import { ClosableSyncStore, MemorySyncStore, type SyncStore } from './sync/store';
-import { ConflictCenter } from './sync/conflicts';
+import { ConflictCenter, type Conflict } from './sync/conflicts';
 import type { Connectivity } from './sync/connectivity';
 import { TaskListController, type KeptTitle } from './taskListController';
 import { TransferRunner, type MoveResult, type TransferList } from './transfers';
@@ -111,6 +111,8 @@ export interface PendingSource {
   subscribe(listener: () => void): () => void;
   /** Its device store's trouble, for the status line (`storageError`). */
   storageError?(): string | undefined;
+  /** The conflict holds work counted in `pendingCount` (so it isn't counted again). */
+  covers?(conflict: Conflict): boolean;
 }
 
 export interface AccountStoreOptions {
@@ -191,8 +193,46 @@ export class AccountStore {
   private homePending = 0;
   private noticeSeq = 0;
 
+  /**
+   * Unsent work (the Discard warning): the lists' (kept titles too), Home's writes, queued moves, tag
+   * edits not planned onto boards (planned ones are their boards' ops), the other sources (the board
+   * list, the live board controllers) and conflicts no counted work stands behind.
+   */
   pendingCount() {
-    return this.snapshot.pending + this.homePending + this.transfers.pendingCount() + this.tagEdits.unplanned + this.otherPending();
+    return this.snapshot.pending + this.homePending + this.transfers.pendingCount() + this.tagEdits.unplanned +
+      this.otherPending() + this.bareConflicts();
+  }
+
+  /**
+   * Open conflicts that hold no work counted elsewhere ("Conflicts count toward pending", each item
+   * once). A conflicted task or card is held and stays pending in its list or board, so it counts
+   * there; a list conflict is its list's own change or the tasks' work it keeps; a move's conflict
+   * is its queued move; the board list's are its creates and moves. Restored ones without their work (e.g. a board with no live controller) count here.
+   */
+  private bareConflicts(): number {
+    let count = 0;
+    for (const conflict of this.conflicts?.getSnapshot().conflicts ?? []) if (!this.covered(conflict)) count++;
+    return count;
+  }
+
+  private covered(conflict: Conflict): boolean {
+    const { owner, object } = conflict;
+    switch (owner.kind) {
+      case 'list': {
+        const controller = this.entries.get(owner.url)?.controller;
+        return !!controller && (controller.hasPendingWrite(object.key) || controller.isHeld(object.key));
+      }
+      case 'collections': {
+        // The list's own change, or its tasks' work the conflict keeps (gone or read-only lists).
+        if (this.collections?.hasChange(object.key)) return true;
+        return (this.entries.get(object.key)?.controller.getSnapshot().pending ?? 0) > 0;
+      }
+      case 'transfer':
+        return this.transfers?.holds(owner.id) ?? false;
+      default:
+        for (const source of this.others ?? []) if (source.covers?.(conflict)) return true;
+        return false;
+    }
   }
 
   /** Other unsent work the account counts (the board list's queued creates, deck/boardList.ts). */
@@ -258,6 +298,7 @@ export class AccountStore {
   readonly tagEdits: PendingTagEdits;
   private readonly unsubscribeTagEdits: () => void;
   private readonly unsubscribeCollections: () => void;
+  private readonly unsubscribeConflicts: () => void;
   private shownLists: readonly TaskListInfo[] = [];
   /** `options.records`, closed by `dispose`: nothing is stored after it. */
   private readonly records: ClosableSyncStore | undefined;
@@ -290,6 +331,7 @@ export class AccountStore {
     this.unsubscribeCollections = this.collections.subscribe(() => this.collectionsChanged());
     this.tagEdits = new PendingTagEdits(this.records, options.log);
     this.unsubscribeTagEdits = this.tagEdits.subscribe(() => this.set({})); // waitingCount
+    this.unsubscribeConflicts = this.conflicts.subscribe(() => this.set({})); // waitingCount
     this.transfers = new TransferRunner({
       todos: options.todos,
       session: options.session,
@@ -367,6 +409,7 @@ export class AccountStore {
     this.entries.clear();
     this.unsubscribeCollections();
     this.unsubscribeTagEdits();
+    this.unsubscribeConflicts();
     this.collections.dispose();
     this.listeners.clear();
   }
@@ -970,8 +1013,10 @@ export class AccountStore {
       listErrors: errorsSame ? prevErrors : listErrors,
       pending,
       keptLists,
+      // As `pendingCount`, without the kept titles (they never sync), and with every remembered tag
+      // edit (a planned one also waits to be planned again over the next listing, D4).
       waitingCount: pending - kept + this.homePending + (this.transfers?.pendingCount() ?? 0) + (this.tagEdits?.count ?? 0) +
-        this.otherPending(),
+        this.otherPending() + this.bareConflicts(),
       storageError: this.collections?.getSnapshot().error ?? this.otherStorageError(),
     };
   }

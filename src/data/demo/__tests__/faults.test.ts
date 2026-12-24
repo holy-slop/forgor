@@ -1,8 +1,9 @@
-import { parseTodo, type Task } from '../../../model';
+import { mergeText, parseTodo, type Task } from '../../../model';
 import { DeckBoardController } from '../../deck';
 import { errorCategory, OFFLINE_TEXT } from '../../errorText';
 import { MemoryTodoStore } from '../../memoryStore';
 import { MemoryDeckServer } from '../../deck/memoryServer';
+import { conflictId, type ConflictOwner } from '../../sync/conflicts';
 import { createDemo, DEMO_DECK, DEMO_LIST, DEMO_TASKS, GROCERIES, MemoryListCollections, type DemoRuntime } from '..';
 import { overlappingEdit } from '../faults';
 
@@ -35,7 +36,8 @@ async function setup() {
 }
 
 describe('memory servers offline', () => {
-  const offline = (err: unknown) => {
+  const offline = async (request: Promise<unknown>) => {
+    const err = await request.then(() => undefined, (e: unknown) => e);
     expect(err).toEqual(new TypeError('Network request failed'));
     expect(errorCategory(err)).toBe('offline');
   };
@@ -47,9 +49,9 @@ describe('memory servers offline', () => {
     const lists = new MemoryListCollections([DEMO_LIST]);
     lists.network = network;
     const deck = new MemoryDeckServer({ network });
-    await todos.listTodos('memory://demo/tasks/').then(() => fail('served'), offline);
-    await lists.listTaskLists().then(() => fail('served'), offline);
-    await deck.transport({ api: 'rest', method: 'GET', path: '/boards' }).then(() => fail('served'), offline);
+    await offline(todos.listTodos('memory://demo/tasks/'));
+    await offline(lists.listTaskLists());
+    await offline(deck.transport({ api: 'rest', method: 'GET', path: '/boards' }));
     network.online = true;
     await expect(todos.listTodos('memory://demo/tasks/')).resolves.toEqual([]);
     await expect(lists.listTaskLists()).resolves.toHaveLength(1);
@@ -65,14 +67,12 @@ describe('overlappingEdit', () => {
     ['Milk\nEggs\nBread', 'Milk\nTwo eggs\nBread', 'lines'],
     ['Milk\nEggs\nBread', 'Milk\nEggs\nBread\nButter', 'lines'],
   ] as const)('changes what %j → %j changed, so the merge asks', async (base, mine, unit) => {
-    const { mergeText } = jest.requireActual('../../../model');
     const cloud = overlappingEdit(base, mine, unit);
     expect(cloud).not.toBe(base);
     expect(mergeText(base, mine, cloud, unit).merged).toBeUndefined();
   });
 
   it('an unchanged text gets an edit that merges', () => {
-    const { mergeText } = jest.requireActual('../../../model');
     const cloud = overlappingEdit('Milk\nEggs', 'Milk\nEggs', 'lines');
     expect(cloud).not.toBe('Milk\nEggs');
     expect(mergeText('Milk\nEggs', 'Milk\nEggs', cloud, 'lines').merged).toBe(cloud);
@@ -88,6 +88,9 @@ describe('DemoFaults', () => {
     board.updateCard(DEMO_DECK.cards.photographer, { title: 'Book two photographers' });
     await list.flush();
     await board.flush();
+    // Sync passes while offline (returning to Home, pull to refresh) read the board: still quiet.
+    await demo.sync.run();
+    await demo.sync.run({ full: true });
     const snap = list.getSnapshot();
     expect(snap.pending).toBe(1);
     expect(snap.refused).toEqual([]);
@@ -95,8 +98,8 @@ describe('DemoFaults', () => {
     expect([undefined, OFFLINE_TEXT]).toContain(snap.error);
     expect(board.getSnapshot()).toMatchObject({ pending: 1, refused: [], error: undefined });
     expect(failures).toEqual([]);
-    expect(demo.store.getSnapshot()).toMatchObject({ offline: true });
-    expect(demo.store.getSnapshot().waitingCount).toBeGreaterThanOrEqual(1);
+    // Home's line: the reminder and the card.
+    expect(demo.store.getSnapshot()).toMatchObject({ offline: true, waitingCount: 2 });
 
     demo.faults.setOnline(true);
     await demo.sync.run({ join: true });
@@ -133,6 +136,11 @@ describe('DemoFaults', () => {
       `list:editedDeleted:${DEMO_TASKS.groceries}`,
       `list:fields:${DEMO_TASKS.planTrip}`,
     ]);
+    // Each conflicted reminder and card counts once (held and pending), not again as a conflict.
+    expect(list.getSnapshot().pending).toBe(3);
+    expect(board.getSnapshot()).toMatchObject({ pending: 2, held: [DEMO_DECK.cards.announcement, DEMO_DECK.cards.tshirts] });
+    expect(demo.store.getSnapshot().waitingCount).toBe(5);
+    expect(demo.store.pendingCount()).toBe(5);
   });
 
   it('a second edited card is archived and a second moved card loses its column in the cloud', async () => {
@@ -158,6 +166,38 @@ describe('DemoFaults', () => {
       `board:moveClash:${cards.tshirts}`,
     ]));
     expect(kinds().some((k) => k.startsWith('board:containerGone:'))).toBe(true);
+  });
+
+  it.each([
+    ['its schedule', { due: '2026-12-20' }, 'schedule'],
+    ['its notes', { notes: 'Pack light' }, 'notes'],
+    ['its URL', { url: 'https://example.org/mine' }, 'url'],
+  ] as const)('the first pending reminder is changed in the cloud where the user changed it (%s): the merge asks', async (_, patch, field) => {
+    const { list, edit } = await setup();
+    demo.faults.setOnline(false);
+    edit(DEMO_TASKS.planTrip, patch);
+    await list.flush();
+    await demo.faults.simulateCloudEdits();
+    demo.faults.setOnline(true);
+    await demo.sync.run({ join: true });
+    const [conflict] = demo.store.conflicts.getSnapshot().conflicts;
+    expect(conflict).toMatchObject({ kind: 'fields', object: { key: DEMO_TASKS.planTrip } });
+    expect(conflict.fields?.map((f) => f.field)).toEqual([field]);
+  });
+
+  it('an open conflict with no pending change behind it counts as waiting once', async () => {
+    await setup();
+    const conflict = (owner: ConflictOwner, key: string) => ({
+      id: conflictId(owner, key, 'editedDeleted'), owner, kind: 'editedDeleted' as const,
+      object: { type: 'task' as const, key, title: 'Gone', where: 'Reminders' },
+      options: [{ id: 'restore', label: 'Restore' }, { id: 'accept', label: 'Accept' }],
+    });
+    expect(demo.store.getSnapshot().waitingCount).toBe(0);
+    await demo.store.conflicts.record(conflict({ kind: 'list', url: DEMO_LIST.url }, 'not-pending'));
+    expect(demo.store.getSnapshot().waitingCount).toBe(1);
+    await demo.store.conflicts.record(conflict({ kind: 'board', id: 999 }, 'card:1'));
+    expect(demo.store.getSnapshot().waitingCount).toBe(2);
+    expect(demo.store.pendingCount()).toBe(2);
   });
 
   it('Simulate Cloud Edits with nothing pending edits a reminder and a card, which merge', async () => {

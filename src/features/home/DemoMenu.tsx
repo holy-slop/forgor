@@ -16,7 +16,13 @@ export function DemoMenu({ faults }: { faults: DemoFaults }) {
   const online = useSyncExternalStore(faults.subscribe, () => faults.online);
   const network = online ? 'Go Offline' : 'Go Online';
   async function simulate() {
-    const summary = await faults.simulateCloudEdits();
+    let summary: string;
+    try {
+      summary = await faults.simulateCloudEdits();
+    } catch {
+      Alert.alert('Simulate Cloud Edits', 'The cloud edits could not be made.');
+      return;
+    }
     Alert.alert('Simulate Cloud Edits', faults.online ? summary : `${summary} Go online to see them arrive.`);
   }
   function failMove() {

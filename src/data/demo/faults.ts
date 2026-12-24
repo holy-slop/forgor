@@ -78,13 +78,37 @@ export function overlappingEdit(base: string, mine: string, unit: TextUnit): str
   return all !== base && all ? all : unit === 'words' ? 'Cloud' : ADDED;
 }
 
-/** A later schedule: one day on, or today when there was none. */
-function laterSchedule(task: Task, now: Date): Pick<Task, 'due' | 'start'> {
+/** A later schedule: `days` on, or that many days from yesterday when there was none (1: today). */
+function laterSchedule(task: Task, now: Date, days = 1): Pick<Task, 'due' | 'start'> {
   const shift = (value: string | undefined) => {
     if (value === undefined) return undefined;
-    return isAllDay(value) ? shiftDay(value, 1) : new Date(dueDate(value).getTime() + DAY_MS).toISOString();
+    return isAllDay(value) ? shiftDay(value, days) : new Date(dueDate(value).getTime() + days * DAY_MS).toISOString();
   };
-  return task.due ? { due: shift(task.due), start: shift(task.start) } : { due: localDayOf(now), start: task.start };
+  return task.due ? { due: shift(task.due), start: shift(task.start) } : { due: shiftDay(localDayOf(now), days - 1), start: task.start };
+}
+
+const scheduleKey = (t: Pick<Task, 'due' | 'start' | 'recurrence'>) => JSON.stringify([t.due, t.start, t.recurrence ?? null]);
+
+/**
+ * The cloud's change to the first pending reminder, aimed at a field the user changed so the merge
+ * asks: the title or notes (overlapping words or lines), the schedule or the URL (another value).
+ * Deleted here, any change asks. A change only to fields that never conflict (completion, tags,
+ * order) gets a title edit, which merges.
+ */
+function aimedEdit({ base, mine }: Pick<PendingTask, 'base' | 'mine'>, now: Date): Partial<Task> {
+  if (mine && mine.title !== base.title) return { title: overlappingEdit(base.title, mine.title, 'words') };
+  if (mine && (mine.notes ?? '') !== (base.notes ?? '')) {
+    return { notes: overlappingEdit(base.notes ?? '', mine.notes ?? '', 'lines') };
+  }
+  if (mine && scheduleKey(mine) !== scheduleKey(base)) {
+    const later = laterSchedule(base, now);
+    return scheduleKey({ ...base, ...later }) !== scheduleKey(mine) ? later : laterSchedule(base, now, 2);
+  }
+  if (mine && (mine.url ?? '') !== (base.url ?? '')) {
+    const url = `${base.url ?? 'https://example.org/'}#cloud`;
+    return { url: url !== mine.url ? url : `${url}-2` };
+  }
+  return { title: overlappingEdit(base.title, base.title, 'words') };
 }
 
 const plural = (n: number, word: string) => (n === 1 ? `1 ${word}` : `${n} ${word}s`);
@@ -124,7 +148,7 @@ interface PendingCard {
  *
  * - `setOnline`: the memory servers throw what `fetch` throws offline; going online runs a pass.
  * - `simulateCloudEdits`: edits made "on another device", aimed at what the user has pending (in
- *   the cloud's order): the first pending reminder's title (or notes) overlapping the user's edit,
+ *   the cloud's order): the first pending reminder changed where the user changed it (`aimedEdit`),
  *   the second deleted, the third rescheduled; the first edited card's description (or title)
  *   overlapping, the first moved card moved to another column, the second moved card's target
  *   column deleted, the second edited card archived. Without pending work it edits the first open
@@ -134,20 +158,11 @@ interface PendingCard {
  *   kept); the next full refresh (pull to refresh) lists it again.
  */
 export class DemoFaults {
-  private moveFails = false;
   private hideTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly now: () => Date;
 
   constructor(private readonly deps: DemoFaultsDeps) {
     this.now = deps.now ?? (() => new Date());
-    const seam = deps.todos.beforeRequest;
-    deps.todos.beforeRequest = (call) => {
-      if (this.moveFails && call.startsWith('MOVE ')) {
-        this.moveFails = false;
-        throw new HttpError('Moving the task failed (HTTP 503)', 503);
-      }
-      return seam?.(call);
-    };
   }
 
   get online(): boolean {
@@ -162,8 +177,9 @@ export class DemoFaults {
     this.deps.connectivity.set(online);
   }
 
+  /** The next MOVE between lists fails once with server trouble (a fresh move isn't queued on it). */
   failNextMove(): void {
-    this.moveFails = true;
+    this.deps.todos.failNextMove = new HttpError('Moving the task failed (HTTP 503)', 503);
   }
 
   /** The list `hideList` hides without a URL: the first one shown. */
@@ -260,13 +276,7 @@ export class DemoFaults {
       this.writeTask(open.objectUrl, open.cloud, { notes: overlappingEdit(notes, notes, 'lines') }, now);
       return 1;
     }
-    // An overlapping edit of what the user changed: the title, else the notes.
-    const { base, mine, cloud } = first;
-    if (mine && mine.title === base.title && (mine.notes ?? '') !== (base.notes ?? '')) {
-      this.writeTask(first.objectUrl, cloud, { notes: overlappingEdit(base.notes ?? '', mine.notes ?? '', 'lines') }, now);
-    } else {
-      this.writeTask(first.objectUrl, cloud, { title: overlappingEdit(base.title, mine?.title ?? base.title, 'words') }, now);
-    }
+    this.writeTask(first.objectUrl, first.cloud, aimedEdit(first, now), now);
     if (second) this.deps.todos.tamperDelete(second.objectUrl);
     if (third) this.writeTask(third.objectUrl, third.cloud, laterSchedule(third.cloud, now), now);
     return 1 + (second ? 1 : 0) + (third ? 1 : 0);

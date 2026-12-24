@@ -1,5 +1,5 @@
 import { AccountStore } from '../accountStore';
-import { BoardListController, DeckDueItemsSource, type BoardControllerFor, type DeckBoardController } from '../deck';
+import { BoardListController, DeckDueItemsSource, LiveBoards, type BoardControllerFor } from '../deck';
 import { LocalMeta, MemoryKeyValueStore } from '../local';
 import { ConflictCenter } from '../sync/conflicts';
 import { ManualConnectivity } from '../sync/connectivity';
@@ -33,7 +33,8 @@ export class DemoRuntime {
   readonly deck;
   readonly store: AccountStore;
   readonly boards: BoardListController;
-  readonly controllers = new Map<number, DeckBoardController>();
+  /** The screens' board controllers (counted as the account's unsent work, as the runtime's). */
+  readonly controllers = new LiveBoards();
   readonly connectivity = new ManualConnectivity(true);
   readonly sync: SyncScheduler;
   readonly faults: DemoFaults;
@@ -63,6 +64,7 @@ export class DemoRuntime {
     });
     this.boards = new BoardListController({ api: this.deck, conflicts: this.store.conflicts });
     this.undo.push(this.store.countPending(this.boards));
+    this.undo.push(this.store.countPending(this.controllers));
     const boards = () => [...this.controllers.values()];
     this.sync = new SyncScheduler({
       collections: this.store.collections,

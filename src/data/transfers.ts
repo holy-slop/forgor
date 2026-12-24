@@ -161,6 +161,11 @@ export class TransferRunner {
     return this.options.records !== undefined;
   }
 
+  /** A queued move with this conflict owner id (`{ kind: 'transfer', id }`): it counts in `pendingCount`. */
+  holds(id: string): boolean {
+    return this.queue.holds(id);
+  }
+
   /** Moves asked for and not finished, and queued moves, minus a placement write its list already counts. */
   pendingCount(): number {
     const placement = this.placing;

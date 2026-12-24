@@ -27,6 +27,11 @@ export class MemoryTodoStore implements TodoStore {
    * fails with what `fetch` throws offline, before it is served.
    */
   network?: { online: boolean };
+  /**
+   * The demo's Fail Next Move (`DemoFaults`): the next MOVE fails with this error, before it is
+   * served, then the hook clears. Independent of the test seams.
+   */
+  failNextMove?: Error;
   private readonly lists = new Map<string, number>();
   private counter = 0;
 
@@ -153,6 +158,11 @@ export class MemoryTodoStore implements TodoStore {
     const name = obj.url.slice(obj.url.lastIndexOf('/') + 1);
     const hook = this.record(`MOVE ${name}`);
     if (hook) await hook;
+    const failure = this.failNextMove;
+    if (failure) {
+      this.failNextMove = undefined;
+      throw failure;
+    }
     const cur = this.objects.get(obj.url);
     if (!cur) throw new HttpError('Moving the task failed (HTTP 404)', 404);
     if (!this.lists.has(targetListUrl)) throw new HttpError('Moving the task failed (HTTP 409)', 409);

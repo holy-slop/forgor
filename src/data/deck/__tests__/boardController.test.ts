@@ -61,6 +61,48 @@ describe('loading', () => {
     expect(ctl.getSnapshot().error).toMatch(/500/);
     expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a b c | Doing: u');
   });
+
+  // Spec goal 3: offline, the status line says so; the board shows no error banner.
+  it('an offline read of a loaded board (a sync pass, pull to refresh) stays quiet and keeps the data', async () => {
+    const { ctl, server } = await setup();
+    server.network = { online: false };
+    await expect(ctl.refresh()).rejects.toEqual(new TypeError('Network request failed'));
+    expect(ctl.getSnapshot()).toMatchObject({ error: undefined, loading: false, loadedOnce: true });
+    expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a b c | Doing: u');
+  });
+
+  it('the read before sending a waiting op stays quiet offline; the op waits', async () => {
+    const { ctl, server, a } = await setup();
+    server.network = { online: false };
+    ctl.updateCard(a, { title: 'offline 1' });
+    await ctl.flush();
+    ctl.updateCard(a, { title: 'offline 2' }); // the board is stale now: read first
+    await ctl.flush();
+    expect(ctl.getSnapshot()).toMatchObject({ error: undefined, pending: 1, refused: [] });
+    server.network.online = true;
+    await ctl.flush();
+    expect(server.card(a)?.title).toBe('offline 2');
+  });
+
+  it('a board never loaded says it could not load, offline too (no endless spinner)', async () => {
+    const { deck, server } = await setup();
+    const [board] = await deck.listBoards();
+    server.network = { online: false };
+    const ctl = new DeckBoardController(deck, board);
+    await expect(ctl.refresh()).rejects.toBeDefined();
+    expect(ctl.getSnapshot()).toMatchObject({ error: 'Could not reach the server.', loadedOnce: false });
+  });
+
+  it('a failed read that is not offline keeps its banner', async () => {
+    const { ctl, server, a } = await setup();
+    server.network = { online: false };
+    ctl.updateCard(a, { title: 'offline 1' });
+    await ctl.flush();
+    server.network.online = true;
+    server.gate.fail({ path: /\/stacks$/ }, 503);
+    await ctl.flush();
+    expect(ctl.getSnapshot()).toMatchObject({ error: expect.stringMatching(/503/), pending: 1 });
+  });
 });
 
 describe('optimistic edits through one sequential worker', () => {

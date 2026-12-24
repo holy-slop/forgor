@@ -299,6 +299,12 @@ export class CollectionController {
     return this.forgot.has(url) && !this.records.has(url);
   }
 
+  /** The list's own change (create, fields, delete) waits to be sent: it counts in `pending`. */
+  hasChange(url: string): boolean {
+    const rec = this.records.get(this.current(url));
+    return !!rec && (!!rec.op || hasLocal(rec));
+  }
+
   /** The list has a server copy (false while its create is queued). Unknown lists exist. */
   exists(url: string): boolean {
     return this.records.get(this.current(url))?.op !== 'create';

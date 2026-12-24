@@ -2,7 +2,7 @@ import { authHeader, type NextcloudAccount } from './account';
 import { AccountStore } from './accountStore';
 import { createCalDav } from './caldav';
 import {
-  BoardListController, createDeckClient, DeckBoardController, DeckDueItemsSource, type BoardListing, type DeckBoard,
+  BoardListController, createDeckClient, DeckBoardController, DeckDueItemsSource, LiveBoards, type BoardListing, type DeckBoard,
 } from './deck';
 import { boardRecordKeys, boardsWithOps, movedConflict, type RecordBatch } from './deck/boardRecords';
 import { AuthError } from './errors';
@@ -74,7 +74,8 @@ const unknownBoard = (id: number): DeckBoard => ({ id, title: '', color: '', arc
  * knows (a discard cut short) are cleared at start.
  */
 export class AccountRuntime {
-  readonly controllers = new Map<number, DeckBoardController>();
+  /** The live board controllers by board id: the store counts their queued ops (status line, Discard). */
+  readonly controllers = new LiveBoards();
   readonly store: AccountStore;
   /** The boards, cached, and the boards created here (deck/boardList.ts). */
   readonly boards: BoardListController;
@@ -147,6 +148,7 @@ export class AccountRuntime {
       controller: (id) => this.controllers.get(id),
     });
     this.store.countPending(this.boards);
+    this.store.countPending(this.controllers);
     this.sync = new SyncScheduler({
       collections: this.store.collections,
       store: this.store,
@@ -363,10 +365,9 @@ export class AccountRuntime {
     };
   }
 
+  /** The account's unsent work: the store counts the live board controllers too (`controllers`). */
   pendingCount() {
-    let count = this.store.pendingCount();
-    for (const board of this.controllers.values()) count += board.getSnapshot().pending;
-    return count;
+    return this.store.pendingCount();
   }
 
   /**
