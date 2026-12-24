@@ -1,4 +1,4 @@
-import { syncStoreContract } from '../../data/sync/storeContract';
+import { syncStoreContract } from '../../data/sync/__tests__/helpers/storeContract';
 import { openSyncStore, SqliteSyncStore } from '../syncStore';
 
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
@@ -8,7 +8,15 @@ class FakeDatabase {
   rows = new Map<string, string>();
   sql: string[] = [];
   failOn: string | null = null;
-  async execAsync(source: string) { this.sql.push(source); }
+  failCreate = false;
+  closed = false;
+  busy = false;
+  delay = 0;
+  async execAsync(source: string) {
+    this.sql.push(source);
+    if (this.failCreate) throw new Error('no space');
+  }
+  async closeAsync() { this.closed = true; }
   async runAsync(source: string, params: string[]) {
     this.sql.push(source);
     if (this.failOn && params[0] === this.failOn) throw new Error('disk full');
@@ -31,12 +39,17 @@ class FakeDatabase {
       .map((key) => ({ key, value: this.rows.get(key)! }));
   }
   async withTransactionAsync(task: () => Promise<void>) {
+    if (this.busy) throw new Error('nested BEGIN');
+    this.busy = true;
     const snapshot = new Map(this.rows);
     try {
+      await new Promise((resolve) => setTimeout(resolve, this.delay));
       await task();
     } catch (error) {
       this.rows = snapshot;
       throw error;
+    } finally {
+      this.busy = false;
     }
   }
 }
@@ -54,6 +67,47 @@ syncStoreContract('SqliteSyncStore', (namespace) => {
 });
 
 describe('SqliteSyncStore', () => {
+  it('rejects an invalid namespace', () => {
+    expect(() => new SqliteSyncStore('', async () => ({}) as never)).toThrow();
+    expect(() => new SqliteSyncStore('a/b', async () => ({}) as never)).toThrow();
+  });
+
+  it('serialises overlapping batches from different stores, in order', async () => {
+    const db = new FakeDatabase();
+    db.delay = 5;
+    const a = new SqliteSyncStore('a', async () => db as never);
+    const b = new SqliteSyncStore('b', async () => db as never);
+    await Promise.all([a.batch([{ key: 'k', value: 1 }]), b.batch([{ key: 'k', value: 2 }]), a.batch([{ key: 'k', value: 3 }])]);
+    expect(await a.get('k')).toBe(3);
+    expect(await b.get('k')).toBe(2);
+  });
+
+  it('does not let a failing batch block the next one', async () => {
+    const db = new FakeDatabase();
+    const store = new SqliteSyncStore('a', async () => db as never);
+    db.failOn = 'a/bad';
+    const failing = store.batch([{ key: 'bad', value: 1 }]);
+    const next = store.batch([{ key: 'good', value: 2 }]);
+    await expect(failing).rejects.toThrow('disk full');
+    await next;
+    expect(await store.get('good')).toBe(2);
+  });
+
+  it('closes the database when creating the table fails, and retries the next time', async () => {
+    const bad = new FakeDatabase();
+    bad.failCreate = true;
+    let store!: ReturnType<typeof openSyncStore>;
+    jest.isolateModules(() => {
+      const { openDatabaseAsync } = jest.requireMock('expo-sqlite') as { openDatabaseAsync: jest.Mock };
+      openDatabaseAsync.mockResolvedValueOnce(bad).mockResolvedValueOnce(new FakeDatabase());
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      store = (require('../syncStore') as typeof import('../syncStore')).openSyncStore('a');
+    });
+    await expect(store.get('x')).rejects.toThrow('no space');
+    expect(bad.closed).toBe(true);
+    expect(await store.get('x')).toBeUndefined();
+  });
+
   it('prefixes keys with the namespace and wraps values as { v: 1, value }', async () => {
     const db = new FakeDatabase();
     const store = new SqliteSyncStore('a', async () => db as never);
@@ -72,6 +126,7 @@ describe('SqliteSyncStore', () => {
   it('opens the database once, creates the table, and shares the connection', async () => {
     const { openDatabaseAsync } = jest.requireMock('expo-sqlite') as { openDatabaseAsync: jest.Mock };
     const db = new FakeDatabase();
+    openDatabaseAsync.mockReset();
     openDatabaseAsync.mockResolvedValue(db);
     const a = openSyncStore('a');
     const b = openSyncStore('b');

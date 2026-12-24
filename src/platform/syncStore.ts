@@ -8,10 +8,26 @@ import { decodeRecord, encodeRecord, type SyncStore } from '../data/sync/store';
  */
 const DATABASE_NAME = 'forgor-sync.db';
 const SEPARATOR = '/';
-/** Above every character that can follow a prefix in a key. */
-const UPPER = '￿';
 
-type Database = Pick<SQLiteDatabase, 'execAsync' | 'runAsync' | 'getAllAsync' | 'getFirstAsync' | 'withTransactionAsync'>;
+/** The smallest string above every string starting with `prefix` (the last code unit incremented). */
+function upperBound(prefix: string): string {
+  let end = prefix.length;
+  while (end > 0 && prefix.charCodeAt(end - 1) === 0xffff) end--;
+  return end === 0 ? '\uffff' : prefix.slice(0, end - 1) + String.fromCharCode(prefix.charCodeAt(end - 1) + 1);
+}
+
+/**
+ * Every write and transaction of the app goes through this queue: one shared connection cannot
+ * interleave statements of two transactions. A failed task does not block the next one.
+ */
+let writeQueue: Promise<unknown> = Promise.resolve();
+function serialized<T>(task: () => Promise<T>): Promise<T> {
+  const run = writeQueue.then(task);
+  writeQueue = run.catch(() => undefined);
+  return run;
+}
+
+type Database = Pick<SQLiteDatabase, 'execAsync' | 'closeAsync' | 'runAsync' | 'getAllAsync' | 'getFirstAsync' | 'withTransactionAsync'>;
 
 let sharedDatabase: Promise<Database> | null = null;
 
@@ -19,7 +35,12 @@ let sharedDatabase: Promise<Database> | null = null;
 function defaultDatabase(): Promise<Database> {
   sharedDatabase ??= (async () => {
     const db = await openDatabaseAsync(DATABASE_NAME);
-    await db.execAsync('CREATE TABLE IF NOT EXISTS records (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)');
+    try {
+      await db.execAsync('CREATE TABLE IF NOT EXISTS records (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)');
+    } catch (error) {
+      await db.closeAsync().catch(() => undefined);
+      throw error;
+    }
     return db;
   })().catch((error) => {
     sharedDatabase = null;
@@ -50,7 +71,7 @@ export class SqliteSyncStore implements SyncStore {
     const full = this.prefix + prefix;
     const rows = await db.getAllAsync<{ key: string; value: string }>(
       'SELECT key, value FROM records WHERE key >= ? AND key < ? ORDER BY key',
-      [full, full + UPPER]
+      [full, upperBound(full)]
     );
     const result: { key: string; value: T }[] = [];
     for (const row of rows) {
@@ -64,17 +85,19 @@ export class SqliteSyncStore implements SyncStore {
   async batch(puts: { key: string; value: unknown }[], deletes: string[] = []): Promise<void> {
     const encoded = puts.map((put) => [this.prefix + put.key, encodeRecord(put.value)] as const);
     const db = await this.getDatabase();
-    await db.withTransactionAsync(async () => {
-      for (const [key, text] of encoded) {
-        await db.runAsync('INSERT OR REPLACE INTO records (key, value) VALUES (?, ?)', [key, text]);
-      }
-      for (const key of deletes) await db.runAsync('DELETE FROM records WHERE key = ?', [this.prefix + key]);
-    });
+    await serialized(() =>
+      db.withTransactionAsync(async () => {
+        for (const [key, text] of encoded) {
+          await db.runAsync('INSERT OR REPLACE INTO records (key, value) VALUES (?, ?)', [key, text]);
+        }
+        for (const key of deletes) await db.runAsync('DELETE FROM records WHERE key = ?', [this.prefix + key]);
+      })
+    );
   }
 
   async clear(): Promise<void> {
     const db = await this.getDatabase();
-    await db.runAsync('DELETE FROM records WHERE key >= ? AND key < ?', [this.prefix, this.prefix + UPPER]);
+    await serialized(() => db.runAsync('DELETE FROM records WHERE key >= ? AND key < ?', [this.prefix, upperBound(this.prefix)]));
   }
 }
 

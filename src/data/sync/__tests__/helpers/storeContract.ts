@@ -1,4 +1,4 @@
-import { CorruptRecordError, type SyncStore } from './store';
+import { CorruptRecordError, type SyncStore } from '../../store';
 
 /** Jest contract tests for every `SyncStore` implementation (memory and SQLite run the same suite). */
 export function syncStoreContract(
@@ -70,10 +70,17 @@ export function syncStoreContract(
       await expect(store.scan('')).rejects.toBeInstanceOf(CorruptRecordError);
     });
 
-    it('rejects an invalid namespace', () => {
-      expect(() => create('')).toThrow();
-      expect(() => create('a/b')).toThrow();
+    it('rejects a put of undefined and leaves the batch unapplied', async () => {
+      const { store } = create('a');
+      await expect(store.batch([{ key: 'a', value: 1 }, { key: 'b', value: undefined }])).rejects.toThrow(TypeError);
+      expect(await store.scan('')).toEqual([]);
+    });
+
+    it('includes keys with astral characters', async () => {
+      const { store } = create('a');
+      await store.batch([{ key: 'task/\u{1F600}', value: 1 }, { key: 'task/\uffff', value: 2 }, { key: 'tasks', value: 3 }]);
+      expect((await store.scan('task/')).map((r) => r.value).sort()).toEqual([1, 2]);
+      expect((await store.scan('')).length).toBe(3);
     });
   });
 }
-

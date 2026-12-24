@@ -1,5 +1,5 @@
 import { MemorySyncStore } from '../store';
-import { syncStoreContract } from '../storeContract';
+import { syncStoreContract } from './helpers/storeContract';
 
 describe('MemorySyncStore', () => {
   it('does not let callers mutate stored state', async () => {
@@ -14,7 +14,6 @@ describe('MemorySyncStore', () => {
 });
 
 syncStoreContract('MemorySyncStore', (namespace) => {
-  if (!namespace || namespace.includes('/')) throw new Error('invalid');
   const stores = new Map<string, MemorySyncStore>();
   const open = (ns: string) => stores.get(ns) ?? stores.set(ns, new MemorySyncStore()).get(ns)!;
   // The memory store is one namespace; "raw" writes go through a private map hook.

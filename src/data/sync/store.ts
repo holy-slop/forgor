@@ -23,8 +23,9 @@ export class CorruptRecordError extends Error {
 
 const VERSION = 1;
 
-/** The stored text for a value: JSON `{ v: 1, value }`. Throws if the value is not serialisable. */
+/** The stored text for a value: JSON `{ v: 1, value }`. Throws if the value is undefined or not serialisable. */
 export function encodeRecord(value: unknown): string {
+  if (value === undefined) throw new TypeError('Cannot store undefined');
   return JSON.stringify({ v: VERSION, value });
 }
 
