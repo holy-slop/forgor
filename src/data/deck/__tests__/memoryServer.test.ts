@@ -1,10 +1,10 @@
 import { HttpError } from '../../errors';
-import { MemoryDeckServer } from '../memoryServer';
+import { gatedDeckServer } from './helpers/gates';
 import type { RawBoard, RawCard, RawComment, RawStack } from '../raw';
 
 /** The memory server answers the same requests as Deck 1.19.3 with the behaviour R4 measured (R3 Part E). */
 function setup() {
-  const server = new MemoryDeckServer({ user: { uid: 'alice', displayName: 'Alice Example' }, now: () => new Date('2026-12-15T12:00:00Z') });
+  const server = gatedDeckServer({ user: { uid: 'alice', displayName: 'Alice Example' }, now: () => new Date('2026-12-15T12:00:00Z') });
   const boardId = server.addBoard({ title: 'Board', color: '0082C9' });
   const s1 = server.addStack(boardId, { title: 'To do', order: 0 });
   const s2 = server.addStack(boardId, { title: 'Doing', order: 1 });
@@ -283,7 +283,7 @@ describe('overview/upcoming (A.7)', () => {
 describe('test hooks', () => {
   it('failNext fails the next matching request once; calls are logged', async () => {
     const { send, server, boardId } = setup();
-    server.failNext(500, { method: 'GET', path: /\/stacks$/ });
+    server.gate.fail({ method: 'GET', path: /\/stacks$/ }, 500);
     expect(await status(send({ api: 'rest', method: 'GET', path: `/boards/${boardId}/stacks` }))).toBe(500);
     expect(await status(send({ api: 'rest', method: 'GET', path: `/boards/${boardId}/stacks` }))).toBe(200);
     expect(server.calls).toEqual([`GET /boards/${boardId}/stacks`, `GET /boards/${boardId}/stacks`]);
@@ -301,24 +301,24 @@ describe('test hooks', () => {
 
   it('hold() queues requests until release()', async () => {
     const { send, server } = setup();
-    server.hold();
+    server.gate.hold();
     let done = false;
     const p = send({ api: 'rest', method: 'GET', path: '/boards' }).then(() => (done = true));
     await new Promise((r) => setTimeout(r, 5));
     expect(done).toBe(false);
-    server.release();
+    server.gate.release();
     await p;
     expect(done).toBe(true);
   });
 
   it('hold(match) only holds matching requests', async () => {
     const { send, server, boardId } = setup();
-    server.hold({ method: 'PUT' });
+    server.gate.hold({ method: 'PUT' });
     let put = false;
     const p = send({ api: 'rest', method: 'PUT', path: `/boards/${boardId}`, body: { title: 'B', color: '000000' } }).then(() => (put = true));
     await send({ api: 'rest', method: 'GET', path: '/boards' });
     expect(put).toBe(false);
-    server.release();
+    server.gate.release();
     await p;
     expect(put).toBe(true);
   });

@@ -2,7 +2,8 @@ import { act, useState } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { cardDraftOf, cardWrites } from '../../../data/deck/cardDraft';
-import { DeckBoardController, MemoryDeckServer, MemoryDeckStore } from '../../../data/deck';
+import { DeckBoardController, MemoryDeckStore } from '../../../data/deck';
+import { gatedDeckServer } from '../../../data/deck/__tests__/helpers/gates';
 import { CommentField, Comments, useDiscussion } from '../CardComments';
 import { CardDescriptionField } from '../CardDescriptionField';
 
@@ -72,7 +73,7 @@ beforeEach(() => {
 });
 
 async function setup(description = 'original') {
-  const server = new MemoryDeckServer({ user: { uid: 'a', displayName: 'A' } });
+  const server = gatedDeckServer({ user: { uid: 'a', displayName: 'A' } });
   const board = server.addBoard({ title: 'Board', color: '0082C9' });
   const stack = server.addStack(board, { title: 'Todo', order: 0 });
   const id = server.addCard(stack, { title: 'Card', description, order: 0 });
@@ -205,7 +206,7 @@ test.each([false, true])('reopening inherits pending Send and syncs completion (
     return <CommentField initial={controller.commentDraft(id)} discussion={discussion}
       onDraft={value => controller.setCommentDraft(id, value)} />;
   }
-  server.hold({ method: 'POST' });
+  server.gate.hold({ method: 'POST' });
   await act(async () => root.render(<Composer key="first" />));
   await press('send-comment');
   mockProgress.mockClear();
@@ -219,7 +220,7 @@ test.each([false, true])('reopening inherits pending Send and syncs completion (
     field.onTextChange('next');
   });
   await act(async () => {
-    server.release();
+    server.gate.release();
     await controller.flush();
   });
   expect(mockField.mock.calls.at(-1)![0].text.value).toBe(edited ? 'next' : '');
@@ -234,7 +235,7 @@ test('identical retyping in the outgoing composer survives confirmed replacement
   function Composer() {
     return <CommentField discussion={useDiscussion(controller, id, jest.fn())} />;
   }
-  server.hold({ method: 'POST' });
+  server.gate.hold({ method: 'POST' });
   await act(async () => root.render(<Composer />));
   await press('send-comment');
   const outgoing = mockField.mock.calls.at(-1)![0];
@@ -246,7 +247,7 @@ test('identical retyping in the outgoing composer survives confirmed replacement
     outgoing.onTextChange('hello');
   });
   await act(async () => {
-    server.release();
+    server.gate.release();
     await controller.flush();
   });
   stop();
@@ -265,7 +266,7 @@ test.each(['before commit', 'after remount', 'after newer typing'])(
       return <CommentField initial={controller.commentDraft(id)} discussion={discussion}
         onDraft={value => controller.setCommentDraft(id, value)} />;
     }
-    server.hold({ method: 'POST' });
+    server.gate.hold({ method: 'POST' });
     await act(async () => root.render(<Composer />));
     await press('send-comment');
     const outgoing = mockField.mock.calls.at(-1)![0];
@@ -275,7 +276,7 @@ test.each(['before commit', 'after remount', 'after newer typing'])(
       if (timing === 'before commit') outgoing.onTextChange('hello!');
     });
     await act(async () => {
-      server.release();
+      server.gate.release();
       await controller.flush();
       if (timing !== 'before commit') root.render(<Composer key="replacement" />);
     });
@@ -302,7 +303,7 @@ test.each([true, false])('Send samples native text before its event, retyped %s'
   function Composer() {
     return <CommentField discussion={useDiscussion(controller, id, jest.fn())} />;
   }
-  server.hold({ method: 'POST' });
+  server.gate.hold({ method: 'POST' });
   await act(async () => root.render(<Composer />));
   const field = mockField.mock.calls.at(-1)![0];
   field.text.value = 'submitted';
@@ -314,7 +315,7 @@ test.each([true, false])('Send samples native text before its event, retyped %s'
     field.onTextChange('submitted');
   });
   await act(async () => {
-    server.release();
+    server.gate.release();
     await controller.flush();
   });
   const expected = retyped ? 'submitted' : '';
@@ -332,7 +333,7 @@ test.each(['next', 'hello', ''])('completion respects delayed native edits with 
     return <CommentField initial={controller.commentDraft(id)} discussion={discussion}
       onDraft={value => controller.setCommentDraft(id, value)} />;
   }
-  server.hold({ method: 'POST' });
+  server.gate.hold({ method: 'POST' });
   await act(async () => root.render(<Composer />));
   await press('send-comment');
   const field = mockField.mock.calls.at(-1)![0];
@@ -349,7 +350,7 @@ test.each(['next', 'hello', ''])('completion respects delayed native edits with 
   // With no pending edit, type into the cleared composer before any JS writes land.
   if (retained) native = 'next!';
   await act(async () => {
-    server.release();
+    server.gate.release();
     await controller.flush();
   });
   const active = mockField.mock.calls.at(-1)![0];
@@ -369,7 +370,7 @@ test.each(['next', 'hello', ''])('completion respects delayed native edits with 
 test.each([true, false])('rejected blur leaves draft handling to send result %s', async success => {
   const { root, controller, server, id } = await setup();
   controller.setCommentDraft(id, 'hello');
-  if (!success) server.failNext(500, { method: 'POST' });
+  if (!success) server.gate.fail({ method: 'POST' }, 500);
   function Composer() {
     const discussion = useDiscussion(controller, id, jest.fn());
     return <CommentField initial={controller.commentDraft(id)} discussion={discussion} />;

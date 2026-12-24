@@ -1,3 +1,4 @@
+import { instrument, type CalDavFaults } from './helpers/caldav';
 import { AuthError, HttpError } from '../errors';
 import { createTodoIcs, parseTodo, type Task } from '../../model';
 import { MemoryTodoStore } from '../memoryStore';
@@ -18,7 +19,7 @@ function t(uid: string, extra: Partial<Task> = {}): Task {
 }
 
 async function setup(...tasks: Task[]) {
-  const store = new MemoryTodoStore(LIST_URL);
+  const store = instrument(new MemoryTodoStore(LIST_URL));
   for (const task of tasks) store.seed(task.uid, createTodoIcs(task, SEEDED));
   const c = new TaskListController(store, LIST_URL, { now: () => NOW });
   await c.refresh();
@@ -583,14 +584,14 @@ describe('TaskListController: fix round 2 (FX3 re-review 1)', () => {
 
 describe('TaskListController: fix round 3 (FX3 re-review 2)', () => {
   /** 415 for the first PUT of m, 503 for any later one (a resend must not happen). */
-  function refuseOnce(store: MemoryTodoStore) {
+  function refuseOnce(store: CalDavFaults) {
     let puts = 0;
     store.failWhen = (call) =>
       call === 'PUT m.ics' && (++puts === 1 ? new HttpError('Unsupported Media Type', 415) : new HttpError('x', 503));
   }
 
   it('a 415 for a payload built after a sign-in pause is a refusal of the current edit', async () => {
-    const store = new MemoryTodoStore(LIST_URL);
+    const store = instrument(new MemoryTodoStore(LIST_URL));
     store.seed('m', createTodoIcs(t('m', { title: 'Milk' }), SEEDED));
     store.seed('n', createTodoIcs(t('n'), SEEDED));
     const session = new WriteSession(() => {});
@@ -724,7 +725,7 @@ describe('TaskListController: kept titles (FX6 fix round 4: Copy and Discard onl
   });
 
   it('auth retry: renewing the session sends nothing for kept text, before or after Discard', async () => {
-    const store = new MemoryTodoStore(LIST_URL);
+    const store = instrument(new MemoryTodoStore(LIST_URL));
     store.seed('m', createTodoIcs(t('m'), SEEDED));
     const session = new WriteSession(() => {});
     const c = new TaskListController(store, LIST_URL, { now: () => NOW, session });

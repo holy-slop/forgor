@@ -1,3 +1,4 @@
+import { todoIcs } from '../../../../data/__tests__/helpers/caldav';
 import { parseTodo, updateTodoIcs } from '../../../../model';
 import type { Task, TaskMap } from '../../../../model';
 import { parseRule, ruleValue } from '../../../../model/recurrence';
@@ -130,16 +131,16 @@ test.each([
   ['FREQ=DAILY;UNTIL=20261231', { due: NOW }, 'FREQ=DAILY;UNTIL=' +
     new Date('2026-12-31T23:59:59').toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '')],
 ] as const)('DTSTART-only round trip %s', (rule, change, expected) => {
-  const src = ['BEGIN:VCALENDAR','VERSION:2.0','BEGIN:VTODO','UID:a','DTSTART;VALUE=DATE:20260101',
-    'RRULE:' + rule,'END:VTODO','END:VCALENDAR'].join('\r\n');
+  const src = todoIcs({ UID: 'a', 'DTSTART;VALUE=DATE': '20260101', RRULE: rule });
   const a = parseTodo(src)!.task;
   const next = applyDraft({ a }, 'a', { ...draftFromTask(a), title: 'Edited', ...change }, NOW);
   expect(updateTodoIcs(src, a, next.a, new Date(NOW)).ics).toContain('RRULE:' + expected);
 });
 
 test('Date off removes DUE and RRULE but preserves DTSTART', () => {
-  const src = ['BEGIN:VCALENDAR','VERSION:2.0','BEGIN:VTODO','UID:a','DTSTART;VALUE=DATE:20261210',
-    'DUE;VALUE=DATE:20261216','RRULE:FREQ=DAILY','END:VTODO','END:VCALENDAR'].join('\r\n');
+  const src = todoIcs({
+    UID: 'a', 'DTSTART;VALUE=DATE': '20261210', 'DUE;VALUE=DATE': '20261216', RRULE: 'FREQ=DAILY',
+  });
   const a = parseTodo(src)!.task;
   const next = applyDraft({ a }, 'a', { ...draftFromTask(a), due: undefined }, NOW);
   expect(next.a.recurrence).toBeUndefined();

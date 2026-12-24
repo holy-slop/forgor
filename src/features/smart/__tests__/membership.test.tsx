@@ -1,3 +1,4 @@
+import { instrument, type CalDavFaults } from '../../../data/__tests__/helpers/caldav';
 /**
  * FX6: smart results come from the browseable inventory only, smart Refresh flushes (and resends
  * refused writes) before reading, and the Smart notice alert acknowledges the event it showed.
@@ -65,7 +66,7 @@ const rowsOf = (url: string) =>
 async function setup() {
   view = createRoot();
   const local = new MemoryKeyValueStore();
-  const todos = createDemoStore(now);
+  const todos = instrument(createDemoStore(now));
   const lists = new MemoryListCollections(DEMO_LISTS);
   // Discovery can stop (and start again) returning a list, keeping its URL.
   const hidden = new Set<string>();
@@ -87,7 +88,7 @@ async function setup() {
 }
 
 /** Leaves Groceries with an unsaved edit, then removes it from discovery. */
-async function removeWithPendingWork(todos: ReturnType<typeof createDemoStore>, lists: MemoryListCollections) {
+async function removeWithPendingWork(todos: CalDavFaults, lists: MemoryListCollections) {
   const [uid] = Object.keys(store.controllerFor(groceries.url).getSnapshot().ui.tasks);
   todos.failWhen = (call) => call.startsWith('PUT') && new TypeError('Network request failed');
   store.dispatch(groceries.url, { type: 'rename', uid, title: 'Unsaved' });

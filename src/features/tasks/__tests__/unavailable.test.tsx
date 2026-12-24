@@ -1,3 +1,4 @@
+import { instrument } from '../../../data/__tests__/helpers/caldav';
 import { act } from 'react';
 import { Clipboard } from 'react-native';
 import { createRoot } from 'test-renderer';
@@ -34,7 +35,7 @@ const groceries = DEMO_LISTS[1];
 async function setup({ pending, deleteList, onDeleted }: {
   pending: boolean; deleteList?: () => Promise<string | undefined>; onDeleted?: () => void;
 }) {
-  const todos = createDemoStore();
+  const todos = instrument(createDemoStore());
   const lists = new MemoryListCollections(DEMO_LISTS);
   // Discovery stops (or starts again) returning Groceries: deleted or unshared elsewhere.
   let hidden = false;

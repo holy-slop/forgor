@@ -1,3 +1,4 @@
+import { instrument } from '../../../data/__tests__/helpers/caldav';
 import { AccountStore } from '../../../data/accountStore';
 import { MemoryKeyValueStore } from '../../../data/local';
 import { MemoryTodoStore } from '../../../data/memoryStore';
@@ -7,7 +8,7 @@ import { clearVerified, moveBatch, planMove } from '../listLogic';
 const from = 'memory://test/a/',
   to = 'memory://test/b/';
 async function setup(tree = false) {
-  const todos = new MemoryTodoStore(from, [to]);
+  const todos = instrument(new MemoryTodoStore(from, [to]));
   for (const uid of ['a', 'b', 'c']) {
     const task: Task = {
       uid,

@@ -1,3 +1,4 @@
+import { instrument } from '../../../../data/__tests__/helpers/caldav';
 import { AccountStore } from '../../../../data/accountStore';
 import { LocalMeta, MemoryKeyValueStore } from '../../../../data/local';
 import { MemoryTodoStore } from '../../../../data/memoryStore';
@@ -7,7 +8,7 @@ import { DetailsSession, frameDirty } from '../session';
 const a = 'memory://test/a/';
 const b = 'memory://test/b/';
 async function setup(collision = false) {
-  const todos = new MemoryTodoStore(a, [b]);
+  const todos = instrument(new MemoryTodoStore(a, [b]));
   const seed = (uid: string, title: string, list = a, parentUid?: string) =>
     todos.seed(uid, createTodoIcs({ uid, title, tags: [], completed: false, parentUid, sortOrder: 1 }, new Date()), list);
   seed('p','Parent');

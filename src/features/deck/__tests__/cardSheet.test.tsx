@@ -1,7 +1,8 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
-import { DeckBoardController, MemoryDeckServer, MemoryDeckStore } from '../../../data/deck';
+import { DeckBoardController, MemoryDeckStore } from '../../../data/deck';
+import { gatedDeckServer } from '../../../data/deck/__tests__/helpers/gates';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { CardDetailsSheet } from '../CardDetailsSheet';
 
@@ -56,7 +57,7 @@ const LABELS = [{ title: 'To review', color: '317CCC' }, { title: 'Bug', color: 
 
 async function setup({ doneColumn = false, description = 'original', labels = LABELS, labelIds = [] as number[],
   meta = undefined as LocalMeta | undefined } = {}) {
-  const server = new MemoryDeckServer({ user: { uid: 'a', displayName: 'A' } });
+  const server = gatedDeckServer({ user: { uid: 'a', displayName: 'A' } });
   const boardId = server.addBoard({ title: 'Board', color: '0082C9', labels });
   const todo = server.addStack(boardId, { title: 'Todo', order: 0 });
   const doing = server.addStack(boardId, { title: 'Doing', order: 1 });
@@ -284,7 +285,7 @@ test('the description is written only on Done, against the server text captured 
 
 test('a failed description save offers Resume and Discard on the sheet', async () => {
   const { server, controller, id, writes, open } = await setup();
-  server.failNext(500, { method: 'PUT' });
+  server.gate.fail({ method: 'PUT' }, 500);
   await act(async () => byType('Description').onChange('draft'));
   await press('card-done');
   await act(async () => controller.flush());
@@ -302,7 +303,7 @@ test('a failed description save offers Resume and Discard on the sheet', async (
   expect(server.card(id)!.description).toBe('draft');
   expect(controller.descriptionDraft(id)).toBeUndefined();
 
-  server.failNext(500, { method: 'PUT' });
+  server.gate.fail({ method: 'PUT' }, 500);
   await open();
   await act(async () => byType('Description').onChange('second'));
   await press('card-done');
@@ -315,13 +316,13 @@ test('a failed description save offers Resume and Discard on the sheet', async (
 
 test('while a description save is pending the description cannot be edited', async () => {
   const { server, controller, id, open } = await setup();
-  server.hold({ method: 'PUT' });
+  server.gate.hold({ method: 'PUT' });
   await act(async () => byType('Description').onChange(''));
   await press('card-done');
   await open();
   expect(byType('Description').recovery).toMatchObject({ pending: true });
-  server.failNext(500, { method: 'PUT' });
-  server.release();
+  server.gate.fail({ method: 'PUT' }, 500);
+  server.gate.release();
   await act(async () => controller.flush());
   // The rejected text is not shown as if it were saved: the field goes back to the server text.
   const field = byType('Description');

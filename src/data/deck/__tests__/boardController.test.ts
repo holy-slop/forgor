@@ -1,13 +1,13 @@
 import { HttpError, OfflineError } from '../../errors';
 import { DeckBoardController } from '../boardController';
-import { MemoryDeckServer } from '../memoryServer';
+import { gatedDeckServer } from './helpers/gates';
 import { MemoryDeckStore } from '../memoryStore';
 import type { DeckStack } from '../types';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
 
 async function setup(now = NOW, serverNow = now) {
-  const server = new MemoryDeckServer({ user: { uid: 'alice', displayName: 'Alice' }, now: () => serverNow });
+  const server = gatedDeckServer({ user: { uid: 'alice', displayName: 'Alice' }, now: () => serverNow });
   const boardId = server.addBoard({ title: 'Board', color: '0082C9' });
   const todo = server.addStack(boardId, { title: 'To do', order: 0 });
   const doing = server.addStack(boardId, { title: 'Doing', order: 1 });
@@ -56,7 +56,7 @@ describe('loading', () => {
 
   it('reports a failed refresh as an error and keeps the data', async () => {
     const { ctl, server } = await setup();
-    server.failNext(500, { path: /\/stacks$/ });
+    server.gate.fail({ path: /\/stacks$/ }, 500);
     await expect(ctl.refresh()).rejects.toMatchObject({ status: 500 });
     expect(ctl.getSnapshot().error).toMatch(/500/);
     expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a b c | Doing: u');
@@ -66,11 +66,11 @@ describe('loading', () => {
 describe('optimistic edits through one sequential worker', () => {
   it('shows an edit at once and writes it (full PUT: the description survives)', async () => {
     const { ctl, server, a } = await setup();
-    server.hold({ method: 'PUT' });
+    server.gate.hold({ method: 'PUT' });
     ctl.updateCard(a, { title: 'renamed' });
     expect(ctl.card(a)?.title).toBe('renamed');
     expect(ctl.getSnapshot().pending).toBe(1);
-    server.release();
+    server.gate.release();
     await ctl.flush();
     expect(server.card(a)).toMatchObject({ title: 'renamed', description: 'A desc' });
     expect(ctl.getSnapshot().pending).toBe(0);
@@ -90,7 +90,7 @@ describe('optimistic edits through one sequential worker', () => {
 
   it('rolls back a failed write, sets a notice and refetches', async () => {
     const { ctl, server, a, log } = await setup();
-    server.failNext(500, { method: 'PUT' });
+    server.gate.fail({ method: 'PUT' }, 500);
     ctl.updateCard(a, { title: 'lost' });
     expect(ctl.card(a)?.title).toBe('lost');
     await ctl.flush();
@@ -104,7 +104,7 @@ describe('optimistic edits through one sequential worker', () => {
 
   it('only the failed write rolls back; later writes still happen', async () => {
     const { ctl, server, a, b } = await setup();
-    server.failNext(500, { method: 'PUT' });
+    server.gate.fail({ method: 'PUT' }, 500);
     ctl.updateCard(a, { title: 'lost' });
     ctl.updateCard(b, { title: 'kept' });
     await ctl.flush();
@@ -114,12 +114,12 @@ describe('optimistic edits through one sequential worker', () => {
 
   it('a refresh while a write is pending keeps the optimistic edit (and shows other changes)', async () => {
     const { ctl, server, a, b } = await setup();
-    server.hold({ method: 'PUT' });
+    server.gate.hold({ method: 'PUT' });
     ctl.updateCard(a, { title: 'mine' });
     server.tamper(b, { title: 'theirs' });
     await ctl.refresh();
     expect(shape(ctl.getSnapshot().stacks)).toBe('To do: mine theirs c | Doing: u');
-    server.release();
+    server.gate.release();
     await ctl.flush();
     expect(shape(ctl.getSnapshot().stacks)).toBe('To do: mine theirs c | Doing: u');
   });
@@ -176,12 +176,12 @@ describe('optimistic edits through one sequential worker', () => {
 describe('cards', () => {
   it('creates a card at the bottom with a temporary id, then swaps in the server id', async () => {
     const { ctl, server, todo } = await setup();
-    server.hold({ method: 'POST' });
+    server.gate.hold({ method: 'POST' });
     const temp = ctl.createCard(todo, 'new', { description: '- [ ] x', duedate: '2026-12-20' });
     expect(temp).toBeLessThan(0);
     expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a b c new | Doing: u');
     ctl.updateCard(temp, { title: 'new, edited' }); // edits before the create finished
-    server.release();
+    server.gate.release();
     await ctl.flush();
     const real = ctl.resolveId(temp);
     expect(real).toBeGreaterThan(0);
@@ -192,7 +192,7 @@ describe('cards', () => {
 
   it('drops follow-up edits of a card whose creation failed, with one notice', async () => {
     const { ctl, server, todo } = await setup();
-    server.failNext(500, { method: 'POST' });
+    server.gate.fail({ method: 'POST' }, 500);
     const temp = ctl.createCard(todo, 'doomed');
     ctl.updateCard(temp, { title: 'doomed 2' });
     ctl.setDone(temp, true);
@@ -252,7 +252,7 @@ describe('moving cards', () => {
 
   it('rolls a failed move back', async () => {
     const { ctl, server, a, doing } = await setup();
-    server.failNext(500, { path: /reorder$/ });
+    server.gate.fail({ path: /reorder$/ }, 500);
     ctl.moveCardToStackEnd(a, doing);
     await ctl.flush();
     expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a b c | Doing: u');
@@ -330,13 +330,13 @@ describe('labels', () => {
 
 it('retains the queued description base through a refresh behind another PUT', async () => {
   const { ctl, server, a, b } = await setup();
-  server.hold({ method: 'PUT' });
+  server.gate.hold({ method: 'PUT' });
   ctl.updateCard(b, { title: 'busy' });
   ctl.updateCard(a, { description: 'mine' });
   server.tamper(a, { description: 'remote' });
   await ctl.refresh();
   expect(ctl.card(a)?.description).toBe('mine');
-  server.release();
+  server.gate.release();
   await ctl.flush();
   expect(server.card(a)?.description).toBe('mine');
   expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
@@ -344,7 +344,7 @@ it('retains the queued description base through a refresh behind another PUT', a
 
 it.each(['label', 'move'])('keeps conflict evidence through a %s readback', async operation => {
   const { ctl, server, a, doing, labels } = await setup();
-  server.hold({ method: 'PUT' });
+  server.gate.hold({ method: 'PUT' });
   if (operation === 'label') ctl.assignLabel(a, labels[0].id);
   else ctl.moveCard(a, doing, 0);
   // Allow the label preflight GET and the worker to reach the held PUT.
@@ -353,7 +353,7 @@ it.each(['label', 'move'])('keeps conflict evidence through a %s readback', asyn
   server.tamper(a, { description: 'remote' });
   await ctl.refresh();
   expect(ctl.card(a)?.description).toBe('mine');
-  server.release();
+  server.gate.release();
   await ctl.flush();
   expect(server.card(a)?.description).toBe('mine');
   expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
@@ -387,11 +387,11 @@ it.each(['into', 'out of'])('accepts completion when moving %s a done column', a
   const entering = direction === 'into';
   const id = entering ? a : server.addCard(done, { title: 'finished', order: 0, done: NOW.toISOString() });
   await ctl.refresh();
-  server.hold({ method: 'PUT' });
+  server.gate.hold({ method: 'PUT' });
   ctl.moveCard(id, entering ? done : todo, 0);
   await Promise.resolve();
   ctl.updateCard(id, { description: 'mine' });
-  server.release();
+  server.gate.release();
   await ctl.flush();
   expect(server.card(id)).toMatchObject({ description: 'mine', done: entering ? expect.any(String) : null });
   expect(ctl.getSnapshot().notice).toBeUndefined();
@@ -404,10 +404,10 @@ describe('moves and the done column (Task 16c fix round 0)', () => {
     const { ctl, server, boardId, a } = await setup(NOW, SERVER_NOW);
     const done = server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
     await ctl.refresh();
-    server.hold({ method: 'PUT' });
+    server.gate.hold({ method: 'PUT' });
     ctl.moveCardToStackEnd(a, done);
     expect(ctl.card(a)).toMatchObject({ stackId: done, done: NOW.toISOString() });
-    server.release();
+    server.gate.release();
     await ctl.flush();
     expect(ctl.card(a)).toMatchObject({ stackId: done, done: SERVER_NOW.toISOString() });
   });
@@ -417,10 +417,10 @@ describe('moves and the done column (Task 16c fix round 0)', () => {
     const done = server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
     const id = server.addCard(done, { title: 'finished', order: 0, done: NOW.toISOString() });
     await ctl.refresh();
-    server.hold({ method: 'PUT' });
+    server.gate.hold({ method: 'PUT' });
     ctl.moveCardToStackEnd(id, todo);
     expect(ctl.card(id)).toMatchObject({ stackId: todo, done: null });
-    server.release();
+    server.gate.release();
     await ctl.flush();
     expect(ctl.card(id)).toMatchObject({ stackId: todo, done: null });
     expect(server.card(id)?.done).toBeNull();
@@ -432,10 +432,10 @@ describe('moves and the done column (Task 16c fix round 0)', () => {
     const earlier = '2026-12-01T08:00:00.000Z';
     const id = server.addCard(todo, { title: 'early', order: 3, done: earlier });
     await ctl.refresh();
-    server.hold({ method: 'PUT' });
+    server.gate.hold({ method: 'PUT' });
     ctl.moveCard(id, done, 0);
     expect(ctl.card(id)?.done).toBe(earlier);
-    server.release();
+    server.gate.release();
     await ctl.flush();
   });
 
@@ -446,12 +446,12 @@ describe('moves and the done column (Task 16c fix round 0)', () => {
     const open = server.addCard(done, { title: 'open', order: 0 });
     server.addCard(done, { title: 'other', order: 1, done: NOW.toISOString() });
     await ctl.refresh();
-    server.hold({ method: 'PUT' });
+    server.gate.hold({ method: 'PUT' });
     ctl.moveCardToStackEnd(flagged, doing);
     ctl.moveCardToStackEnd(open, done);
     expect(ctl.card(flagged)).toMatchObject({ stackId: doing, done: NOW.toISOString() });
     expect(ctl.card(open)).toMatchObject({ stackId: done, done: null });
-    server.release();
+    server.gate.release();
     await ctl.flush();
   });
 
@@ -460,8 +460,8 @@ describe('moves and the done column (Task 16c fix round 0)', () => {
     const done = server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
     const id = server.addCard(done, { title: 'finished', order: 0, done: NOW.toISOString() });
     await ctl.refresh();
-    server.failNext(500, { method: 'PUT' });
-    server.failNext(500, { method: 'PUT' });
+    server.gate.fail({ method: 'PUT' }, 500);
+    server.gate.fail({ method: 'PUT' }, 500);
     ctl.moveCardToStackEnd(a, done);
     ctl.moveCardToStackEnd(id, todo);
     expect(ctl.card(a)).toMatchObject({ stackId: done, done: NOW.toISOString() });
@@ -477,11 +477,11 @@ it('still warns about remote completion on another card renumbered by a move', a
   const done = server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
   const id = server.addCard(done, { title: 'finished', order: 0, done: NOW.toISOString() });
   await ctl.refresh();
-  server.hold({ method: 'PUT' });
+  server.gate.hold({ method: 'PUT' });
   ctl.moveCard(id, todo, 0);
   ctl.updateCard(b, { description: 'mine' });
   server.tamper(b, { done: NOW.toISOString() });
-  server.release();
+  server.gate.release();
   await ctl.flush();
   expect(ctl.getSnapshot().notice).toMatch(/changed elsewhere/);
 });
@@ -529,7 +529,7 @@ it('discards four reads crossing commits and fetches cleanly after drain', async
 it('runs a synchronous follow-up refresh subscriber’s create and temporary card edit once each', async () => {
   let temp!: number;
   const { ctl, deck, server } = await crossFourCommits(({ ctl, deck, todo, server }) => {
-    server.hold({ method: 'POST' });
+    server.gate.hold({ method: 'POST' });
     jest.spyOn(deck, 'createCard');
     jest.spyOn(deck, 'updateCard');
     const unsubscribe = ctl.subscribe(() => {
@@ -549,7 +549,7 @@ it('runs a synchronous follow-up refresh subscriber’s create and temporary car
       });
     });
   }
-  server.release();
+  server.gate.release();
   await ctl.flush();
   expect(deck.createCard).toHaveBeenCalledTimes(1);
   expect(deck.updateCard).toHaveBeenCalledTimes(1);
@@ -561,7 +561,7 @@ test('board and assigned label edits serialize and commit without a refresh', as
   const committed = jest.fn();
   const ctl = new DeckBoardController(deck, (await deck.listBoards())[0], { onBoardCommit: committed });
   await ctl.refresh();
-  server.hold({ method: 'PUT' });
+  server.gate.hold({ method: 'PUT' });
   ctl.updateBoard({ title: 'Edited', color: '#abc' });
   const label = ctl.createLabel('Fresh', 'abcdef')!;
   ctl.assignLabel(a, label);
@@ -569,7 +569,7 @@ test('board and assigned label edits serialize and commit without a refresh', as
   expect(ctl.card(a)?.labels).toContainEqual({ id: label, title: 'Changed', color: '112233' });
   expect(ctl.getSnapshot().board).toMatchObject({ title: 'Edited', color: 'AABBCC' });
   expect(committed).not.toHaveBeenCalled();
-  server.release();
+  server.gate.release();
   await ctl.flush();
   expect(committed).toHaveBeenLastCalledWith(ctl.getSnapshot().board);
   expect(ctl.card(a)?.labels.at(-1)?.title).toBe('Changed');
@@ -583,7 +583,7 @@ test.each(['archiveBoard', 'deleteBoard'] as const)('%s pops only on success', a
   const { deck, server } = await setup();
   const committed = jest.fn();
   const ctl = new DeckBoardController(deck, (await deck.listBoards())[0], { onBoardCommit: committed });
-  server.failNext(500);
+  server.gate.fail({}, 500);
   ctl[method]();
   expect(ctl.getSnapshot().removed).toBe(true);
   await ctl.flush();
@@ -597,13 +597,13 @@ test.each(['archiveBoard', 'deleteBoard'] as const)('%s pops only on success', a
 
 test('dismissed refresh error stays cleared until another failure', async () => {
   const { ctl, server, a } = await setup();
-  server.failNext(500);
+  server.gate.fail({}, 500);
   await ctl.refresh().catch(() => {});
   ctl.clearError();
   ctl.updateCard(a, { title: 'ok' });
   expect(ctl.getSnapshot().error).toBeUndefined();
   await ctl.flush();
-  server.failNext(500);
+  server.gate.fail({}, 500);
   await ctl.refresh().catch(() => {});
   expect(ctl.getSnapshot().error).toMatch(/500/);
 });
@@ -613,7 +613,7 @@ test('failed label deletion rolls back badges while a later board edit commits',
   const label = ctl.createLabel('Keep', 'abcdef')!;
   ctl.assignLabel(a, label);
   await ctl.flush();
-  server.failNext(500, { method: 'DELETE' });
+  server.gate.fail({ method: 'DELETE' }, 500);
   ctl.deleteLabel(label);
   ctl.updateBoard({ title: 'After', color: 'abcdef' });
   expect(ctl.card(a)?.labels).toHaveLength(0);
@@ -659,14 +659,14 @@ test.each(['board', 'label'])('delivers slow %s failure to signed-in presenter a
   const onWriteFailure = jest.fn();
   const board = new DeckBoardController(deck, ctl.getSnapshot().board, { onWriteFailure });
   const leave = board.subscribe(jest.fn());
-  server.hold({ method: 'PUT' });
-  server.failNext(500, { method: 'PUT' });
+  server.gate.hold({ method: 'PUT' });
+  server.gate.fail({ method: 'PUT' }, 500);
   if (kind === 'board') board.updateBoard({ title: 'New', color: '123456' });
   else board.updateLabel(labels[0].id, { title: 'New', color: '123456' });
   await new Promise<void>(resolve => setImmediate(resolve));
   leave();
   expect(onWriteFailure).not.toHaveBeenCalled();
-  server.release();
+  server.gate.release();
   await board.flush();
   expect(onWriteFailure).toHaveBeenCalledWith(expect.stringMatching(/500/));
   expect(board.getSnapshot().notice).toBeUndefined();
@@ -675,7 +675,7 @@ test.each(['board', 'label'])('delivers slow %s failure to signed-in presenter a
 describe('card discussion', () => {
   it.each([undefined, 'next', 'one'])('locks a reopened composer and preserves later revision %s', async next => {
     const { ctl, server, deck, todo, b } = await setup();
-    server.hold({ method: 'POST', path: /comments/ });
+    server.gate.hold({ method: 'POST', path: /comments/ });
     const posting = new Promise<void>(resolve => {
       const post = deck.createComment.bind(deck);
       jest.spyOn(deck, 'createComment').mockImplementationOnce((ref, message) => {
@@ -703,7 +703,7 @@ describe('card discussion', () => {
       ctl.setCommentDraft(reopened, '');
       ctl.setCommentDraft(reopened, next);
     }
-    server.release();
+    server.gate.release();
     expect(await duplicate).toBe(false);
     expect(await sent).toBe(true);
     expect(ctl.sendingComment(temp)).toBe(false);
@@ -750,12 +750,12 @@ describe('card discussion', () => {
 
 it.each([true, false])('compares the open description across comment readback (remote edit %s)', async remote => {
   const { ctl, server, a } = await setup();
-  server.hold({ method: 'POST' });
+  server.gate.hold({ method: 'POST' });
   const comment = ctl.writeComment(a, { kind: 'add', message: 'one' });
   await Promise.resolve();
   const original = ctl.card(a)!.description;
   if (remote) server.tamper(a, { description: 'theirs' });
-  server.release();
+  server.gate.release();
   await comment;
   expect(ctl.card(a)?.description).toBe(remote ? 'theirs' : original);
   ctl.saveDescription(a, { original, markdown: 'mine', plain: false });
@@ -767,7 +767,7 @@ it.each([true, false])('compares the open description across comment readback (r
 it('retains a failed clear across ID resolution until explicitly discarded', async () => {
   const { ctl, server, todo, a } = await setup();
   const temp = ctl.createCard(todo, 'new', { description: 'original' });
-  server.failNext(500, { method: 'PUT' });
+  server.gate.fail({ method: 'PUT' }, 500);
   ctl.saveDescription(temp, { original: 'original', markdown: '', plain: true });
   ctl.discardDescription(temp);
   expect(ctl.descriptionDraft(temp)?.pending).toBe(true);
@@ -822,7 +822,7 @@ it('excludes an identical own comment already in the baseline', async () => {
 it('refreshes and retries live cards after 404 without losing the queued rename', async () => {
   const { ctl, server, a } = await setup();
   server.calls.length = 0;
-  server.failNext(404, { method: 'GET' });
+  server.gate.fail({ method: 'GET' }, 404);
   ctl.setDone(a, true);
   ctl.updateCard(a, { title: 'renamed' });
   await ctl.flush();
@@ -835,7 +835,7 @@ it('refreshes and retries live cards after 404 without losing the queued rename'
 
 it('keeps the draft without a second POST when author lookup fails', async () => {
   const { ctl, deck, server, a } = await setup();
-  for (let i = 0; i < 5; i++) server.failNext(503, { path: /cloud\/user/ });
+  for (let i = 0; i < 5; i++) server.gate.fail({ path: /cloud\/user/ }, 503);
   const post = deck.createComment.bind(deck);
   const spy = jest.spyOn(deck, 'createComment').mockImplementationOnce(async (ref, message) => {
     await post(ref, message);
@@ -871,7 +871,7 @@ it('keeps the draft when an older own comment first appears after a failed POST'
 
 it('drops only the failed edit and moves the card before deleting its source column', async () => {
   const { ctl, server, a, todo, doing } = await setup();
-  for (let i = 0; i < 2; i++) server.failNext(404, { path: /\/cards\/\d+$/ });
+  for (let i = 0; i < 2; i++) server.gate.fail({ path: /\/cards\/\d+$/ }, 404);
   ctl.saveDescription(a, { original: 'A desc', markdown: 'edited', plain: true });
   ctl.moveCardToStackEnd(a, doing);
   ctl.deleteStack(todo);
@@ -1001,7 +1001,7 @@ describe('notices about a stack call it a column, as the UI does', () => {
     ['move', (ctl: DeckBoardController, todo: number) => ctl.moveStack(todo, 1), { method: 'PUT' }, /Couldn't move the column "To do"/],
   ] as const)('%s', async (_name, act, match, notice) => {
     const { ctl, server, todo } = await setup();
-    server.failNext(500, match);
+    server.gate.fail(match, 500);
     act(ctl, todo);
     await ctl.flush();
     expect(ctl.getSnapshot().notice).toMatch(notice);

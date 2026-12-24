@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { DeckBoardController } from '../../../data/deck';
+import { RequestGate } from '../../../data/deck/__tests__/helpers/gates';
 import { createDemoDeckStore } from '../../../data/demo/deckBoard';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import type { EditableTitleProps } from '../../tasks/EditableTitle';
@@ -82,7 +83,8 @@ afterEach(async () => {
 });
 
 async function renderBoard() {
-  const api = createDemoDeckStore();
+  const gate = new RequestGate();
+  const api = createDemoDeckStore(new Date(), () => new Date(), gate.beforeRequest);
   const controller = new DeckBoardController(api, (await api.listBoards())[0]);
   const meta = new LocalMeta(new MemoryKeyValueStore());
   await meta.setBoardPrefs(controller.boardId, { view: 'list' });
@@ -94,7 +96,7 @@ async function renderBoard() {
   const press = (id: string) => act(async () => find(id).onPress());
   const editors = () => root.container.queryAll(i => i.type === 'EditableTitle').map(i => i.props as EditableTitleProps);
   const updates = jest.spyOn(controller, 'updateCard');
-  return { root, controller, find, press, editors, updates, server: api.server };
+  return { root, controller, find, press, editors, updates, gate };
 }
 
 test('A: Return, then a tap on a title below: the tapped field never remounts', async () => {
@@ -157,9 +159,9 @@ test('an editor shows the typed text when it renders again', async () => {
 });
 
 test('a retiring editor stays mounted when its new column gets its server id', async () => {
-  const { controller, press, editors, server } = await renderBoard();
+  const { controller, press, editors, gate } = await renderBoard();
   // A column and card that exist only locally so far (temporary ids): the server holds the creates.
-  server.hold({ method: 'POST' });
+  gate.hold({ method: 'POST' });
   let card = 0;
   await act(async () => {
     const stack = controller.createStack('Fresh column');
@@ -174,7 +176,7 @@ test('a retiring editor stays mounted when its new column gets its server id', a
   const next = editors().find(e => e.uid !== fresh.uid)!;
   expect(editors().map(e => e.uid)).toContain(fresh.uid);
   await act(async () => {
-    server.release();
+    gate.release();
     await controller.flush();
   });
   expect(controller.resolveId(card)).toBeGreaterThan(0);

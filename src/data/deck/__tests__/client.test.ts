@@ -1,7 +1,7 @@
 import { AuthError } from '../../errors';
 import { DeckClient, createDeckClient } from '../client';
 import { toDeckDate } from '../dates';
-import { MemoryDeckServer } from '../memoryServer';
+import { gatedDeckServer } from './helpers/gates';
 import { MemoryDeckStore } from '../memoryStore';
 import type { CardRef } from '../types';
 import card from './fixtures/card.json';
@@ -10,7 +10,7 @@ import upcoming from './fixtures/upcoming.json';
 const NOW = new Date('2026-12-15T12:00:00Z');
 
 function setup() {
-  const server = new MemoryDeckServer({ user: { uid: 'alice', displayName: 'Alice Example' }, now: () => NOW });
+  const server = gatedDeckServer({ user: { uid: 'alice', displayName: 'Alice Example' }, now: () => NOW });
   const boardId = server.addBoard({ title: 'Board', color: '0082C9' });
   const todo = server.addStack(boardId, { title: 'To do', order: 0 });
   const doing = server.addStack(boardId, { title: 'Doing', order: 1 });
@@ -163,7 +163,7 @@ describe('moveCard', () => {
 
   it('falls back to the REST reorder with the destination stack in the URL when OCS has no such route', async () => {
     const { deck, boardId, doing, t, ref, titles, server } = cards();
-    server.failNext(404, { path: /^\/apps\/deck\/api\/v1\.0\/cards\/\d+\/reorder$/ });
+    server.gate.fail({ path: /^\/apps\/deck\/api\/v1\.0\/cards\/\d+\/reorder$/ }, 404);
     await deck.moveCard(ref(t[1]), { stackId: doing, order: 0 });
     expect(await titles()).toBe('t1 t3 | t2 u1 u2');
     expect(server.calls.at(-2)).toBe(`PUT /boards/${boardId}/stacks/${doing}/cards/${t[1]}/reorder`);
@@ -171,7 +171,7 @@ describe('moveCard', () => {
 
   it('does not fall back on other errors', async () => {
     const { deck, doing, t, ref, server } = cards();
-    server.failNext(500, { path: /reorder$/ });
+    server.gate.fail({ path: /reorder$/ }, 500);
     await expect(deck.moveCard(ref(t[1]), { stackId: doing, order: 0 })).rejects.toMatchObject({ status: 500 });
   });
 });
@@ -249,7 +249,7 @@ describe('comments', () => {
     const { deck, server, todo, ref } = setup();
     const id = server.addCard(todo, { title: 'c' });
     server.addComment(id, { message: 'x' });
-    server.failNext(500, { path: /^\/cloud\/user$/ });
+    server.gate.fail({ path: /^\/cloud\/user$/ }, 500);
     expect((await deck.listComments(ref(id)))[0].isOwn).toBeUndefined();
   });
 });
@@ -275,7 +275,7 @@ describe('listUpcomingCards', () => {
     const archivedBoard = server.addBoard({ title: 'Old', color: '000000', archived: true });
     server.addCard(server.addStack(archivedBoard, { title: 's', order: 0 }), { title: 'old', duedate: '2026-12-16T09:00:00+00:00' });
     const viaOverview = (await deck.listUpcomingCards()).map((c) => c.title).sort();
-    server.failNext(500, { path: /overview\/upcoming$/ });
+    server.gate.fail({ path: /overview\/upcoming$/ }, 500);
     const viaFallback = await deck.listUpcomingCards();
     expect(viaFallback.map((c) => c.title).sort()).toEqual(viaOverview);
     expect(viaOverview).toEqual(['due', 'overdue']);
@@ -285,9 +285,9 @@ describe('listUpcomingCards', () => {
 
   it('does not fall back when signed out or offline', async () => {
     const { deck, server } = setup();
-    server.failNext(401, { path: /overview/ });
+    server.gate.fail({ path: /overview/ }, 401);
     await expect(deck.listUpcomingCards()).rejects.toBeInstanceOf(AuthError);
-    server.failNext('offline', { path: /overview/ });
+    server.gate.fail({ path: /overview/ }, 'offline');
     await expect(deck.listUpcomingCards()).rejects.toThrow(/reach/);
     expect(server.calls.filter((c) => c.startsWith('GET /boards'))).toEqual([]);
   });

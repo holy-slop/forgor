@@ -1,5 +1,5 @@
 import { toDeckDate } from '../deck/dates';
-import { MemoryDeckServer } from '../deck/memoryServer';
+import { MemoryDeckServer, type MemoryDeckOptions } from '../deck/memoryServer';
 import { MemoryDeckStore } from '../deck/memoryStore';
 
 /** Stable ids of the demo Deck board, so UI tests can address stacks and cards. */
@@ -56,8 +56,13 @@ Use \`launch_\` as the event prefix.`;
  * tomorrow, next week). It runs the real Deck client over the memory server, so demo edits follow
  * the server's rules. `clock` is the server's clock for new timestamps (comments, done).
  */
-export function createDemoDeckStore(now = new Date(), clock: () => Date = () => new Date()): MemoryDeckStore {
-  const server = new MemoryDeckServer({ user: { uid: 'demo', displayName: 'You' }, now: clock });
+export function createDemoDeckStore(
+  now = new Date(),
+  clock: () => Date = () => new Date(),
+  /** The server's request seam; tests plug in a `RequestGate`. */
+  beforeRequest?: MemoryDeckOptions['beforeRequest']
+): MemoryDeckStore {
+  const server = new MemoryDeckServer({ user: { uid: 'demo', displayName: 'You' }, now: clock, beforeRequest });
   const day = (offset: number, hours?: number, minutes = 0) => {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
     if (hours === undefined) {

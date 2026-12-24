@@ -1,6 +1,8 @@
+import { instrument } from '../../../data/__tests__/helpers/caldav';
 import { createTodoIcs, parseTodo, type Task } from '../../../model';
 import { AccountStore } from '../../../data/accountStore';
-import { MemoryDeckServer, MemoryDeckStore } from '../../../data/deck';
+import { MemoryDeckStore } from '../../../data/deck';
+import { gatedDeckServer } from '../../../data/deck/__tests__/helpers/gates';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { MemoryTodoStore } from '../../../data/memoryStore';
 import { editTagEverywhere, tagConfirmText, tagFailureText, tagScope } from '../tagEdit';
@@ -11,7 +13,7 @@ const task = (uid: string, tags: string[], extra: Partial<Task> = {}): Task =>
   ({ uid, title: uid, tags, completed: false, sortOrder: 1024, ...extra });
 
 async function setup() {
-  const todos = new MemoryTodoStore(A, [RO]);
+  const todos = instrument(new MemoryTodoStore(A, [RO]));
   todos.seed('one', createTodoIcs(task('one', ['Work'])));
   todos.seed('two', createTodoIcs(task('two', ['work', 'home'], { completed: true })));
   todos.seed('three', createTodoIcs(task('three', ['home'])));
@@ -22,7 +24,7 @@ async function setup() {
   const local = new MemoryKeyValueStore();
   const store = new AccountStore({ local, todos, lists });
   await store.refresh();
-  const server = new MemoryDeckServer();
+  const server = gatedDeckServer();
   const board = server.addBoard({ title: 'Board', color: '0082C9', labels: [{ title: 'work', color: 'FF0000' }] });
   server.addBoard({ title: 'Other', color: '0082C9', labels: [{ title: 'Bug', color: 'FF0000' }] });
   // Shared without MANAGE: its labels cannot be changed, so tag edits leave it alone.
@@ -69,7 +71,7 @@ test('editTagEverywhere renames in lists, on boards and in the recent tags', asy
 test('editTagEverywhere counts the lists and boards that failed', async () => {
   const { todos, store, server, deck, meta, boards } = await setup();
   todos.failWhen = (call) => call === 'PUT one.ics' && new Error('boom');
-  server.failNext(500, { method: 'DELETE' });
+  server.gate.fail({ method: 'DELETE' }, 500);
   expect(await editTagEverywhere({ store, deck, meta }, boards, 'work', null)).toBe(2);
 });
 

@@ -1,3 +1,4 @@
+import { instrument } from '../../../data/__tests__/helpers/caldav';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { HttpError } from '../../../data/errors';
@@ -47,7 +48,7 @@ const url = 'memory://test/a/';
 const t = (uid: string): Task => ({ uid, title: uid, completed: false, tags: [], sortOrder: 1 });
 
 async function setup() {
-  const todos = new MemoryTodoStore(url);
+  const todos = instrument(new MemoryTodoStore(url));
   todos.seed('m', createTodoIcs(t('m'), new Date()));
   todos.seed('n', createTodoIcs(t('n'), new Date()));
   const controller = new TaskListController(todos, url);

@@ -1,4 +1,4 @@
-import { HttpError, OfflineError } from './errors';
+import { HttpError } from './errors';
 import { PreconditionFailedError, type TodoObject, type TodoStore } from './caldav';
 
 /**
@@ -16,21 +16,22 @@ export class MemoryTodoStore implements TodoStore {
   /** When false, PUT responses carry no ETag header (forces the client to refetch). */
   returnEtags = true;
   /**
-   * Fault injection for tests: checked with each call's log entry (e.g. "MOVE x.ics", "REPORT");
-   * the first match throws (the returned Error, or a generic one) and clears the hook.
+   * Test seam (see `instrument` in the test helpers): called with each call's log entry (e.g.
+   * "MOVE x.ics", "REPORT") before the call is served; a rejection or throw fails the call.
    */
-  failNext?: (call: string) => boolean | Error;
-  /** Like `failNext`, but stays until cleared (e.g. offline: `() => new TypeError(...)`). */
-  failWhen?: (call: string) => boolean | Error;
-  /** Like `failNext`, but the call takes effect before it fails (the response is lost). */
-  failAfter?: (call: string) => boolean | Error;
+  beforeRequest?: (call: string) => void | Promise<void>;
+  /** Called after a write took effect, before its response returns; a throw loses the response. */
+  afterRequest?: (call: string) => void | Promise<void>;
   private readonly lists = new Map<string, number>();
   private counter = 0;
 
   constructor(
     readonly listUrl: string,
-    otherLists: readonly string[] = []
+    otherLists: readonly string[] = [],
+    hooks: Pick<MemoryTodoStore, 'beforeRequest' | 'afterRequest'> = {}
   ) {
+    this.beforeRequest = hooks.beforeRequest;
+    this.afterRequest = hooks.afterRequest;
     for (const url of [listUrl, ...otherLists]) this.addList(url);
   }
 
@@ -56,22 +57,12 @@ export class MemoryTodoStore implements TodoStore {
 
   private record(call: string) {
     this.calls.push(call);
-    const persistent = this.failWhen?.(call);
-    if (persistent) throw injected(persistent, call);
-    const fail = this.failNext?.(call);
-    if (fail) {
-      this.failNext = undefined;
-      throw injected(fail, call);
-    }
+    return this.beforeRequest?.(call);
   }
 
-  /** After a call took effect: lose its response if `failAfter` says so. */
+  /** After a call took effect: lets the `afterRequest` seam lose its response. */
   private answered(call: string) {
-    const fail = this.failAfter?.(call);
-    if (fail) {
-      this.failAfter = undefined;
-      throw fail instanceof Error ? fail : new OfflineError();
-    }
+    return this.afterRequest?.(call);
   }
 
   seed(name: string, ics: string, listUrl = this.listUrl): string {
@@ -95,7 +86,7 @@ export class MemoryTodoStore implements TodoStore {
   }
 
   async listTodos(listUrl: string): Promise<TodoObject[]> {
-    this.record('REPORT');
+    await this.record('REPORT');
     if (!this.lists.has(listUrl)) throw new Error(`Unknown list ${listUrl}`);
     return [...this.objects]
       .filter(([url]) => collectionOf(url) === listUrl)
@@ -103,47 +94,47 @@ export class MemoryTodoStore implements TodoStore {
   }
 
   async getTodo(url: string): Promise<TodoObject | null> {
-    this.record('GET');
+    await this.record('GET');
     const o = this.objects.get(url);
     return o ? { url, etag: o.etag, ics: o.ics } : null;
   }
 
   async createTodo(listUrl: string, uid: string, ics: string) {
-    this.record(`PUT-new ${uid}`);
+    await this.record(`PUT-new ${uid}`);
     const url = `${listUrl}${uid}.ics`;
     if (this.objects.has(url)) throw new PreconditionFailedError(url);
     const etag = this.etag();
     this.objects.set(url, { etag, ics });
     this.touch(url);
-    this.answered(`PUT-new ${uid}`);
+    await this.answered(`PUT-new ${uid}`);
     return { url, etag: this.returnEtags ? etag : undefined };
   }
 
   async updateTodo(obj: { url: string; etag: string }, ics: string) {
-    this.record(`PUT ${obj.url.split('/').pop()}`);
+    await this.record(`PUT ${obj.url.split('/').pop()}`);
     const cur = this.objects.get(obj.url);
     if (!cur || cur.etag !== obj.etag) throw new PreconditionFailedError(obj.url);
     const etag = this.etag();
     this.objects.set(obj.url, { etag, ics });
     this.touch(obj.url);
-    this.answered(`PUT ${obj.url.split('/').pop()}`);
+    await this.answered(`PUT ${obj.url.split('/').pop()}`);
     return { etag: this.returnEtags ? etag : undefined };
   }
 
   async deleteTodo(obj: { url: string; etag: string }) {
-    this.record(`DELETE ${obj.url.split('/').pop()}`);
+    await this.record(`DELETE ${obj.url.split('/').pop()}`);
     const cur = this.objects.get(obj.url);
     if (!cur) return;
     if (cur.etag !== obj.etag) throw new PreconditionFailedError(obj.url);
     this.objects.delete(obj.url);
     this.touch(obj.url);
-    this.answered(`DELETE ${obj.url.split('/').pop()}`);
+    await this.answered(`DELETE ${obj.url.split('/').pop()}`);
   }
 
   /** Like Sabre's MOVE with `Overwrite: F` (CalDavBackend::moveCalendarObject keeps the ETag). */
   async moveTodo(obj: { url: string; etag: string }, targetListUrl: string) {
     const name = obj.url.slice(obj.url.lastIndexOf('/') + 1);
-    this.record(`MOVE ${name}`);
+    await this.record(`MOVE ${name}`);
     const cur = this.objects.get(obj.url);
     if (!cur) throw new HttpError('Moving the task failed (HTTP 404)', 404);
     if (!this.lists.has(targetListUrl)) throw new HttpError('Moving the task failed (HTTP 409)', 409);
@@ -159,13 +150,10 @@ export class MemoryTodoStore implements TodoStore {
     this.objects.set(destination, cur);
     this.touch(obj.url);
     this.touch(destination);
-    this.answered(`MOVE ${name}`);
+    await this.answered(`MOVE ${name}`);
     return { url: destination, etag: this.returnEtags ? obj.etag || undefined : undefined };
   }
 }
-
-const injected = (fail: true | Error, call: string) =>
-  fail instanceof Error ? fail : new Error(`Injected failure: ${call}`);
 
 const collectionOf = (objectUrl: string) => objectUrl.slice(0, objectUrl.lastIndexOf('/') + 1);
 

@@ -14,7 +14,7 @@
  * - comments are listed newest first with limit (max 200) and offset; only authors edit/delete.
  * Every write bumps `lastModified` (strictly increasing seconds here, so tests see each change).
  */
-import { HttpError, OfflineError } from '../errors';
+import { HttpError } from '../errors';
 import { reorderValues } from './order';
 import type { RawBoard, RawCard, RawComment, RawLabel, RawStack } from './raw';
 import { deckHttpError, type DeckRequest, type DeckTransport } from './transport';
@@ -28,6 +28,11 @@ export interface MemoryDeckOptions {
   /** The signed-in user (card owner, comment author). */
   user?: MemoryDeckUser;
   now?: () => Date;
+  /**
+   * Test seam (see `RequestGate`): awaited before each request is served; a rejection or throw
+   * fails the request, which is still logged in `calls`.
+   */
+  beforeRequest?: (req: DeckRequest) => void | Promise<void>;
 }
 
 interface Board {
@@ -140,14 +145,15 @@ export class MemoryDeckServer {
   private readonly comments = new Map<number, Comment>();
   private nextId = 1;
   private clock = 0;
-  private failures: { status: number | 'offline'; method?: string; path?: RegExp }[] = [];
-  private gate: { promise: Promise<void>; open: () => void; method?: string; path?: RegExp } | null = null;
+  /** See `MemoryDeckOptions.beforeRequest`. */
+  beforeRequest?: (req: DeckRequest) => void | Promise<void>;
   private readonly routes: [DeckRequest['api'], DeckRequest['method'], RegExp, Handler][];
 
   constructor(options: MemoryDeckOptions = {}) {
     this.user = options.user ?? { uid: 'demo', displayName: 'You' };
     this.users.set(this.user.uid, this.user.displayName);
     this.now = options.now ?? (() => new Date());
+    this.beforeRequest = options.beforeRequest;
     const n = '(\\d+)';
     const card = `^/boards/${n}/stacks/${n}/cards/${n}`;
     const ocs = '^/apps/deck/api/v1.0';
@@ -190,17 +196,14 @@ export class MemoryDeckServer {
   // -- transport -------------------------------------------------------------------------------
 
   readonly transport: DeckTransport = async (req) => {
-    const gate = this.gate;
-    if (gate && (!gate.method || gate.method === req.method) && (!gate.path || gate.path.test(req.path))) await gate.promise;
-    else await Promise.resolve();
-    this.calls.push(`${req.method} ${req.api === 'ocs' ? 'ocs:' : ''}${req.path}`);
-    const failure = this.failures.findIndex(
-      (f) => (!f.method || f.method === req.method) && (!f.path || f.path.test(req.path))
-    );
-    if (failure >= 0) {
-      const [{ status }] = this.failures.splice(failure, 1);
-      throw status === 'offline' ? new OfflineError() : deckHttpError(status);
+    const log = () => this.calls.push(`${req.method} ${req.api === 'ocs' ? 'ocs:' : ''}${req.path}`);
+    try {
+      await (this.beforeRequest?.(req) ?? Promise.resolve());
+    } catch (error) {
+      log();
+      throw error;
     }
+    log();
     const [path, search = ''] = req.path.split('?');
     for (const [api, method, pattern, handler] of this.routes) {
       if (api !== req.api || method !== req.method) continue;
@@ -212,28 +215,6 @@ export class MemoryDeckServer {
     }
     throw new HttpError(`No such route (HTTP 404): ${req.method} ${path}`, 404);
   };
-
-  /** Fails the next request that matches with this HTTP status (or as offline), once. */
-  failNext(status: number | 'offline', match: { method?: string; path?: RegExp } = {}): void {
-    this.failures.push({ status, ...match });
-  }
-
-  /**
-   * Holds every request (or the matching ones) until `release()`, to observe optimistic state
-   * while a write is in flight.
-   */
-  hold(match: { method?: string; path?: RegExp } = {}): void {
-    if (this.gate) return;
-    let open = () => {};
-    const promise = new Promise<void>((resolve) => (open = resolve));
-    this.gate = { promise, open, ...match };
-  }
-
-  release(): void {
-    const gate = this.gate;
-    this.gate = null;
-    gate?.open();
-  }
 
   // -- seeding and inspection (no request) -----------------------------------------------------
 

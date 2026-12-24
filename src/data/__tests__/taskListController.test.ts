@@ -1,3 +1,4 @@
+import { instrument, type CalDavFaults } from './helpers/caldav';
 import { HttpError } from '../errors';
 import { PreconditionFailedError } from '../caldav';
 import { createTodoIcs, flattenVisible, parseTodo, type Task } from '../../model';
@@ -15,7 +16,7 @@ function task(uid: string, title: string, sortOrder: number, extra: Partial<Task
 const LIST_URL = 'https://cloud.test/remote.php/dav/calendars/u/tasks/';
 
 async function setup(readOnly = false) {
-  const store = new MemoryTodoStore(LIST_URL);
+  const store = instrument(new MemoryTodoStore(LIST_URL));
   store.seed('trip', createTodoIcs(task('trip', 'Plan trip', 1024), SEEDED));
   store.seed('hotel', createTodoIcs(task('hotel', 'Book hotel', 1024, { parentUid: 'trip' }), SEEDED));
   store.seed('bags', createTodoIcs(task('bags', 'Pack bags', 2048, { parentUid: 'trip' }), SEEDED));
@@ -289,7 +290,7 @@ it('preserves a remote recurrence edit over a concurrent rename', async () => {
   expect(store.icsOf('milk')).toContain('RRULE:FREQ=WEEKLY');
 });
 
-async function loseUpdate(c: TaskListController, store: MemoryTodoStore) {
+async function loseUpdate(c: TaskListController, store: MemoryTodoStore & CalDavFaults) {
   store.failAfter = () => new TypeError('Network request failed');
   c.dispatch({ type: 'rename', uid: 'milk', title: 'First' });
   await c.flush();

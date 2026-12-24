@@ -1,3 +1,4 @@
+import { instrument } from './helpers/caldav';
 import { createTodoIcs, type Task } from '../../model';
 import { MemoryTodoStore } from '../memoryStore';
 import { TaskListController } from '../taskListController';
@@ -23,11 +24,10 @@ function gate() {
 
 /**
  * A REPORT takes its data when it is sent and can be held before it is answered (a slow
- * response); a PUT can be held before it reaches the store.
+ * response). PUTs are held with `store.hold`.
  */
 class SlowStore extends MemoryTodoStore {
   reportGates: Promise<void>[] = [];
-  putGate?: Promise<void>;
   reportsSent = 0;
   override async listTodos(listUrl: string) {
     const data = await super.listTodos(listUrl);
@@ -35,14 +35,10 @@ class SlowStore extends MemoryTodoStore {
     await held;
     return data;
   }
-  override async updateTodo(obj: { url: string; etag: string }, ics: string) {
-    await this.putGate;
-    return super.updateTodo(obj, ics);
-  }
 }
 
 async function setup() {
-  const store = new SlowStore(A);
+  const store = instrument(new SlowStore(A));
   store.seed('milk', createTodoIcs(task('milk', 'Milk', 1024), SEEDED));
   store.seed('eggs', createTodoIcs(task('eggs', 'Eggs', 2048), SEEDED));
   const c = new TaskListController(store, A, { now: () => NOW });
@@ -78,12 +74,11 @@ describe('TaskListController: refresh keeps the base of pending writes', () => {
 
   it('a REPORT answered while a PUT is in flight does not replace that task', async () => {
     const { store, c } = await setup();
-    const put = gate();
-    store.putGate = put.promise;
+    store.hold((call) => call.startsWith('PUT '));
     c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat milk' });
     await c.refresh(); // sent and answered before the PUT reaches the server
     expect(c.getSnapshot().ui.tasks.milk.title).toBe('Oat milk');
-    put.open();
+    store.release();
     await c.flush();
     store.calls.length = 0;
     c.dispatch({ type: 'rename', uid: 'milk', title: 'Soy milk' });
@@ -146,13 +141,12 @@ describe('TaskListController: reads are serialized', () => {
 
 it('does not requeue an in-flight failure or send later edits after losing write access', async () => {
   const { c, store } = await setup();
-  const put = gate();
-  store.putGate = put.promise;
+  store.hold((call) => call.startsWith('PUT '));
   store.failNext = () => true;
   c.dispatch({ type: 'rename', uid: 'milk', title: 'Oat' });
   c.dispatch({ type: 'delete', uid: 'eggs' });
   c.setReadOnly(true);
-  put.open();
+  store.release();
   await c.flush();
   expect(c.getSnapshot().pending).toBe(0);
   expect(c.getSnapshot().ui.tasks.eggs.title).toBe('Eggs');

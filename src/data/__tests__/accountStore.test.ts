@@ -1,3 +1,4 @@
+import { instrument, listEntry, todoIcs } from './helpers/caldav';
 import { createTodoIcs, parseTodo, todayList, type SmartListFilter, type Task } from '../../model';
 import { AccountStore } from '../accountStore';
 import { PreconditionFailedError, type TaskListInfo, type TodoStore } from '../caldav';
@@ -50,7 +51,7 @@ function setup({
   dueItems,
   log,
 }: { withCtags?: boolean; dueItems?: DueItemsSource; log?: (m: string) => void } = {}) {
-  const todos = new RecordingStore(A, [B, RO]);
+  const todos = instrument(new RecordingStore(A, [B, RO]));
   todos.seed('trip', createTodoIcs(task('trip', 'Plan trip', 1024, { tags: ['travel'] }), SEEDED));
   todos.seed('hotel', createTodoIcs(task('hotel', 'Book hotel', 1024, { parentUid: 'trip' }), SEEDED));
   todos.seed('prices', createTodoIcs(task('prices', 'Compare prices', 1024, { parentUid: 'hotel' }), SEEDED));
@@ -61,9 +62,9 @@ function setup({
   todos.seed('shared', createTodoIcs(task('shared', 'Shared', 1024), SEEDED), RO);
 
   let infos: TaskListInfo[] = [
-    { url: B, displayName: 'Work', readOnly: false, order: 2 },
-    { url: A, displayName: 'Home', readOnly: false, order: 1 },
-    { url: RO, displayName: 'Shared', readOnly: true, order: 3 },
+    listEntry(B, 'Work', { order: 2 }),
+    listEntry(A, 'Home', { order: 1 }),
+    listEntry(RO, 'Shared', { readOnly: true, order: 3 }),
   ];
   let listsFailure: unknown;
   let listsGate: Promise<void> | undefined;
@@ -1405,11 +1406,10 @@ describe('AccountStore: renaming and deleting a tag everywhere (spec 7)', () => 
 
   it('editTag preserves unknown properties and PRIORITY', async () => {
     const { todos, store } = setup();
-    const raw = [
-      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other client//EN', 'BEGIN:VTODO', 'UID:odd', 'DTSTAMP:20261201T100000Z',
-      'SUMMARY:Odd one', 'PRIORITY:1', 'X-OTHER-CLIENT;FOO=bar:keep me', 'CATEGORIES:travel,home',
-      'X-APPLE-SORT-ORDER:4096', 'STATUS:NEEDS-ACTION', 'END:VTODO', 'END:VCALENDAR', '',
-    ].join('\r\n');
+    const raw = todoIcs({
+      UID: 'odd', DTSTAMP: '20261201T100000Z', SUMMARY: 'Odd one', PRIORITY: '1', 'X-OTHER-CLIENT;FOO=bar': 'keep me',
+      CATEGORIES: 'travel,home', 'X-APPLE-SORT-ORDER': '4096', STATUS: 'NEEDS-ACTION',
+    });
     todos.seed('odd', raw);
     await store.refresh();
     const result = await store.editTag('Travel', 'Trips');

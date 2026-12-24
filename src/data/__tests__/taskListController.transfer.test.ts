@@ -1,3 +1,4 @@
+import { instrument } from './helpers/caldav';
 import { createTodoIcs, flattenVisible, parseTodo, type Task } from '../../model';
 import { changedNames } from '../../model/__tests__/icsDiff';
 import { HttpError } from '../errors';
@@ -18,23 +19,8 @@ function task(uid: string, title: string, sortOrder: number, extra: Partial<Task
   return { uid, title, tags: [], completed: false, sortOrder, ...extra };
 }
 
-function gate() {
-  let open!: () => void;
-  const promise = new Promise<void>((resolve) => (open = resolve));
-  return { promise, open };
-}
-
-/** Lets a test hold a PUT before it reaches the store. */
-class SlowStore extends MemoryTodoStore {
-  putGate?: Promise<void>;
-  override async updateTodo(obj: { url: string; etag: string }, ics: string) {
-    await this.putGate;
-    return super.updateTodo(obj, ics);
-  }
-}
-
 async function setup() {
-  const store = new SlowStore(A, [B]);
+  const store = instrument(new MemoryTodoStore(A, [B]));
   store.seed('trip', createTodoIcs(task('trip', 'Plan trip', 1024), SEEDED));
   store.seed('hotel', createTodoIcs(task('hotel', 'Book hotel', 1024, { parentUid: 'trip' }), SEEDED));
   store.seed('milk', createTodoIcs(task('milk', 'Milk', 2048), SEEDED));
@@ -78,7 +64,7 @@ describe('TaskListController: onError', () => {
   });
 
   it('logs a write failure by category only (never the raw message)', async () => {
-    const store = new MemoryTodoStore(A);
+    const store = instrument(new MemoryTodoStore(A));
     store.seed('milk', createTodoIcs(task('milk', 'Milk', 1024), SEEDED));
     const logs: string[] = [];
     const c = new TaskListController(store, A, { now: () => NOW, log: (m) => logs.push(m) });
@@ -139,8 +125,7 @@ describe('TaskListController: transfer lease', () => {
 
   it('reserve waits for writes in flight (the worker is drained before the snapshot)', async () => {
     const { store, a } = await setup();
-    const put = gate();
-    store.putGate = put.promise;
+    store.hold((call) => call.startsWith('PUT '));
     a.dispatch({ type: 'rename', uid: 'milk', title: 'Oat milk' });
     let reserved = false;
     const leasing = a.reserve().then((l) => {
@@ -149,7 +134,7 @@ describe('TaskListController: transfer lease', () => {
     });
     await tick();
     expect(reserved).toBe(false);
-    put.open();
+    store.release();
     const lease = await leasing;
     expect(a.isDirty('milk')).toBe(false);
     expect(a.serverEntry('milk')!.ics).toContain('SUMMARY:Oat milk');
@@ -228,7 +213,7 @@ describe('TaskListController: transfer lease', () => {
   });
 
   it('placeAtEnd in a read-only list never writes', async () => {
-    const store = new MemoryTodoStore(A);
+    const store = instrument(new MemoryTodoStore(A));
     store.seed('x', createTodoIcs(task('x', 'X', 1024, { parentUid: 'gone' }), SEEDED));
     const ro = new TaskListController(store, A, { readOnly: true, now: () => NOW });
     await ro.refresh();

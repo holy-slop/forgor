@@ -1,5 +1,6 @@
 import { editLabelEverywhere } from '../labels';
-import { MemoryDeckServer } from '../memoryServer';
+import type { MemoryDeckServer } from '../memoryServer';
+import { gatedDeckServer } from './helpers/gates';
 import { MemoryDeckStore } from '../memoryStore';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
@@ -9,7 +10,7 @@ const NOW = new Date('2026-12-15T12:00:00Z');
  * Gamma has only "Home" (card h).
  */
 async function setup() {
-  const server = new MemoryDeckServer({ user: { uid: 'alice', displayName: 'Alice' }, now: () => NOW });
+  const server = gatedDeckServer({ user: { uid: 'alice', displayName: 'Alice' }, now: () => NOW });
   const alpha = server.addBoard({ title: 'Alpha', color: '0082C9', labels: [
     { title: 'Work', color: 'FF0000' }, { title: 'Job', color: '00FF00' },
   ] });
@@ -114,7 +115,7 @@ describe('editLabelEverywhere', () => {
 
   it('reports a board that failed and goes on with the others', async () => {
     const { server, deck, boards, alpha, beta, work } = await setup();
-    server.failNext(500, { method: 'PUT', path: new RegExp(`^/boards/${alpha}/labels/${work}$`) });
+    server.gate.fail({ method: 'PUT', path: new RegExp(`^/boards/${alpha}/labels/${work}$`) }, 500);
     expect(await editLabelEverywhere(deck, boards, 'work', 'Office')).toEqual({ boards: 1, failedBoards: [alpha], skippedBoards: [] });
     expect(titles(server, alpha)).toEqual(['Work', 'Job']);
     expect(titles(server, beta)).toEqual(['Office']);
