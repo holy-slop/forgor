@@ -1,10 +1,8 @@
 import type { TaskListController } from '../../data/taskListController';
-import type { MoveResult } from '../../data/accountStore';
 import type { ListPrefs } from '../../data/local';
 import {
   compareSiblings,
   deleteTask,
-  descendantsOf,
   indentTargets,
   isAllDay,
   selectionDue,
@@ -24,6 +22,10 @@ import {
   type VisibleRow,
 } from '../../model';
 import { applyDraft, draftFromTask } from './details/draft';
+import { ancestors, roots } from './treeLogic';
+
+export { ancestors, roots } from './treeLogic';
+export * from './moveLogic';
 
 /** A list left the browseable inventory while a screen or sheet showed it (W8g I1). */
 export const LIST_UNAVAILABLE = 'This list was deleted or is no longer shared with you.';
@@ -117,22 +119,6 @@ export function filterRows(
     if (tasks[uid]) for (const ancestor of ancestors(tasks, uid)) keep.add(ancestor);
   }
   return rows.filter((row) => keep.has(row.uid));
-}
-
-function ancestors(tasks: TaskMap, uid: string) {
-  const seen = new Set<string>();
-  let parent = effectiveParent(tasks, tasks[uid]);
-  while (parent && !seen.has(parent)) {
-    seen.add(parent);
-    parent = effectiveParent(tasks, tasks[parent]);
-  }
-  return [...seen];
-}
-
-// Moves, completion and deletion already recurse. Never advance a recurring child twice.
-export function roots(tasks: TaskMap, ids: string[]) {
-  const selected = new Set(ids);
-  return ids.filter((id) => tasks[id] && !ancestors(tasks, id).some((p) => selected.has(p)));
 }
 
 export function clearIds(tasks: TaskMap, months: number, now: Date) {
@@ -235,98 +221,4 @@ export function bulkEdit(tasks: TaskMap, ids: string[], action: Bulk, now: Date)
     }
   }
   return tasks;
-}
-
-type MoveStatus = 'Waiting' | 'Moved' | 'Refused' | 'Partial';
-export interface MoveBatch {
-  from: string;
-  to: string;
-  items: { uid: string; title: string; members: string[]; transferred?: string[]; status: MoveStatus }[];
-  message?: string;
-}
-export function planMove(tasks: TaskMap, ids: string[], from: string, to: string): MoveBatch {
-  return {
-    from,
-    to,
-    items: roots(tasks, ids).map((uid) => ({
-      uid,
-      title: tasks[uid].title,
-      members: [uid, ...descendantsOf(tasks, uid)],
-      status: 'Waiting',
-    })),
-  };
-}
-export function blocksMove(batch: MoveBatch, tasks: TaskMap, refused?: string) {
-  return (
-    !!refused &&
-    batch.items.some(
-      (i) =>
-        i.status !== 'Moved' &&
-        (i.members.includes(refused) || (tasks[refused] && ancestors(tasks, refused).includes(i.uid))),
-    )
-  );
-}
-
-// Keep the original tuple even when D2 has already transferred the root.
-export async function moveBatch(
-  batch: MoveBatch,
-  move: (from: string, uid: string, to: string) => Promise<MoveResult>,
-  current?: () => TaskMap,
-  destination?: () => TaskMap,
-): Promise<MoveBatch> {
-  const { from, to } = batch;
-  const items = batch.items.map((i) => ({ ...i }));
-  // Finish interrupted transfers first. For fresh attempts, a former root may
-  // now belong to another selected subtree. Move that ancestor first.
-  const tasks = current?.();
-  const rank = (item: MoveBatch['items'][number]) =>
-    item.status === 'Partial'
-      ? -1
-      : tasks?.[item.uid]
-        ? ancestors(tasks, item.uid).length
-        : 0;
-  for (const item of [...items].sort((a, b) => rank(a) - rank(b))) {
-    if (item.status === 'Moved') continue;
-    try {
-      const result = await move(from, item.uid, to);
-      // Recovery can confirm a previous MOVE without returning that UID
-      // in this attempt. Remember those arrivals for the next retry.
-      const target = destination?.();
-      const arrived = new Set([...(item.transferred ?? []), ...result.moved]);
-      if (target) {
-        for (const uid of roots(target, item.members)) {
-          arrived.add(uid);
-          for (const child of descendantsOf(target, uid)) arrived.add(child);
-        }
-      }
-      item.transferred = [...arrived];
-      const recovered =
-        result.placement === 'none' &&
-        target &&
-        Object.hasOwn(target, item.uid) &&
-        result.remaining.every((uid) => Object.hasOwn(target, uid));
-      if (!recovered && (result.failed || result.remaining.length || result.placement !== 'done')) {
-        item.status =
-          result.placement === 'none' && !result.moved.length && item.status !== 'Partial'
-            ? 'Refused'
-            : 'Partial';
-        const reason = result.failed?.message ?? 'Retry to finish.';
-        return {
-          from,
-          to,
-          items,
-          message: result.placement === 'unverified' ? 'Move unverified. ' + reason : reason,
-        };
-      }
-    } catch {
-      item.status = 'Partial';
-      return { from, to, items, message: 'Could not verify move. Retry to finish.' };
-    }
-    const moved = new Set([item.uid, ...(item.transferred ?? [])]);
-    for (const other of items) {
-      if (other !== item && moved.has(other.uid)) other.status = 'Moved';
-    }
-    item.status = 'Moved';
-  }
-  return { from, to, items };
 }

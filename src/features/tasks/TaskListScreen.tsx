@@ -21,10 +21,12 @@ import { DEFAULT_LIST_COLOR } from '../../ui/theme';
 import type { HomeServices } from '../home/useHome';
 import { TaskDetailsSheet, type DetailsTarget } from './details/TaskDetailsSheet';
 import { ListBanners } from './list/ListBanners';
+import { ListRowsSection } from './list/ListRowsSection';
 import { ListSettingsGate } from './list/ListSettingsGate';
-import { useBulkApply, useSelection } from './list/useSelection';
 import { UnavailableList } from './list/UnavailableList';
+import { useListRows } from './list/useListRows';
 import { useMoveBatch } from './list/useMoveBatch';
+import { useBulkApply, useSelection } from './list/useSelection';
 import {
   activePosition,
   type DraftPosition,
@@ -34,8 +36,6 @@ import { TaskListToolbar } from './TaskListToolbar';
 import { useKeyboardHandoff } from './useKeyboardHandoff';
 import { useLingeringCompletion } from './useLingeringCompletion';
 import { useListMeta } from './useListMeta';
-import { ListRowsSection } from './list/ListRowsSection';
-import { useListRows } from './list/useListRows';
 import { useRowActions } from './useRowActions';
 
 const keyExtractor = (row: VisibleRow) => row.uid;

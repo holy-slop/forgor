@@ -1,6 +1,17 @@
 import { act, useEffect, useState } from 'react';
 import { createRoot } from 'test-renderer';
+import { NoticeAlert } from '../NoticeAlert';
 import { useNoticeQueue, type NoticeQueue } from '../useNoticeQueue';
+
+jest.mock('@expo/ui/swift-ui', () => ({
+  Alert: Object.assign((props: any) => jest.requireActual('react').createElement('Alert', props, props.children), {
+    Trigger: 'Trigger',
+    Message: 'Message',
+    Actions: 'Actions',
+  }),
+  Button: 'Button',
+  Text: 'Text',
+}));
 
 let latest: NoticeQueue;
 let cleared: string[];
@@ -59,4 +70,26 @@ test('nothing queued has the "none" key and paused hides notices', async () => {
   expect(latest).toMatchObject({ message: undefined, eventKey: 'none' });
   await act(async () => root.render(<Screen lists={[{ key: 'list-a', id: 7, message: 'x' }]} />));
   expect(latest.message).toBe('x');
+});
+
+test('a notice cleared at its source while its alert is open keeps the alert until OK, which acknowledges nothing', async () => {
+  const acknowledged: number[] = [];
+  function Shown({ held }: { held: boolean }) {
+    const notice = held ? { id: 3, message: 'gone soon' } : undefined;
+    const queue = useNoticeQueue([{ key: 'list', notice, acknowledge: (id) => void acknowledged.push(id) }]);
+    return <NoticeAlert title="Note" {...queue} />;
+  }
+  const root = createRoot();
+  await act(async () => root.render(<Shown held />));
+  const alert = () => root.container.queryAll((i) => i.type === 'Alert')[0].props;
+  const text = () => root.container.queryAll((i) => i.type === 'Text').map((t) => t.props.children);
+  expect(alert().isPresented).toBe(true);
+
+  await act(async () => root.render(<Shown held={false} />));
+  expect(alert().isPresented).toBe(true);
+  expect(text()).toContain('gone soon');
+
+  await act(async () => root.container.queryAll((i) => i.props.testID === 'notice-ok')[0].props.onPress());
+  expect(alert().isPresented).toBe(false);
+  expect(acknowledged).toEqual([]);
 });

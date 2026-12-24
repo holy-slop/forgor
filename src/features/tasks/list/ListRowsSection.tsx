@@ -7,7 +7,7 @@ import type { RowActions } from '../useRowActions';
 
 const keyExtractor = (row: VisibleRow) => row.uid;
 
-/** The reminders of a list screen. Keep the rows memoised: the recycling List.ForEach re-renders on scroll. */
+/** The reminders of a list screen: one `TaskRow` per displayed row, with drag to reorder and swipe to delete. */
 export function ListRowsSection({
   controller,
   shown,
