@@ -7,7 +7,7 @@ import { runInSession } from '../session';
 import type { CalDavClient } from './client';
 
 import type { TaskListInfo, ListCollections } from './types';
-export type { TaskListInfo, ListCollections } from './types';
+export type { TaskListInfo, ListCollections, TaskListsApi } from './types';
 export { compareLists, nextOrder } from '../listOrder';
 
 /** The displayname property as text (tsdav gives a string, or `{ _cdata }` for CDATA). */
@@ -21,7 +21,7 @@ function rawDisplayName(cal: DAVCalendar): string | undefined {
 }
 
 /** The URL's last path segment, decoded when it is valid percent-encoding. */
-function slugOf(url: string): string {
+export function slugOf(url: string): string {
   const segment = url.replace(/\/$/, '').split('/').pop() || url;
   try {
     return decodeURIComponent(segment);
@@ -221,9 +221,9 @@ export class CalDavCollections implements ListCollections {
     return this.make(slug, { displayName });
   }
 
-  async createList(input: Input) {
-    const order = nextOrder(await this.listTaskLists());
-    const url = await this.make(listSlug(input.displayName), { ...input, order });
+  async createList(input: Input, slug?: string) {
+    const order = input.order ?? nextOrder(await this.listTaskLists());
+    const url = await this.make(slug ?? listSlug(input.displayName), { ...input, order });
     // Nextcloud can accept MKCALENDAR while silently dropping dead properties.
     return input.icon ? this.updateList(url, { icon: input.icon }) : this.readBack(url);
   }

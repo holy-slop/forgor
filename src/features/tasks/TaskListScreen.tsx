@@ -147,7 +147,6 @@ export function TaskListScreen({
         accent={accent}
         titleInBar={titleInBar}
         onGeometry={onHeadingGeometry}
-        blocked={account.blockedLists.filter((b) => b.url === url)}
         details={details}
         onCloseDetails={() => setDetails(null)}
       />

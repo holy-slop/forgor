@@ -79,7 +79,8 @@ it.each(['cold launch', 'list save', 'reorder'])('resumes Home after expiry duri
       '/A/', '/B/', '/principal/', '/remote.php/dav/', 'boards', 'due', 'lists',
     ]);
     if (scenario === 'list save') expect(patches).toEqual(['name', 'icon', 'icon']);
-    if (scenario === 'reorder') expect(patches).toEqual(['/B/', '/A/', '/A/'].map(path => account.server + path));
+    // The new orders are queued together and sent list by list: the one cut off by expiry goes again.
+    if (scenario === 'reorder') expect(patches).toEqual(['/A/', '/B/', '/B/'].map(path => account.server + path));
     expect(view.calendars).toHaveLength(2);
     expect(boards).toHaveBeenCalledWith([expect.objectContaining({ title: 'Board' })]);
     expect(view.snapshot.listErrors).toEqual({});

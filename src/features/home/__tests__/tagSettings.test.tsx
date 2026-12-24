@@ -31,7 +31,7 @@ jest.mock('../useHome', () => ({
     loaded: true, rows: [],
     home: { rows: [], counts: {}, smart: [], tags: [{ tag: 'Work', count: 1 }, { tag: 'Job', count: 1 }] },
     snapshot: {
-      listErrors: {}, refusedLists: [{ url: 'a', name: 'A', message: 'Refused.' }], blockedLists: [],
+      listErrors: {}, keptLists: [],
       offline: true, notice: 'Some cards moved.',
       lists: [{ url: 'a', displayName: 'A', readOnly: false }, { url: 'r', displayName: 'R', readOnly: true }],
       tasks: mockTasks,
@@ -196,11 +196,11 @@ test('R15: every other banner\'s Retry only refreshes; the failed tag edit is no
   const { root, get, all } = await failedDelete();
   mockRefresh.mockClear();
   const others = root.container.queryAll(i => i.type === ('Offline' as any))
-    .concat(all('refused-list-0'), all('move-notice'));
-  expect(others).toHaveLength(3);
+    .concat(all('move-notice'));
+  expect(others).toHaveLength(2);
   for (const banner of others) await act(async () => banner.props.onRetry());
   expect(mockEdit).toHaveBeenCalledTimes(1);
-  expect(mockRefresh).toHaveBeenCalledTimes(3);
+  expect(mockRefresh).toHaveBeenCalledTimes(2);
   expect(get('tag-edit-failure')).toBeTruthy();
   expect(all('tag-retry-confirm')).toHaveLength(0);
   await act(async () => root.unmount());

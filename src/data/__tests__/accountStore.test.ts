@@ -4,6 +4,7 @@ import { PreconditionFailedError, type TaskListInfo, type TodoStore } from '../c
 import type { DueItem, DueItemsSource } from '../dueItems';
 import { AuthError, HttpError } from '../errors';
 import { MemoryKeyValueStore, type SmartListDefinition } from '../local';
+import { conflictId, type Conflict } from '../sync/conflicts';
 import { MemoryTodoStore } from '../memoryStore';
 import type { TaskListController } from '../taskListController';
 import { changedNames } from '../../model/__tests__/icsDiff';
@@ -89,6 +90,15 @@ function setup({
     holdLists: (until: Promise<void> | undefined) => (listsGate = until),
   };
 }
+
+const COLLECTIONS = { kind: 'collections' } as const;
+/** The list-level conflict of this kind, once the conflict writes have finished. */
+async function listConflict(store: AccountStore, url: string, kind: Conflict['kind']) {
+  await store.collections.settled();
+  return store.conflicts.getSnapshot().conflicts.find((c) => c.id === conflictId(COLLECTIONS, url, kind));
+}
+const resolveList = (store: AccountStore, url: string, kind: Conflict['kind'], option: string) =>
+  store.conflicts.resolve(conflictId(COLLECTIONS, url, kind), { kind: 'option', option });
 
 const titlesOf = (store: AccountStore) =>
   store.getSnapshot().tasks.map((t) => `${t.listUrl === A ? 'A' : t.listUrl === B ? 'B' : 'R'}:${t.task.title}`);
@@ -1117,7 +1127,7 @@ describe('AccountStore: the browseable inventory (FX6, W8g I1/I2)', () => {
     { url: RO, displayName: 'Shared', readOnly: true, order: 3 },
   ];
 
-  it('a removed list with pending work feeds only the recovery notice, not tasks or list errors', async () => {
+  it('a removed list with pending work feeds only its containerGone conflict, not tasks or list errors', async () => {
     const { todos, store, setLists } = setup();
     await store.refresh();
     todos.failWhen = (call) => call === 'PUT mail.ics' && OFFLINE();
@@ -1131,13 +1141,47 @@ describe('AccountStore: the browseable inventory (FX6, W8g I1/I2)', () => {
     expect(store.isBrowseable(A)).toBe(true);
     expect(snap.tasks.filter((t) => t.listUrl === B)).toEqual([]);
     expect(snap.listErrors[B]).toBeUndefined();
-    expect(snap.blockedLists).toEqual([{ url: B, name: 'Work', pending: 1 }]);
+    expect(await listConflict(store, B, 'containerGone')).toMatchObject({
+      object: { type: 'list', key: B, title: 'Work' },
+      options: [{ id: 'recreate' }, { id: 'discard' }],
+      detail: { texts: ['Post'] },
+    });
     expect(snap.pending).toBe(1);
     expect(store.pendingCount()).toBe(1);
-    // The retained controller keeps the work for Discard.
+    // The retained controller keeps the work for the conflict.
     expect(store.task(B, 'mail')?.title).toBe('Post');
-    store.discardBlocked(B);
-    expect(store.getSnapshot().blockedLists).toEqual([]);
+    await resolveList(store, B, 'containerGone', 'discard');
+    expect(await listConflict(store, B, 'containerGone')).toBeUndefined();
+    expect(store.getSnapshot().pending).toBe(0);
+  });
+
+  it('Recreate List makes the list again and sends its tasks as creates (#28)', async () => {
+    const { todos, store, lists, setLists } = setup();
+    await store.refresh();
+    todos.failWhen = (call) => call === 'PUT mail.ics' && OFFLINE();
+    store.dispatch(B, { type: 'rename', uid: 'mail', title: 'Post' });
+    await store.flush();
+    setLists(withoutWork);
+    await store.refresh();
+    todos.failWhen = undefined;
+    for (const uid of ['report', 'mail']) todos.objects.delete(`${B}${uid}.ics`);
+    const created: string[] = [];
+    // The listing serves what was created (the fake server's MKCALENDAR).
+    Object.assign(lists, {
+      createList: async (input: { displayName: string; order?: number }, slug: string) => {
+        created.push(slug);
+        const made = { url: `${HOME}${slug}/`, displayName: input.displayName, readOnly: false, order: input.order };
+        setLists([...withoutWork, made]);
+        return made;
+      },
+    });
+    await resolveList(store, B, 'containerGone', 'recreate');
+    await store.sync();
+    expect(created).toEqual(['work']);
+    expect(store.collections.exists(B)).toBe(true);
+    expect(store.isBrowseable(B)).toBe(true);
+    expect(todos.icsOf('mail', B)).toContain('SUMMARY:Post');
+    expect(todos.icsOf('report', B)).toContain('SUMMARY:Report');
     expect(store.getSnapshot().pending).toBe(0);
   });
 
@@ -1171,7 +1215,7 @@ describe('AccountStore: the browseable inventory (FX6, W8g I1/I2)', () => {
     expect(store.getSnapshot().pending).toBe(0);
   });
 
-  it('every list with refused writes is in refusedLists until its refusal is resolved (I4)', async () => {
+  it('every list with refused writes has a readOnly conflict (Try Again, Discard) until it is resolved (I4)', async () => {
     const { todos, store, failLists } = setup();
     await store.refresh();
     todos.failWhen = (call) => (call === 'PUT mail.ics' || call === 'PUT milk.ics') && new HttpError('Forbidden', 403);
@@ -1181,13 +1225,32 @@ describe('AccountStore: the browseable inventory (FX6, W8g I1/I2)', () => {
     failLists(OFFLINE()); // a later discovery error must not mask them
     await store.refresh();
     expect(store.getSnapshot().error).toBeDefined();
-    expect(store.getSnapshot().refusedLists).toEqual([
-      { url: A, name: 'Home', count: 1, message: 'Couldn’t save 1 change in ‘Home’. Open the list to retry or revert it.' },
-      { url: B, name: 'Work', count: 1, message: 'Couldn’t save 1 change in ‘Work’. Open the list to retry or revert it.' },
-    ]);
+    expect(await listConflict(store, A, 'readOnly')).toMatchObject({
+      object: { title: 'Home' }, options: [{ id: 'retry' }, { id: 'discard' }], detail: { texts: ['Oat milk'] },
+    });
+    expect(await listConflict(store, B, 'readOnly')).toMatchObject({ detail: { texts: ['Post'] } });
     expect(store.getSnapshot().listErrors).toEqual({}); // read and write failures only
     await store.controllerFor(B).revert('mail');
-    expect(store.getSnapshot().refusedLists.map((r) => r.url)).toEqual([A]);
+    expect(await listConflict(store, B, 'readOnly')).toBeUndefined();
+    expect(await listConflict(store, A, 'readOnly')).toBeDefined();
+    // Discard gives the refused write up (the server's version).
+    await resolveList(store, A, 'readOnly', 'discard');
+    expect(store.task(A, 'milk')?.title).toBe('Milk');
+    expect(await listConflict(store, A, 'readOnly')).toBeUndefined();
+  });
+
+  it('Try Again on a refused write sends it again', async () => {
+    const { todos, store } = setup();
+    await store.refresh();
+    todos.failWhen = refused('mail');
+    store.dispatch(B, { type: 'rename', uid: 'mail', title: 'Post' });
+    await store.flush();
+    todos.failWhen = undefined;
+    await listConflict(store, B, 'readOnly');
+    await resolveList(store, B, 'readOnly', 'retry');
+    await store.flush();
+    expect(todos.icsOf('mail', B)).toContain('SUMMARY:Post');
+    expect(await listConflict(store, B, 'readOnly')).toBeUndefined();
   });
 
   it('sync() reads every list first, then resends refused writes', async () => {
@@ -1206,7 +1269,7 @@ describe('AccountStore: the browseable inventory (FX6, W8g I1/I2)', () => {
     expect(todos.calls.slice(0, -1).every((call) => call === 'REPORT')).toBe(true);
     expect([...todos.reports].sort()).toEqual([A, B, RO].sort());
     expect(todos.icsOf('mail', B)).toContain('SUMMARY:Post');
-    expect(store.getSnapshot().refusedLists).toEqual([]);
+    expect(await listConflict(store, B, 'readOnly')).toBeUndefined();
   });
 
   it('clearNotice(id) acknowledges only the notice that was shown', async () => {
@@ -1233,7 +1296,7 @@ describe('AccountStore: typed titles at the membership transition (FX6 fix round
     { url: RO, displayName: 'Shared', readOnly: true, order: 3 },
   ];
 
-  it('a typed title with no queued write becomes recoverable blocked work and is never sent', async () => {
+  it('a typed title with no queued write becomes work of the gone list and is never sent', async () => {
     const { todos, store, setLists } = setup();
     await store.refresh();
     const held = store.controllerFor(B);
@@ -1245,10 +1308,11 @@ describe('AccountStore: typed titles at the membership transition (FX6 fix round
     await store.refresh();
     await held.flush();
     expect(todos.calls.filter((c) => !c.startsWith('REPORT'))).toEqual([]);
-    expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 1 }]);
+    expect(await listConflict(store, B, 'containerGone')).toMatchObject({ detail: { texts: ['Typed, not committed'] } });
+    expect(store.getSnapshot().pending).toBe(1);
     expect(keptOf(held)).toEqual([{ uid: 'mail', title: 'Typed, not committed' }]);
-    store.discardBlocked(B);
-    expect(store.getSnapshot().blockedLists).toEqual([]);
+    await resolveList(store, B, 'containerGone', 'discard');
+    expect(await listConflict(store, B, 'containerGone')).toBeUndefined();
     expect(store.getSnapshot().pending).toBe(0);
   });
 
@@ -1266,7 +1330,8 @@ describe('AccountStore: typed titles at the membership transition (FX6 fix round
     await store.refresh();
     await held.flush();
     expect(todos.calls.filter((c) => !c.startsWith('REPORT'))).toEqual([]);
-    expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 2 }]);
+    expect(held.getSnapshot().pending).toBe(2);
+    expect(await listConflict(store, B, 'containerGone')).toMatchObject({ detail: { texts: ['Queued', 'Typed'] } });
     expect(keptOf(held)).toEqual([{ uid: 'mail', title: 'Typed' }]);
   });
 
@@ -1316,7 +1381,8 @@ describe('AccountStore: typed titles at the membership transition (FX6 fix round
     await store.refresh();
     await store.refresh();
     expect(keptOf(held)).toEqual([{ uid: 'mail', title: 'First' }, { uid: 'mail', title: 'Second' }]);
-    expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 2 }]);
+    expect(held.getSnapshot().pending).toBe(2);
+    expect(await listConflict(store, B, 'containerGone')).toBeDefined();
     expect(todos.calls.filter((c) => !c.startsWith('REPORT'))).toEqual([]);
     stop();
   });
@@ -1335,7 +1401,8 @@ describe('AccountStore: typed titles at the membership transition (FX6 fix round
     held.discardKept(held.getSnapshot().kept[0].id);
     await store.refresh();
     expect(keptOf(held)).toEqual([]);
-    expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 1 }]);
+    expect(held.getSnapshot().pending).toBe(1);
+    expect(await listConflict(store, B, 'containerGone')).toMatchObject({ detail: { texts: ['Queued'] } });
   });
 
   it('round 5: Home can read and discard kept titles of an absent list, one or all, keeping queued work', async () => {
@@ -1349,12 +1416,14 @@ describe('AccountStore: typed titles at the membership transition (FX6 fix round
     setLists(withoutWork);
     await store.refresh();
     expect(store.keptTitles(B).map((k) => [k.listUrl, k.title])).toEqual([[B, 'One'], [B, 'Two']]);
-    expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 3 }]);
+    expect(store.getSnapshot().keptLists).toEqual([{ url: B, name: 'Work', count: 2 }]);
+    expect(held.getSnapshot().pending).toBe(3);
     store.discardKept(B, store.keptTitles(B)[0].id);
     expect(store.keptTitles(B).map((k) => k.title)).toEqual(['Two']);
     store.discardKept(B); // all kept titles; the queued edit stays
     expect(store.keptTitles(B)).toEqual([]);
-    expect(store.getSnapshot().blockedLists).toEqual([{ url: B, name: 'Work', pending: 1 }]);
+    expect(store.getSnapshot().keptLists).toEqual([]);
+    expect(held.getSnapshot().pending).toBe(1);
     // An unknown list has none, and asking creates nothing.
     expect(store.keptTitles('https://cloud.test/nowhere/')).toEqual([]);
     store.discardKept('https://cloud.test/nowhere/');

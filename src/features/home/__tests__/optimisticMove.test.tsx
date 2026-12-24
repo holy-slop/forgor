@@ -11,7 +11,7 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 
-// A server whose list orders change only when updateList succeeds.
+// A server whose list orders change only when a queued order is sent.
 function setup() {
   const orders: Record<string, number> = { a: 0, b: 1, c: 2 };
   const writes: { url: string; order: number }[] = [];
@@ -20,28 +20,44 @@ function setup() {
   const build = () => ({
     lists: Object.keys(orders).sort((x, y) => orders[x] - orders[y])
       .map(url => ({ url, displayName: url, order: orders[url], readOnly: false })),
-    tasks: [], dueItems: [], listErrors: {}, blockedLists: [], refusedLists: [], moving: false,
+    tasks: [], dueItems: [], listErrors: {}, keptLists: [], moving: false,
   });
   snapshot = build();
   const listeners = new Set<() => void>();
+  // The lists' changes: queued locally by `update`, each sent through a gate by `flush`.
+  const queued: { url: string; order: number }[] = [];
+  const failures: Record<string, unknown> = {};
+  const collections = {
+    update: (url: string, { order }: { order: number }) => { queued.push({ url, order }); },
+    flush: async () => {
+      while (queued.length) {
+        const next = queued.shift()!;
+        const gate = deferred();
+        gates.push(gate);
+        try {
+          await gate.promise;
+        } catch (error) {
+          failures[next.url] = error; // refused: the queued orders are given up
+          queued.length = 0;
+          return;
+        }
+        writes.push(next);
+        orders[next.url] = next.order;
+      }
+    },
+    failure: (url: string) => failures[url],
+    current: (url: string) => url,
+  };
   const store = {
+    collections,
     subscribe: (l: () => void) => { listeners.add(l); return () => listeners.delete(l); },
     getSnapshot: () => snapshot,
     refresh: async () => { snapshot = build(); listeners.forEach(l => l()); },
     flush: async () => {},
     homeWrite: (write: () => Promise<void>) => write(),
   };
-  const lists = {
-    updateList: async (url: string, { order }: { order: number }) => {
-      const gate = deferred();
-      gates.push(gate);
-      await gate.promise;
-      writes.push({ url, order });
-      orders[url] = order;
-    },
-  };
   const deck = { listBoards: async () => [] };
-  const services = { store, lists, deck, meta: new LocalMeta(new MemoryKeyValueStore()) } as unknown as HomeServices;
+  const services = { store, deck, meta: new LocalMeta(new MemoryKeyValueStore()) } as unknown as HomeServices;
   return { services, writes, gates };
 }
 

@@ -1,5 +1,6 @@
-import { Button, List, Text, Toolbar, VStack, ZStack } from '@expo/ui/swift-ui';
-import { accessibilityLabel, listStyle, navigationTitle, toolbarTitleDisplayMode } from '@expo/ui/swift-ui/modifiers';
+import { List, Text, Toolbar, ZStack } from '@expo/ui/swift-ui';
+import { useSyncExternalStore } from 'react';
+import { listStyle, navigationTitle, toolbarTitleDisplayMode } from '@expo/ui/swift-ui/modifiers';
 import type { TaskListController } from '../../../data/taskListController';
 import { ListHeading } from '../../../ui/components/ListHeading';
 import { EmptyState } from '../../../ui/components/States';
@@ -9,7 +10,11 @@ import { TaskDetailsSheet, type DetailsTarget } from '../details/TaskDetailsShee
 import { LIST_UNAVAILABLE } from '../listLogic';
 import { KeptRows } from './KeptRows';
 
-/** W8g I1: the screen of a list that left the browseable inventory (until the user goes back). */
+/**
+ * W8g I1: the screen of a list that left the browseable inventory (until the user goes back). Its
+ * unsent changes are counted here (F3: unsaved work is never hidden) and wait in the list's
+ * conflict (Recreate List or Discard); kept titles show here with Copy and Discard.
+ */
 export function UnavailableList({
   controller,
   services,
@@ -17,7 +22,6 @@ export function UnavailableList({
   accent,
   titleInBar,
   onGeometry,
-  blocked,
   details,
   onCloseDetails,
 }: {
@@ -27,34 +31,21 @@ export function UnavailableList({
   accent: string;
   titleInBar: boolean;
   onGeometry: (frame: { y: number; height: number }) => void;
-  /** Unsaved changes the list can no longer take, per account. */
-  blocked: readonly { pending: number }[];
   details: DetailsTarget | null;
   onCloseDetails: () => void;
 }) {
-  const { store } = services;
-  const url = controller.listUrl;
+  const { pending } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   return (
     <Toolbar modifiers={[navigationTitle(titleInBar ? name : ''), toolbarTitleDisplayMode('inline')]}>
       <ZStack>
         <List testID="task-list" modifiers={[listStyle('plain')]}>
           <ListHeading title={name} color={accent} onGeometry={onGeometry} />
           <EmptyState symbol="exclamationmark.triangle" title="List Unavailable" message={LIST_UNAVAILABLE} />
-          {blocked.map(({ pending }) => (
-            // The F3 notice: unsaved work is never hidden.
-            <VStack key="blocked" alignment="leading" spacing={6} modifiers={rowChrome(10)}>
-              <Text testID="unavailable-pending">
-                {`${pending} change${pending === 1 ? '' : 's'} to this list can't be saved.`}
-              </Text>
-              <Button
-                label="Discard All"
-                role="destructive"
-                testID="discard-blocked"
-                modifiers={[accessibilityLabel(`Discard ${pending} unsaved change${pending === 1 ? '' : 's'}`)]}
-                onPress={() => store.discardBlocked(url)}
-              />
-            </VStack>
-          ))}
+          {pending ? (
+            <Text testID="unavailable-pending" modifiers={rowChrome(10)}>
+              {`${pending} change${pending === 1 ? '' : 's'} to this list can't be saved.`}
+            </Text>
+          ) : null}
           <KeptRows controller={controller} />
         </List>
         {/* An open details sheet closes itself (the list it would save to is gone). */}

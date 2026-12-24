@@ -27,14 +27,29 @@ function setup() {
   const build = () => ({
     lists: Object.keys(orders).sort((x, y) => orders[x] - orders[y])
       .map(url => ({ url, displayName: url, order: orders[url], readOnly: false })),
-    tasks: [], dueItems: [], listErrors: {}, blockedLists: [], refusedLists: [], moving: false,
+    tasks: [], dueItems: [], listErrors: {}, keptLists: [], moving: false,
   });
   let snapshot = build();
   const listeners = new Set<() => void>();
   // A refresh can be held open (`hold`) to stand for a pull that is still reading.
   let hold: Promise<void> | undefined;
   const refreshes: { full?: boolean; fresh?: boolean }[] = [];
+  const queued: { url: string; order: number }[] = [];
+  const collections = {
+    update: (url: string, { order }: { order: number }) => { queued.push({ url, order }); },
+    flush: async () => {
+      while (queued.length) {
+        const next = queued.shift()!;
+        const gate = deferred();
+        gates.push(gate);
+        await gate.promise;
+        orders[next.url] = next.order;
+      }
+    },
+    failure: () => undefined,
+  };
   const store = {
+    collections,
     subscribe: (l: () => void) => { listeners.add(l); return () => listeners.delete(l); },
     getSnapshot: () => snapshot,
     refresh: async (options?: { full?: boolean; fresh?: boolean }) => {
@@ -46,17 +61,9 @@ function setup() {
     flush: async () => {},
     homeWrite: (write: () => Promise<void>) => write(),
   };
-  const lists = {
-    updateList: async (url: string, { order }: { order: number }) => {
-      const gate = deferred();
-      gates.push(gate);
-      await gate.promise;
-      orders[url] = order;
-    },
-  };
   let labels = ['work'];
   const deck = { listBoards: async () => [{ id: 1, title: 'Board', labels: labels.map((title, id) => ({ id, title })) }] };
-  const services = { store, lists, deck, meta: new LocalMeta(new MemoryKeyValueStore()) } as unknown as HomeServices;
+  const services = { store, deck, meta: new LocalMeta(new MemoryKeyValueStore()) } as unknown as HomeServices;
   return {
     services, gates, refreshes,
     holdRefresh(gate: Promise<void> | undefined) { hold = gate; },

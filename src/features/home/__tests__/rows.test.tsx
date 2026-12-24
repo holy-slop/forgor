@@ -30,7 +30,7 @@ jest.mock('../useHome', () => ({
     loaded: true, rows: mockRows, save: mockSave,
     home: { rows: mockRows,
       counts: {}, smart: [{ id: 's', name: 'LongCustomSmartListName', count: 3 }], tags: [] },
-    snapshot: { listErrors: {}, blockedLists: [], refusedLists: [], lists: [], tasks: [] }, setError: jest.fn(), calendars: [{ url: 'a', displayName: 'Work' }],
+    snapshot: { listErrors: {}, keptLists: [], lists: [], tasks: [] }, setError: jest.fn(), calendars: [{ url: 'a', displayName: 'Work' }],
   }),
 }));
 jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));

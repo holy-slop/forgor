@@ -216,6 +216,17 @@ export class ConflictCenter {
     });
   }
 
+  /** Removes one record without resolving it (its owner no longer has the conflict). Unknown ids are ignored. */
+  async drop(id: string): Promise<void> {
+    await this.serial(async () => {
+      if (!this.records.has(id)) return;
+      await this.store.batch([], [PREFIX + id]);
+      this.records.delete(id);
+      this.revisions.delete(id);
+      this.publish();
+    });
+  }
+
   async dropOwner(owner: ConflictOwner): Promise<void> {
     await this.serial(async () => {
       const key = ownerKey(owner);

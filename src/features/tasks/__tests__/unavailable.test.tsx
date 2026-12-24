@@ -7,6 +7,7 @@ import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { LIST_UNAVAILABLE } from '../listLogic';
 import { TaskListScreen } from '../TaskListScreen';
 import { instrument } from '../../../data/__tests__/helpers/caldav';
+import { conflictId } from '../../../data/sync/conflicts';
 
 jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
 
@@ -33,6 +34,12 @@ jest.mock('../details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Details' })
 jest.mock('../../home/Editor', () => ({ HomeEditor: 'Editor' }));
 
 const groceries = DEMO_LISTS[1];
+
+/** Discard in the gone list's conflict (its unsent changes are no longer shown here). */
+async function discardGone(store: AccountStore) {
+  await store.collections.settled();
+  await store.conflicts.resolve(conflictId({ kind: 'collections' }, groceries.url, 'containerGone'), { kind: 'option', option: 'discard' });
+}
 
 async function setup({ pending, deleteList, onDeleted }: {
   pending: boolean; deleteList?: () => Promise<string | undefined>; onDeleted?: () => void;
@@ -77,7 +84,7 @@ async function setup({ pending, deleteList, onDeleted }: {
   return { todos, store, controller, root, get, all, remove: () => discover(false), restore: () => discover(true), drop, uid };
 }
 
-test('with unsaved work: the unavailable state keeps the F3 notice and Discard, and offers no edits', async () => {
+test('with unsaved work: the unavailable state keeps the F3 notice until its conflict is discarded, and offers no edits', async () => {
   const { store, controller, root, get, all, remove, uid } = await setup({ pending: true });
   expect(get('Bar')).toBeDefined();
   expect(all('Row').length).toBeGreaterThan(0);
@@ -92,7 +99,7 @@ test('with unsaved work: the unavailable state keeps the F3 notice and Discard, 
   expect(get('Details')).toBeDefined(); // the sheet closes itself (see TaskDetailsSheet)
   expect(controller.dispatch({ type: 'addAtEnd' })).toBe(false);
 
-  await act(async () => get('discard-blocked').onPress());
+  await act(async () => discardGone(store));
   expect(store.getSnapshot().pending).toBe(0);
   expect(get('unavailable-pending')).toBeUndefined();
   expect(get('Empty').message).toBe(LIST_UNAVAILABLE);
@@ -147,7 +154,7 @@ test.each([false, true])('C1: a title typed but not committed survives removal a
   await act(async () => get('kept-copy-' + id).onPress());
   expect(copy).toHaveBeenCalledWith('Typed in the editor');
   expect(todos.calls.filter((c) => c !== 'REPORT')).toEqual([]);
-  await act(async () => get('discard-blocked').onPress());
+  await act(async () => discardGone(store));
   expect(store.getSnapshot().pending).toBe(0);
   await act(async () => root.unmount());
   store.dispose();

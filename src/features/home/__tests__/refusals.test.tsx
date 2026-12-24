@@ -6,14 +6,15 @@ import { HttpError } from '../../../data/errors';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { useHome } from '../useHome';
 import { instrument } from '../../../data/__tests__/helpers/caldav';
+import { conflictId } from '../../../data/sync/conflicts';
 
-/** FX6: Home names a list with refused writes, and its explicit refresh sends them again. */
-test('Home surfaces a refusal; pull-to-refresh resends it, the automatic refresh does not', async () => {
+/** FX6: a list with refused writes has a conflict (Try Again, Discard); Home's explicit refresh sends them again. */
+test('a refusal becomes the list\'s conflict; pull-to-refresh resends it, the automatic refresh does not', async () => {
   const todos = instrument(createDemoStore());
   const lists = new MemoryListCollections(DEMO_LISTS);
   const local = new MemoryKeyValueStore();
   const store = new AccountStore({ local, todos, lists });
-  const services = { store, lists, deck: createDemoDeckStore(), meta: new LocalMeta(local) };
+  const services = { store, deck: createDemoDeckStore(), meta: new LocalMeta(local) };
   let home!: ReturnType<typeof useHome>;
   const setBoards = () => {};
   function Probe({ active }: { active: boolean }) {
@@ -30,9 +31,11 @@ test('Home surfaces a refusal; pull-to-refresh resends it, the automatic refresh
     store.dispatch(url, { type: 'rename', uid, title: 'Refused' });
     await store.flush();
   });
-  expect(home.snapshot.refusedLists.map((r) => r.message)).toEqual([
-    `Couldn’t save 1 change in ‘${DEMO_LISTS[1].displayName}’. Open the list to retry or revert it.`,
-  ]);
+  const refusal = async () => {
+    await store.collections.settled();
+    return store.conflicts.getSnapshot().conflicts.find((c) => c.id === conflictId({ kind: 'collections' }, url, 'readOnly'));
+  };
+  expect((await refusal())?.options?.map((o) => o.label)).toEqual(['Try Again', 'Discard']);
   todos.failWhen = undefined;
   todos.calls.length = 0;
   // Returning to Home flushes, which leaves a refusal for the user to decide.
@@ -42,7 +45,7 @@ test('Home surfaces a refusal; pull-to-refresh resends it, the automatic refresh
   expect(todos.calls).not.toContain(`PUT ${uid}.ics`);
   await act(async () => home.refresh());
   expect(todos.calls).toContain(`PUT ${uid}.ics`);
-  expect(home.snapshot.refusedLists).toEqual([]);
+  expect(await refusal()).toBeUndefined();
   await act(async () => root.unmount());
   store.dispose();
 });

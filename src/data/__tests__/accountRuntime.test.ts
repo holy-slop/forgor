@@ -6,6 +6,7 @@ import { AccountRuntime, expiryMessage } from '../accountRuntime';
 import { createDemoDeckStore } from '../demo';
 import { DeckBoardController } from '../deck';
 import { LocalMeta, MemoryKeyValueStore } from '../local';
+import { conflictId } from '../sync/conflicts';
 
 const account = { server: 'https://example.test', loginName: 'user', appPassword: 'first' };
 const renewed = { ...account, appPassword: 'second' };
@@ -384,7 +385,7 @@ it('drops an older due fallback when a newer overview finishes first', async () 
   expect(request).toHaveBeenCalledTimes(6);
 });
 
-it.each(['missing', 'read-only'])('retains a dirty %s list through discovery until explicit discard', async kind => {
+it.each(['missing', 'read-only'])('retains a dirty %s list through discovery until its conflict is discarded', async kind => {
   const { runtime, controller, request, add } = setup();
   const { store } = runtime;
   const list = { url, displayName: 'Groceries', readOnly: false };
@@ -414,10 +415,14 @@ it.each(['missing', 'read-only'])('retains a dirty %s list through discovery unt
   expect(runtime.pendingCount()).toBe(1);
   expect(store.controllerFor(url)).toBe(controller);
   expect(Object.values(controller.getSnapshot().ui.tasks)[0].title).toBe('Milk');
-  expect(store.getSnapshot().blockedLists).toEqual([{ url, name: 'Groceries', pending: 1 }]);
-  store.discardBlocked(url);
+  await store.collections.settled();
+  const id = conflictId({ kind: 'collections' }, url, kind === 'missing' ? 'containerGone' : 'readOnly');
+  expect(store.conflicts.getSnapshot().conflicts.find((c) => c.id === id)).toMatchObject({
+    object: { title: 'Groceries' }, options: expect.arrayContaining([{ id: 'discard', label: 'Discard' }]),
+  });
+  await store.conflicts.resolve(id, { kind: 'option', option: 'discard' });
   expect(runtime.pendingCount()).toBe(0);
-  expect(store.getSnapshot().blockedLists).toEqual([]);
+  expect(store.conflicts.has(id)).toBe(false);
   expect(controller.getSnapshot().ui.tasks).toEqual({});
   if (kind === 'missing') expect(store.controllerFor(url)).not.toBe(controller);
 });

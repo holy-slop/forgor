@@ -1,6 +1,10 @@
 import type { TaskListInfo } from '../../../data/caldav';
+import { CollectionController } from '../../../data/collections';
 import { MemoryListCollections } from '../../../data/demo';
+import { HttpError } from '../../../data/errors';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
+import { ConflictCenter } from '../../../data/sync/conflicts';
+import { MemorySyncStore } from '../../../data/sync/store';
 import { resolveIcons, saveList, ListRemoval, HomeQueue } from '../operations';
 import { buildHome, placeGroups, replaceGroup, type Group } from '../home';
 
@@ -23,23 +27,32 @@ test('surviving group stays between B and C through removal and membership edits
   expect(roots(placeGroups(rows(joined), groups))).toEqual(['A', 'First', 'B', 'Second', 'C']);
 });
 
-function setup() {
-  return { lists: new MemoryListCollections(calendars), meta: new LocalMeta(new MemoryKeyValueStore()) };
+/** The demo calendar home, its lists as the CollectionController knows them after discovery. */
+async function setup(seed: TaskListInfo[] = calendars) {
+  const lists = new MemoryListCollections(seed);
+  const collections = new CollectionController({
+    api: lists, records: new MemorySyncStore(), conflicts: new ConflictCenter(new MemorySyncStore()),
+  });
+  collections.applyDiscovery(await lists.listTaskLists());
+  return { lists, collections, meta: new LocalMeta(new MemoryKeyValueStore()) };
 }
+/** Lists in the demo calendar home, so a list created here gets the URL the server gives it. */
+const demoCalendars = calendars.map(l => ({ ...l, url: `memory://demo/${l.url}/` }));
+const refused = () => new HttpError('Forbidden', 403);
 test('DAV icon wins, then local choice, then default', async () => {
-  const { meta } = setup();
+  const { meta } = await setup();
   await meta.setIcon('A', 'star');
   await meta.setIcon('B', 'heart');
   const resolved = await resolveIcons(meta, [{ ...calendars[0], icon: 'sun.max' }, ...calendars.slice(1)]);
   expect(resolved.map(l => l.icon)).toEqual(['sun.max', 'heart', 'list.bullet']);
 });
 test('unsupported icon cannot break creation or rename and both choices persist', async () => {
-  const services = setup();
+  const services = await setup(demoCalendars);
   const { lists, meta } = services;
   const create = jest.spyOn(lists, 'createList');
   const update = lists.updateList.bind(lists);
   jest.spyOn(lists, 'updateList').mockImplementation((url, patch) =>
-    'icon' in patch ? Promise.reject(new Error('unsupported')) : update(url, patch));
+    'icon' in patch ? Promise.reject(refused()) : update(url, patch));
   const input = { name: 'New', color: '#123456', icon: 'star' };
   const url = await saveList(services, input);
   expect(create).toHaveBeenCalledTimes(1);
@@ -50,14 +63,14 @@ test('unsupported icon cannot break creation or rename and both choices persist'
     expect.objectContaining({ url, displayName: 'Changed', icon: 'heart' }));
 });
 test('local copy survives a successful icon patch followed by property loss', async () => {
-  const services = setup();
+  const services = await setup();
   await saveList(services, { name: 'A', color: '#123456', icon: 'star' }, 'A');
   expect((await services.lists.listTaskLists())[0].icon).toBe('star');
   expect(await services.meta.getIcon('A')).toBe('star');
 });
 
 test.each(['forgetList', 'setGroups'] as const)('retry after %s failure skips DELETE', async key => {
-  const services = setup();
+  const services = await setup();
   const removal = new ListRemoval();
   const del = jest.spyOn(services.lists, 'deleteList');
   jest.spyOn(services.meta, key).mockRejectedValueOnce(new Error('local'));
@@ -66,8 +79,8 @@ test.each(['forgetList', 'setGroups'] as const)('retry after %s failure skips DE
   expect(del).toHaveBeenCalledTimes(1);
   expect(roots(await services.meta.getGroups(), calendars.slice(1))).toEqual(['First', 'B', 'Second', 'C']);
 });
-test('lost DELETE response with confirmed absence still cleans up', async () => {
-  const services = setup();
+test('lost DELETE response: the delete stays queued and the local cleanup goes ahead', async () => {
+  const services = await setup();
   const del = services.lists.deleteList.bind(services.lists);
   jest.spyOn(services.lists, 'deleteList').mockImplementation(async url => {
     await del(url);
@@ -76,6 +89,19 @@ test('lost DELETE response with confirmed absence still cleans up', async () => 
   await services.meta.setIcon('A', 'star');
   await new ListRemoval().remove(services, 'A', rows());
   expect(await services.meta.getIcon('A')).toBeNull();
+  expect(services.collections.getSnapshot().lists.map(l => l.url)).toEqual(['B', 'C']);
+});
+
+test('offline: the list is deleted here at once and the DELETE waits', async () => {
+  const services = await setup();
+  const del = jest.spyOn(services.lists, 'deleteList');
+  jest.spyOn(services.lists, 'listTaskLists').mockRejectedValue(new TypeError('Network request failed'));
+  await services.meta.setIcon('A', 'star');
+  await new ListRemoval().remove(services, 'A', rows());
+  expect(del).not.toHaveBeenCalled();
+  expect(await services.meta.getIcon('A')).toBeNull();
+  expect(services.collections.getSnapshot()).toMatchObject({ pending: 1 });
+  expect(services.collections.getSnapshot().lists.map(l => l.url)).toEqual(['B', 'C']);
 });
 test('pull and retry await one full operation after incremental work', async () => {
   const queue = new HomeQueue();
@@ -99,18 +125,19 @@ test('pull and retry await one full operation after incremental work', async () 
   expect(work).toHaveBeenCalledTimes(2);
 });
 
-test('failed DELETE with list still present leaves local data intact', async () => {
-  const services = setup();
+test('a refused DELETE brings the list back and leaves local data intact', async () => {
+  const services = await setup();
   await services.meta.setIcon('A', 'star');
-  jest.spyOn(services.lists, 'deleteList').mockRejectedValueOnce(new Error('denied'));
+  jest.spyOn(services.lists, 'deleteList').mockRejectedValueOnce(refused());
   const removal = new ListRemoval();
-  await expect(removal.remove(services, 'A', rows())).rejects.toThrow('denied');
+  await expect(removal.remove(services, 'A', rows())).rejects.toMatchObject({ status: 403 });
   await removal.cleanup(services.meta);
   expect(await services.meta.getIcon('A')).toBe('star');
+  expect(services.collections.getSnapshot().lists.map(l => l.url)).toEqual(['A', 'B', 'C']);
 });
 
 test('already absent list needs only metadata cleanup', async () => {
-  const services = setup();
+  const services = await setup();
   const del = jest.spyOn(services.lists, 'deleteList');
   await services.meta.setIcon('A', 'star');
   await new ListRemoval().remove(services, 'A', rows(groups, calendars.slice(1)));
@@ -128,8 +155,8 @@ test('releasing A preserves Second before B when A and B tie in account order', 
   expect(roots(placeGroups(rows(initial, tied), [keep]), tied)).toEqual(['Second', 'B', 'A', 'C']);
 });
 
-test('retrying Save after local icon failure only finishes the created list icon', async () => {
-  const services = { ...setup(), registerList: jest.fn() };
+test('retrying Save after local icon failure creates the list once, with its icon', async () => {
+  const services = await setup(demoCalendars);
   const create = jest.spyOn(services.lists, 'createList');
   const patch = jest.spyOn(services.lists, 'updateList');
   jest.spyOn(services.meta, 'setIcon').mockRejectedValueOnce(new Error('local'));
@@ -138,13 +165,25 @@ test('retrying Save after local icon failure only finishes the created list icon
   await expect(save()).rejects.toThrow('local');
   const url = await save();
   expect(create).toHaveBeenCalledTimes(1);
-  expect(services.registerList.mock.calls).toEqual([[url]]);
   expect(await services.meta.getIcon(url)).toBe('star');
   expect(patch.mock.calls).toEqual([[url, { icon: 'star' }]]);
+  expect((await services.lists.listTaskLists()).find(l => l.url === url)).toMatchObject({ displayName: 'New', icon: 'star' });
+});
+
+test('a list created offline is shown at once and created when the server can be reached', async () => {
+  const services = await setup(demoCalendars);
+  const create = jest.spyOn(services.lists, 'createList').mockRejectedValueOnce(new TypeError('Network request failed'));
+  const url = await saveList(services, { name: 'Trip', color: '#123456', icon: 'airplane' });
+  expect(services.collections.getSnapshot().lists.find(l => l.url === url)).toMatchObject({ displayName: 'Trip' });
+  expect(services.collections.exists(url)).toBe(false);
+  create.mockRestore();
+  await services.collections.flush();
+  expect(services.collections.exists(url)).toBe(true);
+  expect((await services.lists.listTaskLists()).map(l => l.url)).toContain(url);
 });
 
 test('releasing a member and deleting its group restore nonalphabetical calendar order', async () => {
-  const { lists, meta } = setup();
+  const { lists, meta } = await setup();
   await lists.updateList('C', { order: -1 });
   const grouped = { ...first, listUrls: ['B', 'A'] };
   await meta.setGroups([grouped]);
@@ -157,7 +196,7 @@ test('releasing a member and deleting its group restore nonalphabetical calendar
 });
 
 test('deleting a group releases both members in stored C-before-A order', async () => {
-  const { lists, meta } = setup();
+  const { lists, meta } = await setup();
   await lists.updateList('C', { order: -1 });
   const group = { ...first, listUrls: ['C', 'A'] };
   await meta.setGroups([group]);
@@ -215,37 +254,37 @@ test('coalesces concurrent full refreshes', async () => {
 // opened with. The server reads '#0082c9ff' as '#0082C9' and would get '#0082C9FF' back.
 describe('saving list settings writes only changed fields', () => {
   const initial = { name: 'A', color: '#0082C9', icon: 'list.bullet' };
-  function spied() {
-    const services = setup();
+  async function spied() {
+    const services = await setup();
     const update = jest.spyOn(services.lists, 'updateList');
     const setIcon = jest.spyOn(services.meta, 'setIcon');
     return { services, update, setIcon };
   }
   test('untouched: no write at all', async () => {
-    const { services, update, setIcon } = spied();
+    const { services, update, setIcon } = await spied();
     await saveList(services, { ...initial, initial }, 'A');
     expect(update).not.toHaveBeenCalled();
     expect(setIcon).not.toHaveBeenCalled();
   });
   test('only the name: displayName only', async () => {
-    const { services, update, setIcon } = spied();
+    const { services, update, setIcon } = await spied();
     await saveList(services, { ...initial, name: 'Renamed', initial }, 'A');
     expect(update.mock.calls).toEqual([['A', { displayName: 'Renamed' }]]);
     expect(setIcon).not.toHaveBeenCalled();
   });
   test('only the icon: the icon only', async () => {
-    const { services, update, setIcon } = spied();
+    const { services, update, setIcon } = await spied();
     await saveList(services, { ...initial, icon: 'star', initial }, 'A');
     expect(update.mock.calls).toEqual([['A', { icon: 'star' }]]);
     expect(setIcon.mock.calls).toEqual([['A', 'star']]);
   });
   test('only the colour: the colour only', async () => {
-    const { services, update } = spied();
+    const { services, update } = await spied();
     await saveList(services, { ...initial, color: '#FF3B30', initial }, 'A');
     expect(update.mock.calls).toEqual([['A', { color: '#FF3B30' }]]);
   });
   test.each(['#0082c9', '#0082C9FF', '0082c9ff'])('a case or alpha-only colour difference (%s) is no change', async color => {
-    const { services, update, setIcon } = spied();
+    const { services, update, setIcon } = await spied();
     await saveList(services, { ...initial, color, initial }, 'A');
     expect(update).not.toHaveBeenCalled();
     expect(setIcon).not.toHaveBeenCalled();

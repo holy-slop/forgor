@@ -1,14 +1,17 @@
 import { runInSession, type WriteSession } from './session';
-import { compareSiblings, descendantsOf, flattenVisible, retagTasks, type Action, type ListTask, type Task, type TaskMap } from '../model';
-import { compareLists } from './listOrder';
-import type { ListCollections, TaskListInfo, TodoObject, TodoStore } from './caldav';
+import {
+  compareSiblings, descendantsOf, flattenVisible, parseTodo, retagTasks, type Action, type ListTask, type Task, type TaskMap,
+} from '../model';
+import type { TaskListInfo, TaskListsApi, TodoObject, TodoStore } from './caldav';
+import { CollectionController, type CollectionTasksHost, type ListWork } from './collections';
 import type { DueItem, DueItemsSource } from './dueItems';
 import { AuthError, ConflictError, OfflineError, toAppError } from './errors';
 import { errorCategory, errorText } from './errorText';
-import type { KeyValueStore } from './local';
-import type { SyncStore } from './sync/store';
-import type { ConflictCenter } from './sync/conflicts';
+import { LocalMeta, type KeyValueStore } from './local';
+import { MemorySyncStore, type SyncStore } from './sync/store';
+import { ConflictCenter } from './sync/conflicts';
 import { TaskListController, type KeptTitle, type TransferLease } from './taskListController';
+import { keptPrefix, keptSeqKey, taskPrefix } from './taskRecords';
 
 /**
  * Every task list of one account. UI-agnostic, `useSyncExternalStore` protocol like
@@ -29,10 +32,16 @@ import { TaskListController, type KeptTitle, type TransferLease } from './taskLi
  *   refresh without network failures.
  * - Everything shown or logged is safe: fixed texts, error categories and HTTP status codes, never
  *   a raw exception message (those can carry the server URL or the login name).
- * - The browseable inventory is `lists`: what the last listing returned. Tasks, list errors and so
- *   every count and smart result come only from browseable lists. A list that left the listing
- *   with unsaved work keeps its controller for recovery (`blockedLists`, `pending`, Discard); one
- *   without is dropped, and its controller (still held by an open screen) refuses edits.
+ * - The lists themselves go through `collections` (`CollectionController`): created, renamed,
+ *   recoloured, reordered and deleted offline, sent before discovery on each refresh. The
+ *   browseable inventory is `lists`: its local view (lists created here included, lists deleted
+ *   here left out). Tasks, list errors and so every count and smart result come only from
+ *   browseable lists. A list created here holds its task writes until the list exists.
+ * - A list that left the listing (or became read-only) with unsaved work keeps its controller,
+ *   read-only, for its `containerGone` (or `readOnly`) conflict: Recreate List or Discard. Refused
+ *   task writes and unreadable records are offered as a `readOnly` conflict too (Try Again or
+ *   Discard). A list without work is forgotten: its controller (still held by an open screen)
+ *   refuses edits, and its records and conflicts are removed.
  */
 
 export interface AccountSnapshot {
@@ -60,14 +69,10 @@ export interface AccountSnapshot {
   dueItemsError?: string;
   /** Browseable list URL -> why that list's last read or write failed (display text). */
   listErrors: Readonly<Record<string, string>>;
-  /**
-   * Every browseable list with writes the server refused, in display order: the user opens the
-   * list to Retry or Revert them. Kept apart from errors so one can't mask another.
-   */
-  refusedLists: readonly RefusedList[];
-  /** Unsynced task writes over all lists. */
+  /** Unsynced task writes over all lists, plus lists with unsent changes of their own. */
   pending: number;
-  blockedLists: readonly { url: string; name: string; pending: number }[];
+  /** Lists that are not browseable but still hold kept titles (Copy or Discard them). */
+  keptLists: readonly { url: string; name: string; count: number }[];
   /** A move between lists is running: its two lists refuse edits until it ends. */
   moving: boolean;
   /** Last user-facing message from a move; cleared by `clearNotice`. */
@@ -76,21 +81,13 @@ export interface AccountSnapshot {
   noticeId?: number;
 }
 
-export interface RefusedList {
-  url: string;
-  name: string;
-  /** Refused writes in the list. */
-  count: number;
-  /** E.g. "Couldn’t save 1 change in ‘Work’. Open the list to retry or revert it." */
-  message: string;
-}
-
 export interface AccountStoreOptions {
   session?: WriteSession;
   todos: TodoStore;
   /** Account-scoped storage shared by successive instances. */
   local: KeyValueStore;
-  lists: Pick<ListCollections, 'listTaskLists'>;
+  /** The task lists. Only a listing (e.g. a script reading lists): changes to lists fail. */
+  lists: Pick<TaskListsApi, 'listTaskLists'> & Partial<TaskListsApi>;
   /** Deck cards with a due date; omitted when Deck is unavailable (e.g. the demo without boards). */
   dueItems?: DueItemsSource;
   now?: () => Date;
@@ -101,7 +98,12 @@ export interface AccountStoreOptions {
    * it before its first refresh, and its restored writes are resumed after that refresh.
    */
   records?: SyncStore;
-  /** Records each list's merge conflicts and routes their resolutions (`TaskListController` `conflicts`). */
+  /**
+   * Records each list's merge conflicts and routes their resolutions (`TaskListController`
+   * `conflicts`), and the list-level conflicts (`CollectionController`). Absent: list-level
+   * conflicts go to a center of the store's own (`AccountStore.conflicts`), task overlaps take the
+   * server's value.
+   */
   conflicts?: ConflictCenter;
 }
 
@@ -128,11 +130,7 @@ const GONE = 'The task no longer exists.';
 const UNSAVED = 'Changes to this task are not saved yet. Try again.';
 const UID_TAKEN = 'The target list already has a task with the same identity.';
 
-function refusedText(name: string, count: number) {
-  return count === 1
-    ? `Couldn’t save 1 change in ‘${name}’. Open the list to retry or revert it.`
-    : `Couldn’t save ${count} changes in ‘${name}’. Open the list to retry or revert them.`;
-}
+const unsupported = () => Promise.reject(new Error('Changing task lists is not supported here'));
 
 interface ListEntry {
   controller: TaskListController;
@@ -143,7 +141,10 @@ interface ListEntry {
   resume: boolean;
   /** ctag of the listing that preceded the last successful load. */
   loadedCtag?: string;
-  blockedName?: string;
+  /** The list existed and was shown when last checked: a change of either resumes its writes. */
+  live: boolean;
+  /** What the list-level conflicts depend on, when last reviewed. */
+  reviewed?: string;
   /** A move could not read the list after a failure: it is read before the next move. */
   reread: boolean;
   /** The controller's last failure (a move checks it after placing the task). */
@@ -197,13 +198,39 @@ export class AccountStore {
     signedOut: false,
     offline: false,
     listErrors: {},
-    refusedLists: [],
     pending: 0,
-    blockedLists: [],
+    keptLists: [],
     moving: false,
   };
+  /** The task lists themselves (create, rename, recolour, reorder, delete; offline too). */
+  readonly collections: CollectionController;
+  /** Where list-level conflicts go (`options.conflicts`, or the store's own). */
+  readonly conflicts: ConflictCenter;
+  private readonly unsubscribeCollections: () => void;
+  private shownLists: readonly TaskListInfo[] = [];
 
-  constructor(private readonly options: AccountStoreOptions) {}
+  constructor(private readonly options: AccountStoreOptions) {
+    this.conflicts = options.conflicts ?? new ConflictCenter(new MemorySyncStore());
+    const { lists } = options;
+    const api: TaskListsApi = {
+      listTaskLists: () => lists.listTaskLists(),
+      createList: (input, slug) => lists.createList?.(input, slug) ?? unsupported(),
+      updateList: (url, patch) => lists.updateList?.(url, patch) ?? unsupported(),
+      deleteList: (url) => lists.deleteList?.(url) ?? unsupported(),
+    };
+    this.collections = new CollectionController({
+      api,
+      records: options.records ?? new MemorySyncStore(),
+      conflicts: this.conflicts,
+      session: options.session,
+      now: options.now,
+      log: options.log,
+      onError: (err) => this.noteError(err),
+      onRemap: (from, to) => this.remap(from, to),
+      tasks: this.collectionHost(),
+    });
+    this.unsubscribeCollections = this.collections.subscribe(() => this.collectionsChanged());
+  }
 
   // -- store protocol (useSyncExternalStore) ---------------------------------------------------
 
@@ -236,6 +263,8 @@ export class AccountStore {
   dispose() {
     for (const e of this.entries.values()) e.unsubscribe();
     this.entries.clear();
+    this.unsubscribeCollections();
+    this.collections.dispose();
     this.listeners.clear();
   }
 
@@ -255,7 +284,8 @@ export class AccountStore {
     return this.entry(listUrl).controller;
   }
 
-  private entry(listUrl: string): ListEntry {
+  private entry(requested: string): ListEntry {
+    const listUrl = this.collections.current(requested);
     let entry = this.entries.get(listUrl);
     if (!entry) {
       const created = { reread: false, resume: this.options.records !== undefined } as ListEntry;
@@ -271,13 +301,171 @@ export class AccountStore {
         records: this.options.records,
         conflicts: this.options.conflicts,
         listName: () => this.listInfo(listUrl)?.displayName ?? '',
+        exists: () => this.collections.exists(listUrl),
       });
+      created.live = this.isLive(listUrl);
       created.hydrated = created.controller.hydrate();
-      created.unsubscribe = created.controller.subscribe(() => this.set({}));
+      created.unsubscribe = created.controller.subscribe(() => {
+        this.review(listUrl, created);
+        this.set({});
+      });
       this.entries.set(listUrl, created);
       entry = created;
     }
     return entry;
+  }
+
+  /** The list exists on the server and is shown: its writes can go out. */
+  private isLive(url: string): boolean {
+    return this.collections.exists(url) && this.listInfo(url) !== undefined;
+  }
+
+  /** The list's work changed in a way its list-level conflicts depend on. */
+  private review(url: string, entry: ListEntry) {
+    if (this.entries.get(url) !== entry) return;
+    const snap = entry.controller.getSnapshot();
+    const key = `${snap.pending}|${snap.refused.length}|${entry.controller.unreadableRecords()}|${snap.readOnly}`;
+    if (key === entry.reviewed) return;
+    entry.reviewed = key;
+    this.collections.review(url);
+  }
+
+  /** The collections' view changed: lists shown, gone or back, created or read-only. */
+  private collectionsChanged() {
+    const lists = this.collections.getSnapshot().lists;
+    if (lists === this.shownLists) return this.set({});
+    this.shownLists = lists;
+    this.infos = [...lists];
+    const known = new Set(this.collections.urls());
+    for (const [url, e] of this.entries) {
+      if (!known.has(url)) continue; // never listed: load decides
+      const info = this.listInfo(url);
+      // Unsent work of a list that is gone or read-only waits for its conflict (preserved).
+      e.controller.setReadOnly(info?.readOnly ?? true, { preservePending: true });
+      const live = this.isLive(url);
+      if (live && !e.live) e.controller.resumeWrites(); // created, back, or kept
+      e.live = live;
+    }
+    this.set({ lists: this.infos });
+  }
+
+  /** How the collections see the lists' task work, and act on it. */
+  private collectionHost(): CollectionTasksHost {
+    return {
+      work: (url) => this.work(url),
+      forget: (url) => this.forget(url),
+      discard: (url) => this.discardWork(url),
+      retry: (url) => void this.entries.get(url)?.controller.retry(),
+      recreate: (url) => this.entry(url).controller.recreateTasks(),
+      cloudChanged: (url, cloud) => this.cloudChanged(url, cloud),
+    };
+  }
+
+  private work(url: string): ListWork {
+    const controller = this.entries.get(url)?.controller;
+    if (!controller) return { pending: 0, texts: [], refused: 0, unreadable: 0 };
+    const snap = controller.getSnapshot();
+    const titles = Object.values(snap.ui.tasks)
+      .filter((t) => controller.hasPendingWrite(t.uid) && t.title.trim())
+      .map((t) => t.title);
+    return {
+      pending: snap.pending,
+      texts: [...titles, ...snap.kept.map((k) => k.title)],
+      refused: snap.refused.length,
+      unreadable: controller.unreadableRecords(),
+    };
+  }
+
+  /** Discard on a `readOnly` conflict: unreadable records, then pending work (read-only) or refused writes. */
+  private async discardWork(url: string) {
+    const controller = this.entries.get(url)?.controller;
+    if (!controller) return;
+    await controller.discardUnreadable().catch((err) => this.log(`discard failed: ${errorCategory(err)}`));
+    if (controller.getSnapshot().readOnly) {
+      controller.discardPending();
+      return;
+    }
+    for (const { uid } of controller.getSnapshot().refused) {
+      await controller.revert(uid).catch(() => undefined); // reported through the controller
+    }
+  }
+
+  /**
+   * The list is gone for good (deleted, or discarded after the cloud deleted it): its controller
+   * stops (an open screen still holding it can't edit), its records and its conflicts go.
+   */
+  private async forget(url: string) {
+    const entry = this.entries.get(url);
+    if (entry) {
+      entry.unsubscribe();
+      this.entries.delete(url);
+      this.set({});
+      await entry.hydrated;
+      await entry.controller.retire();
+    }
+    try {
+      await this.clearRecords(url);
+      await this.options.conflicts?.dropOwner({ kind: 'list', url });
+    } catch (err) {
+      this.log(`forgetting a list failed: ${errorCategory(err)}`);
+    }
+    this.set({});
+  }
+
+  private async clearRecords(url: string) {
+    const records = this.options.records;
+    if (!records) return;
+    const keys: string[] = [keptSeqKey(url)];
+    for (const prefix of [taskPrefix(url), keptPrefix(url)]) {
+      const rows = await records.scan<unknown>(prefix, { onCorrupt: (key) => keys.push(key) });
+      keys.push(...rows.map((r) => r.key));
+    }
+    await records.batch([], keys);
+  }
+
+  /**
+   * A list created here got another URL (its slug was taken): its controller, task records, kept
+   * titles and local data (icon, preferences, group) move there; the old URL leads to it.
+   */
+  private async remap(from: string, to: string) {
+    const entry = this.entries.get(from);
+    let tasks: TaskMap | undefined;
+    if (entry) {
+      entry.unsubscribe();
+      this.entries.delete(from);
+      await entry.hydrated;
+      tasks = entry.controller.getSnapshot().ui.tasks; // retire() refuses edits from here on
+      await entry.controller.retire();
+    }
+    const records = this.options.records;
+    try {
+      if (records) await moveRecords(records, from, to);
+      await this.options.conflicts?.dropOwner({ kind: 'list', url: from });
+      await new LocalMeta(this.options.local).renameList(from, to);
+    } catch (err) {
+      this.log(`moving a list's records failed: ${errorCategory(err)}`);
+    }
+    if (entry) {
+      const moved = this.entry(to);
+      await moved.hydrated;
+      // Without records its tasks (all unsent creates: the list was new) are taken over here.
+      if (!records && tasks) moved.controller.dispatch({ type: 'setTasks', tasks });
+      moved.controller.releaseOrphanHolds();
+      moved.controller.resumeWrites();
+    }
+    this.set({});
+  }
+
+  /** The cloud list has tasks Forgor didn't know: new ones, or changed since the last read (#29). */
+  private async cloudChanged(url: string, cloud: TaskListInfo): Promise<boolean> {
+    const entry = this.entries.get(url);
+    if (entry && cloud.ctag !== undefined && entry.loadedCtag === cloud.ctag) return false;
+    const objects = await runInSession(this.options.session, () => this.options.todos.listTodos(url));
+    return objects.some((obj) => {
+      const uid = parseTodo(obj.ics)?.task.uid;
+      const known = uid ? entry?.controller.serverEntry(uid) : undefined;
+      return !known || known.etag !== obj.etag;
+    });
   }
 
   /** The current local copy of a task. */
@@ -310,18 +498,6 @@ export class AccountStore {
     this.entries.get(url)?.controller.discardKept(id);
   }
 
-  discardBlocked(url: string) {
-    const entry = this.entries.get(url);
-    if (entry?.blockedName === undefined) return;
-    entry.blockedName = undefined;
-    entry.controller.discardPending();
-    if (!this.listInfo(url)) {
-      entry.unsubscribe();
-      this.entries.delete(url);
-      this.set({});
-    }
-  }
-
   resumeWrites() {
     for (const { controller } of this.entries.values()) controller.resumeWrites();
   }
@@ -331,7 +507,11 @@ export class AccountStore {
    * refused are sent again too (the user asked for it, like Retry on the list screen).
    */
   async flush({ retry = false }: { retry?: boolean } = {}): Promise<void> {
-    await Promise.all([...this.entries.values()].map((e) => (retry ? e.controller.retry() : e.controller.flush())));
+    // Together: a list created here holds its task writes until its own create is sent.
+    await Promise.all([
+      this.collections.flush(),
+      ...[...this.entries.values()].map((e) => (retry ? e.controller.retry() : e.controller.flush())),
+    ]);
   }
 
   /**
@@ -414,36 +594,38 @@ export class AccountStore {
   private async load(full: boolean): Promise<void> {
     this.set({ loading: true });
     const offlineBefore = this.offlineFailures;
+    // Spec run order: the lists' own changes (create, fields, delete) go before discovery.
+    await this.collections.hydrate();
+    await this.collections.flush();
     const [lists] = await Promise.all([this.listLists(), this.refreshDueItems()]);
     if (!lists) {
       this.set({ loading: false });
       return;
     }
 
-    const previous = new Map(this.infos.map(info => [info.url, info.displayName]));
-    this.infos = [...lists].sort(compareLists);
-    const current = new Map(this.infos.map(info => [info.url, info]));
+    const listed = new Set(lists.map((info) => info.url));
+    // Lists known from before (e.g. restored records) count their work once they are hydrated.
+    if (this.options.records) for (const url of this.collections.urls()) if (!listed.has(url)) this.entry(url);
+    await Promise.all([...this.entries.values()].map((e) => e.hydrated));
     for (const [url, e] of this.entries) {
-      const info = current.get(url);
-      if (!info) e.controller.setReadOnly(true, { preservePending: true }); // nothing more is sent
-      if (!info && previous.has(url)) {
+      if (listed.has(url) || !this.collections.exists(url)) continue;
+      e.controller.setReadOnly(true, { preservePending: true }); // nothing more is sent
+      if (this.isBrowseable(url)) {
         // Leaving the inventory: text typed into an open editor is kept for Copy/Discard (C1)
         // instead of being lost with the screen, and that editor is retired (it can never commit
         // the text). A blank draft goes (P10). Only at the transition, so a later refresh can't
         // repeat or revive a title the user discarded.
         e.controller.stageInput();
       }
-      if ((!info || info.readOnly) && e.controller.getSnapshot().pending) {
-        e.blockedName = info?.displayName ?? previous.get(url) ?? e.blockedName ?? 'List';
-        e.controller.setReadOnly(true, { preservePending: true });
-      } else if (!info) {
-        // An open screen may still hold the (read-only) controller: nothing is written through it.
-        e.unsubscribe();
-        this.entries.delete(url);
-      } else {
-        e.blockedName = undefined;
-        e.controller.setReadOnly(info.readOnly);
-      }
+    }
+    // Merges fields, records gone and read-only lists' conflicts, forgets lists gone without work.
+    this.collections.applyDiscovery(lists);
+    for (const [url, e] of this.entries) {
+      if (listed.has(url) || this.collections.urls().includes(url) || e.controller.getSnapshot().pending) continue;
+      // Never listed and without work: an open screen may still hold the (read-only) controller.
+      e.controller.setReadOnly(true, { preservePending: true });
+      e.unsubscribe();
+      this.entries.delete(url);
     }
     // The listing worked; a network failure elsewhere in this run (e.g. Deck) still counts.
     this.set({ lists: this.infos, error: undefined, offline: this.offlineFailures !== offlineBefore });
@@ -521,27 +703,25 @@ export class AccountStore {
   // -- merged snapshot -------------------------------------------------------------------------
 
   /** The derived parts of the snapshot; keeps `tasks` identical while no list's tasks changed. */
-  private merged(): Pick<AccountSnapshot, 'tasks' | 'listErrors' | 'refusedLists' | 'pending' | 'blockedLists'> {
-    const blockedLists = [];
-    const refusedLists: RefusedList[] = [];
+  private merged(): Pick<AccountSnapshot, 'tasks' | 'listErrors' | 'pending' | 'keptLists'> {
+    const keptLists: { url: string; name: string; count: number }[] = [];
     const chunks: ListTask[][] = [];
     const listErrors: Record<string, string> = {};
-    let pending = 0;
+    let pending = this.collections?.getSnapshot().pending ?? 0;
     for (const url of this.orderedUrls()) {
       const e = this.entries.get(url)!;
       const snap = e.controller.getSnapshot();
       if (e.order?.tasks !== snap.ui.tasks) e.order = { tasks: snap.ui.tasks, items: preorder(url, snap.ui.tasks) };
       pending += snap.pending;
-      if (e.blockedName !== undefined && snap.pending) {
-        blockedLists.push({ url, name: e.blockedName, pending: snap.pending });
-      }
       const info = this.listInfo(url);
-      if (!info) continue; // retained for recovery only
+      if (!info) {
+        // Retained for its conflict only; its kept titles stay reachable.
+        if (snap.kept.length) keptLists.push({ url, name: this.collections.name(url) ?? 'List', count: snap.kept.length });
+        continue;
+      }
       chunks.push(e.order.items);
       // Display text (the controller never keeps raw messages).
       if (snap.error) listErrors[url] = snap.error;
-      const count = snap.refused.length;
-      if (count) refusedLists.push({ url, name: info.displayName, count, message: refusedText(info.displayName, count) });
     }
     const prev = this.snapshot?.tasks;
     const flat = chunks.flat();
@@ -554,9 +734,8 @@ export class AccountStore {
     return {
       tasks: same ? prev : flat,
       listErrors: errorsSame ? prevErrors : listErrors,
-      refusedLists,
       pending,
-      blockedLists,
+      keptLists,
     };
   }
 
@@ -846,4 +1025,26 @@ function moveNotice(o: {
 function preorder(listUrl: string, tasks: TaskMap): ListTask[] {
   const rows = flattenVisible(tasks, { collapsed: new Set(), showCompleted: true });
   return rows.map((r) => ({ listUrl, task: r.task }));
+}
+
+/** Moves a list's task records and kept titles to another list URL (one batch). */
+async function moveRecords(records: SyncStore, from: string, to: string) {
+  const puts: { key: string; value: unknown }[] = [];
+  const deletes: string[] = [];
+  const tasks = await records.scan<unknown>(taskPrefix(from), { onCorrupt: () => undefined });
+  for (const { key, value } of tasks) {
+    puts.push({ key: taskPrefix(to) + key.slice(taskPrefix(from).length), value });
+    deletes.push(key);
+  }
+  const kept = await records.scan<KeptTitle>(keptPrefix(from), { onCorrupt: () => undefined });
+  for (const { key, value } of kept) {
+    puts.push({ key: keptPrefix(to) + key.slice(keptPrefix(from).length), value: { ...value, listUrl: to } });
+    deletes.push(key);
+  }
+  const seq = await records.get<unknown>(keptSeqKey(from)).catch(() => undefined);
+  if (seq !== undefined) {
+    puts.push({ key: keptSeqKey(to), value: seq });
+    deletes.push(keptSeqKey(from));
+  }
+  await records.batch(puts, deletes);
 }

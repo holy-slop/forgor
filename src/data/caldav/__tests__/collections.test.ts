@@ -120,6 +120,27 @@ it('creates after the last order with escaped text and unique safe slugs', async
   for (const value of ['<d:displayname>A &amp; &lt;B&gt;</d:displayname>', '#ABCDEFFF', 'name="VTODO"', '>8<', '>star<']) expect(body).toContain(value);
 });
 
+it('creates at a given slug and order without listing first; a taken slug rejects', async () => {
+  send.mockResolvedValueOnce(reply('', 201))
+    .mockImplementationOnce(() => reply(multi(row('my%20list', '<d:write/>', 5))))
+    .mockResolvedValueOnce(reply('', 405));
+  const list = await lists.createList({ displayName: 'Mine', color: '#abcdef', order: 5 }, 'my list');
+  expect(list.url).toBe(HOME + 'my%20list/');
+  expect(send.mock.calls[0][0]).toBe(HOME + 'my%20list/');
+  expect(send.mock.calls[0][1].method).toBe('MKCALENDAR');
+  expect(send.mock.calls[0][1].body).toContain('>5<');
+  await expect(lists.createList({ displayName: 'Mine', order: 6 }, 'my list')).rejects.toMatchObject({ status: 405 });
+});
+
+it('demo lists create at a given slug and refuse a taken one', async () => {
+  const created: string[] = [];
+  const demo = new MemoryListCollections([], (url) => created.push(url));
+  const list = await demo.createList({ displayName: 'New', order: 3 }, 'new-1');
+  expect(list).toMatchObject({ url: 'memory://demo/new-1/', order: 3 });
+  expect(created).toEqual([list.url]);
+  await expect(demo.createList({ displayName: 'New' }, 'new-1')).rejects.toMatchObject({ status: 405 });
+});
+
 it('patches only given fields, checks every status, and deletes normally', async () => {
   const url = HOME + 'tasks/';
   send.mockResolvedValueOnce(reply(multi('<d:response>' + stat('<d:displayname/>') +

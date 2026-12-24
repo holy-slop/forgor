@@ -5,7 +5,8 @@ import { HomeScreen } from '../HomeScreen';
 
 jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
 
-/** FX6 round 5: Home's notice for a list that is gone lets the user read, Copy and Discard kept titles. */
+/** FX6 round 5: Home's notice for a list that is gone lets the user read, Copy and Discard kept titles (its
+ * unsent changes wait in the list's conflict, not here). */
 
 jest.mock('@expo/ui/swift-ui', () => {
   const wrapper = ({ children }: any) => children;
@@ -26,8 +27,8 @@ jest.mock('../useHome', () => ({
     loaded: true, rows: [],
     home: { rows: [], counts: {}, smart: [], tags: [] },
     snapshot: {
-      listErrors: {}, refusedLists: [],
-      blockedLists: [{ url: 'w', name: 'Work', pending: 3 }, { url: 'q', name: 'Queued only', pending: 1 }],
+      listErrors: {},
+      keptLists: [{ url: 'w', name: 'Work', count: 2 }],
     },
     error: '', setError: jest.fn(), calendars: [], refresh: jest.fn(),
   }),
@@ -57,7 +58,6 @@ function fakeStore() {
       kept = { ...kept, [url]: id === undefined ? [] : (kept[url] ?? []).filter((k) => k.id !== id) };
       changed();
     }),
-    discardBlocked: jest.fn(),
   };
 }
 
@@ -71,9 +71,8 @@ test('Show opens a sheet with each kept title, Copy and Discard per title, and D
   expect(sheet().isPresented).toBe(false);
   // Breaker ruling: buttons sharing a List row each have their own (borderless) tap target.
   const borderless = (id: string) => JSON.stringify(find(id).modifiers).includes('borderless');
-  expect(['blocked-show-w', 'blocked-discard-w', 'blocked-discard-q'].every(borderless)).toBe(true);
-  expect(find('blocked-show-q')).toBeUndefined(); // nothing to show: only queued writes
-  await act(async () => find('blocked-show-w').onPress());
+  expect(borderless('kept-show-w')).toBe(true);
+  await act(async () => find('kept-show-w').onPress());
   expect(sheet().isPresented).toBe(true);
   expect(find('kept-sheet-title').children).toBe('Unsaved Titles in ‘Work’');
   expect(find('home-kept-1').children).toBe('First typed');
@@ -88,7 +87,6 @@ test('Show opens a sheet with each kept title, Copy and Discard per title, and D
   expect(find('home-kept-2').children).toBe('Second typed');
   await act(async () => find('home-kept-discard-all').onPress());
   expect(store.discardKept).toHaveBeenLastCalledWith('w');
-  expect(store.discardBlocked).not.toHaveBeenCalled(); // queued writes are not the sheet's to discard
   expect(sheet().isPresented).toBe(false); // nothing left to show
   await act(async () => root.unmount());
 });

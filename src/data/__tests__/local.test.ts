@@ -63,6 +63,20 @@ it('removes only the deleted list and board keys, including stored legacy sectio
   expect(await local.getBoardPrefs(2)).toEqual({ view: 'list' });
 });
 
+it('renameList moves the icon, the list preferences and group membership to the new URL', async () => {
+  const kv = new MemoryKeyValueStore();
+  const local = new LocalMeta(kv);
+  await local.setIcon('a', 'star');
+  await local.setListPrefs('a', { sort: 'due', showCompleted: true });
+  await local.setGroups([{ id: 'g', name: 'G', listUrls: ['x', 'a'] }, { id: 'h', name: 'H', listUrls: ['y'] }]);
+  await local.renameList('a', 'b');
+  expect(await local.getIcon('a')).toBeNull();
+  expect(await local.getIcon('b')).toBe('star');
+  expect(await local.getListPrefs('a')).toBeNull();
+  expect(await local.getListPrefs('b')).toEqual({ sort: 'due', showCompleted: true });
+  expect(await local.getGroups()).toEqual([{ id: 'g', name: 'G', listUrls: ['x', 'b'] }, { id: 'h', name: 'H', listUrls: ['y'] }]);
+});
+
 it('noteTagsUsed keeps 10 most recent, case-insensitively unique', async () => {
   const kv = new MemoryKeyValueStore();
   const local = new LocalMeta(kv);

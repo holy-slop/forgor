@@ -143,21 +143,13 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
                 {message && message !== dismissed ? (
                   <ErrorBanner message={message} onRetry={retry} onDismiss={() => { setDismissed(message); setError(''); }} />
                 ) : null}
-                {snapshot.blockedLists.map(({ url, name, pending }) => (
-                  <VStack key={url}>
-                    <Text>{`‘${name}’ was removed or is read-only on the server — ${pending} change${pending === 1 ? '' : 's'} can't be saved.`}</Text>
-                    <Button label="Discard" role="destructive" testID={'blocked-discard-' + url}
-                      modifiers={[buttonStyle('borderless')]} onPress={() => services.store.discardBlocked(url)} />
-                    {services.store.keptTitles(url).length ? (
-                      <Button label="Show Unsaved Titles" testID={'blocked-show-' + url}
-                        modifiers={[buttonStyle('borderless')]} onPress={() => setKept({ url, name })} />
-                    ) : null}
+                {/* Titles kept from a list that is gone; its unsent changes wait in its conflict. */}
+                {snapshot.keptLists.map(({ url, name, count }) => (
+                  <VStack key={url} alignment="leading" spacing={6}>
+                    <Text>{`${count} unsaved title${count === 1 ? '' : 's'} from ‘${name}’ ${count === 1 ? 'is' : 'are'} kept on this device.`}</Text>
+                    <Button label="Show Unsaved Titles" testID={'kept-show-' + url}
+                      modifiers={[buttonStyle('borderless')]} onPress={() => setKept({ url, name })} />
                   </VStack>
-                ))}
-                {/* FX6 I4: every list with refused writes, persistent until resolved in the list. */}
-                {snapshot.refusedLists.map(({ url, name, message: refusal }, i) => (
-                  <ErrorBanner key={url} testID={'refused-list-' + i} message={refusal} onRetry={retry}
-                    action={{ label: 'Open', accessibilityLabel: 'Open ' + name, onPress: () => navigate('tasks:' + url) }} />
                 ))}
                 {tagEdit ? (
                   <ErrorBanner testID="tag-edit-failure" message={tagEdit.message} onRetry={() => setTagRetry(true)}

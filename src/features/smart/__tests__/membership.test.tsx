@@ -1,6 +1,7 @@
 /**
  * FX6: smart results come from the browseable inventory only, smart Refresh flushes (and resends
  * refused writes) before reading, and the Smart notice alert acknowledges the event it showed.
+ * A removed list with work and a list with refused writes wait in the list's conflict.
  */
 import { act, useSyncExternalStore } from 'react';
 import { createRoot } from 'test-renderer';
@@ -14,6 +15,7 @@ import { sectionsFor } from '../sections';
 import { SmartScreen } from '../SmartScreen';
 import { useSmartRows } from '../useSmartRows';
 import { instrument, type CalDavFaults } from '../../../data/__tests__/helpers/caldav';
+import { conflictId, type Conflict } from '../../../data/sync/conflicts';
 
 jest.mock('@expo/ui/swift-ui', () => {
   const wrapper = ({ children }: React.PropsWithChildren) => children;
@@ -60,6 +62,11 @@ const find = (id: string) => view.container.queryAll((i) => i.props.testID === i
 const press = (id: string) => act(async () => { await find(id).props.onPress(); });
 const notice = () => view.container.queryAll((i) => i.type === 'Notice')[0].props;
 /** Rendered reminder rows (their title buttons) of a list. */
+/** The list's conflict of this kind, once the list changes have settled. */
+async function listConflict(url: string, kind: Conflict['kind']) {
+  await store.collections.settled();
+  return store.conflicts.getSnapshot().conflicts.find((c) => c.id === conflictId({ kind: 'collections' }, url, kind));
+}
 const rowsOf = (url: string) =>
   view.container.queryAll((i) => typeof i.props.testID === 'string' && i.props.testID.startsWith('title-'))
     .filter((i) => store.task(url, i.props.testID.slice('title-'.length)));
@@ -80,7 +87,7 @@ async function setup() {
     else hidden.add(url);
     await store.refresh();
   });
-  const services = { store, lists, deck: createDemoDeckStore(), meta };
+  const services = { store, deck: createDemoDeckStore(), meta };
   const screen = (route: string) =>
     act(async () =>
       view.render(<SmartScreen services={services} route={route} active close={jest.fn()} card={async () => {}} />),
@@ -110,7 +117,7 @@ test.each(['smart:Today', 'smart:Scheduled', 'smart:All', 'smart:Completed', 'se
     const { todos, lists, screen } = await setup();
     const before = sectionsFor(route, store.getSnapshot(), now, true);
     const uid = await removeWithPendingWork(todos, lists);
-    expect(store.getSnapshot().blockedLists.map((l) => l.url)).toEqual([groceries.url]);
+    expect(await listConflict(groceries.url, 'containerGone')).toBeDefined();
     const sections = sectionsFor(route, store.getSnapshot(), now, true);
     const keys = (s: typeof sections) => s.flatMap((g) => g.items).filter((i) => i.kind === 'task').map((i) => i.listUrl);
     expect(keys(sections)).not.toContain(groceries.url);
@@ -146,9 +153,7 @@ test.each(['pull', 'menu'])('smart Refresh (%s) reads, then resends refused writ
   todos.failWhen = (call) => call === `PUT ${uid}.ics` && new HttpError('Forbidden', 403);
   store.dispatch(groceries.url, { type: 'rename', uid, title: 'Refused' });
   await store.flush();
-  expect(store.getSnapshot().refusedLists.map((r) => r.name)).toEqual(['Groceries']);
-  await screen('smart:Today');
-  expect(find('refused-list-0').props.message).toContain('Groceries');
+  expect((await listConflict(groceries.url, 'readOnly'))?.object.title).toBe('Groceries');
   todos.failWhen = undefined;
   todos.calls.length = 0;
   await screen('smart:Today');
@@ -160,8 +165,7 @@ test.each(['pull', 'menu'])('smart Refresh (%s) reads, then resends refused writ
   }
   expect(todos.calls.at(-1)).toBe(`PUT ${uid}.ics`);
   expect(todos.calls.slice(0, -1)).toContain('REPORT');
-  expect(store.getSnapshot().refusedLists).toEqual([]);
-  expect(find('refused-list-0')).toBeUndefined();
+  expect(await listConflict(groceries.url, 'readOnly')).toBeUndefined();
 });
 
 test('the Smart notice alert acknowledges the event it showed, not a newer one', async () => {
@@ -241,7 +245,7 @@ describe('I1: a pin cannot bring back a removed list', () => {
       await lists.deleteList(groceries.url);
       await store.refresh();
     });
-    expect(store.getSnapshot().blockedLists.map((l) => l.url)).toEqual([groceries.url]);
+    expect(await listConflict(groceries.url, 'containerGone')).toBeDefined();
     await screen(route);
     expect(find('title-' + uid)).toBeUndefined();
     expect(view.container.queryAll((i) => i.type === 'Field')).toEqual([]);

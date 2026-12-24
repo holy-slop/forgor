@@ -166,6 +166,17 @@ describe('ConflictCenter', () => {
     expect((await store.scan('conflict/')).map((r) => r.key)).toEqual([`conflict/${conflictId(boardOwner, 'c', 'editedDeleted')}`]);
   });
 
+  it('drop removes one record (an unknown id is a no-op)', async () => {
+    const { store, center } = setup();
+    await center.record(make(listOwner, 'a'));
+    await center.record(make(listOwner, 'b'));
+    await center.drop(conflictId(listOwner, 'a', 'editedDeleted'));
+    await center.drop('nope');
+    expect(center.getSnapshot().conflicts.map((c) => c.object.key)).toEqual(['b']);
+    expect(center.has(conflictId(listOwner, 'a', 'editedDeleted'))).toBe(false);
+    expect((await store.scan('conflict/')).map((r) => r.key)).toEqual([`conflict/${conflictId(listOwner, 'b', 'editedDeleted')}`]);
+  });
+
   it('fires listeners once per change, persisting first', async () => {
     const { store, center } = setup();
     center.register(ownerKey(listOwner), async () => {});

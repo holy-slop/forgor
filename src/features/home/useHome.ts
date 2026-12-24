@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AccountStore } from '../../data/accountStore';
-import type { ListCollections, TaskListInfo } from '../../data/caldav';
+import type { TaskListInfo } from '../../data/caldav';
 import type { DeckApi, DeckBoard } from '../../data/deck';
 import { runInSession } from '../../data/session';
 import { errorText } from '../../data/errorText';
@@ -12,11 +12,10 @@ import { HomeQueue, ListRemoval, resolveIcons, saveList, type ListProgress } fro
 import { editTagEverywhere, tagFailureText } from './tagEdit';
 
 export interface HomeServices {
+  /** Lists themselves change through `store.collections`. */
   store: AccountStore;
-  lists: ListCollections;
   deck: DeckApi;
   meta: LocalMeta;
-  registerList?: (url: string) => void;
 }
 
 export type Editor =
@@ -43,7 +42,8 @@ class StaleOrder extends Error {
 const failureText = (e: unknown) => e instanceof StaleOrder ? e.message : errorText(e);
 
 export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[]) => void, active: boolean) {
-  const { store, lists, deck, meta, registerList } = services;
+  const { store, deck, meta } = services;
+  const { collections } = store;
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [groups, setGroups] = useState<Group[]>([]);
   const [smart, setSmart] = useState<SmartListDefinition[]>([]);
@@ -171,7 +171,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
         case 'List': {
           const progress = listProgress.get(editor) ?? {};
           listProgress.set(editor, progress);
-          await saveList({ lists, meta, registerList }, { name, icon, color, initial }, editor.item?.url, progress);
+          await saveList({ collections, meta }, { name, icon, color, initial }, editor.item?.url, progress);
           break;
         }
         case 'Board': {
@@ -199,7 +199,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
       } else if (editor.kind === 'List' && editor.item) {
         // A retry after the list is gone only cleans up: it keeps the groups it computed first.
         if (!removal.pendingUrl) order.check();
-        await removal.remove({ lists, meta }, editor.item.url, order.rows);
+        await removal.remove({ collections, meta }, editor.item.url, order.rows);
       }
     }, false, onFailure);
   }
@@ -225,8 +225,6 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
       setError('This move would change a read-only list.');
       return;
     }
-    // The queued closure survives renewal. Advance only after a confirmed update.
-    let next = 0;
     moveFailure.current = '';
     setOptimistic(applyChange(applyMove(rows, source, destination), change));
     moves.current++;
@@ -242,12 +240,13 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
       // run() reloads before it settles, so the server order is current here.
       if (--moves.current === 0) setOptimistic(undefined);
     });
+    // The orders are queued locally (sent now, or once online); the closure may run again after
+    // renewal, which queues the same orders again.
     async function write(pending: NonNullable<typeof change>) {
-      while (next < pending.orders.length) {
-        const { url, order } = pending.orders[next];
-        await lists.updateList(url, { order });
-        next++;
-      }
+      for (const { url, order } of pending.orders) collections.update(url, { order });
+      await collections.flush();
+      const refused = pending.orders.map(({ url }) => collections.failure(url)).find(Boolean);
+      if (refused) throw refused;
       await meta.setGroups(pending.groups);
     }
   }

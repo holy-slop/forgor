@@ -6,7 +6,8 @@ import { DEMO_LIST } from './sampleTasks';
 export class MemoryListCollections implements ListCollections {
   private readonly lists = new Map<string, TaskListInfo>();
 
-  constructor(seed: readonly TaskListInfo[] = [DEMO_LIST]) {
+  /** `onCreate`: a list was created (the demo's task store learns its URL). */
+  constructor(seed: readonly TaskListInfo[] = [DEMO_LIST], private readonly onCreate?: (url: string) => void) {
     for (const item of seed) this.lists.set(item.url, { ...item, order: item.order ?? 0 });
   }
 
@@ -14,11 +15,14 @@ export class MemoryListCollections implements ListCollections {
     return Array.from(this.lists.values(), item => ({ ...item })).sort(compareLists);
   }
 
-  async createList(input: Parameters<ListCollections['createList']>[0]) {
-    const url = 'memory://demo/' + listSlug(input.displayName) + '/';
+  async createList(input: Parameters<ListCollections['createList']>[0], slug?: string) {
+    const url = 'memory://demo/' + encodeURIComponent(slug ?? listSlug(input.displayName)) + '/';
+    if (this.lists.has(url)) throw new HttpError('Collection exists', 405);
     const list = { ...input, url, readOnly: false, serverDisplayName: input.displayName,
-      color: input.color && listColor(input.color), order: nextOrder([...this.lists.values()]) };
+      color: input.color && listColor(input.color), icon: input.icon || undefined,
+      order: input.order ?? nextOrder([...this.lists.values()]) };
     this.lists.set(url, list);
+    this.onCreate?.(url);
     return { ...list };
   }
 

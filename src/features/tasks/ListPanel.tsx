@@ -185,7 +185,7 @@ export function ListPanel({
             save={(draft) =>
               void run(async () => {
                 try {
-                  await saveList(services, draft, url);
+                  await saveList({ collections: store.collections, meta }, draft, url);
                   await store.refresh({ full: true });
                 } catch {
                   throw new Error('Could not update list information. Try again.');

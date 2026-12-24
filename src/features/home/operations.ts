@@ -1,11 +1,15 @@
-import { AuthError } from '../../data/errors';
 import type { TaskListInfo } from '../../data/caldav';
+import type { CollectionController } from '../../data/collections';
 import type { LocalMeta } from '../../data/local';
 import { sameColor } from '../../model/color';
 import { placeGroups } from './home';
-import type { Draft, HomeServices } from './useHome';
+import type { Draft } from './useHome';
 
-type Services = Pick<HomeServices, 'meta' | 'lists' | 'registerList'>;
+type Collections = Pick<CollectionController, 'create' | 'update' | 'remove' | 'flush' | 'failure' | 'current'>;
+interface Services {
+  meta: LocalMeta;
+  collections: Collections;
+}
 
 export function resolveIcons(meta: LocalMeta, lists: readonly TaskListInfo[]) {
   return Promise.all(lists.map(async list => ({
@@ -14,64 +18,62 @@ export function resolveIcons(meta: LocalMeta, lists: readonly TaskListInfo[]) {
 }
 
 export interface ListProgress {
+  /** The list this save created or changed: a retry doesn't create it again. */
+  url?: string;
   localIcon?: string;
-  remoteIcon?: string;
-  confirmed?: { url: string; displayName: string; color: string };
+}
+
+/** Sends the lists' queued changes; a refusal of this list's change is thrown (offline just waits). */
+async function sent(collections: Collections, ...urls: string[]) {
+  await collections.flush();
+  const failure = urls.map(url => collections.failure(url)).find(Boolean);
+  if (failure) throw failure;
 }
 
 /**
- * Creates a list, or saves an existing list's settings. With `draft.initial` (what the sheet
- * opened with) only the fields that differ are written, so an untouched Done writes nothing
- * (byte-for-byte rule); without it every field is written. A retry with the same `progress`
- * skips the steps that already succeeded.
+ * Creates a list, or saves an existing list's settings, through the `CollectionController`
+ * (offline too: the change is queued and sent when it can be). With `draft.initial` (what the sheet
+ * opened with) only the fields that differ are changed, so an untouched Done writes nothing
+ * (byte-for-byte rule); without it every field is written. The icon is also kept locally (some
+ * servers refuse the dead property). A retry with the same `progress` doesn't create the list twice.
  */
-export async function saveList({ meta, lists, registerList }: Services,
+export async function saveList({ meta, collections }: Services,
   { name, color, icon, initial }: Omit<Draft, 'listUrls'>, url?: string, progress: ListProgress = {}) {
-  const input = { displayName: name, color };
-  const confirmed = progress.confirmed;
-  url ??= confirmed?.url;
+  url ??= progress.url;
   if (!url) {
-    url = (await lists.createList(input)).url;
-    progress.confirmed = { url, ...input };
-    registerList?.(url);
-  } else {
-    // A retry of a later step must not overwrite newer server metadata.
-    const base = confirmed?.url === url ? confirmed
-      : initial ? { displayName: initial.name, color: initial.color } : undefined;
+    url = collections.create({ displayName: name, color, icon });
+  } else if (progress.url !== url) {
     const patch = {
-      ...(base?.displayName !== name ? { displayName: name } : {}),
-      ...(!base || !sameColor(base.color, color) ? { color } : {}),
+      ...(initial?.name !== name ? { displayName: name } : {}),
+      ...(!initial || !sameColor(initial.color, color) ? { color } : {}),
+      ...(icon !== initial?.icon ? { icon } : {}),
     };
-    if (Object.keys(patch).length) await lists.updateList(url, patch);
-    progress.confirmed = { url, ...input };
+    if (Object.keys(patch).length) collections.update(url, patch);
   }
+  progress.url = url;
   if (icon !== (progress.localIcon ?? initial?.icon)) {
     await meta.setIcon(url, icon);
     progress.localIcon = icon;
   }
-  if (icon !== (progress.remoteIcon ?? initial?.icon)) {
-    // Some servers reject custom DAV properties. Keep this patch independent.
-    await lists.updateList(url, { icon }).catch(error => { if (error instanceof AuthError) throw error; });
-    progress.remoteIcon = icon;
-  }
-  return url;
+  await sent(collections, url);
+  return collections.current(url);
 }
 
+/**
+ * Deletes a list (queued offline; the `CollectionController` checks the cloud first), then its
+ * local data and group membership. A refused delete is thrown and leaves the list and its local
+ * data as they are; a retry after a local failure only cleans up.
+ */
 export class ListRemoval {
   private pending?: { url: string; groups: ReturnType<typeof placeGroups> };
 
-  async remove({ lists, meta }: Services, url: string, rows: Parameters<typeof placeGroups>[0]) {
+  async remove({ collections, meta }: Services, url: string, rows: Parameters<typeof placeGroups>[0]) {
     if (!this.pending) {
       const groups = rows.flatMap(r => r.kind === 'group'
         ? [{ ...r.group, listUrls: r.group.listUrls.filter(u => u !== url) }] : []);
       if (rows.some(r => r.kind === 'list' && r.list.url === url)) {
-        try {
-          await lists.deleteList(url);
-        } catch (error) {
-          // A lost response is ambiguous until discovery confirms absence.
-          const current = await lists.listTaskLists();
-          if (current.some(l => l.url === url)) throw error;
-        }
+        collections.remove(url);
+        await sent(collections, url);
       }
       this.pending = { url, groups: placeGroups(rows, groups, url) };
     }

@@ -138,10 +138,10 @@ function Demo({ onLeave }: { onLeave: () => void }) {
   const services = useMemo(() => {
     const local = new MemoryKeyValueStore();
     const todos = createDemoStore();
-    const lists = new MemoryListCollections(DEMO_LISTS);
+    const lists = new MemoryListCollections(DEMO_LISTS, (url) => todos.addList(url));
     const deck = createDemoDeckStore();
     const store = new AccountStore({ local, todos, lists, dueItems: new DeckDueItemsSource(deck) });
-    return { store, lists, deck, meta: new LocalMeta(local), registerList: (url: string) => todos.addList(url) };
+    return { store, deck, meta: new LocalMeta(local) };
   }, []);
   const leave = useCallback(() => confirmLeaveDemo(onLeave), [onLeave]);
   return <SignedIn services={services} signOutLabel="Leave demo" onSignOut={leave} />;

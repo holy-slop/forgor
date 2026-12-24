@@ -3,6 +3,7 @@ import { Alert } from 'react-native';
 import { createRoot } from 'test-renderer';
 import { Root } from '../Root';
 import { loadStoredAccount } from '../platform/accountStorage';
+import { MemoryListCollections } from '../data/demo';
 
 jest.mock('@expo/ui/swift-ui', () => ({
   Host: 'Host', ZStack: 'Stack', NavigationStack: 'Navigation', NavigationDestination: 'Destination',
@@ -23,6 +24,17 @@ jest.mock('../ui/components/States', () => ({ LoadingState: 'Loading' }));
 
 let view: ReturnType<typeof createRoot>;
 const one = (type: string) => view.container.queryAll((i) => i.type === type)[0];
+
+/** The demo's server lists, caught on their first listing (Home no longer holds the list API). */
+function cloudLists() {
+  const box: { cloud?: MemoryListCollections } = {};
+  const listing = MemoryListCollections.prototype.listTaskLists;
+  jest.spyOn(MemoryListCollections.prototype, 'listTaskLists').mockImplementation(function (this: MemoryListCollections) {
+    box.cloud = this;
+    return listing.call(this);
+  });
+  return { deleteList: (url: string) => box.cloud!.deleteList(url) };
+}
 
 async function demo() {
   jest.mocked(loadStoredAccount).mockResolvedValue(null);
@@ -54,8 +66,9 @@ test.each([true, false])('Leave demo asks first (confirm %s)', async (confirm) =
 });
 
 test('an open list route keeps its screen and controller when discovery drops the list', async () => {
+  const lists = cloudLists();
   const home = await demo();
-  const { store, lists } = home.services;
+  const { store } = home.services;
   await act(async () => store.refresh());
   const { url, displayName } = store.getSnapshot().lists[1];
   await act(async () => home.navigate('tasks:' + url));
@@ -120,8 +133,9 @@ test('the card sheet closes when its board goes away', async () => {
 
 // Spec 26: Delete List inside the list goes through Home's removal; Root leaves the list after it.
 test('a list deleted from its own settings pops back to Home; a failed delete stays', async () => {
+  const lists = cloudLists();
   const home = await demo();
-  const { store, lists } = home.services;
+  const { store } = home.services;
   await act(async () => store.refresh());
   const [first, second] = store.getSnapshot().lists;
   await act(async () => home.navigate('tasks:' + first.url));

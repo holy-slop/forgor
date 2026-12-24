@@ -20,7 +20,14 @@ export interface TaskListInfo {
 /** Collection mutations return the resulting list metadata, except deletion. */
 export interface ListCollections {
   listTaskLists(): Promise<TaskListInfo[]>;
-  createList(input: Pick<TaskListInfo, 'displayName' | 'color' | 'icon'>): Promise<TaskListInfo>;
+  /**
+   * Creates a list in the calendar home. With `slug` it is made exactly there (a taken slug
+   * rejects with HTTP 405 or 409), otherwise at a fresh one. Without `input.order` it goes last.
+   */
+  createList(input: Pick<TaskListInfo, 'displayName' | 'color' | 'icon' | 'order'>, slug?: string): Promise<TaskListInfo>;
   updateList(url: string, patch: Partial<Pick<TaskListInfo, 'displayName' | 'color' | 'icon' | 'order'>>): Promise<TaskListInfo>;
   deleteList(url: string): Promise<void>;
 }
+
+/** The task-list operations the `CollectionController` sends. */
+export type TaskListsApi = ListCollections;

@@ -133,5 +133,18 @@ export class LocalMeta {
     ));
   }
 
+  /** A list got another URL (created offline at a slug that was taken): its local data follows it. */
+  async renameList(from: string, to: string) {
+    const icon = await this.getIcon(from);
+    if (icon !== null) await this.setIcon(to, icon);
+    const prefs = await this.getListPrefs(from);
+    if (prefs) await this.setListPrefs(to, prefs);
+    const groups = await this.getGroups();
+    if (groups.some(g => g.listUrls.includes(from))) {
+      await this.setGroups(groups.map(g => ({ ...g, listUrls: g.listUrls.map(u => u === from ? to : u) })));
+    }
+    await this.forgetList(from);
+  }
+
   forgetBoard(id: number) { return this.store.remove(`board:${id}`); }
 }

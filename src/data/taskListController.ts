@@ -179,6 +179,11 @@ export interface ControllerOptions {
   conflicts?: ConflictCenter;
   /** The list's display name, for the conflict's "where". */
   listName?: () => string;
+  /**
+   * The list has a server copy (`CollectionController.exists`). While false (created offline, or
+   * being created again) nothing is read or sent: the list is new, so it is known to be empty.
+   */
+  exists?: () => boolean;
 }
 
 const READ_ONLY_NOTICE = 'This list is read-only.';
@@ -334,6 +339,10 @@ export class TaskListController {
   /** Uids (and kept ids) whose records couldn't be read: never written, never shown. */
   private readonly unreadable = new Set<string>();
   private unreadableKept = 0;
+  /** Keys of the unreadable kept-title records (deleted by `discardUnreadable`). */
+  private unreadableKeptKeys: string[] = [];
+  /** The list is gone for good (`retire`): nothing is read, sent or stored any more. */
+  private retired = false;
   private storageError: string | undefined;
   /** The last persist failed (it is retried). */
   private persistError: string | undefined;
@@ -773,7 +782,8 @@ export class TaskListController {
     this.discardPending();
   }
 
-  discardPending() {
+  /** Gives up every unsent change of a read-only list (`quiet`: without the notice). */
+  discardPending({ quiet = false } = {}) {
     if (!this.readOnly) return;
     if (this.kept.length) this.keptMoved();
     this.kept = [];
@@ -799,8 +809,79 @@ export class TaskListController {
       readOnly: true,
       ui: { ...this.snapshot.ui, tasks, editingUid: undefined, draftUid: undefined },
       ...this.errorState(),
-      ...(pending ? this.noticeState('This list is now read-only. Pending changes were discarded.', true) : {}),
+      ...(pending && !quiet ? this.noticeState('This list is now read-only. Pending changes were discarded.', true) : {}),
     });
+  }
+
+  /** The list has a server copy (see `ControllerOptions.exists`). */
+  private exists(): boolean {
+    return this.options.exists?.() ?? true;
+  }
+
+  /**
+   * The list is made again after the cloud deleted it (Recreate List, #28): the server copies are
+   * gone, so every local task becomes a create (sent once the list exists) and unsent deletes end.
+   */
+  recreateTasks() {
+    const tasks = this.snapshot.ui.tasks;
+    for (const uid of [...this.dirty]) if (!tasks[uid]) this.dirty.delete(uid);
+    this.server.clear();
+    this.failures.clear();
+    this.refusals.clear();
+    this.retryable.clear();
+    this.dismissed.clear();
+    this.writeError = undefined;
+    this.acknowledged.clear();
+    this.uncertain.clear();
+    this.filenames.clear();
+    this.deletedReasons.clear();
+    this.holds.dropAll();
+    this.seeds.clear();
+    for (const uid of Object.keys(tasks)) if (tasks[uid].title.trim()) this.touch(uid);
+    this.set(this.errorState());
+  }
+
+  /** Records that couldn't be read (tasks and kept titles): counted as pending, never sent. */
+  unreadableRecords(): number {
+    return this.unreadable.size + this.unreadableKept;
+  }
+
+  /**
+   * Gives up the records that couldn't be read (Discard): they are deleted from the device store
+   * and sending resumes. Rejects, keeping them, when the store fails.
+   */
+  async discardUnreadable(): Promise<void> {
+    const records = this.records;
+    if (!records || !this.unreadableRecords()) return;
+    const uids = [...this.unreadable];
+    const keys = [...uids.map((uid) => taskKey(this.listUrl, uid)), ...this.unreadableKeptKeys];
+    await records.batch([], keys);
+    for (const uid of uids) this.unreadable.delete(uid);
+    this.unreadableKept = 0;
+    this.unreadableKeptKeys = [];
+    if (!this.persistOff) {
+      this.blocked = false;
+      this.storageError = undefined;
+    }
+    this.log(`discarded ${keys.length} unreadable records`);
+    this.set(this.errorState());
+    this.resumeWrites();
+  }
+
+  /**
+   * The list is gone for good (deleted, discarded or moved to another URL): edits are refused and
+   * nothing more is read, sent or stored. Resolves once the records changed so far were written
+   * (or one write attempt failed), so the caller can then remove or move them.
+   */
+  async retire(): Promise<void> {
+    this.readOnly = true;
+    this.retired = true;
+    this.set({ readOnly: true });
+    const queue = this.queue;
+    if (queue) while (!queue.idle && (await queue.settle()));
+    this.persistOff = true;
+    queue?.dispose();
+    this.discardPending({ quiet: true }); // in memory only: an open screen shows nothing unsent
   }
 
   private markWritten(uid: string) {
@@ -897,6 +978,7 @@ export class TaskListController {
     this.keptSeqUnreadable = !seqValid;
     // An unreadable counter is recoverable (ids continue above it, see below): it blocks nothing.
     this.unreadableKept = corruptKept.length + kept.corrupt.length;
+    this.unreadableKeptKeys = [...corruptKept, ...kept.corrupt].map((id) => keptPrefix(this.listUrl) + id);
     if (!seqValid) this.log('hydrate: kept-title counter unreadable');
 
     const map: Record<string, Task> = { ...this.snapshot.ui.tasks };
@@ -1134,6 +1216,14 @@ export class TaskListController {
 
   private async read(): Promise<boolean> {
     if (this.records) await this.hydrate();
+    if (this.retired) return false;
+    if (!this.exists()) {
+      // Not on the server yet: it is new, so what is here is all there is.
+      this.readOnce = true;
+      this.lastReadFailed = false;
+      this.set({ loading: false, loadedOnce: true });
+      return true;
+    }
     this.readError = undefined;
     this.set({ loading: true, ...this.errorState() });
     const sentAt = this.writeSeq;
@@ -1255,7 +1345,7 @@ export class TaskListController {
   }
 
   private nextDirty(deferred: Set<string>): string | undefined {
-    if (this.readOnly || this.blocked) return;
+    if (this.readOnly || this.blocked || !this.exists()) return;
     const tasks = this.snapshot.ui.tasks;
     // Creates/updates parents-first, then deletes.
     // A refused or deferred create holds back its subtasks (they would point at a missing parent).
