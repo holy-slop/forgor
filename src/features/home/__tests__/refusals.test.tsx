@@ -1,3 +1,4 @@
+import { localSync } from '../../../data/sync/scheduler';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { AccountStore } from '../../../data/accountStore';
@@ -19,7 +20,8 @@ test('a refusal becomes the list\'s conflict; pull-to-refresh resends it, the au
   const local = new MemoryKeyValueStore();
   const store = new AccountStore({ local, todos, lists });
   const deck = createDemoDeckStore();
-  const services = { store, deck, meta: new LocalMeta(local), boards: new BoardListController({ api: deck }) };
+  const boards = new BoardListController({ api: deck });
+  const services = { store, deck, meta: new LocalMeta(local), boards, sync: localSync(store, boards) };
   let home!: ReturnType<typeof useHome>;
   function Probe({ active }: { active: boolean }) {
     home = useHome(services, active, noController);

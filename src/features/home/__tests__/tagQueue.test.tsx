@@ -1,3 +1,4 @@
+import { mockSync } from './helpers/sync';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { BoardListController, PendingTagEdits, type DeckApi } from '../../../data/deck';
@@ -68,7 +69,7 @@ function setup() {
   let labels = ['work'];
   const deck = { listBoards: async () => [{ id: 1, title: 'Board', labels: labels.map((title, id) => ({ id, title })) }] };
   const boards = new BoardListController({ api: deck as unknown as DeckApi });
-  const services = { store, deck, meta: new LocalMeta(new MemoryKeyValueStore()), boards } as unknown as HomeServices;
+  const services = { store, deck, meta: new LocalMeta(new MemoryKeyValueStore()), boards, sync: mockSync(store, boards) } as unknown as HomeServices;
   return {
     services, gates, refreshes,
     holdRefresh(gate: Promise<void> | undefined) { hold = gate; },
@@ -194,17 +195,19 @@ it('the reload after a tag edit starts after its writes, not joined to a refresh
   }
 });
 
-it('the reload after a write asks the store for a fresh full read; a plain refresh may join one', async () => {
-  const { services, refreshes } = setup();
+it('the pass after a write or a pull starts after it (full); only returning to Home joins one already running', async () => {
+  const { services } = setup();
+  const run = jest.spyOn(services.sync, 'run');
   const { box, root } = await mount(services);
+  expect(run).toHaveBeenCalledWith({ full: false, join: true });
   mockEdit.mockResolvedValue(0);
   try {
-    refreshes.length = 0;
+    run.mockClear();
     await act(async () => { await box.view.editTag('work', 'Job', []); await tick(); });
-    expect(refreshes).toEqual([{ full: true, fresh: true }]);
-    refreshes.length = 0;
+    expect(run.mock.calls).toEqual([[{ full: true, join: false }]]);
+    run.mockClear();
     await act(async () => { await box.view.refresh(); await tick(); });
-    expect(refreshes).toEqual([{ full: true, fresh: false }]);
+    expect(run.mock.calls).toEqual([[{ full: true, join: false }]]);
   } finally {
     await act(async () => { root.unmount(); });
   }

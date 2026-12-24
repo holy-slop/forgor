@@ -10,7 +10,8 @@ import { errorCategory } from './errorText';
 import type { KeyValueStore, LocalMeta } from './local';
 import { sessionAction, WriteSession } from './session';
 import { ConflictCenter } from './sync/conflicts';
-import type { Connectivity } from './sync/connectivity';
+import { ManualConnectivity, type Connectivity } from './sync/connectivity';
+import { SyncScheduler } from './sync/scheduler';
 import { ClosableSyncStore, type SyncStore } from './sync/store';
 
 /**
@@ -39,6 +40,8 @@ export interface AccountStorage {
   records?: SyncStore;
   /** The runtime owns it: disposed with the runtime. */
   connectivity?: Connectivity & { dispose?(): void };
+  /** Calls `listener` each time the app comes to the foreground; returns the undo (`start` listens). */
+  onForeground?: (listener: () => void) => () => void;
   /** Never receives task contents, credentials, URLs or raw error messages (also the account store's). */
   log?: (message: string) => void;
 }
@@ -78,6 +81,11 @@ export class AccountRuntime {
   readonly lists;
   readonly deck;
   readonly meta: LocalMeta;
+  /**
+   * Every sync trigger and the passes they run (sync/scheduler.ts): its `offline` is the account's
+   * (the store follows it). Listens once `start` was called; stops with the runtime.
+   */
+  readonly sync: SyncScheduler;
   private readonly session: WriteSession;
   /** The account's records as this runtime writes them: closed by `dispose`. */
   private readonly records: ClosableSyncStore | undefined;
@@ -92,6 +100,10 @@ export class AccountRuntime {
   private inert: DeckBoardController | undefined;
   /** The store's cold start (conflicts first), once `hydrate` began it. */
   private storeHydrated: Promise<void> | undefined;
+  /** The cold start (`hydrate`), once begun. */
+  private hydration: Promise<void> | undefined;
+  private started = false;
+  private readonly undo: (() => void)[] = [];
 
   constructor(
     private credentials: NextcloudAccount,
@@ -119,9 +131,11 @@ export class AccountRuntime {
       conflicts,
       connectivity: storage.connectivity,
       log: storage.log,
+      onEdit: () => this.sync.noteEdit(),
     });
     this.boards = new BoardListController({
       api: this.deck, records, conflicts, log: storage.log, onFailure: (message) => this.reportFailure(message),
+      onEdit: () => this.sync.noteEdit(),
     });
     this.boards.attach({
       created: (temp, id, board, done) => this.boardCreated(temp, id, board, done),
@@ -133,10 +147,45 @@ export class AccountRuntime {
       controller: (id) => this.controllers.get(id),
     });
     this.store.countPending(this.boards);
+    this.sync = new SyncScheduler({
+      collections: this.store.collections,
+      store: this.store,
+      boards: this.boards,
+      boardControllers: () => [...this.controllers.values()],
+      replayTagEdits: (listing) => this.replayPendingTagEdits(listing),
+      refreshDue: () => this.store.refreshDueItems(),
+      pending: () => this.pendingCount() - this.keptCount(),
+    }, storage.connectivity ?? new ManualConnectivity(), {
+      // The cold start comes before any pass.
+      ready: () => this.hydrate(),
+      log: storage.log,
+    });
+    this.undo.push(this.store.followSync(this.sync));
   }
 
-  /** Restores the account from its records (`AccountStore.hydrate`), then the boards with queued ops. Never rejects. */
-  async hydrate(): Promise<void> {
+  /**
+   * Starts syncing: the cold start (`hydrate`), then the launch pass (full), and from then on every
+   * trigger (connectivity, foreground, edits, backoff). Call once, after construction.
+   */
+  start(): void {
+    if (this.started || this.disposed) return;
+    this.started = true;
+    void this.hydrate();
+    this.sync.start();
+    const stop = this.storage.onForeground?.(() => this.sync.foreground());
+    if (stop) this.undo.push(stop);
+  }
+
+  /**
+   * Restores the account from its records (`AccountStore.hydrate`), then the boards with queued
+   * ops. Runs once (later calls share it). Never rejects.
+   */
+  hydrate(): Promise<void> {
+    this.hydration ??= this.restore();
+    return this.hydration;
+  }
+
+  private async restore(): Promise<void> {
     this.storeHydrated = this.store.hydrate();
     await this.storeHydrated;
     // Boards made before the conflicts were read release their orphan holds now.
@@ -209,6 +258,7 @@ export class AccountRuntime {
         this.boardEvents.onBoardCommit?.(controller.boardId, saved);
       },
       onWriteFailure: (message) => this.reportFailure(message),
+      onEdit: () => this.sync.noteEdit(),
     });
     this.controllers.set(id, controller);
     this.made.add(controller);
@@ -341,6 +391,8 @@ export class AccountRuntime {
       if (response.status === 401) throw new AuthError();
       return response;
     } catch (error) {
+      // Any request's offline failure is the scheduler's (the offline state and its backoff).
+      this.sync.noteFailure(error);
       if (sessionAction(error) !== 'sign-in') throw error;
       this.session.rejectLogin(generation);
       throw new AuthError();
@@ -382,6 +434,8 @@ export class AccountRuntime {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.sync.dispose();
+    for (const undo of this.undo.splice(0)) undo();
     this.session.stop();
     this.records?.close();
     this.store.dispose();

@@ -68,7 +68,7 @@ export function SmartScreen({
   /** Deck access for a tag view, which also lists the cards carrying a label of that name. */
   deck?: TagDeck;
 }) {
-  const { store, meta } = services;
+  const { store, meta, sync } = services;
   const account = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [now, setNow] = useState(() => new Date());
   const [definition, setDefinition] = useState<SmartListDefinition>();
@@ -139,13 +139,13 @@ export function SmartScreen({
       clearInterval(timer);
     };
   }, [active]);
-  // Pull-to-refresh, More → Refresh and Retry: like the list screen, send pending writes (refused
-  // ones too) first, then read every list.
+  // Pull-to-refresh, More → Refresh and Retry: like the list screen, a full sync pass (it reads
+  // every list before sending), then the writes the server refused are sent again.
   async function refresh() {
     try {
       if (!(await results.finish())) return;
       setDismissed(undefined);
-      await Promise.all([store.sync(), tagged.reload()]);
+      await Promise.all([sync.run({ full: true }).then(() => store.flush({ retry: true })), tagged.reload()]);
       setNow(new Date());
     } catch {
       setError('Could not refresh this list. Try again.');

@@ -1,3 +1,4 @@
+import { localSync } from '../../../data/sync/scheduler';
 import { actOnCard } from '../card';
 import { BoardListController, DeckBoardController, DeckDueItemsSource, type DeckBoard } from '../../../data/deck';
 import { act } from 'react';
@@ -82,7 +83,8 @@ async function setup(
   );
   store = new AccountStore({ local, todos, lists, dueItems });
   await store.refresh();
-  const services = { store, lists, deck, meta: new LocalMeta(local), boards: new BoardListController({ api: deck }) };
+  const boardList = new BoardListController({ api: deck });
+  const services = { store, lists, deck, meta: new LocalMeta(local), boards: boardList, sync: localSync(store, boardList) };
   const boards = await services.deck.listBoards();
   const controllers = new Map<number, DeckBoardController>();
   function controllerFor(board: DeckBoard) {

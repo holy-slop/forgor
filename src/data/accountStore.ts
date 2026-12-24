@@ -34,7 +34,8 @@ import { TransferRunner, type MoveResult, type TransferList } from './transfers'
  *   edit of it made through the target (`dispatch`) is refused by its source.
  * - Account-level failures from any request: `AuthError` sets `signedOut` (the app password is no
  *   longer valid: sign in again), `OfflineError` sets `offline` until a later listing succeeds in a
- *   refresh without network failures. Offline is a state, not an error: it sets no `error` or
+ *   refresh without network failures. In the app the sync scheduler owns `offline` (`followSync`):
+ *   the failure goes to it, and its state is shown. Offline is a state, not an error: it sets no `error` or
  *   `dueItemsError` text, and while the account is offline a list's failure to reach the server is
  *   no `listErrors` text either (screens show the offline status line, `waitingCount`).
  * - Cold start (with `records`): `hydrate()` restores the conflicts, the lists (their last
@@ -138,6 +139,16 @@ export interface AccountStoreOptions {
   conflicts?: ConflictCenter;
   /** Offline (`online === false`), a move between lists is queued without trying (needs `records`). */
   connectivity?: Connectivity;
+  /** A local edit of a task or of a list itself (the sync scheduler's `noteEdit`). */
+  onEdit?: () => void;
+}
+
+/** The sync scheduler's offline state, as the store follows it (`followSync`). */
+export interface OfflineFeed {
+  getSnapshot(): { offline: boolean };
+  subscribe(listener: () => void): () => void;
+  /** A request failed: the scheduler classifies it (offline failures set its state and back off). */
+  noteFailure(err: unknown): void;
 }
 
 const unsupported = () => Promise.reject(new Error('Changing task lists is not supported here'));
@@ -174,6 +185,8 @@ export class AccountStore {
   private queuedFull: Promise<void> | null = null;
   /** Counts network failures: a refresh clears `offline` only if none happened while it ran. */
   private offlineFailures = 0;
+  /** The sync scheduler, once followed: it owns `offline` (`followSync`). */
+  private feed: OfflineFeed | undefined;
   private dueRequest = 0;
   private homePending = 0;
   private noticeSeq = 0;
@@ -271,6 +284,7 @@ export class AccountStore {
       log: options.log,
       onError: (err) => this.noteError(err),
       onRemap: (from, to) => this.remap(from, to),
+      onEdit: options.onEdit,
       tasks: this.collectionHost(),
     });
     this.unsubscribeCollections = this.collections.subscribe(() => this.collectionsChanged());
@@ -365,6 +379,26 @@ export class AccountStore {
     return Promise.all([this.cache.hydrate(), this.tagEdits.hydrate()]).then(() => undefined);
   }
 
+  /**
+   * The sync scheduler owns `offline` from now on (the status line's one source): the store shows
+   * its state and reports offline failures to it instead of keeping its own. Returns the undo.
+   * Without one (scripts, tests) the store keeps its own: set by a network failure, cleared by a
+   * refresh without one.
+   */
+  followSync(feed: OfflineFeed): () => void {
+    this.feed = feed;
+    const follow = () => {
+      const { offline } = feed.getSnapshot();
+      if (this.feed === feed && offline !== this.snapshot.offline) this.set({ offline });
+    };
+    const unsubscribe = feed.subscribe(follow);
+    follow();
+    return () => {
+      unsubscribe();
+      if (this.feed === feed) this.feed = undefined;
+    };
+  }
+
   /** The conflicts were read by `hydrate`: a board's holds whose conflict is missing may be released. */
   conflictsLoaded(): boolean {
     return this.cache.conflictsReady;
@@ -407,6 +441,7 @@ export class AccountStore {
         conflicts: this.options.conflicts,
         listName: () => this.listInfo(listUrl)?.displayName ?? '',
         exists: () => this.collections.exists(listUrl),
+        onEdit: this.options.onEdit,
       });
       created.live = this.isLive(listUrl);
       created.hydrated = created.controller.hydrate();
@@ -737,13 +772,15 @@ export class AccountStore {
    * Concurrent calls share one run; a full refresh asked for while an incremental one runs gets its
    * own run afterwards. `fresh` (implies `full`): the reads must start after this call, e.g. after
    * writes that just landed, so a run already reading is not joined; one full run follows it, shared
-   * by every fresh request made meanwhile. Never rejects: failures land in the snapshot.
+   * by every fresh request made meanwhile. `due: false`: the Deck due items are left out (the sync
+   * scheduler reads them last; a joined run may still read them). Never rejects: failures land in
+   * the snapshot.
    */
-  refresh(options: { full?: boolean; fresh?: boolean } = {}): Promise<void> {
+  refresh(options: { full?: boolean; fresh?: boolean; due?: boolean } = {}): Promise<void> {
     const fresh = options.fresh ?? false;
     const full = fresh || (options.full ?? false);
     if (!this.refreshing) {
-      const run = this.load(full).finally(() => {
+      const run = this.load(full, options.due ?? true).finally(() => {
         this.refreshing = null;
       });
       this.refreshing = { run, full };
@@ -761,7 +798,7 @@ export class AccountStore {
     return this.queuedFull;
   }
 
-  private async load(full: boolean): Promise<void> {
+  private async load(full: boolean, due: boolean): Promise<void> {
     this.set({ loading: true });
     const offlineBefore = this.offlineFailures;
     // Cold start first (conflicts, lists, records); then, spec run order: the lists' own changes
@@ -771,7 +808,7 @@ export class AccountStore {
     // Queued moves lock their subtrees before the lists show them.
     await this.hydrateQueue();
     await this.collections.flush();
-    const [lists] = await Promise.all([this.listLists(), this.refreshDueItems()]);
+    const [lists] = await Promise.all([this.listLists(), due ? this.refreshDueItems() : undefined]);
     if (!lists) {
       this.set({ loading: false });
       return;
@@ -801,8 +838,9 @@ export class AccountStore {
       e.unsubscribe();
       this.entries.delete(url);
     }
-    // The listing worked; a network failure elsewhere in this run (e.g. Deck) still counts.
-    this.set({ lists: this.infos, error: undefined, offline: this.offlineFailures !== offlineBefore });
+    // The listing worked; a network failure elsewhere in this run (e.g. Deck) still counts. (A
+    // followed scheduler clears `offline` itself, after a whole pass.)
+    this.set({ lists: this.infos, error: undefined, ...(this.feed ? {} : { offline: this.offlineFailures !== offlineBefore }) });
 
     const stale = this.infos.filter((info) => {
       const e = this.entry(info.url);
@@ -880,7 +918,8 @@ export class AccountStore {
     if (e instanceof AuthError && !this.snapshot.signedOut) this.set({ signedOut: true });
     if (e instanceof OfflineError) {
       this.offlineFailures++;
-      if (!this.snapshot.offline) this.set({ offline: true });
+      if (this.feed) this.feed.noteFailure(e);
+      else if (!this.snapshot.offline) this.set({ offline: true });
     }
     return errorText(e);
   }

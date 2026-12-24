@@ -103,8 +103,9 @@ export function TaskListScreen({
   useEffect(() => {
     controller.refresh().catch(() => {});
   }, [controller]);
-  // Retry, More → Refresh and pull-to-refresh: send pending writes, then read.
-  const sync = () => controller.sync().then(() => {}, () => {});
+  // Retry, More → Refresh and pull-to-refresh: a full sync pass (each list read, then its pending
+  // writes sent), then this list's refused writes are sent again.
+  const sync = () => services.sync.run({ full: true }).then(() => controller.retry()).then(() => {}, () => {});
 
   // A subtree a queued move takes away is shown at the end of its target instead (dimmed there).
   const { movingTo } = snap;

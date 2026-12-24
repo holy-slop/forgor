@@ -4,6 +4,7 @@ import type { TaskListInfo } from '../../data/caldav';
 import { BoardsUnreadable, type BoardListController, type BoardControllerFor, type DeckApi, type DeckBoard } from '../../data/deck';
 import { errorCategory, errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
+import type { SyncScheduler } from '../../data/sync/scheduler';
 import { applyChange, applyMove, buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
 import { sameColor } from '../../model/color';
 import { ListDeletionContext } from './listDeletion';
@@ -17,6 +18,8 @@ export interface HomeServices {
   meta: LocalMeta;
   /** The boards, cached, and boards created here (the account's and the demo's). */
   boards: BoardListController;
+  /** Every sync goes through it (data/sync/scheduler.ts): pull-to-refresh is a full pass. */
+  sync: Pick<SyncScheduler, 'run'>;
 }
 
 export type Editor =
@@ -44,10 +47,11 @@ const failureText = (e: unknown) => e instanceof StaleOrder || e instanceof Boar
 
 /**
  * Home's data and writes. `boardController`: the account's board controllers (stable): tag edits
- * everywhere queue their label ops there, also those planned again after a board listing.
+ * everywhere queue their label ops there. Reads go through the sync scheduler (`services.sync`),
+ * which also plans again the tag edits made without a board listing.
  */
 export function useHome(services: HomeServices, active: boolean, boardController: BoardControllerFor) {
-  const { store, deck, meta, boards } = services;
+  const { store, deck, meta, boards, sync } = services;
   const { collections } = store;
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [groups, setGroups] = useState<Group[]>([]);
@@ -83,17 +87,14 @@ export function useHome(services: HomeServices, active: boolean, boardController
     return () => { current = false; };
   }, [meta, groupsRevision]);
 
-  // `fresh`: read after the writes just made, never joining a store refresh already reading.
-  const reload = useCallback(async (full: boolean, fresh: boolean) => {
+  // A sync pass (the lists, the boards with the tag edits planned over their listing, the due
+  // items). `join`: a pass already running will do (returning to Home); otherwise the pass starts
+  // after this call, so it reads after the writes just made.
+  const reload = useCallback(async (full: boolean, join: boolean) => {
     const results = await Promise.allSettled([
-      store.refresh({ full, fresh }).then(async () => {
+      sync.run({ full, join }).then(async () => {
         const resolved = await resolveIcons(meta, store.getSnapshot().lists);
         setIcons(new Map(resolved.map(l => [l.url, l.icon])));
-      }),
-      // The board list shows on its own (Root follows it); a full refresh also caches changed boards.
-      boards.refresh({ full }).then((listing) => {
-        // A live listing: tag edits made without one are planned again (their failures show on the boards).
-        void store.tagEdits.replay(listing, boardController).catch(() => {});
       }),
       Promise.all([meta.getGroups(), meta.getSmartLists()]).then(([localGroups, definitions]) => {
         setGroups(localGroups);
@@ -101,17 +102,17 @@ export function useHome(services: HomeServices, active: boolean, boardController
         setReady(true);
       }),
     ]);
-    if (results[0].status === 'rejected' || results[2].status === 'rejected') setReady(false);
+    if (results.some(r => r.status === 'rejected')) setReady(false);
     const failure = results.find(r => r.status === 'rejected');
     setNow(new Date());
-    // Offline is the status line's (a state, not an error).
+    // Offline is the status line's (a state, not an error). The board listing's failure shows here.
+    const boardsError = boards.getSnapshot().error;
     if (failure && errorCategory(failure.reason) !== 'offline') setError(errorText(failure.reason));
-  }, [store, boards, meta, boardController]);
+    else if (boardsError) setError(boardsError);
+  }, [store, boards, meta, sync]);
 
-  // `full`: the reload afterwards reads every list. Only a plain refresh may join a full refresh
-  // already queued; a write's reload must start after its own writes. A full write (a tag edit)
-  // also asks the store for a fresh run, so it does not join a list screen's pull that read before
-  // the writes landed.
+  // `full`: the pass afterwards reads every list. Only returning to Home joins a pass already
+  // running; a write's pass (and a pull's) starts after it, so it reads what the writes did.
   const run = useCallback((write?: () => Promise<void>, full = false, onFailure?: (e: unknown) => void) => queue.run(async () => {
     if (write && store.getSnapshot().moving) return false;
     setBusy(true);
@@ -119,19 +120,17 @@ export function useHome(services: HomeServices, active: boolean, boardController
     let success = false;
     try {
       if (write) await store.homeWrite(write);
-      else {
-        // An explicit refresh (pull, Retry) also resends writes the server refused, like the
-        // list screen; returning to Home only flushes and leaves refusals for the user to decide.
-        await store.flush({ retry: full });
-        await removal.cleanup(meta);
-      }
+      else await removal.cleanup(meta);
       success = true;
     } catch (e) {
       onFailure?.(e);
       setError(failureText(e));
     } finally {
       // A server write may have succeeded even if its readback failed.
-      await reload(full, full && !!write);
+      await reload(full, !write && !full);
+      // An explicit refresh (pull, Retry) also resends writes the server refused, like the list
+      // screen, after the pass read the lists; returning to Home leaves refusals for the user.
+      if (!write && full) await store.flush({ retry: true });
       setPendingUrl(removal.pendingUrl);
       setBusy(false);
       setLoaded(true);

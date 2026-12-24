@@ -1,3 +1,4 @@
+import { mockSync } from './helpers/sync';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { BoardListController, PendingTagEdits, type DeckApi } from '../../../data/deck';
@@ -65,7 +66,7 @@ function setup() {
   };
   const deck = { listBoards: async () => [] };
   const boards = new BoardListController({ api: deck as unknown as DeckApi });
-  const services = { store, deck, meta: new LocalMeta(new MemoryKeyValueStore()), boards } as unknown as HomeServices;
+  const services = { store, deck, meta: new LocalMeta(new MemoryKeyValueStore()), boards, sync: mockSync(store, boards) } as unknown as HomeServices;
   return { services, writes, gates };
 }
 

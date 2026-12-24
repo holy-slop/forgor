@@ -12,6 +12,7 @@ jest.mock('../../../platform/accountStorage', () => ({
 jest.mock('../../../platform/localMeta', () => ({ createAccountStorage: jest.fn() }));
 jest.mock('../../../platform/syncStore', () => ({ openAccountRecords: jest.fn() }));
 jest.mock('../../../platform/connectivity', () => ({ networkConnectivity: jest.fn() }));
+jest.mock('../../../platform/appState', () => ({ onForeground: jest.fn() }));
 jest.mock('../LoginScreen', () => ({ browserLogin: jest.fn() }));
 jest.mock('../../home/HomeScreen', () => ({ HomeScreen: 'Home' }));
 jest.mock('../../smart/SmartScreen', () => ({}));
@@ -33,6 +34,8 @@ jest.mock('../../../data/accountRuntime', () => ({
     }
     resume = jest.fn(() => false);
     hydrate = jest.fn(async () => {});
+    start = jest.fn();
+    sync = { run: jest.fn(async () => {}) };
     discard = jest.fn(async () => this.dispose());
     clearRecords = jest.fn(async () => {});
     pendingCount = () => 2;

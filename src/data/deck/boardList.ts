@@ -1,4 +1,4 @@
-import { errorCategory } from '../errorText';
+import { errorCategory, errorText } from '../errorText';
 import { runInSession } from '../session';
 import { conflictId, ownerKey, type Conflict, type ConflictCenter, type ConflictOwner, type Resolution } from '../sync/conflicts';
 import type { SyncStore } from '../sync/store';
@@ -52,6 +52,8 @@ export interface BoardListSnapshot {
   pending: number;
   /** The device store's trouble while it lasts. */
   storage?: string;
+  /** Why the last listing failed (display text; never for being offline). A listing clears it. */
+  error?: string;
 }
 
 /** Where the board list's boards meet their controllers: the account's runtime (or the demo's screen). */
@@ -87,6 +89,8 @@ export interface BoardListOptions {
   onFailure?: (message: string) => void;
   /** The records' retry timers (tests). */
   timers?: Timers;
+  /** A board was queued here (the sync scheduler's `noteEdit`). */
+  onEdit?: () => void;
 }
 
 type CreateOp = Extract<DeckOp, { kind: 'createBoard' }>;
@@ -281,6 +285,7 @@ export class BoardListController {
       pending: this.creates.length + this.stuck.size + (this.blocked ? 1 : 0),
       storage: this.blocked ? UNREADABLE : this.stuck.size ? STUCK
         : this.persistError ?? (this.failedDrops.size ? PERSIST_FAILED : undefined),
+      ...(this.snapshot.error ? { error: this.snapshot.error } : {}),
     };
     for (const l of [...this.listeners]) l();
   }
@@ -411,11 +416,23 @@ export class BoardListController {
 
   /** Lists the boards and stores the listing (rejects when they can't be read). */
   private async list(): Promise<BoardListing> {
-    const listing = await liveListing(() => runInSession(this.options.api.session, () => this.options.api.listBoards()));
+    let listing: BoardListing;
+    try {
+      listing = await liveListing(() => runInSession(this.options.api.session, () => this.options.api.listBoards()));
+    } catch (err) {
+      if (!this.disposed) {
+        const error = errorCategory(err) === 'offline' ? undefined : errorText(err);
+        if (error !== this.snapshot.error) {
+          this.snapshot = { ...this.snapshot, error };
+          this.publish();
+        }
+      }
+      throw err;
+    }
     if (this.disposed) return listing;
     this.listed = [...listing.boards];
     this.live = true;
-    this.snapshot = { ...this.snapshot, loaded: true };
+    this.snapshot = { ...this.snapshot, loaded: true, error: undefined };
     this.mark(BOARDS);
     this.publish();
     for (const board of listing.boards) this.host?.listed?.(board);
@@ -473,6 +490,7 @@ export class BoardListController {
     this.mark(CREATES);
     this.publish();
     this.kick();
+    this.options.onEdit?.();
     return tempId;
   }
 

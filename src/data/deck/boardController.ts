@@ -110,6 +110,8 @@ export interface DeckBoardControllerOptions {
   conflicts?: ConflictCenter;
   /** The records' retry timers (tests). */
   timers?: Timers;
+  /** A local change was queued (the sync scheduler's `noteEdit`). */
+  onEdit?: () => void;
 }
 
 export type CardEdit = Partial<Pick<DeckCard, 'title' | 'description' | 'duedate'>>;
@@ -492,12 +494,14 @@ export class DeckBoardController {
         if (merged.retried) this.stale = true;
         this.publish();
         this.kick();
+        this.options.onEdit?.();
         return merged.op.opId;
       }
     }
     const { opId } = this.queue.push(body, meta);
     this.publish();
     this.kick();
+    this.options.onEdit?.();
     return opId;
   }
 

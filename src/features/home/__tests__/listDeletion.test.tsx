@@ -1,3 +1,4 @@
+import { mockSync } from './helpers/sync';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { CollectionController } from '../../../data/collections';
@@ -48,7 +49,8 @@ function setup({ notify = true } = {}) {
     tagEdits: new PendingTagEdits(),
   };
   const deck = { listBoards: async () => [] } as unknown as DeckApi;
-  const services = { store, deck, meta, boards: new BoardListController({ api: deck }) } as unknown as HomeServices;
+  const boards = new BoardListController({ api: deck });
+  const services = { store, deck, meta, boards, sync: mockSync(store, boards) } as unknown as HomeServices;
   return { services, lists, meta, collections };
 }
 

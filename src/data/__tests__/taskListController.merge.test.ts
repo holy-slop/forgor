@@ -537,6 +537,24 @@ describe('TaskListController: three-way merge on a 412', () => {
       expect(serverTask(todos, 'm').title).toBe('buy soy milk');
     });
 
+    it('a dismissed banner stays hidden while the same failure repeats (E1: the scheduler flushes it again)', async () => {
+      const { todos, records } = setup(t('m', { title: 'buy milk' }));
+      const { center } = failingCenter();
+      const c = new TaskListController(todos, LIST_URL, { records, conflicts: center, now: () => NOW });
+      await c.refresh();
+      retitle(todos, 'm', 'buy soy milk');
+      c.dispatch({ type: 'rename', uid: 'm', title: 'buy oat milk' });
+      await c.flush();
+      expect(c.getSnapshot().error).toBe("Changes couldn't be saved on this device.");
+      c.dismissError();
+      expect(c.getSnapshot().error).toBeUndefined();
+      await c.flush(); // a scheduler pass: the same failure again
+      expect(c.getSnapshot().pending).toBe(1);
+      expect(c.getSnapshot().error).toBeUndefined();
+      await c.retry(); // asked for: the outcome shows
+      expect(c.getSnapshot().error).toBe("Changes couldn't be saved on this device.");
+    });
+
     it('releaseOrphanHolds unholds a restored task whose conflict is missing, and keeps the others', async () => {
       const { todos, records } = setup(t('m', { title: 'buy milk' }), t('n', { title: 'buy bread' }));
       const first = new ConflictCenter(records, () => NOW);

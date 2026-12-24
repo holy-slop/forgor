@@ -12,8 +12,10 @@ import { AccountRuntime } from './data/accountRuntime';
 import { BoardListController, DeckBoardController, DeckDueItemsSource, type DeckBoard } from './data/deck';
 import { createDemoStore, DEMO_LISTS, MemoryListCollections, createDemoDeckStore } from './data/demo';
 import { LocalMeta, MemoryKeyValueStore } from './data/local';
+import { localSync } from './data/sync/scheduler';
 import { revokeAppPassword } from './data/loginFlow';
 import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
+import { onForeground } from './platform/appState';
 import { networkConnectivity } from './platform/connectivity';
 import { createAccountStorage } from './platform/localMeta';
 import { openAccountRecords } from './platform/syncStore';
@@ -76,14 +78,15 @@ export function Root() {
     const key = JSON.stringify([account.server, account.loginName]);
     const storage = accounts.get(key) ?? { ...createAccountStorage(account), records: openAccountRecords(account) };
     accounts.set(key, storage);
-    // The runtime owns its connectivity (disposed with it).
-    const runtime = new AccountRuntime(account, { ...storage, connectivity: networkConnectivity() }, () => {
+    // The runtime owns its connectivity (disposed with it) and listens to the foreground.
+    const runtime = new AccountRuntime(account, { ...storage, connectivity: networkConnectivity(), onForeground }, () => {
       setSession(current => current?.kind === 'nextcloud' && current.runtime === runtime
         ? { ...current, expired: true } : current);
     });
     active.current = runtime;
-    // The account shows from its records before any request (offline too).
-    void runtime.hydrate();
+    // The account shows from its records before any request (offline too); then the scheduler's
+    // launch pass, and its triggers from then on.
+    runtime.start();
     setSession({ kind: 'nextcloud', runtime, generation: ++generation.current, account, expired: false });
   }, [accounts]);
 
@@ -173,7 +176,8 @@ function Demo({ onLeave }: { onLeave: () => void }) {
     const store = new AccountStore({ local, todos, lists, dueItems: new DeckDueItemsSource(deck) });
     const boards = new BoardListController({ api: deck, conflicts: store.conflicts });
     store.countPending(boards);
-    return { store, deck, meta: new LocalMeta(local), boards };
+    // Never offline and never started (no timers to stop): Home's passes read the sample data.
+    return { store, deck, meta: new LocalMeta(local), boards, sync: localSync(store, boards) };
   }, []);
   const leave = useCallback(() => confirmLeaveDemo(onLeave), [onLeave]);
   return <SignedIn services={services} signOutLabel="Leave demo" onSignOut={leave} />;
@@ -302,6 +306,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
   }, [services, controllers, deck, store, updateHome, reportFailure, boardList]);
 
   const sheetController = openCard ? controllers.get(boardList.controllerId(openCard.boardId)) : undefined;
+  const fullSync = useCallback(() => services.sync.run({ full: true }), [services]);
 
   const destination = (value: string) => {
     if (value.startsWith('tasks:')) {
@@ -313,7 +318,7 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
       const board = boards.find(b => b.id === id);
       if (!board) return null;
       const controller = boardController(board);
-      return <DeckBoardScreen controller={controller} meta={services.meta} onOpen={openCardSheet}
+      return <DeckBoardScreen controller={controller} meta={services.meta} onOpen={openCardSheet} sync={fullSync}
         active={path.at(-1) === value && !sheetController} />;
     }
     return <SmartScreen services={services} route={value} active={path.at(-1) === value}

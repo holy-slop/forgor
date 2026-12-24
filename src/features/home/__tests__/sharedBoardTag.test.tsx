@@ -1,3 +1,4 @@
+import { localSync } from '../../../data/sync/scheduler';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { createTodoIcs, type Task } from '../../../model';
@@ -27,7 +28,10 @@ async function setup(before?: (store: AccountStore) => Promise<void>) {
   const shared = server.addBoard({ title: 'Shared', color: '0082C9', canManage: false, labels: [{ title: 'work', color: 'FF0000' }] });
   const deck = new MemoryDeckStore(server);
   await before?.(store);
-  const services = { store, lists, deck, meta: new LocalMeta(local), boards: new BoardListController({ api: deck }) } as unknown as HomeServices;
+  const boards = new BoardListController({ api: deck });
+  // The scheduler's passes plan the tag edits made without a board listing again (as the runtime's do).
+  const sync = localSync(store, boards, { replay: (listing) => store.tagEdits.replay(listing, boardController) });
+  const services = { store, lists, deck, meta: new LocalMeta(local), boards, sync } as unknown as HomeServices;
   const root = createRoot();
   // Home's boards are the board list's (Root shows them).
   const box = {

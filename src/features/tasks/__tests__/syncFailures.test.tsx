@@ -62,6 +62,13 @@ async function setup(records?: MemorySyncStore) {
       getSnapshot: () => account,
       subscribe: () => () => {},
     },
+    // A sync pass, for this list: read, then send.
+    sync: {
+      run: jest.fn(async () => {
+        await controller.refresh().catch(() => {});
+        await controller.flush();
+      }),
+    },
   };
   const root = createRoot();
   await act(async () => {
@@ -72,7 +79,7 @@ async function setup(records?: MemorySyncStore) {
   const rerender = () => act(async () => {
     root.render(<TaskListScreen title="Test" controller={controller} services={services} />);
   });
-  return { todos, controller, root, get, account, rerender };
+  return { todos, controller, root, get, account, rerender, services };
 }
 
 test('a failing write is a dismissible banner, and a conflict notice is still presented', async () => {
@@ -116,19 +123,18 @@ test('a refused write gets its own banner with Revert', async () => {
   await act(async () => root.unmount());
 });
 
-test('Retry, More → Refresh and pull-to-refresh all read, then flush', async () => {
-  const { todos, controller, root, get } = await setup();
+test('Retry, More → Refresh and pull-to-refresh all run a full sync pass (read, then flush)', async () => {
+  const { todos, controller, root, get, services } = await setup();
   todos.failWhen = (call) => call === 'PUT m.ics' && new HttpError('Service Unavailable', 503);
   await act(async () => {
     controller.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
     await controller.flush();
   });
-  const sync = jest.spyOn(controller, 'sync');
   await act(async () => get('sync-error').onRetry());
   await act(async () => get('Bar').onRefresh());
   const pull = get('task-list').modifiers.find((m: any) => m.$type === 'refreshable');
   await act(async () => pull.eventListener({ id: 1 }).catch(() => {}));
-  expect(sync).toHaveBeenCalledTimes(3);
+  expect(services.sync.run.mock.calls).toEqual([[{ full: true }], [{ full: true }], [{ full: true }]]);
 
   todos.failWhen = undefined;
   todos.calls.length = 0;

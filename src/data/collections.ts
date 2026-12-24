@@ -117,6 +117,8 @@ export interface CollectionOptions {
   tasks?: Partial<CollectionTasksHost>;
   /** Every failed request (the account store classifies them). */
   onError?: (err: unknown) => void;
+  /** A local change to send: created, changed or deleted here (the sync scheduler's `noteEdit`). */
+  onEdit?: () => void;
   /** Never receives names, URLs or raw error messages. */
   log?: (message: string) => void;
   timers?: Timers;
@@ -358,6 +360,7 @@ export class CollectionController {
     this.records.set(url, { url, op: 'create', slug, local });
     this.changed(url);
     this.publish();
+    this.options.onEdit?.();
     return url;
   }
 
@@ -380,6 +383,7 @@ export class CollectionController {
     this.changed(url);
     this.syncConflicts(url);
     this.publish();
+    this.options.onEdit?.();
   }
 
   /** Deletes the list (sent by `flush` after the cloud check; a list never sent is just dropped). */
@@ -398,6 +402,7 @@ export class CollectionController {
     this.changed(url);
     this.syncConflicts(url);
     this.publish();
+    this.options.onEdit?.();
   }
 
   /** Keeps a list whose delete is queued (it shows again; nothing is sent). */

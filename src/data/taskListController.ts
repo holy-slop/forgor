@@ -195,6 +195,8 @@ export interface ControllerOptions {
    * being created again) nothing is read or sent: the list is new, so it is known to be empty.
    */
   exists?: () => boolean;
+  /** A local edit changed tasks (the sync scheduler's `noteEdit`). */
+  onEdit?: () => void;
 }
 
 const READ_ONLY_NOTICE = 'This list is read-only.';
@@ -1408,6 +1410,7 @@ export class TaskListController {
     const reapplied = 'title' in action && this.snapshot.refusedEdit?.uid === action.uid;
     this.set({ ui: next, ...(reapplied ? { refusedEdit: undefined } : {}) });
     if (this.dirty.size > 0) void this.flush();
+    if (changed.length) this.options.onEdit?.();
     return true;
   }
 
@@ -1485,7 +1488,13 @@ export class TaskListController {
           this.dirty.add(uid);
           if (retrying) this.retryable.add(uid);
           if (err instanceof ConflictNotStoredError) {
-            this.writeError = { uid, message: PERSIST_FAILED };
+            // Like any write failure: a dismissed one stays hidden while it repeats (sync passes).
+            const hidden = this.dismissed.has(uid) && this.failures.get(uid) === PERSIST_FAILED;
+            this.failures.set(uid, PERSIST_FAILED);
+            if (!hidden) {
+              this.dismissed.delete(uid);
+              this.writeError = { uid, message: PERSIST_FAILED };
+            }
             this.set(this.errorState());
           }
           return;

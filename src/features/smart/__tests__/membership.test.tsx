@@ -1,3 +1,4 @@
+import { localSync } from '../../../data/sync/scheduler';
 /**
  * FX6: smart results come from the browseable inventory only, smart Refresh flushes (and resends
  * refused writes) before reading, and the Smart notice alert acknowledges the event it showed.
@@ -89,7 +90,8 @@ async function setup() {
     await store.refresh();
   });
   const deck = createDemoDeckStore();
-  const services = { store, deck, meta, boards: new BoardListController({ api: deck }) };
+  const boards = new BoardListController({ api: deck });
+  const services = { store, deck, meta, boards, sync: localSync(store, boards) };
   const screen = (route: string) =>
     act(async () =>
       view.render(<SmartScreen services={services} route={route} active close={jest.fn()} card={async () => {}} />),

@@ -1134,3 +1134,74 @@ describe('AccountStore: offline cold start (C7)', () => {
     expect(store.getSnapshot().listErrors[A]).toBe('Could not reach the server.');
   });
 });
+
+describe('AccountStore: the sync scheduler (E1)', () => {
+  /** A stand-in for the scheduler's offline state. */
+  function feed(offline = false) {
+    const listeners = new Set<() => void>();
+    const failures: unknown[] = [];
+    const f = {
+      offline,
+      failures,
+      getSnapshot: () => ({ offline: f.offline }),
+      subscribe: (l: () => void) => {
+        listeners.add(l);
+        return () => listeners.delete(l);
+      },
+      noteFailure: (err: unknown) => failures.push(err),
+      set(value: boolean) {
+        f.offline = value;
+        for (const l of listeners) l();
+      },
+    };
+    return f;
+  }
+
+  it("follows the scheduler's offline state (the one source) and reports its offline failures to it", async () => {
+    const { store, failLists } = setup();
+    const sync = feed(true);
+    const undo = store.followSync(sync);
+    expect(store.getSnapshot().offline).toBe(true);
+    await store.refresh(); // a clean listing no longer clears it: the scheduler's pass does
+    expect(store.getSnapshot().offline).toBe(true);
+    sync.set(false);
+    expect(store.getSnapshot().offline).toBe(false);
+    failLists(OFFLINE());
+    await store.refresh();
+    expect(sync.failures).toHaveLength(1);
+    expect(store.getSnapshot().offline).toBe(false); // until the scheduler says so
+    expect(store.getSnapshot().error).toBeUndefined();
+    sync.set(true);
+    expect(store.getSnapshot().offline).toBe(true);
+    undo();
+    sync.set(false);
+    expect(store.getSnapshot().offline).toBe(true);
+  });
+
+  it('a refresh without due items leaves them to the scheduler (step 6)', async () => {
+    const listDueItems = jest.fn(async () => []);
+    const { store } = setup({ dueItems: { listDueItems } });
+    await store.refresh({ due: false });
+    expect(listDueItems).not.toHaveBeenCalled();
+    await store.refresh();
+    expect(listDueItems).toHaveBeenCalledTimes(1);
+  });
+
+  it('notes local edits of tasks and of the lists themselves (`onEdit`), not views or loads', async () => {
+    const onEdit = jest.fn();
+    const { store } = setup({ options: { onEdit } });
+    await store.refresh();
+    expect(onEdit).not.toHaveBeenCalled();
+    store.dispatch(A, { type: 'toggleCollapsed', uid: 'trip' });
+    expect(onEdit).not.toHaveBeenCalled();
+    store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Oat milk' });
+    expect(onEdit).toHaveBeenCalledTimes(1);
+    store.collections.update(A, { displayName: 'House' });
+    expect(onEdit).toHaveBeenCalledTimes(2);
+    store.collections.create({ displayName: 'New', color: '#FF0000' });
+    expect(onEdit).toHaveBeenCalledTimes(3);
+    store.collections.remove(B);
+    expect(onEdit).toHaveBeenCalledTimes(4);
+    await store.flush();
+  });
+});

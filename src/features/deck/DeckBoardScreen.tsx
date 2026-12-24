@@ -31,6 +31,8 @@ interface BoardProps {
   controller: DeckBoardController;
   meta: LocalMeta;
   onOpen: (board: number, card: number) => void;
+  /** Pull-to-refresh's full sync pass (the account's scheduler), before the board is read again. */
+  sync?: () => Promise<void>;
 }
 
 /** Lifts the page dots level with the centre of the + bubble, clear of it to the left. */
@@ -73,7 +75,7 @@ function BoardMenu({ settings, refresh }: { settings: () => void; refresh: () =>
   );
 }
 
-export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps) {
+export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: BoardProps) {
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const { board, stacks, error, loadedOnce, loading } = snapshot;
   const accent = displayColor(board.color);
@@ -107,6 +109,11 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
   const stackKey = (stack: DeckStack) => entry.sectionKey(stack.id);
 
   const refresh = useCallback(() => refreshBoard(controller, notify), [controller, notify]);
+  // Pull-to-refresh: the account's full pass (it never rejects), then this board's own read.
+  const pull = useCallback(async () => {
+    await sync?.();
+    await refresh();
+  }, [sync, refresh]);
 
   // `meta` only feeds the prefs load (useBoardPrefs); a refresh does not depend on it.
   useEffect(() => {
@@ -163,7 +170,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active }: BoardProps
       color={accent} action={{ label: 'Add Column', testID: 'add-column', onPress: () => openSettings('Add Column') }} />
   );
   // Dragging the list lowers the keyboard, as on a task list.
-  const listModifiers = [listStyle('plain'), scrollDismissesKeyboard('interactively'), refreshable(refresh)];
+  const listModifiers = [listStyle('plain'), scrollDismissesKeyboard('interactively'), refreshable(pull)];
   const ready = prefs && loadedOnce;
   const showBubble = !!(ready && target && !editing && search === undefined);
   const inset = showBubble || search !== undefined ? <AddBubbleInset /> : null;
