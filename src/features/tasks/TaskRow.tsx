@@ -176,7 +176,7 @@ export const TaskRow = memo(function TaskRow({
       {!moving && !onSelect && (isEditing || actions.readOnly) && onInfo ? (
         <InfoButton uid={uid} title={task.title} color={actions.accent} onPress={() => onInfo(uid)} />
       ) : null}
-      {held ? <HeldMark id={uid} /> : null}
+      {held ? <HeldMark kind="task" id={uid} /> : null}
       {onSelect ? null : (
         <DisclosureChevron
           uid={uid}

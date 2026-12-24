@@ -125,7 +125,7 @@ function CardRow({ card, action, held }: { card: DueItem; action: CardAction; he
           </HStack>
         </VStack>
       </Button>
-      {held ? <HeldMark id={'card-' + card.cardId} /> : null}
+      {held ? <HeldMark kind="card" id={card.cardId} /> : null}
     </HStack>
   );
 }

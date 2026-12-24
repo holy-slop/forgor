@@ -27,7 +27,7 @@ test('only the held card has the mark', async () => {
   await act(async () => root.render(<Cards stack={stack} actions={actions} entry={entry} />));
   const ids = root.container.queryAll((i) => typeof i.props.testID === 'string' && i.props.testID.startsWith('held-'))
     .map((i) => i.props.testID);
-  expect(ids).toEqual(['held-12']);
+  expect(ids).toEqual(['held-card-12']);
   await act(async () => root.unmount());
 });
 
@@ -40,6 +40,6 @@ test('a tag view’s card waiting on a conflict has the mark (the board snapshot
     controllers={[{ boardId: 3 } as unknown as DeckBoardController]} />));
   const ids = root.container.queryAll((i) => typeof i.props.testID === 'string' && i.props.testID.startsWith('held-'))
     .map((i) => i.props.testID);
-  expect(ids).toEqual(['held-11']);
+  expect(ids).toEqual(['held-card-11']);
   await act(async () => root.unmount());
 });

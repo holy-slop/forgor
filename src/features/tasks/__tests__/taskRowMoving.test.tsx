@@ -65,8 +65,8 @@ test('an ordinary row is not dimmed', async () => {
 test('a row waiting on a conflict shows the warning mark; others do not (F1)', async () => {
   const root = createRoot();
   await act(async () => root.render(<TaskRow row={row} held isEditing={false} canIndent={false} actions={actions} />));
-  expect(byId(root, 'held-trip')?.props.systemName).toBe('exclamationmark.triangle');
+  expect(byId(root, 'held-task-trip')?.props.systemName).toBe('exclamationmark.triangle');
   await act(async () => root.render(<TaskRow row={row} isEditing={false} canIndent={false} actions={actions} />));
-  expect(byId(root, 'held-trip')).toBeUndefined();
+  expect(byId(root, 'held-task-trip')).toBeUndefined();
   await act(async () => root.unmount());
 });

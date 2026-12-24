@@ -83,7 +83,7 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
           <CardLines card={card} />
         </VStack>
       </Button>
-      {actions.held?.includes(id) ? <HeldMark id={id} /> : null}
+      {actions.held?.includes(id) ? <HeldMark kind="card" id={id} /> : null}
     </HStack>
   );
   if (columns) return row;

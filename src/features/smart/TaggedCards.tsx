@@ -120,7 +120,7 @@ function TaggedCardRow({ card, accent, stacks, held, onLead, onOpen }: {
           ) : null}
         </VStack>
       </Button>
-      {held ? <HeldMark id={card.id} /> : null}
+      {held ? <HeldMark kind="card" id={card.id} /> : null}
     </HStack>
   );
 }
