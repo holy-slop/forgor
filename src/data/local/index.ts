@@ -178,4 +178,11 @@ export class LocalMeta {
   }
 
   forgetBoard(id: number) { return this.store.remove(`board:${id}`); }
+
+  /** A board created here got its server id: its preferences follow it (unless it has its own). */
+  async moveBoardPrefs(from: number, to: number) {
+    const prefs = await this.getBoardPrefs(from);
+    if (prefs && !(await this.getBoardPrefs(to))) await this.setBoardPrefs(to, prefs);
+    await this.forgetBoard(from);
+  }
 }

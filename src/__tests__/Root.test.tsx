@@ -222,6 +222,30 @@ test('while a demo board moves to its id, a view asking for its controller gets 
   expect(controller.boardId).toBeGreaterThan(0);
 });
 
+test('a demo board\'s view preferences follow it to its id (D5)', async () => {
+  const home = await demo();
+  const { deck, boards, meta } = home.services as HomeServices & { deck: MemoryDeckStore; boards: BoardListController };
+  const post = deck.createBoard.bind(deck);
+  let answer!: () => void;
+  jest.spyOn(deck, 'createBoard').mockImplementationOnce(async (input: { title: string; color: string }) => {
+    await new Promise<void>((resolve) => { answer = resolve; });
+    return post(input);
+  });
+  let temp = 0;
+  await act(async () => {
+    temp = boards.create({ title: 'Trip', color: '#34C759' });
+    await meta.setBoardPrefs(temp, { view: 'columns' });
+  });
+  await act(async () => {
+    answer();
+    await boards.flush();
+  });
+  const id = boards.current(temp);
+  expect(id).toBeGreaterThan(0);
+  expect(await meta.getBoardPrefs(id)).toEqual({ view: 'columns' });
+  expect(await meta.getBoardPrefs(temp)).toBeNull();
+});
+
 // Spec 26: Delete List inside the list goes through Home's removal; Root leaves the list after it.
 test('a list deleted from its own settings pops back to Home; a failed delete stays', async () => {
   const lists = cloudLists();

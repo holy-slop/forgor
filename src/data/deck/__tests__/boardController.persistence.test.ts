@@ -2,7 +2,7 @@ import { OfflineError } from '../../errors';
 import { MemorySyncStore } from '../../sync/store';
 import type { Timers } from '../../sync/writeBehind';
 import { DeckBoardController, type DeckBoardControllerOptions } from '../boardController';
-import { boardKey, idsKey, opKey, opPrefix, type StoredOp } from '../boardRecords';
+import { boardKey, idsKey, movedBoardRecords, opKey, opPrefix, type StoredOp } from '../boardRecords';
 import { MemoryDeckServer } from '../memoryServer';
 import { MemoryDeckStore } from '../memoryStore';
 import * as transforms from '../transforms';
@@ -519,5 +519,24 @@ describe('storage trouble', () => {
     second.updateCard(w.a, { title: 'x' });
     await second.flush();
     expect(w.writes()).toEqual([]);
+  });
+});
+
+// D5: a board created here moves to its server id only with every record of it readable (an
+// unreadable one would be left behind under the temporary id and cleared as garbage later).
+describe('moving a created board\'s records', () => {
+  it('refuses while one of them can\'t be read; a cache that can\'t be read goes', async () => {
+    const records = new TestStore();
+    const op = { op: { kind: 'createStack', tempId: -7, title: 'a', order: 0, opId: 'x', attempts: 0 }, what: 'add' };
+    await records.batch([{ key: opKey(-5, 2), value: op }]);
+    records.raw.set(boardKey(-5), '{nope');
+    const batch = await movedBoardRecords(records, -5, 9);
+    expect(batch.puts.map((p) => p.key)).toEqual([opKey(9, 2)]);
+    expect(batch.deletes.sort()).toEqual([boardKey(-5), opKey(-5, 2)].sort());
+    records.raw.set(opKey(-5, 1), '{nope');
+    await expect(movedBoardRecords(records, -5, 9)).rejects.toThrow();
+    records.raw.delete(opKey(-5, 1));
+    records.raw.set(idsKey(-5), '{nope');
+    await expect(movedBoardRecords(records, -5, 9)).rejects.toThrow();
   });
 });

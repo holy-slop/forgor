@@ -1,7 +1,7 @@
 import { AccountRuntime } from '../../accountRuntime';
 import { HttpError } from '../../errors';
 import { LocalMeta, MemoryKeyValueStore } from '../../local';
-import { conflictId } from '../../sync/conflicts';
+import { conflictId, ConflictCenter } from '../../sync/conflicts';
 import { MemorySyncStore } from '../../sync/store';
 import { DeckBoardController } from '../boardController';
 import { BoardListController } from '../boardList';
@@ -551,6 +551,11 @@ describe('a board created here and dropped again', () => {
     expect(await records.scan(opPrefix(temp))).toHaveLength(1);
     expect(conflictsOf(runtime)).toHaveLength(1);
     expect((await records.get<{ ops: unknown[] }>('boardcreates'))?.ops).toHaveLength(1);
+    // Its open screen keeps a live controller.
+    expect(runtime.boardController(temp)).toBe(board);
+    board.createStack('More');
+    expect(board.getSnapshot().pending).toBe(2);
+    await board.persisted();
 
     spy.mockImplementation(async (puts, deletes) => {
       seen.push({ puts: [...puts], deletes: [...(deletes ?? [])] });
@@ -660,4 +665,109 @@ test('a controller asked for while its board moves to its id is the moving one (
   await flushed;
   expect(during).toBe(board);
   expect(controllers.get(boards.current(temp))).toBe(board);
+});
+
+describe('fix round 2', () => {
+  test('a cancel whose batch fails stops the worker and says so; the next flush tries once more', async () => {
+    const { runtime, net, records } = world();
+    await runtime.hydrate();
+    net.offline = true;
+    const temp = runtime.boards.create({ title: 'Trip', color: '34C759' });
+    const board = runtime.boardController(temp);
+    board.createStack('To do');
+    await settle();
+    await board.persisted();
+    const batch = records.batch.bind(records);
+    let failing = true;
+    let failed = 0;
+    jest.spyOn(records, 'batch').mockImplementation(async (puts, deletes) => {
+      if (failing && (deletes ?? []).some((k) => k.startsWith(opPrefix(temp)))) {
+        failed++;
+        throw new Error('disk full');
+      }
+      return batch(puts, deletes);
+    });
+    board.deleteBoard();
+    await settle(100);
+    expect(failed).toBeGreaterThan(0);
+    expect(failed).toBeLessThan(3);
+    expect(runtime.boards.getSnapshot().storage).toBe("Changes couldn't be saved on this device.");
+    expect(runtime.store.getSnapshot().storageError).toBe("Changes couldn't be saved on this device.");
+    const before = failed;
+    await runtime.boards.flush();
+    await settle(100);
+    expect(failed - before).toBe(1);
+    failing = false;
+    await runtime.boards.flush();
+    await settle();
+    expect(runtime.boards.getSnapshot()).toMatchObject({ pending: 0, boards: [] });
+    expect(runtime.boards.getSnapshot().storage).toBeUndefined();
+    expect(await records.scan(opPrefix(temp))).toEqual([]);
+  });
+
+  test('a temporary board whose records can\'t be read doesn\'t move: they survive a restart', async () => {
+    const records = new MemorySyncStore();
+    const temp = -5000;
+    await records.batch([
+      { key: 'boardcreates', value: { ops: [{ kind: 'createBoard', tempId: temp, title: 'Trip', color: '34C759', opId: 'c', attempts: 0 }], moves: [] } },
+      { key: opKey(temp, 2), value: { op: { kind: 'createStack', tempId: -7, title: 'a', order: 0, opId: 'x', attempts: 0 }, what: 'add the column "a"' } },
+    ]);
+    const raw = (records as unknown as { rows: Map<string, string> }).rows;
+    raw.set(opKey(temp, 1), '{nope');
+    const first = world(records);
+    await first.runtime.hydrate();
+    await first.runtime.boards.flush();
+    await settle();
+    expect(first.runtime.boards.getSnapshot().boards).toEqual([expect.objectContaining({ id: temp })]);
+    expect((await records.get<{ moves: unknown[] }>('boardcreates'))?.moves).toHaveLength(1);
+    await first.runtime.boards.persisted();
+    first.runtime.dispose();
+
+    const again = world(records, first.server);
+    await again.runtime.hydrate();
+    await again.runtime.boards.flush();
+    await settle();
+    expect(raw.get(opKey(temp, 1))).toBe('{nope');
+    expect(await records.get(opKey(temp, 2))).toBeDefined();
+  });
+
+  test('a Discard and a move at the same time: every row stored leaves the discarded create out', async () => {
+    const server = new MemoryDeckServer({ user: { uid: 'user', displayName: 'User' }, now: () => NOW });
+    const api = new MemoryDeckStore(server);
+    const records = new MemorySyncStore();
+    const center = new ConflictCenter(records);
+    const boards = new BoardListController({ api, records, conflicts: center });
+    const rows: unknown[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    boards.attach({
+      created: async (_temp, _id, _board, done) => {
+        await held;
+        rows.push(done.puts[0]?.value);
+        await records.batch(done.puts, done.deletes);
+      },
+      discarded: async (_temp, done) => {
+        rows.push(done.puts[0]?.value);
+        await records.batch(done.puts, done.deletes);
+      },
+    });
+    await boards.hydrate();
+    const post = api.createBoard.bind(api);
+    jest.spyOn(api, 'createBoard')
+      .mockImplementationOnce(() => Promise.reject(new HttpError('refused', 403)))
+      .mockImplementation(post);
+    const refused = boards.create({ title: 'B', color: '0082C9' });
+    boards.create({ title: 'A', color: '34C759' });
+    const flushed = boards.flush();
+    await settle();
+    const [conflict] = center.getSnapshot().conflicts;
+    expect(conflict).toBeDefined();
+    const discarding = center.resolve(conflict.id, { kind: 'option', option: 'discard' });
+    await settle();
+    release();
+    await Promise.all([flushed, discarding]);
+    expect(rows.length).toBeGreaterThanOrEqual(2);
+    expect(rows.at(-1)).toEqual({ ops: [], moves: [] });
+    expect(boards.getSnapshot().boards.map((b) => b.id)).not.toContain(refused);
+  });
 });

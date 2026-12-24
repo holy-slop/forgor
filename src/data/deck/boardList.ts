@@ -157,6 +157,10 @@ export class BoardListController {
   private readonly dropping = new Set<number>();
   /** The create whose POST is out (it can't be cancelled meanwhile). */
   private sending: number | undefined;
+  /** Creates whose drop couldn't be stored: tried again by the worker only (the status line says why). */
+  private readonly failedDrops = new Set<number>();
+  /** Moves and discards run one at a time: each builds its `boardcreates` row after the last one. */
+  private section: Promise<unknown> = Promise.resolve();
   private snapshot: BoardListSnapshot = { boards: [], loaded: false, pending: 0 };
   private readonly listeners = new Set<() => void>();
   private readonly writes: WriteBehind | undefined;
@@ -266,7 +270,7 @@ export class BoardListController {
       boards,
       loaded: this.snapshot.loaded,
       pending: this.creates.length + (this.blocked ? 1 : 0),
-      storage: this.blocked ? UNREADABLE : this.persistError,
+      storage: this.blocked ? UNREADABLE : this.persistError ?? (this.failedDrops.size ? PERSIST_FAILED : undefined),
     };
     for (const l of [...this.listeners]) l();
   }
@@ -277,6 +281,13 @@ export class BoardListController {
     if (!this.writes) return;
     if (!this.hydrated || this.holding) this.early.add(token);
     else this.writes.mark(token);
+  }
+
+  /** Runs `task` after the moves and discards before it. */
+  private exclusive<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.section.then(task, task);
+    this.section = run.catch(() => undefined);
+    return run;
   }
 
   /** A move or discard ended: what was marked meanwhile is written now. */
@@ -498,7 +509,8 @@ export class BoardListController {
       const op = this.next(); // again: it may have been dropped meanwhile
       if (!op) continue;
       if (await this.removedHere(op.tempId)) {
-        await this.drop(op.tempId);
+        // A drop that couldn't be stored waits for the store's recovery or the next flush.
+        if (!(await this.drop(op.tempId))) return this.stop();
         continue;
       }
       if (!op.sent) {
@@ -568,8 +580,7 @@ export class BoardListController {
     const center = this.options.conflicts;
     if (!center) {
       this.options.onFailure?.(message);
-      await this.drop(op.tempId);
-      return true;
+      return this.drop(op.tempId);
     }
     const id = conflictId(OWNER, `board:${op.tempId}`, 'readOnly');
     try {
@@ -597,7 +608,11 @@ export class BoardListController {
    * The create ran: the board's records and controller move to its id, then its routes lead there.
    * The move is forgotten in the same batch (the host stores `done` with the board's records).
    */
-  private async move(move: Move): Promise<boolean> {
+  private move(move: Move): Promise<boolean> {
+    return this.exclusive(() => this.moveNow(move));
+  }
+
+  private async moveNow(move: Move): Promise<boolean> {
     const board = this.listed.find((b) => b.id === move.id) ?? newBoard(move.id, move.title, move.color);
     this.holding++;
     try {
@@ -666,35 +681,50 @@ export class BoardListController {
    */
   private async discard(temp: number): Promise<void> {
     this.dropping.add(temp);
-    this.holding++;
     try {
-      await this.stored();
-      const done = this.createsRow(this.creates.filter((o) => o.tempId !== temp), this.moves);
-      if (this.host) await this.host.discarded(temp, done);
-      else if (done.puts.length) await this.options.records?.batch(done.puts, done.deletes);
-      this.creates = this.creates.filter((o) => o.tempId !== temp);
-      this.mark(CREATES);
+      await this.exclusive(async () => {
+        this.holding++;
+        try {
+          await this.stored();
+          const done = this.createsRow(this.creates.filter((o) => o.tempId !== temp), this.moves);
+          if (this.host) await this.host.discarded(temp, done);
+          else if (done.puts.length) await this.options.records?.batch(done.puts, done.deletes);
+          this.creates = this.creates.filter((o) => o.tempId !== temp);
+          this.mark(CREATES);
+        } finally {
+          this.release();
+        }
+      });
     } finally {
       this.dropping.delete(temp);
-      this.release();
       this.publish();
     }
   }
 
-  /** Discards the create outside a resolution: its conflict (if refused) goes too. Never rejects. */
-  private async drop(temp: number): Promise<void> {
+  /**
+   * Discards the create outside a resolution: its conflict (if refused) goes too. False when that
+   * couldn't be stored: the create stays, and the status line says why until a drop succeeds.
+   */
+  private async drop(temp: number): Promise<boolean> {
     const op = this.creates.find((o) => o.tempId === temp);
     try {
       await this.discard(temp);
-      if (op?.hold) await this.options.conflicts?.drop(op.hold.conflict);
     } catch (err) {
       this.log(`discarding a board failed: ${errorCategory(err)}`);
+      this.failedDrops.add(temp);
+      this.publish();
+      return false;
     }
+    if (this.failedDrops.delete(temp)) this.publish();
+    if (op?.hold) await this.options.conflicts?.drop(op.hold.conflict).catch((err) => this.log(`dropping a conflict failed: ${errorCategory(err)}`));
+    return true;
   }
 
   /** The board, not created yet, was deleted or archived here: its create and its queue go (not sent). */
   cancel(temp: number): void {
-    if (this.sending === temp || this.dropping.has(temp) || !this.creates.some((o) => o.tempId === temp)) return;
+    // One that failed is tried again by the worker (`removedHere`), not on every change of the board.
+    if (this.sending === temp || this.dropping.has(temp) || this.failedDrops.has(temp) ||
+      !this.creates.some((o) => o.tempId === temp)) return;
     this.log('dropped a board deleted before its create ran');
     void this.drop(temp);
   }

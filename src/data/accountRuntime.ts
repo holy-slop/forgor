@@ -263,13 +263,8 @@ export class AccountRuntime {
 
   /** The board's view preferences follow it to its server id (never rejects). */
   private async movePrefs(temp: number, id: number): Promise<void> {
-    try {
-      const prefs = await this.meta.getBoardPrefs(temp);
-      if (prefs && !(await this.meta.getBoardPrefs(id))) await this.meta.setBoardPrefs(id, prefs);
-      await this.meta.forgetBoard(temp);
-    } catch (err) {
-      this.storage.log?.(`boards: moving a board's preferences failed: ${errorCategory(err)}`);
-    }
+    await this.meta.moveBoardPrefs(temp, id).catch((err) =>
+      this.storage.log?.(`boards: moving a board's preferences failed: ${errorCategory(err)}`));
   }
 
   /**
@@ -278,12 +273,16 @@ export class AccountRuntime {
    */
   private async boardDiscarded(temp: number, done: RecordBatch): Promise<void> {
     const controller = this.controllers.get(temp);
-    this.controllers.delete(temp);
+    // Its changes so far are stored (those marked before it hydrated too), so the batch has them all.
     if (controller) {
+      await controller.hydrate();
       await controller.persisted();
-      controller.dispose();
     }
     await this.dropBoard(temp, done);
+    // Only once that is stored: a failed Discard leaves its screen a live controller. (A change
+    // stored meanwhile is left under the temporary id: the next start clears it as garbage.)
+    if (this.controllers.get(temp) === controller) this.controllers.delete(temp);
+    controller?.dispose();
     await this.meta.forgetBoard(temp).catch(() => undefined);
     this.boardEvents.onBoardCommit?.(temp, undefined);
   }

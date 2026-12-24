@@ -269,8 +269,12 @@ function SignedIn({ services, signOutLabel, onSignOut }: {
       const controller = controllers.get(temp);
       if (controller && !controllers.has(id)) await boardList.moveController(controllers, controller, temp, id, done);
       else boardList.follow(temp, id);
+      await services.meta.moveBoardPrefs(temp, id).catch(() => undefined);
     },
-    discarded: async (temp) => updateHome(temp),
+    discarded: async (temp) => {
+      updateHome(temp);
+      await services.meta.forgetBoard(temp).catch(() => undefined);
+    },
     controller: (id) => controllers.get(id),
   }), [services, boardList, controllers, updateHome]);
 

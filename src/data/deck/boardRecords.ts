@@ -313,14 +313,16 @@ export class BoardRecords {
    * The board, made here under a temporary id, was created on the server as `to`: its stored
    * records move there in one batch (`write` stores it, together with the board's conflicts), and
    * from then on they are written there. Changes marked meanwhile wait, then are written there.
-   * Rejects when the batch couldn't be stored (nothing moved; it can be tried again).
+   * Rejects when a record can't be read or the batch couldn't be stored (nothing moved; it can be
+   * tried again, after a restart reads the records again).
    */
   async moveTo(to: number, write: (batch: RecordBatch) => Promise<void>): Promise<void> {
     this.moving = true;
     try {
       await this.writes.persisted();
-      // Unreadable records stay where they are; the conflicts and `write`'s own rows still move.
-      await write(this.off ? { puts: [], deletes: [] } : await movedBoardRecords(this.store, this.boardId, to));
+      // Records that can't be read would stay behind (and go as garbage): the move waits for them.
+      if (this.off || this.blocked) throw new Error("The board's records can't be read.");
+      await write(await movedBoardRecords(this.store, this.boardId, to));
       const from = opPrefix(this.boardId);
       for (const [opId, key] of this.keys) this.keys.set(opId, opPrefix(to) + key.slice(from.length));
       this.boardId = to;
@@ -440,30 +442,39 @@ export function movedOp(op: DeckOp, from: number, to: number): DeckOp {
   return moved;
 }
 
-/** Every stored record of the board (its queue, id map, cache and comments), as rows. */
-async function boardRows(store: SyncStore, boardId: number): Promise<{ key: string; value: unknown }[]> {
+/**
+ * Every stored record of the board (its queue, id map, cache and comments), as rows. Rejects when
+ * one can't be read (it would be left behind), except the cache: that one is only listed in `junk`.
+ */
+async function boardRows(store: SyncStore, boardId: number, junk: string[]): Promise<{ key: string; value: unknown }[]> {
   const rows: { key: string; value: unknown }[] = [];
   for (const prefix of [opPrefix(boardId), commentsPrefix(boardId)]) {
-    rows.push(...await store.scan<unknown>(prefix, { onCorrupt: () => undefined }));
+    rows.push(...await store.scan<unknown>(prefix)); // a corrupt row rejects
   }
-  for (const key of [idsKey(boardId), boardKey(boardId)]) {
-    const value = await store.get<unknown>(key).catch(() => undefined);
-    if (value !== undefined) rows.push({ key, value });
+  const ids = await store.get<unknown>(idsKey(boardId));
+  if (ids !== undefined) rows.push({ key: idsKey(boardId), value: ids });
+  try {
+    const cache = await store.get<unknown>(boardKey(boardId));
+    if (cache !== undefined) rows.push({ key: boardKey(boardId), value: cache });
+  } catch (err) {
+    if (!(err instanceof CorruptRecordError)) throw err;
+    junk.push(boardKey(boardId));
   }
   return rows;
 }
 
 /**
  * The batch that moves board `from`'s records to `to` (a board created here got its server id):
- * the same records under the new id, its ops and cache naming it. A record that can't be read
- * stays where it is.
+ * the same records under the new id, its ops and cache naming it. Rejects when a record can't be
+ * read: the move waits (a restart reads them again) rather than leave them behind. A cache that
+ * can't be read is only dropped.
  */
 export async function movedBoardRecords(store: SyncStore, from: number, to: number): Promise<RecordBatch> {
   const batch: RecordBatch = { puts: [], deletes: [] };
   const renamed: [string, string][] = [
     [opPrefix(from), opPrefix(to)], [commentsPrefix(from), commentsPrefix(to)], [idsKey(from), idsKey(to)], [boardKey(from), boardKey(to)],
   ];
-  for (const { key, value } of await boardRows(store, from)) {
+  for (const { key, value } of await boardRows(store, from, batch.deletes)) {
     const [old, now] = renamed.find(([prefix]) => key.startsWith(prefix))!;
     let moved = value;
     if (key.startsWith(opPrefix(from)) && isStoredOp(value)) moved = { ...value, op: movedOp(value.op, from, to) };
