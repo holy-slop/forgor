@@ -26,7 +26,6 @@ export function taskKey(listUrl: string, uid: string): string {
   return `${listUrl} ${uid}`;
 }
 
-
 export function taskItem(t: ListTask, extra: Partial<TaskItem> = {}): TaskItem {
   return { kind: 'task', key: taskKey(t.listUrl, t.task.uid), listUrl: t.listUrl, task: t.task, depth: 0, ...extra };
 }

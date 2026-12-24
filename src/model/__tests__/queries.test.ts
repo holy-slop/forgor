@@ -32,7 +32,6 @@ const deck = (cardId: number, due: string, done: string | null = null): DeckDue 
   done,
 });
 
-
 describe('Today', () => {
   const tasks = [
     at(L1, mk('a', { title: 'yesterday all-day', due: '2026-12-14' })),
@@ -242,7 +241,6 @@ describe('custom smart lists', () => {
   });
 });
 
-
 describe('home tile counts', () => {
   it('come from the same functions as the lists', () => {
     const tasks = [
@@ -261,4 +259,3 @@ describe('home tile counts', () => {
     expect(homeCounts(tasks, cards, CTX)).toEqual({ today: 2, scheduled: 4, all: 3, completed: 1 });
   });
 });
-

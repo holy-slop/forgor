@@ -85,7 +85,7 @@ export function ianaTimeZone(name: string): QueryTimeZone {
 
 const pad = (n: number, width = 2) => String(n).padStart(width, '0');
 
-export function dayOf(p: Pick<LocalParts, 'year' | 'month' | 'day'>): string {
+function dayOf(p: Pick<LocalParts, 'year' | 'month' | 'day'>): string {
   return `${pad(p.year, 4)}-${pad(p.month)}-${pad(p.day)}`;
 }
 
@@ -101,8 +101,8 @@ export function shiftDay(day: string, n: number): string {
   return dayOf({ year: t.getUTCFullYear(), month: t.getUTCMonth() + 1, day: t.getUTCDate() });
 }
 
-export const zoneOf = (ctx: QueryContext) => ctx.timeZone ?? deviceTimeZone;
-export const todayOf = (ctx: QueryContext) => localDayOf(ctx.now, zoneOf(ctx));
+const zoneOf = (ctx: QueryContext) => ctx.timeZone ?? deviceTimeZone;
+const todayOf = (ctx: QueryContext) => localDayOf(ctx.now, zoneOf(ctx));
 
 function timedInfo(instant: number, ctx: QueryContext, p: LocalParts): DueInfo {
   return {

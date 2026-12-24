@@ -1,11 +1,10 @@
 import { flattenVisible } from './flatten';
 import {
   deckDueInfo,
+  deviceTimeZone,
   localDayOf,
   shiftDay,
   taskDueInfo,
-  todayOf,
-  zoneOf,
   type DueInfo,
   type QueryContext,
 } from './queryDates';
@@ -156,7 +155,7 @@ export function todayList<D extends DeckDue = DeckDue>(
   cards: readonly D[],
   ctx: QueryContext
 ): SmartListResult<TodayGroup<D>> {
-  const today = todayOf(ctx);
+  const today = localDayOf(ctx.now, ctx.timeZone);
   const items = datedItems(tasks, cards, ctx).filter((i) => i.due.day <= today);
   const byId = groupBy(items, (i): TodayGroupId => {
     if (i.due.day < today) return 'overdue';
@@ -174,7 +173,7 @@ export function scheduledList<D extends DeckDue = DeckDue>(
   cards: readonly D[],
   ctx: QueryContext
 ): SmartListResult<ScheduledGroup<D>> {
-  const today = todayOf(ctx);
+  const today = localDayOf(ctx.now, ctx.timeZone);
   const tomorrow = shiftDay(today, 1);
   const items = datedItems(tasks, cards, ctx);
   const groups: ScheduledGroup<D>[] = [];
@@ -245,7 +244,7 @@ export function completedList(
     const groups = [...groupBy(items, (i) => i.listUrl)].map(([listUrl, list]) => ({ id: listUrl, listUrl, items: list }));
     return { groups, count: items.length };
   }
-  const zone = zoneOf(ctx);
+  const zone = ctx.timeZone ?? deviceTimeZone;
   const groups: CompletedDayGroup[] = [];
   for (const [key, list] of groupBy(items, (i) => {
     const t = completedAtOf(i.task);
@@ -278,11 +277,11 @@ function matchesFilter(t: ListTask, filter: SmartListFilter, ctx: QueryContext):
     if (!due) return false;
     switch (filter.date.kind) {
       case 'next': {
-        const today = todayOf(ctx);
+        const today = localDayOf(ctx.now, ctx.timeZone);
         return due.day >= today && due.day < shiftDay(today, filter.date.days);
       }
       case 'today':
-        return due.day === todayOf(ctx);
+        return due.day === localDayOf(ctx.now, ctx.timeZone);
       case 'overdue':
         return due.overdue && !task.completed;
       case 'scheduled':
