@@ -357,7 +357,7 @@ export class AccountStore {
       discard: (url) => this.discardWork(url),
       retry: (url) => void this.entries.get(url)?.controller.retry(),
       recreate: (url) => this.entry(url).controller.recreateTasks(),
-      cloudChanged: (url, cloud) => this.cloudChanged(url, cloud),
+      cloudChanged: (url) => this.cloudChanged(url),
     };
   }
 
@@ -406,6 +406,8 @@ export class AccountStore {
     try {
       await this.clearRecords(url);
       await this.options.conflicts?.dropOwner({ kind: 'list', url });
+      // Only now: a delete held on #29 and kept, or refused, keeps the icon, preferences and group.
+      await new LocalMeta(this.options.local).removeList(url);
     } catch (err) {
       this.log(`forgetting a list failed: ${errorCategory(err)}`);
     }
@@ -425,7 +427,8 @@ export class AccountStore {
 
   /**
    * A list created here got another URL (its slug was taken): its controller, task records, kept
-   * titles and local data (icon, preferences, group) move there; the old URL leads to it.
+   * titles and local data (icon, preferences, group) move there; the old URL leads to it. Text
+   * typed in an open editor is kept for Copy (that editor ends with the old controller).
    */
   private async remap(from: string, to: string) {
     const entry = this.entries.get(from);
@@ -433,6 +436,8 @@ export class AccountStore {
     if (entry) {
       entry.unsubscribe();
       this.entries.delete(from);
+      entry.controller.setReadOnly(true, { preservePending: true });
+      entry.controller.stageInput();
       await entry.hydrated;
       tasks = entry.controller.getSnapshot().ui.tasks; // retire() refuses edits from here on
       await entry.controller.retire();
@@ -456,14 +461,17 @@ export class AccountStore {
     this.set({});
   }
 
-  /** The cloud list has tasks Forgor didn't know: new ones, or changed since the last read (#29). */
-  private async cloudChanged(url: string, cloud: TaskListInfo): Promise<boolean> {
-    const entry = this.entries.get(url);
-    if (entry && cloud.ctag !== undefined && entry.loadedCtag === cloud.ctag) return false;
+  /**
+   * The cloud list (its ctag changed since the delete was queued) has tasks Forgor didn't know: new
+   * ones, or changed since the last read (#29). Compared with the list's restored server copies.
+   */
+  private async cloudChanged(url: string): Promise<boolean> {
+    const { controller, hydrated } = this.entry(url);
+    await hydrated;
     const objects = await runInSession(this.options.session, () => this.options.todos.listTodos(url));
     return objects.some((obj) => {
       const uid = parseTodo(obj.ics)?.task.uid;
-      const known = uid ? entry?.controller.serverEntry(uid) : undefined;
+      const known = uid ? controller.serverEntry(uid) : undefined;
       return !known || known.etag !== obj.etag;
     });
   }

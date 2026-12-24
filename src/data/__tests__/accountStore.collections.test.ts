@@ -57,6 +57,10 @@ class Lists extends MemoryListCollections {
   }
 }
 
+const seedLists = () => [
+  { url: WORK, displayName: 'Work', readOnly: false, order: 1 }, { url: HOME, displayName: 'Home', readOnly: false, order: 2 },
+];
+
 function setup() {
   const todos = instrument(new MemoryTodoStore(WORK, [HOME]));
   todos.seed('report', createTodoIcs(t('report', { title: 'Report' }), SEEDED), WORK);
@@ -110,6 +114,9 @@ it('a taken slug moves the new list, its task records and its local data to the 
   await store.flush();
   await store.controllerFor(url).persisted();
   expect(rows(records).has(taskKey(url, 'pass'))).toBe(true);
+  // An open editor's typed title is kept for Copy (the editor at the old URL ends).
+  const retired = jest.fn();
+  store.controllerFor(url).watchInput(() => ({ pass: 'Passport and visa' }), retired);
 
   lists.offline = false;
   lists.refuseCreate = 409;
@@ -121,7 +128,9 @@ it('a taken slug moves the new list, its task records and its local data to the 
   expect(await records.scan(taskPrefix(url))).toEqual([]);
   expect(await meta.getIcon(moved)).toBe('airplane');
   expect(await meta.getGroups()).toEqual([{ id: 'g', name: 'Travel', listUrls: [moved] }]);
-  expect(store.getSnapshot().pending).toBe(0);
+  expect(retired).toHaveBeenCalled();
+  expect(store.controllerFor(moved).getSnapshot().kept).toMatchObject([{ uid: 'pass', listUrl: moved, title: 'Passport and visa' }]);
+  expect(store.getSnapshot().pending).toBe(1); // the kept title
 });
 
 it('a deleted list leaves no task records or list conflicts behind', async () => {
@@ -155,6 +164,77 @@ it('#29: a delete after the cloud added a task to the list asks first (container
   await store.sync();
   expect(store.isBrowseable(WORK)).toBe(true);
   expect(store.getSnapshot().tasks.map((x) => x.task.title)).toContain('Added elsewhere');
+});
+
+it('#29 Keep List keeps the list\'s icon, preferences and group; a confirmed delete removes them', async () => {
+  const { todos, store, local } = setup();
+  const meta = new LocalMeta(local);
+  await store.refresh();
+  await meta.setIcon(WORK, 'briefcase');
+  await meta.setListPrefs(WORK, { sort: 'due', showCompleted: true });
+  await meta.setGroups([{ id: 'g', name: 'Jobs', listUrls: [WORK, HOME] }]);
+  todos.seed('new', createTodoIcs(t('new', { title: 'Added elsewhere' }), SEEDED), WORK);
+  store.collections.remove(WORK);
+  await store.flush();
+  await store.collections.settled();
+  await store.conflicts.resolve(conflictId(COLLECTIONS, WORK, 'containerDeleteChanged'), { kind: 'option', option: 'keep' });
+  await store.sync();
+  expect(store.isBrowseable(WORK)).toBe(true);
+  expect(await meta.getIcon(WORK)).toBe('briefcase');
+  expect(await meta.getListPrefs(WORK)).toEqual({ sort: 'due', showCompleted: true });
+  expect(await meta.getGroups()).toEqual([{ id: 'g', name: 'Jobs', listUrls: [WORK, HOME] }]);
+
+  // Its tasks are known now: the delete goes out.
+  store.collections.remove(WORK);
+  await store.flush();
+  await store.collections.settled();
+  expect(store.isBrowseable(WORK)).toBe(false);
+  expect(await meta.getIcon(WORK)).toBeNull();
+  expect(await meta.getListPrefs(WORK)).toBeNull();
+  expect(await meta.getGroups()).toEqual([{ id: 'g', name: 'Jobs', listUrls: [HOME] }]);
+});
+
+it('a delete queued offline goes out after a restart, with no conflict when the cloud is unchanged', async () => {
+  const { todos, lists, records, conflicts, store } = setup();
+  await store.refresh();
+  await store.controllerFor(WORK).persisted();
+  lists.offline = true;
+  store.collections.remove(WORK);
+  await store.flush();
+  await store.collections.settled();
+  store.dispose();
+
+  // Restart with the same records.
+  const cloud = new Lists(seedLists());
+  const again = new AccountStore({ todos, lists: cloud, local: new MemoryKeyValueStore(), records, conflicts, now: () => NOW });
+  await again.refresh();
+  await again.flush();
+  await again.collections.settled();
+  expect((await cloud.listTaskLists()).map((l) => l.url)).toEqual([HOME]); // the DELETE went out
+  expect(conflicts.getSnapshot().conflicts).toEqual([]);
+  expect(again.isBrowseable(WORK)).toBe(false);
+  again.dispose();
+});
+
+it('a delete queued offline still asks after a restart when the cloud added a task (#29)', async () => {
+  const { todos, lists, records, conflicts, store } = setup();
+  await store.refresh();
+  await store.controllerFor(WORK).persisted();
+  lists.offline = true;
+  store.collections.remove(WORK);
+  await store.flush();
+  await store.collections.settled();
+  store.dispose();
+  todos.seed('new', createTodoIcs(t('new', { title: 'Added elsewhere' }), SEEDED), WORK);
+
+  const cloud = new Lists(seedLists());
+  const again = new AccountStore({ todos, lists: cloud, local: new MemoryKeyValueStore(), records, conflicts, now: () => NOW });
+  await again.refresh();
+  await again.flush();
+  await again.collections.settled();
+  expect(conflicts.has(conflictId(COLLECTIONS, WORK, 'containerDeleteChanged'))).toBe(true);
+  expect((await cloud.listTaskLists()).map((l) => l.url)).toContain(WORK);
+  again.dispose();
 });
 
 it('a delete with no cloud changes since the last read goes out', async () => {

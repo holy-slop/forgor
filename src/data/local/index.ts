@@ -133,6 +133,18 @@ export class LocalMeta {
     ));
   }
 
+  /**
+   * The list is gone for good (deleted, or discarded after the cloud deleted it): its local data
+   * goes and it leaves its group. Other group fields (e.g. Home's positions) stay as they are.
+   */
+  async removeList(url: string) {
+    const groups = await this.getGroups();
+    if (groups.some(g => g.listUrls.includes(url))) {
+      await this.setGroups(groups.map(g => ({ ...g, listUrls: g.listUrls.filter(u => u !== url) })));
+    }
+    await this.forgetList(url);
+  }
+
   /** A list got another URL (created offline at a slug that was taken): its local data follows it. */
   async renameList(from: string, to: string) {
     const icon = await this.getIcon(from);

@@ -77,6 +77,18 @@ it('renameList moves the icon, the list preferences and group membership to the 
   expect(await local.getGroups()).toEqual([{ id: 'g', name: 'G', listUrls: ['x', 'b'] }, { id: 'h', name: 'H', listUrls: ['y'] }]);
 });
 
+it('removeList forgets the icon and the preferences and leaves its group (positions kept)', async () => {
+  const local = new LocalMeta(new MemoryKeyValueStore());
+  await local.setIcon('a', 'star');
+  await local.setListPrefs('a', { sort: 'due', showCompleted: true });
+  const groups = [{ id: 'g', name: 'G', listUrls: ['x', 'a'], position: 2 }, { id: 'h', name: 'H', listUrls: ['y'] }];
+  await local.setGroups(groups);
+  await local.removeList('a');
+  expect(await local.getIcon('a')).toBeNull();
+  expect(await local.getListPrefs('a')).toBeNull();
+  expect(await local.getGroups()).toEqual([{ id: 'g', name: 'G', listUrls: ['x'], position: 2 }, groups[1]]);
+});
+
 it('noteTagsUsed keeps 10 most recent, case-insensitively unique', async () => {
   const kv = new MemoryKeyValueStore();
   const local = new LocalMeta(kv);

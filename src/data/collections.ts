@@ -25,7 +25,10 @@ import { WriteBehind, type Timers, type WriteBatch } from './sync/writeBehind';
  * - **Create.** The slug is chosen locally (`listSlug`), so tasks of a new list know its URL at
  *   once; list controllers hold their writes until `exists(url)`. A taken slug (405/409) gets a new
  *   one and the URL is remapped (`onRemap`); an earlier attempt whose answer was lost is adopted.
- * - **Delete.** Before the DELETE the cloud list is checked (`tasks.cloudChanged`): new or changed
+ *   A refused create is held (the list turns read-only) on a `readOnly` conflict: Try Again or
+ *   Discard.
+ * - **Delete.** The record's base is frozen when the delete is queued. Before the DELETE the cloud
+ *   list is checked: a ctag other than the base's asks `tasks.cloudChanged`, and new or changed
  *   tasks Forgor didn't know hold it on `containerDeleteChanged` (#29).
  * - **Gone or read-only.** A list missing from discovery with pending work (`tasks.work`) is held
  *   on `containerGone` (#28), without work it is forgotten. A read-only list with pending work is
@@ -66,6 +69,8 @@ export interface CollectionRecord {
   forceDelete?: boolean;
   /** Missing from the last discovery while it had pending work (`containerGone`). */
   gone?: boolean;
+  /** Queued create the server refused: not sent again until Try Again (`readOnly` conflict). */
+  createRefused?: boolean;
 }
 
 /** One list's task work, as the list controllers report it. */
@@ -91,7 +96,7 @@ export interface CollectionTasksHost {
   retry(url: string): void;
   /** It will be created again: its tasks become creates (sent once `exists`). */
   recreate(url: string): void;
-  /** The cloud list has tasks Forgor didn't know (added or changed since its last read). */
+  /** The cloud list (whose ctag changed) has tasks Forgor didn't know: added or changed since its last read. */
   cloudChanged(url: string, cloud: TaskListInfo): Promise<boolean>;
 }
 
@@ -150,18 +155,18 @@ function same(field: ListField, a: unknown, b: unknown): boolean {
   return a === b;
 }
 
-/** A permanent refusal (4xx but sign-in, 404, 408, 412 and 429). */
+/** A permanent refusal (4xx but sign-in, 404, 408, 412 and 429; 507, out of space). */
 function isRefusal(err: unknown): boolean {
   const e = toAppError(err);
-  return e instanceof HttpError && !(e instanceof AuthError) && e.status >= 400 && e.status < 500 &&
-    ![404, 408, 412, 429].includes(e.status);
+  if (!(e instanceof HttpError) || e instanceof AuthError) return false;
+  return e.status === 507 || (e.status >= 400 && e.status < 500 && ![404, 408, 412, 429].includes(e.status));
 }
 
-/** Offline or sign-in: the whole run stops and the work waits. */
+/** Offline, sign-in or passing server trouble: the whole run stops and the work waits (the scheduler retries). */
 function stopsRun(err: unknown): boolean {
   const e = toAppError(err);
-  return e instanceof OfflineError || e instanceof AuthError || !(e instanceof HttpError) || e.status >= 500 ||
-    e.status === 408 || e.status === 429;
+  return e instanceof OfflineError || e instanceof AuthError || !(e instanceof HttpError) ||
+    (e.status >= 500 && e.status !== 507) || e.status === 408 || e.status === 429;
 }
 
 const statusOf = (err: unknown) => {
@@ -195,6 +200,8 @@ export class CollectionController {
   private readonly recorded = new Map<string, string>();
   /** Lists created here that got another URL (their slug was taken): old URL -> new URL. */
   private readonly moved = new Map<string, string>();
+  /** Creates whose tasks are moving to the URL they got (`onRemap` running). */
+  private readonly adopting = new Set<CollectionRecord>();
 
   constructor(private readonly options: CollectionOptions) {
     this.queue = new WriteBehind(options.records, {
@@ -239,7 +246,7 @@ export class CollectionController {
     const local = rec.local ?? {};
     const info: TaskListInfo = rec.base
       ? { ...rec.base }
-      : { url: rec.url, displayName: local.displayName ?? '', serverDisplayName: local.displayName, readOnly: false };
+      : { url: rec.url, displayName: local.displayName ?? '', serverDisplayName: local.displayName, readOnly: !!rec.createRefused };
     if (local.displayName !== undefined) info.displayName = local.displayName;
     if (local.color !== undefined) info.color = local.color || undefined;
     if (local.icon !== undefined) info.icon = local.icon || undefined;
@@ -291,6 +298,18 @@ export class CollectionController {
     return this.failures.get(this.current(url));
   }
 
+  /** Try Again: clears the list's refusal; a held create goes out with the next flush. */
+  retry(requested: string): void {
+    const url = this.current(requested);
+    this.failures.delete(url);
+    const rec = this.records.get(url);
+    if (!rec?.createRefused) return;
+    delete rec.createRefused;
+    this.changed(url);
+    this.syncConflicts(url);
+    this.publish();
+  }
+
   // -- local changes ----------------------------------------------------------------------------
 
   /** Creates a list here (sent by `flush`); returns its URL. */
@@ -334,7 +353,7 @@ export class CollectionController {
     if (!rec) return;
     this.failures.delete(url);
     if (rec.op === 'create' || !rec.base) {
-      this.forget(url);
+      void this.forget(url);
       return;
     }
     rec.op = 'delete';
@@ -350,7 +369,7 @@ export class CollectionController {
     const rec = this.records.get(url);
     if (!rec) return;
     if (rec.gone && !this.workOf(url, rec)) {
-      this.forget(url);
+      void this.forget(url);
       return;
     }
     this.syncConflicts(url);
@@ -370,7 +389,7 @@ export class CollectionController {
       }
       if (!cloud) {
         if (rec.op === 'delete' || !rec.base) {
-          this.forget(rec.url); // deleted on both sides
+          void this.forget(rec.url); // deleted on both sides
           continue;
         }
         if (!rec.gone) {
@@ -385,7 +404,12 @@ export class CollectionController {
         delete rec.gone;
         this.changed(rec.url);
       }
-      if (rec.op !== 'delete') this.merge(rec, cloud);
+      // A queued delete keeps the base it was made against (its ctag is checked before the DELETE).
+      if (rec.op === 'delete') {
+        this.syncConflicts(rec.url);
+        continue;
+      }
+      this.merge(rec, cloud);
       if (JSON.stringify(rec.base) !== JSON.stringify(cloud)) {
         rec.base = { ...cloud };
         this.changed(rec.url);
@@ -403,6 +427,7 @@ export class CollectionController {
   /** Three-way merge of the local fields with the cloud's (base: the record's base). */
   private merge(rec: CollectionRecord, cloud: TaskListInfo) {
     if (!rec.local) return;
+    const before = JSON.stringify([rec.local, rec.held]);
     for (const field of Object.keys(rec.local) as ListField[]) {
       if (rec.held?.[field]) continue; // its conflict decides
       const base = fieldOf(rec.base, field);
@@ -419,7 +444,7 @@ export class CollectionController {
         delete rec.local[field];
       }
     }
-    this.changed(rec.url);
+    if (JSON.stringify([rec.local, rec.held]) !== before) this.changed(rec.url);
   }
 
   // -- conflicts --------------------------------------------------------------------------------
@@ -449,8 +474,15 @@ export class CollectionController {
         options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep List' }],
       }));
     }
-    if (rec.op) return out;
     const work = this.host.work(url);
+    const discard = { id: 'discard', label: 'Discard' };
+    const retry = { id: 'retry', label: 'Try Again' };
+    if (rec.createRefused) {
+      // The list's name and its tasks' titles, to Copy before a Discard.
+      const name = rec.local?.displayName?.trim();
+      out.push(make('readOnly', { options: [retry, discard], detail: { texts: [...(name ? [name] : []), ...work.texts] } }));
+    }
+    if (rec.op) return out;
     const texts = work.texts.length ? { detail: { texts: work.texts } } : {};
     if (rec.gone) {
       if (work.pending > 0 || hasLocal(rec)) {
@@ -460,9 +492,8 @@ export class CollectionController {
       }
       return out;
     }
-    const discard = { id: 'discard', label: 'Discard' };
     if (rec.base?.readOnly && work.pending > 0) out.push(make('readOnly', { options: [discard], ...texts }));
-    else if (work.refused > 0) out.push(make('readOnly', { options: [{ id: 'retry', label: 'Try Again' }, discard], ...texts }));
+    else if (work.refused > 0) out.push(make('readOnly', { options: [retry, discard], ...texts }));
     else if (work.unreadable > 0) out.push(make('readOnly', { options: [discard], ...texts }));
     return out;
   }
@@ -555,7 +586,14 @@ export class CollectionController {
         this.changed(url);
         break;
       case 'readOnly':
-        if (option === 'discard') await this.host.discard(url);
+        if (rec.createRefused) {
+          // The server refused to create the list: Discard drops it with its tasks.
+          if (option === 'discard') {
+            await this.forget(url);
+            return;
+          }
+          if (option === 'retry') this.retry(url);
+        } else if (option === 'discard') await this.host.discard(url);
         else if (option === 'retry') this.host.retry(url);
         break;
     }
@@ -564,7 +602,7 @@ export class CollectionController {
     void this.flush();
   }
 
-  /** The list is gone for good: its record, conflicts and task state go. */
+  /** The list is gone for good: its record, conflicts and task state go. Never rejects. */
   private async forget(url: string) {
     this.records.delete(url);
     this.unreadable.delete(url);
@@ -572,7 +610,11 @@ export class CollectionController {
     this.changed(url);
     this.syncConflicts(url);
     this.publish();
-    await this.host.forget(url);
+    try {
+      await this.host.forget(url);
+    } catch (err) {
+      this.log(`forgetting a list failed: ${errorCategory(err)}`);
+    }
   }
 
   // -- sending ----------------------------------------------------------------------------------
@@ -597,7 +639,7 @@ export class CollectionController {
     await this.hydrate();
     if (this.persistOff) return;
     const recs = () => [...this.records.values()];
-    for (const rec of recs().filter((r) => r.op === 'create')) {
+    for (const rec of recs().filter((r) => r.op === 'create' && !r.createRefused)) {
       if (this.records.get(rec.url) === rec && !(await this.sendCreate(rec))) return;
     }
     for (const rec of recs().filter((r) => r.base && !r.op && !r.gone && !r.base.readOnly)) {
@@ -625,7 +667,7 @@ export class CollectionController {
 
   private async sendCreate(rec: CollectionRecord): Promise<boolean> {
     for (let tries = 0; tries <= TAKEN_RETRIES; tries++) {
-      if (rec.op !== 'create') return true;
+      if (rec.op !== 'create' || rec.createRefused) return true;
       const earlier = rec.attempted === true;
       rec.attempted = true;
       this.changed(rec.url);
@@ -638,13 +680,13 @@ export class CollectionController {
         return true;
       } catch (err) {
         const status = statusOf(err);
-        if (status !== 405 && status !== 409) return this.failed(rec.url, err);
+        if (status !== 405 && status !== 409) return this.createFailed(rec, err);
         // Taken: by this list (an earlier answer was lost) or by another one.
         let listed: TaskListInfo[];
         try {
           listed = await runInSession(this.options.session, () => this.options.api.listTaskLists());
         } catch (listErr) {
-          return this.failed(rec.url, listErr);
+          return this.createFailed(rec, listErr);
         }
         const there = listed.find((l) => slugOf(l.url) === rec.slug);
         if (there && earlier) {
@@ -656,12 +698,40 @@ export class CollectionController {
         this.changed(rec.url);
       }
     }
-    return this.failed(rec.url, new HttpError('No free list address', 409));
+    return this.createFailed(rec, new HttpError('No free list address', 409));
   }
 
-  /** The list exists on the server now (`info`); `sent`: the fields it was created with. */
+  /** A refused create is held until Try Again (its list turns read-only); others just wait. */
+  private createFailed(rec: CollectionRecord, err: unknown): boolean {
+    if (!this.failed(rec.url, err)) return false;
+    if (isRefusal(err) && this.records.get(rec.url) === rec) {
+      rec.createRefused = true;
+      this.changed(rec.url);
+      this.syncConflicts(rec.url);
+      this.publish();
+    }
+    return true;
+  }
+
+  /**
+   * The list exists on the server now (`info`); `sent`: the fields it was created with. At another
+   * URL its tasks move there first (`onRemap`): until then the old URL still has no server copy.
+   */
   private async created(rec: CollectionRecord, info: TaskListInfo, sent: Partial<ListFields> = {}) {
+    if (this.adopting.has(rec)) return;
     const oldUrl = rec.url;
+    if (info.url !== oldUrl) {
+      this.adopting.add(rec);
+      this.log('list create: remapped to a new address');
+      try {
+        await this.options.onRemap?.(oldUrl, info.url);
+      } catch (err) {
+        this.log(`list remap failed: ${errorCategory(err)}`);
+      } finally {
+        this.adopting.delete(rec);
+      }
+      if (this.records.get(oldUrl) !== rec || rec.op !== 'create') return;
+    }
     delete rec.op;
     delete rec.slug;
     delete rec.attempted;
@@ -676,13 +746,6 @@ export class CollectionController {
     }
     this.failures.delete(oldUrl);
     if (info.url !== oldUrl) {
-      // The list's tasks move first, so nothing reads the new URL before they are there.
-      this.log('list create: remapped to a new address');
-      try {
-        await this.options.onRemap?.(oldUrl, info.url);
-      } catch (err) {
-        this.log(`list remap failed: ${errorCategory(err)}`);
-      }
       this.records.delete(oldUrl);
       this.changed(oldUrl);
       rec.url = info.url;
@@ -753,7 +816,9 @@ export class CollectionController {
           await this.forget(url);
           return true;
         }
-        if (await this.host.cloudChanged(url, cloud)) {
+        // The same ctag as when the delete was queued: nothing changed in the cloud since.
+        const unchanged = cloud.ctag !== undefined && cloud.ctag === rec.base?.ctag;
+        if (!unchanged && (await this.host.cloudChanged(url, cloud))) {
           if (rec.op !== 'delete') return true;
           rec.deleteHeld = true;
           this.changed(url);

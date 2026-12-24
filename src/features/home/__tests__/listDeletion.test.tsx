@@ -16,8 +16,11 @@ function setup() {
   const lists = new MemoryListCollections(['a', 'b'].map((url, order) => ({ url, displayName: url, order, readOnly: false })));
   let snapshot = { lists: [] as unknown[], tasks: [], dueItems: [], listErrors: {}, keptLists: [], moving: false };
   const listeners = new Set<() => void>();
+  const meta = new LocalMeta(new MemoryKeyValueStore());
+  // As the account store does: a list's local data goes when it is forgotten.
   const collections = new CollectionController({
     api: lists, records: new MemorySyncStore(), conflicts: new ConflictCenter(new MemorySyncStore()),
+    tasks: { forget: url => meta.removeList(url) },
   });
   const store = {
     collections,
@@ -32,8 +35,7 @@ function setup() {
     flush: async () => {},
     homeWrite: (write: () => Promise<void>) => write(),
   };
-  const meta = new LocalMeta(new MemoryKeyValueStore());
-  const services = { store, lists, deck: { listBoards: async () => [] }, meta } as unknown as HomeServices;
+  const services = { store, deck: { listBoards: async () => [] }, meta } as unknown as HomeServices;
   return { services, lists, meta };
 }
 

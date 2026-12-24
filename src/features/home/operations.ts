@@ -2,10 +2,10 @@ import type { TaskListInfo } from '../../data/caldav';
 import type { CollectionController } from '../../data/collections';
 import type { LocalMeta } from '../../data/local';
 import { sameColor } from '../../model/color';
-import { placeGroups } from './home';
+import { placeGroups, type Group } from './home';
 import type { Draft } from './useHome';
 
-type Collections = Pick<CollectionController, 'create' | 'update' | 'remove' | 'flush' | 'failure' | 'current'>;
+type Collections = Pick<CollectionController, 'create' | 'update' | 'remove' | 'flush' | 'failure' | 'current' | 'retry'>;
 interface Services {
   meta: LocalMeta;
   collections: Collections;
@@ -20,6 +20,8 @@ export function resolveIcons(meta: LocalMeta, lists: readonly TaskListInfo[]) {
 export interface ListProgress {
   /** The list this save created or changed: a retry doesn't create it again. */
   url?: string;
+  /** This save created the list: a retry sends a refused create again. */
+  created?: boolean;
   localIcon?: string;
 }
 
@@ -35,19 +37,24 @@ async function sent(collections: Collections, ...urls: string[]) {
  * (offline too: the change is queued and sent when it can be). With `draft.initial` (what the sheet
  * opened with) only the fields that differ are changed, so an untouched Done writes nothing
  * (byte-for-byte rule); without it every field is written. The icon is also kept locally (some
- * servers refuse the dead property). A retry with the same `progress` doesn't create the list twice.
+ * servers refuse the dead property). A retry with the same `progress` doesn't create the list
+ * twice: it sends a refused create or change again.
  */
 export async function saveList({ meta, collections }: Services,
   { name, color, icon, initial }: Omit<Draft, 'listUrls'>, url?: string, progress: ListProgress = {}) {
   url ??= progress.url;
   if (!url) {
     url = collections.create({ displayName: name, color, icon });
-  } else if (progress.url !== url) {
+    progress.created = true;
+  } else if (progress.created) {
+    collections.retry(url);
+  } else {
     const patch = {
       ...(initial?.name !== name ? { displayName: name } : {}),
       ...(!initial || !sameColor(initial.color, color) ? { color } : {}),
       ...(icon !== initial?.icon ? { icon } : {}),
     };
+    // Again on a retry: a change already sent is equal to the server's and is dropped.
     if (Object.keys(patch).length) collections.update(url, patch);
   }
   progress.url = url;
@@ -60,30 +67,32 @@ export async function saveList({ meta, collections }: Services,
 }
 
 /**
- * Deletes a list (queued offline; the `CollectionController` checks the cloud first), then its
- * local data and group membership. A refused delete is thrown and leaves the list and its local
- * data as they are; a retry after a local failure only cleans up.
+ * Deletes a list (queued offline; the `CollectionController` checks the cloud first), then places
+ * Home's groups without it. Its icon, preferences and group membership go only when the list is
+ * forgotten (the account store), so a delete held on #29 and kept, or refused, keeps them. A
+ * refused delete is thrown and changes nothing; a retry after a local failure only places groups.
  */
 export class ListRemoval {
-  private pending?: { url: string; groups: ReturnType<typeof placeGroups> };
+  private pending?: { url: string; positions: Map<string, number | undefined> };
 
   async remove({ collections, meta }: Services, url: string, rows: Parameters<typeof placeGroups>[0]) {
     if (!this.pending) {
-      const groups = rows.flatMap(r => r.kind === 'group'
-        ? [{ ...r.group, listUrls: r.group.listUrls.filter(u => u !== url) }] : []);
       if (rows.some(r => r.kind === 'list' && r.list.url === url)) {
         collections.remove(url);
         await sent(collections, url);
       }
-      this.pending = { url, groups: placeGroups(rows, groups, url) };
+      const groups = rows.flatMap(r => r.kind === 'group' ? [r.group] : []);
+      this.pending = { url, positions: new Map(placeGroups(rows, groups, url).map(g => [g.id, g.position])) };
     }
     await this.cleanup(meta);
   }
 
+  /** Writes the groups' new positions, keeping their stored membership (the account store edits it). */
   async cleanup(meta: LocalMeta) {
     if (!this.pending) return;
-    await meta.forgetList(this.pending.url);
-    await meta.setGroups(this.pending.groups);
+    const { positions } = this.pending;
+    const groups: Group[] = await meta.getGroups();
+    await meta.setGroups(groups.map(g => positions.has(g.id) ? { ...g, position: positions.get(g.id) } : g));
     this.pending = undefined;
   }
 

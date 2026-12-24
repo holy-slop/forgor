@@ -4,6 +4,7 @@ import { compareLists } from '../listOrder';
 import { HttpError } from '../errors';
 import { ConflictCenter, conflictId } from '../sync/conflicts';
 import { MemorySyncStore } from '../sync/store';
+import type { Timers } from '../sync/writeBehind';
 
 /**
  * C4: task lists themselves offline (spec "Lists (collections)", catalogue #26–#31). Collection
@@ -94,10 +95,27 @@ interface Setup {
   conflicts?: ConflictCenter;
   work?: Record<string, Partial<ListWork>>;
   cloudChanged?: boolean;
+  timers?: Timers;
+  onRemap?: (from: string, to: string) => void | Promise<void>;
+}
+
+/** Timers run by hand: `fire()` runs every timer set so far. */
+function manualTimers() {
+  const due: (() => void)[] = [];
+  const timers: Timers = {
+    set(fn) {
+      due.push(fn);
+      return () => {
+        const i = due.indexOf(fn);
+        if (i >= 0) due.splice(i, 1);
+      };
+    },
+  };
+  return { timers, fire: () => due.splice(0).forEach((fn) => fn()) };
 }
 
 function setup({ api = new FakeLists([info(WORK, 'Work', { order: 1 }), info(SHOP, 'Shop', { order: 2 })]), records = new MemorySyncStore(),
-  conflicts = new ConflictCenter(new MemorySyncStore()), work = {}, cloudChanged = false }: Setup = {}) {
+  conflicts = new ConflictCenter(new MemorySyncStore()), work = {}, cloudChanged = false, timers, onRemap }: Setup = {}) {
   const remaps: [string, string][] = [];
   const host = {
     work: jest.fn((url: string): ListWork => ({ pending: 0, texts: [], refused: 0, unreadable: 0, ...work[url] })),
@@ -108,15 +126,20 @@ function setup({ api = new FakeLists([info(WORK, 'Work', { order: 1 }), info(SHO
     cloudChanged: jest.fn(async () => cloudChanged),
   } satisfies CollectionTasksHost;
   const errors: unknown[] = [];
+  const logs: string[] = [];
   const controller = new CollectionController({
-    api, records, conflicts, tasks: host,
-    onRemap: (from, to) => { remaps.push([from, to]); },
+    api, records, conflicts, tasks: host, timers,
+    onRemap: (from, to) => {
+      remaps.push([from, to]);
+      return onRemap?.(from, to);
+    },
     onError: (err) => errors.push(err),
+    log: (message) => logs.push(message),
   });
   const discover = async () => controller.applyDiscovery(await api.listTaskLists());
   const conflict = (url: string, kind: Parameters<typeof conflictId>[2]) =>
     conflicts.getSnapshot().conflicts.find((c) => c.id === conflictId(OWNER, url, kind));
-  return { api, records, conflicts, controller, host, remaps, errors, discover, conflict, work };
+  return { api, records, conflicts, controller, host, remaps, errors, logs, discover, conflict, work };
 }
 
 /** A controller that ran discovery once. */
@@ -209,6 +232,80 @@ describe('create', () => {
     await settle();
     expect(await records.get(`coll/${encodeURIComponent(url)}`)).toBeUndefined();
     expect(await records.get(`coll/${encodeURIComponent(to)}`)).toBeDefined();
+  });
+
+  it('the old URL has no server copy until the remap has moved its tasks', async () => {
+    let existed: boolean | undefined;
+    const box: { controller?: CollectionController } = {};
+    const s = await ready({ onRemap: (from) => { existed = box.controller!.exists(from); } });
+    box.controller = s.controller;
+    const url = s.controller.create({ displayName: 'Clash', color: '#34C759' });
+    s.api.refuse = { method: 'MKCALENDAR', status: 409 };
+    await s.controller.flush();
+    expect(s.remaps).toHaveLength(1);
+    expect(existed).toBe(false);
+    expect(s.controller.exists(url)).toBe(true); // afterwards it leads to the new URL
+  });
+
+  it.each([403, 507])('a refused create (%s) is held: read-only, not sent again, a readOnly conflict with Try Again and Discard', async (status) => {
+    const { api, controller, conflict, conflicts } = await ready();
+    api.refuse = { method: 'MKCALENDAR', status };
+    const url = controller.create({ displayName: 'Refused', color: '#34C759' });
+    await controller.flush();
+    await controller.flush();
+    expect(api.calls.filter((c) => c.startsWith('MKCALENDAR'))).toHaveLength(1);
+    expect(controller.getSnapshot().lists.find((l) => l.url === url)).toMatchObject({ displayName: 'Refused', readOnly: true });
+    expect(controller.exists(url)).toBe(false);
+    expect(controller.failure(url)).toMatchObject({ status });
+    await settle();
+    expect(conflict(url, 'readOnly')).toMatchObject({
+      object: { type: 'list', key: url, title: 'Refused' },
+      options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }],
+      detail: { texts: ['Refused'] },
+    });
+
+    await conflicts.resolve(conflictId(OWNER, url, 'readOnly'), { kind: 'option', option: 'retry' });
+    await controller.flush();
+    expect(api.calls.filter((c) => c.startsWith('MKCALENDAR'))).toHaveLength(2);
+    expect(controller.exists(url)).toBe(true);
+    expect(controller.getSnapshot().lists.find((l) => l.url === url)?.readOnly).toBe(false);
+    await settle();
+    expect(conflict(url, 'readOnly')).toBeUndefined();
+  });
+
+  it('Discard on a refused create forgets the list and its tasks', async () => {
+    const { api, controller, conflicts, host } = await ready();
+    api.refuse = { method: 'MKCALENDAR', status: 403 };
+    const url = controller.create({ displayName: 'Refused', color: '#34C759' });
+    await controller.flush();
+    await settle();
+    await conflicts.resolve(conflictId(OWNER, url, 'readOnly'), { kind: 'option', option: 'discard' });
+    expect(host.forget).toHaveBeenCalledWith(url);
+    expect(controller.getSnapshot().lists.map((l) => l.url)).not.toContain(url);
+    expect(controller.getSnapshot().pending).toBe(0);
+  });
+
+  it('retry(url) sends a held create again (the sheet\'s Try Again)', async () => {
+    const { api, controller } = await ready();
+    api.refuse = { method: 'MKCALENDAR', status: 403 };
+    const url = controller.create({ displayName: 'Refused', color: '#34C759' });
+    await controller.flush();
+    controller.retry(url);
+    expect(controller.failure(url)).toBeUndefined();
+    await controller.flush();
+    expect(controller.exists(url)).toBe(true);
+  });
+
+  it('a transient create failure (503) is not held: the next flush sends it again', async () => {
+    const { api, controller } = await ready();
+    api.refuse = { method: 'MKCALENDAR', status: 503 };
+    const url = controller.create({ displayName: 'Later', color: '#34C759' });
+    await controller.flush();
+    expect(controller.failure(url)).toBeUndefined();
+    expect(controller.getSnapshot().lists.find((l) => l.url === url)?.readOnly).toBe(false);
+    await controller.flush();
+    expect(api.calls.filter((c) => c.startsWith('MKCALENDAR'))).toHaveLength(2);
+    expect(controller.exists(url)).toBe(true);
   });
 
   it('#31: created here and in the cloud with the same name: both kept', async () => {
@@ -421,6 +518,44 @@ describe('gone, deleted and read-only lists', () => {
     expect(host.forget).toHaveBeenCalledWith(WORK);
   });
 
+  it('a queued delete keeps the ctag it was made against: unchanged, no task check is needed', async () => {
+    const api = new FakeLists([info(WORK, 'Work', { ctag: 'c1' }), info(SHOP, 'Shop', { order: 2 })]);
+    const { controller, host, discover } = await ready({ api, cloudChanged: true });
+    controller.remove(WORK);
+    api.offline = true;
+    await controller.flush();
+    api.offline = false;
+    await discover();
+    await controller.flush();
+    expect(host.cloudChanged).not.toHaveBeenCalled();
+    expect(api.lists.has(WORK)).toBe(false);
+  });
+
+  it('a queued delete whose list changed in the cloud since asks the tasks, even after a discovery', async () => {
+    const api = new FakeLists([info(WORK, 'Work', { ctag: 'c1' }), info(SHOP, 'Shop', { order: 2 })]);
+    const { controller, host, discover, conflict } = await ready({ api, cloudChanged: true });
+    controller.remove(WORK);
+    api.offline = true;
+    await controller.flush();
+    api.offline = false;
+    api.edit(WORK, { ctag: 'c2' });
+    await discover(); // the base it was deleted against stays
+    await controller.flush();
+    expect(host.cloudChanged).toHaveBeenCalledTimes(1);
+    await settle();
+    expect(conflict(WORK, 'containerDeleteChanged')).toBeDefined();
+    expect(api.lists.has(WORK)).toBe(true);
+  });
+
+  it('a failing forget is logged, not left unhandled', async () => {
+    const { controller, host, logs } = await ready();
+    host.forget.mockRejectedValue(new Error('disk'));
+    const url = controller.create({ displayName: 'Never sent', color: '#34C759' });
+    controller.remove(url);
+    await settle();
+    expect(logs).toContain('forgetting a list failed: error');
+  });
+
   it('a refused delete brings the list back and reports the failure', async () => {
     const { api, controller } = await ready();
     api.refuse = { method: 'DELETE', status: 403 };
@@ -483,7 +618,8 @@ describe('failures and persistence', () => {
 
   it('a failing store never hangs flush; the work is sent once it is stored', async () => {
     const records = new MemorySyncStore();
-    const { api, controller } = await ready({ records });
+    const clock = manualTimers();
+    const { api, controller } = await ready({ records, timers: clock.timers });
     const batch = jest.spyOn(records, 'batch').mockRejectedValue(new Error('disk full'));
     controller.update(WORK, { displayName: 'Job' });
     await controller.flush();
@@ -491,10 +627,21 @@ describe('failures and persistence', () => {
     expect(controller.getSnapshot().error).toBe("Changes couldn't be saved on this device.");
     batch.mockRestore();
     await settle();
-    await new Promise((resolve) => setTimeout(resolve, 1100)); // the write-behind retry
+    clock.fire(); // the write-behind retry
+    await settle();
     await controller.flush();
     expect(api.lists.get(WORK)!.displayName).toBe('Job');
     expect(controller.getSnapshot().error).toBeUndefined();
+  });
+
+  it('a discovery that changes nothing writes nothing', async () => {
+    const { controller, records, discover } = await ready();
+    controller.update(WORK, { displayName: 'Job' });
+    await settle();
+    const batch = jest.spyOn(records, 'batch');
+    await discover();
+    await settle();
+    expect(batch).not.toHaveBeenCalled();
   });
 
   it('pending edits and held conflicts survive a restart', async () => {

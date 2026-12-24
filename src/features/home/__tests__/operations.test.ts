@@ -69,17 +69,18 @@ test('local copy survives a successful icon patch followed by property loss', as
   expect(await services.meta.getIcon('A')).toBe('star');
 });
 
-test.each(['forgetList', 'setGroups'] as const)('retry after %s failure skips DELETE', async key => {
+test('retry after a setGroups failure skips DELETE', async () => {
   const services = await setup();
   const removal = new ListRemoval();
   const del = jest.spyOn(services.lists, 'deleteList');
-  jest.spyOn(services.meta, key).mockRejectedValueOnce(new Error('local'));
+  await services.meta.setGroups(groups);
+  jest.spyOn(services.meta, 'setGroups').mockRejectedValueOnce(new Error('local'));
   await expect(removal.remove(services, 'A', rows())).rejects.toThrow('local');
   await removal.remove(services, 'A', rows(groups, calendars.slice(1)));
   expect(del).toHaveBeenCalledTimes(1);
   expect(roots(await services.meta.getGroups(), calendars.slice(1))).toEqual(['First', 'B', 'Second', 'C']);
 });
-test('lost DELETE response: the delete stays queued and the local cleanup goes ahead', async () => {
+test('lost DELETE response: the delete stays queued and Home\'s layout goes ahead without it', async () => {
   const services = await setup();
   const del = services.lists.deleteList.bind(services.lists);
   jest.spyOn(services.lists, 'deleteList').mockImplementation(async url => {
@@ -87,8 +88,11 @@ test('lost DELETE response: the delete stays queued and the local cleanup goes a
     throw new Error('lost');
   });
   await services.meta.setIcon('A', 'star');
+  await services.meta.setGroups(groups);
   await new ListRemoval().remove(services, 'A', rows());
-  expect(await services.meta.getIcon('A')).toBeNull();
+  // Its local data goes only once the list is forgotten (the account store), not here.
+  expect(await services.meta.getIcon('A')).toBe('star');
+  expect(roots(await services.meta.getGroups(), calendars.slice(1))).toEqual(['First', 'B', 'Second', 'C']);
   expect(services.collections.getSnapshot().lists.map(l => l.url)).toEqual(['B', 'C']);
 });
 
@@ -99,7 +103,7 @@ test('offline: the list is deleted here at once and the DELETE waits', async () 
   await services.meta.setIcon('A', 'star');
   await new ListRemoval().remove(services, 'A', rows());
   expect(del).not.toHaveBeenCalled();
-  expect(await services.meta.getIcon('A')).toBeNull();
+  expect(await services.meta.getIcon('A')).toBe('star'); // a held delete (#29) may still keep it
   expect(services.collections.getSnapshot()).toMatchObject({ pending: 1 });
   expect(services.collections.getSnapshot().lists.map(l => l.url)).toEqual(['B', 'C']);
 });
@@ -136,13 +140,47 @@ test('a refused DELETE brings the list back and leaves local data intact', async
   expect(services.collections.getSnapshot().lists.map(l => l.url)).toEqual(['A', 'B', 'C']);
 });
 
-test('already absent list needs only metadata cleanup', async () => {
+test('already absent list needs only the layout (the account store forgot it)', async () => {
   const services = await setup();
   const del = jest.spyOn(services.lists, 'deleteList');
-  await services.meta.setIcon('A', 'star');
+  await services.meta.setGroups(groups);
   await new ListRemoval().remove(services, 'A', rows(groups, calendars.slice(1)));
   expect(del).not.toHaveBeenCalled();
-  expect(await services.meta.getIcon('A')).toBeNull();
+  expect((await services.meta.getGroups()).map(g => g.id)).toEqual(['First', 'Second']);
+});
+
+test('the layout keeps group membership the account store changed meanwhile', async () => {
+  const services = await setup();
+  const removal = new ListRemoval();
+  const member = [{ ...first, listUrls: ['B'] }, second];
+  await services.meta.setGroups(member);
+  jest.spyOn(services.meta, 'setGroups').mockRejectedValueOnce(new Error('local'));
+  await expect(removal.remove(services, 'A', rows(member))).rejects.toThrow('local');
+  await services.meta.setGroups([{ ...first, listUrls: [] }, second]); // B was forgotten meanwhile
+  await removal.cleanup(services.meta);
+  expect((await services.meta.getGroups()).map(g => g.listUrls)).toEqual([[], []]);
+});
+
+test('retrying a refused rename sends it again', async () => {
+  const services = await setup();
+  jest.spyOn(services.lists, 'updateList').mockRejectedValueOnce(refused());
+  const progress = {};
+  const draft = { name: 'Renamed', color: '#0082C9', icon: 'list.bullet', initial: { name: 'A', color: '#0082C9', icon: 'list.bullet' } };
+  await expect(saveList(services, draft, 'A', progress)).rejects.toMatchObject({ status: 403 });
+  expect(services.collections.getSnapshot().lists[0].displayName).toBe('A');
+  await saveList(services, draft, 'A', progress);
+  expect((await services.lists.listTaskLists()).find(l => l.url === 'A')?.displayName).toBe('Renamed');
+});
+
+test('retrying a list whose create was refused sends the create again', async () => {
+  const services = await setup(demoCalendars);
+  const create = jest.spyOn(services.lists, 'createList').mockRejectedValueOnce(refused());
+  const progress = {};
+  const draft = { name: 'New', color: '#123456', icon: '' };
+  await expect(saveList(services, draft, undefined, progress)).rejects.toMatchObject({ status: 403 });
+  const url = await saveList(services, draft, undefined, progress);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect((await services.lists.listTaskLists()).map(l => l.url)).toContain(url);
 });
 
 test('releasing A preserves Second before B when A and B tie in account order', () => {

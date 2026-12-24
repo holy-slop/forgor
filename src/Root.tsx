@@ -3,7 +3,7 @@ import { Host, NavigationDestination, NavigationStack, ZStack } from '@expo/ui/s
 import { SmartScreen } from './features/smart/SmartScreen';
 import { confirmDiscard } from './features/auth/signOut';
 import { ExpiredSession } from './features/auth/ExpiredSession';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Alert } from 'react-native';
 
 import { authHeader, type NextcloudAccount } from './data/account';
@@ -149,19 +149,24 @@ function Demo({ onLeave }: { onLeave: () => void }) {
 
 /**
  * A list route keeps the controller and name it opened with: when discovery drops the list, the
- * screen shows that it is unavailable (W8g I1) instead of the route turning blank.
+ * screen shows that it is unavailable (W8g I1) instead of the route turning blank. A list created
+ * here whose slug was taken moves to the address it got: the route follows it.
  */
 function TaskListRoute({ url, services, deletion, leave }: {
   url: string; services: HomeServices; deletion: ListDeletion; leave: (url: string) => void;
 }) {
   const { store } = services;
-  const [opened] = useState(() => ({ controller: store.controllerFor(url), info: store.listInfo(url) }));
+  const { collections } = store;
+  const current = useSyncExternalStore(collections.subscribe, () => collections.current(url));
+  const open = (at: string) => ({ url: at, controller: store.controllerFor(at), info: store.listInfo(at) });
+  const [opened, setOpened] = useState(() => open(current));
+  if (opened.url !== current) setOpened({ ...open(current), info: store.listInfo(current) ?? opened.info });
   // Delete List in its settings (spec 26) goes through Home's removal. A list the server no longer
   // has counts as deleted even if local cleanup failed: Home retries that.
   const deleteList = useCallback(async () => {
-    const failure = await deletion.remove(url);
-    return failure && store.getSnapshot().lists.some(l => l.url === url) ? failure : undefined;
-  }, [deletion, store, url]);
+    const failure = await deletion.remove(current);
+    return failure && store.getSnapshot().lists.some(l => l.url === current) ? failure : undefined;
+  }, [deletion, store, current]);
   return (
     <TaskListScreen controller={opened.controller} title={opened.info?.displayName ?? ''}
       color={opened.info?.color} services={services} deleteList={deleteList} onDeleted={() => leave(url)} />

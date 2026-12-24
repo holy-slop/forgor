@@ -4,6 +4,7 @@ import { createRoot } from 'test-renderer';
 import { Root } from '../Root';
 import { loadStoredAccount } from '../platform/accountStorage';
 import { MemoryListCollections } from '../data/demo';
+import { HttpError } from '../data/errors';
 
 jest.mock('@expo/ui/swift-ui', () => ({
   Host: 'Host', ZStack: 'Stack', NavigationStack: 'Navigation', NavigationDestination: 'Destination',
@@ -154,4 +155,21 @@ test('a list deleted from its own settings pops back to Home; a failed delete st
   await act(async () => { await lists.deleteList(second.url); await store.refresh(); });
   await act(async () => { failure = await one('TaskList').props.deleteList(); });
   expect(failure).toBeUndefined();
+});
+
+test('an open list created here follows it to the address it got when its slug was taken', async () => {
+  const home = await demo();
+  const { store } = home.services;
+  await act(async () => store.refresh());
+  jest.spyOn(MemoryListCollections.prototype, 'createList').mockRejectedValueOnce(new HttpError('taken', 409));
+  let url = '';
+  await act(async () => { url = store.collections.create({ displayName: 'Trip', color: '#34C759' }); });
+  await act(async () => home.navigate('tasks:' + url));
+  await act(async () => { await store.flush(); });
+  const moved = store.collections.current(url);
+  expect(moved).not.toBe(url);
+  const screen = one('TaskList').props;
+  expect(screen.controller).toBe(store.controllerFor(moved));
+  expect(screen.controller.getSnapshot().readOnly).toBe(false);
+  expect(screen.title).toBe('Trip');
 });
