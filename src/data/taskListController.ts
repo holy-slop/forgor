@@ -298,6 +298,8 @@ export class TaskListController {
   private storageError: string | undefined;
   /** The last persist failed (it is retried). */
   private persistError: string | undefined;
+  /** The device store recovered while the worker ran: resume the writes once it has finished. */
+  private resumeAfterWork = false;
   /** The write-behind queue of the records (tokens: task keys, and the kept counter key for kept titles). */
   private readonly queue: WriteBehind | undefined;
   private storedKept = new Set<number>();
@@ -323,8 +325,12 @@ export class TaskListController {
             this.persistError = message;
             this.set(this.errorState());
           }
-          // Recovered: the writes that waited for their records go out now.
-          if (err === undefined) this.resumeWrites();
+          // Recovered: the writes that waited for their records go out now. A worker that is
+          // still running (e.g. stopping on that failure) is resumed when it has finished.
+          if (err === undefined) {
+            if (this.working) this.resumeAfterWork = true;
+            else this.resumeWrites();
+          }
         },
       });
     }
@@ -1093,6 +1099,10 @@ export class TaskListController {
       this.working = this.work().finally(() => {
         this.working = null;
         this.set({});
+        if (this.resumeAfterWork) {
+          this.resumeAfterWork = false;
+          this.resumeWrites();
+        }
       });
     }
     return this.working;

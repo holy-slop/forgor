@@ -409,9 +409,8 @@ describe('TaskListController persistence: robustness (review round 1)', () => {
     expect(todos.calls).toEqual([]);
     expect(clock.due()).toEqual([2000]);
     batch.mockRestore();
-    clock.fire();
-    await settle(50);
-    await c.flush();
+    clock.fire(); // nothing else is called: the recovery resumes the write
+    await settle(200);
     expect(todos.calls).toEqual(['PUT m.ics']);
     expect(c.getSnapshot().error).toBeUndefined();
     await c.persisted();
@@ -467,9 +466,8 @@ describe('TaskListController persistence: robustness (review round 1)', () => {
     await c.flush();
     expect(todos.calls).toEqual([]);
     batch.mockRestore();
-    clock.fire();
-    await settle(100);
-    await c.flush();
+    clock.fire(); // nothing else is called: the recovery resumes the writes
+    await settle(200);
     expect(todos.calls.sort()).toEqual(['DELETE n.ics', 'PUT m.ics']);
     expect(serverTitle(todos, 'm')).toBe('Milk');
     expect(c.getSnapshot().error).toBeUndefined();
@@ -477,6 +475,21 @@ describe('TaskListController persistence: robustness (review round 1)', () => {
     await c.persisted();
     expect(await records.get(taskKey(LIST_URL, 'n'))).toBeUndefined();
     expect((await records.get<TaskRecord>(taskKey(LIST_URL, 'm')))?.dirty).toBe(false);
+  });
+
+  it('a recovery while the stopping worker still runs is not lost (one failed persist, then an edit)', async () => {
+    const { todos, records } = stores(t('m'));
+    const clock = manualTimers();
+    const c = controller(todos, records, false, clock.timers);
+    await c.refresh();
+    await c.persisted();
+    jest.spyOn(records, 'batch').mockRejectedValueOnce(new Error('disk'));
+    todos.calls.length = 0;
+    c.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
+    await settle(100);
+    expect(todos.calls).toEqual(['PUT m.ics']);
+    expect(c.getSnapshot().pending).toBe(0);
+    expect(c.getSnapshot().error).toBeUndefined();
   });
 
   it('hydrate never rejects: a restored record that throws while applied blocks the list', async () => {
