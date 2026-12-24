@@ -13,7 +13,7 @@ const RO = 'memory://t/ro/';
 const task = (uid: string, tags: string[], extra: Partial<Task> = {}): Task =>
   ({ uid, title: uid, tags, completed: false, sortOrder: 1024, ...extra });
 
-async function setup() {
+async function setup({ records = undefined as MemorySyncStore | undefined } = {}) {
   const todos = instrument(new MemoryTodoStore(A, [RO]));
   todos.seed('one', createTodoIcs(task('one', ['Work'])));
   todos.seed('two', createTodoIcs(task('two', ['work', 'home'], { completed: true })));
@@ -23,7 +23,7 @@ async function setup() {
     { url: A, displayName: 'A', readOnly: false }, { url: RO, displayName: 'Shared', readOnly: true },
   ] };
   const local = new MemoryKeyValueStore();
-  const store = new AccountStore({ local, todos, lists });
+  const store = new AccountStore({ local, todos, lists, records });
   await store.refresh();
   const server = gatedDeckServer();
   const board = server.addBoard({ title: 'Board', color: '0082C9', labels: [{ title: 'work', color: 'FF0000' }] });
@@ -150,4 +150,47 @@ test('editTagEverywhere plans from the fresh listing: a tag the cloud added sinc
   };
   expect(await editTagEverywhere({ store, deck, meta, boardController }, [], 'work', 'Job')).toBe(0);
   expect(server.board(other.id)!.labels.map(l => l.title).sort()).toEqual(['Bug', 'Job']);
+});
+
+test('editTagEverywhere also plans a tag that exists only through queued changes (an unsent rename)', async () => {
+  const { store, server, deck, meta, boardController, boards } = await setup();
+  const other = boards.find(b => b.title === 'Other')!;
+  // "Bug" renamed to "work" here; it couldn't be sent yet.
+  server.gate.fail({ method: 'PUT' }, 'offline');
+  const controller = boardController(other);
+  controller.queueOps([{ kind: 'updateLabel', labelId: other.labels[0].id, base: other.labels[0], patch: { title: 'work' } }]);
+  await controller.flush();
+  expect(controller.getSnapshot().pending).toBe(1);
+  expect(await editTagEverywhere({ store, deck, meta, boardController }, boards, 'work', 'Job')).toBe(0);
+  expect(server.board(other.id)!.labels.map(l => l.title)).toEqual(['Job']);
+});
+
+test('offline, a tag edit everywhere is remembered; the next listing plans it again (a tag the cloud added meanwhile too), then it is forgotten', async () => {
+  const records = new MemorySyncStore();
+  const { store, server, board, deck, meta } = await setup({ records });
+  const other = (await deck.listBoards()).find(b => b.title === 'Other')!;
+  // The boards as Home last saw them; then the cloud adds "work" to Other.
+  const shown = await deck.listBoards();
+  await deck.createLabel(other.id, { title: 'work', color: '00FF00' });
+  const controllers = new Map<number, DeckBoardController>();
+  const boardController = (b: DeckBoard) => {
+    if (!controllers.has(b.id)) controllers.set(b.id, new DeckBoardController(deck, b, { records }));
+    return controllers.get(b.id)!;
+  };
+  // No listing: the edit is planned on the boards as shown, and remembered.
+  server.gate.fail({ path: /^\/boards\?/ }, 'offline');
+  expect(await editTagEverywhere({ store, deck, meta, boardController }, shown, 'work', 'Job')).toBe(0);
+  expect(server.board(board)!.labels.map(l => l.title)).toEqual(['Job']);
+  expect(server.board(other.id)!.labels.map(l => l.title).sort()).toEqual(['Bug', 'work']);
+  expect(store.tagEdits.count).toBe(1);
+  expect(store.getSnapshot().waitingCount).toBe(1);
+  expect(await records.scan('tagedit/')).toHaveLength(1);
+
+  // The network is back and a listing arrives: the edit is planned again, then forgotten.
+  expect(await store.tagEdits.replay(await deck.listBoards(), boardController)).toBe(0);
+  expect(server.board(other.id)!.labels.map(l => l.title).sort()).toEqual(['Bug', 'Job']);
+  expect(server.board(board)!.labels.map(l => l.title)).toEqual(['Job']);
+  expect(store.tagEdits.count).toBe(0);
+  expect(store.getSnapshot().waitingCount).toBe(0);
+  expect(await records.scan('tagedit/')).toEqual([]);
 });

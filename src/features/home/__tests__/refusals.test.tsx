@@ -8,6 +8,9 @@ import { useHome } from '../useHome';
 import { instrument } from '../../../data/__tests__/helpers/caldav';
 import { conflictId } from '../../../data/sync/conflicts';
 
+/** No tag edit is pending here: Home never needs a board controller. */
+const noController = () => { throw new Error('no board controller in this test'); };
+
 /** FX6: a list with refused writes has a conflict (Try Again, Discard); Home's explicit refresh sends them again. */
 test('a refusal becomes the list\'s conflict; pull-to-refresh resends it, the automatic refresh does not', async () => {
   const todos = instrument(createDemoStore());
@@ -18,7 +21,7 @@ test('a refusal becomes the list\'s conflict; pull-to-refresh resends it, the au
   let home!: ReturnType<typeof useHome>;
   const setBoards = () => {};
   function Probe({ active }: { active: boolean }) {
-    home = useHome(services, setBoards, active);
+    home = useHome(services, setBoards, active, noController);
     return null;
   }
   const root = createRoot();

@@ -388,6 +388,25 @@ describe('the listing and texts that would be lost', () => {
     expect(shown(ctl, w.a)).toEqual([['new', '']]);
   });
 
+  it('a listing answered after a sent change is kept when the card had no listing yet', async () => {
+    const w = await world();
+    const api = new MemoryDeckStore(w.server);
+    const ctl = await w.loaded(api);
+    const list = api.listComments.bind(api);
+    let answer!: () => void;
+    jest.spyOn(api, 'listComments').mockImplementationOnce((ref) => new Promise((resolve) => {
+      answer = () => resolve(list(ref));
+    }));
+    const first = ctl.listComments(w.a);
+    await until(() => answer !== undefined);
+    await ctl.writeComment(w.a, { kind: 'add', message: 'hi' });
+    await ctl.flush();
+    answer();
+    await first;
+    expect(ctl.commentView(w.a).listed).toBe(true);
+    expect(shown(ctl, w.a)).toEqual([['hi', '']]);
+  });
+
   it('discarding a card never created keeps its comments: each asks on its own (#50) with its text to Copy', async () => {
     const w = await world();
     const ctl = await w.loaded();

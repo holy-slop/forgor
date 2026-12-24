@@ -16,7 +16,7 @@ const A = 'memory://t/a/';
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const task = (uid: string, tags: string[]): Task => ({ uid, title: uid, tags, completed: false, sortOrder: 1024 });
 
-async function setup() {
+async function setup(before?: (store: AccountStore) => Promise<void>) {
   const todos = new MemoryTodoStore(A);
   todos.seed('one', createTodoIcs(task('one', ['work'])));
   const lists = { listTaskLists: async () => [{ url: A, displayName: 'A', readOnly: false }] };
@@ -26,32 +26,49 @@ async function setup() {
   const own = server.addBoard({ title: 'Own', color: '0082C9', labels: [{ title: 'work', color: 'FF0000' }] });
   const shared = server.addBoard({ title: 'Shared', color: '0082C9', canManage: false, labels: [{ title: 'work', color: 'FF0000' }] });
   const deck = new MemoryDeckStore(server);
+  await before?.(store);
   const services = { store, lists, deck, meta: new LocalMeta(local) } as unknown as HomeServices;
   const root = createRoot();
   const box = { view: undefined as unknown as ReturnType<typeof useHome>, boards: [] as DeckBoard[] };
   // Stable, as on Home: a new callback each render would reload again and again.
   const setBoards = (boards: DeckBoard[]) => { box.boards = boards; };
+  const controllers = new Map<number, DeckBoardController>();
+  const boardController = (b: DeckBoard) => {
+    if (!controllers.has(b.id)) controllers.set(b.id, new DeckBoardController(deck, b));
+    return controllers.get(b.id)!;
+  };
   function Home() {
-    box.view = useHome(services, setBoards, true);
+    box.view = useHome(services, setBoards, true, boardController);
     return null;
   }
   await act(async () => { root.render(<Home />); });
   await act(async () => { await tick(); });
-  return { root, box, server, own, shared, deck };
+  return { root, box, server, own, shared };
 }
 
 it('a tag edit skips a board the user cannot manage and reports no failure', async () => {
-  const { root, box, server, own, shared, deck } = await setup();
+  const { root, box, server, own, shared } = await setup();
   try {
     expect(box.boards.find(b => b.id === shared)?.canManage).toBe(false);
     server.calls.length = 0;
     let message: string | undefined;
-    await act(async () => { message = await box.view.editTag('work', 'Office', box.boards, (b) => new DeckBoardController(deck, b)); });
+    await act(async () => { message = await box.view.editTag('work', 'Office', box.boards); });
     expect(message).toBe('');
     expect(box.view.error).toBe('');
     expect(server.board(own)!.labels.map(l => l.title)).toEqual(['Office']);
     expect(server.board(shared)!.labels.map(l => l.title)).toEqual(['work']);
     expect(server.calls.filter(c => c.includes(`/boards/${shared}/`))).toEqual([]);
+  } finally {
+    await act(async () => { root.unmount(); });
+  }
+});
+
+it('Home’s board listing plans a tag edit made without one again (then it is forgotten)', async () => {
+  const { root, box, server, own } = await setup(async (store) => { await store.tagEdits.add({ from: 'work', to: 'Office' }); });
+  try {
+    for (let i = 0; i < 5 && server.board(own)!.labels[0].title !== 'Office'; i++) await act(async () => { await tick(); });
+    expect(server.board(own)!.labels.map(l => l.title)).toEqual(['Office']);
+    expect(box.view.snapshot.waitingCount).toBe(0);
   } finally {
     await act(async () => { root.unmount(); });
   }

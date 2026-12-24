@@ -1,5 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
+import { PendingTagEdits } from '../../../data/deck';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { useHome, type HomeServices } from '../useHome';
 
@@ -62,6 +63,7 @@ function setup() {
     },
     flush: async () => {},
     homeWrite: (write: () => Promise<void>) => write(),
+    tagEdits: new PendingTagEdits(),
   };
   let labels = ['work'];
   const deck = { listBoards: async () => [{ id: 1, title: 'Board', labels: labels.map((title, id) => ({ id, title })) }] };
@@ -78,7 +80,7 @@ async function mount(services: HomeServices) {
   const setBoards = jest.fn();
   const box = { view: undefined as unknown as ReturnType<typeof useHome> };
   function Home() {
-    box.view = useHome(services, setBoards, true);
+    box.view = useHome(services, setBoards, true, noController);
     return null;
   }
   await act(async () => { root.render(<Home />); });
@@ -86,7 +88,7 @@ async function mount(services: HomeServices) {
   return { box, root, setBoards };
 }
 
-/** Never called: `editTagEverywhere` is mocked here. */
+/** Never called: `editTagEverywhere` is mocked here, and no tag edit is pending. */
 const noController = () => { throw new Error('no board controller in this test'); };
 
 beforeEach(() => mockEdit.mockReset());
@@ -106,8 +108,8 @@ it('two quick tag edits run one after the other, never interleaved', async () =>
     let a: Promise<string> | undefined;
     let b: Promise<string> | undefined;
     await act(async () => {
-      a = box.view.editTag('work', 'Job', [], noController);
-      b = box.view.editTag('home', null, [], noController);
+      a = box.view.editTag('work', 'Job', []);
+      b = box.view.editTag('home', null, []);
       await tick();
     });
     expect(log).toEqual(['start work']);
@@ -127,7 +129,7 @@ it('a tag edit asked for while a move is saving waits for the move', async () =>
   try {
     await act(async () => { box.view.move([0], 2); await tick(); });
     let edited: Promise<string> | undefined;
-    await act(async () => { edited = box.view.editTag('work', 'Job', [], noController); await tick(); });
+    await act(async () => { edited = box.view.editTag('work', 'Job', []); await tick(); });
     expect(gates.length).toBeGreaterThan(0);
     expect(mockEdit).not.toHaveBeenCalled();
     for (let i = 0; i < 5; i++) await act(async () => { gates.forEach(g => g.resolve()); await tick(); });
@@ -146,7 +148,7 @@ it('says it is editing tags while an edit is queued or running', async () => {
   try {
     expect(box.view.tagging).toBe(false);
     let edited: Promise<string> | undefined;
-    await act(async () => { edited = box.view.editTag('work', null, [], noController); await tick(); });
+    await act(async () => { edited = box.view.editTag('work', null, []); await tick(); });
     expect(box.view.tagging).toBe(true);
     await act(async () => { gate.resolve(); await tick(); });
     expect(await edited).toBe('2 lists or boards couldn’t be updated. Pull to refresh to retry.');
@@ -162,7 +164,7 @@ it('a failing edit reports its message instead of a Home error', async () => {
   mockEdit.mockRejectedValue(new Error('boom'));
   try {
     let message = '';
-    await act(async () => { message = await box.view.editTag('work', null, [], noController); });
+    await act(async () => { message = await box.view.editTag('work', null, []); });
     expect(message).not.toBe('');
     expect(box.view.error).toBe('');
   } finally {
@@ -182,7 +184,7 @@ it('the reload after a tag edit starts after its writes, not joined to a refresh
     await act(async () => { pulled = box.view.refresh(); await tick(); });
     holdRefresh(undefined);
     let edited: Promise<string> | undefined;
-    await act(async () => { edited = box.view.editTag('work', 'Job', [], noController); await tick(); });
+    await act(async () => { edited = box.view.editTag('work', 'Job', []); await tick(); });
     await act(async () => { reading.resolve(); await tick(); });
     await act(async () => { await pulled; expect(await edited).toBe(''); await tick(); });
     const last = setBoards.mock.calls.at(-1)?.[0];
@@ -198,7 +200,7 @@ it('the reload after a write asks the store for a fresh full read; a plain refre
   mockEdit.mockResolvedValue(0);
   try {
     refreshes.length = 0;
-    await act(async () => { await box.view.editTag('work', 'Job', [], noController); await tick(); });
+    await act(async () => { await box.view.editTag('work', 'Job', []); await tick(); });
     expect(refreshes).toEqual([{ full: true, fresh: true }]);
     refreshes.length = 0;
     await act(async () => { await box.view.refresh(); await tick(); });

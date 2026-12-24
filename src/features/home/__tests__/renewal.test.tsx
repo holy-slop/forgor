@@ -4,6 +4,7 @@ import { AccountRuntime } from '../../../data/accountRuntime';
 import { authHeader } from '../../../data/account';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { useHome } from '../useHome';
+import type { DeckBoard } from '../../../data/deck';
 
 const account = { server: 'https://example.test', loginName: 'user', appPassword: 'first' };
 const renewed = { ...account, appPassword: 'second' };
@@ -57,9 +58,10 @@ it.each(['cold launch', 'list save', 'reorder'])('resumes Home after expiry duri
     return new Response(JSON.stringify([{ id: 1, title: 'Board', color: '123456', labels: [] }]));
   });
   const boards = jest.fn();
+  const boardController = (b: DeckBoard) => runtime.boardController(b.id, b);
   let view!: ReturnType<typeof useHome>;
   function Home() {
-    view = useHome(runtime, boards, true);
+    view = useHome(runtime, boards, true, boardController);
     return null;
   }
   try {

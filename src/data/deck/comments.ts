@@ -159,11 +159,12 @@ export class BoardComments {
 
   /**
    * A listing request (`generation`) answered: kept unless a later request or a sent change came
-   * meanwhile. Returns the card's listing now.
+   * meanwhile, and the card has a listing already (a late one beats none). Returns the card's
+   * listing now.
    */
   answered(cardId: number, generation: number, listed: DeckComment[]): DeckComment[] {
     const id = this.host.resolve(cardId);
-    if (this.generations.get(id) === generation) this.setListing(id, listed);
+    if (this.generations.get(id) === generation || !this.listings.has(id)) this.setListing(id, listed);
     return this.listings.get(id) ?? listed;
   }
 

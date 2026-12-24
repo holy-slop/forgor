@@ -43,7 +43,7 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
   const {
     home, rows, loaded, snapshot, calendars, busy, blocked, tagging, pendingUrl, error, setError, refresh, save, remove, move,
     editTag: queueTagEdit,
-  } = useHome(services, setBoards, active);
+  } = useHome(services, setBoards, active, boardController);
   const [editing, setEditing] = useState(false);
   // RN iOS font scales jump from 1.353 (XXXL) to 1.786 (Accessibility Medium).
   const { fontScale } = useWindowDimensions();
@@ -74,7 +74,7 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
   async function editTag(from: string, to: string | null) {
     setTagSettings(undefined);
     setTagEdit(undefined);
-    const failure = await queueTagEdit(from, to, boards, boardController);
+    const failure = await queueTagEdit(from, to, boards);
     onTagEdited?.();
     setTagEdit(failure ? { from, to, message: failure } : undefined);
   }

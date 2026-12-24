@@ -1,6 +1,7 @@
 import { runInSession, type WriteSession } from './session';
 import { flattenVisible, parseTodo, retagTasks, type Action, type ListTask, type Task, type TaskMap } from '../model';
 import { AccountCache } from './accountCache';
+import { PendingTagEdits } from './deck/tagEdits';
 import type { TaskListInfo, TaskListsApi, TodoStore } from './caldav';
 import { CollectionController, type CollectionTasksHost, type ListWork } from './collections';
 import type { DueItem, DueItemsSource } from './dueItems';
@@ -170,7 +171,7 @@ export class AccountStore {
   private noticeSeq = 0;
 
   pendingCount() {
-    return this.snapshot.pending + this.homePending + this.transfers.pendingCount();
+    return this.snapshot.pending + this.homePending + this.transfers.pendingCount() + this.tagEdits.count;
   }
 
   async homeWrite(write: () => Promise<void>) {
@@ -204,6 +205,9 @@ export class AccountStore {
   /** Where list-level conflicts go (`options.conflicts`, or the store's own). */
   readonly conflicts: ConflictCenter;
   private readonly transfers: TransferRunner;
+  /** Tag edits made everywhere without a live board listing: planned again over the next one (deck/tagEdits.ts). */
+  readonly tagEdits: PendingTagEdits;
+  private readonly unsubscribeTagEdits: () => void;
   private readonly unsubscribeCollections: () => void;
   private shownLists: readonly TaskListInfo[] = [];
   /** `options.records`, closed by `dispose`: nothing is stored after it. */
@@ -234,6 +238,8 @@ export class AccountStore {
       tasks: this.collectionHost(),
     });
     this.unsubscribeCollections = this.collections.subscribe(() => this.collectionsChanged());
+    this.tagEdits = new PendingTagEdits(this.records, options.log);
+    this.unsubscribeTagEdits = this.tagEdits.subscribe(() => this.set({})); // waitingCount
     this.transfers = new TransferRunner({
       todos: options.todos,
       session: options.session,
@@ -310,6 +316,7 @@ export class AccountStore {
     }
     this.entries.clear();
     this.unsubscribeCollections();
+    this.unsubscribeTagEdits();
     this.collections.dispose();
     this.listeners.clear();
   }
@@ -319,7 +326,7 @@ export class AccountStore {
    * share the run, `refresh` calls it first). Never rejects.
    */
   hydrate(): Promise<void> {
-    return this.cache.hydrate();
+    return Promise.all([this.cache.hydrate(), this.tagEdits.hydrate()]).then(() => undefined);
   }
 
   /** The conflicts were read by `hydrate`: a board's holds whose conflict is missing may be released. */
@@ -883,7 +890,7 @@ export class AccountStore {
       listErrors: errorsSame ? prevErrors : listErrors,
       pending,
       keptLists,
-      waitingCount: pending - kept + this.homePending + (this.transfers?.pendingCount() ?? 0),
+      waitingCount: pending - kept + this.homePending + (this.transfers?.pendingCount() ?? 0) + (this.tagEdits?.count ?? 0),
       storageError: this.collections?.getSnapshot().error,
     };
   }

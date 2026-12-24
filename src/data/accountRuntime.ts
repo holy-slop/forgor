@@ -173,6 +173,15 @@ export class AccountRuntime {
     return count;
   }
 
+  /**
+   * A live board listing arrived: the tag edits made everywhere without one are planned again over
+   * it, on this account's board controllers, then forgotten (deck/tagEdits.ts). Returns how many
+   * boards refused a change.
+   */
+  replayPendingTagEdits(listing: readonly DeckBoard[]): Promise<number> {
+    return this.store.tagEdits.replay(listing, (board) => this.boardController(board.id, board));
+  }
+
   /** Kept titles (part of `pendingCount`): never synced, only copied or discarded. */
   keptCount() {
     return this.store.keptCount();

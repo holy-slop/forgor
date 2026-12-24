@@ -701,3 +701,29 @@ describe('the account records (C7)', () => {
     runtime.dispose();
   });
 });
+
+it('keeps a tag edit made without a board listing across a restart, counts it as waiting, replays it after a listing and clears it at Discard', async () => {
+  const local = new MemoryKeyValueStore();
+  const records = new MemorySyncStore();
+  const storage = { local, meta: new LocalMeta(local), records };
+  const request = jest.fn(async () => new Response('[]'));
+  const first = new AccountRuntime(account, storage, jest.fn(), request);
+  await first.hydrate();
+  await first.store.tagEdits.add({ from: 'work', to: 'Job' });
+  expect(first.store.getSnapshot().waitingCount).toBe(1);
+  first.dispose();
+
+  const second = new AccountRuntime(account, storage, jest.fn(), request);
+  await second.hydrate();
+  expect(second.store.getSnapshot().waitingCount).toBe(1);
+  expect(second.pendingCount()).toBe(1);
+  // A listing arrived: the edit is planned again (here no board has the tag) and forgotten.
+  expect(await second.replayPendingTagEdits([])).toBe(0);
+  expect(second.store.getSnapshot().waitingCount).toBe(0);
+  expect(await records.scan('tagedit/')).toEqual([]);
+
+  await second.store.tagEdits.add({ from: 'home', to: null });
+  expect(await records.scan('tagedit/')).toHaveLength(1);
+  await second.discard(async () => {});
+  expect(await records.scan('tagedit/')).toEqual([]);
+});

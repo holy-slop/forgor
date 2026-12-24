@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AccountStore } from '../../data/accountStore';
 import type { TaskListInfo } from '../../data/caldav';
-import type { DeckApi, DeckBoard, DeckBoardController } from '../../data/deck';
+import type { BoardControllerFor, DeckApi, DeckBoard } from '../../data/deck';
 import { runInSession } from '../../data/session';
 import { errorCategory, errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
@@ -41,7 +41,12 @@ class StaleOrder extends Error {
 
 const failureText = (e: unknown) => e instanceof StaleOrder ? e.message : errorText(e);
 
-export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[]) => void, active: boolean) {
+/**
+ * Home's data and writes. `boardController`: the account's board controllers (stable): tag edits
+ * everywhere queue their label ops there, also those planned again after a board listing.
+ */
+export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[]) => void, active: boolean,
+  boardController: BoardControllerFor) {
   const { store, deck, meta } = services;
   const { collections } = store;
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
@@ -85,7 +90,11 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
         const resolved = await resolveIcons(meta, store.getSnapshot().lists);
         setIcons(new Map(resolved.map(l => [l.url, l.icon])));
       }),
-      runInSession(deck.session, () => deck.listBoards()).then(setBoards),
+      runInSession(deck.session, () => deck.listBoards()).then((listed) => {
+        setBoards(listed);
+        // A live listing: tag edits made without one are planned again (their failures show on the boards).
+        void store.tagEdits.replay(listed, boardController).catch(() => {});
+      }),
       Promise.all([meta.getGroups(), meta.getSmartLists()]).then(([localGroups, definitions]) => {
         setGroups(localGroups);
         setSmart(definitions);
@@ -97,7 +106,7 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
     setNow(new Date());
     // Offline is the status line's (a state, not an error).
     if (failure && errorCategory(failure.reason) !== 'offline') setError(errorText(failure.reason));
-  }, [store, deck, meta, setBoards]);
+  }, [store, deck, meta, setBoards, boardController]);
 
   // `full`: the reload afterwards reads every list. Only a plain refresh may join a full refresh
   // already queued; a write's reload must start after its own writes. A full write (a tag edit)
@@ -266,10 +275,8 @@ export function useHome(services: HomeServices, setBoards: (boards: DeckBoard[])
    * Home write: behind moves, settings saves, removals and other tag edits, never beside them. Home
    * reloads in full once its writes are done. Resolves with the failure to show ('' when every list
    * and board was updated). `boards`: the boards on screen, used if they cannot be read again.
-   * `boardController`: the account's board controllers (the tag's label ops go into their queues).
    */
-  function editTag(from: string, to: string | null, boards: readonly DeckBoard[],
-    boardController: (board: DeckBoard) => DeckBoardController): Promise<string> {
+  function editTag(from: string, to: string | null, boards: readonly DeckBoard[]): Promise<string> {
     // Not run: a cross-list move started while it waited.
     let failure = 'Tags couldn’t be updated while reminders were moving. Try again.';
     setTagEdits(n => n + 1);

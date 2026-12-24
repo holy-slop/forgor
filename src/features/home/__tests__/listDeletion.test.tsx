@@ -3,11 +3,15 @@ import { createRoot } from 'test-renderer';
 import { CollectionController } from '../../../data/collections';
 import { MemoryListCollections } from '../../../data/demo';
 import { HttpError } from '../../../data/errors';
+import { PendingTagEdits } from '../../../data/deck';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { ConflictCenter } from '../../../data/sync/conflicts';
 import { MemorySyncStore } from '../../../data/sync/store';
 import { createListDeletion, ListDeletionContext } from '../listDeletion';
 import { useHome, type HomeServices } from '../useHome';
+
+/** No tag edit is pending here: Home never needs a board controller. */
+const noController = () => { throw new Error('no board controller in this test'); };
 
 // Spec 26: List Settings inside a list deletes through Home's removal (ListRemoval, HomeQueue).
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -41,6 +45,7 @@ function setup({ notify = true } = {}) {
     },
     flush: async () => {},
     homeWrite: (write: () => Promise<void>) => write(),
+    tagEdits: new PendingTagEdits(),
   };
   const services = { store, deck: { listBoards: async () => [] }, meta } as unknown as HomeServices;
   return { services, lists, meta, collections };
@@ -52,7 +57,7 @@ async function mount(services: HomeServices) {
   const setBoards = jest.fn();
   const view = {} as { home: ReturnType<typeof useHome> };
   function Home() {
-    view.home = useHome(services, setBoards, true);
+    view.home = useHome(services, setBoards, true, noController);
     return null;
   }
   await act(async () => { root.render(<ListDeletionContext.Provider value={deletion}><Home /></ListDeletionContext.Provider>); });

@@ -1,7 +1,11 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
+import { PendingTagEdits } from '../../../data/deck';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { useHome, type HomeServices } from '../useHome';
+
+/** No tag edit is pending here: Home never needs a board controller. */
+const noController = () => { throw new Error('no board controller in this test'); };
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => {
@@ -56,6 +60,7 @@ function setup() {
     refresh: async () => { snapshot = build(); listeners.forEach(l => l()); },
     flush: async () => {},
     homeWrite: (write: () => Promise<void>) => write(),
+    tagEdits: new PendingTagEdits(),
   };
   const deck = { listBoards: async () => [] };
   const services = { store, deck, meta: new LocalMeta(new MemoryKeyValueStore()) } as unknown as HomeServices;
@@ -67,7 +72,7 @@ async function mount(services: HomeServices) {
   const setBoards = jest.fn();
   const box = { view: undefined as unknown as ReturnType<typeof useHome> };
   function Home() {
-    box.view = useHome(services, setBoards, true);
+    box.view = useHome(services, setBoards, true, noController);
     return null;
   }
   await act(async () => { root.render(<Home />); });
