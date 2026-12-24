@@ -250,6 +250,7 @@ export function Results({
                   listName={store.listInfo(listUrl)?.displayName}
                   canIndent={item.hasChildren !== undefined && !!targets.get(listUrl)?.has(uid)}
                   onInfo={info}
+                  moving={item.moving}
                 />
               );
             })}

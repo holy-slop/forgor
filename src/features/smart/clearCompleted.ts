@@ -1,4 +1,5 @@
 import type { AccountStore } from '../../data/accountStore';
+import { withoutMoving } from '../../data/movingLocks';
 import { clearIds, clearVerified } from '../tasks/listLogic';
 
 /**
@@ -10,7 +11,8 @@ export async function clearCompleted(store: AccountStore, months: number): Promi
   const candidates = store.getSnapshot().lists.flatMap((list) => {
     const snap = store.controllerFor(list.url).getSnapshot();
     if (snap.readOnly) return [];
-    const ids = clearIds(snap.ui.tasks, months, timestamp);
+    // A subtree a queued move takes away is not this list's to clear.
+    const ids = clearIds(withoutMoving(snap.ui.tasks, snap.movingTo), months, timestamp);
     return ids.length ? [{ list, snap, ids }] : [];
   });
   for (const { list, snap, ids } of candidates) {

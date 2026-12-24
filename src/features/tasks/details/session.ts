@@ -151,7 +151,8 @@ export class DetailsSession {
         // Only D2 can authenticate a resume. Keep the original tuple even after the root arrives.
         this.update({ retry: 'move' });
         const result = await store.moveTask(listUrl, uid, chosen);
-        if (result.placement !== 'done' || result.remaining.length || result.failed) {
+        // Queued offline: it moves once the app is back online (shown as moving until then).
+        if ((result.placement !== 'done' && result.placement !== 'queued') || result.remaining.length || result.failed) {
           const refused = result.placement === 'none' && !retry && !result.moved.length;
           this.update({
             owner: result.placement === 'pending' && result.moved.includes(uid) ? chosen : f.owner,
@@ -161,7 +162,8 @@ export class DetailsSession {
           store.clearNotice();
           return;
         }
-        this.update({ owner: chosen, retry: undefined });
+        // A queued task stays in its list until the move runs.
+        this.update({ owner: result.placement === 'queued' ? f.owner : chosen, retry: undefined });
       }
       this.finish();
     } catch {

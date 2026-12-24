@@ -30,7 +30,9 @@ export function useMoveBatch(controller: TaskListController, store: HomeServices
             };
           const response = await store.moveTask(from, uid, to);
           const notice = store.getSnapshot().notice;
-          if (notice && (response.failed || response.remaining.length || response.placement !== 'done')) {
+          // A queued move (offline) is pending, not failed: no notice belongs to it.
+          const incomplete = response.failed || response.remaining.length || response.placement !== 'done';
+          if (notice && response.placement !== 'queued' && incomplete) {
             store.clearNotice();
             return { ...response, failed: { message: notice } };
           }

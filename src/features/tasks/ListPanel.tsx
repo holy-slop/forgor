@@ -10,6 +10,7 @@ import {
   tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { useRef, useState, useSyncExternalStore } from 'react';
+import { withoutMoving } from '../../data/movingLocks';
 import type { TaskListController } from '../../data/taskListController';
 import { isAllDay, tagIndex } from '../../model';
 import { HomeEditor } from '../home/Editor';
@@ -86,7 +87,8 @@ export function ListPanel({
   const [now] = useState(() => new Date());
   const locked = moving || busy || snap.reserved || account.moving;
   const destructive = panel.kind === 'delete' || panel.kind === 'clear';
-  const targets = panel.kind === 'clear' ? clearIds(snap.ui.tasks, panel.months, now) : ids;
+  // A subtree a queued move takes away is not this list's to clear.
+  const targets = panel.kind === 'clear' ? clearIds(withoutMoving(snap.ui.tasks, snap.movingTo), panel.months, now) : ids;
   const title =
     panel.kind === 'move'
       ? 'Move to List'
@@ -270,6 +272,9 @@ export function ListPanel({
                 <Text>
                   {batch.items.filter((i) => i.status === 'Moved').length +
                     ' moved · ' +
+                    (batch.items.some((i) => i.status === 'Pending')
+                      ? batch.items.filter((i) => i.status === 'Pending').length + ' pending (offline) · '
+                      : '') +
                     batch.items.filter((i) => i.status === 'Waiting').length +
                     ' waiting'}
                 </Text>

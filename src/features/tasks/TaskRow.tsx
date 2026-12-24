@@ -6,10 +6,12 @@ import {
   buttonStyle,
   Animation,
   animation,
+  disabled,
   font,
   lineLimit,
   foregroundStyle,
   frame,
+  opacity,
   padding,
 } from '@expo/ui/swift-ui/modifiers';
 import { memo } from 'react';
@@ -44,6 +46,11 @@ interface TaskRowProps {
   actions: RowActions;
   /** Opens the details sheet; the ⓘ shows on the row being edited, like Reminders. */
   onInfo?: (uid: string) => void;
+  /**
+   * A queued move is bringing the task here (it syncs when the app is back online): dimmed,
+   * labelled "Moving", and nothing on it can be tapped (decision 9).
+   */
+  moving?: boolean;
 }
 
 /**
@@ -61,11 +68,12 @@ export const TaskRow = memo(function TaskRow({
   collapsedCount,
   selected,
   onSelect,
+  moving,
 }: TaskRowProps) {
   const { task, uid, depth, hasChildren, isCollapsed } = row;
   const completed = task.completed;
 
-  const titleButton = titleAction ?? (!actions.readOnly && !onSelect
+  const titleButton = moving ? undefined : titleAction ?? (!actions.readOnly && !onSelect
     ? { label: 'Edit ' + (task.title || 'reminder'), onPress: () => actions.startEditing(uid) }
     : undefined);
   const title = (
@@ -160,8 +168,9 @@ export const TaskRow = memo(function TaskRow({
           </Button>
         ) : null}
         {listName ? <Text modifiers={[small, secondaryText]}>{listName}</Text> : null}
+        {moving ? <Text testID={'moving-' + uid} modifiers={[small, secondaryText]}>Moving</Text> : null}
       </VStack>
-      {!onSelect && (isEditing || actions.readOnly) && onInfo ? (
+      {!moving && !onSelect && (isEditing || actions.readOnly) && onInfo ? (
         <InfoButton uid={uid} title={task.title} color={actions.accent} onPress={() => onInfo(uid)} />
       ) : null}
       {onSelect ? null : (
@@ -176,6 +185,10 @@ export const TaskRow = memo(function TaskRow({
     </HStack>
   );
 
+  if (moving)
+    return (
+      <Group modifiers={[...taskRowChrome, disabled(true), opacity(0.5)]}>{content}</Group>
+    );
   if (onSelect)
     return (
       <Group modifiers={taskRowChrome}>

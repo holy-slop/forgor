@@ -55,7 +55,7 @@ async function setup() {
   const controller = new TaskListController(todos, url);
   const meta = new LocalMeta(new MemoryKeyValueStore());
   // The open list is browseable (FX6: a list missing from the inventory is unavailable).
-  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], moving: false };
+  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], tasks: [], moving: false };
   // The first MOVE waits for release().
   let release!: () => void;
   const wait = new Promise<void>((resolve) => {

@@ -6,8 +6,10 @@ import type { DueItem, DueItemsSource } from './dueItems';
 import { AuthError, OfflineError, toAppError } from './errors';
 import { errorCategory, errorText } from './errorText';
 import { LocalMeta, type KeyValueStore } from './local';
+import { arriving, NO_LOCKS, withoutMoving, type MovingLocks } from './movingLocks';
 import { MemorySyncStore, type SyncStore } from './sync/store';
 import { ConflictCenter } from './sync/conflicts';
+import type { Connectivity } from './sync/connectivity';
 import { TaskListController, type KeptTitle } from './taskListController';
 import { keptPrefix, keptSeqKey, taskPrefix } from './taskRecords';
 import { TransferRunner, type MoveResult, type TransferList } from './transfers';
@@ -26,6 +28,9 @@ import { TransferRunner, type MoveResult, type TransferList } from './transfers'
  * - Edits made from a smart list go to the owning list's controller (`dispatch(listUrl, action)`).
  * - `moveTask` moves a task and its subtree to another list (`TransferRunner`, transfers.ts). Both
  *   lists are held for the whole move: edits to either are refused (`moving`, `ControllerSnapshot.reserved`).
+ *   Offline (with `records`) the move is queued and `runQueued` runs it later. Until then `tasks`
+ *   shows the subtree at the end of the target (`moving: true`) instead of in its source, and an
+ *   edit of it made through the target (`dispatch`) is refused by its source.
  * - Account-level failures from any request: `AuthError` sets `signedOut` (the app password is no
  *   longer valid: sign in again), `OfflineError` sets `offline` until a later listing succeeds in a
  *   refresh without network failures.
@@ -51,7 +56,9 @@ export interface AccountSnapshot {
   lists: readonly TaskListInfo[];
   /**
    * Every task of every loaded browseable list: list by list, each list in tree pre-order. Feed to
-   * src/model/queries. Lists retained only for recovery are left out.
+   * src/model/queries. Lists retained only for recovery are left out. A subtree a queued move
+   * takes to another list is listed at the end of that list, its top task top level and last, with
+   * `moving: true` (not in the list it leaves).
    */
   tasks: readonly ListTask[];
   /** Deck cards with a due date (for Today and Scheduled). */
@@ -109,6 +116,8 @@ export interface AccountStoreOptions {
    * server's value.
    */
   conflicts?: ConflictCenter;
+  /** Offline (`online === false`), a move between lists is queued without trying (needs `records`). */
+  connectivity?: Connectivity;
 }
 
 const unsupported = () => Promise.reject(new Error('Changing task lists is not supported here'));
@@ -124,8 +133,11 @@ interface ListEntry extends TransferList {
   live: boolean;
   /** What the list-level conflicts depend on, when last reviewed. */
   reviewed?: string;
-  /** Cached pre-order of the controller's tasks (by identity of its task map). */
-  order?: { tasks: TaskMap; items: ListTask[] };
+  /**
+   * Cached pre-order of the controller's tasks (by identity of its task map and locks), without the
+   * subtrees queued moves take away, and those subtrees per list they move to.
+   */
+  order?: { tasks: TaskMap; locks: MovingLocks; items: ListTask[]; leaving: Map<string, ListTask[]> };
 }
 
 export class AccountStore {
@@ -205,12 +217,18 @@ export class AccountStore {
       session: options.session,
       local: options.local,
       records: options.records,
+      conflicts: this.conflicts,
+      connectivity: options.connectivity,
       log: options.log,
       host: {
         list: (url) => this.entry(url),
         noteError: (err) => this.noteError(err),
         setMoving: (moving) => this.set({ moving }),
         setNotice: (notice) => this.setNotice(notice),
+        ready: (url) => this.collections.exists(url) && this.isBrowseable(url),
+        listName: (url) => this.listInfo(url)?.displayName ?? this.collections.name(url) ?? '',
+        locate: (uid, except) =>
+          [...this.entries].find(([url, e]) => !except.includes(url) && this.isBrowseable(url) && e.controller.serverEntry(uid))?.[0],
       },
     });
   }
@@ -386,6 +404,8 @@ export class AccountStore {
    * stops (an open screen still holding it can't edit), its records and its conflicts go.
    */
   private async forget(url: string) {
+    // Queued moves from or to it are dropped (their subtrees editable again), before a queued run reaches them.
+    const transfers = this.transfers.forget(url).catch((err) => this.log(`forgetting a list's moves failed: ${errorCategory(err)}`));
     const entry = this.entries.get(url);
     if (entry) {
       entry.unsubscribe();
@@ -402,6 +422,7 @@ export class AccountStore {
     } catch (err) {
       this.log(`forgetting a list failed: ${errorCategory(err)}`);
     }
+    await transfers;
     // Home re-reads its groups (it may hold the list's membership in memory).
     this.set({ groupsRevision: this.snapshot.groupsRevision + 1 });
   }
@@ -448,6 +469,8 @@ export class AccountStore {
       if (!records && Object.keys(tasks).length) moved.controller.dispatch({ type: 'setTasks', tasks });
       moved.controller.releaseOrphanHolds();
       moved.controller.resumeWrites();
+      // Queued moves from or to the list follow it (their subtrees are locked again there).
+      await this.transfers.remap(from, to).catch((err) => this.log(`moving a list's transfers failed: ${errorCategory(err)}`));
     } finally {
       // From here the old URL leads to the new one, until the collections lead there themselves.
       this.redirects.set(from, to);
@@ -481,7 +504,14 @@ export class AccountStore {
    * Refused there (with a notice on that controller) while the list is read-only or held by a move.
    */
   dispatch(listUrl: string, action: Action): boolean {
-    return this.controllerFor(listUrl).dispatch(action);
+    const controller = this.controllerFor(listUrl);
+    // A task shown moving into this list is still its source's: that list refuses the edit.
+    if ('uid' in action && !controller.getSnapshot().ui.tasks[action.uid]) {
+      for (const e of this.entries.values()) {
+        if (e.controller.movingTarget(action.uid) === listUrl) return e.controller.dispatch(action);
+      }
+    }
+    return controller.dispatch(action);
   }
 
   /** Kept titles over all lists (part of `pendingCount`): they are never sent. */
@@ -537,8 +567,13 @@ export class AccountStore {
       const writable = !readOnly && !controller?.getSnapshot().readOnly;
       if (writable && (!controller || controller.unread())) unread.push(url);
       if (!controller) continue;
-      const { tasks, changed: uids } = retagTasks(controller.getSnapshot().ui.tasks, from, to);
+      // A subtree a queued move takes away is locked: it keeps its tags (not this list's to edit).
+      const { ui, movingTo } = controller.getSnapshot();
+      const retagged = retagTasks(withoutMoving(ui.tasks, movingTo), from, to);
+      const uids = retagged.changed;
       if (!uids.length) continue;
+      const tasks = { ...ui.tasks };
+      for (const uid of uids) tasks[uid] = retagged.tasks[uid];
       if (!writable) {
         skippedReadOnly++;
         continue;
@@ -599,6 +634,8 @@ export class AccountStore {
     const offlineBefore = this.offlineFailures;
     // Spec run order: the lists' own changes (create, fields, delete) go before discovery.
     await this.collections.hydrate();
+    // Queued moves lock their subtrees before the lists show them.
+    await this.transfers.hydrate().catch((err) => this.log(`loading queued moves failed: ${errorCategory(err)}`));
     await this.collections.flush();
     const [lists] = await Promise.all([this.listLists(), this.refreshDueItems()]);
     if (!lists) {
@@ -711,13 +748,14 @@ export class AccountStore {
   /** The derived parts of the snapshot; keeps `tasks` identical while no list's tasks changed. */
   private merged(): Pick<AccountSnapshot, 'tasks' | 'listErrors' | 'pending' | 'keptLists'> {
     const keptLists: { url: string; name: string; count: number }[] = [];
-    const chunks: ListTask[][] = [];
+    const chunks = new Map<string, ListTask[]>();
+    const arrivals = new Map<string, ListTask[]>();
     const listErrors: Record<string, string> = {};
     let pending = this.collections?.getSnapshot().pending ?? 0;
     for (const url of this.orderedUrls()) {
       const e = this.entries.get(url)!;
       const snap = e.controller.getSnapshot();
-      if (e.order?.tasks !== snap.ui.tasks) e.order = { tasks: snap.ui.tasks, items: preorder(url, snap.ui.tasks) };
+      if (e.order?.tasks !== snap.ui.tasks || e.order.locks !== snap.movingTo) e.order = listView(url, snap.ui.tasks, snap.movingTo);
       pending += snap.pending;
       const info = this.listInfo(url);
       if (!info) {
@@ -725,12 +763,13 @@ export class AccountStore {
         if (snap.kept.length) keptLists.push({ url, name: this.collections.name(url) ?? 'List', count: snap.kept.length });
         continue;
       }
-      chunks.push(e.order.items);
+      chunks.set(url, e.order.items);
+      for (const [to, rows] of e.order.leaving) arrivals.set(to, [...(arrivals.get(to) ?? []), ...rows]);
       // Display text (the controller never keeps raw messages).
       if (snap.error) listErrors[url] = snap.error;
     }
     const prev = this.snapshot?.tasks;
-    const flat = chunks.flat();
+    const flat = [...chunks].flatMap(([url, items]) => [...items, ...(arrivals.get(url) ?? [])]);
     const same = prev && prev.length === flat.length && flat.every((t, i) => t === prev[i]);
     const prevErrors = this.snapshot?.listErrors;
     const errorsSame =
@@ -758,12 +797,24 @@ export class AccountStore {
   moveTask(fromListUrl: string, uid: string, toListUrl: string): Promise<MoveResult> {
     return this.transfers.moveTask(fromListUrl, uid, toListUrl);
   }
+
+  /** Runs the moves queued offline, in FIFO order (`TransferRunner.runQueued`; the scheduler calls it). */
+  runQueued(): Promise<void> {
+    return this.transfers.runQueued();
+  }
 }
 
 /** Every task of a list in tree pre-order (completed included). */
-function preorder(listUrl: string, tasks: TaskMap): ListTask[] {
+function preorder(listUrl: string, tasks: TaskMap, moving = false): ListTask[] {
   const rows = flattenVisible(tasks, { collapsed: new Set(), showCompleted: true });
-  return rows.map((r) => ({ listUrl, task: r.task }));
+  return rows.map((r) => (moving ? { listUrl, task: r.task, moving } : { listUrl, task: r.task }));
+}
+
+/** A list's rows without the subtrees queued moves take away, and those subtrees per list they move to. */
+function listView(url: string, tasks: TaskMap, locks: MovingLocks): NonNullable<ListEntry['order']> {
+  if (locks === NO_LOCKS) return { tasks, locks, items: preorder(url, tasks), leaving: new Map() };
+  const leaving = new Map([...arriving(tasks, locks)].map(([to, moving]) => [to, preorder(to, moving, true)]));
+  return { tasks, locks, items: preorder(url, withoutMoving(tasks, locks)), leaving };
 }
 
 /** Moves a list's task records and kept titles to another list URL (one batch). */

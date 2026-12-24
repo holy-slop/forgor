@@ -198,13 +198,19 @@ export function allList(tasks: readonly ListTask[], showCompleted = false): Smar
   const groups: ByListGroup[] = [];
   for (const [listUrl, list] of byList(tasks)) {
     const map: Record<string, Task> = {};
-    for (const t of list) map[t.task.uid] = t.task;
+    const moving = new Set<string>();
+    for (const t of list) {
+      map[t.task.uid] = t.task;
+      if (t.moving) moving.add(t.task.uid);
+    }
     const rows = flattenVisible(map as TaskMap, { collapsed: new Set(), showCompleted });
     if (rows.length === 0) continue;
     groups.push({
       id: listUrl,
       listUrl,
-      items: rows.map((r) => taskItem({ listUrl, task: r.task }, { depth: r.depth, hasChildren: r.hasChildren })),
+      items: rows.map((r) =>
+        taskItem({ listUrl, task: r.task, moving: moving.has(r.uid) }, { depth: r.depth, hasChildren: r.hasChildren })
+      ),
     });
   }
   return { groups, count: countOf(groups) };

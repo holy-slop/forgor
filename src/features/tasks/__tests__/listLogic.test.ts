@@ -11,6 +11,7 @@ import {
   bulkEdit,
   roots,
   filterRows,
+  arrivingRows,
 } from '../listLogic';
 import { parseDatePhrase } from '../parseDatePhrase';
 
@@ -214,6 +215,39 @@ test('a verified transfer is never replayed', async () => {
   expect(batch.items[0].status).toBe('Moved');
   await moveBatch(batch, move);
   expect(move).toHaveBeenCalledTimes(1);
+});
+
+test('a move queued offline is pending, not failed: the batch goes on and a retry leaves it alone', async () => {
+  const plan = planMove(tasks, ['a', 'b'], 'source', 'target');
+  const move = jest.fn(async (_: string, uid: string) =>
+    uid === 'a'
+      ? { placement: 'queued' as const, moved: [], remaining: [] }
+      : { placement: 'done' as const, moved: [uid], remaining: [] },
+  );
+  const result = await moveBatch(plan, move);
+  expect(result.items.map((i) => i.status)).toEqual(['Pending', 'Moved']);
+  expect(result.message).toBeUndefined();
+  await moveBatch({ ...result, items: result.items.map((i) => (i.uid === 'b' ? { ...i, status: 'Waiting' } : i)) }, move);
+  expect(move.mock.calls.map((c) => c[1])).toEqual(['a', 'b', 'b']);
+});
+
+test('rows arriving through a queued move: this list\'s only, nested under their moving parent', () => {
+  const rows = arrivingRows(
+    [
+      { listUrl: 'target', task: tasks.e },
+      { listUrl: 'target', task: { ...tasks.a, parentUid: undefined }, moving: true },
+      { listUrl: 'target', task: tasks.c, moving: true },
+      { listUrl: 'other', task: tasks.d, moving: true },
+    ],
+    'target',
+    true,
+  );
+  expect(rows.map((r) => [r.uid, r.depth, r.hasChildren])).toEqual([
+    ['a', 0, true],
+    ['c', 1, false],
+  ]);
+  const done = { listUrl: 'target', task: { ...tasks.b, completed: true }, moving: true };
+  expect(arrivingRows([done], 'target', false)).toEqual([]);
 });
 
 test('undefined due is not an explicit clear', () => {

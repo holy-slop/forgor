@@ -23,6 +23,7 @@ import {
   type MergePlan,
 } from './taskConflicts';
 import { errorCategory, errorText } from './errorText';
+import { movingRoot, NO_LOCKS, STILL_MOVING, type MovingLocks } from './movingLocks';
 import type { SyncStore } from './sync/store';
 import { WriteBehind, type Timers, type WriteBatch } from './sync/writeBehind';
 import { TaskSeeds } from './taskSeeds';
@@ -75,7 +76,9 @@ import {
  *
  * Moves between lists (driven by the account store) reserve the list: `reserve()` waits for the
  * running read and drains the worker, then hands out a `TransferLease`. While reserved, edits are
- * refused with a notice (`snapshot.reserved` lets the UI disable them) and refreshes wait.
+ * refused with a notice (`snapshot.reserved` lets the UI disable them) and refreshes wait. A move
+ * queued offline locks its subtree instead (`lockMoving`, `snapshot.movingTo`, movingLocks.ts):
+ * edits, deletes and completion of it are refused, the rest of the list stays editable.
  *
  * Persistence (with `records`). Every change of a task's base, local copy, dirty state or write
  * bookkeeping is written behind to its `task/<list>/<uid>` record (taskRecords.ts), one batch per
@@ -123,6 +126,8 @@ export interface ControllerSnapshot {
   readOnly: boolean;
   /** A move between lists holds this list: edits are refused until it ends. */
   reserved: boolean;
+  /** Subtrees locked by queued moves: locked UID -> the list it moves to (see movingLocks.ts). */
+  movingTo: MovingLocks;
   loadedOnce: boolean;
 }
 
@@ -403,6 +408,7 @@ export class TaskListController {
       pending: 0,
       readOnly: this.readOnly,
       reserved: false,
+      movingTo: NO_LOCKS,
       loadedOnce: false,
       refused: [],
       kept: [],
@@ -682,7 +688,13 @@ export class TaskListController {
    * got an open subtask meanwhile (#24). False when the list refuses edits (read-only, moving).
    */
   deleteTasks(uids: readonly string[], reason: 'user' | 'clear'): boolean {
-    const refused = this.readOnly ? READ_ONLY_NOTICE : this.reservation ? MOVING_NOTICE : undefined;
+    const refused = this.readOnly
+      ? READ_ONLY_NOTICE
+      : this.reservation
+        ? MOVING_NOTICE
+        : uids.some((uid) => this.isMoving(uid))
+          ? STILL_MOVING
+          : undefined;
     if (refused) {
       this.set(this.noticeState(refused, true));
       return false;
@@ -1097,6 +1109,31 @@ export class TaskListController {
 
   // -- moving between lists (the account store drives these) ------------------------------------
 
+  /** A queued move locks these tasks (and whatever comes to be under them) until `unlockMoving`. */
+  lockMoving(uids: readonly string[], target: string): void {
+    const movingTo: Record<string, string> = { ...this.snapshot.movingTo };
+    for (const uid of uids) movingTo[uid] = target;
+    this.set({ movingTo });
+  }
+
+  unlockMoving(uids: readonly string[]): void {
+    const movingTo: Record<string, string> = { ...this.snapshot.movingTo };
+    for (const uid of uids) delete movingTo[uid];
+    this.set({ movingTo: Object.keys(movingTo).length ? movingTo : NO_LOCKS });
+  }
+
+  /** The list a queued move takes the task to (it or an ancestor is locked), if any. */
+  movingTarget(uid: string): string | undefined {
+    const { movingTo, ui } = this.snapshot;
+    if (movingTo === NO_LOCKS) return undefined;
+    const root = movingRoot(ui.tasks, movingTo, uid);
+    return root === undefined ? undefined : movingTo[root];
+  }
+
+  isMoving(uid: string): boolean {
+    return this.movingTarget(uid) !== undefined;
+  }
+
   /**
    * Reserves the list for a move: edits are refused from now on, then the running read finishes
    * and the worker is drained (a write that fails stays dirty; check `isDirty`).
@@ -1312,11 +1349,17 @@ export class TaskListController {
     }
 
     const next = reducer(prev, action);
-    if (next.tasks !== prev.tasks && action.type !== 'load') {
-      for (const uid of new Set([...Object.keys(prev.tasks), ...Object.keys(next.tasks)])) {
-        if (prev.tasks[uid] !== next.tasks[uid]) this.touch(uid); // a new edit is worth another attempt
-      }
+    const changed =
+      next.tasks !== prev.tasks && action.type !== 'load'
+        ? [...new Set([...Object.keys(prev.tasks), ...Object.keys(next.tasks)])].filter((uid) => prev.tasks[uid] !== next.tasks[uid])
+        : [];
+    const locks = this.snapshot.movingTo;
+    const locked = (uid: string) => (movingRoot(prev.tasks, locks, uid) ?? movingRoot(next.tasks, locks, uid)) !== undefined;
+    if (locks !== NO_LOCKS && changed.some(locked)) {
+      this.set({ ...this.noticeState(STILL_MOVING, true), ...('title' in action ? { refusedEdit: action } : {}) });
+      return false;
     }
+    for (const uid of changed) this.touch(uid); // a new edit is worth another attempt
     if ('title' in action && action.uid === this.writing) this.editDuringWrite = action;
     const reapplied = 'title' in action && this.snapshot.refusedEdit?.uid === action.uid;
     this.set({ ui: next, ...(reapplied ? { refusedEdit: undefined } : {}) });

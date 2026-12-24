@@ -36,7 +36,7 @@ async function setup() {
   seed('hotel', 'Book hotel', 1, 'trip');
   seed('rent', 'Pay rent', 2);
   const controller = new TaskListController(todos, url);
-  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], moving: false };
+  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], tasks: [], moving: false };
   const services: any = {
     meta: new LocalMeta(new MemoryKeyValueStore()),
     store: { controllerFor: () => controller, getSnapshot: () => account, subscribe: () => () => {} },

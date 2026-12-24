@@ -9,7 +9,8 @@ import {
   scrollDismissesKeyboard,
   toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { withoutMoving } from '../../data/movingLocks';
 import type { TaskListController } from '../../data/taskListController';
 import type { VisibleRow } from '../../model';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
@@ -29,10 +30,12 @@ import { useMoveBatch } from './list/useMoveBatch';
 import { useBulkApply, useSelection } from './list/useSelection';
 import {
   activePosition,
+  arrivingRows,
   type DraftPosition,
 } from './listLogic';
 import { ListPanel, type Panel } from './ListPanel';
 import { TaskListToolbar } from './TaskListToolbar';
+import { TaskRow } from './TaskRow';
 import { useKeyboardHandoff } from './useKeyboardHandoff';
 import { useLingeringCompletion } from './useLingeringCompletion';
 import { useListMeta } from './useListMeta';
@@ -107,8 +110,18 @@ export function TaskListScreen({
   // Retry, More → Refresh and pull-to-refresh: send pending writes, then read.
   const sync = () => controller.sync().then(() => {}, () => {});
 
+  // A subtree a queued move takes away is shown at the end of its target instead (dimmed there).
+  const { movingTo } = snap;
+  const staying = useMemo(() => {
+    const tasks = withoutMoving(state.tasks, movingTo);
+    return tasks === state.tasks ? state : { ...state, tasks };
+  }, [state, movingTo]);
+  const arriving = useMemo(
+    () => arrivingRows(account.tasks, url, state.showCompleted),
+    [account.tasks, url, state.showCompleted],
+  );
   const { rows, targets, shown, filtering } = useListRows({
-    state, retiring, retiringUid, lingering, sort, draft, ready: local.ready, search,
+    state: staying, retiring, retiringUid, lingering, sort, draft, ready: local.ready, search,
   });
   useLayoutEffect(() => {
     latest.current = { state, rows };
@@ -208,6 +221,11 @@ export function TaskListScreen({
             selection={selection}
             onSelect={toggle}
           />
+          {filtering
+            ? null
+            : arriving.map((row) => (
+                <TaskRow key={'moving ' + row.uid} row={row} moving isEditing={false} canIndent={false} actions={rowActions} />
+              ))}
           {showBubble || search !== undefined ? <AddBubbleInset /> : null}
         </List>
         {/* One-off notices, one after another; sync failures are the banners above. */}

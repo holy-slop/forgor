@@ -1,5 +1,5 @@
 import { createTodoIcs, parseTodo, type Task } from '../../../model';
-import { AccountStore } from '../../accountStore';
+import { AccountStore, type AccountStoreOptions } from '../../accountStore';
 import type { TaskListInfo } from '../../caldav';
 import type { DueItemsSource } from '../../dueItems';
 import { MemoryKeyValueStore } from '../../local';
@@ -49,7 +49,14 @@ export function setup({
   withCtags = true,
   dueItems,
   log,
-}: { withCtags?: boolean; dueItems?: DueItemsSource; log?: (m: string) => void } = {}) {
+  options,
+}: {
+  withCtags?: boolean;
+  dueItems?: DueItemsSource;
+  log?: (m: string) => void;
+  /** More store options (e.g. `records`, `conflicts`, `connectivity`). */
+  options?: Partial<AccountStoreOptions>;
+} = {}) {
   const todos = instrument(new RecordingStore(A, [B, RO]));
   todos.seed('trip', createTodoIcs(task('trip', 'Plan trip', 1024, { tags: ['travel'] }), SEEDED));
   todos.seed('hotel', createTodoIcs(task('hotel', 'Book hotel', 1024, { parentUid: 'trip' }), SEEDED));
@@ -77,7 +84,7 @@ export function setup({
     },
   };
   const local = new MemoryKeyValueStore();
-  const store = new AccountStore({ local, todos, lists, dueItems, now: () => NOW, log });
+  const store = new AccountStore({ local, todos, lists, dueItems, now: () => NOW, log, ...options });
   return {
     todos,
     lists,

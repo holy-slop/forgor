@@ -1,6 +1,7 @@
 import { createTodoIcs, parseTodo, todayList } from '../../model';
 import { AccountStore } from '../accountStore';
 import { PreconditionFailedError, type TodoStore } from '../caldav';
+import { HttpError } from '../errors';
 import { MemoryTodoStore } from '../memoryStore';
 import { MemorySyncStore } from '../sync/store';
 import { A, B, gate, NOW, OFFLINE, RO, SEEDED, serverTree, setup, task, tick, titlesOf, TRIP_IN_B } from './helpers/account';
@@ -557,7 +558,8 @@ describe('Moves: transfer records', () => {
     const records = new MemorySyncStore();
     const upgraded = new AccountStore({ todos, lists, local, records });
     await upgraded.refresh();
-    todos.failNext = (call) => call === 'MOVE prices.ics' && OFFLINE();
+    // Not offline: with a SyncStore an offline failure would queue the rest instead (C6).
+    todos.failNext = (call) => call === 'MOVE prices.ics' && new HttpError('Server error', 503);
     expect(await upgraded.moveTask(A, 'trip', B)).toMatchObject({
       moved: ['hotel'],
       remaining: ['prices', 'bags'],

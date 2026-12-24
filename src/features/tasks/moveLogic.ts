@@ -1,8 +1,9 @@
 import type { MoveResult } from '../../data/transfers';
-import { descendantsOf, type TaskMap } from '../../model';
+import { descendantsOf, type ListTask, type TaskMap, type VisibleRow } from '../../model';
 import { ancestors, roots } from './treeLogic';
 
-type MoveStatus = 'Waiting' | 'Moved' | 'Refused' | 'Partial';
+/** `Pending`: queued offline; it moves when the app is back online (not a failure, not retried). */
+type MoveStatus = 'Waiting' | 'Moved' | 'Refused' | 'Partial' | 'Pending';
 export interface MoveBatch {
   from: string;
   to: string;
@@ -51,9 +52,13 @@ export async function moveBatch(
         ? ancestors(tasks, item.uid).length
         : 0;
   for (const item of [...items].sort((a, b) => rank(a) - rank(b))) {
-    if (item.status === 'Moved') continue;
+    if (item.status === 'Moved' || item.status === 'Pending') continue;
     try {
       const result = await move(from, item.uid, to);
+      if (result.placement === 'queued') {
+        item.status = 'Pending';
+        continue;
+      }
       // Recovery can confirm a previous MOVE without returning that UID
       // in this attempt. Remember those arrivals for the next retry.
       const target = destination?.();
@@ -94,4 +99,29 @@ export async function moveBatch(
     item.status = 'Moved';
   }
   return { from, to, items };
+}
+
+/**
+ * The rows a queued move brings to this list (`ListTask.moving`, still in their source list),
+ * shown dimmed at its end: nested under their moving parents, completed ones only when shown.
+ */
+export function arrivingRows(tasks: readonly ListTask[], listUrl: string, showCompleted: boolean): VisibleRow[] {
+  const arriving = tasks.filter((t) => t.listUrl === listUrl && t.moving && (showCompleted || !t.task.completed)).map((t) => t.task);
+  const byUid = new Map(arriving.map((t) => [t.uid, t]));
+  const depthOf = (uid: string) => {
+    const seen = new Set([uid]);
+    let depth = 0;
+    for (let p = byUid.get(uid)?.parentUid; p !== undefined && byUid.has(p) && !seen.has(p); p = byUid.get(p)?.parentUid) {
+      seen.add(p);
+      depth++;
+    }
+    return depth;
+  };
+  return arriving.map((task) => ({
+    uid: task.uid,
+    task,
+    depth: depthOf(task.uid),
+    hasChildren: arriving.some((t) => t.parentUid === task.uid),
+    isCollapsed: false,
+  }));
 }

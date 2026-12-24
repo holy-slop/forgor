@@ -57,7 +57,7 @@ async function setup(sort: 'manual' | 'title') {
   seed('a', 'Alpha', 1);
   seed('b', 'Beta', 2, ['home']);
   const controller = new TaskListController(todos, url);
-  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], moving: false };
+  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], tasks: [], moving: false };
   const meta = new LocalMeta(new MemoryKeyValueStore());
   await meta.setListPrefs(url, { sort, showCompleted: false });
   const services: any = {
