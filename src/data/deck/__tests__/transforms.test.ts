@@ -1,4 +1,4 @@
-import { labelDelta, resolveOp, withOpId, type DeckOp, type NewDeckOp } from '../ops';
+import { coalesceEdits, labelDelta, resolveOp, withOpId, type DeckOp, type NewDeckOp } from '../ops';
 import { applyOp, findCard, type BoardState } from '../transforms';
 import type { DeckCard, DeckStack } from '../types';
 
@@ -83,6 +83,19 @@ describe('DeckOp data', () => {
       .toMatchObject({ tempId: 11, stackId: 30 }); // once created, a create names its item by the server id
   });
 
+  it('coalesces tag sets as deltas: a later edit adds and removes relative to what it showed', () => {
+    type Edit = Extract<DeckOp, { kind: 'editCard' }>;
+    const earlier = op({ kind: 'editCard', cardId: 11, base: base(11), fields: { labels: [101, 102, 103] }, shownLabels: [101] }) as Edit;
+    // The later edit didn't show 103 (a tag the board no longer lists): it neither adds nor removes it.
+    const later = op({ kind: 'editCard', cardId: 11, base: base(11), fields: { labels: [102, 104] }, shownLabels: [101, 102] }) as Edit;
+    const merged = coalesceEdits(earlier, later);
+    expect(merged.fields.labels).toEqual([102, 103, 104]);
+    expect(merged.shownLabels).toEqual([101]);
+    // Text fields still take the later value; an earlier edit without tags takes the later set.
+    const text = op({ kind: 'editCard', cardId: 11, base: base(11), fields: { title: 'x' } }) as Edit;
+    expect(coalesceEdits(text, later)).toMatchObject({ fields: { title: 'x', labels: [102, 104] }, shownLabels: [101, 102] });
+  });
+
   it('reads a label change as added and removed ids against the base', () => {
     expect(labelDelta({ base: base(11), fields: { labels: [102] } })).toEqual({ added: [102], removed: [101] });
     expect(labelDelta({ base: base(11), fields: {} })).toEqual({ added: [], removed: [] });
@@ -94,6 +107,17 @@ describe('applyOp', () => {
     const next = applyOp(state(), EVERY_OP[0]);
     expect(shape(next)).toBe('To do: 11 12 13 -1 | Done: 21 | Later: ');
     expect(findCard(next, -1)).toMatchObject({ title: 'new', description: 'd', duedate: '2026-12-20', order: 3, done: null, labels: [] });
+  });
+
+  it('an edit held on a deleted tag (labelGone) still shows that tag while it waits', () => {
+    const gone = { id: 109, title: 'Gone', color: '00ff00' };
+    const held = {
+      ...op({ kind: 'editCard', cardId: 12, base: base(12), fields: { labels: [109] }, shownLabels: [] }),
+      hold: { conflict: 'c', label: gone },
+    };
+    expect(findCard(applyOp(state(), held), 12)?.labels).toEqual([gone]);
+    // Not held: a tag the board doesn't list is not shown.
+    expect(findCard(applyOp(state(), { ...held, hold: undefined }), 12)?.labels).toEqual([]);
   });
 
   it('createCard in a missing stack changes nothing', () => {

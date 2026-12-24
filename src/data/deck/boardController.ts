@@ -616,7 +616,7 @@ export class DeckBoardController {
       this.publish();
       return 'wait';
     }
-    this.unstoredConflict = undefined;
+    if (this.unstoredConflict === op.opId) this.unstoredConflict = undefined;
     this.queue.hold(op.opId, id, draft.hold);
     this.draftFailed(op);
     this.publish();

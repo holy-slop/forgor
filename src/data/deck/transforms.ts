@@ -119,11 +119,13 @@ export function moveIndex(index: number | 'end'): (cards: DeckCard[], cardId: nu
   return index === 'end' ? endIndex : () => Math.max(0, index);
 }
 
-/** Adds and removes labels (board definitions; a label the board lacks is not added). */
-export function applyLabelDelta(card: DeckCard, delta: { added: number[]; removed: number[] }, board: DeckBoard): DeckCard {
+/** Adds and removes labels (board definitions, then `extra`; a label in neither is not added). */
+export function applyLabelDelta(
+  card: DeckCard, delta: { added: number[]; removed: number[] }, board: DeckBoard, extra: readonly DeckLabel[] = [],
+): DeckCard {
   let next = card;
   for (const id of delta.added) {
-    const label = board.labels.find((l) => l.id === id);
+    const label = board.labels.find((l) => l.id === id) ?? extra.find((l) => l.id === id);
     if (label && !next.labels.some((l) => l.id === id)) next = { ...next, labels: [...next.labels, label] };
   }
   for (const id of delta.removed) {
@@ -186,7 +188,8 @@ export function applyOp(state: BoardState, op: DeckOp): BoardState {
         let next = card;
         if (Object.keys(text).length) next = { ...next, ...text };
         if (done !== undefined) next = { ...next, done: done === null ? null : (next.done ?? done) };
-        if (labels) next = applyLabelDelta(next, labelDelta(op), state.board);
+        // A tag held on labelGone isn't on the board any more: it shows until the user decides.
+        if (labels) next = applyLabelDelta(next, labelDelta(op), state.board, op.hold?.label ? [op.hold.label] : []);
         return next;
       });
     }

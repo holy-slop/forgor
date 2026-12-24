@@ -231,11 +231,47 @@ describe('tags gone, moves and order (#36-#38)', () => {
     w.ctl.unassignLabel(w.a, kept.id);
     await w.conflicts.resolve(conflict.id, { kind: 'option', option: choice });
     await w.settle();
-    // The removal wins over the assign that landed. (The deleted tag isn't shown while it waits, so
-    // the later edit's tag set no longer names it: Recreate makes the tag without assigning it.)
-    expect(w.server.card(w.a)?.labelIds).toEqual([]);
-    expect(w.ctl.card(w.a)?.labels).toEqual([]);
+    // The removal wins over the assign that landed; Recreate still assigns the recreated tag.
+    const recreated = w.server.board(w.B)!.labels.find((l) => l.title === gone.title);
+    expect(w.server.card(w.a)?.labelIds).toEqual(choice === 'recreate' ? [recreated!.id] : []);
     expect(w.ctl.getSnapshot()).toMatchObject({ pending: 0, held: [] });
+  });
+
+  it.each(['recreate', 'drop'])('#36 a tag added while the held tag waits is kept, and the held tag shows: %s', async (choice) => {
+    const w = await world();
+    const [other, gone] = w.labels;
+    w.ctl.assignLabel(w.a, gone.id);
+    await w.cloud.deleteLabel(w.B, gone.id);
+    await w.settle();
+    const conflict = w.only('labelGone');
+    // The board no longer lists it, but the card shows it while the conflict waits.
+    expect(w.ctl.card(w.a)?.labels.map((l) => l.id)).toEqual([gone.id]);
+    w.ctl.assignLabel(w.a, other.id);
+    await w.conflicts.resolve(conflict.id, { kind: 'option', option: choice });
+    await w.settle();
+    const recreated = w.server.board(w.B)!.labels.find((l) => l.title === gone.title);
+    expect(w.server.card(w.a)?.labelIds.sort()).toEqual((choice === 'recreate' ? [other.id, recreated!.id] : [other.id]).sort());
+    expect(w.ctl.getSnapshot()).toMatchObject({ pending: 0, held: [] });
+  });
+
+  it('a queued assign of a tag the cloud deleted survives a later tag edit and asks (#36)', async () => {
+    const w = await world();
+    const [other, gone] = w.labels;
+    w.server.gate.fail({ method: 'GET', path: /cards\/\d+$/ }, 'offline');
+    w.ctl.assignLabel(w.a, gone.id);
+    await w.ctl.flush();
+    expect(w.ctl.getSnapshot().pending).toBe(1);
+    await w.cloud.deleteLabel(w.B, gone.id);
+    await w.ctl.refresh();
+    w.ctl.assignLabel(w.a, other.id);
+    await w.settle();
+    const conflict = w.only('labelGone');
+    expect(conflict.object.title).toBe('Buy milk today');
+    expect(w.ctl.getSnapshot().held).toEqual([w.a]);
+    // Drop sends the rest of the edit: the other tag.
+    await w.conflicts.resolve(conflict.id, { kind: 'option', option: 'drop' });
+    await w.settle();
+    expect(w.server.card(w.a)?.labelIds).toEqual([other.id]);
   });
 
   it.each(['mine', 'cloud'])('#37 moved to different columns on each side: %s', async (choice) => {

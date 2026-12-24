@@ -179,16 +179,25 @@ export function isVersioned(op: DeckOp): op is EditOp {
 
 /**
  * A later edit of the same card merged into a queued one (spec "Coalescing"): the fields merge, the
- * earliest base and shown labels stay. The description's base stays the earlier op's when it had
- * one: its draft's, or its `base` when it set the description without a draft.
+ * earliest base and shown labels stay. Tags merge as deltas: the earlier set, plus what the later
+ * edit added and minus what it removed, each relative to the tags it showed (a tag it didn't show,
+ * such as one the board no longer lists, stays as the earlier edit wanted it). The description's
+ * base stays the earlier op's when it had one: its draft's, or its `base` when it set the
+ * description without a draft.
  */
 export function coalesceEdits(earlier: EditOp, later: EditOp): EditOp {
   const shownLabels = earlier.shownLabels ?? later.shownLabels;
   const openedDescription = earlier.openedDescription ??
     (earlier.fields.description === undefined ? later.openedDescription : undefined);
+  const fields = { ...earlier.fields, ...later.fields };
+  if (earlier.fields.labels && later.fields.labels) {
+    const { added, removed } = labelDelta(later);
+    const kept = earlier.fields.labels.filter((id) => !removed.includes(id));
+    fields.labels = [...kept, ...added.filter((id) => !kept.includes(id))];
+  }
   return {
     ...earlier,
-    fields: { ...earlier.fields, ...later.fields },
+    fields,
     ...(shownLabels ? { shownLabels } : {}),
     ...(openedDescription !== undefined ? { openedDescription } : {}),
   };
