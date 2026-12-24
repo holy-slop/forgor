@@ -10,7 +10,7 @@ import type { BoardState } from './transforms';
 import type { DeckBoard, DeckStack } from './types';
 
 /**
- * A board controller's records in the `SyncStore` (spec "Persistence (SyncStore)"):
+ * A board controller's records in the `SyncStore` (docs/architecture.md, "Local storage"):
  *
  * - `board/<id>`: the confirmed `{ board, stacks }`, written on each confirmed commit or refresh, so
  *   the board shows offline. It is only a cache: one that can't be read is ignored.
@@ -164,7 +164,7 @@ export class BoardRecords {
   private persistError: string | undefined;
   /** Records that couldn't be read: counted as pending, never sent, never overwritten. */
   unreadable = 0;
-  /** Sending is blocked (spec: a corrupt record blocks its owner). */
+  /** Sending is blocked (a corrupt record blocks its owner). */
   blocked = false;
   private idsUnreadable = false;
   /** The records couldn't be read at all: nothing is written. */

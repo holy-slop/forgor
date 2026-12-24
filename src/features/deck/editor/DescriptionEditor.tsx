@@ -1,6 +1,6 @@
 /**
  * Read-only rich text for Deck card descriptions (Markdown), for use inside the app's SwiftUI
- * screens (spec 16). The rendering happens in a WebView (`DescriptionEditorDom.tsx`, TipTap); this
+ * screens. The rendering happens in a WebView (`DescriptionEditorDom.tsx`, TipTap); this
  * native wrapper sizes it to its content and shows the text natively until it has loaded. Links
  * open natively; a tap elsewhere calls `onPress`. Card descriptions are edited as raw Markdown in
  * `MarkdownDescriptionField`.

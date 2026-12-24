@@ -1,11 +1,11 @@
 import type { Task, TaskMap } from '../model';
 
 /**
- * Subtrees locked by a queued move between lists (decision 9). A list's controller keeps the
- * locked tasks (they are still in that list on the server) under `ControllerSnapshot.movingTo`:
- * locked UID -> the list it moves to. A locked task's descendants are locked with it, also ones
- * the cloud added meanwhile (#23). Views hide them in the list they leave and show them, dimmed,
- * at the end of the list they move to.
+ * Subtrees locked by a queued move between lists (decision 9, docs/conflicts.md). A list's
+ * controller keeps the locked tasks (they are still in that list on the server) under
+ * `ControllerSnapshot.movingTo`: locked UID -> the list it moves to. A locked task's descendants
+ * are locked with it, also ones the cloud added meanwhile (#23). Views hide them in the list they
+ * leave and show them, dimmed, at the end of the list they move to.
  */
 
 export const STILL_MOVING = 'This reminder is still moving. You can edit it once it has synced.';

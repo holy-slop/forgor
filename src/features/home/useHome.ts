@@ -223,7 +223,7 @@ export function useHome(services: HomeServices, active: boolean, boardController
     }, false, onFailure);
   }
 
-  // List Settings inside a list deletes through the same path (spec 26). Another list's removal
+  // List Settings inside a list deletes through the same path. Another list's removal
   // still waiting for its local cleanup blocks it, as `blocked` does on Home.
   async function removeList(url: string) {
     const item = calendars.find(l => l.url === url);

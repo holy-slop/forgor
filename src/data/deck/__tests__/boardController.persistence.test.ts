@@ -12,7 +12,7 @@ import { DeckGate } from './helpers/gates';
 /**
  * D2: a board controller persists its queue (`deckop/<board>/<seq>`), its temporary id map
  * (`deckids/<board>`) and its confirmed snapshot (`board/<id>`), and a new controller on the same
- * records hydrates them (spec "Persistence (SyncStore)", "Deck: one serializable queue").
+ * records hydrates them (docs/architecture.md, "Local storage").
  */
 
 const NOW = new Date('2026-12-15T12:00:00Z');

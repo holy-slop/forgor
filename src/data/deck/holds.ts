@@ -6,13 +6,13 @@ import { findCard, type BoardState } from './transforms';
 import type { DeckBoard } from './types';
 
 /**
- * Which queued ops wait for the user (spec decision 12) and the board's conflict records.
+ * Which queued ops wait for the user (decision 12, docs/conflicts.md) and the board's conflict records.
  *
- * An op waits when it is held on a conflict or refused (decision 10), or when it depends on one
- * that waits: a held op holds later ops on the same card, the deletion of the card's column or of a
- * tag it carries, and board archive or delete; ops on other cards keep running. An op also waits
- * for the creation of an item it names (a temporary id) while that creation is queued after it or
- * waits itself (a resolution can queue a creation behind the op that needs it).
+ * An op waits when it is held on a conflict or refused (decision 10, docs/conflicts.md), or when it
+ * depends on one that waits: a held op holds later ops on the same card, the deletion of the card's
+ * column or of a tag it carries, and board archive or delete; ops on other cards keep running. An
+ * op also waits for the creation of an item it names (a temporary id) while that creation is queued
+ * after it or waits itself (a resolution can queue a creation behind the op that needs it).
  *
  * Comments stand apart from card changes (both ways): a comment op waits only for its card's
  * creation, for an earlier change of the same comment and for a board-wide hold.

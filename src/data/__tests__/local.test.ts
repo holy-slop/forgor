@@ -134,7 +134,7 @@ it('noteLabelsUsed keeps its own list of the 10 most recent labels; titles diffe
   expect(JSON.parse((await kv.get('recentLabels'))!).version).toBe(1);
 });
 
-it('renameRecentTag renames or drops a tag in the recent tags and labels (spec 7)', async () => {
+it('renameRecentTag renames or drops a tag in the recent tags and labels', async () => {
   const kv = new MemoryKeyValueStore();
   const local = new LocalMeta(kv);
   await local.noteTagsUsed(['home', 'Job', 'work']);

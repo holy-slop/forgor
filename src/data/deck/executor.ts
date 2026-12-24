@@ -14,18 +14,18 @@ import type { DeckApi } from './types';
  * Sends one `DeckOp` and resolves with how its answer folds into the confirmed state. The caller
  * (the board controller's single FIFO worker) runs ops one at a time.
  *
- * Every op reads what it changes first and merges with it (spec "Deck: one serializable queue"):
- * the op's `base` is what the user saw, the fresh read is the cloud. Where both changed and no rule
- * decides, the op throws `OpConflict`, as a rule before writing anything (a tag deleted in the cloud
- * shows only in its assign's answer); the controller holds it. So an op that stopped part-way
- * (offline, signed out, held) runs again from the start without asking: what it wrote already is
- * the cloud's value now and equals its own. That is also how a sign-in resumes it: the whole op runs
- * in the write session and runs again from its reads, so a write is always built on a fresh read.
- * A missing item (Deck answers 403 or 404) is told apart from a forbidden one by reading its
- * container again; a gone item goes through the existence cases.
+ * Every op reads what it changes first and merges with it (docs/architecture.md, "Architecture and
+ * data flow"): the op's `base` is what the user saw, the fresh read is the cloud. Where both
+ * changed and no rule decides, the op throws `OpConflict`, as a rule before writing anything (a tag
+ * deleted in the cloud shows only in its assign's answer); the controller holds it. So an op that
+ * stopped part-way (offline, signed out, held) runs again from the start without asking: what it
+ * wrote already is the cloud's value now and equals its own. That is also how a sign-in resumes it:
+ * the whole op runs in the write session and runs again from its reads, so a write is always built
+ * on a fresh read. A missing item (Deck answers 403 or 404) is told apart from a forbidden one by
+ * reading its container again; a gone item goes through the existence cases.
  *
- * A create that was sent before (`sent`, spec decision 8) lists its container first and adopts a new
- * item with its title (and colour, for a board) instead of posting a second one.
+ * A create that was sent before (`sent`, decision 8 in docs/conflicts.md) lists its container first
+ * and adopts a new item with its title (and colour, for a board) instead of posting a second one.
  */
 
 export type { ExecContext } from './executorRun';
@@ -33,7 +33,7 @@ export { SkipOp } from './executorRun';
 export { INTERRUPTED_POST, UncertainPost } from './executorComments';
 export type { Commit };
 
-/** A create's (or comment's) first attempt: now, and the ids its container has in `state` (spec decision 8). */
+/** A create's (or comment's) first attempt: now, and the ids its container has in `state` (decision 8, docs/conflicts.md). */
 export function sentStamp(op: DeckOp, state: BoardState, now: Date, resolve: (id: number) => number, boards: number[] = []): SentStamp | undefined {
   const at = now.toISOString();
   switch (op.kind) {

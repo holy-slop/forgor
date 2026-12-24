@@ -8,13 +8,13 @@ import type { KeptTitle, TaskListController } from './taskListController';
 import { keptPrefix, keptSeqKey, taskPrefix } from './taskRecords';
 
 /**
- * The account's cold start and its own records in the `SyncStore` (spec "Persistence (SyncStore)",
- * cold start): the cached due items (`due`) and a marker per list whose tasks were read at least
- * once (`loaded/<encoded url>`), so that list shows as loaded, even when empty, before any request.
- * Also the record moves and removals for one list (its tasks, kept titles and marker).
+ * The account's cold start and its own records in the `SyncStore` (docs/architecture.md, "Local
+ * storage", cold start): the cached due items (`due`) and a marker per list whose tasks were read
+ * at least once (`loaded/<encoded url>`), so that list shows as loaded, even when empty, before any
+ * request. Also the record moves and removals for one list (its tasks, kept titles and marker).
  *
  * The list inventory itself is cached by the `CollectionController` (`coll/<encoded url>`, each
- * list's last discovered `TaskListInfo`); it replaces the spec's single `lists` record.
+ * list's last discovered `TaskListInfo`); it replaces a single `lists` record.
  */
 
 /** The account store's side of the cold start. */

@@ -9,8 +9,8 @@ import type { DeckStack } from '../types';
 import { gatedDeckServer } from './helpers/gates';
 
 /**
- * D3: Deck merges (catalogue #32-#47), conflicts in the ConflictCenter, the hold rules (decision 12),
- * the failure policy (decision 10) and uncertain creates (decision 8).
+ * D3: Deck merges (docs/conflicts.md #32-#47), conflicts in the ConflictCenter, and from the same doc
+ * the hold rules (decision 12), the failure policy (decision 10) and uncertain creates (decision 8).
  */
 
 const NOW = new Date('2026-12-15T12:00:00Z');

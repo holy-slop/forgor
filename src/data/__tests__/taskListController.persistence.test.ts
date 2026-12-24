@@ -10,7 +10,7 @@ import { fromRecords, keptKey, keptSeqKey, taskKey, taskPrefix, toRecord, type T
 import { instrument, listEntry } from './helpers/caldav';
 
 /**
- * C1: a list controller persists its per-task records (spec "Persistence (SyncStore)") and a new
+ * C1: a list controller persists its per-task records (docs/architecture.md, "Local storage") and a new
  * controller on the same stores hydrates them, so edits survive a restart and the list shows offline.
  */
 

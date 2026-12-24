@@ -7,8 +7,8 @@ import { commitMark } from './tagLog';
 import type { DeckBoard } from './types';
 
 /**
- * A tag renamed or deleted everywhere, on the boards (spec "Deck: one serializable queue", "Tag
- * rename everywhere"): each board's plan (`planLabelEdit`) goes into its controller's queue.
+ * A tag renamed or deleted everywhere, on the boards (docs/architecture.md,
+ * "Architecture and data flow"): each board's plan (`planLabelEdit`) goes into its controller's queue.
  *
  * Planned without a live board listing (offline), an edit can't see a tag the cloud added since the
  * boards were last read. It is remembered (`PendingTagEdits`, `tagedit/<id>` in the account's

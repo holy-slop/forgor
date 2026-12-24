@@ -11,10 +11,10 @@ const LABELS: Record<ListField, string> = { displayName: 'Name', color: 'Colour'
 const KINDS = ['fields', 'containerGone', 'containerDeleteChanged', 'readOnly'] as const;
 
 /**
- * The conflicts a list should have now (catalogue #26–#30), from its record (undefined: none) and
- * its task work: held fields (`fields`), a held delete (`containerDeleteChanged`), a refused create
- * (`readOnly`), a list gone with pending work (`containerGone`), and a read-only list with pending
- * work, refused task writes or unreadable task records (`readOnly`).
+ * The conflicts a list should have now (docs/conflicts.md #26–#30), from its record (undefined:
+ * none) and its task work: held fields (`fields`), a held delete (`containerDeleteChanged`), a
+ * refused create (`readOnly`), a list gone with pending work (`containerGone`), and a read-only
+ * list with pending work, refused task writes or unreadable task records (`readOnly`).
  */
 export function desiredConflicts(url: string, rec: CollectionRecord | undefined, workOf: () => ListWork): Omit<Conflict, 'detectedAt'>[] {
   if (!rec) return [];

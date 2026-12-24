@@ -11,20 +11,21 @@ import type { DeckBoard } from './types';
 export { BoardsUnreadable, type BoardListHost, type BoardListOptions, type BoardListSnapshot } from './boardListCore';
 
 /**
- * The account's board list, offline too (spec decisions 8 and 11, "Persistence (SyncStore)",
- * "Connectivity and scheduling"):
+ * The account's board list, offline too (decisions 8 and 11 in docs/conflicts.md; docs/architecture.md,
+ * "Local storage" and "Sync passes"):
  *
  * - `boards`: the last listing (`DeckBoard[]`), so Home, the routes and the tag views show the
  *   boards offline and at a cold start.
  * - A new board is queued (`create`) as a `createBoard` op under a temporary (negative) id and shows
  *   at once. Its own board controller queues changes under that id; they wait until the create ran
  *   (`DeckBoardController.boardCreated`). The create is stamped (`sent`) and stored before its POST,
- *   so one whose answer was lost is adopted by title and colour rather than posted twice (decision 8,
- *   executor.ts). Then the board's records, conflicts and controller move to the server id (the
- *   host's `created`) and `current(temp)` leads there, so its routes follow (`controllerId` leads
- *   there as soon as the controller moves). `boardcreates` stores the queued creates and the moves
- *   not done yet: a move is forgotten in the same batch that moves the board's records, and a
- *   restart finishes the rest (the host treats one whose records already moved as done).
+ *   so one whose answer was lost is adopted by title and colour rather than posted twice (executor.ts,
+ *   decision 8 in docs/conflicts.md). Then the board's records, conflicts and controller move to
+ *   the server id (the host's `created`) and `current(temp)` leads there, so its routes follow
+ *   (`controllerId` leads there as soon as the controller moves). `boardcreates` stores the queued
+ *   creates and the moves not done yet: a move is forgotten in the same batch that moves the
+ *   board's records, and a restart finishes the rest (the host treats one whose records already
+ *   moved as done).
  * - A create is stamped only over a live listing (its `known` boards are never adopted).
  * - A board deleted or archived here before its create ran is dropped with its queue (`cancel`).
  *   Discard drops the create in the same batch as the board's records.

@@ -10,6 +10,7 @@ Forgor is an Apple-Reminders-style iOS app for Nextcloud (CalDAV task lists + De
 | [docs/architecture.md](docs/architecture.md) | You need the code map, data flow, library choices or local storage |
 | [docs/development.md](docs/development.md) | You run the app, the dev server unit, checks or CI, or prepare a phone check |
 | [docs/behaviour-rules.md](docs/behaviour-rules.md) | **Before changing** dates, drafts, details sheets, sorting, multi-select, Clear, local metadata, rich text or recovery |
+| [docs/conflicts.md](docs/conflicts.md) | **Before changing** sync merges or conflicts: the conflict catalogue (`#N` in code comments) and the numbered decisions |
 | [docs/ui-preferences.md](docs/ui-preferences.md) | **Before UI work**: the owner's preferences for rows, keyboard, menus, Home, tags and Deck |
 | [docs/expo-ui.md](docs/expo-ui.md) | **Before UI work**: SwiftUI List row buttons and `@expo/ui` quirks and techniques |
 | [docs/live-scripts.md](docs/live-scripts.md) | Anything touching `npm run nc:*` or the real server |

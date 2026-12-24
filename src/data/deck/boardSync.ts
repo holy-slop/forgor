@@ -96,8 +96,9 @@ export class BoardSync {
 
   /**
    * Only a completed, current listing can confirm a missing card. An offline failure of a board
-   * already shown (loaded or restored) sets no error: the status line says offline (spec goal 3:
-   * quiet while offline); a board never shown says it couldn't load.
+   * already shown (loaded or restored) sets no error: the status line says offline (quiet
+   * while offline: docs/behaviour-rules.md, "Offline is quiet"); a board never shown says it
+   * couldn't load.
    */
   private async readBoard(): Promise<boolean> {
     const core = this.core;
@@ -236,8 +237,8 @@ export class BoardSync {
 
   /**
    * The gate before each send: nothing is sent while records are unreadable, a stale board is read
-   * first, and the queue is stored first (spec "Write ordering"; the store's recovery resumes it).
-   * False: the worker stopped.
+   * first, and the queue is stored first (docs/behaviour-rules.md, "Store before send"; the store's
+   * recovery resumes it). False: the worker stopped.
    */
   private async readyToSend(): Promise<boolean> {
     const core = this.core;

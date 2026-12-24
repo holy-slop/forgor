@@ -22,16 +22,16 @@ export { transferId, transferKey, type TransferRecord } from './transferRecords'
  * A started move is recorded (`transfer/<id>`, transferRecords.ts) before its first MOVE, so a
  * move that stopped part-way, even in an earlier session, is finished by moving the task again.
  *
- * Queued moves (decision 9; only with a `SyncStore`, which keeps them across restarts; the queue
- * is transferQueue.ts). A move made offline (connectivity says so, or a request fails offline)
- * resolves `placement: 'queued'` at once: its record gets state `queued`, and the subtree still in
- * the source list is locked there (`TaskListController.lockMoving`): views show it at the end of
- * the target, and edits, deletes and completion of it are refused. Moving the queued task again
- * retargets the record; moving it back to its source cancels it. `runQueued` (the scheduler calls
- * it after the lists' refresh and flush) runs the queue in FIFO order: it reserves both lists
- * (which sends the subtree's pending edits through the normal merge path, #21), reads both, then
- * MOVEs and places the task as it is at run time (#23). A task the cloud moved to the same target
- * merges; one the cloud moved elsewhere or deleted holds the record on a `moveClash` or
+ * Queued moves (decision 9 in docs/conflicts.md; only with a `SyncStore`, which keeps them across
+ * restarts; the queue is transferQueue.ts). A move made offline (connectivity says so, or a request
+ * fails offline) resolves `placement: 'queued'` at once: its record gets state `queued`, and the
+ * subtree still in the source list is locked there (`TaskListController.lockMoving`): views show it
+ * at the end of the target, and edits, deletes and completion of it are refused. Moving the queued
+ * task again retargets the record; moving it back to its source cancels it. `runQueued` (the
+ * scheduler calls it after the lists' refresh and flush) runs the queue in FIFO order: it reserves
+ * both lists (which sends the subtree's pending edits through the normal merge path, #21), reads
+ * both, then MOVEs and places the task as it is at run time (#23). A task the cloud moved to the
+ * same target merges; one the cloud moved elsewhere or deleted holds the record on a `moveClash` or
  * `editedDeleted` conflict (#22, owner `{ kind: 'transfer', id }`), unless its source list asked
  * about it first. A failure that may pass (offline, sign-in, server trouble) keeps the move queued
  * (held after 5 such runs); a refusal ends it as an online move ends (a notice; move the task again

@@ -6,7 +6,7 @@ import type { Recurrence, Task } from './types';
 
 /**
  * Three-way merge of one task: the base both sides started from, the local edit (`mine`) and
- * the cloud version. Rules in CONTRACT.md (merge.ts) and the offline-sync spec.
+ * the cloud version. Rules in CONTRACT.md (merge.ts) and docs/conflicts.md.
  */
 export type TaskField = 'title' | 'notes' | 'schedule' | 'url' | 'parentUid';
 

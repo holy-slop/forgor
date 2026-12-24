@@ -31,11 +31,12 @@ export interface WriteBehindOptions {
 }
 
 /**
- * A write-behind queue for an owner's records in a `SyncStore` (spec "Persistence", write
- * ordering). The owner marks opaque tokens as changed; the tokens marked in one synchronous turn
- * are written as one atomic batch in the next microtask, after the previous batch. A failed batch
- * keeps its tokens and is retried with backoff until it succeeds. `persisted()` resolves only when
- * every marked token was stored, so an owner can hold a request until its state is on disk.
+ * A write-behind queue for an owner's records in a `SyncStore` (docs/architecture.md, "Local storage";
+ * docs/behaviour-rules.md, "Store before send"). The owner marks opaque tokens as changed; the
+ * tokens marked in one synchronous turn are written as one atomic batch in the next microtask,
+ * after the previous batch. A failed batch keeps its tokens and is retried with backoff until it
+ * succeeds. `persisted()` resolves only when every marked token was stored, so an owner can hold a
+ * request until its state is on disk.
  */
 export class WriteBehind {
   private readonly marked = new Set<string>();

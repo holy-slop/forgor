@@ -3,7 +3,7 @@ import type { BoardListing } from '../deck/tagEdits';
 import { ManualConnectivity, type Connectivity } from './connectivity';
 
 /**
- * What one sync pass drives, in run order (spec "Connectivity and scheduling"). Narrow on purpose:
+ * What one sync pass drives, in run order (docs/architecture.md, "Sync passes"). Narrow on purpose:
  * the account's runtime passes its own objects, tests pass spies.
  */
 export interface SyncParticipants {
@@ -76,7 +76,7 @@ export interface RunOptions {
 const EDIT_DEBOUNCE_MS = 300;
 const BACKOFF_MIN_MS = 5_000;
 const BACKOFF_MAX_MS = 300_000;
-/** Foreground after this long without a full pass runs a full one (decision 11). */
+/** Foreground after this long without a full pass runs a full one (decision 11, docs/conflicts.md). */
 const FULL_AFTER_MS = 5 * 60_000;
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -89,7 +89,7 @@ interface FollowUp {
 }
 
 /**
- * Owns every sync trigger and runs one ordered pass at a time (spec "Connectivity and scheduling"):
+ * Owns every sync trigger and runs one ordered pass at a time (docs/architecture.md, "Sync passes"):
  *
  * - Triggers (once `start` was called): `start` (the launch pass, full), connectivity going from
  *   offline or unknown to online (not after a clean pass while it was unknown: launch runs one
@@ -302,7 +302,7 @@ export class SyncScheduler {
     await this.step('lists', () => p.store.refresh({ full, due: false }));
     await this.step('list writes', () => p.store.flush());
     await this.step('queued moves', () => p.store.runQueued());
-    // An edit's own pass: the boards and due items only when Deck work waits (spec: each step
+    // An edit's own pass: the boards and due items only when Deck work waits (each step
     // skips what has no work).
     if (edit && !full && !(p.deckPending?.() ?? true)) return this.finish(full, started);
     let listing: BoardListing | undefined;

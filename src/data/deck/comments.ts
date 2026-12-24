@@ -2,9 +2,10 @@ import type { DeckOp } from './ops';
 import type { DeckComment } from './types';
 
 /**
- * A board's comments on this device, per card (spec "Persistence (SyncStore)", `comments/...`): the
- * last listing, so comments read before show offline, and the composer's unsent draft. Queued
- * comment ops (adds, edits, deletes in the board's queue) show on top of the listing (`view`).
+ * A board's comments on this device, per card (docs/architecture.md, "Local storage",
+ * `comments/...`): the last listing, so comments read before show offline, and the composer's
+ * unsent draft. Queued comment ops (adds, edits, deletes in the board's queue) show on top of the
+ * listing (`view`).
  *
  * The draft keeps a revision that counts every change (kept for empty drafts and across composer
  * remounts), so a send clears only the text it took. Card ids may be temporary: `resolve` maps them,

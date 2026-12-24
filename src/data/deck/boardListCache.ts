@@ -34,7 +34,7 @@ export class BoardListCache {
     return listing;
   }
 
-  /** Decision 11: each non-archived board whose `lastModified` differs from its cache is read and cached. */
+  /** Decision 11 (docs/conflicts.md): each non-archived board whose `lastModified` differs from its cache is read and cached. */
   async cache(boards: readonly DeckBoard[]): Promise<void> {
     const records = this.core.options.records;
     if (!records) return;

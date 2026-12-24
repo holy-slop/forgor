@@ -3,7 +3,7 @@ import { isPlainObject } from './sync/guards';
 import type { KeptTitle } from './taskListTypes';
 
 /**
- * The persisted state of one task of a list (spec "Persistence (SyncStore)", key
+ * The persisted state of one task of a list (docs/architecture.md, "Local storage", key
  * `task/<listUrl>/<uid>`). `base` is the server version the local copy was made from (its task is
  * re-parsed from `ics` on hydrate), `local` the unsent local copy (only while `dirty`), `deleted` an
  * unsent local delete. `uncertain` holds the payloads of writes whose answer was never seen (a PUT

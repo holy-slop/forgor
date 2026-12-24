@@ -132,7 +132,7 @@ export class TaskListState {
   readonly lastWrite = new Map<string, number>();
   /** The list is gone for good (`retire`): nothing is read, sent or stored any more. */
   retired = false;
-  /** Sending is blocked: some records couldn't be read (spec: a corrupt record blocks its owner). */
+  /** Sending is blocked: some records couldn't be read (a corrupt record blocks its owner). */
   blocked = false;
   /** Uids whose records couldn't be read: never written, never shown. */
   readonly unreadable = new Set<string>();

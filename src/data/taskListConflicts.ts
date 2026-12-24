@@ -19,8 +19,8 @@ export interface TaskListConflictsHost {
 }
 
 /**
- * A task list's conflicts (spec "Tasks: state-based merge"; the decisions are in taskConflicts.ts
- * and structure.ts, applied here to the list's state):
+ * A task list's conflicts (docs/behaviour-rules.md, "Sync and conflicts"; the decisions are in
+ * taskConflicts.ts and structure.ts, applied here to the list's state):
  *
  * - `merge`: after a 412 that matched no lost write, the server's copy is merged three-way with
  *   the base. Overlaps, an edit of a task deleted on the server (`editedDeleted`) and a delete of

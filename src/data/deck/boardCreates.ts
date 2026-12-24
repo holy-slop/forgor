@@ -152,7 +152,8 @@ export class BoardCreates {
           }
           continue;
         }
-        // Stamped and stored before its POST (decision 8): a lost answer is adopted later.
+        // Stamped and stored before its POST (decision 8, docs/conflicts.md): a lost answer is
+        // adopted later.
         const known = this.core.listed.map((b) => b.id);
         this.replace({ ...op, sent: sentStamp(op, { board: newBoard(op.tempId, op.title, op.color), stacks: [] }, this.core.now(), (id) => id, known) });
         continue;

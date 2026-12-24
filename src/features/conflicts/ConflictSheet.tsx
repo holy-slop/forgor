@@ -18,10 +18,10 @@ function formatFor(conflict: Conflict, taskTitle: TaskTitle | undefined): Format
 }
 
 /**
- * The conflict editor (spec "Conflict editor"), mounted once over the navigation stack: one
- * section per conflict of the account's `ConflictCenter`, oldest first. Done applies every section
- * that has its choices; the others stay. Later closes the sheet and keeps the choices made so far
- * (a choice goes when its conflict changes).
+ * The conflict editor (docs/behaviour-rules.md, "The editor gate"), mounted once over the
+ * navigation stack: one section per conflict of the account's `ConflictCenter`, oldest first. Done
+ * applies every section that has its choices; the others stay. Later closes the sheet and keeps the
+ * choices made so far (a choice goes when its conflict changes).
  */
 export function ConflictSheet({ center, isPresented, onClose, taskTitle }: {
   center: Pick<ConflictCenter, 'subscribe' | 'getSnapshot' | 'resolve'>;

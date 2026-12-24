@@ -13,10 +13,10 @@ import { structuralConflicts } from './structure';
 import type { ServerEntry } from './taskListTypes';
 
 /**
- * Merging a task list's writes with the server's changes (spec "Tasks: state-based merge"): the
- * pure decisions (`planMerge`, the structural drafts, `planResolution`) and the held tasks with
- * their conflict records (`TaskHolds`). `TaskListConflicts` (taskListConflicts.ts) applies the
- * decisions to the list's state.
+ * Merging a task list's writes with the server's changes (docs/behaviour-rules.md, "Sync and
+ * conflicts"): the pure decisions (`planMerge`, the structural drafts, `planResolution`) and the
+ * held tasks with their conflict records (`TaskHolds`). `TaskListConflicts` (taskListConflicts.ts)
+ * applies the decisions to the list's state.
  */
 
 /** At most this many merges per write (the server keeps changing the task): then the write fails. */
@@ -158,7 +158,7 @@ function fieldValue(field: string, task: Task): unknown {
   }
 }
 
-/** The conflict's fields with `mine` read from the current local task (spec decision 12). */
+/** The conflict's fields with `mine` read from the current local task (decision 12, docs/conflicts.md). */
 export function liveFields(fields: readonly FieldConflict[], local: Task): FieldConflict[] {
   return fields.map((f) => withMine(f, fieldValue(f.field, local)));
 }

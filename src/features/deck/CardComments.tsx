@@ -206,7 +206,7 @@ function QueuedState({ queued, discussion }: { queued: QueuedComment; discussion
   );
 }
 
-/** The Comments section's rows; the composer is its last row, at every text size (spec 19). */
+/** The Comments section's rows; the composer is its last row, at every text size. */
 export function Comments({ discussion, large, accent }: { discussion: Discussion; large?: boolean; accent?: string }) {
   const { comments, failed, reload, busy, send } = discussion;
   const [editing, setEditing] = useState<DeckComment>();

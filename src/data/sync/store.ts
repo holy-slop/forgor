@@ -1,7 +1,7 @@
 /**
- * Persistent records for offline sync (spec: "Persistence (SyncStore)"). A flat key/value store of
- * JSON values; every sync task persists through this interface. The SQLite implementation lives in
- * `src/platform/syncStore.ts`; demo mode, Jest and the Node scripts use `MemorySyncStore`.
+ * Persistent records for offline sync (docs/architecture.md, "Local storage"). A flat key/value
+ * store of JSON values; every sync task persists through this interface. The SQLite implementation
+ * lives in `src/platform/syncStore.ts`; demo mode, Jest and the Node scripts use `MemorySyncStore`.
  */
 export interface SyncStore {
   get<T>(key: string): Promise<T | undefined>;

@@ -2,8 +2,8 @@ import { useEffect } from 'react';
 
 /**
  * How many editors are in use: a focused title field, an open details, settings or card sheet.
- * The conflict editor opens by itself only while this is zero (spec "Conflict editor"), so it never
- * covers what the user is typing.
+ * The conflict editor opens by itself only while this is zero (docs/behaviour-rules.md, "The editor
+ * gate"), so it never covers what the user is typing.
  */
 export function createEditingActivity() {
   let count = 0;

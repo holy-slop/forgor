@@ -7,15 +7,16 @@ import type { BoardState, Commit } from './transforms';
 import type { DeckCard } from './types';
 
 /**
- * Deck conflicts (spec "Deck: one serializable queue", catalogue #32-#47): what the executor
- * reports when an op can't go on by itself (`OpConflict`), the named choices, the live "mine" side
- * of a held edit (decision 12) and how a resolution changes the queue (`planResolution`). The
- * board controller records the conflicts and applies the plans; `holds.ts` says which ops wait.
+ * Deck conflicts (docs/architecture.md, "Architecture and data flow", docs/conflicts.md #32-#47):
+ * what the executor reports when an op can't go on by itself (`OpConflict`), the named choices, the
+ * live "mine" side of a held edit (decision 12, docs/conflicts.md) and how a resolution changes the
+ * queue (`planResolution`). The board controller records the conflicts and applies the plans;
+ * `holds.ts` says which ops wait.
  */
 
 const option = (id: string, label: string): ConflictOption => ({ id, label });
 
-/** #40: edited here, deleted in the cloud. Restore makes a new card (spec call 3). */
+/** #40: edited here, deleted in the cloud. Restore makes a new card (call 3 in docs/conflicts.md). */
 export const CARD_GONE = [option('restore', 'Restore with My Edits'), option('accept', 'Accept Deletion')];
 /** #39: edited here, archived in the cloud. */
 export const CARD_ARCHIVED = [option('unarchive', 'Unarchive and Apply'), option('keepArchived', 'Keep Archived')];
@@ -86,7 +87,7 @@ export function wantedCard(op: Extract<DeckOp, { kind: 'editCard' }>): DeckCard 
   return { ...op.base, ...fields, labels };
 }
 
-/** The value of a conflicted field in the op (its "mine" side, read live: decision 12). */
+/** The value of a conflicted field in the op (its "mine" side, read live: decision 12 in docs/conflicts.md). */
 function mineOf(op: DeckOp, field: string): unknown {
   switch (op.kind) {
     case 'editCard':
@@ -109,7 +110,7 @@ export function liveFields(fields: readonly FieldConflict[], op: DeckOp): FieldC
 }
 
 /**
- * A resolution as a change of the queue (an ordinary local change, spec "Conflict model"):
+ * A resolution as a change of the queue (an ordinary local change, docs/architecture.md, "Conflicts"):
  * - `op`: the op goes on like this (its hold ended), or undefined: it is dropped with its effect;
  * - `add`: new ops queued at the end (the op waits for the temporary ids they create);
  * - `dropCard`: the card is gone for good, so later ops on it go too;

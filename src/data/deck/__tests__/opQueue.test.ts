@@ -5,7 +5,7 @@ import { classifyFailure, MAX_ATTEMPTS, OpQueue, shownOp } from '../opQueue';
 import { withOpId, type DeckOp, type NewDeckOp } from '../ops';
 import { DeckRefusal } from '../transport';
 
-/** Decision 10 as data: what a failed op does next, and the queue's refuse/retry/discard. */
+/** Decision 10 (docs/conflicts.md) as data: what a failed op does next, and the queue's refuse/retry/discard. */
 
 const board = { id: 1, title: 'Board', color: '0082c9', archived: false, labels: [], canManage: true };
 const op = (body: NewDeckOp, extra: Partial<DeckOp> = {}): DeckOp => ({ ...withOpId(body, 'op-1'), ...extra } as DeckOp);

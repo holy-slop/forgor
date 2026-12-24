@@ -138,8 +138,8 @@ interface PendingCard {
 }
 
 /**
- * Demo mode's network switch and fault hooks (spec "Demo", backlog item 1), so every kind of
- * conflict and recovery can be produced on the phone without an account:
+ * Demo mode's network switch and fault hooks (docs/development.md, "Demo menu", backlog item 1), so
+ * every kind of conflict and recovery can be produced on the phone without an account:
  *
  * - `setOnline`: the memory servers throw what `fetch` throws offline; going online runs a pass.
  * - `simulateCloudEdits`: edits made "on another device", aimed at what the user has pending (in

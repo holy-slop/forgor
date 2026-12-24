@@ -37,17 +37,18 @@ function withoutUndefined<T extends object>(patch: T): Partial<T> {
  * answer into the confirmed state. A refresh replaces the confirmed state; pending writes stay
  * visible on top of it.
  *
- * Failures (spec decision 10): a write that can't reach the server stays queued (no notice): the
- * worker stops and reads the board before its next send (`flush`, a refresh or a new edit starts it
- * again). Other transient failures (5xx, 429, timeouts) count an attempt and wait the same way; the
- * fifth, and every permanent refusal (4xx, Deck's readable 500s such as "This board is archived."),
- * leaves the op `refused`: shown, not sent, until `retryOp` or `discardOp` (which rolls it back).
+ * Failures (decision 10, docs/conflicts.md): a write that can't reach the server stays queued (no
+ * notice): the worker stops and reads the board before its next send (`flush`, a refresh or a new
+ * edit starts it again). Other transient failures (5xx, 429, timeouts) count an attempt and wait
+ * the same way; the fifth, and every permanent refusal (4xx, Deck's readable 500s such as "This
+ * board is archived."), leaves the op `refused`: shown, not sent, until `retryOp` or `discardOp`
+ * (which rolls it back).
  *
- * Conflicts (spec "Conflict model", decision 12): an op the executor can't merge is held on a
- * conflict recorded in the `ConflictCenter` (owner `{ kind: 'board', id }`) before the hold is
- * stored. Held ops stay editable and hold what depends on them (holds.ts); the rest runs. The
- * center's resolution changes the queue as an ordinary local change (conflicts.ts). Without a
- * center a conflict refuses the op instead.
+ * Conflicts (docs/architecture.md, "Conflicts"; decision 12 in docs/conflicts.md): an op the
+ * executor can't merge is held on a conflict recorded in the `ConflictCenter` (owner `{ kind:
+ * 'board', id }`) before the hold is stored. Held ops stay editable and hold what depends on them
+ * (holds.ts); the rest runs. The center's resolution changes the queue as an ordinary local change
+ * (conflicts.ts). Without a center a conflict refuses the op instead.
  *
  * Comments (comments.ts) go through the same queue: adds, edits and deletes show at once on top of
  * the card's last listing (`commentView`) and are sent in turn. A POST whose delivery is uncertain
@@ -64,8 +65,9 @@ function withoutUndefined<T extends object>(patch: T): Partial<T> {
  * method accepts the temporary id, also afterwards (`resolveId`). So does a board created here
  * (boardList.ts): until it exists on the server nothing is read or sent, and once its create ran
  * the controller moves to the server id (`boardCreated`). A create that may have reached the
- * server is adopted rather than sent twice (executor.ts, decision 8). Moves refetch the stacks
- * afterwards, because Deck renumbers the whole target stack and bumps the version of every card in it.
+ * server is adopted rather than sent twice (executor.ts; decision 8 in docs/conflicts.md). Moves
+ * refetch the stacks afterwards, because Deck renumbers the whole target stack and bumps the
+ * version of every card in it.
  *
  * Parts (this class wires them and keeps the public API): boardCore.ts (the shared state and the
  * snapshot), boardSync.ts (restore, reads and the write worker), descriptionDrafts.ts and

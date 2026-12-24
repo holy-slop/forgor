@@ -48,7 +48,8 @@ interface TaskRowProps {
   onInfo?: (uid: string) => void;
   /**
    * A queued move is bringing the task here (it syncs when the app is back online): dimmed and
-   * labelled "Moving" (decision 9). Its `actions` say it is still moving (`stillMoving`).
+   * labelled "Moving" (decision 9, docs/conflicts.md). Its `actions` say it is still moving
+   * (`stillMoving`).
    */
   moving?: boolean;
   /** The task waits on an unresolved conflict (`isHeld`): a warning symbol in the trailing area. */

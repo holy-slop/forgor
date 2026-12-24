@@ -811,7 +811,7 @@ describe('AccountStore: typed titles at the membership transition (FX6 fix round
   });
 });
 
-describe('AccountStore: renaming and deleting a tag everywhere (spec 7)', () => {
+describe('AccountStore: renaming and deleting a tag everywhere', () => {
   /** Tags in A (trip: travel), B and the read-only list, as the server has them. */
   function tagged() {
     const ctx = setup();

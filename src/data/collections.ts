@@ -71,8 +71,8 @@ export interface CollectionSnapshot {
 const PENDING_HOME = 'forgor-pending://lists/';
 
 /**
- * The task lists themselves, offline (spec "Lists (collections)", catalogue #26–#31). UI-agnostic,
- * `useSyncExternalStore` protocol.
+ * The task lists themselves, offline (docs/architecture.md, "Architecture and data flow",
+ * docs/conflicts.md #26–#31). UI-agnostic, `useSyncExternalStore` protocol.
  *
  * Each list has a record (`coll/<encoded url>`): its `base` (the last discovery or write), the
  * `local` fields changed here and not sent yet, and a queued `create` or `delete`. The snapshot is

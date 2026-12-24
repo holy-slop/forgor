@@ -60,7 +60,7 @@ export function ListPanel({
   apply: (ids: string[], action: Bulk) => boolean;
   onClose: (success: boolean) => void;
   icon?: string;
-  /** Delete List (spec 26): resolves with the message to show, or undefined once deleted. */
+  /** Delete List: resolves with the message to show, or undefined once deleted. */
   deleteList?: () => Promise<string | undefined>;
   /** After a deletion, once the sheet has closed. */
   onDeleted?: () => void;

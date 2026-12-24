@@ -12,8 +12,9 @@ import { listEntry, instrument } from './helpers/caldav';
 import { A, B, NOW, OFFLINE, RO, serverTree, setup, task, TRIP_IN_B } from './helpers/account';
 
 /**
- * C6: moves between lists made offline are queued (decision 9). The subtree shows at the end of
- * the target at once, dimmed and locked, and the queue runs later (`runQueued`, FIFO).
+ * C6: moves between lists made offline are queued (decision 9 in docs/conflicts.md). The subtree
+ * shows at the end of the target at once, dimmed and locked, and the queue runs later (`runQueued`,
+ * FIFO).
  */
 
 const C = 'memory://test/errands/';

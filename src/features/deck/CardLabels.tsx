@@ -10,7 +10,7 @@ import { displayColor } from './board';
 import { labelColorOf, labelIdsOf, labelOptions, labelTitles } from './details';
 
 /**
- * The card's Tags section (spec 18): the shared tag combobox over the board's labels, which the UI
+ * The card's Tags section: the shared tag combobox over the board's labels, which the UI
  * calls tags. Labels are strings there, so ids and titles are mapped through `labels` (ruling R3;
  * exact titles first, so labels that differ only in case keep their own ids). A new name goes to
  * `onCreate`, which opens the New Tag page (`NewLabelSheet`): a Deck label needs a colour first.

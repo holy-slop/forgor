@@ -7,18 +7,18 @@ import { keyOf, ownerOf, type TransferHold, type TransferRecord, type TransferRe
 import type { MoveResult, TransferHost, TransferList } from './transfers';
 
 /**
- * The queue of moves made offline (decision 9), for the `TransferRunner` (transfers.ts) that owns
- * it. A queued record's subtree is locked in its source (`TaskListController.lockMoving`) while it
- * is in the queue; its conflicts (#22, owner `{ kind: 'transfer', id }`) are routed here. The
- * runner runs the moves themselves (`QueueRunner.run`); the queue decides which run, when, and
- * what a run's outcome does to the record.
+ * The queue of moves made offline (decision 9, docs/conflicts.md), for the `TransferRunner`
+ * (transfers.ts) that owns it. A queued record's subtree is locked in its source
+ * (`TaskListController.lockMoving`) while it is in the queue; its conflicts (#22, owner `{ kind:
+ * 'transfer', id }`) are routed here. The runner runs the moves themselves (`QueueRunner.run`); the
+ * queue decides which run, when, and what a run's outcome does to the record.
  *
  * A move that stops on a failure that may pass waits for the next run, and so does the rest of
  * the queue; after `MAX_ATTEMPTS` such runs (not counting offline or sign-in) it is held like a
- * refusal (decision 10). A refused move ends, unless its source list waits to be deleted: that
- * delete would take the subtree along, so the move is held for the user (`containerDeleteChanged`:
- * Keep List or Delete Anyway). The source's delete waits while any move leaves it (`isSource`),
- * and every delete waits until the queue was loaded.
+ * refusal (decision 10, docs/conflicts.md). A refused move ends, unless its source list waits to be
+ * deleted: that delete would take the subtree along, so the move is held for the user
+ * (`containerDeleteChanged`: Keep List or Delete Anyway). The source's delete waits while any move
+ * leaves it (`isSource`), and every delete waits until the queue was loaded.
  */
 
 export const GONE = 'The task no longer exists.';
@@ -30,7 +30,7 @@ const unheld = ({ held: _held, ...record }: TransferRecord): TransferRecord => r
 /** Held again for a fresh try: the failures so far no longer count. */
 const retried = ({ held: _held, attempts: _attempts, ...record }: TransferRecord): TransferRecord => record;
 
-/** Runs in a row that stopped on a failure that may pass before the move is held (decision 10). */
+/** Runs in a row that stopped on a failure that may pass before the move is held (decision 10, docs/conflicts.md). */
 export const MAX_ATTEMPTS = 5;
 /** Offline, signed out or cancelled the move just waits: those runs are not attempts. */
 const counts = (error: unknown) => !['offline', 'auth', 'cancelled'].includes(errorCategory(error));

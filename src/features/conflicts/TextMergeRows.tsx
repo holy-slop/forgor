@@ -12,11 +12,11 @@ const small = font({ textStyle: 'footnote' });
 const shown = (text: string) => (text ? text : '(empty)');
 
 /**
- * A text field's merge (spec "Conflict editor"): the auto-merged text with its open changes marked,
- * then one row per conflicting change (original, mine, cloud and a Mine / Cloud / Both picker),
- * then the resulting text, editable. A hunk choice regenerates the text unless it was edited by
- * hand. Mount it under a key that changes with the conflict (`draftKey`): the field starts from
- * the draft it mounts with.
+ * A text field's merge (docs/architecture.md, "Conflicts"): the auto-merged text with its open
+ * changes marked, then one row per conflicting change (original, mine, cloud and a Mine / Cloud /
+ * Both picker), then the resulting text, editable. A hunk choice regenerates the text unless it was
+ * edited by hand. Mount it under a key that changes with the conflict (`draftKey`): the field
+ * starts from the draft it mounts with.
  */
 export function TextMergeRows({ conflictId, field, draft, onDraft }: {
   conflictId: string;

@@ -74,9 +74,9 @@ const MOVING_NOTICE = 'Tasks are being moved. Try again when the move has finish
  * microtask turn; kept titles go to `kept/<list>/<id>`. `hydrate()` restores them (reads and the
  * worker wait for it). The worker sends a request only after every recorded change is stored,
  * and a PUT's payload is stored as `uncertain` before it is sent, so a crash before its answer is
- * recognised by the next 412 (spec "Write ordering"). A failed persist is retried with backoff
- * (`WriteBehind`) and writes wait for it. A record that can't be read blocks sending for the list
- * and stays out of view; it is never overwritten.
+ * recognised by the next 412 (docs/behaviour-rules.md, "Store before send"). A failed persist is
+ * retried with backoff (`WriteBehind`) and writes wait for it. A record that can't be read blocks
+ * sending for the list and stays out of view; it is never overwritten.
  *
  * Parts (this class wires them and keeps the public API): taskListState.ts (the shared state and
  * the snapshot), taskListReader.ts (reads), taskListWriter.ts (the write worker),
@@ -160,7 +160,8 @@ export class TaskListController {
    * sending nothing, when the read fails (like `refresh`).
    */
   async sync(): Promise<boolean> {
-    // Read first (spec run order): the structural checks see the cloud before anything is sent.
+    // Read first (the run order in docs/architecture.md, "Sync passes"): the structural checks see
+    // the cloud before anything is sent.
     const complete = await this.refresh();
     await this.retry();
     return complete;

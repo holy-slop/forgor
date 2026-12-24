@@ -8,16 +8,17 @@ import type { BoardState } from './transforms';
 import { DeckRefusal } from './transport';
 
 /**
- * A board's queue of `DeckOp`s and the states an op goes through (spec decisions 8, 10 and 12):
- * queued → (stamped, for a create) → sent → done; or held on a conflict, or refused. Held and
- * refused ops, and those depending on them (holds.ts), wait; the rest of the queue runs.
+ * A board's queue of `DeckOp`s and the states an op goes through (decisions 8, 10 and 12 in
+ * docs/conflicts.md): queued → (stamped, for a create) → sent → done; or held on a conflict, or
+ * refused. Held and refused ops, and those depending on them (holds.ts), wait; the rest of the
+ * queue runs.
  *
  * The board controller owns the worker, the conflicts and the snapshot; this module owns the ops,
  * their notice wording and every change to the queue. It doesn't publish: the controller does after
  * each change.
  */
 
-/** Transient failures an op may have before it is refused (decision 10). */
+/** Transient failures an op may have before it is refused (decision 10, docs/conflicts.md). */
 export const MAX_ATTEMPTS = 5;
 
 export interface OpMeta {
@@ -50,7 +51,7 @@ export function userMessage(err: unknown): string {
   return e.message;
 }
 
-/** What a failed op does next (decision 10; a conflict holds it). */
+/** What a failed op does next (decision 10 in docs/conflicts.md; a conflict holds it). */
 export type Failure =
   | { kind: 'conflict'; draft: ConflictDraft; progress?: OpProgress }
   /** An item it names was never created: it goes without a notice. */
@@ -278,8 +279,8 @@ export class OpQueue {
 
   /**
    * A create or comment not sent before: it is stamped (and the stamp stored) before its POST
-   * (decision 8). A stamped create adopts what its lost POST made; a stamped comment is refused
-   * (it may already be posted).
+   * (decision 8, docs/conflicts.md). A stamped create adopts what its lost POST made; a stamped
+   * comment is refused (it may already be posted).
    */
   unstamped(op: DeckOp): boolean {
     if (op.kind === 'addComment') return !op.sent;

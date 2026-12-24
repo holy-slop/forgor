@@ -6,10 +6,10 @@ import { editingActivity as defaultActivity, type EditingActivity } from '../../
 type Center = Pick<ConflictCenter, 'subscribe' | 'getSnapshot'>;
 
 /**
- * When the conflict editor shows (spec "Conflict editor", auto-open): it opens by itself when the
- * number of conflicts grew and nothing is being edited (`editingActivity` is zero); otherwise it
- * waits until both hold. After Later it stays closed until the count grows again. `open` is the
- * Home menu's "Resolve Conflicts (N)".
+ * When the conflict editor shows (docs/behaviour-rules.md, "The editor gate", auto-open): it opens
+ * by itself when the number of conflicts grew and nothing is being edited (`editingActivity` is
+ * zero); otherwise it waits until both hold. After Later it stays closed until the count grows
+ * again. `open` is the Home menu's "Resolve Conflicts (N)".
  */
 export function useConflictPrompt(center: Center, activity: Pick<EditingActivity, 'subscribe' | 'getSnapshot'> = defaultActivity) {
   // The center's methods are not bound (a ConflictCenter is a class).

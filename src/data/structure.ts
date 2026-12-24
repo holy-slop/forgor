@@ -1,8 +1,8 @@
 import { compareSiblings, type Task, type TaskMap } from '../model';
 
 /**
- * The structural checks after a task list refresh (spec "Tasks: state-based merge", catalogue
- * #17–#20). Pure: the list controller turns the result into conflicts.
+ * The structural checks after a task list refresh (docs/behaviour-rules.md, "Sync and conflicts",
+ * docs/conflicts.md #17–#20). Pure: the list controller turns the result into conflicts.
  */
 export interface StructuralConflicts {
   /** #17: tasks created or moved here under a parent that is neither in the cloud nor here. */

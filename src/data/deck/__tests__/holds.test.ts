@@ -3,7 +3,7 @@ import { withOpId, type DeckOp, type NewDeckOp } from '../ops';
 import { findCard, type BoardState } from '../transforms';
 import type { DeckCard } from '../types';
 
-/** Decision 12: which queued ops wait for a held or refused op. */
+/** Decision 12 (docs/conflicts.md): which queued ops wait for a held or refused op. */
 
 const AT = '2026-12-15T12:00:00.000Z';
 const red = { id: 101, title: 'Red', color: 'ff0000' };

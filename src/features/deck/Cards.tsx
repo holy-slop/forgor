@@ -30,7 +30,7 @@ export interface Actions {
   accent: string;
   /**
    * The board has a done column (`hasDoneColumn`): moving a card there completes it, so rows offer
-   * no Mark Done (spec 21); their circle moves the card instead (`rowLeading`).
+   * no Mark Done; their circle moves the card instead (`rowLeading`).
    */
   doneColumn?: boolean;
   /** The board's columns in order, without their cards (unchanged while only cards change). */

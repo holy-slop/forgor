@@ -17,6 +17,8 @@ Rules that are easy to break. Read them before changing editing, dates, sync or 
 
 ## Sync and conflicts
 
+Every case and its result, with the numbers the code cites, is in the [conflict catalogue](conflicts.md).
+
 - **Store before send.** Every local change is written to the account's records (`SyncStore`) before its worker may send it, and a PUT's payload is stored as `uncertain` before it goes out. A crash between a PUT that landed and its stored answer then shows up as a 412 whose fresh copy matches a candidate, and the write continues instead of conflicting. A Deck op is deleted from the store only with its commit.
 - **Merge three ways, write only what changed.** The base is the last server copy the change was made on, mine is the current local copy, cloud is a fresh read. Equal sides or a one-sided change never ask. A task merge is written onto the fresh ICS (`updateTodoIcs(fresh.ics, …)`) with its ETag, so properties Forgor doesn't edit survive; a card write is a full PUT over the fresh read, so start date, owner, assignees and archived stay the cloud's. Never replace this with "server wins" or "last write wins".
 - **Merge rules** (both sides changed differently):

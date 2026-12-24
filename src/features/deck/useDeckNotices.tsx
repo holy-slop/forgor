@@ -68,8 +68,8 @@ export function useDeckNotices(controller: DeckBoardController) {
 }
 
 /**
- * Changes the server refused (decision 10), as the task list shows refused writes: Retry sends the
- * change again, Discard gives it up (it rolls back, with what needs it).
+ * Changes the server refused (decision 10, docs/conflicts.md), as the task list shows refused
+ * writes: Retry sends the change again, Discard gives it up (it rolls back, with what needs it).
  */
 export function RefusedBanners({ controller, refused, color }: {
   controller: DeckBoardController;

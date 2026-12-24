@@ -8,9 +8,9 @@ import type { DemoFaults } from '../../data/demo';
 export const HIDE_LIST_DELAY_MS = 10_000;
 
 /**
- * Home's Demo submenu (demo mode only, spec "Demo"): go offline and back, simulate edits made on
- * another device, fail the next move between lists, hide a list. Each conflict kind and recovery
- * can be produced on the phone without an account.
+ * Home's Demo submenu (demo mode only, docs/development.md, "Demo menu"): go offline and back,
+ * simulate edits made on another device, fail the next move between lists, hide a list. Each
+ * conflict kind and recovery can be produced on the phone without an account.
  */
 export function DemoMenu({ faults }: { faults: DemoFaults }) {
   const online = useSyncExternalStore(faults.subscribe, () => faults.online);

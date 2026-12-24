@@ -145,7 +145,7 @@ function compare(a: Conflict, b: Conflict): number {
 }
 
 /**
- * Persisted list of unresolved sync conflicts (spec: "Conflict model and ConflictCenter"). Owners
+ * Persisted list of unresolved sync conflicts (docs/architecture.md, "Conflicts"). Owners
  * record conflicts and register a resolver; the conflict editor reads the snapshot and calls `resolve`.
  */
 export class ConflictCenter {

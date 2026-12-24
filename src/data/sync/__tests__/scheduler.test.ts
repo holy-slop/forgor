@@ -4,8 +4,8 @@ import { ManualConnectivity } from '../connectivity';
 import { SyncScheduler, type SyncParticipants } from '../scheduler';
 
 /**
- * E1: the scheduler owns every sync trigger and runs one ordered pass at a time (spec "Connectivity
- * and scheduling", run order steps 1–6).
+ * E1: the scheduler owns every sync trigger and runs one ordered pass at a time (docs/architecture.md,
+ * "Sync passes", run order steps 1–6).
  */
 
 const LISTING: BoardListing = { boards: [], since: 0 };

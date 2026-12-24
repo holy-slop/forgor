@@ -2,9 +2,10 @@ import type { Task, TaskMap } from '../../model';
 import { structuralConflicts } from '../structure';
 
 /**
- * C3: the structural checks after a refresh (spec "Tasks: state-based merge", catalogue #17–#20).
- * `base` is the server's version before the refresh, `local` the tasks after it (unsent changes
- * kept over the cloud's), `cloud` the refreshed listing and `deleted` the unsent local deletes.
+ * C3: the structural checks after a refresh (docs/behaviour-rules.md, "Sync and conflicts",
+ * docs/conflicts.md #17–#20). `base` is the server's version before the refresh, `local` the tasks
+ * after it (unsent changes kept over the cloud's), `cloud` the refreshed listing and `deleted` the
+ * unsent local deletes.
  */
 
 function t(uid: string, extra: Partial<Task> = {}): Task {

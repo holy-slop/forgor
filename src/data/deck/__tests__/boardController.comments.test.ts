@@ -9,9 +9,10 @@ import type { DeckBoard, DeckComment } from '../types';
 import { DeckGate } from './helpers/gates';
 
 /**
- * D4: comments go through the board's persisted queue (spec "Deck: one serializable queue",
- * "Persistence (SyncStore)": `comments/<board>/<card>`), so they work offline and merge or conflict
- * as the catalogue says (#49, #50). A POST whose delivery is uncertain is never sent again by itself.
+ * D4: comments go through the board's persisted queue (docs/architecture.md, "Architecture and data
+ * flow" and "Local storage": `comments/<board>/<card>`), so they work offline and merge or
+ * conflict as docs/conflicts.md says (#49, #50). A POST whose delivery is uncertain is never sent
+ * again by itself.
  */
 
 const NOW = new Date('2026-12-15T12:00:00Z');

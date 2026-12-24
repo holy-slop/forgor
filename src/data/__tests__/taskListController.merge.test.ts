@@ -12,7 +12,8 @@ import { instrument, listEntry } from './helpers/caldav';
 /**
  * C2: a 412 (or a vanished object) runs a three-way merge instead of taking the server version.
  * Overlaps are recorded in the ConflictCenter and hold the task until they are resolved
- * (spec "Tasks: state-based merge", catalogue #3, #14, #15, #24; Review Focus 1–3).
+ * (docs/behaviour-rules.md, "Sync and conflicts", docs/conflicts.md #3, #14, #15, #24;
+ * Review Focus 1–3).
  */
 
 const SEEDED = new Date('2026-12-15T11:00:00Z');

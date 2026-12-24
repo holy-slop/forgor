@@ -495,8 +495,9 @@ export class AccountStore {
   }
 
   /**
-   * Refresh as the list screen does it: read every list first (spec run order: the structural
-   * checks see the cloud before anything is sent), then send pending (and refused) writes.
+   * Refresh as the list screen does it: read every list first (the run order in
+   * docs/architecture.md, "Sync passes": the structural checks see the cloud before anything is
+   * sent), then send pending (and refused) writes.
    */
   async sync(): Promise<void> {
     await this.refresh({ full: true });
@@ -538,8 +539,8 @@ export class AccountStore {
   private async load(full: boolean, due: boolean): Promise<void> {
     this.set({ loading: true });
     const offlineBefore = this.offlineFailures;
-    // Cold start first (conflicts, lists, records); then, spec run order: the lists' own changes
-    // (create, fields, delete) go before discovery.
+    // Cold start first (conflicts, lists, records); then, in the run order of docs/architecture.md
+    // ("Sync passes"): the lists' own changes (create, fields, delete) go before discovery.
     await this.hydrate();
     if (this.disposed) return;
     // Queued moves lock their subtrees before the lists show them.

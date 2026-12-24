@@ -10,11 +10,11 @@ import { MemoryDeckServer } from '../memoryServer';
 import { MemoryDeckStore } from '../memoryStore';
 
 /**
- * D5: the board list works offline (spec decisions 8 and 11, "Connectivity and scheduling",
- * catalogue #47 and #48). Boards are cached; a board created offline gets a temporary id and its
- * own queue waits until the create has its server id, then its records and route follow; a full
- * sync caches the stacks of every changed board; a board that lost the rights its queued changes
- * need waits on a readOnly conflict.
+ * D5: the board list works offline (docs/conflicts.md decisions 8 and 11, #47 and #48;
+ * docs/architecture.md, "Sync passes"). Boards are cached; a board created offline gets a
+ * temporary id and its own queue waits until the create has its server id, then its records and
+ * route follow; a full sync caches the stacks of every changed board; a board that lost the rights
+ * its queued changes need waits on a readOnly conflict.
  */
 
 const NOW = new Date('2026-12-24T12:00:00Z');

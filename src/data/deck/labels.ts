@@ -4,8 +4,9 @@ import type { DeckBoard, DeckLabel } from './types';
 
 /**
  * The queued label ops that rename (`to`) or delete (`to === null`) a tag on one board ("rename or
- * delete a tag everywhere", spec "Deck: one serializable queue"). Labels match `from` by `tagKey`
- * (trimmed, lower case); several labels matching it (titles differing in case) all end up as one.
+ * delete a tag everywhere", docs/architecture.md, "Architecture and data flow"). Labels match
+ * `from` by `tagKey` (trimmed, lower case); several labels matching it (titles differing in case)
+ * all end up as one.
  *
  * - delete: a `deleteLabel` per matching label (Deck takes it off every card);
  * - rename: an `updateLabel` of the label spelled like `from` (else the first match), keeping its id

@@ -10,7 +10,7 @@ import { tagConfirmText, type TagScope } from './tagEdit';
 type Confirm = { kind: 'rename'; to: string } | { kind: 'delete' };
 
 /**
- * Tag Settings (spec 7), on the shared `SettingsSheet` like List Settings: Cancel, "Tag Settings"
+ * Tag Settings, on the shared `SettingsSheet` like List Settings: Cancel, "Tag Settings"
  * and Done over the tag badge and the centred name. Done with a new name (`tag-rename`) and Delete
  * Tag (`tag-delete`) ask first, naming what changes (`scope`); the rename or deletion then applies
  * in every writable list and on every board (`onRename`, `onDelete`). The new name is cleaned like

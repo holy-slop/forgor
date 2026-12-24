@@ -13,10 +13,10 @@ export interface TaskSeedsHost {
 }
 
 /**
- * The texts creates start from (`TaskRecord.seed`, catalogue #17): a parent the cloud deleted under
- * a task created or moved here keeps its last server text, so Restore Parent creates it again with
- * the properties Forgor doesn't edit. A seed is kept while a pending or held task is under the
- * parent, or while the restored parent waits to be created.
+ * The texts creates start from (`TaskRecord.seed`, docs/conflicts.md #17): a parent the cloud
+ * deleted under a task created or moved here keeps its last server text, so Restore Parent creates
+ * it again with the properties Forgor doesn't edit. A seed is kept while a pending or held task is
+ * under the parent, or while the restored parent waits to be created.
  */
 export class TaskSeeds {
   private readonly seeds = new Map<string, string>();

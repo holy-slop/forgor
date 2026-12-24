@@ -37,7 +37,7 @@ export function tagScope(tag: string, { tasks, lists }: Pick<AccountSnapshot, 't
   return { tasks: count, boards: editable, readOnly: skipped.size, skippedBoards: tagged.length - editable };
 }
 
-/** The confirmation's copy (spec 7). `to`: the rename's new name, as cleaned (`tagRenameTarget`). */
+/** The confirmation's copy. `to`: the rename's new name, as cleaned (`tagRenameTarget`). */
 export function tagConfirmText(kind: 'rename' | 'delete', tag: string, scope: TagScope, to?: string): string {
   const what = kind === 'rename'
     ? `Rename ‘${tag}’${to ? ` to ‘${to}’` : ''} on ${scope.tasks} reminders and ${scope.boards} boards?`

@@ -31,12 +31,12 @@ interface SheetProps {
   cardId: number | null;
   /** The sheet has gone (after Done, Cancel, Archive or Delete). */
   onClose(): void;
-  /** Where recently used labels are kept (spec 18); without it the options rank by use only. */
+  /** Where recently used labels are kept; without it the options rank by use only. */
   meta?: LocalMeta;
 }
 
 /**
- * A Deck card's details, in the same sheet as a task's (spec 14-16, 19-21). Edits to the title,
+ * A Deck card's details, in the same sheet as a task's. Edits to the title,
  * description, due date, labels, done state and column are a draft until Done, which writes only
  * what changed (`cardWrites`), fields first and the move last. Cancel discards the draft (asking
  * first when there are changes). Comments are not part of the draft: Send queues them at once

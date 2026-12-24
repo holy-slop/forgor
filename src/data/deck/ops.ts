@@ -12,8 +12,9 @@ import type { DeckBoard, DeckCard, DeckLabel, DeckStack } from './types';
  * item as shown when the op was made (queued changes included), so the merge at run time compares
  * the cloud with what the user saw (executor.ts).
  *
- * An op can wait for the user: `hold` (a conflict in the `ConflictCenter`, spec decision 12) or
- * `refused` (the server refused it, decision 10: Retry or Discard). Both are stored with the op.
+ * An op can wait for the user: `hold` (a conflict in the `ConflictCenter`, decision 12 in
+ * docs/conflicts.md) or `refused` (the server refused it, decision 10 in docs/conflicts.md: Retry
+ * or Discard). Both are stored with the op.
  */
 
 /** The card fields an `editCard` op changes. `done` is the completion instant, or null to reopen. */
@@ -83,9 +84,10 @@ export interface OpHold {
 }
 
 /**
- * A create's first attempt (spec decision 8): when it was sent and the ids its container had then.
- * A later run re-lists the container and adopts a new item with the same title instead of posting.
- * A comment's stamp (no ids) says its POST may have been sent: it is never posted again by itself.
+ * A create's first attempt (decision 8, docs/conflicts.md): when it was sent and the ids its
+ * container had then. A later run re-lists the container and adopts a new item with the same title
+ * instead of posting. A comment's stamp (no ids) says its POST may have been sent: it is never
+ * posted again by itself.
  */
 export interface SentStamp {
   at: string;
@@ -94,7 +96,7 @@ export interface SentStamp {
 
 export type DeckOp = OpBody & {
   opId: string;
-  /** Transient failures so far (decision 10: the fifth refuses the op). */
+  /** Transient failures so far (decision 10 in docs/conflicts.md: the fifth refuses the op). */
   attempts: number;
   hold?: OpHold;
   /** The server refused it (the message to show): it waits for Retry or Discard. */
@@ -176,12 +178,12 @@ export function labelDelta(op: Pick<EditOp, 'base' | 'fields' | 'shownLabels'>):
 }
 
 /**
- * A later edit of the same card merged into a queued one (spec "Coalescing"): the fields merge, the
- * earliest base and shown labels stay. Tags merge as deltas: the earlier set, plus what the later
- * edit added and minus what it removed, each relative to the tags it showed (a tag it didn't show,
- * such as one the board no longer lists, stays as the earlier edit wanted it). The description's
- * base stays the earlier op's when it had one: its draft's, or its `base` when it set the
- * description without a draft.
+ * A later edit of the same card merged into a queued one (docs/architecture.md, "Architecture and
+ * data flow"): the fields merge, the earliest base and shown labels stay. Tags merge as deltas: the
+ * earlier set, plus what the later edit added and minus what it removed, each relative to the tags
+ * it showed (a tag it didn't show, such as one the board no longer lists, stays as the earlier edit
+ * wanted it). The description's base stays the earlier op's when it had one: its draft's, or its
+ * `base` when it set the description without a draft.
  */
 export function coalesceEdits(earlier: EditOp, later: EditOp): EditOp {
   const shownLabels = earlier.shownLabels ?? later.shownLabels;

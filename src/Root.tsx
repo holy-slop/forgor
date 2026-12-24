@@ -195,7 +195,7 @@ function TaskListRoute({ url, services, deletion, leave }: {
   // Followed from the list it shows, so another list later found at the route's URL doesn't take over.
   const current = useSyncExternalStore(collections.subscribe, () => collections.current(opened.url));
   if (opened.url !== current) setOpened({ ...open(current), info: store.listInfo(current) ?? opened.info });
-  // Delete List in its settings (spec 26) goes through Home's removal. A list the server no longer
+  // Delete List in its settings goes through Home's removal. A list the server no longer
   // has counts as deleted even if local cleanup failed: Home retries that.
   const deleteList = useCallback(async () => {
     const failure = await deletion.remove(current);

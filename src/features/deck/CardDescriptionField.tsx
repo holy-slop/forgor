@@ -1,5 +1,5 @@
 /**
- * A Deck card description edited like a Reminders note (spec 16, approach C).
+ * A Deck card description edited like a Reminders note.
  *
  * - Not editing: the text renders read-only as rich text (`DescriptionEditor`, links open
  *   natively). Tapping anywhere that is not a link starts editing. An empty description is the

@@ -7,10 +7,10 @@ import { MemorySyncStore } from '../sync/store';
 import type { Timers } from '../sync/writeBehind';
 
 /**
- * C4: task lists themselves offline (spec "Lists (collections)", catalogue #26–#31). Collection
- * fields merge three-way against the last discovery, creates and deletes are queued, and the
- * list-level conflicts (`containerGone`, `containerDeleteChanged`, `readOnly`) are recorded in the
- * `ConflictCenter` with the `collections` owner.
+ * C4: task lists themselves offline (docs/architecture.md, "Architecture and data flow",
+ * docs/conflicts.md #26–#31). Collection fields merge three-way against the last discovery, creates
+ * and deletes are queued, and the list-level conflicts (`containerGone`, `containerDeleteChanged`,
+ * `readOnly`) are recorded in the `ConflictCenter` with the `collections` owner.
  */
 
 const HOME = 'memory://test/';

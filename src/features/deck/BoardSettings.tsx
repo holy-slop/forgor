@@ -12,7 +12,7 @@ import { rowChrome, rowHitShape, secondaryText } from '../../ui/theme';
 import { displayColor, dropIndex } from './board';
 import { LabelForm } from './CardLabels';
 
-/** The pages of Board Settings, swapped in place (spec 26: no navigation stack in the sheet). */
+/** The pages of Board Settings, swapped in place (no navigation stack in the sheet). */
 export type BoardSettingsPage =
   | { kind: 'Board Settings' | 'Add Column' | 'Add Label' }
   | { kind: 'Rename Column'; stack: DeckStack }
@@ -24,7 +24,7 @@ type Confirm =
   | { kind: 'Delete Label'; label: DeckLabel };
 
 /**
- * Everything about a board on one page (spec 26), like Reminders' list info: the name and colour
+ * Everything about a board on one page, like Reminders' list info: the name and colour
  * (saved on Done), then the columns (rename, delete, drag to reorder, Add Column), the tags (the UI
  * name of Deck labels: edit on the New Tag page, delete, Add Tag), then Archive Board and Delete
  * Board. Column, tag and board commands change the board at once; deleting and archiving ask

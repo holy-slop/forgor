@@ -25,7 +25,7 @@ export interface TaskListStorageHost {
 }
 
 /**
- * A task list's records on the device (spec "Persistence (SyncStore)"). Every change of a task's
+ * A task list's records on the device (docs/architecture.md, "Local storage"). Every change of a task's
  * base, local copy, dirty state or write bookkeeping is written behind to its `task/<list>/<uid>`
  * record (taskRecords.ts), one batch per microtask turn; kept titles go to `kept/<list>/<id>`.
  * `hydrate()` restores them into the state once. `stored()` lets the worker send a request only

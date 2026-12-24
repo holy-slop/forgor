@@ -6,8 +6,8 @@ import { TaskRow } from '../TaskRow';
 import { stillMoving, type RowActions } from '../useRowActions';
 
 /**
- * C6 (decision 9): a row a queued move brings to a list is dimmed and says "Moving"; tapping or
- * swiping it says it is still moving; it can be selected (to move it on).
+ * C6 (decision 9 in docs/conflicts.md): a row a queued move brings to a list is dimmed and says
+ * "Moving"; tapping or swiping it says it is still moving; it can be selected (to move it on).
  */
 
 jest.mock('@expo/ui/swift-ui', () => new Proxy({}, { get: (_, key) => key }));
