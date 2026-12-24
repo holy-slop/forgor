@@ -1,8 +1,8 @@
 import { descendantsOf, reparent, type TaskMap } from '../model';
 import { errorCategory } from './errorText';
-import { conflictId, ownerKey, type Conflict, type ConflictCenter, type Resolution } from './sync/conflicts';
+import { conflictId, ownerKey, type Conflict, type ConflictCenter, type ConflictOption, type Resolution } from './sync/conflicts';
 import type { Connectivity } from './sync/connectivity';
-import { keyOf, ownerOf, type TransferRecord, type TransferRecords } from './transferRecords';
+import { keyOf, ownerOf, type TransferHold, type TransferRecord, type TransferRecords } from './transferRecords';
 import type { MoveResult, TransferHost, TransferList } from './transfers';
 
 /**
@@ -11,6 +11,13 @@ import type { MoveResult, TransferHost, TransferList } from './transfers';
  * is in the queue; its conflicts (#22, owner `{ kind: 'transfer', id }`) are routed here. The
  * runner runs the moves themselves (`QueueRunner.run`); the queue decides which run, when, and
  * what a run's outcome does to the record.
+ *
+ * A move that stops on a failure that may pass waits for the next run, and so does the rest of
+ * the queue; after `MAX_ATTEMPTS` such runs (not counting offline or sign-in) it is held like a
+ * refusal (decision 10). A refused move ends, unless its source list waits to be deleted: that
+ * delete would take the subtree along, so the move is held for the user (`containerDeleteChanged`:
+ * Keep List or Delete Anyway). The source's delete waits while any move leaves it (`isSource`),
+ * and every delete waits until the queue was loaded.
  */
 
 export const READ_ONLY = 'This list is read-only.';
@@ -20,6 +27,14 @@ export const UID_TAKEN = 'The target list already has a task with the same ident
 export const queuedResult = (): MoveResult => ({ moved: [], remaining: [], placement: 'queued' });
 
 const unheld = ({ held: _held, ...record }: TransferRecord): TransferRecord => record;
+/** Held again for a fresh try: the failures so far no longer count. */
+const retried = ({ held: _held, attempts: _attempts, ...record }: TransferRecord): TransferRecord => record;
+
+/** Runs in a row that stopped on a failure that may pass before the move is held (decision 10). */
+export const MAX_ATTEMPTS = 5;
+/** Offline or signed out the move just waits: those runs are not attempts. */
+const counts = (error: unknown) => !['offline', 'auth'].includes(errorCategory(error));
+const option = (id: string, label: string): ConflictOption => ({ id, label });
 
 /** What the queue needs from the runner that owns it. */
 export interface QueueRunner {
@@ -48,8 +63,10 @@ export class TransferQueue {
   private readonly resolvers = new Map<string, () => void>();
   private seq = 0;
   private hydrating?: Promise<void>;
-  /** The queued move `runAll` just ran stopped offline or on server trouble: the rest of the queue waits too. */
-  stopped = false;
+  /** The queued move `runAll` just ran stopped on a failure that may pass: the rest of the queue waits too. */
+  private stopped = false;
+  /** The stored queue was read: until then every list delete waits (`isSource`). */
+  private loaded = false;
 
   constructor(private readonly options: TransferQueueOptions) {}
 
@@ -91,6 +108,7 @@ export class TransferQueue {
     for (const { owner } of conflicts.getSnapshot().conflicts) {
       if (owner.kind === 'transfer' && !live.has(ownerKey(owner))) await conflicts.dropOwner(owner);
     }
+    this.loaded = true;
   }
 
   /**
@@ -110,6 +128,8 @@ export class TransferQueue {
             await this.runOne(record);
           } catch (err) {
             this.options.log(`queued move failed: ${errorCategory(err)}`);
+            const current = this.queue.get(keyOf(record));
+            if (current && !current.held) await this.requeue([], err, current, {}, []);
           }
           if (this.stopped) break;
         }
@@ -161,9 +181,9 @@ export class TransferQueue {
     return [...this.queue.values()].find((r) => r.rootUid === uid && (r.from === listUrl || r.to === listUrl));
   }
 
-  /** Queued moves (held ones too) take tasks out of the list. */
+  /** Queued moves (held ones too) take tasks out of the list; also any list until the queue was read. */
   isSource(url: string): boolean {
-    return [...this.queue.values()].some((r) => r.from === url);
+    return !this.loaded || [...this.queue.values()].some((r) => r.from === url);
   }
 
   /** The task is part of a queued move: locked in its source, or shown moving into this list. */
@@ -203,8 +223,7 @@ export class TransferQueue {
     const source = this.host.list(record.from);
     const target = this.host.list(record.to);
     if (source.controller.getSnapshot().readOnly || target.controller.getSnapshot().readOnly) {
-      await this.drop(record);
-      this.options.runner.refuse(READ_ONLY);
+      await this.refused(record, READ_ONLY);
       return;
     }
     // Restore with My Edits (#22) takes the subtree as it was before the cloud deleted it.
@@ -218,9 +237,11 @@ export class TransferQueue {
   }
 
   /**
-   * Offline (or a queued move on server trouble) part-way: what is left waits in the queue (nothing
-   * is read again now; both lists are read before the queue runs). The subtree still in the source
-   * stays locked, and the rest of the queue waits too.
+   * The move stopped on a failure that may pass (offline, sign-in, server trouble; also part-way):
+   * what is left waits in the queue (nothing is read again now; both lists are read before the
+   * queue runs), and so does the rest of the queue. The subtree still in the source stays locked.
+   * The reason is the move's notice (not offline or signed out); after `MAX_ATTEMPTS` runs it is
+   * held instead (`refused`, with Try Again).
    */
   async requeue(
     lists: readonly TransferList[],
@@ -233,29 +254,51 @@ export class TransferQueue {
       list.reread = true;
       list.loadedCtag = undefined;
     }
-    this.host.noteError(error);
+    const reason = this.host.noteError(error);
     this.stopped = true;
     const tasks = record.tasks ?? record.uids.flatMap((u) => (before[u] ? [before[u]] : []));
-    await this.keep({ ...record, state: 'queued', seq: record.seq ?? ++this.seq, tasks });
+    const attempts = (record.attempts ?? 0) + (counts(error) ? 1 : 0);
+    const next: TransferRecord = { ...record, state: 'queued', seq: record.seq ?? ++this.seq, tasks, ...(attempts ? { attempts } : {}) };
     this.options.log(`move: ${moved.length} of ${record.uids.length} moved, queued (${errorCategory(error)})`);
+    if (attempts >= MAX_ATTEMPTS) {
+      await this.refused(next, `Could not move “${this.titleOf(record)}”. ${reason}`, { retry: true });
+      return { moved, remaining: [], placement: 'queued' };
+    }
+    await this.keep(next);
+    if (counts(error)) this.host.setNotice(`“${this.titleOf(record)}” is not moved yet. ${reason} It will be tried again.`);
     return { moved, remaining: [], placement: 'queued' };
+  }
+
+  /**
+   * The queued move can't go on: the server refused it (`message`), or (`retry`) it kept failing.
+   * While its source list waits to be deleted it is held on `containerDeleteChanged` (Keep List,
+   * Delete Anyway; Try Again when it kept failing), so the delete can't take the subtree along.
+   * Otherwise one that kept failing is held on `readOnly` (Try Again, Cancel Move) and a refused
+   * one ends: the notice says why and the subtree stays in its list. Without conflicts it ends.
+   */
+  async refused(record: TransferRecord, message: string, { retry = false } = {}): Promise<MoveResult> {
+    const leaving = this.host.leaving(record.from);
+    if (this.options.conflicts && (leaving || retry)) {
+      await this.holdOn(record, leaving ? { kind: 'containerDeleteChanged', ...(retry ? { retry } : {}) } : { kind: 'readOnly' });
+      this.host.setNotice(message);
+      return queuedResult();
+    }
+    await this.drop(record);
+    return this.options.runner.refuse(message);
   }
 
   /**
    * The queued task is in neither list after reading them (#22): the cloud moved it to another
    * list (`moveClash`: move it to my target, or keep it where the cloud put it) or deleted it
    * (`editedDeleted`: restore it in the target, or accept the deletion). The move waits for the
-   * choice. The conflict is stored before the record that holds the move.
+   * choice. While another list could not be read it can't be told: the move waits for the next run.
    */
   async hold(record: TransferRecord): Promise<MoveResult> {
-    const conflicts = this.options.conflicts;
-    if (!conflicts) {
+    if (!this.options.conflicts) {
       await this.drop(record);
       return this.options.runner.refuse(GONE);
     }
-    const uid = record.rootUid;
-    const owner = ownerOf(record);
-    const elsewhere = await this.host.locate(uid, [record.from, record.to]);
+    const elsewhere = await this.host.locate(record.rootUid, [record.from, record.to]);
     if (elsewhere === undefined) {
       // Another list could not be read: the task may be there. The next run asks again.
       this.options.log('move: waiting, a list could not be read');
@@ -267,42 +310,53 @@ export class TransferQueue {
       this.options.log('move: dropped, the deletion was accepted in its list');
       return { moved: [], remaining: [], placement: 'none' };
     }
-    const title =
-      (elsewhere && this.host.list(elsewhere).controller.serverEntry(uid)?.task.title) ||
-      record.tasks?.find((t) => t.uid === uid)?.title ||
-      '';
-    if (elsewhere) {
-      await conflicts.record({
-        id: conflictId(owner, uid, 'moveClash'),
-        owner,
-        object: { type: 'task', key: uid, title, where: this.host.listName(elsewhere) },
-        kind: 'moveClash',
-        options: [
-          { id: 'mine', label: `Move to ${this.host.listName(record.to)}` },
-          { id: 'cloud', label: `Keep in ${this.host.listName(elsewhere)}` },
-        ],
-      });
-    } else {
-      await conflicts.record({
-        id: conflictId(owner, uid, 'editedDeleted'),
-        owner,
-        object: { type: 'task', key: uid, title, where: this.host.listName(record.to) },
-        kind: 'editedDeleted',
-        options: [
-          { id: 'restore', label: 'Restore with My Edits' },
-          { id: 'accept', label: 'Accept Deletion' },
-        ],
-      });
-    }
-    const held: TransferRecord['held'] = elsewhere ? { kind: 'moveClash', list: elsewhere } : { kind: 'editedDeleted' };
+    await this.holdOn(record, elsewhere ? { kind: 'moveClash', list: elsewhere } : { kind: 'editedDeleted' });
+    return queuedResult();
+  }
+
+  /** Holds the move on its conflict: the conflict is stored before the record that holds the move. */
+  private async holdOn(record: TransferRecord, held: TransferHold) {
+    await this.options.conflicts!.record(this.conflictOf(record, held));
     await this.keep({ ...record, held });
     this.options.log(`move: held on ${held.kind}`);
-    return queuedResult();
+  }
+
+  private conflictOf(record: TransferRecord, held: TransferHold): Omit<Conflict, 'detectedAt'> {
+    const uid = record.rootUid;
+    const owner = ownerOf(record);
+    const name = (url: string) => this.host.listName(url);
+    const cloudTitle = held.kind === 'moveClash' ? this.host.list(held.list).controller.serverEntry(uid)?.task.title : undefined;
+    const conflict = (where: string, options: ConflictOption[]) => ({
+      id: conflictId(owner, uid, held.kind),
+      owner,
+      object: { type: 'task' as const, key: uid, title: cloudTitle || this.titleOf(record), where },
+      kind: held.kind,
+      options,
+    });
+    switch (held.kind) {
+      case 'moveClash':
+        return conflict(name(held.list), [option('mine', `Move to ${name(record.to)}`), option('cloud', `Keep in ${name(held.list)}`)]);
+      case 'editedDeleted':
+        return conflict(name(record.to), [option('restore', 'Restore with My Edits'), option('accept', 'Accept Deletion')]);
+      case 'readOnly':
+        return conflict(name(record.from), [option('retry', 'Try Again'), option('cancel', 'Cancel Move')]);
+      case 'containerDeleteChanged':
+        return conflict(name(record.from), [
+          ...(held.retry ? [option('retry', 'Try Again')] : []),
+          option('keep', 'Keep List'),
+          option('delete', 'Delete Anyway'),
+        ]);
+    }
+  }
+
+  private titleOf(record: TransferRecord): string {
+    const uid = record.rootUid;
+    return record.tasks?.find((t) => t.uid === uid)?.title || this.host.list(record.from).controller.getSnapshot().ui.tasks[uid]?.title || '';
   }
 
   /** The queued move goes on as a move started online: moving the task again finishes it. */
   async unqueue(queued: TransferRecord, running: TransferRecord): Promise<void> {
-    const { seq: _seq, tasks: _tasks, held: _held, askedInList: _asked, ...rest } = running;
+    const { seq: _seq, tasks: _tasks, held: _held, askedInList: _asked, attempts: _attempts, ...rest } = running;
     await this.options.records.write({ ...rest, state: 'running' });
     await this.leave(queued);
   }
@@ -342,15 +396,33 @@ export class TransferQueue {
     await this.options.conflicts?.dropOwner(ownerOf(record));
   }
 
-  /** Applies the choice on a held queued move. Mine: move it to my target, or restore it there. */
+  /**
+   * Applies the choice on a held queued move. Moved by the cloud: move it to my target, or keep it
+   * there. Deleted by the cloud: restore it in the target, or accept. Refused or failing: Try Again
+   * (queued again, a fresh count) or Cancel Move (it stays in its list). Its list waits to be
+   * deleted: Keep List (the delete is cancelled and the subtree stays; part-way, moving the task
+   * again finishes it) or Delete Anyway (the move is dropped and the delete goes out).
+   */
   private async resolve(key: string, _conflict: Conflict, resolution: Resolution): Promise<void> {
     const next = await this.options.runner.serial(async () => {
       const record = this.queue.get(key);
       if (!record?.held || resolution.kind !== 'option') return undefined;
-      if (record.held.kind === 'editedDeleted' && resolution.option === 'restore') this.restore(record);
+      const choice = resolution.option;
+      const { held } = record;
+      if (choice === 'retry' && (held.kind === 'readOnly' || held.kind === 'containerDeleteChanged')) {
+        await this.keep(retried(record));
+        return undefined;
+      }
+      if (held.kind === 'containerDeleteChanged' && choice === 'keep') {
+        this.host.keepList(record.from);
+        if (record.url) await this.unqueue(record, record);
+        else await this.drop(record);
+        return undefined;
+      }
+      if (held.kind === 'editedDeleted' && choice === 'restore') this.restore(record);
       await this.drop(record);
-      if (record.held.kind !== 'moveClash' || resolution.option !== 'mine') return undefined;
-      return { from: record.held.list, uid: record.rootUid, to: record.to };
+      if (held.kind !== 'moveClash' || choice !== 'mine') return undefined;
+      return { from: held.list, uid: record.rootUid, to: record.to };
     });
     // An ordinary move from where the cloud put it (queued again when offline).
     if (next) await this.options.runner.moveTask(next.from, next.uid, next.to);

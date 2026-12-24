@@ -142,3 +142,16 @@ test('other bulk edits of a selection with arriving rows say they are still movi
   expect(store.controllerFor(A).getSnapshot().ui.tasks.trip.completed).toBe(false);
   await act(async () => root.unmount());
 });
+
+test('the target keeps showing the moving rows while their list waits to be deleted', async () => {
+  const { render, root, store } = await queued();
+  store.collections.remove(A);
+  expect(await render(B)).toEqual([
+    'Report@0',
+    'Mail@0',
+    'Plan trip (moving)@0',
+    'Book hotel (moving)@1',
+    'Compare prices (moving)@2',
+  ]);
+  await act(async () => root.unmount());
+});

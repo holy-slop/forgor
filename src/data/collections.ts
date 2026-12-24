@@ -400,6 +400,19 @@ export class CollectionController {
     this.publish();
   }
 
+  /** Keeps a list whose delete is queued (it shows again; nothing is sent). */
+  keep(requested: string): void {
+    const url = this.current(requested);
+    const rec = this.records.get(url);
+    if (rec?.op !== 'delete') return;
+    delete rec.op;
+    delete rec.deleteHeld;
+    delete rec.forceDelete;
+    this.changed(url);
+    this.syncConflicts(url);
+    this.publish();
+  }
+
   /** A list's task work changed (refusals, unreadable records, kept titles): re-check its conflicts. */
   review(url: string): void {
     const rec = this.records.get(url);

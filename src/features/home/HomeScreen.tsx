@@ -64,7 +64,7 @@ export function HomeScreen({ services, boards, setBoards, boardController, onTag
   // and pull-to-refresh while it shows, ask again (`tagRetry`) before repeating it (R15).
   const [tagEdit, setTagEdit] = useState<{ from: string; to: string | null; message: string }>();
   const [tagRetry, setTagRetry] = useState(false);
-  const message = error || snapshot.error || snapshot.dueItemsError || Object.values(snapshot.listErrors)[0];
+  const message = error || snapshot.error || snapshot.movesError || snapshot.dueItemsError || Object.values(snapshot.listErrors)[0];
   // Queued with Home's other writes; Home reloads once its writes are done (`useHome.editTag`).
   async function editTag(from: string, to: string | null) {
     setTagSettings(undefined);

@@ -32,8 +32,9 @@ export { transferId, transferKey, type TransferRecord } from './transferRecords'
  * MOVEs and places the task as it is at run time (#23). A task the cloud moved to the same target
  * merges; one the cloud moved elsewhere or deleted holds the record on a `moveClash` or
  * `editedDeleted` conflict (#22, owner `{ kind: 'transfer', id }`), unless its source list asked
- * about it first. A failure that may pass (offline, sign-in, server trouble) keeps the move queued;
- * a refusal ends it as an online move ends (a notice; move the task again to finish). A list that
+ * about it first. A failure that may pass (offline, sign-in, server trouble) keeps the move queued
+ * (held after 5 such runs); a refusal ends it as an online move ends (a notice; move the task again
+ * to finish), or holds it while its source list waits to be deleted. A list that
  * is forgotten drops the queued moves from or to it; a list remapped to another URL takes them
  * along; a list deleted here waits for the moves that leave it (`isSource`).
  */
@@ -88,6 +89,8 @@ export interface TransferHost {
    * delete waits for them, `isSource`), with its tasks writable for them.
    */
   leaving(url: string): boolean;
+  /** Keep List: the list's queued delete is cancelled (it shows again). */
+  keepList(url: string): void;
   /** The list's display name (for conflicts). */
   listName(url: string): string;
   /**
@@ -232,9 +235,12 @@ export class TransferRunner {
     return this.queue.remap(from, to);
   }
 
-  /** Queued moves (held ones too) take tasks out of the list: its delete waits for them. */
+  /**
+   * Queued moves (held ones too) take tasks out of the list: its delete waits for them. Until the
+   * stored queue was read, every list counts (without a `SyncStore` nothing is ever queued).
+   */
   isSource(url: string): boolean {
-    return this.queue.isSource(url);
+    return this.queueing && this.queue.isSource(url);
   }
 
   private log(message: string) {
@@ -337,11 +343,8 @@ export class TransferRunner {
     const unread = both.filter((h) => h.list.reread || !h.list.controller.getSnapshot().loadedOnce);
     const readFailures = await this.readAgain(unread);
     if (readFailures.length > 0) {
-      if (queued) {
-        // Retried by the next run; offline or on server trouble, the rest of the queue waits too.
-        this.queue.stopped = isTransient(readFailures[0]);
-        return queuedResult();
-      }
+      // A queued move is retried by the next run (the rest of the queue waits too).
+      if (queued) return this.queue.requeue([], readFailures[0], queued, {}, []);
       if (this.queueing && isOffline(readFailures[0])) return this.enqueue(source.list, uid, target.list, toListUrl);
       return this.refuse(errorText(readFailures[0]));
     }
@@ -356,8 +359,8 @@ export class TransferRunner {
     const plan = planMove(sourceTasks, dst.getSnapshot().ui.tasks, uid);
     if (queued && !plan) return this.queue.hold(queued);
     if (!plan || (plan.resumed && (!prior || !matchesTransfer()))) {
-      if (queued) await this.queue.drop(queued);
-      else if (prior) await this.records.remove(from, uid, toListUrl);
+      if (queued) return this.queue.refused(queued, GONE);
+      if (prior) await this.records.remove(from, uid, toListUrl);
       return this.refuse(GONE);
     }
     // A queued move takes the subtree as it is now (#23).
@@ -382,10 +385,7 @@ export class TransferRunner {
       if (src.isHeld(uid) && !queued.askedInList) await this.queue.keep({ ...queued, askedInList: true });
       return queuedResult();
     }
-    if (toMove.some((u) => dst.getSnapshot().ui.tasks[u])) {
-      if (queued) await this.queue.drop(queued);
-      return this.refuse(UID_TAKEN);
-    }
+    if (toMove.some((u) => dst.getSnapshot().ui.tasks[u])) return queued ? this.queue.refused(queued, UID_TAKEN) : this.refuse(UID_TAKEN);
 
     // Record intent before the first MOVE. Its reply can be lost even after the server commits.
     const uids = savedPlan ?? toMove;
@@ -489,6 +489,12 @@ export class TransferRunner {
     if (!unverified && !target.list.reread && !matchesTransfer()) {
       placement = 'none';
     }
+    const message = reason ?? errorText(new ConflictError());
+    if (queued && placement !== 'done' && this.host.leaving(queued.from)) {
+      // Refused while its source waits to be deleted: held, so the delete can't take the rest along.
+      this.log(`move: ${moved.length} of ${toMove.length} moved, refused while its list waits to be deleted`);
+      return this.queue.refused(record(rootUrl ?? queued.url), message);
+    }
     if (queued) {
       // Over as a queued move: done, refused, or (part-way) finished by moving the task again.
       if (placement === 'done' || placement === 'none') await this.queue.drop(queued);
@@ -503,7 +509,6 @@ export class TransferRunner {
       this.host.setNotice(undefined);
       return { moved, remaining, placement };
     }
-    const message = reason ?? errorText(new ConflictError());
     let notice = moveNotice({ moved: moved.length, total: toMove.length, remaining, resumed: plan.resumed, message });
     if (unverified) notice = `Partially moved: could not verify the transfer. ${message} Move the task again to check.`;
     else if (recovered && moved.length + remaining.length < toMove.length) {

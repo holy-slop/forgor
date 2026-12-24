@@ -73,6 +73,8 @@ export interface AccountSnapshot {
   error?: string;
   /** Why the Deck due items could not be loaded (display text). */
   dueItemsError?: string;
+  /** The moves made offline couldn't be read on this device (display text): list deletes wait. */
+  movesError?: string;
   /** Browseable list URL -> why that list's last read or write failed (display text). */
   listErrors: Readonly<Record<string, string>>;
   /** Unsynced task writes over all lists, plus lists with unsent changes of their own. */
@@ -139,6 +141,8 @@ interface ListEntry extends TransferList {
    */
   order?: { tasks: TaskMap; locks: MovingLocks; items: ListTask[]; leaving: Map<string, ListTask[]> };
 }
+
+const MOVES_UNREADABLE = "Moves made offline couldn't be read on this device. Deleted lists wait until they can.";
 
 export class AccountStore {
   private readonly listeners = new Set<() => void>();
@@ -227,6 +231,7 @@ export class AccountStore {
         setNotice: (notice) => this.setNotice(notice),
         ready: (url) => this.collections.exists(url) && this.isBrowseable(url),
         leaving: (url) => this.collections.exists(url) && this.collections.deleting(url),
+        keepList: (url) => this.collections.keep(url),
         listName: (url) => this.listInfo(url)?.displayName ?? this.collections.name(url) ?? '',
         locate: (uid, except) => this.locate(uid, except),
       },
@@ -793,6 +798,8 @@ export class AccountStore {
       const snap = e.controller.getSnapshot();
       if (e.order?.tasks !== snap.ui.tasks || e.order.locks !== snap.movingTo) e.order = listView(url, snap.ui.tasks, snap.movingTo);
       pending += snap.pending;
+      // Also from a list that is not shown (e.g. waiting to be deleted): its moves still arrive.
+      for (const [to, rows] of e.order.leaving) arrivals.set(to, [...(arrivals.get(to) ?? []), ...rows]);
       const info = this.listInfo(url);
       if (!info) {
         // Retained for its conflict only; its kept titles stay reachable.
@@ -800,7 +807,6 @@ export class AccountStore {
         continue;
       }
       chunks.set(url, e.order.items);
-      for (const [to, rows] of e.order.leaving) arrivals.set(to, [...(arrivals.get(to) ?? []), ...rows]);
       // Display text (the controller never keeps raw messages).
       if (snap.error) listErrors[url] = snap.error;
     }
@@ -846,7 +852,14 @@ export class AccountStore {
 
   /** Loads the queued moves (their subtrees lock); the lists they leave stay writable for them. */
   private async hydrateQueue() {
-    await this.transfers.hydrate().catch((err) => this.log(`loading queued moves failed: ${errorCategory(err)}`));
+    try {
+      await this.transfers.hydrate();
+      if (this.snapshot.movesError) this.set({ movesError: undefined });
+    } catch (err) {
+      // Every list delete waits until the queue can be read (`isSource`); tried again each run.
+      this.log(`loading queued moves failed: ${errorCategory(err)}`);
+      this.set({ movesError: MOVES_UNREADABLE });
+    }
     this.applyAccess();
   }
 }

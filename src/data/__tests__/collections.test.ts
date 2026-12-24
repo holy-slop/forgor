@@ -268,6 +268,19 @@ describe('create', () => {
     expect(controller.deleting(WORK)).toBe(false);
   });
 
+  it('keep(url) cancels a queued delete: the list shows again and nothing is sent', async () => {
+    const { api, controller, host } = await ready();
+    host.blocked.mockImplementation(() => true);
+    controller.remove(WORK);
+    expect(controller.getSnapshot().lists.map((l) => l.url)).not.toContain(WORK);
+    controller.keep(WORK);
+    expect(controller.deleting(WORK)).toBe(false);
+    expect(controller.getSnapshot().lists.map((l) => l.url)).toContain(WORK);
+    host.blocked.mockImplementation(() => false);
+    await controller.flush();
+    expect(api.lists.has(WORK)).toBe(true);
+  });
+
   it('forgotten(url): a list forgotten here, unless a list is known there again', async () => {
     const { api, controller, discover } = await ready();
     expect(controller.forgotten(WORK)).toBe(false);

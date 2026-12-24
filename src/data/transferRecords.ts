@@ -25,11 +25,24 @@ export interface TransferRecord {
   seq?: number;
   /** Queued: the subtree's local copies, parents first (Restore with My Edits, #22). */
   tasks?: Task[];
-  /** Queued and held on a conflict until it is resolved: the cloud moved the task (to `list`) or deleted it. */
-  held?: { kind: 'moveClash'; list: string } | { kind: 'editedDeleted' };
+  /**
+   * Queued and held on the conflict of this kind until it is resolved (transferQueue.ts): the cloud
+   * moved the task (to `list`) or deleted it; the move was refused or kept failing (`readOnly`);
+   * either while its source list waits to be deleted (`containerDeleteChanged`; `retry`: it kept
+   * failing, so Try Again is offered).
+   */
+  held?: TransferHold;
+  /** Queued: runs in a row that stopped on a failure that may pass (not offline or sign-in). */
+  attempts?: number;
   /** Queued: the run waited on its source list's own conflict about the root (that list asked first). */
   askedInList?: boolean;
 }
+
+export type TransferHold =
+  | { kind: 'moveClash'; list: string }
+  | { kind: 'editedDeleted' }
+  | { kind: 'readOnly' }
+  | { kind: 'containerDeleteChanged'; retry?: boolean };
 
 export const TRANSFER_PREFIX = 'transfer/';
 /** The record's id (also its conflicts' owner id): from, uid and to. */
@@ -46,14 +59,30 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 /** Shape check for a stored record; anything else is reported and left out. */
 function isTransferRecord(v: unknown): v is TransferRecord {
   if (!isObject(v)) return false;
-  const { from, to, rootUid, uids, url, state, seq, tasks, held, askedInList } = v;
+  const { from, to, rootUid, uids, url, state, seq, tasks, held, askedInList, attempts } = v;
   if (typeof from !== 'string' || typeof to !== 'string' || typeof rootUid !== 'string' || !isStrings(uids)) return false;
   if (url !== undefined && typeof url !== 'string') return false;
   if (state !== 'running' && state !== 'queued') return false;
   if (seq !== undefined && typeof seq !== 'number') return false;
   if (askedInList !== undefined && typeof askedInList !== 'boolean') return false;
+  if (attempts !== undefined && typeof attempts !== 'number') return false;
   if (tasks !== undefined && !(Array.isArray(tasks) && tasks.every((t) => isObject(t) && typeof t.uid === 'string'))) return false;
-  return held === undefined || (isObject(held) && (held.kind === 'editedDeleted' || (held.kind === 'moveClash' && typeof held.list === 'string')));
+  return held === undefined || isHold(held);
+}
+
+function isHold(v: unknown): v is TransferHold {
+  if (!isObject(v)) return false;
+  switch (v.kind) {
+    case 'moveClash':
+      return typeof v.list === 'string';
+    case 'editedDeleted':
+    case 'readOnly':
+      return true;
+    case 'containerDeleteChanged':
+      return v.retry === undefined || typeof v.retry === 'boolean';
+    default:
+      return false;
+  }
 }
 
 /** A legacy `transfer.v1.*` value (`{ uids, url? }`), or undefined when it can't be read. */

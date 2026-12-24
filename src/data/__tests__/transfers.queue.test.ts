@@ -70,6 +70,17 @@ async function queuedTrip(to = B) {
   return { ...s, result };
 }
 
+/** Trip queued to B offline, then Home (its source) deleted; back online. */
+async function sourceDeleted() {
+  const s = await queuedTrip();
+  s.store.collections.remove(A);
+  await s.store.flush(); // offline: the delete waits
+  // The subtree still shows moving into its target while its list waits to be deleted.
+  expect(view(s.store)).toEqual(['B:Report', 'B:Mail', ...TRIP_MOVING_IN('B'), 'R:Shared']);
+  s.online();
+  return s;
+}
+
 describe('Queued moves: offline', () => {
   it('an offline move resolves queued at once: the subtree shows at the end of the target, locked', async () => {
     const { store, todos, records, result } = await queuedTrip();
@@ -592,14 +603,6 @@ describe('Queued moves: moving again', () => {
 });
 
 describe('Queued moves: lists that go or move', () => {
-  async function sourceDeleted() {
-    const s = await queuedTrip();
-    s.store.collections.remove(A);
-    await s.store.flush(); // offline: the delete waits
-    s.online();
-    return s;
-  }
-
   it('deleting the source list of a queued move: its delete waits until the move has landed', async () => {
     const s = await sourceDeleted();
     await s.store.refresh(); // sends the lists' own changes first: not this delete yet
@@ -790,6 +793,131 @@ describe('Queued moves: lists that go or move', () => {
     expect((await queued(s.records)).map((r) => r.value)).toEqual([expect.not.objectContaining({ held: expect.anything() })]);
     await again.runQueued();
     expect(await serverTree(s.todos, B)).toEqual(TRIP_IN_B);
+  });
+});
+
+describe('Queued moves: refusals and failures that last', () => {
+  const FORBIDDEN = () => new HttpError('Forbidden', 403);
+  const BUSY = () => new HttpError('Server error', 503);
+  const ids = (s: { conflicts: ConflictCenter }) => s.conflicts.getSnapshot().conflicts.map((c) => c.id);
+  const optionsOf = (s: { conflicts: ConflictCenter }) => s.conflicts.getSnapshot().conflicts.map((c) => c.options?.map((o) => o.id));
+  const trip = (kind: Parameters<typeof conflictId>[2]) => conflictId(owner(A, 'trip', B), 'trip', kind);
+
+  it('a refused queued move ends with a notice; the subtree stays in its list', async () => {
+    const s = await queuedTrip();
+    s.online();
+    s.todos.failWhen = (call) => call === 'MOVE trip.ics' && FORBIDDEN();
+    await s.store.runQueued();
+    expect(await queued(s.records)).toEqual([]);
+    expect(s.store.getSnapshot().notice).toContain('HTTP 403');
+    expect(s.store.controllerFor(A).isMoving('trip')).toBe(false);
+    expect(await serverTree(s.todos, A)).toContain('Plan trip');
+  });
+
+  it('a refused move out of a list waiting to be deleted holds the delete: Keep List keeps the list and the subtree', async () => {
+    const s = await sourceDeleted();
+    await s.store.refresh();
+    s.todos.failWhen = (call) => call === 'MOVE trip.ics' && FORBIDDEN();
+    await s.store.runQueued();
+    expect(s.lists.deleted).toEqual([]);
+    expect(ids(s)).toEqual([trip('containerDeleteChanged')]);
+    expect(optionsOf(s)).toEqual([['keep', 'delete']]);
+
+    await s.conflicts.resolve(trip('containerDeleteChanged'), { kind: 'option', option: 'keep' });
+    await s.store.runQueued();
+    expect(s.lists.deleted).toEqual([]);
+    expect(s.store.isBrowseable(A)).toBe(true);
+    expect(s.store.controllerFor(A).isMoving('trip')).toBe(false);
+    expect(await queued(s.records)).toEqual([]);
+    expect(view(s.store)).toEqual([
+      'A:Plan trip',
+      'A:Book hotel',
+      'A:Compare prices',
+      'A:Pack bags',
+      'A:Milk',
+      'B:Report',
+      'B:Mail',
+      'R:Shared',
+    ]);
+  });
+
+  it('… Delete Anyway drops the move and lets the delete go out', async () => {
+    const s = await sourceDeleted();
+    await s.store.refresh();
+    s.todos.failWhen = (call) => call === 'MOVE trip.ics' && FORBIDDEN();
+    await s.store.runQueued();
+    await s.conflicts.resolve(trip('containerDeleteChanged'), { kind: 'option', option: 'delete' });
+    await s.store.runQueued();
+    expect(s.lists.deleted).toEqual([A]);
+    expect(await queued(s.records)).toEqual([]);
+    expect(ids(s)).toEqual([]);
+  });
+
+  it('server trouble says why; after 5 attempts the move is held: Try Again runs it again', async () => {
+    const s = await queuedTrip();
+    s.online();
+    s.todos.failWhen = (call) => call === 'MOVE trip.ics' && BUSY();
+    for (let attempt = 1; attempt < 5; attempt++) {
+      await s.store.runQueued();
+      expect(s.store.getSnapshot().notice).toContain('HTTP 503');
+      s.store.clearNotice();
+      expect(ids(s)).toEqual([]);
+    }
+    await s.store.runQueued();
+    expect(ids(s)).toEqual([trip('readOnly')]);
+    expect(optionsOf(s)).toEqual([['retry', 'cancel']]);
+    expect(s.store.getSnapshot().notice).toContain('HTTP 503');
+    await s.store.runQueued(); // held: not tried again
+    expect(s.todos.calls.filter((c) => c === 'MOVE trip.ics')).toHaveLength(5);
+
+    s.todos.failWhen = undefined;
+    await s.conflicts.resolve(trip('readOnly'), { kind: 'option', option: 'retry' });
+    await s.store.runQueued();
+    expect(await serverTree(s.todos, B)).toEqual(TRIP_IN_B);
+    expect(await queued(s.records)).toEqual([]);
+  });
+
+  it('a local failure counts too; Cancel Move ends the move and the subtree stays in its list', async () => {
+    const s = await queuedTrip();
+    s.online();
+    s.todos.failWhen = (call) => call === 'MOVE trip.ics' && new Error('local failure');
+    for (let attempt = 1; attempt <= 5; attempt++) await s.store.runQueued();
+    expect(ids(s)).toEqual([trip('readOnly')]);
+
+    await s.conflicts.resolve(trip('readOnly'), { kind: 'option', option: 'cancel' });
+    expect(await queued(s.records)).toEqual([]);
+    expect(s.store.controllerFor(A).isMoving('trip')).toBe(false);
+    expect(view(s.store)[0]).toBe('A:Plan trip');
+  });
+
+  it('lasting server trouble out of a list waiting to be deleted asks with Try Again, Keep List and Delete Anyway', async () => {
+    const s = await sourceDeleted();
+    await s.store.refresh();
+    s.todos.failWhen = (call) => call === 'MOVE trip.ics' && BUSY();
+    for (let attempt = 1; attempt <= 5; attempt++) await s.store.runQueued();
+    expect(ids(s)).toEqual([trip('containerDeleteChanged')]);
+    expect(optionsOf(s)).toEqual([['retry', 'keep', 'delete']]);
+    expect(s.lists.deleted).toEqual([]);
+  });
+
+  it('list deletes wait until the queued moves could be read; the trouble is shown', async () => {
+    const records = new MemorySyncStore();
+    const scan = records.scan.bind(records);
+    let broken = true;
+    jest.spyOn(records, 'scan').mockImplementation(((prefix: string, options?: Parameters<typeof scan>[1]) =>
+      broken && prefix === 'transfer/' ? Promise.reject(new Error('disk')) : scan(prefix, options)) as typeof records.scan);
+    const s = setup({ options: { records, conflicts: new ConflictCenter(new MemorySyncStore(), () => NOW) } });
+    await s.store.refresh();
+    expect(s.store.getSnapshot().movesError).toBe("Moves made offline couldn't be read on this device. Deleted lists wait until they can.");
+    s.store.collections.remove(A);
+    await s.store.flush();
+    await s.store.refresh();
+    expect(s.lists.deleted).toEqual([]);
+
+    broken = false;
+    await s.store.refresh();
+    expect(s.store.getSnapshot().movesError).toBeUndefined();
+    expect(s.lists.deleted).toEqual([A]);
   });
 });
 
