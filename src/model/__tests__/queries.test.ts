@@ -1,27 +1,16 @@
 import {
-  shiftDay,
   allList,
   completedList,
-  deckDueInfo,
-  deviceTimeZone,
-  taskDueInfo,
   evaluateSmartList,
-  fixedOffsetTimeZone,
-  foldText,
   homeCounts,
-  ianaTimeZone,
-  localDayOf,
   scheduledList,
-  searchTasks,
-  tagIndex,
-  taskKey,
   todayList,
   type DeckDue,
-  type ListTask,
-  type QueryContext,
   type SmartItem,
   type SmartListFilter,
 } from '../queries';
+import { fixedOffsetTimeZone, ianaTimeZone, type QueryContext } from '../queryDates';
+import { taskKey, type ListTask } from '../queryItems';
 import type { Task } from '../types';
 import { mk } from './helpers';
 
@@ -43,78 +32,6 @@ const deck = (cardId: number, due: string, done: string | null = null): DeckDue 
   done,
 });
 
-describe('time zones and days', () => {
-  it('fixed offsets shift the local calendar day', () => {
-    const zone = fixedOffsetTimeZone(60);
-    expect(zone.parts(new Date('2026-12-14T23:30:00Z'))).toEqual({
-      year: 2026,
-      month: 12,
-      day: 15,
-      hour: 0,
-      minute: 30,
-    });
-    expect(localDayOf(new Date('2026-12-14T23:30:00Z'), zone)).toBe('2026-12-15');
-    expect(localDayOf(new Date('2026-12-14T23:30:00Z'), fixedOffsetTimeZone(0))).toBe('2026-12-14');
-  });
-
-  it('IANA zones follow daylight saving time', () => {
-    const la = ianaTimeZone('America/Los_Angeles');
-    // DST started on 2026-03-08: 07:30Z is 00:30 PDT on the 9th (it would be 23:30 PST on the 8th).
-    expect(localDayOf(new Date('2026-03-09T07:30:00Z'), la)).toBe('2026-03-09');
-    expect(la.parts(new Date('2026-01-09T07:30:00Z')).hour).toBe(23);
-    expect(la.parts(new Date('2026-12-15T08:00:00Z')).hour).toBe(0); // midnight is 0, not 24
-  });
-
-  it('the device zone is the default and matches Date getters', () => {
-    const d = new Date('2026-06-01T12:34:00Z');
-    expect(deviceTimeZone.parts(d)).toEqual({
-      year: d.getFullYear(),
-      month: d.getMonth() + 1,
-      day: d.getDate(),
-      hour: d.getHours(),
-      minute: d.getMinutes(),
-    });
-    expect(taskDueInfo('2026-06-01T12:34:00Z', { now: d })?.day).toBe(localDayOf(d, deviceTimeZone));
-  });
-
-  it('adds calendar days across month and year ends', () => {
-    expect(shiftDay('2026-12-31', 1)).toBe('2027-01-01');
-    expect(shiftDay('2026-03-01', -1)).toBe('2026-02-28');
-    expect(shiftDay('2028-02-28', 1)).toBe('2028-02-29');
-  });
-
-  it('taskDueInfo: all-day dates name a day; timed dates use the local day and time', () => {
-    expect(taskDueInfo('2026-12-14', CTX)).toEqual({ day: '2026-12-14', allDay: true, overdue: true });
-    expect(taskDueInfo('2026-12-15', CTX)).toEqual({ day: '2026-12-15', allDay: true, overdue: false });
-    expect(taskDueInfo('2026-12-15T07:00:00Z', CTX)).toEqual({
-      day: '2026-12-15',
-      allDay: false,
-      overdue: true, // 08:00 local, it is 11:30
-      minutes: 8 * 60,
-      instant: Date.parse('2026-12-15T07:00:00Z'),
-    });
-    expect(taskDueInfo('2026-12-15T11:00:00Z', CTX)?.overdue).toBe(false);
-    expect(taskDueInfo('not a date', CTX)).toBeUndefined();
-  });
-
-  it('a Deck due at local 23:59 counts as date-only (nextcloud-api.md Part D)', () => {
-    expect(deckDueInfo('2026-12-15T22:59:00+00:00', CTX)).toEqual({
-      day: '2026-12-15',
-      allDay: true,
-      overdue: false,
-    });
-    expect(deckDueInfo('2026-12-15T22:59:30+00:00', CTX)?.allDay).toBe(true);
-    expect(deckDueInfo('2026-12-15T22:58:00+00:00', CTX)?.allDay).toBe(false);
-    // 23:59 UTC is 00:59 local the next day: timed, not date-only.
-    expect(deckDueInfo('2026-12-15T23:59:00+00:00', CTX)).toMatchObject({ day: '2026-12-16', allDay: false });
-  });
-
-  it('a Deck due already mapped to the task format (YYYY-MM-DD, see src/data/deck) is all-day', () => {
-    expect(deckDueInfo('2026-12-15', CTX)).toEqual({ day: '2026-12-15', allDay: true, overdue: false });
-    expect(deckDueInfo('2026-12-14', CTX)).toEqual({ day: '2026-12-14', allDay: true, overdue: true });
-    expect(deckDueInfo('2026-12-15T13:00:00Z', CTX)).toMatchObject({ day: '2026-12-15', allDay: false, minutes: 14 * 60 });
-  });
-});
 
 describe('Today', () => {
   const tasks = [
@@ -325,57 +242,6 @@ describe('custom smart lists', () => {
   });
 });
 
-describe('tags index', () => {
-  it('maps each tag to its number of open tasks, case-insensitively, sorted', () => {
-    const tasks = [
-      at(L1, mk('a', { tags: ['Home', 'errand'] })),
-      at(L2, mk('b', { tags: ['home', 'home'] })),
-      at(L1, mk('c', { tags: ['Old', 'éclair'], completed: true })),
-      at(L1, mk('d', { tags: ['zeta'] })),
-    ];
-    expect(tagIndex(tasks)).toEqual([
-      { tag: 'éclair', count: 0 },
-      { tag: 'errand', count: 1 },
-      { tag: 'Home', count: 2 },
-      { tag: 'Old', count: 0 },
-      { tag: 'zeta', count: 1 },
-    ]);
-  });
-});
-
-describe('search', () => {
-  const tasks = [
-    at(L1, mk('a', { title: 'Café crème' })),
-    at(L1, mk('b', { title: 'Shopping', notes: 'Buy CAFÉ beans', completed: true, completedAt: '2026-12-01T10:00:00Z' })),
-    at(L2, mk('c', { title: 'Call', tags: ['Home'] })),
-    at(L2, mk('d', { title: 'Docs', url: 'https://example.com/Straße' })),
-    at(L2, mk('e', { title: 'Other' })),
-  ];
-
-  it('is case- and diacritic-insensitive over title and notes; open first, completed after', () => {
-    const result = searchTasks(tasks, 'cafe');
-    expect(result.open.map((i) => i.task.title)).toEqual(['Café crème']);
-    expect(result.completed.map((i) => i.task.title)).toEqual(['Shopping']);
-    expect(result.count).toBe(2);
-  });
-
-  it('matches tags and URLs; every word must match', () => {
-    expect(searchTasks(tasks, 'home').open.map((i) => i.task.title)).toEqual(['Call']);
-    expect(searchTasks(tasks, '#hom').open.map((i) => i.task.title)).toEqual(['Call']);
-    expect(searchTasks(tasks, '#call').open).toEqual([]); // "#" searches tags only
-    expect(searchTasks(tasks, 'strasse').open.map((i) => i.task.title)).toEqual(['Docs']);
-    expect(searchTasks(tasks, 'cafe creme').open.map((i) => i.task.title)).toEqual(['Café crème']);
-    expect(searchTasks(tasks, 'cafe other').count).toBe(0);
-  });
-
-  it('an empty query finds nothing', () => {
-    expect(searchTasks(tasks, '   ')).toEqual({ open: [], completed: [], count: 0 });
-  });
-
-  it('foldText strips case and diacritics', () => {
-    expect(foldText('Ærøskøbing Ćevapi ŁÓDŹ Straße')).toBe('aeroskobing cevapi lodz strasse');
-  });
-});
 
 describe('home tile counts', () => {
   it('come from the same functions as the lists', () => {
@@ -395,3 +261,4 @@ describe('home tile counts', () => {
     expect(homeCounts(tasks, cards, CTX)).toEqual({ today: 2, scheduled: 4, all: 3, completed: 1 });
   });
 });
+

@@ -1,10 +1,17 @@
-import { isAllDay } from './due';
 import { flattenVisible } from './flatten';
-import { foldText } from './fold';
+import {
+  deckDueInfo,
+  localDayOf,
+  shiftDay,
+  taskDueInfo,
+  todayOf,
+  zoneOf,
+  type DueInfo,
+  type QueryContext,
+} from './queryDates';
+import { taskItem, type ListTask, type TaskItem } from './queryItems';
 import { tagKey } from './tags';
 import type { Task, TaskMap } from './types';
-
-export { foldText };
 
 /**
  * Smart lists, search and tags over the tasks of many lists. Pure: no I/O, no clock and no
@@ -15,31 +22,6 @@ export { foldText };
  * The account store supplies tasks list by list, each list in tree pre-order (sibling order).
  * Home tile counts are the `count` of the same results (`homeCounts`).
  */
-
-/** A task and the list (CalDAV collection URL) that owns it. UIDs are unique only per list. */
-export interface ListTask {
-  listUrl: string;
-  task: Task;
-}
-
-/** A local calendar date and wall-clock time. `month` is 1-12. */
-export interface LocalParts {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-}
-
-export interface QueryTimeZone {
-  parts(instant: Date): LocalParts;
-}
-
-export interface QueryContext {
-  now: Date;
-  /** Defaults to the device's time zone. */
-  timeZone?: QueryTimeZone;
-}
 
 /**
  * What the smart lists need from a Deck card with a due date. `DueItem` (src/data/dueItems.ts)
@@ -52,32 +34,6 @@ export interface DeckDue {
   due: string;
   /** Completion instant; null while open. */
   done: string | null;
-}
-
-export interface DueInfo {
-  /** Local calendar day, YYYY-MM-DD. */
-  day: string;
-  allDay: boolean;
-  /** Like Reminders: an all-day item from the next day on, a timed one from its time. */
-  overdue: boolean;
-  /** Timed only: local minutes after midnight. */
-  minutes?: number;
-  /** Timed only: epoch milliseconds. */
-  instant?: number;
-}
-
-export interface TaskItem {
-  kind: 'task';
-  /** Unique across lists: see `taskKey`. */
-  key: string;
-  listUrl: string;
-  task: Task;
-  /** Tree depth in All (0 = top level); 0 in every flat result. */
-  depth: number;
-  /** All only: the task has open subtasks. */
-  hasChildren?: boolean;
-  /** Today and Scheduled only. */
-  due?: DueInfo;
 }
 
 export interface DeckItem<D extends DeckDue = DeckDue> {
@@ -138,141 +94,11 @@ export interface SmartListFilter {
   includeCompleted: boolean;
 }
 
-export interface TagCount {
-  /** The first spelling met in input order. */
-  tag: string;
-  /** Open tasks carrying the tag (tags only on completed tasks count 0). */
-  count: number;
-}
-
-export interface SearchResult {
-  open: TaskItem[];
-  completed: TaskItem[];
-  count: number;
-}
-
 export interface HomeCounts {
   today: number;
   scheduled: number;
   all: number;
   completed: number;
-}
-
-// -- time zones and days -------------------------------------------------------------------------
-
-export const deviceTimeZone: QueryTimeZone = {
-  parts: (d) => ({
-    year: d.getFullYear(),
-    month: d.getMonth() + 1,
-    day: d.getDate(),
-    hour: d.getHours(),
-    minute: d.getMinutes(),
-  }),
-};
-
-/** A zone with a constant UTC offset in minutes (east positive). */
-export function fixedOffsetTimeZone(offsetMinutes: number): QueryTimeZone {
-  return {
-    parts(instant) {
-      const d = new Date(instant.getTime() + offsetMinutes * 60_000);
-      return {
-        year: d.getUTCFullYear(),
-        month: d.getUTCMonth() + 1,
-        day: d.getUTCDate(),
-        hour: d.getUTCHours(),
-        minute: d.getUTCMinutes(),
-      };
-    },
-  };
-}
-
-/** An IANA zone through Intl (Node and tests; the app uses `deviceTimeZone`). */
-export function ianaTimeZone(name: string): QueryTimeZone {
-  const format = new Intl.DateTimeFormat('en-US', {
-    timeZone: name,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-  });
-  return {
-    parts(instant) {
-      const out: Record<string, number> = {};
-      for (const p of format.formatToParts(instant)) {
-        if (p.type !== 'literal') out[p.type] = Number(p.value);
-      }
-      return { year: out.year, month: out.month, day: out.day, hour: out.hour % 24, minute: out.minute };
-    },
-  };
-}
-
-const pad = (n: number, width = 2) => String(n).padStart(width, '0');
-
-function dayOf(p: Pick<LocalParts, 'year' | 'month' | 'day'>): string {
-  return `${pad(p.year, 4)}-${pad(p.month)}-${pad(p.day)}`;
-}
-
-/** The local calendar day (YYYY-MM-DD) of an instant. */
-export function localDayOf(instant: Date, zone: QueryTimeZone = deviceTimeZone): string {
-  return dayOf(zone.parts(instant));
-}
-
-/** Calendar arithmetic on YYYY-MM-DD (no time zone involved). */
-export function shiftDay(day: string, n: number): string {
-  const [y, m, d] = day.split('-').map(Number);
-  const t = new Date(Date.UTC(y, m - 1, d + n));
-  return dayOf({ year: t.getUTCFullYear(), month: t.getUTCMonth() + 1, day: t.getUTCDate() });
-}
-
-const zoneOf = (ctx: QueryContext) => ctx.timeZone ?? deviceTimeZone;
-const todayOf = (ctx: QueryContext) => localDayOf(ctx.now, zoneOf(ctx));
-
-function timedInfo(instant: number, ctx: QueryContext, p: LocalParts): DueInfo {
-  return {
-    day: dayOf(p),
-    allDay: false,
-    overdue: instant <= ctx.now.getTime(),
-    minutes: p.hour * 60 + p.minute,
-    instant,
-  };
-}
-
-/** Day, kind and overdue state of a task's `due` (YYYY-MM-DD or an ISO instant). */
-export function taskDueInfo(due: string, ctx: QueryContext): DueInfo | undefined {
-  if (isAllDay(due)) return { day: due, allDay: true, overdue: due < todayOf(ctx) };
-  const instant = Date.parse(due);
-  if (Number.isNaN(instant)) return undefined;
-  return timedInfo(instant, ctx, zoneOf(ctx).parts(new Date(instant)));
-}
-
-/**
- * Deck has no all-day dues: the web UI stores a date-only choice as local end of day, so a due
- * at local 23:59 counts as date-only on that day (docs/nextcloud-api.md Part D). A due already in the task format
- * (YYYY-MM-DD, how src/data/deck maps such dues) is all-day as it is.
- */
-export function deckDueInfo(due: string, ctx: QueryContext): DueInfo | undefined {
-  if (isAllDay(due)) return taskDueInfo(due, ctx);
-  const instant = Date.parse(due);
-  if (Number.isNaN(instant)) return undefined;
-  const p = zoneOf(ctx).parts(new Date(instant));
-  if (p.hour === 23 && p.minute === 59) {
-    const day = dayOf(p);
-    return { day, allDay: true, overdue: day < todayOf(ctx) };
-  }
-  return timedInfo(instant, ctx, p);
-}
-
-// -- items ---------------------------------------------------------------------------------------
-
-/** Stable key of a task across lists (list URLs never contain a space). */
-export function taskKey(listUrl: string, uid: string): string {
-  return `${listUrl} ${uid}`;
-}
-
-function taskItem(t: ListTask, extra: Partial<TaskItem> = {}): TaskItem {
-  return { kind: 'task', key: taskKey(t.listUrl, t.task.uid), listUrl: t.listUrl, task: t.task, depth: 0, ...extra };
 }
 
 /** Earlier day first; on the same day all-day first, then by time. Stable otherwise. */
@@ -483,53 +309,6 @@ export function evaluateSmartList(
     items: list.map((t) => taskItem(t)),
   }));
   return { groups, count: matching.length };
-}
-
-/** Every tag in use, sorted case- and diacritic-insensitively, with its open-task count. */
-export function tagIndex(tasks: readonly ListTask[]): TagCount[] {
-  const index = new Map<string, TagCount>();
-  for (const { task } of tasks) {
-    const seen = new Set<string>();
-    for (const tag of task.tags) {
-      const key = tagKey(tag);
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
-      let entry = index.get(key);
-      if (!entry) {
-        entry = { tag: tag.trim(), count: 0 };
-        index.set(key, entry);
-      }
-      if (!task.completed) entry.count++;
-    }
-  }
-  const sortKey = (t: TagCount) => foldText(t.tag);
-  return [...index.values()].sort((a, b) => {
-    const ka = sortKey(a);
-    const kb = sortKey(b);
-    return ka < kb ? -1 : ka > kb ? 1 : 0;
-  });
-}
-
-/**
- * Search over title, notes, tags and URL. Every word of the query must match somewhere; a word
- * starting with "#" matches tags only. Open tasks first, then completed ones, each in input order.
- */
-export function searchTasks(tasks: readonly ListTask[], query: string): SearchResult {
-  const words = foldText(query).split(/\s+/).filter((w) => w !== '' && w !== '#');
-  const open: TaskItem[] = [];
-  const completed: TaskItem[] = [];
-  if (words.length === 0) return { open, completed, count: 0 };
-
-  for (const t of tasks) {
-    const { task } = t;
-    const tags = task.tags.map(foldText);
-    const text = [task.title, task.notes ?? '', task.url ?? ''].map(foldText);
-    const hit = words.every((w) =>
-      w.startsWith('#') ? tags.some((tag) => tag.includes(w.slice(1))) : tags.some((tag) => tag.includes(w)) || text.some((s) => s.includes(w))
-    );
-    if (hit) (task.completed ? completed : open).push(taskItem(t));
-  }
-  return { open, completed, count: open.length + completed.length };
 }
 
 /** Counts for the Today, Scheduled, All and Completed tiles. */

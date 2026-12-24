@@ -44,7 +44,7 @@ without `X-APPLE-SORT-ORDER` reads as the seconds from 2001-01-01 to its `CREATE
 | `flattenVisible(tasks, { collapsed, showCompleted })` → `VisibleRow[]` | Pre-order walk in sibling order. Children of a uid in `collapsed` are omitted (the collapsed row itself is shown with `isCollapsed: true`). When `showCompleted` is false, a completed task **and its whole subtree** are omitted. `hasChildren` reflects children that would be visible under the current `showCompleted` setting (ignoring collapse). `depth` 0 = top level. |
 | `applyFlatMove(tasks, rows, sourceIndex, destination, mode)` → `TaskMap` | Maps a SwiftUI `List.onMove` on the flattened rows to a tree operation. `rows` are the rows the user saw; `destination` follows SwiftUI semantics (index **before** removal, may equal `rows.length`). The moved block is the source row **plus its visible descendants** (the rows after it with greater depth). Compute `above` = last row before the drop point that is not part of the moved block, `below` = first row at/after the drop point that is not part of the moved block. **`mode: 'sameParent'`**: only reorder among the source's siblings: target index = number of source siblings (excluding source) that appear before the drop point; result via `moveWithinParent`. **`mode: 'reparent'`**: if no `above` → top level, index 0. Else if `below` exists and `below.depth > above.depth` → becomes **first child of `above`**. Else → sibling of `above`, placed immediately after `above` (parent = `above.task.parentUid`). Cycle-safe via `reparent`. A no-op drop (destination === sourceIndex or sourceIndex+1 in sameParent with no change) returns the same map. |
 
-## `queries.ts` (smart lists, search, tags)
+## `queries.ts`, `queryDates.ts`, `search.ts` (smart lists, dates, search, tags)
 
 Pure functions over `ListTask { listUrl, task }` items from many lists. No clock, no implicit zone:
 `QueryContext { now, timeZone? }` (default `deviceTimeZone`; tests use `fixedOffsetTimeZone` /
@@ -53,6 +53,8 @@ keep input order (the account store passes lists in display order, each in tree 
 Every result has `count` = number of items; home tiles use `homeCounts`, which calls the same functions.
 Items are `TaskItem` (`key = taskKey(listUrl, uid)`, UIDs are unique only per list) or, in Today and
 Scheduled only, `DeckItem` (`kind: 'deck'`, the caller's `DueItem` as `card`, `key = deck:<cardId>`).
+
+Module split: `queryDates.ts` (time zones, `localDayOf`, `shiftDay`, `taskDueInfo`, `deckDueInfo`), `queryItems.ts` (`ListTask`, `TaskItem`, `taskKey`), `search.ts` (`foldText`, `searchTasks`, `tagIndex`), `queries.ts` (list composition: `todayList`, `scheduledList`, `allList`, `completedList`, `evaluateSmartList`, `homeCounts`). All are re-exported from `src/model`.
 
 | Function | Semantics |
 |---|---|
