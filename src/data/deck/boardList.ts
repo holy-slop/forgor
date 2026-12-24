@@ -419,7 +419,10 @@ export class BoardListController {
     const listing = await this.list();
     if (this.disposed) return listing;
     if (this.creates.length || this.moves.length) this.kick();
-    if (options.full) await this.cache(listing.boards);
+    if (options.full) {
+      await this.cache(listing.boards);
+      await this.prune(listing.boards);
+    }
     return listing;
   }
 
@@ -470,6 +473,49 @@ export class BoardListController {
         this.log(`caching a board failed: ${category}`);
         if (category === 'offline' || category === 'auth' || category === 'cancelled') return;
       }
+    }
+  }
+
+  /**
+   * After a full listing: the cached cards (`board/<id>`) and comments (`comments/<id>/…`) of boards
+   * no longer listed (deleted, archived or unshared in the cloud) go, unless the board still has
+   * queued changes, a create or move here, conflicts, or a live controller. Unreadable rows stay.
+   */
+  private async prune(listed: readonly DeckBoard[]): Promise<void> {
+    const records = this.options.records;
+    if (!records || this.disposed) return;
+    const shown = new Set(listed.map((b) => b.id));
+    const conflicts = this.options.conflicts?.getSnapshot().conflicts ?? [];
+    const queued = async (id: number) => {
+      let corrupt = false;
+      const ops = await records.scan(opPrefix(id), { onCorrupt: () => { corrupt = true; } });
+      return ops.length > 0 || corrupt;
+    };
+    const needed = async (id: number) =>
+      this.creates.some((op) => op.tempId === id) || this.moves.some((m) => m.id === id || m.temp === id) ||
+      conflicts.some((c) => c.owner.kind === 'board' && c.owner.id === id) || !!this.host?.controller?.(id) ||
+      (await queued(id));
+    try {
+      const rows = [...(await records.scan('board/', { onCorrupt: () => undefined })),
+        ...(await records.scan('comments/', { onCorrupt: () => undefined }))];
+      const byBoard = new Map<number, string[]>();
+      for (const { key } of rows) {
+        const id = Number(key.split('/')[1]);
+        if (!Number.isSafeInteger(id) || shown.has(id)) continue;
+        byBoard.set(id, [...(byBoard.get(id) ?? []), key]);
+      }
+      const deletes: string[] = [];
+      let removed = 0;
+      for (const [id, keys] of byBoard) {
+        if (await needed(id)) continue;
+        deletes.push(...keys);
+        removed++;
+      }
+      if (!deletes.length || this.disposed) return;
+      await records.batch([], deletes);
+      this.log(`removed the cache of ${removed} boards no longer listed`);
+    } catch (err) {
+      this.log(`removing caches failed: ${errorCategory(err)}`);
     }
   }
 

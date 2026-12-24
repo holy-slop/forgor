@@ -259,6 +259,38 @@ describe('the board cache (decision 11)', () => {
     expect(stackReads(net.calls)).toEqual([`GET /boards/${a}/stacks`]);
   });
 
+  test('a full listing removes the cached cards and comments of boards no longer listed, unless something still needs them', async () => {
+    const { server, a, b } = seeded();
+    const gone = server.addBoard({ title: 'Gone', color: '0082C9' });
+    const held = server.addBoard({ title: 'Held', color: '0082C9' });
+    const queued = server.addBoard({ title: 'Queued', color: '0082C9' });
+    for (const id of [gone, held, queued]) server.addStack(id, { title: 'To do', order: 0 });
+    const { runtime, records, cloud } = world(new MemorySyncStore(), server);
+    await runtime.hydrate();
+    await runtime.boards.refresh({ full: true });
+    const comments = { comments: [], draft: '' };
+    await records.batch([a, b, gone, held, queued].map((id) => ({ key: commentsKey(id, 1), value: comments })));
+    // Still needed: a queued change (of a board whose controller isn't live), a conflict.
+    await records.batch([{ key: opKey(queued, 1), value: { nope: true } }]);
+    await runtime.store.conflicts.record({
+      id: conflictId({ kind: 'board', id: held }, '1', 'fields'), owner: { kind: 'board', id: held }, kind: 'fields',
+      object: { type: 'card', key: '1', title: 'Card', where: 'Held' }, fields: [],
+    });
+    for (const id of [b, gone, held, queued]) await cloud.deleteBoard(id);
+
+    await runtime.boards.refresh(); // not a full listing: nothing goes
+    expect(await records.get(boardKey(gone))).toBeDefined();
+    await runtime.boards.refresh({ full: true });
+    for (const id of [b, gone]) {
+      expect(await records.get(boardKey(id))).toBeUndefined();
+      expect(await records.get(commentsKey(id, 1))).toBeUndefined();
+    }
+    for (const id of [a, held, queued]) {
+      expect(await records.get(boardKey(id))).toBeDefined();
+      expect(await records.get(commentsKey(id, 1))).toBeDefined();
+    }
+  });
+
   test('a tag view works offline on a board never opened: the boards and its cards come from the cache', async () => {
     const { server, a } = seeded();
     const records = new MemorySyncStore();
