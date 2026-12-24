@@ -10,3 +10,4 @@ export * from './queries';
 export * from './search';
 export * from './tags';
 export * from './color';
+export * from './textMerge';

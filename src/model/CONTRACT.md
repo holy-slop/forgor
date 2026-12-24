@@ -151,3 +151,19 @@ UNTIL bug where the final instance stays open. Reopening follows ordinary
 ancestor rules. Never create exceptions. Preserve other clients' exceptions
 and skip resources containing only exceptions. Other properties and nested
 components survive ical.js reserialization, which can normalize wire formatting.
+
+## textMerge.ts
+
+`mergeText(base, mine, cloud, unit)` is a three-way merge on tokens using `node-diff3`
+(`diff3Merge(mine, base, cloud, { excludeFalseConflicts: true })`). Identical changes on both
+sides are not conflicts. `tokenize` splits `'words'` into runs of non-whitespace and runs of
+whitespace, and `'lines'` into lines that keep their `\n` or `\r\n`, so `tokenize(x).join('') === x`.
+
+`hunks` alternate between `ok` (adjacent clean chunks coalesced, never empty) and `conflict`
+`{ base, mine, cloud }`. A conflict where one side is empty (a deletion against an edit) is still
+a conflict. `merged` is the joined text, or `undefined` when any hunk conflicts.
+
+`joinHunks(hunks, choices)` resolves conflicts in order with `'mine'`, `'cloud'` or `'both'`.
+`'both'` is mine then cloud: separated by a space for words, by the line ending for lines (none
+added when mine already ends with one; CRLF if either side uses it). A missing choice means
+`'mine'`. Hunks carry no unit, so `'both'` treats a conflict whose sides end in `\n` as lines.
