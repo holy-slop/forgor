@@ -166,6 +166,10 @@ clash when they change the same base tokens, insert at the same position, or one
 inside the tokens the other changed. So `mergeText('a\nb\nc', 'a\nB\nc', 'a\nb\nC', 'lines')` is
 `'a\nB\nC'`, and an insertion next to a token the other side changed goes before (or after) it,
 while the same line edited both ways or two insertions at one spot stay a conflict.
+A region merged this way stays a conflict when its text, joined with the tokens next to it,
+re-tokenizes to other non-whitespace tokens: a side that dropped the trailing space or line end
+at an edge, next to the other side's insertion there, would glue two tokens (`mergeText('x\n',
+'x', 'x\ny\n', 'lines')` would give `'xy\n'`), so it asks instead.
 
 `hunks` alternate between `ok` (adjacent clean chunks coalesced, never empty) and `conflict`
 `{ base, mine, cloud }`. A conflict where one side is empty (a deletion against an edit) is still

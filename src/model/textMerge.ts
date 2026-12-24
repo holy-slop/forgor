@@ -65,10 +65,33 @@ function mergeDisjoint(base: readonly string[], mine: readonly string[], cloud: 
   return out;
 }
 
+/** The non-whitespace tokens, to compare a token list with its text re-tokenized. */
+const solid = (tokens: readonly string[]) => tokens.filter((t) => /\S/.test(t));
+
+/**
+ * Whether the tokens still read as themselves once joined: a side that dropped the space or line
+ * end at an edge, next to the other side's insertion there, would otherwise glue two tokens.
+ */
+function keepsTokens(tokens: readonly string[], unit: TextUnit): boolean {
+  const joined = solid(tokenize(tokens.join(''), unit));
+  const own = solid(tokens);
+  return joined.length === own.length && joined.every((t, i) => t === own[i]);
+}
+
+interface Sides {
+  o: string[];
+  a: string[];
+  b: string[];
+}
+
+/** A region as diff3 left it, or merged from its disjoint changes (`from`), or a conflict. */
+type Region = { tokens: string[]; from?: Sides } | { conflict: Sides };
+
 /**
  * Three-way merge of `mine` and `cloud` against their common `base`. Changes merge unless they
  * change the same base tokens or insert at the same spot: changes on neighbouring lines or words,
- * which diff3 puts in one region, merge too.
+ * which diff3 puts in one region, merge too, unless joining them would glue two tokens together
+ * (then they stay a conflict).
  */
 export function mergeText(
   base: string,
@@ -76,13 +99,30 @@ export function mergeText(
   cloud: string,
   unit: TextUnit,
 ): TextMergeResult {
-  const regions = diff3Merge(tokenize(mine, unit), tokenize(base, unit), tokenize(cloud, unit), {
+  const regions: Region[] = diff3Merge(tokenize(mine, unit), tokenize(base, unit), tokenize(cloud, unit), {
     excludeFalseConflicts: true,
+  }).map((region) => {
+    if (!region.conflict) return { tokens: region.ok ?? [] };
+    const resolved = mergeDisjoint(region.conflict.o, region.conflict.a, region.conflict.b);
+    return resolved ? { tokens: resolved, from: region.conflict } : { conflict: region.conflict };
+  });
+  // The merged text next to region `i`, up to a conflict (whose text the user picks).
+  const neighbour = (i: number, step: 1 | -1): string[] => {
+    for (let j = i + step; j >= 0 && j < regions.length; j += step) {
+      const region = regions[j];
+      if ('conflict' in region) return [];
+      if (region.tokens.length) return [region.tokens[step === 1 ? 0 : region.tokens.length - 1]];
+    }
+    return [];
+  };
+  regions.forEach((region, i) => {
+    if (!('from' in region) || !region.from) return;
+    const context = [...neighbour(i, -1), ...region.tokens, ...neighbour(i, 1)];
+    if (!keepsTokens(context, unit)) regions[i] = { conflict: region.from };
   });
   const hunks: TextHunk[] = [];
   for (const region of regions) {
-    const resolved = region.conflict && mergeDisjoint(region.conflict.o, region.conflict.a, region.conflict.b);
-    if (region.conflict && !resolved) {
+    if ('conflict' in region) {
       hunks.push({
         kind: 'conflict',
         base: region.conflict.o.join(''),
@@ -91,7 +131,7 @@ export function mergeText(
       });
       continue;
     }
-    const text = (resolved || region.ok || []).join('');
+    const text = region.tokens.join('');
     if (!text) continue;
     const last = hunks[hunks.length - 1];
     if (last?.kind === 'ok') last.text += text;

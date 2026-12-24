@@ -83,6 +83,27 @@ describe('mergeText', () => {
       expect(mergeText('a b', 'a X', 'a Y', 'words').merged).toBeUndefined();
       expect(mergeText('a c', 'a b1 c', 'a b2 c', 'words').merged).toBeUndefined();
     });
+
+    it.each([
+      ['a\nb\n', 'a\nb', 'a\nb\nc\n', 'lines'],
+      ['x\n', 'x', 'x\ny\n', 'lines'],
+      ['a ', 'a', 'a b', 'words'],
+      ['b\nc\n', 'b\nc\nq\n', 'X\nX', 'lines'],
+      ['Buy milk ', 'Get milk', 'Buy milk now', 'words'],
+    ] as const)('never joins two tokens: %j, mine %j, cloud %j conflicts', (base, mine, cloud, unit) => {
+      const r = mergeText(base, mine, cloud, unit);
+      expect(r.merged).toBeUndefined();
+      expect(r.hunks.some((h) => h.kind === 'conflict')).toBe(true);
+      // The parts that did merge still join without gluing tokens.
+      const sides = new Set([...tokenize(base, unit), ...tokenize(mine, unit), ...tokenize(cloud, unit)]);
+      const ok = r.hunks.flatMap((h) => (h.kind === 'ok' ? tokenize(h.text, unit) : []));
+      expect(ok.filter((t) => /\S/.test(t) && !sides.has(t))).toEqual([]);
+    });
+
+    it('still merges an edge change the other side leaves room for', () => {
+      expect(mergeText('a\nb\n', 'a\nB\n', 'a\nb\nc\n', 'lines').merged).toBe('a\nB\nc\n');
+      expect(mergeText('a b', 'A b', 'a b c', 'words').merged).toBe('A b c');
+    });
   });
 
   it('coalesces adjacent ok chunks and emits no empty ok hunks', () => {
