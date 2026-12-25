@@ -256,7 +256,12 @@ export class SyncScheduler {
       // The cold start reports its own trouble; the pass goes on from what there is.
     }
     if (this.disposed) return;
-    await this.target.run({ full, edit }, (name, err) => this.report(name, err));
+    try {
+      await this.target.run({ full, edit }, (name, err) => this.report(name, err));
+    } catch (err) {
+      // A target that breaks its promise not to reject: the pass still ends, as one failed step.
+      this.report('pass', err);
+    }
     this.finish(full, started);
   }
 

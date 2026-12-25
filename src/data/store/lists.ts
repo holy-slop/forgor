@@ -14,13 +14,15 @@ function rowId(tx: Tx, listId: string, uid: string): string | undefined {
   return tx.state().index.taskIdByUid.get(listId)?.get(uid);
 }
 
-export function createList(tx: Tx, input: { name: string; color: string; icon?: string }): string {
+/** A new list: on the device, or (with `backend`) a create the backend's sync engine sends. */
+export function createList(tx: Tx, input: { name: string; color: string; icon?: string }, backend?: string): string {
   const id = tx.newId();
   let order = -1;
   for (const { data } of tx.state().tables.lists.values()) order = Math.max(order, data.order);
   const list: TaskList = { id, name: input.name, color: input.color, order: order + 1, readOnly: false };
   if (input.icon !== undefined) list.icon = input.icon;
-  tx.put('lists', id, list);
+  if (backend === undefined) tx.put('lists', id, list);
+  else tx.putRow('lists', id, { data: list, sync: { backend } });
   return id;
 }
 

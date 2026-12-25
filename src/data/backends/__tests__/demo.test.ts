@@ -36,4 +36,22 @@ describe('createDemoAdapter', () => {
     expect(await backend.removeList(ref)).toEqual({ ok: true, value: undefined });
     expect((await backend.listContainers()).map((l) => l.fields.name)).not.toContain('Chores');
   });
+
+  it('lists carry the memory store ctag as their token, which a task write changes', async () => {
+    const todos = createDemoStore();
+    const lists = new MemoryListCollections(DEMO_LISTS, (url) => todos.addList(url));
+    const backend = createDemoAdapter({ lists, todos }).lists!;
+    const listed = await backend.listContainers();
+    for (const list of listed) expect(list.token).toBe(todos.ctag(list.ref.href));
+    const [first] = listed;
+    const [task] = await backend.readContents(first.ref);
+    await backend.removeTask(task.ref);
+    const again = (await backend.listContainers()).find((l) => l.ref.href === first.ref.href)!;
+    expect(again.token).toBeDefined();
+    expect(again.token).not.toBe(first.token);
+
+    const ref = backend.claimList('Errands');
+    const created = await backend.createList(ref, { name: 'Errands', color: '#FF2D55' }, { attempted: false, claim: async () => {} });
+    expect(created).toEqual({ ok: true, value: expect.objectContaining({ token: todos.ctag(ref.href) }) });
+  });
 });

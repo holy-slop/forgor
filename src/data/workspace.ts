@@ -1,11 +1,18 @@
 import type { Task, TaskList } from '../model';
 import { tagKey } from '../model/tags';
+import type { BackendAdapter } from './backends/types';
+import { SyncEngine } from './engine/engine';
+import { errorCategory } from './errorText';
 import type { LocalMeta } from './local';
 import { BoardSession } from './store/boardSession';
 import { createBoard, deleteBoard, deleteLabel, updateLabel } from './store/boards';
 import { createList, deleteList, moveTasks, reorderLists, retagAllTasks, updateList } from './store/lists';
 import { ListSession } from './store/listSession';
 import { LocalStore } from './store/localStore';
+import type { TableName } from './store/types';
+import { ConflictCenter, type Resolution } from './sync/conflicts';
+import type { Connectivity } from './sync/connectivity';
+import { SyncScheduler, type SyncTarget } from './sync/scheduler';
 import type { SyncStore } from './sync/store';
 import type { Timers } from './sync/writeBehind';
 
@@ -15,24 +22,155 @@ export interface WorkspaceOptions {
   now?: () => string;
   newId?: () => string;
   timers?: Timers;
+  /** The device's network, for the scheduler of a connected backend (online by default). */
+  connectivity?: Connectivity;
+  /** Categories only: never names, titles, URLs or raw messages. */
+  log?: (message: string) => void;
 }
 
-/** What the screens talk to: the local store, its sessions and the device-only metadata. */
+/** What the screens know about the connected backend. */
+export interface ConnectedBackend {
+  id: string;
+  label: string;
+  lists: boolean;
+  boards: boolean;
+}
+
+/** A connected backend: its engine, the scheduler driving it, and the hooks to undo. */
+interface Connection {
+  backend: ConnectedBackend;
+  engine: SyncEngine;
+  scheduler: SyncScheduler;
+  /** Resolves once the engine's pass in progress (if any) has ended. */
+  settled: () => Promise<void>;
+  close: (() => void)[];
+}
+
+/**
+ * The workspace's conflicts. A resolution is written as a sync-source transaction, so no edit
+ * trigger sees it: it asks for a pass itself (`resolved`), which sends what it chose.
+ */
+class WorkspaceConflicts extends ConflictCenter {
+  constructor(records: SyncStore, now: () => Date, private readonly resolved: () => void) {
+    super(records, now);
+  }
+
+  override async resolve(id: string, resolution: Resolution): Promise<void> {
+    try {
+      await super.resolve(id, resolution);
+    } finally {
+      this.resolved();
+    }
+  }
+}
+
+/** A commit that touches only these tables changes nothing a backend holds: it wakes no pass. */
+const LOCAL_ONLY: ReadonlySet<TableName> = new Set(['drafts']);
+
+/**
+ * What the screens talk to: the local store, its sessions, the device-only metadata, the
+ * conflicts, and at most one connected backend (`connect`), synced by a `SyncEngine` that a
+ * `SyncScheduler` drives (passes on launch, on connectivity, after user edits and on `sync`).
+ */
 export class Workspace {
   readonly store: LocalStore;
   readonly meta: LocalMeta;
+  /** Over `records` (`conflict/…`); hydrated by `start`. */
+  readonly conflicts: ConflictCenter;
   private readonly now: () => string;
+  private readonly date = () => new Date(this.now());
+  private readonly connectivity?: Connectivity;
+  private readonly log?: (message: string) => void;
   private readonly lists = new Map<string, ListSession>();
   private readonly boards = new Map<string, BoardSession>();
+  private started: Promise<void> | undefined;
+  private connection: Connection | undefined;
 
   constructor(options: WorkspaceOptions) {
     this.meta = options.meta;
     this.now = options.now ?? (() => new Date().toISOString());
+    this.connectivity = options.connectivity;
+    this.log = options.log;
     this.store = new LocalStore(options.records, { timers: options.timers, newId: options.newId });
+    this.conflicts = new WorkspaceConflicts(options.records, this.date, () => void this.connection?.scheduler.run());
   }
 
+  /** Loads the store, then the conflicts. */
   start(): Promise<void> {
-    return this.store.hydrate();
+    this.started ??= (async () => {
+      await this.store.hydrate();
+      await this.conflicts.hydrate();
+    })();
+    return this.started;
+  }
+
+  /** The connected backend, if any. */
+  get backend(): ConnectedBackend | undefined {
+    return this.connection?.backend;
+  }
+
+  /**
+   * Syncs the store with `adapter` from now on: its engine's resolvers are registered, user edits
+   * (other than drafts) and the device going online start passes, and the launch pass runs (after
+   * `start`). One backend at a time: connecting another while one is connected throws.
+   */
+  connect(adapter: BackendAdapter): void {
+    if (this.connection) throw new Error('A backend is already connected');
+    const started = this.started;
+    if (!started) throw new Error('Start the workspace before connecting a backend');
+    const engine = new SyncEngine({
+      store: this.store,
+      adapter,
+      center: this.conflicts,
+      now: this.date,
+      log: this.log,
+      onNotice: (listId, message) => this.existingListSession(listId)?.note(message),
+      onListRemoved: (listId) => {
+        this.meta.removeList(listId).catch((error) => this.log?.(`sync: forgetting a list failed: ${errorCategory(error)}`));
+      },
+    });
+    let running: Promise<void> = Promise.resolve();
+    const target: SyncTarget = {
+      run: (options, report) => (running = engine.run(options, report)),
+      stalled: () => engine.stalled(),
+    };
+    const scheduler = new SyncScheduler(target, this.connectivity, { now: this.date, ready: () => started, log: this.log });
+    this.connection = {
+      backend: { id: adapter.id, label: adapter.label, lists: !!adapter.lists, boards: !!adapter.boards },
+      engine,
+      scheduler,
+      settled: () => running.catch(() => undefined),
+      close: [
+        engine.attach(),
+        this.store.subscribeEdits((tables) => {
+          if ([...tables].some((table) => !LOCAL_ONLY.has(table))) scheduler.noteEdit();
+        }),
+      ],
+    };
+    scheduler.start();
+  }
+
+  /**
+   * Stops syncing: no pass starts from now on, the running one finishes, then the engine lets go.
+   * Rows keep their sync metadata (part 5 asks whether to remove or keep them).
+   */
+  async disconnect(): Promise<void> {
+    const connection = this.connection;
+    if (!connection) return;
+    this.connection = undefined;
+    this.close(connection);
+    await connection.settled();
+    connection.engine.dispose();
+  }
+
+  /** A pass now (or the follow-up after the running one); resolves at once when nothing is connected. */
+  sync(options: { full?: boolean } = {}): Promise<void> {
+    return this.connection?.scheduler.run({ full: options.full }) ?? Promise.resolve();
+  }
+
+  private close(connection: Connection): void {
+    for (const off of connection.close.splice(0)) off();
+    connection.scheduler.dispose();
   }
 
   listSession(listId: string): ListSession {
@@ -64,8 +202,10 @@ export class Workspace {
     return this.boardSession(boardId);
   }
 
+  /** On the connected backend when it has lists, else on the device. */
   createList(input: { name: string; color: string; icon?: string }): string {
-    return this.store.transact((tx) => createList(tx, input));
+    const backend = this.connection?.backend;
+    return this.store.transact((tx) => createList(tx, input, backend?.lists ? backend.id : undefined));
   }
 
   updateList(id: string, patch: Partial<Pick<TaskList, 'name' | 'color' | 'icon' | 'order'>>): void {
@@ -133,6 +273,12 @@ export class Workspace {
   }
 
   dispose(): void {
+    const connection = this.connection;
+    this.connection = undefined;
+    if (connection) {
+      this.close(connection);
+      connection.engine.dispose();
+    }
     for (const s of this.lists.values()) s.dispose();
     for (const s of this.boards.values()) s.dispose();
     this.lists.clear();

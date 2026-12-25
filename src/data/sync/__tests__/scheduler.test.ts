@@ -454,3 +454,41 @@ it('dispose stops every timer and every trigger', async () => {
   expect(s.calls).toEqual([]);
   expect(jest.getTimerCount()).toBe(0);
 });
+
+it('a target whose pass rejects reports it as a failed step and finishes the pass', async () => {
+  const log: string[] = [];
+  const s = setup({ online: true, log: (m) => log.push(m) });
+  await s.started();
+  (s.target.run as jest.Mock).mockRejectedValueOnce(new Error('boom'));
+  await expect(s.scheduler.run()).resolves.toBeUndefined();
+  expect(log).toEqual(['sync: pass failed: error']);
+  expect(s.scheduler.getSnapshot()).toMatchObject({ running: false, offline: false });
+  // Not stuck: the next request runs a pass.
+  await s.scheduler.run();
+  expect(s.calls).toEqual(['run']);
+
+  // An offline rejection counts as an offline failure: the backoff retries.
+  (s.target.run as jest.Mock).mockRejectedValueOnce(new OfflineError());
+  s.calls.length = 0;
+  await s.scheduler.run();
+  expect(s.scheduler.getSnapshot().offline).toBe(true);
+  await s.clock.advance(5_000);
+  expect(s.calls).toEqual(['run']);
+  expect(s.scheduler.getSnapshot().offline).toBe(false);
+});
+
+it('a rejecting pass started by a trigger leaves no unhandled rejection', async () => {
+  const s = setup({ online: true });
+  (s.target.run as jest.Mock).mockRejectedValueOnce(new Error('boom'));
+  const unhandled = jest.fn();
+  process.on('unhandledRejection', unhandled);
+  try {
+    s.scheduler.start();
+    await s.clock.advance(0);
+    await s.clock.advance(0);
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(s.scheduler.getSnapshot().running).toBe(false);
+  } finally {
+    process.off('unhandledRejection', unhandled);
+  }
+});

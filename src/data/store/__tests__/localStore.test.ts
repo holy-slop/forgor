@@ -154,6 +154,19 @@ describe('LocalStore sync calls', () => {
     expect(edits).toHaveBeenCalledTimes(1);
   });
 
+  it('subscribeEdits listeners get the tables a user commit changed', () => {
+    const store = makeStore();
+    const edits = jest.fn();
+    store.subscribeEdits(edits);
+    store.transact((tx) => tx.put('drafts', 'comment:c', { key: 'comment:c', text: 'hi', rev: 1 }));
+    expect(edits).toHaveBeenLastCalledWith(new Set(['drafts']));
+    store.transact((tx) => {
+      tx.put('lists', 'L', list);
+      tx.put('drafts', 'comment:c', { key: 'comment:c', text: 'hi!', rev: 2 });
+    });
+    expect(edits).toHaveBeenLastCalledWith(new Set(['lists', 'drafts']));
+  });
+
   it('stored resolves true after a batch is written, false while the store fails', async () => {
     const inner = new MemorySyncStore();
     let fail = false;

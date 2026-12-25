@@ -10,6 +10,9 @@ const TABLES: TableName[] = ['lists', 'tasks', 'boards', 'columns', 'cards', 'la
 const CORRUPT_TEXT = "Some saved items couldn't be read.";
 const FAILED_TEXT = "Couldn't save changes on this iPhone. Retrying…";
 
+/** Told the tables a user commit changed. */
+export type EditListener = (tables: ReadonlySet<TableName>) => void;
+
 export interface LocalStoreOptions {
   timers?: Timers;
   newId?: () => string;
@@ -129,7 +132,7 @@ class Transaction implements Tx {
 export class LocalStore {
   private state: StoreState = { tables: emptyTables(), index: emptyIndexes() };
   private listeners = new Set<() => void>();
-  private editListeners = new Set<() => void>();
+  private editListeners = new Set<EditListener>();
   private readonly makeId: () => string;
   private readonly writes: WriteBehind;
   /** Keys of records that could not be read: never written or deleted. */
@@ -161,8 +164,8 @@ export class LocalStore {
     return this.run(tx, () => fn(tx), options.source ?? 'user');
   }
 
-  /** Runs after every user commit, not after the sync engine's. */
-  subscribeEdits = (listener: () => void): (() => void) => {
+  /** Runs after every user commit, not after the sync engine's, with the tables it changed. */
+  subscribeEdits = (listener: EditListener): (() => void) => {
     this.editListeners.add(listener);
     return () => {
       this.editListeners.delete(listener);
@@ -185,7 +188,7 @@ export class LocalStore {
         for (const [table, ids] of tx.changed) for (const id of ids) this.writes.mark(`${table}/${id}`);
       }
       tx.close();
-      if (tx.changed.size > 0) this.notify(false, source === 'user');
+      if (tx.changed.size > 0) this.notify(false, source === 'user' ? new Set(tx.changed.keys()) : undefined);
       return result;
     } catch (error) {
       tx.close();
@@ -193,10 +196,14 @@ export class LocalStore {
     }
   }
 
-  /** Every listener runs; the first error is rethrown afterwards unless `swallow` (background callers). */
-  private notify(swallow = false, edit = false): void {
+  /**
+   * Every listener runs (the edit listeners too after a user commit: `edited` is what it changed);
+   * the first error is rethrown afterwards unless `swallow` (background callers).
+   */
+  private notify(swallow = false, edited?: ReadonlySet<TableName>): void {
     const errors: unknown[] = [];
-    const all = edit ? [...this.listeners, ...this.editListeners] : [...this.listeners];
+    const all: (() => void)[] = [...this.listeners];
+    if (edited) for (const listener of this.editListeners) all.push(() => listener(edited));
     for (const listener of all) {
       try {
         listener();
