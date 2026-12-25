@@ -159,6 +159,20 @@ async function holdGone(ctx: EngineContext, run: BoardRun, table: NamedTable, id
   });
 }
 
+/**
+ * The row's remote is in the read again (the cloud restored the column or tag): a hold on its
+ * `editedDeleted` no longer applies. The hold ends here and the conflict joins `held` (dropped
+ * once the transaction committed); the row then merges as any other. Returns the row as it is now.
+ */
+export function releaseRestored(tx: Tx, table: NamedTable, boardId: string, id: string, held: Set<string>): NamedRow {
+  const row = rawNamed(tx, table, id)!;
+  const cid = contentId(boardId, id, 'editedDeleted');
+  if (row.sync?.held !== cid) return row;
+  held.add(cid);
+  tx.setSync(table, id, without(row.sync, 'held'));
+  return rawNamed(tx, table, id)!;
+}
+
 /** #44: a column deleted here while the cloud added or moved cards into it: Delete Anyway or Keep Column. */
 export async function holdDeleteChanged(ctx: EngineContext, run: BoardRun, id: string, added: readonly RemoteCard[]): Promise<void> {
   const tables = ctx.store.getState().tables;

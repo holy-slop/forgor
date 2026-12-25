@@ -1,21 +1,19 @@
 import type { Column } from '../../model';
-import type { BoardsBackend, Outcome, RemoteColumn } from '../backends/types';
+import type { BoardsBackend, RemoteColumn } from '../backends/types';
 import { nextOrder } from '../deck/order';
 import type { Row, SyncMeta, Tables, Tx } from '../store/types';
 import { contentsOf, dropHeld } from './boards';
 import {
-  applyNamed, contentId, dropGoneColumn, holdDeleteChanged, planNamed, purgeColumn, renamed, type BoardRun, type ContentHold,
+  applyNamed, contentId, dropGoneColumn, holdDeleteChanged, planNamed, purgeColumn, releaseRestored, renamed, type BoardRun, type ContentHold,
 } from './boardHolds';
-import { countAttempt, endsPass, passError, refuse, without, type CardSync, type ColumnSync, type EngineContext } from './types';
+import { adoptable, failed, sendable } from './contentRows';
+import { without, type CardSync, type ColumnSync, type EngineContext } from './types';
 
 /**
  * Columns in the cards step (docs/conflicts.md #43, #44): a board's column rows reconciled with
  * its fresh read, then their creates, renames and order, and (after the cards) their deletes.
  */
 
-const FALLBACK_MESSAGE = 'Something went wrong.';
-/** Decision 8: a lost create is adopted from items made no earlier than its stamp less this (device vs server clock). */
-const ADOPT_WINDOW_S = 900;
 
 type Entry = [string, Row<Column>];
 const syncOf = (row: Row<Column> | undefined) => row?.sync as ColumnSync | undefined;
@@ -146,7 +144,7 @@ export function reconcileColumns(ctx: EngineContext, tx: Tx, run: BoardRun, held
   }
   for (const [id, row] of rows) {
     const sync = syncOf(row);
-    const found = sync && !sync.remote && sync.sent ? adoptable(run.contents.columns, sync.sent, row.data.title, byRemote) : undefined;
+    const found = sync && !sync.remote && sync.sent ? adoptableColumn(run.contents.columns, sync.sent, row.data.title, byRemote) : undefined;
     if (!found) continue;
     byRemote.set(found.id, id);
     const data: Column = { ...row.data, isDoneColumn: !!found.isDoneColumn };
@@ -163,7 +161,7 @@ export function reconcileColumns(ctx: EngineContext, tx: Tx, run: BoardRun, held
       matched.set(newId, cloud);
       continue;
     }
-    let row = tx.raw('columns', id)!;
+    let row = releaseRestored(tx, 'columns', run.boardId, id, held) as Row<Column>;
     if (row.sync?.deleted) continue; // a delete here waits for its check (#44)
     matched.set(id, cloud);
     if (!!row.data.isDoneColumn !== !!cloud.isDoneColumn) {
@@ -192,17 +190,12 @@ export function reconcileColumns(ctx: EngineContext, tx: Tx, run: BoardRun, held
  * Decision 8: the first column in the read not known when the create was stamped, not another
  * row's, with the same title, and made no earlier than the stamp less 15 minutes.
  */
-function adoptable(columns: readonly RemoteColumn[], sent: NonNullable<SyncMeta['sent']>, title: string, taken: Map<number, string>): RemoteColumn | undefined {
-  const known = new Set(sent.known);
-  const since = Date.parse(sent.at) / 1000 - ADOPT_WINDOW_S;
-  return columns.find((cloud) =>
-    !known.has(String(cloud.id)) && !taken.has(cloud.id) && cloud.title === title && (cloud.lastModified === undefined || cloud.lastModified >= since));
+function adoptableColumn(columns: readonly RemoteColumn[], sent: NonNullable<SyncMeta['sent']>, title: string, taken: Map<number, string>): RemoteColumn | undefined {
+  return adoptable(columns, sent, taken, (cloud) => ({ id: cloud.id, lastModified: cloud.lastModified }), (cloud) => cloud.title === title);
 }
 
 // -- pushing ---------------------------------------------------------------------------------------
 
-/** A row the push may send now: not refused, held or waiting this pass. */
-const sendable = (run: BoardRun, id: string, row: Row<unknown>) => !row.sync?.refused && !row.sync?.held && !run.waiting.has(id);
 
 /**
  * The board's column creates, then renames and order changes (one write per column, over the read
@@ -212,13 +205,13 @@ export async function pushColumns(ctx: EngineContext, backend: BoardsBackend, ru
   const inOrder = () => live(ownColumns(ctx, ctx.store.getState().tables, run.boardId)).sort(byOrder((row) => row.data.order)).map(([id]) => id);
   for (const id of inOrder()) {
     const row = ctx.store.getState().tables.columns.get(id);
-    if (!row || syncOf(row)?.remote || !sendable(run, id, row) || !row.data.title.trim()) continue;
+    if (!row || syncOf(row)?.remote || !sendable(run.waiting, id, row) || !row.data.title.trim()) continue;
     if (!(await sendCreate(ctx, backend, run, id))) return false;
   }
   for (const id of inOrder()) {
     const row = ctx.store.getState().tables.columns.get(id);
     const sync = syncOf(row);
-    if (!row || !sync?.remote || !sync.base || !sendable(run, id, row)) continue;
+    if (!row || !sync?.remote || !sync.base || !sendable(run.waiting, id, row)) continue;
     if (!run.contents.columns.some((c) => c.id === sync.remote!.id)) continue;
     const patch: { title?: string; order?: number } = {};
     if (row.data.title !== sync.base.title) patch.title = row.data.title;
@@ -292,7 +285,7 @@ export async function pushColumnDeletes(ctx: EngineContext, backend: BoardsBacke
     const tables = ctx.store.getState().tables;
     const row = tables.columns.get(id);
     const sync = syncOf(row);
-    if (!row || !sync?.deleted || !sendable(run, id, row)) continue;
+    if (!row || !sync?.deleted || !sendable(run.waiting, id, row)) continue;
     const held = new Set<string>();
     if (!sync.remote || !run.contents.columns.some((c) => c.id === sync.remote!.id)) {
       // Never created (a stamped create the read had was adopted), or deleted on both sides.
@@ -334,33 +327,4 @@ function cloudAdded(tables: Tables, run: BoardRun, columnId: string, remoteId: n
     return sync?.base?.columnId === columnId && sync.remote ? [sync.remote.id] : [];
   }));
   return run.contents.cards.filter((card) => card.ref.stackId === remoteId && !known.has(card.ref.cardId));
-}
-
-/**
- * A failed column or tag write (decision 10). Offline and sign-in end the pass; `gone` is left to
- * the next read (the item or its board was deleted meanwhile; a create stops the board's push). A
- * refusal, or the fifth transient failure, marks the row `refused` (the board's `readOnly`
- * conflict follows); otherwise the attempt counts and the board's push stops (false) until the
- * backoff's next pass.
- */
-export function failed(
-  ctx: EngineContext, table: 'columns' | 'labels', id: string, result: { outcome: Outcome; message?: string }, op: string,
-): boolean {
-  const { outcome } = result;
-  ctx.log(`sync: ${table === 'columns' ? 'column' : 'tag'} ${op} failed: ${outcome}`);
-  if (endsPass(outcome)) throw passError(outcome);
-  if (outcome === 'gone') return op !== 'create';
-  const message = result.message ?? FALLBACK_MESSAGE;
-  let refused = false;
-  ctx.write((tx) => {
-    const row = tx.raw(table, id);
-    if (!row) return;
-    const sync: SyncMeta = row.sync ?? { backend: ctx.backendId };
-    const next = outcome === 'refused' ? refuse(sync, message) : countAttempt(sync, message);
-    refused = next.refused !== undefined;
-    tx.setSync(table, id, next);
-  });
-  if (refused) return true;
-  ctx.stall();
-  return false;
 }

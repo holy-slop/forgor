@@ -167,6 +167,24 @@ describe('columns', () => {
     expect(conflicts(h)).toEqual([]);
   });
 
+  it('a column renamed here and deleted in the cloud, then restored in the cloud: the question goes away and the rename is sent', async () => {
+    const { h, remote, doing, tables, columnId, conflictOf, serverColumns } = await synced();
+    const column = columnId('Doing');
+    h.edit((tx) => renameColumn(tx, column, 'In progress'));
+    await h.deckCloud.deleteStack(remote, doing);
+    expect(await h.pass()).toEqual([]);
+    expect(conflictOf(column, 'editedDeleted')).toBeDefined();
+
+    // Deck's PUT brings a deleted stack back (another client undid the delete).
+    h.deck.serve({ api: 'rest', method: 'PUT', path: `/boards/${remote}/stacks/${doing}`, body: { title: 'Doing', order: 1 } });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([`PUT /boards/${remote}/stacks/${doing}`]);
+    expect(await serverColumns()).toEqual(['To do', 'In progress']);
+    expect(tables().columns.get(column)?.sync).toEqual({ backend: BACKEND, remote: { id: doing }, base: { title: 'In progress', order: 1 } });
+    expect(conflicts(h)).toEqual([]);
+  });
+
   it('a column renamed here and deleted in the cloud: Accept Deletion lets it go', async () => {
     const { h, remote, doing, tables, columnId, conflictOf } = await synced();
     const column = columnId('Doing');

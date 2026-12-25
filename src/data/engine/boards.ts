@@ -2,6 +2,7 @@ import { sameColor, type Board, type Card, type Column, type Comment, type Field
 import { outcomeOf } from '../backends/outcome';
 import type { BoardContents, BoardsBackend, Outcome, RemoteBoard } from '../backends/types';
 import { mergeNamed } from '../deck/merge';
+import { adoptable, contentTables, FALLBACK_MESSAGE, type ContentTable } from './contentRows';
 import { errorCategory } from '../errorText';
 import type { DataOf, Row, SyncMeta, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type ConflictReason, type Resolution } from '../sync/conflicts';
@@ -19,9 +20,6 @@ const DISCARD: ConflictOption = { id: 'discard', label: 'Discard' };
 const RETRY: ConflictOption = { id: 'retry', label: 'Try Again' };
 const KEEP: ConflictOption = { id: 'keep', label: 'Keep Board' };
 const anyway = (archive: boolean): ConflictOption => ({ id: 'delete', label: archive ? 'Archive Anyway' : 'Delete Anyway' });
-const FALLBACK_MESSAGE = 'Something went wrong.';
-/** Decision 8: a lost create is adopted from items made no earlier than its stamp less this (device vs server clock). */
-const ADOPT_WINDOW_S = 900;
 
 type BoardKind = 'fields' | 'containerGone' | 'containerDeleteChanged' | 'readOnly';
 type Wanted = Omit<Conflict, 'detectedAt'>;
@@ -47,7 +45,7 @@ function ownBoards(ctx: EngineContext): [string, Row<Board>][] {
 const boardRow = (ctx: EngineContext, id: string) => ctx.store.getState().tables.boards.get(id);
 
 /** A board's columns, tags, cards and the cards' comments (tombstones included). */
-interface Contents {
+export interface Contents {
   columns: [string, Row<Column>][];
   labels: [string, Row<Label>][];
   cards: [string, Row<Card>][];
@@ -132,8 +130,6 @@ function heldFields(ctx: EngineContext, boardId: string, sync: BoardSync): Set<s
 }
 
 // -- rolling back ----------------------------------------------------------------------------------
-
-type ContentTable = 'columns' | 'labels' | 'cards' | 'comments';
 
 /**
  * A row back to its base (each base holds the row's synced fields): an unsent create goes, a
@@ -304,7 +300,7 @@ async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pa
     }
     for (const [id, row] of own) {
       const sync = syncOf(row);
-      const found = !sync.remote && sync.sent ? adoptable(listing, sync.sent, row.data, byRemote) : undefined;
+      const found = !sync.remote && sync.sent ? adoptableBoard(listing, sync.sent, row.data, byRemote) : undefined;
       if (!found) continue;
       byRemote.set(found.ref.id, id);
       tx.putRow('boards', id, {
@@ -361,12 +357,9 @@ function refreshToken(tx: Tx, id: string, cloud: RemoteBoard): void {
  * Decision 8: the first listed board not known when the create was stamped, not another row's,
  * with the same title and colour, and made no earlier than the stamp less 15 minutes.
  */
-function adoptable(listing: RemoteBoard[], sent: NonNullable<SyncMeta['sent']>, board: Board, taken: Map<number, string>): RemoteBoard | undefined {
-  const known = new Set(sent.known);
-  const since = Date.parse(sent.at) / 1000 - ADOPT_WINDOW_S;
-  return listing.find((cloud) =>
-    !known.has(String(cloud.ref.id)) && !taken.has(cloud.ref.id) && cloud.fields.title === board.title && sameColor(cloud.fields.color, board.color)
-    && (cloud.token === undefined || Number(cloud.token) >= since));
+function adoptableBoard(listing: RemoteBoard[], sent: NonNullable<SyncMeta['sent']>, board: Board, taken: Map<number, string>): RemoteBoard | undefined {
+  return adoptable(listing, sent, taken, (cloud) => ({ id: cloud.ref.id, lastModified: cloud.token === undefined ? undefined : Number(cloud.token) }),
+    (cloud) => cloud.fields.title === board.title && sameColor(cloud.fields.color, board.color));
 }
 
 interface MergePlan {
@@ -780,8 +773,7 @@ export async function resolveBoard(ctx: EngineContext, conflict: Conflict, resol
           const now = tx.raw('boards', id);
           if (now?.sync) tx.setSync('boards', id, without(now.sync, 'refused', 'attempts'));
           const contents = contentsOf(tx.state().tables, id);
-          const tables: [ContentTable, [string, Row<unknown>][]][] = [['columns', contents.columns], ['labels', contents.labels], ['cards', contents.cards], ['comments', contents.comments]];
-          for (const [table, rows] of tables) {
+          for (const [table, rows] of contentTables(contents)) {
             for (const [rowId, item] of rows) if (item.sync?.refused) tx.setSync(table, rowId, without(item.sync, 'refused', 'attempts'));
           }
         });
@@ -839,8 +831,7 @@ async function keepOnDevice(ctx: EngineContext, id: string): Promise<void> {
     if (!row) return;
     tx.putRow('boards', id, { data: { ...row.data, archived: false, canEdit: true, canManage: true }, origin: row.origin });
     const contents = contentsOf(tx.state().tables, id);
-    const tables: [ContentTable, [string, Row<unknown>][]][] = [['columns', contents.columns], ['labels', contents.labels], ['cards', contents.cards], ['comments', contents.comments]];
-    for (const [table, rows] of tables) {
+    for (const [table, rows] of contentTables(contents)) {
       for (const [rowId, item] of rows) {
         if (item.sync?.deleted) tx.purge(table, rowId);
         else if (item.sync) tx.setSync(table, rowId, undefined);

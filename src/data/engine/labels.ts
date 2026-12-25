@@ -2,8 +2,8 @@ import { sameColor, tagKey, type Label } from '../../model';
 import type { BoardsBackend, RemoteLabel } from '../backends/types';
 import type { Row, Tables, Tx } from '../store/types';
 import { contentsOf, dropHeld } from './boards';
-import { applyNamed, contentId, planNamed, purgeLabel, renamed, replaceTag, type BoardRun, type ContentHold } from './boardHolds';
-import { failed } from './columns';
+import { applyNamed, contentId, planNamed, purgeLabel, releaseRestored, renamed, replaceTag, type BoardRun, type ContentHold } from './boardHolds';
+import { failed, sendable } from './contentRows';
 import { without, type EngineContext, type LabelSync } from './types';
 
 /**
@@ -39,7 +39,7 @@ function mergeRows(tx: Tx, boardId: string, from: string, to: string, held: Set<
   tx.purge('labels', from);
 }
 
-/** #45: a tag the read has with the row's name (by `tagKey`), not another row's. */
+/** #45: the first tag the read has with the row's name (by `tagKey`); it may already be another row's. */
 function sameNamed(labels: readonly RemoteLabel[], title: string): RemoteLabel | undefined {
   const key = tagKey(title);
   return labels.find((label) => tagKey(label.title) === key);
@@ -81,7 +81,7 @@ export function reconcileLabels(ctx: EngineContext, tx: Tx, run: BoardRun, held:
       addLabelRow(ctx, tx, run.boardId, cloud);
       continue;
     }
-    const row = tx.raw('labels', id)!;
+    const row = releaseRestored(tx, 'labels', run.boardId, id, held) as Row<Label>;
     if (row.sync?.deleted) continue; // its delete goes out after the cards
     const fields = { title: cloud.title, color: cloud.color };
     const plan = planNamed(ctx, run.boardId, 'labels', id, row, fields);
@@ -108,8 +108,6 @@ function adopt(ctx: EngineContext, tx: Tx, id: string, row: Row<Label>, cloud: R
 
 // -- pushing ---------------------------------------------------------------------------------------
 
-const sendable = (run: BoardRun, id: string, row: Row<unknown>) => !row.sync?.refused && !row.sync?.held && !run.waiting.has(id);
-
 /**
  * The board's tag creates, then renames and colours, over the read of this pass. False: a failure
  * stops the board's push until the next pass.
@@ -117,13 +115,13 @@ const sendable = (run: BoardRun, id: string, row: Row<unknown>) => !row.sync?.re
 export async function pushLabels(ctx: EngineContext, backend: BoardsBackend, run: BoardRun): Promise<boolean> {
   for (const [id] of ownLabels(ctx, ctx.store.getState().tables, run.boardId)) {
     const row = ctx.store.getState().tables.labels.get(id);
-    if (!row || syncOf(row)?.remote || !sendable(run, id, row) || !row.data.title.trim()) continue;
+    if (!row || syncOf(row)?.remote || !sendable(run.waiting, id, row) || !row.data.title.trim()) continue;
     if (!(await sendCreate(ctx, backend, run, id))) return false;
   }
   for (const [id] of ownLabels(ctx, ctx.store.getState().tables, run.boardId)) {
     const row = ctx.store.getState().tables.labels.get(id);
     const sync = syncOf(row);
-    if (!row || !sync?.remote || !sync.base || !sendable(run, id, row)) continue;
+    if (!row || !sync?.remote || !sync.base || !sendable(run.waiting, id, row)) continue;
     const current = run.contents.labels.find((label) => label.id === sync.remote!.id);
     if (!current) continue;
     const patch: { title?: string; color?: string } = {};
@@ -229,7 +227,7 @@ export async function pushLabelDeletes(ctx: EngineContext, backend: BoardsBacken
   for (const [id] of ownLabels(ctx, ctx.store.getState().tables, run.boardId)) {
     const row = ctx.store.getState().tables.labels.get(id);
     const sync = syncOf(row);
-    if (!row || !sync?.deleted || !sendable(run, id, row)) continue;
+    if (!row || !sync?.deleted || !sendable(run.waiting, id, row)) continue;
     const held = new Set<string>();
     if (sync.remote) {
       await ctx.stored();

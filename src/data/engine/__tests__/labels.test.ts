@@ -35,11 +35,25 @@ async function synced() {
 
 describe('tags', () => {
   it('pulls the board’s tags with its contents', async () => {
-    const { id, red, blue, tables } = await synced();
+    const h = await harness({ deck: true });
+    const remote = h.deck.addBoard({ title: 'Plans', color: '0082c9', labels: [{ title: 'Red', color: 'FF0000' }, { title: 'Blue', color: '0000FF' }] });
+    const [red, blue] = h.deck.board(remote)!.labels.map((l) => l.id);
+    expect(await h.pass()).toEqual([]);
+    const id = h.boardId('Plans');
+    const tables = () => h.store.getState().tables;
     expect(rowsOf(tables().labels, (l: Label) => l.boardId === id).map(([, row]) => row)).toEqual([
       { data: { id: expect.any(String), boardId: id, title: 'Red', color: 'FF0000' }, sync: { backend: BACKEND, remote: { id: red }, base: { title: 'Red', color: 'FF0000' } }, origin: expect.objectContaining({ id: red }) },
       { data: { id: expect.any(String), boardId: id, title: 'Blue', color: '0000FF' }, sync: { backend: BACKEND, remote: { id: blue }, base: { title: 'Blue', color: '0000FF' } }, origin: expect.objectContaining({ id: blue }) },
     ]);
+    const token = String(h.deck.board(remote)!.lastModified);
+    expect((tables().boards.get(id)?.sync?.remote as { contentToken?: string }).contentToken).toBe(token);
+
+    // Nothing changed: the board isn't read again, nothing is written.
+    const from = h.deck.calls.length;
+    const batch = jest.spyOn(h.records, 'batch');
+    expect(await h.pass()).toEqual([]);
+    expect(h.deck.calls.slice(from)).toEqual(['GET /boards?details=true']);
+    expect(batch).not.toHaveBeenCalled();
   });
 
   it('a tag created here with a name the cloud has is adopted, no POST (#45)', async () => {
