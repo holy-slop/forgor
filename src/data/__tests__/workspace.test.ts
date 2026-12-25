@@ -108,6 +108,20 @@ describe('Workspace', () => {
     workspace.dispose();
   });
 
+  it('existingListSession gives the session while the list exists and never makes one for a deleted list', async () => {
+    const { workspace, ids } = await makeWorkspace({ lists: [{ name: 'A' }, { name: 'B' }] });
+    const made = jest.spyOn(workspace, 'listSession');
+    const a = workspace.existingListSession(ids.A);
+    expect(a).toBe(workspace.listSession(ids.A));
+    await workspace.deleteList(ids.A);
+    made.mockClear();
+    expect(workspace.existingListSession(ids.A)).toBeUndefined();
+    expect(workspace.existingListSession('missing')).toBeUndefined();
+    expect(made).not.toHaveBeenCalled();
+    expect(workspace.existingListSession(ids.B)?.listId).toBe(ids.B);
+    workspace.dispose();
+  });
+
   it('existingBoardSession gives the session while the board exists and never makes one for a deleted board', async () => {
     const { workspace, ids } = await makeWorkspace({ boards: [{ title: 'P' }, { title: 'Q' }] });
     const made = jest.spyOn(workspace, 'boardSession');

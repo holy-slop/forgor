@@ -14,7 +14,7 @@ import { saveList } from './features/home/operations';
 import type { Draft, HomeServices } from './features/home/useHome';
 import { actOnCard } from './features/smart/card';
 import { SmartScreen } from './features/smart/SmartScreen';
-import { accountSourceOf, boardsSourceOf } from './features/sources';
+import { accountSourceOf, boardsSourceOf, type ListSource } from './features/sources';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
 import { removeLegacyData } from './platform/legacyData';
 import { createDeviceMeta } from './platform/localMeta';
@@ -86,18 +86,21 @@ export function Root({ device = openDevice, clearLegacy = removeLegacyData }: {
 }
 
 /**
- * A list route keeps the name it opened with: when the list goes away, the screen shows that it is
- * unavailable instead of the route turning blank.
+ * A list route keeps the name and the session it opened with: when the list goes away, the screen
+ * shows that it is unavailable instead of the route turning blank, and no new session is made for
+ * the deleted list. A list that was not there when the route opened renders nothing.
  */
-function TaskListRoute({ id, services, deletion, leave }: {
-  id: string; services: HomeServices; deletion: ListDeletion; leave: (id: string) => void;
+function TaskListRoute({ id, session, services, deletion, leave }: {
+  id: string; session: ListSource | undefined; services: HomeServices; deletion: ListDeletion; leave: (id: string) => void;
 }) {
   const { account, meta } = services;
   const [opened] = useState(() => account.lists().find(l => l.id === id));
+  const [source] = useState(session);
   const deleteList = useCallback(() => deletion.remove(id), [deletion, id]);
   const save = useCallback(async (draft: Draft) => { saveList(account, draft, id); }, [account, id]);
+  if (!source) return null;
   return (
-    <TaskListScreen source={account.listSource(id)} account={account} meta={meta} saveList={save}
+    <TaskListScreen source={source} account={account} meta={meta} saveList={save}
       title={opened?.name ?? ''} color={opened?.color} deleteList={deleteList} onDeleted={() => leave(id)} />
   );
 }
@@ -132,7 +135,8 @@ function Device({ workspace }: { workspace: Workspace }) {
   const destination = (value: string) => {
     if (value.startsWith('tasks:')) {
       const id = value.slice('tasks:'.length);
-      return <TaskListRoute key={id} id={id} services={home} deletion={deletion} leave={leaveList} />;
+      return <TaskListRoute key={id} id={id} session={workspace.existingListSession(id)} services={home}
+        deletion={deletion} leave={leaveList} />;
     }
     if (value.startsWith('deck:')) {
       const id = value.slice('deck:'.length);

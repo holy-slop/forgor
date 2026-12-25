@@ -47,6 +47,13 @@ export class Workspace {
     return s;
   }
 
+  /** The list's session while the list is on the device (made on first use); undefined once it is deleted or unknown, without making one. */
+  existingListSession(listId: string): ListSession | undefined {
+    const row = this.store.getState().tables.lists.get(listId);
+    if (!row || row.sync?.deleted) return undefined;
+    return this.listSession(listId);
+  }
+
   /**
    * The board's session while the board is on the device (made on first use, archived boards
    * included); undefined once it is deleted or unknown, without making one.

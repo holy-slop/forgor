@@ -276,6 +276,29 @@ test('a list opens with its name; deleting it from its own settings pops back to
   expect(account.lists()).toEqual([]);
 });
 
+test('a deleted list keeps its route\'s session while it closes and gets no new one', async () => {
+  await launch();
+  const { account } = home().services;
+  const id = account.createList({ name: 'Trip', color: '#34C759' });
+  await act(async () => home().navigate('tasks:' + id));
+  const opened = one('TaskList').props.source;
+  const made = jest.spyOn(Workspace.prototype, 'listSession');
+  try {
+    await act(async () => { await one('TaskList').props.deleteList(); });
+    await settle();
+    // Anything that renders the stack again before the route pops (here a board made meanwhile).
+    await act(async () => { home().services.boards.create({ title: 'Later', color: '#0082C9' }); });
+    // The route still shows (until it pops) over the session it opened with.
+    expect(one('TaskList').props.source).toBe(opened);
+    expect(made).not.toHaveBeenCalledWith(id);
+    await act(async () => one('TaskList').props.onDeleted());
+    expect(one('TaskList')).toBeUndefined();
+    expect(made).not.toHaveBeenCalledWith(id);
+  } finally {
+    made.mockRestore();
+  }
+});
+
 test('Root renders its stack inside one Host, with Home first', async () => {
   await launch();
   expect(view!.container.queryAll((i) => i.type === 'Host')).toHaveLength(1);
