@@ -87,8 +87,7 @@ Leaving the demo discards its data, so restart survival can't be checked in demo
 - **Conflicts on Go Online.** Offline, edit the titles of three reminders, the descriptions of two cards, and move two other cards to different columns; Simulate Cloud Edits; Go Online. The editor opens with one section per conflict (an overlapping title, a reminder deleted in the cloud, an overlapping description, a card archived in the cloud, a move clash, a column gone); the rescheduled reminder merges on its own.
 - **Editor gate.** Repeat with a title field focused, or a details, settings or card sheet open, when going online: the editor waits until you close it. **Later** closes the editor; Home's ••• → **Resolve Conflicts (N)** reopens it, also while Home's own list actions are disabled.
 - **Warning triangles** on held rows: reminders in their list, cards on their board, and both in smart results and tag results.
-- **Pickers.** The segmented Mine/Cloud picker starts with no selection and takes the first tap; the inline option picker (Restore with My Edits, Delete Anyway, Recreate List…) starts unselected inside the sheet's Form. A text conflict shows Mine/Cloud/Both per change and the result field regenerates until edited by hand.
-- **Copy rows.** Copy is a borderless button beside the text: tapping it copies and does nothing else (it never resolves or discards).
+- **Menu rows.** Each conflict is one row; only its label opens the native menu. The menu starts with a header line saying what clashed, destructive options (Delete Anyway, Discard…) are red, the chosen option shows a check (and the row's triangle turns into a check), and Copy Text sits in its own group below: tapping it copies and does nothing else (it never resolves or discards).
 - **Demo menu.** The Demo submenu opens nested inside Home's •••. Hide a List takes 10 seconds; Fail Next Move shows Move Results and Retry Move.
 
 ### Known gaps
