@@ -420,7 +420,8 @@ async function holdFields(ctx: EngineContext, id: string, cloud: RemoteBoard, pa
 
 /**
  * The boards' own changes, after a listing: creates, then field changes, then archives and
- * deletes. A transient failure stops the rest until the next pass; refusals wait for the user.
+ * deletes (a board with a held card waits). A transient failure stops the rest until the next
+ * pass; refusals wait for the user.
  */
 async function pushBoards(ctx: EngineContext, backend: BoardsBackend, pass: Pass): Promise<void> {
   for (const [id] of ownBoards(ctx)) {
@@ -445,6 +446,8 @@ async function pushBoards(ctx: EngineContext, backend: BoardsBackend, pass: Pass
     const row = boardRow(ctx, id);
     const sync = row?.sync as BoardSync | undefined;
     if (!row || !sync?.remote || !removing(row) || sync.refused || sync.held === idOf(id, 'containerDeleteChanged') || !pass.boards?.has(id)) continue;
+    // Decision 12: a held card holds its board's archive or delete.
+    if (contentsOf(ctx.store.getState().tables, id).cards.some(([, card]) => !!card.sync?.held)) continue;
     if (!(await sendRemoval(ctx, backend, id, pass))) return;
   }
 }

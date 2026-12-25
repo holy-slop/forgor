@@ -2,9 +2,11 @@ import { sameColor, tagKey, type Label } from '../../model';
 import type { BoardsBackend, RemoteLabel } from '../backends/types';
 import type { Row, Tables, Tx } from '../store/types';
 import { contentsOf, dropHeld } from './boards';
-import { applyNamed, contentId, planNamed, purgeLabel, releaseRestored, renamed, replaceTag, type BoardRun, type ContentHold } from './boardHolds';
+import {
+  applyNamed, contentId, heldCard, planNamed, purgeLabel, releaseRestored, renamed, replaceTag, type BoardRun, type ContentHold,
+} from './boardHolds';
 import { failed, sendable } from './contentRows';
-import { without, type EngineContext, type LabelSync } from './types';
+import { without, type CardSync, type EngineContext, type LabelSync } from './types';
 
 /**
  * Tags in the cards step (docs/conflicts.md #45, #46): a board's tag rows reconciled with its fresh
@@ -222,12 +224,17 @@ async function mergeInto(ctx: EngineContext, backend: BoardsBackend, run: BoardR
   return true;
 }
 
-/** The board's tag deletes, after its cards' changes: a delete that lands takes the tag off the cards here too. */
+/**
+ * The board's tag deletes, after its cards' changes: a delete that lands takes the tag off the cards
+ * here too. A held card carrying the tag holds its delete (decision 12).
+ */
 export async function pushLabelDeletes(ctx: EngineContext, backend: BoardsBackend, run: BoardRun): Promise<boolean> {
   for (const [id] of ownLabels(ctx, ctx.store.getState().tables, run.boardId)) {
-    const row = ctx.store.getState().tables.labels.get(id);
+    const tables = ctx.store.getState().tables;
+    const row = tables.labels.get(id);
     const sync = syncOf(row);
     if (!row || !sync?.deleted || !sendable(run.waiting, id, row)) continue;
+    if (heldCard(tables, run.boardId, (card) => card.data.labelIds.includes(id) || !!(card.sync as CardSync | undefined)?.base?.labelIds.includes(id))) continue;
     const held = new Set<string>();
     if (sync.remote) {
       await ctx.stored();

@@ -228,6 +228,14 @@ export async function reviewContent(ctx: EngineContext, boardId: string): Promis
 
 // -- rows leaving ----------------------------------------------------------------------------------
 
+/**
+ * Decision 12 as a dependency: a held card of the board (that `test` picks) holds a later delete of
+ * its column, of a tag it carries, and of its board.
+ */
+export function heldCard(tables: Tables, boardId: string, test: (card: Row<Card>) => boolean = () => true): boolean {
+  return contentsOf(tables, boardId).cards.some(([, card]) => !!card.sync?.held && test(card));
+}
+
 /** The card has unsent work: a change, a comment change, or a draft with unsaved text. */
 export function cardPending(tables: Tables, cardId: string): boolean {
   const card = tables.cards.get(cardId);
@@ -240,21 +248,22 @@ export function cardPending(tables: Tables, cardId: string): boolean {
   });
 }
 
-/** The column leaves the device with its cards (Deck deletes them with it), their comments and drafts. */
-export function purgeColumn(tx: Tx, columnId: string, held: Set<string>): void {
-  const tables = tx.state().tables;
-  const cards = [...tables.cards].filter(([, card]) => card.data.columnId === columnId);
-  const ids = new Set(cards.map(([id]) => id));
-  for (const [id, comment] of tables.comments) {
-    if (!ids.has(comment.data.cardId)) continue;
+/** The card leaves the device with its comments and drafts; the conflicts they were held on join `held`. */
+export function purgeCard(tx: Tx, cardId: string, held: Set<string>): void {
+  for (const [id, comment] of tx.state().tables.comments) {
+    if (comment.data.cardId !== cardId) continue;
     if (comment.sync?.held) held.add(comment.sync.held);
     tx.purge('comments', id);
   }
-  for (const [id, card] of cards) {
-    if (card.sync?.held) held.add(card.sync.held);
-    for (const key of draftKeys(id)) tx.purge('drafts', key);
-    tx.purge('cards', id);
-  }
+  const card = tx.raw('cards', cardId);
+  if (card?.sync?.held) held.add(card.sync.held);
+  for (const key of draftKeys(cardId)) tx.purge('drafts', key);
+  tx.purge('cards', cardId);
+}
+
+/** The column leaves the device with its cards (Deck deletes them with it), their comments and drafts. */
+export function purgeColumn(tx: Tx, columnId: string, held: Set<string>): void {
+  for (const [id, card] of [...tx.state().tables.cards]) if (card.data.columnId === columnId) purgeCard(tx, id, held);
   const column = tx.raw('columns', columnId);
   if (column?.sync?.held) held.add(column.sync.held);
   tx.purge('columns', columnId);

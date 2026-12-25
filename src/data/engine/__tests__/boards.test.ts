@@ -51,7 +51,7 @@ async function synced() {
   const card = rowsOf(tables().cards, (c: Card) => c.boardId === id)[0].data.id;
   const comment = (message: string) => rowsOf(tables().comments, (c: Comment) => c.cardId === card && c.message === message)[0].data.id;
   const [first, second] = [comment('First'), comment('Second')];
-  return { h, id, remote, todo, column, label, card, first, second, tables };
+  return { h, id, remote, todo, remoteCard, column, label, card, first, second, tables };
 }
 
 describe('listing', () => {
@@ -230,7 +230,7 @@ describe('lost rights (#48)', () => {
   });
 
   it('lost manage rights roll back column changes but send card edits', async () => {
-    const { h, id, remote, column, label, card, tables } = await synced();
+    const { h, id, remote, remoteCard, column, label, card, tables } = await synced();
     let freshColumn = '';
     let added = '';
     h.edit((tx) => {
@@ -250,10 +250,11 @@ describe('lost rights (#48)', () => {
     expect(tables().columns.get(column)?.data.title).toBe('To do');
     expect(tables().columns.has(freshColumn)).toBe(false);
     expect(tables().labels.get(label)?.data.title).toBe('Red');
-    // The card edit and the comment need edit rights only: they stay (Task 4 adds that the edit is sent).
+    // The card edit and the comment need edit rights only: they stay, and the edit is sent.
     const kept = tables().cards.get(card)!;
     expect(kept.data.title).toBe('Edited');
-    expect((kept.sync as CardSync).base?.title).toBe('Draft');
+    expect(h.deck.card(remoteCard)?.title).toBe('Edited');
+    expect((kept.sync as CardSync).base?.title).toBe('Edited');
     expect(tables().comments.get(added)?.data.message).toBe('New');
     expect(conflicts(h)).toEqual([]);
   });
@@ -309,6 +310,27 @@ describe('gone and removed', () => {
     expect(boardRow(h, id)).toBeUndefined();
     expect(h.removedBoards).toEqual([id]);
     expect(conflicts(h)).toEqual([]);
+  });
+
+  it('the cloud adds a card, a pass reads the board, then archiving the board here asks first (#47)', async () => {
+    const { h, id, remote, todo, tables } = await synced();
+    const seen = (await h.deckCloud.createCard(remote, todo, { title: 'Seen here', order: 1 })).id;
+    expect(await h.pass()).toEqual([]);
+    // The read made a row of the card, so the device knows it from now on.
+    expect(rowsOf(tables().cards, (c: Card) => c.boardId === id && c.title === 'Seen here')).toHaveLength(1);
+    const token = boardRow(h, id)?.sync?.remote?.token;
+    expect(boardRow(h, id)?.sync?.remote?.contentToken).toBe(token);
+
+    const added = (await h.deckCloud.createCard(remote, todo, { title: 'Added elsewhere', order: 2 })).id;
+    h.edit((tx) => updateBoard(tx, id, { archived: true }));
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    // Only the card the device never had is asked about.
+    const conflict = conflictOf(h, id, 'containerDeleteChanged');
+    expect(conflict?.detail).toEqual({ affected: ['Added elsewhere'], keys: [String(added)] });
+    expect(conflict?.detail?.keys).not.toContain(String(seen));
+    expect(h.deck.board(remote)?.archived).toBe(false);
   });
 
   it('deleting here while the cloud added a card asks first; Keep Board brings it back', async () => {

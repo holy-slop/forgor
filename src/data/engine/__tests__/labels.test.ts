@@ -150,7 +150,7 @@ describe('tags', () => {
   });
 
   it('a tag renamed here and deleted in the cloud: Recreate Tag makes it again, on its cards too', async () => {
-    const { h, remote, red, tables, labelId, card, conflictOf, serverLabels } = await synced();
+    const { h, remote, red, remoteCard, tables, labelId, card, conflictOf, serverLabels } = await synced();
     const redRow = labelId('Red');
     h.edit((tx) => updateLabel(tx, redRow, { title: 'Crimson' }));
     await h.deckCloud.deleteLabel(remote, red);
@@ -165,10 +165,11 @@ describe('tags', () => {
     expect(await h.pass()).toEqual([]);
     const crimson = serverLabels().find((l) => l.title === 'Crimson')!;
     expect(tables().labels.get(redRow)?.sync).toEqual({ backend: BACKEND, remote: { id: crimson.id }, base: { title: 'Crimson', color: crimson.color } });
-    // The card still carries it here; the cloud lost the assignment, so it is sent again (Task 4).
+    // The card still carries it here; the cloud lost the assignment, so it is sent again.
     const cardRow = tables().cards.get(card)!;
     expect(cardRow.data.labelIds).toEqual([redRow]);
-    expect((cardRow.sync as CardSync).base?.labelIds).toEqual([]);
+    expect((cardRow.sync as CardSync).base?.labelIds).toEqual([redRow]);
+    expect(h.deck.card(remoteCard)?.labelIds).toEqual([crimson.id]);
     expect(conflicts(h)).toEqual([]);
   });
 

@@ -7,6 +7,7 @@ import { ownerKey, type Conflict, type ConflictCenter, type Resolution } from '.
 import type { SyncTarget } from '../sync/scheduler';
 import { resolveContent } from './boardHolds';
 import { BOARDS, resolveBoard, syncBoards } from './boards';
+import { resolveCard } from './cards';
 import { syncCards } from './contents';
 import { resolveTask, reviewHolds } from './holds';
 import { COLLECTIONS, resolveList, syncLists } from './lists';
@@ -44,8 +45,8 @@ const HELD_TABLES: TableName[] = ['lists', 'tasks', 'boards', 'columns', 'cards'
  * lists' tasks read and reconciled, then the moves between them (`moves.ts`), then their creates,
  * updates and deletes; `tasks.ts`) for a lists part; `boards` (the board listing, then the boards'
  * own creates, field changes, archives and deletes; `boards.ts`) and `cards` (the listed boards'
- * contents: each board read when its token moved or it has rows to send, its columns and tags
- * reconciled and pushed; `contents.ts`) for a boards part. The store is the source of truth:
+ * contents: each board read when its token moved or it has rows to send, its columns, tags and
+ * cards reconciled and pushed; `contents.ts`, `cards.ts`) for a boards part. The store is the source of truth:
  * every write here is a sync-source transaction, and a request goes out only once what describes
  * it is stored.
  *
@@ -225,7 +226,8 @@ export class SyncEngine implements SyncTarget {
       this.ctx.center.register(ownerKey({ kind: 'list', id }), (conflict, resolution) => resolveTask(this.ctx, conflict, resolution)));
     if (!this.options.adapter.boards) return;
     this.syncOwners(this.boardResolvers, tables.boards, (id) =>
-      this.ctx.center.register(ownerKey({ kind: 'board', id }), (conflict, resolution) => resolveContent(this.ctx, conflict, resolution)));
+      this.ctx.center.register(ownerKey({ kind: 'board', id }), (conflict, resolution) =>
+        (conflict.object.type === 'card' ? resolveCard : resolveContent)(this.ctx, conflict, resolution)));
   }
 
   private syncOwners(resolvers: Map<string, () => void>, rows: ReadonlyMap<string, Row<unknown>>, register: (id: string) => () => void): void {

@@ -4,7 +4,7 @@ import { nextOrder } from '../deck/order';
 import type { Row, SyncMeta, Tables, Tx } from '../store/types';
 import { contentsOf, dropHeld } from './boards';
 import {
-  applyNamed, contentId, dropGoneColumn, holdDeleteChanged, planNamed, purgeColumn, releaseRestored, renamed, type BoardRun, type ContentHold,
+  applyNamed, contentId, dropGoneColumn, heldCard, holdDeleteChanged, planNamed, purgeColumn, releaseRestored, renamed, type BoardRun, type ContentHold,
 } from './boardHolds';
 import { adoptable, failed, sendable } from './contentRows';
 import { without, type CardSync, type ColumnSync, type EngineContext } from './types';
@@ -275,7 +275,8 @@ async function sendUpdate(
 }
 
 /**
- * The board's column deletes, after its cards' changes (a card moving out goes first). #44: cards
+ * The board's column deletes, after its cards' changes (a card moving out goes first; a held card in
+ * it holds the delete, decision 12). #44: cards
  * the cloud has in the column that no card row had there (added or moved in) hold the delete on
  * `containerDeleteChanged`; Delete Anyway (`force`) skips the check. A delete that lands takes the
  * column's card rows along (Deck deletes them with it). False: a failure stops the board's push.
@@ -294,6 +295,7 @@ export async function pushColumnDeletes(ctx: EngineContext, backend: BoardsBacke
       continue;
     }
     if (movingOut(tables, id)) continue;
+    if (heldCard(tables, run.boardId, (card) => card.data.columnId === id || (card.sync as CardSync | undefined)?.base?.columnId === id)) continue;
     if (!sync.force) {
       const added = cloudAdded(tables, run, id, sync.remote.id);
       if (added.length) {

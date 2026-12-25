@@ -29,7 +29,7 @@ export function cardFields(card: DeckCard): CardFields {
 }
 
 /** Same due: both none, or the same instant (a date-only due is that day's local 23:59 instant). */
-function sameDue(a: string | null, b: string | null): boolean {
+export function sameDue(a: string | null, b: string | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   const ctx = { now: new Date() };

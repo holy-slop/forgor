@@ -4,6 +4,7 @@ import { errorCategory } from '../errorText';
 import type { Row } from '../store/types';
 import { holdContent, reviewContent, type BoardRun, type ContentHold } from './boardHolds';
 import { cardDirty, columnDirty, contentsOf, dropHeld, labelDirty, reviewReadOnly } from './boards';
+import { pushCards, reconcileCards, reviewCards } from './cards';
 import { pushColumnDeletes, pushColumns, reconcileColumns } from './columns';
 import { pushLabelDeletes, pushLabels, reconcileLabels } from './labels';
 import { endsPass, StorageFailure, type BoardSync, type EngineContext, type Pass } from './types';
@@ -11,10 +12,11 @@ import { endsPass, StorageFailure, type BoardSync, type EngineContext, type Pass
 /**
  * The cards step of a pass, after the boards step: every listed board of this backend (confirmed,
  * not being archived or deleted, not gone) whose listing token differs from the one its contents
- * were read at, or that has rows to send, is read; its columns and tags are reconciled with the
- * read (`columns.ts`, `labels.ts`), the conflicts found recorded (`boardHolds.ts`), then its column
- * and tag changes pushed: creates, renames and order first, deletes last. A failed read changes
- * nothing (read again next pass); offline and sign-in failures end the pass.
+ * were read at, or that has rows to send, is read; its columns, tags and cards are reconciled with
+ * the read (`columns.ts`, `labels.ts`, `cards.ts`), the conflicts found recorded (`boardHolds.ts`),
+ * then its changes pushed: column and tag creates, renames and order, then the cards, then column
+ * and tag deletes. A failed read changes nothing (read again next pass); offline and sign-in
+ * failures end the pass.
  */
 export async function syncCards(ctx: EngineContext, backend: BoardsBackend, pass: Pass): Promise<void> {
   if (!pass.boards) return; // no listing this pass: nothing is known about the boards
@@ -32,7 +34,11 @@ export async function syncCards(ctx: EngineContext, backend: BoardsBackend, pass
       }
     }
   } finally {
-    for (const [boardId] of pass.boards) if (contentSynced(ctx, boardId, pass)) await reviewContent(ctx, boardId);
+    for (const [boardId] of pass.boards) {
+      if (!contentSynced(ctx, boardId, pass)) continue;
+      await reviewContent(ctx, boardId);
+      await reviewCards(ctx, boardId);
+    }
     await reviewReadOnly(ctx, pass);
   }
 }
@@ -61,10 +67,11 @@ function dueRead(ctx: EngineContext, boardId: string, listed: RemoteBoard): bool
 }
 
 /**
- * Reads the board's contents and reconciles its columns and tags with them in one transaction
- * (the token it was listed at becomes its `contentToken` there), then records the holds that
- * found, each against the row as it is once its conflict is stored. Undefined: nothing to push
- * (the read failed, or the board is gone: the next listing settles it, #47).
+ * Reads the board's contents and reconciles its columns, tags and cards with them in one
+ * transaction (the token it was listed at becomes its `contentToken` there, unless a card was left
+ * for a column delete's check: then the board is read again next pass), then records the holds
+ * that found, each against the row as it is once its conflict is stored. Undefined: nothing to
+ * push (the read failed, or the board is gone: the next listing settles it, #47).
  */
 async function readBoard(ctx: EngineContext, backend: BoardsBackend, boardId: string, listed: RemoteBoard): Promise<BoardRun | undefined> {
   let contents: BoardContents | 'gone';
@@ -83,8 +90,9 @@ async function readBoard(ctx: EngineContext, backend: BoardsBackend, boardId: st
   const held = new Set<string>();
   ctx.write((tx) => {
     holds.push(...reconcileColumns(ctx, tx, run, held), ...reconcileLabels(ctx, tx, run, held));
+    const { deferred } = reconcileCards(ctx, tx, run, held);
     const sync = tx.raw('boards', boardId)?.sync as BoardSync | undefined;
-    if (sync?.remote && listed.token !== undefined && sync.remote.contentToken !== listed.token) {
+    if (!deferred && sync?.remote && listed.token !== undefined && sync.remote.contentToken !== listed.token) {
       tx.setSync('boards', boardId, { ...sync, remote: { ...sync.remote, contentToken: listed.token } } as BoardSync);
     }
   });
@@ -94,14 +102,16 @@ async function readBoard(ctx: EngineContext, backend: BoardsBackend, boardId: st
 }
 
 /**
- * The board's column and tag changes, when its rights allow them (#48 discarded the others):
- * creates, renames and order, then the deletes (cards moving out of a column go before, Task 4).
- * A failure stops the board's push until the next pass.
+ * The board's changes its rights allow (#48 discarded the others): column and tag creates, renames
+ * and order (manage rights), the cards (edit rights), then the column and tag deletes. A failure
+ * stops the board's push until the next pass.
  */
 async function pushContents(ctx: EngineContext, backend: BoardsBackend, run: BoardRun): Promise<void> {
   const board = ctx.store.getState().tables.boards.get(run.boardId);
-  if (!board?.data.canEdit || !board.data.canManage) return;
-  if (!(await pushColumns(ctx, backend, run)) || !(await pushLabels(ctx, backend, run))) return;
+  if (!board?.data.canEdit) return;
+  const manage = board.data.canManage;
+  if (manage && (!(await pushColumns(ctx, backend, run)) || !(await pushLabels(ctx, backend, run)))) return;
+  if (!(await pushCards(ctx, backend, run)) || !manage) return;
   if (!(await pushColumnDeletes(ctx, backend, run))) return;
   await pushLabelDeletes(ctx, backend, run);
 }

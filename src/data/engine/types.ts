@@ -69,10 +69,16 @@ export interface LabelSync extends SyncMeta {
 /** The card fields a card row syncs (tags as local label ids). */
 export type CardBase = Pick<Card, 'title' | 'description' | 'due' | 'done' | 'labelIds' | 'columnId' | 'order' | 'archived'>;
 
-/** A card row's sync metadata: its card id and stack, and the card as last synced. */
+/**
+ * A card row's sync metadata: its card id and the stack it was last seen in, and the card as last
+ * synced (tags as local ids). No `remote`: a create not confirmed yet (`sent` once its POST may
+ * have gone out, decision 8). `force`: Delete Anyway was chosen (#40), so the delete goes out
+ * unchecked. Unarchive and Apply (#39) is a base that says archived under a row that doesn't.
+ */
 export interface CardSync extends SyncMeta {
   remote?: { id: number; column: number; lastModified?: number };
   base?: CardBase;
+  force?: true;
 }
 
 /** A comment row's sync metadata: its comment id, and the text as last synced. */
