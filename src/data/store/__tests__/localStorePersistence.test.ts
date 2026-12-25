@@ -1,0 +1,177 @@
+import type { Card, Task } from '../../../model';
+import { MemorySyncStore, type ScanOptions, type SyncStore } from '../../sync/store';
+import type { Timers } from '../../sync/writeBehind';
+import { LocalStore } from '../localStore';
+
+const list = { id: 'L', name: 'L', color: '#fff', order: 0, readOnly: false };
+const task = (uid: string): Task => ({ uid, summary: uid }) as unknown as Task;
+const card = (id: string, order = 1): Card => ({
+  id, boardId: 'B', columnId: 'C', title: id, description: '', order, due: null, done: null,
+  archived: false, labelIds: [], createdAt: '2026-01-01T00:00:00Z',
+});
+const make = (records: SyncStore, extra = {}) => {
+  let n = 0;
+  return new LocalStore(records, { newId: () => `id${++n}`, ...extra });
+};
+const CORRUPT = "Some saved items couldn't be read.";
+
+describe('LocalStore persistence', () => {
+  it('restores every change once persisted() resolves', async () => {
+    const records = new MemorySyncStore();
+    const a = make(records);
+    a.transact((tx) => {
+      tx.put('lists', 'L', list);
+      tx.put('tasks', 'r1', { id: 'r1', listId: 'L', task: task('u1') });
+      tx.put('cards', 'a', card('a'));
+      tx.put('drafts', 'd', { key: 'comment:a', text: 'hi', rev: 1 });
+    });
+    await a.persisted();
+    const b = make(records);
+    await b.hydrate();
+    expect(b.getState().tables).toEqual(a.getState().tables);
+    expect(b.getState().index).toEqual(a.getState().index);
+  });
+
+  it('writes one batch per transaction burst', async () => {
+    const records = new MemorySyncStore();
+    const spy = jest.spyOn(records, 'batch');
+    const store = make(records);
+    store.transact((tx) => tx.put('lists', 'L', list));
+    store.transact((tx) => tx.put('cards', 'a', card('a')));
+    store.transact((tx) => tx.put('cards', 'b', card('b', 2)));
+    await store.persisted();
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('deletes the record of a removed local row', async () => {
+    const records = new MemorySyncStore();
+    const store = make(records);
+    store.transact((tx) => tx.put('cards', 'a', card('a')));
+    await store.persisted();
+    store.transact((tx) => tx.remove('cards', 'a'));
+    await store.persisted();
+    expect(await records.get('cards/a')).toBeUndefined();
+  });
+
+  it('keeps the record of a tombstoned synced row with sync.deleted', async () => {
+    const records = new MemorySyncStore();
+    const store = make(records);
+    store.transact((tx) => tx.put('cards', 'a', card('a')));
+    store.setSync('cards', 'a', { backend: 'deck' });
+    store.transact((tx) => tx.remove('cards', 'a'));
+    await store.persisted();
+    expect(await records.get('cards/a')).toMatchObject({ sync: { backend: 'deck', deleted: { reason: 'user' } } });
+    const b = make(records);
+    await b.hydrate();
+    expect(b.transact((tx) => tx.get('cards', 'a'))).toBeUndefined();
+    expect(b.getState().tables.cards.has('a')).toBe(true);
+  });
+
+  it('skips and keeps a corrupt record', async () => {
+    const inner = new MemorySyncStore();
+    await inner.batch([{ key: 'cards/ok', value: { data: card('ok') } }]);
+    const batch = jest.fn((puts: { key: string; value: unknown }[], deletes?: string[]) => inner.batch(puts, deletes));
+    const records: SyncStore = {
+      get: (k) => inner.get(k),
+      scan: <T,>(prefix: string, options?: ScanOptions) => {
+        if (prefix === 'cards/') options?.onCorrupt?.('cards/x');
+        return inner.scan<T>(prefix, options);
+      },
+      batch,
+      clear: () => inner.clear(),
+    };
+    const store = make(records);
+    await store.hydrate();
+    expect(store.getState().storage).toBe(CORRUPT);
+    expect(store.getState().tables.cards.has('x')).toBe(false);
+    expect(store.getState().tables.cards.has('ok')).toBe(true);
+    store.transact((tx) => {
+      tx.remove('cards', 'x');
+      tx.put('cards', 'x', card('x'));
+      tx.remove('cards', 'x');
+      tx.put('cards', 'y', card('y'));
+    });
+    await store.persisted();
+    const all = batch.mock.calls.flatMap(([puts, deletes]) => [...puts.map((p) => p.key), ...(deletes ?? [])]);
+    expect(all).toEqual(['cards/y']);
+  });
+
+  it('hydrates with one notification', async () => {
+    const records = new MemorySyncStore();
+    const a = make(records);
+    a.transact((tx) => { tx.put('cards', 'a', card('a')); tx.put('cards', 'b', card('b', 2)); });
+    await a.persisted();
+    const b = make(records);
+    const listener = jest.fn();
+    b.subscribe(listener);
+    await b.hydrate();
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a failed save and clears it after a retry succeeds', async () => {
+    const inner = new MemorySyncStore();
+    let fail = true;
+    const records: SyncStore = {
+      get: (k) => inner.get(k),
+      scan: (p, o) => inner.scan(p, o),
+      batch: (puts, deletes) => (fail ? ((fail = false), Promise.reject(new Error('disk'))) : inner.batch(puts, deletes)),
+      clear: () => inner.clear(),
+    };
+    const queue: (() => void)[] = [];
+    const timers: Timers = { set: (fn) => (queue.push(fn), () => undefined) };
+    const store = make(records, { timers });
+    store.transact((tx) => tx.put('cards', 'a', card('a')));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.getState().storage).toBe("Couldn't save changes on this iPhone. Retrying…");
+    queue.shift()!();
+    await store.persisted();
+    expect(store.getState().storage).toBeUndefined();
+    expect(await inner.get('cards/a')).toBeDefined();
+  });
+});
+
+describe('LocalStore review follow-ups', () => {
+  it('put on a tombstoned row restores it keeping sync and origin', () => {
+    const store = make(new MemorySyncStore());
+    store.transact((tx) => tx.put('cards', 'a', card('a')));
+    store.setSync('cards', 'a', { backend: 'deck', remote: 1 });
+    store.transact((tx) => tx.remove('cards', 'a'));
+    expect(store.getState().index.cardsByColumn.get('C')).toBeUndefined();
+    store.transact((tx) => tx.put('cards', 'a', card('a', 5)));
+    const row = store.getState().tables.cards.get('a')!;
+    expect(row.sync).toEqual({ backend: 'deck', remote: 1 });
+    expect(store.transact((tx) => tx.get('cards', 'a'))).toBeDefined();
+    expect(store.getState().index.cardsByColumn.get('C')).toHaveLength(1);
+  });
+
+  it('a Tx is unusable after the transaction ends', () => {
+    const store = make(new MemorySyncStore());
+    let saved!: Parameters<Parameters<typeof store.transact>[0]>[0];
+    store.transact((tx) => { saved = tx; tx.put('cards', 'a', card('a')); });
+    expect(() => saved.get('cards', 'a')).toThrow('Transaction is closed');
+    expect(() => saved.put('cards', 'b', card('b'))).toThrow('Transaction is closed');
+    expect(() => saved.state()).toThrow('Transaction is closed');
+    let thrown!: typeof saved;
+    expect(() => store.transact((tx) => { thrown = tx; throw new Error('x'); })).toThrow('x');
+    expect(() => thrown.newId()).toThrow('Transaction is closed');
+  });
+
+  it('rejects an async callback and leaves the state unchanged', () => {
+    const store = make(new MemorySyncStore());
+    const before = store.getState();
+    expect(() => store.transact(async (tx) => tx.put('cards', 'a', card('a')))).toThrow(
+      new TypeError('transact callback must be synchronous'),
+    );
+    expect(store.getState()).toBe(before);
+  });
+
+  it('a throwing subscriber does not stop the others', () => {
+    const store = make(new MemorySyncStore());
+    const second = jest.fn();
+    store.subscribe(() => { throw new Error('boom'); });
+    store.subscribe(second);
+    expect(() => store.transact((tx) => tx.put('cards', 'a', card('a')))).toThrow('boom');
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(store.getState().tables.cards.has('a')).toBe(true);
+  });
+});

@@ -1,8 +1,12 @@
 import { defaultNewUid } from '../../model/tree';
 import type { SyncStore } from '../sync/store';
-import type { Timers } from '../sync/writeBehind';
+import { WriteBehind, type Timers, type WriteBatch } from '../sync/writeBehind';
 import { emptyIndexes, emptyTables, live, updateIndexes } from './indexes';
 import type { DataOf, Row, StoreState, SyncMeta, TableName, Tables, Tx } from './types';
+
+const TABLES: TableName[] = ['lists', 'tasks', 'boards', 'columns', 'cards', 'labels', 'comments', 'drafts'];
+const CORRUPT_TEXT = "Some saved items couldn't be read.";
+const FAILED_TEXT = "Couldn't save changes on this iPhone. Retrying…";
 
 export interface LocalStoreOptions {
   timers?: Timers;
@@ -14,12 +18,22 @@ class Transaction implements Tx {
   private copied = new Set<string>();
   readonly changed = new Map<TableName, Set<string>>();
   private cached?: StoreState;
+  private closed = false;
 
   constructor(private readonly base: StoreState, private readonly makeId: () => string) {
     this.tables = { ...base.tables };
   }
 
+  close(): void {
+    this.closed = true;
+  }
+
+  private open(): void {
+    if (this.closed) throw new Error('Transaction is closed');
+  }
+
   private mark(table: TableName, id: string): Map<string, Row<unknown>> {
+    this.open();
     this.cached = undefined;
     if (!this.copied.has(table)) {
       this.tables[table] = new Map(this.tables[table]);
@@ -32,6 +46,7 @@ class Transaction implements Tx {
   }
 
   get<K extends TableName>(table: K, id: string): Row<DataOf<K>> | undefined {
+    this.open();
     return live(this.tables[table].get(id)) as Row<DataOf<K>> | undefined;
   }
 
@@ -39,12 +54,16 @@ class Transaction implements Tx {
     const rows = this.mark(table, id);
     const prev = rows.get(id);
     const row: Row<unknown> = { data };
-    if (prev?.sync) row.sync = prev.sync;
+    if (prev?.sync) {
+      const { deleted: _deleted, ...sync } = prev.sync;
+      row.sync = sync;
+    }
     if (prev?.origin !== undefined) row.origin = prev.origin;
     rows.set(id, row);
   }
 
   remove(table: TableName, id: string, reason: 'user' | 'clear' = 'user'): void {
+    this.open();
     const prev = this.tables[table].get(id);
     if (!prev || prev.sync?.deleted) return;
     const rows = this.mark(table, id);
@@ -53,6 +72,7 @@ class Transaction implements Tx {
   }
 
   setSync(table: TableName, id: string, sync: SyncMeta | undefined): void {
+    this.open();
     const prev = this.tables[table].get(id);
     if (!prev) return;
     const rows = this.mark(table, id);
@@ -63,6 +83,7 @@ class Transaction implements Tx {
   }
 
   state(): StoreState {
+    this.open();
     if (this.changed.size === 0) return this.base;
     this.cached ??= this.build();
     return this.cached;
@@ -79,6 +100,7 @@ class Transaction implements Tx {
   }
 
   newId(): string {
+    this.open();
     return this.makeId();
   }
 }
@@ -87,11 +109,19 @@ export class LocalStore {
   private state: StoreState = { tables: emptyTables(), index: emptyIndexes() };
   private listeners = new Set<() => void>();
   private readonly makeId: () => string;
+  private readonly writes: WriteBehind;
+  /** Keys of records that could not be read: never written or deleted. */
+  private readonly corrupt = new Set<string>();
   readonly timers?: Timers;
 
   constructor(readonly records: SyncStore, options: LocalStoreOptions = {}) {
     this.makeId = options.newId ?? defaultNewUid;
     this.timers = options.timers;
+    this.writes = new WriteBehind(records, {
+      build: (tokens) => this.buildBatch(tokens),
+      onFailure: (error) => this.setStorage(error === undefined ? this.baseStorage() : FAILED_TEXT),
+      timers: options.timers,
+    });
   }
 
   getState = (): StoreState => this.state;
@@ -115,27 +145,107 @@ export class LocalStore {
   }
 
   private run<T>(tx: Transaction, fn: () => T): T {
-    const result = fn();
-    if (tx.changed.size > 0) {
-      this.state = tx.state();
-      for (const listener of [...this.listeners]) listener();
+    try {
+      const result = fn();
+      if (typeof (result as { then?: unknown } | null | undefined)?.then === 'function') {
+        throw new TypeError('transact callback must be synchronous');
+      }
+      if (tx.changed.size > 0) {
+        this.state = tx.state();
+        for (const [table, ids] of tx.changed) for (const id of ids) this.writes.mark(`${table}/${id}`);
+      }
+      tx.close();
+      if (tx.changed.size > 0) this.notify();
+      return result;
+    } catch (error) {
+      tx.close();
+      throw error;
     }
-    return result;
+  }
+
+  /** Every listener runs; the first error is rethrown afterwards. */
+  private notify(): void {
+    const errors: unknown[] = [];
+    for (const listener of [...this.listeners]) {
+      try {
+        listener();
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    if (errors.length > 0) throw errors[0];
+  }
+
+  private baseStorage(): string | undefined {
+    return this.corrupt.size > 0 ? CORRUPT_TEXT : undefined;
+  }
+
+  private setStorage(storage: string | undefined): void {
+    if (this.state.storage === storage) return;
+    const { storage: _old, ...rest } = this.state;
+    this.state = storage === undefined ? rest : { ...rest, storage };
+    this.notify();
+  }
+
+  private buildBatch(tokens: readonly string[]): WriteBatch {
+    const puts: { key: string; value: unknown }[] = [];
+    const deletes: string[] = [];
+    for (const token of tokens) {
+      if (this.corrupt.has(token)) continue;
+      const slash = token.indexOf('/');
+      const table = token.slice(0, slash) as TableName;
+      const row = (this.state.tables[table] as ReadonlyMap<string, Row<unknown>>).get(token.slice(slash + 1));
+      if (!row) {
+        deletes.push(token);
+        continue;
+      }
+      const value: Row<unknown> = { data: row.data };
+      if (row.sync) value.sync = row.sync;
+      if (row.origin !== undefined) value.origin = row.origin;
+      puts.push({ key: token, value });
+    }
+    return { puts, deletes };
   }
 
   newId(): string {
     return this.makeId();
   }
 
+  /** Loads every saved row, replacing the state; builds the indexes once and notifies once. */
   async hydrate(): Promise<void> {
-    // Task 3
+    const tables = emptyTables() as { [K in TableName]: Map<string, Row<unknown>> };
+    const changed = new Map<TableName, Set<string>>();
+    this.corrupt.clear();
+    for (const table of TABLES) {
+      const prefix = `${table}/`;
+      const options = { onCorrupt: (key: string) => void this.corrupt.add(key) };
+      const records = await this.records.scan<string>(prefix, options);
+      const ids = new Set<string>();
+      for (const { key, value } of records) {
+        const id = key.slice(prefix.length);
+        tables[table].set(id, value as unknown as Row<unknown>);
+        ids.add(id);
+      }
+      changed.set(table, ids);
+    }
+    const loaded = tables as unknown as Tables;
+    const next: StoreState = {
+      tables: loaded,
+      index: updateIndexes(emptyIndexes(), loaded, changed, emptyTables()),
+    };
+    const storage = this.writes.failing ? FAILED_TEXT : this.baseStorage();
+    if (storage !== undefined) next.storage = storage;
+    this.state = next;
+    this.notify();
   }
 
-  async persisted(): Promise<void> {
-    // Task 3
+  /** Resolves when every change so far is stored. */
+  persisted(): Promise<void> {
+    return this.writes.persisted();
   }
 
   dispose(): void {
     this.listeners.clear();
+    this.writes.dispose();
   }
 }

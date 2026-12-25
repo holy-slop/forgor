@@ -37,12 +37,10 @@ function regroup<T extends { id: string }>(
 ): ReadonlyMap<string, readonly T[]> {
   const touched = new Map<string, readonly T[]>();
   const groups = new Set<string>();
-  const before = new Map<string, T>();
   const after = new Map<string, T>();
   for (const id of ids) {
     const b = live(beforeRows.get(id))?.data;
     const a = live(rows.get(id))?.data;
-    if (b) before.set(id, b);
     if (a) after.set(id, a);
     const bk = b && key(b);
     const ak = a && key(a);
