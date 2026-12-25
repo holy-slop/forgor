@@ -69,11 +69,11 @@ export function applyTaskMap(tx: Tx, listId: string, next: TaskMap, skipUid?: st
  * deletes only uids in `from` that `next` lacks, so a task that arrived after `from` is left alone.
  */
 export function applyTaskDiff(tx: Tx, listId: string, from: TaskMap, next: TaskMap, skipUid?: string): void {
+  const stored = tasksOf(tx, listId);
   const ids = tx.state().index.taskIdByUid.get(listId);
   for (const uid of Object.keys(next)) {
     if (uid === skipUid || from[uid] === next[uid]) continue;
-    const before = tasksOf(tx, listId)[uid];
-    writeTask(tx, listId, uid, next[uid], before, ids?.get(uid));
+    writeTask(tx, listId, uid, next[uid], stored[uid], ids?.get(uid));
   }
   for (const uid of Object.keys(from)) {
     if (uid === skipUid || uid in next) continue;

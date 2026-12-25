@@ -1,9 +1,10 @@
 import type { Task } from '../../../model';
 import { MemorySyncStore } from '../../sync/store';
 import { LocalStore } from '../localStore';
+import { __regroupScans } from '../indexes';
 import { updateTask as modelUpdateTask } from '../../../model/tree';
 import {
-  applyTaskMap, createList, deleteList, deleteTasks, moveTasks, reorderLists, retagAllTasks, updateList, updateTask,
+  applyTaskDiff, applyTaskMap, createList, deleteList, deleteTasks, moveTasks, reorderLists, retagAllTasks, updateList, updateTask,
 } from '../lists';
 
 function makeStore() {
@@ -174,5 +175,24 @@ describe('list and task mutations', () => {
     const tasks = store.getState().tables.tasks;
     expect(tasks.get('r1')?.data.task.tags).toEqual([]);
     expect(tasks.get('r2')?.data.task.tags).toEqual(['work']);
+  });
+});
+
+describe('applyTaskDiff', () => {
+  it('rebuilds the index once per row for a bulk change, not once per write', () => {
+    const store = makeStore();
+    const N = 300;
+    const from: Record<string, Task> = {};
+    store.transact((tx) => {
+      tx.put('lists', 'L', L('L'));
+      for (let i = 0; i < N; i++) {
+        from[`u${i}`] = t(`u${i}`);
+        tx.put('tasks', `r${i}`, row(`r${i}`, 'L', from[`u${i}`]));
+      }
+    });
+    const next = Object.fromEntries(Object.entries(from).map(([k, v]) => [k, { ...v, title: 'x' }]));
+    __regroupScans.count = 0;
+    store.transact((tx) => applyTaskDiff(tx, 'L', from, next));
+    expect(__regroupScans.count).toBeLessThanOrEqual(N);
   });
 });
