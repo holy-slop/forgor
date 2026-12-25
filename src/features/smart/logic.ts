@@ -18,8 +18,8 @@ export function dayLabel(day: string, today: string) {
   return formatDay(day, thisWeek ? 'weekday' : 'shortYear', 'en-US');
 }
 
-export function defaultList(lists: readonly { url: string; readOnly: boolean }[]) {
-  return lists.find((l) => !l.readOnly)?.url;
+export function defaultList(lists: readonly { id: string; readOnly: boolean }[]) {
+  return lists.find((l) => !l.readOnly)?.id;
 }
 
 export type Filters = {
@@ -29,14 +29,14 @@ export type Filters = {
   time: 'any' | 'hasTime' | 'noTime';
   tags: readonly string[];
   mode: 'any' | 'all';
-  listUrls: readonly string[];
+  listIds: readonly string[];
   includeCompleted: boolean;
 };
 export function filterFrom(f: Filters): SmartListFilter {
   return {
     includeCompleted: f.includeCompleted,
     tags: f.tags.length ? { mode: f.mode, values: [...f.tags] } : undefined,
-    listUrls: f.listUrls.length ? [...f.listUrls] : undefined,
+    listIds: f.listIds.length ? [...f.listIds] : undefined,
     date:
       f.date === 'range'
         ? f.range

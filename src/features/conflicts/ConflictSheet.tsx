@@ -8,7 +8,7 @@ import { ConflictSection } from './ConflictSection';
 import { draftKey, EMPTY_DRAFT, resolutionOf, type ConflictDraft } from './draft';
 import type { FormatContext } from './format';
 
-type TaskTitle = (listUrl: string, uid: string) => string | undefined;
+type TaskTitle = (listId: string, uid: string) => string | undefined;
 
 /** How a conflict's values read: a parent of a task in a list by its title. */
 function formatFor(conflict: Conflict, taskTitle: TaskTitle | undefined): FormatContext {

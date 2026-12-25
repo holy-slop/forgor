@@ -32,7 +32,7 @@ test('date only stays local through end of day, timed uses instant, done never r
 test('remember the view and the column id per board, and fall back to the first column after a delete', async () => {
   const { meta, session, ids } = await launchPlan();
   await rememberSelection(meta, session, 'columns', ids['In progress']);
-  expect(await meta.getBoardPrefs(session.boardId)).toEqual({ view: 'columns', currentStackId: ids['In progress'] });
+  expect(await meta.getBoardPrefs(session.boardId)).toEqual({ view: 'columns', currentColumnId: ids['In progress'] });
   expect(await meta.getBoardPrefs('other')).toBeNull();
   expect(boardSelection(ids['In progress'], [ids['To do'], ids['In progress']])).toBe(ids['In progress']);
   // A deleted column (or an old numeric id) falls back to the first column.
@@ -53,7 +53,7 @@ test('a column and a card can be created together, then reopened after a move', 
   session.moveColumn(column, 0);
   await rememberSelection(meta, session, 'columns', column);
   expect(session.getSnapshot().columns[0].id).toBe(column);
-  expect(await meta.getBoardPrefs(session.boardId)).toEqual({ view: 'columns', currentStackId: column });
+  expect(await meta.getBoardPrefs(session.boardId)).toEqual({ view: 'columns', currentColumnId: column });
   expect(session.cardsOf(column)[0].title).toBe('second');
 });
 
@@ -71,9 +71,9 @@ test.each([
 test('a selection being stored is what a reopened board reads', async () => {
   const { meta, session, ids } = await launchPlan();
   const saved = rememberSelection(meta, session, 'columns', ids.Done);
-  expect(await loadSelection(meta, session)).toEqual({ view: 'columns', currentStackId: ids.Done });
+  expect(await loadSelection(meta, session)).toEqual({ view: 'columns', currentColumnId: ids.Done });
   await saved;
-  expect(await meta.getBoardPrefs(session.boardId)).toEqual({ view: 'columns', currentStackId: ids.Done });
+  expect(await meta.getBoardPrefs(session.boardId)).toEqual({ view: 'columns', currentColumnId: ids.Done });
 });
 
 test('insert at the edited row gap', async () => {
@@ -110,7 +110,7 @@ test('a later selection wins over one still being stored', async () => {
   const saving = rememberSelection(meta, session, 'columns', session.createColumn('Review'));
   await rememberSelection(meta, session, 'list', ids['To do']);
   await saving;
-  expect(await loadSelection(meta, session)).toEqual({ view: 'list', currentStackId: ids['To do'] });
+  expect(await loadSelection(meta, session)).toEqual({ view: 'list', currentColumnId: ids['To do'] });
 });
 
 test.each(['move', 'delete'])('an inline entry lets go of its card when the card is gone (%s)', async action => {

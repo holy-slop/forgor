@@ -107,8 +107,8 @@ export async function loadSelection(meta: LocalMeta, session: BoardSession) {
 
 /** Remembers the board's view and selected column (its id) on the device. */
 export async function rememberSelection(meta: LocalMeta, session: BoardSession, view: BoardPrefs['view'],
-  currentStackId?: string) {
-  const prefs = { view, currentStackId };
+  currentColumnId?: string) {
+  const prefs = { view, currentColumnId };
   pending.set(session, prefs);
   try {
     await meta.setBoardPrefs(session.boardId, prefs);

@@ -1,7 +1,6 @@
-import { type TaskListInfo } from '../../data/caldav';
 import type { ListGroup, SmartListDefinition } from '../../data/local';
 import {
-  evaluateSmartList, foldText, homeCounts, tagIndex, tagKey, type DeckDue, type ListTask, type TagCount,
+  evaluateSmartList, foldText, homeCounts, tagIndex, tagKey, type DeckDue, type ListTask, type TagCount, type TaskList,
 } from '../../model';
 import { tagColor } from '../../ui/tagColor';
 
@@ -9,24 +8,24 @@ import { tagColor } from '../../ui/tagColor';
 export type Group = ListGroup & { position?: number };
 type Row = { key: string; count: number } & (
   | { kind: 'group'; group: Group }
-  | { kind: 'list'; list: TaskListInfo; accountIndex: number; parent?: string }
+  | { kind: 'list'; list: TaskList; accountIndex: number; parent?: string }
 );
 
-/** Groups hold list ids (`listUrls`); Deck cards count in Today and Scheduled. */
+/** Groups hold list ids (`listIds`); Deck cards count in Today and Scheduled. */
 export function buildHome({ lists, tasks, dueItems }: {
-  lists: readonly TaskListInfo[]; tasks: readonly ListTask[]; dueItems: readonly DeckDue[];
+  lists: readonly TaskList[]; tasks: readonly ListTask[]; dueItems: readonly DeckDue[];
 }, groups: Group[], definitions: SmartListDefinition[], now: Date) {
   const open = new Map<string, number>();
-  for (const { listUrl, task } of tasks) {
-    if (!task.completed && task.title.trim()) open.set(listUrl, (open.get(listUrl) ?? 0) + 1);
+  for (const { listId, task } of tasks) {
+    if (!task.completed && task.title.trim()) open.set(listId, (open.get(listId) ?? 0) + 1);
   }
   const children = new Map(groups.map(g => [g.id, [] as Row[]]));
-  const parents = new Map(groups.flatMap(g => g.listUrls.map(url => [url, g.id] as const)));
+  const parents = new Map(groups.flatMap(g => g.listIds.map(url => [url, g.id] as const)));
   const roots: Row[] = [];
   for (const [accountIndex, list] of lists.entries()) {
-    const parent = parents.get(list.url);
+    const parent = parents.get(list.id);
     const rows = parent === undefined ? roots : children.get(parent)!;
-    rows.push({ kind: 'list', key: 'list:' + list.url, list, accountIndex, parent, count: open.get(list.url) ?? 0 });
+    rows.push({ kind: 'list', key: 'list:' + list.id, list, accountIndex, parent, count: open.get(list.id) ?? 0 });
   }
   for (const group of groups) {
     const count = children.get(group.id)!.reduce((sum, r) => sum + r.count, 0);
@@ -44,7 +43,7 @@ export function replaceGroup(groups: Group[], group: Group, remove = false): Gro
   if (remove) return groups.filter(g => g.id !== group.id);
   const next = groups.some(g => g.id === group.id) ? groups : [...groups, group];
   return next.map(g => g.id === group.id ? group : {
-    ...g, listUrls: g.listUrls.filter(url => !group.listUrls.includes(url)),
+    ...g, listIds: g.listIds.filter(url => !group.listIds.includes(url)),
   });
 }
 
@@ -64,7 +63,7 @@ function reorderSiblings<R extends { key: string }>(rows: R[], source: number, d
   return { item, before, after };
 }
 
-// Reuse sibling calendar slots when possible, renumber ties or absent orders.
+// Reuse sibling calendar slots when possible, renumber ties.
 export function moveRows(rows: Row[], source: number, destination: number) {
   const moved = reorderSiblings(rows, source, destination, parentOf);
   if (!moved) return;
@@ -77,10 +76,10 @@ export function moveRows(rows: Row[], source: number, destination: number) {
   const next = calendars(after);
   if (old.every((list, i) => list === next[i])) return { groups, orders: [] };
   const slots = old.map(l => l.order);
-  const reuse = !slots.includes(undefined) && new Set(slots).size === slots.length;
+  const reuse = new Set(slots).size === slots.length;
   const orders = next.flatMap((list, i) => {
-    const order = reuse ? slots[i]! : i;
-    return list.order === order ? [] : [{ url: list.url, order }];
+    const order = reuse ? slots[i] : i;
+    return list.order === order ? [] : [{ id: list.id, order }];
   });
   return { groups, orders };
 }
@@ -88,17 +87,17 @@ export function moveRows(rows: Row[], source: number, destination: number) {
 // Keep each group before its next surviving root list. Newly released children
 // rejoin in account order, even when their former group has disappeared.
 export function placeGroups(rows: Row[], groups: Group[], deleted?: string): Group[] {
-  const hidden = new Set(groups.flatMap(g => g.listUrls));
-  const lists = rows.flatMap(r => r.kind === 'list' && r.list.url !== deleted && !hidden.has(r.list.url)
+  const hidden = new Set(groups.flatMap(g => g.listIds));
+  const lists = rows.flatMap(r => r.kind === 'list' && r.list.id !== deleted && !hidden.has(r.list.id)
     ? [r] : []);
   // Flattening groups loses the snapshot's tie order. Restore it before indexing roots.
   lists.sort((a, b) => a.accountIndex - b.accountIndex);
-  const indices = new Map(lists.map((r, i) => [r.list.url, i]));
+  const indices = new Map(lists.map((r, i) => [r.list.id, i]));
   const anchors = new Map<string, number>();
   let next = lists.length;
   for (const row of [...rows].reverse()) {
     if (row.kind === 'group') anchors.set(row.group.id, next);
-    else if (!row.parent) next = indices.get(row.list.url) ?? next;
+    else if (!row.parent) next = indices.get(row.list.id) ?? next;
   }
   return groups.map((group, i) => ({ ...group, position: (anchors.get(group.id) ?? lists.length) + i }));
 }

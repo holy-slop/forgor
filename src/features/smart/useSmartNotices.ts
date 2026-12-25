@@ -1,4 +1,4 @@
-import type { TaskListInfo } from '../../data/caldav';
+import type { TaskList } from '../../model';
 import { useNoticeQueue } from '../../ui/components/useNoticeQueue';
 import type { AccountSource } from '../sources';
 
@@ -20,16 +20,16 @@ export function useSmartNotices(
   local: readonly { id: number; message: string }[],
   clearLocal: (id: number) => void,
   account: AccountSource,
-  lists: readonly TaskListInfo[],
+  lists: readonly TaskList[],
   paused: boolean,
 ) {
   return useNoticeQueue([
     { key: 'local', notice: local[0], acknowledge: clearLocal },
-    ...lists.map(({ url }) => {
-      const source = account.listSource(url);
+    ...lists.map(({ id: listId }) => {
+      const source = account.listSource(listId);
       const { notice, noticeId } = source.getSnapshot();
       return {
-        key: 'list:' + url + ':' + instanceOf(source),
+        key: 'list:' + listId + ':' + instanceOf(source),
         notice: notice !== undefined && noticeId !== undefined ? { id: noticeId, message: notice } : undefined,
         // Only the source that raised the notice; a replacement's notices stay unseen.
         acknowledge: (id: number) => source.clearNotice(id),

@@ -6,7 +6,7 @@ import { PreconditionFailedError, type TodoObject, type TodoStore } from './cald
  * Backs the demo mode and the controller, account-store and script-guard tests, so they run the
  * real controllers and VTODO codec without a server.
  *
- * `listUrl` is the default list (what `seed` and `icsOf` use without a list argument); more lists
+ * `collectionUrl` is the default list (what `seed` and `icsOf` use without a list argument); more lists
  * come from the constructor or `addList`. Every write bumps the touched lists' `ctag`.
  */
 export class MemoryTodoStore implements TodoStore {
@@ -36,10 +36,10 @@ export class MemoryTodoStore implements TodoStore {
   private counter = 0;
 
   constructor(
-    readonly listUrl: string,
+    readonly collectionUrl: string,
     otherLists: readonly string[] = []
   ) {
-    for (const url of [listUrl, ...otherLists]) this.addList(url);
+    for (const url of [collectionUrl, ...otherLists]) this.addList(url);
   }
 
   addList(url: string) {
@@ -47,8 +47,8 @@ export class MemoryTodoStore implements TodoStore {
   }
 
   /** Changes whenever an object in the list is created, changed, moved or deleted. */
-  ctag(listUrl: string): string | undefined {
-    const n = this.lists.get(listUrl);
+  ctag(collectionUrl: string): string | undefined {
+    const n = this.lists.get(collectionUrl);
     return n === undefined ? undefined : `memory-ctag-${n}`;
   }
 
@@ -73,9 +73,9 @@ export class MemoryTodoStore implements TodoStore {
     return this.afterRequest?.(call);
   }
 
-  seed(name: string, ics: string, listUrl = this.listUrl): string {
-    this.addList(listUrl);
-    const url = `${listUrl}${name}.ics`;
+  seed(name: string, ics: string, collectionUrl = this.collectionUrl): string {
+    this.addList(collectionUrl);
+    const url = `${collectionUrl}${name}.ics`;
     this.objects.set(url, { etag: this.etag(), ics });
     this.touch(url);
     return url;
@@ -95,16 +95,16 @@ export class MemoryTodoStore implements TodoStore {
     this.touch(url);
   }
 
-  icsOf(uid: string, listUrl = this.listUrl): string | undefined {
-    return this.objects.get(`${listUrl}${uid}.ics`)?.ics;
+  icsOf(uid: string, collectionUrl = this.collectionUrl): string | undefined {
+    return this.objects.get(`${collectionUrl}${uid}.ics`)?.ics;
   }
 
-  async listTodos(listUrl: string): Promise<TodoObject[]> {
+  async listTodos(collectionUrl: string): Promise<TodoObject[]> {
     const hook = this.record('REPORT');
     if (hook) await hook;
-    if (!this.lists.has(listUrl)) throw new Error(`Unknown list ${listUrl}`);
+    if (!this.lists.has(collectionUrl)) throw new Error(`Unknown list ${collectionUrl}`);
     return [...this.objects]
-      .filter(([url]) => collectionOf(url) === listUrl)
+      .filter(([url]) => collectionOf(url) === collectionUrl)
       .map(([url, o]) => ({ url, etag: o.etag, ics: o.ics }));
   }
 
@@ -115,10 +115,10 @@ export class MemoryTodoStore implements TodoStore {
     return o ? { url, etag: o.etag, ics: o.ics } : null;
   }
 
-  async createTodo(listUrl: string, uid: string, ics: string) {
+  async createTodo(collectionUrl: string, uid: string, ics: string) {
     const hook = this.record(`PUT-new ${uid}`);
     if (hook) await hook;
-    const url = `${listUrl}${uid}.ics`;
+    const url = `${collectionUrl}${uid}.ics`;
     if (this.objects.has(url)) throw new PreconditionFailedError(url);
     const etag = this.etag();
     this.objects.set(url, { etag, ics });

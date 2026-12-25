@@ -93,12 +93,12 @@ function TaskListRoute({ id, services, deletion, leave }: {
   id: string; services: HomeServices; deletion: ListDeletion; leave: (id: string) => void;
 }) {
   const { account, meta } = services;
-  const [opened] = useState(() => account.lists().find(l => l.url === id));
+  const [opened] = useState(() => account.lists().find(l => l.id === id));
   const deleteList = useCallback(() => deletion.remove(id), [deletion, id]);
   const save = useCallback(async (draft: Draft) => { saveList(account, draft, id); }, [account, id]);
   return (
     <TaskListScreen source={account.listSource(id)} account={account} meta={meta} saveList={save}
-      title={opened?.displayName ?? ''} color={opened?.color} deleteList={deleteList} onDeleted={() => leave(id)} />
+      title={opened?.name ?? ''} color={opened?.color} deleteList={deleteList} onDeleted={() => leave(id)} />
   );
 }
 

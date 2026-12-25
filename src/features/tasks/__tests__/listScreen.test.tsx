@@ -82,7 +82,7 @@ test('deleting the list from its own settings closes the sheet, then leaves', as
   expect(deleteList).toHaveBeenCalledTimes(1);
   expect(fx.account.lists()).toEqual([]);
   expect(get('BottomSheet').isPresented).toBe(false);
-  expect(get('Editor').editor.item.displayName).toBe('Test');
+  expect(get('Editor').editor.item.name).toBe('Test');
   await act(async () => get('BottomSheet').onDismiss());
   expect(onDeleted).toHaveBeenCalledTimes(1);
   await act(async () => root.unmount());
@@ -109,7 +109,7 @@ test('List Settings saves through the given writer', async () => {
   const { get, root } = await renderList(fx, { saveList });
   await settle();
   await act(async () => get('Bar').open({ kind: 'info' }));
-  const draft = { name: 'Renamed', color: '#FF0000', icon: '', listUrls: [] };
+  const draft = { name: 'Renamed', color: '#FF0000', icon: '', listIds: [] };
   await act(async () => { get('Editor').save(draft); });
   expect(saveList).toHaveBeenCalledWith(draft);
   expect(get('BottomSheet').isPresented).toBe(false);

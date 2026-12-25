@@ -9,12 +9,12 @@ function controller(notice?: string, noticeId?: number) {
 }
 
 test('a replaced list source under the same id keeps its notice when the old id is acknowledged', async () => {
-  const url = 'list';
+  const id = 'list';
   const oldOne = controller('old', 1);
   const next = controller('new', 1);
   let current = oldOne;
   const account = { listSource: () => current } as unknown as AccountSource;
-  const lists = [{ url, displayName: 'List', readOnly: false }];
+  const lists = [{ id, name: 'List', color: '#007AFF', order: 0, readOnly: false }];
   let queue!: NoticeQueue;
   function Probe() {
     queue = useSmartNotices([], jest.fn(), account, lists, false);

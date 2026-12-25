@@ -89,7 +89,7 @@ export function createLocalMeta(account: Pick<NextcloudAccount, 'server' | 'logi
 
 /**
  * Everything the signed-in tree keeps on the device for one account, in one SQLite namespace:
- * `local` backs `AccountStore`'s persisted move records (too large for SecureStore) and `meta` is
+ * `local` backs the account's larger records (too large for SecureStore) and `meta` is
  * the `LocalMeta` over the same store (their key names never overlap). `null` (demo mode) gives
  * memory stores, so leaving the demo forgets them.
  */

@@ -12,7 +12,7 @@ const items = [
   '2026-12-31',
   '2027-01-01',
 ].map((due, i) => ({
-  listUrl: 'a',
+  listId: 'a',
   task: { uid: String(i), title: 'x', due, tags: ['A', 'b'], sortOrder: i, completed: false } as Task,
 }));
 test('part of day boundaries and calendar headers across year end', () => {
@@ -28,9 +28,9 @@ test('part of day boundaries and calendar headers across year end', () => {
 });
 test('first writable list or none', () => {
   const lists = [
-    { url: 'a', readOnly: true },
-    { url: 'b', readOnly: false },
-    { url: 'c', readOnly: false },
+    { id: 'a', readOnly: true },
+    { id: 'b', readOnly: false },
+    { id: 'c', readOnly: false },
   ];
   expect(defaultList(lists)).toBe('b');
   expect(defaultList(lists.slice(0, 1))).toBeUndefined();
@@ -42,7 +42,7 @@ test('rolling date intersects time and tag filters, including after midnight', (
     time: 'noTime',
     tags: ['a', 'B'],
     mode: 'all',
-    listUrls: ['a'],
+    listIds: ['a'],
     includeCompleted: false,
   } as const;
   const filter = filterFrom(draft);
@@ -50,7 +50,7 @@ test('rolling date intersects time and tag filters, including after midnight', (
     date: { kind: 'next', days: 2 },
     time: 'noTime',
     tags: { values: ['a', 'B'], mode: 'all' },
-    listUrls: ['a'],
+    listIds: ['a'],
     includeCompleted: false,
   });
   expect(evaluateSmartList(filter, items, ctx).groups[0].items.map((t) => t.task.uid)).toEqual(['1', '5']);
@@ -66,7 +66,7 @@ test('rolling date intersects time and tag filters, including after midnight', (
   expect(evaluateSmartList(filterFrom({ ...draft, date: 'any' }), items, ctx).count).toBe(4);
 });
 test('All can include completed', () => {
-  const done = [{ listUrl: 'a', task: { ...items[0].task, completed: true } }];
+  const done = [{ listId: 'a', task: { ...items[0].task, completed: true } }];
   expect(allList(done).count).toBe(0);
   expect(allList(done, true).count).toBe(1);
 });
@@ -74,8 +74,8 @@ test('All can include completed', () => {
 test('search combines open and completed by list without conflating UIDs', () => {
   const tasks = [
     items[0],
-    { ...items[1], listUrl: 'b' },
-    { ...items[0], listUrl: 'b', task: { ...items[0].task, completed: true } },
+    { ...items[1], listId: 'b' },
+    { ...items[0], listId: 'b', task: { ...items[0].task, completed: true } },
   ];
   const groups = sectionsFor('search:x', { tasks, dueItems: [] }, ctx.now, false);
   expect(groups.map((g) => g.items.length)).toEqual([1, 2]);
@@ -125,7 +125,7 @@ test('editing a saved fixed range preserves it until a new date filter is chosen
     range,
     days: '7',
     tags: [],
-    listUrls: [],
+    listIds: [],
     mode: 'any',
     includeCompleted: false,
     time: 'any',
@@ -155,17 +155,17 @@ test('Scheduled inserts a synthetic Today before future sections through handoff
 test('All retains completed context only in the list with the open child', () => {
   const parent = { ...items[0].task, completed: true };
   const tasks = [
-    { listUrl: 'a', task: parent },
-    { listUrl: 'b', task: parent },
-    { listUrl: 'b', task: { ...items[1].task, parentUid: parent.uid } },
+    { listId: 'a', task: parent },
+    { listId: 'b', task: parent },
+    { listId: 'b', task: { ...items[1].task, parentUid: parent.uid } },
   ];
   const groups = sectionsFor('smart:All', { tasks, dueItems: [] }, ctx.now, false);
-  expect(groups).toMatchObject([{ listUrl: 'b', items: [{ depth: 0 }, { depth: 1 }] }]);
+  expect(groups).toMatchObject([{ listId: 'b', items: [{ depth: 0 }, { depth: 1 }] }]);
 });
 
 test('All keeps the last lingering child under its completed parent until both disappear', () => {
   const tasks = items.slice(0, 3).map(({ task }, i) => ({
-    listUrl: 'a', task: { ...task, completed: i === 0, parentUid: i === 1 ? '0' : undefined },
+    listId: 'a', task: { ...task, completed: i === 0, parentUid: i === 1 ? '0' : undefined },
   }));
   const rows = (keys?: Set<string>) =>
     sectionsFor('smart:All', { tasks, dueItems: [] }, ctx.now, false, undefined, [], keys)[0].items;

@@ -86,12 +86,12 @@ test.each(['smart:Today', 'smart:Scheduled', 'smart:All', 'smart:Completed', 'se
   '%s shows nothing from a deleted list', async (route) => {
     const { screen } = await setup();
     const groceries = ids.Groceries;
-    const keys = (s: ReturnType<typeof sectionsFor>) => s.flatMap((g) => g.items).filter((i) => i.kind === 'task').map((i) => i.listUrl);
+    const keys = (s: ReturnType<typeof sectionsFor>) => s.flatMap((g) => g.items).filter((i) => i.kind === 'task').map((i) => i.listId);
     expect(keys(sectionsFor(route, data(), now, true))).toContain(groceries);
     await act(async () => account.deleteList(groceries));
     const sections = sectionsFor(route, data(), now, true);
     expect(keys(sections)).not.toContain(groceries);
-    expect(sections.every((g) => g.listUrl !== groceries)).toBe(true);
+    expect(sections.every((g) => g.listId !== groceries)).toBe(true);
     if (!route.startsWith('search:')) await screen(route);
     expect(rowsOf(groceries)).toEqual([]);
   },
@@ -100,14 +100,14 @@ test.each(['smart:Today', 'smart:Scheduled', 'smart:All', 'smart:Completed', 'se
 test('Home counts and a custom Smart List whose only source list was deleted count nothing and show No Reminders', async () => {
   const { meta, screen } = await setup();
   const definition = { id: 'g', name: 'Groceries only', icon: 'cart', color: '#34C759',
-    filter: { includeCompleted: false, listUrls: [ids.Groceries] } };
+    filter: { includeCompleted: false, listIds: [ids.Groceries] } };
   await meta.setSmartLists([definition]);
   expect(buildHome(data(), [], [definition], now).smart[0].count).toBeGreaterThan(0);
   await act(async () => account.deleteList(ids.Groceries));
   const home = buildHome(data(), [], [definition], now);
   expect(home.smart[0].count).toBe(0);
   expect(home.counts.all).toBe(account.tasks().filter(({ task }) => !task.completed).length);
-  expect(home.rows.some((r) => r.kind === 'list' && r.list.url === ids.Groceries)).toBe(false);
+  expect(home.rows.some((r) => r.kind === 'list' && r.list.id === ids.Groceries)).toBe(false);
   await screen('custom:g');
   expect(view.container.queryAll((i) => i.type === 'Empty')).toHaveLength(1);
 });
@@ -183,7 +183,7 @@ describe('I1: a pin cannot bring back a deleted list', () => {
     const { meta, screen } = await setup();
     const groceries = ids.Groceries;
     await meta.setSmartLists([{ id: 'g', name: 'Groceries only', icon: 'cart', color: '#34C759',
-      filter: { includeCompleted: false, listUrls: [groceries] } }]);
+      filter: { includeCompleted: false, listIds: [groceries] } }]);
     // A dated reminder in Groceries, being edited on the screen (pinned).
     const tasks = account.listSource(groceries).getSnapshot().ui.tasks;
     const uid = Object.values(tasks).find((t) => !t.completed && !t.parentUid)!.uid;

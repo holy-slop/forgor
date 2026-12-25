@@ -32,7 +32,7 @@ jest.mock('@expo/ui/swift-ui', () => {
 });
 /** The My Lists rows' drag handler (Edit mode), as the List.ForEach mock last received it. */
 let mockOnMove: ((from: number[], to: number) => void) | undefined;
-const mockRows = [{ kind: 'list', key: 'a', count: 2, list: { url: 'a', displayName: 'Work' } }];
+const mockRows = [{ kind: 'list', key: 'a', count: 2, list: { id: 'a', name: 'Work' } }];
 const mockSave = jest.fn<Promise<string | undefined>, unknown[]>(async () => undefined);
 const mockMove = jest.fn<string | undefined, unknown[]>(() => undefined);
 jest.mock('../useHome', () => ({
@@ -40,7 +40,7 @@ jest.mock('../useHome', () => ({
     rows: mockRows, save: mockSave, move: mockMove,
     home: { rows: mockRows,
       counts: {}, smart: [{ id: 's', name: 'LongCustomSmartListName', count: 3 }], tags: [] },
-    lists: [{ url: 'a', displayName: 'Work' }], tasks: [],
+    lists: [{ id: 'a', name: 'Work' }], tasks: [],
   }),
 }));
 jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));
@@ -131,7 +131,7 @@ test('new Smart List focuses the name, labels days and toggles full-width tag an
   const root = createRoot();
   const get = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
   const services = { account: {
-    lists: () => [{ url: 'a', displayName: 'Work' }], tasks: () => [{ task: { tags: ['produce'] } }],
+    lists: () => [{ id: 'a', name: 'Work' }], tasks: () => [{ task: { tags: ['produce'] } }],
   } };
   const { element } = await home([], services);
   await act(async () => root.render(element()));
@@ -139,7 +139,7 @@ test('new Smart List focuses the name, labels days and toggles full-width tag an
   expect(get('settings-name').autoFocus).toBe(true);
   await act(async () => get('Date-next').onPress());
   expect(get('filter-days').modifiers).toContainEqual(accessibilityLabel('Number of days including today'));
-  for (const [kind, label] of [['tags', '#produce'], ['listUrls', 'Work']]) {
+  for (const [kind, label] of [['tags', '#produce'], ['listIds', 'Work']]) {
     const row = () => get('filter-' + kind + '-0');
     const symbol = () => row().children.props.children.at(-1).props.systemName;
     expect(row().children.props.modifiers.at(-1)).toEqual(contentShape(shapes.rectangle()));
@@ -282,7 +282,7 @@ test('Done on untouched settings closes without saving; a change saves with what
   await act(async () => get('settings-save').onPress());
   const shown = { name: 'Work', color: '#007AFF', icon: 'list.bullet' };
   expect(mockSave).toHaveBeenCalledWith({ kind: 'List', item: mockRows[0].list },
-    { ...shown, name: 'Job', listUrls: [], initial: shown });
+    { ...shown, name: 'Job', listIds: [], initial: shown });
   await act(async () => root.unmount());
 });
 

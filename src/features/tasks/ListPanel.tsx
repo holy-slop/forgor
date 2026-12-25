@@ -71,10 +71,10 @@ export function ListPanel({
   const allTasks = useSyncExternalStore(account.subscribe, () => account.tasks());
   const knownTags = panel.kind === 'tag' ? tagIndex(allTasks) : [];
   const snap = useSyncExternalStore(source.subscribe, source.getSnapshot);
-  const url = source.listUrl;
+  const url = source.listId;
   // Keep showing the list's settings while the sheet closes after Delete List removed it.
-  const [kept, setKept] = useState(lists.find((l) => l.url === url));
-  const found = lists.find((l) => l.url === url);
+  const [kept, setKept] = useState(lists.find((l) => l.id === url));
+  const found = lists.find((l) => l.id === url);
   if (found && found !== kept) setKept(found);
   const item = found ?? kept;
   const [presented, setPresented] = useState(true);
@@ -263,7 +263,7 @@ export function ListPanel({
               {batch ? (
                 <Text>
                   {'Destination: ' +
-                    (lists.find((l) => l.url === batch.to)?.displayName ?? 'Unavailable')}
+                    (lists.find((l) => l.id === batch.to)?.name ?? 'Unavailable')}
                 </Text>
               ) : null}
               {batch?.message ? <Text>{batch.message}</Text> : null}

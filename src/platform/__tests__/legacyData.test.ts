@@ -29,7 +29,7 @@ test('deletes the old records file and clears the old metadata once, keeping the
   expect(databaseName).toBe('forgor-local-meta.db');
   rows.set('account:x:y/groups', '[]');
   rows.set('account:x:y/board:4', '{}');
-  await meta.setGroups([{ id: 'g', name: 'Home', listUrls: [] }]);
+  await meta.setGroups([{ id: 'g', name: 'Home', listIds: [] }]);
   deleteDatabaseAsync.mockResolvedValueOnce(undefined);
   await removeLegacyData();
   expect(deleteDatabaseAsync).toHaveBeenCalledWith('forgor-sync.db');
@@ -39,5 +39,5 @@ test('deletes the old records file and clears the old metadata once, keeping the
   deleteDatabaseAsync.mockRejectedValueOnce(new Error('Database not found'));
   await expect(removeLegacyData()).resolves.toBeUndefined();
   expect(rows.has('account:x:y/groups')).toBe(true);
-  expect(await meta.getGroups()).toEqual([{ id: 'g', name: 'Home', listUrls: [] }]);
+  expect(await meta.getGroups()).toEqual([{ id: 'g', name: 'Home', listIds: [] }]);
 });

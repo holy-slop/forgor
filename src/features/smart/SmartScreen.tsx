@@ -180,7 +180,7 @@ export function SmartScreen({
     });
   }
   function add(section: Section) {
-    const target = section.listUrl ?? url;
+    const target = section.listId ?? url;
     if (!locked && target) results.add(target, section);
   }
   const showBubble = !locked && url && (today || scheduled || all);
@@ -248,7 +248,7 @@ export function SmartScreen({
               const day = localDayOf(instant);
               add(
                 all
-                  ? { id: url, listUrl: url, items: [] }
+                  ? { id: url, listId: url, items: [] }
                   : today
                     ? { id: 'allDay', day, title: 'All-Day', items: [] }
                     : { id: day, day, title: 'Today', items: [] },

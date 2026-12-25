@@ -1,4 +1,3 @@
-import type { TaskListInfo } from '../../data/caldav';
 import type { DueCard } from '../../data/store/selectors';
 import {
   todayList,
@@ -11,13 +10,14 @@ import {
   type ListTask,
   type SmartItem,
   type SmartListFilter,
+  type TaskList,
 } from '../../model';
 import { completedContext } from '../tasks/listLogic';
 import { dayLabel, todayLabels } from './logic';
 
 /** Deck items are the store's dated cards (`selectDueCards`). */
 export type Item = SmartItem<DueCard>;
-export type Section = { id: string; title?: string; listUrl?: string; day?: string; items: Item[] };
+export type Section = { id: string; title?: string; listId?: string; day?: string; items: Item[] };
 
 export function sectionsFor(
   route: string,
@@ -25,7 +25,7 @@ export function sectionsFor(
     tasks,
     dueItems,
     lists,
-  }: { tasks: readonly ListTask[]; dueItems: readonly DueCard[]; lists?: readonly TaskListInfo[] },
+  }: { tasks: readonly ListTask[]; dueItems: readonly DueCard[]; lists?: readonly TaskList[] },
   now: Date,
   show: boolean,
   filter?: SmartListFilter,
@@ -64,9 +64,9 @@ export function sectionsFor(
         })) }] : [];
       });
       if (!lists) return groups;
-      const byUrl = new Map(groups.map((g) => [g.listUrl, g]));
+      const byId = new Map(groups.map((g) => [g.listId, g]));
       return lists.flatMap<Section>(
-        ({ url, readOnly }) => byUrl.get(url) ?? (readOnly ? [] : { id: url, listUrl: url, items: [] }),
+        ({ id, readOnly }) => byId.get(id) ?? (readOnly ? [] : { id, listId: id, items: [] }),
       );
     }
   }
@@ -74,8 +74,8 @@ export function sectionsFor(
     const { open, completed } = searchTasks(tasks, key);
     const groups = new Map<string, Section>();
     for (const item of [...open, ...completed]) {
-      const id = item.listUrl;
-      const group = groups.get(id) ?? { id, listUrl: id, items: [] };
+      const id = item.listId;
+      const group = groups.get(id) ?? { id, listId: id, items: [] };
       group.items.push(item);
       groups.set(id, group);
     }
@@ -95,12 +95,12 @@ export type Pin = {
 export function pinRows(
   groups: Section[],
   pins: Pin[],
-  lookup: (url: string, uid: string) => Pin['item']['task'] | undefined,
+  lookup: (listId: string, uid: string) => Pin['item']['task'] | undefined,
 ) {
   if (!pins.length) return groups;
   const result = groups.map((g) => ({ ...g, items: g.items.slice() }));
   for (const { section, precedingSections, item, after } of pins) {
-    const task = lookup(item.listUrl, item.task.uid);
+    const task = lookup(item.listId, item.task.uid);
     if (!task) continue;
     for (const g of result) g.items = g.items.filter((i) => i.key !== item.key);
     let target = result.find((g) => g.id === section.id);

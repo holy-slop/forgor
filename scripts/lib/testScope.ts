@@ -110,15 +110,15 @@ function splitObjectUrl(objectUrl: string): { collection: string; object: string
 }
 
 /**
- * Throws unless `listUrl` is one of the account's task lists and its server display name starts
+ * Throws unless `collectionUrl` is one of the account's task lists and its server display name starts
  * with "Spike Test". Use before any write to a list itself (rename, recolour, delete, …), and send
- * that write to the returned `url` (the checked, canonical collection URL), not to `listUrl`.
+ * that write to the returned `url` (the checked, canonical collection URL), not to `collectionUrl`.
  */
 export async function assertTestList(
   lookup: TaskListLookup,
-  listUrl: string,
+  collectionUrl: string,
 ): Promise<TaskListInfo> {
-  const target = collectionKey(listUrl);
+  const target = collectionKey(collectionUrl);
   const list = (await lookup()).find((l) => serverCollectionKey(l.url) === target);
   if (!list) throw new OutsideTestScopeError('the target is not one of the account\'s task lists');
   if (list.serverDisplayName === undefined) throw new OutsideTestScopeError('the target list has no server display name');
@@ -134,11 +134,11 @@ export async function assertTestList(
  */
 export function testScopedStore(store: TodoStore, lookup: TaskListLookup): TodoStore {
   return {
-    listTodos: (listUrl) => store.listTodos(listUrl),
+    listTodos: (collectionUrl) => store.listTodos(collectionUrl),
     getTodo: (url) => store.getTodo(url),
-    async createTodo(listUrl, uid, ics) {
+    async createTodo(collectionUrl, uid, ics) {
       assertPlainUid(uid);
-      const list = await assertTestList(lookup, listUrl);
+      const list = await assertTestList(lookup, collectionUrl);
       return store.createTodo(list.url, uid, ics);
     },
     async updateTodo(obj, ics) {

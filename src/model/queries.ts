@@ -23,11 +23,11 @@ import type { Task, TaskMap } from './types';
  */
 
 /**
- * What the smart lists need from a Deck card with a due date. `DueItem` (src/data/dueItems.ts)
+ * What the smart lists need from a Deck card with a due date. `DueCard` (src/data/store/selectors.ts)
  * satisfies it; results hand the caller's object back unchanged as `card`.
  */
 export interface DeckDue {
-  cardId: string | number;
+  cardId: string;
   title: string;
   /** ISO instant, or YYYY-MM-DD for a date without a time. */
   due: string;
@@ -68,7 +68,7 @@ export interface ScheduledGroup<D extends DeckDue = DeckDue> {
 
 export interface ByListGroup {
   id: string;
-  listUrl: string;
+  listId: string;
   items: TaskItem[];
 }
 
@@ -89,7 +89,7 @@ export interface SmartListFilter {
   date?: { kind: 'today' | 'overdue' | 'scheduled' | 'hasTime' | 'noDate' }
     | { kind: 'next'; days: number } | { kind: 'range'; start: string; end: string };
   time?: 'hasTime' | 'noTime';
-  listUrls?: string[];
+  listIds?: string[];
   includeCompleted: boolean;
 }
 
@@ -190,13 +190,13 @@ export function scheduledList<D extends DeckDue = DeckDue>(
 
 /** Per-list task maps, in order of first appearance. */
 function byList(tasks: readonly ListTask[]): Map<string, ListTask[]> {
-  return groupBy(tasks, (t) => t.listUrl);
+  return groupBy(tasks, (t) => t.listId);
 }
 
 /** All: open tasks grouped by list, as the list screen shows them (completed subtrees hidden). */
 export function allList(tasks: readonly ListTask[], showCompleted = false): SmartListResult<ByListGroup> {
   const groups: ByListGroup[] = [];
-  for (const [listUrl, list] of byList(tasks)) {
+  for (const [listId, list] of byList(tasks)) {
     const map: Record<string, Task> = {};
     const moving = new Set<string>();
     for (const t of list) {
@@ -206,10 +206,10 @@ export function allList(tasks: readonly ListTask[], showCompleted = false): Smar
     const rows = flattenVisible(map as TaskMap, { collapsed: new Set(), showCompleted });
     if (rows.length === 0) continue;
     groups.push({
-      id: listUrl,
-      listUrl,
+      id: listId,
+      listId,
       items: rows.map((r) =>
-        taskItem({ listUrl, task: r.task, moving: moving.has(r.uid) }, { depth: r.depth, hasChildren: r.hasChildren })
+        taskItem({ listId, task: r.task, moving: moving.has(r.uid) }, { depth: r.depth, hasChildren: r.hasChildren })
       ),
     });
   }
@@ -247,7 +247,7 @@ export function completedList(
 ): SmartListResult<CompletedDayGroup | ByListGroup> {
   const items = tasks.filter((t) => t.task.completed).map((t) => taskItem(t)).sort(compareCompletion);
   if (groupByWhat === 'list') {
-    const groups = [...groupBy(items, (i) => i.listUrl)].map(([listUrl, list]) => ({ id: listUrl, listUrl, items: list }));
+    const groups = [...groupBy(items, (i) => i.listId)].map(([listId, list]) => ({ id: listId, listId, items: list }));
     return { groups, count: items.length };
   }
   const zone = ctx.timeZone ?? deviceTimeZone;
@@ -266,7 +266,7 @@ export function completedList(
 function matchesFilter(t: ListTask, filter: SmartListFilter, ctx: QueryContext): boolean {
   const { task } = t;
   if (!filter.includeCompleted && task.completed) return false;
-  if (filter.listUrls && filter.listUrls.length > 0 && !filter.listUrls.includes(t.listUrl)) return false;
+  if (filter.listIds && filter.listIds.length > 0 && !filter.listIds.includes(t.listId)) return false;
 
   if (filter.tags && filter.tags.values.length > 0) {
     const have = new Set(task.tags.map(tagKey));
@@ -308,9 +308,9 @@ export function evaluateSmartList(
   ctx: QueryContext
 ): SmartListResult<ByListGroup> {
   const matching = tasks.filter((t) => matchesFilter(t, filter, ctx));
-  const groups = [...byList(matching)].map(([listUrl, list]) => ({
-    id: listUrl,
-    listUrl,
+  const groups = [...byList(matching)].map(([listId, list]) => ({
+    id: listId,
+    listId,
     items: list.map((t) => taskItem(t)),
   }));
   return { groups, count: matching.length };

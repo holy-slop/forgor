@@ -1,6 +1,5 @@
 import type { Board, TaskList } from '../../model';
 import type { ListTask } from '../../model/queryItems';
-import type { TaskListInfo } from '../caldav';
 import { live } from './indexes';
 import type { Row, StoreState } from './types';
 
@@ -33,21 +32,9 @@ export function selectLists(state: StoreState): readonly TaskList[] {
   return lists(state.tables.lists);
 }
 
-const listInfos = memo((all: readonly TaskList[]): readonly TaskListInfo[] =>
-  all.map((l) => {
-    const info: TaskListInfo = { url: l.id, displayName: l.name, color: l.color, order: l.order, readOnly: l.readOnly };
-    if (l.icon !== undefined) info.icon = l.icon;
-    return info;
-  }));
-
-/** The legacy shape; removed with the old account code. */
-export function selectListInfos(state: StoreState): readonly TaskListInfo[] {
-  return listInfos(selectLists(state));
-}
-
 const listTasks = memo((byList: StoreState['index']['tasksByList']): readonly ListTask[] => {
   const out: ListTask[] = [];
-  for (const [listId, map] of byList) for (const task of Object.values(map)) out.push({ listUrl: listId, task });
+  for (const [listId, map] of byList) for (const task of Object.values(map)) out.push({ listId: listId, task });
   return out;
 });
 

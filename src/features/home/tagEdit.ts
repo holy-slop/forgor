@@ -1,5 +1,4 @@
-import type { TaskListInfo } from '../../data/caldav';
-import { tagKey, tagRenameTarget, type Board, type Label, type ListTask } from '../../model';
+import { tagKey, tagRenameTarget, type Board, type Label, type ListTask, type TaskList } from '../../model';
 import type { AccountSource } from '../sources';
 
 /**
@@ -18,15 +17,15 @@ export interface TagScope {
 }
 
 /** Matched like everywhere else: trimmed, lower case. `labels`: the labels of `boards`. */
-export function tagScope(tag: string, { tasks, lists }: { tasks: readonly ListTask[]; lists: readonly TaskListInfo[] },
+export function tagScope(tag: string, { tasks, lists }: { tasks: readonly ListTask[]; lists: readonly TaskList[] },
   boards: readonly Board[], labels: readonly Label[]): TagScope {
   const key = tagKey(tag);
-  const readOnly = new Set(lists.filter(l => l.readOnly).map(l => l.url));
+  const readOnly = new Set(lists.filter(l => l.readOnly).map(l => l.id));
   let count = 0;
   const skipped = new Set<string>();
-  for (const { listUrl, task } of tasks) {
+  for (const { listId, task } of tasks) {
     if (!task.tags.some(t => tagKey(t) === key)) continue;
-    if (readOnly.has(listUrl)) skipped.add(listUrl);
+    if (readOnly.has(listId)) skipped.add(listId);
     else count++;
   }
   const tagged = boards.filter(b => labels.some(l => l.boardId === b.id && tagKey(l.title) === key));

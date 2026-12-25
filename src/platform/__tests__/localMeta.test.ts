@@ -84,8 +84,8 @@ describe('accountNamespace', () => {
 describe('createLocalMeta', () => {
   it('persists an account’s metadata in one shared SQLite database, isolated per account', async () => {
     const first = createLocalMeta(alice);
-    await first.setGroups([{ id: 'g', name: 'Home', listUrls: ['/l/'] }]);
-    expect(await createLocalMeta(alice).getGroups()).toEqual([{ id: 'g', name: 'Home', listUrls: ['/l/'] }]);
+    await first.setGroups([{ id: 'g', name: 'Home', listIds: ['/l/'] }]);
+    expect(await createLocalMeta(alice).getGroups()).toEqual([{ id: 'g', name: 'Home', listIds: ['/l/'] }]);
     expect(await createLocalMeta(bob).getGroups()).toEqual([]);
     expect(new Set(SQLiteStorage.opened.filter((name) => name !== 'test.db' && name !== 't.db')).size).toBe(1);
   });
@@ -93,7 +93,7 @@ describe('createLocalMeta', () => {
   it('keeps demo metadata in memory, so leaving the demo forgets it', async () => {
     const demo = createLocalMeta(null);
     expect(demo).toBeInstanceOf(LocalMeta);
-    await demo.setGroups([{ id: 'g', name: 'Demo', listUrls: [] }]);
+    await demo.setGroups([{ id: 'g', name: 'Demo', listIds: [] }]);
     expect(await demo.getGroups()).toHaveLength(1);
     expect(await createLocalMeta(null).getGroups()).toEqual([]);
   });
@@ -106,7 +106,7 @@ describe('createAccountStorage', () => {
     const db = new SQLiteStorage('shared.db');
     const first = createAccountStorage(alice, db as never);
     await first.local.set(record, '{"uids":["uid"]}');
-    await first.meta.setGroups([{ id: 'g', name: 'Home', listUrls: [] }]);
+    await first.meta.setGroups([{ id: 'g', name: 'Home', listIds: [] }]);
     const again = createAccountStorage(alice, db as never);
     expect(await again.local.get(record)).toBe('{"uids":["uid"]}');
     expect(await again.meta.getGroups()).toHaveLength(1);

@@ -6,7 +6,7 @@ export { MemoryKeyValueStore, type KeyValueStore } from './store';
 export interface ListGroup {
   id: string;
   name: string;
-  listUrls: string[];
+  listIds: string[];
 }
 
 /** Missing criteria impose no restriction. Ranges include both local calendar dates. */
@@ -25,7 +25,7 @@ export interface ListPrefs {
 
 export interface BoardPrefs {
   view: 'list' | 'columns';
-  currentStackId?: number | string;
+  currentColumnId?: string;
 }
 
 const RECENT_TAGS = 'recentTags';
@@ -64,14 +64,23 @@ export class LocalMeta {
     return this.store.set(key, JSON.stringify({ version: 1, value }));
   }
 
-  /** Groups are written by Home and by the account store (a forgotten list): reads and writes run in order. */
-  getGroups() { return this.serial('groups', () => this.read<ListGroup[]>('groups', [])); }
+  /**
+   * The stored groups; one without a list ids array (saved by an earlier build of this branch under
+   * another field name) reads as having no lists.
+   */
+  private async readGroups<G extends ListGroup>(): Promise<G[]> {
+    const stored = await this.read<G[]>('groups', []);
+    return stored.map(g => (Array.isArray(g.listIds) ? g : { ...g, listIds: [] }));
+  }
+
+  /** Groups are written by Home and by the workspace (a deleted list): reads and writes run in order. */
+  getGroups() { return this.serial('groups', () => this.readGroups()); }
   setGroups(groups: ListGroup[]) { return this.serial('groups', () => this.write('groups', groups)); }
 
   /** Read-modify-write of the groups, with no other group write in between. Returns the stored groups. */
   updateGroups<G extends ListGroup>(change: (groups: G[]) => G[]) {
     return this.serial('groups', async () => {
-      const stored = await this.read<G[]>('groups', []);
+      const stored = await this.readGroups<G>();
       const groups = change(stored);
       if (JSON.stringify(groups) !== JSON.stringify(stored)) await this.write('groups', groups);
       return groups;
@@ -84,8 +93,8 @@ export class LocalMeta {
   getListPrefs(url: string) { return this.read<ListPrefs | null>(`list:${url}`, null); }
   setListPrefs(url: string, prefs: ListPrefs) { return this.write(`list:${url}`, prefs); }
 
-  getBoardPrefs(id: string | number) { return this.read<BoardPrefs | null>(`board:${id}`, null); }
-  setBoardPrefs(id: string | number, prefs: BoardPrefs) { return this.write(`board:${id}`, prefs); }
+  getBoardPrefs(id: string) { return this.read<BoardPrefs | null>(`board:${id}`, null); }
+  setBoardPrefs(id: string, prefs: BoardPrefs) { return this.write(`board:${id}`, prefs); }
 
   /** Tags recently applied in the app, most recent first. */
   getRecentTags() { return this.read<string[]>(RECENT_TAGS, []); }
@@ -161,8 +170,8 @@ export class LocalMeta {
    * goes and it leaves its group. Other group fields (e.g. Home's positions) stay as they are.
    */
   async removeList(url: string) {
-    await this.updateGroups(groups => groups.map(g => g.listUrls.includes(url)
-      ? { ...g, listUrls: g.listUrls.filter(u => u !== url) } : g));
+    await this.updateGroups(groups => groups.map(g => g.listIds.includes(url)
+      ? { ...g, listIds: g.listIds.filter(u => u !== url) } : g));
     await this.forgetList(url);
   }
 
@@ -172,15 +181,15 @@ export class LocalMeta {
     if (icon !== null) await this.setIcon(to, icon);
     const prefs = await this.getListPrefs(from);
     if (prefs) await this.setListPrefs(to, prefs);
-    await this.updateGroups(groups => groups.map(g => g.listUrls.includes(from)
-      ? { ...g, listUrls: g.listUrls.map(u => u === from ? to : u) } : g));
+    await this.updateGroups(groups => groups.map(g => g.listIds.includes(from)
+      ? { ...g, listIds: g.listIds.map(u => u === from ? to : u) } : g));
     await this.forgetList(from);
   }
 
-  forgetBoard(id: string | number) { return this.store.remove(`board:${id}`); }
+  forgetBoard(id: string) { return this.store.remove(`board:${id}`); }
 
   /** A board created here got its server id: its preferences follow it (unless it has its own). */
-  async moveBoardPrefs(from: string | number, to: string | number) {
+  async moveBoardPrefs(from: string, to: string) {
     const prefs = await this.getBoardPrefs(from);
     if (prefs && !(await this.getBoardPrefs(to))) await this.setBoardPrefs(to, prefs);
     await this.forgetBoard(from);

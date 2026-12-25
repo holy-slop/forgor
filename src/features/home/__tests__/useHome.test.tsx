@@ -40,33 +40,33 @@ async function mount(more: Partial<HomeServices> = {}, extra?: (workspace: Works
     root.render(withWorkspace(workspace, <ListDeletionContext.Provider value={deletion}><Home /></ListDeletionContext.Provider>));
   });
   await act(async () => { await tick(); });
-  const names = () => box.view.rows.map(r => r.kind === 'group' ? 'group:' + r.group.name : r.list.displayName);
+  const names = () => box.view.rows.map(r => r.kind === 'group' ? 'group:' + r.group.name : r.list.name);
   return { workspace, ids, services, deletion, root, box, names };
 }
 
 test('New List creates the list on the device at once, last, with its colour and icon', async () => {
   const { workspace, box, names, root } = await mount();
   let failure: string | undefined = 'pending';
-  await act(async () => { failure = await box.view.save({ kind: 'List' }, { name: 'Trip', color: '#34C759', icon: 'airplane', listUrls: [] }); });
+  await act(async () => { failure = await box.view.save({ kind: 'List' }, { name: 'Trip', color: '#34C759', icon: 'airplane', listIds: [] }); });
   expect(failure).toBeUndefined();
   expect(names()).toEqual(['A', 'B', 'C', 'Trip']);
-  const trip = box.view.lists.find(l => l.displayName === 'Trip')!;
+  const trip = box.view.lists.find(l => l.name === 'Trip')!;
   expect(trip).toMatchObject({ color: '#34C759', icon: 'airplane' });
-  expect(workspace.store.getState().tables.lists.get(trip.url)?.data.name).toBe('Trip');
+  expect(workspace.store.getState().tables.lists.get(trip.id)?.data.name).toBe('Trip');
   await act(async () => root.unmount());
 });
 
 test('list settings write only what changed against what the sheet opened with', async () => {
   const { services, ids, box, root } = await mount();
   const update = jest.spyOn(services.account, 'updateList');
-  const list = box.view.lists.find(l => l.url === ids.A)!;
+  const list = box.view.lists.find(l => l.id === ids.A)!;
   const shown = { name: 'A', color: '#007AFF', icon: 'list.bullet' };
-  await act(async () => { await box.view.save({ kind: 'List', item: list }, { ...shown, color: '#007aff', listUrls: [], initial: shown }); });
+  await act(async () => { await box.view.save({ kind: 'List', item: list }, { ...shown, color: '#007aff', listIds: [], initial: shown }); });
   expect(update).not.toHaveBeenCalled();
-  await act(async () => { await box.view.save({ kind: 'List', item: list }, { ...shown, name: 'Renamed', listUrls: [], initial: shown }); });
-  await act(async () => { await box.view.save({ kind: 'List', item: list }, { ...shown, color: '#FF3B30', icon: 'star', listUrls: [], initial: shown }); });
-  expect(update.mock.calls).toEqual([[ids.A, { displayName: 'Renamed' }], [ids.A, { color: '#FF3B30', icon: 'star' }]]);
-  expect(box.view.lists.find(l => l.url === ids.A)).toMatchObject({ displayName: 'Renamed', color: '#FF3B30', icon: 'star' });
+  await act(async () => { await box.view.save({ kind: 'List', item: list }, { ...shown, name: 'Renamed', listIds: [], initial: shown }); });
+  await act(async () => { await box.view.save({ kind: 'List', item: list }, { ...shown, color: '#FF3B30', icon: 'star', listIds: [], initial: shown }); });
+  expect(update.mock.calls).toEqual([[ids.A, { name: 'Renamed' }], [ids.A, { color: '#FF3B30', icon: 'star' }]]);
+  expect(box.view.lists.find(l => l.id === ids.A)).toMatchObject({ name: 'Renamed', color: '#FF3B30', icon: 'star' });
   await act(async () => root.unmount());
 });
 
@@ -74,19 +74,19 @@ test('New Board creates the board on the device; its settings write only what ch
   const { workspace, box, root } = await mount();
   const opened = { name: 'Plan', color: '#0082C9', icon: '' };
   let failure: string | undefined = 'pending';
-  await act(async () => { failure = await box.view.save({ kind: 'Board' }, { ...opened, listUrls: [] }); });
+  await act(async () => { failure = await box.view.save({ kind: 'Board' }, { ...opened, listIds: [] }); });
   expect(failure).toBeUndefined();
   const board = selectBoards(workspace.store.getState()).find(b => b.title === 'Plan')!;
   expect(board).toMatchObject({ color: '#0082C9', canManage: true, canEdit: true, archived: false });
   const update = jest.spyOn(workspace.boardSession(board.id), 'updateBoard');
-  await act(async () => { await box.view.save({ kind: 'Board', item: board }, { ...opened, color: '#0082c9ff', listUrls: [], initial: opened }); });
+  await act(async () => { await box.view.save({ kind: 'Board', item: board }, { ...opened, color: '#0082c9ff', listIds: [], initial: opened }); });
   expect(update).not.toHaveBeenCalled();
-  await act(async () => { await box.view.save({ kind: 'Board', item: board }, { ...opened, name: 'Launch', listUrls: [], initial: opened }); });
+  await act(async () => { await box.view.save({ kind: 'Board', item: board }, { ...opened, name: 'Launch', listIds: [], initial: opened }); });
   expect(update.mock.calls).toEqual([[{ title: 'Launch' }]]);
   expect(workspace.boardSession(board.id).getSnapshot().board.title).toBe('Launch');
   // Shared without MANAGE: nothing is written and the sheet says why.
   const shared = { ...board, canManage: false };
-  await act(async () => { failure = await box.view.save({ kind: 'Board', item: shared }, { ...opened, name: 'Other', listUrls: [], initial: opened }); });
+  await act(async () => { failure = await box.view.save({ kind: 'Board', item: shared }, { ...opened, name: 'Other', listIds: [], initial: opened }); });
   expect(failure).toBe('This board is read-only.');
   expect(update).toHaveBeenCalledTimes(1);
   await act(async () => root.unmount());
@@ -106,14 +106,14 @@ test('dragging a list reorders the lists on the device; a second drag computes a
 
 test('groups hold list ids: create, drag as one block, edit membership and delete (members stay)', async () => {
   const { ids, services, box, names, root } = await mount();
-  await act(async () => { await box.view.save({ kind: 'Group' }, { name: 'G', color: '', icon: '', listUrls: [ids.B, ids.C] }); });
+  await act(async () => { await box.view.save({ kind: 'Group' }, { name: 'G', color: '', icon: '', listIds: [ids.B, ids.C] }); });
   expect(names()).toEqual(['A', 'group:G', 'B', 'C']);
-  expect((await services.meta.getGroups()).map(g => g.listUrls)).toEqual([[ids.B, ids.C]]);
+  expect((await services.meta.getGroups()).map(g => g.listIds)).toEqual([[ids.B, ids.C]]);
   await act(async () => { box.view.move([1], 0); });
   expect(names()).toEqual(['group:G', 'B', 'C', 'A']);
   expect((await services.meta.getGroups())[0]).toMatchObject({ position: 0 });
   const group = () => box.view.rows.flatMap(r => r.kind === 'group' ? [r.group] : [])[0];
-  await act(async () => { await box.view.save({ kind: 'Group', item: group() }, { name: 'H', color: '', icon: '', listUrls: [ids.C] }); });
+  await act(async () => { await box.view.save({ kind: 'Group', item: group() }, { name: 'H', color: '', icon: '', listIds: [ids.C] }); });
   expect(names()).toEqual(['group:H', 'C', 'A', 'B']);
   await act(async () => { await box.view.remove({ kind: 'Group', item: group() }); });
   expect(names()).toEqual(['A', 'B', 'C']);
@@ -124,17 +124,17 @@ test('groups hold list ids: create, drag as one block, edit membership and delet
 test('Delete List (Home or List Settings) deletes it with its tasks, settings and group membership', async () => {
   const { workspace, ids, services, deletion, box, names, root } = await mount();
   await services.meta.setListPrefs(ids.B, { sort: 'title', showCompleted: true });
-  await act(async () => { await box.view.save({ kind: 'Group' }, { name: 'G', color: '', icon: '', listUrls: [ids.B, ids.C] }); });
+  await act(async () => { await box.view.save({ kind: 'Group' }, { name: 'G', color: '', icon: '', listIds: [ids.B, ids.C] }); });
   let result: string | undefined = 'pending';
   await act(async () => { result = await deletion.remove(ids.B); });
   expect(result).toBeUndefined();
   expect(names()).toEqual(['A', 'group:G', 'C']);
   expect(workspace.task(ids.B, 'three')).toBeUndefined();
-  expect(box.view.tasks.some(t => t.listUrl === ids.B)).toBe(false);
-  expect((await services.meta.getGroups()).map(g => g.listUrls)).toEqual([[ids.C]]);
+  expect(box.view.tasks.some(t => t.listId === ids.B)).toBe(false);
+  expect((await services.meta.getGroups()).map(g => g.listIds)).toEqual([[ids.C]]);
   expect(await services.meta.getListPrefs(ids.B)).toBeNull();
   // From Home's gear sheet.
-  const c = box.view.lists.find(l => l.url === ids.C)!;
+  const c = box.view.lists.find(l => l.id === ids.C)!;
   await act(async () => { await box.view.remove({ kind: 'List', item: c }); });
   expect(names()).toEqual(['A', 'group:G']);
   await act(async () => root.unmount());

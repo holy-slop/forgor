@@ -16,23 +16,23 @@ import type { DetailsTarget } from '../tasks/details/TaskDetailsSheet';
 import { useSmartRows } from './useSmartRows';
 import { sectionsFor, type Section } from './sections';
 
-type Remove = (listUrl: string, uid: string) => void;
+type Remove = (listId: string, uid: string) => void;
 
 // Mount the alert outside the lazy List so a swipe far down the list can always present it.
 export function useResultDelete(account: AccountSource) {
   const [pending, setPending] = useState<{
-    listUrl: string;
+    listId: string;
     uid: string;
     descendants: ReadonlySet<string>;
   }>();
   const [changed, setChanged] = useState(false);
-  function remove(listUrl: string, uid: string, confirmed?: ReadonlySet<string>) {
+  function remove(listId: string, uid: string, confirmed?: ReadonlySet<string>) {
     setPending(undefined);
-    if (!account.lists().some((l) => l.url === listUrl) || !account.task(listUrl, uid)) {
+    if (!account.lists().some((l) => l.id === listId) || !account.task(listId, uid)) {
       if (confirmed) setChanged(true);
       return;
     }
-    const source = account.listSource(listUrl);
+    const source = account.listSource(listId);
     const { ui, readOnly } = source.getSnapshot();
     // A refresh can replace a child without changing the number disclosed by the alert.
     const ids = descendantsOf(ui.tasks, uid);
@@ -42,7 +42,7 @@ export function useResultDelete(account: AccountSource) {
     }
     if (readOnly) return;
     if (!confirmed && ids.length) {
-      setPending({ listUrl, uid, descendants: new Set(ids) });
+      setPending({ listId, uid, descendants: new Set(ids) });
       return;
     }
     // Not a plain delete: the write skips a task the server reopened meanwhile (#24).
@@ -82,7 +82,7 @@ export function useResultDelete(account: AccountSource) {
           role="destructive"
           testID="subtree-confirm"
           modifiers={[accessibilityLabel('Delete reminder and subtasks')]}
-          onPress={() => remove(pending.listUrl, pending.uid, pending.descendants)}
+          onPress={() => remove(pending.listId, pending.uid, pending.descendants)}
         />
       </Alert.Actions>
     </Alert>
@@ -141,7 +141,7 @@ export function SearchResults({
   const { account } = services;
   const tasks = useSyncExternalStore(account.subscribe, account.tasks);
   const results = useSmartRows(account, sectionsFor('search:' + query, { tasks, dueItems: [] }, new Date(), true));
-  const notice = account.lists().map((l) => account.listSource(l.url)).find((c) => c.getSnapshot().notice);
+  const notice = account.lists().map((l) => account.listSource(l.id)).find((c) => c.getSnapshot().notice);
   return (
     <>
       {results.bindings}
@@ -188,7 +188,7 @@ export function Results({
 }) {
   const { account } = services;
   const { groups, rows } = results;
-  const listInfo = (url: string) => account.lists().find((l) => l.url === url);
+  const listInfo = (url: string) => account.lists().find((l) => l.id === url);
   const targets = new Map([...rows].map(([url, list]) => [url, indentTargets(list)]));
   return (
     <>
@@ -200,8 +200,8 @@ export function Results({
         />
       ) : null}
       {groups.map((group, index) => {
-        const list = group.listUrl ? listInfo(group.listUrl) : undefined;
-        const title = group.title ?? list?.displayName ?? 'Reminders';
+        const list = group.listId ? listInfo(group.listId) : undefined;
+        const title = group.title ?? list?.name ?? 'Reminders';
         const color = list?.color || DEFAULT_LIST_COLOR;
         const plus = add && !list?.readOnly && (list || group.day);
         return (
@@ -234,24 +234,24 @@ export function Results({
               const props = results.props(item, group);
               if (!props) return null;
               const {
-                listUrl,
+                listId,
                 task: { uid },
               } = item;
               const edit = inline && !props.actions.readOnly;
               const info = async () => {
-                if ((await results.finish()) && account.task(listUrl, uid)) details({ listUrl, uid });
+                if ((await results.finish()) && account.task(listId, uid)) details({ listId, uid });
               };
               return (
                 <TaskRow
                   key={item.key}
                   {...props}
-                  actions={{ ...props.actions, remove: (id: string) => remove(listUrl, id) }}
+                  actions={{ ...props.actions, remove: (id: string) => remove(listId, id) }}
                   titleAction={{
                     label: (edit ? 'Edit ' : 'Open ') + (item.task.title || 'reminder'),
                     onPress: edit ? () => props.actions.startEditing(uid) : info,
                   }}
-                  listName={listInfo(listUrl)?.displayName}
-                  canIndent={item.hasChildren !== undefined && !!targets.get(listUrl)?.has(uid)}
+                  listName={listInfo(listId)?.name}
+                  canIndent={item.hasChildren !== undefined && !!targets.get(listId)?.has(uid)}
                   onInfo={info}
                   held={false}
                 />

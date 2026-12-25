@@ -34,7 +34,7 @@ function sourcesStore(sources: readonly ListSource[]) {
  */
 function useListSources(account: AccountSource) {
   const lists = useSyncExternalStore(account.subscribe, account.lists);
-  const sources = useMemo(() => lists.map((l) => account.listSource(l.url)), [account, lists]);
+  const sources = useMemo(() => lists.map((l) => account.listSource(l.id)), [account, lists]);
   const store = useMemo(() => sourcesStore(sources), [sources]);
   useSyncExternalStore(store.subscribe, store.getSnapshot);
   return lists;
@@ -69,8 +69,8 @@ function Session({
     accent,
   });
   useLayoutEffect(() => {
-    register(controller.listUrl, { editingUid: state.editingUid, editing, actions, retiring: retiringUid, snapshot });
-    return () => register(controller.listUrl);
+    register(controller.listId, { editingUid: state.editingUid, editing, actions, retiring: retiringUid, snapshot });
+    return () => register(controller.listId);
   }, [register, actions, controller, editing, retiringUid, snapshot, state.editingUid]);
   return null;
 }
@@ -96,9 +96,9 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
   const hierarchical = !Array.isArray(source);
   const sections = hierarchical ? source.tree(lingering) : source;
   const active = pins.filter(({ item }) => {
-    const url = item.listUrl;
+    const url = item.listId;
     // A deleted list never comes back through a pin.
-    if (!lists.some((l) => l.url === url)) return false;
+    if (!lists.some((l) => l.id === url)) return false;
     if (hierarchical && lingering.has(item.key)) return false;
     return (
       lingering.has(item.key) ||
@@ -121,20 +121,20 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
     let hiddenBelow = Infinity;
     g.items = g.items.filter((item, index) => {
       if (item.kind === 'deck') return true;
-      const { task, depth, listUrl, hasChildren } = item;
+      const { task, depth, listId, hasChildren } = item;
       if (depth > hiddenBelow) return false;
-      const isCollapsed = !!hasChildren && ui(listUrl).collapsed.has(task.uid);
+      const isCollapsed = !!hasChildren && ui(listId).collapsed.has(task.uid);
       hiddenBelow = isCollapsed ? depth : Infinity;
       const row = { task, uid: task.uid, depth, isCollapsed, hasChildren: !!hasChildren };
       // Tap and keyboard entry both pin the first visible position of this edit.
-      if (!hierarchical && ui(listUrl).editingUid === task.uid &&
+      if (!hierarchical && ui(listId).editingUid === task.uid &&
           !active.some(p => p.item.key === item.key)) {
         active.push(makePin(g, item, g.items[index - 1]?.key ?? ''));
       }
       visible.set(item.key, row);
-      const list = rows.get(listUrl) ?? [];
+      const list = rows.get(listId) ?? [];
       list.push(row);
-      rows.set(listUrl, list);
+      rows.set(listId, list);
       return true;
     });
   }
@@ -144,7 +144,7 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
     const index = groups.findIndex(group => group.id === section.id);
     return {
       precedingSections: index < 0 ? undefined : new Set(groups.slice(0, index).map(group => group.id)),
-      section: { id: section.id, title: section.title, day: section.day, listUrl: section.listUrl },
+      section: { id: section.id, title: section.title, day: section.day, listId: section.listId },
       item,
       after,
     };
@@ -160,7 +160,7 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
       account.dispatch(url, { type: 'setTasks', tasks: updateTask(tasks, uid, { due: section.day }) });
     pin(
       section,
-      { kind: 'task', key: taskKey(url, uid), task: tasks[uid], listUrl: url, depth: after ? after.depth : 0 },
+      { kind: 'task', key: taskKey(url, uid), task: tasks[uid], listId: url, depth: after ? after.depth : 0 },
       after ? after.key : '',
     );
   }
@@ -175,7 +175,7 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
     if (account.dispatch(url, { type: 'addAtEnd' })) position(url, section, '');
   }
   function props(item: TaskItem, g: Section) {
-    const url = item.listUrl;
+    const url = item.listId;
     const session = sessions.get(url);
     if (!session) return;
     const { actions } = session;
@@ -215,9 +215,9 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
   }
   const bindings = lists.map((l) => (
     <Session
-      key={l.url}
-      controller={account.listSource(l.url)}
-      rows={rows.get(l.url) ?? []}
+      key={l.id}
+      controller={account.listSource(l.id)}
+      rows={rows.get(l.id) ?? []}
       register={register}
       accent={l.color || DEFAULT_LIST_COLOR}
     />

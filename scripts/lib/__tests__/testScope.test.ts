@@ -32,9 +32,9 @@ function recordingStore() {
   const store: TodoStore = {
     listTodos: async () => [],
     getTodo: async () => null,
-    createTodo: async (listUrl, uid, ics) => {
-      forwarded.push(['create', listUrl, uid, ics]);
-      return { url: `${listUrl}${uid}.ics`, etag: '"1"' };
+    createTodo: async (collectionUrl, uid, ics) => {
+      forwarded.push(['create', collectionUrl, uid, ics]);
+      return { url: `${collectionUrl}${uid}.ics`, etag: '"1"' };
     },
     updateTodo: async (obj, ics) => {
       forwarded.push(['update', obj.url, obj.etag, ics]);
@@ -160,9 +160,9 @@ describe('testScopedStore', () => {
     ['the test list with an empty query', `${TEST.slice(0, -1)}?`],
     ['the test list with a fragment and no trailing slash', `${TEST.slice(0, -1)}#f`],
     ['the test list with a fragment', `${TEST}#f`],
-  ])('refuses to create in %s, before any request', async (_, listUrl) => {
+  ])('refuses to create in %s, before any request', async (_, collectionUrl) => {
     const { inner, store } = setup();
-    await expect(store.createTodo(listUrl, 'a', 'ICS')).rejects.toBeInstanceOf(OutsideTestScopeError);
+    await expect(store.createTodo(collectionUrl, 'a', 'ICS')).rejects.toBeInstanceOf(OutsideTestScopeError);
     expect(inner.calls).toEqual([]);
   });
 

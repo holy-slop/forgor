@@ -105,7 +105,7 @@ test('launches into Home with no account and shows a list created before a relau
   expect(all('sign-in')).toHaveLength(0);
   expect(all('try-demo')).toHaveLength(0);
   expect(all('list-0')).toHaveLength(1);
-  expect(home().services.account.lists().map((l) => l.displayName)).toEqual(['Groceries']);
+  expect(home().services.account.lists().map((l) => l.name)).toEqual(['Groceries']);
 });
 
 test('a board and its cards are still there after a relaunch', async () => {

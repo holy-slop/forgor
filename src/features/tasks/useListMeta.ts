@@ -4,7 +4,7 @@ import type { ListSource } from '../sources';
 
 /** The list's on-device preferences (sort, Show Completed) and its one-off notices. */
 export function useListMeta(meta: LocalMeta, controller: ListSource) {
-  const url = controller.listUrl;
+  const url = controller.listId;
   const [sort, setSort] = useState<ListPrefs['sort']>('manual');
   /** Blocks the screen until list settings load (Retry). */
   const [error, setError] = useState<string>();

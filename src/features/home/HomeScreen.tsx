@@ -170,7 +170,7 @@ export function HomeScreen({
                       const list = row.kind === 'list' ? row.list : undefined;
                       const target: Editor = group ? { kind: 'Group', item: group } : { kind: 'List', item: list };
                       const expanded = group ? !collapsed.includes(group.id) : undefined;
-                      const title = row.kind === 'group' ? row.group.name : row.list.displayName;
+                      const title = row.kind === 'group' ? row.group.name : row.list.name;
                       const id = (group ? 'group-' : 'list-') + i;
                       const content = (
                         <Row {...rowLayout} key={row.key} id={id} title={title} count={row.count} edit={editing}
@@ -180,7 +180,7 @@ export function HomeScreen({
                           action={() => {
                             if (editing) open(target);
                             else if (group) setCollapsed(expanded ? [...collapsed, group.id] : collapsed.filter(v => v !== group.id));
-                            else if (list) navigate('tasks:' + list.url);
+                            else if (list) navigate('tasks:' + list.id);
                           }} />
                       );
                       if (!editing || list?.readOnly) return content;

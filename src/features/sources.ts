@@ -1,16 +1,15 @@
-import type { TaskListInfo } from '../data/caldav';
 import type { BoardSession } from '../data/store/boardSession';
-import { selectBoards, selectListInfos, selectListTasks } from '../data/store/selectors';
+import { selectBoards, selectListTasks, selectLists } from '../data/store/selectors';
 import type { Workspace } from '../data/workspace';
-import type { Board, ListTask, Task } from '../model';
+import type { Board, ListTask, Task, TaskList } from '../model';
 import type { Action, State } from '../model/reducer';
 
 /**
  * What a task-list screen, its hooks and the details sheet read and change one list through.
- * `ListSession` (the local store) satisfies it; `listUrl` holds the list's id on the store.
+ * `ListSession` (the local store) satisfies it.
  */
 export interface ListSource {
-  readonly listUrl: string;
+  readonly listId: string;
   subscribe(listener: () => void): () => void;
   getSnapshot(): {
     ui: State;
@@ -38,19 +37,19 @@ export interface MoveOutcome {
  */
 export interface AccountSource {
   subscribe(listener: () => void): () => void;
-  lists(): readonly TaskListInfo[];
+  lists(): readonly TaskList[];
   tasks(): readonly ListTask[];
-  listSource(listUrl: string): ListSource;
-  task(listUrl: string, uid: string): Task | undefined;
-  moveTask(fromListUrl: string, uid: string, toListUrl: string): Promise<MoveOutcome>;
+  listSource(listId: string): ListSource;
+  task(listId: string, uid: string): Task | undefined;
+  moveTask(fromListId: string, uid: string, toListId: string): Promise<MoveOutcome>;
   /** Creates a list (last in order); returns its id. */
   createList(input: { name: string; color: string; icon?: string }): string;
   /** Changes only the fields given. */
-  updateList(listUrl: string, patch: Partial<{ displayName: string; color: string; icon: string; order: number }>): void;
+  updateList(listId: string, patch: Partial<Pick<TaskList, 'name' | 'color' | 'icon' | 'order'>>): void;
   /** Gives the lists these orders: 0, 1, 2, … in the order given. */
-  reorderLists(listUrls: readonly string[]): void;
+  reorderLists(listIds: readonly string[]): void;
   /** Deletes the list with its tasks and its device settings, and takes it out of its group. */
-  deleteList(listUrl: string): Promise<void>;
+  deleteList(listId: string): Promise<void>;
   /**
    * Renames (`to`) or removes (`null`) a tag on every reminder of the writable lists, on the labels
    * of the boards the user can manage, and in the recent tags. `to` is already cleaned
@@ -58,7 +57,7 @@ export interface AccountSource {
    */
   editTag(from: string, to: string | null): Promise<{ changed: number }>;
   /** One list's action (the list's `ListSource.dispatch`). */
-  dispatch(listUrl: string, action: Action): boolean;
+  dispatch(listId: string, action: Action): boolean;
 }
 
 /**
@@ -84,14 +83,13 @@ export function accountSourceOf(workspace: Workspace): AccountSource {
   const state = () => workspace.store.getState();
   return {
     subscribe: (listener) => workspace.store.subscribe(listener),
-    lists: () => selectListInfos(state()),
+    lists: () => selectLists(state()),
     tasks: () => selectListTasks(state()),
     listSource: (id) => workspace.listSession(id),
     task: (id, uid) => workspace.task(id, uid),
     moveTask: async (from, uid, to) => workspace.moveTask(from, uid, to),
     createList: (input) => workspace.createList(input),
-    updateList: (id, { displayName, ...rest }) =>
-      workspace.updateList(id, displayName === undefined ? rest : { ...rest, name: displayName }),
+    updateList: (id, patch) => workspace.updateList(id, patch),
     reorderLists: (ids) => workspace.reorderLists(ids),
     deleteList: (id) => workspace.deleteList(id),
     editTag: async (from, to) => workspace.editTag(from, to),

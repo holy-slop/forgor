@@ -2,7 +2,7 @@ import { Alert, Button, HStack, Image, Section, Spacer, Text } from '@expo/ui/sw
 import { accessibilityLabel, buttonStyle, foregroundStyle, frame } from '@expo/ui/swift-ui/modifiers';
 import { useState, type ReactNode } from 'react';
 
-import type { TaskListInfo } from '../../data/caldav';
+import type { TaskList } from '../../model';
 import { Badge } from '../../ui/components/Badge';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
 import { sameColor } from '../../model/color';
@@ -11,7 +11,7 @@ import type { Draft, Editor } from './useHome';
 
 function unchanged(opened: NonNullable<Draft['initial']>, draft: Draft, members: readonly string[]) {
   return draft.name === opened.name && sameColor(draft.color, opened.color) && (draft.icon || '') === (opened.icon || '')
-    && draft.listUrls.length === members.length && draft.listUrls.every(url => members.includes(url));
+    && draft.listIds.length === members.length && draft.listIds.every(url => members.includes(url));
 }
 
 export function ConfirmDelete({ kind, visible, setVisible, confirm, children }: {
@@ -40,17 +40,17 @@ export function ConfirmDelete({ kind, visible, setVisible, confirm, children }: 
  */
 export function HomeEditor({ editor, lists, close, save, remove, blocked, error, smart }: {
   smart?: { name?: string; icon?: string; color?: string; filters: ReactNode };
-  editor: Editor; lists: readonly TaskListInfo[]; close: () => void;
+  editor: Editor; lists: readonly TaskList[]; close: () => void;
   /** `blocked`: a save is running (the smart list editor). */
   save: (draft: Draft) => void; remove?: () => void; blocked: boolean; error: string;
 }) {
   const { kind, item } = editor;
-  const initial = smart ? smart.name : kind === 'List' ? item?.displayName : kind === 'Group' ? item?.name : item?.title;
+  const initial = smart ? smart.name : kind === 'List' ? item?.name : kind === 'Group' ? item?.name : item?.title;
   const icon = smart ? smart.icon ?? 'list.bullet' : kind === 'List' ? item?.icon || 'list.bullet' : undefined;
   const initialColor = smart ? smart.color : kind === 'Group' ? undefined : item?.color;
   const color = kind === 'Group' && !smart ? undefined
     : initialColor ? '#' + initialColor.replace(/^#/, '') : DEFAULT_LIST_COLOR;
-  const [listUrls, setUrls] = useState(kind === 'Group' ? item?.listUrls ?? [] : []);
+  const [listIds, setUrls] = useState(kind === 'Group' ? item?.listIds ?? [] : []);
   const [confirm, setConfirm] = useState(false);
   const noun = smart ? 'Smart List' : kind;
   const creating = !item && smart?.name === undefined;
@@ -63,24 +63,24 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, error,
       badge={kind === 'Group' ? 'folder.fill' : 'rectangle.stack.fill'} placeholder={noun + ' Name'} autoFocus={creating}
       disabled={blocked} error={error || undefined} onCancel={close}
       onSave={draft => {
-        const next = { ...draft, color: draft.color || DEFAULT_LIST_COLOR, listUrls };
+        const next = { ...draft, color: draft.color || DEFAULT_LIST_COLOR, listIds };
         if (!opened) return save(next);
         // Byte-for-byte rule: an untouched sheet writes nothing, a changed one only its changes.
-        if (unchanged(opened, next, item && kind === 'Group' ? item.listUrls : [])) close();
+        if (unchanged(opened, next, item && kind === 'Group' ? item.listIds : [])) close();
         else save({ ...next, initial: opened });
       }}>
       {smart?.filters ? <Section>{smart.filters}</Section> : null}
       {kind === 'Group' && !smart ? (
         <Section title="Lists">
           {lists.map((list, i) => {
-            const checked = listUrls.includes(list.url);
+            const checked = listIds.includes(list.id);
             return (
-              <Button key={list.url} testID={'include-' + i}
-                modifiers={[...rowChrome(10), buttonStyle('plain'), accessibilityLabel((checked ? 'Exclude ' : 'Include ') + list.displayName)]}
-                onPress={() => setUrls(checked ? listUrls.filter(u => u !== list.url) : [...listUrls, list.url])}>
+              <Button key={list.id} testID={'include-' + i}
+                modifiers={[...rowChrome(10), buttonStyle('plain'), accessibilityLabel((checked ? 'Exclude ' : 'Include ') + list.name)]}
+                onPress={() => setUrls(checked ? listIds.filter(u => u !== list.id) : [...listIds, list.id])}>
                 <HStack modifiers={[rowHitShape()]}>
                   <Badge icon={list.icon || 'list.bullet'} color={list.color} />
-                  <Text>{list.displayName}</Text>
+                  <Text>{list.name}</Text>
                   <Spacer />
                   <Image systemName={checked ? 'checkmark.circle.fill' : 'circle'} color={DEFAULT_LIST_COLOR} />
                 </HStack>

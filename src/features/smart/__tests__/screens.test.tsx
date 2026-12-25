@@ -194,8 +194,8 @@ test('confirmation shows a notice if the root has left the owning list', async (
 
 test('All shows No Reminders above writable lists when all reminders are hidden', async () => {
   const { screen } = await setup();
-  for (const { listUrl, task } of account.tasks()) {
-    account.dispatch(listUrl, {
+  for (const { listId, task } of account.tasks()) {
+    account.dispatch(listId, {
       type: 'setCompleted',
       uid: task.uid,
       completed: true,
@@ -219,7 +219,7 @@ test.each([true, false])('search title Button opens details with readOnly=%s', a
   expect(button.type).toBe('Button');
   expect(button.props.modifiers).toContain('Open Plan trip');
   await press(button.props.testID);
-  expect(details).toHaveBeenCalledWith({ listUrl: a, uid: DEMO_TASKS.planTrip });
+  expect(details).toHaveBeenCalledWith({ listId: a, uid: DEMO_TASKS.planTrip });
 });
 
 test('Today regroups on return and reads the local date again on press', async () => {
@@ -336,7 +336,7 @@ test('All exposes Show Completed as a toggle reflecting the current state', asyn
 
 test('Today + still saves in the first list after creating and refreshing a demo calendar', async () => {
   const { screen } = await setup(false, { demo: true });
-  const first = account.lists()[0].url;
+  const first = account.lists()[0].id;
   account.createList({ name: 'Probe', color: '#007AFF' });
   await screen('Today');
   await press('smart-add');

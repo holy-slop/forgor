@@ -9,7 +9,7 @@ import type { AccountSource } from '../sources';
 export function clearCompleted(account: AccountSource, months: number): void {
   const timestamp = new Date();
   for (const list of account.lists()) {
-    const source = account.listSource(list.url);
+    const source = account.listSource(list.id);
     const snap = source.getSnapshot();
     if (snap.readOnly) continue;
     const ids = clearIds(snap.ui.tasks, months, timestamp);

@@ -32,7 +32,7 @@ jest.mock('../useHome', () => ({
   useHome: () => ({
     rows: [],
     home: { rows: [], counts: {}, smart: [], tags: [{ tag: 'Work', count: 1 }, { tag: 'Job', count: 1 }] },
-    lists: [{ url: 'a', displayName: 'A', readOnly: false }, { url: 'r', displayName: 'R', readOnly: true }],
+    lists: [{ id: 'a', name: 'A', readOnly: false }, { id: 'r', name: 'R', readOnly: true }],
     tasks: mockTasks,
     refresh: mockRefresh,
     tagging: mockTagging, editTag: (...args: unknown[]) => mockEdit(...args),
@@ -68,8 +68,8 @@ beforeEach(() => {
   mockEdit.mockClear();
   mockRefresh.mockClear();
   mockTasks.splice(0, mockTasks.length,
-    { listUrl: 'a', task: { tags: ['work'] } }, { listUrl: 'a', task: { tags: ['Work', 'x'] } },
-    { listUrl: 'r', task: { tags: ['WORK'] } });
+    { listId: 'a', task: { tags: ['work'] } }, { listId: 'a', task: { tags: ['Work', 'x'] } },
+    { listId: 'r', task: { tags: ['WORK'] } });
 });
 
 /** Deletes `work`, which fails on two lists or boards: the tag-edit banner shows. */
@@ -194,7 +194,7 @@ test('R15: pull while the tag banner shows asks again with fresh counts, and con
   const { root, get, all, pull, retryAlert } = await failedDelete();
   expect(retryAlert()).toBeUndefined();
   // A reminder gained the tag since the first confirmation: the alert counts it.
-  mockTasks.push({ listUrl: 'a', task: { tags: ['work'] } });
+  mockTasks.push({ listId: 'a', task: { tags: ['work'] } });
   mockRefresh.mockClear();
   await act(async () => pull());
   expect(mockEdit).toHaveBeenCalledTimes(1);

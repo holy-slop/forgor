@@ -6,7 +6,7 @@ import { mk } from './helpers';
 const L1 = 'https://cloud.test/remote.php/dav/calendars/u/home/';
 const L2 = 'https://cloud.test/remote.php/dav/calendars/u/work/';
 
-const at = (listUrl: string, task: Task): ListTask => ({ listUrl, task });
+const at = (listId: string, task: Task): ListTask => ({ listId, task });
 
 describe('tags index', () => {
   it('maps each tag to its number of open tasks, case-insensitively, sorted', () => {

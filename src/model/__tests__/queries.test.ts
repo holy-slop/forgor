@@ -20,14 +20,14 @@ const L2 = 'https://cloud.test/remote.php/dav/calendars/u/work/';
 /** 2026-12-15 11:30 local time in a UTC+1 zone (CET, no DST in December). */
 const CTX: QueryContext = { now: new Date('2026-12-15T10:30:00Z'), timeZone: fixedOffsetTimeZone(60) };
 
-const at = (listUrl: string, task: Task): ListTask => ({ listUrl, task });
+const at = (listId: string, task: Task): ListTask => ({ listId, task });
 
 /** Item label for compact assertions: task title, or "deck:<cardId>". */
 const label = (item: SmartItem<DeckDue>) => (item.kind === 'task' ? item.task.title : `deck:${item.card.cardId}`);
 
-const deck = (cardId: number, due: string, done: string | null = null): DeckDue => ({
-  cardId,
-  title: `Card ${cardId}`,
+const deck = (id: number, due: string, done: string | null = null): DeckDue => ({
+  cardId: String(id),
+  title: `Card ${id}`,
   due,
   done,
 });
@@ -68,10 +68,10 @@ describe('Today', () => {
 
   it('marks Deck items and keeps the owning list on task items', () => {
     const items = todayList(tasks, cards, CTX).groups.flatMap((g) => g.items);
-    const card = items.find((i) => i.kind === 'deck' && i.card.cardId === 7);
+    const card = items.find((i) => i.kind === 'deck' && i.card.cardId === '7');
     expect(card).toMatchObject({ kind: 'deck', key: 'deck:7', due: { allDay: true, day: '2026-12-15' } });
     const task = items.find((i) => i.kind === 'task' && i.task.uid === 'd');
-    expect(task).toMatchObject({ kind: 'task', listUrl: L2, key: taskKey(L2, 'd'), depth: 0 });
+    expect(task).toMatchObject({ kind: 'task', listId: L2, key: taskKey(L2, 'd'), depth: 0 });
   });
 
   it('flags timed tasks earlier today as overdue but keeps them in their part of the day', () => {
@@ -136,7 +136,7 @@ describe('All', () => {
     ];
     const result = allList(tasks);
     expect(
-      result.groups.map((g) => [g.listUrl, g.items.map((i) => `${'  '.repeat(i.depth)}${i.task.title}`)])
+      result.groups.map((g) => [g.listId, g.items.map((i) => `${'  '.repeat(i.depth)}${i.task.title}`)])
     ).toEqual([
       [L1, ['Parent', '  Child']],
       [L2, ['Work']],
@@ -152,8 +152,8 @@ describe('All', () => {
   it('keeps the moving mark of a subtree a queued move brings to the list', () => {
     const result = allList([
       at(L1, mk('a', { title: 'Here' })),
-      { listUrl: L1, task: mk('m', { title: 'Arriving', sortOrder: Number.MAX_SAFE_INTEGER }), moving: true },
-      { listUrl: L1, task: mk('k', { title: 'Its child', parentUid: 'm' }), moving: true },
+      { listId: L1, task: mk('m', { title: 'Arriving', sortOrder: Number.MAX_SAFE_INTEGER }), moving: true },
+      { listId: L1, task: mk('k', { title: 'Its child', parentUid: 'm' }), moving: true },
     ]);
     expect(result.groups[0].items.map((i) => [i.task.title, i.depth, i.moving])).toEqual([
       ['Here', 0, undefined],
@@ -165,7 +165,7 @@ describe('All', () => {
 
 describe('taskItem', () => {
   it('carries the moving mark', () => {
-    expect(taskItem({ listUrl: L1, task: mk('m'), moving: true })).toMatchObject({ moving: true });
+    expect(taskItem({ listId: L1, task: mk('m'), moving: true })).toMatchObject({ moving: true });
     expect(taskItem(at(L1, mk('a')))).not.toHaveProperty('moving');
   });
 });
@@ -191,7 +191,7 @@ describe('Completed', () => {
 
   it('groups by list in input order, newest first inside a list', () => {
     const result = completedList(tasks, CTX, 'list');
-    expect(result.groups.map((g) => [g.listUrl, g.items.map(label)])).toEqual([
+    expect(result.groups.map((g) => [g.listId, g.items.map(label)])).toEqual([
       [L1, ['p', 'r']],
       [L2, ['q', 's']],
     ]);
@@ -242,8 +242,8 @@ describe('custom smart lists', () => {
   });
 
   it('lists: only the chosen lists; an empty selection imposes no restriction', () => {
-    expect(run({ listUrls: [L2] })).toEqual(['c', 'e']);
-    expect(run({ listUrls: [] })).toEqual(['a', 'b', 'f', 'c', 'e']);
+    expect(run({ listIds: [L2] })).toEqual(['c', 'e']);
+    expect(run({ listIds: [] })).toEqual(['a', 'b', 'f', 'c', 'e']);
   });
 
   it('groups results by list and combines criteria', () => {
@@ -252,7 +252,7 @@ describe('custom smart lists', () => {
       tasks,
       CTX
     );
-    expect(result.groups.map((g) => [g.listUrl, g.items.map((i) => i.task.title)])).toEqual([
+    expect(result.groups.map((g) => [g.listId, g.items.map((i) => i.task.title)])).toEqual([
       [L1, ['a']],
       [L2, ['c']],
     ]);

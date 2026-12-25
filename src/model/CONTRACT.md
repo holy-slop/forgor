@@ -46,12 +46,12 @@ without `X-APPLE-SORT-ORDER` reads as the seconds from 2001-01-01 to its `CREATE
 
 ## `queries.ts`, `queryDates.ts`, `search.ts` (smart lists, dates, search, tags)
 
-Pure functions over `ListTask { listUrl, task }` items from many lists. No clock, no implicit zone:
+Pure functions over `ListTask { listId, task }` items from many lists. No clock, no implicit zone:
 `QueryContext { now, timeZone? }` (default `deviceTimeZone`; tests use `fixedOffsetTimeZone` /
 `ianaTimeZone`). Input order is significant: list groups appear in order of their first task and ties
 keep input order (the account store passes lists in display order, each in tree pre-order).
 Every result has `count` = number of items; home tiles use `homeCounts`, which calls the same functions.
-Items are `TaskItem` (`key = taskKey(listUrl, uid)`, UIDs are unique only per list) or, in Today and
+Items are `TaskItem` (`key = taskKey(listId, uid)`, UIDs are unique only per list) or, in Today and
 Scheduled only, `DeckItem` (`kind: 'deck'`, the caller's `DueItem` as `card`, `key = deck:<cardId>`).
 
 Module split: `queryDates.ts` (time zones, `localDayOf`, `shiftDay`, `taskDueInfo`, `deckDueInfo`), `queryItems.ts` (`ListTask`, `TaskItem`, `taskKey`), `search.ts` (`foldText`, `searchTasks`, `tagIndex`), `queries.ts` (list composition: `todayList`, `scheduledList`, `allList`, `completedList`, `evaluateSmartList`, `homeCounts`). All are re-exported from `src/model`.

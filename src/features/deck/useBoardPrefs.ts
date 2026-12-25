@@ -13,7 +13,7 @@ export function useBoardPrefs(session: BoardSession, meta: LocalMeta, columns: r
   notify: (message: string) => void) {
   const [prefs, setPrefs] = useState<BoardPrefs>();
   const view = prefs?.view ?? 'list';
-  const selected = boardSelection(prefs?.currentStackId, columns.map(c => c.id));
+  const selected = boardSelection(prefs?.currentColumnId, columns.map(c => c.id));
 
   useEffect(() => {
     let live = true;

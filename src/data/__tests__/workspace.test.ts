@@ -23,10 +23,10 @@ describe('Workspace', () => {
   it('deleteList cascades to groups and preferences', async () => {
     const { workspace, ids } = await makeWorkspace({ lists: [{ name: 'A', tasks: [{ title: 'x' }] }, { name: 'B' }] });
     const { meta } = workspace;
-    await meta.setGroups([{ id: 'g', name: 'G', listUrls: [ids.A, ids.B] }]);
+    await meta.setGroups([{ id: 'g', name: 'G', listIds: [ids.A, ids.B] }]);
     await meta.setListPrefs(ids.A, { sort: 'due', showCompleted: true });
     await workspace.deleteList(ids.A);
-    expect((await meta.getGroups())[0].listUrls).toEqual([ids.B]);
+    expect((await meta.getGroups())[0].listIds).toEqual([ids.B]);
     expect(await meta.getListPrefs(ids.A)).toBeNull();
     expect(workspace.store.getState().tables.lists.has(ids.A)).toBe(false);
     expect(workspace.store.getState().index.tasksByList.has(ids.A)).toBe(false);
@@ -42,7 +42,7 @@ describe('Workspace', () => {
 
   it('deleteBoard leaves groups alone (they hold list ids only)', async () => {
     const { workspace, ids } = await makeWorkspace({ lists: [{ name: 'A' }], boards: [{ title: 'P' }] });
-    const groups = [{ id: 'g', name: 'G', listUrls: [ids.A, ids.P] }];
+    const groups = [{ id: 'g', name: 'G', listIds: [ids.A, ids.P] }];
     await workspace.meta.setGroups(groups);
     await workspace.deleteBoard(ids.P);
     expect(await workspace.meta.getGroups()).toEqual(groups);

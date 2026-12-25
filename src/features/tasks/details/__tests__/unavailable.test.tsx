@@ -25,7 +25,7 @@ test('the sheet dismisses itself once and reports why when its list leaves the d
   const onClose = jest.fn();
   const view = createRoot();
   await act(async () => view.render(
-    <TaskDetailsSheet env={{ account: fx.account, meta: fx.meta }} target={{ listUrl: fx.listId, uid: 'milk' }}
+    <TaskDetailsSheet env={{ account: fx.account, meta: fx.meta }} target={{ listId: fx.listId, uid: 'milk' }}
       onClose={onClose} onUnavailable={onUnavailable} />,
   ));
   const sheet = () => view.container.queryAll((i) => i.type === 'BottomSheet')[0].props;

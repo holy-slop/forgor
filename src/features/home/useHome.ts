@@ -1,9 +1,8 @@
 import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import type { TaskListInfo } from '../../data/caldav';
 import { errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
 import { selectDueCards } from '../../data/store/selectors';
-import type { Board } from '../../model';
+import type { Board, TaskList } from '../../model';
 import { useQuery } from '../../ui/useQuery';
 import { buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
 import { sameColor } from '../../model/color';
@@ -23,7 +22,7 @@ export interface HomeServices {
 }
 
 export type Editor =
-  | { kind: 'List'; item?: TaskListInfo }
+  | { kind: 'List'; item?: TaskList }
   | { kind: 'Group'; item?: Group }
   | { kind: 'Board'; item?: Board };
 
@@ -31,7 +30,7 @@ export interface Draft {
   name: string;
   color: string;
   icon: string;
-  listUrls: string[];
+  listIds: string[];
   /** What the settings sheet opened with (an existing item): only differences are written. */
   initial?: { name: string; color: string; icon: string };
 }
@@ -84,7 +83,7 @@ export function useHome(services: HomeServices, active: boolean) {
   useEffect(() => {
     let current = true;
     resolveIcons(meta, lists).then(
-      (resolved) => { if (current) setIcons(new Map(resolved.map(l => [l.url, l.icon]))); },
+      (resolved) => { if (current) setIcons(new Map(resolved.map(l => [l.id, l.icon]))); },
       () => {},
     );
     return () => { current = false; };
@@ -101,7 +100,7 @@ export function useHome(services: HomeServices, active: boolean) {
   }, [sync, reload]);
 
   const calendars = useMemo(() => lists.map(l => ({
-    ...l, icon: l.icon || icons.get(l.url) || 'list.bullet',
+    ...l, icon: l.icon || icons.get(l.id) || 'list.bullet',
   })), [lists, icons]);
   const home = useMemo(() => buildHome({ lists: calendars, tasks, dueItems }, groups, smart, now),
     [calendars, tasks, dueItems, groups, smart, now]);
@@ -116,16 +115,16 @@ export function useHome(services: HomeServices, active: boolean) {
 
   /** Saves a settings sheet; resolves with the failure to show, if any. */
   async function save(editor: Editor, draft: Draft): Promise<string | undefined> {
-    const { name, icon, color, listUrls, initial } = draft;
+    const { name, icon, color, listIds, initial } = draft;
     try {
       switch (editor.kind) {
         case 'Group': {
-          const group = { ...(editor.item ?? { id: Date.now().toString(36) }), name, listUrls };
+          const group = { ...(editor.item ?? { id: Date.now().toString(36) }), name, listIds };
           await storeGroups(placeGroups(rows, replaceGroup(shownGroups(), group)));
           break;
         }
         case 'List':
-          saveList(account, { name, icon, color, initial }, editor.item?.url);
+          saveList(account, { name, icon, color, initial }, editor.item?.id);
           break;
         case 'Board': {
           if (!editor.item) boards.create({ title: name, color });
@@ -147,7 +146,7 @@ export function useHome(services: HomeServices, active: boolean) {
   }
 
   async function removeList(url: string): Promise<string | undefined> {
-    const item = calendars.find(l => l.url === url);
+    const item = calendars.find(l => l.id === url);
     if (!item) return undefined;
     if (item.readOnly) return 'This list is read-only.';
     // The groups keep their places among the lists that stay.
@@ -173,7 +172,7 @@ export function useHome(services: HomeServices, active: boolean) {
         return errorText(e);
       }
     } else if (editor.kind === 'List' && editor.item) {
-      return removeList(editor.item.url);
+      return removeList(editor.item.id);
     }
   }
 
@@ -188,8 +187,8 @@ export function useHome(services: HomeServices, active: boolean) {
   function move([source]: number[], destination: number): string | undefined {
     const change = moveRows(rows, source, destination);
     if (!change) return;
-    if (change.orders.some(p => calendars.find(l => l.url === p.url)?.readOnly)) return READ_ONLY_MOVE;
-    for (const { url, order } of change.orders) account.updateList(url, { order });
+    if (change.orders.some(p => calendars.find(l => l.id === p.id)?.readOnly)) return READ_ONLY_MOVE;
+    for (const { id, order } of change.orders) account.updateList(id, { order });
     void storeGroups(change.groups).catch(() => {});
   }
 

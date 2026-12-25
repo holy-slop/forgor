@@ -11,7 +11,7 @@ jest.mock('../../../ui/details/TagCombobox', () => ({ TagCombobox: 'TagCombobox'
 jest.mock('../details/useRecentTags', () => ({ useRecentTags: () => [] }));
 jest.mock('../../../ui/TagColorContext', () => ({ useTagColor: () => () => '#000000' }));
 
-const list = { url: 'a', displayName: 'Work', readOnly: false };
+const list = { id: 'a', name: 'Work', color: '#007AFF', order: 0, readOnly: false };
 
 async function render({ readOnly = false, deleteList }: {
   readOnly?: boolean; deleteList?: () => Promise<string | undefined>;
@@ -22,7 +22,7 @@ async function render({ readOnly = false, deleteList }: {
   const props = {
     panel: { kind: 'info' as const },
     runMove: jest.fn(), moving: false, ids: [], apply: jest.fn(), accent: '#007AFF',
-    source: { listUrl: 'a', subscribe: () => () => {}, getSnapshot: () => snap },
+    source: { listId: 'a', subscribe: () => () => {}, getSnapshot: () => snap },
     account: { subscribe: () => () => {}, lists: () => lists, tasks: () => none },
     meta: {}, saveList: jest.fn(),
     onClose: jest.fn(), onDeleted: jest.fn(), deleteList,

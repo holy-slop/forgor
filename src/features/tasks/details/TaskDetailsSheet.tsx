@@ -51,9 +51,9 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
   const snap = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const { uid, chosen, draft, retry } = f;
   const locked = f.busy;
-  const available = lists.some(l => l.url === f.owner);
+  const available = lists.some(l => l.id === f.owner);
   const disabledForm = locked || snap.readOnly || !!retry || !available;
-  const accent = lists.find(l => l.url === chosen)?.color || DEFAULT_LIST_COLOR;
+  const accent = lists.find(l => l.id === chosen)?.color || DEFAULT_LIST_COLOR;
   // Native events can arrive after a child has replaced the displayed form.
   const active = () => session.snapshot().uid === uid;
   const patch = (change: Partial<TaskDraft>) => { if (active()) session.patch(change); };

@@ -11,7 +11,7 @@ async function setup({ collision = false }: { collision?: boolean } = {}) {
   const b = fx.ids.B;
   const close = jest.fn();
   const env = { account: fx.account, meta: fx.meta };
-  const s = new DetailsSession(env, { listUrl: a, uid: 'p' }, close);
+  const s = new DetailsSession(env, { listId: a, uid: 'p' }, close);
   return { ...fx, a, b, s, env, close, controller: fx.source };
 }
 
@@ -23,7 +23,7 @@ function failing(fx: Awaited<ReturnType<typeof setup>>, failures: number, messag
     return fx.account.moveTask(from, uid, to);
   });
   const env = { account: { ...fx.account, moveTask }, meta: fx.meta };
-  return { moveTask, s: new DetailsSession(env, { listUrl: fx.a, uid: 'p' }, fx.close) };
+  return { moveTask, s: new DetailsSession(env, { listId: fx.a, uid: 'p' }, fx.close) };
 }
 
 test('Done overlays changed fields on latest controller snapshot', async () => {
@@ -43,10 +43,10 @@ test('moving onto a list that has the same uid keeps both: the moved task gets a
   expect(close).toHaveBeenCalledTimes(1);
   expect(account.task(a, 'p')).toBeUndefined();
   expect(account.task(b, 'p')?.title).toBe('Independent');
-  const moved = account.tasks().filter((t) => t.listUrl === b && t.task.title === 'Edited');
+  const moved = account.tasks().filter((t) => t.listId === b && t.task.title === 'Edited');
   expect(moved).toHaveLength(1);
   expect(moved[0].task.uid).not.toBe('p');
-  expect(account.tasks().find((t) => t.task.title === 'Child')).toMatchObject({ listUrl: b, task: { parentUid: moved[0].task.uid } });
+  expect(account.tasks().find((t) => t.task.title === 'Child')).toMatchObject({ listId: b, task: { parentUid: moved[0].task.uid } });
 });
 
 test('a failed move keeps the typed text; Done retries the same move once, without applying the edits twice', async () => {
@@ -83,7 +83,7 @@ test('busy blocks actions, cancel blocks stale Done', async () => {
   blocked();
   await saving;
   expect(close).toHaveBeenCalledTimes(1);
-  const second = new DetailsSession(env, { listUrl: b, uid: 'p' }, close);
+  const second = new DetailsSession(env, { listId: b, uid: 'p' }, close);
   second.patch({ title: 'Cancelled' });
   second.cancel();
   await second.done();
@@ -130,7 +130,7 @@ test('explicit Date off clears Repeat after staging a due date on a DTSTART-only
   const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VTODO', 'UID:p', 'SUMMARY:Parent',
     'DTSTART;VALUE=DATE:20261210', 'RRULE:FREQ=DAILY', 'END:VTODO', 'END:VCALENDAR'].join('\r\n');
   const fx = await listFixture([{ ...parseTodo(ics)!.task, title: 'Parent' }], { name: 'A' });
-  const session = new DetailsSession({ account: fx.account, meta: fx.meta }, { listUrl: fx.listId, uid: 'p' }, jest.fn());
+  const session = new DetailsSession({ account: fx.account, meta: fx.meta }, { listId: fx.listId, uid: 'p' }, jest.fn());
   expect(session.snapshot().draft?.recurrence).toBeDefined();
   session.patch({ due: '2026-12-16' });
   session.patch({ due: undefined });
@@ -161,7 +161,7 @@ test('Done records the tags added in this edit as recently used', async () => {
   const { s, account, meta, controller, env, a } = await setup();
   const tasks = controller.getSnapshot().ui.tasks;
   controller.dispatch({ type: 'setTasks', tasks: { ...tasks, p: { ...tasks.p, tags: ['Kept'] } } });
-  const session = new DetailsSession(env, { listUrl: a, uid: 'p' }, jest.fn());
+  const session = new DetailsSession(env, { listId: a, uid: 'p' }, jest.fn());
   await meta.noteTagsUsed(['old']);
   session.patch({ tags: ['Kept', 'Home', 'work'] });
   await session.done();

@@ -119,12 +119,12 @@ export function DeckBoardScreen({ session, meta, onOpen, active, sync, deleteBoa
   function openSettings(page: 'main' | 'Add Column') {
     entry.close();
     // Anchor an implicit first page by ID before a column drag can change its position.
-    if (selected !== undefined) setPrefs({ view, currentStackId: selected });
+    if (selected !== undefined) setPrefs({ view, currentColumnId: selected });
     setSettings(page);
   }
   function select(id: string) {
     entry.close();
-    setPrefs(prev => ({ view: prev?.view ?? 'list', currentStackId: id }));
+    setPrefs(prev => ({ view: prev?.view ?? 'list', currentColumnId: id }));
   }
   function openSearch() {
     // The search field takes the keyboard; an open card entry ends (and keeps its draft) first.
@@ -246,7 +246,7 @@ export function DeckBoardScreen({ session, meta, onOpen, active, sync, deleteBoa
         <ToolbarItem placement="principal">
           <Picker testID="view-switch" selection={view} onSelectionChange={(next: BoardPrefs['view']) => {
             entry.close();
-            setPrefs({ view: next, currentStackId: selected });
+            setPrefs({ view: next, currentColumnId: selected });
           }} modifiers={[pickerStyle('segmented'), frame({ width: 178 }), accessibilityLabel('Board view')]}>
             <Text modifiers={[tag('list')]}>List</Text>
             <Text modifiers={[tag('columns')]}>Columns</Text>

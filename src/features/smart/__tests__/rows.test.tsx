@@ -26,7 +26,7 @@ async function setup() {
   function editor() {
     const group = rows.groups.find((g) => g.id === day)!;
     const item = group.items.find(
-      (i) => i.kind === 'task' && i.listUrl === url && rows.props(i, group)?.isEditing && i.task.title === '',
+      (i) => i.kind === 'task' && i.listId === url && rows.props(i, group)?.isEditing && i.task.title === '',
     );
     if (item?.kind !== 'task') throw Error('Missing active editor');
     return { uid: item.task.uid, actions: rows.props(item, group)!.actions };

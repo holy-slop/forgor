@@ -65,7 +65,7 @@ export const HOME = { ...DEMO_LIST, displayName: 'Home', url: 'memory://demo/hom
 export const DEMO_LISTS: TaskListInfo[] = [DEMO_LIST, GROCERIES, WORK, HOME];
 
 /** Literal iCalendar properties (tags, URL, repeat rules) written the way other clients write them. */
-export function seedExtras(now: Date, seed: (name: string, ics: string, listUrl: string) => void) {
+export function seedExtras(now: Date, seed: (name: string, ics: string, collectionUrl: string) => void) {
   const local = (days: number, hour = 12) =>
     new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, hour);
   const utc = (date: Date) => date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');

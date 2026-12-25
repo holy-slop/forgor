@@ -37,7 +37,7 @@ export class ListSession {
   private nextNoticeId = 1;
   private readonly unsubscribe: () => void;
 
-  constructor(private readonly store: LocalStore, readonly listUrl: string, private readonly now: () => string = () => new Date().toISOString()) {
+  constructor(private readonly store: LocalStore, readonly listId: string, private readonly now: () => string = () => new Date().toISOString()) {
     this.unsubscribe = store.subscribe(() => this.emit());
   }
 
@@ -47,10 +47,6 @@ export class ListSession {
       this.listeners.delete(listener);
     };
   };
-
-  private get listId(): string {
-    return this.listUrl;
-  }
 
   private exists(): boolean {
     const row = this.store.getState().tables.lists.get(this.listId);

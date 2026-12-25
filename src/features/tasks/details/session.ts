@@ -10,7 +10,7 @@ export interface DetailsEnv {
 }
 
 export interface DetailsTarget {
-  listUrl: string;
+  listId: string;
   uid: string;
 }
 
@@ -47,10 +47,10 @@ export class DetailsSession {
     this.current = this.frame(target);
   }
 
-  private frame({ listUrl, uid }: DetailsTarget): Frame {
-    const task = this.env.account.task(listUrl, uid);
+  private frame({ listId, uid }: DetailsTarget): Frame {
+    const task = this.env.account.task(listId, uid);
     return {
-      uid, listUrl, owner: listUrl, chosen: listUrl, draft: task && draftFromTask(task),
+      uid, listId, owner: listId, chosen: listId, draft: task && draftFromTask(task),
       busy: false, nested: !!this.parents.length,
     };
   }
@@ -95,10 +95,10 @@ export class DetailsSession {
 
   open(uid: string) {
     if (!this.editable) return;
-    const listUrl = this.current.owner;
-    if (this.env.account.task(listUrl, uid)?.parentUid !== this.current.uid) return;
+    const listId = this.current.owner;
+    if (this.env.account.task(listId, uid)?.parentUid !== this.current.uid) return;
     this.parents.push(this.current);
-    this.current = this.frame({ listUrl, uid });
+    this.current = this.frame({ listId, uid });
     this.update({});
   }
 
@@ -127,7 +127,7 @@ export class DetailsSession {
   async done() {
     const f = this.current;
     const { account } = this.env;
-    const { uid, listUrl, chosen, draft, retry } = f;
+    const { uid, listId, chosen, draft, retry } = f;
     if (this.locked || this.controller.getSnapshot().readOnly || !draft) return;
     this.update({ busy: true, message: undefined });
     try {
@@ -147,12 +147,12 @@ export class DetailsSession {
         const { title, notes, url } = draft;
         this.update({ draft: draftFromTask({ ...next[uid], title, notes, url }) });
       }
-      if (chosen !== listUrl) {
+      if (chosen !== listId) {
         // Until the move completes, Done retries it (the edits above are not applied twice).
         this.update({ retry: 'move' });
         let moved: string;
         try {
-          ({ uid: moved } = await account.moveTask(listUrl, uid, chosen));
+          ({ uid: moved } = await account.moveTask(listId, uid, chosen));
         } catch (e) {
           this.update({ message: e instanceof Error && e.message ? e.message : 'The reminder could not be moved. Tap Done to try again.' });
           return;

@@ -67,7 +67,7 @@ test('picker choices and step controls are individually identified buttons', () 
   const rows = controls([
     RepeatPicker({ due:'2026-01-01', accent, onChange,
       value:{ kind:'structured', frequency:'weekly', interval:3, weekdays:['MO'], end:{ kind:'after', count:3 } } }),
-    ListPicker({ value:'a', onChange, lists:[{ url:'b', displayName:'Work', readOnly:false }] }),
+    ListPicker({ value:'a', onChange, lists:[{ id:'b', name:'Work', color:'#007AFF', order:0, readOnly:false }] }),
   ]);
   for (const id of ['repeat-option-weekdays','repeat-frequency-daily','end-repeat-option-onDate',
     'repeat-interval-increment','end-repeat-count-decrement','list-option-0']) {

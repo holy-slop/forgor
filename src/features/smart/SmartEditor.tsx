@@ -61,7 +61,7 @@ export function SmartEditor({
     days: String(date?.kind === 'next' ? date.days : 7),
     tags: filter?.tags?.values ?? [],
     mode: filter?.tags?.mode ?? 'any',
-    listUrls: filter?.listUrls ?? [],
+    listIds: filter?.listIds ?? [],
     includeCompleted: filter?.includeCompleted ?? false,
   });
   const days = useNativeState(f.days);
@@ -69,9 +69,9 @@ export function SmartEditor({
   const saving = useRef(false);
   const [error, setError] = useState('');
   const invalid = f.date === 'next' && !/^[1-9]\d{0,3}$/.test(f.days);
-  const missing = f.listUrls.filter((url) => !lists.some((l) => l.url === url));
+  const missing = f.listIds.filter((url) => !lists.some((l) => l.id === url));
   const tags = new Map([...f.tags, ...tagIndex(tasks).map((t) => t.tag)].map((t) => [t.toLowerCase(), t]));
-  function check(key: 'tags' | 'listUrls', value: string, label: string, index: number) {
+  function check(key: 'tags' | 'listIds', value: string, label: string, index: number) {
     const selected = f[key].find((v) =>
       key === 'tags' ? v.toLowerCase() === value.toLowerCase() : v === value,
     );
@@ -177,10 +177,10 @@ export function SmartEditor({
                 change={(mode) => set({ ...f, mode })}
               />
               {[...tags.values()].map((tag, i) => check('tags', tag, '#' + tag, i))}
-              <Text modifiers={rowChrome(10)}>Lists · {f.listUrls.length ? 'Selected' : 'All'}</Text>
-              {lists.map((l, i) => check('listUrls', l.url, l.displayName, i))}
+              <Text modifiers={rowChrome(10)}>Lists · {f.listIds.length ? 'Selected' : 'All'}</Text>
+              {lists.map((l, i) => check('listIds', l.id, l.name, i))}
               {missing.map((url, i) =>
-                check('listUrls', url, 'Unavailable list ' + (i + 1), lists.length + i),
+                check('listIds', url, 'Unavailable list ' + (i + 1), lists.length + i),
               )}
             </>
           ),

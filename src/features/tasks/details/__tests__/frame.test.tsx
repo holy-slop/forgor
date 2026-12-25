@@ -123,7 +123,7 @@ async function taskSheet() {
   const onClose = jest.fn();
   const view = createRoot();
   await act(async () => view.render(
-    <TaskDetailsSheet env={{ account: fx.account, meta: fx.meta }} target={{ listUrl: fx.listId, uid: 'milk' }} onClose={onClose} />,
+    <TaskDetailsSheet env={{ account: fx.account, meta: fx.meta }} target={{ listId: fx.listId, uid: 'milk' }} onClose={onClose} />,
   ));
   return { view, store: fx.workspace, onClose };
 }

@@ -1,5 +1,5 @@
 import { makeWorkspace } from './fixtures';
-import { selectBoards, selectDueCards, selectListInfos, selectListTasks, selectLists } from '../selectors';
+import { selectBoards, selectDueCards, selectListTasks, selectLists } from '../selectors';
 
 describe('selectors', () => {
   it('selectDueCards skips archived cards and archived boards and carries the board title', async () => {
@@ -32,14 +32,12 @@ describe('selectors', () => {
     const s1 = workspace.store.getState();
     const tasks = selectListTasks(s1);
     const lists = selectLists(s1);
-    const infos = selectListInfos(s1);
     expect(tasks).toHaveLength(1);
-    expect(infos[0]).toMatchObject({ displayName: 'A', readOnly: false });
+    expect(lists[0]).toMatchObject({ name: 'A', readOnly: false });
     workspace.createBoard({ title: 'B', color: '#fff' });
     const s2 = workspace.store.getState();
     expect(selectListTasks(s2)).toBe(tasks);
     expect(selectLists(s2)).toBe(lists);
-    expect(selectListInfos(s2)).toBe(infos);
   });
 
   it('selectLists breaks ties on order and name by id', async () => {
