@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-25-local-first-design.md` (read it first; this plan implements its "Suggested phasing" steps 1 and 2). Later phases (engine and adapters, Deck sync, location and accounts, scripts and docs) get their own plans.
 
+Old layer last present at: 51e68d8
+
 ## Global Constraints
 
 - Expo SDK 58 in Expo Go, iOS 26+, no custom native code, no new native modules.
