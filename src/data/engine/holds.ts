@@ -9,7 +9,7 @@ import {
   liveFields, planResolution, planStructure, resolutionContext,
   type ConflictDraft, type ResolutionPlan, type StructureHold,
 } from '../taskConflicts';
-import { resolveMoveClash, settleMoved } from './moves';
+import { resolveMoveClash, settleFolded, settleMoved } from './moves';
 import { mine, taskDirty, without, withParent, type ConflictRecord, type EngineContext, type ListSync, type TaskSync } from './types';
 import { allTasks, rowsIn } from './rows';
 
@@ -320,7 +320,9 @@ async function reown(ctx: EngineContext, conflict: Conflict, id: string, row: Ro
 /**
  * The `list:<id>` resolver: a choice on a task conflict (`planResolution`) applied to the rows in
  * one transaction, ending the hold; a later pass sends what it changed. Refused on a read-only
- * list (the conflict stays). A task or list no longer here has nothing left to decide.
+ * list (the conflict stays). A task or list no longer here has nothing left to decide. A released
+ * row with a moveClash's folded fields (held on this conflict when its move was chosen) is then
+ * decided (`settleFolded`; else at the next pass).
  */
 export async function resolveTask(ctx: EngineContext, conflict: Conflict, resolution: Resolution): Promise<void> {
   const unsupported = () => new Error(`Unsupported resolution for a ${conflict.kind} conflict.`);
@@ -362,6 +364,7 @@ export async function resolveTask(ctx: EngineContext, conflict: Conflict, resolu
     // What the resolution released goes to the top level if its parent is gone (#17), before any send.
     liftOrphans(ctx, tx, listId);
   });
+  await settleFolded(ctx, [listId]).catch((error) => ctx.log(`sync: task changes not stored: ${errorCategory(error)}`));
 }
 
 /** The conflict's task lives in another list of this backend now (held on it, or by its uid). */

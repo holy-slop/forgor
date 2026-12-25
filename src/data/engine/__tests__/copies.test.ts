@@ -145,12 +145,15 @@ describe('a complex reminder conflict keeps both versions (no conflict recorded)
     expect(h.notices.map((n) => n.message)).toEqual([notice]);
   });
 
-  it('one clashing scalar field is still held on a fields conflict', async () => {
+  it('one clashing scalar field is still held on a fields conflict, named by the merged title', async () => {
     const { h, id } = await setup([t('m', 'Trip', { URL: 'https://a.test' })]);
     h.todos.tamper(url('m'), (ics) => ics.replace('URL:https://a.test', 'URL:https://cloud.test'));
-    edit(h, id, 'm', { url: 'https://mine.test' });
+    edit(h, id, 'm', { url: 'https://mine.test', title: 'Road trip' });
     expect(await h.pass()).toEqual([]);
-    expect(syncOf(h, id, 'm')?.held).toBe(conflictId(owner(id), 'm', 'fields'));
+    const cid = conflictId(owner(id), 'm', 'fields');
+    expect(syncOf(h, id, 'm')?.held).toBe(cid);
+    // The title merged on its own (only mine changed it): the conflict shows it.
+    expect(conflicts(h)).toEqual([expect.objectContaining({ id: cid, object: expect.objectContaining({ title: 'Road trip' }) })]);
     expect(copies(h, id)).toEqual([]);
     expect(h.notices).toEqual([]);
   });
@@ -165,16 +168,22 @@ describe('a complex reminder conflict keeps both versions (no conflict recorded)
     expect(anyDirty(h, id)).toBe(false);
   });
 
-  it('a clashing parent: the copy goes under my parent, the original under the cloud one', async () => {
-    const { h, id } = await setup([t('m', 'Trip', { DESCRIPTION: 'Pack' }), t('p', 'P'), t('q', 'Q')]);
+  it('a clashing parent: the copy goes at the end under my parent, the original under the cloud one', async () => {
+    const { h, id } = await setup([
+      t('m', 'Trip', { DESCRIPTION: 'Pack', ...order(1) }), t('p', 'P', order(2)), t('q', 'Q', order(3)),
+      t('c', 'C', { 'RELATED-TO;RELTYPE=PARENT': 'p', ...order(5000) }),
+    ]);
     cloudNotes(h, 'm', 'Pack shoes', '\r\nRELATED-TO;RELTYPE=PARENT:q');
     edit(h, id, 'm', { notes: 'Pack socks' });
-    place(h, id, 'm', { parentUid: 'p' });
+    place(h, id, 'm', { parentUid: 'p', sortOrder: 1 }); // first under P (before C) as I placed it
     expect(await h.pass()).toEqual([]);
 
     expect(serverTask(h, 'm')).toMatchObject({ notes: 'Pack shoes', parentUid: 'q' });
     expect(serverCopy(h)).toMatchObject({ notes: 'Pack socks', parentUid: 'p' });
     expect(copies(h, id)[0].data.task.parentUid).toBe('p');
+    // At the end under P: after C, not where mine sat.
+    expect(serverTasks(h).filter((x) => x.parentUid === 'p').map((x) => x.title)).toEqual(['C', 'Trip (copy)']);
+    expect(serverCopy(h)!.sortOrder).toBeGreaterThan(serverTask(h, 'c').sortOrder);
     expect(anyDirty(h, id)).toBe(false);
   });
 
@@ -314,6 +323,53 @@ describe('a complex reminder conflict keeps both versions (no conflict recorded)
     ]);
     expect(h.notices.map((n) => n.message)).toEqual([notice]);
     expect(anyDirty(h, id)).toBe(false);
+  });
+
+  it('a copy made at a 412 renumbers its siblings, and they are sent in the same pass', async () => {
+    const { h, id } = await setup([t('m', 'Trip', { DESCRIPTION: 'Pack', ...order(1) }), t('n', 'n', order(2))]);
+    const update = h.todos.updateTodo.bind(h.todos);
+    let puts = 0;
+    h.todos.updateTodo = (obj, ics) => {
+      if (obj.url === url('m') && ++puts === 1) cloudNotes(h, 'm', 'Pack shoes');
+      return update(obj, ics);
+    };
+    edit(h, id, 'm', { notes: 'Pack socks' });
+    const { calls, failures } = await passCalls(h);
+    expect(failures).toEqual([]);
+
+    const [copy] = copies(h, id);
+    // The 412, the original again (renumbered too: there is no gap), the copy, then its sibling.
+    expect(writes(calls)).toEqual(['PUT m.ics', 'PUT m.ics', `PUT-new ${copy.data.task.uid}`, 'PUT n.ics']);
+    expect(serverTasks(h).map((x) => x.title)).toEqual(['Trip', 'Trip (copy)', 'n']);
+    expect(anyDirty(h, id)).toBe(false);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+  });
+
+  it('a copy made by the hold check at a 412 (edited while its conflict was stored) is sent in the same pass, with its siblings', async () => {
+    const { h, id } = await setup([t('m', 'Trip', { DESCRIPTION: 'Pack', URL: 'https://a.test', ...order(1) }), t('n', 'n', order(2))]);
+    const update = h.todos.updateTodo.bind(h.todos);
+    let puts = 0;
+    h.todos.updateTodo = (obj, ics) => {
+      if (obj.url === url('m') && ++puts === 1) cloudNotes(h, 'm', 'Pack shoes', '\r\nURL:https://cloud.test');
+      return update(obj, ics);
+    };
+    h.todos.tamper(url('m'), (ics) => ics.replace(/^URL:.*\r\n/m, ''));
+    expect(await h.pass()).toEqual([]);
+    edit(h, id, 'm', { url: 'https://mine.test' });
+    // One clashing field at the 412: held. While its conflict is stored the notes change here too.
+    const record = h.center.record.bind(h.center);
+    jest.spyOn(h.center, 'record').mockImplementationOnce(async (conflict) => {
+      edit(h, id, 'm', { notes: 'Pack socks' });
+      await record(conflict);
+    });
+    const { calls, failures } = await passCalls(h);
+    expect(failures).toEqual([]);
+
+    const [copy] = copies(h, id);
+    expect(copy.data.task).toMatchObject({ notes: 'Pack socks', url: 'https://mine.test' });
+    expect(writes(calls)).toEqual(expect.arrayContaining([`PUT-new ${copy.data.task.uid}`, 'PUT n.ics']));
+    expect(conflicts(h)).toEqual([]);
+    expect(serverTasks(h).map((x) => x.title)).toEqual(['Trip', 'Trip (copy)', 'n']);
   });
 
   it('Review Focus 1: an unsent copy survives a restart and is sent once', async () => {

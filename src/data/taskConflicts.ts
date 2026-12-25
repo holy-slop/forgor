@@ -186,6 +186,16 @@ export interface MergePlan {
   refusedEdit?: boolean;
 }
 
+/** Decision 13: my version of a reminder as a new one (`uid`), "… (copy)", without the original's stamps. */
+export function copyOf(local: Task, uid: string): Task {
+  const { createdAt: _createdAt, modifiedAt: _modifiedAt, ...mine } = local;
+  return { ...mine, uid, title: copyTitle(local.title) };
+}
+
+/** Decision 13's notice: `named` is the reminder's title as last synced, `copy` the copy's. */
+export const copyNotice = (named: string, copy: string) =>
+  `"${named}" changed here and in the cloud in ways that can’t be merged. Yours is now "${copy}".`;
+
 const changedNotice = (named: string) => `"${named}" was changed on the server. Showing the latest version.`;
 
 /** `"X" <why>, so it wasn't deleted.` (Clear Completed and smart-result deletes, #24). */
@@ -212,11 +222,9 @@ export function planMerge(input: MergeInput): MergePlan {
     return { base: fresh, local: cloud(), next: 'write', notice: changedNotice(named) };
   }
   if (needsCopy(conflicts)) {
-    // Not asked about (decision 13): mine is kept whole, as a new reminder without the original's stamps.
-    const { createdAt: _createdAt, modifiedAt: _modifiedAt, ...mine } = local;
-    const copy: Task = { ...mine, uid: input.newUid(), title: copyTitle(local.title) };
-    const notice = `"${named}" changed here and in the cloud in ways that can’t be merged. Yours is now "${copy.title}".`;
-    return { base: fresh, local: cloud(), next: 'write', copy, notice };
+    // Not asked about (decision 13): mine is kept whole as a new reminder.
+    const copy = copyOf(local, input.newUid());
+    return { base: fresh, local: cloud(), next: 'write', copy, notice: copyNotice(named, copy.title) };
   }
   // The auto-merged fields apply now; the conflicted ones show the local value.
   return { base: fresh, local: value, next: 'hold', conflict: { kind: 'fields', title: value.title || named, fields: conflicts } };

@@ -22,7 +22,8 @@ export interface ListSync extends SyncMeta {
  * confirmed yet; `moving` the address in another list of a MOVE that may have gone out (`copy`: a
  * create there from the row's text, whose source is deleted once it landed). `uncertain`: payloads
  * of writes whose answer was lost. `folded`: fields the merge of a `moveClash` (#22) found changed
- * on both sides, held on a `fields` conflict once the move is chosen (`moves.ts`).
+ * on both sides, decided as a merge once the move is chosen (a copy, or a `fields` conflict; the
+ * row isn't sent before; `moves.ts`).
  */
 export interface TaskSync extends SyncMeta {
   remote?: TaskAddress & { etag?: string; moving?: TaskAddress & { copy?: true } };

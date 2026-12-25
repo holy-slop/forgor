@@ -8,7 +8,7 @@ import { MERGE_ROUNDS, planMerge, serverAncestors, skippedNotice, type MergePlan
 import { addCopy } from './copies';
 import { checkStructure, holdStructure, liftBeforeSend, listBefore, sameConflict, taskConflict } from './holds';
 import { reviewReadOnly } from './lists';
-import { landed, movesTouch, syncMoves } from './moves';
+import { landed, movesTouch, settleFolded, syncMoves } from './moves';
 import {
   countAttempt, depthOf, endsPass, mine, passError, refuse, sameTask, StorageFailure, syncsAt, taskDirty, without,
   type EngineContext, type ListSync, type Pass, type TaskSync,
@@ -35,7 +35,10 @@ export interface TaskRun {
   readonly elsewhere: Map<string, { listId: string; cloud: RemoteTask }>;
   /** Rows moving out of a list whose read this pass still had their server copy (by row id). */
   readonly atSource: Set<string>;
-  /** Copies a merge made after the reads (decision 13; by row id): sent by their list's push this pass. */
+  /**
+   * Copies a merge made after the reads (decision 13), and the siblings renumbered for them (by row
+   * id): sent by their list's push this pass.
+   */
   readonly copies: string[];
 }
 
@@ -61,7 +64,8 @@ export interface ReconcileContext {
  * - `taken`: a clean row took the cloud copy as data and base;
  * - `adopted`: the cloud copy is one of the row's lost writes (`uncertain`): it became the base;
  * - `merged`: a dirty row was merged onto the cloud copy (now its base); it stays dirty. A complex
- *   clash took the cloud's values and made my version a new row, `copy` (decision 13);
+ *   clash took the cloud's values and made my version a new row, `copy` (decision 13; with the
+ *   siblings renumbered for it);
  * - `settled`: a merge ended the row's pending change (taken, restored or purged; see `notice`);
  * - `purged`: the row left the device (deleted on both sides, or a clean row gone in the cloud);
  * - `recreate`: an unconfirmed create isn't on the server: its candidates went, it is sent again;
@@ -71,7 +75,7 @@ export interface ReconcileContext {
  */
 export type ReconcileResult =
   | { kind: 'unchanged' | 'taken' | 'adopted' | 'settled' | 'purged' | 'recreate' }
-  | { kind: 'merged'; copy?: string }
+  | { kind: 'merged'; copy?: { id: string; renumbered: string[] } }
   | { kind: 'added'; id: string }
   | { kind: 'hold' | 'held'; plan: MergePlan };
 
@@ -235,6 +239,7 @@ export async function syncTasks(ctx: EngineContext, backend: ListsBackend, pass:
   const run: TaskRun = { read: new Map(), unread: new Set(), waiting: new Set(), elsewhere: new Map(), atSource: new Set(), copies: [] };
   const lists = syncedLists(ctx, pass);
   try {
+    await settleFolded(ctx, lists.map((list) => list.id)); // a moveClash's fields still undecided (decision 13)
     for (const list of lists) {
       if (dueRead(ctx, pass, list)) await pullList(ctx, backend, run, list);
     }
@@ -381,6 +386,8 @@ async function holdMerge(ctx: EngineContext, run: TaskRun, list: SyncedList, id:
   const held = await ctx.hold('tasks', id, conflict, (tx) => {
     const now = tx.raw('tasks', id);
     const result = now && reconcileTask(tx, now, cloud, context, conflict.id);
+    // Changed meanwhile into a complex clash: its copy goes out this pass too.
+    if (result?.kind === 'merged' && result.copy) run.copies.push(result.copy.id, ...result.copy.renumbered);
     if (!now || result?.kind !== 'held') return false;
     const wanted = taskConflict(tx.state().tables, now.data.listId, now.data.task.uid, result.plan.conflict!);
     return sameConflict(wanted, conflict) || wanted;
@@ -393,13 +400,14 @@ function reconcileContext(ctx: EngineContext, listId: string): ReconcileContext 
 }
 
 /**
- * The row has something to send to `list` now: it is dirty and not held, refused or waiting, it
- * is not a move (moves.ts sends those), and it is not a create with a blank title (never written).
+ * The row has something to send to `list` now: it is dirty and not held, refused, waiting or with
+ * a moveClash's folded fields undecided (`settleFolded`), it is not a move (moves.ts sends those),
+ * and it is not a create with a blank title (never written).
  */
 function pushable(ctx: EngineContext, row: Row<TaskRecord>, list: SyncedList, run?: TaskRun): boolean {
   const sync = syncOf(row);
   if (row.data.listId !== list.id || !mine(ctx, row) || !syncsAt(ctx, list.id, list.href)) return false;
-  if (sync?.held || sync?.refused || run?.waiting.has(row.data.id)) return false;
+  if (sync?.held || sync?.refused || sync?.folded || run?.waiting.has(row.data.id)) return false;
   if (sync?.remote && (sync.remote.list !== list.href || sync.remote.moving)) return false; // a move (or one that may have landed)
   if (!taskDirty(row, list.href)) return false;
   return !!sync?.remote?.etag || !!sync?.deleted || row.data.task.title.trim() !== '';
@@ -421,8 +429,9 @@ async function pushList(ctx: EngineContext, backend: ListsBackend, pass: Pass, r
     for (const id of writeOrder(ctx, run, list)) {
       if ((await pushWrite(ctx, backend, run, list, id)) === 'stop') return;
     }
-    // Copies a 412's merge made meanwhile (decision 13) go out in this pass too.
-    for (let id = run.copies.shift(); id !== undefined; id = run.copies.shift()) {
+    // Copies a 412's merge made meanwhile (decision 13), and the siblings renumbered for them, go
+    // out in this pass too.
+    for (let id = nextCopy(ctx, run, list); id !== undefined; id = nextCopy(ctx, run, list)) {
       if ((await pushWrite(ctx, backend, run, list, id)) === 'stop') return;
     }
     const { ids, server } = deleteOrder(ctx, list);
@@ -435,6 +444,13 @@ async function pushList(ctx: EngineContext, backend: ListsBackend, pass: Pass, r
     ctx.log('sync: task changes not stored');
     ctx.stall();
   }
+}
+
+/** The next of `run.copies` in the list, taken off it (those of other lists stay for theirs). */
+function nextCopy(ctx: EngineContext, run: TaskRun, list: SyncedList): string | undefined {
+  const tasks = tasksOf(ctx);
+  const at = run.copies.findIndex((id) => tasks.get(id)?.data.listId === list.id);
+  return at < 0 ? undefined : run.copies.splice(at, 1)[0];
 }
 
 /** The list's creates and updates, parents first. */
@@ -607,7 +623,7 @@ async function reconcileNow(ctx: EngineContext, run: TaskRun, list: SyncedList, 
     const row = tx.raw('tasks', id);
     return row && mine(ctx, row) ? reconcileTask(tx, row, cloud, context) : undefined;
   });
-  if (result?.kind === 'merged' && result.copy) run.copies.push(result.copy);
+  if (result?.kind === 'merged' && result.copy) run.copies.push(result.copy.id, ...result.copy.renumbered);
   if (result?.kind === 'hold') await holdMerge(ctx, run, list, id, cloud, result.plan);
 }
 
