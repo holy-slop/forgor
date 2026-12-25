@@ -611,6 +611,7 @@ function applyFolded(tx: Tx, id: string, recorded: ReadonlySet<string>, out: Set
   const task = applyTaskChoices(mine, choice.fields, Object.fromEntries(choice.fields.map((f) => [f.field, 'cloud' as const])));
   tx.putRow('tasks', id, { data: { ...row.data, task }, sync: without(sync, 'folded'), origin: row.origin });
   const copy = copyOf(mine, defaultNewUid());
+  // Its renumbered siblings need no `run.copies`: a choice runs outside a pass, and the pass's sweep runs before `writeOrder`.
   addCopy(tx, row.data.listId, task.uid, copy);
   const named = (choice.fields.find((f) => f.field === 'title')?.base as string | undefined) ?? sync.base?.title ?? mine.title;
   out.notices.push({ listId: row.data.listId, message: copyNotice(named, copy.title) });
@@ -618,7 +619,8 @@ function applyFolded(tx: Tx, id: string, recorded: ReadonlySet<string>, out: Set
 
 /**
  * Records the `fields` conflicts folded rows ask in. Recorded afresh: one may share its id with the
- * conflict being resolved, which must not take it along. On a failure the ones recorded go again.
+ * conflict being resolved, which must not take it along. On a failure the ones recorded go again
+ * (unless a row is held on one).
  */
 async function recordAsks(ctx: EngineContext, records: readonly ConflictRecord[]): Promise<Set<string>> {
   const recorded = new Set<string>();
@@ -628,20 +630,28 @@ async function recordAsks(ctx: EngineContext, records: readonly ConflictRecord[]
       recorded.add(record.id);
     }
   } catch (error) {
-    await dropAll(ctx, recorded);
+    await dropUnheld(ctx, recorded);
     throw error;
   }
   return recorded;
 }
 
-async function dropAll(ctx: EngineContext, ids: Iterable<string>): Promise<void> {
-  for (const id of ids) await ctx.center.drop(id).catch(() => undefined);
+/**
+ * Drops recorded conflicts no row is held on, each checked right before its drop: another call
+ * may have recorded the same id and held a row on it (a resolution and a pass meeting the same
+ * released row), and that row must not be left held on a missing conflict.
+ */
+async function dropUnheld(ctx: EngineContext, ids: Iterable<string>): Promise<void> {
+  for (const id of ids) {
+    const held = [...ctx.store.getState().tables.tasks.values()].some((row) => row.sync?.held === id);
+    if (!held) await ctx.center.drop(id).catch(() => undefined);
+  }
 }
 
 /** The notices of the copies made, and the recorded conflicts no row was held on dropped. */
 async function finish(ctx: EngineContext, recorded: ReadonlySet<string>, out: Settled): Promise<void> {
   for (const { listId, message } of out.notices) ctx.notice(listId, message);
-  await dropAll(ctx, [...recorded].filter((cid) => !out.held.has(cid)));
+  await dropUnheld(ctx, [...recorded].filter((cid) => !out.held.has(cid)));
 }
 
 /**
@@ -696,7 +706,7 @@ export async function resolveMoveClash(ctx: EngineContext, conflict: Conflict, r
       for (const rid of plan.rows) applyFolded(tx, rid, recorded, out);
     });
   } catch (error) {
-    await dropAll(ctx, recorded); // the choice wasn't applied: nothing of it stays
+    await dropUnheld(ctx, recorded); // the choice wasn't applied: nothing of it stays
     throw error;
   }
   await finish(ctx, recorded, out);
@@ -717,14 +727,28 @@ function underClash(tables: Tables, index: StoreState['index'], row: Row<TaskRec
   return false;
 }
 
+/** Stores with a `settleFolded` running: one at a time, so two never record and drop the same conflict. */
+const settling = new WeakSet<object>();
+
 /**
  * Folded fields still undecided in these lists, decided now as `resolveMoveClash` decides them:
  * a row held on another conflict when its move was chosen, once that one is resolved (or its hold
  * released), and a row whose `fields` conflict couldn't be stored. Rows still held, or under a task
  * held on its `moveClash`, wait. Until it is decided a folded row isn't sent (`moveTarget`,
- * `pushable`). A conflict that can't be stored leaves the rows for the next pass.
+ * `pushable`). A conflict that can't be stored leaves the rows for the next pass, and so does a
+ * call made while another runs (a pass meeting a resolution's: the running one decides them).
  */
 export async function settleFolded(ctx: EngineContext, listIds: readonly string[]): Promise<void> {
+  if (settling.has(ctx.store)) return;
+  settling.add(ctx.store);
+  try {
+    await settleNow(ctx, listIds);
+  } finally {
+    settling.delete(ctx.store);
+  }
+}
+
+async function settleNow(ctx: EngineContext, listIds: readonly string[]): Promise<void> {
   const due = (tables: Tables, index: StoreState['index']) =>
     allTasks(tables)
       .filter(([, row]) => syncOf(row)?.folded && !row.sync?.held && listIds.includes(row.data.listId) && mine(ctx, row, tables) && !underClash(tables, index, row))
@@ -751,7 +775,7 @@ export async function settleFolded(ctx: EngineContext, listIds: readonly string[
       for (const id of due(tables, index)) applyFolded(tx, id, recorded, out);
     });
   } catch (error) {
-    await dropAll(ctx, recorded);
+    await dropUnheld(ctx, recorded);
     throw error;
   }
   await finish(ctx, recorded, out);

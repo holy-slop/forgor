@@ -1099,6 +1099,28 @@ describe('moves: a moveClash decides its folded subtasks like any merge (decisio
     expect(writes((await passCalls(h)).calls)).toEqual([]);
   });
 
+  it('a pass while a resolution records the folded clash it released: the conflict stays, nothing is overwritten', async () => {
+    const { h, personal, clash } = await clashed(moveHotelDue, hotelDue, heldOnUrl);
+    await h.pass();
+    await h.center.resolve(clash, { kind: 'option', option: 'mine' });
+    const old = conflictId({ kind: 'list', id: personal }, 'hotel', 'fields');
+    const record = h.center.record.bind(h.center);
+    jest.spyOn(h.center, 'record').mockImplementationOnce(async (conflict) => {
+      expect(await h.pass()).toEqual([]); // the pass meets the released subtask too
+      await record(conflict);
+    });
+    await h.center.resolve(old, { kind: 'fields', choices: { url: 'mine' } });
+
+    expect(conflicts(h)).toEqual([
+      expect.objectContaining({ id: old, kind: 'fields', fields: [expect.objectContaining({ field: 'schedule' })] }),
+    ]);
+    expect(syncOf(h, personal, 'hotel')?.held).toBe(old);
+    expect(await h.pass()).toEqual([]);
+    expect(await h.pass()).toEqual([]);
+    expect(serverTask(h, ERRANDS.url, 'hotel').due).toBe('2026-12-28');
+    expect(conflicts(h).map((c) => c.id)).toEqual([old]);
+  });
+
   it('a folded subtask whose hold ends without a choice asks before anything of it is sent', async () => {
     const { h, personal, clash } = await clashed(moveHotelDue, hotelDue, heldOnUrl);
     await h.pass();
