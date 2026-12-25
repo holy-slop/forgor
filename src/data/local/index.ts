@@ -25,7 +25,7 @@ export interface ListPrefs {
 
 export interface BoardPrefs {
   view: 'list' | 'columns';
-  currentStackId?: number;
+  currentStackId?: number | string;
 }
 
 const RECENT_TAGS = 'recentTags';
@@ -84,8 +84,8 @@ export class LocalMeta {
   getListPrefs(url: string) { return this.read<ListPrefs | null>(`list:${url}`, null); }
   setListPrefs(url: string, prefs: ListPrefs) { return this.write(`list:${url}`, prefs); }
 
-  getBoardPrefs(id: number) { return this.read<BoardPrefs | null>(`board:${id}`, null); }
-  setBoardPrefs(id: number, prefs: BoardPrefs) { return this.write(`board:${id}`, prefs); }
+  getBoardPrefs(id: string | number) { return this.read<BoardPrefs | null>(`board:${id}`, null); }
+  setBoardPrefs(id: string | number, prefs: BoardPrefs) { return this.write(`board:${id}`, prefs); }
 
   /** Tags recently applied in the app, most recent first. */
   getRecentTags() { return this.read<string[]>(RECENT_TAGS, []); }
@@ -177,10 +177,10 @@ export class LocalMeta {
     await this.forgetList(from);
   }
 
-  forgetBoard(id: number) { return this.store.remove(`board:${id}`); }
+  forgetBoard(id: string | number) { return this.store.remove(`board:${id}`); }
 
   /** A board created here got its server id: its preferences follow it (unless it has its own). */
-  async moveBoardPrefs(from: number, to: number) {
+  async moveBoardPrefs(from: string | number, to: string | number) {
     const prefs = await this.getBoardPrefs(from);
     if (prefs && !(await this.getBoardPrefs(to))) await this.setBoardPrefs(to, prefs);
     await this.forgetBoard(from);

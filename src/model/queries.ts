@@ -27,7 +27,7 @@ import type { Task, TaskMap } from './types';
  * satisfies it; results hand the caller's object back unchanged as `card`.
  */
 export interface DeckDue {
-  cardId: number;
+  cardId: string | number;
   title: string;
   /** ISO instant, or YYYY-MM-DD for a date without a time. */
   due: string;
