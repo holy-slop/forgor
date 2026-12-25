@@ -2,7 +2,7 @@ import { ConflictCenter, conflictId, ownerKey, type Conflict, type ConflictOwner
 import { MemorySyncStore } from '../store';
 
 const listOwner: ConflictOwner = { kind: 'list', id: 'l1' };
-const boardOwner: ConflictOwner = { kind: 'board', id: 7 };
+const boardOwner: ConflictOwner = { kind: 'board', id: '7' };
 
 function make(owner: ConflictOwner, objectKey: string, kind: Conflict['kind'] = 'editedDeleted'): Omit<Conflict, 'detectedAt'> {
   return {
@@ -272,8 +272,8 @@ describe('ConflictCenter', () => {
 
   it('a resolve that runs while its owner moves removes the moved record (D5: a board created here got its id)', async () => {
     const { store, center } = setup();
-    const from: ConflictOwner = { kind: 'board', id: -5 };
-    const to: ConflictOwner = { kind: 'board', id: 9 };
+    const from: ConflictOwner = { kind: 'board', id: 'b-5' };
+    const to: ConflictOwner = { kind: 'board', id: '9' };
     await center.record(make(from, 'c1'));
     const old = conflictId(from, 'c1', 'editedDeleted');
     const moved = conflictId(to, 'c1', 'editedDeleted');
@@ -290,8 +290,8 @@ describe('ConflictCenter', () => {
 
   it('moveOwner runs its hook after the batch, before anyone sees the moved records', async () => {
     const { center } = setup();
-    const from: ConflictOwner = { kind: 'board', id: -5 };
-    const to: ConflictOwner = { kind: 'board', id: 9 };
+    const from: ConflictOwner = { kind: 'board', id: 'b-5' };
+    const to: ConflictOwner = { kind: 'board', id: '9' };
     await center.record(make(from, 'c1'));
     const order: string[] = [];
     center.subscribe(() => order.push('published'));

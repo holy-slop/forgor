@@ -361,7 +361,7 @@ test.each<[string, Partial<Conflict>, string[], RegExp, string]>([
     options: [{ id: 'discard', label: 'Discard' }], detail: { reason: 'unreadable' },
   }, ['Discard'], /board’s saved changes can’t be read/, 'Saved changes can’t be read'],
   ['lost edit rights on a board (#48)', {
-    owner: { kind: 'board', id: 7 }, kind: 'readOnly', object: { type: 'board', key: '7', title: 'Plans', where: 'Boards' },
+    owner: { kind: 'board', id: '7' }, kind: 'readOnly', object: { type: 'board', key: '7', title: 'Plans', where: 'Boards' },
     options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }],
   }, ['Try Again', 'Discard'], /can no longer change this board/, 'No longer editable'],
   ['a move the server refused', {

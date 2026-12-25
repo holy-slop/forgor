@@ -1,0 +1,793 @@
+import { sameColor, type Board, type Card, type Column, type Comment, type FieldConflict, type Label } from '../../model';
+import { outcomeOf } from '../backends/outcome';
+import type { BoardContents, BoardsBackend, Outcome, RemoteBoard } from '../backends/types';
+import { mergeNamed } from '../deck/merge';
+import { errorCategory } from '../errorText';
+import type { DataOf, Row, SyncMeta, Tables, Tx } from '../store/types';
+import { conflictId, type Conflict, type ConflictOption, type ConflictReason, type Resolution } from '../sync/conflicts';
+import {
+  countAttempt, endsPass, passError, refuse, without,
+  type BoardSync, type CardSync, type ColumnSync, type CommentSync, type EngineContext, type LabelSync, type Pass,
+} from './types';
+
+/** The owner of every board-level conflict (docs/conflicts.md #47, #48). */
+export const BOARDS = { kind: 'boards' } as const;
+
+const WHERE = 'Boards';
+const DEVICE: ConflictOption = { id: 'device', label: 'Keep on This iPhone' };
+const DISCARD: ConflictOption = { id: 'discard', label: 'Discard' };
+const RETRY: ConflictOption = { id: 'retry', label: 'Try Again' };
+const KEEP: ConflictOption = { id: 'keep', label: 'Keep Board' };
+const anyway = (archive: boolean): ConflictOption => ({ id: 'delete', label: archive ? 'Archive Anyway' : 'Delete Anyway' });
+const FALLBACK_MESSAGE = 'Something went wrong.';
+/** Decision 8: a lost create is adopted from items made no earlier than its stamp less this (device vs server clock). */
+const ADOPT_WINDOW_S = 900;
+
+type BoardKind = 'fields' | 'containerGone' | 'containerDeleteChanged' | 'readOnly';
+type Wanted = Omit<Conflict, 'detectedAt'>;
+type Fields = NonNullable<BoardSync['base']>;
+type Field = keyof Fields;
+
+const KINDS: readonly BoardKind[] = ['fields', 'containerGone', 'containerDeleteChanged', 'readOnly'];
+const idOf = (boardId: string, kind: BoardKind) => conflictId(BOARDS, boardId, kind);
+const syncOf = (row: Row<Board>) => row.sync as BoardSync;
+const objectOf = (boardId: string, title: string): Conflict['object'] => ({ type: 'board', key: boardId, title, where: WHERE });
+const remoteOf = (cloud: RemoteBoard): NonNullable<BoardSync['remote']> =>
+  (cloud.token === undefined ? { id: cloud.ref.id } : { id: cloud.ref.id, token: cloud.token });
+/** The board is to be archived or deleted on the server. */
+const removing = (row: Row<Board>) => !!row.sync?.deleted || row.data.archived;
+
+// -- rows ----------------------------------------------------------------------------------------
+
+/** This backend's board rows (tombstones included), in table order. */
+function ownBoards(ctx: EngineContext): [string, Row<Board>][] {
+  return [...ctx.store.getState().tables.boards].filter(([, row]) => row.sync?.backend === ctx.backendId);
+}
+
+const boardRow = (ctx: EngineContext, id: string) => ctx.store.getState().tables.boards.get(id);
+
+/** A board's columns, tags, cards and the cards' comments (tombstones included). */
+interface Contents {
+  columns: [string, Row<Column>][];
+  labels: [string, Row<Label>][];
+  cards: [string, Row<Card>][];
+  comments: [string, Row<Comment>][];
+}
+
+function contentsOf(tables: Tables, boardId: string): Contents {
+  const cards = [...tables.cards].filter(([, row]) => row.data.boardId === boardId);
+  const cardIds = new Set(cards.map(([id]) => id));
+  return {
+    columns: [...tables.columns].filter(([, row]) => row.data.boardId === boardId),
+    labels: [...tables.labels].filter(([, row]) => row.data.boardId === boardId),
+    cards,
+    comments: [...tables.comments].filter(([, row]) => cardIds.has(row.data.cardId)),
+  };
+}
+
+const draftKeys = (cardId: string) => [`comment:${cardId}`, `description:${cardId}`];
+
+/** The board's title or colour differs from its base. */
+function boardFieldsChanged(row: Row<Board>): boolean {
+  const base = syncOf(row)?.base;
+  return !!base && (row.data.title !== base.title || !sameColor(row.data.color, base.color));
+}
+
+/** A row without a confirmed server copy, a tombstone, or one whose synced fields differ from its base. */
+function unsent(sync: (SyncMeta & { remote?: unknown; base?: unknown }) | undefined, changed: () => boolean): boolean {
+  return !sync?.remote || !sync.base || !!sync.deleted || changed();
+}
+
+const columnDirty = (row: Row<Column>) => unsent(row.sync as ColumnSync | undefined, () => {
+  const base = (row.sync as ColumnSync).base!;
+  return row.data.title !== base.title || row.data.order !== base.order;
+});
+const labelDirty = (row: Row<Label>) => unsent(row.sync as LabelSync | undefined, () => {
+  const base = (row.sync as LabelSync).base!;
+  return row.data.title !== base.title || !sameColor(row.data.color, base.color);
+});
+const sameIds = (a: readonly string[], b: readonly string[]) => [...a].sort().join('\n') === [...b].sort().join('\n');
+const cardDirty = (row: Row<Card>) => unsent(row.sync as CardSync | undefined, () => {
+  const base = (row.sync as CardSync).base!;
+  const card = row.data;
+  return card.title !== base.title || card.description !== base.description || card.due !== base.due || card.done !== base.done
+    || card.columnId !== base.columnId || card.order !== base.order || card.archived !== base.archived || !sameIds(card.labelIds, base.labelIds);
+});
+const commentDirty = (row: Row<Comment>) => unsent(row.sync as CommentSync | undefined, () => row.data.message !== (row.sync as CommentSync).base!.message);
+
+/**
+ * Unsent work of a board: its own fields, its rows with something to send, and comment or
+ * description drafts with text not saved yet. `deletes`: unsent deletes count (not for a board
+ * gone in the cloud: they are done there). `texts`: what a conflict offers to Copy.
+ */
+function pendingWork(tables: Tables, boardId: string, options: { deletes: boolean }): { count: number; texts: string[] } {
+  const row = tables.boards.get(boardId);
+  if (!row) return { count: 0, texts: [] };
+  let count = boardFieldsChanged(row) ? 1 : 0;
+  const texts = row.data.title.trim() ? [row.data.title] : [];
+  const note = (dirty: boolean, sync: SyncMeta | undefined, text: string) => {
+    if (!dirty || (sync?.deleted && !options.deletes)) return;
+    count++;
+    if (text.trim()) texts.push(text);
+  };
+  const contents = contentsOf(tables, boardId);
+  for (const [, column] of contents.columns) note(columnDirty(column), column.sync, column.data.title);
+  for (const [, label] of contents.labels) note(labelDirty(label), label.sync, label.data.title);
+  for (const [, card] of contents.cards) note(cardDirty(card), card.sync, card.data.title);
+  for (const [, comment] of contents.comments) note(commentDirty(comment), comment.sync, comment.data.message);
+  for (const [cardId] of contents.cards) {
+    for (const key of draftKeys(cardId)) {
+      const draft = tables.drafts.get(key)?.data;
+      if (draft?.text.trim() && draft.text !== draft.original) note(true, undefined, draft.text);
+    }
+  }
+  return { count, texts };
+}
+
+/** The fields held on the board's `fields` conflict (its conflict decides them). */
+function heldFields(ctx: EngineContext, boardId: string, sync: BoardSync): Set<string> {
+  if (sync.held !== idOf(boardId, 'fields')) return new Set();
+  const conflict = ctx.center.getSnapshot().conflicts.find((c) => c.id === sync.held);
+  return new Set(conflict?.fields?.map((f) => f.field) ?? []);
+}
+
+// -- rolling back ----------------------------------------------------------------------------------
+
+type ContentTable = 'columns' | 'labels' | 'cards' | 'comments';
+
+/**
+ * A row back to its base (each base holds the row's synced fields): an unsent create goes, a
+ * tombstone comes back, a refusal ends. The conflict it was held on joins `held` (it no longer applies).
+ */
+function rollBack(tx: Tx, table: ContentTable, id: string, held: Set<string>): void {
+  const row = tx.raw(table, id);
+  if (!row) return;
+  const sync = row.sync as (SyncMeta & { remote?: unknown; base?: object }) | undefined;
+  if (sync?.held) held.add(sync.held);
+  if (!sync?.remote || !sync.base) {
+    tx.purge(table, id);
+    return;
+  }
+  const data = { ...row.data, ...sync.base } as DataOf<ContentTable>;
+  tx.putRow(table, id, { data, sync: without(sync, 'deleted', 'refused', 'attempts', 'held'), origin: row.origin });
+}
+
+/** Tombstones of the cards back, and of their comments (a column or board removal took them along). */
+function restoreCards(tx: Tx, cards: readonly [string, Row<Card>][], comments: readonly [string, Row<Comment>][]): void {
+  const ids = new Set(cards.map(([id]) => id));
+  for (const [id, card] of cards) if (card.sync?.deleted) tx.setSync('cards', id, without(card.sync, 'deleted'));
+  for (const [id, comment] of comments) {
+    if (ids.has(comment.data.cardId) && comment.sync?.deleted) tx.setSync('comments', id, without(comment.sync, 'deleted'));
+  }
+}
+
+/** Every tombstone of the board's rows back (its delete here took them along). */
+function restoreContents(tx: Tx, boardId: string): void {
+  const contents = contentsOf(tx.state().tables, boardId);
+  for (const [table, rows] of [['columns', contents.columns], ['labels', contents.labels]] as const) {
+    for (const [id, item] of rows) if (item.sync?.deleted) tx.setSync(table, id, without(item.sync, 'deleted'));
+  }
+  restoreCards(tx, contents.cards, contents.comments);
+}
+
+/** The board's own change (fields, archive, delete, refusal) back to its base; a delete brings its rows back. */
+function rollBackBoard(tx: Tx, boardId: string, held: Set<string>): void {
+  const row = tx.raw('boards', boardId);
+  const sync = row?.sync as BoardSync | undefined;
+  if (!row || !sync?.base) return;
+  if (!boardFieldsChanged(row) && !removing(row) && !sync.refused && !sync.force) return;
+  if (sync.held) held.add(sync.held);
+  const data = { ...row.data, title: sync.base.title, color: sync.base.color, archived: false };
+  tx.putRow('boards', boardId, { data, sync: without(sync, 'deleted', 'refused', 'attempts', 'held', 'force'), origin: row.origin });
+  if (sync.deleted) restoreContents(tx, boardId);
+}
+
+/**
+ * #48: the board as listed no longer allows some of its unsent changes; they are discarded like
+ * Discard, with no conflict. Cards need edit rights, columns, tags and the board itself manage
+ * rights too; a board no longer editable takes its unsent comments along (adds, edits, deletes),
+ * one that only lost manage rights keeps them and its card edits. Drafts stay.
+ */
+function discardLostRights(tx: Tx, boardId: string, cloud: RemoteBoard, held: Set<string>): void {
+  if (cloud.canEdit && cloud.canManage) return;
+  let contents = contentsOf(tx.state().tables, boardId);
+  if (!cloud.canEdit) {
+    for (const [id, comment] of contents.comments) if (commentDirty(comment)) rollBack(tx, 'comments', id, held);
+    for (const [id, card] of contents.cards) if (cardDirty(card)) rollBack(tx, 'cards', id, held);
+  }
+  rollBackBoard(tx, boardId, held);
+  contents = contentsOf(tx.state().tables, boardId);
+  const gone = { columns: new Set<string>(), labels: new Set<string>() };
+  for (const [id, column] of contents.columns) {
+    if (!columnDirty(column)) continue;
+    if (!(column.sync as ColumnSync | undefined)?.remote) gone.columns.add(id);
+    else if (column.sync?.deleted) restoreCards(tx, contents.cards.filter(([, card]) => card.data.columnId === id), contents.comments);
+    rollBack(tx, 'columns', id, held);
+  }
+  for (const [id, label] of contents.labels) {
+    if (!labelDirty(label)) continue;
+    if (!(label.sync as LabelSync | undefined)?.remote) gone.labels.add(id);
+    rollBack(tx, 'labels', id, held);
+  }
+  if (!gone.columns.size && !gone.labels.size) return;
+  // Kept card edits can't point at a column or tag that went: a card back to its column, or gone if new there.
+  for (const [id] of contents.cards) {
+    const card = tx.raw('cards', id);
+    if (!card) continue;
+    const base = (card.sync as CardSync | undefined)?.base;
+    let data = card.data;
+    if (gone.columns.has(data.columnId)) {
+      if (!base) {
+        tx.purge('cards', id);
+        continue;
+      }
+      data = { ...data, columnId: base.columnId, order: base.order };
+    }
+    if (data.labelIds.some((l) => gone.labels.has(l))) data = { ...data, labelIds: data.labelIds.filter((l) => !gone.labels.has(l)) };
+    if (data !== card.data) tx.putRow('cards', id, { data, sync: card.sync, origin: card.origin });
+  }
+}
+
+/** Conflicts of rows that were rolled back or removed: dropped. Never throws. */
+async function dropHeld(ctx: EngineContext, held: Set<string>): Promise<void> {
+  for (const id of held) {
+    try {
+      await ctx.center.drop(id);
+    } catch (error) {
+      ctx.log(`sync: board conflict not dropped: ${errorCategory(error)}`);
+    }
+  }
+}
+
+// -- the step ------------------------------------------------------------------------------------
+
+/**
+ * The boards step of a pass (docs/conflicts.md #47, #48): the listing, then the boards' own
+ * creates, field changes, archives and deletes, then the board conflicts brought up to date. A
+ * listing that fails ends the step (it throws), except a 404: a server without Deck has no boards,
+ * and the step ends quietly.
+ */
+export async function syncBoards(ctx: EngineContext, backend: BoardsBackend, pass: Pass): Promise<void> {
+  let listing: RemoteBoard[];
+  try {
+    listing = await backend.listContainers();
+  } catch (error) {
+    if (outcomeOf(error) !== 'gone') throw error;
+    ctx.log('sync: no boards on this server');
+    return;
+  }
+  await applyListing(ctx, listing, pass);
+  try {
+    await pushBoards(ctx, backend, pass);
+  } finally {
+    await reviewConflicts(ctx, pass);
+  }
+}
+
+/**
+ * Matches the listed boards to rows by remote id: stamped creates whose POST may have landed are
+ * adopted first (decision 8), new boards become rows, listed rights are taken as server data and
+ * discard what they no longer allow (#48), and the others merge their fields three ways (#47).
+ * Boards of this backend missing from the listing are gone: removed without pending work, kept
+ * for it (`pass.gone`).
+ */
+async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pass): Promise<void> {
+  const listed = new Map<string, RemoteBoard>();
+  const holds: { id: string; cloud: RemoteBoard }[] = [];
+  const missing: string[] = [];
+  const held = new Set<string>();
+  ctx.write((tx) => {
+    const own = [...tx.state().tables.boards].filter(([, row]) => row.sync?.backend === ctx.backendId);
+    const byRemote = new Map<number, string>();
+    for (const [id, row] of own) {
+      const remote = syncOf(row).remote;
+      if (remote) byRemote.set(remote.id, id);
+    }
+    for (const [id, row] of own) {
+      const sync = syncOf(row);
+      const found = !sync.remote && sync.sent ? adoptable(listing, sync.sent, row.data, byRemote) : undefined;
+      if (!found) continue;
+      byRemote.set(found.ref.id, id);
+      tx.putRow('boards', id, {
+        data: { ...row.data, canEdit: found.canEdit, canManage: found.canManage },
+        sync: { ...without(sync, 'sent', 'attempts', 'refused'), remote: remoteOf(found), base: { ...found.fields } },
+        origin: found.origin,
+      });
+    }
+    for (const cloud of listing) {
+      const id = byRemote.get(cloud.ref.id);
+      if (!id) {
+        const newId = tx.newId();
+        const data: Board = { id: newId, title: cloud.fields.title, color: cloud.fields.color, archived: false, canEdit: cloud.canEdit, canManage: cloud.canManage };
+        const sync: BoardSync = { backend: ctx.backendId, remote: remoteOf(cloud), base: { ...cloud.fields } };
+        tx.putRow('boards', newId, { data, sync, origin: cloud.origin });
+        listed.set(newId, cloud);
+        continue;
+      }
+      listed.set(id, cloud);
+      const before = tx.raw('boards', id)!;
+      if (before.data.canEdit !== cloud.canEdit || before.data.canManage !== cloud.canManage) {
+        tx.putRow('boards', id, { data: { ...before.data, canEdit: cloud.canEdit, canManage: cloud.canManage }, sync: before.sync, origin: before.origin });
+      }
+      discardLostRights(tx, id, cloud, held);
+      const row = tx.raw('boards', id)!;
+      if (syncOf(row).deleted) continue; // a queued delete keeps the base it was made against
+      const plan = mergePlan(ctx, id, row, cloud);
+      if (plan.fresh.length) holds.push({ id, cloud });
+      else applyMerge(tx, id, row, plan);
+    }
+    for (const [id, row] of own) if (syncOf(row).remote && !listed.has(id)) missing.push(id);
+  });
+  pass.boards = listed;
+  await dropHeld(ctx, held);
+  for (const id of missing) {
+    const row = boardRow(ctx, id);
+    if (!row) continue;
+    if (!removing(row) && pendingWork(ctx.store.getState().tables, id, { deletes: false }).count > 0) pass.gone.add(id);
+    else await forgetBoard(ctx, id); // removed on both sides, or nothing to lose
+  }
+  for (const { id, cloud } of holds) await holdFields(ctx, id, cloud, pass);
+}
+
+/**
+ * Decision 8: the first listed board not known when the create was stamped, not another row's,
+ * with the same title and colour, and made no earlier than the stamp less 15 minutes.
+ */
+function adoptable(listing: RemoteBoard[], sent: NonNullable<SyncMeta['sent']>, board: Board, taken: Map<number, string>): RemoteBoard | undefined {
+  const known = new Set(sent.known);
+  const since = Date.parse(sent.at) / 1000 - ADOPT_WINDOW_S;
+  return listing.find((cloud) =>
+    !known.has(String(cloud.ref.id)) && !taken.has(cloud.ref.id) && cloud.fields.title === board.title && sameColor(cloud.fields.color, board.color)
+    && (cloud.token === undefined || Number(cloud.token) >= since));
+}
+
+interface MergePlan {
+  value: Fields;
+  cloud: Fields;
+  /** Conflicts in fields not held yet: a conflict to record (or extend). */
+  fresh: FieldConflict[];
+}
+
+/** The listed fields merged into the row's (`held`: fields kept as mine, decided by their conflict). */
+function mergePlan(ctx: EngineContext, id: string, row: Row<Board>, cloud: RemoteBoard, held = heldFields(ctx, id, syncOf(row))): MergePlan {
+  const mine: Fields = { title: row.data.title, color: row.data.color };
+  const { value, conflicts } = mergeNamed(syncOf(row).base!, mine, cloud.fields);
+  for (const field of held) value[field as Field] = mine[field as Field];
+  return { value, cloud: { ...cloud.fields }, fresh: conflicts.filter((c) => !held.has(c.field)) };
+}
+
+/** The merged fields become the row's, the listing its base (written only when something changed). */
+function applyMerge(tx: Tx, id: string, row: Row<Board>, plan: MergePlan, held?: string): void {
+  const sync = syncOf(row);
+  // The same colour in another spelling stays as the row has it.
+  const color = sameColor(plan.value.color, row.data.color) ? row.data.color : plan.value.color;
+  const data = { ...row.data, title: plan.value.title, color };
+  const unchanged = data.title === row.data.title && color === row.data.color && sync.base?.title === plan.cloud.title && sync.base.color === plan.cloud.color;
+  if (unchanged && (held === undefined || sync.held === held)) return;
+  tx.putRow('boards', id, { data, sync: { ...sync, base: plan.cloud, ...(held ? { held } : {}) }, origin: row.origin });
+}
+
+/**
+ * #47: a field changed on both sides to different values. The conflict is recorded first, then
+ * the row is held on it (merged fields applied, conflicted ones mine, the listing as base). If it
+ * can't be recorded, nothing of the board is sent this pass and the next pass meets it again.
+ */
+async function holdFields(ctx: EngineContext, id: string, cloud: RemoteBoard, pass: Pass): Promise<void> {
+  const row = boardRow(ctx, id);
+  if (!row?.sync || syncOf(row).deleted || !syncOf(row).remote) return;
+  const plan = mergePlan(ctx, id, row, cloud);
+  if (!plan.fresh.length) {
+    ctx.write((tx) => applyMerge(tx, id, row, plan));
+    return;
+  }
+  const cid = idOf(id, 'fields');
+  const existing = ctx.center.getSnapshot().conflicts.find((c) => c.id === cid && syncOf(row).held === cid);
+  const conflict: Wanted = { id: cid, owner: BOARDS, object: objectOf(id, row.data.title), kind: 'fields', fields: [...(existing?.fields ?? []), ...plan.fresh] };
+  const held = await ctx.hold('boards', id, conflict, (tx) => {
+    const now = tx.raw('boards', id);
+    if (!now?.sync || now.sync.deleted || !syncOf(now).remote) return false;
+    const kept = new Set([...heldFields(ctx, id, syncOf(now)), ...conflict.fields!.map((f) => f.field)]);
+    const next = mergePlan(ctx, id, now, cloud, kept);
+    applyMerge(tx, id, now, next, cid);
+    // Conflicts an edit made while recording brought up join the conflict.
+    return next.fresh.length ? { ...conflict, fields: [...conflict.fields!, ...next.fresh] } : true;
+  });
+  if (!held) pass.unheld.add(id);
+}
+
+// -- pushing ---------------------------------------------------------------------------------------
+
+/**
+ * The boards' own changes, after a listing: creates, then field changes, then archives and
+ * deletes. A transient failure stops the rest until the next pass; refusals wait for the user.
+ */
+async function pushBoards(ctx: EngineContext, backend: BoardsBackend, pass: Pass): Promise<void> {
+  for (const [id] of ownBoards(ctx)) {
+    const row = boardRow(ctx, id);
+    if (!row || syncOf(row).remote) continue;
+    if (removing(row)) {
+      await forgetBoard(ctx, id); // never made: a stamped create the listing had would be adopted
+      continue;
+    }
+    if (syncOf(row).refused) continue;
+    if (!(await sendCreate(ctx, backend, id, pass))) return;
+  }
+  for (const [id] of ownBoards(ctx)) {
+    const row = boardRow(ctx, id);
+    const sync = row?.sync as BoardSync | undefined;
+    const current = pass.boards?.get(id);
+    if (!row || !sync?.remote || sync.deleted || sync.refused || !current || pass.gone.has(id) || pass.unheld.has(id)) continue;
+    const patch = patchOf(ctx, id, row);
+    if (patch && !(await sendUpdate(ctx, backend, id, patch, current, pass))) return;
+  }
+  for (const [id] of ownBoards(ctx)) {
+    const row = boardRow(ctx, id);
+    const sync = row?.sync as BoardSync | undefined;
+    if (!row || !sync?.remote || !removing(row) || sync.refused || sync.held === idOf(id, 'containerDeleteChanged') || !pass.boards?.has(id)) continue;
+    if (!(await sendRemoval(ctx, backend, id, pass))) return;
+  }
+}
+
+/**
+ * Decision 8: the create is stamped with the time and the boards known (stored before the POST),
+ * so after a lost answer or a crash the next listing adopts it instead of creating it again.
+ */
+async function sendCreate(ctx: EngineContext, backend: BoardsBackend, id: string, pass: Pass): Promise<boolean> {
+  ctx.write((tx) => {
+    const row = tx.raw('boards', id);
+    if (!row?.sync) return;
+    const known = [...tx.state().tables.boards.values()].flatMap((other) => {
+      const remote = other.sync?.backend === ctx.backendId ? (other.sync as BoardSync).remote : undefined;
+      return remote ? [String(remote.id)] : [];
+    });
+    tx.setSync('boards', id, { ...row.sync, sent: { at: ctx.now().toISOString(), known } });
+  });
+  await ctx.stored();
+  const row = boardRow(ctx, id);
+  if (!row?.sync || removing(row) || syncOf(row).remote) return true; // removed meanwhile: the next listing settles it
+  const result = await backend.createBoard({ title: row.data.title, color: row.data.color });
+  if (!result.ok) return failed(ctx, id, result, 'create');
+  const created = result.value;
+  ctx.write((tx) => {
+    const now = tx.raw('boards', id);
+    if (!now?.sync) return;
+    const data = { ...now.data, canEdit: created.canEdit, canManage: created.canManage };
+    const sync: BoardSync = { ...without(syncOf(now), 'sent', 'attempts', 'refused'), remote: remoteOf(created), base: { ...created.fields } };
+    tx.putRow('boards', id, { data, sync, origin: created.origin });
+  });
+  pass.boards?.set(id, created);
+  return true;
+}
+
+/** The fields that differ from the base (the listing just merged), held ones aside. */
+function patchOf(ctx: EngineContext, id: string, row: Row<Board>): Partial<Fields> | undefined {
+  const sync = syncOf(row);
+  const base = sync.base!;
+  const held = heldFields(ctx, id, sync);
+  const patch: Partial<Fields> = {};
+  if (!held.has('title') && row.data.title !== base.title) patch.title = row.data.title;
+  if (!held.has('color') && !sameColor(row.data.color, base.color)) patch.color = row.data.color;
+  return Object.keys(patch).length ? patch : undefined;
+}
+
+/** One PUT of the changed fields over the board as listed in this pass (the others go as listed). */
+async function sendUpdate(ctx: EngineContext, backend: BoardsBackend, id: string, patch: Partial<Fields>, current: RemoteBoard, pass: Pass): Promise<boolean> {
+  await ctx.stored();
+  const result = await backend.updateBoard(current.ref, patch, current);
+  if (!result.ok) return failed(ctx, id, result, 'update', patch);
+  const value = result.value;
+  ctx.write((tx) => {
+    const now = tx.raw('boards', id);
+    const sync = now?.sync as BoardSync | undefined;
+    if (!now || !sync?.base) return;
+    // Only the sent fields: another client's change of the others is merged at the next listing.
+    const base = { ...sync.base };
+    if ('title' in patch) base.title = value.fields.title;
+    if ('color' in patch) base.color = value.fields.color;
+    tx.putRow('boards', id, { data: now.data, sync: { ...without(sync, 'attempts'), base }, origin: value.origin });
+  });
+  pass.boards?.set(id, value); // an archive later in the pass goes over the board as it is now
+  return true;
+}
+
+/**
+ * #47: before archiving or deleting, a board whose contents were never read, or whose token
+ * changed since they were (`contentToken`), is read; cards in the cloud that no row has hold the
+ * removal on `containerDeleteChanged`. Archive or Delete Anyway (`force`) skips the check.
+ */
+async function sendRemoval(ctx: EngineContext, backend: BoardsBackend, id: string, pass: Pass): Promise<boolean> {
+  const sync = syncOf(boardRow(ctx, id)!);
+  const current = pass.boards!.get(id)!;
+  const read = sync.remote!.contentToken;
+  if (!sync.force && (read === undefined || read !== current.token)) {
+    let contents: BoardContents | 'gone';
+    try {
+      contents = await backend.readContents(current.ref);
+    } catch (error) {
+      ctx.log(`sync: board check failed: ${errorCategory(error)}`);
+      if (endsPass(outcomeOf(error))) throw error;
+      ctx.stall();
+      return false;
+    }
+    if (contents === 'gone') {
+      await forgetBoard(ctx, id); // removed in the cloud meanwhile
+      return true;
+    }
+    const row = boardRow(ctx, id);
+    if (!row || !removing(row)) return true; // kept meanwhile
+    const added = cloudAdded(ctx.store.getState().tables, id, contents);
+    if (added.length) {
+      const conflict: Wanted = {
+        id: idOf(id, 'containerDeleteChanged'), owner: BOARDS, object: objectOf(id, row.data.title), kind: 'containerDeleteChanged',
+        options: [anyway(!row.sync?.deleted), KEEP],
+        detail: { affected: added.map((card) => card.card.title), keys: added.map((card) => String(card.ref.cardId)) },
+      };
+      await ctx.hold('boards', id, conflict, (tx) => {
+        const now = tx.raw('boards', id);
+        return !!now && removing(now);
+      });
+      return true;
+    }
+  }
+  await ctx.stored();
+  const row = boardRow(ctx, id);
+  if (!row || !removing(row)) return true;
+  const archive = !row.sync?.deleted;
+  const result = archive ? await backend.archiveBoard(current.ref, current) : await backend.removeBoard(current.ref);
+  if (!result.ok) return failed(ctx, id, result, archive ? 'archive' : 'delete');
+  await forgetBoard(ctx, id);
+  return true;
+}
+
+/** The cloud's cards that no card row of the board has (tombstones included): the device never had them. */
+function cloudAdded(tables: Tables, boardId: string, contents: BoardContents): BoardContents['cards'] {
+  const known = new Set(contentsOf(tables, boardId).cards.map(([, card]) => (card.sync as CardSync | undefined)?.remote?.id));
+  return contents.cards.filter((card) => !known.has(card.ref.cardId));
+}
+
+/**
+ * A failed board write. Offline and sign-in end the pass; a refusal (or the fifth transient
+ * failure) marks the board `refused` (its conflict follows in `reviewConflicts`): a refused field
+ * change goes back to the base, a refused archive or delete brings the board back. Otherwise the
+ * attempt counts and the push stops (false) until the backoff's next pass.
+ */
+function failed(
+  ctx: EngineContext, id: string, result: { outcome: Outcome; message?: string }, op: 'create' | 'update' | 'archive' | 'delete', patch?: Partial<Fields>,
+): boolean {
+  const { outcome } = result;
+  ctx.log(`sync: board ${op} failed: ${outcome}`);
+  if (endsPass(outcome)) throw passError(outcome);
+  if (outcome === 'gone' && op !== 'create') return true; // the next listing finds it gone (#47)
+  const message = result.message ?? FALLBACK_MESSAGE;
+  let refused = false;
+  ctx.write((tx) => {
+    const row = tx.raw('boards', id);
+    if (!row?.sync) return;
+    const sync = syncOf(row);
+    const next = outcome === 'refused' ? refuse(sync, message) : countAttempt(sync, message);
+    refused = next.refused !== undefined;
+    const data = { ...row.data };
+    if (refused && patch && sync.base) {
+      if ('title' in patch && data.title === patch.title) data.title = sync.base.title;
+      if ('color' in patch && sameColor(data.color, patch.color)) data.color = sync.base.color;
+    }
+    if (refused && (op === 'archive' || op === 'delete')) {
+      data.archived = false;
+      delete next.deleted;
+      delete next.force;
+      delete next.held;
+    }
+    tx.putRow('boards', id, { data, sync: next, origin: row.origin });
+    if (refused && op === 'delete') restoreContents(tx, id);
+  });
+  if (refused) return true;
+  ctx.stall();
+  return false;
+}
+
+// -- conflicts -------------------------------------------------------------------------------------
+
+/**
+ * The board conflicts that follow from the rows and this pass's listing: `containerGone` (#47),
+ * `readOnly` (a refused create or change), recorded, updated in place, or dropped. A held `fields`
+ * conflict follows its board's current title and values, and goes once the board is gone. Never throws.
+ */
+async function reviewConflicts(ctx: EngineContext, pass: Pass): Promise<void> {
+  for (const [id, row] of ownBoards(ctx)) {
+    const sync = syncOf(row);
+    const gone = pass.gone.has(id) && !removing(row);
+    const tables = ctx.store.getState().tables;
+    const goneConflict: Wanted | undefined = gone
+      ? { id: idOf(id, 'containerGone'), owner: BOARDS, object: objectOf(id, row.data.title), kind: 'containerGone', options: [DEVICE, DISCARD], detail: { texts: pendingWork(tables, id, { deletes: false }).texts } }
+      : undefined;
+    await reconcile(ctx, idOf(id, 'containerGone'), goneConflict);
+    await reconcile(ctx, idOf(id, 'readOnly'), gone ? undefined : readOnlyConflict(tables, id, row));
+    if (sync.held === idOf(id, 'fields')) await reviewFields(ctx, id, row, gone);
+    if (!removing(row)) await reviewKept(ctx, id, sync);
+  }
+}
+
+function readOnlyConflict(tables: Tables, id: string, row: Row<Board>): Wanted | undefined {
+  const sync = syncOf(row);
+  const make = (reason: ConflictReason, options: ConflictOption[]): Wanted => ({
+    id: idOf(id, 'readOnly'), owner: BOARDS, object: objectOf(id, row.data.title), kind: 'readOnly', options,
+    detail: { texts: pendingWork(tables, id, { deletes: false }).texts, reason },
+  });
+  if (!sync.refused) return undefined;
+  return sync.remote ? make('refused', [RETRY, DISCARD]) : make('createRefused', [DEVICE, RETRY, DISCARD]);
+}
+
+/** A board no longer archived or deleted here (Keep Board, a refusal, an undo): its #47 conflict, hold and Anyway go. */
+async function reviewKept(ctx: EngineContext, id: string, sync: BoardSync): Promise<void> {
+  const cid = idOf(id, 'containerDeleteChanged');
+  await reconcile(ctx, cid, undefined);
+  if (sync.held !== cid && !sync.force) return;
+  ctx.write((tx) => {
+    const now = tx.raw('boards', id);
+    if (!now?.sync || removing(now)) return;
+    tx.setSync('boards', id, now.sync.held === cid ? without(syncOf(now), 'held', 'force') : without(syncOf(now), 'force'));
+  });
+}
+
+/** The held fields conflict with mine and cloud as they are now; dropped (and the hold released) once the board is gone. */
+async function reviewFields(ctx: EngineContext, id: string, row: Row<Board>, gone: boolean): Promise<void> {
+  const cid = idOf(id, 'fields');
+  const current = ctx.center.getSnapshot().conflicts.find((c) => c.id === cid);
+  if (!current) return; // released at the next pass start
+  try {
+    if (gone) {
+      await ctx.center.drop(cid);
+      ctx.write((tx) => {
+        const now = tx.raw('boards', id);
+        if (now?.sync?.held === cid) tx.setSync('boards', id, without(now.sync, 'held'));
+      });
+      return;
+    }
+    const base = syncOf(row).base;
+    const mine: Fields = { title: row.data.title, color: row.data.color };
+    const fields = (current.fields ?? []).map((f) => ({ ...f, mine: mine[f.field as Field], cloud: base ? base[f.field as Field] : f.cloud }));
+    const object = objectOf(id, row.data.title);
+    if (JSON.stringify([current.object, current.fields]) !== JSON.stringify([object, fields])) await ctx.center.update(cid, { object, fields });
+  } catch (error) {
+    ctx.log(`sync: board conflict not stored: ${errorCategory(error)}`);
+  }
+}
+
+/** Brings one conflict in line: recorded (a new cause: recorded again), updated in place, or dropped. */
+async function reconcile(ctx: EngineContext, cid: string, want: Wanted | undefined): Promise<void> {
+  const current = ctx.center.getSnapshot().conflicts.find((c) => c.id === cid);
+  try {
+    if (!want) {
+      if (current) await ctx.center.drop(cid);
+      return;
+    }
+    if (current && JSON.stringify([current.object, current.options, current.detail]) === JSON.stringify([want.object, want.options, want.detail])) return;
+    if (current && current.detail?.reason !== want.detail?.reason) await ctx.center.record(want);
+    else await ctx.record(want);
+  } catch (error) {
+    ctx.log(`sync: board conflict not stored: ${errorCategory(error)}`);
+  }
+}
+
+/** The board and its rows (and its cards' drafts) leave the device: purged, their conflicts dropped, the workspace told. */
+async function forgetBoard(ctx: EngineContext, id: string): Promise<void> {
+  ctx.write((tx) => {
+    const contents = contentsOf(tx.state().tables, id);
+    for (const [commentId] of contents.comments) tx.purge('comments', commentId);
+    for (const [cardId] of contents.cards) {
+      for (const key of draftKeys(cardId)) tx.purge('drafts', key);
+      tx.purge('cards', cardId);
+    }
+    for (const [columnId] of contents.columns) tx.purge('columns', columnId);
+    for (const [labelId] of contents.labels) tx.purge('labels', labelId);
+    tx.purge('boards', id);
+  });
+  await dropConflicts(ctx, id);
+  ctx.boardRemoved(id);
+}
+
+/** Every conflict of the board: its own (owner `boards`) and its contents' (owner `board:<id>`). */
+async function dropConflicts(ctx: EngineContext, id: string): Promise<void> {
+  try {
+    for (const kind of KINDS) await ctx.center.drop(idOf(id, kind));
+    await ctx.center.dropOwner({ kind: 'board', id });
+  } catch (error) {
+    ctx.log(`sync: board conflicts not dropped: ${errorCategory(error)}`);
+  }
+}
+
+// -- resolutions -----------------------------------------------------------------------------------
+
+/** The `boards` resolver: applies a choice on a board conflict to the rows (sent by a later pass). */
+export async function resolveBoard(ctx: EngineContext, conflict: Conflict, resolution: Resolution): Promise<void> {
+  const id = conflict.object.key;
+  const row = boardRow(ctx, id);
+  if (!row?.sync || row.sync.backend !== ctx.backendId) return; // the board is gone: nothing left to decide
+  const unsupported = () => new Error(`Unsupported resolution for a ${conflict.kind} conflict.`);
+  const chosen = resolution.kind === 'option' ? resolution.option : undefined;
+  if (chosen !== undefined && !conflict.options?.some((o) => o.id === chosen)) throw unsupported();
+  switch (conflict.kind) {
+    case 'fields':
+      if (resolution.kind !== 'fields') throw unsupported();
+      chooseFields(ctx, id, conflict, resolution.choices);
+      return;
+    case 'containerDeleteChanged':
+      if (chosen === 'delete') {
+        ctx.write((tx) => {
+          const now = tx.raw('boards', id);
+          if (now?.sync) tx.setSync('boards', id, { ...without(syncOf(now), 'held'), force: true } as BoardSync);
+        });
+        return;
+      }
+      if (chosen === 'keep') return keepBoard(ctx, id);
+      throw unsupported();
+    case 'containerGone':
+      if (chosen === 'device') return keepOnDevice(ctx, id);
+      if (chosen === 'discard') return forgetBoard(ctx, id);
+      throw unsupported();
+    case 'readOnly':
+      if (chosen === 'device') return keepOnDevice(ctx, id);
+      if (chosen === 'retry') {
+        ctx.write((tx) => {
+          const now = tx.raw('boards', id);
+          if (now?.sync) tx.setSync('boards', id, without(now.sync, 'refused', 'attempts'));
+        });
+        return;
+      }
+      if (chosen === 'discard') {
+        if (conflict.detail?.reason === 'createRefused') return forgetBoard(ctx, id);
+        ctx.write((tx) => rollBackBoard(tx, id, new Set()));
+        return;
+      }
+      throw unsupported();
+    default:
+      throw unsupported();
+  }
+}
+
+/** Mine stays; cloud takes the base (the cloud as last listed). The hold ends. */
+function chooseFields(ctx: EngineContext, id: string, conflict: Conflict, choices: Record<string, 'mine' | 'cloud'>): void {
+  ctx.write((tx) => {
+    const row = tx.raw('boards', id);
+    if (!row?.sync) return;
+    const sync = syncOf(row);
+    const data = { ...row.data };
+    for (const f of conflict.fields ?? []) {
+      const field = f.field as Field;
+      if (choices[f.field] === 'cloud') data[field] = String(sync.base ? sync.base[field] : f.cloud);
+    }
+    tx.putRow('boards', id, { data, sync: sync.held === conflict.id ? without(sync, 'held') : sync, origin: row.origin });
+  });
+}
+
+/** Keep Board (#47): the board and its rows are back, nothing is archived or deleted; its other edits stay. */
+function keepBoard(ctx: EngineContext, id: string): void {
+  ctx.write((tx) => {
+    const row = tx.raw('boards', id);
+    if (!row?.sync) return;
+    const sync = syncOf(row);
+    tx.putRow('boards', id, { data: { ...row.data, archived: false }, sync: without(sync, 'deleted', 'held', 'force'), origin: row.origin });
+    if (sync.deleted) restoreContents(tx, id);
+  });
+}
+
+/**
+ * Keep on This iPhone: the board and its rows become device rows. Every local edit stays, each row
+ * keeps its origin (moving it back later loses nothing), unsent deletes are done.
+ */
+async function keepOnDevice(ctx: EngineContext, id: string): Promise<void> {
+  ctx.write((tx) => {
+    const row = tx.raw('boards', id);
+    if (!row) return;
+    tx.putRow('boards', id, { data: { ...row.data, archived: false, canEdit: true, canManage: true }, origin: row.origin });
+    const contents = contentsOf(tx.state().tables, id);
+    const tables: [ContentTable, [string, Row<unknown>][]][] = [['columns', contents.columns], ['labels', contents.labels], ['cards', contents.cards], ['comments', contents.comments]];
+    for (const [table, rows] of tables) {
+      for (const [rowId, item] of rows) {
+        if (item.sync?.deleted) tx.purge(table, rowId);
+        else if (item.sync) tx.setSync(table, rowId, undefined);
+      }
+    }
+  });
+  await dropConflicts(ctx, id);
+}

@@ -5,6 +5,7 @@ import type { LocalStore } from '../store/localStore';
 import type { TableName, Tx } from '../store/types';
 import { ownerKey, type Conflict, type ConflictCenter, type Resolution } from '../sync/conflicts';
 import type { SyncTarget } from '../sync/scheduler';
+import { BOARDS, resolveBoard, syncBoards } from './boards';
 import { resolveTask, reviewHolds } from './holds';
 import { COLLECTIONS, resolveList, syncLists } from './lists';
 import { syncTasks } from './tasks';
@@ -17,9 +18,12 @@ export interface EngineOptions {
   now?: () => Date;
   /** Categories only: never names, titles, URLs or raw messages. */
   log?: (message: string) => void;
-  onNotice?: (listId: string, message: string) => void;
+  /** A notice for the user about a list or board (by its local id). */
+  onNotice?: (containerId: string, message: string) => void;
   /** The workspace forgets the list's LocalMeta. */
   onListRemoved?: (listId: string) => void;
+  /** The workspace forgets the board's LocalMeta. */
+  onBoardRemoved?: (boardId: string) => void;
 }
 
 /** One step of a pass: a part of the backend synced on its own (a failing step doesn't stop the next). */
@@ -29,14 +33,16 @@ interface Step {
 }
 
 /** Tables whose rows carry `held` (a conflict id). */
-const HELD_TABLES: TableName[] = ['lists', 'tasks'];
+const HELD_TABLES: TableName[] = ['lists', 'tasks', 'boards', 'columns', 'cards', 'labels', 'comments'];
 
 /**
  * Syncs the `LocalStore` with one backend (docs/superpowers/specs/2026-12-25-local-first-design.md,
  * "SyncEngine"). A pass runs one step per part the adapter has, in order: `lists` (the listing,
  * then the lists' own creates, field changes and deletes; `lists.ts`) and `tasks` (the listed
  * lists' tasks read and reconciled, then the moves between them (`moves.ts`), then their creates,
- * updates and deletes; `tasks.ts`). The store is the source of truth: every write here is a
+ * updates and deletes; `tasks.ts`) for a lists part; `boards` (the board listing, then the boards'
+ * own creates, field changes, archives and deletes; `boards.ts`) and `cards` (the listed boards'
+ * contents) for a boards part. The store is the source of truth: every write here is a
  * sync-source transaction, and a request goes out only once what describes it is stored.
  *
  * Outcomes: offline and sign-in failures end the pass (reported to the scheduler); a transient
@@ -61,8 +67,9 @@ export class SyncEngine implements SyncTarget {
       center,
       now: options.now ?? (() => new Date()),
       log: (message) => options.log?.(message),
-      notice: (listId, message) => options.onNotice?.(listId, message),
+      notice: (containerId, message) => options.onNotice?.(containerId, message),
       listRemoved: (listId) => options.onListRemoved?.(listId),
+      boardRemoved: (boardId) => options.onBoardRemoved?.(boardId),
       write: (fn) => store.transact(fn, { source: 'sync' }),
       stored: async () => {
         if (!(await store.stored())) throw new StorageFailure();
@@ -82,6 +89,12 @@ export class SyncEngine implements SyncTarget {
     if (lists) {
       steps.push({ name: 'lists', run: (pass) => syncLists(this.ctx, lists, pass) });
       steps.push({ name: 'tasks', run: (pass) => syncTasks(this.ctx, lists, pass) });
+    }
+    const boards = this.options.adapter.boards;
+    if (boards) {
+      steps.push({ name: 'boards', run: (pass) => syncBoards(this.ctx, boards, pass) });
+      // The listed boards' columns, tags, cards and comments: filled in by part 4's later tasks.
+      steps.push({ name: 'cards', run: async () => undefined });
     }
     return steps;
   }
@@ -157,11 +170,14 @@ export class SyncEngine implements SyncTarget {
     return this.stuck;
   }
 
-  /** Registers this engine's resolvers ('collections' and every `list:<id>` of its backend). */
+  /** Registers this engine's resolvers ('collections' and every `list:<id>` of its backend; 'boards' with a boards part). */
   attach(): () => void {
     if (!this.attached) {
       this.attached = true;
       this.unregister.push(this.ctx.center.register(ownerKey(COLLECTIONS), (conflict, resolution) => this.resolveCollections(conflict, resolution)));
+      if (this.options.adapter.boards) {
+        this.unregister.push(this.ctx.center.register(ownerKey(BOARDS), (conflict, resolution) => resolveBoard(this.ctx, conflict, resolution)));
+      }
       this.syncResolvers();
     }
     return () => this.detach();

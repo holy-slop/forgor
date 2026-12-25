@@ -1,0 +1,350 @@
+import type { Card, Column, Comment, Label } from '../../../model';
+import { deckHttpError } from '../../deck/transport';
+import {
+  addComment, createBoard, createCard, createColumn, deleteBoard, deleteComment, editComment, renameColumn, setDraft, updateBoard, updateCard,
+  updateLabel,
+} from '../../store/boards';
+import type { Row } from '../../store/types';
+import { conflictId, type Conflict } from '../../sync/conflicts';
+import type { CardSync } from '../types';
+import { BACKEND, boardRow, harness, pullBoard, type Harness } from './harness';
+
+const BOARDS = { kind: 'boards' } as const;
+const DEVICE = { id: 'device', label: 'Keep on This iPhone' };
+const DISCARD = { id: 'discard', label: 'Discard' };
+const RETRY = { id: 'retry', label: 'Try Again' };
+const KEEP = { id: 'keep', label: 'Keep Board' };
+const NOW = '2026-12-25T10:00:00.000Z';
+
+const conflicts = (h: Harness): readonly Conflict[] => h.center.getSnapshot().conflicts;
+const conflictOf = (h: Harness, id: string, kind: Conflict['kind']) => conflicts(h).find((c) => c.id === conflictId(BOARDS, id, kind));
+const option = (option: string) => ({ kind: 'option' as const, option });
+const rowsOf = <T>(table: ReadonlyMap<string, Row<T>>, test: (data: T) => boolean) => [...table.values()].filter((r) => test(r.data));
+
+/** The requests the device sent to Deck since `from` that change something. */
+const writes = (h: Harness, from: number) => h.deck.calls.slice(from).filter((call) => !call.startsWith('GET'));
+
+/** A board made here while the backend is connected (Task 7's workspace sets `sync.backend`). */
+function newBoard(h: Harness, title: string, color = '#FF9500'): string {
+  let id = '';
+  h.edit((tx) => {
+    id = createBoard(tx, { title, color });
+    tx.setSync('boards', id, { backend: BACKEND });
+  });
+  return id;
+}
+
+/** The board "Plans" on the server and the device, with a column, a tag, a card and two comments as rows. */
+async function synced() {
+  const h = await harness({ deck: true });
+  const remote = h.deck.addBoard({ title: 'Plans', color: '0082c9', labels: [{ title: 'Red', color: 'FF0000' }] });
+  const todo = h.deck.addStack(remote, { title: 'To do', order: 0 });
+  const remoteCard = h.deck.addCard(todo, { title: 'Draft', description: 'Text' });
+  h.deck.addComment(remoteCard, { message: 'First' });
+  h.deck.addComment(remoteCard, { message: 'Second' });
+  expect(await h.pass()).toEqual([]);
+  await pullBoard(h, 'Plans');
+  const id = h.boardId('Plans');
+  const tables = () => h.store.getState().tables;
+  const column = rowsOf(tables().columns, (c: Column) => c.boardId === id)[0].data.id;
+  const label = rowsOf(tables().labels, (l: Label) => l.boardId === id)[0].data.id;
+  const card = rowsOf(tables().cards, (c: Card) => c.boardId === id)[0].data.id;
+  const comment = (message: string) => rowsOf(tables().comments, (c: Comment) => c.cardId === card && c.message === message)[0].data.id;
+  const [first, second] = [comment('First'), comment('Second')];
+  return { h, id, remote, todo, column, label, card, first, second, tables };
+}
+
+describe('listing', () => {
+  it('pulls the listed boards into the store', async () => {
+    const h = await harness({ deck: true });
+    const plans = h.deck.addBoard({ title: 'Plans', color: '0082c9' });
+    h.deck.addBoard({ title: 'Shared', color: 'ff0000', canEdit: false, canManage: false });
+    h.deck.addBoard({ title: 'Old', color: '000000', archived: true });
+    expect(await h.pass()).toEqual([]);
+
+    const id = h.boardId('Plans');
+    expect(boardRow(h, id)).toEqual({
+      data: { id, title: 'Plans', color: '0082c9', archived: false, canEdit: true, canManage: true },
+      sync: { backend: BACKEND, remote: { id: plans, token: String(h.deck.board(plans)!.lastModified) }, base: { title: 'Plans', color: '0082c9' } },
+      origin: expect.objectContaining({ id: plans, title: 'Plans' }),
+    });
+    expect(boardRow(h, h.boardId('Shared'))?.data).toEqual(expect.objectContaining({ canEdit: false, canManage: false }));
+    expect(() => h.boardId('Old')).toThrow();
+
+    // Rights are the server's: taken as they are listed, never sent back.
+    h.deck.setRights(plans, { canManage: false });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(boardRow(h, id)?.data.canManage).toBe(false);
+    expect(writes(h, from)).toEqual([]);
+    expect(conflicts(h)).toEqual([]);
+
+    const batch = jest.spyOn(h.records, 'batch');
+    expect(await h.pass()).toEqual([]);
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it('a server without Deck skips the boards step', async () => {
+    const { h, id } = await synced();
+    h.deckFaults.before = (req) => (req.path.startsWith('/boards') ? deckHttpError(404) : undefined);
+    expect(await h.pass()).toEqual([]);
+    expect(h.engine.stalled()).toBe(false);
+    expect(boardRow(h, id)?.sync?.remote).toBeDefined();
+    expect(h.store.getState().tables.lists.size).toBe(2);
+    expect(h.removedBoards).toEqual([]);
+    expect(conflicts(h)).toEqual([]);
+  });
+});
+
+describe('creates', () => {
+  it('a board created here is created once; a lost POST is adopted by its stamp', async () => {
+    const h = await harness({ deck: true });
+    const ideas = newBoard(h, 'Ideas');
+    expect(await h.pass()).toEqual([]);
+    expect(h.deck.calls.filter((c) => c === 'POST /boards')).toHaveLength(1);
+    const ideasRemote = boardRow(h, ideas)?.sync?.remote?.id;
+    expect(h.deck.board(ideasRemote!)?.title).toBe('Ideas');
+    expect(boardRow(h, ideas)?.sync).toEqual({ backend: BACKEND, remote: { id: ideasRemote, token: expect.any(String) }, base: { title: 'Ideas', color: expect.any(String) } });
+
+    // The POST lands, its answer is lost; the app restarts.
+    const trip = newBoard(h, 'Trip');
+    h.deckFaults.after = (req) => (req.method === 'POST' && req.path === '/boards' ? new TypeError('Network request failed') : undefined);
+    expect(await h.pass()).toEqual(['offline']);
+    expect(boardRow(h, trip)?.sync).toEqual({ backend: BACKEND, sent: { at: NOW, known: [String(ideasRemote)] } });
+    await h.restart();
+    h.deckFaults.after = undefined;
+
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    const onServer = (await h.deckCloud.listBoards()).filter((b) => b.title === 'Trip');
+    expect(onServer).toHaveLength(1);
+    expect(boardRow(h, trip)?.sync).toEqual({ backend: BACKEND, remote: { id: onServer[0].id, token: expect.any(String) }, base: { title: 'Trip', color: onServer[0].color } });
+
+    const again = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, again)).toEqual([]);
+  });
+
+  it('a board create the server refuses waits on a readOnly conflict; Keep on This iPhone keeps it', async () => {
+    const h = await harness({ deck: true });
+    const id = newBoard(h, 'Trip');
+    h.deckFaults.before = (req) => (req.method === 'POST' ? deckHttpError(400) : undefined);
+    expect(await h.pass()).toEqual([]);
+    const conflict = conflictOf(h, id, 'readOnly');
+    expect(conflict).toEqual(expect.objectContaining({
+      owner: BOARDS, object: { type: 'board', key: id, title: 'Trip', where: 'Boards' }, kind: 'readOnly', options: [DEVICE, RETRY, DISCARD],
+      detail: { texts: ['Trip'], reason: 'createRefused' },
+    }));
+    expect(await h.pass()).toEqual([]);
+    expect(h.deck.calls.filter((c) => c === 'POST /boards')).toHaveLength(1);
+
+    await h.center.resolve(conflict!.id, option('device'));
+    expect(boardRow(h, id)).toEqual({ data: expect.objectContaining({ title: 'Trip' }) });
+    expect(conflicts(h)).toEqual([]);
+  });
+});
+
+describe('fields', () => {
+  it('a board renamed on both sides is a fields conflict', async () => {
+    const { h, id, remote } = await synced();
+    h.edit((tx) => updateBoard(tx, id, { title: 'Mine' }));
+    await h.deckCloud.updateBoard(remote, { title: 'Theirs' });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+
+    const conflict = conflictOf(h, id, 'fields');
+    expect(conflict).toEqual(expect.objectContaining({
+      owner: BOARDS, object: { type: 'board', key: id, title: 'Mine', where: 'Boards' }, kind: 'fields',
+      fields: [{ field: 'title', label: 'Name', type: 'scalar', base: 'Plans', mine: 'Mine', cloud: 'Theirs' }],
+    }));
+    expect(boardRow(h, id)?.sync?.held).toBe(conflict!.id);
+
+    await h.center.resolve(conflict!.id, { kind: 'fields', choices: { title: 'mine' } });
+    expect(await h.pass()).toEqual([]);
+    expect(h.deck.board(remote)?.title).toBe('Mine');
+    expect(boardRow(h, id)?.sync).toEqual(expect.objectContaining({ base: { title: 'Mine', color: '0082c9' } }));
+    expect(boardRow(h, id)?.sync?.held).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a colour changed here and a name changed in the cloud merge: only the colour is sent', async () => {
+    const { h, id, remote } = await synced();
+    h.edit((tx) => updateBoard(tx, id, { color: '#FF2D55' }));
+    await h.deckCloud.updateBoard(remote, { title: 'Theirs' });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([`PUT /boards/${remote}`]);
+    expect(h.deck.board(remote)).toEqual(expect.objectContaining({ title: 'Theirs', color: 'FF2D55' }));
+    expect(boardRow(h, id)?.data).toEqual(expect.objectContaining({ title: 'Theirs', color: '#FF2D55' }));
+    expect(conflicts(h)).toEqual([]);
+
+    const again = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, again)).toEqual([]);
+  });
+});
+
+describe('lost rights (#48)', () => {
+  it("lost edit rights roll back the board's changes, comments included, and keep the draft", async () => {
+    const { h, id, remote, column, label, card, first, second, tables } = await synced();
+    let added = '';
+    let freshColumn = '';
+    let freshCard = '';
+    h.edit((tx) => {
+      updateBoard(tx, id, { title: 'Mine' });
+      renameColumn(tx, column, 'Doing');
+      updateLabel(tx, label, { title: 'Crimson' });
+      updateCard(tx, card, { title: 'Edited' });
+      added = addComment(tx, card, 'New', NOW);
+      editComment(tx, first, 'Changed');
+      deleteComment(tx, second);
+      setDraft(tx, `comment:${card}`, { text: 'typing' });
+      freshColumn = createColumn(tx, id, 'Fresh');
+      freshCard = createCard(tx, column, 'New card', {}, NOW);
+    });
+    h.deck.setRights(remote, { canEdit: false, canManage: false });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+
+    expect(boardRow(h, id)?.data).toEqual({ id, title: 'Plans', color: '0082c9', archived: false, canEdit: false, canManage: false });
+    expect(tables().columns.get(column)?.data.title).toBe('To do');
+    expect(tables().columns.has(freshColumn)).toBe(false);
+    expect(tables().labels.get(label)?.data.title).toBe('Red');
+    expect(tables().cards.get(card)?.data.title).toBe('Draft');
+    expect(tables().cards.has(freshCard)).toBe(false);
+    expect(tables().comments.has(added)).toBe(false);
+    expect(tables().comments.get(first)?.data.message).toBe('First');
+    expect(tables().comments.get(second)?.sync?.deleted).toBeUndefined();
+    expect(tables().drafts.get(`comment:${card}`)?.data.text).toBe('typing');
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('lost manage rights roll back column changes but send card edits', async () => {
+    const { h, id, remote, column, label, card, tables } = await synced();
+    let freshColumn = '';
+    let added = '';
+    h.edit((tx) => {
+      updateBoard(tx, id, { title: 'Mine' });
+      renameColumn(tx, column, 'Doing');
+      updateLabel(tx, label, { title: 'Crimson' });
+      freshColumn = createColumn(tx, id, 'Fresh');
+      updateCard(tx, card, { title: 'Edited' });
+      added = addComment(tx, card, 'New', NOW);
+    });
+    h.deck.setRights(remote, { canManage: false });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from).filter((call) => !call.includes('/cards'))).toEqual([]);
+
+    expect(boardRow(h, id)?.data).toEqual(expect.objectContaining({ title: 'Plans', canEdit: true, canManage: false }));
+    expect(tables().columns.get(column)?.data.title).toBe('To do');
+    expect(tables().columns.has(freshColumn)).toBe(false);
+    expect(tables().labels.get(label)?.data.title).toBe('Red');
+    // The card edit and the comment need edit rights only: they stay (Task 4 adds that the edit is sent).
+    const kept = tables().cards.get(card)!;
+    expect(kept.data.title).toBe('Edited');
+    expect((kept.sync as CardSync).base?.title).toBe('Draft');
+    expect(tables().comments.get(added)?.data.message).toBe('New');
+    expect(conflicts(h)).toEqual([]);
+  });
+});
+
+describe('gone and removed', () => {
+  it('a board gone with pending work is kept on the device', async () => {
+    const { h, id, remote, column, card, first, tables } = await synced();
+    h.edit((tx) => updateCard(tx, card, { title: 'Edited' }));
+    await h.deckCloud.deleteBoard(remote);
+    expect(await h.pass()).toEqual([]);
+
+    const conflict = conflictOf(h, id, 'containerGone');
+    expect(conflict).toEqual(expect.objectContaining({
+      owner: BOARDS, object: { type: 'board', key: id, title: 'Plans', where: 'Boards' }, kind: 'containerGone', options: [DEVICE, DISCARD],
+      detail: { texts: ['Plans', 'Edited'] },
+    }));
+    expect(boardRow(h, id)?.sync).toBeDefined();
+    expect(h.removedBoards).toEqual([]);
+
+    await h.center.resolve(conflict!.id, option('device'));
+    expect(boardRow(h, id)).toEqual({ data: { id, title: 'Plans', color: '0082c9', archived: false, canEdit: true, canManage: true }, origin: expect.anything() });
+    expect(tables().cards.get(card)).toEqual({ data: expect.objectContaining({ title: 'Edited' }), origin: expect.anything() });
+    expect(tables().columns.get(column)?.sync).toBeUndefined();
+    expect(tables().comments.get(first)?.sync).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
+
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    expect(boardRow(h, id)?.data.title).toBe('Plans');
+  });
+
+  it('archiving here while the cloud added a card asks first', async () => {
+    const { h, id, remote, todo } = await synced();
+    h.edit((tx) => updateBoard(tx, id, { archived: true }));
+    const added = h.deck.addCard(todo, { title: 'Added elsewhere' });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+
+    const conflict = conflictOf(h, id, 'containerDeleteChanged');
+    expect(conflict).toEqual(expect.objectContaining({
+      owner: BOARDS, object: { type: 'board', key: id, title: 'Plans', where: 'Boards' }, kind: 'containerDeleteChanged',
+      options: [{ id: 'delete', label: 'Archive Anyway' }, KEEP], detail: { affected: ['Added elsewhere'], keys: [String(added)] },
+    }));
+    expect(boardRow(h, id)?.sync?.held).toBe(conflict!.id);
+    expect(h.deck.board(remote)?.archived).toBe(false);
+
+    await h.center.resolve(conflict!.id, option('delete'));
+    expect(await h.pass()).toEqual([]);
+    expect(h.deck.board(remote)?.archived).toBe(true);
+    expect(boardRow(h, id)).toBeUndefined();
+    expect(h.removedBoards).toEqual([id]);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('deleting here while the cloud added a card asks first; Keep Board brings it back', async () => {
+    const { h, id, remote, todo, card, tables } = await synced();
+    h.edit((tx) => deleteBoard(tx, id));
+    h.deck.addCard(todo, { title: 'Added elsewhere' });
+    expect(await h.pass()).toEqual([]);
+    const conflict = conflictOf(h, id, 'containerDeleteChanged');
+    expect(conflict?.options).toEqual([{ id: 'delete', label: 'Delete Anyway' }, KEEP]);
+
+    await h.center.resolve(conflict!.id, option('keep'));
+    expect(boardRow(h, id)?.sync?.deleted).toBeUndefined();
+    expect(tables().cards.get(card)?.sync?.deleted).toBeUndefined();
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    expect(h.deck.board(remote)?.deletedAt).toBe(0);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a board deleted here with nothing new in the cloud is deleted there', async () => {
+    const { h, id, remote, tables } = await synced();
+    h.edit((tx) => deleteBoard(tx, id));
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([`DELETE /boards/${remote}`]);
+    expect(boardRow(h, id)).toBeUndefined();
+    expect(rowsOf(tables().cards, (c: Card) => c.boardId === id)).toEqual([]);
+    expect(h.removedBoards).toEqual([id]);
+  });
+
+  it('a clean board gone in the cloud leaves the device', async () => {
+    const { h, id, remote, card, tables } = await synced();
+    h.edit((tx) => setDraft(tx, `description:${card}`, { text: 'Text', original: 'Text' }));
+    await h.deckCloud.updateBoard(remote, { archived: true });
+    expect(await h.pass()).toEqual([]);
+    expect(boardRow(h, id)).toBeUndefined();
+    for (const table of ['columns', 'labels', 'cards'] as const) {
+      expect(rowsOf(tables()[table] as ReadonlyMap<string, Row<{ boardId: string }>>, (r) => r.boardId === id)).toEqual([]);
+    }
+    expect(tables().comments.size).toBe(0);
+    expect(tables().drafts.size).toBe(0);
+    expect(h.removedBoards).toEqual([id]);
+    expect(conflicts(h)).toEqual([]);
+  });
+});

@@ -6,8 +6,9 @@ export type ConflictOwner =
   /** A list's reminders, by the list's local id. */
   | { kind: 'list'; id: string }
   | { kind: 'collections' }
-  | { kind: 'board'; id: number }
-  /** The board list: boards created here whose create the server refused (deck/boardList.ts). */
+  /** A board's contents (columns, tags, cards, comments), by the board's local id. */
+  | { kind: 'board'; id: string }
+  /** Board-level conflicts: a board's own fields, gone, removal and refused create or change (engine/boards.ts). */
   | { kind: 'boards' }
   | { kind: 'transfer'; id: string };
 
@@ -108,7 +109,6 @@ function isOwner(v: unknown): v is ConflictOwner {
     case 'boards':
       return true;
     case 'board':
-      return typeof v.id === 'number';
     case 'transfer':
       return typeof v.id === 'string';
     default:

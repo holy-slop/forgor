@@ -1,5 +1,7 @@
-import { effectiveParent, sameFields, sameListFields, type FieldConflict, type ListFields, type Task, type TaskList, type TaskMap, type TaskRecord } from '../../model';
-import type { RemoteList, TaskAddress } from '../backends/types';
+import {
+  effectiveParent, sameFields, sameListFields, type Card, type FieldConflict, type ListFields, type Task, type TaskList, type TaskMap, type TaskRecord,
+} from '../../model';
+import type { RemoteBoard, RemoteList, TaskAddress } from '../backends/types';
 import { AuthError, OfflineError } from '../errors';
 import type { Conflict, ConflictCenter } from '../sync/conflicts';
 import type { LocalStore } from '../store/localStore';
@@ -34,6 +36,45 @@ export interface TaskSync extends SyncMeta {
 
 /** A task's sync as part 3 may have stored it: `seed` (an orphan's parent text) is unused now and goes at the row's next write. */
 export type StoredTaskSync = TaskSync & { seed?: unknown };
+
+/**
+ * A board row's sync metadata. No `remote`: a create not confirmed yet (`sent` once its POST may
+ * have gone out, decision 8). `token` is the board's listed lastModified, `contentToken` the one
+ * its contents were last read at (absent: never read). `base` is the board as last synced.
+ * `force`: Archive or Delete Anyway was chosen (#47), so the removal goes out unchecked.
+ */
+export interface BoardSync extends SyncMeta {
+  remote?: { id: number; token?: string; contentToken?: string };
+  base?: { title: string; color: string };
+  force?: true;
+}
+
+/** A column row's sync metadata: its stack id, and the column as last synced. */
+export interface ColumnSync extends SyncMeta {
+  remote?: { id: number };
+  base?: { title: string; order: number };
+}
+
+/** A tag row's sync metadata: its label id, and the tag as last synced. */
+export interface LabelSync extends SyncMeta {
+  remote?: { id: number };
+  base?: { title: string; color: string };
+}
+
+/** The card fields a card row syncs (tags as local label ids). */
+export type CardBase = Pick<Card, 'title' | 'description' | 'due' | 'done' | 'labelIds' | 'columnId' | 'order' | 'archived'>;
+
+/** A card row's sync metadata: its card id and stack, and the card as last synced. */
+export interface CardSync extends SyncMeta {
+  remote?: { id: number; column: number; lastModified?: number };
+  base?: CardBase;
+}
+
+/** A comment row's sync metadata: its comment id, and the text as last synced. */
+export interface CommentSync extends SyncMeta {
+  remote?: { id: number };
+  base?: { message: string };
+}
 
 /** The list exists on its backend: it was listed or its create was answered. */
 export function listConfirmed(sync: SyncMeta | undefined): boolean {
@@ -164,9 +205,14 @@ export interface Pass {
    * included. Set once the listing succeeded; later steps read and push only these lists.
    */
   listed?: Map<string, RemoteList>;
-  /** Lists missing from this pass's listing that are kept for their pending work (#28). */
+  /**
+   * The boards this pass listed (local id -> its listing entry), boards created in this pass
+   * included. Set once the board listing succeeded; later steps read and push only these boards.
+   */
+  boards?: Map<string, RemoteBoard>;
+  /** Lists and boards missing from this pass's listings that are kept for their pending work (#28, #47). */
   gone: Set<string>;
-  /** Lists whose fields conflict could not be recorded: nothing of theirs is sent this pass. */
+  /** Lists and boards whose fields conflict could not be recorded: nothing of theirs is sent this pass. */
   unheld: Set<string>;
 }
 
@@ -188,9 +234,12 @@ export interface EngineContext {
   readonly now: () => Date;
   /** Categories only: never names, titles, URLs or raw messages. */
   log(message: string): void;
-  notice(listId: string, message: string): void;
+  /** A notice for the user about a list or board (by its local id). */
+  notice(containerId: string, message: string): void;
   /** The list and its rows are gone from the device (its local metadata can go). */
   listRemoved(listId: string): void;
+  /** The board and its rows are gone from the device (its local metadata can go). */
+  boardRemoved(boardId: string): void;
   /** A sync-source transaction (never wakes the scheduler's edit trigger). */
   write<T>(fn: (tx: Tx) => T): T;
   /** Resolves once everything written so far is stored; else throws `StorageFailure`. */
