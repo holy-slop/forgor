@@ -1,0 +1,166 @@
+import type { Task, TaskMap } from '../../model';
+import { initialState, reducer, type Action, type State } from '../../model/reducer';
+import type { LocalStore } from './localStore';
+import { applyTaskMap, deleteTasks } from './lists';
+
+export interface ListSnapshot {
+  ui: State;
+  readOnly: boolean;
+  notice?: string;
+  noticeId?: number;
+  refusedEdit?: Extract<Action, { title: string }>;
+}
+
+export const READ_ONLY_NOTICE = 'This list is read-only.';
+const MISSING_TASK_NOTICE = 'This task is no longer in this list. Your change was not saved.';
+const EMPTY: TaskMap = {};
+/** Actions that only change the screen, never the tasks. */
+const VIEW_ONLY = new Set<Action['type']>(['toggleCollapsed', 'setShowCompleted', 'stopEditing', 'startEditing']);
+
+interface Own {
+  collapsed: ReadonlySet<string>;
+  showCompleted: boolean;
+  editingUid?: string;
+  draftUid?: string;
+  /** The blank draft row: never in the store until it has a title. */
+  draft?: Task;
+  notices: readonly { id: number; message: string }[];
+  refusedEdit?: Extract<Action, { title: string }>;
+}
+
+/** One list screen's view of the local store: tasks from the store, view state kept here. */
+export class ListSession {
+  private own: Own = { collapsed: new Set(), showCompleted: false, notices: [] };
+  private listeners = new Set<() => void>();
+  private snapshot?: ListSnapshot;
+  private key?: { map: TaskMap; readOnly: boolean; own: Own };
+  private nextNoticeId = 1;
+  private readonly unsubscribe: () => void;
+
+  constructor(private readonly store: LocalStore, readonly listUrl: string, private readonly now: () => string = () => new Date().toISOString()) {
+    this.unsubscribe = store.subscribe(() => this.emit());
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  private get listId(): string {
+    return this.listUrl;
+  }
+
+  private exists(): boolean {
+    const row = this.store.getState().tables.lists.get(this.listId);
+    return !!row && !row.sync?.deleted;
+  }
+
+  private readOnly(): boolean {
+    const row = this.store.getState().tables.lists.get(this.listId);
+    return !!row && !row.sync?.deleted && row.data.readOnly;
+  }
+
+  getSnapshot = (): ListSnapshot => {
+    const map = this.store.getState().index.tasksByList.get(this.listId) ?? EMPTY;
+    const readOnly = this.readOnly();
+    const k = this.key;
+    if (this.snapshot && k && k.map === map && k.readOnly === readOnly && k.own === this.own) return this.snapshot;
+    const o = this.own;
+    const tasks = o.draftUid && o.draft && !map[o.draftUid] ? { ...map, [o.draftUid]: o.draft } : map;
+    const ui: State = {
+      ...initialState(tasks),
+      collapsed: o.collapsed,
+      showCompleted: o.showCompleted,
+      editingUid: o.editingUid,
+      ...(o.draftUid ? { draftUid: o.draftUid } : {}),
+    };
+    const snap: ListSnapshot = { ui, readOnly };
+    if (o.notices.length) {
+      snap.notice = o.notices[0].message;
+      snap.noticeId = o.notices[0].id;
+    }
+    if (o.refusedEdit) snap.refusedEdit = o.refusedEdit;
+    this.key = { map, readOnly, own: o };
+    this.snapshot = snap;
+    return snap;
+  };
+
+  private emit(): void {
+    for (const l of [...this.listeners]) l();
+  }
+
+  private set(patch: Partial<Own>): void {
+    this.own = { ...this.own, ...patch };
+  }
+
+  private addNotice(message: string): void {
+    this.set({ notices: [...this.own.notices, { id: this.nextNoticeId++, message }] });
+  }
+
+  /** The notice with this id (default: the current one) was seen; an id no longer queued clears nothing. */
+  clearNotice(id?: number): void {
+    const target = id ?? this.own.notices[0]?.id;
+    if (!this.own.notices.some((n) => n.id === target)) return;
+    this.set({ notices: this.own.notices.filter((n) => n.id !== target) });
+    this.emit();
+  }
+
+  note(message: string): void {
+    this.addNotice(message);
+    this.emit();
+  }
+
+  dispatch = (action: Action): boolean => {
+    if (action.type === 'load' || action.type === 'setTasks') return false;
+    if (!this.exists()) return false;
+    const prev = this.getSnapshot().ui;
+    const refuse = (message: string): false => {
+      this.addNotice(message);
+      if ('title' in action) this.set({ refusedEdit: action });
+      this.emit();
+      return false;
+    };
+    const mutation = !VIEW_ONLY.has(action.type);
+    if (mutation && this.readOnly()) return refuse(READ_ONLY_NOTICE);
+    if ('uid' in action && action.type !== 'toggleCollapsed' && !prev.tasks[action.uid]) return refuse(MISSING_TASK_NOTICE);
+
+    const next = reducer(prev, action);
+    const reapplied = 'title' in action && this.own.refusedEdit?.uid === action.uid;
+    this.set({
+      collapsed: next.collapsed,
+      showCompleted: next.showCompleted,
+      editingUid: next.editingUid,
+      draftUid: next.draftUid,
+      draft: next.draftUid ? next.tasks[next.draftUid] : undefined,
+      ...(reapplied ? { refusedEdit: undefined } : {}),
+    });
+    if (next.tasks !== prev.tasks) {
+      this.store.transact((tx) => applyTaskMap(tx, this.listId, next.tasks, next.draftUid));
+    }
+    this.emit();
+    return true;
+  };
+
+  deleteTasks(uids: readonly string[], reason: 'user' | 'clear'): boolean {
+    if (!this.exists()) return false;
+    if (this.readOnly()) {
+      this.addNotice(READ_ONLY_NOTICE);
+      this.emit();
+      return false;
+    }
+    const gone = this.store.transact((tx) => deleteTasks(tx, this.listId, uids, reason));
+    const o = this.own;
+    const patch: Partial<Own> = {};
+    if (o.editingUid && gone.includes(o.editingUid)) patch.editingUid = undefined;
+    this.set(patch);
+    this.emit();
+    return true;
+  }
+
+  dispose(): void {
+    this.unsubscribe();
+    this.listeners.clear();
+  }
+}
