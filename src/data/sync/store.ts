@@ -16,6 +16,8 @@ export interface SyncStore {
 export interface ScanOptions {
   /** Given: a corrupt row is reported (un-namespaced key) and skipped. Absent: the scan throws `CorruptRecordError`. */
   onCorrupt?: (key: string) => void;
+  /** A row stored by another record version is skipped either way; given, it is reported (un-namespaced key). */
+  onOtherVersion?: (key: string) => void;
 }
 
 /** A stored record is not valid JSON of the expected envelope; the owner must not guess. */
@@ -34,8 +36,8 @@ export function encodeRecord(value: unknown): string {
   return JSON.stringify({ v: VERSION, value });
 }
 
-/** The value of stored text, `undefined` for another version, `CorruptRecordError` if malformed. */
-export function decodeRecord<T>(key: string, text: string): T | undefined {
+/** The parsed envelope of stored text; `CorruptRecordError` if malformed. */
+function parseEnvelope(key: string, text: string): { v: unknown; value?: unknown } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -43,14 +45,23 @@ export function decodeRecord<T>(key: string, text: string): T | undefined {
     throw new CorruptRecordError(key, error);
   }
   if (typeof parsed !== 'object' || parsed === null || !('v' in parsed)) throw new CorruptRecordError(key);
-  if ((parsed as { v: unknown }).v !== VERSION) return undefined;
-  return (parsed as unknown as { value: T }).value;
+  return parsed as { v: unknown; value?: unknown };
 }
 
-/** Decode one scanned row; with `onCorrupt` a corrupt row is reported and yields `undefined`. */
+/** The value of stored text, `undefined` for another version, `CorruptRecordError` if malformed. */
+export function decodeRecord<T>(key: string, text: string): T | undefined {
+  const envelope = parseEnvelope(key, text);
+  return envelope.v === VERSION ? (envelope.value as T) : undefined;
+}
+
+/**
+ * Decode one scanned row; with `onCorrupt` a corrupt row is reported and yields `undefined`, and
+ * with `onOtherVersion` a row of another version is reported (it yields `undefined` either way).
+ */
 export function decodeScanned<T>(key: string, text: string, options?: ScanOptions): T | undefined {
+  let envelope: { v: unknown; value?: unknown };
   try {
-    return decodeRecord<T>(key, text);
+    envelope = parseEnvelope(key, text);
   } catch (error) {
     if (options?.onCorrupt && error instanceof CorruptRecordError) {
       options.onCorrupt(key);
@@ -58,6 +69,9 @@ export function decodeScanned<T>(key: string, text: string, options?: ScanOption
     }
     throw error;
   }
+  if (envelope.v === VERSION) return envelope.value as T;
+  options?.onOtherVersion?.(key);
+  return undefined;
 }
 
 /** In-memory `SyncStore`. Values are copied through JSON on the way in and out. */

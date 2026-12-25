@@ -154,15 +154,19 @@ describe('LocalStore hardening', () => {
     expect(await inner.get('cards/z')).toBeNull();
   });
 
-  it('skips a record of another version silently', async () => {
+  it('skips, reports and keeps a record of another version', async () => {
     const inner = new MemorySyncStore();
-    (inner as unknown as { rows: Map<string, string> }).rows.set(
-      'cards/v', JSON.stringify({ v: 2, value: { data: card('v') } }),
-    );
+    const text = JSON.stringify({ v: 2, value: { data: card('v') } });
+    const rows = (inner as unknown as { rows: Map<string, string> }).rows;
+    rows.set('cards/v', text);
     const store = make(inner);
     await store.hydrate();
     expect(store.getState().tables.cards.size).toBe(0);
-    expect(store.getState().storage).toBeUndefined();
+    expect(store.getState().storage).toBe(CORRUPT);
+    store.transact((tx) => tx.put('cards', 'v', card('v', 3)));
+    store.transact((tx) => tx.remove('cards', 'v'));
+    await store.persisted();
+    expect(rows.get('cards/v')).toBe(text);
   });
 
   it('a throwing subscriber does not break the write retry', async () => {

@@ -63,6 +63,19 @@ export function syncStoreContract(
       expect(await store.scan('')).toEqual([{ key: 'ok', value: 1 }]);
     });
 
+    it('reports another version to onOtherVersion (un-namespaced key) and still skips it', async () => {
+      const { store, raw } = create('a');
+      await raw('c/old', JSON.stringify({ v: 2, value: 1 }));
+      await raw('c/bad', '{nope');
+      await store.batch([{ key: 'c/ok', value: 1 }]);
+      const other: string[] = [];
+      const corrupt: string[] = [];
+      const rows = await store.scan('c/', { onCorrupt: (key) => corrupt.push(key), onOtherVersion: (key) => other.push(key) });
+      expect(rows).toEqual([{ key: 'c/ok', value: 1 }]);
+      expect(other).toEqual(['c/old']);
+      expect(corrupt).toEqual(['c/bad']);
+    });
+
     it('throws CorruptRecordError with the un-namespaced key for malformed JSON', async () => {
       const { store, raw } = create('a');
       await raw('bad', '{nope');

@@ -218,7 +218,9 @@ export class LocalStore {
     this.corrupt.clear();
     for (const table of TABLES) {
       const prefix = `${table}/`;
-      const options = { onCorrupt: (key: string) => void this.corrupt.add(key) };
+      // A record of another version is kept as it is, like an unreadable one.
+      const skip = (key: string) => void this.corrupt.add(key);
+      const options = { onCorrupt: skip, onOtherVersion: skip };
       const records = await this.records.scan<string>(prefix, options);
       const ids = new Set<string>();
       for (const { key, value } of records) {
