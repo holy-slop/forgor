@@ -394,7 +394,7 @@ export class Workspace {
 **Files:**
 - Create: `src/features/sources.ts`
 - Modify: `src/features/tasks/**` (`TaskListScreen.tsx`, `ListPanel.tsx`, `TaskRow*.tsx`, `listLogic.ts`, `useListMeta.ts`, `useKeyboardHandoff.ts`, `useTypedTitles.ts`, `useRowActions.ts`, `list/*`, `details/session.ts`, `details/TaskDetailsSheet.tsx`), `src/Root.tsx` (types only)
-- Delete: `src/features/tasks/list/ListBanners.tsx`, `list/KeptRows.tsx`, `list/UnavailableList.tsx`, `src/features/home/KeptSheet.tsx` and their tests; tests that only cover sync UI (`syncFailures.test.tsx`, `heldRow.test.tsx` and any `__tests__` asserting `refused`, `kept`, `storage`, `reserved`, `movingTo`, `STILL_MOVING` or `refresh`/`retry` banners)
+- Delete: `src/features/tasks/list/ListBanners.tsx`, `list/KeptRows.tsx`, `list/UnavailableList.tsx` and their tests (Home's `KeptSheet.tsx` goes in Task 10, with Home's kept-lists row); tests that only cover sync UI (`syncFailures.test.tsx`, `heldRow.test.tsx` and any `__tests__` asserting `refused`, `kept`, `storage`, `reserved`, `movingTo`, `STILL_MOVING` or `refresh`/`retry` banners)
 - Test: the remaining `src/features/tasks/**/__tests__` (adapted), `src/features/__tests__/sources.test.ts`
 
 **Interfaces:**
@@ -432,7 +432,7 @@ export interface AccountSource {  // Workspace (via Task 11's adapter object) an
 
 **Files:**
 - Modify: `src/features/home/*` (`useHome.ts`, `home.ts`, `operations.ts`, `HomeScreen.tsx`, `Editor.tsx`, `HomeRows.tsx`, `tagEdit.ts`), `src/features/smart/*` (task parts: `SmartScreen.tsx`, `Results.tsx`, `useSmartRows.tsx`, `useSmartNotices.ts`, `sections.ts`, `clearCompleted.ts`, `SmartEditor.tsx`), `src/features/sources.ts`, `src/Root.tsx`
-- Delete: Home's sync banners and error rows (`storageError`, `error`, `dueItemsError`, `movesError`, `listErrors`, `keptLists`, move notices), `operations.ts`'s `failure`/`retry` paths, `useHome`'s `busy`/`blocked`/`pendingUrl`/`loaded`, `homeWrite`; their tests (`movesBanner.test.tsx` and similar)
+- Delete: `src/features/home/KeptSheet.tsx` and its tests; Home's sync banners and error rows (`storageError`, `error`, `dueItemsError`, `movesError`, `listErrors`, `keptLists`, move notices), `operations.ts`'s `failure`/`retry` paths, `useHome`'s `busy`/`blocked`/`pendingUrl`/`loaded`, `homeWrite`; their tests (`movesBanner.test.tsx` and similar)
 - Test: remaining `src/features/home/__tests__`, `src/features/smart/__tests__` (adapted)
 
 **Interfaces:**
