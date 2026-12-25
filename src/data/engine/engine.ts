@@ -7,6 +7,7 @@ import { ownerKey, type Conflict, type ConflictCenter, type Resolution } from '.
 import type { SyncTarget } from '../sync/scheduler';
 import { resolveContent } from './boardHolds';
 import { BOARDS, resolveBoard, syncBoards } from './boards';
+import { resolveCardMove } from './cardMoves';
 import { resolveCard } from './cards';
 import { syncCards } from './contents';
 import { resolveTask, reviewHolds } from './holds';
@@ -226,8 +227,7 @@ export class SyncEngine implements SyncTarget {
       this.ctx.center.register(ownerKey({ kind: 'list', id }), (conflict, resolution) => resolveTask(this.ctx, conflict, resolution)));
     if (!this.options.adapter.boards) return;
     this.syncOwners(this.boardResolvers, tables.boards, (id) =>
-      this.ctx.center.register(ownerKey({ kind: 'board', id }), (conflict, resolution) =>
-        (conflict.object.type === 'card' ? resolveCard : resolveContent)(this.ctx, conflict, resolution)));
+      this.ctx.center.register(ownerKey({ kind: 'board', id }), (conflict, resolution) => resolveContents(this.ctx, conflict, resolution)));
   }
 
   private syncOwners(resolvers: Map<string, () => void>, rows: ReadonlyMap<string, Row<unknown>>, register: (id: string) => () => void): void {
@@ -257,6 +257,13 @@ export class SyncEngine implements SyncTarget {
       }
     });
   }
+}
+
+/** A `board:<id>` conflict's resolver: a card's move (#37, #41), a card's other cases, or a column's or tag's. */
+function resolveContents(ctx: EngineContext, conflict: Conflict, resolution: Resolution): Promise<void> {
+  if (conflict.object.type !== 'card') return resolveContent(ctx, conflict, resolution);
+  const move = conflict.kind === 'moveClash' || conflict.kind === 'containerGone';
+  return move ? resolveCardMove(ctx, conflict, resolution) : resolveCard(ctx, conflict, resolution);
 }
 
 /** Every part of a conflict `ConflictCenter.update` changes in place: an absent one is cleared. */

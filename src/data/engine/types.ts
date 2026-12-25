@@ -74,11 +74,14 @@ export type CardBase = Pick<Card, 'title' | 'description' | 'due' | 'done' | 'la
  * synced (tags as local ids). No `remote`: a create not confirmed yet (`sent` once its POST may
  * have gone out, decision 8). `force`: Delete Anyway was chosen (#40), so the delete goes out
  * unchecked. Unarchive and Apply (#39) is a base that says archived under a row that doesn't.
+ * `folded`: fields the merge of a `moveClash` (#37) found changed on both sides, decided as a
+ * merge once the move is chosen (a copy, or a `fields` conflict; `cardMoves.ts`).
  */
 export interface CardSync extends SyncMeta {
   remote?: { id: number; column: number; lastModified?: number };
   base?: CardBase;
   force?: true;
+  folded?: FieldConflict[];
 }
 
 /** A comment row's sync metadata: its comment id, and the text as last synced. */

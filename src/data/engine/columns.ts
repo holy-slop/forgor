@@ -61,7 +61,7 @@ function layoutOf(rows: Entry[]): Layout {
 }
 
 /** The longest common subsequence of two orders (ties keep the earlier item of `a`). */
-function commonRun(a: string[], b: string[]): Set<string> {
+export function commonRun(a: string[], b: string[]): Set<string> {
   const n = a.length;
   const m = b.length;
   const len = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));

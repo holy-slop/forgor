@@ -91,6 +91,25 @@ export const cardDirty = (row: Row<Card>) => unsent(row.sync as CardSync | undef
   return card.title !== base.title || card.description !== base.description || card.due !== base.due || card.done !== base.done
     || card.columnId !== base.columnId || card.order !== base.order || card.archived !== base.archived || !sameIds(card.labelIds, base.labelIds);
 });
+/**
+ * A change of a card the cloud has waits to be sent (not held or refused): a board archive goes
+ * after it, so an edit (a resolved Mine too) isn't lost with the archive. A new order alone, or a
+ * move whose column isn't there yet, doesn't count.
+ */
+export function cardEditsPending(tables: Tables, boardId: string, backendId: string): boolean {
+  return contentsOf(tables, boardId).cards.some(([, card]) => {
+    const sync = card.sync as CardSync | undefined;
+    if (!sync?.remote || !sync.base || sync.backend !== backendId || sync.deleted || sync.held || sync.refused || !cardDirty(card)) return false;
+    const { base } = sync;
+    const data = card.data;
+    if (data.title !== base.title || data.description !== base.description || data.due !== base.due || data.done !== base.done
+      || data.archived !== base.archived || !sameIds(data.labelIds, base.labelIds)) return true;
+    if (data.columnId === base.columnId) return false;
+    const column = tables.columns.get(data.columnId)?.sync as ColumnSync | undefined;
+    return !!column?.remote && !column.held && !column.refused && !column.deleted;
+  });
+}
+
 export const commentDirty = (row: Row<Comment>) => unsent(row.sync as CommentSync | undefined, () => row.data.message !== (row.sync as CommentSync).base!.message);
 
 /**
@@ -145,7 +164,8 @@ function rollBack(tx: Tx, table: ContentTable, id: string, held: Set<string>): v
     return;
   }
   const data = { ...row.data, ...sync.base } as DataOf<ContentTable>;
-  tx.putRow(table, id, { data, sync: without(sync as SyncMeta & { force?: true }, 'deleted', 'refused', 'attempts', 'held', 'force'), origin: row.origin });
+  const kept = without(sync as SyncMeta & { force?: true; folded?: unknown }, 'deleted', 'refused', 'attempts', 'held', 'force', 'folded');
+  tx.putRow(table, id, { data, sync: kept, origin: row.origin });
 }
 
 /** Tombstones of the cards back, and of their comments (a column or board removal took them along). */
@@ -446,8 +466,10 @@ async function pushBoards(ctx: EngineContext, backend: BoardsBackend, pass: Pass
     const row = boardRow(ctx, id);
     const sync = row?.sync as BoardSync | undefined;
     if (!row || !sync?.remote || !removing(row) || sync.refused || sync.held === idOf(id, 'containerDeleteChanged') || !pass.boards?.has(id)) continue;
-    // Decision 12: a held card holds its board's archive or delete.
-    if (contentsOf(ctx.store.getState().tables, id).cards.some(([, card]) => !!card.sync?.held)) continue;
+    // Decision 12: a held card holds its board's archive or delete; an archive waits for its card edits.
+    const tables = ctx.store.getState().tables;
+    if (contentsOf(tables, id).cards.some(([, card]) => !!card.sync?.held)) continue;
+    if (!sync.deleted && cardEditsPending(tables, id, ctx.backendId)) continue;
     if (!(await sendRemoval(ctx, backend, id, pass))) return;
   }
 }

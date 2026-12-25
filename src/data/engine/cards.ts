@@ -17,31 +17,32 @@ import { without, type BoardSync, type CardBase, type CardSync, type ColumnSync,
  * reconciled with its fresh read, then their field and tag edits, archives, creates and deletes.
  * Deck has no conditional writes: a dirty card is read fresh right before its write and merged
  * with its base (`mergeCard`); the write is one full PUT over that read. A card's move (its column
- * or place changed here) is not sent here, nor lost: its base place stays until the move is sent.
+ * or place changed here) is sent by `cardMoves.ts` before these writes; until it lands the row
+ * keeps its base place.
  */
 
 type Entry = [string, Row<Card>];
 type Wanted = Omit<Conflict, 'detectedAt'>;
 type Fresh = { card: RemoteCard; read: CardRead };
 
-const UNARCHIVE: ConflictOption = { id: 'unarchive', label: 'Unarchive and Apply' };
-const KEEP_ARCHIVED: ConflictOption = { id: 'keepArchived', label: 'Keep Archived' };
-const RESTORE: ConflictOption = { id: 'restore', label: 'Restore with My Edits' };
-const ACCEPT: ConflictOption = { id: 'accept', label: 'Accept Deletion' };
+export const UNARCHIVE: ConflictOption = { id: 'unarchive', label: 'Unarchive and Apply' };
+export const KEEP_ARCHIVED: ConflictOption = { id: 'keepArchived', label: 'Keep Archived' };
+export const RESTORE: ConflictOption = { id: 'restore', label: 'Restore with My Edits' };
+export const ACCEPT: ConflictOption = { id: 'accept', label: 'Accept Deletion' };
 const DELETE_ANYWAY: ConflictOption = { id: 'delete', label: 'Delete Anyway' };
 const KEEP_CLOUD: ConflictOption = { id: 'keep', label: 'Keep Cloud Version' };
 
 const syncOf = (row: Row<Card> | undefined) => row?.sync as CardSync | undefined;
-const cardRow = (ctx: EngineContext, id: string) => ctx.store.getState().tables.cards.get(id);
+export const cardRow = (ctx: EngineContext, id: string) => ctx.store.getState().tables.cards.get(id);
 const refOf = (run: BoardRun, remote: NonNullable<CardSync['remote']>): CardRef => ({ boardId: run.ref.id, stackId: remote.column, cardId: remote.id });
-const remoteOf = (cloud: RemoteCard): NonNullable<CardSync['remote']> =>
+export const remoteOf = (cloud: RemoteCard): NonNullable<CardSync['remote']> =>
   (cloud.lastModified === undefined ? { id: cloud.ref.cardId, column: cloud.ref.stackId } : { id: cloud.ref.cardId, column: cloud.ref.stackId, lastModified: cloud.lastModified });
 const sameSet = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x) => b.includes(x)) && b.every((x) => a.includes(x));
 const sameDone = (a: string | null, b: string | null) => a === b || (!!a && !!b && Date.parse(a) === Date.parse(b));
 const sortIds = (ids: readonly number[]) => [...new Set(ids)].sort((a, b) => a - b);
 
 /** The board's card rows of this backend (a row without sync is a create here), tombstones included, in table order. */
-function ownCards(ctx: EngineContext, tables: Tables, boardId: string): Entry[] {
+export function ownCards(ctx: EngineContext, tables: Tables, boardId: string): Entry[] {
   return contentsOf(tables, boardId).cards.filter(([, row]) => !row.sync || row.sync.backend === ctx.backendId);
 }
 
@@ -60,8 +61,8 @@ function editedFields(row: Row<Card>): boolean {
     || !sameSet(card.labelIds, base.labelIds);
 }
 
-/** The card's column or place differs from its base: a move, sent by the moves of the cards step. */
-function moving(row: Row<Card>): boolean {
+/** The card's column or place differs from its base: a move, sent by the moves of the cards step (`cardMoves.ts`). */
+export function moving(row: Row<Card>): boolean {
   const base = syncOf(row)?.base;
   return !!base && (row.data.columnId !== base.columnId || row.data.order !== base.order);
 }
@@ -74,7 +75,7 @@ function moving(row: Row<Card>): boolean {
  * deleted in the cloud: their conflict decides them); cards keep carrying them meanwhile, outside
  * the merge.
  */
-interface Ids {
+export interface Ids {
   column: Map<number, string>;
   stack: Map<string, number>;
   label: Map<number, string>;
@@ -83,7 +84,7 @@ interface Ids {
   pending: Set<string>;
 }
 
-function idsOf(ctx: EngineContext, tables: Tables, run: BoardRun): Ids {
+export function idsOf(ctx: EngineContext, tables: Tables, run: BoardRun): Ids {
   const contents = contentsOf(tables, run.boardId);
   const ids: Ids = { column: new Map(), stack: new Map(), label: new Map(), tag: new Map(), tagRows: new Set(), pending: new Set() };
   const listed = new Set(run.contents.labels.map((label) => label.id));
@@ -115,7 +116,7 @@ const keepPending = (ids: Ids, from: readonly string[], to: readonly string[]) =
 const waitsForTag = (ids: Ids, row: Row<Card>) => row.data.labelIds.some((l) => ids.tagRows.has(l) && !ids.tag.has(l));
 
 /** The card's local column for the cloud's stack, when it is one the device has and doesn't delete (#44 decides those). */
-function liveColumn(tx: Tx, ids: Ids, stackId: number): string | undefined {
+export function liveColumn(tx: Tx, ids: Ids, stackId: number): string | undefined {
   const id = ids.column.get(stackId);
   return id !== undefined && tx.raw('columns', id) && !tx.raw('columns', id)!.sync?.deleted ? id : undefined;
 }
@@ -125,7 +126,7 @@ function liveColumn(tx: Tx, ids: Ids, stackId: number): string | undefined {
  * (`card`): a due it spells another way for the same day or instant stays as it spells it, and the
  * pending tags it carries stay.
  */
-function baseOf(cloud: RemoteCard, columnId: string, ids: Ids, card?: Pick<Card, 'due' | 'labelIds'>): CardBase {
+export function baseOf(cloud: RemoteCard, columnId: string, ids: Ids, card?: Pick<Card, 'due' | 'labelIds'>): CardBase {
   const due = card && sameDue(card.due, cloud.card.duedate) ? card.due : cloud.card.duedate;
   const labelIds = toLocal(ids, cloud.card.labelIds);
   return {
@@ -135,7 +136,7 @@ function baseOf(cloud: RemoteCard, columnId: string, ids: Ids, card?: Pick<Card,
 }
 
 /** The row's shown fields set to a base's (its place aside). */
-function withFields(card: Card, base: CardBase): Card {
+export function withFields(card: Card, base: CardBase): Card {
   return { ...card, title: base.title, description: base.description, due: base.due, done: base.done, labelIds: [...base.labelIds], archived: base.archived };
 }
 
@@ -272,7 +273,7 @@ function draftOnGone(ctx: EngineContext, run: BoardRun, id: string, remote: NonN
 }
 
 /** The card read fresh; a failure is `failed`'s answer (decision 10). */
-async function readFresh(ctx: EngineContext, backend: BoardsBackend, run: BoardRun, id: string, remote: NonNullable<CardSync['remote']>): Promise<Fresh | 'gone' | 'archived' | boolean> {
+export async function readFresh(ctx: EngineContext, backend: BoardsBackend, run: BoardRun, id: string, remote: NonNullable<CardSync['remote']>): Promise<Fresh | 'gone' | 'archived' | boolean> {
   try {
     return await backend.readCard(refOf(run, remote));
   } catch (error) {
@@ -321,11 +322,11 @@ async function sendUpdate(ctx: EngineContext, backend: BoardsBackend, run: Board
 }
 
 /** The card's synced fields for a merge (tags as server ids). */
-function fieldsOf(card: Pick<CardBase, 'title' | 'description' | 'due' | 'done' | 'labelIds'>, ids: Ids): CardFields {
+export function fieldsOf(card: Pick<CardBase, 'title' | 'description' | 'due' | 'done' | 'labelIds'>, ids: Ids): CardFields {
   return { title: card.title, description: card.description, duedate: card.due, done: card.done, labels: toRemote(ids, card.labelIds) };
 }
 
-const cloudFields = (cloud: RemoteCard): CardFields => ({
+export const cloudFields = (cloud: RemoteCard): CardFields => ({
   title: cloud.card.title, description: cloud.card.description, duedate: cloud.card.duedate, done: cloud.card.done, labels: sortIds(cloud.card.labelIds),
 });
 
@@ -343,7 +344,7 @@ function planOf(row: Row<Card>, cloud: RemoteCard, ids: Ids): Plan {
 }
 
 /** The merge's fields as the row (`card`) shows them: tags as local ids, its pending tags kept. */
-function shown(value: CardFields, ids: Ids, card: Card): Pick<Card, 'title' | 'description' | 'due' | 'done' | 'labelIds'> {
+export function shown(value: CardFields, ids: Ids, card: Card): Pick<Card, 'title' | 'description' | 'due' | 'done' | 'labelIds'> {
   return { title: value.title, description: value.description, due: value.duedate, done: value.done, labelIds: keepPending(ids, card.labelIds, toLocal(ids, value.labels)) };
 }
 
@@ -431,10 +432,10 @@ async function writeMerged(ctx: EngineContext, backend: BoardsBackend, run: Boar
 }
 
 /**
- * Decision 13, the one place a card is copied: my version becomes a new card titled
- * `copyTitle(title)` at the end of the column the card is in here, with my description, due, done
- * and tags; the original takes the cloud's value for each clashing field (the others still merge)
- * and the cloud's card as base, in the same transaction; the notice shows once it committed.
+ * Decision 13 for a merge: my version becomes a new card (`addCopy`, which a `moveClash` choice
+ * uses too) at the end of the column the card is in here; the original takes the cloud's value for
+ * each clashing field (the others still merge) and the cloud's card as base, in the same
+ * transaction; the notice shows once it committed.
  * False: the clash went away meanwhile (nothing changed; the next pass merges again).
  */
 function keepBoth(ctx: EngineContext, run: BoardRun, id: string, cloud: RemoteCard): boolean {
@@ -446,14 +447,7 @@ function keepBoth(ctx: EngineContext, run: BoardRun, id: string, cloud: RemoteCa
     const ids = idsOf(ctx, tx.state().tables, run);
     const plan = planOf(now, cloud, ids);
     if (!needsCopy(plan.conflicts)) return;
-    const mine = now.data;
-    const copyId = tx.newId();
-    const copy: Card = {
-      id: copyId, boardId: mine.boardId, columnId: mine.columnId, title: copyTitle(mine.title), description: mine.description,
-      order: nextOrder(tx.state().index.cardsByColumn.get(mine.columnId) ?? []), due: mine.due, done: mine.done, archived: false,
-      labelIds: [...mine.labelIds], createdAt: ctx.now().toISOString(),
-    };
-    tx.put('cards', copyId, copy);
+    const copy = addCopy(ctx, tx, now.data, now.data.columnId);
     const value = { ...plan.value };
     for (const c of plan.conflicts) (value as Record<string, unknown>)[c.field] = c.cloud;
     const placed = rebased(tx, ids, now, cloud, { ...now.data, ...shown(value, ids, now.data) });
@@ -466,10 +460,25 @@ function keepBoth(ctx: EngineContext, run: BoardRun, id: string, cloud: RemoteCa
 }
 
 /**
+ * Decision 13's copy: `mine` as a new local card titled `copyTitle(title)` at the end of `columnId`,
+ * with my description, due, done and tags (a create the next pass sends).
+ */
+export function addCopy(ctx: EngineContext, tx: Tx, mine: Card, columnId: string): Card {
+  const id = tx.newId();
+  const copy: Card = {
+    id, boardId: mine.boardId, columnId, title: copyTitle(mine.title), description: mine.description,
+    order: nextOrder(tx.state().index.cardsByColumn.get(columnId) ?? []), due: mine.due, done: mine.done, archived: false,
+    labelIds: [...mine.labelIds], createdAt: ctx.now().toISOString(),
+  };
+  tx.put('cards', id, copy);
+  return copy;
+}
+
+/**
  * Decision 8: the create is stamped with the time and the cards its column had (stored before the
  * POST), so after a lost answer or a crash the next read adopts it instead of creating it again.
  * It goes to the end of its column as the cloud has it; its done and tags follow as an update. A
- * card waits for its column's create; one whose column the cloud deleted waits for the moves (#41).
+ * card waits for its column's create; one whose column the cloud deleted asks first (#41, `cardMoves.ts`).
  */
 async function sendCreate(ctx: EngineContext, backend: BoardsBackend, run: BoardRun, id: string): Promise<boolean> {
   const row = cardRow(ctx, id);
@@ -558,7 +567,7 @@ async function forget(ctx: EngineContext, id: string): Promise<void> {
 // -- holds -------------------------------------------------------------------------------------------
 
 /** "Board › Column", the card's place for the conflict editor. */
-function cardObject(tables: Tables, boardId: string, id: string, card: Card): Conflict['object'] {
+export function cardObject(tables: Tables, boardId: string, id: string, card: Card): Conflict['object'] {
   const board = tables.boards.get(boardId)?.data.title ?? '';
   const column = tables.columns.get(card.columnId)?.data.title;
   return { type: 'card', key: id, title: card.title, where: column === undefined ? board : `${board} › ${column}` };
@@ -590,7 +599,7 @@ async function holdFields(ctx: EngineContext, run: BoardRun, id: string, cloud: 
 }
 
 /** #39 or #40: edited here, archived or deleted in the cloud (`options` tell which). Not held: it waits this pass. */
-async function holdMissing(ctx: EngineContext, run: BoardRun, id: string, options: ConflictOption[]): Promise<void> {
+export async function holdMissing(ctx: EngineContext, run: BoardRun, id: string, options: ConflictOption[]): Promise<void> {
   const tables = ctx.store.getState().tables;
   const row = tables.cards.get(id);
   if (!row) return;
@@ -627,7 +636,7 @@ async function holdDeletedEdited(ctx: EngineContext, run: BoardRun, id: string, 
 }
 
 /** A field of a card's `fields` conflict, as the row and its base hold it. */
-const fieldKey = (field: string): keyof CardBase => (field === 'duedate' ? 'due' : field === 'labels' ? 'labelIds' : (field as keyof CardBase));
+export const fieldKey = (field: string): keyof CardBase => (field === 'duedate' ? 'due' : field === 'labels' ? 'labelIds' : (field as keyof CardBase));
 
 /**
  * The held card rows' conflicts with mine as it is now (decision 12: a held card stays editable)
