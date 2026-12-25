@@ -378,7 +378,7 @@ function copied(ctx: EngineContext, id: string, sent: Task, value: RemoteTask): 
     const sync = row && syncOf(row);
     if (!row || !sync) return;
     leaveSource(ctx, tx, row);
-    const rest = without(sync, 'uncertain', 'attempts', 'refused', 'acceptedParent', 'seed', 'folded');
+    const rest = without(sync, 'uncertain', 'attempts', 'refused', 'acceptedParent', 'folded');
     const data = !sync.deleted && sameFields(row.data.task, sent) ? { ...row.data, task: value.task } : row.data;
     tx.putRow('tasks', id, { data, sync: { ...rest, remote: value.ref, base: value.task }, origin: value.origin });
   });

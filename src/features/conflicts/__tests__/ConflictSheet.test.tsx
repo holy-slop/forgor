@@ -429,20 +429,3 @@ test('a held text conflict stored before copies resolves with Mine', async () =>
   expect(onClose).toHaveBeenCalled();
 });
 
-test('kinds recorded until they merge by themselves (orphan, labelGone) are plain rows with their options', async () => {
-  const center = fakeCenter([
-    base('o', { kind: 'orphan', options: [{ id: 'restoreParent', label: 'Restore Parent' }, { id: 'topLevel', label: 'Make Top-Level' }, { id: 'discard', label: 'Discard' }] }),
-    base('l', { kind: 'labelGone', object: { type: 'card', key: '1', title: 'Card', where: 'Plans' },
-      options: [{ id: 'recreate', label: 'Recreate Tag' }, { id: 'drop', label: 'Drop It' }] }),
-  ]);
-  await render(center);
-  expect(nodeOf('conflict-option-o')?.type).toBe('Menu');
-  expect(items('o').map(([, label]) => label)).toEqual(['Restore Parent', 'Make Top-Level', 'Discard']);
-  expect(items('l').map(([, label]) => label)).toEqual(['Recreate Tag', 'Drop It']);
-  expect(menuHeader('o')).toMatch(/added here under a reminder that was deleted in the cloud/);
-  expect(menuHeader('l')).toMatch(/tag on this card was deleted in the cloud/);
-  expect(texts()).toEqual(expect.arrayContaining(['Work · Its parent was deleted in the cloud', 'Plans · A tag was deleted in the cloud']));
-  await choose('o', 'topLevel');
-  await press('conflict-done');
-  expect(center.resolve).toHaveBeenCalledWith('o', { kind: 'option', option: 'topLevel' });
-});

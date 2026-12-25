@@ -10,14 +10,10 @@ import type { FormatContext } from './format';
 
 type TaskTitle = (listId: string, uid: string) => string | undefined;
 
-/**
- * The order of the rows: by kind, oldest first within a kind (the center's order). `orphan` and
- * `labelGone` are still recorded until they merge by themselves.
- */
-const KIND_ORDER: readonly Conflict['kind'][] = [
-  'fields', 'editedDeleted', 'deletedEdited', 'orphan', 'moveClash', 'containerGone', 'containerDeleteChanged',
-  'labelGone', 'readOnly',
-];
+/** The order of the rows: by kind (every kind has a place), oldest first within a kind (the center's order). */
+const KIND_ORDER: Record<Conflict['kind'], number> = {
+  fields: 0, editedDeleted: 1, deletedEdited: 2, moveClash: 3, containerGone: 4, containerDeleteChanged: 5, readOnly: 6,
+};
 
 /** How a conflict's values read: a parent of a task in a list by its title. */
 function formatFor(conflict: Conflict, taskTitle: TaskTitle | undefined): FormatContext {
@@ -54,7 +50,7 @@ export function ConflictSheet({ center, isPresented, onClose, taskTitle }: {
   });
 
   const setDraft = (key: string, next: ConflictDraft) => setDrafts((all) => ({ ...all, [key]: next }));
-  const rows = KIND_ORDER.flatMap((kind) => conflicts.filter((c) => c.kind === kind));
+  const rows = [...conflicts].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]); // a stable sort
 
   const empty = isPresented && !busy && !conflicts.length;
   useEffect(() => {

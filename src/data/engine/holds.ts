@@ -1,4 +1,4 @@
-import { parseTodo, type Task, type TaskMap, type TaskRecord } from '../../model';
+import type { Task, TaskMap, TaskRecord } from '../../model';
 import type { RemoteTask } from '../backends/types';
 import { errorCategory } from '../errorText';
 import { deleteTasks } from '../store/lists';
@@ -81,19 +81,8 @@ export function listBefore(ctx: EngineContext, tables: Tables, listId: string): 
   return { base, current };
 }
 
-/**
- * The structural checks after a read of the list, in the read's transaction (`planStructure`):
- * `before` is the list before the read, `cloud` the read, `purged` the texts of rows the read
- * purged (by uid: a parent the cloud deleted). They run while the list has dirty or held rows.
- * Each orphan keeps its parent's text in `sync.seed` (Restore Parent creates the parent from it),
- * even when its hold can't be stored; a seed whose parent is in the list again goes. Returns what
- * to hold (`holdStructure`, once the transaction is done).
- */
-export function checkStructure(
-  ctx: EngineContext, tx: Tx, listId: string, listHref: string, before: ListBefore, cloud: readonly RemoteTask[],
-  purged: ReadonlyMap<string, string>, ids?: readonly string[],
-): StructureHold[] {
-  const rows = ids ? rowsById(ctx, tx, listId, ids) : listRows(ctx, tx.state().tables, listId);
+/** The live tasks of the rows by uid, and the reasons of their unsent deletes. */
+function liveTasks(rows: readonly Entry[]): { next: TaskMap; deleted: Map<string, 'user' | 'clear'> } {
   const next: Record<string, Task> = {};
   const deleted = new Map<string, 'user' | 'clear'>();
   for (const [, row] of rows) {
@@ -101,25 +90,67 @@ export function checkStructure(
     if (reason) deleted.set(row.data.task.uid, reason);
     else next[row.data.task.uid] = row.data.task;
   }
-  for (const [id, row] of rows) {
-    if (row.sync?.seed && next[row.sync.seed.uid]) tx.setSync('tasks', id, without(row.sync, 'seed'));
-  }
+  return { next, deleted };
+}
+
+/**
+ * The structural checks after a read of the list, in the read's transaction (`planStructure`):
+ * `before` is the list before the read, `cloud` the read. They run while the list has dirty or
+ * held rows. A task created or moved here under a parent that is gone goes to the top level at
+ * once, like an edit (#17, `lift`); a held, refused or moving row is left as it is until the
+ * engine would send it (`liftOrphans`). Returns what to hold (`holdStructure`, once the
+ * transaction is done).
+ */
+export function checkStructure(
+  ctx: EngineContext, tx: Tx, listId: string, listHref: string, before: ListBefore, cloud: readonly RemoteTask[],
+  ids?: readonly string[],
+): StructureHold[] {
+  const rows = ids ? rowsById(ctx, tx, listId, ids) : listRows(ctx, tx.state().tables, listId);
   if (!rows.some(([, row]) => row.sync?.held || taskDirty(row, listHref))) return [];
+  const { next, deleted } = liveTasks(rows);
   const found = planStructure(
     { base: before.base, cloud: Object.fromEntries(cloud.map((c) => [c.task.uid, c.task])), current: before.current, next },
     deleted,
-    (uid) => purged.get(uid),
-    (uid) => rows.some(([, row]) => row.sync?.seed?.uid === uid && !next[uid]),
     (uid) => rowByUid(rows, uid)?.[1].sync?.acceptedParent,
   );
-  for (const { uid, seed } of found) {
-    const entry = seed && rowByUid(rows, uid);
-    if (!seed || !entry) continue;
-    const [id, row] = entry;
-    const sync = tx.raw('tasks', id)?.sync ?? row.sync ?? { backend: ctx.backendId };
-    if (sync.seed?.uid !== seed.uid || sync.seed.ics !== seed.ics) tx.setSync('tasks', id, { ...sync, seed });
+  lift(ctx, tx, rows, found.topLevel);
+  return found.holds;
+}
+
+/**
+ * #17 outside a read, against the server as last read (the bases): each row of the list (`only`:
+ * of those row ids) under a parent that is gone, created or moved there here, goes to the top
+ * level. Run where a row becomes sendable again without a read before its send: a released hold,
+ * and right before a write (a refusal retried or a move settled since the read).
+ */
+export function liftOrphans(ctx: EngineContext, tx: Tx, listId: string, only?: readonly string[]): void {
+  const rows = listRows(ctx, tx.state().tables, listId);
+  const base: Record<string, Task> = {};
+  for (const [, row] of rows) {
+    const known = syncOf(row)?.base;
+    if (known) base[known.uid] = known;
   }
-  return found;
+  const { next } = liveTasks(rows);
+  const { topLevel } = planStructure({ base, cloud: base, current: next, next }, new Map(), () => undefined);
+  lift(ctx, tx, only ? rows.filter(([id]) => only.includes(id)) : rows, topLevel);
+}
+
+/**
+ * The rows of `uids` go to the top level, like an edit (they stay dirty, so they are sent; their
+ * own subtasks stay under them). Only a row the engine would send changes: a held, refused or
+ * moving one keeps its parent (and its hold or move) until then.
+ */
+function lift(ctx: EngineContext, tx: Tx, rows: readonly Entry[], uids: readonly string[]): void {
+  let moved = 0;
+  for (const uid of uids) {
+    const entry = rowByUid(rows, uid);
+    const row = entry && tx.raw('tasks', entry[0]);
+    const sync = row && syncOf(row);
+    if (!row || sync?.deleted || sync?.held || sync?.refused || sync?.remote?.moving) continue;
+    tx.put('tasks', entry[0], { ...row.data, task: withParent(row.data.task, undefined) });
+    moved++;
+  }
+  if (moved) ctx.log(`sync: ${moved} tasks under a deleted parent moved to the top level`);
 }
 
 /**
@@ -305,9 +336,8 @@ export async function resolveTask(ctx: EngineContext, conflict: Conflict, resolu
     if (base) server.set(base.uid, { task: base });
   }
   const dirty = rows.filter(([, row]) => taskDirty(row, listSync.remote?.href)).map(([, row]) => row.data.task.uid);
-  const seeded = (parentUid: string) => rows.some(([, row]) => row.sync?.seed?.uid === parentUid);
   const tasks = index.tasksByList.get(listId) ?? {};
-  const plan = planResolution(conflict, resolution, resolutionContext(uid, { tasks, server, dirty, seeded }));
+  const plan = planResolution(conflict, resolution, resolutionContext(uid, { tasks, server, dirty }));
   if (!plan) throw unsupported();
   const accepted = resolution.kind === 'fields' && resolution.choices.parentUid === 'mine';
   ctx.write((tx) => {
@@ -317,6 +347,8 @@ export async function resolveTask(ctx: EngineContext, conflict: Conflict, resolu
     const entry = rowByUid(listRows(ctx, tx.state().tables, listId), uid);
     const sync = entry?.[1].sync;
     if (entry && sync?.held === conflict.id) tx.setSync('tasks', entry[0], without(sync, 'held'));
+    // What the resolution released goes to the top level if its parent is gone (#17), before any send.
+    liftOrphans(ctx, tx, listId);
   });
 }
 
@@ -358,28 +390,6 @@ function applyResolution(ctx: EngineContext, tx: Tx, listId: string, uid: string
         if (!entry || !base) continue;
         const [rid, r] = entry;
         tx.putRow('tasks', rid, { data: { ...r.data, task: base }, sync: without(r.sync!, 'deleted', 'attempts', 'refused'), origin: r.origin });
-      }
-      return;
-    case 'release':
-      return;
-    case 'restoreParent': {
-      // The parent again, as a create from its last server text (its unknown properties included).
-      const seed = rows.map(([, r]) => r.sync?.seed).find((s) => s?.uid === plan.parentUid);
-      const parsed = seed && parseTodo(seed.ics);
-      if (!seed || !parsed) throw new Error('Unsupported resolution for an orphan conflict.');
-      const newId = tx.newId();
-      tx.putRow('tasks', newId, { data: { id: newId, listId, task: parsed.task }, sync: { backend: ctx.backendId }, origin: { ics: seed.ics } });
-      for (const [rid, r] of rows) {
-        if (r.sync?.seed?.uid === plan.parentUid) tx.setSync('tasks', rid, without(tx.raw('tasks', rid)!.sync!, 'seed'));
-      }
-      return;
-    }
-    case 'discard':
-      tx.purge('tasks', id);
-      for (const [child, parentUid] of plan.moves) {
-        const entry = rowByUid(rows, child);
-        if (!entry || entry[1].sync?.deleted) continue;
-        tx.put('tasks', entry[0], { ...entry[1].data, task: withParent(entry[1].data.task, parentUid) });
       }
       return;
   }

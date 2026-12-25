@@ -36,11 +36,9 @@ export interface Conflict {
     | 'fields'
     | 'editedDeleted'
     | 'deletedEdited'
-    | 'orphan'
     | 'moveClash'
     | 'containerGone'
     | 'containerDeleteChanged'
-    | 'labelGone'
     | 'readOnly';
   /** kind 'fields' */
   fields?: FieldConflict[];
@@ -92,13 +90,14 @@ const KINDS = [
   'fields',
   'editedDeleted',
   'deletedEdited',
-  'orphan',
   'moveClash',
   'containerGone',
   'containerDeleteChanged',
-  'labelGone',
   'readOnly',
 ];
+
+/** Kinds earlier versions recorded that now merge by themselves (#17 orphan, #36 labelGone): their rows go. */
+const RETIRED_KINDS = ['orphan', 'labelGone'];
 
 function isOwner(v: unknown): v is ConflictOwner {
   if (!isObject(v)) return false;
@@ -178,8 +177,9 @@ export class ConflictCenter {
   ) {}
 
   /**
-   * Loads the stored records. Corrupt or malformed rows are skipped and stay in the store. The
-   * snapshot is `loaded` afterwards, also when reading failed (the editor then counts from here).
+   * Loads the stored records. Corrupt or malformed rows are skipped and stay in the store; rows of
+   * a retired kind are deleted (a failed delete is retried at the next hydrate). The snapshot is
+   * `loaded` afterwards, also when reading failed (the editor then counts from here).
    */
   async hydrate(): Promise<void> {
     await this.serial(async () => {
@@ -187,13 +187,16 @@ export class ConflictCenter {
         const rows = await this.store.scan<unknown>(PREFIX, { onCorrupt: () => undefined });
         const records = new Map<string, Conflict>();
         const revisions = new Map<string, number>();
+        const retired: string[] = [];
         for (const row of rows) {
+          if (isObject(row.value) && RETIRED_KINDS.includes(row.value.kind as string)) retired.push(row.key);
           if (!isConflict(row.value) || row.value.id !== row.key.slice(PREFIX.length)) continue;
           records.set(row.value.id, row.value);
           revisions.set(row.value.id, ++this.revision);
         }
         this.records = records;
         this.revisions = revisions;
+        if (retired.length) await this.store.batch([], retired).catch(() => undefined);
       } finally {
         this.loaded = true;
         this.publish();

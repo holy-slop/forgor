@@ -27,7 +27,7 @@ describe('ids', () => {
     expect(ownerKey({ kind: 'collections' })).toBe('collections');
     expect(ownerKey(boardOwner)).toBe('board:7');
     expect(ownerKey({ kind: 'transfer', id: 'abc' })).toBe('transfer:abc');
-    expect(conflictId(boardOwner, 'c1', 'orphan')).toBe('board:7|c1|orphan');
+    expect(conflictId(boardOwner, 'c1', 'moveClash')).toBe('board:7|c1|moveClash');
   });
 });
 
@@ -187,7 +187,7 @@ describe('ConflictCenter', () => {
   it('dropOwner removes only that owner records', async () => {
     const { store, center } = setup();
     await center.record(make(listOwner, 'a'));
-    await center.record(make(listOwner, 'b', 'orphan'));
+    await center.record(make(listOwner, 'b', 'moveClash'));
     await center.record(make(boardOwner, 'c'));
     await center.dropOwner(listOwner);
     expect(center.getSnapshot().conflicts.map((c) => c.object.key)).toEqual(['c']);
@@ -228,6 +228,24 @@ describe('ConflictCenter', () => {
     expect(calls).toBe(2);
   });
 
+  it('hydrate deletes the rows of kinds no longer recorded (orphan, labelGone); a failed delete is no error', async () => {
+    const { store, now } = setup();
+    const retired = (key: string, kind: string) => ({
+      key: `conflict/${key}`, value: { ...make(listOwner, key), kind, id: key, detectedAt: 't' },
+    });
+    await store.batch([retired('list:l1|o|orphan', 'orphan'), retired('board:7|card:1|labelGone', 'labelGone')]);
+    const center = new ConflictCenter(store, now);
+    await center.hydrate();
+    expect(center.getSnapshot().conflicts).toEqual([]);
+    expect(await store.scan('conflict/')).toEqual([]);
+
+    await store.batch([retired('list:l1|o|orphan', 'orphan')]);
+    store.batch = () => Promise.reject(new Error('disk full'));
+    const again = new ConflictCenter(store, now);
+    await expect(again.hydrate()).resolves.toBeUndefined();
+    expect(again.getSnapshot()).toMatchObject({ conflicts: [], loaded: true });
+  });
+
   it('hydrate skips corrupt and malformed rows, keeps the rest, and dropOwner never throws on them', async () => {
     const { store, now, center } = setup();
     await center.record(make(listOwner, 'a'));
@@ -236,19 +254,20 @@ describe('ConflictCenter', () => {
     await store.batch([
       { key: 'conflict/junk', value: { id: 'junk' } },
       { key: 'conflict/x', value: { ...make(listOwner, 'q'), detectedAt: 'now' } }, // id differs from key
-      { key: 'conflict/list:u|nokind|orphan', value: { ...make(listOwner, 'nokind'), id: 'list:u|nokind|orphan', owner: { kind: 'wat' }, detectedAt: 't' } },
-      { key: 'conflict/list:u|\u00e9|orphan', value: { ...make(listOwner, '\u00e9', 'orphan'), id: 'list:u|\u00e9|orphan', detectedAt: 't' } },
+      { key: 'conflict/list:u|nokind|moveClash', value: { ...make(listOwner, 'nokind'), id: 'list:u|nokind|moveClash', owner: { kind: 'wat' }, detectedAt: 't' } },
+      { key: 'conflict/list:u|\u00e9|moveClash', value: { ...make(listOwner, '\u00e9', 'moveClash'), id: 'list:u|\u00e9|moveClash', detectedAt: 't' } },
       // A list owner of the online-first layer (by URL): unusable now that lists have local ids.
-      { key: 'conflict/list:https://x/|old|orphan', value: { ...make(listOwner, 'old', 'orphan'), id: 'list:https://x/|old|orphan', owner: { kind: 'list', url: 'https://x/' }, detectedAt: 't' } },
+      { key: 'conflict/list:https://x/|old|moveClash', value: { ...make(listOwner, 'old', 'moveClash'), id: 'list:https://x/|old|moveClash', owner: { kind: 'list', url: 'https://x/' }, detectedAt: 't' } },
     ]);
     (store as unknown as { rows: Map<string, string> }).rows.set('conflict/' + good + 'x', '{nope');
     const other = new ConflictCenter(store, now);
     await other.hydrate();
     expect(other.getSnapshot().conflicts.map((c) => c.id).sort()).toEqual(
-      [good, conflictId(boardOwner, 'z', 'editedDeleted'), 'list:u|\u00e9|orphan'].sort()
+      [good, conflictId(boardOwner, 'z', 'editedDeleted'), 'list:u|\u00e9|moveClash'].sort()
     );
     await expect(other.dropOwner(listOwner)).resolves.toBeUndefined();
     expect(await store.get('conflict/junk')).toBeDefined();
+    expect(await store.get('conflict/list:https://x/|old|moveClash')).toBeDefined();
   });
 
   it('a resolve that runs while its owner moves removes the moved record (D5: a board created here got its id)', async () => {

@@ -33,7 +33,7 @@ The data is edited mostly by one person, so auto-merge leans aggressive: orderin
 | 14 | Edited here, deleted in the cloud | Editor `editedDeleted`: Restore with My Edits / Accept Deletion |
 | 15 | Deleted here, edited in the cloud | Editor `deletedEdited`: Delete Anyway / Keep Cloud Version. Auto delete if the cloud only changed order, stamps or unknown properties |
 | 16 | Deleted on both sides | Auto |
-| 17 | Created or moved here under a parent the cloud deleted | Editor `orphan`: Restore Parent / Make Top-Level / Discard |
+| 17 | Created or moved here under a parent the cloud deleted | Auto: it becomes a top-level task (its own subtasks stay under it) and is sent |
 | 18 | Deleted here, cloud added children | Editor `deletedEdited`, listing the new children |
 | 19 | Parent completed here, cloud added an open child | Auto, the child stays as the cloud has it |
 | 20 | Each side made one of A and B the child of the other | Editor `fields` on the local task's parent |

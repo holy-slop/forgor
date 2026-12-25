@@ -37,14 +37,9 @@ const DELETED_EDITED = [
   { id: 'delete', label: 'Delete Anyway' },
   { id: 'keep', label: 'Keep Cloud Version' },
 ];
-const ORPHAN = [
-  { id: 'restoreParent', label: 'Restore Parent' },
-  { id: 'topLevel', label: 'Make Top-Level' },
-  { id: 'discard', label: 'Discard' },
-];
 
 /** The conflict kinds a task list records. */
-const TASK_KINDS = ['fields', 'editedDeleted', 'deletedEdited', 'orphan'] as const;
+const TASK_KINDS = ['fields', 'editedDeleted', 'deletedEdited'] as const;
 type TaskConflictKind = (typeof TASK_KINDS)[number];
 
 /** What a held task's conflict records besides its id, owner and object key. */
@@ -58,15 +53,6 @@ export interface ConflictDraft {
 
 // -- structural checks after a refresh (structure.ts finds them) ---------------------------------
 
-/**
- * #17: created or moved here under a parent that is gone. Restore Parent is offered only when the
- * parent's last server text was kept (`restorable`).
- */
-function orphanDraft(local: Task, restorable: boolean): ConflictDraft {
-  const options = restorable ? ORPHAN : ORPHAN.filter((o) => o.id !== 'restoreParent');
-  return { kind: 'orphan', title: local.title, options };
-}
-
 /** #18: deleted here while the cloud added `children` (listed by title, with their keys). */
 function newChildrenDraft(task: Task, children: readonly Task[]): ConflictDraft {
   return {
@@ -77,44 +63,35 @@ function newChildrenDraft(task: Task, children: readonly Task[]): ConflictDraft 
   };
 }
 
-/** What a structural check holds: the task, its conflict and the parent text to keep (#17). */
+/** What a structural check holds: the task and its conflict. */
 export interface StructureHold {
   uid: string;
   draft: ConflictDraft;
-  seed?: { uid: string; ics: string };
 }
 
 /**
- * The conflicts the structure shows (structure.ts): `base` the server bases, `cloud` the cloud as
- * last seen, `current` and `next` the local tasks before and after a read, `deleted` the reasons of
- * the unsent deletes. `parentText` is the server text of a parent still in the bases (seen leaving
- * now), `seeded` whether one was kept before. Each orphan's `seed` is kept even when it can't be held.
- * A cycle edge whose parent link was kept as "mine" (`accepted`) is not asked about again.
+ * The structure's verdict (structure.ts): `base` the server bases, `cloud` the cloud as last seen,
+ * `current` and `next` the local tasks before and after a read, `deleted` the reasons of the unsent
+ * deletes. `topLevel`: tasks created or moved here under a parent that is gone (#17), which go to
+ * the top level without asking; `holds`: the conflicts to record. A cycle edge whose parent link
+ * was kept as "mine" (`accepted`) is not asked about again.
  */
 export function planStructure(
   view: { base: TaskMap; cloud: TaskMap; current: TaskMap; next: TaskMap },
   deleted: ReadonlyMap<string, 'user' | 'clear'>,
-  parentText: (uid: string) => string | undefined,
-  seeded: (uid: string) => boolean,
   accepted: (uid: string) => string | undefined,
-): StructureHold[] {
+): { topLevel: string[]; holds: StructureHold[] } {
   const { base, cloud, current, next } = view;
   const deletes = new Map([...deleted].filter(([uid]) => !current[uid]));
   const found = structuralConflicts(base, next, cloud, deletes);
-  const out: StructureHold[] = [];
-  for (const uid of found.orphans) {
-    const parentUid = next[uid].parentUid!;
-    const ics = parentText(parentUid);
-    const seed = ics === undefined ? undefined : { uid: parentUid, ics };
-    out.push({ uid, draft: orphanDraft(next[uid], seed !== undefined || seeded(parentUid)), seed });
-  }
+  const holds: StructureHold[] = [];
   for (const { uid, children } of found.deletedWithNewChildren) {
-    out.push({ uid, draft: newChildrenDraft(base[uid] ?? cloud[uid], children.map((child) => next[child])) });
+    holds.push({ uid, draft: newChildrenDraft(base[uid] ?? cloud[uid], children.map((child) => next[child])) });
   }
   for (const [uid, parentUid] of found.cycles) {
-    if (accepted(uid) !== parentUid) out.push({ uid, draft: cycleDraft(base[uid], next[uid], cloud[uid]) });
+    if (accepted(uid) !== parentUid) holds.push({ uid, draft: cycleDraft(base[uid], next[uid], cloud[uid]) });
   }
-  return out;
+  return { topLevel: found.orphans, holds };
 }
 
 /** `detail` with `added`'s items appended (by key) when both list keys; else `added` replaces it. */
@@ -250,20 +227,14 @@ function planDelete({ base, fresh, reason, named, recordable }: MergeInput): Mer
  * - `send` the pending write as it is (restore a deleted task, delete anyway, or fields resolved on
  *   a task deleted meanwhile), deleting the `children` (with their subtasks) along with it;
  * - `remove` the local copy (accept a deletion);
- * - `takeServer`: keep the cloud version, also of the tasks in `also`;
- * - `release`: only end the hold;
- * - `restoreParent`: create the parent again from its last server text;
- * - `discard` a local create, moving its subtasks as `moves` says (uid -> new parent).
+ * - `takeServer`: keep the cloud version, also of the tasks in `also`.
  * Undefined: the resolution doesn't fit the conflict or the task's state.
  */
 export type ResolutionPlan =
   | { kind: 'set'; task: Task }
   | { kind: 'send'; children: readonly string[] }
   | { kind: 'remove' }
-  | { kind: 'takeServer'; also: readonly string[] }
-  | { kind: 'release' }
-  | { kind: 'restoreParent'; parentUid: string }
-  | { kind: 'discard'; moves: ReadonlyMap<string, string | undefined> };
+  | { kind: 'takeServer'; also: readonly string[] };
 
 /** The task's ancestors by the server's parents (nearest first). */
 export function serverAncestors(server: ReadonlyMap<string, { task: Task }>, uid: string): string[] {
@@ -279,21 +250,13 @@ export function serverAncestors(server: ReadonlyMap<string, { task: Task }>, uid
 /** The context `planResolution` needs, from the list's state. */
 export function resolutionContext(
   uid: string,
-  state: { tasks: TaskMap; server: ReadonlyMap<string, { task: Task }>; dirty: Iterable<string>; seeded: (uid: string) => boolean },
+  state: { tasks: TaskMap; server: ReadonlyMap<string, { task: Task }>; dirty: Iterable<string> },
 ): ResolutionContext {
   const { tasks, server } = state;
-  const local = tasks[uid];
-  const parentUid = local?.parentUid;
-  const children = Object.values(tasks).filter((t) => t.parentUid === uid).map((t) => {
-    const serverParent = server.get(t.uid)?.task.parentUid;
-    return { uid: t.uid, serverParent: serverParent !== uid && serverParent && tasks[serverParent] ? serverParent : undefined };
-  });
   return {
-    local,
+    local: tasks[uid],
     onServer: server.has(uid),
-    children,
     heldDeletes: [...state.dirty].filter((d) => !tasks[d] && serverAncestors(server, d).includes(uid)),
-    parent: !parentUid ? 'missing' : tasks[parentUid] ? 'present' : state.seeded(parentUid) ? 'restorable' : 'missing',
   };
 }
 
@@ -301,21 +264,14 @@ export function resolutionContext(
 export interface ResolutionContext {
   local: Task | undefined;
   onServer: boolean;
-  /**
-   * The local subtasks of this task, each with its server parent when that is another task still
-   * here (a server task moved under this one returns there on Discard).
-   */
-  children: readonly { uid: string; serverParent?: string }[];
   /** Deletes here of the task's former subtasks (by the server's parents): they wait with its delete. */
   heldDeletes: readonly string[];
-  /** The local copy's parent: here, restorable from its last server text, or neither. */
-  parent: 'present' | 'restorable' | 'missing';
 }
 
 export function planResolution(
   conflict: Conflict,
   resolution: Resolution,
-  { local, onServer, children, heldDeletes, parent }: ResolutionContext,
+  { local, onServer, heldDeletes }: ResolutionContext,
 ): ResolutionPlan | undefined {
   if (conflict.kind === 'fields' && resolution.kind === 'fields') {
     if (!local) return { kind: 'send', children: [] };
@@ -331,18 +287,6 @@ export function planResolution(
     if (option === 'delete' && !local) return { kind: 'send', children: conflict.detail?.keys ?? [] };
     // The task and the subtasks deleted with it come back as the server has them.
     if (option === 'keep' && onServer) return { kind: 'takeServer', also: heldDeletes };
-  }
-  if (conflict.kind === 'orphan' && local) {
-    if (option === 'restoreParent' && local.parentUid) {
-      if (parent === 'present') return { kind: 'release' };
-      if (parent === 'restorable') return { kind: 'restoreParent', parentUid: local.parentUid };
-    }
-    if (option === 'topLevel') return { kind: 'set', task: { ...local, parentUid: undefined } };
-    if (option === 'discard') {
-      if (onServer) return { kind: 'takeServer', also: [] };
-      // Its parent is gone: subtasks go to the top level, or back to their server parent.
-      return { kind: 'discard', moves: new Map(children.map((c) => [c.uid, c.serverParent])) };
-    }
   }
   return undefined;
 }

@@ -74,8 +74,6 @@ function conflictText(conflict: Conflict): string {
       return `You changed this ${noun} here, but it was deleted or archived in the cloud.`;
     case 'deletedEdited':
       return `You deleted this ${noun} here, but it was changed in the cloud.`;
-    case 'orphan':
-      return `This ${noun} was added here under a reminder that was deleted in the cloud.`;
     case 'moveClash':
       return `This ${noun} was moved here and in the cloud to different places.`;
     case 'containerGone':
@@ -84,8 +82,6 @@ function conflictText(conflict: Conflict): string {
         : `Where this ${noun} was is gone from the cloud, so its changes can’t be sent.`;
     case 'containerDeleteChanged':
       return `You deleted this ${noun} here, but things in it were added or changed in the cloud.`;
-    case 'labelGone':
-      return 'A tag on this card was deleted in the cloud.';
     case 'readOnly':
       return READ_ONLY_TEXT[readOnlyCause(conflict)](noun);
   }
@@ -102,14 +98,10 @@ function whatHappened(conflict: Conflict): string {
     case 'deletedEdited':
     case 'containerDeleteChanged':
       return 'Deleted here, changed in the cloud';
-    case 'orphan':
-      return 'Its parent was deleted in the cloud';
     case 'moveClash':
       return 'Moved here and in the cloud';
     case 'containerGone':
       return isContainer(type) ? 'Deleted in the cloud' : `Its ${PLACES[type]} was deleted in the cloud`;
-    case 'labelGone':
-      return 'A tag was deleted in the cloud';
     case 'readOnly':
       return READ_ONLY_SHORT[readOnlyCause(conflict)];
   }

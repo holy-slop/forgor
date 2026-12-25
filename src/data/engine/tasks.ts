@@ -5,7 +5,7 @@ import { errorCategory, errorText } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId } from '../sync/conflicts';
 import { MERGE_ROUNDS, planMerge, serverAncestors, skippedNotice, type MergePlan, type StructureHold } from '../taskConflicts';
-import { checkStructure, holdStructure, listBefore, sameConflict, taskConflict } from './holds';
+import { checkStructure, holdStructure, liftOrphans, listBefore, sameConflict, taskConflict } from './holds';
 import { reviewReadOnly } from './lists';
 import { landed, movesTouch, syncMoves } from './moves';
 import {
@@ -293,7 +293,6 @@ async function pullList(ctx: EngineContext, backend: ListsBackend, run: TaskRun,
   ctx.write((tx) => {
     const tables = tx.state().tables;
     const before = listBefore(ctx, tables, list.id);
-    const purged = new Map<string, string>(); // a parent's last text for an orphan's Restore Parent (#17)
     const byHref = new Map<string, string>();
     const byUid = new Map<string, string>();
     const movedHere = new Map<string, string>();
@@ -342,10 +341,7 @@ async function pullList(ctx: EngineContext, backend: ListsBackend, run: TaskRun,
       // elsewhere (`moving`) is found there: the read says nothing about them.
       const remote = row && syncOf(row)?.remote;
       if (!row || !mine(ctx, row) || row.data.listId !== list.id || remote?.list !== list.href || remote.moving) continue;
-      const result = reconcileTask(tx, row, 'gone', context);
-      const origin = originOf(row);
-      if (result.kind === 'purged' && origin) purged.set(row.data.task.uid, origin.ics);
-      note(id, 'gone', result);
+      note(id, 'gone', reconcileTask(tx, row, 'gone', context));
     }
     const row = tx.raw('lists', list.id);
     const sync = row?.sync as ListSync | undefined;
@@ -354,7 +350,7 @@ async function pullList(ctx: EngineContext, backend: ListsBackend, run: TaskRun,
       const remote = without(sync.remote, 'token', 'contentToken');
       tx.setSync('lists', list.id, { ...sync, remote: token === undefined ? remote : { ...remote, token, contentToken: token } } as ListSync);
     }
-    found = checkStructure(ctx, tx, list.id, list.href, before, contents, purged, [...listRows.map(([id]) => id), ...added]);
+    found = checkStructure(ctx, tx, list.id, list.href, before, contents, [...listRows.map(([id]) => id), ...added]);
   });
   run.read.set(list.id, list.href);
   for (const hold of holds) await holdMerge(ctx, run, list, hold.id, hold.cloud, hold.plan);
@@ -464,6 +460,15 @@ function parentWaits(ctx: EngineContext, list: SyncedList, row: Row<TaskRecord>)
 }
 
 /**
+ * The row's parent is no task of the list here: before a write it may have to go to the top level
+ * (#17), when it became sendable since the read without one (a refusal retried, a move settled).
+ */
+function parentGone(ctx: EngineContext, list: SyncedList, id: string): boolean {
+  const parentUid = tasksOf(ctx).get(id)?.data.task.parentUid;
+  return !!parentUid && !ctx.store.getState().index.tasksByList.get(list.id)?.[parentUid];
+}
+
+/**
  * After awaiting the store, right before a request: the row is still this backend's (it has its
  * sync) and its list still syncs at the href the pass works on (a resolution such as Keep on This
  * iPhone may have run meanwhile).
@@ -483,6 +488,7 @@ async function pushWrite(ctx: EngineContext, backend: ListsBackend, run: TaskRun
   let rounds = 0;
   let renamed = false;
   for (;;) {
+    if (parentGone(ctx, list, id)) ctx.write((tx) => liftOrphans(ctx, tx, list.id, [id])); // #17
     const row = tasksOf(ctx).get(id);
     if (!row || row.sync?.deleted || !pushable(ctx, row, list, run) || parentWaits(ctx, list, row)) return 'next';
     const sync = syncOf(row);
@@ -543,8 +549,8 @@ function written(ctx: EngineContext, id: string, sent: Task, value: RemoteTask):
     const row = tx.raw('tasks', id);
     // Unlinked meanwhile (its list kept on this iPhone): the device copy stays as it is.
     if (!row?.sync || row.sync.backend !== ctx.backendId) return;
-    // A parent kept despite a cycle (#20) and an orphan's parent text (#17) end once sent.
-    const rest = without(syncOf(row)!, 'uncertain', 'attempts', 'refused', 'acceptedParent', 'seed', 'folded');
+    // A parent kept despite a cycle (#20) ends once sent.
+    const rest = without(syncOf(row)!, 'uncertain', 'attempts', 'refused', 'acceptedParent', 'folded');
     const sync: TaskSync = { ...rest, remote: value.ref, base: value.task };
     // Unchanged since it was sent: the server's stamps land locally. An edit made meanwhile stays dirty.
     const data = !sync.deleted && sameFields(row.data.task, sent) ? { ...row.data, task: value.task } : row.data;

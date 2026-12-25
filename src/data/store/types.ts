@@ -9,7 +9,6 @@ export interface SyncMeta {
   refused?: { message: string; attempts: number };
   uncertain?: unknown[];
   sent?: { at: string; known: string[] };
-  seed?: { uid: string; ics: string };
   acceptedParent?: string;
   attempts?: number;
 }

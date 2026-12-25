@@ -119,7 +119,7 @@ describe('LocalStore sync calls', () => {
     store.transact((tx) => tx.put('cards', 'a', card('a', 1)));
     store.transact((tx) => tx.setSync('cards', 'a', { backend: 't' }), { source: 'sync' });
     store.transact((tx) => tx.remove('cards', 'a'));
-    const sync = { backend: 't', seed: { uid: 'u', ics: 'x' }, attempts: 2 };
+    const sync = { backend: 't', acceptedParent: 'u', attempts: 2 };
     store.transact((tx) => tx.putRow('cards', 'a', { data: card('a', 5), sync, origin: { ics: 'o' } }), { source: 'sync' });
     expect(store.getState().tables.cards.get('a')).toEqual({ data: card('a', 5), sync, origin: { ics: 'o' } });
     store.transact((tx) => tx.putRow('cards', 'a', { data: card('a', 6) }));
