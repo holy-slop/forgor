@@ -5,10 +5,10 @@ import { decodeRecord, decodeScanned, encodeRecord, type ScanOptions, type SyncS
 import { accountNamespace } from './localMeta';
 
 /**
- * On-device `SyncStore`: one SQLite file for every account, one key namespace per account
- * (use `accountNamespace`). App-only: Node scripts and demo mode use `MemorySyncStore`.
+ * On-device `SyncStore`: one SQLite file for the app (the local store's records live in the
+ * `device` namespace). App-only: Node scripts and tests use `MemorySyncStore`.
  */
-const DATABASE_NAME = 'forgor-sync.db';
+const DATABASE_NAME = 'forgor.db';
 const SEPARATOR = '/';
 
 /** The smallest string above every string starting with `prefix` (the last code unit incremented). */
@@ -109,7 +109,7 @@ export class SqliteSyncStore implements SyncStore {
   }
 }
 
-/** The account's `SyncStore` over the app's shared database; the database opens on first use. */
+/** A `SyncStore` namespace of the app's shared database (`device` for the local store); the database opens on first use. */
 export function openSyncStore(namespace: string): SyncStore {
   return new SqliteSyncStore(namespace);
 }

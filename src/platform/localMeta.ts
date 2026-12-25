@@ -20,8 +20,11 @@ type Storage = Pick<SQLiteStorage, 'getItemAsync' | 'setItemAsync' | 'removeItem
 
 let sharedStorage: Storage | null = null;
 
-/** Opened lazily on first use, then shared (one connection for the whole app). */
-function defaultStorage(): Storage {
+/** The namespace of the device's own metadata (groups, smart lists, preferences, recent tags). */
+export const DEVICE_NAMESPACE = 'device';
+
+/** The app's metadata database: opened lazily on first use, then shared (one connection for the whole app). */
+export function metaStorage(): Storage {
   sharedStorage ??= new SQLiteStorage(DATABASE_NAME);
   return sharedStorage;
 }
@@ -35,7 +38,7 @@ export class SqliteKeyValueStore implements KeyValueStore {
    *   (use `accountNamespace`).
    * @param storage the expo-sqlite store; defaults to the app's shared database.
    */
-  constructor(namespace: string, private readonly storage: Storage = defaultStorage()) {
+  constructor(namespace: string, private readonly storage: Storage = metaStorage()) {
     if (!namespace || namespace.includes(SEPARATOR)) {
       throw new Error(`Invalid key-value namespace: ${JSON.stringify(namespace)}`);
     }
@@ -68,6 +71,11 @@ export class SqliteKeyValueStore implements KeyValueStore {
  */
 export function accountNamespace(account: Pick<NextcloudAccount, 'server' | 'loginName'>): string {
   return `account:${encodeURIComponent(account.server)}:${encodeURIComponent(account.loginName)}`;
+}
+
+/** The device's `LocalMeta`: one for the app, whatever account is connected (`DEVICE_NAMESPACE`). */
+export function createDeviceMeta(storage?: Storage): LocalMeta {
+  return new LocalMeta(new SqliteKeyValueStore(DEVICE_NAMESPACE, storage));
 }
 
 /**

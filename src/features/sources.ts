@@ -1,11 +1,13 @@
 import type { TaskListInfo } from '../data/caldav';
-import type { ListTask, Task } from '../model';
+import type { BoardSession } from '../data/store/boardSession';
+import { selectBoards, selectListInfos, selectListTasks } from '../data/store/selectors';
+import type { Workspace } from '../data/workspace';
+import type { Board, ListTask, Task } from '../model';
 import type { Action, State } from '../model/reducer';
 
 /**
  * What a task-list screen, its hooks and the details sheet read and change one list through.
- * `ListSession` (the local store) and, until Root moves to the workspace, `TaskListController`
- * both satisfy it. `listUrl` holds the list's id on the store.
+ * `ListSession` (the local store) satisfies it; `listUrl` holds the list's id on the store.
  */
 export interface ListSource {
   readonly listUrl: string;
@@ -29,10 +31,10 @@ export interface MoveOutcome {
 }
 
 /**
- * The account-wide reads and changes the task screens, Home and smart results need. Root builds
- * it over the old account store until the workspace takes over. `lists()` and `tasks()` keep their
- * identity while nothing changed (they are `useSyncExternalStore` snapshots). `moveTask` rejects
- * with display text when the move did not complete. List ids never change.
+ * The account-wide reads and changes the task screens, Home and smart results need, built over the
+ * workspace (`accountSourceOf`). `lists()` and `tasks()` keep their identity while nothing changed
+ * (they are `useSyncExternalStore` snapshots). `moveTask` rejects with display text when the move
+ * did not complete. List ids never change.
  */
 export interface AccountSource {
   subscribe(listener: () => void): () => void;
@@ -47,14 +49,67 @@ export interface AccountSource {
   updateList(listUrl: string, patch: Partial<{ displayName: string; color: string; icon: string; order: number }>): void;
   /** Gives the lists these orders: 0, 1, 2, … in the order given. */
   reorderLists(listUrls: readonly string[]): void;
-  /** Deletes the list with its tasks, its device settings and its group membership. */
+  /** Deletes the list with its tasks and its device settings, and takes it out of its group. */
   deleteList(listUrl: string): Promise<void>;
   /**
-   * Renames (`to`) or removes (`null`) a tag on every reminder of the writable lists, and in the
-   * recent tags (the workspace also renames the manageable boards' labels). `to` is already
-   * cleaned (`tagRenameTarget`). Resolves with how many changed.
+   * Renames (`to`) or removes (`null`) a tag on every reminder of the writable lists, on the labels
+   * of the boards the user can manage, and in the recent tags. `to` is already cleaned
+   * (`tagRenameTarget`). Resolves with how many reminders and cards changed.
    */
   editTag(from: string, to: string | null): Promise<{ changed: number }>;
   /** One list's action (the list's `ListSource.dispatch`). */
   dispatch(listUrl: string, action: Action): boolean;
+}
+
+/**
+ * The boards on the device, for Home, the board screens and smart results. Screens read the
+ * boards reactively with `useQuery(selectBoards)`; `boards()` is the same list, read once.
+ */
+export interface BoardsSource {
+  /** Not archived, by title. */
+  boards(): readonly Board[];
+  /** The board's session (the same one for every caller). */
+  session(boardId: string): BoardSession;
+  /** Creates a board (its user may manage and edit it); returns its id. */
+  create(input: { title: string; color: string }): string;
+  /**
+   * Deletes the board with its columns, cards, labels, comments and drafts, and forgets its view
+   * preferences. A board the user may not manage stays (its session says it is read-only).
+   */
+  delete(boardId: string): Promise<void>;
+}
+
+/** The account source over the workspace. */
+export function accountSourceOf(workspace: Workspace): AccountSource {
+  const state = () => workspace.store.getState();
+  return {
+    subscribe: (listener) => workspace.store.subscribe(listener),
+    lists: () => selectListInfos(state()),
+    tasks: () => selectListTasks(state()),
+    listSource: (id) => workspace.listSession(id),
+    task: (id, uid) => workspace.task(id, uid),
+    moveTask: async (from, uid, to) => workspace.moveTask(from, uid, to),
+    createList: (input) => workspace.createList(input),
+    updateList: (id, { displayName, ...rest }) =>
+      workspace.updateList(id, displayName === undefined ? rest : { ...rest, name: displayName }),
+    reorderLists: (ids) => workspace.reorderLists(ids),
+    deleteList: (id) => workspace.deleteList(id),
+    editTag: async (from, to) => workspace.editTag(from, to),
+    dispatch: (id, action) => workspace.listSession(id).dispatch(action),
+  };
+}
+
+/** The boards source over the workspace. */
+export function boardsSourceOf(workspace: Workspace): BoardsSource {
+  return {
+    boards: () => selectBoards(workspace.store.getState()),
+    session: (id) => workspace.boardSession(id),
+    create: (input) => workspace.createBoard(input),
+    async delete(id) {
+      const row = workspace.store.getState().tables.boards.get(id);
+      if (!row || row.sync?.deleted) return;
+      if (!row.data.canManage) return workspace.boardSession(id).deleteBoard();
+      await workspace.deleteBoard(id);
+    },
+  };
 }

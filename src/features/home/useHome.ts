@@ -1,25 +1,16 @@
 import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { TaskListInfo } from '../../data/caldav';
-import {
-  BoardsUnreadable, type BoardListController, type BoardControllerFor, type DeckApi, type DeckBoard, type PendingTagEdits,
-} from '../../data/deck';
-import type { DueItem } from '../../data/dueItems';
-import { errorCategory, errorText } from '../../data/errorText';
+import { errorText } from '../../data/errorText';
 import type { LocalMeta, SmartListDefinition } from '../../data/local';
+import { selectDueCards } from '../../data/store/selectors';
+import type { Board } from '../../model';
+import { useQuery } from '../../ui/useQuery';
 import { buildHome, moveRows, placeGroups, replaceGroup, type Group } from './home';
 import { sameColor } from '../../model/color';
 import { ListDeletionContext } from './listDeletion';
 import { resolveIcons, saveList } from './operations';
-import { editTagEverywhere, tagFailureText } from './tagEdit';
-import type { AccountSource } from '../sources';
-
-/** The old account store's Deck cards with a due date, until Task 11 reads them from the store. */
-export interface DueFeed {
-  subscribe(listener: () => void): () => void;
-  items(): readonly DueItem[];
-  /** Reads the cards again (after a card action). */
-  refresh(): Promise<void>;
-}
+import { editTagEverywhere } from './tagEdit';
+import type { AccountSource, BoardsSource } from '../sources';
 
 export interface HomeServices {
   /** The lists and reminders, read and changed on the device. */
@@ -27,19 +18,14 @@ export interface HomeServices {
   meta: LocalMeta;
   /** Pull to refresh runs it (a sync pass); without it, pull does nothing. */
   sync?: { run(): Promise<void> };
-  deck: DeckApi;
-  /** The boards, cached, and boards created here (the account's and the demo's). */
-  boards: BoardListController;
-  /** Today's and Scheduled's Deck cards (none without it). */
-  due?: DueFeed;
-  /** Tag edits everywhere made without a board listing (the old account's); without it, tag edits skip boards. */
-  tagEdits?: PendingTagEdits;
+  /** The boards on the device (Home reads them with `useQuery(selectBoards)`). */
+  boards: BoardsSource;
 }
 
 export type Editor =
   | { kind: 'List'; item?: TaskListInfo }
   | { kind: 'Group'; item?: Group }
-  | { kind: 'Board'; item?: DeckBoard };
+  | { kind: 'Board'; item?: Board };
 
 export interface Draft {
   name: string;
@@ -50,17 +36,9 @@ export interface Draft {
   initial?: { name: string; color: string; icon: string };
 }
 
-const idle = () => () => {};
-const NO_DUE: readonly DueItem[] = [];
-const noDue = () => NO_DUE;
+const READ_ONLY_MOVE = 'This move would change a read-only list.';
 
-/** What to say when a change failed (offline is silent: the change waits). */
-function failureText(e: unknown) {
-  if (e instanceof BoardsUnreadable) return e.message;
-  return errorCategory(e) === 'offline' ? undefined : errorText(e);
-}
-
-/** Runs tag edits one after the other (each queues label ops behind the one before). */
+/** Runs tag edits one after the other. */
 function tagQueue() {
   let tail = Promise.resolve();
   return <T>(work: () => Promise<T>) => {
@@ -71,16 +49,15 @@ function tagQueue() {
 }
 
 /**
- * Home's data and changes. Lists and reminders come from `services.account` and change on the
- * device at once; groups and smart lists are device metadata, read when Home becomes active.
- * `boardController`: the account's board controllers (stable): tag edits everywhere queue their
- * label ops there.
+ * Home's data and changes. Lists and reminders come from `services.account`, dated cards from the
+ * store (`selectDueCards`); both change on the device at once. Groups and smart lists are device
+ * metadata, read when Home becomes active.
  */
-export function useHome(services: HomeServices, active: boolean, boardController: BoardControllerFor) {
-  const { account, deck, meta, boards, sync, due, tagEdits } = services;
+export function useHome(services: HomeServices, active: boolean) {
+  const { account, meta, boards, sync } = services;
   const lists = useSyncExternalStore(account.subscribe, account.lists);
   const tasks = useSyncExternalStore(account.subscribe, account.tasks);
-  const dueItems = useSyncExternalStore(due?.subscribe ?? idle, due?.items ?? noDue);
+  const dueItems = useQuery(selectDueCards);
   const [groups, setGroups] = useState<Group[]>([]);
   const [smart, setSmart] = useState<SmartListDefinition[]>([]);
   const [now, setNow] = useState(() => new Date());
@@ -151,7 +128,6 @@ export function useHome(services: HomeServices, active: boolean, boardController
           saveList(account, { name, icon, color, initial }, editor.item?.url);
           break;
         case 'Board': {
-          // Queued: it shows at once and is created now, or once online (boardList.ts).
           if (!editor.item) boards.create({ title: name, color });
           else {
             // Only what changed against what the sheet opened with (byte-for-byte rule).
@@ -159,12 +135,14 @@ export function useHome(services: HomeServices, active: boolean, boardController
               ...(!initial || initial.name !== name ? { title: name } : {}),
               ...(!initial || !sameColor(initial.color, color) ? { color } : {}),
             };
-            if (Object.keys(patch).length) await deck.updateBoard(editor.item.id, patch);
+            if (!Object.keys(patch).length) break;
+            if (!editor.item.canManage) return 'This board is read-only.';
+            boards.session(editor.item.id).updateBoard(patch);
           }
         }
       }
     } catch (e) {
-      return failureText(e);
+      return errorText(e);
     }
   }
 
@@ -177,7 +155,7 @@ export function useHome(services: HomeServices, active: boolean, boardController
     try {
       await account.deleteList(url);
     } catch (e) {
-      return failureText(e) || 'Could not delete the list. Try again.';
+      return errorText(e) || 'Could not delete the list. Try again.';
     }
     // Deleting the list took it out of its group; the positions are Home's.
     const stored = await meta.updateGroups<Group>(gs => gs.map(g => positions.has(g.id) ? { ...g, position: positions.get(g.id) } : g))
@@ -192,7 +170,7 @@ export function useHome(services: HomeServices, active: boolean, boardController
       try {
         await storeGroups(placeGroups(rows, replaceGroup(shownGroups(), editor.item, true)));
       } catch (e) {
-        return failureText(e);
+        return errorText(e);
       }
     } else if (editor.kind === 'List' && editor.item) {
       return removeList(editor.item.url);
@@ -203,31 +181,30 @@ export function useHome(services: HomeServices, active: boolean, boardController
   const deletion = useContext(ListDeletionContext);
   useEffect(() => deletion?.register(removeList));
 
-  /** A drag in Edit mode: lists among their siblings, groups with their lists. */
-  function move([source]: number[], destination: number) {
+  /**
+   * A drag in Edit mode: lists among their siblings, groups with their lists. Returns why nothing
+   * moved when the drag would change a read-only list's order (not ours to change).
+   */
+  function move([source]: number[], destination: number): string | undefined {
     const change = moveRows(rows, source, destination);
     if (!change) return;
-    // A read-only list's order is not ours to change.
-    if (change.orders.some(p => calendars.find(l => l.url === p.url)?.readOnly)) return;
+    if (change.orders.some(p => calendars.find(l => l.url === p.url)?.readOnly)) return READ_ONLY_MOVE;
     for (const { url, order } of change.orders) account.updateList(url, { order });
     void storeGroups(change.groups).catch(() => {});
   }
 
   /**
    * Renames (`to`) or deletes (`to === null`) a tag everywhere (`editTagEverywhere`), one edit at a
-   * time. Resolves with the failure to show ('' when every board was updated). `boards`: the boards
-   * on screen, used if they cannot be read again.
+   * time. Resolves with the failure to show ('' when it went through).
    */
-  function editTag(from: string, to: string | null, shown: readonly DeckBoard[]): Promise<string> {
+  function editTag(from: string, to: string | null): Promise<string> {
     setTagEditCount(n => n + 1);
     return queueTag(async () => {
       try {
-        const failed = await editTagEverywhere({ account, deck, tagEdits, boardController }, shown, from, to);
-        // The board listing (My Tags, Board Settings) reads the new labels.
-        if (tagEdits) await sync?.run().catch(() => {});
-        return failed ? tagFailureText(failed) : '';
+        await editTagEverywhere(account, from, to);
+        return '';
       } catch (e) {
-        return failureText(e) ?? '';
+        return errorText(e);
       }
     }).finally(() => setTagEditCount(n => n - 1));
   }

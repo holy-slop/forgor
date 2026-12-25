@@ -1,16 +1,15 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { BoardListController } from '../../../data/deck';
 import { makeWorkspace, type WorkspaceSeed } from '../../../data/store/__tests__/fixtures';
-import { MemorySyncStore } from '../../../data/sync/store';
+import { selectBoards } from '../../../data/store/selectors';
 import type { Workspace } from '../../../data/workspace';
 import { workspaceHome } from '../../__tests__/helpers/workspaceSource';
+import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
 import { createListDeletion, ListDeletionContext } from '../listDeletion';
 import { useHome, type HomeServices } from '../useHome';
 
 /** Home on the local store: lists, groups and tags everywhere change on the device at once. */
 
-const noController = () => { throw new Error('no board controller in this test'); };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => {
   let resolve!: () => void;
@@ -34,10 +33,12 @@ async function mount(more: Partial<HomeServices> = {}, extra?: (workspace: Works
   const root = createRoot();
   const box = { view: undefined as unknown as ReturnType<typeof useHome> };
   function Home() {
-    box.view = useHome(services, true, noController);
+    box.view = useHome(services, true);
     return null;
   }
-  await act(async () => { root.render(<ListDeletionContext.Provider value={deletion}><Home /></ListDeletionContext.Provider>); });
+  await act(async () => {
+    root.render(withWorkspace(workspace, <ListDeletionContext.Provider value={deletion}><Home /></ListDeletionContext.Provider>));
+  });
   await act(async () => { await tick(); });
   const names = () => box.view.rows.map(r => r.kind === 'group' ? 'group:' + r.group.name : r.list.displayName);
   return { workspace, ids, services, deletion, root, box, names };
@@ -69,29 +70,26 @@ test('list settings write only what changed against what the sheet opened with',
   await act(async () => root.unmount());
 });
 
-test('board settings write only what changed; a board that cannot be created says why', async () => {
-  const updateBoard = jest.fn(async () => ({}));
-  const { services, box, root } = await mount();
-  Object.assign(services.deck, { updateBoard });
-  const board = { id: 4, title: 'Plan', color: '0082c9', labels: [], archived: false, canManage: true };
+test('New Board creates the board on the device; its settings write only what changed; a read-only board says why', async () => {
+  const { workspace, box, root } = await mount();
   const opened = { name: 'Plan', color: '#0082C9', icon: '' };
+  let failure: string | undefined = 'pending';
+  await act(async () => { failure = await box.view.save({ kind: 'Board' }, { ...opened, listUrls: [] }); });
+  expect(failure).toBeUndefined();
+  const board = selectBoards(workspace.store.getState()).find(b => b.title === 'Plan')!;
+  expect(board).toMatchObject({ color: '#0082C9', canManage: true, canEdit: true, archived: false });
+  const update = jest.spyOn(workspace.boardSession(board.id), 'updateBoard');
   await act(async () => { await box.view.save({ kind: 'Board', item: board }, { ...opened, color: '#0082c9ff', listUrls: [], initial: opened }); });
-  expect(updateBoard).not.toHaveBeenCalled();
+  expect(update).not.toHaveBeenCalled();
   await act(async () => { await box.view.save({ kind: 'Board', item: board }, { ...opened, name: 'Launch', listUrls: [], initial: opened }); });
-  expect(updateBoard.mock.calls).toEqual([[4, { title: 'Launch' }]]);
+  expect(update.mock.calls).toEqual([[{ title: 'Launch' }]]);
+  expect(workspace.boardSession(board.id).getSnapshot().board.title).toBe('Launch');
+  // Shared without MANAGE: nothing is written and the sheet says why.
+  const shared = { ...board, canManage: false };
+  await act(async () => { failure = await box.view.save({ kind: 'Board', item: shared }, { ...opened, name: 'Other', listUrls: [], initial: opened }); });
+  expect(failure).toBe('This board is read-only.');
+  expect(update).toHaveBeenCalledTimes(1);
   await act(async () => root.unmount());
-
-  // D5: the boards created on this device couldn't be read: a new board is refused with the reason.
-  const records = new MemorySyncStore();
-  await records.batch([{ key: 'boardcreates', value: { nonsense: true } }]);
-  const boards = new BoardListController({ api: services.deck, records });
-  await boards.hydrate();
-  const again = await mount({ boards });
-  let failure: string | undefined;
-  await act(async () => { failure = await again.box.view.save({ kind: 'Board' }, { name: 'Trip', color: '#34C759', icon: '', listUrls: [] }); });
-  expect(failure).toBe("Boards created on this device couldn't be read.");
-  expect(boards.getSnapshot().boards).toEqual([]);
-  await act(async () => again.root.unmount());
 });
 
 test('dragging a list reorders the lists on the device; a second drag computes against the first', async () => {
@@ -151,7 +149,9 @@ test('a read-only list is not deleted or moved', async () => {
   let result: string | undefined;
   await act(async () => { result = await deletion.remove('r'); });
   expect(result).toBe('This list is read-only.');
-  await act(async () => { box.view.move([3], 0); });
+  let moved: string | undefined;
+  await act(async () => { moved = box.view.move([3], 0); });
+  expect(moved).toBe('This move would change a read-only list.');
   expect(names()).toEqual(['A', 'B', 'C', 'R']);
   expect(ids.A).toBeDefined();
   await act(async () => root.unmount());
@@ -164,13 +164,13 @@ test('a tag renamed or deleted everywhere changes every writable reminder and th
   }));
   await services.meta.noteTagsUsed(['work', 'home']);
   let failure = 'pending';
-  await act(async () => { failure = await box.view.editTag('Work', ' #Job, ', []); });
+  await act(async () => { failure = await box.view.editTag('Work', ' #Job, '); });
   expect(failure).toBe('');
   expect(workspace.task(ids.A, 'one')?.tags).toEqual(['Job']);
   expect(workspace.task(ids.A, 'two')?.tags).toEqual(['Job', 'home']);
   expect(workspace.task('r', 'ro')?.tags).toEqual(['WORK']);
   expect(await services.meta.getRecentTags()).toEqual(['home', 'Job']);
-  await act(async () => { failure = await box.view.editTag('home', null, []); });
+  await act(async () => { failure = await box.view.editTag('home', null); });
   expect(failure).toBe('');
   expect(workspace.task(ids.A, 'two')?.tags).toEqual(['Job']);
   expect(workspace.task(ids.B, 'three')?.tags).toEqual([]);
@@ -192,8 +192,8 @@ test('tag edits run one after the other and say they are running', async () => {
   let a: Promise<string> | undefined;
   let b: Promise<string> | undefined;
   await act(async () => {
-    a = box.view.editTag('work', 'Job', []);
-    b = box.view.editTag('home', null, []);
+    a = box.view.editTag('work', 'Job');
+    b = box.view.editTag('home', null);
     await tick();
   });
   expect(box.view.tagging).toBe(true);

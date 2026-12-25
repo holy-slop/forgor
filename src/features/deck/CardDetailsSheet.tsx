@@ -9,8 +9,8 @@ import { useWindowDimensions } from 'react-native';
 import { copyText } from '../../platform/clipboard';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-import { cardDraftOf, cardWrites, type CardDraft, type DeckBoardController, type DeckLabel } from '../../data/deck';
 import type { LocalMeta } from '../../data/local';
+import type { BoardSession } from '../../data/store/boardSession';
 import { Badge } from '../../ui/components/Badge';
 import { DetailsSheetFrame } from '../../ui/details/DetailsSheetFrame';
 import { PickerRow } from '../../ui/details/PickerRow';
@@ -22,13 +22,13 @@ import { displayColor, hasDoneColumn } from './board';
 import { Comments, useDiscussion } from './CardComments';
 import { CardDescriptionField } from './CardDescriptionField';
 import { CardLabels, NewLabelSheet } from './CardLabels';
-import { cardDueToPicker, labelTitles, pickerToCardDue } from './details';
+import { cardDraftOf, cardDueToPicker, cardWrites, labelTitles, pickerToCardDue, type CardDraft } from './details';
 import { type Removal, useCardRemoval } from './useCardRemoval';
 import { useDeckNotices } from './useDeckNotices';
 
 interface SheetProps {
-  controller: DeckBoardController;
-  cardId: number | null;
+  session: BoardSession;
+  cardId: string | null;
   /** The sheet has gone (after Done, Cancel, Archive or Delete). */
   onClose(): void;
   /** Where recently used labels are kept; without it the options rank by use only. */
@@ -36,17 +36,16 @@ interface SheetProps {
 }
 
 /**
- * A Deck card's details, in the same sheet as a task's. Edits to the title,
+ * A card's details, in the same sheet as a task's. Edits to the title,
  * description, due date, labels, done state and column are a draft until Done, which writes only
  * what changed (`cardWrites`), fields first and the move last. Cancel discards the draft (asking
- * first when there are changes). Comments are not part of the draft: Send queues them at once
- * (shown "Waiting to send" until they are posted, also offline). Archive and Delete (with the Column row,
- * as the Columns view's rows have no commands) act after their alert (`useCardRemoval`) and close
- * the sheet without applying the draft.
+ * first when there are changes). Comments are not part of the draft: Send writes them at once.
+ * Archive and Delete (with the Column row, as the Columns view's rows have no commands) act after
+ * their alert (`useCardRemoval`) and close the sheet without applying the draft.
  */
-export function CardDetailsSheet({ controller, cardId, onClose, meta }: SheetProps) {
+export function CardDetailsSheet({ session, cardId, onClose, meta }: SheetProps) {
   return cardId === null ? null : (
-    <Presentation key={controller.boardId + ':' + cardId} controller={controller} id={cardId} onClose={onClose}
+    <Presentation key={session.boardId + ':' + cardId} session={session} id={cardId} onClose={onClose}
       meta={meta} />
   );
 }
@@ -78,42 +77,31 @@ function useRecentLabels(meta: LocalMeta | undefined): string[] {
   return recent;
 }
 
-function Presentation({ controller, id, onClose, meta }: {
-  controller: DeckBoardController; id: number; onClose(): void; meta?: LocalMeta;
+function Presentation({ session, id, onClose, meta }: {
+  session: BoardSession; id: string; onClose(): void; meta?: LocalMeta;
 }) {
-  const { board, stacks } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  const card = controller.card(id);
+  const { board, columns, labels } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const card = session.card(id);
   const accent = displayColor(board.color);
   const large = useWindowDimensions().fontScale >= 1.35;
   const [presented, setPresented] = useState(true);
-  // What the sheet opened with: the dirty baseline, and the server text the description's
-  // conflict check compares against (`original`).
-  const [base, setBase] = useState<CardDraft | undefined>(() => card && cardDraftOf(card));
+  // What the sheet opened with: the dirty baseline, and the text a description draft started from.
+  const [base] = useState<CardDraft | undefined>(() => card && cardDraftOf(card));
   const [draft, setDraft] = useState<CardDraft | undefined>(base);
   const [newLabel, setNewLabel] = useState<string>();
   // The ref guards repeated presses; the state is for rendering.
   const closing = useRef(false);
   const [closed, setClosed] = useState(false);
-  const { alert, notify } = useDeckNotices(controller);
+  const { alert } = useDeckNotices(session);
   // Archive and Delete close the sheet without applying the draft: the card is gone (or archived),
   // so nothing may be written to it afterwards.
-  const removal = useCardRemoval(controller, () => close());
-  const discussion = useDiscussion(controller, id, notify);
+  const removal = useCardRemoval(session, () => close());
+  const discussion = useDiscussion(session, id);
   const recentLabels = useRecentLabels(meta);
-  const failed = controller.descriptionDraft(id);
-  const pending = !!failed?.pending;
-
-  // A save that was running when the sheet opened showed its own text, and the field could not be
-  // edited meanwhile. When it ends (saved, or rolled back after a failure), start over from the
-  // card's text, so a rejected text is not shown as if it were saved.
-  const [wasPending, setWasPending] = useState(pending);
-  if (wasPending !== pending) {
-    setWasPending(pending);
-    if (!pending && card && base && draft && draft.description === base.description) {
-      setBase({ ...base, description: card.description });
-      setDraft({ ...draft, description: card.description });
-    }
-  }
+  // A description kept from an earlier edit that was not saved: Resume or Discard. Drafts are not
+  // part of the board snapshot, so the sheet reads them as their own subscription.
+  const kept = useSyncExternalStore(session.subscribe, () => session.descriptionDraft(id)?.markdown);
+  const unsent = useSyncExternalStore(session.subscribe, () => session.commentDraft(id));
 
   const patch = (change: Partial<CardDraft>) => setDraft((current) => current && { ...current, ...change });
 
@@ -128,13 +116,8 @@ function Presentation({ controller, id, onClose, meta }: {
     void Promise.resolve().then(() => titleField.current?.blur()).catch(() => {});
   });
 
-  const resolved = (d: CardDraft): CardDraft => ({
-    ...d, labelIds: [...new Set(d.labelIds.map((labelId) => controller.resolveId(labelId)))],
-  });
-  const writes = base && draft ? cardWrites(resolved(base), resolved(draft)) : [];
+  const writes = base && draft ? cardWrites(base, draft) : [];
   const missing = !card || !draft || !base;
-  // Labels the draft may name: the board's, and any the card still shows.
-  const labels: DeckLabel[] = [...board.labels, ...(card?.labels ?? []).filter((l) => !board.labels.some((b) => b.id === l.id))];
 
   function close() {
     closing.current = true;
@@ -146,16 +129,16 @@ function Presentation({ controller, id, onClose, meta }: {
     if (closing.current || !base) return;
     for (const write of writes) {
       switch (write.kind) {
-        case 'fields': controller.updateCard(id, write.patch); break;
+        case 'fields': session.updateCard(id, write.patch); break;
         case 'description':
-          controller.saveDescription(id, { original: base.description, markdown: write.markdown, plain: true });
+          session.saveDescription(id, { original: base.description, markdown: write.markdown, plain: true });
           break;
         case 'label':
-          if (write.on) controller.assignLabel(id, write.labelId);
-          else controller.unassignLabel(id, write.labelId);
+          if (write.on) session.assignLabel(id, write.labelId);
+          else session.unassignLabel(id, write.labelId);
           break;
-        case 'done': controller.setDone(id, write.done); break;
-        case 'move': controller.moveCardToStackEnd(id, write.stackId); break;
+        case 'done': session.setDone(id, write.done); break;
+        case 'move': session.moveCardToColumnEnd(id, write.columnId); break;
       }
     }
     // Recency, like tags: the labels newly applied in this edit.
@@ -168,11 +151,7 @@ function Presentation({ controller, id, onClose, meta }: {
     if (!closing.current) removal.ask(id, action);
   }
 
-  const column = draft && stacks.find((s) => s.id === controller.resolveId(draft.stackId));
-  const unsent = controller.commentDraft(id);
-  // Comments queued for a card that is gone (new ones and edits): their texts stay at hand (Copy) until they are dealt with.
-  const queuedTexts = missing
-    ? controller.commentView(id).rows.filter((row) => row.queued && row.message !== row.comment?.message) : [];
+  const column = draft && columns.find((c) => c.id === draft.columnId);
 
   return (
     <DetailsSheetFrame
@@ -188,7 +167,7 @@ function Presentation({ controller, id, onClose, meta }: {
         <>
           {newLabel === undefined && !removal.asking ? alert : null}
           {removal.alert}
-          <NewLabelSheet name={newLabel} controller={controller} alert={alert}
+          <NewLabelSheet name={newLabel} session={session} alert={alert}
             onClose={() => setNewLabel(undefined)}
             onCreated={(labelId) => setDraft((current) => current && { ...current, labelIds: [...current.labelIds, labelId] })} />
         </>
@@ -205,14 +184,6 @@ function Presentation({ controller, id, onClose, meta }: {
                   modifiers={[buttonStyle('borderless'), accessibilityLabel('Copy unsent comment')]} />
               </VStack>
             ) : null}
-            {queuedTexts.map((row) => (
-              <VStack key={row.key} alignment="leading" spacing={6}>
-                <Text>Comment waiting to send</Text>
-                <Text modifiers={[textSelection(true)]}>{row.message}</Text>
-                <Button label="Copy" testID={'copy-queued-comment-' + row.key} onPress={() => copyText(row.message)}
-                  modifiers={[buttonStyle('borderless'), accessibilityLabel('Copy comment waiting to send')]} />
-              </VStack>
-            ))}
             <Button label="Close" testID="card-close" onPress={close}
               modifiers={[buttonStyle('borderless'), accessibilityLabel('Close')]} />
           </VStack>
@@ -222,7 +193,7 @@ function Presentation({ controller, id, onClose, meta }: {
           <Section>
             {/* On the first baseline, as a row: the circle's offset centres it on the title's first line. */}
             <HStack alignment="firstTextBaseline" spacing={10} modifiers={rowChrome(10)}>
-              {hasDoneColumn(stacks) ? null : (
+              {hasDoneColumn(columns) ? null : (
                 <CompletionCircle uid={`card-${id}`} testID="card-complete" title={draft.title}
                   completed={draft.done} color={accent} label={draft.done ? 'Mark as Not Done' : 'Mark as Done'}
                   onToggle={() => patch({ done: !draft.done })} />
@@ -235,18 +206,18 @@ function Presentation({ controller, id, onClose, meta }: {
                 ]} />
             </HStack>
             <CardDescriptionField markdown={card.description} draft={draft.description}
-              docKey={controller.boardId + ':' + id}
+              docKey={session.boardId + ':' + id}
               onChange={(description) => patch({ description })}
-              // A failed save's Resume/Discard is offered until the description is edited here (Resume
+              // A kept draft's Resume/Discard is offered until the description is edited here (Resume
               // is such an edit); Done then saves the new text in its place.
-              recovery={failed && (failed.pending || draft.description === base.description) ? {
-                pending: failed.pending, markdown: failed.markdown, onDiscard: () => controller.discardDescription(id),
+              recovery={kept !== undefined && draft.description === base.description ? {
+                pending: false, markdown: kept, onDiscard: () => session.discardDescription(id),
               } : undefined} />
           </Section>
-          <DueDatePicker value={cardDueToPicker(draft.duedate)} accent={accent}
-            onChange={(due) => patch({ duedate: pickerToCardDue(due) })} />
-          <CardLabels labels={labels} cards={stacks.flatMap((s) => s.cards)} accent={accent}
-            applied={draft.labelIds.map((labelId) => controller.resolveId(labelId))} recent={recentLabels}
+          <DueDatePicker value={cardDueToPicker(draft.due)} accent={accent}
+            onChange={(due) => patch({ due: pickerToCardDue(due) })} />
+          <CardLabels labels={labels} cards={columns.flatMap((c) => c.cards)} accent={accent}
+            applied={draft.labelIds} recent={recentLabels}
             onChange={(labelIds) => patch({ labelIds })}
             onCreate={setNewLabel} />
           <Section>
@@ -255,11 +226,11 @@ function Presentation({ controller, id, onClose, meta }: {
           <Section>
             <PickerRow label="Column" value={column?.title ?? 'Choose'} icon="rectangle.stack" color={accent}
               testID="card-column">
-              {stacks.map((stack) => (
-                <Button key={stack.id} testID={'card-column-' + stack.id} label={stack.title}
-                  systemImage={stack.id === column?.id ? 'checkmark' : undefined}
-                  modifiers={[accessibilityLabel(stack.title)]}
-                  onPress={() => patch({ stackId: stack.id })} />
+              {columns.map((c) => (
+                <Button key={c.id} testID={'card-column-' + c.id} label={c.title}
+                  systemImage={c.id === column?.id ? 'checkmark' : undefined}
+                  modifiers={[accessibilityLabel(c.title)]}
+                  onPress={() => patch({ columnId: c.id })} />
               ))}
             </PickerRow>
             <ActionRow label="Archive Card" spoken="Archive card" icon="archivebox" color="#FF9500" testID="archive-card"

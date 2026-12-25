@@ -1,5 +1,5 @@
 import type { TaskListInfo } from '../../data/caldav';
-import type { DueItem } from '../../data/dueItems';
+import type { DueCard } from '../../data/store/selectors';
 import {
   todayList,
   scheduledList,
@@ -15,8 +15,8 @@ import {
 import { completedContext } from '../tasks/listLogic';
 import { dayLabel, todayLabels } from './logic';
 
-/** Deck items are the old due feed's cards until Task 11 reads them from the store. */
-export type Item = SmartItem<DueItem>;
+/** Deck items are the store's dated cards (`selectDueCards`). */
+export type Item = SmartItem<DueCard>;
 export type Section = { id: string; title?: string; listUrl?: string; day?: string; items: Item[] };
 
 export function sectionsFor(
@@ -25,7 +25,7 @@ export function sectionsFor(
     tasks,
     dueItems,
     lists,
-  }: { tasks: readonly ListTask[]; dueItems: readonly DueItem[]; lists?: readonly TaskListInfo[] },
+  }: { tasks: readonly ListTask[]; dueItems: readonly DueCard[]; lists?: readonly TaskListInfo[] },
   now: Date,
   show: boolean,
   filter?: SmartListFilter,

@@ -1,10 +1,5 @@
 import type { TaskListInfo } from '../../data/caldav';
-import {
-  liveListing, queueTagEdit, type BoardControllerFor, type BoardListing, type DeckApi, type DeckBoard, type PendingTagEdits,
-} from '../../data/deck';
-import { isTransient } from '../../data/errorText';
-import { runInSession } from '../../data/session';
-import { tagKey, tagRenameTarget, type ListTask } from '../../model';
+import { tagKey, tagRenameTarget, type Board, type Label, type ListTask } from '../../model';
 import type { AccountSource } from '../sources';
 
 /**
@@ -22,9 +17,9 @@ export interface TagScope {
   skippedBoards: number;
 }
 
-/** Matched like everywhere else: trimmed, lower case. */
+/** Matched like everywhere else: trimmed, lower case. `labels`: the labels of `boards`. */
 export function tagScope(tag: string, { tasks, lists }: { tasks: readonly ListTask[]; lists: readonly TaskListInfo[] },
-  boards: readonly DeckBoard[]): TagScope {
+  boards: readonly Board[], labels: readonly Label[]): TagScope {
   const key = tagKey(tag);
   const readOnly = new Set(lists.filter(l => l.readOnly).map(l => l.url));
   let count = 0;
@@ -34,7 +29,7 @@ export function tagScope(tag: string, { tasks, lists }: { tasks: readonly ListTa
     if (readOnly.has(listUrl)) skipped.add(listUrl);
     else count++;
   }
-  const tagged = boards.filter(b => b.labels.some(l => tagKey(l.title) === key));
+  const tagged = boards.filter(b => labels.some(l => l.boardId === b.id && tagKey(l.title) === key));
   const editable = tagged.filter(b => b.canManage).length;
   return { tasks: count, boards: editable, readOnly: skipped.size, skippedBoards: tagged.length - editable };
 }
@@ -48,58 +43,17 @@ export function tagConfirmText(kind: 'rename' | 'delete', tag: string, scope: Ta
   return skipped ? `${what} ${skipped} read-only lists or boards are skipped.` : what;
 }
 
-export const tagFailureText = (failed: number) =>
-  `${failed} lists or boards couldn’t be updated. Pull to refresh to retry.`;
-
-/** What a tag edit everywhere needs: the reminders, the Deck client, the old account's pending tag edits and the boards' controllers. */
-export interface TagEditServices {
-  account: Pick<AccountSource, 'editTag'>;
-  deck: DeckApi;
-  /** Without them (the device store) the boards are left to `account.editTag`. */
-  tagEdits?: PendingTagEdits;
-  /** The board's controller (the account's own, hydrated from its cache: also for a board never opened). */
-  boardController: BoardControllerFor;
-}
-
 /**
  * Renames (to `rename`) or deletes (`rename === null`) the tag on every reminder of the writable
- * lists and in the recent tags (`account.editTag`), and on every board (`queueTagEdit`) until the
- * boards move to the device store. The new name is cleaned like the tag field (`tagRenameTarget`);
- * one that cleans to the tag itself or to nothing writes nothing. Boards are listed again first:
- * with that live listing the edits remembered earlier are planned again first
- * (`PendingTagEdits.replay`). Without one (offline, sign-in or server trouble) the boards plan as
- * last read and the edit is remembered, to be planned again over the next listing; a listing
- * refused for good rejects (after the reminders), the boards left alone. Returns how many boards
- * could not be updated (refused by the server; offline their changes wait in their queues).
+ * lists, on the labels of the boards the user can manage, and in the recent tags
+ * (`account.editTag`). The new name is cleaned like the tag field (`tagRenameTarget`); one that
+ * cleans to the tag itself or to nothing writes nothing.
  */
-export async function editTagEverywhere(
-  { account, deck, tagEdits, boardController }: TagEditServices,
-  boards: readonly DeckBoard[],
-  from: string,
-  rename: string | null,
-): Promise<number> {
+export async function editTagEverywhere(account: Pick<AccountSource, 'editTag'>, from: string, rename: string | null) {
   let to: string | null = null;
   if (rename !== null) {
     to = tagRenameTarget(from, rename);
-    if (!to) return 0; // unchanged, or nothing left once cleaned
+    if (!to) return; // unchanged, or nothing left once cleaned
   }
-  const editBoards = async (pending: PendingTagEdits): Promise<number> => {
-    let listing: BoardListing;
-    try {
-      listing = await liveListing(() => runInSession(deck.session, () => deck.listBoards()));
-    } catch (err) {
-      if (!isTransient(err)) throw err;
-      const queued = await queueTagEdit(boardController, { cached: boards }, from, to);
-      await pending.add({ from, to }, { planned: queued.boards > 0 });
-      return queued.refused;
-    }
-    const replayed = await pending.replay(listing, boardController);
-    return replayed + (await queueTagEdit(boardController, listing, from, to)).refused;
-  };
-  const [, onBoards] = await Promise.all([
-    account.editTag(from, to),
-    tagEdits ? editBoards(tagEdits).then((failed) => ({ failed }), (error: unknown) => ({ error })) : { failed: 0 },
-  ]);
-  if ('error' in onBoards) throw onBoards.error;
-  return onBoards.failed;
+  await account.editTag(from, to);
 }

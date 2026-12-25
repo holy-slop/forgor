@@ -1,10 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { DeckBoardController } from '../../../data/deck';
-import { HttpError } from '../../../data/errors';
-import { createDemoDeckStore, DEMO_DECK } from '../../../data/demo/deckBoard';
 import { DeckBoardScreen, PageDots } from '../DeckBoardScreen';
-import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { BoardSettings } from '../BoardSettings';
 import { useDeckNotices } from '../useDeckNotices';
 import { NEXT_NOTICE_DELAY_MS } from '../../../ui/components/NoticeAlert';
@@ -13,6 +9,7 @@ import type { CardEntry } from '../CardEntry';
 import { CardDetailsSheet } from '../CardDetailsSheet';
 import { NewLabelSheet } from '../CardLabels';
 import { shortPreview } from '../preview';
+import { launchPlan } from './helpers/launch';
 
 jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
 jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle', InfoButton: 'InfoButton' }));
@@ -48,15 +45,10 @@ jest.mock('@expo/ui/swift-ui', () => new Proxy({
 
 /** No card entry open: a column shows just its cards. */
 const idleEntry = {
-  active: undefined, rows: (stack: { cards: never[] }) => stack.cards, draftRows: () => 0,
+  active: undefined, rows: (column: { cards: never[] }) => column.cards, draftRows: () => 0,
 } as unknown as CardEntry;
 
-async function setup() {
-  const api = createDemoDeckStore();
-  const controller = new DeckBoardController(api, (await api.listBoards())[0]);
-  await controller.refresh();
-  return controller;
-}
+const setup = launchPlan;
 
 test('fallback strips Markdown before shortening at a whole word', () => {
   const source = '*old*\n1. [pricing page](url)\n> next';
@@ -65,14 +57,15 @@ test('fallback strips Markdown before shortening at a whole word', () => {
 });
 
 test.each([true, false])('board preview and spoken count with columns=%s', async columns => {
-  const controller = await setup();
-  const stack = controller.getSnapshot().stacks[0];
+  const { session, cards } = await setup();
+  const { columns: [column], labels } = session.getSnapshot();
   const root = createRoot();
-  const actions = { controller, accent: 'blue', open: jest.fn(), move: jest.fn(), edit: jest.fn(), remove: jest.fn(), refresh: jest.fn(),
-    layout: [], lead: jest.fn() };
+  const actions = { session, labels, accent: 'blue', open: jest.fn(), move: jest.fn(), edit: jest.fn(), remove: jest.fn(),
+    refresh: jest.fn(), doneColumn: false, layout: [], lead: jest.fn() };
   for (const commentsCount of [1, 2]) {
-    const card = { ...stack.cards[0], description: '**Summary**', commentsCount, duedate: null };
-    await act(async () => root.render(<Cards actions={actions} stack={{ ...stack, cards: [card] }}
+    session.writeComment(cards.photographer, { kind: 'add', message: 'Comment ' + commentsCount });
+    const card = { ...session.card(cards.photographer)!, description: '**Summary**', due: null };
+    await act(async () => root.render(<Cards actions={actions} column={{ ...column, cards: [card] }}
       columns={columns} entry={idleEntry} />));
     const find = (key: string, value: string) => root.container.queryAll(i => i.props[key] === value)[0].props;
     // The description sits where a task's notes go, in the same footnote size.
@@ -86,11 +79,11 @@ test.each([true, false])('board preview and spoken count with columns=%s', async
 });
 
 test('New Tag is prefilled with the typed name and creates the tag on Done', async () => {
-  const controller = await setup();
+  const { session } = await setup();
   const created = jest.fn();
   const close = jest.fn();
   const root = createRoot();
-  await act(async () => root.render(<NewLabelSheet name="Fresh" controller={controller} onCreated={created}
+  await act(async () => root.render(<NewLabelSheet name="Fresh" session={session} onCreated={created}
     onClose={close} alert={null} />));
   const find = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
   expect(find('new-label-title').text.value).toBe('Fresh');
@@ -107,20 +100,20 @@ test('New Tag is prefilled with the typed name and creates the tag on Done', asy
   expect(find('new-label-swatch-Red').modifiers).toContainEqual({ accessibilityLabel: 'Red' });
   expect(find('new-label-color').selection).toBe('#AF52DE');
   await act(async () => find('create-card-label').onPress());
-  const label = controller.getSnapshot().board.labels.find(l => l.title === 'Fresh')!;
-  expect(label.color).toBe('AF52DE');
+  const label = session.getSnapshot().labels.find(l => l.title === 'Fresh')!;
+  expect(label.color).toBe('#AF52DE');
   expect(created).toHaveBeenCalledTimes(1);
-  expect(controller.resolveId(created.mock.calls[0][0])).toBe(label.id);
+  expect(created).toHaveBeenCalledWith(label.id);
   expect(close).toHaveBeenCalled();
   await act(async () => root.unmount());
 });
 
 test('New Tag keeps Done disabled while the name is blank or taken', async () => {
-  const controller = await setup();
-  const taken = controller.getSnapshot().board.labels[0].title;
+  const { session } = await setup();
+  const taken = session.getSnapshot().labels[0].title;
   const root = createRoot();
   const find = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
-  await act(async () => root.render(<NewLabelSheet name="  " controller={controller} onCreated={jest.fn()}
+  await act(async () => root.render(<NewLabelSheet name="  " session={session} onCreated={jest.fn()}
     onClose={jest.fn()} alert={null} />));
   expect(find('create-card-label').modifiers).toContainEqual({ disabled: true });
   await act(async () => find('new-label-title').onTextChange(taken));
@@ -130,13 +123,13 @@ test('New Tag keeps Done disabled while the name is blank or taken', async () =>
 });
 
 test('the comment composer sends with an icon-only button that is disabled while blank', async () => {
-  const controller = await setup();
-  const id = controller.getSnapshot().stacks[0].cards[0].id;
-  const accent = '#' + controller.getSnapshot().board.color.replace(/^#/, '').toUpperCase();
+  const { session, cards } = await setup();
+  const id = cards.photographer;
+  const accent = '#' + session.getSnapshot().board.color.replace(/^#/, '').toUpperCase();
   const root = createRoot();
   const find = (testID: string) => root.container.queryAll(i => i.props.testID === testID && typeof i.type === 'string')[0];
   try {
-    await act(async () => root.render(<CardDetailsSheet controller={controller} cardId={id} onClose={jest.fn()} />));
+    await act(async () => root.render(<CardDetailsSheet session={session} cardId={id} onClose={jest.fn()} />));
     const send = find('send-comment');
     expect(send.props.label).toBeUndefined();
     expect(send.props.systemImage).toBeUndefined();
@@ -144,7 +137,7 @@ test('the comment composer sends with an icon-only button that is disabled while
     expect(send.props.modifiers).toContainEqual({ accessibilityLabel: 'Send' });
     expect(send.props.modifiers).toContainEqual({ tint: accent });
     expect(send.props.modifiers).toContainEqual({ disabled: true });
-    await act(async () => controller.setCommentDraft(id, 'Looks good'));
+    await act(async () => session.setCommentDraft(id, 'Looks good'));
     expect(find('send-comment').props.modifiers).toContainEqual({ disabled: false });
     // A rounded, filled field without a border, as in iOS composers.
     const field = find('add-comment-field').props;
@@ -221,34 +214,35 @@ test('six columns retain five sliding dots and no add page', async () => {
   await act(async () => root.unmount());
 });
 
-test('Deck queues batched controller and local notices without clearing a later event', async () => {
-  const controller = await setup();
-  const label = controller.getSnapshot().board.labels[0];
+test('Deck queues batched board and local notices without clearing a later event', async () => {
+  const { session } = await setup();
   const root = createRoot();
   let notify!: (value: string) => void;
   function Screen() {
-    const queue = useDeckNotices(controller);
+    const queue = useDeckNotices(session);
     notify = queue.notify;
     return queue.alert;
   }
   jest.useFakeTimers();
   try {
     await act(async () => root.render(<Screen />));
-    await act(async () => controller.recoverTitle('draft'));
-    const first = controller.getSnapshot().notice;
+    await act(async () => session.recoverTitle('draft'));
+    const first = session.getSnapshot().notice;
+    const gone = { original: '', markdown: 'x', plain: true };
     await act(async () => {
       notify('local');
-      controller.createLabel(label.title, label.color);
-      controller.createLabel(label.title, label.color);
+      // Two writes to a card that is not on the board: the board says so twice.
+      session.saveDescription('gone', gone);
+      session.saveDescription('gone', gone);
       notify('local');
     });
-    const last = controller.getSnapshot().notice;
+    const last = session.getSnapshot().notice;
     expect(last).not.toBe(first);
     for (const [index, message] of [first, 'local', last, last, 'local'].entries()) {
       expect(root.container.queryAll(i => i.props.children === message)).toHaveLength(1);
       const ok = root.container.queryAll(i => i.props.testID === 'notice-ok')[0].props.onPress;
       await act(async () => { ok(); ok(); });
-      expect(controller.getSnapshot().notice).toBe(index < 3 ? last : undefined);
+      expect(session.getSnapshot().notice).toBe(index < 3 ? last : undefined);
       expect(root.container.queryAll(i => i.props.testID === 'notice-ok')).toHaveLength(0);
       await act(async () => { jest.advanceTimersByTime(NEXT_NOTICE_DELAY_MS); });
     }
@@ -261,11 +255,11 @@ test('Deck queues batched controller and local notices without clearing a later 
 
 test.each([1, 1.6])('card sheet title and composer at font scale %s', async scale => {
   mockFontScale = scale;
-  const controller = await setup();
-  const id = controller.getSnapshot().stacks[0].cards[0].id;
+  const { session, cards } = await setup();
+  const id = cards.announcement;
   const root = createRoot();
   try {
-    await act(async () => root.render(<CardDetailsSheet controller={controller} cardId={id} onClose={jest.fn()} />));
+    await act(async () => root.render(<CardDetailsSheet session={session} cardId={id} onClose={jest.fn()} />));
     const field = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
     const title = field('card-title');
     const composer = field('add-comment-field');
@@ -301,94 +295,23 @@ afterEach(async () => {
 async function renderBoard(view: 'list' | 'columns', { doneColumn = false, empty = false } = {}) {
   // Due chips re-render on foreground; the react-native mock has no AppState of its own.
   jest.requireMock<Record<string, unknown>>('react-native').AppState ??= { addEventListener: () => ({ remove() {} }) };
-  const api = createDemoDeckStore();
-  if (doneColumn) {
-    const list = api.listStacks.bind(api);
-    jest.spyOn(api, 'listStacks').mockImplementation(async (id) =>
-      (await list(id)).map(s => s.title === 'Done' ? { ...s, isDoneColumn: true } : s));
-  }
-  if (empty) jest.spyOn(api, 'listStacks').mockImplementation(async () => []);
-  const controller = new DeckBoardController(api, (await api.listBoards())[0]);
-  const meta = new LocalMeta(new MemoryKeyValueStore());
-  await meta.setBoardPrefs(controller.boardId, { view });
+  const { session, meta, cards, columns } = await launchPlan({ doneColumn });
+  if (empty) for (const column of session.getSnapshot().columns) session.deleteColumn(column.id);
+  await meta.setBoardPrefs(session.boardId, { view });
   const root = createRoot();
   mounted.add(root);
-  await act(async () => root.render(<DeckBoardScreen controller={controller} meta={meta} onOpen={jest.fn()} active />));
-  await act(async () => { await controller.flush(); await new Promise(r => setTimeout(r, 0)); });
+  await act(async () => root.render(<DeckBoardScreen session={session} meta={meta} onOpen={jest.fn()} active />));
+  await act(async () => { await new Promise(r => setTimeout(r, 0)); });
   const all = (id: string) => root.container.queryAll(i => typeof i.props.testID === 'string' && i.props.testID.startsWith(id));
   const find = (id: string) => root.container.queryAll(i => i.props.testID === id)[0]?.props;
-  return { root, controller, all, find, api };
+  return { root, session, all, find, cards, columns };
 }
 
-test('a refused change shows as a banner with Retry and Discard, as refused reminders do', async () => {
-  const { root, controller, all, find, api } = await renderBoard('list');
-  const card = controller.getSnapshot().stacks[0].cards[0];
-  const refuse = () => jest.spyOn(api, 'updateCard').mockRejectedValueOnce(new HttpError('Bad request (HTTP 400)', 400));
-  refuse();
-  await act(async () => { controller.updateCard(card.id, { title: 'Renamed' }); await controller.flush(); });
-  const [refused] = controller.getSnapshot().refused;
-  const text = (value: string) => root.container.queryAll(i => i.type === 'Text' && i.props.children === value);
-  // The banner, and the one-time notice that tells it (as for refused reminders).
-  expect(text('Couldn\'t save "Renamed". The server refused the request (HTTP 400).')).toHaveLength(2);
-  expect(find('refused-' + refused.opId + '-retry')).toBeDefined();
-  expect(find('refused-' + refused.opId + '-action')).toMatchObject({ label: 'Discard' });
-  expect(find('refused-' + refused.opId + '-action').modifiers).toContainEqual({ buttonStyle: 'borderless' });
-  // Retry sends it again.
-  await act(async () => { find('refused-' + refused.opId + '-retry').onPress(); await controller.flush(); });
-  expect(all('refused-')).toHaveLength(0);
-  expect((await api.getCard({ boardId: controller.boardId, stackId: card.stackId, cardId: card.id })).title).toBe('Renamed');
-  // Discard rolls it back.
-  refuse();
-  await act(async () => { controller.updateCard(card.id, { title: 'Again' }); await controller.flush(); });
-  const [again] = controller.getSnapshot().refused;
-  await act(async () => find('refused-' + again.opId + '-action').onPress());
-  expect(all('refused-')).toHaveLength(0);
-  expect(controller.card(card.id)?.title).toBe('Renamed');
-});
-
-test.each(['archiveBoard', 'deleteBoard'] as const)('a refused %s leaves the board usable: Retry and Discard can be pressed', async (method) => {
-  const { root, controller, find, api } = await renderBoard('list');
-  const call = method === 'archiveBoard' ? 'updateBoard' : 'deleteBoard';
-  jest.spyOn(api, call).mockRejectedValueOnce(new HttpError('Bad request (HTTP 400)', 400));
-  await act(async () => { controller[method](); await controller.flush(); });
-  const [refused] = controller.getSnapshot().refused;
-  expect(controller.getSnapshot().removed).toBeFalsy();
-  // Nothing around the banner is disabled.
-  const retry = root.container.queryAll(i => i.props.testID === 'refused-' + refused.opId + '-retry')[0];
-  for (let node = retry.parent; node; node = node.parent) {
-    expect(node.props.modifiers ?? []).not.toContainEqual({ disabled: true });
-  }
-  // Edits are taken meanwhile.
-  const card = controller.getSnapshot().stacks[0].cards[0];
-  await act(async () => controller.updateCard(card.id, { title: 'Still here' }));
-  expect(controller.card(card.id)?.title).toBe('Still here');
-  await act(async () => { find('refused-' + refused.opId + '-action').onPress(); await controller.flush(); });
-  expect(controller.getSnapshot()).toMatchObject({ refused: [], pending: 0 });
-  expect(controller.getSnapshot().removed).toBeFalsy();
-});
-
-test.each(['archiveBoard', 'deleteBoard'] as const)('a %s behind a refused edit waits with the board usable; Discard of the edit lets it run', async (method) => {
-  const { root, controller, find, api } = await renderBoard('list');
-  const card = controller.getSnapshot().stacks[0].cards[0];
-  jest.spyOn(api, 'updateCard').mockRejectedValueOnce(new HttpError('Bad request (HTTP 400)', 400));
-  await act(async () => { controller.updateCard(card.id, { title: 'Refused' }); await controller.flush(); });
-  const [refused] = controller.getSnapshot().refused;
-  await act(async () => { controller[method](); await controller.flush(); });
-  expect(controller.getSnapshot()).toMatchObject({ pending: 2 });
-  expect(controller.getSnapshot().removed).toBeFalsy();
-  const retry = root.container.queryAll(i => i.props.testID === 'refused-' + refused.opId + '-retry')[0];
-  for (let node = retry.parent; node; node = node.parent) {
-    expect(node.props.modifiers ?? []).not.toContainEqual({ disabled: true });
-  }
-  await act(async () => { find('refused-' + refused.opId + '-action').onPress(); await controller.flush(); });
-  expect(controller.getSnapshot()).toMatchObject({ removed: true, pending: 0 });
-});
-
 test.each(['list', 'columns'] as const)('column header has no count (%s view)', async view => {
-  const { root, controller, all } = await renderBoard(view);
-  const { stacks } = controller.getSnapshot();
-  expect(stacks.length).toBeGreaterThan(0);
-  const header = root.container.queryAll(i => i.type === 'Text' && i.props.children === stacks[0].title)[0];
+  const { root, session, all } = await renderBoard(view);
+  const { columns } = session.getSnapshot();
+  expect(columns.length).toBeGreaterThan(0);
+  const header = root.container.queryAll(i => i.type === 'Text' && i.props.children === columns[0].title)[0];
   expect(header).toBeDefined();
   // Nothing numeric beside the title: in Columns view it shares a row with Jump only.
   const siblings = header.parent!.type === 'HStack' ? header.parent!.children : [];
@@ -402,8 +325,8 @@ test.each(['list', 'columns'] as const)('column header has no count (%s view)', 
 });
 
 test('columns view has no add page', async () => {
-  const { root, controller, all } = await renderBoard('columns');
-  const { stacks } = controller.getSnapshot();
+  const { root, session, all } = await renderBoard('columns');
+  const { columns: stacks } = session.getSnapshot();
   const tabView = root.container.queryAll(i => i.type === 'TabView')[0];
   const values = tabView.queryAll(i => i.type === 'Tab').map(i => i.props.value);
   expect(values).toEqual(stacks.map(s => String(s.id)));
@@ -441,13 +364,15 @@ test.each([false, true])('Mark Done hidden on done-column boards (done column: %
 
 /** Owner request after stage 4: the circle in List view, the (->) to the next column in Columns view. */
 describe('leading row control', () => {
-  const { stacks: S, cards: C } = DEMO_DECK;
-  const circle = (root: ReturnType<typeof createRoot>, id: number) =>
+  let S!: Awaited<ReturnType<typeof launchPlan>>['columns'];
+  let C!: Awaited<ReturnType<typeof launchPlan>>['cards'];
+  const circle = (root: ReturnType<typeof createRoot>, id: string) =>
     root.container.queryAll(i => i.type === 'Circle' && i.props.uid === `card-${id}`)[0]?.props;
   async function spied(view: 'list' | 'columns', doneColumn: boolean) {
     const board = await renderBoard(view, { doneColumn });
-    const setDone = jest.spyOn(board.controller, 'setDone');
-    const moveToEnd = jest.spyOn(board.controller, 'moveCardToStackEnd');
+    ({ cards: C, columns: S } = board);
+    const setDone = jest.spyOn(board.session, 'setDone');
+    const moveToEnd = jest.spyOn(board.session, 'moveCardToColumnEnd');
     return { ...board, setDone, moveToEnd };
   }
 
@@ -574,14 +499,14 @@ test('the empty board\'s Add Column opens Board Settings on its Add Column page'
 });
 
 test.each(['list', 'columns'] as const)('board search filters cards by title and description (%s view)', async view => {
-  const { root, all, find } = await renderBoard(view);
+  const { root, all, find, cards } = await renderBoard(view);
   const before = all('card-title-').length;
   expect(find('list-search-field')).toBeUndefined();
   await act(async () => find('board-search').onPress());
   expect(all('add-card')).toHaveLength(0);
   // "tax" is only in the pricing card's description.
   await act(async () => find('list-search-field').onTextChange('TAX'));
-  expect(all('card-title-').map(i => i.props.testID)).toEqual(['card-title-105']);
+  expect(all('card-title-').map(i => i.props.testID)).toEqual(['card-title-' + cards.pricing]);
   // In Columns view the other pages show that nothing matched.
   expect(root.container.queryAll(i => i.props.children === 'No matching cards'))
     .toHaveLength(view === 'list' ? 0 : 2);
@@ -602,22 +527,23 @@ test('no page dots while a card entry is open in Columns view', async () => {
 
 /** Board Settings rendered on its own, with finders for ids, visible texts and the open alert. */
 async function renderSettings(props: Partial<React.ComponentProps<typeof BoardSettings>> = {}) {
-  const controller = await setup();
+  const plan = await setup();
+  const { session } = plan;
   const close = jest.fn();
   const root = createRoot();
   mounted.add(root);
-  await act(async () => root.render(<BoardSettings controller={controller} onClose={close} {...props} />));
+  await act(async () => root.render(<BoardSettings session={session} onClose={close} {...props} />));
   const find = (id: string) => root.container.queryAll(i => i.props.testID === id)[0]?.props;
   const texts = () => root.container.queryAll(i => typeof i.props.children === 'string').map(i => i.props.children as string);
   const alerts = () => root.container.queryAll(i => i.type === 'Alert').map(i => i.props.title as string);
   const press = (id: string) => act(async () => find(id).onPress());
   const type = (id: string, text: string) => act(async () => find(id).onTextChange(text));
-  return { root, controller, close, find, texts, alerts, press, type };
+  return { ...plan, root, close, find, texts, alerts, press, type };
 }
 
 test('board settings lists columns with add, rename and delete', async () => {
-  const { root, controller, find, texts, alerts, press, type } = await renderSettings();
-  const { board, stacks } = controller.getSnapshot();
+  const { root, session, find, texts, alerts, press, type } = await renderSettings();
+  const { board, columns: stacks } = session.getSnapshot();
   // Reminders' list info: Cancel, a bold title and Done over a colour badge and the centred name.
   expect(texts()).toContain('Board Settings');
   expect(find('settings-cancel').label).toBe('Cancel');
@@ -638,7 +564,7 @@ test('board settings lists columns with add, rename and delete', async () => {
   expect(find('settings-save').modifiers).toContainEqual({ disabled: true });
   await type('settings-name', ' Later ');
   await press('settings-save');
-  expect(controller.getSnapshot().stacks.map(s => s.title)).toEqual([...stacks.map(s => s.title), 'Later']);
+  expect(session.getSnapshot().columns.map(s => s.title)).toEqual([...stacks.map(s => s.title), 'Later']);
   expect(texts()).toContain('Board Settings');
 
   await press(`column-rename-${stacks[1].id}`);
@@ -646,12 +572,12 @@ test('board settings lists columns with add, rename and delete', async () => {
   expect(find('settings-name').text.value).toBe(stacks[1].title);
   await type('settings-name', 'Doing');
   await press('settings-save');
-  expect(controller.getSnapshot().stacks[1].title).toBe('Doing');
+  expect(session.getSnapshot().columns[1].title).toBe('Doing');
   // Cancel on a column page goes back without a change.
   await press(`column-rename-${stacks[1].id}`);
   await type('settings-name', 'Nope');
   await press('settings-cancel');
-  expect(controller.getSnapshot().stacks[1].title).toBe('Doing');
+  expect(session.getSnapshot().columns[1].title).toBe('Doing');
   expect(texts()).toContain('Board Settings');
 
   // Delete asks first and says what goes with the column.
@@ -662,14 +588,14 @@ test('board settings lists columns with add, rename and delete', async () => {
   expect(alerts()).toEqual([]);
   await press(`column-delete-${stacks[1].id}`);
   await press('deck-confirm');
-  expect(controller.getSnapshot().stacks.map(s => s.id)).not.toContain(stacks[1].id);
+  expect(session.getSnapshot().columns.map(s => s.id)).not.toContain(stacks[1].id);
 
-  // Drag to reorder: the column list reports SwiftUI's gap, the controller gets the final index.
-  const moveStack = jest.spyOn(controller, 'moveStack');
-  const current = controller.getSnapshot().stacks;
+  // Drag to reorder: the column list reports SwiftUI's gap, the session gets the final index.
+  const moveColumn = jest.spyOn(session, 'moveColumn');
+  const current = session.getSnapshot().columns;
   const columns = root.container.queryAll(i => i.type === 'ForEach')[0];
   await act(async () => columns.props.onMove([0], 2));
-  expect(moveStack).toHaveBeenCalledWith(current[0].id, 1);
+  expect(moveColumn).toHaveBeenCalledWith(current[0].id, 1);
   // The list is in edit mode so the drag handles show.
   expect(root.container.queryAll(i => i.type === 'List')[0].props.modifiers)
     .toContainEqual({ environment: 'editMode' }); // the mock keeps the first argument
@@ -677,9 +603,9 @@ test('board settings lists columns with add, rename and delete', async () => {
 
 test('board settings rename and recolour on Done, and archive and delete ask first', async () => {
   for (const action of ['archive', 'delete'] as const) {
-    const { controller, close, find, alerts, press, type } = await renderSettings();
-    const { board } = controller.getSnapshot();
-    const update = jest.spyOn(controller, 'updateBoard');
+    const { session, close, find, alerts, press, type } = await renderSettings();
+    const { board } = session.getSnapshot();
+    const update = jest.spyOn(session, 'updateBoard');
     // Cancel keeps the board as it was.
     await type('settings-name', 'Other');
     await press('settings-cancel');
@@ -702,9 +628,9 @@ test('board settings rename and recolour on Done, and archive and delete ask fir
       close.mockClear();
     }
     const kind = action === 'archive' ? 'Archive Board' : 'Delete Board';
-    const remove = jest.spyOn(controller, action === 'archive' ? 'archiveBoard' : 'deleteBoard');
+    const remove = jest.spyOn(session, action === 'archive' ? 'archiveBoard' : 'deleteBoard');
     await press(action + '-board');
-    expect(alerts()).toEqual([`${kind} “${controller.getSnapshot().board.title}”?`]);
+    expect(alerts()).toEqual([`${kind} “${session.getSnapshot().board.title}”?`]);
     expect(remove).not.toHaveBeenCalled();
     await press('deck-confirm');
     expect(remove).toHaveBeenCalledTimes(1);
@@ -714,8 +640,8 @@ test('board settings rename and recolour on Done, and archive and delete ask fir
 });
 
 test('board settings edit tags on the New Tag page and never say label', async () => {
-  const { root, controller, find, texts, alerts, press, type } = await renderSettings();
-  const label = controller.getSnapshot().board.labels[0];
+  const { root, session, find, texts, alerts, press, type } = await renderSettings();
+  const label = session.getSnapshot().labels[0];
   const visible = () => [
     ...texts(),
     ...root.container.queryAll(i => typeof i.props.label === 'string').map(i => i.props.label as string),
@@ -737,7 +663,7 @@ test('board settings edit tags on the New Tag page and never say label', async (
   await type('new-label-title', 'Fresh');
   await press('new-label-swatch-Purple');
   await press('create-card-label');
-  expect(controller.getSnapshot().board.labels.find(l => l.title === 'Fresh')?.color).toBe('AF52DE');
+  expect(session.getSnapshot().labels.find(l => l.title === 'Fresh')?.color).toBe('#AF52DE');
   expect(texts()).toContain('Board Settings');
 
   // Edit Tag: prefilled; a taken name keeps Done disabled.
@@ -749,23 +675,22 @@ test('board settings edit tags on the New Tag page and never say label', async (
   expect(find('save-label').modifiers).toContainEqual({ disabled: true });
   await type('new-label-title', 'Renamed');
   await press('save-label');
-  expect(controller.getSnapshot().board.labels.find(l => l.id === label.id)?.title).toBe('Renamed');
+  expect(session.getSnapshot().labels.find(l => l.id === label.id)?.title).toBe('Renamed');
 
   await press(`delete-label-${label.id}`);
   expect(alerts()).toEqual(['Delete Tag “Renamed”?']);
   expect(texts()).toContain('This tag will be removed from all cards.');
   await press('deck-confirm');
-  expect(controller.getSnapshot().board.labels.map(l => l.id)).not.toContain(label.id);
+  expect(session.getSnapshot().labels.map(l => l.id)).not.toContain(label.id);
 });
 
 test('board settings Done compares with what the sheet opened with, not the live board', async () => {
-  const { controller, close, press } = await renderSettings();
-  const api = (controller as unknown as { api: { updateBoard(id: number, patch: object): Promise<unknown> } }).api;
-  const opened = controller.getSnapshot().board;
-  // Opened from Home, the board refreshes while the sheet is open: another device renamed it.
-  await act(async () => { await api.updateBoard(opened.id, { title: 'Remote' }); await controller.refresh(); });
-  expect(controller.getSnapshot().board.title).toBe('Remote');
-  const update = jest.spyOn(controller, 'updateBoard');
+  const { workspace, session, close, press } = await renderSettings();
+  const opened = session.getSnapshot().board;
+  // The board changes while the sheet is open: another device renamed it.
+  await act(async () => workspace.store.transact(tx => tx.put('boards', opened.id, { ...opened, title: 'Remote' })));
+  expect(session.getSnapshot().board.title).toBe('Remote');
+  const update = jest.spyOn(session, 'updateBoard');
   await press('settings-save');
   expect(update).not.toHaveBeenCalled();
   expect(close).toHaveBeenCalledTimes(1);
@@ -777,8 +702,8 @@ test('board settings Done compares with what the sheet opened with, not the live
 
 // A rename alone sends no colour: normalizing would upper-case a lowercase server colour.
 test('board settings rename-only Done sends the title alone', async () => {
-  const { controller, press, type } = await renderSettings();
-  const update = jest.spyOn(controller, 'updateBoard');
+  const { session, press, type } = await renderSettings();
+  const update = jest.spyOn(session, 'updateBoard');
   await type('settings-name', 'Launch');
   await press('settings-save');
   expect(update.mock.calls).toEqual([[{ title: 'Launch' }]]);
@@ -787,25 +712,19 @@ test('board settings rename-only Done sends the title alone', async () => {
 /** The board's first label and second column, given surrounding spaces (and a lowercase colour) on the server. */
 async function spacedSettings() {
   const settings = await renderSettings();
-  const { controller } = settings;
-  const api = (controller as unknown as { api: {
-    updateLabel(board: number, id: number, patch: object): Promise<unknown>;
-    updateStack(board: number, id: number, patch: object): Promise<unknown>;
-  } }).api;
-  const { board, stacks } = controller.getSnapshot();
-  const label = board.labels[0];
-  await act(async () => {
-    await api.updateLabel(board.id, label.id, { title: ' Spaced ', color: 'ff3b30' });
-    await api.updateStack(board.id, stacks[1].id, { title: ' Column ' });
-    await controller.refresh();
-  });
-  return { ...settings, label, stack: stacks[1] };
+  const { workspace, session } = settings;
+  const { labels: [label], columns: [, stack] } = session.getSnapshot();
+  await act(async () => workspace.store.transact((tx) => {
+    tx.put('labels', label.id, { ...label, title: ' Spaced ', color: 'ff3b30' });
+    tx.put('columns', stack.id, { ...tx.get('columns', stack.id)!.data, title: ' Column ' });
+  }));
+  return { ...settings, label: session.getSnapshot().labels.find(l => l.id === label.id)!, stack };
 }
 
 // Final review 2: Edit Tag writes only what changed (byte-for-byte rule), like Board Settings.
 test('edit tag: rename-only Done sends the title alone, colour-only Done the colour alone', async () => {
-  const { controller, press, type, label } = await spacedSettings();
-  const update = jest.spyOn(controller, 'updateLabel');
+  const { session, press, type, label } = await spacedSettings();
+  const update = jest.spyOn(session, 'updateLabel');
   await press(`edit-label-${label.id}`);
   await type('new-label-title', 'Renamed');
   await press('save-label');
@@ -818,8 +737,8 @@ test('edit tag: rename-only Done sends the title alone, colour-only Done the col
 });
 
 test('edit tag: an untouched Done writes nothing, even with spaces around the title', async () => {
-  const { controller, press, label } = await spacedSettings();
-  const update = jest.spyOn(controller, 'updateLabel');
+  const { session, press, label } = await spacedSettings();
+  const update = jest.spyOn(session, 'updateLabel');
   await press(`edit-label-${label.id}`);
   await press('save-label');
   expect(update).not.toHaveBeenCalled();
@@ -827,15 +746,15 @@ test('edit tag: an untouched Done writes nothing, even with spaces around the ti
 
 // Final review 9: Rename Column compares trimmed on both sides.
 test('rename column: an untouched Done writes nothing, even with spaces around the title', async () => {
-  const { controller, press, type, stack } = await spacedSettings();
-  const rename = jest.spyOn(controller, 'renameStack');
+  const { session, press, type, stack } = await spacedSettings();
+  const rename = jest.spyOn(session, 'renameColumn');
   await press(`column-rename-${stack.id}`);
   await press('settings-save');
   await press(`column-rename-${stack.id}`);
   await type('settings-name', 'Column  ');
   await press('settings-save');
   expect(rename).not.toHaveBeenCalled();
-  expect(controller.getSnapshot().stacks[1].title).toBe(' Column ');
+  expect(session.getSnapshot().columns[1].title).toBe(' Column ');
   await press(`column-rename-${stack.id}`);
   await type('settings-name', 'Later');
   await press('settings-save');

@@ -15,14 +15,14 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { localDayOf, tagIndex } from '../../model';
-import { errorCategory } from '../../data/errorText';
-import type { DueItem } from '../../data/dueItems';
 import type { SmartListDefinition } from '../../data/local';
+import { selectDueCards, type DueCard } from '../../data/store/selectors';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { LoadingState } from '../../ui/components/States';
 import { DEFAULT_LIST_COLOR } from '../../ui/theme';
+import { useQuery } from '../../ui/useQuery';
 import type { HomeServices } from '../home/useHome';
 import { runLeading } from '../deck/board';
 import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
@@ -37,10 +37,6 @@ import { SmartMenu } from './SmartMenu';
 import { SmartEditor } from './SmartEditor';
 import { TaggedCards, useTaggedCards, type TagDeck } from './TaggedCards';
 import { useSmartRows } from './useSmartRows';
-
-const idle = () => () => {};
-const NO_DUE: readonly DueItem[] = [];
-const noDue = () => NO_DUE;
 
 function actionGuard() {
   let pending = false;
@@ -68,14 +64,15 @@ export function SmartScreen({
   route: string;
   active: boolean;
   close: () => void;
-  card: (item: DueItem, done: boolean) => Promise<void>;
+  /** A dated card's circle (`done`) or row was tapped (`actOnCard`). */
+  card: (item: DueCard, done: boolean) => void | Promise<void>;
   /** Deck access for a tag view, which also lists the cards carrying a label of that name. */
   deck?: TagDeck;
 }) {
-  const { account, meta, sync, due } = services;
+  const { account, meta, sync } = services;
   const lists = useSyncExternalStore(account.subscribe, account.lists);
   const tasks = useSyncExternalStore(account.subscribe, account.tasks);
-  const dueItems = useSyncExternalStore(due?.subscribe ?? idle, due?.items ?? noDue);
+  const dueItems = useQuery(selectDueCards);
   const [now, setNow] = useState(() => new Date());
   const [definition, setDefinition] = useState<SmartListDefinition>();
   const [inline, setInline] = useState(false);
@@ -145,10 +142,10 @@ export function SmartScreen({
     };
   }, [active]);
   // Pull-to-refresh and More → Refresh: like the list screen, the sync pass when there is one
-  // (its trouble is not this screen's to show), and the tag view's boards again.
+  // (its trouble is not this screen's to show).
   async function refresh() {
     if (!(await results.finish())) return;
-    await Promise.all([sync?.run().catch(() => {}), tagged.reload()]);
+    await sync?.run().catch(() => {});
     setNow(new Date());
   }
   async function run(action: () => Promise<void>) {
@@ -158,10 +155,7 @@ export function SmartScreen({
       setBusy(true);
       await action();
     } catch (error) {
-      // Offline is silent: what could be done was done or queued.
-      if (errorCategory(error) === 'offline') return;
       if (error instanceof DueCardUnavailable) {
-        await due?.refresh().catch(() => {});
         setError('This card was deleted or moved to another board.');
       } else {
         setError('Could not finish this action. Refresh and try again.');
@@ -233,16 +227,12 @@ export function SmartScreen({
             results={results}
             services={services}
             details={setDetails}
-            card={(item, done) => void run(() => card(item, done))}
+            card={(item, done) => void run(async () => card(item, done))}
             add={(all || scheduled) && url ? add : undefined}
             more={deck && tagged.cards.length ? (
-              <TaggedCards cards={tagged.cards} boards={tagged.boards} controllers={tagged.controllers}
+              <TaggedCards cards={tagged.cards} boards={tagged.boards} sessions={tagged.sessions}
                 open={deck.open}
-                onLead={(controller, item, action) => void run(async () => {
-                  runLeading(controller, item.id, action);
-                  await controller.flush();
-                  await due?.refresh();
-                })} />
+                onLead={(session, item, action) => void run(async () => runLeading(session, item.id, action))} />
             ) : undefined}
           />
           {showBubble ? <AddBubbleInset /> : null}

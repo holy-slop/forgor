@@ -1,6 +1,10 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 import { accessibilityAddTraits, accessibilityHint, accessibilityLabel, contentShape, frame, lineLimit, listRowInsets, minimumScaleFactor, shapes } from '@expo/ui/swift-ui/modifiers';
+import { makeWorkspace, type WorkspaceSeed } from '../../../data/store/__tests__/fixtures';
+import type { Workspace } from '../../../data/workspace';
+import { boardsSourceOf } from '../../sources';
+import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
 import { HomeScreen } from '../HomeScreen';
 
 let mockFontScale = 1;
@@ -20,14 +24,20 @@ jest.mock('@expo/ui/swift-ui', () => {
     Alert: Object.assign(wrapper, { Trigger: 'Trigger', Message: 'Message', Actions: 'Actions' }),
     ConfirmationDialog: Object.assign(wrapper, { Trigger: 'Trigger', Message: 'Message', Actions: 'Actions' }),
     SwipeActions: Object.assign(wrapper, { Actions: 'Actions' }),
-    List: Object.assign(wrapper, { ForEach: ({ data, children }: any) => children({ item: data[0], index: 0 }) }),
+    List: Object.assign(wrapper, { ForEach: ({ data, children, onMove }: any) => {
+      if (onMove) mockOnMove = onMove;
+      return children({ item: data[0], index: 0 });
+    } }),
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
+/** The My Lists rows' drag handler (Edit mode), as the List.ForEach mock last received it. */
+let mockOnMove: ((from: number[], to: number) => void) | undefined;
 const mockRows = [{ kind: 'list', key: 'a', count: 2, list: { url: 'a', displayName: 'Work' } }];
-const mockSave = jest.fn(async () => true);
+const mockSave = jest.fn<Promise<string | undefined>, unknown[]>(async () => undefined);
+const mockMove = jest.fn<string | undefined, unknown[]>(() => undefined);
 jest.mock('../useHome', () => ({
   useHome: () => ({
-    rows: mockRows, save: mockSave,
+    rows: mockRows, save: mockSave, move: mockMove,
     home: { rows: mockRows,
       counts: {}, smart: [{ id: 's', name: 'LongCustomSmartListName', count: 3 }], tags: [] },
     lists: [{ url: 'a', displayName: 'Work' }], tasks: [],
@@ -35,19 +45,30 @@ jest.mock('../useHome', () => ({
 }));
 jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));
 jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sheet' }));
+jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
+
+/** Home over a workspace with these boards; `services` adds to the boards source. */
+async function home(boards: WorkspaceSeed['boards'] = [], services: object = {}) {
+  const { workspace, ids } = await makeWorkspace({ boards });
+  const props = { services: { boards: boardsSourceOf(workspace), ...services } as any, navigate: jest.fn(), active: true };
+  const element = (navigate = props.navigate) => withWorkspace(workspace, <HomeScreen {...props} navigate={navigate} />);
+  return { workspace: workspace as Workspace, ids, element };
+}
+
+const PLANS = [{ title: 'Board', labels: [{ title: 'Plans', color: '#00FF00' }], columns: [{ title: 'To do' }] }];
 
 test('one full-width Home button navigates or edits according to mode', async () => {
   const root = createRoot();
   const navigate = jest.fn();
   const get = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
-  await act(async () => root.render(<HomeScreen services={{} as any} boards={[{ id: 1, title: 'Board', labels: [{ id: 1, title: 'Plans', color: '00FF00' }] } as any]} boardController={jest.fn()}
-    navigate={navigate} active signOutLabel="Leave" onSignOut={jest.fn()} />));
+  const { ids, element } = await home(PLANS);
+  await act(async () => root.render(element(navigate)));
   for (const kind of ['list', 'board', 'group']) {
     await act(async () => get('new-' + kind).onPress());
     expect(get('settings-name').autoFocus).toBe(true);
     await act(async () => get('settings-cancel').onPress());
   }
-  expect(['list-0', 'deck-1', 'tile-today'].map((id) => get(id).children.props.modifiers.at(-1))).toMatchInlineSnapshot(`
+  expect(['list-0', 'deck-' + ids.Board, 'tile-today'].map((id) => get(id).children.props.modifiers.at(-1))).toMatchInlineSnapshot(`
 [
   {
     "$type": "contentShape",
@@ -112,8 +133,8 @@ test('new Smart List focuses the name, labels days and toggles full-width tag an
   const services = { account: {
     lists: () => [{ url: 'a', displayName: 'Work' }], tasks: () => [{ task: { tags: ['produce'] } }],
   } };
-  await act(async () => root.render(<HomeScreen services={services as any} boards={[]} boardController={jest.fn()}
-    navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} />));
+  const { element } = await home([], services);
+  await act(async () => root.render(element()));
   await act(async () => get('new-smart').onPress());
   expect(get('settings-name').autoFocus).toBe(true);
   await act(async () => get('Date-next').onPress());
@@ -139,8 +160,8 @@ test.each([1, 1.353, 1.786, 2.643])('Home edit layout at font scale %s', async s
   const root = createRoot();
   const navigate = jest.fn();
   const get = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
-  await act(async () => root.render(<HomeScreen services={{} as any} boards={[]} boardController={jest.fn()}
-    navigate={navigate} active signOutLabel="Leave" onSignOut={jest.fn()} />));
+  const { element } = await home();
+  await act(async () => root.render(element(navigate)));
   const checkLayout = (constrained: boolean) => {
     for (const id of ['list-0', 'custom-0']) {
       const stack = get(id).children.props;
@@ -170,8 +191,10 @@ function renderHome() {
   const root = createRoot();
   const all = (id: string) => root.container.queryAll(i => i.props.testID === id);
   const get = (id: string) => all(id)[0].props;
-  const render = () => act(async () => root.render(<HomeScreen services={{} as any} boards={[]} boardController={jest.fn()}
-    navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} />));
+  const render = async () => {
+    const { element } = await home();
+    await act(async () => root.render(element()));
+  };
   return { root, all, get, render };
 }
 
@@ -264,22 +287,17 @@ test('Done on untouched settings closes without saving; a change saves with what
 });
 
 test('Home board gear opens the full Board Settings', async () => {
-  const board = { id: 1, title: 'Board', color: '00FF00', labels: [] };
-  const snapshot = { board, stacks: [{ id: 7, title: 'To do', order: 0, cards: [] }], loadedOnce: false, loading: false, pending: 0 };
-  const controller = { subscribe: () => () => {}, getSnapshot: () => snapshot, refresh: jest.fn(async () => {}) };
   const root = createRoot();
   const all = (id: string) => root.container.queryAll(i => i.props.testID === id);
   const get = (id: string) => all(id)[0].props;
-  await act(async () => root.render(<HomeScreen services={{} as any} boards={[board as any]}
-    boardController={() => controller as any} navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} />));
+  const { ids, element } = await home(PLANS);
+  await act(async () => root.render(element()));
   await act(async () => get('home-edit-start').onPress());
-  await act(async () => get('settings-deck-1').onPress());
+  await act(async () => get('settings-deck-' + ids.Board).onPress());
   expect(root.container.queryAll(i => i.props.children === 'Board Settings')).toHaveLength(1);
   expect(get('settings-name').text).toBe('Board');
-  expect(all('column-rename-7')).toHaveLength(1);
+  expect(all('column-rename-' + ids['To do'])).toHaveLength(1);
   expect(all('settings-add-column')).toHaveLength(1);
-  // A board not opened yet loads its columns first.
-  expect(controller.refresh).toHaveBeenCalledTimes(1);
   await act(async () => get('settings-cancel').onPress());
   expect(all('settings-name')).toHaveLength(0);
   await act(async () => root.unmount());
@@ -306,5 +324,39 @@ test('the tile grid has no side inset of its own, so it lines up with the sectio
     && i.props.modifiers?.some((m: any) => m.$type === 'listRowBackground'));
   expect(grid.props.modifiers.filter((m: any) => m.$type === 'listRowInsets'))
     .toEqual([listRowInsets({ top: 0, leading: 0, bottom: 0, trailing: 0 })]);
+  await act(async () => root.unmount());
+});
+
+test('a settings sheet that cannot save stays open and says why', async () => {
+  const { root, all, get, render } = renderHome();
+  await render();
+  await act(async () => get('home-edit-start').onPress());
+  await act(async () => get('settings-list-0').onPress());
+  await act(async () => get('settings-name').onTextChange('Job'));
+  mockSave.mockResolvedValueOnce('This list is read-only.');
+  await act(async () => get('settings-save').onPress());
+  expect(all('settings-name')).toHaveLength(1);
+  expect(root.container.queryAll(i => i.type === 'Text' && i.props.children === 'This list is read-only.')).toHaveLength(1);
+  // A save that goes through closes it.
+  await act(async () => get('settings-save').onPress());
+  expect(all('settings-name')).toHaveLength(0);
+  await act(async () => root.unmount());
+});
+
+test('a drag that would change a read-only list says so in a Reminders notice', async () => {
+  const { root, get, render } = renderHome();
+  await render();
+  const notice = () => root.container.queryAll(i => i.type === 'Notice')[0].props;
+  expect(notice().message).toBeUndefined();
+  await act(async () => get('home-edit-start').onPress());
+  mockMove.mockReturnValueOnce('This move would change a read-only list.');
+  await act(async () => mockOnMove!([0], 1));
+  expect(mockMove).toHaveBeenCalledWith([0], 1);
+  expect(notice()).toMatchObject({ title: 'Reminders', message: 'This move would change a read-only list.' });
+  await act(async () => notice().onDismiss());
+  expect(notice().message).toBeUndefined();
+  // A drag that moves says nothing.
+  await act(async () => mockOnMove!([0], 1));
+  expect(notice().message).toBeUndefined();
   await act(async () => root.unmount());
 });

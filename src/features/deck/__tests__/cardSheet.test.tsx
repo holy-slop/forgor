@@ -1,9 +1,8 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
-import { DeckBoardController, MemoryDeckStore } from '../../../data/deck';
-import { gatedDeckServer } from '../../../data/deck/__tests__/helpers/gates';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
+import { makeWorkspace } from '../../../data/store/__tests__/fixtures';
 import { CardDetailsSheet } from '../CardDetailsSheet';
 
 /** Spec 14-16, 19-21: the card details sheet holds a draft and writes it on Done. */
@@ -40,7 +39,7 @@ jest.mock('../../../ui/details/TagCombobox', () => ({ TagCombobox: 'Tags' }));
 jest.mock('../CardDescriptionField', () => ({ CardDescriptionField: 'Description' }));
 jest.mock('../CardComments', () => ({
   Comments: 'Comments',
-  useDiscussion: () => ({ comments: [], failed: false, busy: false, reload: async () => {}, send: async () => true }),
+  useDiscussion: () => ({ comments: [], send: () => true, draft: { read: () => '', write() {}, subscribe: () => () => {} } }),
 }));
 
 type Node = { type: unknown; props: Record<string, any> };
@@ -56,33 +55,41 @@ const dismissDisabled = () => {
 
 const LABELS = [{ title: 'To review', color: '317CCC' }, { title: 'Bug', color: 'FF0000' }];
 
-async function setup({ doneColumn = false, description = 'original', labels = LABELS, labelIds = [] as number[],
+async function setup({ doneColumn = false, description = 'original', labels = LABELS, applied = [] as string[],
   meta = undefined as LocalMeta | undefined } = {}) {
-  const server = gatedDeckServer({ user: { uid: 'a', displayName: 'A' } });
-  const boardId = server.addBoard({ title: 'Board', color: '0082C9', labels });
-  const todo = server.addStack(boardId, { title: 'Todo', order: 0 });
-  const doing = server.addStack(boardId, { title: 'Doing', order: 1 });
-  if (doneColumn) server.addStack(boardId, { title: 'Done', order: 2, isDoneColumn: true });
-  const id = server.addCard(todo, { title: 'Card', description, order: 0, duedate: '2026-12-24T09:00:00+00:00', labelIds });
-  const store = new MemoryDeckStore(server);
-  const controller = new DeckBoardController(store, (await store.listBoards())[0]);
-  await controller.refresh();
+  const { workspace, ids } = await makeWorkspace({
+    boards: [{
+      title: 'Board', labels,
+      columns: [
+        { title: 'Todo', cards: [{ title: 'Card', description, due: '2026-12-24T09:00:00.000Z' }] },
+        { title: 'Doing' },
+        ...(doneColumn ? [{ title: 'Done' }] : []),
+      ],
+    }],
+  });
+  const id = ids.Card;
+  workspace.store.transact((tx) => {
+    tx.put('boards', ids.Board, { ...tx.get('boards', ids.Board)!.data, color: '0082C9' });
+    tx.put('cards', id, { ...tx.get('cards', id)!.data, labelIds: applied.map((title) => ids[title]) });
+    if (doneColumn) tx.put('columns', ids.Done, { ...tx.get('columns', ids.Done)!.data, isDoneColumn: true });
+  });
+  const session = workspace.boardSession(ids.Board);
   const onClose = jest.fn();
   const writes = {
-    updateCard: jest.spyOn(controller, 'updateCard'),
-    saveDescription: jest.spyOn(controller, 'saveDescription'),
-    assignLabel: jest.spyOn(controller, 'assignLabel'),
-    unassignLabel: jest.spyOn(controller, 'unassignLabel'),
-    setDone: jest.spyOn(controller, 'setDone'),
-    moveCardToStackEnd: jest.spyOn(controller, 'moveCardToStackEnd'),
-    archiveCard: jest.spyOn(controller, 'archiveCard'),
-    deleteCard: jest.spyOn(controller, 'deleteCard'),
+    updateCard: jest.spyOn(session, 'updateCard'),
+    saveDescription: jest.spyOn(session, 'saveDescription'),
+    assignLabel: jest.spyOn(session, 'assignLabel'),
+    unassignLabel: jest.spyOn(session, 'unassignLabel'),
+    setDone: jest.spyOn(session, 'setDone'),
+    moveCardToColumnEnd: jest.spyOn(session, 'moveCardToColumnEnd'),
+    archiveCard: jest.spyOn(session, 'archiveCard'),
+    deleteCard: jest.spyOn(session, 'deleteCard'),
   };
   view = createRoot();
   const open = () => act(async () => view.render(
-    <CardDetailsSheet key={Math.random()} controller={controller} cardId={id} onClose={onClose} meta={meta} />));
+    <CardDetailsSheet key={Math.random()} session={session} cardId={id} onClose={onClose} meta={meta} />));
   await open();
-  return { server, controller, id, todo, doing, onClose, writes, open };
+  return { workspace, session, ids, id, todo: ids.Todo, doing: ids.Doing, onClose, writes, open };
 }
 
 const press = (id: string) => act(async () => byId(id).onPress());
@@ -93,20 +100,20 @@ afterEach(async () => {
   await act(async () => view.unmount());
 });
 
-test('Done with no changes calls no controller writes', async () => {
-  const { server, controller, writes, onClose } = await setup();
+test('Done with no changes calls no session writes', async () => {
+  const { session, id, writes, onClose } = await setup();
+  const before = session.card(id);
   expect(dismissDisabled()).toBe(false);
   await press('card-done');
   expect(writesMade(writes)).toEqual([]);
-  await act(async () => controller.flush());
-  expect(server.calls.filter((call) => !call.startsWith('GET'))).toEqual([]);
+  expect(session.card(id)).toBe(before);
   expect(sheet().isPresented).toBe(false);
   await act(async () => sheet().onDismiss());
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 test('Cancel after changing column and done writes nothing', async () => {
-  const { server, controller, id, todo, doing, writes, onClose } = await setup();
+  const { session, id, todo, doing, writes, onClose } = await setup();
   await press('card-column-' + doing);
   expect(byId('card-column').children).toBeDefined();
   await act(async () => byId('card-complete').onToggle());
@@ -117,8 +124,7 @@ test('Cancel after changing column and done writes nothing', async () => {
   expect(byType('Dialog').isPresented).toBe(true);
   await press('card-discard');
   expect(writesMade(writes)).toEqual([]);
-  await act(async () => controller.flush());
-  expect(server.card(id)).toMatchObject({ stackId: todo, done: null });
+  expect(session.card(id)).toMatchObject({ columnId: todo, done: null });
   expect(sheet().isPresented).toBe(false);
   await act(async () => sheet().onDismiss());
   expect(onClose).toHaveBeenCalledTimes(1);
@@ -133,17 +139,16 @@ test('Cancel with no changes closes at once', async () => {
 });
 
 test('Done applies title then move', async () => {
-  const { server, controller, id, doing, writes } = await setup();
+  const { session, id, doing, writes } = await setup();
   await act(async () => byId('card-title').onTextChange('Renamed'));
   await press('card-column-' + doing);
   expect(dismissDisabled()).toBe(true);
   await press('card-done');
   expect(writes.updateCard).toHaveBeenCalledWith(id, { title: 'Renamed' });
-  expect(writes.moveCardToStackEnd).toHaveBeenCalledWith(id, doing);
-  expect(writes.updateCard.mock.invocationCallOrder[0]).toBeLessThan(writes.moveCardToStackEnd.mock.invocationCallOrder[0]);
-  expect(writesMade(writes)).toEqual(['updateCard', 'moveCardToStackEnd']);
-  await act(async () => controller.flush());
-  expect(server.card(id)).toMatchObject({ title: 'Renamed', stackId: doing });
+  expect(writes.moveCardToColumnEnd).toHaveBeenCalledWith(id, doing);
+  expect(writes.updateCard.mock.invocationCallOrder[0]).toBeLessThan(writes.moveCardToColumnEnd.mock.invocationCallOrder[0]);
+  expect(writesMade(writes)).toEqual(['updateCard', 'moveCardToColumnEnd']);
+  expect(session.card(id)).toMatchObject({ title: 'Renamed', columnId: doing });
   expect(sheet().isPresented).toBe(false);
 });
 
@@ -155,7 +160,7 @@ test('the title field strips Return, ends editing and keeps the sheet open', asy
   expect(title.text.value).toBe('Renamed');
   expect(sheet().isPresented).toBe(true);
   await press('card-done');
-  expect(writes.updateCard).toHaveBeenCalledWith(expect.any(Number), { title: 'Renamed' });
+  expect(writes.updateCard).toHaveBeenCalledWith(expect.any(String), { title: 'Renamed' });
 });
 
 test('complete circle hidden on boards with a done column', async () => {
@@ -220,12 +225,14 @@ test('due date goes through the picker adapters and is written on Done', async (
   expect(due.value).toBe('2026-12-24T09:00:00.000Z');
   await act(async () => due.onChange(undefined));
   await press('card-done');
-  expect(writes.updateCard).toHaveBeenCalledWith(id, { duedate: null });
+  expect(writes.updateCard).toHaveBeenCalledWith(id, { due: null });
 });
 
 test('labels map to titles; matching ignores case and spaces', async () => {
-  const { controller, id, writes } = await setup();
-  const [review, bug] = controller.getSnapshot().board.labels;
+  const { session, id, writes } = await setup();
+  const { labels } = session.getSnapshot();
+  const review = labels.find((l) => l.title === 'To review')!;
+  const bug = labels.find((l) => l.title === 'Bug')!;
   const tags = byType('Tags');
   expect(tags.applied).toEqual([]);
   expect(tags.testID).toBe('card-labels');
@@ -249,91 +256,65 @@ test('the card sheet calls Deck labels tags', async () => {
 });
 
 test('a new tag name opens the New Tag page prefilled; the label joins the draft', async () => {
-  const { controller, id, writes } = await setup();
+  const { session, id, writes } = await setup();
   await act(async () => byType('Tags').onCreate('Fresh'));
   expect(byId('new-label-title').text.value).toBe('Fresh');
   await press('create-card-label');
-  const created = controller.getSnapshot().board.labels.find((l) => l.title === 'Fresh')!;
+  const created = session.getSnapshot().labels.find((l) => l.title === 'Fresh')!;
   expect(created).toBeDefined();
   expect(byType('Tags').applied).toEqual(['Fresh']);
   // Assigning waits for Done.
   expect(writes.assignLabel).not.toHaveBeenCalled();
   await press('card-done');
   expect(writes.assignLabel).toHaveBeenCalledTimes(1);
-  const [card, label] = writes.assignLabel.mock.calls[0];
-  expect([card, controller.resolveId(label)]).toEqual([id, controller.resolveId(created.id)]);
-  await act(async () => controller.flush());
-  expect(controller.card(id)!.labels.map((l) => l.title)).toEqual(['Fresh']);
+  expect(writes.assignLabel).toHaveBeenCalledWith(id, created.id);
+  expect(session.card(id)!.labelIds).toEqual([created.id]);
 });
 
-test('the description is written only on Done, against the server text captured at open', async () => {
-  const { server, controller, id, writes } = await setup();
+test('the description is written only on Done, against the text captured at open', async () => {
+  const { workspace, session, id, writes } = await setup();
   const field = byType('Description');
   expect(field).toMatchObject({ markdown: 'original', draft: 'original' });
-  // The card changes on the server while the sheet is open.
-  server.tamper(id, { description: 'elsewhere' });
+  // The card changes elsewhere while the sheet is open.
+  await act(async () => session.updateCard(id, { description: 'elsewhere' }));
+  writes.updateCard.mockClear();
   await act(async () => field.onChange('  *mine*\r\n'));
   expect(byType('Description').draft).toBe('  *mine*\r\n');
   expect(dismissDisabled()).toBe(true);
   expect(writes.saveDescription).not.toHaveBeenCalled();
   await act(async () => byType('Description').onBlur?.());
   expect(writes.saveDescription).not.toHaveBeenCalled();
-  await act(async () => controller.refresh());
   await press('card-done');
   expect(writes.saveDescription).toHaveBeenCalledWith(id, { original: 'original', markdown: '  *mine*\r\n', plain: true });
   expect(writesMade(writes)).toEqual(['saveDescription']);
+  expect(workspace.store.getState().tables.cards.get(id)!.data.description).toBe('  *mine*\r\n');
 });
 
-test('a failed description save offers Resume and Discard on the sheet', async () => {
-  const { server, controller, id, writes, open } = await setup();
-  server.gate.fail({ method: 'PUT' }, 400);
-  await act(async () => byType('Description').onChange('draft'));
-  await press('card-done');
-  await act(async () => controller.flush());
-  expect(server.card(id)!.description).toBe('original');
+test('a kept description draft offers Resume and Discard on the sheet', async () => {
+  const { workspace, session, id, writes, open } = await setup();
+  const keep = (text: string) => workspace.store.transact((tx) => tx.put('drafts', 'description:' + id,
+    { key: 'description:' + id, text, rev: 1, original: 'original', plain: true }));
+  keep('draft');
   await open();
   const recovery = byType('Description').recovery;
   expect(recovery).toMatchObject({ pending: false, markdown: 'draft' });
-  // Resume puts the failed text into the draft; Done saves it.
+  // Resume puts the kept text into the draft; Done saves it.
   await act(async () => byType('Description').onChange(recovery.markdown));
   expect(byType('Description').recovery).toBeUndefined();
-  writes.saveDescription.mockClear();
   await press('card-done');
   expect(writes.saveDescription).toHaveBeenCalledWith(id, { original: 'original', markdown: 'draft', plain: true });
-  await act(async () => controller.flush());
-  expect(server.card(id)!.description).toBe('draft');
-  expect(controller.descriptionDraft(id)).toBeUndefined();
+  expect(session.card(id)!.description).toBe('draft');
+  expect(session.descriptionDraft(id)).toBeUndefined();
 
-  server.gate.fail({ method: 'PUT' }, 400);
-  await open();
-  await act(async () => byType('Description').onChange('second'));
-  await press('card-done');
-  await act(async () => controller.flush());
+  keep('second');
   await open();
   await act(async () => byType('Description').recovery.onDiscard());
-  expect(controller.descriptionDraft(id)).toBeUndefined();
+  expect(session.descriptionDraft(id)).toBeUndefined();
   expect(byType('Description').recovery).toBeUndefined();
-});
-
-test('while a description save is pending the description cannot be edited', async () => {
-  const { server, controller, id, open } = await setup();
-  server.gate.hold({ method: 'PUT' });
-  await act(async () => byType('Description').onChange(''));
-  await press('card-done');
-  await open();
-  expect(byType('Description').recovery).toMatchObject({ pending: true });
-  server.gate.fail({ method: 'PUT' }, 400);
-  server.gate.release();
-  await act(async () => controller.flush());
-  // The rejected text is not shown as if it were saved: the field goes back to the server text.
-  const field = byType('Description');
-  expect(field.recovery).toMatchObject({ pending: false, markdown: '' });
-  expect(field.draft).toBe('original');
-  expect(controller.card(id)!.description).toBe('original');
 });
 
 test.each(['archive', 'delete'] as const)('%s acts after its alert and closes without applying the draft', async (action) => {
-  const { server, controller, id, writes, onClose } = await setup();
+  const { session, id, writes, onClose } = await setup();
   await act(async () => byId('card-title').onTextChange('Renamed'));
   await act(async () => byType('Description').onChange('typed'));
   await press(action + '-card');
@@ -348,10 +329,9 @@ test.each(['archive', 'delete'] as const)('%s acts after its alert and closes wi
   await press('card-done');
   await act(async () => sheet().onDismiss());
   expect(onClose).toHaveBeenCalledTimes(1);
-  await act(async () => controller.flush());
   expect(writesMade(writes)).toEqual([action === 'archive' ? 'archiveCard' : 'deleteCard']);
-  expect(server.calls.filter((call) => call.startsWith('PUT'))).toEqual(
-    action === 'archive' ? [expect.stringContaining('/archive')] : []);
+  if (action === 'archive') expect(session.card(id)).toMatchObject({ archived: true, title: 'Card', description: 'original' });
+  else expect(session.card(id)).toBeUndefined();
 });
 
 test('cancelling the Archive or Delete alert keeps the sheet and its draft', async () => {
@@ -368,10 +348,9 @@ test('cancelling the Archive or Delete alert keeps the sheet and its draft', asy
 });
 
 test('a card that is gone shows a Close button and disables Done', async () => {
-  const { server, controller, id, onClose } = await setup();
-  await act(async () => controller.deleteCard(id));
-  await act(async () => controller.flush());
-  expect(server.card(id)!.deletedAt).toBeGreaterThan(0);
+  const { session, id, onClose } = await setup();
+  await act(async () => session.deleteCard(id));
+  expect(session.card(id)).toBeUndefined();
   expect(byId('card-done').modifiers).toContainEqual({ name: 'disabled', args: [true] });
   await press('card-close');
   expect(sheet().isPresented).toBe(false);
@@ -379,35 +358,28 @@ test('a card that is gone shows a Close button and disables Done', async () => {
   expect(onClose).toHaveBeenCalled();
 });
 
-test('a card that is gone offers its queued comment edits for Copy too', async () => {
-  const { server, controller, id } = await setup();
-  const comment = server.addComment(id, { message: 'original' });
-  await act(async () => { await controller.listComments(id); });
-  // The edit is on its way while the card is deleted elsewhere.
-  server.gate.hold({ method: 'PUT' });
-  await act(async () => { await controller.writeComment(id, { kind: 'edit', id: comment, base: 'original', message: 'edited' }); });
-  await new MemoryDeckStore(server).deleteCard({ boardId: controller.boardId, stackId: server.card(id)!.stackId, cardId: id });
-  await act(async () => controller.refresh());
+test('a card that is gone offers its unsent comment for Copy', async () => {
+  const { workspace, session, id } = await setup();
+  await act(async () => session.setCommentDraft(id, 'half a thought'));
+  // The card goes elsewhere (another device's delete arriving): the draft stays behind.
+  await act(async () => workspace.store.transact((tx) => tx.remove('cards', id)));
   expect(byId('card-close')).toBeDefined();
-  await press('copy-queued-comment-c' + comment);
-  expect(jest.requireMock('../../../platform/clipboard').copyText).toHaveBeenCalledWith('edited');
-  server.gate.release();
-  await act(async () => controller.flush());
+  await press('copy-unsent-comment');
+  expect(jest.requireMock('../../../platform/clipboard').copyText).toHaveBeenCalledWith('half a thought');
 });
 
 test('no card id renders nothing', async () => {
-  const { controller } = await setup();
-  await act(async () => view.render(<CardDetailsSheet controller={controller} cardId={null} onClose={jest.fn()} />));
+  const { session } = await setup();
+  await act(async () => view.render(<CardDetailsSheet session={session} cardId={null} onClose={jest.fn()} />));
   expect(sheet()).toBeUndefined();
 });
 
 describe('labels that differ only in case', () => {
-  const variants = [{ id: 501, title: 'Bug', color: 'FF0000' }, { id: 502, title: 'bug', color: '00FF00' },
-    { id: 503, title: 'X', color: '0000FF' }];
+  const variants = [{ title: 'Bug', color: 'FF0000' }, { title: 'bug', color: '00FF00' }, { title: 'X', color: '0000FF' }];
   const applied = () => byType('Tags').applied;
 
   test('Done with no change writes nothing', async () => {
-    const { writes } = await setup({ labels: variants, labelIds: [501, 502] });
+    const { writes } = await setup({ labels: variants, applied: ['Bug', 'bug'] });
     expect(applied()).toEqual(['Bug', 'bug']);
     await act(async () => byType('Tags').onChange(['Bug', 'bug']));
     expect(dismissDisabled()).toBe(false);
@@ -416,38 +388,38 @@ describe('labels that differ only in case', () => {
   });
 
   test('with both applied, adding X only assigns X', async () => {
-    const { id, writes } = await setup({ labels: variants, labelIds: [501, 502] });
+    const { ids, id, writes } = await setup({ labels: variants, applied: ['Bug', 'bug'] });
     await act(async () => byType('Tags').onChange(['Bug', 'bug', 'X']));
     expect(applied()).toEqual(['Bug', 'bug', 'X']);
     await press('card-done');
     expect(writesMade(writes)).toEqual(['assignLabel']);
-    expect(writes.assignLabel).toHaveBeenCalledWith(id, 503);
+    expect(writes.assignLabel).toHaveBeenCalledWith(id, ids.X);
   });
 
   test('with only "bug" applied, another change keeps it', async () => {
-    const { id, writes } = await setup({ labels: variants, labelIds: [502] });
+    const { ids, id, writes } = await setup({ labels: variants, applied: ['bug'] });
     expect(applied()).toEqual(['bug']);
     await act(async () => byType('Tags').onChange(['bug', 'X']));
     expect(applied()).toEqual(['bug', 'X']);
     await press('card-done');
     expect(writesMade(writes)).toEqual(['assignLabel']);
-    expect(writes.assignLabel).toHaveBeenCalledWith(id, 503);
+    expect(writes.assignLabel).toHaveBeenCalledWith(id, ids.X);
   });
 
   test('removing the "Bug" pill removes that label, and "bug" can be picked beside "Bug"', async () => {
-    const { id, writes } = await setup({ labels: variants, labelIds: [501, 502] });
+    const { ids, id, writes } = await setup({ labels: variants, applied: ['Bug', 'bug'] });
     await act(async () => byType('Tags').onChange(['bug']));
     await press('card-done');
     expect(writesMade(writes)).toEqual(['unassignLabel']);
-    expect(writes.unassignLabel).toHaveBeenCalledWith(id, 501);
+    expect(writes.unassignLabel).toHaveBeenCalledWith(id, ids.Bug);
     await act(async () => view.unmount());
 
-    const second = await setup({ labels: variants, labelIds: [501] });
+    const second = await setup({ labels: variants, applied: ['Bug'] });
     expect(byType('Tags').options('')).toEqual(['bug', 'X']);
     await act(async () => byType('Tags').onChange(['Bug', 'bug']));
     await press('card-done');
     expect(writesMade(second.writes)).toEqual(['assignLabel']);
-    expect(second.writes.assignLabel).toHaveBeenCalledWith(second.id, 502);
+    expect(second.writes.assignLabel).toHaveBeenCalledWith(second.id, second.ids.bug);
   });
 });
 
@@ -456,8 +428,9 @@ test('recently used labels come first, and Done records the labels newly applied
   await meta.noteTagsUsed(['a task tag']);
   await meta.noteLabelsUsed(['Bug', 'Elsewhere']);
   const labels = [...LABELS, { title: 'Docs', color: '00AA00' }];
-  const { controller } = await setup({ meta, labels });
-  const [review, , docs] = controller.getSnapshot().board.labels;
+  const { session } = await setup({ meta, labels });
+  const review = session.getSnapshot().labels.find((l) => l.title === 'To review')!;
+  const docs = session.getSnapshot().labels.find((l) => l.title === 'Docs')!;
   expect(byType('Tags').options('')).toEqual(['Bug', 'Docs', 'To review']);
   await act(async () => byType('Tags').onChange(['Docs', 'To review']));
   await press('card-done');

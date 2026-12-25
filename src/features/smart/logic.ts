@@ -1,6 +1,6 @@
-import type { DeckBoard, DeckCard, DeckStack } from '../../data/deck';
+import type { BoardSnapshot } from '../../data/store/boardSession';
+import { shiftDay, tagKey, type Card, type SmartListFilter, type TodayGroupId } from '../../model';
 import { dayNoon, formatDay, relativeDayName } from '../../ui/dateFormat';
-import { shiftDay, tagKey, type SmartListFilter, type TodayGroupId } from '../../model';
 
 export const todayLabels: Record<TodayGroupId, string> = {
   overdue: 'Overdue',
@@ -50,19 +50,18 @@ export function filterFrom(f: Filters): SmartListFilter {
 }
 
 /**
- * The tag view's cards: every unarchived card that carries a label named `tag`, on each loaded
- * board, in board and column order.
+ * The tag view's cards: every unarchived card that carries a label named `tag`, on each board, in
+ * board and column order.
  */
 export function cardsWithLabel(
-  boards: readonly { board: DeckBoard; stacks: readonly DeckStack[] }[],
+  boards: readonly Pick<BoardSnapshot, 'columns' | 'labels'>[],
   tag: string,
-): (DeckCard & { boardId: number })[] {
+): Card[] {
   const key = tagKey(tag);
-  return boards.flatMap(({ board, stacks }) =>
-    stacks.flatMap((stack) =>
-      stack.cards
-        .filter((card) => !card.archived && card.labels.some((label) => tagKey(label.title) === key))
-        .map((card) => ({ ...card, boardId: board.id })),
-    ),
-  );
+  return boards.flatMap(({ columns, labels }) => {
+    const named = new Set(labels.filter((label) => tagKey(label.title) === key).map((label) => label.id));
+    if (!named.size) return [];
+    return columns.flatMap((column) =>
+      column.cards.filter((card) => !card.archived && card.labelIds.some((id) => named.has(id))));
+  });
 }

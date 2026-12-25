@@ -1,12 +1,13 @@
-import { actOnCard } from '../card';
-import { BoardListController, DeckBoardController, DeckDueItemsSource, type DeckBoard } from '../../../data/deck';
-import { act } from 'react';
+import { actOnCard, DueCardUnavailable } from '../card';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'test-renderer';
-import { homeCounts, descendantsOf, reparent } from '../../../model';
-import { createDemoDeckStore, DEMO_TASKS } from '../../../data/demo';
-import type { DueItemsSource } from '../../../data/dueItems';
+import { descendantsOf, reparent } from '../../../model';
+import { DEMO_TASKS } from '../../../data/demo';
+import type { WorkspaceSeed } from '../../../data/store/__tests__/fixtures';
+import type { DueCard } from '../../../data/store/selectors';
 import type { Workspace } from '../../../data/workspace';
-import { demoWorkspace, dueFeed, workspaceHome } from '../../__tests__/helpers/workspaceSource';
+import { demoWorkspace, workspaceHome } from '../../__tests__/helpers/workspaceSource';
+import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
 import type { AccountSource } from '../../sources';
 import { SearchResults, useResultDelete } from '../Results';
 import { SmartScreen } from '../SmartScreen';
@@ -57,7 +58,6 @@ let ids: Record<string, string>;
 /** Reminders, Groceries and an empty list (`ids.Empty`). */
 let a: string;
 let b: string;
-let due: ReturnType<typeof dueFeed> | undefined;
 const find = (id: string) => view.container.queryAll((i) => i.props.testID === id)[0];
 const press = (id: string) =>
   act(async () => {
@@ -65,29 +65,38 @@ const press = (id: string) =>
   });
 const field = () => view.container.queryAll((i) => i.type === 'Field')[0].props;
 
+type Boards = NonNullable<WorkspaceSeed['boards']>;
+
+/** A board "Launch" whose cards are due on these days, in one column. */
+const dueBoard = (...due: string[]): Boards => [{
+  title: 'Launch', columns: [{ title: 'To do', cards: due.map((d, i) => ({ title: 'Card ' + i, due: d })) }],
+}];
+
+/** Gives each card (by title) the labels (by title) of its board. */
+function label(cards: Record<string, string[]>) {
+  workspace.store.transact((tx) => {
+    for (const [card, names] of Object.entries(cards)) {
+      tx.put('cards', ids[card], { ...tx.get('cards', ids[card])!.data, labelIds: names.map((name) => ids[name]) });
+    }
+  });
+}
+
 async function setup(
   readOnly = false,
-  dueItems?: DueItemsSource,
-  demo = false,
-  deck = createDemoDeckStore(),
+  { demo = false, boards = [] as Boards, card }: {
+    demo?: boolean; boards?: Boards; card?: (item: DueCard, done: boolean) => void;
+  } = {},
 ) {
   view = createRoot();
-  ({ workspace, ids, account } = await demoWorkspace(new Date(), demo ? {} : {
-    only: ['Reminders', 'Groceries'], readOnly: readOnly ? ['Reminders'] : [], extra: ['Empty'],
+  ({ workspace, ids, account } = await demoWorkspace(new Date(), demo ? { boards } : {
+    only: ['Reminders', 'Groceries'], readOnly: readOnly ? ['Reminders'] : [], extra: ['Empty'], boards,
   }));
   a = ids.Reminders;
   b = ids.Groceries;
-  due = dueItems ? dueFeed(dueItems) : undefined;
-  await due?.load();
-  const boardList = new BoardListController({ api: deck });
-  const services = workspaceHome(workspace, { deck, boards: boardList, due });
-  const boards = await services.deck.listBoards();
-  const controllers = new Map<number, DeckBoardController>();
-  function controllerFor(board: DeckBoard) {
-    if (!controllers.has(board.id)) controllers.set(board.id, new DeckBoardController(deck, board));
-    return controllers.get(board.id)!;
-  }
+  const services = workspaceHome(workspace);
+  const render = (node: ReactNode) => act(async () => view.render(withWorkspace(workspace, node)));
   const details = jest.fn();
+  const open = jest.fn();
   function Search() {
     const { alert, remove } = useResultDelete(account);
     return (
@@ -97,36 +106,27 @@ async function setup(
       </>
     );
   }
-  const search = () => act(async () => view.render(<Search />));
-  const screen = (route: string, active = true) =>
-    act(async () =>
-      view.render(
-        <SmartScreen
-          services={services}
-          route={'smart:' + route}
-          active={active}
-          close={jest.fn()}
-          card={(item, done) => actOnCard(
-            services.deck, boards, controllerFor, item, done, jest.fn(),
-          )}
-        />,
-      ),
-    );
-  const open = jest.fn();
-  const tagScreen = (tag: string) =>
-    act(async () =>
-      view.render(
-        <SmartScreen
-          services={services}
-          route={'tag:' + tag}
-          active
-          close={jest.fn()}
-          card={jest.fn()}
-          deck={{ boards, controllerFor, open }}
-        />,
-      ),
-    );
-  return { search, screen, details, deck, controllerFor, tagScreen, open };
+  const search = () => render(<Search />);
+  const screen = (route: string, active = true) => render(
+    <SmartScreen
+      services={services}
+      route={'smart:' + route}
+      active={active}
+      close={jest.fn()}
+      card={card ?? ((item, done) => actOnCard(workspace, item, done, open))}
+    />,
+  );
+  const tagScreen = (tag: string) => render(
+    <SmartScreen
+      services={services}
+      route={'tag:' + tag}
+      active
+      close={jest.fn()}
+      card={jest.fn()}
+      deck={{ session: (id) => workspace.boardSession(id), open }}
+    />,
+  );
+  return { search, screen, details, tagScreen, open };
 }
 /** Leaves the screen: its edits end (a typed draft is saved). */
 async function reload() {
@@ -302,11 +302,7 @@ test('Scheduled bubble and Return keep Today above future dates through reload',
 });
 
 test.each(['Today', 'Scheduled'])('%s marks overdue Deck captions red', async route => {
-  const { screen } = await setup(false, {
-    listDueItems: async () => ['2001-01-01', '2099-01-01'].map((due, cardId) => ({
-      kind: 'deckCard', boardId: 1, boardTitle: 'Launch', stackId: 1, cardId, title: 'Card', due, done: null,
-    })),
-  });
+  const { screen } = await setup(false, { boards: dueBoard('2001-01-01', '2099-01-01') });
   await screen(route);
   const caption = (due: string) => view.container.queryAll(i => i.props.children === 'Deck · Launch · ' + due)[0];
   expect(caption('2001-01-01').props.modifiers).toContain('red');
@@ -321,11 +317,7 @@ test.each(['Today', 'Scheduled'])('%s marks overdue Deck captions red', async ro
 test('mounted Scheduled caption turns red at the due second', async () => {
   jest.useFakeTimers({ now: new Date(2026, 11, 16, 13) });
   const due = new Date(Date.now() + 10000).toISOString();
-  const { screen } = await setup(false, {
-    listDueItems: async () => [{
-      kind: 'deckCard', boardId: 1, boardTitle: 'Launch', stackId: 1, cardId: 1, title: 'Card', due, done: null,
-    }],
-  });
+  const { screen } = await setup(false, { boards: dueBoard(due) });
   await screen('Scheduled');
   const color = () => view.container.queryAll(i => i.props.children === 'Deck · Launch · ' + due)[0].props.modifiers;
   await act(async () => { jest.advanceTimersByTime(9999); });
@@ -343,7 +335,7 @@ test('All exposes Show Completed as a toggle reflecting the current state', asyn
 });
 
 test('Today + still saves in the first list after creating and refreshing a demo calendar', async () => {
-  const { screen } = await setup(false, undefined, true);
+  const { screen } = await setup(false, { demo: true });
   const first = account.lists()[0].url;
   account.createList({ name: 'Probe', color: '#007AFF' });
   await screen('Today');
@@ -374,99 +366,34 @@ test('All keeps the completed parent until its last child finishes lingering', a
   expect(order()).toEqual(['title-C']);
 });
 
-test.each([
-  ['Scheduled', 'due-card-999', 'missing card'],
-  ['Today', 'check-card-999', 'missing board'],
-  ['Today', 'due-card-999', 'archived board'],
-  ['Scheduled', 'check-card-999', 'deleted board'],
-  ['Today', 'due-card-999', 'offline'],
-  ['Scheduled', 'check-card-999', 'offline'],
-])('%s %s reconciles only confirmed absence (%s)', async (route, button, outcome) => {
-  const board = (await createDemoDeckStore().listBoards())[0];
-  const listDueItems = jest.fn<Promise<import('../../../data/dueItems').DueItem[]>, []>()
-    .mockResolvedValueOnce([{
-      kind: 'deckCard', boardId: outcome === 'missing board' ? -1 : board.id,
-      boardTitle: board.title, stackId: 1, cardId: 999, title: 'Stale', due: '2001-01-01', done: null,
-    }]).mockResolvedValue([]);
-  const { screen, deck } = await setup(false, { listDueItems });
-  const catalog = jest.spyOn(deck, 'listBoards');
-  if (outcome === 'archived board') {
-    catalog.mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('offline'));
-  }
-  if (outcome === 'deleted board' || outcome === 'offline') {
-    jest.spyOn(deck, 'listStacks').mockRejectedValue(new Error('stacks unavailable'));
-    if (outcome === 'deleted board') catalog.mockResolvedValue([]);
-  }
-  const counts = () => {
-    return homeCounts(account.tasks(), due!.items(), { now: new Date() });
-  };
-  const before = counts();
+test.each(['Today', 'Scheduled'])('%s opens a due card in the card sheet and its circle marks it done', async route => {
+  const today = new Date().toISOString().slice(0, 10);
+  const { screen, open } = await setup(false, { boards: dueBoard(today) });
+  const card = ids['Card 0'];
   await screen(route);
-  await press(button);
-  const offline = outcome === 'offline';
-  expect(listDueItems).toHaveBeenCalledTimes(offline ? 1 : 2);
-  if (outcome === 'archived board') expect(catalog).toHaveBeenCalledTimes(1);
-  expect(!!find('due-card-999')).toBe(offline);
-  expect(counts()).toMatchObject({
-    scheduled: before.scheduled - Number(!offline), today: before.today - Number(!offline),
-  });
-  expect(view.container.queryAll(i => i.type === 'Notice')[0].props.message)
-    .toContain(offline ? 'Could not finish' : 'deleted or moved');
+  await press('due-card-' + card);
+  expect(open).toHaveBeenCalledWith(ids.Launch, card);
+  await press('check-card-' + card);
+  expect(workspace.boardSession(ids.Launch).card(card)?.done).toBeTruthy();
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(view.container.queryAll(i => i.type === 'Notice')[0]?.props.message).toBeFalsy();
 });
 
-test.each(['failed', 'missing card', 'missing board'])(
-  'Scheduled keeps a live due card when a newer refresh supersedes the action (%s)',
-  async outcome => {
-    const deck = createDemoDeckStore();
-    const feed = new DeckDueItemsSource(deck);
-    const item = (await feed.listDueItems()).find(card => !card.done)!;
-    const board = (await deck.listBoards()).find(b => b.id === item.boardId)!;
-    const reads = jest.spyOn(feed, 'listDueItems');
-    const { screen, controllerFor } = await setup(false, feed, false, deck);
-    const controller = controllerFor(board);
-    await controller.refresh();
-    await screen('Scheduled');
-    const stacks = await deck.listStacks(board.id);
-    const listStacks = jest.spyOn(deck, 'listStacks').mockImplementationOnce(async () => {
-      // Hold the action's response until the newer refresh has published its result.
-      if (outcome === 'failed') {
-        listStacks.mockRejectedValueOnce(new Error('offline'));
-        await controller.refresh().catch(() => undefined);
-      } else {
-        if (outcome === 'missing card') listStacks.mockResolvedValueOnce([]);
-        else jest.spyOn(deck, 'listBoards').mockResolvedValueOnce([]);
-        await controller.refresh();
-      }
-      return stacks;
-    });
-    const row = 'due-card-' + item.cardId;
-    await press(row);
-    expect(listStacks).toHaveBeenCalledTimes(2);
-    if (outcome === 'failed') expect(controller.card(item.cardId)).toBeDefined();
-    expect(await new DeckDueItemsSource(deck).listDueItems()).toContainEqual(item);
-    expect(find(row)).toBeDefined();
-    expect(view.container.queryAll(i => i.type === 'Notice')[0].props.message).toContain('Could not finish');
-    expect(reads).toHaveBeenCalledTimes(1);
-  },
-);
+test('a due card that is gone when tapped says so', async () => {
+  const card = jest.fn(() => { throw new DueCardUnavailable(); });
+  const { screen } = await setup(false, { boards: dueBoard('2001-01-01'), card });
+  await screen('Today');
+  await press('due-card-' + ids['Card 0']);
+  expect(card).toHaveBeenCalledWith(expect.objectContaining({ cardId: ids['Card 0'] }), false);
+  expect(view.container.queryAll(i => i.type === 'Notice')[0].props.message).toContain('deleted or moved');
+});
 
-test.each([true, false])('a removed controller requires fresh catalog confirmation (offline %s)', async offline => {
-  const deck = createDemoDeckStore();
-  const feed = new DeckDueItemsSource(deck);
-  const item = (await feed.listDueItems()).find(card => !card.done)!;
-  const board = (await deck.listBoards()).find(b => b.id === item.boardId)!;
-  const { screen, controllerFor } = await setup(false, feed, false, deck);
-  const controller = controllerFor(board);
-  controller.archiveBoard();
-  await controller.flush();
-  expect(controller.getSnapshot().removed).toBe(true);
-  if (offline) jest.spyOn(deck, 'listBoards').mockRejectedValueOnce(new Error('offline'));
-  await screen('Scheduled');
-  const row = 'due-card-' + item.cardId;
-  await press(row);
-  expect(!!find(row)).toBe(offline);
-  expect(view.container.queryAll(i => i.type === 'Notice')[0].props.message)
-    .toContain(offline ? 'Could not finish' : 'deleted or moved');
+test('a due card leaves Today when its board is deleted', async () => {
+  const { screen } = await setup(false, { boards: dueBoard('2001-01-01') });
+  await screen('Today');
+  expect(find('due-card-' + ids['Card 0'])).toBeDefined();
+  await act(async () => workspace.deleteBoard(ids.Launch));
+  expect(find('due-card-' + ids['Card 0'])).toBeUndefined();
 });
 
 test.each(['Today', 'Scheduled'])('%s keeps the same field in place until a dated edit ends', async route => {
@@ -579,91 +506,84 @@ test('Scheduled Backspace reopens a moved reminder in its current section', asyn
   expect(dayHeaders()).toEqual(['Today']);
 });
 
+/** A Launch Plan board with a "Later" label on its T-shirts and roadmap cards. */
+const launchBoard = (doneColumn = false): Boards => [{
+  title: 'Launch Plan', labels: [{ title: 'Later', color: '#F1DB50' }],
+  columns: [
+    { title: 'To do', cards: [{ title: 'Order team T-shirts' }, { title: 'Book a photographer' }, { title: 'Plan the Q1 roadmap' }] },
+    { title: 'In progress' },
+    { title: doneColumn ? 'Done' : 'Shipped' },
+  ],
+}];
+
 test.each([false, true])('the tag view is a list view: its card circle follows rowLeading (done column: %s)', async doneColumn => {
-  const deck = createDemoDeckStore();
-  if (doneColumn) {
-    const list = deck.listStacks.bind(deck);
-    jest.spyOn(deck, 'listStacks').mockImplementation(async (id) =>
-      (await list(id)).map((s) => s.title === 'Done' ? { ...s, isDoneColumn: true } : s));
-  }
-  const { tagScreen, controllerFor } = await setup(false, undefined, false, deck);
-  const controller = controllerFor({ id: 1 } as DeckBoard);
-  const settle = () => act(async () => {
-    await controller.flush();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+  const { tagScreen } = await setup(false, { boards: launchBoard(doneColumn) });
+  label({ 'Order team T-shirts': ['Later'] });
+  if (doneColumn) workspace.store.transact((tx) => {
+    tx.put('columns', ids.Done, { ...tx.get('columns', ids.Done)!.data, isDoneColumn: true });
   });
+  const session = workspace.boardSession(ids['Launch Plan']);
+  const tshirts = ids['Order team T-shirts'];
   await tagScreen('later');
-  await settle();
-  // T-shirts (102, To do) carries "Later": the circle shows on every board.
-  expect(find('check-card-102')).toBeDefined();
-  await press('check-card-102');
-  await settle();
-  // Done column: the card moves there (Deck marks it done; the demo server only reports the column
-  // as one through the spy, so its answer keeps the flag clear). Otherwise only the done flag.
-  expect(controller.card(102)).toMatchObject(doneColumn ? { stackId: 23 } : { stackId: 21, done: expect.any(String) });
-  expect(find('check-card-102')).toBeDefined();
-  await press('check-card-102');
-  await settle();
+  // The T-shirts card (To do) carries "Later": the circle shows on every board.
+  expect(find('check-card-' + tshirts)).toBeDefined();
+  await press('check-card-' + tshirts);
+  // Done column: the card moves there. Otherwise only the done flag.
+  expect(session.card(tshirts)).toMatchObject(doneColumn
+    ? { columnId: ids.Done } : { columnId: ids['To do'], done: expect.any(String) });
+  expect(find('check-card-' + tshirts)).toBeDefined();
+  await press('check-card-' + tshirts);
   // Unchecking: back to the column before the done column, or the flag cleared in place.
-  expect(controller.card(102)).toMatchObject({ stackId: doneColumn ? 22 : 21, done: null });
+  expect(session.card(tshirts)).toMatchObject({ columnId: doneColumn ? ids['In progress'] : ids['To do'], done: null });
 });
 
 test('the tag view checks a card by its done column, on a board other than the first (R11)', async () => {
-  const deck = createDemoDeckStore();
-  const { server } = deck;
-  // A second board whose last column is a real done column (the server marks moved cards done).
-  const board = server.addBoard({ title: 'Second', color: 'E9322D', labels: [{ title: 'Later', color: 'F1DB50' }] });
-  const label = server.board(board)!.labels[0].id;
-  const backlog = server.addStack(board, { title: 'Backlog', order: 0 });
-  const shipped = server.addStack(board, { title: 'Shipped', order: 1, isDoneColumn: true });
-  // Flag and column disagree on both cards.
-  const early = server.addCard(backlog, { title: 'flagged early', order: 0, done: '2026-12-01T08:00:00.000Z', labelIds: [label] });
-  const parked = server.addCard(shipped, { title: 'parked', order: 0, labelIds: [label] });
-  const { tagScreen, controllerFor } = await setup(false, undefined, false, deck);
-  await tagScreen('later');
-  const controller = controllerFor({ id: board } as DeckBoard);
-  const settle = () => act(async () => {
-    await controllerFor({ id: 1 } as DeckBoard).flush();
-    await controller.flush();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+  // A second board whose last column is a done column; its label differs from the first's only in case.
+  const { tagScreen } = await setup(false, { boards: [...launchBoard(), {
+    title: 'Second', labels: [{ title: 'LATER', color: '#F1DB50' }],
+    columns: [
+      { title: 'Backlog', cards: [{ title: 'flagged early', done: '2026-12-01T08:00:00.000Z' }] },
+      { title: 'Shipped work', cards: [{ title: 'parked' }] },
+    ],
+  }] });
+  workspace.store.transact((tx) => {
+    tx.put('columns', ids['Shipped work'], { ...tx.get('columns', ids['Shipped work'])!.data, isDoneColumn: true });
   });
-  await settle();
-  const checked = (id: number) =>
+  // Flag and column disagree on both cards.
+  label({ 'Order team T-shirts': ['Later'], 'flagged early': ['LATER'], parked: ['LATER'] });
+  const session = workspace.boardSession(ids.Second);
+  const [early, parked] = [ids['flagged early'], ids.parked];
+  await tagScreen('later');
+  const checked = (id: string) =>
     find('check-card-' + id).queryAll((i) => i.type === 'Image')[0].props.systemName === 'largecircle.fill.circle';
   // Both boards list their "Later" cards; the first board has no done column.
   expect(view.container.queryAll((i) => i.props.children === 'Second')).toHaveLength(1);
-  expect(checked(102)).toBe(false);
+  expect(checked(ids['Order team T-shirts'])).toBe(false);
   // In the done column without the flag: checked. Done outside it: empty.
   expect(checked(parked)).toBe(true);
   expect(checked(early)).toBe(false);
-  // Unchecking moves the card out of the done column (Deck clears the flag).
+  // Unchecking moves the card out of the done column (the flag cleared).
   await press('check-card-' + parked);
-  await settle();
-  expect(controller.card(parked)).toMatchObject({ stackId: backlog, done: null });
+  expect(session.card(parked)).toMatchObject({ columnId: ids.Backlog, done: null });
   expect(checked(parked)).toBe(false);
   // Checking moves the done card into the done column.
   await press('check-card-' + early);
-  await settle();
-  expect(controller.card(early)).toMatchObject({ stackId: shipped, done: expect.any(String) });
+  expect(session.card(early)).toMatchObject({ columnId: ids['Shipped work'], done: expect.any(String) });
   expect(checked(early)).toBe(true);
 });
 
 test('the tag view lists cards carrying a label of that name and opens them in the card sheet', async () => {
-  const { tagScreen, open, controllerFor } = await setup();
+  const { tagScreen, open } = await setup(false, { boards: launchBoard() });
+  label({ 'Order team T-shirts': ['Later'], 'Plan the Q1 roadmap': ['Later'] });
   await tagScreen('later');
-  await act(async () => {
-    await controllerFor({ id: 1 } as DeckBoard).flush();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
   const cards = view.container.queryAll((i) => typeof i.props.testID === 'string' && i.props.testID.startsWith('tag-card-'));
-  // "Later" is on the T-shirts (102) and roadmap (104) cards of the demo board.
-  expect(cards.map((i) => i.props.testID)).toEqual(['tag-card-102', 'tag-card-104']);
+  expect(cards.map((i) => i.props.testID)).toEqual(
+    ['tag-card-' + ids['Order team T-shirts'], 'tag-card-' + ids['Plan the Q1 roadmap']]);
   expect(view.container.queryAll((i) => i.props.children === 'Launch Plan')).toHaveLength(1);
-  await press('tag-card-104');
-  expect(open).toHaveBeenCalledWith(1, 104);
+  await press('tag-card-' + ids['Plan the Q1 roadmap']);
+  expect(open).toHaveBeenCalledWith(ids['Launch Plan'], ids['Plan the Q1 roadmap']);
   // A tag no card carries lists none.
   await tagScreen('nothing-here');
   expect(view.container.queryAll((i) => typeof i.props.testID === 'string' && i.props.testID.startsWith('tag-card-')))
     .toHaveLength(0);
 });
-

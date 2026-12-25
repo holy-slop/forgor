@@ -2,7 +2,7 @@ import { Alert, Button, Text } from '@expo/ui/swift-ui';
 import { accessibilityLabel } from '@expo/ui/swift-ui/modifiers';
 import { useCallback, useState } from 'react';
 
-import type { DeckBoardController } from '../../data/deck';
+import type { BoardSession } from '../../data/store/boardSession';
 
 export type Removal = 'Archive' | 'Delete';
 
@@ -11,11 +11,11 @@ export type Removal = 'Archive' | 'Delete';
  * actions, and the card sheet's Archive Card and Delete Card rows. `onRemoved` runs right after a
  * confirmed removal (the sheet closes then, without applying its draft).
  */
-export function useCardRemoval(controller: DeckBoardController, onRemoved?: (id: number, action: Removal) => void) {
-  const [confirm, setConfirm] = useState<{ action: Removal; id: number; title: string }>();
-  const ask = useCallback((id: number, action: Removal) => {
-    setConfirm({ action, id, title: controller.card(id)?.title ?? '' });
-  }, [controller]);
+export function useCardRemoval(session: BoardSession, onRemoved?: (id: string, action: Removal) => void) {
+  const [confirm, setConfirm] = useState<{ action: Removal; id: string; title: string }>();
+  const ask = useCallback((id: string, action: Removal) => {
+    setConfirm({ action, id, title: session.card(id)?.title ?? '' });
+  }, [session]);
   const verb = confirm?.action ?? 'Remove';
   const alert = (
     <Alert title={verb + ' card?'} isPresented={!!confirm}
@@ -29,8 +29,8 @@ export function useCardRemoval(controller: DeckBoardController, onRemoved?: (id:
           modifiers={[accessibilityLabel(verb + ' card')]}
           onPress={() => {
             if (!confirm) return;
-            if (confirm.action === 'Archive') controller.archiveCard(confirm.id);
-            else controller.deleteCard(confirm.id);
+            if (confirm.action === 'Archive') session.archiveCard(confirm.id);
+            else session.deleteCard(confirm.id);
             setConfirm(undefined);
             onRemoved?.(confirm.id, confirm.action);
           }} />

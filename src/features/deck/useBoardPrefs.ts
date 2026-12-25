@@ -1,25 +1,23 @@
 import { useEffect, useState } from 'react';
 
-import type { DeckBoardController, DeckStack } from '../../data/deck';
-import { errorCategory } from '../../data/errorText';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
+import type { BoardSession, ColumnView } from '../../data/store/boardSession';
 import { boardSelection, loadSelection, rememberSelection } from './board';
 
 /**
  * The board's view (List or Columns) and selected column: loaded from the device when the screen
- * opens, and remembered again whenever they change once the board has loaded. `prefs` stays
- * undefined until the load finished.
+ * opens, and remembered again (the column by its id) whenever they change. `prefs` stays undefined
+ * until the load finished.
  */
-export function useBoardPrefs(controller: DeckBoardController, meta: LocalMeta, stacks: DeckStack[],
-  loadedOnce: boolean, notify: (message: string) => void) {
+export function useBoardPrefs(session: BoardSession, meta: LocalMeta, columns: readonly ColumnView[],
+  notify: (message: string) => void) {
   const [prefs, setPrefs] = useState<BoardPrefs>();
   const view = prefs?.view ?? 'list';
-  // TODO(Task 12): string column ids once BoardPrefs.currentColumnId lands
-  const selected = boardSelection(typeof prefs?.currentStackId === 'number' ? prefs.currentStackId : undefined, stacks.map(s => s.id), id => controller.resolveId(id));
+  const selected = boardSelection(prefs?.currentStackId, columns.map(c => c.id));
 
   useEffect(() => {
     let live = true;
-    loadSelection(meta, controller).then(value => {
+    loadSelection(meta, session).then(value => {
       if (live) setPrefs(value ?? { view: 'list' });
     }).catch(() => {
       if (live) {
@@ -28,15 +26,12 @@ export function useBoardPrefs(controller: DeckBoardController, meta: LocalMeta, 
       }
     });
     return () => { live = false; };
-  }, [controller, meta, notify]);
+  }, [session, meta, notify]);
 
   useEffect(() => {
-    if (!prefs || !loadedOnce) return;
-    rememberSelection(meta, controller, view, selected).catch((err: unknown) => {
-      // A new column's id waits for the network: offline is silent.
-      if (errorCategory(err) !== 'offline') notify('Could not remember the board view.');
-    });
-  }, [controller, loadedOnce, meta, prefs, selected, view, notify]);
+    if (!prefs) return;
+    rememberSelection(meta, session, view, selected).catch(() => notify('Could not remember the board view.'));
+  }, [session, meta, prefs, selected, view, notify]);
 
   return { prefs, setPrefs, view, selected };
 }

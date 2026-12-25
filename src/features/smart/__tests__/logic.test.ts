@@ -1,6 +1,5 @@
 import { sectionsFor, pinRows } from '../sections';
-import { allList, evaluateSmartList, fixedOffsetTimeZone, todayList, type Task } from '../../../model';
-import type { DeckBoard, DeckCard, DeckStack } from '../../../data/deck';
+import { allList, evaluateSmartList, fixedOffsetTimeZone, todayList, type Card, type Task } from '../../../model';
 import { cardsWithLabel, dayLabel, defaultList, filterFrom, todayLabels } from '../logic';
 
 const ctx = { now: new Date('2026-12-30T10:00Z'), timeZone: fixedOffsetTimeZone(0) };
@@ -179,21 +178,18 @@ test('All keeps the last lingering child under its completed parent until both d
 });
 
 test('cardsWithLabel matches label titles case-insensitively and skips archived cards', () => {
-  const label = (id: number, title: string) => ({ id, title, color: '317CCC' });
-  const card = (id: number, labels: ReturnType<typeof label>[], archived = false) =>
-    ({ id, title: 'Card ' + id, labels, archived }) as DeckCard;
-  const board = (id: number, titles: string[]) =>
-    ({ id, title: 'Board ' + id, labels: titles.map((t, i) => label(id * 10 + i, t)) }) as DeckBoard;
-  const stack = (id: number, cards: DeckCard[]) => ({ id, title: 'S', order: id, cards }) as DeckStack;
+  const label = (id: string, title: string) => ({ id, boardId: id[0], title, color: '#317CCC' });
+  const card = (id: string, labelIds: string[], archived = false) =>
+    ({ id, title: 'Card ' + id, labelIds, archived }) as Card;
+  const column = (id: string, cards: Card[]) => ({ id, boardId: id[0], title: 'S', order: 0, cards });
   const boards = [
-    { board: board(1, ['Home']), stacks: [
-      stack(11, [card(1, [label(10, 'Home')]), card(2, [label(10, 'Home')], true), card(3, [])]),
-      stack(12, [card(4, [label(10, 'Home'), label(11, 'Work')])]),
+    { labels: [label('1a', 'Home'), label('1b', 'Work')], columns: [
+      column('1x', [card('c1', ['1a']), card('c2', ['1a'], true), card('c3', [])]),
+      column('1y', [card('c4', ['1a', '1b'])]),
     ] },
-    { board: board(2, ['HOME', 'homework']), stacks: [stack(21, [card(5, [label(20, 'HOME')]), card(6, [label(21, 'homework')])])] },
+    { labels: [label('2a', 'HOME'), label('2b', 'homework')], columns: [column('2x', [card('c5', ['2a']), card('c6', ['2b'])])] },
   ];
-  const found = cardsWithLabel(boards, 'home');
-  expect(found.map((c) => [c.boardId, c.id])).toEqual([[1, 1], [1, 4], [2, 5]]);
-  expect(cardsWithLabel(boards, ' Work ')).toEqual([{ ...boards[0].stacks[1].cards[0], boardId: 1 }]);
+  expect(cardsWithLabel(boards, 'home').map((c) => c.id)).toEqual(['c1', 'c4', 'c5']);
+  expect(cardsWithLabel(boards, ' Work ')).toEqual([boards[0].columns[1].cards[0]]);
   expect(cardsWithLabel(boards, 'garden')).toEqual([]);
 });

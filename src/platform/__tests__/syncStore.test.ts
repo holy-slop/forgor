@@ -147,7 +147,7 @@ describe('SqliteSyncStore', () => {
     expect(openDatabaseAsync).not.toHaveBeenCalled();
     await Promise.all([a.get('x'), b.get('x')]);
     expect(openDatabaseAsync).toHaveBeenCalledTimes(1);
-    expect(openDatabaseAsync).toHaveBeenCalledWith('forgor-sync.db');
+    expect(openDatabaseAsync).toHaveBeenCalledWith('forgor.db');
     expect(db.sql[0]).toBe('CREATE TABLE IF NOT EXISTS records (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)');
   });
 });

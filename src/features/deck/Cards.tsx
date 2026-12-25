@@ -5,27 +5,29 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { memo, useMemo, type ReactNode } from 'react';
 
-import type { DeckBoardController, DeckCard, DeckLabel, DeckStack } from '../../data/deck';
-import { HeldMark } from '../../ui/components/HeldMark';
+import type { BoardSession, ColumnView } from '../../data/store/boardSession';
+import type { Card, Label } from '../../model';
 import { TagPill } from '../../ui/components/TagPill';
 import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
-import { dropIndex, rowLeading, type LeadingAction } from './board';
+import { cardLabels, dropIndex, rowLeading, type LeadingAction } from './board';
 import { rowKey, type CardEntry } from './CardEntry';
-import { CardLines } from './CardLines';
+import { CardLines, useCommentCount } from './CardLines';
 import { LeadingControl, type BoardColumn } from './RowLeading';
 import { shortPreview } from './preview';
 import type { Removal } from './useCardRemoval';
 
 export interface Actions {
-  controller: DeckBoardController;
+  session: BoardSession;
+  /** The board's labels (a card names its own by id). */
+  labels: readonly Label[];
   /** Opens the card details sheet (the row's (i)). */
-  open: (id: number) => void;
-  move: (id: number) => void;
+  open: (id: string) => void;
+  move: (id: string) => void;
   /** A tap on the card's title: edit it in place, like a task row's title. */
-  edit: (card: DeckCard) => void;
+  edit: (card: Card) => void;
   /** Archive or Delete (a List-view swipe), after an alert. */
-  remove: (id: number, action: Removal) => void;
+  remove: (id: string, action: Removal) => void;
   refresh: () => Promise<void>;
   accent: string;
   /**
@@ -36,18 +38,16 @@ export interface Actions {
   /** The board's columns in order, without their cards (unchanged while only cards change). */
   layout: readonly BoardColumn[];
   /** The row's leading control was tapped (`rowLeading`). */
-  lead: (id: number, action: LeadingAction) => void;
-  /** Cards waiting on an unresolved conflict (the board snapshot's `held`): they show a warning mark. */
-  held?: readonly number[];
+  lead: (id: string, action: LeadingAction) => void;
 }
 
-/** A label as a pill in its server colour (the same pill as a task's tag). */
-export function Badge({ label }: { label: DeckLabel }) {
+/** A label as a pill in its own colour (the same pill as a task's tag). */
+export function Badge({ label }: { label: Label }) {
   return <TagPill tag={label.title} color={label.color} />;
 }
 
 interface RowProps {
-  card: DeckCard;
+  card: Card;
   actions: Actions;
   columns: boolean;
 }
@@ -62,12 +62,14 @@ interface RowProps {
  *   sheet holds them: its Column row, completion circle, Archive and Delete.
  */
 const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
-  const { controller, accent, doneColumn, layout } = actions;
-  const { id, title, labels, commentsCount } = card;
+  const { session, accent, doneColumn, layout } = actions;
+  const { id, title } = card;
   const done = !!card.done;
+  const commentsCount = useCommentCount(session, id);
+  const labels = useMemo(() => cardLabels(card, actions.labels), [card, actions.labels]);
   const description = useMemo(() => shortPreview(card.description), [card.description]);
-  const dueText = card.duedate ? formatDue(card.duedate) : undefined;
-  const leading = rowLeading(layout, card.stackId, done, columns ? 'columns' : 'list');
+  const dueText = card.due ? formatDue(card.due) : undefined;
+  const leading = rowLeading(layout, card.columnId, done, columns ? 'columns' : 'list');
   const spoken = [title, ...labels.map(l => l.title), dueText && 'Due ' + dueText,
     commentsCount > 0 && commentsCount + (commentsCount === 1 ? ' comment' : ' comments'), description].filter(Boolean).join(', ');
   const row = (
@@ -80,15 +82,14 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
           <Text modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), foregroundStyle(done ? SECONDARY : 'primary')]}>
             {title || ' '}
           </Text>
-          <CardLines card={card} />
+          <CardLines card={card} labels={actions.labels} session={session} />
         </VStack>
       </Button>
-      {actions.held?.includes(id) ? <HeldMark kind="card" id={id} /> : null}
     </HStack>
   );
   if (columns) return row;
   // List view's swipe actions.
-  const toggle = () => controller.setDone(id, !done);
+  const toggle = () => session.setDone(id, !done);
   const mark = done ? 'Mark Not Done' : 'Mark Done';
   const move = <Button label="Move to…" testID={`move-${id}`} systemImage="arrow.right.square"
     modifiers={[accessibilityLabel(`Move ${title}`), tint(accent)]} onPress={() => actions.move(id)} />;
@@ -110,8 +111,8 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
   );
 });
 
-interface StackProps {
-  stack: DeckStack;
+interface ColumnProps {
+  column: ColumnView;
   actions: Actions;
   /** The board's card entry: its editors are rows of this column's list. */
   entry: CardEntry;
@@ -129,11 +130,11 @@ interface StackProps {
  * refresh inserted cards) would remount and the keyboard would dip. Columns are short (as Home's
  * lists, which do the same).
  */
-export const Cards = memo(function Cards({ stack, actions, entry, filtering = false, columns = false }:
-  StackProps & { columns?: boolean }) {
-  const rows = entry.rows(stack);
+export const Cards = memo(function Cards({ column, actions, entry, filtering = false, columns = false }:
+  ColumnProps & { columns?: boolean }) {
+  const rows = entry.rows(column);
   // No reordering while editing: the indices would count editor rows.
-  const reorder = !filtering && !entry.active && rows === stack.cards;
+  const reorder = !filtering && !entry.active && rows === column.cards;
   return (
     <>
       {rows.length ? null : (
@@ -142,10 +143,10 @@ export const Cards = memo(function Cards({ stack, actions, entry, filtering = fa
       <List.ForEach data={rows} keyExtractor={rowKey} recycling={false}
         onMove={reorder ? ([from], gap) => {
           const to = dropIndex(from, gap);
-          if (to !== undefined) actions.controller.moveCard(stack.cards[from].id, stack.id, to);
+          if (to !== undefined) actions.session.moveCard(column.cards[from].id, column.id, to);
         } : undefined}>
         {({ item }) => 'id' in item ? <CardRow card={item} columns={columns} actions={actions} />
-          : entry.editor(item, stack, columns ? 'columns' : 'list')}
+          : entry.editor(item, column, columns ? 'columns' : 'list')}
       </List.ForEach>
     </>
   );
@@ -155,11 +156,11 @@ export const Cards = memo(function Cards({ stack, actions, entry, filtering = fa
  * One Columns-view page: the column's cards as a list, ending with room for the + bubble. The
  * animated row count includes new-card rows, so a removed one leaves promptly (as on a task list).
  */
-export const Column = memo(function Column({ inset, ...props }: StackProps & { inset: ReactNode }) {
+export const Column = memo(function Column({ inset, ...props }: ColumnProps & { inset: ReactNode }) {
   return (
     <List modifiers={[
       listStyle('plain'), scrollDismissesKeyboard('interactively'), refreshable(props.actions.refresh),
-      animation(Animation.easeOut({ duration: 0.2 }), props.stack.cards.length + props.entry.draftRows(props.stack.id)),
+      animation(Animation.easeOut({ duration: 0.2 }), props.column.cards.length + props.entry.draftRows(props.column.id)),
     ]}>
       <Cards {...props} columns />
       {inset}

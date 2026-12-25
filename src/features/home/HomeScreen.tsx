@@ -12,16 +12,17 @@ import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetai
 import { useMemo, useState } from 'react';
 import { useWindowDimensions } from 'react-native';
 
-import type { DeckBoard, DeckBoardController } from '../../data/deck';
-import type { DemoFaults } from '../../data/demo';
+import type { BoardSession } from '../../data/store/boardSession';
+import { selectBoards } from '../../data/store/selectors';
 import { BoardSettings } from '../deck/BoardSettings';
+import { useBoardLabels } from '../deck/useBoardLabels';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { EmptyState, ErrorBanner } from '../../ui/components/States';
 import { useEditingActivity } from '../../ui/editingActivity';
+import { useQuery } from '../../ui/useQuery';
 import { rowChrome } from '../../ui/theme';
 import { Heading, Row, Tiles } from './HomeRows';
 import { ConfirmDelete, HomeEditor } from './Editor';
-import { DemoMenu } from './DemoMenu';
 import { tagConfirmText, tagScope } from './tagEdit';
 import { TagSettings } from './TagSettings';
 import { myTags } from './home';
@@ -29,35 +30,32 @@ import { useHome, type Editor, type HomeServices } from './useHome';
 
 export type { HomeServices } from './useHome';
 
+/**
+ * Home: the smart tiles, My Lists (with groups and custom smart lists), My Decks and My Tags, and
+ * search. Lists and reminders come from `services.account`; boards and their labels from the store
+ * (`useQuery`), so Home needs a `WorkspaceContext` provider.
+ */
 export function HomeScreen({
-  services, boards, boardController, onTagEdited, navigate, active, signOutLabel, onSignOut, conflicts, demo,
+  services, navigate, active, conflicts,
 }: {
   services: HomeServices;
-  /** The board list's boards (`services.boards`), created here ones included. */
-  boards: DeckBoard[];
-  /** The account's board controllers: Board Settings from the gear, and tag edits everywhere. */
-  boardController: (board: DeckBoard) => DeckBoardController;
-  /** A tag was renamed or deleted everywhere: open boards load their labels and cards again. */
-  onTagEdited?: () => void;
   navigate: (value: string) => void;
   active: boolean;
-  signOutLabel: string;
-  onSignOut: () => void;
   /** The account's unresolved conflicts: while any exist the ••• menu opens the conflict editor. */
   conflicts?: { count: number; open(): void };
-  /** Demo mode's network switch and fault hooks: the ••• menu gets a Demo submenu. */
-  demo?: DemoFaults;
 }) {
   const {
     home, rows, lists, tasks, tagging, refresh, reload, save, remove, move, editTag: queueTagEdit,
-  } = useHome(services, active, boardController);
+  } = useHome(services, active);
+  const boards = useQuery(selectBoards);
+  const labels = useBoardLabels();
   const [editing, setEditing] = useState(false);
   // RN iOS font scales jump from 1.353 (XXXL) to 1.786 (Accessibility Medium).
   const { fontScale } = useWindowDimensions();
   const rowLayout = { editing, accessibilitySize: fontScale >= 1.786 };
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [editor, setEditor] = useState<Editor>();
-  const [boardSettings, setBoardSettings] = useState<DeckBoardController>();
+  const [boardSettings, setBoardSettings] = useState<BoardSession>();
   const [deletion, setDeletion] = useState<Editor>();
   // Why the open settings sheet could not save or delete.
   const [sheetError, setSheetError] = useState('');
@@ -80,8 +78,7 @@ export function HomeScreen({
   async function editTag(from: string, to: string | null) {
     setTagSettings(undefined);
     setTagEdit(undefined);
-    const failure = await queueTagEdit(from, to, boards);
-    onTagEdited?.();
+    const failure = await queueTagEdit(from, to);
     setTagEdit(failure ? { from, to, message: failure } : undefined);
   }
   const pull = async () => {
@@ -106,7 +103,7 @@ export function HomeScreen({
     if (failure) setSheetError(failure);
     else setEditor(undefined);
   }
-  const tags = useMemo(() => myTags(home.tags, boards), [home.tags, boards]);
+  const tags = useMemo(() => myTags(home.tags, labels), [home.tags, labels]);
   const visible = rows.filter(r => editing || r.kind === 'group' || !r.parent || !collapsed.includes(r.parent));
 
   return (
@@ -133,8 +130,6 @@ export function HomeScreen({
               ) : null}
               <Button label="Edit" testID="home-edit-start" onPress={() => setEditing(true)}
                 modifiers={[accessibilityLabel('Edit lists and boards')]} />
-              {demo ? <Divider /> : null}
-              {demo ? <DemoMenu faults={demo} /> : null}
             </Menu>
           )}
         </ToolbarItem>
@@ -165,7 +160,11 @@ export function HomeScreen({
                     <EmptyState title="No lists" symbol="list.bullet" message="Use the ••• menu to create your first list." />
                   ) : null}
                   <List.ForEach data={visible} keyExtractor={row => row.key} recycling={false}
-                    onMove={editing ? move : undefined}>
+                    onMove={editing ? (from, to) => {
+                      // A read-only list's order is not ours to change: say so instead of snapping back silently.
+                      const refused = move(from, to);
+                      if (refused) setNotice(refused);
+                    } : undefined}>
                     {({ item: row, index: i }) => {
                       const group = row.kind === 'group' ? row.group : undefined;
                       const list = row.kind === 'list' ? row.list : undefined;
@@ -210,7 +209,7 @@ export function HomeScreen({
                       edit={editing}
                       action={() => {
                         if (!editing) navigate('deck:' + b.id);
-                        else setBoardSettings(boardController(b));
+                        else setBoardSettings(services.boards.session(b.id));
                       }} />
                   ))}
                 </Section>
@@ -226,20 +225,17 @@ export function HomeScreen({
                     ))}
                   </Section>
                 ) : null}
-                <Section>
-                  <Button label={signOutLabel} role="destructive" onPress={onSignOut} testID="sign-out"
-                    modifiers={[...rowChrome(10), accessibilityLabel(signOutLabel)]} />
-                </Section>
                 </>}
               </List>
             </ConfirmDelete>
           }>
           {creating ? <SmartEditor services={services} close={() => setCreating(false)}
             saved={() => { setCreating(false); void reload().catch(() => {}); }} /> : boardSettings ? (
-            <BoardSettings controller={boardSettings} onClose={() => setBoardSettings(undefined)} />
+            <BoardSettings session={boardSettings} onClose={() => setBoardSettings(undefined)}
+              deleteBoard={() => void services.boards.delete(boardSettings.boardId)} />
           ) : tagSettings ? (
             <TagSettings key={tagSettings.tag} tag={tagSettings.tag} color={tagSettings.color} disabled={tagging}
-              scope={tagScope(tagSettings.tag, account, boards)}
+              scope={tagScope(tagSettings.tag, account, boards, labels)}
               others={tags.map(t => t.tag).filter(t => t !== tagSettings.tag)}
               onRename={to => void editTag(tagSettings.tag, to)} onDelete={() => void editTag(tagSettings.tag, null)}
               onClose={() => setTagSettings(undefined)} />
@@ -253,7 +249,7 @@ export function HomeScreen({
         {tagEdit && tagRetry ? (
           // The same question as Tag Settings asks, counted again from the current lists and boards.
           <Alert isPresented onIsPresentedChange={shown => { if (!shown) setTagRetry(false); }}
-            title={tagConfirmText(tagEdit.to === null ? 'delete' : 'rename', tagEdit.from, tagScope(tagEdit.from, account, boards),
+            title={tagConfirmText(tagEdit.to === null ? 'delete' : 'rename', tagEdit.from, tagScope(tagEdit.from, account, boards, labels),
               tagEdit.to ?? undefined)}>
             <Alert.Trigger><Text>{''}</Text></Alert.Trigger>
             <Alert.Actions>

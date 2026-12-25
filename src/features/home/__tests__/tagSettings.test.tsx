@@ -1,5 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
+import { makeWorkspace } from '../../../data/store/__tests__/fixtures';
+import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
 import { HomeScreen } from '../HomeScreen';
 
 /** Spec 7: Home's tag gear opens Tag Settings; rename and delete ask first, then apply everywhere. */
@@ -40,27 +42,25 @@ jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));
 jest.mock('../../smart/SmartEditor', () => ({}));
 jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sheet' }));
 
-// Board can be managed; Shared (without MANAGE) is skipped, like the read-only list R.
-const boards = [
-  { id: 1, title: 'Board', color: '0082C9', canManage: true, labels: [{ id: 5, title: 'work', color: 'FF0000' }] },
-  { id: 2, title: 'Shared', color: '0082C9', canManage: false, labels: [{ id: 6, title: 'Work', color: 'FF0000' }] },
-] as any;
-
-// The account's board controllers: the tag's label ops go into their queues.
-const boardController = jest.fn();
-
 async function open() {
+  // Board can be managed; Shared (without MANAGE) is skipped, like the read-only list R.
+  const { workspace, ids } = await makeWorkspace({ boards: [
+    { title: 'Board', labels: [{ title: 'work', color: '#FF0000' }] },
+    { title: 'Shared', labels: [{ title: 'Work', color: '#FF0000' }] },
+  ] });
+  workspace.store.transact((tx) => {
+    tx.put('boards', ids.Shared, { ...tx.get('boards', ids.Shared)!.data, canManage: false });
+  });
   const root = createRoot();
-  const onTagEdited = jest.fn();
-  await act(async () => root.render(<HomeScreen services={{} as any} boards={boards}
-    boardController={boardController} onTagEdited={onTagEdited} navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} />));
+  await act(async () => root.render(withWorkspace(workspace,
+    <HomeScreen services={{} as any} navigate={jest.fn()} active />)));
   const all = (id: string) => root.container.queryAll(i => i.props.testID === id);
   const get = (id: string) => all(id)[0].props;
   const alert = () => root.container.queryAll(i => i.type === ('AlertHost' as any) && i.props.title !== 'Delete List?')[0].props;
   await act(async () => get('home-edit-start').onPress());
   // My Tags: Job, work (sorted); the gear of work opens its settings.
   await act(async () => get('settings-tag-1').onPress());
-  return { root, all, get, alert, onTagEdited };
+  return { root, all, get, alert };
 }
 
 beforeEach(() => {
@@ -87,8 +87,8 @@ async function failedDelete() {
   return { ...opened, pull, retryAlert };
 }
 
-test('rename: Done with a new name asks, then renames everywhere and reloads open boards', async () => {
-  const { root, get, alert, onTagEdited } = await open();
+test('rename: Done with a new name asks, then renames everywhere', async () => {
+  const { root, get, alert } = await open();
   expect(get('tag-name').text).toBe('work'); // the board's spelling (myTags)
   expect(alert().isPresented).toBe(false);
   // Done with the name unchanged just closes.
@@ -102,8 +102,7 @@ test('rename: Done with a new name asks, then renames everywhere and reloads ope
   });
   expect(mockEdit).not.toHaveBeenCalled();
   await act(async () => get('tag-confirm').onPress());
-  expect(mockEdit).toHaveBeenCalledWith('work', 'Office', boards);
-  expect(onTagEdited).toHaveBeenCalled();
+  expect(mockEdit).toHaveBeenCalledWith('work', 'Office');
   // The queued edit reloads Home after its writes; joining another refresh could read stale labels.
   expect(mockRefresh).not.toHaveBeenCalled();
   expect(root.container.queryAll(i => i.props.testID === 'tag-edit-failure')).toHaveLength(0);
@@ -130,7 +129,7 @@ test('rename cleans the new name like the tag field and the confirmation names i
     isPresented: true, title: 'Rename ‘work’ to ‘Day-Job’ on 2 reminders and 1 boards? 2 read-only lists or boards are skipped.',
   });
   await act(async () => get('tag-confirm').onPress());
-  expect(mockEdit).toHaveBeenCalledWith('work', 'Day-Job', boards);
+  expect(mockEdit).toHaveBeenCalledWith('work', 'Day-Job');
   await act(async () => root.unmount());
 });
 
@@ -163,7 +162,7 @@ test('a case-only rename still renames', async () => {
   expect(alert().title).toBe('Rename ‘work’ to ‘Work’ on 2 reminders and 1 boards? 2 read-only lists or boards are skipped.');
   expect(root.container.queryAll(i => typeof i.props.children === 'string' && i.props.children.includes('merged'))).toHaveLength(0);
   await act(async () => get('tag-confirm').onPress());
-  expect(mockEdit).toHaveBeenCalledWith('work', 'Work', boards);
+  expect(mockEdit).toHaveBeenCalledWith('work', 'Work');
   await act(async () => root.unmount());
 });
 
@@ -173,7 +172,7 @@ test('a comma is dropped as in the tag field: one tag, not two', async () => {
   await act(async () => get('tag-rename').onPress());
   expect(alert().title).toBe('Rename ‘work’ to ‘a-b’ on 2 reminders and 1 boards? 2 read-only lists or boards are skipped.');
   await act(async () => get('tag-confirm').onPress());
-  expect(mockEdit).toHaveBeenCalledWith('work', 'a-b', boards);
+  expect(mockEdit).toHaveBeenCalledWith('work', 'a-b');
   await act(async () => root.unmount());
 });
 
@@ -186,7 +185,7 @@ test('delete asks, deletes everywhere, and a partial failure shows the banner', 
   mockEdit.mockResolvedValueOnce('2 lists or boards couldn’t be updated. Pull to refresh to retry.');
   await act(async () => get('tag-delete').onPress());
   await act(async () => get('tag-confirm').onPress());
-  expect(mockEdit).toHaveBeenCalledWith('work', null, boards);
+  expect(mockEdit).toHaveBeenCalledWith('work', null);
   expect(get('tag-edit-failure').message).toBe('2 lists or boards couldn’t be updated. Pull to refresh to retry.');
   await act(async () => root.unmount());
 });
@@ -204,7 +203,7 @@ test('R15: pull while the tag banner shows asks again with fresh counts, and con
   });
   await act(async () => get('tag-retry-confirm').onPress());
   expect(mockEdit).toHaveBeenCalledTimes(2);
-  expect(mockEdit).toHaveBeenLastCalledWith('work', null, boards);
+  expect(mockEdit).toHaveBeenLastCalledWith('work', null);
   expect(retryAlert()).toBeUndefined();
   expect(all('tag-edit-failure')).toHaveLength(0);
   expect(mockRefresh).not.toHaveBeenCalled();
@@ -235,7 +234,7 @@ test('R15: a failed rename asks again with the rename copy', async () => {
   expect(root.container.queryAll(i => i.type === ('AlertHost' as any)
     && i.props.title === 'Rename ‘work’ to ‘Office’ on 2 reminders and 1 boards? 2 read-only lists or boards are skipped.')).toHaveLength(1);
   await act(async () => get('tag-retry-confirm').onPress());
-  expect(mockEdit).toHaveBeenLastCalledWith('work', 'Office', boards);
+  expect(mockEdit).toHaveBeenLastCalledWith('work', 'Office');
   await act(async () => root.unmount());
 });
 

@@ -6,24 +6,23 @@ import { rowChrome } from '../../ui/theme';
 import type { Actions } from './Cards';
 
 /** A card's Move to… sheet. Board, column and tag commands live in Board Settings. */
-export type Panel = { kind: 'Move to'; card: number };
+export type Panel = { kind: 'Move to'; card: string };
 
 interface Props {
   alert?: React.ReactNode;
   panel: Panel | null;
   show: (panel: Panel | null) => void;
   actions: Actions;
-  select: (id: number) => void;
+  select: (id: string) => void;
 }
 
 export function BoardSheet({ alert, panel, show, actions, select }: Props) {
-  const { controller, accent } = actions;
+  const { session, accent, layout } = actions;
   // The conflict editor doesn't open over an open sheet.
   useEditingActivity(!!panel);
-  const { stacks } = controller.getSnapshot();
   const close = () => show(null);
-  const card = panel ? controller.card(panel.card) : undefined;
-  const targets = stacks.filter(s => s.id !== card?.stackId);
+  const card = panel ? session.card(panel.card) : undefined;
+  const targets = layout.filter(c => c.id !== card?.columnId);
   return (
     <BottomSheet isPresented={!!panel} onIsPresentedChange={shown => { if (!shown) close(); }}>
       <VStack spacing={20} modifiers={[padding({ all: 20 }), tint(accent)]}>
@@ -39,7 +38,7 @@ export function BoardSheet({ alert, panel, show, actions, select }: Props) {
               <Button key={s.id} label={s.title} testID={`move-to-${s.id}`}
                 modifiers={[...rowChrome(10), accessibilityLabel('Move to ' + s.title)]}
                 onPress={() => {
-                  controller.moveCardToStackEnd(panel.card, s.id);
+                  session.moveCardToColumnEnd(panel.card, s.id);
                   select(s.id);
                   close();
                 }} />

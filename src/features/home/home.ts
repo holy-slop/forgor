@@ -1,6 +1,5 @@
 import { type TaskListInfo } from '../../data/caldav';
 import type { ListGroup, SmartListDefinition } from '../../data/local';
-import type { DeckBoard } from '../../data/deck';
 import {
   evaluateSmartList, foldText, homeCounts, tagIndex, tagKey, type DeckDue, type ListTask, type TagCount,
 } from '../../model';
@@ -104,9 +103,8 @@ export function placeGroups(rows: Row[], groups: Group[], deleted?: string): Gro
   return groups.map((group, i) => ({ ...group, position: (anchors.get(group.id) ?? lists.length) + i }));
 }
 
-/** Task tags and Deck label titles in one list: one entry per trimmed lower-case key, deck spelling first. */
-export function myTags(tags: readonly TagCount[], boards: readonly DeckBoard[]) {
-  const labels = boards.flatMap(b => b.labels);
+/** Task tags and board label titles in one list: one entry per trimmed lower-case key, label spelling first. */
+export function myTags(tags: readonly TagCount[], labels: readonly { title: string; color: string }[]) {
   const spelled = new Map<string, string>();
   for (const name of [...labels.map(l => l.title), ...tags.map(t => t.tag)]) {
     const key = tagKey(name);

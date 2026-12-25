@@ -1,11 +1,11 @@
 import { act, useState } from 'react';
 import { createRoot } from 'test-renderer';
 
-import { cardDraftOf, cardWrites } from '../../../data/deck/cardDraft';
-import { DeckBoardController, MemoryDeckStore } from '../../../data/deck';
-import { gatedDeckServer } from '../../../data/deck/__tests__/helpers/gates';
+import { makeWorkspace } from '../../../data/store/__tests__/fixtures';
+import type { BoardSession } from '../../../data/store/boardSession';
 import { CommentField, Comments, useDiscussion } from '../CardComments';
 import { CardDescriptionField } from '../CardDescriptionField';
+import { cardDraftOf, cardWrites } from '../details';
 
 const mockActions = new Map<string, () => void>();
 const mockText = jest.fn();
@@ -72,16 +72,29 @@ beforeEach(() => {
   mockMarkdown.mockClear();
 });
 
-async function setup(description = 'original') {
-  const server = gatedDeckServer({ user: { uid: 'a', displayName: 'A' } });
-  const board = server.addBoard({ title: 'Board', color: '0082C9' });
-  const stack = server.addStack(board, { title: 'Todo', order: 0 });
-  const id = server.addCard(stack, { title: 'Card', description, order: 0 });
-  const store = new MemoryDeckStore(server);
-  const controller = new DeckBoardController(store, (await store.listBoards())[0]);
-  await controller.refresh();
+async function setup(description = 'original', { readOnly = false } = {}) {
+  const { workspace, ids } = await makeWorkspace({
+    boards: [{ title: 'Board', columns: [{ title: 'Todo', cards: [{ title: 'Card', description }] }] }],
+  });
+  if (readOnly) workspace.store.transact((tx) => {
+    tx.put('boards', ids.Board, { ...tx.get('boards', ids.Board)!.data, canEdit: false, canManage: false });
+  });
+  const session = workspace.boardSession(ids.Board);
   const root = createRoot();
-  return { root, controller, server, id };
+  return { root, session, id: ids.Card };
+}
+
+/** The messages of the card's comments, oldest first. */
+const messages = (session: BoardSession, id: string) => session.comments(id).map(c => c.message);
+
+/** Runs `then` once, when Send clears the card's comment draft (after the comment is written). */
+function onClear(session: BoardSession, id: string, then: () => void) {
+  let done = false;
+  return session.subscribe(() => {
+    if (done || session.commentDraft(id) !== '') return;
+    done = true;
+    then();
+  });
 }
 
 /** The sheet's side of the field (Task 15): it holds the draft and writes nothing until Done. */
@@ -127,8 +140,8 @@ test('typing calls onChange with raw markdown', async () => {
 
 test('unedited description with trailing whitespace and CRLF yields no description write', async () => {
   const source = 'Line one  \r\nLine two\r\n\r\n- item \t\n\n  ';
-  const { root, controller, id } = await setup(source);
-  const card = controller.card(id)!;
+  const { root, session, id } = await setup(source);
+  const card = session.card(id)!;
   expect(card.description).toBe(source);
   const base = cardDraftOf(card);
   let draft = base.description;
@@ -166,35 +179,31 @@ test('a pending save shows its progress and keeps the field from being edited', 
   await act(async () => root.unmount());
 });
 
+const comment = (id: string) => ({ id, cardId: 'card', message: 'old', author: '', createdAt: '', mine: true });
+const quiet = { read: () => 'hello', write: jest.fn(), subscribe: () => jest.fn() };
+
 test('a removed comment leaves selectable draft text and unlocks other edits', async () => {
   const root = createRoot();
-  const show = (ids: number[]) => act(async () => root.render(<Comments discussion={{
-    comments: ids.map(id => ({
-      key: 'c' + id, message: 'old', comment: { id, message: 'old', isOwn: true, authorId: 'a', authorDisplayName: 'A', created: '' },
-    })),
-    busy: false, failed: false, draft: { read: () => 'hello', write: jest.fn(), subscribe: () => jest.fn() }, send: jest.fn(), reload: jest.fn(),
-    retry: jest.fn(), discard: jest.fn(),
+  const show = (ids: string[]) => act(async () => root.render(<Comments discussion={{
+    comments: ids.map(comment), draft: quiet, send: jest.fn(),
   }} />));
-  await show([1, 2]);
+  await show(['1', '2']);
   await press('edit-comment-1');
   expect(mockActions.has('edit-comment-2')).toBe(false);
   // The composer is the section's last row; find the comment being edited.
   const editField = mockField.mock.calls.map(([props]) => props).findLast(props => props.testID === 'edit-comment-field');
   await act(async () => editField.onTextChange('draft'));
-  await show([2]);
+  await show(['2']);
   expect(mockText).toHaveBeenCalledWith('draft');
   await press('edit-comment-2');
   await press('dismiss-comment-1');
   await act(async () => root.unmount());
 });
 
-test('Send releases composer focus before the discussion refreshes', async () => {
+test('Send releases composer focus before the comment is written', async () => {
   const root = createRoot();
-  const send = jest.fn(async () => true);
-  await act(async () => root.render(<CommentField initial="hello" discussion={{
-    comments: [], busy: false, failed: false, draft: { read: () => 'hello', write: jest.fn(), subscribe: () => jest.fn() }, reload: jest.fn(), send,
-    retry: jest.fn(), discard: jest.fn(),
-  }} />));
+  const send = jest.fn(() => true);
+  await act(async () => root.render(<CommentField initial="hello" discussion={{ comments: [], draft: quiet, send }} />));
   await press('send-comment');
   expect(mockBlur).toHaveBeenCalledTimes(1);
   expect(mockBlur.mock.invocationCallOrder[0]).toBeLessThan(send.mock.invocationCallOrder[0]);
@@ -202,19 +211,17 @@ test('Send releases composer focus before the discussion refreshes', async () =>
   await act(async () => root.unmount());
 });
 
-test.each([false, true])('Send clears the composer at once; the comment waits to send; a reopened composer is free (typed %s)', async typed => {
-  const { root, controller, server, id } = await setup();
-  controller.setCommentDraft(id, 'hello');
+test.each([false, true])('Send writes the comment and clears the composer at once; a reopened composer is free (typed %s)', async typed => {
+  const { root, session, id } = await setup();
+  session.setCommentDraft(id, 'hello');
   function Composer() {
-    const discussion = useDiscussion(controller, id, jest.fn());
-    return <><Comments discussion={discussion} /></>;
+    return <Comments discussion={useDiscussion(session, id)} />;
   }
-  server.gate.hold({ method: 'POST' });
   await act(async () => root.render(<Composer key="first" />));
   await press('send-comment');
-  // The text is in the board's queue, shown "Waiting to send" until it is posted.
-  expect(controller.commentDraft(id)).toBe('');
-  expect(mockText).toHaveBeenCalledWith('Waiting to send');
+  expect(session.commentDraft(id)).toBe('');
+  expect(messages(session, id)).toEqual(['hello']);
+  expect(mockText).toHaveBeenCalledWith('hello');
   await act(async () => root.render(<Composer key="second" />));
   const field = mockField.mock.calls.at(-1)![0];
   expect(field.text.value).toBe('');
@@ -222,69 +229,51 @@ test.each([false, true])('Send clears the composer at once; the comment waits to
     field.text.value = 'next';
     field.onTextChange('next');
   });
-  await act(async () => {
-    server.gate.release();
-    await controller.flush();
-  });
   expect(mockField.mock.calls.at(-1)![0].text.value).toBe(typed ? 'next' : '');
-  expect(controller.commentDraft(id)).toBe(typed ? 'next' : '');
-  expect((await controller.listComments(id)).map(c => c.message)).toEqual(['hello']);
+  expect(session.commentDraft(id)).toBe(typed ? 'next' : '');
+  expect(messages(session, id)).toEqual(['hello']);
   await act(async () => root.unmount());
 });
 
-test('identical retyping in the outgoing composer survives confirmed replacement', async () => {
-  const { root, controller, server, id } = await setup();
-  controller.setCommentDraft(id, 'hello');
+test('identical retyping in the outgoing composer survives the replacement', async () => {
+  const { root, session, id } = await setup();
+  session.setCommentDraft(id, 'hello');
   function Composer() {
-    return <CommentField discussion={useDiscussion(controller, id, jest.fn())} />;
+    return <CommentField discussion={useDiscussion(session, id)} />;
   }
-  server.gate.hold({ method: 'POST' });
   await act(async () => root.render(<Composer />));
   const outgoing = mockField.mock.calls.at(-1)![0];
-  const revision = controller.commentRevision(id);
   // Retyped while Send clears the draft (before the field is replaced).
-  const stop = controller.onCommentClear(id, () => {
+  const stop = onClear(session, id, () => {
     outgoing.text.value = '';
     outgoing.text.value = 'hello';
     outgoing.onTextChange('');
     outgoing.onTextChange('hello');
   });
   await press('send-comment');
-  await act(async () => {
-    server.gate.release();
-    await controller.flush();
-  });
   stop();
-  expect((await controller.listComments(id)).map(c => c.message)).toEqual(['hello']);
-  expect([mockField.mock.calls.at(-1)![0].text.value, controller.commentDraft(id)]).toEqual(['hello', 'hello']);
-  // Both events (the clear keeps the revision).
-  expect(controller.commentRevision(id)).toBe(revision + 2);
+  expect(messages(session, id)).toEqual(['hello']);
+  expect([mockField.mock.calls.at(-1)![0].text.value, session.commentDraft(id)]).toEqual(['hello', 'hello']);
   await act(async () => root.unmount());
 });
 
 test.each(['before commit', 'after remount', 'after newer typing'])(
   'a keystroke after the matching clear read survives replacement, event %s', async timing => {
-    const { root, controller, server, id } = await setup();
-    controller.setCommentDraft(id, 'hello');
+    const { root, session, id } = await setup();
+    session.setCommentDraft(id, 'hello');
     function Composer() {
-      const discussion = useDiscussion(controller, id, jest.fn());
-      return <CommentField initial={controller.commentDraft(id)} discussion={discussion}
-        onDraft={value => controller.setCommentDraft(id, value)} />;
+      return <CommentField initial={session.commentDraft(id)} discussion={useDiscussion(session, id)}
+        onDraft={value => session.setCommentDraft(id, value)} />;
     }
-    server.gate.hold({ method: 'POST' });
     await act(async () => root.render(<Composer />));
     const outgoing = mockField.mock.calls.at(-1)![0];
-    // Registered after the field's clear guard, before React commits the replacement.
-    const unsubscribe = controller.onCommentClear(id, () => {
+    // Registered after the field's own subscription, before React commits the replacement.
+    const unsubscribe = onClear(session, id, () => {
       outgoing.text.value = 'hello!';
       if (timing === 'before commit') outgoing.onTextChange('hello!');
     });
     await press('send-comment');
-    await act(async () => {
-      server.gate.release();
-      await controller.flush();
-      if (timing !== 'before commit') root.render(<Composer key="replacement" />);
-    });
+    if (timing !== 'before commit') await act(async () => root.render(<Composer key="replacement" />));
     unsubscribe();
     const active = mockField.mock.calls.at(-1)![0];
     expect(active.text.value).toBe('hello!');
@@ -294,21 +283,20 @@ test.each(['before commit', 'after remount', 'after newer typing'])(
       active.onTextChange(expected);
     });
     if (timing !== 'before commit') await act(async () => outgoing.onTextChange('hello!'));
-    expect(controller.commentDraft(id)).toBe(expected);
+    expect(session.commentDraft(id)).toBe(expected);
     expect(mockField.mock.calls.at(-1)![0].text.value).toBe(expected);
     await press('send-comment');
-    expect((await controller.listComments(id)).map(c => c.message)).toContain(expected);
-    expect(controller.commentDraft(id)).toBe('');
+    expect(messages(session, id)).toContain(expected);
+    expect(session.commentDraft(id)).toBe('');
     await act(async () => root.unmount());
   });
 
 test.each([true, false])('Send samples native text before its event; late events of the replaced field are ignored, retyped %s', async retyped => {
-  const { root, controller, server, id } = await setup();
-  controller.setCommentDraft(id, 'old');
+  const { root, session, id } = await setup();
+  session.setCommentDraft(id, 'old');
   function Composer() {
-    return <CommentField discussion={useDiscussion(controller, id, jest.fn())} />;
+    return <CommentField discussion={useDiscussion(session, id)} />;
   }
-  server.gate.hold({ method: 'POST' });
   await act(async () => root.render(<Composer />));
   const field = mockField.mock.calls.at(-1)![0];
   field.text.value = 'submitted';
@@ -319,26 +307,20 @@ test.each([true, false])('Send samples native text before its event; late events
     field.onTextChange('');
     field.onTextChange('submitted');
   });
-  await act(async () => {
-    server.gate.release();
-    await controller.flush();
-  });
   // Send cleared the draft and replaced the field at once: the old field's events come too late.
-  expect(controller.commentDraft(id)).toBe('');
+  expect(session.commentDraft(id)).toBe('');
   expect(mockField.mock.calls.at(-1)![0].text.value).toBe('');
-  expect((await controller.listComments(id)).map(c => c.message)).toEqual(['submitted']);
+  expect(messages(session, id)).toEqual(['submitted']);
   await act(async () => root.unmount());
 });
 
 test.each([true, false])('after Send a fresh composer takes new typing; a late event of the old field is ignored (late %s)', async late => {
-  const { root, controller, server, id } = await setup();
-  controller.setCommentDraft(id, 'hello');
+  const { root, session, id } = await setup();
+  session.setCommentDraft(id, 'hello');
   function Composer() {
-    const discussion = useDiscussion(controller, id, jest.fn());
-    return <CommentField initial={controller.commentDraft(id)} discussion={discussion}
-      onDraft={value => controller.setCommentDraft(id, value)} />;
+    return <CommentField initial={session.commentDraft(id)} discussion={useDiscussion(session, id)}
+      onDraft={value => session.setCommentDraft(id, value)} />;
   }
-  server.gate.hold({ method: 'POST' });
   await act(async () => root.render(<Composer />));
   const outgoing = mockField.mock.calls.at(-1)![0];
   await press('send-comment');
@@ -349,25 +331,19 @@ test.each([true, false])('after Send a fresh composer takes new typing; a late e
   if (late) await act(async () => outgoing.onTextChange('hello'));
   active.text.value = 'next!';
   await act(async () => active.onTextChange('next!'));
-  expect(controller.commentDraft(id)).toBe('next!');
-  await act(async () => {
-    server.gate.release();
-    await controller.flush();
-  });
+  expect(session.commentDraft(id)).toBe('next!');
   expect(mockField.mock.calls.at(-1)![0].text.value).toBe('next!');
   await press('send-comment');
-  expect((await controller.listComments(id)).map(c => c.message)).toEqual(['next!', 'hello']);
-  expect(controller.commentDraft(id)).toBe('');
+  expect(messages(session, id)).toEqual(['hello', 'next!']);
+  expect(session.commentDraft(id)).toBe('');
   await act(async () => root.unmount());
 });
 
-test.each([true, false])('rejected blur leaves draft handling to send result %s', async success => {
-  const { root, controller, server, id } = await setup();
-  controller.setCommentDraft(id, 'hello');
-  if (!success) server.gate.fail({ method: 'POST' }, 500);
+test.each([true, false])('a rejected blur leaves the draft to the write (board editable %s)', async editable => {
+  const { root, session, id } = await setup('original', { readOnly: !editable });
+  session.setCommentDraft(id, 'hello');
   function Composer() {
-    const discussion = useDiscussion(controller, id, jest.fn());
-    return <CommentField initial={controller.commentDraft(id)} discussion={discussion} />;
+    return <CommentField initial={session.commentDraft(id)} discussion={useDiscussion(session, id)} />;
   }
   const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
   const error = jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -375,14 +351,12 @@ test.each([true, false])('rejected blur leaves draft handling to send result %s'
   try {
     await act(async () => root.render(<Composer />));
     await press('send-comment');
-    await act(async () => { await controller.flush(); });
-    // The text is queued either way; a refused POST keeps it in the queue (Retry, Discard).
-    expect(mockField.mock.calls.at(-1)![0].text.value).toBe('');
-    expect(controller.commentDraft(id)).toBe('');
-    if (!success) {
-      expect(controller.getSnapshot().notice).toContain('comment');
-      expect(controller.getSnapshot().refused).toHaveLength(1);
-    }
+    // An editable board takes the comment; a read-only one keeps the draft and says why.
+    const kept = editable ? '' : 'hello';
+    expect(mockField.mock.calls.at(-1)![0].text.value).toBe(kept);
+    expect(session.commentDraft(id)).toBe(kept);
+    expect(messages(session, id)).toEqual(editable ? ['hello'] : []);
+    if (!editable) expect(session.getSnapshot().notice).toBe('This board is read-only.');
     expect(warning).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
   } finally {
@@ -390,24 +364,4 @@ test.each([true, false])('rejected blur leaves draft handling to send result %s'
     error.mockRestore();
     await act(async () => root.unmount());
   }
-});
-
-test('a rejected comment write keeps the draft and allows retry', async () => {
-  const { root, controller, id } = await setup();
-  controller.setCommentDraft(id, 'hello');
-  const notify = jest.fn();
-  const write = jest.spyOn(controller, 'writeComment').mockRejectedValueOnce(new Response(null, { status: 503 }));
-  function Composer() {
-    const discussion = useDiscussion(controller, id, notify);
-    return <CommentField initial={controller.commentDraft(id)} discussion={discussion} />;
-  }
-  await act(async () => root.render(<Composer />));
-  await press('send-comment');
-  expect(notify).toHaveBeenCalledTimes(1);
-  expect(notify).toHaveBeenCalledWith(expect.stringMatching(/^Couldn’t save the comment\. .*503/));
-  expect(mockField.mock.calls.at(-1)![0].text.value).toBe('hello');
-  await press('send-comment');
-  expect(write).toHaveBeenCalledTimes(2);
-  expect(mockField.mock.calls.at(-1)![0].text.value).toBe('');
-  await act(async () => root.unmount());
 });

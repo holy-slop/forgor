@@ -2,10 +2,12 @@ import { act } from 'react';
 import { Alert } from 'react-native';
 import { createRoot } from 'test-renderer';
 import { createDemo, DEMO_TASKS, type DemoRuntime } from '../../../data/demo';
-import { HomeScreen } from '../HomeScreen';
-import { HIDE_LIST_DELAY_MS } from '../DemoMenu';
+import { DemoMenu, HIDE_LIST_DELAY_MS } from '../DemoMenu';
 
-/** F2: in demo mode Home's ••• menu has a Demo submenu (network switch and fault hooks). */
+/**
+ * F2: the Demo submenu (network switch and fault hooks) of the old demo runtime. Home no longer
+ * shows it (the app launches on the device store); the menu stays for the sync work to come.
+ */
 
 jest.mock('@expo/ui/swift-ui', () => {
   const wrapper = ({ children }: any) => children;
@@ -18,17 +20,6 @@ jest.mock('@expo/ui/swift-ui', () => {
     List: Object.assign(wrapper, { ForEach: () => null }),
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
-jest.mock('../../../ui/components/States', () => ({
-  ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading', StatusLine: 'Status',
-}));
-jest.mock('../useHome', () => ({
-  useHome: () => ({
-    rows: [], home: { rows: [], counts: {}, smart: [], tags: [] }, lists: [], tasks: [], refresh: jest.fn(),
-  }),
-}));
-jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));
-jest.mock('../../smart/SmartEditor', () => ({}));
-jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sheet' }));
 
 const NOW = new Date(2026, 11, 15, 12, 0);
 
@@ -48,21 +39,15 @@ afterEach(async () => {
   jest.useRealTimers();
 });
 
-async function render(withDemo: boolean) {
+async function render() {
   root = createRoot();
-  await act(async () => root.render(<HomeScreen services={{} as any} boards={[]} boardController={jest.fn()}
-    navigate={jest.fn()} active signOutLabel="Leave demo" onSignOut={jest.fn()} demo={withDemo ? demo.faults : undefined} />));
+  await act(async () => root.render(<DemoMenu faults={demo.faults} />));
 }
 
 const item = (id: string) => root.container.queryAll((i) => i.props.testID === id)[0]?.props;
 
-test('only in demo mode', async () => {
-  await render(false);
-  expect(item('demo-menu')).toBeUndefined();
-});
-
 test('Go Offline / Go Online switches the demo network; changes made offline sync when it is back', async () => {
-  await render(true);
+  await render();
   expect(item('demo-menu')).toMatchObject({ label: 'Demo' });
   expect(item('demo-network').label).toBe('Go Offline');
   await act(async () => item('demo-network').onPress());
@@ -84,7 +69,7 @@ test('Go Offline / Go Online switches the demo network; changes made offline syn
 
 test('Simulate Cloud Edits says what changed', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  await render(true);
+  await render();
   await act(async () => item('demo-network').onPress());
   const list = demo.store.controllerFor(demo.store.getSnapshot().lists.find((l) => l.displayName === 'Reminders')!.url);
   list.dispatch({ type: 'rename', uid: DEMO_TASKS.planTrip, title: 'Plan summer trip' });
@@ -97,7 +82,7 @@ test('Simulate Cloud Edits says what changed', async () => {
 test('Simulate Cloud Edits that fail say so (no unhandled rejection)', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   jest.spyOn(demo.faults, 'simulateCloudEdits').mockRejectedValue(new Error('broken'));
-  await render(true);
+  await render();
   await act(async () => item('demo-cloud-edits').onPress());
   expect(alert).toHaveBeenCalledWith('Simulate Cloud Edits', 'The cloud edits could not be made.');
 });
@@ -105,7 +90,7 @@ test('Simulate Cloud Edits that fail say so (no unhandled rejection)', async () 
 test('Fail Next Move arms the fault and says what happens', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const fail = jest.spyOn(demo.faults, 'failNextMove');
-  await render(true);
+  await render();
   await act(async () => item('demo-fail-move').onPress());
   expect(fail).toHaveBeenCalledTimes(1);
   expect(alert.mock.calls[0][0]).toBe('Fail Next Move');
@@ -114,7 +99,7 @@ test('Fail Next Move arms the fault and says what happens', async () => {
 test('Hide a List hides the first list after a delay, time to open it and type', async () => {
   jest.useFakeTimers();
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  await render(true);
+  await render();
   const first = demo.store.getSnapshot().lists[0];
   await act(async () => item('demo-hide-list').onPress());
   expect(alert.mock.calls[0][0]).toBe('Hide a List');

@@ -8,6 +8,7 @@ import type { Workspace } from '../../../data/workspace';
 import { localDayOf } from '../../../model';
 import { buildHome } from '../../home/home';
 import { demoWorkspace, workspaceHome } from '../../__tests__/helpers/workspaceSource';
+import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
 import type { AccountSource } from '../../sources';
 import { sectionsFor } from '../sections';
 import { SmartScreen } from '../SmartScreen';
@@ -70,7 +71,8 @@ async function setup(sync?: { run(): Promise<void> }) {
   const services = workspaceHome(workspace, sync ? { sync } : {});
   const screen = (route: string) =>
     act(async () =>
-      view.render(<SmartScreen services={services} route={route} active close={jest.fn()} card={async () => {}} />),
+      view.render(withWorkspace(workspace,
+        <SmartScreen services={services} route={route} active close={jest.fn()} card={async () => {}} />)),
     );
   return { meta: services.meta, screen };
 }

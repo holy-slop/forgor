@@ -3,7 +3,7 @@ import { accessibilityLabel, buttonStyle, fixedSize, font, foregroundStyle, fram
 import { Fragment, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useDue } from '../deck/useDue';
 import { descendantsOf, indentTargets } from '../../model';
-import type { DueItem } from '../../data/dueItems';
+import type { DueCard } from '../../data/store/selectors';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { EmptyState } from '../../ui/components/States';
 import { formatDue } from '../../ui/dateFormat';
@@ -90,9 +90,9 @@ export function useResultDelete(account: AccountSource) {
   return { alert, remove };
 }
 
-export type CardAction = (card: DueItem, done: boolean) => void;
+export type CardAction = (card: DueCard, done: boolean) => void;
 
-function CardRow({ card, action }: { card: DueItem; action: CardAction }) {
+function CardRow({ card, action }: { card: DueCard; action: CardAction }) {
   const overdue = useDue(card.due, !!card.done)?.overdue;
   const caption = 'Deck · ' + card.boardTitle + ' · ' + formatDue(card.due);
   return (

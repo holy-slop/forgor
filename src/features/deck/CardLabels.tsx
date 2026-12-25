@@ -1,7 +1,8 @@
 import { BottomSheet, Section } from '@expo/ui/swift-ui';
 import { useState, type ReactNode } from 'react';
 
-import type { DeckBoardController, DeckCard, DeckLabel } from '../../data/deck';
+import type { BoardSession } from '../../data/store/boardSession';
+import type { Card, Label } from '../../model';
 import { sameColor } from '../../model/color';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
 import { TagCombobox } from '../../ui/details/TagCombobox';
@@ -16,16 +17,16 @@ import { labelColorOf, labelIdsOf, labelOptions, labelTitles } from './details';
  * `onCreate`, which opens the New Tag page (`NewLabelSheet`): a Deck label needs a colour first.
  */
 export function CardLabels({ labels, cards, applied, recent, accent, onChange, onCreate }: {
-  /** Every label the ids may refer to (the board's, plus any the card still shows). */
-  labels: readonly DeckLabel[];
+  /** Every label the ids may refer to (the board's). */
+  labels: readonly Label[];
   /** The board's cards, to rank labels by use. */
-  cards: readonly DeckCard[];
+  cards: readonly Pick<Card, 'labelIds'>[];
   /** The draft's label ids. */
-  applied: readonly number[];
+  applied: readonly string[];
   /** Recently used label titles, most recent first (`LocalMeta.getRecentLabels`). */
   recent: readonly string[];
   accent: string;
-  onChange(ids: number[]): void;
+  onChange(ids: string[]): void;
   onCreate(name: string): void;
 }) {
   const titles = labelTitles(labels, applied);
@@ -49,12 +50,12 @@ export function CardLabels({ labels, cards, applied, recent, accent, onChange, o
  * The New Tag page, like Reminders' New List: Cancel, "New Tag" and Done over a colour badge, the
  * name (prefilled with what was typed in the combobox) and the colour swatches. It is shown while
  * `name` is set. Creating the label is a board change and happens at once on Done; `onCreated`
- * gets its (temporary) id, for the card's draft.
+ * gets its id, for the card's draft.
  */
-export function NewLabelSheet({ name, controller, onCreated, onClose, alert }: {
+export function NewLabelSheet({ name, session, onCreated, onClose, alert }: {
   name: string | undefined;
-  controller: DeckBoardController;
-  onCreated(labelId: number): void;
+  session: BoardSession;
+  onCreated(labelId: string): void;
   onClose(): void;
   /** The notice anchor, shown here while the page covers the details sheet. */
   alert: ReactNode;
@@ -66,7 +67,7 @@ export function NewLabelSheet({ name, controller, onCreated, onClose, alert }: {
   }
   return (
     <BottomSheet isPresented={name !== undefined} onIsPresentedChange={(open) => { if (!open) onClose(); }}>
-      <LabelForm key={shown.seq} initial={shown.name} controller={controller} onClose={onClose}
+      <LabelForm key={shown.seq} initial={shown.name} session={session} onClose={onClose}
         alert={name !== undefined ? alert : null}
         onDone={(id) => {
           onCreated(id);
@@ -81,18 +82,18 @@ export function NewLabelSheet({ name, controller, onCreated, onClose, alert }: {
  * creates a tag named as typed; with it Done renames and recolours that tag. Either way the board
  * changes at once and `onDone` gets the tag's id. A name another tag has keeps Done off.
  */
-export function LabelForm({ initial, label, controller, onDone, onClose, alert }: {
+export function LabelForm({ initial, label, session, onDone, onClose, alert }: {
   initial: string;
-  label?: DeckLabel;
-  controller: DeckBoardController;
-  onDone(labelId: number): void;
+  label?: Label;
+  session: BoardSession;
+  onDone(labelId: string): void;
   onClose(): void;
   alert?: ReactNode;
 }) {
-  const { board } = controller.getSnapshot();
+  const { board, labels } = session.getSnapshot();
   const [title, setTitle] = useState(initial.trim());
   const start = displayColor(label?.color ?? board.color);
-  const duplicate = labelIdsOf(board.labels.filter((l) => l.id !== label?.id), [title]).length > 0;
+  const duplicate = labelIdsOf(labels.filter((l) => l.id !== label?.id), [title]).length > 0;
   return (
     <SettingsSheet title={label ? 'Edit Tag' : 'New Tag'} name={initial} color={start} badge="tag.fill"
       placeholder="Tag Name" autoFocus swatches={TAG_SWATCHES} tint={displayColor(board.color)}
@@ -105,17 +106,17 @@ export function LabelForm({ initial, label, controller, onDone, onClose, alert }
       onSave={({ name, color }) => {
         if (label) {
           // Only what changed (byte-for-byte rule): a title with surrounding spaces or a lowercase
-          // colour stays as the server has it unless edited.
+          // colour stays as it is unless edited.
           const renamed = name !== label.title.trim();
           const recoloured = !sameColor(color, displayColor(label.color));
           if (renamed || recoloured) {
-            controller.updateLabel(label.id, { ...(renamed ? { title: name } : {}), ...(recoloured ? { color } : {}) });
+            session.updateLabel(label.id, { ...(renamed ? { title: name } : {}), ...(recoloured ? { color } : {}) });
           }
           onDone(label.id);
           return;
         }
-        const id = controller.createLabel(name, color);
-        if (id !== undefined) onDone(id);
+        const id = session.createLabel(name, color);
+        if (id) onDone(id);
       }} />
   );
 }

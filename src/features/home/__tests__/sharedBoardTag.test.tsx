@@ -1,73 +1,43 @@
-import { localSync } from '../../../data/sync/scheduler';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { createTodoIcs, type Task } from '../../../model';
-import { AccountStore } from '../../../data/accountStore';
-import { BoardListController, DeckBoardController, MemoryDeckServer, MemoryDeckStore, type DeckBoard } from '../../../data/deck';
-import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
-import { MemoryTodoStore } from '../../../data/memoryStore';
-import { useHome, type HomeServices } from '../useHome';
-import { accountSourceFor } from '../../../accountStoreSource';
+
+import { makeWorkspace } from '../../../data/store/__tests__/fixtures';
+import { workspaceHome } from '../../__tests__/helpers/workspaceSource';
+import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
+import { useHome } from '../useHome';
 
 /**
- * A board shared without MANAGE carries the tag: Deck refuses label changes there on every try, so
- * a tag edit skips it, and Home shows no failure banner.
+ * A board shared without MANAGE carries the tag: its labels cannot be changed, so a tag edit skips
+ * it, and Home shows no failure.
  */
 
-const A = 'memory://t/a/';
-const tick = () => new Promise(resolve => setImmediate(resolve));
-const task = (uid: string, tags: string[]): Task => ({ uid, title: uid, tags, completed: false, sortOrder: 1024 });
-
-async function setup() {
-  const todos = new MemoryTodoStore(A);
-  todos.seed('one', createTodoIcs(task('one', ['work'])));
-  const lists = { listTaskLists: async () => [{ url: A, displayName: 'A', readOnly: false }] };
-  const local = new MemoryKeyValueStore();
-  const store = new AccountStore({ local, todos, lists });
-  const server = new MemoryDeckServer();
-  const own = server.addBoard({ title: 'Own', color: '0082C9', labels: [{ title: 'work', color: 'FF0000' }] });
-  const shared = server.addBoard({ title: 'Shared', color: '0082C9', canManage: false, labels: [{ title: 'work', color: 'FF0000' }] });
-  const deck = new MemoryDeckStore(server);
-  const boards = new BoardListController({ api: deck });
-  // The scheduler's passes plan the tag edits made without a board listing again (as the runtime's do).
-  const sync = localSync(store, boards, { replay: (listing) => store.tagEdits.replay(listing, boardController) });
-  await sync.run({ full: true });
-  const meta = new LocalMeta(local);
-  const services: HomeServices = {
-    account: accountSourceFor(store, meta), deck, meta, boards, tagEdits: store.tagEdits,
-    sync: { run: () => sync.run({ full: true }).then(() => {}) },
-  };
-  const root = createRoot();
-  // Home's boards are the board list's (Root shows them).
-  const box = {
-    view: undefined as unknown as ReturnType<typeof useHome>,
-    get boards() { return services.boards.getSnapshot().boards; },
-  };
-  const controllers = new Map<number, DeckBoardController>();
-  const boardController = (b: DeckBoard) => {
-    if (!controllers.has(b.id)) controllers.set(b.id, new DeckBoardController(deck, b));
-    return controllers.get(b.id)!;
-  };
+it('a tag edit skips a board the user cannot manage and reports no failure', async () => {
+  const { workspace, ids } = await makeWorkspace({
+    lists: [{ name: 'A', tasks: [{ title: 'one', tags: ['work'] }] }],
+    boards: [
+      { title: 'Own', labels: [{ title: 'work', color: '#FF0000' }] },
+      { title: 'Shared', labels: [{ title: 'Work', color: '#FF0000' }] },
+    ],
+  });
+  workspace.store.transact((tx) => {
+    tx.put('boards', ids.Shared, { ...tx.get('boards', ids.Shared)!.data, canManage: false });
+  });
+  const services = workspaceHome(workspace);
+  const box = { view: undefined as unknown as ReturnType<typeof useHome> };
   function Home() {
-    box.view = useHome(services, true, boardController);
+    box.view = useHome(services, true);
     return null;
   }
-  await act(async () => { root.render(<Home />); });
-  await act(async () => { await tick(); });
-  return { root, box, server, own, shared };
-}
-
-it('a tag edit skips a board the user cannot manage and reports no failure', async () => {
-  const { root, box, server, own, shared } = await setup();
+  const root = createRoot();
+  const labels = (board: string) => workspace.boardSession(board).getSnapshot().labels.map(l => l.title);
   try {
-    expect(box.boards.find(b => b.id === shared)?.canManage).toBe(false);
-    server.calls.length = 0;
+    await act(async () => { root.render(withWorkspace(workspace, <Home />)); });
     let message: string | undefined;
-    await act(async () => { message = await box.view.editTag('work', 'Office', box.boards); });
+    await act(async () => { message = await box.view.editTag('work', 'Office'); });
     expect(message).toBe('');
-    expect(server.board(own)!.labels.map(l => l.title)).toEqual(['Office']);
-    expect(server.board(shared)!.labels.map(l => l.title)).toEqual(['work']);
-    expect(server.calls.filter(c => c.includes(`/boards/${shared}/`))).toEqual([]);
+    expect(workspace.task(ids.A, 'one')?.tags).toEqual(['Office']);
+    expect(labels(ids.Own)).toEqual(['Office']);
+    expect(labels(ids.Shared)).toEqual(['Work']);
   } finally {
     await act(async () => { root.unmount(); });
   }

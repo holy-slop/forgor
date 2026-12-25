@@ -10,11 +10,11 @@ const tasks = [false, true].map((completed, i) => ({
   listUrl: 'b',
   task: { uid: String(i), title: 'task', sortOrder: i, completed, tags: ['Work'], due: '2026-07-01' },
 }));
-const card = { kind: 'deckCard' as const, boardId: 1, boardTitle: '', stackId: 3, cardId: 2,
+const card = { kind: 'deckCard' as const, boardId: 'b1', boardTitle: '', columnId: 'c3', cardId: 'k2',
   title: '', due: '2026-06-30', done: null };
 const smart = { id: 's', name: 'Work', icon: 'star', color: '#123456',
   filter: { includeCompleted: true, listUrls: ['b'] } };
-const data = buildHome({ lists, tasks, dueItems: [card, { ...card, cardId: 4, due: '2026-07-02' }] },
+const data = buildHome({ lists, tasks, dueItems: [card, { ...card, cardId: 'k4', due: '2026-07-02' }] },
   [group], [smart], now);
 
 test('tile counts include cards only in dated queries and respect completed status', () => {
@@ -70,12 +70,12 @@ test('a drag writes the orders of the lists that moved', () => {
 });
 
 test('myTags merges task tags and deck labels once, deck spelling first', () => {
-  const boards = [
-    { id: 1, title: 'B', color: '', archived: false, canManage: true, labels: [
-      { id: 1, title: 'work', color: '00FF00' }, { id: 2, title: 'Zed', color: '0000FF' }] },
-    { id: 2, title: 'C', color: '', archived: false, canManage: true, labels: [{ id: 3, title: 'WORK', color: 'FF0000' }] },
+  // The labels of two boards: "work" on the first, "WORK" on the second.
+  const labels = [
+    { id: 'l1', boardId: 'b1', title: 'work', color: '#00FF00' }, { id: 'l2', boardId: 'b1', title: 'Zed', color: '#0000FF' },
+    { id: 'l3', boardId: 'b2', title: 'WORK', color: '#FF0000' },
   ];
-  const result = myTags([{ tag: 'Work', count: 3 }, { tag: 'Äpfel', count: 1 }], boards);
+  const result = myTags([{ tag: 'Work', count: 3 }, { tag: 'Äpfel', count: 1 }], labels);
   expect(result.map(t => [t.key, t.tag, t.color])).toEqual([
     ['äpfel', 'Äpfel', tagColor('Äpfel', [])], ['work', 'work', '#00FF00'], ['zed', 'Zed', '#0000FF'],
   ]);

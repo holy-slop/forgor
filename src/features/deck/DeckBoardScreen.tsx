@@ -7,17 +7,17 @@ import {
   tag, tint,
   toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
-import { Fragment, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ComponentProps } from 'react';
+import { Fragment, useCallback, useMemo, useState, useSyncExternalStore, type ComponentProps } from 'react';
 
-import type { DeckBoardController, DeckStack } from '../../data/deck';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
+import type { BoardSession, ColumnView } from '../../data/store/boardSession';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { BottomSearchField } from '../../ui/components/BottomSearchField';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
-import { RefusedBanners, useDeckNotices } from './useDeckNotices';
-import { EmptyState, ErrorBanner, LoadingState, StatusLine } from '../../ui/components/States';
+import { useDeckNotices } from './useDeckNotices';
+import { EmptyState, LoadingState } from '../../ui/components/States';
 import { rowChrome, secondaryText } from '../../ui/theme';
-import { displayColor, filterCards, hasDoneColumn, pageDots, refreshBoard, runLeading } from './board';
+import { displayColor, filterCards, hasDoneColumn, pageDots, runLeading } from './board';
 import { BoardSettings } from './BoardSettings';
 import { BoardSheet, type Panel } from './BoardSheet';
 import { useCardEntry } from './CardEntry';
@@ -28,11 +28,13 @@ import { useColumnPages } from './useColumnPages';
 
 interface BoardProps {
   active: boolean;
-  controller: DeckBoardController;
+  session: BoardSession;
   meta: LocalMeta;
-  onOpen: (board: number, card: number) => void;
-  /** Pull-to-refresh's full sync pass (the account's scheduler), before the board is read again. */
+  onOpen: (board: string, card: string) => void;
+  /** Pull to refresh and Refresh: a sync pass, when there is one; otherwise they do nothing. */
   sync?: () => Promise<void>;
+  /** Board Settings' Delete Board (`BoardsSource.delete`); defaults to the session's. */
+  deleteBoard?: () => void;
 }
 
 /** Lifts the page dots level with the centre of the + bubble, clear of it to the left. */
@@ -54,12 +56,12 @@ export function PageDots({ count, current, modifiers = [] }: {
 }
 
 /** A column's title, like a task list's section heading: no card count, no menu (both in Settings). */
-function Header({ stack, accent, chrome = true }: { stack: DeckStack; accent: string; chrome?: boolean }) {
+function Header({ column, accent, chrome = true }: { column: ColumnView; accent: string; chrome?: boolean }) {
   return (
     <Text modifiers={[
       ...(chrome ? rowChrome(10) : []), font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle(accent), lineLimit(2),
     ]}>
-      {stack.title}
+      {column.title}
     </Text>
   );
 }
@@ -75,11 +77,9 @@ function BoardMenu({ settings, refresh }: { settings: () => void; refresh: () =>
   );
 }
 
-export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: BoardProps) {
-  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  // Offline is silent: the board's reads set no error, only the device store's trouble is said.
-  const status = snapshot.storage ? [snapshot.storage] : [];
-  const { board, stacks, error, loadedOnce, loading } = snapshot;
+export function DeckBoardScreen({ session, meta, onOpen, active, sync, deleteBoard }: BoardProps) {
+  const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const { board, columns, labels } = snapshot;
   const accent = displayColor(board.color);
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -89,38 +89,28 @@ export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: Boar
   // refocuses an open field (as on the list screen).
   const [search, setSearch] = useState<string>();
   const [searchKey, setSearchKey] = useState(0);
-  const { alert, notify } = useDeckNotices(controller);
-  const removal = useCardRemoval(controller);
+  const { alert, notify } = useDeckNotices(session);
+  const removal = useCardRemoval(session);
   // A title tapped during a search: the search field keeps the keyboard until the title's field has
   // it, then the search closes (the rows it narrowed would misplace a new card).
-  const entry = useCardEntry(controller, {
-    accent, onActiveFocus: () => setSearch(undefined), onInfo: id => onOpen(controller.boardId, id),
+  const entry = useCardEntry(session, {
+    accent, labels, onActiveFocus: () => setSearch(undefined), onInfo: id => onOpen(session.boardId, id),
   });
-  const { prefs, setPrefs, view, selected } = useBoardPrefs(controller, meta, stacks, loadedOnce, notify);
-  const { current, target, layout } = useColumnPages(stacks, view, selected);
-  const entryStack = entry.active?.stack;
-  const editing = entryStack === undefined ? undefined : stacks.find(s => s.id === controller.resolveId(entryStack));
-  const doneColumn = hasDoneColumn(stacks);
+  const { prefs, setPrefs, view, selected } = useBoardPrefs(session, meta, columns, notify);
+  const { current, target, layout } = useColumnPages(columns, view, selected);
+  const entryColumn = entry.active?.column;
+  const editing = entryColumn === undefined ? undefined : columns.find(c => c.id === entryColumn);
+  const doneColumn = hasDoneColumn(columns);
   const filtering = !!search?.trim();
   const shown = useMemo(() => filtering && search
-    ? stacks.map(stack => ({ ...stack, cards: filterCards(stack.cards, search) }))
-    : stacks, [filtering, search, stacks]);
-  const cardCount = shown.reduce((sum, stack) => sum + stack.cards.length, 0);
+    ? columns.map(column => ({ ...column, cards: filterCards(column.cards, search) }))
+    : columns, [filtering, search, columns]);
+  const cardCount = shown.reduce((sum, column) => sum + column.cards.length, 0);
 
-  // Keep the editing section, and a retiring editor's, mounted if a temporary column resolves.
-  const stackKey = (stack: DeckStack) => entry.sectionKey(stack.id);
-
-  const refresh = useCallback(() => refreshBoard(controller, notify), [controller, notify]);
-  // Pull-to-refresh: the account's full pass (it never rejects), then this board's own read.
-  const pull = useCallback(async () => {
-    await sync?.();
-    await refresh();
-  }, [sync, refresh]);
-
-  // `meta` only feeds the prefs load (useBoardPrefs); a refresh does not depend on it.
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  // Pull to refresh and Refresh: the sync pass, if any (it never rejects); the board itself is already current.
+  const refresh = useCallback(async () => {
+    await sync?.().catch(() => {});
+  }, [sync]);
 
   function show(next: Panel | null) {
     entry.close();
@@ -132,7 +122,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: Boar
     if (selected !== undefined) setPrefs({ view, currentStackId: selected });
     setSettings(page);
   }
-  function select(id: number) {
+  function select(id: string) {
     entry.close();
     setPrefs(prev => ({ view: prev?.view ?? 'list', currentStackId: id }));
   }
@@ -144,12 +134,11 @@ export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: Boar
   }
   const ask = removal.ask;
   const { edit, close } = entry;
-  const held = snapshot.held;
   const actions = useMemo<Actions>(() => ({
-    controller, accent, refresh, doneColumn, layout, held,
+    session, labels, accent, refresh, doneColumn, layout,
     open(id) {
       close();
-      onOpen(controller.boardId, id);
+      onOpen(session.boardId, id);
     },
     move(card) {
       close();
@@ -163,9 +152,9 @@ export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: Boar
     lead(id, action) {
       // Like Move to…: an open entry ends (and saves) before a card leaves its column.
       if (action.kind === 'move') close();
-      runLeading(controller, id, action);
+      runLeading(session, id, action);
     },
-  }), [controller, accent, refresh, onOpen, doneColumn, layout, held, ask, edit, close]);
+  }), [session, labels, accent, refresh, onOpen, doneColumn, layout, ask, edit, close]);
 
   // The empty board's button opens Board Settings on its Add Column page.
   const addColumn = (
@@ -173,16 +162,17 @@ export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: Boar
       color={accent} action={{ label: 'Add Column', testID: 'add-column', onPress: () => openSettings('Add Column') }} />
   );
   // Dragging the list lowers the keyboard, as on a task list.
-  const listModifiers = [listStyle('plain'), scrollDismissesKeyboard('interactively'), refreshable(pull)];
-  const ready = prefs && loadedOnce;
+  const listModifiers = [listStyle('plain'), scrollDismissesKeyboard('interactively'), refreshable(refresh)];
+  // The view preference is read from the device first (a moment at most).
+  const ready = !!prefs;
   const showBubble = !!(ready && target && !editing && search === undefined);
   const inset = showBubble || search !== undefined ? <AddBubbleInset /> : null;
   const jump = (
     <Menu label={<Image systemName="rectangle.stack" size={22} color={accent} />} testID="jump-menu"
       modifiers={[buttonStyle('borderless'), tint(accent), accessibilityLabel('Jump to column')]}>
-      {stacks.map(s => (
-        <Button key={s.id} label={s.title} testID={`jump-${s.id}`}
-          modifiers={[accessibilityLabel('Go to ' + s.title)]} onPress={() => select(s.id)} />
+      {columns.map(c => (
+        <Button key={c.id} label={c.title} testID={`jump-${c.id}`}
+          modifiers={[accessibilityLabel('Go to ' + c.title)]} onPress={() => select(c.id)} />
       ))}
     </Menu>
   );
@@ -190,24 +180,16 @@ export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: Boar
     <Toolbar modifiers={[navigationTitle(view === 'columns' || titleInBar ? board.title : ''), toolbarTitleDisplayMode('inline')]}>
       <ZStack alignment="bottomTrailing" modifiers={[disabled(!!snapshot.removed)]}>
         <VStack spacing={0} modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
-          {status.length ? <StatusLine lines={status} /> : null}
-          {error && loadedOnce ? (
-            <ErrorBanner message={error} onRetry={refresh} onDismiss={() => controller.clearError()} />
-          ) : null}
-          <RefusedBanners controller={controller} refused={snapshot.refused} color={accent} />
           {!ready ? (
-            loading || !error ? <LoadingState color={accent} /> : (
-              <EmptyState symbol="exclamationmark.triangle" title="Couldn’t load board" message={error}
-                action={{ label: 'Retry', testID: 'retry-board', onPress: refresh }} color={accent} />
-            )
+            <LoadingState color={accent} />
           ) : view === 'list' ? (
             <List modifiers={[...listModifiers, animation(Animation.easeOut({ duration: 0.2 }), cardCount + entry.draftRows())]}>
               <ListHeading title={board.title} color={accent} onGeometry={onHeadingGeometry} />
-              {!stacks.length ? addColumn : null}
-              {shown.map(stack => filtering && !stack.cards.length ? null : (
-                <Fragment key={stackKey(stack)}>
-                  <Header stack={stack} accent={accent} />
-                  <Cards stack={stack} actions={actions} entry={entry} filtering={filtering} />
+              {!columns.length ? addColumn : null}
+              {shown.map(column => filtering && !column.cards.length ? null : (
+                <Fragment key={column.id}>
+                  <Header column={column} accent={accent} />
+                  <Cards column={column} actions={actions} entry={entry} filtering={filtering} />
                 </Fragment>
               ))}
               {filtering && !cardCount ? (
@@ -220,15 +202,15 @@ export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: Boar
           ) : (
             <VStack spacing={0}>
               <HStack modifiers={[padding({ horizontal: 16, vertical: 6 })]}>
-                <Header stack={current} accent={accent} chrome={false} />
+                <Header column={current} accent={accent} chrome={false} />
                 <Spacer />
                 {jump}
               </HStack>
-              <TabView selection={String(current.id)} onSelectionChange={v => select(Number(v))}
+              <TabView selection={current.id} onSelectionChange={v => select(String(v))}
                 modifiers={[tabViewStyle({ type: 'page', indexDisplayMode: 'never' }), frame({ maxHeight: Infinity })]}>
-                {shown.map(stack => (
-                  <TabView.Tab key={stackKey(stack)} value={String(stack.id)} label={stack.title}>
-                    <Column stack={stack} actions={actions} entry={entry} filtering={filtering} inset={inset} />
+                {shown.map(column => (
+                  <TabView.Tab key={column.id} value={column.id} label={column.title}>
+                    <Column column={column} actions={actions} entry={entry} filtering={filtering} inset={inset} />
                   </TabView.Tab>
                 ))}
               </TabView>
@@ -236,8 +218,8 @@ export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: Boar
           )}
         </VStack>
         {/* Hidden while typing, like the + bubble: the keyboard would lift them over the entry row. */}
-        {ready && view === 'columns' && current && stacks.length > 1 && !editing && search === undefined ? (
-          <PageDots count={stacks.length} current={stacks.indexOf(current)} modifiers={[
+        {ready && view === 'columns' && current && columns.length > 1 && !editing && search === undefined ? (
+          <PageDots count={columns.length} current={columns.indexOf(current)} modifiers={[
             padding({ horizontal: 10, vertical: 6 }), glassEffect({ glass: { variant: 'regular' }, shape: 'capsule' }),
             frame({ maxWidth: Infinity, alignment: 'bottom' }), padding({ bottom: DOTS_BOTTOM }),
           ]} />
@@ -253,7 +235,7 @@ export function DeckBoardScreen({ controller, meta, onOpen, active, sync }: Boar
         <BoardSheet panel={panel} show={show} actions={actions} select={select} alert={active ? alert : null} />
         <BottomSheet isPresented={!!settings} onIsPresentedChange={shown => { if (!shown) setSettings(undefined); }}>
           {settings ? (
-            <BoardSettings controller={controller} start={settings === 'main' ? undefined : settings}
+            <BoardSettings session={session} start={settings === 'main' ? undefined : settings} deleteBoard={deleteBoard}
               onClose={() => setSettings(undefined)} alert={active ? alert : null} />
           ) : null}
         </BottomSheet>

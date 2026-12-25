@@ -1,10 +1,10 @@
 import { act, Fragment, useLayoutEffect, useSyncExternalStore } from 'react';
 import { createRoot } from 'test-renderer';
 
-import { DeckBoardController } from '../../../data/deck';
-import { createDemoDeckStore } from '../../../data/demo/deckBoard';
+import type { BoardSession } from '../../../data/store/boardSession';
 import type { EditableTitleProps } from '../../tasks/EditableTitle';
 import { rowKey, useCardEntry, type CardEntry } from '../CardEntry';
+import { launchPlan } from './helpers/launch';
 
 const mockFields = new Map<string, EditableTitleProps>();
 jest.mock('../../tasks/EditableTitle', () => ({
@@ -32,39 +32,35 @@ jest.mock('@expo/ui/swift-ui', () => new Proxy({
 const holder: { entry?: CardEntry } = {};
 
 /** The board's use of the entry, for one column: its editor rows (cards render nothing here). */
-function Column({ controller, stackId }: { controller: DeckBoardController; stackId: number }) {
-  const { stacks } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  const entry = useCardEntry(controller, { accent: 'blue' });
+function Column({ session, columnId }: { session: BoardSession; columnId: string }) {
+  const { columns, labels } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const entry = useCardEntry(session, { accent: 'blue', labels });
   useLayoutEffect(() => { holder.entry = entry; });
-  const stack = stacks.find(s => s.id === stackId)!;
-  return entry.rows(stack).map(row => 'id' in row ? null : <Fragment key={rowKey(row)}>{entry.editor(row, stack)}</Fragment>);
+  const column = columns.find(c => c.id === columnId)!;
+  return entry.rows(column).map(row => 'id' in row ? null : <Fragment key={rowKey(row)}>{entry.editor(row, column)}</Fragment>);
 }
 
-async function open(root: ReturnType<typeof createRoot>, controller: DeckBoardController, stackId: number) {
-  await act(async () => root.render(<Column controller={controller} stackId={stackId} />));
-  await act(async () => holder.entry!.start(stackId));
+async function open(root: ReturnType<typeof createRoot>, session: BoardSession, columnId: string) {
+  await act(async () => root.render(<Column session={session} columnId={columnId} />));
+  await act(async () => holder.entry!.start(columnId));
 }
 
-test.each(['move', 'delete', 'late blur', 'newer blur', 'early blur', 'delete with blur'])('Backspace edit across refresh and %s', async action => {
-  const api = createDemoDeckStore();
-  const [board] = await api.listBoards();
-  const local = new DeckBoardController(api, board);
-  const remote = new DeckBoardController(api, board);
-  await Promise.all([local.refresh(), remote.refresh()]);
-  const [stack, other] = local.getSnapshot().stacks;
-  const card = stack.cards[stack.cards.length - 1];
+test.each(['move', 'delete', 'late blur', 'newer blur', 'early blur', 'delete with blur'])('Backspace edit across a change made elsewhere and %s', async action => {
+  const { session, columns } = await launchPlan();
+  const column = columns.todo;
+  const card = session.cardsOf(column).at(-1)!;
   mockFields.clear();
   let root = createRoot();
-  await open(root, local, stack.id);
+  await open(root, session, column);
   const blank = mockFields.get('deck-0')!;
   await act(async () => blank.onBackspaceEmpty(blank.uid));
   const field = mockFields.get('deck-1')!;
   expect(field.initialTitle).toBe(card.title);
   if (action !== 'late blur') field.drafts.set(field.uid, 'Edited');
-  if (action.startsWith('delete')) remote.deleteCard(card.id);
-  else remote.moveCard(card.id, other.id, 0);
-  await remote.flush();
-  await local.refresh();
+  await act(async () => {
+    if (action.startsWith('delete')) session.deleteCard(card.id);
+    else session.moveCard(card.id, columns.doing, 0);
+  });
   if (action === 'early blur') field.onBlurTitle(field.uid, '');
   await act(async () => {});
   // The card left the column: the entry ended.
@@ -73,42 +69,28 @@ test.each(['move', 'delete', 'late blur', 'newer blur', 'early blur', 'delete wi
   const late = action.endsWith('blur') && action !== 'early blur';
   const expected = late ? 'Final' : 'Edited';
   if (late) field.onBlurTitle(field.uid, expected);
-  await local.flush();
-  await remote.refresh();
   if (action.startsWith('delete')) {
-    expect(remote.card(card.id)).toBeUndefined();
-    expect(local.getSnapshot().notice).toContain('Add');
-    local.clearNotice();
+    expect(session.card(card.id)).toBeUndefined();
+    expect(session.getSnapshot().notice).toContain('Add');
+    session.clearNotice();
     mockFields.clear();
     root = createRoot();
-    await open(root, local, stack.id);
+    await open(root, session, column);
     const recovered = mockFields.get('deck-0')!;
     expect(recovered.initialTitle).toBe(expected);
-    recovered.onBlurTitle(recovered.uid, recovered.initialTitle);
-    await local.flush();
-    expect(local.getSnapshot().recoveredTitle).toBeUndefined();
-    expect(local.cardsOf(stack.id).filter(c => c.title === expected)).toHaveLength(1);
+    await act(async () => recovered.onBlurTitle(recovered.uid, recovered.initialTitle));
+    expect(session.getSnapshot().recoveredTitle).toBeUndefined();
+    expect(session.cardsOf(column).filter(c => c.title === expected)).toHaveLength(1);
     await act(async () => root.unmount());
   } else {
-    expect(remote.card(card.id)).toMatchObject({
-      stackId: other.id, title: expected,
-    });
+    expect(session.card(card.id)).toMatchObject({ columnId: columns.doing, title: expected });
   }
 });
 
 test.each([false, true])('the draft row has the card row metrics (done column: %s)', async doneColumn => {
-  const api = createDemoDeckStore();
-  if (doneColumn) {
-    const list = api.listStacks.bind(api);
-    jest.spyOn(api, 'listStacks').mockImplementation(async (id) =>
-      (await list(id)).map(s => s.title === 'Done' ? { ...s, isDoneColumn: true } : s));
-  }
-  const [board] = await api.listBoards();
-  const controller = new DeckBoardController(api, board);
-  await controller.refresh();
-  const stack = controller.getSnapshot().stacks[0];
+  const { session, columns } = await launchPlan({ doneColumn });
   const root = createRoot();
-  await open(root, controller, stack.id);
+  await open(root, session, columns.todo);
   // The same row as CardRow, so the title does not move when the draft becomes a card.
   const row = root.container.queryAll(i => i.type === 'HStack')[0];
   expect(row.props.alignment).toBe('firstTextBaseline');

@@ -1,13 +1,10 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
-import { DeckBoardController } from '../../../data/deck';
-import { DeckGate } from '../../../data/deck/__tests__/helpers/gates';
-import { createDemoDeckStore } from '../../../data/demo/deckBoard';
-import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import type { EditableTitleProps } from '../../tasks/EditableTitle';
 import type { NativeField } from '../../tasks/useKeyboardHandoff';
 import { DeckBoardScreen } from '../DeckBoardScreen';
+import { launchPlan } from './helpers/launch';
 
 /**
  * Task 16b fix round 2: a focused title field must never remount. `@expo/ui`'s recycling
@@ -83,30 +80,27 @@ afterEach(async () => {
 });
 
 async function renderBoard() {
-  const gate = new DeckGate();
-  const api = createDemoDeckStore(new Date(), () => new Date(), gate.beforeRequest);
-  const controller = new DeckBoardController(api, (await api.listBoards())[0]);
-  const meta = new LocalMeta(new MemoryKeyValueStore());
-  await meta.setBoardPrefs(controller.boardId, { view: 'list' });
+  const { session, meta, cards } = await launchPlan();
+  await meta.setBoardPrefs(session.boardId, { view: 'list' });
   const root = createRoot();
   mounted.add(root);
-  await act(async () => root.render(<DeckBoardScreen controller={controller} meta={meta} onOpen={jest.fn()} active />));
-  await act(async () => { await controller.flush(); await new Promise(r => setTimeout(r, 0)); });
+  await act(async () => root.render(<DeckBoardScreen session={session} meta={meta} onOpen={jest.fn()} active />));
+  await act(async () => { await new Promise(r => setTimeout(r, 0)); });
   const find = (id: string) => root.container.queryAll(i => i.props.testID === id && typeof i.type === 'string')[0]?.props;
   const press = (id: string) => act(async () => find(id).onPress());
   const editors = () => root.container.queryAll(i => i.type === 'EditableTitle').map(i => i.props as EditableTitleProps);
-  const updates = jest.spyOn(controller, 'updateCard');
-  return { root, controller, find, press, editors, updates, gate };
+  const updates = jest.spyOn(session, 'updateCard');
+  return { root, session, cards, find, press, editors, updates };
 }
 
 test('A: Return, then a tap on a title below: the tapped field never remounts', async () => {
-  const { controller, press, editors } = await renderBoard();
-  const [todo] = controller.getSnapshot().stacks;
+  const { session, press, editors } = await renderBoard();
+  const [todo] = session.getSnapshot().columns;
   const ids = todo.cards.map(c => c.id);
   await press('card-title-' + ids[0]);
   const first = editors()[0];
   await act(async () => first.onFocusTitle(first.uid));
-  await act(async () => first.onSubmitTitle(first.uid, controller.card(ids[0])!.title));
+  await act(async () => first.onSubmitTitle(first.uid, session.card(ids[0])!.title));
   const blank = editors().find(e => e.uid !== first.uid)!;
   await act(async () => blank.onFocusTitle(blank.uid));
   await press('card-title-' + ids[2]);
@@ -118,12 +112,12 @@ test('A: Return, then a tap on a title below: the tapped field never remounts', 
 });
 
 test('B: a search, then a tap on a match that is not first: the field never remounts', async () => {
-  const { find, press, editors } = await renderBoard();
+  const { cards, find, press, editors } = await renderBoard();
   await act(async () => find('board-search').onPress());
   await act(async () => find('list-search-field').onTextChange('analytics'));
-  await press('card-title-106');
+  await press('card-title-' + cards.analytics);
   const field = editors()[0];
-  // The search closes on the focus report and every card comes back above and around 106.
+  // The search closes on the focus report and every card comes back above and around the analytics card.
   await act(async () => field.onFocusTitle(field.uid));
   expect(find('list-search-field')).toBeUndefined();
   expect(editors().map(e => e.uid)).toEqual([field.uid]);
@@ -131,8 +125,8 @@ test('B: a search, then a tap on a match that is not first: the field never remo
 });
 
 test('a blur from a detached field neither ends the edit nor loses its text', async () => {
-  const { controller, press, editors, updates } = await renderBoard();
-  await press('card-title-102');
+  const { session, cards, press, editors, updates } = await renderBoard();
+  await press('card-title-' + cards.tshirts);
   const field = editors()[0];
   await act(async () => field.onFocusTitle(field.uid, mockHandles.get(field.uid)));
   // A field instance that is no longer the mounted one (e.g. remounted) reports a late blur.
@@ -141,47 +135,19 @@ test('a blur from a detached field neither ends the edit nor loses its text', as
   expect(editors().map(e => e.uid)).toEqual([field.uid]);
   expect(updates).not.toHaveBeenCalled();
   // A remount (on the next render) would start from the typed text, not the card's title.
-  await act(async () => controller.setDone(101, true));
+  await act(async () => session.setDone(cards.announcement, true));
   expect(editors()[0].initialTitle).toBe('Typed late');
   // The mounted field's own blur still ends the edit and saves.
   await act(async () => field.onBlurTitle(field.uid, 'Typed late', mockHandles.get(field.uid)));
   expect(editors()).toHaveLength(0);
-  expect(controller.card(102)!.title).toBe('Typed late');
+  expect(session.card(cards.tshirts)!.title).toBe('Typed late');
 });
 
 test('an editor shows the typed text when it renders again', async () => {
-  const { press, editors, controller } = await renderBoard();
-  await press('card-title-102');
+  const { press, editors, session, cards } = await renderBoard();
+  await press('card-title-' + cards.tshirts);
   const field = editors()[0];
   field.drafts.set(field.uid, 'Half typed');
-  await act(async () => controller.setDone(101, true));
+  await act(async () => session.setDone(cards.announcement, true));
   expect(editors()[0].initialTitle).toBe('Half typed');
-});
-
-test('a retiring editor stays mounted when its new column gets its server id', async () => {
-  const { controller, press, editors, gate } = await renderBoard();
-  // A column and card that exist only locally so far (temporary ids): the server holds the creates.
-  gate.hold({ method: 'POST' });
-  let card = 0;
-  await act(async () => {
-    const stack = controller.createStack('Fresh column');
-    card = controller.createCard(stack, 'Fresh card');
-  });
-  expect(card).toBeLessThan(0);
-  await press('card-title-' + card);
-  const fresh = editors()[0];
-  await act(async () => fresh.onFocusTitle(fresh.uid));
-  // Hand the keyboard to a card of another column; the fresh card's field retires in its column.
-  await press('card-title-101');
-  const next = editors().find(e => e.uid !== fresh.uid)!;
-  expect(editors().map(e => e.uid)).toContain(fresh.uid);
-  await act(async () => {
-    gate.release();
-    await controller.flush();
-  });
-  expect(controller.resolveId(card)).toBeGreaterThan(0);
-  expect(editors().map(e => e.uid)).toContain(fresh.uid);
-  expect(mockMounts.filter(m => m.endsWith(' ' + fresh.uid))).toEqual(['mount ' + fresh.uid]);
-  await act(async () => next.onFocusTitle(next.uid));
-  expect(editors().map(e => e.uid)).toEqual([next.uid]);
 });

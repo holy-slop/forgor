@@ -1,9 +1,6 @@
-import type { AccountStore } from '../../data/accountStore';
 import { makeWorkspace } from '../../data/store/__tests__/fixtures';
 import type { ListSession } from '../../data/store/listSession';
-import type { TaskListController } from '../../data/taskListController';
-import type { ListSource } from '../sources';
-import { workspaceAccount } from './helpers/workspaceSource';
+import { accountSourceOf as workspaceAccount, boardsSourceOf, type ListSource } from '../sources';
 
 test('ListSession satisfies ListSource', async () => {
   const { workspace, ids } = await makeWorkspace({ lists: [{ name: 'Home', tasks: [{ title: 'a' }] }] });
@@ -13,14 +10,6 @@ test('ListSession satisfies ListSource', async () => {
   expect(source.dispatch({ type: 'rename', uid: 'a', title: 'Renamed' })).toBe(true);
   expect(workspace.task(ids.Home, 'a')?.title).toBe('Renamed');
   expect(source.getSnapshot().ui.tasks.a.title).toBe('Renamed');
-});
-
-test('the old controller still satisfies ListSource until Root moves to the workspace', () => {
-  const check = (controller: TaskListController): ListSource => controller;
-  expect(check).toBeDefined();
-  // AccountStore keeps the members the Root adapter reads.
-  const members = (store: AccountStore) => [store.subscribe, store.controllerFor, store.task, store.moveTask];
-  expect(members).toBeDefined();
 });
 
 test('the workspace account source moves a task and reports its uid', async () => {
@@ -53,4 +42,29 @@ test('the workspace account source creates, changes, reorders and deletes lists 
   await account.deleteList(ids.Home);
   expect(account.lists().map((l) => l.displayName)).toEqual(['Trip', 'Office']);
   expect(account.task(ids.Home, 'a')).toBeUndefined();
+});
+
+test('the workspace boards source lists, creates and deletes boards, and shares their sessions', async () => {
+  const { workspace, ids } = await makeWorkspace({
+    boards: [{ title: 'Plan', columns: [{ title: 'To do', cards: [{ title: 'Card' }] }] }, { title: 'Shared' }],
+  });
+  workspace.store.transact((tx) => tx.put('boards', ids.Shared, { ...tx.get('boards', ids.Shared)!.data, canManage: false }));
+  await workspace.meta.setBoardPrefs(ids.Plan, { view: 'columns', currentStackId: ids['To do'] });
+  const boards = boardsSourceOf(workspace);
+  expect(boards.boards().map((b) => b.title)).toEqual(['Plan', 'Shared']);
+  expect(boards.session(ids.Plan)).toBe(workspace.boardSession(ids.Plan));
+  const trip = boards.create({ title: 'Trip', color: '#34C759' });
+  expect(boards.boards().map((b) => [b.title, b.color, b.canManage])).toEqual([
+    ['Plan', '#007AFF', true], ['Shared', '#007AFF', false], ['Trip', '#34C759', true],
+  ]);
+  await boards.delete(ids.Plan);
+  expect(boards.boards().map((b) => b.title)).toEqual(['Shared', 'Trip']);
+  expect(workspace.store.getState().tables.cards.size).toBe(0);
+  expect(await workspace.meta.getBoardPrefs(ids.Plan)).toBeNull();
+  // A board shared without manage rights stays; its session says why.
+  await boards.delete(ids.Shared);
+  expect(boards.boards().map((b) => b.title)).toEqual(['Shared', 'Trip']);
+  expect(boards.session(ids.Shared).getSnapshot().notice).toBe('This board is read-only.');
+  await expect(boards.delete('gone')).resolves.toBeUndefined();
+  expect(trip).toBeTruthy();
 });

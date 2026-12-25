@@ -37,16 +37,16 @@ async function render(element: React.ReactElement) {
 
 const circle = (completed: boolean) =>
   <CompletionCircle uid="a" title="Milk" completed={completed} color="#FF9500" onToggle={() => {}} />;
-const columns = [{ id: 1, title: 'To do' }, { id: 2, title: 'Done', isDoneColumn: true }];
-const arrow = <LeadingControl id={7} title="Card" leading={{ kind: 'next', action: { kind: 'move', stackId: 2 } }}
+const columns = [{ id: 'todo', title: 'To do' }, { id: 'done', title: 'Done', isDoneColumn: true }];
+const arrow = <LeadingControl id="7" title="Card" leading={{ kind: 'next', action: { kind: 'move', columnId: 'done' } }}
   columns={columns} accent="#0082C9" onPress={() => {}} />;
-const cardCircle = <LeadingControl id={7} title="Card"
+const cardCircle = <LeadingControl id="7" title="Card"
   leading={{ kind: 'circle', checked: false, action: { kind: 'setDone', done: true } }}
   columns={columns} accent="#0082C9" onPress={() => {}} />;
 const draftCircle = (checked: boolean) =>
   <LeadingMark leading={{ kind: 'circle', checked, action: { kind: 'setDone', done: !checked } }} accent="#0082C9" />;
 const selection = <SelectionCircle selected={false} color="#FF9500" />;
-const draftArrow = <LeadingMark leading={{ kind: 'next', action: { kind: 'move', stackId: 2 } }} accent="#0082C9" />;
+const draftArrow = <LeadingMark leading={{ kind: 'next', action: { kind: 'move', columnId: 'done' } }} accent="#0082C9" />;
 
 test('the empty circle is systemGray2, a darker grey that adapts to dark mode', async () => {
   expect(EMPTY_CIRCLE).toBe('platform:systemGray2');

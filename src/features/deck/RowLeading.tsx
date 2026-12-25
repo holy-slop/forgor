@@ -1,13 +1,13 @@
 import { Button, Image } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle } from '@expo/ui/swift-ui/modifiers';
 
-import type { DeckStack } from '../../data/deck';
+import type { Column } from '../../model';
 import { EMPTY_CIRCLE, LEADING_SIZE, useLeadingAlignment } from '../../ui/leading';
 import { CompletionCircle } from '../tasks/TaskRowControls';
 import type { RowLeading } from './board';
 
 /** A column as the leading control needs it: its place in the board, its title, whether it is the done column. */
-export type BoardColumn = Pick<DeckStack, 'id' | 'title' | 'isDoneColumn'>;
+export type BoardColumn = Pick<Column, 'id' | 'title' | 'isDoneColumn'>;
 
 const NEXT = 'arrow.right.circle';
 
@@ -17,7 +17,7 @@ const NEXT = 'arrow.right.circle';
  * board colour.
  */
 export function LeadingControl({ id, title, leading, columns, accent, onPress }: {
-  id: number;
+  id: string;
   title: string;
   leading: RowLeading;
   columns: readonly BoardColumn[];
@@ -29,7 +29,7 @@ export function LeadingControl({ id, title, leading, columns, accent, onPress }:
     return <CompletionCircle uid={`card-${id}`} title={title} completed={leading.checked} color={accent} onToggle={onPress} />;
   }
   const { action } = leading;
-  const target = action.kind === 'move' ? columns.find(column => column.id === action.stackId)?.title : undefined;
+  const target = action.kind === 'move' ? columns.find(column => column.id === action.columnId)?.title : undefined;
   return (
     // An Image child: `systemImage` needs a label, which would show beside the symbol.
     <Button testID={`card-next-${id}`} onPress={onPress}
