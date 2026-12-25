@@ -35,9 +35,9 @@ const HELD_TABLES: TableName[] = ['lists', 'tasks'];
  * Syncs the `LocalStore` with one backend (docs/superpowers/specs/2026-12-25-local-first-design.md,
  * "SyncEngine"). A pass runs one step per part the adapter has, in order: `lists` (the listing,
  * then the lists' own creates, field changes and deletes; `lists.ts`) and `tasks` (the listed
- * lists' tasks read and reconciled, then their creates, updates and deletes; `tasks.ts`). The
- * store is the source of truth: every write here is a sync-source transaction, and a request goes
- * out only once what describes it is stored.
+ * lists' tasks read and reconciled, then the moves between them (`moves.ts`), then their creates,
+ * updates and deletes; `tasks.ts`). The store is the source of truth: every write here is a
+ * sync-source transaction, and a request goes out only once what describes it is stored.
  *
  * Outcomes: offline and sign-in failures end the pass (reported to the scheduler); a transient
  * failure counts an attempt on its row and stalls the engine (the backoff retries), the fifth

@@ -1,4 +1,4 @@
-import { sameFields, sameListFields, type ListFields, type Task, type TaskList, type TaskRecord } from '../../model';
+import { effectiveParent, sameFields, sameListFields, type ListFields, type Task, type TaskList, type TaskMap, type TaskRecord } from '../../model';
 import type { RemoteList, TaskAddress } from '../backends/types';
 import { AuthError, OfflineError } from '../errors';
 import type { Conflict, ConflictCenter } from '../sync/conflicts';
@@ -19,11 +19,12 @@ export interface ListSync extends SyncMeta {
 
 /**
  * A task row's sync metadata. `remote` without an `etag` is the claimed address of a create not
- * confirmed yet; `moving` the address of a MOVE that may have gone out. `uncertain`: payloads of
- * writes whose answer was lost.
+ * confirmed yet; `moving` the address in another list of a MOVE that may have gone out (`copy`: a
+ * create there from the row's text, whose source is deleted once it landed). `uncertain`: payloads
+ * of writes whose answer was lost.
  */
 export interface TaskSync extends SyncMeta {
-  remote?: TaskAddress & { etag?: string; moving?: TaskAddress };
+  remote?: TaskAddress & { etag?: string; moving?: TaskAddress & { copy?: true } };
   base?: Task;
   uncertain?: Task[];
 }
@@ -76,6 +77,17 @@ export function withParent(task: Task, parentUid: string | undefined): Task {
   const next = { ...task, parentUid };
   if (parentUid === undefined) delete next.parentUid;
   return next;
+}
+
+/** How many parents the task has in the list (by `effectiveParent`; 0 at the top level). */
+export function depthOf(tasks: TaskMap, uid: string): number {
+  let depth = 0;
+  const seen = new Set([uid]);
+  for (let p = tasks[uid] && effectiveParent(tasks, tasks[uid]); p && !seen.has(p); p = effectiveParent(tasks, tasks[p])) {
+    seen.add(p);
+    depth++;
+  }
+  return depth;
 }
 
 /** A transient failure that a row met this often turns into a refusal (decision 10). */

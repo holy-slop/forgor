@@ -4,6 +4,7 @@ import type { ListRef, ListsBackend, Outcome, RemoteList, RemoteTask } from '../
 import { errorCategory } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type ConflictReason, type Resolution } from '../sync/conflicts';
+import { movesOut } from './moves';
 import {
   countAttempt, endsPass, listConfirmed, listFields, passError, refuse, taskDirty, without, withParent,
   type EngineContext, type ListSync, type Pass, type TaskSync,
@@ -300,6 +301,7 @@ async function pushLists(ctx: EngineContext, backend: ListsBackend, pass: Pass):
     if (!row || !listConfirmed(row.sync)) continue;
     const sync = syncOf(row);
     if (!sync.deleted || sync.held === idOf(id, 'containerDeleteChanged') || !pass.listed?.has(id)) continue;
+    if (movesOut(ctx, id, sync.remote!.href)) continue; // the tasks moved out of it go first (moves.ts)
     if (!(await sendDelete(ctx, backend, id, pass))) return;
   }
 }

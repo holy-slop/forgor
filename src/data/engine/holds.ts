@@ -4,11 +4,12 @@ import { errorCategory } from '../errorText';
 import { deleteTasks } from '../store/lists';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId, ResolutionRefused, type Conflict, type Resolution } from '../sync/conflicts';
-import { READ_ONLY_LIST } from '../sync/messages';
+import { MOVED_AWAY, READ_ONLY_LIST } from '../sync/messages';
 import {
   liveFields, planResolution, planStructure, resolutionContext,
   type ConflictDraft, type ResolutionPlan, type StructureHold,
 } from '../taskConflicts';
+import { resolveMoveClash, settleMoved } from './moves';
 import { taskDirty, without, withParent, type ConflictRecord, type EngineContext, type ListSync, type TaskSync } from './types';
 
 /**
@@ -198,6 +199,7 @@ function listedChildren(tables: Tables, listId: string, uid: string, detail: Non
  * children a #18 conflict lists are those still under the task. Never throws.
  */
 export async function reviewHolds(ctx: EngineContext): Promise<void> {
+  await reviewOwners(ctx);
   const tables = ctx.store.getState().tables;
   for (const [, row] of tables.tasks) {
     const held = row.sync?.held;
@@ -222,6 +224,46 @@ export async function reviewHolds(ctx: EngineContext): Promise<void> {
   }
 }
 
+/**
+ * Task conflicts of this backend's lists whose task has no row left in the list: one whose row
+ * was moved to another list (still held on it) goes along to that list; any other is dropped (the
+ * row left the device, e.g. a held delete the cloud deleted too). Never throws.
+ */
+async function reviewOwners(ctx: EngineContext): Promise<void> {
+  for (const conflict of ctx.center.getSnapshot().conflicts) {
+    if (conflict.owner.kind !== 'list' || conflict.object.type !== 'task') continue;
+    const tables = ctx.store.getState().tables;
+    const listId = conflict.owner.id;
+    if (tables.lists.get(listId)?.sync?.backend !== ctx.backendId) continue;
+    if (rowByUid(listRows(ctx, tables, listId), conflict.object.key)) continue;
+    const moved = [...tables.tasks].find(([, row]) => row.sync?.backend === ctx.backendId && row.sync.held === conflict.id);
+    try {
+      if (moved) await reown(ctx, conflict, moved[0], moved[1]);
+      else await ctx.center.drop(conflict.id);
+    } catch (error) {
+      ctx.log(`sync: task conflict not stored: ${errorCategory(error)}`);
+    }
+  }
+}
+
+/** A held row's conflict owned by the list the row is in now (recorded first, then the hold follows). */
+async function reown(ctx: EngineContext, conflict: Conflict, id: string, row: Row<TaskRecord>): Promise<void> {
+  const tables = ctx.store.getState().tables;
+  const owner = ownerOf(row.data.listId);
+  const uid = row.data.task.uid;
+  const where = tables.lists.get(row.data.listId)?.data.name ?? '';
+  const { detectedAt: _detectedAt, ...rest } = conflict;
+  const next: ConflictRecord = { ...rest, id: conflictId(owner, uid, conflict.kind), owner, object: { ...conflict.object, key: uid, where } };
+  // A clash's "mine" is where the task is now.
+  if (conflict.kind === 'moveClash') next.options = conflict.options?.map((o) => (o.id === 'mine' ? { ...o, label: `Move to ${where}` } : o));
+  await ctx.record(next);
+  ctx.write((tx) => {
+    const sync = tx.raw('tasks', id)?.sync;
+    if (sync?.held === conflict.id) tx.setSync('tasks', id, { ...sync, held: next.id });
+  });
+  await ctx.center.drop(conflict.id);
+}
+
 // -- resolutions ---------------------------------------------------------------------------------
 
 /**
@@ -240,7 +282,15 @@ export async function resolveTask(ctx: EngineContext, conflict: Conflict, resolu
   const listSync = list.sync as ListSync;
   if (list.data.readOnly || listSync.base?.readOnly) throw new ResolutionRefused(READ_ONLY_LIST);
   const rows = listRows(ctx, tables, listId);
-  if (!rowByUid(rows, uid)) return;
+  if (!rowByUid(rows, uid)) {
+    // Moved to another list of this backend: a choice here would be released unapplied.
+    if (movedAway(ctx, tables, listId, uid, conflict.id)) throw new ResolutionRefused(MOVED_AWAY);
+    return; // gone: nothing left to decide
+  }
+  if (conflict.kind === 'moveClash') {
+    resolveMoveClash(ctx, conflict, resolution);
+    return;
+  }
   const server = new Map<string, { task: Task }>();
   for (const [, row] of rows) {
     const base = syncOf(row)?.base;
@@ -253,11 +303,23 @@ export async function resolveTask(ctx: EngineContext, conflict: Conflict, resolu
   if (!plan) throw unsupported();
   const accepted = resolution.kind === 'fields' && resolution.choices.parentUid === 'mine';
   ctx.write((tx) => {
+    // A task moved here that the cloud deleted takes the subtasks that moved with it along (moves.ts).
+    if (conflict.kind === 'editedDeleted' && (plan.kind === 'send' || plan.kind === 'remove')) settleMoved(ctx, tx, listId, uid, plan.kind === 'send');
     applyResolution(ctx, tx, listId, uid, plan, accepted);
     const entry = rowByUid(listRows(ctx, tx.state().tables, listId), uid);
     const sync = entry?.[1].sync;
     if (entry && sync?.held === conflict.id) tx.setSync('tasks', entry[0], without(sync, 'held'));
   });
+}
+
+/** The conflict's task lives in another list of this backend now (held on it, or by its uid). */
+function movedAway(ctx: EngineContext, tables: Tables, listId: string, uid: string, conflictId: string): boolean {
+  for (const row of tables.tasks.values()) {
+    if (row.sync?.backend !== ctx.backendId || row.sync.deleted || row.data.listId === listId) continue;
+    if (tables.lists.get(row.data.listId)?.sync?.backend !== ctx.backendId) continue;
+    if (row.sync.held === conflictId || row.data.task.uid === uid) return true;
+  }
+  return false;
 }
 
 function applyResolution(ctx: EngineContext, tx: Tx, listId: string, uid: string, plan: ResolutionPlan, accepted: boolean): void {

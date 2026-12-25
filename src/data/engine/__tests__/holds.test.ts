@@ -1,12 +1,12 @@
 import { parseTodo, type Task, type TaskRecord } from '../../../model';
 import type { TaskListInfo } from '../../caldav/collections';
 import { HttpError } from '../../errors';
-import { deleteTasks, updateTask } from '../../store/lists';
+import { deleteTasks, moveTasks, updateTask } from '../../store/lists';
 import type { Row } from '../../store/types';
 import { conflictId, ResolutionRefused, type Conflict, type Resolution } from '../../sync/conflicts';
 import { todoIcs } from '../../__tests__/helpers/caldav';
 import { taskDirty, type EngineContext, type TaskSync } from '../types';
-import { harness, WORK, type Harness } from './harness';
+import { harness, PERSONAL, WORK, type Harness } from './harness';
 
 /**
  * Task 6: reminder conflicts in the engine (docs/conflicts.md #3, #14–#20, #24, #30; decision 12).
@@ -622,6 +622,49 @@ describe('refusals and read-only lists', () => {
     expect(h.center.has(cid)).toBe(true);
     expect(syncOf(h, id, 'm')?.held).toBe(cid);
     expect(rowOf(h, id, 'm')?.data.task.title).toBe('buy oat milk');
+  });
+});
+
+describe('holds of tasks that left their list', () => {
+  const move = (h: Harness, from: string, uid: string, to: string) => h.edit((tx) => void moveTasks(tx, from, uid, to));
+
+  it('a resolution for a task now in another list of this backend is refused, and the conflict stays', async () => {
+    const { h, id, cid } = await overlap();
+    const personal = h.listId('Personal');
+    move(h, id, 'm', personal);
+    const refused = h.center.resolve(cid, { kind: 'fields', choices: { title: 'cloud' } });
+    await expect(refused).rejects.toBeInstanceOf(ResolutionRefused);
+    expect(h.center.has(cid)).toBe(true);
+    expect(rowOf(h, personal, 'm')?.sync?.held).toBe(cid);
+    expect(rowOf(h, personal, 'm')?.data.task.title).toBe('buy oat milk');
+  });
+
+  it('a held task moved to another list takes its conflict along; resolving it there applies the choice', async () => {
+    const { h, id, cid } = await overlap();
+    const personal = h.listId('Personal');
+    move(h, id, 'm', personal);
+    expect(writes((await passCalls(h)).calls)).toEqual([]); // held: neither moved nor sent
+    const moved = conflictOf(h, personal, 'm', 'fields');
+    expect(moved).toMatchObject({ owner: owner(personal), object: { key: 'm', where: 'Personal' } });
+    expect(h.center.has(cid)).toBe(false);
+    expect(rowOf(h, personal, 'm')?.sync?.held).toBe(moved!.id);
+
+    await h.center.resolve(moved!.id, { kind: 'fields', choices: { title: 'cloud' } });
+    expect(writes((await passCalls(h)).calls)).toEqual(['MOVE m.ics', 'PUT m.ics']);
+    expect(parseTodo(h.todos.objects.get(`${PERSONAL.url}m.ics`)!.ics)!.task.title).toBe('buy soy milk');
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a conflict whose task left the device (a held delete the cloud deleted too) is dropped', async () => {
+    const { h, id } = await setup(t('m', 'Milk'));
+    retitle(h, 'm', 'Milk (web)');
+    remove(h, id, ['m']);
+    await h.pass();
+    expect(conflictOf(h, id, 'm', 'deletedEdited')).toBeDefined();
+    h.todos.tamperDelete(url('m'));
+    expect(await h.pass()).toEqual([]);
+    expect(rowOf(h, id, 'm')).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
   });
 });
 

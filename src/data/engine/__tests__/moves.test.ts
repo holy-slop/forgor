@@ -1,0 +1,566 @@
+import { parseTodo, type TaskRecord } from '../../../model';
+import { HttpError, OfflineError } from '../../errors';
+import { createList, deleteList, deleteTasks, moveTasks, updateTask } from '../../store/lists';
+import type { Row } from '../../store/types';
+import { conflictId, type Conflict } from '../../sync/conflicts';
+import { listEntry, todoIcs } from '../../__tests__/helpers/caldav';
+import { taskDirty, type ListSync, type TaskSync } from '../types';
+import { BACKEND, harness, HOME, PERSONAL, WORK, type Harness } from './harness';
+
+/**
+ * Task 7: moves between lists of one backend (docs/conflicts.md #21–#23). A move is a MOVE per task,
+ * parents first, then the field update; a reminted uid is a create in the target and a delete in
+ * the source. Rows are never locked (decision 9 withdrawn).
+ */
+
+type Fields = Record<string, string>;
+
+const ERRANDS = listEntry(`${HOME}errands/`, 'Errands', { color: '#FF9500', order: 3 });
+const PARENT = 'RELATED-TO;RELTYPE=PARENT';
+const t = (uid: string, title: string, extra: Fields = {}): Fields => ({ UID: uid, SUMMARY: title, ...extra });
+const under = (parent: string) => ({ [PARENT]: parent });
+
+const conflicts = (h: Harness): readonly Conflict[] => h.center.getSnapshot().conflicts;
+const writes = (calls: string[]) => calls.filter((c) => /^(PUT|DELETE|MOVE)/.test(c));
+const object = (h: Harness, list: string, uid: string) => h.todos.objects.get(`${list}${uid}.ics`);
+const serverTask = (h: Harness, list: string, uid: string) => parseTodo(object(h, list, uid)!.ics)!.task;
+/** The uids the server has in a list. */
+const serverUids = (h: Harness, list: string) =>
+  [...h.todos.objects].filter(([url]) => url.startsWith(list) && !url.slice(list.length).includes('/')).map(([, o]) => parseTodo(o.ics)!.task.uid).sort();
+const hrefOf = (h: Harness, listId: string) => (h.store.getState().tables.lists.get(listId)?.sync as ListSync | undefined)?.remote?.href;
+
+function rowOf(h: Harness, listId: string, uid: string): Row<TaskRecord> | undefined {
+  return [...h.store.getState().tables.tasks.values()].find((r) => r.data.listId === listId && r.data.task.uid === uid);
+}
+const syncOf = (h: Harness, listId: string, uid: string) => rowOf(h, listId, uid)?.sync as TaskSync | undefined;
+const rowsWithUid = (h: Harness, uid: string) => [...h.store.getState().tables.tasks.values()].filter((r) => r.data.task.uid === uid);
+const dirty = (h: Harness, listId: string, uid: string) => taskDirty(rowOf(h, listId, uid)!, hrefOf(h, listId));
+
+async function passCalls(h: Harness, options?: { full?: boolean }): Promise<{ calls: string[]; failures: string[] }> {
+  const from = h.todos.calls.length;
+  const failures = await h.pass(options);
+  return { calls: h.todos.calls.slice(from), failures };
+}
+
+/** The server's lists with these tasks (Work's, Personal's, Errands'), pulled by a first pass. */
+async function setup(work: Fields[], personal: Fields[] = [], errands?: Fields[]) {
+  const h = await harness({ lists: errands ? [WORK, PERSONAL, ERRANDS] : [WORK, PERSONAL] });
+  const seed = (list: string, tasks: Fields[]) => {
+    for (const fields of tasks) h.todos.seed(fields.UID, todoIcs({ DTSTAMP: '20261201T090000Z', ...fields }), list);
+  };
+  seed(WORK.url, work);
+  seed(PERSONAL.url, personal);
+  if (errands) seed(ERRANDS.url, errands);
+  expect(await h.pass()).toEqual([]);
+  return { h, work: h.listId('Work'), personal: h.listId('Personal'), errands: errands ? h.listId('Errands') : '' };
+}
+
+/** The user moves the task (with its subtasks) to another list; returns its uid there. */
+function move(h: Harness, from: string, uid: string, to: string): string {
+  let moved = uid;
+  h.edit((tx) => {
+    moved = moveTasks(tx, from, uid, to).uid;
+  });
+  return moved;
+}
+
+const rename = (h: Harness, listId: string, uid: string, title: string) => h.edit((tx) => void updateTask(tx, listId, uid, { title }));
+
+/** Another client moves a task between lists (a new ETag at the new address). */
+function cloudMove(h: Harness, from: string, uid: string, to: string): void {
+  const ics = object(h, from, uid)!.ics;
+  h.todos.tamperDelete(`${from}${uid}.ics`);
+  h.todos.seed(uid, ics, to);
+}
+
+async function waitFor(condition: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !condition(); i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  if (!condition()) throw new Error('Timed out');
+}
+
+const TRIP = [
+  t('trip', 'Plan trip'),
+  t('hotel', 'Book hotel', under('trip')),
+  t('prices', 'Compare prices', under('hotel')),
+  t('bags', 'Pack bags', under('trip')),
+  t('milk', 'Milk'),
+];
+
+describe('moves', () => {
+  it('moves parent first, then descendants; keeps UIDs and RELATED-TO; the moved root is top-level and last in the target', async () => {
+    const { h, work, personal } = await setup(TRIP, [t('report', 'Report', { 'X-APPLE-SORT-ORDER': '4096' })]);
+    const before = Object.fromEntries(['hotel', 'prices', 'bags'].map((uid) => [uid, object(h, WORK.url, uid)!]));
+    move(h, work, 'trip', personal);
+
+    const { calls, failures } = await passCalls(h);
+    expect(failures).toEqual([]);
+    const sent = writes(calls);
+    expect(sent.filter((c) => c.startsWith('MOVE')).sort()).toEqual(['MOVE bags.ics', 'MOVE hotel.ics', 'MOVE prices.ics', 'MOVE trip.ics']);
+    expect(sent[0]).toBe('MOVE trip.ics');
+    expect(sent.indexOf('MOVE hotel.ics')).toBeLessThan(sent.indexOf('MOVE prices.ics'));
+    expect(sent.at(-1)).toBe('PUT trip.ics'); // one PUT, for the root's placement
+    expect(sent).toHaveLength(5);
+
+    // The subtasks are byte-identical and kept their ETags; RELATED-TO by UID is untouched.
+    for (const uid of ['hotel', 'prices', 'bags']) expect(object(h, PERSONAL.url, uid)).toEqual(before[uid]);
+    const trip = serverTask(h, PERSONAL.url, 'trip');
+    expect(trip.parentUid).toBeUndefined();
+    expect(trip.sortOrder).toBe(4096 + 1024);
+    expect(serverUids(h, WORK.url)).toEqual(['milk']);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['bags', 'hotel', 'prices', 'report', 'trip']);
+
+    for (const uid of ['trip', 'hotel', 'prices', 'bags']) {
+      expect(syncOf(h, personal, uid)?.remote).toEqual({ list: PERSONAL.url, href: `${PERSONAL.url}${uid}.ics`, etag: object(h, PERSONAL.url, uid)!.etag });
+      expect(dirty(h, personal, uid)).toBe(false);
+    }
+    expect(conflicts(h)).toEqual([]);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+  });
+
+  it('a subtask moved alone becomes top-level in the target', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'hotel', personal);
+    expect(writes((await passCalls(h)).calls)).toEqual(['MOVE hotel.ics', 'MOVE prices.ics', 'PUT hotel.ics']);
+    expect(serverTask(h, PERSONAL.url, 'hotel').parentUid).toBeUndefined();
+    expect(object(h, PERSONAL.url, 'hotel')!.ics).not.toContain(PARENT);
+    expect(serverTask(h, PERSONAL.url, 'prices').parentUid).toBe('hotel');
+    expect(serverUids(h, WORK.url)).toEqual(['bags', 'milk', 'trip']);
+    expect(rowOf(h, personal, 'hotel')?.data.task.parentUid).toBeUndefined();
+  });
+
+  it('#21: moved here and edited in the cloud: merged, then moved', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'milk', personal);
+    rename(h, personal, 'milk', 'Oat milk');
+    h.todos.tamper(`${WORK.url}milk.ics`, (ics) => ics.replace('SUMMARY:Milk', 'SUMMARY:Milk\r\nDESCRIPTION:From the web'));
+
+    expect(writes((await passCalls(h)).calls)).toEqual(['MOVE milk.ics', 'PUT milk.ics']);
+    expect(serverTask(h, PERSONAL.url, 'milk')).toEqual(expect.objectContaining({ title: 'Oat milk', notes: 'From the web' }));
+    expect(rowOf(h, personal, 'milk')?.data.task).toEqual(expect.objectContaining({ title: 'Oat milk', notes: 'From the web' }));
+    expect(object(h, WORK.url, 'milk')).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
+    expect(dirty(h, personal, 'milk')).toBe(false);
+  });
+
+  it('the copy a MOVE reads back is reconciled like a pulled copy: an edit another client made just before it stays', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'milk', personal);
+    const before = h.todos.beforeRequest!;
+    h.todos.beforeRequest = async (call) => {
+      if (call === 'MOVE milk.ics') h.todos.tamper(`${WORK.url}milk.ics`, (ics) => ics.replace('SUMMARY:Milk', 'SUMMARY:Milk\r\nDESCRIPTION:Just now'));
+      return before(call);
+    };
+
+    expect(writes((await passCalls(h)).calls)).toEqual(['MOVE milk.ics', 'PUT milk.ics']);
+    expect(serverTask(h, PERSONAL.url, 'milk').notes).toBe('Just now');
+    expect(rowOf(h, personal, 'milk')?.data.task.notes).toBe('Just now');
+    expect(dirty(h, personal, 'milk')).toBe(false);
+  });
+
+  it('#23: subtasks the cloud added meanwhile move with their parent', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'trip', personal);
+    // Meanwhile the cloud adds a subtask under the moving task and deletes another one.
+    h.todos.seed('cab', todoIcs({ UID: 'cab', SUMMARY: 'Book a cab', [PARENT]: 'trip', DTSTAMP: '20261201T090000Z' }), WORK.url);
+    h.todos.tamperDelete(`${WORK.url}bags.ics`);
+
+    const { calls, failures } = await passCalls(h);
+    expect(failures).toEqual([]);
+    expect(writes(calls)).toEqual(expect.arrayContaining(['MOVE cab.ics', 'PUT trip.ics']));
+    expect(serverUids(h, WORK.url)).toEqual(['milk']);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['cab', 'hotel', 'prices', 'trip']);
+    expect(serverTask(h, PERSONAL.url, 'cab').parentUid).toBe('trip');
+    expect(rowOf(h, personal, 'cab')?.data.task.parentUid).toBe('trip');
+    expect(rowOf(h, work, 'cab')).toBeUndefined();
+    expect(rowsWithUid(h, 'bags')).toEqual([]); // removed in the cloud, unchanged here: gone
+    expect(conflicts(h)).toEqual([]);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+  });
+
+  it('a lost MOVE answer: the next pass adopts the task in the target; no second MOVE', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'milk', personal);
+    h.todos.failAfter = (call) => call === 'MOVE milk.ics';
+    expect(await h.pass()).toEqual(['offline']);
+    expect(syncOf(h, personal, 'milk')?.remote?.moving).toEqual({ list: PERSONAL.url, href: `${PERSONAL.url}milk.ics` });
+    await h.restart();
+
+    expect(writes((await passCalls(h)).calls)).toEqual(['PUT milk.ics']);
+    expect(syncOf(h, personal, 'milk')?.remote).toEqual({ list: PERSONAL.url, href: `${PERSONAL.url}milk.ics`, etag: object(h, PERSONAL.url, 'milk')!.etag });
+    expect(serverTask(h, PERSONAL.url, 'milk').sortOrder).toBe(rowOf(h, personal, 'milk')!.data.task.sortOrder);
+    expect(rowsWithUid(h, 'milk')).toHaveLength(1);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a MOVE that did not land is retried next pass', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'milk', personal);
+    h.todos.failNext = (call) => (call === 'MOVE milk.ics' ? new OfflineError() : false);
+    expect(await h.pass()).toEqual(['offline']);
+    expect(syncOf(h, personal, 'milk')?.remote?.moving).toBeDefined();
+    expect(rowOf(h, personal, 'milk')).toBeDefined(); // its source's read lacks nothing: still there
+
+    expect(writes((await passCalls(h)).calls)).toEqual(['MOVE milk.ics', 'PUT milk.ics']);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['milk']);
+    expect(syncOf(h, personal, 'milk')?.remote?.moving).toBeUndefined();
+  });
+
+  it('a reminted uid (collision in the target) is a create in the target and a delete in the source; unknown properties survive', async () => {
+    const { h, work, personal } = await setup([t('milk', 'Milk', { 'X-OTHER;FOO=bar': 'keep' })], [t('milk', 'Other milk')]);
+    const uid = move(h, work, 'milk', personal);
+    expect(uid).not.toBe('milk');
+
+    expect(writes((await passCalls(h)).calls)).toEqual([`PUT-new ${uid}`, 'DELETE milk.ics']);
+    const created = object(h, PERSONAL.url, uid)!;
+    expect(created.ics).toContain('X-OTHER;FOO=bar:keep');
+    expect(parseTodo(created.ics)!.task).toEqual(expect.objectContaining({ uid, title: 'Milk' }));
+    expect(serverTask(h, PERSONAL.url, 'milk').title).toBe('Other milk');
+    expect(serverUids(h, WORK.url)).toEqual([]);
+    expect(syncOf(h, personal, uid)?.remote).toEqual({ list: PERSONAL.url, href: `${PERSONAL.url}${uid}.ics`, etag: created.etag });
+    expect(rowOf(h, work, 'milk')).toBeUndefined();
+    expect(dirty(h, personal, uid)).toBe(false);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+  });
+
+  it('a refused copy stays where its server copy is: refused on the row, nothing claimed; Try Again sends it', async () => {
+    const { h, work, personal } = await setup([t('milk', 'Milk')], [t('milk', 'Other milk')]);
+    const uid = move(h, work, 'milk', personal);
+    h.todos.failNext = (call) => (call === `PUT-new ${uid}` ? new HttpError('Saving the task failed (HTTP 403)', 403) : false);
+    expect(writes((await passCalls(h)).calls)).toEqual([`PUT-new ${uid}`]);
+    const sync = syncOf(h, personal, uid)!;
+    expect(sync.refused).toBeDefined();
+    expect(sync.uncertain).toBeUndefined();
+    expect(sync.remote).toEqual({ list: WORK.url, href: `${WORK.url}milk.ics`, etag: object(h, WORK.url, 'milk')!.etag });
+    expect(serverUids(h, WORK.url)).toEqual(['milk']);
+
+    await h.center.resolve(conflictId({ kind: 'collections' }, personal, 'readOnly'), { kind: 'option', option: 'retry' });
+    expect(writes((await passCalls(h)).calls)).toEqual([`PUT-new ${uid}`, 'DELETE milk.ics']);
+    expect(serverUids(h, WORK.url)).toEqual([]);
+  });
+
+  it('a reminted uid whose create answer was lost is adopted in the target, and the source is deleted', async () => {
+    const { h, work, personal } = await setup([t('milk', 'Milk')], [t('milk', 'Other milk')]);
+    const uid = move(h, work, 'milk', personal);
+    h.todos.failAfter = (call) => call === `PUT-new ${uid}`;
+    expect(await h.pass()).toEqual(['offline']);
+    await h.restart();
+
+    expect(writes((await passCalls(h)).calls)).toEqual(['DELETE milk.ics']);
+    expect(serverUids(h, WORK.url)).toEqual([]);
+    expect(serverUids(h, PERSONAL.url)).toEqual([uid, 'milk'].sort());
+    expect(rowsWithUid(h, uid)).toHaveLength(1);
+    expect(rowOf(h, work, 'milk')).toBeUndefined();
+  });
+
+  it.each(['mine', 'cloud'])(
+    '#22: moved here, moved elsewhere in the cloud: moveClash; mine moves it to my target; cloud keeps it there (%s)',
+    async (choice) => {
+      const { h, work, personal, errands } = await setup(TRIP, [], []);
+      move(h, work, 'milk', personal);
+      rename(h, personal, 'milk', 'Oat milk');
+      cloudMove(h, WORK.url, 'milk', ERRANDS.url);
+
+      expect(await h.pass()).toEqual([]);
+      const id = conflictId({ kind: 'list', id: personal }, 'milk', 'moveClash');
+      expect(conflicts(h)).toEqual([
+        expect.objectContaining({
+          id,
+          kind: 'moveClash',
+          object: expect.objectContaining({ type: 'task', key: 'milk' }),
+          options: [{ id: 'mine', label: 'Move to Personal' }, { id: 'cloud', label: 'Keep in Errands' }],
+        }),
+      ]);
+      expect(syncOf(h, personal, 'milk')?.held).toBe(id);
+      expect(rowOf(h, errands, 'milk')).toBeUndefined(); // no second row where the cloud has it
+      expect(rowsWithUid(h, 'milk')).toHaveLength(1);
+      expect(writes((await passCalls(h)).calls)).toEqual([]); // held: waits for the choice
+
+      await h.center.resolve(id, { kind: 'option', option: choice });
+      expect(conflicts(h)).toEqual([]);
+      const { calls, failures } = await passCalls(h);
+      expect(failures).toEqual([]);
+      if (choice === 'mine') {
+        expect(writes(calls)).toEqual(['MOVE milk.ics', 'PUT milk.ics']);
+        expect(serverUids(h, ERRANDS.url)).toEqual([]);
+        expect(serverTask(h, PERSONAL.url, 'milk').title).toBe('Oat milk');
+        expect(dirty(h, personal, 'milk')).toBe(false);
+      } else {
+        expect(writes(calls)).toEqual([]);
+        expect(rowOf(h, personal, 'milk')).toBeUndefined();
+        expect(rowOf(h, errands, 'milk')?.data.task).toEqual(serverTask(h, ERRANDS.url, 'milk'));
+        expect(serverTask(h, ERRANDS.url, 'milk').title).toBe('Milk');
+        expect(dirty(h, errands, 'milk')).toBe(false);
+      }
+      expect(rowsWithUid(h, 'milk')).toHaveLength(1);
+      expect(conflicts(h)).toEqual([]);
+    },
+  );
+
+  it('moved here, deleted in the cloud: editedDeleted; restore creates it in the target', async () => {
+    const { h, work, personal } = await setup([t('milk', 'Milk', { 'X-OTHER;FOO=bar': 'keep' })]);
+    move(h, work, 'milk', personal);
+    h.todos.tamperDelete(`${WORK.url}milk.ics`);
+
+    expect(await h.pass()).toEqual([]);
+    const id = conflictId({ kind: 'list', id: personal }, 'milk', 'editedDeleted');
+    expect(conflicts(h).map((c) => c.id)).toEqual([id]);
+    expect(syncOf(h, personal, 'milk')?.held).toBe(id);
+
+    await h.center.resolve(id, { kind: 'option', option: 'restore' });
+    expect(writes((await passCalls(h)).calls)).toEqual(['PUT-new milk']);
+    expect(object(h, PERSONAL.url, 'milk')!.ics).toContain('X-OTHER;FOO=bar:keep');
+    expect(syncOf(h, personal, 'milk')?.remote).toEqual({ list: PERSONAL.url, href: `${PERSONAL.url}milk.ics`, etag: object(h, PERSONAL.url, 'milk')!.etag });
+    expect(serverUids(h, WORK.url)).toEqual([]);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+  });
+
+  it('a move whose target list is not created yet waits for it', async () => {
+    const { h, work } = await setup(TRIP);
+    let errands = '';
+    h.edit((tx) => {
+      errands = createList(tx, { name: 'Errands', color: '#FF9500' });
+      tx.setSync('lists', errands, { backend: BACKEND });
+    });
+    move(h, work, 'milk', errands);
+    h.todos.failWhen = (call) => call.startsWith('MKCALENDAR');
+
+    const first = await passCalls(h);
+    expect(first.calls.filter((c) => c.startsWith('MOVE'))).toEqual([]);
+    expect(serverUids(h, WORK.url)).toContain('milk');
+    expect(rowOf(h, errands, 'milk')?.sync).toEqual(expect.objectContaining({ remote: expect.objectContaining({ list: WORK.url }) }));
+
+    h.todos.failWhen = undefined;
+    const { calls, failures } = await passCalls(h);
+    expect(failures).toEqual([]);
+    expect(writes(calls)).toEqual(['MOVE milk.ics', 'PUT milk.ics']);
+    const href = hrefOf(h, errands)!;
+    expect(serverUids(h, href)).toEqual(['milk']);
+    expect(serverUids(h, WORK.url)).not.toContain('milk');
+    expect(dirty(h, errands, 'milk')).toBe(false);
+  });
+
+  it('a move made offline goes out once online, without locking the row (decision 9 withdrawn)', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    h.goOffline();
+    move(h, work, 'trip', personal);
+    rename(h, personal, 'trip', 'Plan the trip'); // editable while it waits
+    rename(h, personal, 'hotel', 'Book a hotel');
+    expect(await h.pass()).toEqual(['offline']);
+    h.goOnline();
+
+    // An edit made while a MOVE is out goes out too, after the move.
+    h.todos.gate.hold((call) => call === 'MOVE hotel.ics');
+    const running = h.pass();
+    await waitFor(() => h.todos.calls.includes('MOVE hotel.ics'));
+    rename(h, personal, 'hotel', 'Book the hotel');
+    h.todos.gate.release();
+    expect(await running).toEqual([]);
+    expect(serverTask(h, PERSONAL.url, 'trip').title).toBe('Plan the trip');
+
+    await h.pass();
+    expect(serverTask(h, PERSONAL.url, 'hotel').title).toBe('Book the hotel');
+    expect(serverUids(h, WORK.url)).toEqual(['milk']);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['bags', 'hotel', 'prices', 'trip']);
+    for (const uid of ['trip', 'hotel', 'prices', 'bags']) expect(dirty(h, personal, uid)).toBe(false);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+  });
+});
+
+describe('moves: edge cases', () => {
+  it('a taken file name in the target is a create there under a fresh name, then the source is deleted', async () => {
+    // Personal has another task (another UID) in the file milk.ics.
+    const { h, work, personal } = await setup([t('milk', 'Milk', { 'X-OTHER;FOO=bar': 'keep' })]);
+    h.todos.seed('milk', todoIcs({ UID: 'other', SUMMARY: 'Other', DTSTAMP: '20261201T090000Z' }), PERSONAL.url);
+    await h.pass();
+    move(h, work, 'milk', personal);
+
+    const sent = writes((await passCalls(h)).calls);
+    expect(sent[0]).toBe('MOVE milk.ics');
+    expect(sent.slice(1).map((c) => c.split(' ')[0])).toEqual(['PUT-new', 'DELETE']);
+    expect(sent[2]).toBe('DELETE milk.ics');
+    const href = syncOf(h, personal, 'milk')!.remote!.href;
+    expect(href).not.toBe(`${PERSONAL.url}milk.ics`);
+    expect(h.todos.objects.get(href)!.ics).toContain('X-OTHER;FOO=bar:keep');
+    expect(serverUids(h, PERSONAL.url)).toEqual(['milk', 'other']);
+    expect(serverUids(h, WORK.url)).toEqual([]);
+    expect(dirty(h, personal, 'milk')).toBe(false);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+  });
+
+  it('a MOVE whose earlier try landed after the target was read is adopted, not asked about', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'milk', personal);
+    const before = h.todos.beforeRequest!;
+    h.todos.beforeRequest = async (call) => {
+      if (call === 'MOVE milk.ics' && h.todos.objects.has(`${WORK.url}milk.ics`)) {
+        // The earlier MOVE lands now (its answer was lost), after this pass read Personal.
+        const obj = h.todos.objects.get(`${WORK.url}milk.ics`)!;
+        h.todos.objects.delete(`${WORK.url}milk.ics`);
+        h.todos.objects.set(`${PERSONAL.url}milk.ics`, obj);
+      }
+      return before(call);
+    };
+    expect(writes((await passCalls(h)).calls)).toEqual(['MOVE milk.ics', 'PUT milk.ics']);
+    expect(conflicts(h)).toEqual([]);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['milk']);
+    expect(dirty(h, personal, 'milk')).toBe(false);
+  });
+
+  it('a subtask waits while its parent\'s move is refused', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'trip', personal);
+    h.todos.failNext = (call) => (call === 'MOVE trip.ics' ? new HttpError('Moving the task failed (HTTP 409)', 409) : false);
+    const { calls } = await passCalls(h);
+    expect(writes(calls)).toEqual(['MOVE trip.ics']);
+    expect(syncOf(h, personal, 'trip')?.refused).toBeDefined();
+    expect(syncOf(h, personal, 'trip')?.remote?.moving).toBeUndefined();
+    expect(serverUids(h, WORK.url)).toEqual(['bags', 'hotel', 'milk', 'prices', 'trip']);
+  });
+
+  it('a task moved and then deleted here is deleted where the server has it', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'milk', personal);
+    h.edit((tx) => void deleteTasks(tx, personal, ['milk'], 'user'));
+    expect(writes((await passCalls(h)).calls)).toEqual(['DELETE milk.ics']);
+    expect(serverUids(h, WORK.url)).not.toContain('milk');
+    expect(rowsWithUid(h, 'milk')).toEqual([]);
+  });
+
+  it.each(['mine', 'cloud'])('#22 with a subtask the cloud moved along: one conflict for the subtree (%s)', async (choice) => {
+    const { h, work, personal, errands } = await setup([t('trip', 'Plan trip'), t('hotel', 'Book hotel', under('trip'))], [], []);
+    move(h, work, 'trip', personal);
+    cloudMove(h, WORK.url, 'trip', ERRANDS.url);
+    cloudMove(h, WORK.url, 'hotel', ERRANDS.url);
+
+    expect(writes((await passCalls(h)).calls)).toEqual(['MOVE trip.ics']);
+    expect(conflicts(h).map((c) => c.kind)).toEqual(['moveClash']);
+    expect(rowsWithUid(h, 'hotel')).toHaveLength(1);
+    await h.center.resolve(conflicts(h)[0].id, { kind: 'option', option: choice });
+
+    const sent = writes((await passCalls(h)).calls);
+    if (choice === 'mine') {
+      expect(sent).toEqual(['MOVE trip.ics', 'MOVE hotel.ics', 'PUT trip.ics']);
+      expect(serverUids(h, PERSONAL.url)).toEqual(['hotel', 'trip']);
+      expect(serverUids(h, ERRANDS.url)).toEqual([]);
+    } else {
+      expect(sent).toEqual([]);
+      expect(rowOf(h, errands, 'trip')).toBeDefined();
+      expect(rowOf(h, errands, 'hotel')?.data.task.parentUid).toBe('trip');
+      expect(rowOf(h, personal, 'hotel')).toBeUndefined();
+      expect(dirty(h, errands, 'hotel')).toBe(false);
+    }
+    expect(conflicts(h)).toEqual([]);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+  });
+
+  it.each(['restore', 'accept'])('moved here with a subtask, both deleted in the cloud: the subtask follows the choice (%s)', async (choice) => {
+    const { h, work, personal } = await setup([t('trip', 'Plan trip'), t('hotel', 'Book hotel', under('trip')), t('milk', 'Milk')]);
+    move(h, work, 'trip', personal);
+    h.todos.tamperDelete(`${WORK.url}trip.ics`);
+    h.todos.tamperDelete(`${WORK.url}hotel.ics`);
+    await h.pass();
+    expect(conflicts(h).map((c) => c.kind)).toEqual(['editedDeleted']);
+
+    await h.center.resolve(conflicts(h)[0].id, { kind: 'option', option: choice });
+    await h.pass();
+    await h.pass();
+    expect(conflicts(h)).toEqual([]);
+    if (choice === 'restore') {
+      expect(serverUids(h, PERSONAL.url)).toEqual(['hotel', 'trip']);
+      expect(serverTask(h, PERSONAL.url, 'hotel').parentUid).toBe('trip');
+      expect(dirty(h, personal, 'hotel')).toBe(false);
+    } else {
+      expect(serverUids(h, PERSONAL.url)).toEqual([]);
+      expect(rowsWithUid(h, 'hotel')).toEqual([]);
+    }
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+  });
+
+  it('#22 where the task is in a list this pass did not read: that list is read first', async () => {
+    const { h, work, personal } = await setup(TRIP, [], []);
+    move(h, work, 'milk', personal);
+    cloudMove(h, WORK.url, 'milk', ERRANDS.url);
+    h.todos.failNext = (call) => (call === 'MOVE milk.ics' ? new OfflineError() : false);
+    expect(await h.pass()).toEqual(['offline']); // Errands was read; its token stays the same
+
+    const { calls } = await passCalls(h);
+    expect(calls.filter((c) => c === 'REPORT')).toHaveLength(3);
+    expect(conflicts(h).map((c) => c.kind)).toEqual(['moveClash']);
+    expect(rowsWithUid(h, 'milk')).toHaveLength(1);
+  });
+});
+
+describe('moves: carried rules', () => {
+  it('a MOVE read back without an ETag is adopted from the target\'s read; no write goes out unconditional', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'milk', personal);
+    h.todos.returnEtags = false; // the MOVE's answer has none either
+    const get = h.todos.getTodo.bind(h.todos);
+    jest.spyOn(h.todos, 'getTodo').mockImplementationOnce(async (url) => {
+      const obj = await get(url);
+      return obj && { ...obj, etag: '' };
+    });
+
+    expect(await h.pass()).toEqual([]);
+    expect(syncOf(h, personal, 'milk')?.remote?.etag).toBeTruthy();
+    expect(await h.pass()).toEqual([]);
+    expect(h.todos.calls.filter((c) => c.startsWith('PUT-new'))).toEqual([]);
+    expect(syncOf(h, personal, 'milk')?.remote).toEqual({ list: PERSONAL.url, href: `${PERSONAL.url}milk.ics`, etag: object(h, PERSONAL.url, 'milk')!.etag });
+    expect(serverTask(h, PERSONAL.url, 'milk').sortOrder).toBe(rowOf(h, personal, 'milk')!.data.task.sortOrder);
+    expect(dirty(h, personal, 'milk')).toBe(false);
+    expect(h.engine.stalled()).toBe(false);
+  });
+
+  it('a lost create moved to another list before its answer is adopted in its first list, then moved', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    h.edit((tx) => {
+      const id = tx.newId();
+      tx.put('tasks', id, { id, listId: work, task: { uid: 'fresh', title: 'Fresh', tags: [], completed: false, sortOrder: 99 } });
+    });
+    h.todos.failAfter = (call) => call === 'PUT-new fresh';
+    expect(await h.pass()).toEqual(['offline']);
+    move(h, work, 'fresh', personal);
+
+    expect(await h.pass()).toEqual([]);
+    expect(serverUids(h, WORK.url)).not.toContain('fresh');
+    expect(serverUids(h, PERSONAL.url)).toEqual(['fresh']);
+    expect(rowsWithUid(h, 'fresh')).toHaveLength(1);
+    expect(syncOf(h, personal, 'fresh')?.remote?.list).toBe(PERSONAL.url);
+    expect(dirty(h, personal, 'fresh')).toBe(false);
+  });
+
+  it('a create that never landed, moved before it was confirmed, is created in its new list', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    h.edit((tx) => {
+      const id = tx.newId();
+      tx.put('tasks', id, { id, listId: work, task: { uid: 'fresh', title: 'Fresh', tags: [], completed: false, sortOrder: 99 } });
+    });
+    h.todos.failNext = (call) => (call === 'PUT-new fresh' ? new OfflineError() : false);
+    expect(await h.pass()).toEqual(['offline']);
+    expect(syncOf(h, work, 'fresh')?.uncertain).toHaveLength(1);
+    move(h, work, 'fresh', personal);
+
+    expect(writes((await passCalls(h)).calls)).toEqual(['PUT-new fresh']);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['fresh']);
+    expect(serverUids(h, WORK.url)).not.toContain('fresh');
+    expect(syncOf(h, personal, 'fresh')?.uncertain).toBeUndefined();
+    expect(dirty(h, personal, 'fresh')).toBe(false);
+  });
+
+  it('a list delete waits for the moves out of it', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'milk', personal);
+    h.edit((tx) => deleteList(tx, work));
+    const listed = async () => (await h.lists.listTaskLists()).map((info) => info.url);
+    h.todos.failNext = (call) => (call === 'MOVE milk.ics' ? new OfflineError() : false);
+    expect(await h.pass()).toEqual(['offline']);
+    expect(await listed()).toContain(WORK.url);
+
+    expect(await h.pass()).toEqual([]);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['milk']);
+    await h.pass();
+    expect(await listed()).not.toContain(WORK.url);
+    expect(rowOf(h, personal, 'milk')).toBeDefined();
+    expect(serverTask(h, PERSONAL.url, 'milk').title).toBe('Milk');
+  });
+});

@@ -1,4 +1,4 @@
-import { effectiveParent, sameFields, type Task, type TaskMap, type TaskRecord } from '../../model';
+import { sameFields, type Task, type TaskRecord } from '../../model';
 import { outcomeOf } from '../backends/outcome';
 import type { ListsBackend, Outcome, RemoteList, RemoteTask, TaskAddress, TaskRef } from '../backends/types';
 import { errorCategory, errorText } from '../errorText';
@@ -7,8 +7,9 @@ import { conflictId } from '../sync/conflicts';
 import { MERGE_ROUNDS, planMerge, serverAncestors, skippedNotice, type MergePlan, type StructureHold } from '../taskConflicts';
 import { checkStructure, holdStructure, listBefore, mine, sameConflict, taskConflict } from './holds';
 import { reviewReadOnly } from './lists';
+import { landed, movesTouch, syncMoves } from './moves';
 import {
-  countAttempt, endsPass, passError, refuse, sameTask, StorageFailure, taskDirty, without,
+  countAttempt, depthOf, endsPass, passError, refuse, sameTask, StorageFailure, taskDirty, without,
   type EngineContext, type ListSync, type Pass, type TaskSync,
 } from './types';
 
@@ -25,10 +26,15 @@ export interface TaskRun {
    * this pass, so the next pass meets the case again.
    */
   readonly waiting: Set<string>;
+  /**
+   * Cloud copies a read found of tasks moving between other lists (by uid; not added as rows): a
+   * move whose source lacks the task looks here for where the cloud put it (#22).
+   */
+  readonly elsewhere: Map<string, { listId: string; cloud: RemoteTask }>;
 }
 
 /** A synced list the step works on. */
-interface SyncedList {
+export interface SyncedList {
   id: string;
   href: string;
   listed: RemoteList;
@@ -212,13 +218,19 @@ function applyPlan(
  */
 export async function syncTasks(ctx: EngineContext, backend: ListsBackend, pass: Pass): Promise<void> {
   if (!pass.listed) return; // no listing this pass: nothing is known about the lists
-  const run: TaskRun = { read: new Map(), unread: new Set(), waiting: new Set() };
+  const run: TaskRun = { read: new Map(), unread: new Set(), waiting: new Set(), elsewhere: new Map() };
   const lists = syncedLists(ctx, pass);
   try {
     for (const list of lists) {
       if (dueRead(ctx, pass, list)) await pullList(ctx, backend, run, list);
     }
-    // Task 7: moves between lists go here, after every pull and before the pushes.
+    if (backend.moveTask) {
+      await syncMoves(ctx, backend, run, lists, {
+        pull: (list) => pullList(ctx, backend, run, list),
+        reconcile: (list, id, cloud) => reconcileNow(ctx, run, list, id, cloud),
+        failed: (id, outcome, message) => failed(ctx, id, outcome, message),
+      });
+    }
     for (const list of lists) await pushList(ctx, backend, pass, run, list);
   } finally {
     await reviewReadOnly(ctx, pass); // refused rows (#30)
@@ -239,15 +251,15 @@ function syncedLists(ctx: EngineContext, pass: Pass): SyncedList[] {
 
 /**
  * A list is read when its listing token differs from the one its tasks were last read at (or
- * either is missing: never read, or a server without tokens), when it has rows to send, or on a
- * full pass.
+ * either is missing: never read, or a server without tokens), when it has rows to send or a move
+ * in or out of it, or on a full pass.
  */
 function dueRead(ctx: EngineContext, pass: Pass, list: SyncedList): boolean {
   if (pass.full) return true;
   const sync = ctx.store.getState().tables.lists.get(list.id)?.sync as ListSync | undefined;
   const read = sync?.remote?.contentToken;
   if (list.listed.token === undefined || read === undefined || read !== list.listed.token) return true;
-  return [...tasksOf(ctx).values()].some((row) => row.data.listId === list.id && pushable(ctx, row, list));
+  return [...tasksOf(ctx).values()].some((row) => row.data.listId === list.id && pushable(ctx, row, list)) || movesTouch(ctx, list.href);
 }
 
 /**
@@ -280,24 +292,37 @@ async function pullList(ctx: EngineContext, backend: ListsBackend, run: TaskRun,
     const purged = new Map<string, string>(); // a parent's last text for an orphan's Restore Parent (#17)
     const byHref = new Map<string, string>();
     const byUid = new Map<string, string>();
+    const movedHere = new Map<string, string>();
+    const away = new Set<string>();
     for (const [id, row] of tables.tasks) {
       if (!mine(ctx, row)) continue;
       const remote = syncOf(row)?.remote;
+      const here = row.data.listId === list.id;
       if (remote?.etag) {
         if (remote.list === list.href) byHref.set(remote.href, id);
-      } else if (row.data.listId === list.id) {
-        byUid.set(row.data.task.uid, id); // a create not confirmed yet
+        else if (here) movedHere.set(row.data.task.uid, id); // moved here: a lost MOVE, or the cloud moved it here too
+        else if (!row.sync?.deleted && remote.list !== hrefOf(tables, row.data.listId)) away.add(row.data.task.uid);
+      } else if (here || remote?.list === list.href) {
+        byUid.set(row.data.task.uid, id); // a create not confirmed yet (claimed here, or here now)
       }
     }
     const seen = new Set<string>();
     for (const cloud of contents) {
-      const id = byHref.get(cloud.ref.href) ?? byUid.get(cloud.task.uid);
+      const matched = byHref.get(cloud.ref.href) ?? byUid.get(cloud.task.uid);
+      const moved = matched ? undefined : movedHere.get(cloud.task.uid);
+      const id = matched ?? moved;
+      if (!id && away.has(cloud.task.uid)) {
+        run.elsewhere.set(cloud.task.uid, { listId: list.id, cloud }); // where the cloud put a moving task (#22)
+        continue;
+      }
       if (id) seen.add(id);
+      const before = moved ? tx.raw('tasks', moved) : undefined;
       note(id, cloud, reconcileTask(tx, id ? tx.raw('tasks', id) : undefined, cloud, context));
+      if (before) landed(ctx, tx, before);
     }
     for (const [id] of tables.tasks) {
       const row = seen.has(id) ? undefined : tx.raw('tasks', id);
-      // Rows in another list now are moves (Task 7); the read says nothing about them.
+      // Rows in another list now are moves (moves.ts); the read says nothing about them.
       if (!row || !mine(ctx, row) || row.data.listId !== list.id || syncOf(row)?.remote?.list !== list.href) continue;
       const result = reconcileTask(tx, row, 'gone', context);
       const origin = originOf(row);
@@ -344,7 +369,7 @@ function reconcileContext(ctx: EngineContext, listId: string): ReconcileContext 
 
 /**
  * The row has something to send to `list` now: it is dirty and not held, refused or waiting, it
- * is not a move (Task 7), and it is not a create with a blank title (never written).
+ * is not a move (moves.ts sends those), and it is not a create with a blank title (never written).
  */
 function pushable(ctx: EngineContext, row: Row<TaskRecord>, list: SyncedList, run?: TaskRun): boolean {
   const sync = syncOf(row);
@@ -380,16 +405,6 @@ async function pushList(ctx: EngineContext, backend: ListsBackend, pass: Pass, r
     ctx.log('sync: task changes not stored');
     ctx.stall();
   }
-}
-
-function depthOf(tasks: TaskMap, uid: string): number {
-  let depth = 0;
-  const seen = new Set([uid]);
-  for (let p = tasks[uid] && effectiveParent(tasks, tasks[uid]); p && !seen.has(p); p = effectiveParent(tasks, tasks[p])) {
-    seen.add(p);
-    depth++;
-  }
-  return depth;
 }
 
 /** The list's creates and updates, parents first. */
@@ -567,7 +582,7 @@ async function pushDelete(
     const sync = row && syncOf(row);
     if (!row || !sync?.deleted || sync.backend !== ctx.backendId) return 'next';
     const uid = row.data.task.uid;
-    const waits = sync.held || sync.refused || run.waiting.has(id) || (sync.remote && sync.remote.list !== list.href);
+    const waits = sync.held || sync.refused || run.waiting.has(id); // a moved row's delete goes to where it is
     if (waits || serverAncestors(server, uid).some((parent) => blocked.has(parent))) {
       blocked.add(uid);
       return 'next';
