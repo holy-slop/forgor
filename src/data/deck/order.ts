@@ -4,13 +4,15 @@
  * and negative numbers, so lists are always sorted by `order`, then `id`.
  */
 
-interface Ordered {
-  id: number;
+import { compareById } from '../../model/entities';
+
+interface Ordered<I extends string | number = string | number> {
+  id: I;
   order: number;
 }
 
 export function byOrder(a: Ordered, b: Ordered): number {
-  return a.order - b.order || a.id - b.id;
+  return a.order - b.order || compareById(a, b);
 }
 
 /**
@@ -20,8 +22,12 @@ export function byOrder(a: Ordered, b: Ordered): number {
  * the target stack; it may or may not contain the moved card (a card from another stack).
  * The source stack of a cross-stack move keeps its values (and its gap).
  */
-export function reorderValues(items: readonly Ordered[], movedId: number, order: number): Map<number, number> {
-  const values = new Map<number, number>([[movedId, order]]);
+export function reorderValues<I extends string | number>(
+  items: readonly Ordered<I>[],
+  movedId: I,
+  order: number,
+): Map<I, number> {
+  const values = new Map<I, number>([[movedId, order]]);
   let i = 0;
   for (const item of [...items].filter((it) => it.id !== movedId).sort(byOrder)) {
     if (i === order) i++;
@@ -31,7 +37,7 @@ export function reorderValues(items: readonly Ordered[], movedId: number, order:
 }
 
 /** The index that puts a card after every other card of the target stack. */
-export function endIndex(items: readonly Ordered[], movedId: number): number {
+export function endIndex<I extends string | number>(items: readonly Ordered<I>[], movedId: I): number {
   return items.filter((it) => it.id !== movedId).length;
 }
 
@@ -41,7 +47,7 @@ export function nextOrder(items: readonly Ordered[]): number {
 }
 
 /** The list with `id` moved to final index `toIndex` (clamped); the same list if `id` is absent. */
-export function moveInList<T extends { id: number }>(items: readonly T[], id: number, toIndex: number): T[] {
+export function moveInList<T extends { id: string | number }>(items: readonly T[], id: T['id'], toIndex: number): T[] {
   const from = items.findIndex((it) => it.id === id);
   if (from < 0) return items as T[];
   const rest = items.filter((it) => it.id !== id);

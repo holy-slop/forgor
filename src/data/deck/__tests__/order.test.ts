@@ -67,3 +67,10 @@ describe('moveInList', () => {
     expect(moveInList(list, 12345, 0)).toBe(list);
   });
 });
+
+describe('byOrder with string ids', () => {
+  it('breaks ties by id for string ids', () => {
+    const list = [{ id: 'b', order: 1 }, { id: 'a', order: 1 }, { id: 'c', order: 0 }];
+    expect([...list].sort(byOrder).map((i) => i.id)).toEqual(['c', 'a', 'b']);
+  });
+});
