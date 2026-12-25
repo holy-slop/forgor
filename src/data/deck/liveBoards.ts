@@ -3,10 +3,9 @@ import type { DeckBoardController } from './boardController';
 
 /**
  * An account's live board controllers by board id (the runtime's and the demo's `controllers`),
- * which the account store counts as unsent work (`AccountStore.countPending`): the status line's
- * "Offline · N changes waiting" and the Discard warning include their queued ops. A conflict an op
- * waits on is covered by that op (counted once). Watches the controllers it holds as they come
- * and go.
+ * which the account store counts as unsent work (`AccountStore.countPending`): the Discard warning
+ * includes their queued ops. A conflict an op waits on is covered by that op (counted once).
+ * Watches the controllers it holds as they come and go.
  */
 export class LiveBoards extends Map<number, DeckBoardController> {
   private readonly listeners = new Set<() => void>();

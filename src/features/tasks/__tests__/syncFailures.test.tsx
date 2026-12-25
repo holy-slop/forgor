@@ -54,7 +54,7 @@ async function setup(records?: MemorySyncStore) {
   todos.seed('n', createTodoIcs(t('n'), new Date()));
   const controller = new TaskListController(todos, url, { records });
   // The open list is browseable (FX6: a list missing from the inventory is unavailable).
-  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], tasks: [], moving: false, offline: false };
+  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], tasks: [], moving: false };
   const services: any = {
     meta: new LocalMeta(new MemoryKeyValueStore()),
     store: {
@@ -188,17 +188,17 @@ test('a stale acknowledgment clears nothing', async () => {
   await act(async () => root.unmount());
 });
 
-test('C7: offline, a failed write is the status line with the list\'s waiting changes, not a banner', async () => {
-  const { todos, controller, get, account, rerender } = await setup();
+test('offline, a failed write shows nothing: no banner and no status line', async () => {
+  const { todos, controller, get, rerender } = await setup();
   todos.failWhen = (call) => call === 'PUT m.ics' && new TypeError('Network request failed');
   await act(async () => {
     controller.dispatch({ type: 'rename', uid: 'm', title: 'Milk' });
     await controller.flush();
   });
-  account.offline = true; // the account store notes the offline failure
   await rerender();
+  expect(controller.getSnapshot().pending).toBe(1);
   expect(get('sync-error')).toBeUndefined();
-  expect(get('Status')).toMatchObject({ lines: ['Offline · 1 change waiting'] });
+  expect(get('Status')).toBeUndefined();
 });
 
 test('C7: a dismissed storage error still says why sending waits', async () => {
@@ -217,16 +217,3 @@ test('C7: a dismissed storage error still says why sending waits', async () => {
   controller.dispose();
 });
 
-test('C7: kept titles are not changes waiting (they never sync)', async () => {
-  const { controller, get, account, rerender } = await setup();
-  await act(async () => {
-    await controller.refresh();
-    controller.watchInput(() => ({ m: 'Typed' }));
-    controller.setReadOnly(true, { preservePending: true });
-    controller.stageInput();
-  });
-  expect(controller.getSnapshot()).toMatchObject({ pending: 1, kept: [expect.objectContaining({ title: 'Typed' })] });
-  account.offline = true;
-  await rerender();
-  expect(get('Status')).toMatchObject({ lines: ['Offline'] });
-});

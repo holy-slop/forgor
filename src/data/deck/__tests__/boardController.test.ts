@@ -62,7 +62,7 @@ describe('loading', () => {
     expect(shape(ctl.getSnapshot().stacks)).toBe('To do: a b c | Doing: u');
   });
 
-  // Spec goal 3: offline, the status line says so; the board shows no error banner.
+  // Offline is silent: the board shows no error banner.
   it('an offline read of a loaded board (a sync pass, pull to refresh) stays quiet and keeps the data', async () => {
     const { ctl, server } = await setup();
     server.network = { online: false };
@@ -84,13 +84,20 @@ describe('loading', () => {
     expect(server.card(a)?.title).toBe('offline 2');
   });
 
-  it('a board never loaded says it could not load, offline too (no endless spinner)', async () => {
+  it('a board never loaded stays quiet offline (no error: it loads once back online); another failure says it', async () => {
     const { deck, server } = await setup();
     const [board] = await deck.listBoards();
     server.network = { online: false };
     const ctl = new DeckBoardController(deck, board);
     await expect(ctl.refresh()).rejects.toBeDefined();
-    expect(ctl.getSnapshot()).toMatchObject({ error: 'Could not reach the server.', loadedOnce: false });
+    expect(ctl.getSnapshot()).toMatchObject({ loading: false, loadedOnce: false });
+    expect(ctl.getSnapshot().error).toBeUndefined();
+    server.network.online = true;
+    server.gate.fail({ path: /\/stacks$/ }, 500);
+    await expect(ctl.refresh()).rejects.toBeDefined();
+    expect(ctl.getSnapshot()).toMatchObject({ error: 'The server refused the request (HTTP 500).', loadedOnce: false });
+    await ctl.refresh();
+    expect(ctl.getSnapshot()).toMatchObject({ error: undefined, loadedOnce: true });
   });
 
   it('a failed read that is not offline keeps its banner', async () => {

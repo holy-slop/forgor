@@ -60,8 +60,9 @@ export function ErrorBanner(props: RetryProps & { message: string; onDismiss?: (
 }
 
 /**
- * The quiet status line (`statusLines`): one secondary footnote row per line, no buttons (pull to
- * refresh tries again). Render it only when there are lines.
+ * The quiet status line: the device store's trouble (sending waits until it is resolved), one
+ * secondary footnote row per line, no buttons (pull to refresh tries again). Render it only when
+ * there are lines. Being offline is never shown.
  */
 export function StatusLine({ lines }: { lines: readonly string[] }) {
   return (

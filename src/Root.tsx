@@ -330,7 +330,7 @@ function SignedIn({ services, demo, signOutLabel, onSignOut }: {
       const board = boards.find(b => b.id === id);
       if (!board) return null;
       const controller = boardController(board);
-      return <DeckBoardScreen controller={controller} meta={services.meta} onOpen={openCardSheet} sync={fullSync} account={store}
+      return <DeckBoardScreen controller={controller} meta={services.meta} onOpen={openCardSheet} sync={fullSync}
         active={path.at(-1) === value && !sheetController} />;
     }
     return <SmartScreen services={services} route={value} active={path.at(-1) === value}

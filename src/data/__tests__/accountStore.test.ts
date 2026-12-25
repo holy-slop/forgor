@@ -47,7 +47,7 @@ describe('AccountStore: loading', () => {
       'B:Mail',
       'R:Shared',
     ]);
-    expect(snap).toMatchObject({ loading: false, loadedOnce: true, offline: false, signedOut: false, pending: 0 });
+    expect(snap).toMatchObject({ loading: false, loadedOnce: true, signedOut: false, pending: 0 });
   });
 
   it('refreshes only lists whose ctag changed; a full refresh refetches everything', async () => {
@@ -283,7 +283,7 @@ describe('AccountStore: edits from smart lists', () => {
 });
 
 describe('AccountStore: account-level errors', () => {
-  it('a 401 from the lists means signed out; a network failure means offline until the next success', async () => {
+  it('a 401 from the lists means signed out; a network failure is silent (no error text)', async () => {
     const { store, failLists } = setup();
     failLists(new HttpError('Request failed (HTTP 401)', 401));
     await store.refresh();
@@ -292,16 +292,15 @@ describe('AccountStore: account-level errors', () => {
     const offline = setup();
     offline.failLists(OFFLINE());
     await offline.store.refresh();
-    // Offline is a status (the quiet status line), not an error banner.
-    expect(offline.store.getSnapshot()).toMatchObject({ offline: true, signedOut: false });
+    // Offline is silent: no error banner, no state shown.
+    expect(offline.store.getSnapshot()).toMatchObject({ signedOut: false });
     expect(offline.store.getSnapshot().error).toBeUndefined();
     offline.failLists(undefined);
     await offline.store.refresh();
-    expect(offline.store.getSnapshot()).toMatchObject({ offline: false });
     expect(offline.store.getSnapshot().error).toBeUndefined();
   });
 
-  it('a Deck network failure in the same refresh as a successful listing leaves offline set', async () => {
+  it('a Deck network failure in the same refresh as a successful listing sets no due items error', async () => {
     const deck = gate();
     let calls = 0;
     const { store } = setup({
@@ -319,17 +318,16 @@ describe('AccountStore: account-level errors', () => {
     await tick();
     deck.open();
     await refreshing;
-    expect(store.getSnapshot()).toMatchObject({ offline: true });
     expect(store.getSnapshot().dueItemsError).toBeUndefined();
   });
 
-  it('a failed write is classified too (offline flag, signed out on 401)', async () => {
+  it('a failed write is classified too (offline is silent, signed out on 401)', async () => {
     const { todos, store } = setup();
     await store.refresh();
     todos.failNext = (call) => (call === 'PUT milk.ics' ? OFFLINE() : false);
     store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Oat milk' });
     await store.flush();
-    expect(store.getSnapshot().offline).toBe(true);
+    expect(store.getSnapshot()).toMatchObject({ signedOut: false, listErrors: {} });
     todos.failNext = (call) => (call === 'PUT milk.ics' ? new HttpError('Saving the task failed (HTTP 401)', 401) : false);
     await store.flush();
     expect(store.getSnapshot().signedOut).toBe(true);
@@ -983,7 +981,8 @@ describe('AccountStore: offline cold start (C7)', () => {
 
     await store.refresh();
     snap = store.getSnapshot();
-    expect(snap).toMatchObject({ offline: true, signedOut: false, loading: false, loadedOnce: true, listErrors: {}, waitingCount: 0 });
+    expect(snap).toMatchObject({ signedOut: false, loading: false, loadedOnce: true, listErrors: {} });
+    expect(store.pendingCount()).toBe(0);
     expect(snap.error).toBeUndefined();
     expect(snap.dueItemsError).toBeUndefined();
     expect(titlesOf(store)).toEqual(ALL);
@@ -997,13 +996,12 @@ describe('AccountStore: offline cold start (C7)', () => {
     expect(store.controllerFor(NEVER).getSnapshot().loadedOnce).toBe(false);
   });
 
-  it('counts the changes waiting while offline (the status line)', async () => {
+  it('counts the changes waiting while offline (the Discard warning)', async () => {
     const { store } = await restarted();
     await store.refresh();
     store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Oat milk' });
     await store.flush();
-    expect(store.getSnapshot()).toMatchObject({ offline: true, waitingCount: 1 });
-    expect(store.getSnapshot().waitingCount).toBe(store.pendingCount());
+    expect(store.pendingCount()).toBe(1);
     expect(store.getSnapshot().listErrors).toEqual({}); // the failed write is offline: no banner text
   });
 
@@ -1102,7 +1100,7 @@ describe('AccountStore: offline cold start (C7)', () => {
     expect(dispose.mock.contexts).toContain(late);
   });
 
-  it('kept titles are not changes waiting: they never sync', async () => {
+  it('kept titles count toward the Discard warning, apart (they never sync)', async () => {
     const { store } = await restarted();
     await store.refresh();
     const controller = store.controllerFor(A);
@@ -1111,73 +1109,43 @@ describe('AccountStore: offline cold start (C7)', () => {
     controller.stageInput();
     expect(store.keptCount()).toBe(1);
     expect(store.pendingCount()).toBe(1);
-    expect(store.getSnapshot().waitingCount).toBe(0);
   });
 
   it('a Home write counts as waiting while it runs', async () => {
     const { store } = await restarted();
     const held = gate();
     const write = store.homeWrite(() => held.promise);
-    expect(store.getSnapshot().waitingCount).toBe(1);
+    expect(store.pendingCount()).toBe(1);
     held.open();
     await write;
-    expect(store.getSnapshot().waitingCount).toBe(0);
+    expect(store.pendingCount()).toBe(0);
   });
 
-  it("a list's offline failure is the status line only while the account is offline", async () => {
+  it("a list's offline failure is never error text, also once the listing works again", async () => {
     const { store, todos } = setup();
     await store.refresh();
     todos.failNext = (call) => (call === 'PUT milk.ics' ? OFFLINE() : false);
     store.dispatch(A, { type: 'rename', uid: 'milk', title: 'Oat milk' });
     await store.flush();
-    expect(store.getSnapshot()).toMatchObject({ offline: true, listErrors: {} });
+    expect(store.getSnapshot().listErrors).toEqual({});
     await store.refresh(); // the listing works again; the write still waits
-    expect(store.getSnapshot().offline).toBe(false);
-    expect(store.getSnapshot().listErrors[A]).toBe('Could not reach the server.');
+    expect(store.getSnapshot().listErrors).toEqual({});
+    expect(store.pendingCount()).toBe(1);
   });
 });
 
 describe('AccountStore: the sync scheduler (E1)', () => {
-  /** A stand-in for the scheduler's offline state. */
-  function feed(offline = false) {
-    const listeners = new Set<() => void>();
-    const failures: unknown[] = [];
-    const f = {
-      offline,
-      failures,
-      getSnapshot: () => ({ offline: f.offline }),
-      subscribe: (l: () => void) => {
-        listeners.add(l);
-        return () => listeners.delete(l);
-      },
-      noteFailure: (err: unknown) => failures.push(err),
-      set(value: boolean) {
-        f.offline = value;
-        for (const l of listeners) l();
-      },
-    };
-    return f;
-  }
-
-  it("follows the scheduler's offline state (the one source) and reports its offline failures to it", async () => {
+  it("reports its offline failures to the scheduler (its offline state and backoff), and stops on undo", async () => {
     const { store, failLists } = setup();
-    const sync = feed(true);
-    const undo = store.followSync(sync);
-    expect(store.getSnapshot().offline).toBe(true);
-    await store.refresh(); // a clean listing no longer clears it: the scheduler's pass does
-    expect(store.getSnapshot().offline).toBe(true);
-    sync.set(false);
-    expect(store.getSnapshot().offline).toBe(false);
+    const failures: unknown[] = [];
+    const undo = store.followSync({ noteFailure: (err) => failures.push(err) });
     failLists(OFFLINE());
     await store.refresh();
-    expect(sync.failures).toHaveLength(1);
-    expect(store.getSnapshot().offline).toBe(false); // until the scheduler says so
+    expect(failures).toHaveLength(1);
     expect(store.getSnapshot().error).toBeUndefined();
-    sync.set(true);
-    expect(store.getSnapshot().offline).toBe(true);
     undo();
-    sync.set(false);
-    expect(store.getSnapshot().offline).toBe(true);
+    await store.refresh();
+    expect(failures).toHaveLength(1);
   });
 
   it('a refresh without due items leaves them to the scheduler (step 6)', async () => {

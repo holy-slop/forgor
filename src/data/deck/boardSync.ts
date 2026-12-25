@@ -95,10 +95,10 @@ export class BoardSync {
   }
 
   /**
-   * Only a completed, current listing can confirm a missing card. An offline failure of a board
-   * already shown (loaded or restored) sets no error: the status line says offline (quiet
-   * while offline: docs/behaviour-rules.md, "Offline is quiet"); a board never shown says it
-   * couldn't load.
+   * Only a completed, current listing can confirm a missing card. An offline failure sets no error
+   * (offline is silent: docs/behaviour-rules.md, "Offline is silent"): a board already shown
+   * (loaded or restored) keeps showing, one never shown keeps loading until a sync pass reads it
+   * once back online.
    */
   private async readBoard(): Promise<boolean> {
     const core = this.core;
@@ -119,7 +119,7 @@ export class BoardSync {
           Promise.all([this.api.listBoards(), this.api.listStacks(core.boardId)]));
       } catch (err) {
         if (generation !== this.generation) return false;
-        const quiet = errorCategory(err) === 'offline' && core.snapshot.loadedOnce;
+        const quiet = errorCategory(err) === 'offline';
         core.publish({ loading: false, ...(quiet ? {} : { error: userMessage(err) }) });
         throw err;
       }

@@ -438,26 +438,20 @@ it('shows the device store’s trouble with the board’s saved changes as a sta
   expect(texts).toContain("Saved changes for this board couldn't be read.");
 });
 
-it('shows the account’s offline status line with the changes waiting, under the storage line', async () => {
+it('offline, a board never loaded shows no error and no Retry, only its loading state', async () => {
   const api = createDemoDeckStore();
   const board = (await api.listBoards())[0];
-  const records = new MemorySyncStore();
-  (records as unknown as { rows: Map<string, string> }).rows.set(opKey(board.id, 1), '{nope');
-  const controller = new DeckBoardController(api, board, { records });
-  await controller.hydrate();
-  const listeners = new Set<() => void>();
-  let snapshot = { offline: true, waitingCount: 2 };
-  const account = { subscribe: (l: () => void) => (listeners.add(l), () => void listeners.delete(l)), getSnapshot: () => snapshot };
+  jest.spyOn(api, 'listStacks').mockRejectedValue(new TypeError('Network request failed'));
+  const controller = new DeckBoardController(api, board);
   const root = createRoot();
   mounted.add(root);
   await act(async () => root.render(<DeckBoardScreen controller={controller} meta={new LocalMeta(new MemoryKeyValueStore())}
-    onOpen={jest.fn()} active account={account} />));
-  const texts = () => root.container.queryAll(i => i.type === 'Text').map(i => i.props.children);
-  expect(texts()).toEqual(expect.arrayContaining(["Saved changes for this board couldn't be read.", 'Offline · 2 changes waiting']));
-  expect(texts().indexOf("Saved changes for this board couldn't be read.")).toBeLessThan(texts().indexOf('Offline · 2 changes waiting'));
-  act(() => {
-    snapshot = { offline: false, waitingCount: 2 };
-    for (const l of [...listeners]) l();
-  });
-  expect(texts().some(t => typeof t === 'string' && t.startsWith('Offline'))).toBe(false);
+    onOpen={jest.fn()} active />));
+  const texts = root.container.queryAll(i => i.type === 'Text').map(i => i.props.children);
+  expect(texts.some(t => typeof t === 'string' && /offline|couldn|could not/i.test(t))).toBe(false);
+  expect(root.container.queryAll(i => i.props.testID === 'retry-board')).toEqual([]);
+  expect(root.container.queryAll(i => i.type === 'Alert')).toHaveLength(0);
+  expect(controller.getSnapshot().loadedOnce).toBe(false);
+  expect(controller.getSnapshot().error).toBeUndefined();
+  expect(root.container.queryAll(i => i.type === 'ProgressView')).toHaveLength(1);
 });

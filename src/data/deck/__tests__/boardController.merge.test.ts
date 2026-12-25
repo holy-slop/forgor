@@ -750,8 +750,7 @@ describe('failure policy (decision 10)', () => {
     const w = await world();
     w.server.gate.fail({ path: /\/stacks$/ }, 'offline');
     await expect(w.ctl.refresh()).rejects.toBeInstanceOf(OfflineError);
-    // A loaded board stays quiet offline (the status line says it); a board never loaded says
-    // "Could not reach the server." (boardController.test.ts).
+    // Offline is silent, for a board never loaded too (boardController.test.ts).
     expect(w.ctl.getSnapshot().error).toBeUndefined();
     w.server.gate.fail({ path: /\/stacks$/ }, 500);
     await expect(w.ctl.refresh()).rejects.toBeInstanceOf(HttpError);

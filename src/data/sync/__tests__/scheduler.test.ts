@@ -13,6 +13,8 @@ const LISTING: BoardListing = { boards: [], since: 0 };
 interface Board {
   name: string;
   pending: number;
+  /** False: never loaded (opened offline without a cache). */
+  loadedOnce?: boolean;
 }
 
 function setup(options: { online?: boolean; boards?: Board[] } = {}) {
@@ -36,7 +38,7 @@ function setup(options: { online?: boolean; boards?: Board[] } = {}) {
   const boards = (options.boards ?? []).map((b) => ({
     flush: jest.fn(step(`board ${b.name} flush`)),
     refresh: jest.fn(step(`board ${b.name} refresh`)),
-    getSnapshot: () => ({ pending: b.pending }),
+    getSnapshot: () => ({ pending: b.pending, loadedOnce: b.loadedOnce ?? true }),
   }));
   const participants: SyncParticipants = {
     collections: { flush: jest.fn(step('collections')) },
@@ -111,6 +113,15 @@ it('runs one pass in run order when connectivity goes online (steps 1–6)', asy
     'due',
   ]);
   expect(s.scheduler.getSnapshot()).toMatchObject({ running: false, offline: false });
+});
+
+it('a live board never loaded (opened offline without a cache) is read in step 5, without a flush', async () => {
+  const s = setup({ boards: [{ name: 'a', pending: 0, loadedOnce: false }, { name: 'b', pending: 0 }] });
+  await s.started();
+  s.connectivity.set(false);
+  s.connectivity.set(true);
+  await s.clock.advance(0);
+  expect(s.calls).toEqual([...PASS.slice(0, -1), 'board a refresh', 'due']);
 });
 
 it('the launch pass is full and waits for the cold start (`ready`)', async () => {

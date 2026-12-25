@@ -15,7 +15,7 @@ export interface PendingSource {
 }
 
 export interface AccountPendingHost {
-  /** The count changed: the account snapshot's `waitingCount` follows. */
+  /** A source changed: the account snapshot's `storageError` follows. */
   changed(): void;
   session(): WriteSession | undefined;
   /** The list's controller, if the store has one. */
@@ -27,8 +27,8 @@ export interface AccountPendingHost {
 }
 
 /**
- * The unsent work an account counts besides its lists' own (the Discard warning's `pendingCount`
- * and the status line's `waitingCount`): Home's writes running now, queued moves, the other
+ * The unsent work an account counts besides its lists' own (the Discard warning's `pendingCount`):
+ * Home's writes running now, queued moves, the other
  * sources (the board list, the live board controllers), and the conflicts no counted work stands
  * behind (each item is counted once).
  */
@@ -50,7 +50,7 @@ export class AccountPending {
   /** See `AccountStore.countPending`. */
   countPending(source: PendingSource): () => void {
     this.others.add(source);
-    const unsubscribe = source.subscribe(() => this.host.changed()); // waitingCount
+    const unsubscribe = source.subscribe(() => this.host.changed()); // storageError
     this.host.changed();
     return () => {
       unsubscribe();
@@ -61,12 +61,10 @@ export class AccountPending {
   /** See `AccountStore.homeWrite`. */
   async homeWrite(write: () => Promise<void>) {
     this.homePending++;
-    this.host.changed(); // waitingCount
     try {
       await runInSession(this.host.session(), write);
     } finally {
       this.homePending--;
-      this.host.changed();
     }
   }
 

@@ -81,10 +81,10 @@ describe('overlappingEdit', () => {
 });
 
 describe('DemoFaults', () => {
-  it('offline: writes stay pending without error text, and the account says it is offline', async () => {
+  it('offline: writes stay pending without error text or notices', async () => {
     const { board, list, edit, failures } = await setup();
     demo.faults.setOnline(false);
-    expect(demo.store.getSnapshot().offline).toBe(true);
+    expect(demo.sync.getSnapshot().offline).toBe(true);
     edit(DEMO_TASKS.planTrip, { title: 'Plan summer trip' });
     board.updateCard(DEMO_DECK.cards.photographer, { title: 'Book two photographers' });
     await list.flush();
@@ -95,18 +95,19 @@ describe('DemoFaults', () => {
     const snap = list.getSnapshot();
     expect(snap.pending).toBe(1);
     expect(snap.refused).toEqual([]);
-    // The list screen shows an offline failure as the status line, not as an error banner.
+    // The list screen shows nothing for an offline failure (OFFLINE_TEXT is never shown).
     expect([undefined, OFFLINE_TEXT]).toContain(snap.error);
     expect(board.getSnapshot()).toMatchObject({ pending: 1, refused: [], error: undefined });
     expect(failures).toEqual([]);
-    // Home's line: the reminder and the card.
-    expect(demo.store.getSnapshot()).toMatchObject({ offline: true, waitingCount: 2 });
+    // The reminder and the card wait.
+    expect(demo.sync.getSnapshot().offline).toBe(true);
+    expect(demo.store.pendingCount()).toBe(2);
 
     demo.faults.setOnline(true);
     await demo.sync.run({ join: true });
     expect(list.getSnapshot().pending).toBe(0);
     expect(board.getSnapshot().pending).toBe(0);
-    expect(demo.store.getSnapshot().offline).toBe(false);
+    expect(demo.sync.getSnapshot().offline).toBe(false);
     expect(demo.deck.server.card(DEMO_DECK.cards.photographer)?.title).toBe('Book two photographers');
   });
 
@@ -140,7 +141,6 @@ describe('DemoFaults', () => {
     // Each conflicted reminder and card counts once (held and pending), not again as a conflict.
     expect(list.getSnapshot().pending).toBe(3);
     expect(board.getSnapshot()).toMatchObject({ pending: 2, held: [DEMO_DECK.cards.announcement, DEMO_DECK.cards.tshirts] });
-    expect(demo.store.getSnapshot().waitingCount).toBe(5);
     expect(demo.store.pendingCount()).toBe(5);
   });
 
@@ -193,11 +193,10 @@ describe('DemoFaults', () => {
       object: { type: 'task' as const, key, title: 'Gone', where: 'Reminders' },
       options: [{ id: 'restore', label: 'Restore' }, { id: 'accept', label: 'Accept' }],
     });
-    expect(demo.store.getSnapshot().waitingCount).toBe(0);
+    expect(demo.store.pendingCount()).toBe(0);
     await demo.store.conflicts.record(conflict({ kind: 'list', url: DEMO_LIST.url }, 'not-pending'));
-    expect(demo.store.getSnapshot().waitingCount).toBe(1);
+    expect(demo.store.pendingCount()).toBe(1);
     await demo.store.conflicts.record(conflict({ kind: 'board', id: 999 }, 'card:1'));
-    expect(demo.store.getSnapshot().waitingCount).toBe(2);
     expect(demo.store.pendingCount()).toBe(2);
   });
 

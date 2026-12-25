@@ -39,10 +39,6 @@ export interface AccountSnapshot {
   loadedOnce: boolean;
   /** A request was refused with 401: the stored sign-in no longer works. */
   signedOut: boolean;
-  /** The last refresh (or a later request) could not reach the server. */
-  offline: boolean;
-  /** Unsent work that will sync (`pendingCount` without kept titles): the offline status line counts it. */
-  waitingCount: number;
   /** The device store's trouble with the lists themselves (their changes wait): the status line's, never dismissed. */
   storageError?: string;
   /** Why the list of lists could not be loaded (display text; never for being offline). */
@@ -100,10 +96,8 @@ export interface AccountStoreOptions {
   onEdit?: () => void;
 }
 
-/** The sync scheduler's offline state, as the store follows it (`followSync`). */
+/** The sync scheduler, as the store reports failures to it (`followSync`). */
 export interface OfflineFeed {
-  getSnapshot(): { offline: boolean };
-  subscribe(listener: () => void): () => void;
   /** A request failed: the scheduler classifies it (offline failures set its state and back off). */
   noteFailure(err: unknown): void;
 }
@@ -130,11 +124,9 @@ const MOVES_UNREADABLE = "Moves made offline couldn't be read on this device. De
  *   shows the subtree at the end of the target (`moving: true`) instead of in its source, and an
  *   edit of it made through the target (`dispatch`) is refused by its source.
  * - Account-level failures from any request: `AuthError` sets `signedOut` (the app password is no
- *   longer valid: sign in again), `OfflineError` sets `offline` until a later listing succeeds in a
- *   refresh without network failures. In the app the sync scheduler owns `offline` (`followSync`):
- *   the failure goes to it, and its state is shown. Offline is a state, not an error: it sets no `error` or
- *   `dueItemsError` text, and while the account is offline a list's failure to reach the server is
- *   no `listErrors` text either (screens show the offline status line, `waitingCount`).
+ *   longer valid: sign in again). An `OfflineError` goes to the sync scheduler (`followSync`: its
+ *   offline state and backoff). Offline is silent: it sets no `error`, `dueItemsError` or
+ *   `listErrors` text, and no screen says the account is offline.
  * - Cold start (with `records`): `hydrate()` restores the conflicts, the lists (their last
  *   discovery), queued moves, every list's tasks and the due items before any request, so the
  *   account shows offline as it was (accountCache.ts). `refresh` hydrates first.
@@ -161,9 +153,7 @@ export class AccountStore {
   private infos: TaskListInfo[] = [];
   private refreshing: { run: Promise<void>; full: boolean } | null = null;
   private queuedFull: Promise<void> | null = null;
-  /** Counts network failures: a refresh clears `offline` only if none happened while it ran. */
-  private offlineFailures = 0;
-  /** The sync scheduler, once followed: it owns `offline` (`followSync`). */
+  /** The sync scheduler, once followed: offline failures go to it (`followSync`). */
   private feed: OfflineFeed | undefined;
   private dueRequest = 0;
   private noticeSeq = 0;
@@ -202,8 +192,6 @@ export class AccountStore {
     loading: false,
     loadedOnce: false,
     signedOut: false,
-    offline: false,
-    waitingCount: 0,
     listErrors: {},
     pending: 0,
     keptLists: [],
@@ -217,9 +205,7 @@ export class AccountStore {
   private readonly transfers: TransferRunner;
   /** Tag edits made everywhere without a live board listing: planned again over the next one (deck/tagEdits.ts). */
   readonly tagEdits: PendingTagEdits;
-  private readonly unsubscribeTagEdits: () => void;
   private readonly unsubscribeCollections: () => void;
-  private readonly unsubscribeConflicts: () => void;
   private shownLists: readonly TaskListInfo[] = [];
   /** `options.records`, closed by `dispose`: nothing is stored after it. */
   private readonly records: ClosableSyncStore | undefined;
@@ -278,8 +264,6 @@ export class AccountStore {
     });
     this.unsubscribeCollections = this.collections.subscribe(() => this.collectionsChanged());
     this.tagEdits = new PendingTagEdits(this.records, options.log);
-    this.unsubscribeTagEdits = this.tagEdits.subscribe(() => this.set({})); // waitingCount
-    this.unsubscribeConflicts = this.conflicts.subscribe(() => this.set({})); // waitingCount
     this.transfers = new TransferRunner({
       todos: options.todos,
       session: options.session,
@@ -326,7 +310,7 @@ export class AccountStore {
 
   private set(patch: Partial<AccountSnapshot>) {
     const next = { ...this.snapshot, ...patch };
-    this.snapshot = { ...next, ...this.merged(next.offline) };
+    this.snapshot = { ...next, ...this.merged() };
     for (const l of this.listeners) l();
   }
 
@@ -352,8 +336,6 @@ export class AccountStore {
     this.records?.close();
     this.lists.disposeAll();
     this.unsubscribeCollections();
-    this.unsubscribeTagEdits();
-    this.unsubscribeConflicts();
     this.collections.dispose();
     this.listeners.clear();
   }
@@ -367,21 +349,12 @@ export class AccountStore {
   }
 
   /**
-   * The sync scheduler owns `offline` from now on (the status line's one source): the store shows
-   * its state and reports offline failures to it instead of keeping its own. Returns the undo.
-   * Without one (scripts, tests) the store keeps its own: set by a network failure, cleared by a
-   * refresh without one.
+   * The store's offline failures go to the sync scheduler from now on (its offline state and
+   * backoff). Returns the undo.
    */
   followSync(feed: OfflineFeed): () => void {
     this.feed = feed;
-    const follow = () => {
-      const { offline } = feed.getSnapshot();
-      if (this.feed === feed && offline !== this.snapshot.offline) this.set({ offline });
-    };
-    const unsubscribe = feed.subscribe(follow);
-    follow();
     return () => {
-      unsubscribe();
       if (this.feed === feed) this.feed = undefined;
     };
   }
@@ -538,7 +511,6 @@ export class AccountStore {
 
   private async load(full: boolean, due: boolean): Promise<void> {
     this.set({ loading: true });
-    const offlineBefore = this.offlineFailures;
     // Cold start first (conflicts, lists, records); then, in the run order of docs/architecture.md
     // ("Sync passes"): the lists' own changes (create, fields, delete) go before discovery.
     await this.hydrate();
@@ -571,9 +543,7 @@ export class AccountStore {
     this.collections.applyDiscovery(lists);
     // Never listed and without work: an open screen may still hold the (read-only) controller.
     this.lists.dropUnlisted(listed);
-    // The listing worked; a network failure elsewhere in this run (e.g. Deck) still counts. (A
-    // followed scheduler clears `offline` itself, after a whole pass.)
-    this.set({ lists: this.infos, error: undefined, ...(this.feed ? {} : { offline: this.offlineFailures !== offlineBefore }) });
+    this.set({ lists: this.infos, error: undefined });
 
     const stale = this.infos.filter((info) => {
       const e = this.lists.entry(info.url);
@@ -649,24 +619,19 @@ export class AccountStore {
   private noteError(err: unknown): string {
     const e = toAppError(err);
     if (e instanceof AuthError && !this.snapshot.signedOut) this.set({ signedOut: true });
-    if (e instanceof OfflineError) {
-      this.offlineFailures++;
-      if (this.feed) this.feed.noteFailure(e);
-      else if (!this.snapshot.offline) this.set({ offline: true });
-    }
+    if (e instanceof OfflineError) this.feed?.noteFailure(e);
     return errorText(e);
   }
 
   // -- merged snapshot -------------------------------------------------------------------------
 
   /** The derived parts of the snapshot (accountView.ts); keeps `tasks` identical while no list's tasks changed. */
-  private merged(offline: boolean): Pick<AccountSnapshot, 'tasks' | 'listErrors' | 'pending' | 'keptLists' | 'waitingCount' | 'storageError'> {
+  private merged(): Pick<AccountSnapshot, 'tasks' | 'listErrors' | 'pending' | 'keptLists' | 'storageError'> {
     const view = listsView({
       urls: this.orderedUrls(),
       entry: (url) => this.entries.get(url)!,
       info: (url) => this.listInfo(url),
       name: (url) => this.collections.name(url),
-      offline,
       previous: this.snapshot,
     });
     const pending = (this.collections?.getSnapshot().pending ?? 0) + view.pending;
@@ -675,9 +640,6 @@ export class AccountStore {
       listErrors: view.listErrors,
       pending,
       keptLists: view.keptLists,
-      // As `pendingCount`, without the kept titles (they never sync). A planned tag edit counts as
-      // its boards' queued ops, so only the unplanned ones add to it.
-      waitingCount: pending - view.kept + this.unsent.outside(this.tagEdits?.unplanned ?? 0),
       storageError: this.collections?.getSnapshot().error ?? this.unsent.otherStorageError(),
     };
   }

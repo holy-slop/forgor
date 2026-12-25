@@ -184,7 +184,7 @@ test('offline, a tag edit everywhere is remembered; the next listing plans it ag
   expect(server.board(other.id)!.labels.map(l => l.title).sort()).toEqual(['Bug', 'work']);
   expect(store.tagEdits.count).toBe(1);
   // Planned onto the boards shown: their ops are the waiting work (sent here), so the record adds none.
-  expect(store.getSnapshot().waitingCount).toBe(0);
+  expect(store.pendingCount()).toBe(0);
   expect(await records.scan('tagedit/')).toHaveLength(1);
 
   // The network is back and a listing arrives: the edit is planned again, then forgotten.
@@ -192,7 +192,7 @@ test('offline, a tag edit everywhere is remembered; the next listing plans it ag
   expect(server.board(other.id)!.labels.map(l => l.title).sort()).toEqual(['Bug', 'Job']);
   expect(server.board(board)!.labels.map(l => l.title)).toEqual(['Job']);
   expect(store.tagEdits.count).toBe(0);
-  expect(store.getSnapshot().waitingCount).toBe(0);
+  expect(store.pendingCount()).toBe(0);
   expect(await records.scan('tagedit/')).toEqual([]);
 });
 

@@ -24,7 +24,7 @@ export function isTransient(err: unknown): boolean {
     e.status === 408 || e.status === 429;
 }
 
-/** What `errorText` says for an offline failure (screens show the offline status line instead). */
+/** What `errorText` says for an offline failure (screens never show it: offline is silent). */
 export const OFFLINE_TEXT = 'Could not reach the server.';
 
 /** A short, safe sentence for the user. */

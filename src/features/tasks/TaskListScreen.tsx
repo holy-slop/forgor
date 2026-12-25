@@ -209,7 +209,6 @@ export function TaskListScreen({
           <ListBanners
             controller={controller}
             snap={snap}
-            offline={account.offline}
             accent={accent}
             batch={batch}
             sync={sync}

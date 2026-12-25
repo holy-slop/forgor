@@ -45,7 +45,6 @@ export interface ListsViewInput {
   info(url: string): TaskListInfo | undefined;
   /** The list's last known name (for a list retained for its kept titles). */
   name(url: string): string | undefined;
-  offline: boolean;
   /** The last view: unchanged parts keep their identity. */
   previous: { tasks?: readonly ListTask[]; listErrors?: Readonly<Record<string, string>> } | undefined;
 }
@@ -69,7 +68,7 @@ export interface ListsView {
  * their error texts, and their counts. Caches each list's pre-order on its entry (`order`). Keeps
  * `tasks` and `listErrors` identical to `previous` while nothing in them changed.
  */
-export function listsView({ urls, entry, info, name, offline, previous }: ListsViewInput): ListsView {
+export function listsView({ urls, entry, info, name, previous }: ListsViewInput): ListsView {
   const keptLists: { url: string; name: string; count: number }[] = [];
   const chunks = new Map<string, ListTask[]>();
   const arrivals = new Map<string, ListTask[]>();
@@ -90,8 +89,8 @@ export function listsView({ urls, entry, info, name, offline, previous }: ListsV
       continue;
     }
     chunks.set(url, e.order.items);
-    // Display text (the controller never keeps raw messages). Offline, it is the status line's.
-    if (snap.error && !(offline && snap.error === OFFLINE_TEXT)) listErrors[url] = snap.error;
+    // Display text (the controller never keeps raw messages). Offline is silent.
+    if (snap.error && snap.error !== OFFLINE_TEXT) listErrors[url] = snap.error;
   }
   const prev = previous?.tasks;
   const flat = [...chunks].flatMap(([url, items]) => [...items, ...(arrivals.get(url) ?? [])]);

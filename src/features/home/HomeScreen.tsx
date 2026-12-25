@@ -17,7 +17,6 @@ import type { DemoFaults } from '../../data/demo';
 import { BoardSettings } from '../deck/BoardSettings';
 import { EmptyState, ErrorBanner, LoadingState, StatusLine } from '../../ui/components/States';
 import { useEditingActivity } from '../../ui/editingActivity';
-import { statusLines } from '../../ui/statusLine';
 import { rowChrome } from '../../ui/theme';
 import { Heading, Row, Tiles } from './HomeRows';
 import { ConfirmDelete, HomeEditor } from './Editor';
@@ -80,7 +79,7 @@ export function HomeScreen({
   // Moves made offline that can't be read rank last and never hide the empty states.
   const message = loadError || snapshot.movesError;
   // The lists' storage trouble stays said (their changes wait for it); it is not dismissed.
-  const status = statusLines({ offline: snapshot.offline, waiting: snapshot.waitingCount, storage: snapshot.storageError });
+  const status = snapshot.storageError ? [snapshot.storageError] : [];
   // Queued with Home's other writes; Home reloads once its writes are done (`useHome.editTag`).
   async function editTag(from: string, to: string | null) {
     setTagSettings(undefined);

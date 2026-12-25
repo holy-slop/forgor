@@ -191,7 +191,6 @@ describe('Moves: failures and recovery', () => {
     expect(todos.calls).toEqual(['MOVE trip.ics', 'MOVE hotel.ics', 'MOVE prices.ics', 'REPORT', 'REPORT']);
     expect(store.getSnapshot()).toMatchObject({
       moving: false,
-      offline: true,
       notice: 'Partially moved: 2 of 4 tasks. Could not reach the server. Move the task again to finish.',
     });
 

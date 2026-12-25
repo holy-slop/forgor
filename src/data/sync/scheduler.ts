@@ -23,7 +23,10 @@ export interface SyncParticipants {
     /** The boards created here: a board's queue waits for its create. */
     flush(): Promise<void>;
   };
-  /** The board controllers made so far: those with pending ops are flushed, then read. */
+  /**
+   * The board controllers made so far: those with pending ops are flushed, then read; those never
+   * loaded (opened offline without a cache) are read too.
+   */
   boardControllers(): readonly SyncedBoard[];
   /** Tag edits made everywhere without a live board listing, planned again over this one. */
   replayTagEdits?(listing: BoardListing): Promise<unknown>;
@@ -45,7 +48,7 @@ export interface SyncParticipants {
 export interface SyncedBoard {
   flush(): Promise<void>;
   refresh(): Promise<void>;
-  getSnapshot(): { pending: number };
+  getSnapshot(): { pending: number; loadedOnce: boolean };
 }
 
 export interface SyncSnapshot {
@@ -105,13 +108,14 @@ interface FollowUp {
  *   it), which starts after it; `join` takes the running pass instead. Going online during a pass
  *   asks for a follow-up only if that pass already met an offline failure (its other requests went
  *   out online).
- * - `offline` is the account's one offline state (the status line): set by an offline failure
+ * - `offline` is the account's one offline state (the backoff's; never shown): set by an offline failure
  *   (`noteFailure`, or a step that rejects with one: `errorCategory(err) === 'offline'`) or by the
  *   device being known offline; cleared by a pass that meets no offline failure. Other failures
  *   are their owners' banners and refusals; 401 pauses stay the `WriteSession`'s.
  * - Run order: (1) the lists' own changes, (2) discovery and ctags, (3) each list read then sent,
  *   (4) queued moves, (5) boards: listing, board creates, tag edits planned over the listing, each
- *   board with pending ops flushed then read, (6) due items. A failing step doesn't stop the others.
+ *   board with pending ops flushed then read, each live board never loaded read, (6) due items.
+ *   A failing step doesn't stop the others.
  */
 export class SyncScheduler {
   private readonly listeners = new Set<() => void>();
@@ -312,10 +316,13 @@ export class SyncScheduler {
     await this.step('board creates', () => p.boards.flush());
     const replay = p.replayTagEdits;
     if (listing && replay) await this.step('tag edits', () => replay(listing!));
-    // Also restored ones nothing kicked at cold start, and ones an offline failure stopped.
-    const boards = p.boardControllers().filter((board) => board.getSnapshot().pending > 0);
+    // Also restored ones nothing kicked at cold start, and ones an offline failure stopped. A board
+    // opened offline without a cache loads here once back online.
+    const live = p.boardControllers();
+    const boards = live.filter((board) => board.getSnapshot().pending > 0);
+    const unread = live.filter((board) => !boards.includes(board) && !board.getSnapshot().loadedOnce);
     await Promise.all(boards.map((board) => this.step('board writes', () => board.flush())));
-    await Promise.all(boards.map((board) => this.step('board read', () => board.refresh())));
+    await Promise.all([...boards, ...unread].map((board) => this.step('board read', () => board.refresh())));
     await this.step('due items', () => p.refreshDue());
     this.finish(full, started);
   }

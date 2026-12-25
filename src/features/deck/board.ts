@@ -1,5 +1,6 @@
 import type { DeckBoardController, DeckCard, DeckStack } from '../../data/deck';
 import { normalizeColor } from '../../data/deck/dates';
+import { errorCategory } from '../../data/errorText';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
 import { dueDate, isAllDay, isOverdue } from '../../model/due';
 import { foldText, localDayOf } from '../../model';
@@ -9,9 +10,10 @@ export async function refreshBoard(controller: DeckBoardController, notify: (mes
   try {
     await controller.flush();
     await controller.refresh();
-  } catch {
-    // Read failures already have a retry banner. A failed flush may have no snapshot error.
-    if (!controller.getSnapshot().error) notify('Could not refresh the board. Try again.');
+  } catch (err) {
+    // Offline is silent: the board loads or syncs once back online. Read failures already have a
+    // retry banner. A failed flush may have no snapshot error.
+    if (errorCategory(err) !== 'offline' && !controller.getSnapshot().error) notify('Could not refresh the board. Try again.');
   }
 }
 

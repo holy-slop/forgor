@@ -82,8 +82,7 @@ describe('a board created offline', () => {
     const card = board.createCard(column, 'Passport');
     await Promise.all([board.flush(), runtime.boards.flush()]);
     expect(net.calls).toEqual([]);
-    // The board create and the board's own changes (its queue) wait: the status line counts all three.
-    expect(runtime.store.getSnapshot().waitingCount).toBe(3);
+    // The board create and the board's own changes (its queue) wait: all three count.
     expect(runtime.pendingCount()).toBe(3);
 
     net.offline = false;
@@ -104,7 +103,6 @@ describe('a board created offline', () => {
     expect(board.card(card)?.title).toBe('Passport');
     expect(runtime.boards.getSnapshot().boards.map((b) => b.id)).toEqual([id]);
     expect(runtime.pendingCount()).toBe(0);
-    expect(runtime.store.getSnapshot().waitingCount).toBe(0);
     await board.persisted();
     // Nothing is left under the temporary id; the board is cached under its own.
     expect([...(records as unknown as { rows: Map<string, string> }).rows.keys()].filter((k) => k.includes(String(temp)))).toEqual([]);

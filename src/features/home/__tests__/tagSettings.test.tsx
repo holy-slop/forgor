@@ -32,7 +32,7 @@ jest.mock('../useHome', () => ({
     home: { rows: [], counts: {}, smart: [], tags: [{ tag: 'Work', count: 1 }, { tag: 'Job', count: 1 }] },
     snapshot: {
       listErrors: {}, keptLists: [],
-      offline: true, notice: 'Some cards moved.',
+      notice: 'Some cards moved.',
       lists: [{ url: 'a', displayName: 'A', readOnly: false }, { url: 'r', displayName: 'R', readOnly: true }],
       tasks: mockTasks,
     },
@@ -198,8 +198,7 @@ test('delete asks, deletes everywhere, and a partial failure shows the banner', 
 test('R15: every other banner\'s Retry only refreshes; the failed tag edit is not repeated', async () => {
   const { root, get, all } = await failedDelete();
   mockRefresh.mockClear();
-  // Offline is a status line without buttons (C7): the move notice is the other banner.
-  expect(root.container.queryAll(i => i.type === ('Status' as any))).toHaveLength(1);
+  // The move notice is the other banner.
   const others = all('move-notice');
   expect(others).toHaveLength(1);
   for (const banner of others) await act(async () => banner.props.onRetry());

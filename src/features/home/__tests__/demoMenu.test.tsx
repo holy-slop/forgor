@@ -2,7 +2,6 @@ import { act } from 'react';
 import { Alert } from 'react-native';
 import { createRoot } from 'test-renderer';
 import { createDemo, DEMO_TASKS, type DemoRuntime } from '../../../data/demo';
-import { statusLines } from '../../../ui/statusLine';
 import { HomeScreen } from '../HomeScreen';
 import { HIDE_LIST_DELAY_MS } from '../DemoMenu';
 
@@ -66,7 +65,7 @@ test('only in demo mode', async () => {
   expect(item('demo-menu')).toBeUndefined();
 });
 
-test('Go Offline / Go Online switches the demo network; offline, Home says what waits', async () => {
+test('Go Offline / Go Online switches the demo network; changes made offline sync when it is back', async () => {
   await render(true);
   expect(item('demo-menu')).toMatchObject({ label: 'Demo' });
   expect(item('demo-network').label).toBe('Go Offline');
@@ -74,18 +73,17 @@ test('Go Offline / Go Online switches the demo network; offline, Home says what 
   expect(demo.faults.online).toBe(false);
   expect(item('demo-network').label).toBe('Go Online');
 
-  // A change made offline waits; Home's status line (the account store's state) says so.
+  // A change made offline waits (Home says nothing about being offline).
   const list = demo.store.controllerFor(demo.store.getSnapshot().lists[0].url);
   const [uid] = Object.keys(list.getSnapshot().ui.tasks);
   list.dispatch({ type: 'rename', uid, title: 'Changed offline' });
   await list.flush();
-  const snapshot = demo.store.getSnapshot();
-  expect(statusLines({ offline: snapshot.offline, waiting: snapshot.waitingCount })).toEqual(['Offline · 1 change waiting']);
+  expect(demo.store.pendingCount()).toBe(1);
 
   await act(async () => item('demo-network').onPress());
   await demo.sync.run({ join: true });
   expect(item('demo-network').label).toBe('Go Offline');
-  expect(demo.store.getSnapshot()).toMatchObject({ offline: false, waitingCount: 0 });
+  expect(demo.store.pendingCount()).toBe(0);
 });
 
 test('Simulate Cloud Edits says what changed', async () => {

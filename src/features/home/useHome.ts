@@ -105,7 +105,7 @@ export function useHome(services: HomeServices, active: boolean, boardController
     if (results.some(r => r.status === 'rejected')) setReady(false);
     const failure = results.find(r => r.status === 'rejected');
     setNow(new Date());
-    // Offline is the status line's (a state, not an error). The board listing's failure shows here.
+    // Offline is silent (a state, not an error). The board listing's failure shows here.
     const boardsError = boards.getSnapshot().error;
     if (failure && errorCategory(failure.reason) !== 'offline') setError(errorText(failure.reason));
     else if (boardsError) setError(boardsError);

@@ -184,16 +184,14 @@ it('blocks queued deletion synchronously while confirmed discard clears Keychain
   await cleanup;
 });
 
-it('counts the live board controllers\' queued ops once: in the waiting count and toward the Discard warning', async () => {
+it('counts the live board controllers\' queued ops once toward the Discard warning', async () => {
   const { runtime, request, boardWorker, card } = await setupBoard();
   request.mockRejectedValue(new TypeError('Network request failed'));
   boardWorker.updateCard(card.id, { title: 'Offline' });
   await boardWorker.flush();
   expect(boardWorker.getSnapshot().pending).toBe(1);
-  expect(runtime.store.getSnapshot().waitingCount).toBe(1);
   expect(runtime.pendingCount()).toBe(1);
   runtime.controllers.delete(boardWorker.boardId); // its board went away
-  expect(runtime.store.getSnapshot().waitingCount).toBe(0);
   expect(runtime.pendingCount()).toBe(0);
   runtime.dispose();
 });
@@ -724,16 +722,15 @@ it('keeps a tag edit made without a board listing across a restart, counts it as
   const first = new AccountRuntime(account, storage, jest.fn(), request);
   await first.hydrate();
   await first.store.tagEdits.add({ from: 'work', to: 'Job' }, { planned: false });
-  expect(first.store.getSnapshot().waitingCount).toBe(1);
+  expect(first.pendingCount()).toBe(1);
   first.dispose();
 
   const second = new AccountRuntime(account, storage, jest.fn(), request);
   await second.hydrate();
-  expect(second.store.getSnapshot().waitingCount).toBe(1);
   expect(second.pendingCount()).toBe(1);
   // A listing arrived: the edit is planned again (here no board has the tag) and forgotten.
   expect(await second.replayPendingTagEdits({ boards: [], since: 0 })).toBe(0);
-  expect(second.store.getSnapshot().waitingCount).toBe(0);
+  expect(second.pendingCount()).toBe(0);
   expect(await records.scan('tagedit/')).toEqual([]);
 
   await second.store.tagEdits.add({ from: 'home', to: null }, { planned: false });
@@ -749,11 +746,9 @@ it('counts a remembered tag edit once: only while no board has its changes (a pl
   await runtime.hydrate();
   // Planned onto a board: its queued ops count there, so the record adds nothing.
   await runtime.store.tagEdits.add({ from: 'work', to: 'Job' }, { planned: true });
-  expect(runtime.store.getSnapshot().waitingCount).toBe(0);
   expect(runtime.pendingCount()).toBe(0);
   // Planned onto no board: only the record holds it.
   await runtime.store.tagEdits.add({ from: 'home', to: null }, { planned: false });
-  expect(runtime.store.getSnapshot().waitingCount).toBe(1);
   expect(runtime.pendingCount()).toBe(1);
   expect(expiryMessage(runtime.pendingCount())).toBe('1 change will sync after you sign in to this account.');
   runtime.dispose();

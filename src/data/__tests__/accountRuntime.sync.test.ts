@@ -79,7 +79,7 @@ it('starts after the cold start with a full pass that sends restored board chang
   second.runtime.dispose();
 });
 
-it("any request's offline failure is the status line's offline state; a clean pass after going online ends it", async () => {
+it("any request's offline failure is the scheduler's offline state; a clean pass after going online ends it", async () => {
   const w = world();
   const board = await w.cloud.createBoard({ title: 'Trip', color: '0082c9' });
   w.runtime.start();
@@ -90,14 +90,13 @@ it("any request's offline failure is the status line's offline state; a clean pa
   controller.createStack('To do'); // the board's own worker fails offline
   await controller.flush();
   expect(w.runtime.sync.getSnapshot().offline).toBe(true);
-  expect(w.runtime.store.getSnapshot().offline).toBe(true);
 
   w.net.offline = false;
   w.connectivity.set(false);
   w.connectivity.set(true);
   await settle();
   expect((await w.cloud.listStacks(board.id)).map((s) => s.title)).toEqual(['To do']);
-  expect(w.runtime.store.getSnapshot().offline).toBe(false);
+  expect(w.runtime.sync.getSnapshot().offline).toBe(false);
   w.runtime.dispose();
 });
 

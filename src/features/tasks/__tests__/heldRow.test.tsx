@@ -37,7 +37,7 @@ test('a hold shows the mark on its row and a resolve clears it (the row re-rende
   todos.seed('m', createTodoIcs(t('m', 'buy milk'), new Date('2026-12-15T11:00:00Z')));
   const center = new ConflictCenter(new MemorySyncStore());
   const controller = new TaskListController(todos, url, { records: new MemorySyncStore(), conflicts: center });
-  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], tasks: [], moving: false, offline: false };
+  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], tasks: [], moving: false };
   const services: any = {
     meta: new LocalMeta(new MemoryKeyValueStore()),
     store: { controllerFor: () => controller, getSnapshot: () => account, subscribe: () => () => {}, conflicts: center },
@@ -74,7 +74,7 @@ test('an arriving row whose queued move waits on a transfer conflict has the mar
   const center = new ConflictCenter(new MemorySyncStore());
   const controller = new TaskListController(todos, url, { records: new MemorySyncStore(), conflicts: center });
   const account = {
-    lists: [{ url, displayName: 'Test', readOnly: false }], moving: false, offline: false,
+    lists: [{ url, displayName: 'Test', readOnly: false }], moving: false,
     tasks: [{ listUrl: url, moving: true, task: t('x', 'Moved') }, { listUrl: url, moving: true, task: t('y', 'Also moved') }],
   };
   const services: any = {

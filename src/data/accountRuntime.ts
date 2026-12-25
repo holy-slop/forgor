@@ -74,7 +74,7 @@ const unknownBoard = (id: number): DeckBoard => ({ id, title: '', color: '', arc
  * knows (a discard cut short) are cleared at start.
  */
 export class AccountRuntime {
-  /** The live board controllers by board id: the store counts their queued ops (status line, Discard). */
+  /** The live board controllers by board id: the store counts their queued ops (the Discard warning). */
   readonly controllers = new LiveBoards();
   readonly store: AccountStore;
   /** The boards, cached, and the boards created here (deck/boardList.ts). */
