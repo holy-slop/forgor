@@ -2,8 +2,10 @@ import { defaultNewUid } from '../../model/tree';
 import type { SyncStore } from '../sync/store';
 import { WriteBehind, type Timers, type WriteBatch } from '../sync/writeBehind';
 import { emptyIndexes, emptyTables, live, updateIndexes } from './indexes';
+import { hasShape, parentOf } from './shapes';
 import type { DataOf, Row, StoreState, SyncMeta, TableName, Tables, Tx } from './types';
 
+/** Loading order: a row's owner (`parentOf`) loads before it. */
 const TABLES: TableName[] = ['lists', 'tasks', 'boards', 'columns', 'cards', 'labels', 'comments', 'drafts'];
 const CORRUPT_TEXT = "Some saved items couldn't be read.";
 const FAILED_TEXT = "Couldn't save changes on this iPhone. Retrying…";
@@ -224,8 +226,10 @@ export class LocalStore {
       const records = await this.records.scan<string>(prefix, options);
       const ids = new Set<string>();
       for (const { key, value } of records) {
+        // A row missing what its table needs, or whose list or board is gone, is skipped and kept.
         const data = (value as { data?: unknown } | null)?.data;
-        if (typeof data !== 'object' || data === null) {
+        const parent = hasShape(table, data) ? parentOf(table, data) : undefined;
+        if (!hasShape(table, data) || (parent && !tables[parent.table].has(parent.id))) {
           this.corrupt.add(key);
           continue;
         }

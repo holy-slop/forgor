@@ -4,6 +4,7 @@ import type { Timers } from '../../sync/writeBehind';
 import { LocalStore } from '../localStore';
 
 const list = { id: 'L', name: 'L', color: '#fff', order: 0, readOnly: false };
+const board = { id: 'B', title: 'B', color: '#fff', archived: false, canManage: true, canEdit: true };
 const task = (uid: string): Task => ({ uid, summary: uid }) as unknown as Task;
 const card = (id: string, order = 1): Card => ({
   id, boardId: 'B', columnId: 'C', title: id, description: '', order, due: null, done: null,
@@ -22,6 +23,7 @@ describe('LocalStore persistence', () => {
     a.transact((tx) => {
       tx.put('lists', 'L', list);
       tx.put('tasks', 'r1', { id: 'r1', listId: 'L', task: task('u1') });
+      tx.put('boards', 'B', board);
       tx.put('cards', 'a', card('a'));
       tx.put('drafts', 'd', { key: 'comment:a', text: 'hi', rev: 1 });
     });
@@ -56,7 +58,7 @@ describe('LocalStore persistence', () => {
   it('keeps the record of a tombstoned synced row with sync.deleted', async () => {
     const records = new MemorySyncStore();
     const store = make(records);
-    store.transact((tx) => tx.put('cards', 'a', card('a')));
+    store.transact((tx) => { tx.put('boards', 'B', board); tx.put('cards', 'a', card('a')); });
     store.setSync('cards', 'a', { backend: 'deck' });
     store.transact((tx) => tx.remove('cards', 'a'));
     await store.persisted();
@@ -69,7 +71,7 @@ describe('LocalStore persistence', () => {
 
   it('skips and keeps a corrupt record', async () => {
     const inner = new MemorySyncStore();
-    await inner.batch([{ key: 'cards/ok', value: { data: card('ok') } }]);
+    await inner.batch([{ key: 'boards/B', value: { data: board } }, { key: 'cards/ok', value: { data: card('ok') } }]);
     const batch = jest.fn((puts: { key: string; value: unknown }[], deletes?: string[]) => inner.batch(puts, deletes));
     const records: SyncStore = {
       get: (k) => inner.get(k),
@@ -138,6 +140,7 @@ describe('LocalStore hardening', () => {
       { key: 'cards/n', value: 42 },
       { key: 'cards/e', value: {} },
       { key: 'cards/ok', value: { data: card('ok') } },
+      { key: 'boards/B', value: { data: board } },
     ]);
     const batch = jest.spyOn(inner, 'batch');
     const store = make(inner);
@@ -167,6 +170,80 @@ describe('LocalStore hardening', () => {
     store.transact((tx) => tx.remove('cards', 'v'));
     await store.persisted();
     expect(rows.get('cards/v')).toBe(text);
+  });
+
+  it('launches past a task record of the wrong shape, reports it and never overwrites it', async () => {
+    const inner = new MemorySyncStore();
+    await inner.batch([
+      { key: 'lists/L', value: { data: list } },
+      { key: 'tasks/bad', value: { data: { id: 'bad', listId: 'L' } } },
+      { key: 'tasks/ok', value: { data: { id: 'ok', listId: 'L', task: task('u1') } } },
+    ]);
+    const before = await inner.get('tasks/bad');
+    const store = make(inner);
+    await expect(store.hydrate()).resolves.toBeUndefined();
+    expect(store.getState().storage).toBe(CORRUPT);
+    expect(store.getState().tables.tasks.has('bad')).toBe(false);
+    expect(Object.keys(store.getState().index.tasksByList.get('L')!)).toEqual(['u1']);
+    store.transact((tx) => tx.put('tasks', 'bad', { id: 'bad', listId: 'L', task: task('u2') }));
+    store.transact((tx) => tx.remove('tasks', 'bad'));
+    store.transact((tx) => tx.put('tasks', 'new', { id: 'new', listId: 'L', task: task('u3') }));
+    await store.persisted();
+    expect(await inner.get('tasks/bad')).toEqual(before);
+    expect(await inner.get('tasks/new')).toBeDefined();
+  });
+
+  it('treats a record of the wrong shape for its table as corrupt, table by table', async () => {
+    const inner = new MemorySyncStore();
+    const good = [
+      { key: 'lists/L', value: { data: list } },
+      { key: 'tasks/t', value: { data: { id: 't', listId: 'L', task: task('u') } } },
+      { key: 'boards/B', value: { data: board } },
+      { key: 'columns/C', value: { data: { id: 'C', boardId: 'B', title: 'C', order: 0 } } },
+      { key: 'cards/k', value: { data: card('k') } },
+      { key: 'labels/l', value: { data: { id: 'l', boardId: 'B', title: 'l', color: '#fff' } } },
+      { key: 'comments/m', value: { data: { id: 'm', cardId: 'k', message: 'hi', author: 'You', createdAt: '2026', mine: true } } },
+      { key: 'drafts/d', value: { data: { key: 'comment:k', text: 'x', rev: 1 } } },
+    ];
+    const bad = [
+      { key: 'lists/x', value: { data: { name: 'no id' } } },
+      { key: 'tasks/x1', value: { data: { id: 'x1', task: task('v') } } },
+      { key: 'tasks/x2', value: { data: { id: 'x2', listId: 'L', task: { summary: 'no uid' } } } },
+      { key: 'boards/x', value: { data: { id: 'x' } } },
+      { key: 'columns/x', value: { data: { id: 'x', title: 'no board' } } },
+      { key: 'cards/x1', value: { data: { ...card('x1'), labelIds: undefined } } },
+      { key: 'cards/x2', value: { data: { ...card('x2'), columnId: 3 } } },
+      { key: 'labels/x', value: { data: { id: 'x', title: 'no board', color: '#fff' } } },
+      { key: 'comments/x', value: { data: { id: 'x', message: 'no card' } } },
+      { key: 'drafts/x', value: { data: { text: 'no key' } } },
+    ];
+    await inner.batch([...good, ...bad]);
+    const store = make(inner);
+    await store.hydrate();
+    const { tables, storage } = store.getState();
+    expect(storage).toBe(CORRUPT);
+    const loaded = Object.entries(tables).flatMap(([table, rows]) => [...rows.keys()].map((id) => `${table}/${id}`));
+    expect(loaded.sort()).toEqual(good.map((r) => r.key).sort());
+  });
+
+  it('leaves out tasks whose list is missing and columns, cards and labels whose board is missing', async () => {
+    const inner = new MemorySyncStore();
+    await inner.batch([
+      { key: 'tasks/t', value: { data: { id: 't', listId: 'gone', task: task('u') } } },
+      { key: 'columns/C', value: { data: { id: 'C', boardId: 'B', title: 'C', order: 0 } } },
+      { key: 'cards/k', value: { data: { ...card('k'), due: '2026-01-01' } } },
+      { key: 'labels/l', value: { data: { id: 'l', boardId: 'B', title: 'l', color: '#fff' } } },
+    ]);
+    const store = make(inner);
+    await store.hydrate();
+    const { tables, index, storage } = store.getState();
+    expect(storage).toBe(CORRUPT);
+    expect(index.tasksByList.size).toBe(0);
+    expect(index.columnsByBoard.size).toBe(0);
+    expect(index.cardsByColumn.size).toBe(0);
+    expect(index.labelsByBoard.size).toBe(0);
+    expect([tables.tasks.size, tables.columns.size, tables.cards.size, tables.labels.size]).toEqual([0, 0, 0, 0]);
+    expect(await inner.get('tasks/t')).toBeDefined();
   });
 
   it('a throwing subscriber does not break the write retry', async () => {

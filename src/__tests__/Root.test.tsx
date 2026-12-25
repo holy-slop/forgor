@@ -157,6 +157,14 @@ test('a failure to remove the old data never blocks the launch', async () => {
   expect(all('new-list')).toHaveLength(1);
 });
 
+test('a saved reminder of the wrong shape never stops the launch', async () => {
+  const { records, device } = phone();
+  await records.batch([{ key: 'tasks/bad', value: { data: { id: 'bad', listId: 'L' } } }]);
+  await launch(device);
+  expect(all('new-list')).toHaveLength(1);
+  expect(running().store.getState().storage).toBe("Some saved items couldn't be read.");
+});
+
 test('a device store that cannot be read offers Try Again', async () => {
   const { records, device } = phone();
   jest.spyOn(records, 'scan').mockRejectedValueOnce(new Error('disk'));
