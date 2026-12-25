@@ -15,7 +15,7 @@ export const READ_ONLY_NOTICE = 'This list is read-only.';
 const MISSING_TASK_NOTICE = 'This task is no longer in this list. Your change was not saved.';
 const EMPTY: TaskMap = {};
 /** Actions that only change the screen, never the tasks. */
-const VIEW_ONLY = new Set<Action['type']>(['toggleCollapsed', 'setShowCompleted', 'stopEditing', 'startEditing']);
+const VIEW_ONLY = new Set<Action['type']>(['toggleCollapsed', 'setShowCompleted', 'stopEditing']);
 
 interface Own {
   collapsed: ReadonlySet<string>;
@@ -153,7 +153,10 @@ export class ListSession {
     const gone = this.store.transact((tx) => deleteTasks(tx, this.listId, uids, reason));
     const o = this.own;
     const patch: Partial<Own> = {};
-    if (o.editingUid && gone.includes(o.editingUid)) patch.editingUid = undefined;
+    const discard = o.draftUid !== undefined && uids.includes(o.draftUid);
+    if (discard) Object.assign(patch, { draftUid: undefined, draft: undefined });
+    if (o.editingUid && (discard && o.editingUid === o.draftUid || gone.includes(o.editingUid))) patch.editingUid = undefined;
+    if (Object.keys(patch).length === 0) return true;
     this.set(patch);
     this.emit();
     return true;

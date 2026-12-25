@@ -105,4 +105,50 @@ describe('ListSession', () => {
     expect(s.dispatch({ type: 'addAtEnd' })).toBe(false);
     expect(s.getSnapshot().notice).toBeUndefined();
   });
+
+  it('refuses startEditing on a read-only list with the notice', () => {
+    const store = makeStore();
+    seed(store, [t('a')], true);
+    const s = new ListSession(store, 'L', NOW);
+    expect(s.dispatch({ type: 'startEditing', uid: 'a' })).toBe(false);
+    expect(s.getSnapshot().notice).toBe(READ_ONLY_NOTICE);
+    expect(s.getSnapshot().ui.editingUid).toBeUndefined();
+  });
+
+  it('keeps a blank draft across another session write; submitEdit chains leave one unstored blank', () => {
+    const store = makeStore();
+    seed(store, [t('a')]);
+    const s = new ListSession(store, 'L', NOW);
+    const other = new ListSession(store, 'L', NOW);
+    s.dispatch({ type: 'addAtEnd' });
+    const d1 = s.getSnapshot().ui.draftUid!;
+    other.dispatch({ type: 'rename', uid: 'a', title: 'A2' });
+    expect(s.getSnapshot().ui.draftUid).toBe(d1);
+    expect(s.getSnapshot().ui.tasks[d1]).toBeDefined();
+    expect(s.getSnapshot().ui.tasks.a.title).toBe('A2');
+    s.dispatch({ type: 'submitEdit', uid: d1, title: 'One' });
+    const d2 = s.getSnapshot().ui.draftUid!;
+    s.dispatch({ type: 'submitEdit', uid: d2, title: 'Two' });
+    const { ui } = s.getSnapshot();
+    const blanks = Object.values(ui.tasks).filter((x) => x.title.trim() === '');
+    expect(blanks).toHaveLength(1);
+    expect(blanks[0].uid).toBe(ui.draftUid);
+    expect(stored(store)[ui.draftUid!]).toBeUndefined();
+    expect(Object.values(stored(store)).map((x) => x.title).sort()).toEqual(['A2', 'One', 'Two']);
+  });
+
+  it('deleteTasks of the draft uid discards the draft; unrelated deletes keep the identity', () => {
+    const store = makeStore();
+    seed(store, [t('a')]);
+    const s = new ListSession(store, 'L', NOW);
+    s.dispatch({ type: 'addAtEnd' });
+    const d = s.getSnapshot().ui.draftUid!;
+    expect(s.deleteTasks([d], 'user')).toBe(true);
+    const snap = s.getSnapshot();
+    expect(snap.ui.draftUid).toBeUndefined();
+    expect(snap.ui.editingUid).toBeUndefined();
+    expect(snap.ui.tasks[d]).toBeUndefined();
+    s.deleteTasks(['nope'], 'user');
+    expect(s.getSnapshot()).toBe(snap);
+  });
 });
