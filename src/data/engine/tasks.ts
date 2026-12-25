@@ -1,7 +1,7 @@
 import { effectiveParent, sameFields, type Task, type TaskMap, type TaskRecord } from '../../model';
 import { outcomeOf } from '../backends/outcome';
 import type { ListsBackend, Outcome, RemoteList, RemoteTask, TaskAddress, TaskRef } from '../backends/types';
-import { errorCategory } from '../errorText';
+import { errorCategory, errorText } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { MERGE_ROUNDS, planMerge, serverAncestors, type MergePlan } from '../taskConflicts';
 import {
@@ -119,6 +119,8 @@ function confirmed(sync: TaskSync, cloud: RemoteTask): TaskSync {
 function reconcileGone(tx: Tx, row: Row<TaskRecord>, sync: TaskSync, listHref: string | undefined, context: ReconcileContext): ReconcileResult {
   const id = row.data.id;
   if (sync.deleted) {
+    // A create that may have landed is read at its address before its delete (`pushDelete`).
+    if (!sync.remote?.etag && sync.uncertain?.length) return { kind: 'unchanged' };
     tx.purge('tasks', id); // #16: deleted on both sides
     return { kind: 'purged' };
   }
@@ -452,7 +454,10 @@ function dropCandidate(ctx: EngineContext, id: string, sent: Task): void {
   });
 }
 
-/** Reads the row's copy at `address` and reconciles with it ('stop': the read failed, the list waits). */
+/**
+ * After a 412: reads the row's copy at `address` and reconciles with it. A failed read counts an
+ * attempt on the row (offline and sign-in end the pass), like the write it follows.
+ */
 async function refetch(ctx: EngineContext, backend: ListsBackend, run: TaskRun, list: SyncedList, id: string, address: TaskAddress): Promise<Next> {
   let fresh: RemoteTask | 'gone';
   try {
@@ -461,8 +466,7 @@ async function refetch(ctx: EngineContext, backend: ListsBackend, run: TaskRun, 
     const outcome = outcomeOf(error);
     ctx.log(`sync: task read failed: ${errorCategory(error)}`);
     if (endsPass(outcome)) throw error;
-    ctx.stall();
-    return 'stop';
+    return failed(ctx, id, 'transient', errorText(error));
   }
   const row = tasksOf(ctx).get(id);
   // Another task at the address: this one isn't there.

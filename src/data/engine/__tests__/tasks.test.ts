@@ -400,6 +400,19 @@ describe('lost answers', () => {
     expect(writes((await passCalls(h)).calls)).toEqual([]);
     expect(rowOf(h, lost)).toBeUndefined();
     expect(conflicts(h)).toEqual([]);
+
+    // Landed, but a read from before it landed misses it: its address is read before the delete.
+    const missed = newTask(h, id, 'missed', 'Mine three');
+    const before = await h.todos.listTodos(WORK.url);
+    h.todos.failAfter = (call) => call === 'PUT-new missed';
+    expect(await h.pass()).toEqual(['offline']);
+    h.edit((tx) => void deleteTasks(tx, id, ['missed'], 'user'));
+    const read = jest.spyOn(h.todos, 'listTodos').mockResolvedValueOnce(before); // (not in the call log)
+    expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'GET', 'DELETE missed.ics'], failures: [] });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(rowOf(h, missed)).toBeUndefined();
+    expect(object(h, `${WORK.url}missed.ics`)).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
   });
 
   it('does not treat a rejected PUT as a candidate', async () => {
@@ -601,6 +614,27 @@ describe('failures', () => {
     expect(writes((await passCalls(h)).calls)).toEqual(['PUT work-slides-1.ics']);
     expect(syncOf(h, slides)?.uncertain).toBeUndefined();
     expect(dirty(h, slides)).toBe(false);
+  });
+
+  it('a failed read after a 412 counts an attempt; offline does not', async () => {
+    const { h, id } = await pulled();
+    const report = idOf(h, id, 'Report');
+    rename(h, id, 'work-report-0', 'Report v2');
+    h.todos.failWhen = (call) =>
+      call === 'PUT work-report-0.ics' ? new PreconditionFailedError(REPORT) : call === 'GET' ? new HttpError('Unavailable', 503) : false;
+    expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'REPORT', 'PUT work-report-0.ics', 'GET'], failures: [] });
+    expect(syncOf(h, report)?.attempts).toBe(1);
+    expect(h.engine.stalled()).toBe(true);
+    for (let attempt = 2; attempt <= 5; attempt++) await h.pass();
+    expect(syncOf(h, report)?.refused).toEqual({ message: 'The server refused the request (HTTP 503).', attempts: 5 });
+    expect(h.engine.stalled()).toBe(false);
+
+    const slides = idOf(h, id, 'Slides');
+    rename(h, id, 'work-slides-1', 'Slides v2');
+    h.todos.failWhen = (call) =>
+      call === 'PUT work-slides-1.ics' ? new PreconditionFailedError(SLIDES) : call === 'GET' ? new TypeError('Network request failed') : false;
+    expect(await h.pass()).toEqual(['offline']);
+    expect(syncOf(h, slides)?.attempts).toBeUndefined();
   });
 
   it('a refused update leaves the edit and lets other rows go out', async () => {
