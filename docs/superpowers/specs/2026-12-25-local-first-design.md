@@ -276,10 +276,10 @@ Decided by the owner during review: moving to the device always deletes from Nex
 - Part 3: `setTasks` treats a missing task as deleted; diff against the caller's base map or require a fresh `getSnapshot()`.
 - Part 3: a draft given children via indent writes orphans; `discardRefusedEdit` and read-only notices in smart views; the deleted "retry moves a waiting root" test returns with the engine.
 - Part 3: stale DemoFaults and controller comments (`memoryStore.ts`, `memoryServer.ts`, `demo/collections.ts`).
-- Part 4: `editTag` with two labels sharing a `tagKey`; `setCommentDraft` on read-only boards; BoardSettings in Home has no alert.
+- Part 4: `editTag` with two labels sharing a `tagKey`; `setCommentDraft` on read-only boards; BoardSettings in Home has no alert; comments whose card is missing get no parent check at launch (unreachable, harmless).
 - Part 5: `LocalMeta` loads asynchronously, causing the list and board settings gates and Home's group flicker; load it in `Workspace.start()`.
-- Part 5: local write failures are shown nowhere; route them to Sync Issues. `Root.tsx`'s board-delete `.catch` swallows errors.
+- Part 5: local write failures are shown nowhere; route them to Sync Issues. `Root.tsx`'s board-delete `.catch` swallows errors. Corrupt, other-version and orphaned rows are kept forever and the storage notice can't be cleared; Sync Issues should show them and offer to discard.
 - Part 5: restore Archive (now offered only for boards with a sync backend, `BoardSnapshot.archivable`) when archive browsing or sync exists.
 - Part 6: online-first leftovers: Home's tag-edit retry queue, description-draft recovery, `createLocalMeta`/`createAccountStorage`/`openAccountRecords`.
 - Part 6: `killAndRelaunch` leaks on early failure; the deck-integration "upcoming: done cards left out" live check; the `listUrls` fallback in saved smart lists; leftover `url` variable names.
-- Part 6: the AGENTS.md Purity line, the `Tx` type export, fixtures' `name in ids`, and `ListSession`'s unused `now`.
+- Part 6: the AGENTS.md Purity line, the `Tx` type export, fixtures' `name in ids`, and `ListSession`'s unused `now`; `docs/development.md`'s Demo menu section and sample-data mention, and the archive line in `docs/features.md`.
