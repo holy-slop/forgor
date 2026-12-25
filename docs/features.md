@@ -22,6 +22,7 @@ Forgor brings an Apple Reminders-style workflow to Nextcloud Tasks and Deck on i
 
 ## Limits and deferred features
 
+- Nextcloud sync is being rebuilt; this build keeps everything on the device.
 - No location triggers, alerts, notifications, flags, priority controls or attachments. Deck omits assignee management and browsing archived items. Sharing management, reminder images, templates, print, a custom app icon and TestFlight distribution are outside v1.
 - Expo Go supports drag reordering within a group of siblings or a column. Use Indent, Outdent and Move to change parents or columns. Native drop-to-nest and cross-column drag need a development build: a SwiftUI module registered through `@expo/ui`'s `ViewModifierRegistry` that drives the drag itself (do not combine `.draggable` with `List.onMove`). A development build on a physical iPhone needs an Apple Developer Program account; a simulator build does not.
 - Nothing syncs while the app is closed; the next launch or return to the foreground does. A partial move may need a retry. After an expired sign-in, sign back in to the same account to resume pending work.
