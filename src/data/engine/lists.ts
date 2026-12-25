@@ -4,7 +4,7 @@ import type { ListRef, ListsBackend, Outcome, RemoteList, RemoteTask } from '../
 import { errorCategory } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type ConflictReason, type Resolution } from '../sync/conflicts';
-import { movesOut } from './moves';
+import { leaveSource, movesOut } from './moves';
 import {
   countAttempt, endsPass, listConfirmed, listFields, passError, refuse, taskDirty, without, withParent,
   type EngineContext, type ListSync, type Pass, type TaskSync,
@@ -602,10 +602,44 @@ async function reconcile(ctx: EngineContext, cid: string, want: Wanted | undefin
   }
 }
 
-/** The list and its rows leave the device: purged, their conflicts dropped, the workspace told. */
-async function forgetList(ctx: EngineContext, id: string): Promise<void> {
+/**
+ * A row of the list whose server copy (or claim) is in another list: moved in, the move not sent.
+ * Leaving the list, it can't stay where it is on the server as if never moved.
+ */
+function movedIn(row: Row<TaskList>, task: Row<TaskRecord>): boolean {
+  const remote = (task.sync as TaskSync | undefined)?.remote;
+  return !!remote && remote.list !== syncOf(row).remote?.href;
+}
+
+/**
+ * A row moved into a list whose changes are discarded goes back to its source list as the server
+ * has it there (a delete comes back too). False when it can't (no server copy, or no source list).
+ */
+function returnHome(ctx: EngineContext, tx: Tx, taskId: string, task: Row<TaskRecord>): boolean {
+  const sync = task.sync as TaskSync;
+  const remote = sync.remote!;
+  const home = [...tx.state().tables.lists].find(([lid, list]) => lid !== task.data.listId && list.sync?.backend === ctx.backendId && (list.sync as ListSync).remote?.href === remote.list)?.[0];
+  if (!remote.etag || !sync.base || !home) return false;
+  const rest = without(sync, 'deleted', 'refused', 'attempts', 'uncertain', 'held');
+  tx.putRow('tasks', taskId, { data: { ...task.data, listId: home, task: sync.base }, sync: { ...rest, remote: without(remote, 'moving') }, origin: task.origin });
+  return true;
+}
+
+/**
+ * The list and its rows leave the device: purged, their conflicts dropped, the workspace told.
+ * Rows moved in whose server copy is in another list: their source object is deleted (the user
+ * moved, or deleted, them; `leaveSource`), or with `discard` they go back there.
+ */
+async function forgetList(ctx: EngineContext, id: string, options: { discard?: boolean } = {}): Promise<void> {
   ctx.write((tx) => {
-    for (const [taskId] of taskRows(tx.state().tables, id)) tx.purge('tasks', taskId);
+    const list = tx.raw('lists', id);
+    for (const [taskId, task] of taskRows(tx.state().tables, id)) {
+      if (list && movedIn(list, task)) {
+        if (options.discard && returnHome(ctx, tx, taskId, task)) continue;
+        if (!options.discard) leaveSource(ctx, tx, task);
+      }
+      tx.purge('tasks', taskId);
+    }
     tx.purge('lists', id);
   });
   await dropConflicts(ctx, id);
@@ -652,12 +686,12 @@ export async function resolveList(ctx: EngineContext, conflict: Conflict, resolu
     case 'containerGone':
       if (chosen === 'device') return keepOnDevice(ctx, id);
       if (chosen === 'recreate') return recreate(ctx, id);
-      if (chosen === 'discard') return forgetList(ctx, id);
+      if (chosen === 'discard') return forgetList(ctx, id, { discard: true });
       throw unsupported();
     case 'readOnly':
       if (chosen === 'device') return keepOnDevice(ctx, id);
       if (chosen === 'retry') return retry(ctx, id);
-      if (chosen === 'discard') return conflict.detail?.reason === 'createRefused' ? forgetList(ctx, id) : discardWork(ctx, id, conflict.detail?.reason);
+      if (chosen === 'discard') return conflict.detail?.reason === 'createRefused' ? forgetList(ctx, id, { discard: true }) : discardWork(ctx, id, conflict.detail?.reason);
       throw unsupported();
     default:
       throw unsupported();
@@ -695,14 +729,18 @@ function restore(ctx: EngineContext, id: string): void {
 
 /**
  * Keep on This iPhone: the list and its tasks become device rows. Every local edit stays, each
- * row keeps its origin (moving it back later loses nothing), unsent deletes are done.
+ * row keeps its origin (moving it back later loses nothing), unsent deletes are done. A task
+ * moved in whose server copy is still in its source list leaves it (`leaveSource`): the user
+ * moved it here, so the source's next read doesn't bring it back as a second copy.
  */
 async function keepOnDevice(ctx: EngineContext, id: string): Promise<void> {
   ctx.write((tx) => {
     const row = tx.raw('lists', id);
     if (!row) return;
+    const rows = taskRows(tx.state().tables, id);
+    for (const [, task] of rows) if (movedIn(row, task)) leaveSource(ctx, tx, task);
     tx.putRow('lists', id, { data: { ...row.data, readOnly: false }, origin: row.origin });
-    for (const [taskId, task] of taskRows(tx.state().tables, id)) {
+    for (const [taskId, task] of rows) {
       if (task.sync?.deleted) tx.purge('tasks', taskId);
       else if (task.sync) tx.setSync('tasks', taskId, undefined);
     }
@@ -710,13 +748,18 @@ async function keepOnDevice(ctx: EngineContext, id: string): Promise<void> {
   await dropConflicts(ctx, id);
 }
 
-/** Recreate List (#28): made again at a new address, its tasks as creates (on their origin). */
+/**
+ * Recreate List (#28): made again at a new address, its tasks as creates (on their origin). A
+ * task moved in leaves its source list (`leaveSource`), so it is on the server once, in the new list.
+ */
 async function recreate(ctx: EngineContext, id: string): Promise<void> {
   ctx.write((tx) => {
     const row = tx.raw('lists', id);
     if (!row) return;
+    const rows = taskRows(tx.state().tables, id);
+    for (const [, task] of rows) if (movedIn(row, task)) leaveSource(ctx, tx, task);
     tx.putRow('lists', id, { data: { ...row.data, readOnly: false }, sync: { backend: ctx.backendId }, origin: row.origin });
-    for (const [taskId, task] of taskRows(tx.state().tables, id)) {
+    for (const [taskId, task] of rows) {
       if (task.sync?.deleted) tx.purge('tasks', taskId);
       else if (task.sync) tx.setSync('tasks', taskId, { backend: ctx.backendId });
     }

@@ -498,6 +498,57 @@ describe('edits during a pass', () => {
   });
 });
 
+describe('a list that leaves the backend during a pass', () => {
+  it('Keep on This iPhone chosen while a pass runs: nothing more of the list is sent, and its rows are not linked again', async () => {
+    const h = await harness({ tasks: { Work: ['R'], Personal: ['A', 'B'] } });
+    expect(await h.pass()).toEqual([]);
+    const work = h.listId('Work');
+    const personal = h.listId('Personal');
+    // A refused change gives Personal a readOnly conflict.
+    rename(h, personal, 'personal-a-0', 'A2');
+    h.todos.failNext = (call) => (call === 'PUT personal-a-0.ics' ? new HttpError('Forbidden', 403) : false);
+    await h.pass();
+    const cid = conflicts(h).find((c) => c.kind === 'readOnly')!.id;
+    expect(cid).toBeDefined();
+
+    // Keep on This iPhone is chosen while Work's PUT is out, before Personal's changes go.
+    rename(h, work, 'work-r-0', 'R2');
+    rename(h, personal, 'personal-b-1', 'B2');
+    let resolved: Promise<void> | undefined;
+    h.todos.beforeRequest = (call) => {
+      if (call === 'PUT work-r-0.ics' && !resolved) resolved = h.center.resolve(cid, { kind: 'option', option: 'device' });
+    };
+    const { calls } = await passCalls(h);
+    await resolved;
+    expect(writes(calls)).toEqual(['PUT work-r-0.ics']);
+    const kept = rowsOf(h, personal);
+    expect(kept.map((r) => r.data.task.title).sort()).toEqual(['A2', 'B2']);
+    expect(kept.every((r) => r.sync === undefined)).toBe(true);
+    h.todos.beforeRequest = undefined;
+    expect(writes((await passCalls(h, { full: true })).calls)).toEqual([]);
+    expect(rowsOf(h, personal).every((r) => r.sync === undefined)).toBe(true);
+  });
+
+  it('a write in flight when its list is kept on the device does not link the row again', async () => {
+    const h = await harness({ tasks: { Personal: ['A', 'B'] } });
+    expect(await h.pass()).toEqual([]);
+    const personal = h.listId('Personal');
+    rename(h, personal, 'personal-a-0', 'A2');
+    h.todos.failNext = (call) => (call === 'PUT personal-a-0.ics' ? new HttpError('Forbidden', 403) : false);
+    await h.pass();
+    const cid = conflicts(h).find((c) => c.kind === 'readOnly')!.id;
+
+    rename(h, personal, 'personal-b-1', 'B2');
+    // The PUT is on its way when Keep on This iPhone is chosen; its answer comes after.
+    h.todos.beforeRequest = async (call) => {
+      if (call === 'PUT personal-b-1.ics') await h.center.resolve(cid, { kind: 'option', option: 'device' });
+    };
+    const { calls } = await passCalls(h);
+    expect(writes(calls)).toEqual(['PUT personal-b-1.ics']);
+    expect(rowsOf(h, personal).map((r) => [r.data.task.title, r.sync])).toEqual(expect.arrayContaining([['A2', undefined], ['B2', undefined]]));
+  });
+});
+
 describe('412 merges', () => {
   it('merges remote notes with a concurrent rename (#1) and writes onto the fresh ICS with the fresh ETag', async () => {
     const { h, id } = await pulled();

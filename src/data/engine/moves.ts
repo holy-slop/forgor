@@ -7,7 +7,7 @@ import { conflictId, type Conflict, type Resolution } from '../sync/conflicts';
 import { planMerge } from '../taskConflicts';
 import type { SyncedList, TaskRun } from './tasks';
 import {
-  depthOf, endsPass, listConfirmed, passError, sameTask, StorageFailure, without,
+  depthOf, endsPass, listConfirmed, mine, passError, sameTask, StorageFailure, syncsAt, without,
   type ConflictRecord, type EngineContext, type ListSync, type TaskSync,
 } from './types';
 
@@ -46,7 +46,6 @@ export interface MoveOps {
 
 const syncOf = (row: Row<TaskRecord>) => row.sync as TaskSync | undefined;
 const originOf = (row: Row<TaskRecord>) => row.origin as { ics: string } | undefined;
-const mine = (ctx: EngineContext, row: Row<TaskRecord>) => !row.sync || row.sync.backend === ctx.backendId;
 const withSlash = (href: string) => (href.endsWith('/') ? href : `${href}/`);
 const refOf = (remote: NonNullable<TaskSync['remote']>): TaskRef => ({ list: remote.list, href: remote.href, etag: remote.etag ?? '' });
 
@@ -97,18 +96,31 @@ export function movesOut(ctx: EngineContext, listId: string, href: string): bool
 }
 
 /**
- * The tombstone that deletes a copied task's source object (its server copy before the copy), in
- * the source's list: the list's deletes send it (a cloud edit of it meanwhile asks, #15).
+ * The tombstone that deletes a task's source object (its server copy in another list), in the
+ * source's list: the list's deletes send it (a cloud edit of it meanwhile asks, #15). For a copy
+ * that landed, and for a task moved into a list that leaves this backend (`lists.ts`). A create
+ * that may have landed in its first list (`uncertain`) leaves a tombstone at its claimed address:
+ * that list's read adopts it, or its delete finds it isn't there.
  */
-function leaveSource(ctx: EngineContext, tx: Tx, before: Row<TaskRecord>): void {
+export function leaveSource(ctx: EngineContext, tx: Tx, before: Row<TaskRecord>): void {
   const sync = syncOf(before);
   const remote = sync?.remote;
   const listId = listAt(ctx, tx.state().tables, remote?.list);
-  if (!remote?.etag || !sync?.base || !listId) return; // its list left the device: nothing to delete it from
+  if (!remote || !listId || listId === before.data.listId) return; // its list left the device: nothing to delete it from
   const id = tx.newId();
+  if (remote.etag && sync.base) {
+    tx.putRow('tasks', id, {
+      data: { id, listId, task: sync.base },
+      sync: { backend: ctx.backendId, remote: { list: remote.list, href: remote.href, etag: remote.etag }, base: sync.base, deleted: { reason: 'user' } },
+      origin: before.origin,
+    } as Row<TaskRecord>);
+    return;
+  }
+  const sent = sync.uncertain?.at(-1);
+  if (remote.etag || !sent) return;
   tx.putRow('tasks', id, {
-    data: { id, listId, task: sync.base },
-    sync: { backend: ctx.backendId, remote: { list: remote.list, href: remote.href, etag: remote.etag }, base: sync.base, deleted: { reason: 'user' } },
+    data: { id, listId, task: sent },
+    sync: { backend: ctx.backendId, remote: { list: remote.list, href: remote.href }, uncertain: sync.uncertain, deleted: { reason: 'user' } },
     origin: before.origin,
   } as Row<TaskRecord>);
 }
@@ -242,6 +254,16 @@ function parentWaits(ctx: EngineContext, target: SyncedList, row: Row<TaskRecord
   return !!parent && (!remote?.etag || remote.list !== target.href);
 }
 
+/**
+ * After awaiting the store, right before a MOVE or copy: the row still has its server copy and
+ * its target still syncs at the href the pass works on (a resolution may have run meanwhile).
+ */
+function stillMoving(ctx: EngineContext, target: SyncedList, id: string): boolean {
+  const row = ctx.store.getState().tables.tasks.get(id);
+  const sync = row && syncOf(row);
+  return !!sync?.remote?.etag && sync.backend === ctx.backendId && syncsAt(ctx, target.id, target.href);
+}
+
 /** Stores (or clears) the address a MOVE or copy may land at. */
 function setMoving(ctx: EngineContext, id: string, moving: (TaskAddress & { copy?: true }) | undefined): void {
   ctx.write((tx) => {
@@ -268,6 +290,7 @@ async function moveOne(
   const moving = { list: target.href, href: `${withSlash(target.href)}${remote.href.slice(remote.href.lastIndexOf('/') + 1)}` };
   setMoving(ctx, id, moving);
   await ctx.stored();
+  if (!stillMoving(ctx, target, id)) return 'next';
   const result = await backend.moveTask!(refOf(remote), { href: target.href });
   if (result.ok) {
     // No ETag read back: a later write can't be conditional. The target's next read adopts it.
@@ -329,6 +352,7 @@ async function copy(ctx: EngineContext, backend: ListsBackend, ops: MoveOps, tar
       tx.setSync('tasks', id, { ...s, remote: { ...s.remote!, moving: { ...address, copy: true } }, uncertain: [...(s.uncertain ?? []), next] });
     });
     await ctx.stored();
+    if (!stillMoving(ctx, target, id)) return 'next';
     const result = await backend.createTask(address, next, originOf(row));
     if (result.ok) {
       copied(ctx, id, next, result.value);

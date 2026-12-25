@@ -714,3 +714,104 @@ describe('moves: carried rules', () => {
     expect(serverTask(h, PERSONAL.url, 'milk').title).toBe('Milk');
   });
 });
+
+describe('moves into a list that leaves the backend', () => {
+  const COLLECTIONS = { kind: 'collections' } as const;
+  const live = (h: Harness, uid: string) => rowsWithUid(h, uid).filter((r) => !r.sync?.deleted);
+
+  /** Personal made read-only by another client, from the next listing on. */
+  function readOnlyPersonal(h: Harness): void {
+    const original = h.lists.listTaskLists.bind(h.lists);
+    h.lists.listTaskLists = async () => (await original()).map((info) => (info.url === PERSONAL.url ? { ...info, readOnly: true } : info));
+  }
+
+  /** T moved Work -> Personal while offline (with a subtask), then Personal gone or read-only in the cloud. */
+  async function stranded(how: 'gone' | 'readOnly') {
+    const { h, work, personal } = await setup([t('t', 'T'), t('s', 'S', under('t'))], [t('p', 'P')]);
+    h.goOffline();
+    move(h, work, 't', personal);
+    expect(await h.pass()).toEqual(['offline']);
+    h.goOnline();
+    if (how === 'gone') await h.lists.deleteList(PERSONAL.url);
+    else readOnlyPersonal(h);
+    expect(await h.pass()).toEqual([]);
+    const cid = conflictId(COLLECTIONS, personal, how === 'gone' ? 'containerGone' : 'readOnly');
+    expect(conflicts(h).map((c) => c.id)).toContain(cid);
+    return { h, work, personal, cid };
+  }
+
+  it.each(['gone', 'readOnly'] as const)(
+    'Keep on This iPhone keeps a task moved in on the device only: its source object is deleted, not read back (%s)',
+    async (how) => {
+      const { h, work, personal, cid } = await stranded(how);
+      await h.center.resolve(cid, { kind: 'option', option: 'device' });
+      const { calls, failures } = await passCalls(h);
+      expect(failures).toEqual([]);
+      expect(writes(calls).sort()).toEqual(['DELETE s.ics', 'DELETE t.ics']);
+      await h.pass({ full: true });
+      expect(serverUids(h, WORK.url)).toEqual([]);
+      for (const uid of ['t', 's']) {
+        expect(live(h, uid)).toHaveLength(1);
+        expect(live(h, uid)[0].data.listId).toBe(personal);
+        expect(live(h, uid)[0].sync).toBeUndefined();
+      }
+      expect(rowOf(h, work, 't')).toBeUndefined();
+      expect(conflicts(h)).toEqual([]);
+    },
+  );
+
+  it('Recreate List makes the moved task in the new list once and deletes its source object', async () => {
+    const { h, work, personal, cid } = await stranded('gone');
+    await h.center.resolve(cid, { kind: 'option', option: 'recreate' });
+    const { calls, failures } = await passCalls(h);
+    expect(failures).toEqual([]);
+    expect(writes(calls).sort()).toEqual(['DELETE s.ics', 'DELETE t.ics', 'PUT-new p', 'PUT-new s', 'PUT-new t']);
+    await h.pass({ full: true });
+    const href = hrefOf(h, personal)!;
+    expect(serverUids(h, WORK.url)).toEqual([]);
+    expect(serverUids(h, href)).toEqual(['p', 's', 't']);
+    expect(live(h, 't')).toHaveLength(1);
+    expect(live(h, 't')[0].data.listId).toBe(personal);
+    expect(rowOf(h, work, 't')).toBeUndefined();
+  });
+
+  it('a task moved into a list the user then deletes does not come back in its old list', async () => {
+    const { h, work, personal } = await setup([t('t', 'T'), t('s', 'S', under('t'))], [t('p', 'P')]);
+    move(h, work, 't', personal);
+    h.edit((tx) => deleteList(tx, personal));
+    const { calls, failures } = await passCalls(h);
+    expect(failures).toEqual([]);
+    expect(writes(calls)).toEqual(['DELETE personal/', 'DELETE t.ics', 'DELETE s.ics']);
+    await h.pass({ full: true });
+    expect(live(h, 't')).toHaveLength(0);
+    expect(live(h, 's')).toHaveLength(0);
+    expect(rowOf(h, work, 't')).toBeUndefined();
+    expect(serverUids(h, WORK.url)).toEqual([]);
+  });
+
+  it('a task moved into a list deleted here and in the cloud is deleted at its source too', async () => {
+    const { h, work, personal } = await setup([t('t', 'T')], [t('p', 'P')]);
+    h.goOffline();
+    move(h, work, 't', personal);
+    h.edit((tx) => deleteList(tx, personal));
+    expect(await h.pass()).toEqual(['offline']);
+    h.goOnline();
+    await h.lists.deleteList(PERSONAL.url);
+    expect(writes((await passCalls(h)).calls)).toEqual(['DELETE t.ics']);
+    await h.pass({ full: true });
+    expect(live(h, 't')).toHaveLength(0);
+    expect(rowOf(h, work, 't')).toBeUndefined();
+    expect(serverUids(h, WORK.url)).toEqual([]);
+  });
+
+  it('Discard on a list gone in the cloud discards the move: the task stays in its old list', async () => {
+    const { h, work, cid } = await stranded('gone');
+    await h.center.resolve(cid, { kind: 'option', option: 'discard' });
+    expect(live(h, 't').map((r) => r.data.listId)).toEqual([work]);
+    expect(dirty(h, work, 't')).toBe(false);
+    expect(writes((await passCalls(h, { full: true })).calls)).toEqual([]);
+    expect(serverUids(h, WORK.url)).toEqual(['s', 't']);
+    expect(live(h, 't')).toHaveLength(1);
+    expect(live(h, 't')[0].data.listId).toBe(work);
+  });
+});

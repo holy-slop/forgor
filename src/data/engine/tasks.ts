@@ -5,11 +5,11 @@ import { errorCategory, errorText } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId } from '../sync/conflicts';
 import { MERGE_ROUNDS, planMerge, serverAncestors, skippedNotice, type MergePlan, type StructureHold } from '../taskConflicts';
-import { checkStructure, holdStructure, listBefore, mine, sameConflict, taskConflict } from './holds';
+import { checkStructure, holdStructure, listBefore, sameConflict, taskConflict } from './holds';
 import { reviewReadOnly } from './lists';
 import { landed, movesTouch, syncMoves } from './moves';
 import {
-  countAttempt, depthOf, endsPass, passError, refuse, sameTask, StorageFailure, taskDirty, without,
+  countAttempt, depthOf, endsPass, mine, passError, refuse, sameTask, StorageFailure, syncsAt, taskDirty, without,
   type EngineContext, type ListSync, type Pass, type TaskSync,
 } from './types';
 
@@ -295,7 +295,7 @@ async function pullList(ctx: EngineContext, backend: ListsBackend, run: TaskRun,
     const movedHere = new Map<string, string>();
     const away = new Set<string>();
     for (const [id, row] of tables.tasks) {
-      if (!mine(ctx, row)) continue;
+      if (!mine(ctx, row, tables)) continue;
       const remote = syncOf(row)?.remote;
       const here = row.data.listId === list.id;
       if (remote?.etag) {
@@ -377,7 +377,7 @@ function reconcileContext(ctx: EngineContext, listId: string): ReconcileContext 
  */
 function pushable(ctx: EngineContext, row: Row<TaskRecord>, list: SyncedList, run?: TaskRun): boolean {
   const sync = syncOf(row);
-  if (!mine(ctx, row) || row.data.listId !== list.id) return false;
+  if (row.data.listId !== list.id || !mine(ctx, row) || !syncsAt(ctx, list.id, list.href)) return false;
   if (sync?.held || sync?.refused || run?.waiting.has(row.data.id)) return false;
   if (sync?.remote && (sync.remote.list !== list.href || sync.remote.moving)) return false; // a move (or one that may have landed)
   if (!taskDirty(row, list.href)) return false;
@@ -395,6 +395,7 @@ function pushable(ctx: EngineContext, row: Row<TaskRecord>, list: SyncedList, ru
 async function pushList(ctx: EngineContext, backend: ListsBackend, pass: Pass, run: TaskRun, list: SyncedList): Promise<void> {
   const row = ctx.store.getState().tables.lists.get(list.id);
   if (!row || row.data.readOnly || list.listed.readOnly || run.unread.has(list.id) || pass.unheld.has(list.id)) return;
+  if (!syncsAt(ctx, list.id, list.href)) return; // kept on this iPhone (or recreated) since the pass began
   try {
     for (const id of writeOrder(ctx, run, list)) {
       if ((await pushWrite(ctx, backend, run, list, id)) === 'stop') return;
@@ -449,6 +450,16 @@ function parentWaits(ctx: EngineContext, list: SyncedList, row: Row<TaskRecord>)
 }
 
 /**
+ * After awaiting the store, right before a request: the row is still this backend's (it has its
+ * sync) and its list still syncs at the href the pass works on (a resolution such as Keep on This
+ * iPhone may have run meanwhile).
+ */
+function stillSent(ctx: EngineContext, list: SyncedList, id: string): boolean {
+  const row = tasksOf(ctx).get(id);
+  return !!row?.sync && row.sync.backend === ctx.backendId && syncsAt(ctx, list.id, list.href);
+}
+
+/**
  * One create or update. The payload is stored as a candidate (`uncertain`; a create's claimed
  * address with it) before the request. A 412 reads the fresh copy and reconciles with it (a lost
  * write is adopted, else merged) and writes again, at most `MERGE_ROUNDS` times; a taken file name
@@ -466,6 +477,7 @@ async function pushWrite(ctx: EngineContext, backend: ListsBackend, run: TaskRun
     if (!create && sameTask(sync!.base!, next)) return 'next'; // nothing of the fields to send
     const address = storeCandidate(ctx, backend, list, id, next);
     await ctx.stored();
+    if (!stillSent(ctx, list, id)) return 'next';
     const result = create
       ? await backend.createTask(address, next, originOf(row))
       : await backend.updateTask(refOf(sync!.remote!), originOf(row)!, sync!.base!, next);
@@ -515,9 +527,10 @@ function storeCandidate(ctx: EngineContext, backend: ListsBackend, list: SyncedL
 function written(ctx: EngineContext, id: string, sent: Task, value: RemoteTask): void {
   ctx.write((tx) => {
     const row = tx.raw('tasks', id);
-    if (!row) return;
+    // Unlinked meanwhile (its list kept on this iPhone): the device copy stays as it is.
+    if (!row?.sync || row.sync.backend !== ctx.backendId) return;
     // A parent kept despite a cycle (#20) and an orphan's parent text (#17) end once sent.
-    const rest = without(syncOf(row) ?? { backend: ctx.backendId }, 'uncertain', 'attempts', 'refused', 'acceptedParent', 'seed');
+    const rest = without(syncOf(row)!, 'uncertain', 'attempts', 'refused', 'acceptedParent', 'seed');
     const sync: TaskSync = { ...rest, remote: value.ref, base: value.task };
     // Unchanged since it was sent: the server's stamps land locally. An edit made meanwhile stays dirty.
     const data = !sync.deleted && sameFields(row.data.task, sent) ? { ...row.data, task: value.task } : row.data;
@@ -566,7 +579,7 @@ async function reconcileNow(ctx: EngineContext, run: TaskRun, list: SyncedList, 
   const context = reconcileContext(ctx, list.id);
   const result = ctx.write((tx) => {
     const row = tx.raw('tasks', id);
-    return row ? reconcileTask(tx, row, cloud, context) : undefined;
+    return row && mine(ctx, row) ? reconcileTask(tx, row, cloud, context) : undefined;
   });
   if (result?.kind === 'hold') await holdMerge(ctx, run, list, id, cloud, result.plan);
 }
@@ -621,6 +634,7 @@ async function pushDelete(
       return 'next';
     }
     await ctx.stored();
+    if (!stillSent(ctx, list, id)) return 'next';
     const result = await backend.removeTask(refOf(remote));
     if (result.ok) {
       deleted(ctx, id);

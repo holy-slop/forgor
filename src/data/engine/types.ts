@@ -3,7 +3,7 @@ import type { RemoteList, TaskAddress } from '../backends/types';
 import { AuthError, OfflineError } from '../errors';
 import type { Conflict, ConflictCenter } from '../sync/conflicts';
 import type { LocalStore } from '../store/localStore';
-import type { Row, SyncMeta, TableName, Tx } from '../store/types';
+import type { Row, SyncMeta, TableName, Tables, Tx } from '../store/types';
 
 /**
  * A list row's sync metadata. `remote` without a `token` or a `base` is a create not confirmed yet:
@@ -70,6 +70,25 @@ export function taskDirty(row: Row<TaskRecord>, listHref: string | undefined): b
   if (!sync?.remote?.etag || sync.deleted || !sync.base) return true;
   if (!sameTask(sync.base, row.data.task)) return true;
   return sync.remote.list !== listHref;
+}
+
+/**
+ * A task row of this backend: its sync names it, or it has none (a create) and its list is one of
+ * this backend's. A row without sync in a device list (one kept on this iPhone) is not.
+ */
+export function mine(ctx: Pick<EngineContext, 'backendId' | 'store'>, row: Row<TaskRecord>, tables: Tables = ctx.store.getState().tables): boolean {
+  if (row.sync) return row.sync.backend === ctx.backendId;
+  return tables.lists.get(row.data.listId)?.sync?.backend === ctx.backendId;
+}
+
+/**
+ * The list still syncs with this backend at `href` (not kept on this iPhone, recreated elsewhere
+ * or deleted since): checked before each request of a list's tasks, as a resolution may change it
+ * while a pass runs.
+ */
+export function syncsAt(ctx: Pick<EngineContext, 'backendId' | 'store'>, listId: string, href: string): boolean {
+  const sync = ctx.store.getState().tables.lists.get(listId)?.sync as ListSync | undefined;
+  return !!sync && sync.backend === ctx.backendId && !sync.deleted && sync.remote?.href === href;
 }
 
 /** The task under `parentUid` (none: top level). */

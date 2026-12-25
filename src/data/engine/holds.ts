@@ -10,7 +10,7 @@ import {
   type ConflictDraft, type ResolutionPlan, type StructureHold,
 } from '../taskConflicts';
 import { resolveMoveClash, settleMoved } from './moves';
-import { taskDirty, without, withParent, type ConflictRecord, type EngineContext, type ListSync, type TaskSync } from './types';
+import { mine, taskDirty, without, withParent, type ConflictRecord, type EngineContext, type ListSync, type TaskSync } from './types';
 
 /**
  * Reminder conflicts in the engine (docs/conflicts.md #14–#20, #24; decision 12): the conflict
@@ -26,12 +26,10 @@ type Entry = [string, Row<TaskRecord>];
 const ownerOf = (listId: string) => ({ kind: 'list', id: listId }) as const;
 const syncOf = (row: Row<TaskRecord>) => row.sync as TaskSync | undefined;
 
-/** A row of this backend (or without sync, in a list of it: a create). */
-export const mine = (ctx: EngineContext, row: Row<TaskRecord>) => !row.sync || row.sync.backend === ctx.backendId;
 
 /** The list's task rows of this backend, tombstones included. */
 function listRows(ctx: EngineContext, tables: Tables, listId: string): Entry[] {
-  return [...tables.tasks].filter(([, row]) => row.data.listId === listId && mine(ctx, row));
+  return [...tables.tasks].filter(([, row]) => row.data.listId === listId && mine(ctx, row, tables));
 }
 
 /** The row of `uid` in the list (a live row before a tombstone). */
