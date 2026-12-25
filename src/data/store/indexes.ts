@@ -62,35 +62,53 @@ function regroup<T extends { id: string }>(
   return next;
 }
 
+/** Test-only: how many task rows `regroupTasks` looked at. */
+export const __regroupScans = { count: 0 };
+
 function regroupTasks(
   prev: Indexes,
   tables: Tables,
   ids: ReadonlySet<string>,
   beforeTables: Tables,
 ): Pick<Indexes, 'tasksByList' | 'taskIdByUid'> {
-  const lists = new Set<string>();
-  for (const id of ids) {
-    const b = live(beforeTables.tasks.get(id))?.data;
-    const a = live(tables.tasks.get(id))?.data;
-    if (b) lists.add(b.listId);
-    if (a) lists.add(a.listId);
-  }
   const tasksByList = new Map(prev.tasksByList);
   const taskIdByUid = new Map(prev.taskIdByUid);
-  for (const listId of lists) {
-    const tasks: Record<string, TaskMap[string]> = {};
-    const uids = new Map<string, string>();
-    for (const [rowId, row] of tables.tasks) {
-      const r = live(row);
-      if (!r || r.data.listId !== listId) continue;
-      tasks[r.data.task.uid] = r.data.task;
-      uids.set(r.data.task.uid, rowId);
+  const copiedTasks = new Map<string, Record<string, TaskMap[string]>>();
+  const copiedUids = new Map<string, Map<string, string>>();
+  const touch = (listId: string) => {
+    let tasks = copiedTasks.get(listId);
+    let uids = copiedUids.get(listId);
+    if (!tasks || !uids) {
+      tasks = { ...(prev.tasksByList.get(listId) ?? {}) };
+      uids = new Map(prev.taskIdByUid.get(listId));
+      copiedTasks.set(listId, tasks);
+      copiedUids.set(listId, uids);
     }
+    return { tasks, uids };
+  };
+  const rows = [...ids].map((id) => {
+    __regroupScans.count++;
+    return { id, b: live(beforeTables.tasks.get(id))?.data, a: live(tables.tasks.get(id))?.data };
+  });
+  for (const { id, b } of rows) {
+    if (!b) continue;
+    const { tasks, uids } = touch(b.listId);
+    if (uids.get(b.task.uid) !== id) continue;
+    delete tasks[b.task.uid];
+    uids.delete(b.task.uid);
+  }
+  for (const { id, a } of rows) {
+    if (!a) continue;
+    const { tasks, uids } = touch(a.listId);
+    tasks[a.task.uid] = a.task;
+    uids.set(a.task.uid, id);
+  }
+  for (const [listId, uids] of copiedUids) {
     if (uids.size === 0) {
       tasksByList.delete(listId);
       taskIdByUid.delete(listId);
     } else {
-      tasksByList.set(listId, tasks);
+      tasksByList.set(listId, copiedTasks.get(listId)!);
       taskIdByUid.set(listId, uids);
     }
   }

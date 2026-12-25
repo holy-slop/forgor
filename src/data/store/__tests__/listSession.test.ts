@@ -180,4 +180,32 @@ describe('ListSession', () => {
     s.deleteTasks(['nope'], 'user');
     expect(s.getSnapshot()).toBe(snap);
   });
+
+  it('setTasks leaves a task alone that arrived after the screen\'s snapshot', () => {
+    const store = makeStore();
+    seed(store, [t('a'), t('b')]);
+    const s = new ListSession(store, 'L', NOW);
+    const old = s.getSnapshot().ui.tasks;
+    store.transact((tx) => tx.put('tasks', 'rx', { id: 'rx', listId: 'L', task: t('x') }), { source: 'sync' });
+    const puts = jest.spyOn(store, 'transact');
+    s.dispatch({ type: 'setTasks', tasks: { ...old, a: { ...old.a, title: 'renamed' } } });
+    expect(stored(store).x).toBeDefined();
+    expect(stored(store).a.title).toBe('renamed');
+    expect(stored(store).b).toBeDefined();
+    puts.mockRestore();
+  });
+
+  it('a blank draft that gains a child is stored', () => {
+    const store = makeStore();
+    seed(store, [t('a', { sortOrder: 1024 }), t('b', { sortOrder: 2048 })]);
+    const s = new ListSession(store, 'L', NOW);
+    s.dispatch({ type: 'addAtEnd' });
+    const draft = s.getSnapshot().ui.draftUid!;
+    s.dispatch({ type: 'flatMove', sourceIndex: 2, destination: 1, mode: 'sibling' } as never);
+    expect(s.getSnapshot().ui.draftUid).toBe(draft);
+    expect(stored(store)[draft]).toBeUndefined();
+    s.dispatch({ type: 'indent', uid: 'b' });
+    expect(stored(store).b.parentUid).toBe(draft);
+    expect(stored(store)[draft]).toBeDefined();
+  });
 });

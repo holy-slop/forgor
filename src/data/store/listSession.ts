@@ -1,7 +1,7 @@
 import type { Task, TaskMap } from '../../model';
 import { initialState, reducer, type Action, type State } from '../../model/reducer';
 import type { LocalStore } from './localStore';
-import { applyTaskMap, deleteTasks } from './lists';
+import { applyTaskDiff, deleteTasks } from './lists';
 
 export interface ListSnapshot {
   ui: State;
@@ -35,6 +35,8 @@ export class ListSession {
   private snapshot?: ListSnapshot;
   private key?: { map: TaskMap; readOnly: boolean; own: Own };
   private nextNoticeId = 1;
+  /** The stored tasks of the last emitted snapshot: what the screen's edits are relative to. */
+  private seen: TaskMap = EMPTY;
   private readonly unsubscribe: () => void;
 
   constructor(private readonly store: LocalStore, readonly listId: string, private readonly now: () => string = () => new Date().toISOString()) {
@@ -79,6 +81,7 @@ export class ListSession {
     }
     if (o.refusedEdit) snap.refusedEdit = o.refusedEdit;
     this.key = { map, readOnly, own: o };
+    this.seen = map;
     this.snapshot = snap;
     return snap;
   };
@@ -112,6 +115,9 @@ export class ListSession {
     // Only `load` is a server read; `setTasks` is a user edit composed with the pure task logic.
     if (action.type === 'load') return false;
     if (!this.exists()) return false;
+    // What the screen last saw, before this call refreshes it: its edits are relative to that.
+    if (!this.snapshot) this.getSnapshot();
+    const seen = this.seen;
     const prev = this.getSnapshot().ui;
     const refuse = (message: string): false => {
       this.addNotice(message);
@@ -138,7 +144,10 @@ export class ListSession {
       ...(reapplied ? { refusedEdit: undefined } : {}),
     });
     if (next.tasks !== prev.tasks) {
-      this.store.transact((tx) => applyTaskMap(tx, this.listId, next.tasks, next.draftUid));
+      // A draft that a stored task now points at becomes a stored row, so no child has a missing parent.
+      const parented = next.draftUid !== undefined && Object.values(next.tasks).some((t) => t.parentUid === next.draftUid);
+      const skip = parented ? undefined : next.draftUid;
+      this.store.transact((tx) => applyTaskDiff(tx, this.listId, seen, next.tasks, skip));
     }
     this.emit();
     return true;

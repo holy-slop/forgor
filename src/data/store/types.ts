@@ -9,6 +9,9 @@ export interface SyncMeta {
   refused?: { message: string; attempts: number };
   uncertain?: unknown[];
   sent?: { at: string; known: string[] };
+  seed?: { uid: string; ics: string };
+  acceptedParent?: string;
+  attempts?: number;
 }
 
 export interface Row<T> {
@@ -64,10 +67,18 @@ export interface StoreState {
 export interface Tx {
   /** Tombstoned rows are hidden. */
   get<K extends TableName>(table: K, id: string): Row<DataOf<K>> | undefined;
+  /** Includes tombstones. */
+  raw<K extends TableName>(table: K, id: string): Row<DataOf<K>> | undefined;
   /** Keeps the row's sync and origin. */
   put<K extends TableName>(table: K, id: string, data: DataOf<K>): void;
   /** Tombstones a row that has `sync`, deletes any other. */
   remove(table: TableName, id: string, reason?: 'user' | 'clear'): void;
+  /** Writes data, sync and origin exactly as given (replacing a tombstone). */
+  putRow<K extends TableName>(table: K, id: string, row: Row<DataOf<K>>): void;
+  /** Replaces a row's sync metadata; the row's data and origin stay. */
+  setSync(table: TableName, id: string, sync: SyncMeta | undefined): void;
+  /** Deletes the row outright, tombstone or not. */
+  purge(table: TableName, id: string): void;
   /** Includes this transaction's changes. */
   state(): StoreState;
   newId(): string;

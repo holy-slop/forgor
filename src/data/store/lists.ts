@@ -42,20 +42,40 @@ export function deleteList(tx: Tx, id: string): void {
   tx.remove('lists', id);
 }
 
+function writeTask(tx: Tx, listId: string, uid: string, task: Task, before: Task | undefined, id: string | undefined): void {
+  if (before === task) return;
+  if (before && id && JSON.stringify(before) === JSON.stringify(task)) return;
+  const rid = id ?? tx.newId();
+  tx.put('tasks', rid, { id: rid, listId, task });
+}
+
 /** Writes what differs from the stored tasks of the list. `skipUid` is an unsaved draft: never stored. */
 export function applyTaskMap(tx: Tx, listId: string, next: TaskMap, skipUid?: string): void {
   const prev = tasksOf(tx, listId);
   const ids = tx.state().index.taskIdByUid.get(listId);
   for (const uid of Object.keys(next)) {
     if (uid === skipUid) continue;
-    const before = prev[uid];
-    if (before === next[uid]) continue;
-    const id = ids?.get(uid);
-    if (before && id && JSON.stringify(before) === JSON.stringify(next[uid])) continue;
-    const rid = id ?? tx.newId();
-    tx.put('tasks', rid, { id: rid, listId, task: next[uid] });
+    writeTask(tx, listId, uid, next[uid], prev[uid], ids?.get(uid));
   }
   for (const uid of Object.keys(prev)) {
+    if (uid === skipUid || uid in next) continue;
+    const id = ids?.get(uid);
+    if (id) tx.remove('tasks', id, 'user');
+  }
+}
+
+/**
+ * Writes only the uids that differ between `from` (the map a screen last saw) and `next`, and
+ * deletes only uids in `from` that `next` lacks, so a task that arrived after `from` is left alone.
+ */
+export function applyTaskDiff(tx: Tx, listId: string, from: TaskMap, next: TaskMap, skipUid?: string): void {
+  const ids = tx.state().index.taskIdByUid.get(listId);
+  for (const uid of Object.keys(next)) {
+    if (uid === skipUid || from[uid] === next[uid]) continue;
+    const before = tasksOf(tx, listId)[uid];
+    writeTask(tx, listId, uid, next[uid], before, ids?.get(uid));
+  }
+  for (const uid of Object.keys(from)) {
     if (uid === skipUid || uid in next) continue;
     const id = ids?.get(uid);
     if (id) tx.remove('tasks', id, 'user');

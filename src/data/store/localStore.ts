@@ -52,6 +52,25 @@ class Transaction implements Tx {
     return live(this.tables[table].get(id)) as Row<DataOf<K>> | undefined;
   }
 
+  raw<K extends TableName>(table: K, id: string): Row<DataOf<K>> | undefined {
+    this.open();
+    return this.tables[table].get(id) as Row<DataOf<K>> | undefined;
+  }
+
+  putRow<K extends TableName>(table: K, id: string, row: Row<DataOf<K>>): void {
+    const rows = this.mark(table, id);
+    const next: Row<unknown> = { data: row.data };
+    if (row.sync) next.sync = row.sync;
+    if (row.origin !== undefined) next.origin = row.origin;
+    rows.set(id, next);
+  }
+
+  purge(table: TableName, id: string): void {
+    this.open();
+    if (!this.tables[table].has(id)) return;
+    this.mark(table, id).delete(id);
+  }
+
   put<K extends TableName>(table: K, id: string, data: DataOf<K>): void {
     const rows = this.mark(table, id);
     const prev = rows.get(id);
@@ -110,6 +129,7 @@ class Transaction implements Tx {
 export class LocalStore {
   private state: StoreState = { tables: emptyTables(), index: emptyIndexes() };
   private listeners = new Set<() => void>();
+  private editListeners = new Set<() => void>();
   private readonly makeId: () => string;
   private readonly writes: WriteBehind;
   /** Keys of records that could not be read: never written or deleted. */
@@ -135,18 +155,26 @@ export class LocalStore {
     };
   };
 
-  transact<T>(fn: (tx: Tx) => T): T {
+  /** `subscribeEdits` listeners run only after a commit whose source is `'user'` (the default). */
+  transact<T>(fn: (tx: Tx) => T, options: { source?: 'user' | 'sync' } = {}): T {
     const tx = new Transaction(this.state, this.makeId);
-    return this.run(tx, () => fn(tx));
+    return this.run(tx, () => fn(tx), options.source ?? 'user');
   }
 
-  /** Internal: replaces a row's sync metadata. */
+  /** Runs after every user commit, not after the sync engine's. */
+  subscribeEdits = (listener: () => void): (() => void) => {
+    this.editListeners.add(listener);
+    return () => {
+      this.editListeners.delete(listener);
+    };
+  };
+
+  /** Internal: replaces a row's sync metadata (a sync-source transaction). */
   setSync(table: TableName, id: string, sync: SyncMeta | undefined): void {
-    const tx = new Transaction(this.state, this.makeId);
-    this.run(tx, () => tx.setSync(table, id, sync));
+    this.transact((tx) => tx.setSync(table, id, sync), { source: 'sync' });
   }
 
-  private run<T>(tx: Transaction, fn: () => T): T {
+  private run<T>(tx: Transaction, fn: () => T, source: 'user' | 'sync'): T {
     try {
       const result = fn();
       if (typeof (result as { then?: unknown } | null | undefined)?.then === 'function') {
@@ -157,7 +185,7 @@ export class LocalStore {
         for (const [table, ids] of tx.changed) for (const id of ids) this.writes.mark(`${table}/${id}`);
       }
       tx.close();
-      if (tx.changed.size > 0) this.notify();
+      if (tx.changed.size > 0) this.notify(false, source === 'user');
       return result;
     } catch (error) {
       tx.close();
@@ -166,9 +194,10 @@ export class LocalStore {
   }
 
   /** Every listener runs; the first error is rethrown afterwards unless `swallow` (background callers). */
-  private notify(swallow = false): void {
+  private notify(swallow = false, edit = false): void {
     const errors: unknown[] = [];
-    for (const listener of [...this.listeners]) {
+    const all = edit ? [...this.listeners, ...this.editListeners] : [...this.listeners];
+    for (const listener of all) {
       try {
         listener();
       } catch (error) {
@@ -255,8 +284,17 @@ export class LocalStore {
     return this.writes.persisted();
   }
 
+  /** True once every change so far is on disk; false when the device store fails. */
+  async stored(): Promise<boolean> {
+    for (;;) {
+      if (!(await this.writes.settle())) return false;
+      if (this.writes.idle) return true;
+    }
+  }
+
   dispose(): void {
     this.listeners.clear();
+    this.editListeners.clear();
     this.writes.dispose();
   }
 }
