@@ -10,13 +10,11 @@ import {
   tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { useRef, useState, useSyncExternalStore } from 'react';
-import { errorCategory } from '../../data/errorText';
-import { STILL_MOVING, withoutMoving } from '../../data/movingLocks';
-import type { TaskListController } from '../../data/taskListController';
-import { isAllDay, tagIndex, type TaskMap } from '../../model';
+import type { LocalMeta } from '../../data/local';
+import { isAllDay, tagIndex } from '../../model';
 import { HomeEditor } from '../home/Editor';
-import { saveList } from '../home/operations';
-import type { HomeServices } from '../home/useHome';
+import type { Draft } from '../home/useHome';
+import type { AccountSource, ListSource } from '../sources';
 import { deleteTitle, destructivePrompt } from '../../ui/components/confirm';
 import { useEditingActivity } from '../../ui/editingActivity';
 import { TagCombobox } from '../../ui/details/TagCombobox';
@@ -27,8 +25,6 @@ import { ListPicker } from './details/ListPicker';
 import { useRecentTags } from './details/useRecentTags';
 import { planMove, blocksMove, datePatch, type MoveBatch, clearIds, type Bulk } from './listLogic';
 
-const NONE: TaskMap = {};
-
 export type Panel =
   | { kind: 'clear'; months: number }
   | { kind: 'info' | 'delete' | 'tag' | 'date' | 'move' };
@@ -37,11 +33,12 @@ export function ListPanel({
   batch,
   runMove,
   moving,
-  controller,
-  services,
+  source,
+  account,
+  meta,
+  saveList,
   accent,
   ids,
-  arriving = NONE,
   apply,
   onClose,
   icon,
@@ -50,14 +47,16 @@ export function ListPanel({
 }: {
   panel: Panel;
   batch?: MoveBatch;
-  runMove: (plan: MoveBatch) => Promise<void>;
+  /** Resolves with the batch's outcome: a `message` when it stopped (the sheet stays for Retry). */
+  runMove: (plan: MoveBatch) => Promise<MoveBatch>;
   moving: boolean;
-  controller: TaskListController;
-  services: HomeServices;
+  source: ListSource;
+  account: AccountSource;
+  meta: LocalMeta;
+  /** List Settings' Save: the list's name, colour and icon. */
+  saveList: (draft: Draft) => Promise<void>;
   accent: string;
   ids: string[];
-  /** Selected rows a queued move brings here (still in their source list): they can only be moved. */
-  arriving?: TaskMap;
   apply: (ids: string[], action: Bulk) => boolean;
   onClose: (success: boolean) => void;
   icon?: string;
@@ -66,16 +65,16 @@ export function ListPanel({
   /** After a deletion, once the sheet has closed. */
   onDeleted?: () => void;
 }) {
-  const { store, meta } = services;
   const recentTags = useRecentTags(meta);
   const tagColor = useTagColor();
-  const account = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const knownTags = panel.kind === 'tag' ? tagIndex(account.tasks) : [];
-  const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  const url = controller.listUrl;
+  const lists = useSyncExternalStore(account.subscribe, () => account.lists());
+  const allTasks = useSyncExternalStore(account.subscribe, () => account.tasks());
+  const knownTags = panel.kind === 'tag' ? tagIndex(allTasks) : [];
+  const snap = useSyncExternalStore(source.subscribe, source.getSnapshot);
+  const url = source.listUrl;
   // Keep showing the list's settings while the sheet closes after Delete List removed it.
-  const [kept, setKept] = useState(account.lists.find((l) => l.url === url));
-  const found = account.lists.find((l) => l.url === url);
+  const [kept, setKept] = useState(lists.find((l) => l.url === url));
+  const found = lists.find((l) => l.url === url);
   if (found && found !== kept) setKept(found);
   const item = found ?? kept;
   const [presented, setPresented] = useState(true);
@@ -90,14 +89,12 @@ export function ListPanel({
   const patch = datePatch(due);
   const [tags, setTags] = useState<string[]>([]);
   const [list, setList] = useState(url);
-  const plan = panel.kind === 'move' ? (batch ?? planMove({ ...snap.ui.tasks, ...arriving }, ids, url, list)) : undefined;
+  const plan = panel.kind === 'move' ? (batch ?? planMove(snap.ui.tasks, ids, url, list)) : undefined;
   const refused = plan && blocksMove(plan, snap.ui.tasks, snap.refusedEdit?.uid);
-  const complete = !moving && !!batch && !batch.message;
   const [now] = useState(() => new Date());
-  const locked = moving || busy || snap.reserved || account.moving;
+  const locked = moving || busy;
   const destructive = panel.kind === 'delete' || panel.kind === 'clear';
-  // A subtree a queued move takes away is not this list's to clear.
-  const targets = panel.kind === 'clear' ? clearIds(withoutMoving(snap.ui.tasks, snap.movingTo), panel.months, now) : ids;
+  const targets = panel.kind === 'clear' ? clearIds(snap.ui.tasks, panel.months, now) : ids;
   const title =
     panel.kind === 'move'
       ? 'Move to List'
@@ -119,34 +116,28 @@ export function ListPanel({
   function close() {
     if (!working.current) setPresented(false);
   }
-  async function run(operation: () => Promise<void>) {
-    if (working.current || store.getSnapshot().moving || controller.getSnapshot().reserved || snap.readOnly)
-      return;
+  /** Runs a sheet action; the sheet closes unless it throws (the error shows) or resolves `false`. */
+  async function run(operation: () => Promise<boolean | void>) {
+    if (working.current || snap.readOnly) return;
     working.current = true;
     setBusy(true);
     setError('');
     try {
-      await operation();
-      if (panel.kind === 'move') return;
+      if ((await operation()) === false) return;
       success.current = true;
       setPresented(false);
     } catch (e) {
-      // Offline is silent: the change waits and syncs once back online.
-      if (errorCategory(e) !== 'offline') setError(e instanceof Error ? e.message : 'Could not save. Try again.');
+      setError(e instanceof Error ? e.message : 'Could not save. Try again.');
     } finally {
       working.current = false;
       setBusy(false);
     }
   }
   async function submit() {
-    if (panel.kind === 'move') {
-      if (!plan) return;
-      await runMove(plan);
-      return;
-    } else if (destructive && controller.getSnapshot().ui.tasks !== snap.ui.tasks) {
+    // A stopped move keeps the sheet open with its message and Retry.
+    if (panel.kind === 'move') return !!plan && !(await runMove(plan)).message;
+    if (destructive && source.getSnapshot().ui.tasks !== snap.ui.tasks) {
       throw new Error('Reminders changed. Check the selection and try again.');
-    } else if (targets.some((id) => arriving[id])) {
-      throw new Error(STILL_MOVING);
     } else if (
       panel.kind === 'info' ||
       !apply(
@@ -164,7 +155,7 @@ export function ListPanel({
     // Best effort: a failed write only loses the recency hint.
     if (panel.kind === 'tag') meta.noteTagsUsed(tags).catch(() => {});
   }
-  const done = destructive ? 'Delete' : batch && !complete ? 'Retry' : 'Done';
+  const done = destructive ? 'Delete' : batch?.message ? 'Retry' : 'Done';
   return (
     <BottomSheet
       isPresented={presented}
@@ -186,7 +177,7 @@ export function ListPanel({
         {panel.kind === 'info' && item ? (
           <HomeEditor
             editor={{ kind: 'List', item: { ...item, icon: item.icon || icon } }}
-            lists={account.lists}
+            lists={lists}
             blocked={locked || snap.readOnly}
             error={error}
             retryCleanup={false}
@@ -199,8 +190,7 @@ export function ListPanel({
             save={(draft) =>
               void run(async () => {
                 try {
-                  await saveList({ collections: store.collections, meta }, draft, url);
-                  await store.refresh({ full: true });
+                  await saveList(draft);
                 } catch {
                   throw new Error('Could not update list information. Try again.');
                 }
@@ -210,14 +200,12 @@ export function ListPanel({
         ) : (
           <>
             <HStack modifiers={[padding({ all: 16 })]}>
-              {!complete ? (
-                <Button
-                  label="Cancel"
-                  testID="panel-cancel"
-                  modifiers={[buttonStyle('borderless'), accessibilityLabel('Cancel'), disabled(locked)]}
-                  onPress={close}
-                />
-              ) : null}
+              <Button
+                label="Cancel"
+                testID="panel-cancel"
+                modifiers={[buttonStyle('borderless'), accessibilityLabel('Cancel'), disabled(locked)]}
+                onPress={close}
+              />
               <Spacer />
               <Text modifiers={[font({ textStyle: 'headline' })]}>{title}</Text>
               <Spacer />
@@ -226,12 +214,11 @@ export function ListPanel({
                 role={destructive ? 'destructive' : undefined}
                 testID="panel-done"
                 modifiers={[buttonStyle('borderless'),
-                  accessibilityLabel(complete ? done : done + ' ' + title),
-                  disabled(locked || (!complete && (snap.readOnly || invalid))),
+                  accessibilityLabel(done + ' ' + title),
+                  disabled(locked || snap.readOnly || invalid),
                 ]}
                 onPress={() => {
-                  if (complete) close();
-                  else if (!invalid) void run(submit);
+                  if (!invalid) void run(submit);
                 }}
               />
             </HStack>
@@ -272,23 +259,12 @@ export function ListPanel({
                 </>
               ) : null}
               {panel.kind === 'move' && !batch ? (
-                <ListPicker lists={account.lists} value={list} onChange={setList} />
+                <ListPicker lists={lists} value={list} onChange={setList} />
               ) : null}
               {batch ? (
                 <Text>
                   {'Destination: ' +
-                    (account.lists.find((l) => l.url === batch.to)?.displayName ?? 'Unavailable')}
-                </Text>
-              ) : null}
-              {batch ? (
-                <Text>
-                  {batch.items.filter((i) => i.status === 'Moved').length +
-                    ' moved · ' +
-                    (batch.items.some((i) => i.status === 'Pending')
-                      ? batch.items.filter((i) => i.status === 'Pending').length + ' pending (offline) · '
-                      : '') +
-                    batch.items.filter((i) => i.status === 'Waiting').length +
-                    ' waiting'}
+                    (lists.find((l) => l.url === batch.to)?.displayName ?? 'Unavailable')}
                 </Text>
               ) : null}
               {batch?.message ? <Text>{batch.message}</Text> : null}

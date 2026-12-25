@@ -25,8 +25,8 @@ interface SheetProps {
   target: DetailsTarget | null;
   onClose: () => void;
   /**
-   * The task's list left the browseable inventory: the sheet closes itself (its draft can't be
-   * saved) and reports why, for the screen to show.
+   * The task's list is gone (deleted): the sheet closes itself (its draft can't be saved) and
+   * reports why, for the screen to show.
    */
   onUnavailable?: (message: string) => void;
 }
@@ -41,24 +41,25 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
   const [presented, setPresented] = useState(true);
   const [session] = useState(() => new DetailsSession(env, target, () => setPresented(false)));
   const f = useSyncExternalStore(session.subscribe, session.snapshot);
-  const { store, meta } = env;
+  const { account, meta } = env;
   const recentTags = useRecentTags(meta);
   const tagColor = useTagColor();
-  const account = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const knownTags = tagIndex(account.tasks);
-  const controller = store.controllerFor(f.owner);
-  const snap = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const lists = useSyncExternalStore(account.subscribe, () => account.lists());
+  const tasks = useSyncExternalStore(account.subscribe, () => account.tasks());
+  const knownTags = tagIndex(tasks);
+  const source = account.listSource(f.owner);
+  const snap = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const { uid, chosen, draft, retry } = f;
-  const locked = snap.reserved || account.moving || f.busy;
-  const available = account.lists.some(l => l.url === f.owner);
+  const locked = f.busy;
+  const available = lists.some(l => l.url === f.owner);
   const disabledForm = locked || snap.readOnly || !!retry || !available;
-  const accent = account.lists.find(l => l.url === chosen)?.color || DEFAULT_LIST_COLOR;
+  const accent = lists.find(l => l.url === chosen)?.color || DEFAULT_LIST_COLOR;
   // Native events can arrive after a child has replaced the displayed form.
   const active = () => session.snapshot().uid === uid;
   const patch = (change: Partial<TaskDraft>) => { if (active()) session.patch(change); };
   const cancel = () => { if (active()) session.cancel(); };
 
-  // W8g I1: dismiss, once, when the owning list is deleted or unshared.
+  // W8g I1: dismiss, once, when the owning list is deleted.
   const reported = useRef(false);
   useEffect(() => {
     if (available || reported.current) return;
@@ -155,7 +156,7 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
           />
           <ListPicker
             value={chosen}
-            lists={account.lists}
+            lists={lists}
             onChange={url => { if (active()) session.choose(url); }}
           />
           {snap.readOnly ? (

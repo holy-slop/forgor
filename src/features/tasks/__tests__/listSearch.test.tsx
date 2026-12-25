@@ -1,10 +1,6 @@
 import { act } from 'react';
-import { createRoot } from 'test-renderer';
-import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
-import { MemoryTodoStore } from '../../../data/memoryStore';
-import { TaskListController } from '../../../data/taskListController';
-import { createTodoIcs } from '../../../model';
-import { TaskListScreen } from '../TaskListScreen';
+import { listFixture } from '../../__tests__/helpers/workspaceSource';
+import { renderList } from './helpers/listScreen';
 
 /** Spec 11: the magnifying glass opens a bottom search field that filters only this list. */
 
@@ -28,26 +24,15 @@ jest.mock('../../../ui/components/AddBubble', () => ({
 jest.mock('../details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Details' }));
 
 async function setup() {
-  const url = 'memory://test/a/';
-  const todos = new MemoryTodoStore(url);
-  const seed = (uid: string, title: string, sortOrder: number, parentUid?: string) =>
-    todos.seed(uid, createTodoIcs({ uid, title, completed: false, tags: [], sortOrder, parentUid }, new Date()));
-  seed('trip', 'Plan trip', 1);
-  seed('hotel', 'Book hotel', 1, 'trip');
-  seed('rent', 'Pay rent', 2);
-  const controller = new TaskListController(todos, url);
-  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], tasks: [], moving: false };
-  const services: any = {
-    meta: new LocalMeta(new MemoryKeyValueStore()),
-    store: { controllerFor: () => controller, getSnapshot: () => account, subscribe: () => () => {} },
-  };
-  const root = createRoot();
-  await act(async () => {
-    root.render(<TaskListScreen title="Test" controller={controller} services={services} />);
-  });
-  const get = (id: string): any => root.container.queryAll((i) => i.type === id)[0]?.props;
+  const fx = await listFixture([
+    { uid: 'trip', title: 'Plan trip', sortOrder: 1 },
+    { uid: 'hotel', title: 'Book hotel', sortOrder: 1, parentUid: 'trip' },
+    { uid: 'rent', title: 'Pay rent', sortOrder: 2 },
+  ]);
+  const { root, get: find } = await renderList(fx);
+  const get = (id: string): any => root.container.queryAll((i) => i.type === id)[0]?.props ?? find(id);
   const rows = () => root.container.queryAll((i) => i.type === 'Row').map((i) => i.props.row.uid);
-  return { get, rows, root, controller };
+  return { get, rows, root, controller: fx.source };
 }
 
 test('search filters this list, hides the add bubble, and Cancel restores the list', async () => {

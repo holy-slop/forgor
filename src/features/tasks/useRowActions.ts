@@ -1,8 +1,8 @@
 import { bulkEdit } from './listLogic';
 import { useMemo } from 'react';
 
-import type { TaskListController } from '../../data/taskListController';
 import { indentTargets, reparent, updateTask } from '../../model';
+import type { ListSource } from '../sources';
 import type { LatestList, TitleEditing } from './useKeyboardHandoff';
 
 /** Everything a task row can do; one stable object per screen, so memoised rows don't re-render. */
@@ -20,23 +20,6 @@ export interface RowActions extends Omit<TitleEditing, 'handOffToNewRow' | 'susp
   drafts: Map<string, string>;
 }
 
-/**
- * Overrides for the actions of a row a queued move brings to the list (it is still in its source
- * list): every edit only says so (`note`, the list's notice). Selecting it for Move to List still
- * works. Use as `{ ...actions, ...stillMoving(note) }`.
- */
-export function stillMoving(note: () => void): Partial<RowActions> {
-  return {
-    acceptDue: undefined,
-    startEditing: note,
-    toggleCompleted: note,
-    toggleCollapsed: note,
-    remove: note,
-    indent: note,
-    outdent: note,
-  };
-}
-
 export function useRowActions({
   controller,
   latest,
@@ -47,7 +30,7 @@ export function useRowActions({
   readOnly,
   accent,
 }: {
-  controller: TaskListController;
+  controller: ListSource;
   latest: LatestList;
   targets?: Map<string, string>;
   editing: TitleEditing;
@@ -57,6 +40,7 @@ export function useRowActions({
   readOnly: boolean;
   accent: string;
 }): RowActions {
+  // Both list sources bind `dispatch` (an arrow property).
   const dispatch = controller.dispatch;
   return useMemo(
     () => ({

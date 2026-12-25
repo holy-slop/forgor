@@ -14,6 +14,7 @@ import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { localDayOf } from '../../../model';
 import { buildHome } from '../../home/home';
 import { sectionsFor } from '../sections';
+import { accountSourceFor } from '../../../accountStoreSource';
 import { SmartScreen } from '../SmartScreen';
 import { useSmartRows } from '../useSmartRows';
 import { instrument, type CalDavFaults } from '../../../data/__tests__/helpers/caldav';
@@ -91,7 +92,7 @@ async function setup() {
   });
   const deck = createDemoDeckStore();
   const boards = new BoardListController({ api: deck });
-  const services = { store, deck, meta, boards, sync: localSync(store, boards) };
+  const services = { store, account: accountSourceFor(store), deck, meta, boards, sync: localSync(store, boards) };
   const screen = (route: string) =>
     act(async () =>
       view.render(<SmartScreen services={services} route={route} active close={jest.fn()} card={async () => {}} />),

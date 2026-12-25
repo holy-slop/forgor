@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import type { TaskListController } from '../../data/taskListController';
 import type { Task } from '../../model';
+import type { ListSource } from '../sources';
 import type { LatestList, TitleEditing } from './handoffTypes';
 import { useCommitOnLeave, useTypedTitles } from './useTypedTitles';
 import { createRetirement, RETIRE_FALLBACK_MS } from '../../ui/fieldRetirement';
@@ -20,23 +20,16 @@ export type { LatestList, NativeField, TitleEditing } from './handoffTypes';
  * Leaving the list ends editing: the typed text is kept (a blank row goes), and the list does not
  * reopen with a row in edit mode (the controller outlives the screen).
  */
-export function useKeyboardHandoff(controller: TaskListController, latest: LatestList) {
+export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
   const suspended = useRef(false);
-  const { retiredRef, dispatch, fields, drafts, focusedRef, removingRef, detachedDraftRef, knownTitle } = useTypedTitles(controller);
+  const { dispatch, fields, drafts, focusedRef, removingRef, knownTitle } = useTypedTitles(controller);
   const [deadlines] = useState(() => createRetirement({ fallbackMs: RETIRE_FALLBACK_MS }));
   useEffect(() => () => deadlines.dispose(), [deadlines]);
 
   const [retiring, setRetiring] = useState<{ uid: string; snapshot?: Task }>();
   const retiringUid = retiring?.uid;
   const [fieldVersion, setFieldVersion] = useState(0);
-  const { reserved, ui: { draftUid, editingUid } } = controller.getSnapshot();
-  const [interrupted, setInterrupted] = useState<string>();
-  if (reserved && retiringUid) {
-    setInterrupted(retiringUid);
-    setRetiring(undefined);
-  } else if (!reserved && interrupted) {
-    setInterrupted(undefined);
-  }
+  const { draftUid, editingUid } = controller.getSnapshot().ui;
 
   // Promotion can save a prefix. A final field value belongs to the same UID
   // even after detach, but must never end the destination's edit.
@@ -46,25 +39,6 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
       dispatch({ type: 'rename', uid, title });
     }
   }, [controller, dispatch]);
-
-  // A reservation unmounts the fields. Retire now so only the destination
-  // remounts with autofocus, and save any late outgoing text once writes resume.
-  useEffect(() => {
-    if (!reserved || !interrupted) return;
-    removingRef.current = undefined;
-    return () => {
-      const { reserved, ui } = controller.getSnapshot();
-      if (reserved || interrupted === ui.editingUid) return;
-      // Pending drafts still own their blur/deadline even without a mounted view.
-      const title = knownTitle(interrupted);
-      if (interrupted === ui.draftUid) {
-        if (title.trim()) drafts.set(interrupted, title);
-        return;
-      }
-      reconcile(interrupted, title);
-      drafts.delete(interrupted);
-    };
-  }, [reserved, interrupted, controller, reconcile, knownTitle, drafts, removingRef]);
 
   // Promote before changing editors. Rename keeps the field mounted for handoff.
   const commitDraft = useMemo(() => () => {
@@ -76,17 +50,16 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
 
   useCommitOnLeave({ controller, dispatch, drafts, fields, knownTitle, removingRef, focusedRef, setRetiring });
 
-  const waitingForRelease = reserved && draftUid !== editingUid;
   useEffect(() => {
-    if (!draftUid || waitingForRelease) return;
+    if (!draftUid) return;
     const field = fields.get(draftUid);
     // FX6 I2: a lazy List builds rows only near the viewport, so a draft added off screen has no
     // field yet. Keep it while it is the active edit: it focuses when its row mounts, and leaving
-    // the screen discards it if blank. A detached (once mounted) draft keeps its deadline.
-    if (!field && !detachedDraftRef.current && editingUid === draftUid && !drafts.has(draftUid)) return;
+    // the screen discards it if blank. A once-mounted draft has its text mirrored and keeps its deadline.
+    if (!field && editingUid === draftUid && !drafts.has(draftUid)) return;
     const id = setTimeout(() => {
       const ui = controller.getSnapshot().ui;
-      if (ui.draftUid !== draftUid || suspended.current || controller.getSnapshot().reserved) return;
+      if (ui.draftUid !== draftUid || suspended.current) return;
       if (fields.get(draftUid) !== field) return;
       const active = focusedRef.current;
       if (ui.editingUid === draftUid && active?.uid === draftUid && active.field === field) return;
@@ -94,12 +67,12 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
       if (dispatch({ type: 'blurEdit', uid: draftUid, title })) drafts.delete(draftUid);
     }, RETIRE_FALLBACK_MS);
     return () => clearTimeout(id);
-  }, [controller, dispatch, draftUid, drafts, editingUid, fields, fieldVersion, knownTitle, waitingForRelease, focusedRef, detachedDraftRef]);
+  }, [controller, dispatch, draftUid, drafts, editingUid, fields, fieldVersion, knownTitle, focusedRef]);
 
   useEffect(() => {
     if (!retiringUid) return;
     deadlines.retire(retiringUid, uid => {
-      if (suspended.current || controller.getSnapshot().reserved) return;
+      if (suspended.current) return;
       if (removingRef.current === uid) removingRef.current = undefined;
       const draft = drafts.get(uid);
       // A detached draft has its own deadline, which may have just restarted.
@@ -112,10 +85,7 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
     return () => deadlines.cancel(retiringUid);
   }, [controller, retiringUid, drafts, dispatch, deadlines, removingRef]);
 
-  const blocked = useMemo(() => () => {
-    const snap = controller.getSnapshot();
-    return retiredRef.current || suspended.current || snap.reserved || snap.readOnly;
-  }, [controller, retiredRef]);
+  const blocked = useMemo(() => () => suspended.current || controller.getSnapshot().readOnly, [controller]);
 
   const finishRemoval = useMemo(() => () => {
     const uid = removingRef.current;
@@ -135,18 +105,10 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
           return;
         }
         const ui = controller.getSnapshot().ui;
-        if (previous && uid !== ui.editingUid && uid !== ui.draftUid) {
-          if (!blocked()) reconcile(uid, previous.current?.());
-          else if (controller.getSnapshot().reserved) drafts.set(uid, knownTitle(uid));
-        }
+        if (previous && uid !== ui.editingUid && uid !== ui.draftUid && !blocked()) reconcile(uid, previous.current?.());
         if (focusedRef.current?.uid === uid) focusedRef.current = undefined;
         if (controller.getSnapshot().ui.draftUid === uid) {
-          if (previous) {
-            drafts.set(uid, knownTitle(uid));
-            if (controller.getSnapshot().reserved && uid !== ui.editingUid) {
-              detachedDraftRef.current = { uid, field: previous };
-            }
-          }
+          if (previous) drafts.set(uid, knownTitle(uid));
           // Ref changes can leave both controller UIDs unchanged (e.g. collapsing a parent).
           setFieldVersion(v => v + 1);
         }
@@ -155,7 +117,7 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
       },
       blocked,
       async suspend() {
-        if (suspended.current || controller.getSnapshot().reserved) return false;
+        if (suspended.current) return false;
         suspended.current = true;
         removingRef.current = undefined;
         for (const [uid, field] of fields) {
@@ -205,11 +167,7 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
       blurTitle(uid, title, field) {
         if (blocked()) return;
         if (field && fields.get(uid) !== field) {
-          const ui = controller.getSnapshot().ui;
-          if (uid === ui.draftUid && uid !== ui.editingUid && detachedDraftRef.current?.field === field) {
-            const final = knownTitle(uid, title);
-            if (final.trim() && dispatch({ type: 'blurEdit', uid, title: final })) drafts.delete(uid);
-          } else reconcile(uid, title);
+          reconcile(uid, title);
           return;
         }
         // With Backspace UIKit may report blur before the destination is focused.
@@ -236,8 +194,7 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
           reconcile(outgoing, knownTitle(outgoing));
           drafts.delete(outgoing);
         }
-        // A detached draft recovers independently of the current handoff.
-        if (draftUid && draftUid !== uid && !removingRef.current && detachedDraftRef.current?.uid !== draftUid) {
+        if (draftUid && draftUid !== uid && !removingRef.current) {
           // Destination focus can beat both the last change and outgoing blur.
           // Keep the editor mounted for blur or the deadline if no read is available.
           const native = fields.get(draftUid)?.current?.();
@@ -288,7 +245,7 @@ export function useKeyboardHandoff(controller: TaskListController, latest: Lates
         if (editingUid && !draftUid) setRetiring({ uid: editingUid });
       },
     }),
-    [blocked, controller, dispatch, drafts, fields, latest, finishRemoval, knownTitle, commitDraft, reconcile, focusedRef, removingRef, detachedDraftRef]
+    [blocked, controller, dispatch, drafts, fields, latest, finishRemoval, knownTitle, commitDraft, reconcile, focusedRef, removingRef]
   );
 
   return { drafts, retiringUid, retiring: retiring?.snapshot, editing };

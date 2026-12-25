@@ -1,6 +1,5 @@
-import { MemoryTodoStore } from '../../../../data/memoryStore';
-import { createTodoIcs } from '../../../../model';
-import { TaskListController } from '../../../../data/taskListController';
+import { listFixture } from '../../../__tests__/helpers/workspaceSource';
+import type { ListSource } from '../../../sources';
 import { useKeyboardHandoff, type LatestList } from '../../useKeyboardHandoff';
 
 // Exercise the hook's captured callbacks even after a native Menu restores focus.
@@ -14,7 +13,7 @@ jest.mock('react', () => ({
 test('suspending blurs native fields and blocks stale Return, focus and deletion', async () => {
   const state = { editingUid:'a', tasks:{ a:{ title:'A' } } };
   const dispatch = jest.fn(() => true);
-  const controller = { dispatch, getSnapshot: () => ({ ui:state }) } as unknown as TaskListController;
+  const controller = { dispatch, getSnapshot: () => ({ ui:state }) } as unknown as ListSource;
   const { editing, drafts } = useKeyboardHandoff(controller, { current:{ state, rows:[] } } as unknown as LatestList);
   drafts.set('a','Typed');
   const blur = jest.fn(async () => {});
@@ -34,13 +33,8 @@ test('suspending blurs native fields and blocks stale Return, focus and deletion
   expect(dispatch).toHaveBeenCalled();
 });
 
-test('refresh removing a row during native blur cannot block Details on a live row', async () => {
-  const store = new MemoryTodoStore('memory://test/a/');
-  for (const uid of ['a', 'b']) {
-    store.seed(uid, createTodoIcs({ uid, title: uid, tags: [], completed: false, sortOrder: 1 }, new Date()));
-  }
-  const controller = new TaskListController(store, store.listUrl);
-  await controller.refresh();
+test('another writer removing a row during native blur cannot block Details on a live row', async () => {
+  const { source: controller, workspace, listId } = await listFixture([{ uid: 'a', title: 'a' }, { uid: 'b', title: 'b' }]);
   controller.dispatch({ type: 'startEditing', uid: 'a' });
   const { editing, drafts } = useKeyboardHandoff(controller, { current: { state: controller.getSnapshot().ui, rows: [] } });
   drafts.set('a', 'Removed');
@@ -48,8 +42,8 @@ test('refresh removing a row during native blur cannot block Details on a live r
   const pending = new Promise<void>(resolve => { release = resolve; });
   editing.registerField('a', { blur: () => pending });
   const opening = editing.suspend();
-  await store.deleteTodo((await store.getTodo(store.listUrl + 'a.ics'))!);
-  await controller.refresh();
+  const row = workspace.store.getState().index.taskIdByUid.get(listId)!.get('a')!;
+  workspace.store.transact((tx) => tx.remove('tasks', row));
   release();
   expect(await opening).toBe(true);
   expect(drafts.has('a')).toBe(false);
@@ -57,14 +51,13 @@ test('refresh removing a row during native blur cannot block Details on a live r
   editing.startEditing('b');
   drafts.set('b', 'Live');
   expect(await editing.suspend()).toBe(true);
-  expect(controller.getSnapshot().ui.tasks.b.title).toBe('Live');
-  await controller.flush();
+  expect(workspace.task(listId, 'b')?.title).toBe('Live');
 });
 
 test('refused live edits block Details and retain the draft for retry', async () => {
   const state = { editingUid: 'a', tasks: { a: { title: 'A' } } };
   const dispatch = jest.fn(() => false);
-  const controller = { dispatch, getSnapshot: () => ({ ui: state }) } as unknown as TaskListController;
+  const controller = { dispatch, getSnapshot: () => ({ ui: state }) } as unknown as ListSource;
   const { editing, drafts } = useKeyboardHandoff(controller, { current: { state, rows: [] } } as unknown as LatestList);
   drafts.set('a', 'Typed');
   expect(await editing.suspend()).toBe(false);
@@ -77,7 +70,7 @@ test('refused live edits block Details and retain the draft for retry', async ()
 test('Backspace waits for previous focus even when retiring blur arrives first',()=>{
   const state={editingUid:'b',tasks:{a:{title:'Alpha'},b:{title:''}}};
   const dispatch=jest.fn(()=>true);
-  const controller={dispatch,getSnapshot:()=>({ui:state})} as unknown as TaskListController;
+  const controller={dispatch,getSnapshot:()=>({ui:state})} as unknown as ListSource;
   const {editing}=useKeyboardHandoff(controller,{current:{state,rows:[{uid:'a'},{uid:'b'}]}} as unknown as LatestList);
   editing.backspaceEmpty('b');
   editing.blurTitle('b','');

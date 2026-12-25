@@ -13,13 +13,30 @@ import { useHeldItems } from '../conflicts/useHeldItems';
 import type { HomeServices } from '../home/useHome';
 import { STILL_MOVING } from '../../data/movingLocks';
 import { TaskRow } from '../tasks/TaskRow';
-import { stillMoving } from '../tasks/useRowActions';
+import type { RowActions } from '../tasks/useRowActions';
 import { CompletionCircle } from '../tasks/TaskRowControls';
 import type { DetailsTarget } from '../tasks/details/TaskDetailsSheet';
 import { useSmartRows } from './useSmartRows';
 import { sectionsFor, type Section } from './sections';
 
 type Remove = (listUrl: string, uid: string) => void;
+
+/**
+ * Overrides for the actions of a row a queued move brings to its list (it is still in its source
+ * list): every edit only says so (`note`). Selecting it still works. Goes with the old account
+ * store's moving locks.
+ */
+export function stillMoving(note: () => void): Partial<RowActions> {
+  return {
+    acceptDue: undefined,
+    startEditing: note,
+    toggleCompleted: note,
+    toggleCollapsed: note,
+    remove: note,
+    indent: note,
+    outdent: note,
+  };
+}
 
 // Mount the alert outside the lazy List so a swipe far down the list can always present it.
 export function useResultDelete(store: HomeServices['store']) {

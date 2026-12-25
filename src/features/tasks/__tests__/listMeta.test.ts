@@ -1,7 +1,4 @@
-import { TaskListController } from '../../../data/taskListController';
-import { MemoryTodoStore } from '../../../data/memoryStore';
-
-import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
+import { listFixture } from '../../__tests__/helpers/workspaceSource';
 import { useListMeta } from '../useListMeta';
 
 jest.mock('react', () => ({
@@ -11,9 +8,7 @@ jest.mock('react', () => ({
 }));
 
 test('delayed preferences keep gestures gated and do not write default metadata', async () => {
-  const meta = new LocalMeta(new MemoryKeyValueStore());
-  const store = new MemoryTodoStore('memory://test/a/');
-  const controller = new TaskListController(store, store.listUrl);
+  const { meta, source: controller } = await listFixture([]);
   let release!: () => void;
   const wait = new Promise<void>((resolve) => {
     release = resolve;
@@ -34,14 +29,12 @@ test('delayed preferences keep gestures gated and do not write default metadata'
 });
 
 test('preferences apply at once and are saved on this device', async () => {
-  const meta = new LocalMeta(new MemoryKeyValueStore());
-  const store = new MemoryTodoStore('memory://test/a/');
-  const controller = new TaskListController(store, store.listUrl);
+  const { meta, source: controller, listId } = await listFixture([]);
   const dispatch = jest.spyOn(controller, 'dispatch');
   const local = useListMeta(meta, controller);
   await new Promise((resolve) => setTimeout(resolve, 0));
   local.preferences({ sort: 'due', showCompleted: true });
   expect(dispatch).toHaveBeenCalledWith({ type: 'setShowCompleted', value: true });
   await local.flush();
-  expect(await meta.getListPrefs(store.listUrl)).toEqual({ sort: 'due', showCompleted: true });
+  expect(await meta.getListPrefs(listId)).toEqual({ sort: 'due', showCompleted: true });
 });

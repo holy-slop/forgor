@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { TaskListController } from '../../../data/taskListController';
+import type { State } from '../../../model';
 import { filterRows, listRows, visibleList, type DraftPosition, type ListRow, type Sort } from '../listLogic';
 import type { useKeyboardHandoff } from '../useKeyboardHandoff';
 
@@ -19,7 +19,7 @@ export function useListRows({
   ready,
   search,
 }: {
-  state: ReturnType<TaskListController['getSnapshot']>['ui'];
+  state: State;
   retiring: ReturnType<typeof useKeyboardHandoff>['retiring'];
   retiringUid?: string;
   lingering: ReadonlySet<string>;

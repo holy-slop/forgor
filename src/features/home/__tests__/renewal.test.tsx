@@ -4,6 +4,7 @@ import { AccountRuntime } from '../../../data/accountRuntime';
 import { authHeader } from '../../../data/account';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { useHome } from '../useHome';
+import { accountSourceFor } from '../../../accountStoreSource';
 import type { DeckBoard } from '../../../data/deck';
 
 const account = { server: 'https://example.test', loginName: 'user', appPassword: 'first' };
@@ -59,8 +60,10 @@ it.each(['cold launch', 'list save', 'reorder'])('resumes Home after expiry duri
   });
   const boardController = (b: DeckBoard) => runtime.boardController(b.id, b);
   let view!: ReturnType<typeof useHome>;
+  const { store, deck, meta, boards, sync } = runtime;
+  const services = { store, account: accountSourceFor(store), deck, meta, boards, sync };
   function Home() {
-    view = useHome(runtime, true, boardController);
+    view = useHome(services, true, boardController);
     return null;
   }
   try {

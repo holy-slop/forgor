@@ -1,10 +1,10 @@
-import type { AccountStore } from '../../../data/accountStore';
 import type { LocalMeta } from '../../../data/local';
+import type { AccountSource } from '../../sources';
 import { applyDraft, draftFromTask, isDraftDirty, type TaskDraft } from './draft';
 import { tagKey } from '../../../model';
 
 export interface DetailsEnv {
-  store: AccountStore;
+  account: AccountSource;
   /** Records the tags added on Done as recently used (the tag combobox lists them first). */
   meta: LocalMeta;
 }
@@ -48,7 +48,7 @@ export class DetailsSession {
   }
 
   private frame({ listUrl, uid }: DetailsTarget): Frame {
-    const task = this.env.store.task(listUrl, uid);
+    const task = this.env.account.task(listUrl, uid);
     return {
       uid, listUrl, owner: listUrl, chosen: listUrl, draft: task && draftFromTask(task),
       busy: false, nested: !!this.parents.length,
@@ -67,9 +67,9 @@ export class DetailsSession {
     this.listeners.forEach(listener => listener());
   }
 
-  private get controller() { return this.env.store.controllerFor(this.current.owner); }
+  private get controller() { return this.env.account.listSource(this.current.owner); }
   private get locked() {
-    return this.closed || this.current.busy || this.env.store.getSnapshot().moving || this.controller.getSnapshot().reserved;
+    return this.closed || this.current.busy;
   }
   private get editable() {
     return !this.locked && !this.current.retry && !this.controller.getSnapshot().readOnly;
@@ -96,7 +96,7 @@ export class DetailsSession {
   open(uid: string) {
     if (!this.editable) return;
     const listUrl = this.current.owner;
-    if (this.env.store.task(listUrl, uid)?.parentUid !== this.current.uid) return;
+    if (this.env.account.task(listUrl, uid)?.parentUid !== this.current.uid) return;
     this.parents.push(this.current);
     this.current = this.frame({ listUrl, uid });
     this.update({});
@@ -126,7 +126,7 @@ export class DetailsSession {
 
   async done() {
     const f = this.current;
-    const { store } = this.env;
+    const { account } = this.env;
     const { uid, listUrl, chosen, draft, retry } = f;
     if (this.locked || this.controller.getSnapshot().readOnly || !draft) return;
     this.update({ busy: true, message: undefined });
@@ -148,22 +148,17 @@ export class DetailsSession {
         this.update({ draft: draftFromTask({ ...next[uid], title, notes, url }) });
       }
       if (chosen !== listUrl) {
-        // Only D2 can authenticate a resume. Keep the original tuple even after the root arrives.
+        // Until the move completes, Done retries it (the edits above are not applied twice).
         this.update({ retry: 'move' });
-        const result = await store.moveTask(listUrl, uid, chosen);
-        // Queued offline: it moves once the app is back online (shown as moving until then).
-        if ((result.placement !== 'done' && result.placement !== 'queued') || result.remaining.length || result.failed) {
-          const refused = result.placement === 'none' && !retry && !result.moved.length;
-          this.update({
-            owner: result.placement === 'pending' && result.moved.includes(uid) ? chosen : f.owner,
-            retry: refused ? undefined : 'move',
-            message: store.getSnapshot().notice ?? result.failed?.message ?? 'The move is incomplete. Tap Done to retry.',
-          });
-          store.clearNotice();
+        let moved: string;
+        try {
+          ({ uid: moved } = await account.moveTask(listUrl, uid, chosen));
+        } catch (e) {
+          this.update({ message: e instanceof Error && e.message ? e.message : 'The reminder could not be moved. Tap Done to try again.' });
           return;
         }
-        // A queued task stays in its list until the move runs.
-        this.update({ owner: result.placement === 'queued' ? f.owner : chosen, retry: undefined });
+        // A uid the chosen list already had was reminted there.
+        this.update({ owner: chosen, uid: moved, retry: undefined });
       }
       this.finish();
     } catch {

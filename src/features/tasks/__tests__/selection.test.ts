@@ -2,8 +2,6 @@ import { openLinkNatively } from '../../../platform/openLinkNatively';
 import { accessibilityLabel, accessibilityValue, buttonStyle } from '@expo/ui/swift-ui/modifiers';
 import { formatDue } from '../../../ui/dateFormat';
 import { TaskRow } from '../TaskRow';
-import { MemoryTodoStore } from '../../../data/memoryStore';
-import { TaskListController } from '../../../data/taskListController';
 
 jest.mock('@expo/ui/swift-ui', () => ({
   SwipeActions: 'SwipeActions',
@@ -33,18 +31,6 @@ test.each([true, false])('selection has a stable name and selected trait when se
   button.props.onPress();
   expect(select).toHaveBeenCalledWith('a');
 });
-test('discard only the refused draft the user saw', () => {
-  const store = new MemoryTodoStore('memory://test/a/');
-  const controller = new TaskListController(store, store.listUrl);
-  controller.dispatch({ type: 'blurEdit', uid: 'missing', title: 'Lost' });
-  const draft = controller.getSnapshot().refusedEdit!;
-  controller.dispatch({ type: 'blurEdit', uid: 'missing', title: 'Newer' });
-  controller.discardRefusedEdit(draft);
-  expect(controller.getSnapshot().refusedEdit?.title).toBe('Newer');
-  controller.discardRefusedEdit(controller.getSnapshot().refusedEdit!);
-  expect(controller.getSnapshot().refusedEdit).toBeUndefined();
-});
-
 test('list title activates editing separately from metadata and names both field states', () => {
   const { type: render } = TaskRow as unknown as { type: (props: unknown) => any };
   const actions = { startEditing: jest.fn(), drafts: new Map() };

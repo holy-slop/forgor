@@ -18,6 +18,7 @@ import { ManualConnectivity } from '../../../data/sync/connectivity';
 import { MemorySyncStore } from '../../../data/sync/store';
 import { transferId } from '../../../data/transfers';
 import { SearchResults, useResultDelete } from '../Results';
+import { accountSourceFor } from '../../../accountStoreSource';
 import { SmartScreen } from '../SmartScreen';
 
 jest.mock('@expo/ui/swift-ui', () => {
@@ -89,7 +90,7 @@ async function setup(
   store = new AccountStore({ local, todos, lists, dueItems, ...options });
   await store.refresh();
   const boardList = new BoardListController({ api: deck });
-  const services = { store, lists, deck, meta: new LocalMeta(local), boards: boardList, sync: localSync(store, boardList) };
+  const services = { store, account: accountSourceFor(store), lists, deck, meta: new LocalMeta(local), boards: boardList, sync: localSync(store, boardList) };
   const boards = await services.deck.listBoards();
   const controllers = new Map<number, DeckBoardController>();
   function controllerFor(board: DeckBoard) {

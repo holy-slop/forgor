@@ -1,69 +1,75 @@
-import { AccountStore } from '../../../../data/accountStore';
-import { LocalMeta, MemoryKeyValueStore } from '../../../../data/local';
-import { MemoryTodoStore } from '../../../../data/memoryStore';
-import { createTodoIcs } from '../../../../model';
+import { parseTodo } from '../../../../model';
+import { listFixture } from '../../../__tests__/helpers/workspaceSource';
 import { DetailsSession, frameDirty } from '../session';
-import { instrument } from '../../../../data/__tests__/helpers/caldav';
 
-const a = 'memory://test/a/';
-const b = 'memory://test/b/';
-async function setup(collision = false) {
-  const todos = instrument(new MemoryTodoStore(a, [b]));
-  const seed = (uid: string, title: string, list = a, parentUid?: string) =>
-    todos.seed(uid, createTodoIcs({ uid, title, tags: [], completed: false, parentUid, sortOrder: 1 }, new Date()), list);
-  seed('p','Parent');
-  seed('c','Child',a,'p');
-  seed('other','Other',b);
-  if (collision) seed('p','Independent',b);
-  const local = new MemoryKeyValueStore();
-  const store = new AccountStore({ todos, local, lists: {
-    listTaskLists: async () => [a,b].map(url => ({ url, displayName: 'List', readOnly: false })),
-  } });
-  await store.refresh();
+async function setup({ collision = false }: { collision?: boolean } = {}) {
+  const fx = await listFixture(
+    [{ uid: 'p', title: 'Parent' }, { uid: 'c', title: 'Child', parentUid: 'p' }],
+    { name: 'A', others: [{ name: 'B', tasks: [{ uid: 'other', title: 'Other' }, ...(collision ? [{ uid: 'p', title: 'Independent' }] : [])] }] },
+  );
+  const a = fx.ids.A;
+  const b = fx.ids.B;
   const close = jest.fn();
-  const meta = new LocalMeta(new MemoryKeyValueStore());
-  const s = new DetailsSession({ store, meta }, { listUrl: a, uid: 'p' }, close);
-  return { s, store, meta, todos, close, controller: store.controllerFor(a) };
+  const env = { account: fx.account, meta: fx.meta };
+  const s = new DetailsSession(env, { listUrl: a, uid: 'p' }, close);
+  return { ...fx, a, b, s, env, close, controller: fx.source };
+}
+
+/** An account whose next `failures` moves fail with `message` (nothing moves). */
+function failing(fx: Awaited<ReturnType<typeof setup>>, failures: number, message = 'Could not move.') {
+  let left = failures;
+  const moveTask = jest.fn(async (from: string, uid: string, to: string) => {
+    if (left-- > 0) throw new Error(message);
+    return fx.account.moveTask(from, uid, to);
+  });
+  const env = { account: { ...fx.account, moveTask }, meta: fx.meta };
+  return { moveTask, s: new DetailsSession(env, { listUrl: fx.a, uid: 'p' }, fx.close) };
 }
 
 test('Done overlays changed fields on latest controller snapshot', async () => {
-  const { s, controller, store } = await setup();
+  const { s, controller, account, a } = await setup();
   s.patch({ title: 'Mine' });
   const tasks = controller.getSnapshot().ui.tasks;
   controller.dispatch({ type: 'setTasks', tasks: { ...tasks, p: { ...tasks.p, notes: 'Fresh', tags: ['Remote'] } } });
   await s.done();
-  expect(store.task(a,'p')).toMatchObject({ title: 'Mine', notes: 'Fresh', tags: ['Remote'] });
+  expect(account.task(a, 'p')).toMatchObject({ title: 'Mine', notes: 'Fresh', tags: ['Remote'] });
 });
 
-test('refused collision never redirects edits', async () => {
-  const { s, store, close } = await setup(true);
+test('moving onto a list that has the same uid keeps both: the moved task gets a new uid', async () => {
+  const { s, account, a, b, close } = await setup({ collision: true });
   s.choose(b);
-  await s.done();
-  expect(s.snapshot().owner).toBe(a);
   s.patch({ title: 'Edited' });
   await s.done();
-  expect(store.task(b,'p')?.title).toBe('Independent');
-  expect(store.task(a,'p')?.title).toBe('Edited');
-  expect(close).not.toHaveBeenCalled();
-});
-
-test.each(['MOVE c.ics','PUT p.ics'])('resume after %s failure uses original tuple', async fail => {
-  const { s, todos, store, close } = await setup();
-  const move = jest.spyOn(store,'moveTask');
-  s.choose(b);
-  todos.failWhen = call => call === fail;
-  await s.done();
-  expect(s.snapshot().message).toMatch(/partially moved/i);
-  expect(close).not.toHaveBeenCalled();
-  todos.failWhen = undefined;
-  await s.done();
-  expect(move.mock.calls).toEqual([[a,'p',b],[a,'p',b]]);
-  expect(store.task(b,'c')).toBeDefined();
   expect(close).toHaveBeenCalledTimes(1);
+  expect(account.task(a, 'p')).toBeUndefined();
+  expect(account.task(b, 'p')?.title).toBe('Independent');
+  const moved = account.tasks().filter((t) => t.listUrl === b && t.task.title === 'Edited');
+  expect(moved).toHaveLength(1);
+  expect(moved[0].task.uid).not.toBe('p');
+  expect(account.tasks().find((t) => t.task.title === 'Child')).toMatchObject({ listUrl: b, task: { parentUid: moved[0].task.uid } });
 });
 
-test('busy and reserved block actions, cancel blocks stale Done', async () => {
-  const { s, controller, close, store, meta } = await setup();
+test('a failed move keeps the typed text; Done retries the same move once, without applying the edits twice', async () => {
+  const fx = await setup();
+  const { s, moveTask } = failing(fx, 1);
+  s.choose(fx.b);
+  s.patch({ title: ' Edited ', newSubtasks: ['Added'] });
+  await s.done();
+  expect(s.snapshot()).toMatchObject({ owner: fx.a, chosen: fx.b, retry: 'move', message: 'Could not move.' });
+  expect(s.snapshot().draft).toMatchObject({ title: ' Edited ', newSubtasks: [] });
+  expect(fx.close).not.toHaveBeenCalled();
+  // The form is locked to the move while it is unfinished.
+  s.patch({ title: 'Ignored' });
+  expect(s.snapshot().draft?.title).toBe(' Edited ');
+  await s.done();
+  expect(moveTask.mock.calls).toEqual([[fx.a, 'p', fx.b], [fx.a, 'p', fx.b]]);
+  expect(fx.account.task(fx.b, 'p')?.title).toBe('Edited');
+  expect(fx.account.tasks().filter((t) => t.task.title === 'Added')).toHaveLength(1);
+  expect(fx.close).toHaveBeenCalledTimes(1);
+});
+
+test('busy blocks actions, cancel blocks stale Done', async () => {
+  const { s, close, account, env, a, b } = await setup();
   const blocked = () => {
     s.patch({ title: 'Ignored' });
     s.open('c');
@@ -72,113 +78,72 @@ test('busy and reserved block actions, cancel blocks stale Done', async () => {
     expect(s.snapshot().draft?.title).toBe('Parent');
     expect(close).not.toHaveBeenCalled();
   };
-  const lease = await controller.reserve();
-  blocked();
-  lease.end();
   s.choose(b);
   const saving = s.done();
   blocked();
   await saving;
   expect(close).toHaveBeenCalledTimes(1);
-  const second = new DetailsSession({ store, meta }, { listUrl:b, uid:'p' }, close);
-  second.patch({ title:'Cancelled' });
+  const second = new DetailsSession(env, { listUrl: b, uid: 'p' }, close);
+  second.patch({ title: 'Cancelled' });
   second.cancel();
   await second.done();
-  expect(store.task(b,'p')?.title).toBe('Parent');
+  expect(account.task(b, 'p')?.title).toBe('Parent');
+  expect(account.task(a, 'p')).toBeUndefined();
 });
 
 test('child navigation preserves unsaved parent and chosen list', async () => {
-  const { s, store } = await setup();
+  const { s, account, a, b } = await setup();
   s.choose(b);
-  s.patch({ title:'Unsaved', newSubtasks:['Pending'] });
+  s.patch({ title: 'Unsaved', newSubtasks: ['Pending'] });
   s.open('c');
   expect(s.snapshot().uid).toBe('c');
   s.cancel();
-  expect(s.snapshot()).toMatchObject({ uid:'p', chosen:b, draft:{ title:'Unsaved', newSubtasks:['Pending'] } });
-  expect(store.task(a,'p')?.title).toBe('Parent');
-  expect(store.getSnapshot().tasks).toHaveLength(3);
+  expect(s.snapshot()).toMatchObject({ uid: 'p', chosen: b, draft: { title: 'Unsaved', newSubtasks: ['Pending'] } });
+  expect(account.task(a, 'p')?.title).toBe('Parent');
+  expect(account.tasks()).toHaveLength(3);
 });
 
-test('a completed move closes after one MOVE', async () => {
-  const { s, store, close } = await setup();
-  const move = jest.spyOn(store,'moveTask');
-  s.choose(b);
+test('a completed move closes after one move', async () => {
+  const fx = await setup();
+  const { s, moveTask } = failing(fx, 0);
+  s.choose(fx.b);
   await s.done();
-  expect(move).toHaveBeenCalledTimes(1);
-  expect(store.task(b,'p')).toBeDefined();
-  expect(close).toHaveBeenCalledTimes(1);
-});
-
-test('the list cannot change while the list is reserved', async () => {
-  const { s, controller } = await setup();
-  const lease = await controller.reserve();
-  s.choose(b);
-  expect(s.snapshot().chosen).toBe(a);
-  lease.end();
-  s.choose(b);
-  expect(s.snapshot().chosen).toBe(b);
-});
-
-test('unverified root stays locked to D2 recovery without applying edits at destination', async () => {
-  const { s, store, close } = await setup(true);
-  const move = jest.spyOn(store,'moveTask').mockResolvedValueOnce({
-    moved:[], remaining:[], placement:'unverified', failed:{ message:'Check transfer' },
-  });
-  s.choose(b);
-  await s.done();
-  expect(s.snapshot()).toMatchObject({ owner:a, chosen:b, retry:'move', message:'Check transfer' });
-  s.patch({ title:'Wrong owner' });
-  await s.done();
-  expect(move.mock.calls).toEqual([[a,'p',b],[a,'p',b]]);
-  expect(store.task(b,'p')?.title).toBe('Independent');
-  expect(close).not.toHaveBeenCalled();
+  expect(moveTask).toHaveBeenCalledTimes(1);
+  expect(fx.account.task(fx.b, 'p')).toBeDefined();
+  expect(fx.account.task(fx.b, 'c')).toBeDefined();
+  expect(fx.close).toHaveBeenCalledTimes(1);
 });
 
 test('controller refusal shows fresh notice and retains edited draft', async () => {
   const { s, controller, close } = await setup();
   const dispatch = controller.dispatch;
-  jest.spyOn(controller,'dispatch').mockImplementationOnce(() => dispatch({ type:'startEditing', uid:'missing' }));
-  s.patch({ title:'Keep me' });
+  jest.spyOn(controller, 'dispatch').mockImplementationOnce(() => dispatch({ type: 'startEditing', uid: 'missing' }));
+  s.patch({ title: 'Keep me' });
   await s.done();
   expect(s.snapshot().message).toMatch(/no longer/);
   expect(s.snapshot().draft?.title).toBe('Keep me');
+  expect(controller.getSnapshot().notice).toBeUndefined();
   expect(close).not.toHaveBeenCalled();
-});
-
-test('refused move keeps mounted text and retry preserves the refreshed note without duplicating children', async () => {
-  const { s, todos, controller, store, close } = await setup(true);
-  s.choose(b);
-  s.patch({ title: ' Edited ', newSubtasks: ['Added'] });
-  todos.tamper(a + 'p.ics', ics => ics.replace('SUMMARY:Parent', 'SUMMARY:Parent\r\nDESCRIPTION:Fresh'));
-  await controller.refresh();
-  expect(store.task(a, 'p')?.notes).toBe('Fresh');
-  await s.done();
-  expect(close).not.toHaveBeenCalled();
-  expect(s.snapshot().draft).toMatchObject({ title: ' Edited ', notes: '', newSubtasks: [] });
-  s.patch({ title: 'Parent' });
-  await s.done();
-  expect(store.task(a, 'p')).toMatchObject({ title: 'Parent', notes: 'Fresh' });
-  expect(Object.values(controller.getSnapshot().ui.tasks).filter(t => t.title === 'Added')).toHaveLength(1);
 });
 
 test('explicit Date off clears Repeat after staging a due date on a DTSTART-only task', async () => {
-  const { todos, controller, store, meta } = await setup();
-  todos.tamper(a + 'p.ics', ics => ics.replace('SUMMARY:Parent',
-    'SUMMARY:Parent\r\nDTSTART;VALUE=DATE:20261210\r\nRRULE:FREQ=DAILY'));
-  await controller.refresh();
-  const session = new DetailsSession({ store, meta }, { listUrl: a, uid: 'p' }, jest.fn());
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VTODO', 'UID:p', 'SUMMARY:Parent',
+    'DTSTART;VALUE=DATE:20261210', 'RRULE:FREQ=DAILY', 'END:VTODO', 'END:VCALENDAR'].join('\r\n');
+  const fx = await listFixture([{ ...parseTodo(ics)!.task, title: 'Parent' }], { name: 'A' });
+  const session = new DetailsSession({ account: fx.account, meta: fx.meta }, { listUrl: fx.listId, uid: 'p' }, jest.fn());
   expect(session.snapshot().draft?.recurrence).toBeDefined();
   session.patch({ due: '2026-12-16' });
   session.patch({ due: undefined });
   await session.done();
-  expect(store.task(a, 'p')?.start).toBe('2026-12-10');
-  expect(store.task(a, 'p')?.recurrence).toBeUndefined();
+  expect(fx.account.task(fx.listId, 'p')?.start).toBe('2026-12-10');
+  expect(fx.account.task(fx.listId, 'p')?.recurrence).toBeUndefined();
 });
 
 test('FX6: each message has an id, and clearing a stale id keeps the newer message', async () => {
-  const { s } = await setup(true);
-  s.choose(b);
-  await s.done(); // the collision is refused with a message
+  const fx = await setup();
+  const { s } = failing(fx, 2);
+  s.choose(fx.b);
+  await s.done(); // the move fails with a message
   const first = s.snapshot();
   expect(first.message).toBeDefined();
   expect(first.messageId).toEqual(expect.any(Number));
@@ -193,15 +158,15 @@ test('FX6: each message has an id, and clearing a stale id keeps the newer messa
 });
 
 test('Done records the tags added in this edit as recently used', async () => {
-  const { s, store, meta, controller } = await setup();
+  const { s, account, meta, controller, env, a } = await setup();
   const tasks = controller.getSnapshot().ui.tasks;
   controller.dispatch({ type: 'setTasks', tasks: { ...tasks, p: { ...tasks.p, tags: ['Kept'] } } });
-  const session = new DetailsSession({ store, meta }, { listUrl: a, uid: 'p' }, jest.fn());
+  const session = new DetailsSession(env, { listUrl: a, uid: 'p' }, jest.fn());
   await meta.noteTagsUsed(['old']);
   session.patch({ tags: ['Kept', 'Home', 'work'] });
   await session.done();
   await new Promise(setImmediate); // the recency write is not awaited by Done
-  expect(store.task(a, 'p')?.tags).toEqual(['Kept', 'Home', 'work']);
+  expect(account.task(a, 'p')?.tags).toEqual(['Kept', 'Home', 'work']);
   expect(await meta.getRecentTags()).toEqual(['work', 'Home', 'old']);
   s.patch({ title: 'No tag change' });
   await s.done();
@@ -210,19 +175,17 @@ test('Done records the tags added in this edit as recently used', async () => {
 });
 
 test('the frame is dirty after an edit, a chosen list or an unfinished move', async () => {
-  const { s, store } = await setup();
+  const fx = await setup();
+  const { s } = failing(fx, 1);
   expect(frameDirty(s.snapshot())).toBe(false);
   s.patch({ title: 'Mine' });
   expect(frameDirty(s.snapshot())).toBe(true);
   s.patch({ title: 'Parent' });
   expect(frameDirty(s.snapshot())).toBe(false);
-  jest.spyOn(store, 'moveTask').mockResolvedValueOnce({
-    moved: ['p'], remaining: ['c'], placement: 'pending', failed: { message: 'Partly moved' },
-  } as never);
-  s.choose(b);
+  s.choose(fx.b);
   expect(frameDirty(s.snapshot())).toBe(true);
   await s.done();
-  // The root moved (owner is now the chosen list) but the move is unfinished: Cancel must ask.
-  expect(s.snapshot()).toMatchObject({ owner: b, chosen: b, retry: 'move' });
+  // The move is unfinished: Cancel must ask.
+  expect(s.snapshot()).toMatchObject({ owner: fx.a, chosen: fx.b, retry: 'move' });
   expect(frameDirty(s.snapshot())).toBe(true);
 });

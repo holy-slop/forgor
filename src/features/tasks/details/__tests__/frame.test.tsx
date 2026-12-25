@@ -1,8 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { AccountStore } from '../../../../data/accountStore';
-import { createDemoStore, DEMO_LISTS, MemoryListCollections } from '../../../../data/demo';
-import { LocalMeta, MemoryKeyValueStore } from '../../../../data/local';
+import { listFixture } from '../../../__tests__/helpers/workspaceSource';
 import { DetailsSheetFrame } from '../../../../ui/details/DetailsSheetFrame';
 import { PickerRow } from '../../../../ui/details/PickerRow';
 import { TaskDetailsSheet } from '../TaskDetailsSheet';
@@ -119,19 +117,15 @@ test('the picker row shows a badge, the label, the value and a chevron, and open
   expect(view.container.queryAll((i: Node) => i.type === 'Option')).toHaveLength(1);
 });
 
-const groceries = DEMO_LISTS[1];
 
 async function taskSheet() {
-  const local = new MemoryKeyValueStore();
-  const store = new AccountStore({ local, todos: createDemoStore(), lists: new MemoryListCollections(DEMO_LISTS) });
-  await store.refresh();
-  const [uid] = Object.keys(store.controllerFor(groceries.url).getSnapshot().ui.tasks);
+  const fx = await listFixture([{ uid: 'milk', title: 'Milk' }], { name: 'Groceries', others: [{ name: 'Work' }] });
   const onClose = jest.fn();
   const view = createRoot();
   await act(async () => view.render(
-    <TaskDetailsSheet env={{ store, meta: new LocalMeta(local) }} target={{ listUrl: groceries.url, uid }} onClose={onClose} />,
+    <TaskDetailsSheet env={{ account: fx.account, meta: fx.meta }} target={{ listUrl: fx.listId, uid: 'milk' }} onClose={onClose} />,
   ));
-  return { view, store, onClose };
+  return { view, store: fx.workspace, onClose };
 }
 
 test('task sheet renders the List row after subtasks', async () => {

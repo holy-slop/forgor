@@ -23,6 +23,8 @@ jest.mock('../../deck/DeckBoardScreen', () => ({}));
 jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
 jest.mock('../../../ui/components/States', () => ({ LoadingState: 'Loading' }));
 let mockKept = 0;
+/** The runtimes Root created, latest last (Home gets only their screen services). */
+const mockRuntimes: { account: unknown; expire: () => void; dispose: jest.Mock; discard: jest.Mock }[] = [];
 const mockBoards = { boards: [] };
 jest.mock('../../../data/accountRuntime', () => ({
   expiryMessage: (pending: number, kept: number) => (kept ? `${pending} (${kept} kept)` : String(pending)),
@@ -32,6 +34,7 @@ jest.mock('../../../data/accountRuntime', () => ({
     constructor(account: unknown, storage: unknown, expire: () => void) {
       this.account = account;
       this.expire = expire;
+      mockRuntimes.push(this as never);
     }
     resume = jest.fn(() => false);
     hydrate = jest.fn(async () => {});
@@ -52,6 +55,7 @@ jest.mock('../../../data/accountRuntime', () => ({
 
 afterEach(() => {
   mockKept = 0;
+  mockRuntimes.length = 0;
   jest.restoreAllMocks();
   jest.clearAllMocks();
 });
@@ -64,7 +68,7 @@ test.each([false, true])('switching at expiry waits for discard approval (confir
   const prompt = jest.spyOn(Alert, 'prompt').mockImplementation(() => {});
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const view = createRoot();
-  const runtime = () => view.container.queryAll(i => i.type === 'Home')[0].props.services;
+  const runtime = () => mockRuntimes.at(-1)!;
   await act(async () => view.render(<Root />));
   const previous = runtime();
   await act(async () => previous.expire());
@@ -104,8 +108,7 @@ test('the expiry prompt names kept titles apart from changes that will sync (FX6
   const prompt = jest.spyOn(Alert, 'prompt').mockImplementation(() => {});
   const view = createRoot();
   await act(async () => view.render(<Root />));
-  const services = view.container.queryAll(i => i.type === 'Home')[0].props.services;
-  await act(async () => services.expire());
+  await act(async () => mockRuntimes.at(-1)!.expire());
   expect(prompt.mock.calls[0][1]).toBe('2 (1 kept)');
   await act(async () => view.unmount());
 });

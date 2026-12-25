@@ -1,10 +1,6 @@
 import { act } from 'react';
-import { createRoot } from 'test-renderer';
-import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
-import { MemoryTodoStore } from '../../../data/memoryStore';
-import { TaskListController } from '../../../data/taskListController';
-import { createTodoIcs } from '../../../model';
-import { TaskListScreen } from '../TaskListScreen';
+import { listFixture } from '../../__tests__/helpers/workspaceSource';
+import { renderList } from './helpers/listScreen';
 
 /**
  * The keyboard hand-off through the real rows, title editors and recycled `List.ForEach` (rows
@@ -50,24 +46,13 @@ beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
 
 async function setup(sort: 'manual' | 'title') {
-  const url = 'memory://test/a/';
-  const todos = new MemoryTodoStore(url);
-  const seed = (uid: string, title: string, sortOrder: number, tags: string[] = []) =>
-    todos.seed(uid, createTodoIcs({ uid, title, completed: false, tags, sortOrder }, new Date()));
-  seed('a', 'Alpha', 1);
-  seed('b', 'Beta', 2, ['home']);
-  const controller = new TaskListController(todos, url);
-  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], tasks: [], moving: false };
-  const meta = new LocalMeta(new MemoryKeyValueStore());
-  await meta.setListPrefs(url, { sort, showCompleted: false });
-  const services: any = {
-    meta,
-    store: { controllerFor: () => controller, getSnapshot: () => account, subscribe: () => () => {} },
-  };
-  const root = createRoot();
-  await act(async () => {
-    root.render(<TaskListScreen title="Test" controller={controller} services={services} />);
-  });
+  const fx = await listFixture([
+    { uid: 'a', title: 'Alpha', sortOrder: 1 },
+    { uid: 'b', title: 'Beta', sortOrder: 2, tags: ['home'] },
+  ]);
+  await fx.meta.setListPrefs(fx.listId, { sort, showCompleted: false });
+  const { root } = await renderList(fx);
+  const controller = fx.source;
   const field = (uid: string): any =>
     root.container.queryAll((i) => i.type === 'TextField' && i.props.testID === 'title-input-' + uid)[0]?.props;
   const button = (id: string): any => root.container.queryAll((i) => i.props.testID === id)[0]?.props;
@@ -97,7 +82,6 @@ test.each([
   expect(blank).not.toBe('b');
   await handOff('b', blank);
   expect(field('b')).toBeUndefined();
-  await act(async () => controller.flush());
   // Type, delete it again, then Backspace on the empty row.
   for (const value of ['\u200ba', '\u200baa', '\u200ba', '\u200b']) {
     await act(async () => field(blank).onTextChange(value));

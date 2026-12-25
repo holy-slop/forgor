@@ -1,13 +1,12 @@
-import type { MoveResult } from '../../data/transfers';
 import { descendantsOf, type TaskMap } from '../../model';
 import { ancestors, roots } from './treeLogic';
 
-/** `Pending`: queued offline; it moves when the app is back online (not a failure, not retried). */
-type MoveStatus = 'Waiting' | 'Moved' | 'Refused' | 'Partial' | 'Pending';
+/** `Refused`: its move failed; the batch stopped there and Retry starts again with it. */
+type MoveStatus = 'Waiting' | 'Moved' | 'Refused';
 export interface MoveBatch {
   from: string;
   to: string;
-  items: { uid: string; title: string; members: string[]; transferred?: string[]; status: MoveStatus }[];
+  items: { uid: string; title: string; members: string[]; status: MoveStatus }[];
   message?: string;
 }
 export function planMove(tasks: TaskMap, ids: string[], from: string, to: string): MoveBatch {
@@ -33,70 +32,31 @@ export function blocksMove(batch: MoveBatch, tasks: TaskMap, refused?: string) {
   );
 }
 
-// Keep the original tuple even when D2 has already transferred the root.
+/**
+ * Moves each item not yet moved, a subtree at a time (`move` takes a root with its subtasks).
+ * Ancestors go first, so a former root nested under another selected item meanwhile goes with
+ * it. A failed move stops the batch with its message; running the result again retries from it.
+ */
 export async function moveBatch(
   batch: MoveBatch,
-  move: (from: string, uid: string, to: string) => Promise<MoveResult>,
+  move: (from: string, uid: string, to: string) => Promise<unknown>,
   current?: () => TaskMap,
-  destination?: () => TaskMap,
 ): Promise<MoveBatch> {
   const { from, to } = batch;
   const items = batch.items.map((i) => ({ ...i }));
-  // Finish interrupted transfers first. For fresh attempts, a former root may
-  // now belong to another selected subtree. Move that ancestor first.
   const tasks = current?.();
-  const rank = (item: MoveBatch['items'][number]) =>
-    item.status === 'Partial'
-      ? -1
-      : tasks?.[item.uid]
-        ? ancestors(tasks, item.uid).length
-        : 0;
+  const rank = (item: MoveBatch['items'][number]) => (tasks?.[item.uid] ? ancestors(tasks, item.uid).length : 0);
   for (const item of [...items].sort((a, b) => rank(a) - rank(b))) {
-    if (item.status === 'Moved' || item.status === 'Pending') continue;
+    if (item.status === 'Moved') continue;
+    const before = current?.();
+    const subtree = new Set([item.uid, ...(before?.[item.uid] ? descendantsOf(before, item.uid) : [])]);
     try {
-      const result = await move(from, item.uid, to);
-      if (result.placement === 'queued') {
-        item.status = 'Pending';
-        continue;
-      }
-      // Recovery can confirm a previous MOVE without returning that UID
-      // in this attempt. Remember those arrivals for the next retry.
-      const target = destination?.();
-      const arrived = new Set([...(item.transferred ?? []), ...result.moved]);
-      if (target) {
-        for (const uid of roots(target, item.members)) {
-          arrived.add(uid);
-          for (const child of descendantsOf(target, uid)) arrived.add(child);
-        }
-      }
-      item.transferred = [...arrived];
-      const recovered =
-        result.placement === 'none' &&
-        target &&
-        Object.hasOwn(target, item.uid) &&
-        result.remaining.every((uid) => Object.hasOwn(target, uid));
-      if (!recovered && (result.failed || result.remaining.length || result.placement !== 'done')) {
-        item.status =
-          result.placement === 'none' && !result.moved.length && item.status !== 'Partial'
-            ? 'Refused'
-            : 'Partial';
-        const reason = result.failed?.message ?? 'Retry to finish.';
-        return {
-          from,
-          to,
-          items,
-          message: result.placement === 'unverified' ? 'Move unverified. ' + reason : reason,
-        };
-      }
-    } catch {
-      item.status = 'Partial';
-      return { from, to, items, message: 'Could not verify move. Retry to finish.' };
+      await move(from, item.uid, to);
+    } catch (e) {
+      item.status = 'Refused';
+      return { from, to, items, message: e instanceof Error && e.message ? e.message : 'Could not move. Try again.' };
     }
-    const moved = new Set([item.uid, ...(item.transferred ?? [])]);
-    for (const other of items) {
-      if (other !== item && moved.has(other.uid)) other.status = 'Moved';
-    }
-    item.status = 'Moved';
+    for (const other of items) if (subtree.has(other.uid)) other.status = 'Moved';
   }
   return { from, to, items };
 }

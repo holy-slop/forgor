@@ -13,6 +13,8 @@ import { HttpError } from '../data/errors';
 import { slugOf } from '../data/caldav/collections';
 import type { BoardListController, MemoryDeckStore } from '../data/deck';
 import type { HomeServices } from '../features/home/useHome';
+import type { AccountRuntime } from '../data/accountRuntime';
+import { SyncedAccount } from '../data/syncedAccount';
 
 jest.mock('@expo/ui/swift-ui', () => ({
   Host: 'Host', ZStack: 'Stack', NavigationStack: 'Navigation', NavigationDestination: 'Destination',
@@ -50,6 +52,17 @@ function cloudLists() {
     deleteList: (url: string) => box.cloud!.deleteList(url),
     createList: (...args: Parameters<MemoryListCollections['createList']>) => box.cloud!.createList(...args),
   };
+}
+
+/** The runtimes Root starts (the account's and the demo's), latest last: Home gets only their screen services. */
+function startedRuntimes() {
+  const started: SyncedAccount[] = [];
+  const start = SyncedAccount.prototype.start;
+  jest.spyOn(SyncedAccount.prototype, 'start').mockImplementation(function (this: SyncedAccount) {
+    started.push(this);
+    return start.call(this);
+  });
+  return started;
 }
 
 async function demo() {
@@ -98,7 +111,7 @@ test('an open list route keeps its screen and controller when discovery drops th
   await act(async () => { await home.services.boards.refresh(); }); // a later Root render (W8g I1)
   const screen = one('TaskList');
   expect(screen).toBeDefined();
-  expect(screen.props.controller).toBe(opened.controller);
+  expect(screen.props.source).toBe(opened.source);
   expect(screen.props.title).toBe(displayName);
 });
 
@@ -164,8 +177,10 @@ test('the card sheet closes when its board goes away', async () => {
 });
 
 test('a demo board that went away leaves the live controllers, as an account\'s does', async () => {
+  const started = startedRuntimes();
   const home = await demo();
-  const { deck, controllers } = home.services;
+  const { deck } = home.services;
+  const { controllers } = started.at(-1)!;
   const [first] = await deck.listBoards();
   await act(async () => { await home.services.boards.refresh(); });
   await act(async () => home.navigate('deck:' + first.id));
@@ -301,8 +316,8 @@ test('an open list created here follows it to the address it got when its slug w
   const moved = store.collections.current(url);
   expect(moved).not.toBe(url);
   const screen = one('TaskList').props;
-  expect(screen.controller).toBe(store.controllerFor(moved));
-  expect(screen.controller.getSnapshot().readOnly).toBe(false);
+  expect(screen.source).toBe(store.controllerFor(moved));
+  expect(screen.source.getSnapshot().readOnly).toBe(false);
   expect(screen.title).toBe('Trip');
   // The other client's list at the taken address turns up: the open screen stays on ours.
   const lists = cloudLists();
@@ -310,7 +325,7 @@ test('an open list created here follows it to the address it got when its slug w
   await act(async () => { await lists.createList({ displayName: 'Someone else', color: '#FF9500' }, slugOf(url)); });
   await act(async () => { await store.refresh(); });
   expect(store.collections.current(url)).toBe(url);
-  expect(one('TaskList').props.controller).toBe(store.controllerFor(moved));
+  expect(one('TaskList').props.source).toBe(store.controllerFor(moved));
 });
 
 describe('switching accounts (C7)', () => {
@@ -337,18 +352,19 @@ describe('switching accounts (C7)', () => {
     ]);
     jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 401 }));
     jest.mocked(loadStoredAccount).mockResolvedValue(first);
+    const started = startedRuntimes();
     view = createRoot();
     await act(async () => view.render(<Root />));
-    const runtime = one('Home').props.services;
+    const runtime = started.at(-1) as AccountRuntime;
     await act(async () => runtime.hydrate());
     expect(runtime.pendingCount()).toBe(1);
     await act(async () => runtime.deck.listBoards().catch(() => undefined)); // 401: the sign-in expired
     expect(one('Expired')).toBeDefined();
-    return { old, runtime };
+    return { old, runtime, started };
   }
 
   test('Discard and Switch clears the old account\'s records before the new one starts', async () => {
-    const { old, runtime } = await expiredWithWork();
+    const { old, runtime, started } = await expiredWithWork();
     const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
       buttons?.find((b) => b.text === 'Discard and switch')?.onPress?.();
     });
@@ -356,7 +372,7 @@ describe('switching accounts (C7)', () => {
     expect(alert).toHaveBeenCalledWith('Switch accounts?', expect.anything(), expect.anything());
     expect(rows(old).size).toBe(0);
     expect(storeAccount).toHaveBeenCalledWith(second);
-    expect(one('Home').props.services).not.toBe(runtime);
+    expect(started.at(-1)).not.toBe(runtime);
   });
 
   test('a failed clear is tried again after an alert', async () => {

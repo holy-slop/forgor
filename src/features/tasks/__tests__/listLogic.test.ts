@@ -11,8 +11,9 @@ import {
   bulkEdit,
   roots,
   filterRows,
-  arrivingRows,
+  clearTasks,
 } from '../listLogic';
+import { listFixture } from '../../__tests__/helpers/workspaceSource';
 import { parseDatePhrase } from '../parseDatePhrase';
 
 const now = new Date(2026, 0, 7, 8);
@@ -172,84 +173,47 @@ test('no actionable rows while loading, then Indent targets the visible sibling 
   expect(visibleList(rows, false).rows).toEqual([]);
   expect(visibleList(rows, true).targets.get('a')).toBe('e');
 });
+test('a move batch moves each root once, ancestors first; a failure stops with its message and Retry resumes', async () => {
+  const plan = planMove(tasks, ['a', 'b', 'f'], 'source', 'target');
+  const move = jest.fn(async (_: string, uid: string) => {
+    if (uid === 'b' && move.mock.calls.length === 2) throw new Error('Could not move b.');
+    return { uid };
+  });
+  const result = await moveBatch(plan, move, () => tasks);
+  expect(result.items.map((i) => i.status)).toEqual(['Moved', 'Refused', 'Waiting']);
+  expect(result.message).toBe('Could not move b.');
+  const done = await moveBatch(result, move, () => tasks);
+  expect(move.mock.calls.map((c) => c[1])).toEqual(['a', 'b', 'b', 'f']);
+  expect(done.items.every((i) => i.status === 'Moved')).toBe(true);
+  expect(done.message).toBeUndefined();
+});
+test('a root that moved inside another selected subtree is not moved again', async () => {
+  // b was planned as a root, then nested under a before the retry.
+  const plan = planMove(tasks, ['a', 'b'], 'source', 'target');
+  const nested = { ...tasks, b: { ...tasks.b, parentUid: 'a' } };
+  const move = jest.fn(async (_: string, uid: string) => ({ uid }));
+  const done = await moveBatch(plan, move, () => nested);
+  expect(move.mock.calls.map((c) => c[1])).toEqual(['a']);
+  expect(done.items.map((i) => i.status)).toEqual(['Moved', 'Moved']);
+});
+test('Clear Completed lifts surviving subtasks, then deletes the cleared reminders as a Clear', async () => {
+  const { source, workspace, listId } = await listFixture([
+    { uid: 'a', title: 'A' },
+    { uid: 'b', title: 'B', parentUid: 'a', completed: true, completedAt: '2024-01-01' },
+    { uid: 'c', title: 'C', parentUid: 'b' },
+  ]);
+  const remove = jest.spyOn(source, 'deleteTasks');
+  expect(clearTasks(source, ['b'])).toBe(true);
+  expect(remove).toHaveBeenCalledWith(['b'], 'clear');
+  expect(workspace.task(listId, 'b')).toBeUndefined();
+  expect(workspace.task(listId, 'c')?.parentUid).toBe('a');
+});
 test('refused edit blocks only the planned subtree', () => {
   const plan = planMove(tasks, ['a'], 'source', 'target');
   expect(blocksMove(plan, tasks, 'missing')).toBe(false);
   expect(blocksMove(plan, tasks, 'b')).toBe(false);
   expect(blocksMove(plan, tasks, 'c')).toBe(true);
 });
-test.each(['pending', 'none', 'unverified'] as const)(
-  'retain %s outcome and original tuple on reopen',
-  async (placement) => {
-    const plan = planMove(tasks, ['a', 'b', 'f'], 'source', 'target');
-    const result = await moveBatch(
-      plan,
-      async (_, uid) =>
-        uid === 'b'
-          ? {
-              placement,
-              moved: placement === 'pending' ? [uid] : [],
-              remaining: [],
-              failed: { message: 'Offline' },
-            }
-          : { placement: 'done', moved: [uid], remaining: [] },
-    );
-    expect(result.items.map((i) => i.status)).toEqual([
-      'Moved',
-      placement === 'none' ? 'Refused' : 'Partial',
-      'Waiting',
-    ]);
-    expect(result.message).toContain('Offline');
-    const retry = jest.fn(async () => ({ placement: 'done' as const, moved: [], remaining: [] }));
-    const done = await moveBatch(result, retry);
-    expect(retry.mock.calls).toEqual([
-      ['source', 'b', 'target'],
-      ['source', 'f', 'target'],
-    ]);
-    expect(done.items.every((i) => i.status === 'Moved')).toBe(true);
-  },
-);
-test('a verified transfer is never replayed', async () => {
-  const move = jest.fn(async () => ({ placement: 'done' as const, moved: ['a', 'c', 'd'], remaining: [] }));
-  const batch = await moveBatch(planMove(tasks, ['a'], 'from', 'to'), move);
-  expect(batch.items[0].status).toBe('Moved');
-  await moveBatch(batch, move);
-  expect(move).toHaveBeenCalledTimes(1);
-});
-
-test('a move queued offline is pending, not failed: the batch goes on and a retry leaves it alone', async () => {
-  const plan = planMove(tasks, ['a', 'b'], 'source', 'target');
-  const move = jest.fn(async (_: string, uid: string) =>
-    uid === 'a'
-      ? { placement: 'queued' as const, moved: [], remaining: [] }
-      : { placement: 'done' as const, moved: [uid], remaining: [] },
-  );
-  const result = await moveBatch(plan, move);
-  expect(result.items.map((i) => i.status)).toEqual(['Pending', 'Moved']);
-  expect(result.message).toBeUndefined();
-  await moveBatch({ ...result, items: result.items.map((i) => (i.uid === 'b' ? { ...i, status: 'Waiting' } : i)) }, move);
-  expect(move.mock.calls.map((c) => c[1])).toEqual(['a', 'b', 'b']);
-});
-
-test('rows arriving through a queued move: this list\'s only, nested under their moving parent', () => {
-  const rows = arrivingRows(
-    [
-      { listUrl: 'target', task: tasks.e },
-      { listUrl: 'target', task: { ...tasks.a, parentUid: undefined }, moving: true },
-      { listUrl: 'target', task: tasks.c, moving: true },
-      { listUrl: 'other', task: tasks.d, moving: true },
-    ],
-    'target',
-    true,
-  );
-  expect(rows.map((r) => [r.uid, r.depth, r.hasChildren])).toEqual([
-    ['a', 0, true],
-    ['c', 1, false],
-  ]);
-  const done = { listUrl: 'target', task: { ...tasks.b, completed: true }, moving: true };
-  expect(arrivingRows([done], 'target', false)).toEqual([]);
-});
-
 test('undefined due is not an explicit clear', () => {
   expect(bulkEdit(tasks, ['a'], { due: undefined }, now)).toBe(tasks);
 });
@@ -300,21 +264,6 @@ test.each([
 ])('retain %s', (text, locale, due) => expect(parseDatePhrase(text, now, locale)?.due).toBe(due));
 test('reject a bare hour merged into a German date', () => {
   expect(parseDatePhrase('morgen 9', now, 'de')).toBeUndefined();
-});
-
-test('destination evidence overrides missing', async () => {
-  const move = jest.fn(async () => ({
-    placement: 'none' as const,
-    moved: [],
-    remaining: ['a'],
-    failed: { message: 'The task no longer exists' },
-  }));
-  const batch = await moveBatch(planMove(tasks, ['a'], 'from', 'to'), move, () => ({}), () => tasks);
-  expect(batch.items[0]).toMatchObject({ status: 'Moved' });
-  expect(new Set(batch.items[0].transferred)).toEqual(new Set(['a', 'c', 'd']));
-  const done = await moveBatch(batch, move);
-  expect(done.items[0].status).toBe('Moved');
-  expect(move).toHaveBeenCalledTimes(1);
 });
 
 test('bulk day edits preserve individual local times until a common time is chosen', () => {

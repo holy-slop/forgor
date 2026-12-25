@@ -24,6 +24,9 @@ import { useConflictPrompt } from './features/conflicts/useConflictPrompt';
 import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
 import { HomeScreen, type HomeServices } from './features/home/HomeScreen';
 import { createListDeletion, ListDeletionContext, type ListDeletion } from './features/home/listDeletion';
+import { saveList } from './features/home/operations';
+import type { Draft } from './features/home/useHome';
+import { accountSourceFor } from './accountStoreSource';
 import { LoginScreen } from './features/auth/LoginScreen';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
 import { TagColorContext } from './ui/TagColorContext';
@@ -190,7 +193,7 @@ function Demo({ onLeave }: { onLeave: () => void }) {
 function TaskListRoute({ url, services, deletion, leave }: {
   url: string; services: HomeServices; deletion: ListDeletion; leave: (url: string) => void;
 }) {
-  const { store } = services;
+  const { store, account, meta } = services;
   const { collections } = store;
   const open = (at: string) => ({ url: at, controller: store.controllerFor(at), info: store.listInfo(at) });
   const [opened, setOpened] = useState(() => open(collections.current(url)));
@@ -203,9 +206,14 @@ function TaskListRoute({ url, services, deletion, leave }: {
     const failure = await deletion.remove(current);
     return failure && store.getSnapshot().lists.some(l => l.url === current) ? failure : undefined;
   }, [deletion, store, current]);
+  const save = useCallback(async (draft: Draft) => {
+    await saveList({ collections, meta }, draft, current);
+    await store.refresh({ full: true });
+  }, [collections, meta, store, current]);
+  const sync = useCallback(() => services.sync.run({ full: true }).then(() => {}), [services]);
   return (
-    <TaskListScreen controller={opened.controller} title={opened.info?.displayName ?? ''}
-      color={opened.info?.color} services={services} deleteList={deleteList} onDeleted={() => leave(url)} />
+    <TaskListScreen source={opened.controller} account={account} meta={meta} sync={sync} saveList={save}
+      title={opened.info?.displayName ?? ''} color={opened.info?.color} deleteList={deleteList} onDeleted={() => leave(url)} />
   );
 }
 
@@ -218,6 +226,10 @@ function SignedIn({ services, demo, signOutLabel, onSignOut }: {
   onSignOut: () => void;
 }) {
   const { store, deck } = services;
+  // What Home, smart results and the list screens get: the runtime's members plus the task screens' account source.
+  const home = useMemo<HomeServices>(() => ({
+    store, deck, meta: services.meta, boards: services.boards, sync: services.sync, account: accountSourceFor(store),
+  }), [services, store, deck]);
   const [path, setPath] = useState<string[]>([]);
   const navigate = useCallback((value: string) => setPath([value]), []);
   // Home registers its list removal here; a deleted list's route pops back to Home.
@@ -284,7 +296,7 @@ function SignedIn({ services, demo, signOutLabel, onSignOut }: {
   const destination = (value: string) => {
     if (value.startsWith('tasks:')) {
       const url = value.slice('tasks:'.length);
-      return <TaskListRoute key={url} url={url} services={services} deletion={deletion} leave={leaveList} />;
+      return <TaskListRoute key={url} url={url} services={home} deletion={deletion} leave={leaveList} />;
     }
     if (value.startsWith('deck:')) {
       const id = routeBoard(value);
@@ -294,7 +306,7 @@ function SignedIn({ services, demo, signOutLabel, onSignOut }: {
       return <DeckBoardScreen controller={controller} meta={services.meta} onOpen={openCardSheet} sync={fullSync}
         active={path.at(-1) === value && !sheetController} />;
     }
-    return <SmartScreen services={services} route={value} active={path.at(-1) === value}
+    return <SmartScreen services={home} route={value} active={path.at(-1) === value}
       close={() => setPath(current => current.at(-1) === value ? [] : current)}
       deck={{ boards, controllerFor: boardController, open: (boardId, cardId) => {
         if (top.current === value) openCardSheet(boardId, cardId);
@@ -312,7 +324,7 @@ function SignedIn({ services, demo, signOutLabel, onSignOut }: {
     <ListDeletionContext.Provider value={deletion}>
     <ZStack>
       <NavigationStack path={path} onPathChange={setPath}>
-        <HomeScreen services={services} boards={boards} boardController={boardController}
+        <HomeScreen services={home} boards={boards} boardController={boardController}
           onTagEdited={() => { for (const c of controllers.values()) c.refresh().catch(() => {}); }}
           navigate={navigate} active={!path.length} signOutLabel={signOutLabel} onSignOut={onSignOut}
           conflicts={homeConflicts} demo={demo} />

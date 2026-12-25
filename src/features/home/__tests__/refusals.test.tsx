@@ -7,6 +7,7 @@ import { createDemoDeckStore, createDemoStore, DEMO_LISTS, MemoryListCollections
 import { HttpError } from '../../../data/errors';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { useHome } from '../useHome';
+import { accountSourceFor } from '../../../accountStoreSource';
 import { instrument } from '../../../data/__tests__/helpers/caldav';
 import { conflictId } from '../../../data/sync/conflicts';
 
@@ -21,7 +22,7 @@ test('a refusal becomes the list\'s conflict; pull-to-refresh resends it, the au
   const store = new AccountStore({ local, todos, lists });
   const deck = createDemoDeckStore();
   const boards = new BoardListController({ api: deck });
-  const services = { store, deck, meta: new LocalMeta(local), boards, sync: localSync(store, boards) };
+  const services = { store, account: accountSourceFor(store), deck, meta: new LocalMeta(local), boards, sync: localSync(store, boards) };
   let home!: ReturnType<typeof useHome>;
   function Probe({ active }: { active: boolean }) {
     home = useHome(services, active, noController);

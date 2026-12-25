@@ -16,13 +16,15 @@ const list = { url: 'a', displayName: 'Work', readOnly: false };
 async function render({ readOnly = false, deleteList }: {
   readOnly?: boolean; deleteList?: () => Promise<string | undefined>;
 } = {}) {
-  const account = { lists: [{ ...list, readOnly }], tasks: [], moving: false };
-  const snap = { ui: { tasks: {} }, readOnly: false, reserved: false };
+  const lists = [{ ...list, readOnly }];
+  const none: never[] = [];
+  const snap = { ui: { tasks: {} }, readOnly: false };
   const props = {
     panel: { kind: 'info' as const },
     runMove: jest.fn(), moving: false, ids: [], apply: jest.fn(), accent: '#007AFF',
-    controller: { listUrl: 'a', subscribe: () => () => {}, getSnapshot: () => snap },
-    services: { store: { subscribe: () => () => {}, getSnapshot: () => account }, meta: {} },
+    source: { listUrl: 'a', subscribe: () => () => {}, getSnapshot: () => snap },
+    account: { subscribe: () => () => {}, lists: () => lists, tasks: () => none },
+    meta: {}, saveList: jest.fn(),
     onClose: jest.fn(), onDeleted: jest.fn(), deleteList,
   };
   const root = createRoot();

@@ -6,6 +6,7 @@ import { createDemoDeckStore, createDemoStore, DEMO_LISTS, MemoryListCollections
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { localSync } from '../../../data/sync/scheduler';
 import { useHome } from '../useHome';
+import { accountSourceFor } from '../../../accountStoreSource';
 
 /**
  * E1 review M2: Home's first paint waits for the lists, not for the whole sync pass (board
@@ -26,7 +27,7 @@ test('Home shows its lists once they are read, while the pass still reads the bo
     return listBoards();
   };
   const boards = new BoardListController({ api: deck });
-  const services = { store, deck, meta: new LocalMeta(local), boards, sync: localSync(store, boards) };
+  const services = { store, account: accountSourceFor(store), deck, meta: new LocalMeta(local), boards, sync: localSync(store, boards) };
   let home!: ReturnType<typeof useHome>;
   function Probe() {
     home = useHome(services, true, noController);

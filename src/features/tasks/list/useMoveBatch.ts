@@ -1,18 +1,17 @@
 import { useRef, useState } from 'react';
-import type { TaskListController } from '../../../data/taskListController';
-import type { HomeServices } from '../../home/useHome';
+import type { AccountSource, ListSource } from '../../sources';
 import { blocksMove, moveBatch, type MoveBatch } from '../listLogic';
 
 /**
- * The Move to List run of a list screen: the batch (kept for Retry), whether it is running and
- * one owner at a time.
+ * The Move to List run of a list screen: the batch (kept while its sheet is open, for Retry),
+ * whether it is running and one owner at a time.
  */
-export function useMoveBatch(controller: TaskListController, store: HomeServices['store']) {
+export function useMoveBatch(controller: ListSource, account: AccountSource) {
   const owner = useRef(false);
   const [moving, setMoving] = useState(false);
   const [batch, setBatch] = useState<MoveBatch>();
-  async function run(plan: MoveBatch) {
-    if (owner.current) return;
+  async function run(plan: MoveBatch): Promise<MoveBatch> {
+    if (owner.current) return plan;
     owner.current = true;
     setMoving(true);
     setBatch(plan);
@@ -21,27 +20,14 @@ export function useMoveBatch(controller: TaskListController, store: HomeServices
         plan,
         async (from, uid, to) => {
           const current = controller.getSnapshot();
-          if (blocksMove(plan, current.ui.tasks, current.refusedEdit?.uid) || store.getSnapshot().moving)
-            return {
-              placement: 'none',
-              remaining: [uid],
-              moved: [],
-              failed: { message: 'Resolve unsaved changes before moving.' },
-            };
-          const response = await store.moveTask(from, uid, to);
-          const notice = store.getSnapshot().notice;
-          // A queued move (offline) is pending, not failed: no notice belongs to it.
-          const incomplete = response.failed || response.remaining.length || response.placement !== 'done';
-          if (notice && response.placement !== 'queued' && incomplete) {
-            store.clearNotice();
-            return { ...response, failed: { message: notice } };
-          }
-          return response;
+          if (blocksMove(plan, current.ui.tasks, current.refusedEdit?.uid))
+            throw new Error('Resolve unsaved changes before moving.');
+          return account.moveTask(from, uid, to);
         },
         () => controller.getSnapshot().ui.tasks,
-        () => store.controllerFor(plan.to).getSnapshot().ui.tasks,
       );
       setBatch(result);
+      return result;
     } finally {
       owner.current = false;
       setMoving(false);

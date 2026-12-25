@@ -1,4 +1,3 @@
-import type { TaskListController } from '../../data/taskListController';
 import type { ListPrefs } from '../../data/local';
 import {
   compareSiblings,
@@ -17,11 +16,11 @@ import {
   hasTag,
   setCompleted,
   type FlattenOptions,
-  type ListTask,
   type Task,
   type TaskMap,
   type VisibleRow,
 } from '../../model';
+import type { ListSource } from '../sources';
 import { applyDraft, draftFromTask } from './details/draft';
 import { ancestors, roots } from './treeLogic';
 
@@ -122,31 +121,6 @@ export function filterRows(
   return rows.filter((row) => keep.has(row.uid));
 }
 
-/**
- * The rows a queued move brings to this list (`ListTask.moving`, still in their source list),
- * shown dimmed at its end: nested under their moving parents, completed ones only when shown.
- */
-export function arrivingRows(tasks: readonly ListTask[], listUrl: string, showCompleted: boolean): VisibleRow[] {
-  const arriving = tasks.filter((t) => t.listUrl === listUrl && t.moving && (showCompleted || !t.task.completed)).map((t) => t.task);
-  const byUid = new Map(arriving.map((t) => [t.uid, t]));
-  const depthOf = (uid: string) => {
-    const seen = new Set([uid]);
-    let depth = 0;
-    for (let p = byUid.get(uid)?.parentUid; p !== undefined && byUid.has(p) && !seen.has(p); p = byUid.get(p)?.parentUid) {
-      seen.add(p);
-      depth++;
-    }
-    return depth;
-  };
-  return arriving.map((task) => ({
-    uid: task.uid,
-    task,
-    depth: depthOf(task.uid),
-    hasChildren: arriving.some((t) => t.parentUid === task.uid),
-    isCollapsed: false,
-  }));
-}
-
 export function clearIds(tasks: TaskMap, months: number, now: Date) {
   const cutoff = new Date(now);
   cutoff.setMonth(now.getMonth() - months + 1, 0);
@@ -158,8 +132,8 @@ export function clearIds(tasks: TaskMap, months: number, now: Date) {
     .map((t) => t.uid);
 }
 
-// Clear is per reminder. Only Delete cascades. Lift surviving branches past removed parents.
-function clearCompleted(tasks: TaskMap, ids: string[]) {
+/** Clear is per reminder, only Delete cascades: the map without the cleared reminders, surviving branches lifted past them. */
+export function withoutCleared(tasks: TaskMap, ids: string[]) {
   const removed = new Set(ids.filter((id) => tasks[id]?.completed));
   let next = tasks;
   for (const t of Object.values(tasks)) {
@@ -173,36 +147,18 @@ function clearCompleted(tasks: TaskMap, ids: string[]) {
   return result;
 }
 
-// A flush can resolve after taking a 412 server copy or leaving a failed PUT dirty.
-// Keep the original parents live until the server confirms the surviving branches.
-export async function clearVerified(
-  controller: TaskListController,
-  ids: string[],
-  notice: (message: string) => void,
-) {
-  const before = controller.getSnapshot().ui.tasks;
-  const stop = () => notice('Clear stopped. Could not verify the reminder hierarchy. Review and try again.');
-  await controller.flush();
-  if (controller.getSnapshot().pending || controller.getSnapshot().ui.tasks !== before) return stop();
-  const result = clearCompleted(before, ids);
+/**
+ * Clear Completed on one list: the open subtasks of cleared reminders move up to the nearest
+ * surviving ancestor first, then the cleared reminders are deleted as a Clear (not a user delete;
+ * the sync engine skips a task the cloud reopened meanwhile, #24). False if the list refused.
+ */
+export function clearTasks(source: ListSource, ids: string[]): boolean {
+  const before = source.getSnapshot().ui.tasks;
+  const result = withoutCleared(before, ids);
   const lifted = { ...before, ...result };
-  const changed = Object.values(result).filter((task) => task.parentUid !== before[task.uid].parentUid);
-  if (changed.length) {
-    if (!controller.dispatch({ type: 'setTasks', tasks: lifted })) return stop();
-    await controller.flush();
-    const snap = controller.getSnapshot();
-    if (
-      snap.pending ||
-      snap.ui.tasks !== lifted ||
-      changed.some((task) => {
-        const entry = controller.serverEntry(task.uid);
-        return !entry || entry.task.parentUid !== task.parentUid;
-      })
-    )
-      return stop();
-  }
-  // A Clear, not a user delete: the write skips a task the server reopened meanwhile (#24).
-  if (!controller.deleteTasks(ids.filter((id) => !result[id] && before[id]), 'clear')) stop();
+  const moved = Object.values(result).some((task) => task.parentUid !== before[task.uid].parentUid);
+  if (moved && !source.dispatch({ type: 'setTasks', tasks: lifted })) return false;
+  return source.deleteTasks(ids.filter((id) => !result[id] && before[id]), 'clear');
 }
 
 export function visibleList(all: ListRow[], ready: boolean) {
@@ -221,7 +177,7 @@ export function datePatch(choice: string | null | undefined) {
 
 export type Bulk = 'delete' | 'clear' | 'complete' | { selectionDay: string } | { due?: string | null } | { tags: string[] };
 export function bulkEdit(tasks: TaskMap, ids: string[], action: Bulk, now: Date) {
-  if (action === 'clear') return clearCompleted(tasks, ids);
+  if (action === 'clear') return withoutCleared(tasks, ids);
   const iso = now.toISOString();
   const targets = typeof action === 'string' ? roots(tasks, ids) : ids;
   for (const id of targets) {

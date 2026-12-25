@@ -1,60 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import type { TaskListController } from '../../data/taskListController';
+import type { Action } from '../../model/reducer';
+import type { ListSource } from '../sources';
 import type { NativeField } from './handoffTypes';
 
 /**
  * The text typed into title fields, for useKeyboardHandoff: the mounted native fields, the JS
  * mirror of what was typed per uid (`drafts`), the focus bookkeeping, and how to read the best
- * known title. Also retires the session when the list leaves the account.
+ * known title.
  */
-export function useTypedTitles(controller: TaskListController) {
-  // FX6 round 5: once the list left and this session's text was kept for Copy/Discard, the session
-  // is retired for good. Every commit path (blur, Return, deadlines, unmount) goes through this
-  // dispatch, so none of them can save that text, even after the list returns.
-  const retiredRef = useRef(false);
-  const dispatch = useMemo(
-    () => (action: Parameters<TaskListController['dispatch']>[0]) => !retiredRef.current && controller.dispatch(action),
-    [controller],
-  );
+export function useTypedTitles(controller: ListSource) {
+  const dispatch = useMemo(() => (action: Action) => controller.dispatch(action), [controller]);
   const [fields] = useState(() => new Map<string, NativeField>());
   const [drafts] = useState(() => new Map<string, string>());
   const focusedRef = useRef<{ uid: string; field?: NativeField } | undefined>(undefined);
   const removingRef = useRef<string | undefined>(undefined);
-  const { draftUid } = controller.getSnapshot().ui;
-  const detachedDraftRef = useRef<{ uid: string; field: NativeField } | undefined>(undefined);
-  useEffect(() => {
-    if (detachedDraftRef.current?.uid !== draftUid) detachedDraftRef.current = undefined;
-  }, [draftUid]);
 
   // A blank native read (including during detach) cannot veto a known draft title.
   const knownTitle = useMemo(() => (uid: string, value?: string) => {
     const native = value?.trim() ? value : fields.get(uid)?.current?.();
-    if (native?.trim()) return native;
-    const pending = detachedDraftRef.current;
-    const late = pending?.uid === uid ? pending.field.current?.() : undefined;
-    return late?.trim() ? late : drafts.get(uid) ?? '';
+    return native?.trim() ? native : drafts.get(uid) ?? '';
   }, [fields, drafts]);
 
-  // FX6 C1: if the list leaves the account while a title is being typed, the account store keeps
-  // this text for Copy/Discard (never sent) instead of losing it, then retires this session.
-  useEffect(() => controller.watchInput(() => {
-    const { editingUid, draftUid } = controller.getSnapshot().ui;
-    const typed: Record<string, string> = {};
-    for (const uid of new Set([...fields.keys(), ...drafts.keys(), editingUid, draftUid])) {
-      if (uid) typed[uid] = knownTitle(uid);
-    }
-    return typed;
-  }, () => {
-    retiredRef.current = true;
-    drafts.clear();
-    fields.clear();
-    detachedDraftRef.current = undefined;
-    focusedRef.current = undefined;
-    removingRef.current = undefined;
-  }), [controller, fields, drafts, knownTitle]);
-  return { retiredRef, dispatch, fields, drafts, focusedRef, removingRef, detachedDraftRef, knownTitle };
+  return { dispatch, fields, drafts, focusedRef, removingRef, knownTitle };
 }
 
 type Typed = ReturnType<typeof useTypedTitles>;
@@ -73,7 +42,7 @@ export function useCommitOnLeave({
   focusedRef,
   setRetiring,
 }: Pick<Typed, 'dispatch' | 'drafts' | 'fields' | 'knownTitle' | 'removingRef' | 'focusedRef'> & {
-  controller: TaskListController;
+  controller: ListSource;
   /** The state setter of the retiring row: the app going to the background stops showing it. */
   setRetiring: (none: undefined) => void;
 }) {

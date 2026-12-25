@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import type { TaskListController } from '../../../data/taskListController';
-import { bulkEdit, clearVerified, type Bulk } from '../listLogic';
+import type { ListSource } from '../../sources';
+import { bulkEdit, clearTasks, type Bulk } from '../listLogic';
 
 /** Multi-select state: undefined while not selecting. */
 export function useSelection() {
@@ -17,19 +17,13 @@ export function useSelection() {
 }
 
 /**
- * Applies a bulk action to the selected reminders: Clear is verified against the server's
- * state, the rest is one edit; a just-completed row lingers when completed rows are hidden.
+ * Applies a bulk action to the selected reminders: Clear deletes the cleared reminders as a Clear
+ * (their open subtasks stay), the rest is one edit; a just-completed row lingers when completed
+ * rows are hidden.
  */
-export function useBulkApply(
-  controller: TaskListController,
-  notify: (message: string) => void,
-  linger: (uid: string) => void,
-) {
+export function useBulkApply(controller: ListSource, linger: (uid: string) => void) {
   return function apply(targets: string[], action: Bulk) {
-    if (action === 'clear') {
-      void clearVerified(controller, targets, notify);
-      return true;
-    }
+    if (action === 'clear') return clearTasks(controller, targets);
     const tasks = bulkEdit(controller.getSnapshot().ui.tasks, targets, action, new Date());
     if (!controller.dispatch({ type: 'setTasks', tasks })) return false;
     if (action === 'complete' && !controller.getSnapshot().ui.showCompleted)

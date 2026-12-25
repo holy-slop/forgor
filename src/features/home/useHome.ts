@@ -10,10 +10,13 @@ import { sameColor } from '../../model/color';
 import { ListDeletionContext } from './listDeletion';
 import { HomeQueue, ListRemoval, resolveIcons, saveList, writeGroups, type ListProgress } from './operations';
 import { editTagEverywhere, tagFailureText } from './tagEdit';
+import type { AccountSource } from '../sources';
 
 export interface HomeServices {
   /** Lists themselves change through `store.collections`. */
   store: AccountStore;
+  /** What the task screens and the details sheet read and move tasks through (Root's adapter over `store`). */
+  account: AccountSource;
   deck: DeckApi;
   meta: LocalMeta;
   /** The boards, cached, and boards created here (the account's and the demo's). */

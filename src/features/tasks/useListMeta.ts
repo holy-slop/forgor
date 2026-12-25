@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LocalMeta, ListPrefs } from '../../data/local';
-import type { TaskListController } from '../../data/taskListController';
+import type { ListSource } from '../sources';
 
 /** The list's on-device preferences (sort, Show Completed) and its one-off notices. */
-export function useListMeta(meta: LocalMeta, controller: TaskListController) {
+export function useListMeta(meta: LocalMeta, controller: ListSource) {
   const url = controller.listUrl;
   const [sort, setSort] = useState<ListPrefs['sort']>('manual');
   /** Blocks the screen until list settings load (Retry). */

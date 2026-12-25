@@ -1,11 +1,7 @@
 import { act } from 'react';
-import { createRoot } from 'test-renderer';
 import { interactiveDismissDisabled } from '@expo/ui/swift-ui/modifiers';
-import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
-import { MemoryTodoStore } from '../../../data/memoryStore';
-import { TaskListController } from '../../../data/taskListController';
-import { createTodoIcs } from '../../../model';
-import { TaskListScreen } from '../TaskListScreen';
+import { listFixture } from '../../__tests__/helpers/workspaceSource';
+import { renderList } from './helpers/listScreen';
 
 jest.mock('@expo/ui/swift-ui', () => ({
   List: Object.assign((props: any) => jest.requireActual('react').createElement('List', props), {
@@ -46,41 +42,18 @@ jest.mock('../../../ui/details/TagCombobox', () => ({ TagCombobox: 'Tag' }));
 jest.mock('../details/DueDatePicker', () => ({ DueDatePicker: 'Date' }));
 
 async function setup() {
-  const url = 'memory://test/a/';
-  const todos = new MemoryTodoStore(url);
-  todos.seed(
-    'a',
-    createTodoIcs({ uid: 'a', title: 'A', completed: false, tags: [], sortOrder: 1 }, new Date()),
-  );
-  const controller = new TaskListController(todos, url);
-  const meta = new LocalMeta(new MemoryKeyValueStore());
-  // The open list is browseable (FX6: a list missing from the inventory is unavailable).
-  const account = { lists: [{ url, displayName: 'Test', readOnly: false }], tasks: [], moving: false };
-  // The first MOVE waits for release().
+  const fx = await listFixture([{ uid: 'a', title: 'A', sortOrder: 1 }], { others: [{ name: 'Target' }] });
+  // The first move waits for release().
   let release!: () => void;
   const wait = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const moveTask = jest.fn(async () => {
+  const moveTask = jest.fn(async (from: string, uid: string, to: string) => {
     await wait;
-    return { placement: 'done', moved: ['a'], remaining: [] };
+    return fx.workspace.moveTask(from, uid, to);
   });
-  const services: any = {
-    meta,
-    store: {
-      controllerFor: () => controller,
-      getSnapshot: () => account,
-      subscribe: () => () => {},
-      moveTask,
-    },
-  };
-  const root = createRoot();
-  await act(async () => {
-    root.render(<TaskListScreen title="Test" controller={controller} services={services} />);
-  });
-  const get = (id: string): any =>
-    root.container.queryAll((i) => i.type === id || i.props.testID === id)[0]?.props;
-  return { get, controller, release, moveTask, root };
+  const { root, get } = await renderList({ ...fx, account: { ...fx.account, moveTask } });
+  return { get, controller: fx.source, release, moveTask, root, fx };
 }
 
 test('the last list row reserves scrolling space below the info button', async () => {
@@ -119,11 +92,11 @@ test('the last list row reserves scrolling space below the info button', async (
 });
 
 test('native dismissal during a move cannot release the screen move lock', async () => {
-  const { get, release, moveTask, root } = await setup();
+  const { get, release, moveTask, root, fx } = await setup();
   await act(async () => get('Bar').select(true));
   await act(async () => get('Bar').all());
   await act(async () => get('Bar').open({ kind: 'move' }));
-  await act(async () => get('Picker').onChange('target'));
+  await act(async () => get('Picker').onChange(fx.ids.Target));
   await act(async () => get('panel-done').onPress());
   expect(moveTask).toHaveBeenCalled();
   expect(get('BottomSheet').children.props.modifiers).toContainEqual(interactiveDismissDisabled(true));
@@ -132,12 +105,12 @@ test('native dismissal during a move cannot release the screen move lock', async
     get('BottomSheet').onDismiss();
   });
   expect(get('Bar').locked).toBe(true);
-  expect(get('Bar').pendingMove).toBe(true);
   await act(async () => get('Bar').open({ kind: 'move' }));
   expect(get('Picker')).toBeUndefined();
   await act(async () => release());
   expect(get('Bar').locked).toBe(false);
-  expect(get('move-results').label).toBe('Move Results');
+  expect(fx.workspace.task(fx.ids.Target, 'a')?.title).toBe('A');
+  expect(fx.source.getSnapshot().ui.tasks.a).toBeUndefined();
   expect(moveTask).toHaveBeenCalledTimes(1);
   await act(async () => root.unmount());
 });
@@ -194,7 +167,6 @@ test.each(['blur', 'native read'])('destination focus preserves the final draft 
     expect(controller.getSnapshot().ui.tasks[uid]).toBeDefined();
     await act(async () => actions.blurTitle(uid, 'Last native title'));
   }
-  await act(async () => controller.flush());
   expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe('Last native title');
   expect(controller.getSnapshot().ui.editingUid).toBe('a');
   await act(async () => root.unmount());
@@ -379,8 +351,7 @@ test.each(['destination focus', 'detach', 'late blur'])(
       await act(async () => actions.registerField(uid, null, field));
       if (source === 'late blur') await act(async () => actions.blurTitle(uid, 'Buy milk', field));
     }
-    await act(async () => controller.flush());
-    expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe('Buy milk');
+      expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe('Buy milk');
     expect(controller.getSnapshot().ui.editingUid).toBe('a');
     await act(async () => root.unmount());
   },
@@ -410,112 +381,6 @@ test('the editor suggestion action applies the proposed all-day due exactly', as
   });
   expect(controller.getSnapshot().ui.tasks.a).toMatchObject({ title: 'Pay bill', due: '2026-01-12' });
   await act(async () => root.unmount());
-});
-
-test('a reservation during Return remounts only the destination editor', async () => {
-  jest.useFakeTimers();
-  try {
-    const { get, controller, root, release } = await setup();
-    release();
-    const actions = get('Row').actions;
-    await act(async () => actions.startEditing('a'));
-    await act(async () => actions.submitTitle('a', 'Saved'));
-    const destination = controller.getSnapshot().ui.editingUid!;
-    const editors = () => root.container.queryAll(i => i.type === 'Row' && i.props.isEditing)
-      .map(i => i.props.row.uid);
-    expect(editors()).toHaveLength(2);
-    actions.registerField('a', { blur: async () => {}, current: () => '' });
-    actions.drafts.set('a', 'Saved final');
-    const lease = await act(async () => controller.reserve());
-    actions.registerField('a', null);
-    await act(async () => { jest.advanceTimersByTime(801); });
-    await act(async () => lease.end());
-    expect(editors()).toEqual([destination]);
-    await act(async () => { jest.advanceTimersByTime(2000); });
-    expect(editors()).toEqual([destination]);
-    expect(controller.getSnapshot().ui.tasks.a.title).toBe('Saved final');
-    await act(async () => root.unmount());
-  } finally {
-    jest.useRealTimers();
-  }
-});
-
-test.each(['blur', 'fallback', 'blank', 'mirror', 'release'])('reserved handoff waits for detached draft via %s', async mode => {
-  jest.useFakeTimers();
-  try {
-    const { get, controller, root, release } = await setup();
-    release();
-    await act(async () => get('Add').onPress());
-    const uid = controller.getSnapshot().ui.draftUid!;
-    const actions = get('Row').actions;
-    let native: string | undefined;
-    const field = { blur: async () => {}, current: () => native };
-    await act(async () => {
-      actions.registerField(uid, field);
-      actions.focusTitle(uid, field);
-      actions.startEditing('a');
-    });
-    const lease = await act(async () => controller.reserve());
-    await act(async () => actions.registerField(uid, null, field));
-    await act(async () => { jest.advanceTimersByTime(900); });
-    if (mode === 'blur' || mode === 'release') native = 'Final';
-    await act(async () => lease.end());
-    expect(controller.getSnapshot().ui.draftUid).toBe(uid);
-    await act(async () => actions.focusTitle('a'));
-    if (mode === 'blur') await act(async () => actions.blurTitle(uid, native, field));
-    if (mode === 'release') native = undefined;
-    if (mode === 'fallback') native = 'Final';
-    if (mode === 'mirror') actions.drafts.set(uid, 'Final');
-    if (mode !== 'blur') await act(async () => { jest.advanceTimersByTime(801); });
-    expect(controller.getSnapshot().ui.draftUid).toBeUndefined();
-    expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe(mode === 'blank' ? undefined : 'Final');
-    expect(controller.getSnapshot().ui.editingUid).toBe('a');
-    await act(async () => root.unmount());
-  } finally {
-    jest.useRealTimers();
-  }
-});
-
-test('a detached draft can recover after a later handoff retires its outgoing editor', async () => {
-  jest.useFakeTimers();
-  try {
-    const { get, controller, root, release } = await setup();
-    release();
-    const { tasks } = controller.getSnapshot().ui;
-    await act(async () => {
-      controller.dispatch({ type: 'setTasks', tasks: {
-        ...tasks, b: { ...tasks.a, uid: 'b', title: 'B', sortOrder: 2 },
-      } });
-    });
-    await act(async () => get('Add').onPress());
-    const uid = controller.getSnapshot().ui.draftUid!;
-    const actions = get('Row').actions;
-    const field = { blur: async () => {}, current: () => undefined };
-    const editors = () => root.container.queryAll(i => i.type === 'Row' && i.props.isEditing)
-      .map(i => i.props.row.uid);
-    await act(async () => {
-      actions.registerField(uid, field);
-      actions.focusTitle(uid, field);
-      actions.startEditing('a');
-    });
-    const lease = await act(async () => controller.reserve());
-    await act(async () => actions.registerField(uid, null, field));
-    await act(async () => { jest.advanceTimersByTime(900); });
-    await act(async () => lease.end());
-    expect(editors()).toEqual(['a']);
-    await act(async () => actions.focusTitle('a'));
-    await act(async () => actions.startEditing('b'));
-    expect(editors()).toHaveLength(2);
-    await act(async () => actions.focusTitle('b'));
-    expect(editors()).toEqual(['b']);
-    expect(controller.getSnapshot().ui.draftUid).toBe(uid);
-    await act(async () => actions.blurTitle(uid, 'Final', field));
-    expect(controller.getSnapshot().ui.tasks[uid]?.title).toBe('Final');
-    expect(editors()).toEqual(['b']);
-    await act(async () => root.unmount());
-  } finally {
-    jest.useRealTimers();
-  }
 });
 
 test('FX6 I2: a draft whose row has not mounted outlives the deadline until the row mounts or the user leaves', async () => {

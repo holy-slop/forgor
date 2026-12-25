@@ -3,11 +3,13 @@ import { createRoot } from 'test-renderer';
 import { opacity } from '@expo/ui/swift-ui/modifiers';
 import type { VisibleRow } from '../../../model';
 import { TaskRow } from '../TaskRow';
-import { stillMoving, type RowActions } from '../useRowActions';
+import { stillMoving } from '../../smart/Results';
+import type { RowActions } from '../useRowActions';
 
 /**
  * C6 (decision 9 in docs/conflicts.md): a row a queued move brings to a list is dimmed and says
  * "Moving"; tapping or swiping it says it is still moving; it can be selected (to move it on).
+ * Only smart results still show moving rows (the old account store's moving locks).
  */
 
 jest.mock('@expo/ui/swift-ui', () => new Proxy({}, { get: (_, key) => key }));

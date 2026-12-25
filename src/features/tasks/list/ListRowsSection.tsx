@@ -1,6 +1,6 @@
 import { List } from '@expo/ui/swift-ui';
-import type { TaskListController } from '../../../data/taskListController';
 import { applyFlatMove, type VisibleRow } from '../../../model';
+import type { ListSource } from '../../sources';
 import type { ListRow } from '../listLogic';
 import { TaskRow } from '../TaskRow';
 import type { RowActions } from '../useRowActions';
@@ -22,7 +22,7 @@ export function ListRowsSection({
   selection,
   onSelect,
 }: {
-  controller: TaskListController;
+  controller: ListSource;
   /** The displayed rows (the search result, or all of `rows`). */
   shown: ListRow[];
   rows: VisibleRow[];
@@ -68,7 +68,8 @@ export function ListRowsSection({
           actions={actions}
           onInfo={onInfo}
           collapsedCount={item.collapsedCount}
-          held={controller.isHeld(item.uid)}
+          // The held mark comes back with the sync engine's conflicts and refused changes.
+          held={false}
           selected={selection?.has(item.uid)}
           onSelect={selection ? onSelect : undefined}
         />
