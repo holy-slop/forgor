@@ -485,6 +485,46 @@ describe('deletes', () => {
     expect(conflicts(second.h)).toEqual([]);
   });
 
+  it('a refused delete after Delete Anyway brings the list back without force or hold', async () => {
+    const { h, id } = await pulled();
+    h.todos.seed('added-1', todoIcs({ UID: 'added-1', SUMMARY: 'Added elsewhere' }), WORK.url);
+    h.edit((tx) => deleteList(tx, id));
+    await h.pass();
+    await h.center.resolve(conflictId(COLLECTIONS, id, 'containerDeleteChanged'), option('delete'));
+    expect(listSync(h, id)?.force).toBe(true);
+    h.todos.failNext = (call) => (call === 'DELETE work/' ? new HttpError('Forbidden', 403) : false);
+    expect(await h.pass()).toEqual([]);
+    expect(listSync(h, id)?.deleted).toBeUndefined();
+    expect(listSync(h, id)?.refused).toEqual({ message: 'The server refused the request (HTTP 403).', attempts: 1 });
+    expect(listSync(h, id)?.force).toBeUndefined();
+    expect(listSync(h, id)?.held).toBeUndefined();
+  });
+
+  it('#29: a delete conflict goes, with its hold and force, once the list is no longer deleted', async () => {
+    const { h, id } = await pulled();
+    h.todos.seed('added-1', todoIcs({ UID: 'added-1', SUMMARY: 'Added elsewhere' }), WORK.url);
+    h.edit((tx) => deleteList(tx, id));
+    await h.pass();
+    const cid = conflictId(COLLECTIONS, id, 'containerDeleteChanged');
+    expect(listSync(h, id)?.held).toBe(cid);
+    // Undone here (a user transaction keeps the rest of the sync metadata).
+    h.edit((tx) => tx.put('lists', id, row(h, id)!.data));
+    expect(listSync(h, id)?.deleted).toBeUndefined();
+    expect(await h.pass()).toEqual([]);
+    expect(conflictOf(h, id, 'containerDeleteChanged')).toBeUndefined();
+    expect(listSync(h, id)?.held).toBeUndefined();
+
+    // Delete Anyway, then undone before the next pass: the force goes too.
+    h.edit((tx) => deleteList(tx, id));
+    await h.pass();
+    await h.center.resolve(cid, option('delete'));
+    h.edit((tx) => tx.put('lists', id, row(h, id)!.data));
+    expect(listSync(h, id)?.force).toBe(true);
+    await h.pass();
+    expect(listSync(h, id)?.force).toBeUndefined();
+    expect(row(h, id)?.data.name).toBe('Work');
+  });
+
   it('a list deleted on both sides is purged without asking', async () => {
     const { h, id } = await pulled();
     h.edit((tx) => deleteList(tx, id));

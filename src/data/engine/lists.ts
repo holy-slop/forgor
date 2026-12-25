@@ -498,7 +498,10 @@ function failed(ctx: EngineContext, id: string, result: { outcome: Outcome; mess
       }
     }
     if (refused && op === 'delete') {
+      // The list is back: a later delete is checked again (no Delete Anyway) and nothing holds it.
       delete next.deleted;
+      delete next.force;
+      delete next.held;
       for (const [taskId, task] of taskRows(tx.state().tables, id)) {
         if (task.sync?.deleted) tx.setSync('tasks', taskId, without(task.sync, 'deleted'));
       }
@@ -529,7 +532,20 @@ async function reviewConflicts(ctx: EngineContext, pass: Pass): Promise<void> {
     await reconcile(ctx, idOf(id, 'containerGone'), goneConflict);
     await reconcile(ctx, idOf(id, 'readOnly'), gone ? undefined : readOnlyConflict(tables, id, row));
     if (sync.held === idOf(id, 'fields')) await reviewFields(ctx, id, row, gone);
+    if (!sync.deleted) await reviewUndeleted(ctx, id, sync);
   }
+}
+
+/** A list no longer deleted (Keep List, a refused delete, an undo): its #29 conflict, hold and Delete Anyway go. */
+async function reviewUndeleted(ctx: EngineContext, id: string, sync: ListSync): Promise<void> {
+  const cid = idOf(id, 'containerDeleteChanged');
+  await reconcile(ctx, cid, undefined);
+  if (sync.held !== cid && !sync.force) return;
+  ctx.write((tx) => {
+    const now = tx.raw('lists', id)?.sync as ListSync | undefined;
+    if (!now || now.deleted) return;
+    tx.setSync('lists', id, now.held === cid ? without(now, 'held', 'force') : without(now, 'force'));
+  });
 }
 
 function readOnlyConflict(tables: Tables, id: string, row: Row<TaskList>): Wanted | undefined {
