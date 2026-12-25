@@ -372,6 +372,35 @@ describe('a complex reminder conflict keeps both versions (no conflict recorded)
     expect(serverTasks(h).map((x) => x.title)).toEqual(['Trip', 'Trip (copy)', 'n']);
   });
 
+  it('a read whose transaction fails after the copy was made shows no notice; the next pass makes the copy and its notice once', async () => {
+    const { h, id } = await trip();
+    cloudNotes(h, 'm', 'Pack shoes');
+    edit(h, id, 'm', { notes: 'Pack socks' });
+    const transact = h.store.transact.bind(h.store);
+    let failed = false;
+    const spy = jest.spyOn(h.store, 'transact').mockImplementation((fn, options) =>
+      transact((tx) => {
+        const result = fn(tx);
+        // A later step of the same transaction throws once the copy is in it: nothing of it is stored.
+        if (!failed && [...tx.state().tables.tasks.values()].some((r) => r.data.task.title === 'Trip (copy)')) {
+          failed = true;
+          throw new Error('disk full');
+        }
+        return result;
+      }, options),
+    );
+    expect(await h.pass()).not.toEqual([]);
+    expect(failed).toBe(true);
+    spy.mockRestore();
+    expect(copies(h, id)).toEqual([]);
+    expect(h.notices).toEqual([]);
+
+    expect(await h.pass()).toEqual([]);
+    expect(copies(h, id)).toHaveLength(1);
+    expect(h.notices).toEqual([{ listId: id, message: notice }]);
+    expect(serverTasks(h).map((x) => x.title)).toEqual(['Trip', 'Trip (copy)', 'n']);
+  });
+
   it('Review Focus 1: an unsent copy survives a restart and is sent once', async () => {
     const { h, id } = await trip();
     cloudNotes(h, 'm', 'Pack shoes');

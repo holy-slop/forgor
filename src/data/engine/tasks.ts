@@ -54,6 +54,7 @@ export interface ReconcileContext {
   readonly backendId: string;
   /** The list the cloud copy was read from: a new row goes there. */
   readonly listId: string;
+  /** Called inside the transaction: shown only once it committed (`reconcileContext`). */
   notice(listId: string, message: string): void;
 }
 
@@ -189,7 +190,7 @@ function reconcileGone(
  * A merge plan applied to the row. A `hold` changes nothing unless `holdOn` names its conflict:
  * then the fresh copy is the base (gone: none, the address stays claimed for a restore) and the
  * merge the data, conflicted fields showing the local value. A plan's `copy` (decision 13) is
- * created in the same transaction as the merged row, with its notice.
+ * created in the same transaction as the merged row; its notice shows once that committed.
  */
 function applyPlan(
   tx: Tx, row: Row<TaskRecord>, sync: TaskSync, cloud: RemoteTask | undefined, plan: MergePlan, context: ReconcileContext,
@@ -373,6 +374,7 @@ async function pullList(ctx: EngineContext, backend: ListsBackend, run: TaskRun,
     }
     found = checkStructure(ctx, tx, list.id, list.href, before, contents, [...listRows.map(([id]) => id), ...added]);
   });
+  context.flush();
   run.read.set(list.id, list.href);
   for (const hold of holds) await holdMerge(ctx, run, list, hold.id, hold.cloud, hold.plan);
   await holdStructure(ctx, list.id, list.href, found, run.waiting);
@@ -397,11 +399,24 @@ async function holdMerge(ctx: EngineContext, run: TaskRun, list: SyncedList, id:
     const wanted = taskConflict(tx.state().tables, now.data.listId, now.data.task.uid, result.plan.conflict!);
     return sameConflict(wanted, conflict) || wanted;
   });
+  context.flush();
   if (!held) run.waiting.add(id);
 }
 
-function reconcileContext(ctx: EngineContext, listId: string): ReconcileContext {
-  return { backendId: ctx.backendId, listId, notice: (id, message) => ctx.notice(id, message) };
+/**
+ * The context `reconcileTask` runs with inside a transaction. Its notices wait until `flush`, called
+ * once the transaction committed: one that throws drops them (its copy was never stored).
+ */
+function reconcileContext(ctx: EngineContext, listId: string): ReconcileContext & { flush(): void } {
+  const pending: { listId: string; message: string }[] = [];
+  return {
+    backendId: ctx.backendId,
+    listId,
+    notice: (id, message) => void pending.push({ listId: id, message }),
+    flush: () => {
+      for (const { listId: id, message } of pending.splice(0)) ctx.notice(id, message);
+    },
+  };
 }
 
 /**
@@ -628,6 +643,7 @@ async function reconcileNow(ctx: EngineContext, run: TaskRun, list: SyncedList, 
     const row = tx.raw('tasks', id);
     return row && mine(ctx, row) ? reconcileTask(tx, row, cloud, context) : undefined;
   });
+  context.flush();
   if (result?.kind === 'merged' && result.copy) run.copies.push(result.copy.id, ...result.copy.renumbered);
   if (result?.kind === 'hold') await holdMerge(ctx, run, list, id, cloud, result.plan);
 }
