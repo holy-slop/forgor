@@ -250,7 +250,7 @@ describe('createTodoIcs', () => {
 });
 
 describe('withUid', () => {
-  it('withUid replaces only the master UID', () => {
+  it('withUid replaces the UID of every VTODO (the master and its RRULE exceptions), not of an alarm', () => {
     const ics = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
@@ -277,8 +277,25 @@ describe('withUid', () => {
       '',
     ].join('\r\n');
     const out = withUid(ics, 'new-uid');
-    expect(out).toBe(ics.replace('UID:old-\r\n uid\r\n', 'UID:new-uid\r\n'));
+    expect(out).toBe(ics.replace('UID:old-uid\r\n', 'UID:new-uid\r\n').replace('UID:old-\r\n uid\r\n', 'UID:new-uid\r\n'));
+    expect(out).toContain('UID:alarm-uid\r\n');
     expect(parseTodo(out)!.task.uid).toBe('new-uid');
+  });
+
+  it('gives an exception without a UID the new one too', () => {
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'BEGIN:VTODO',
+      'UID:a',
+      'RRULE:FREQ=DAILY',
+      'END:VTODO',
+      'BEGIN:VTODO',
+      'RECURRENCE-ID:20261216T090000Z',
+      'END:VTODO',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
+    expect(withUid(ics, 'b')).toBe(ics.replace('UID:a', 'UID:b').replace('BEGIN:VTODO\r\nRECURRENCE-ID', 'BEGIN:VTODO\r\nUID:b\r\nRECURRENCE-ID'));
   });
 
   it('keeps LF line endings', () => {

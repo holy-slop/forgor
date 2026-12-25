@@ -415,6 +415,23 @@ describe('creates', () => {
     await h.pass();
     expect(h.todos.calls.filter((c) => c.startsWith('MKCALENDAR'))).toHaveLength(5);
   });
+
+  it('a create answered 404 counts an attempt each pass; the fifth refuses it (no endless retries)', async () => {
+    const h = await harness();
+    await h.pass();
+    const id = newList(h, 'Errands');
+    h.todos.failWhen = (call) => (call.startsWith('MKCALENDAR') ? new HttpError('Not Found', 404) : false);
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      expect(await h.pass()).toEqual([]);
+      expect(listSync(h, id)?.attempts).toBe(attempt);
+      expect(listSync(h, id)?.refused).toBeUndefined();
+    }
+    await h.pass();
+    expect(listSync(h, id)?.refused?.attempts).toBe(5);
+    expect(conflictOf(h, id, 'readOnly')?.detail?.reason).toBe('createRefused');
+    await h.pass();
+    expect(h.todos.calls.filter((c) => c.startsWith('MKCALENDAR'))).toHaveLength(5);
+  });
 });
 
 describe('deletes', () => {

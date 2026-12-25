@@ -465,7 +465,9 @@ function failed(ctx: EngineContext, id: string, result: { outcome: Outcome; mess
   const { outcome } = result;
   ctx.log(`sync: list ${op} failed: ${outcome}`);
   if (endsPass(outcome)) throw passError(outcome);
-  if (outcome === 'gone') return true; // the next listing finds the list gone (#28)
+  // The next listing finds the list gone (#28). A create has no list to lose: its 404 (the home
+  // collection missing) counts an attempt, so it ends refused instead of retrying forever.
+  if (outcome === 'gone' && op !== 'create') return true;
   const message = result.message ?? FALLBACK_MESSAGE;
   let refused = false;
   ctx.write((tx) => {

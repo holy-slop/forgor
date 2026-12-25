@@ -377,9 +377,10 @@ export function updateTodoIcs(
 }
 
 /**
- * The resource with the master VTODO's UID set to `uid`, everything else byte for byte (exceptions
- * keep theirs, as do nested components such as VALARM). For a create from another task's resource:
- * the text is edited, not re-serialized, so nothing else in it changes.
+ * The resource with the UID of every top-level VTODO (the master and its RRULE exceptions, which
+ * must share it) set to `uid`, everything else byte for byte (nested components such as VALARM
+ * keep theirs). A VTODO without a UID gets one. For a create from another task's resource: the
+ * text is edited, not re-serialized, so nothing else in it changes.
  */
 export function withUid(ics: string, uid: string): string {
   if (/[\r\n]/.test(uid)) throw new Error('Invalid UID');
@@ -406,15 +407,20 @@ export function withUid(ics: string, uid: string): string {
       }
     }
   }
-  const master = todos.find((t) => !t.exception);
-  if (!master) throw new Error('withUid: resource has no VTODO');
-  if (!master.uid) {
-    const begin = lines[master.begin];
-    return [...lines.slice(0, master.begin + 1), `UID:${uid}${/\r?\n$/.exec(begin)?.[0] ?? '\r\n'}`, ...lines.slice(master.begin + 1)].join('');
+  if (!todos.some((t) => !t.exception)) throw new Error('withUid: resource has no VTODO');
+  const out = [...lines];
+  // From the last VTODO back, so the earlier line numbers stay right.
+  for (const todo of [...todos].reverse()) {
+    if (!todo.uid) {
+      const begin = lines[todo.begin];
+      out.splice(todo.begin + 1, 0, `UID:${uid}${/\r?\n$/.exec(begin)?.[0] ?? '\r\n'}`);
+      continue;
+    }
+    const [from, to] = todo.uid;
+    const ending = /\r?\n$/.exec(lines[to - 1])?.[0] ?? '';
+    out.splice(from, to - from, `UID:${uid}${ending}`);
   }
-  const [from, to] = master.uid;
-  const ending = /\r?\n$/.exec(lines[to - 1])?.[0] ?? '';
-  return [...lines.slice(0, from), `UID:${uid}${ending}`, ...lines.slice(to)].join('');
+  return out.join('');
 }
 
 /** A new resource for `task`. Writes X-APPLE-SORT-ORDER, because the model placed it by sortOrder. */
