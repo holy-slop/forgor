@@ -2,7 +2,7 @@ import { sameColor, type Board, type Card, type Column, type Comment, type Field
 import { outcomeOf } from '../backends/outcome';
 import type { BoardContents, BoardsBackend, Outcome, RemoteBoard } from '../backends/types';
 import { mergeNamed } from '../deck/merge';
-import { adoptable, contentTables, FALLBACK_MESSAGE, type ContentTable } from './contentRows';
+import { adoptable, contentTables, FALLBACK_MESSAGE, hasComments, type ContentTable } from './contentRows';
 import { errorCategory } from '../errorText';
 import type { DataOf, Row, SyncMeta, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type ConflictReason, type Resolution } from '../sync/conflicts';
@@ -44,7 +44,10 @@ function ownBoards(ctx: EngineContext): [string, Row<Board>][] {
 
 const boardRow = (ctx: EngineContext, id: string) => ctx.store.getState().tables.boards.get(id);
 
-/** A board's columns, tags, cards and the cards' comments (tombstones included). */
+/**
+ * A board's columns, tags, cards and the cards' comments (tombstones included), with the comments
+ * of a card that left before it was created (marked with the board, #50).
+ */
 export interface Contents {
   columns: [string, Row<Column>][];
   labels: [string, Row<Label>][];
@@ -59,8 +62,30 @@ export function contentsOf(tables: Tables, boardId: string): Contents {
     columns: [...tables.columns].filter(([, row]) => row.data.boardId === boardId),
     labels: [...tables.labels].filter(([, row]) => row.data.boardId === boardId),
     cards,
-    comments: [...tables.comments].filter(([, row]) => cardIds.has(row.data.cardId)),
+    comments: [...tables.comments].filter(([, row]) => cardIds.has(row.data.cardId) || (row.sync as CommentSync | undefined)?.board === boardId),
   };
+}
+
+/**
+ * The comments of a card leaving the device go with it (the conflicts they were held on join
+ * `held`), except, for a card that never got a server copy (its create was discarded), unsent ones
+ * with text: those stay for #50 (`comments.ts`), marked with the board so its sweeps reach them.
+ * Call it before the card goes.
+ */
+export function leaveComments(tx: Tx, cardId: string, held: Set<string>): void {
+  const card = tx.raw('cards', cardId);
+  const backend = card && !(card.sync as CardSync | undefined)?.remote && !card.sync?.deleted
+    ? (card.sync?.backend ?? tx.raw('boards', card.data.boardId)?.sync?.backend) : undefined;
+  for (const [id, comment] of tx.state().tables.comments) {
+    if (comment.data.cardId !== cardId) continue;
+    const sync = comment.sync as CommentSync | undefined;
+    if (backend && !sync?.deleted && !sync?.remote && comment.data.message.trim()) {
+      tx.setSync('comments', id, { ...(sync ?? { backend }), board: card!.data.boardId } as CommentSync);
+      continue;
+    }
+    if (sync?.held) held.add(sync.held);
+    tx.purge('comments', id);
+  }
 }
 
 export const draftKeys = (cardId: string) => [`comment:${cardId}`, `description:${cardId}`];
@@ -128,6 +153,29 @@ export function cardWorkPending(tables: Tables, boardId: string, backendId: stri
 export const commentDirty = (row: Row<Comment>) => unsent(row.sync as CommentSync | undefined, () => row.data.message !== (row.sync as CommentSync).base!.message);
 
 /**
+ * A comment row with something to send to this backend now: a delete of one the server has, an
+ * edit, or a new comment with text. A refusal, a hold or a stamp (a POST that may have landed)
+ * waits for the user.
+ */
+export function commentToSend(row: Row<Comment>, backendId: string): boolean {
+  const sync = row.sync as CommentSync | undefined;
+  if ((sync && sync.backend !== backendId) || sync?.refused || sync?.held || sync?.sent || !commentDirty(row)) return false;
+  return !!sync?.remote || (!sync?.deleted && !!row.data.message.trim());
+}
+
+/**
+ * The board has a comment to send whose card the server has (a read checks it is still there; the
+ * comments of a card not created yet wait for it, as its create holds the archive itself). Its
+ * archive goes after them, as after card work.
+ */
+export function commentWorkPending(tables: Tables, boardId: string, backendId: string): boolean {
+  return contentsOf(tables, boardId).comments.some(([, row]) => {
+    const card = tables.cards.get(row.data.cardId);
+    return !!card && !card.sync?.deleted && !!(card.sync as CardSync | undefined)?.remote && commentToSend(row, backendId);
+  });
+}
+
+/**
  * Unsent work of a board: its own fields, its rows with something to send, and comment or
  * description drafts with text not saved yet. `deletes`: unsent deletes count (not for a board
  * gone in the cloud: they are done there). `texts`: what a conflict offers to Copy.
@@ -175,6 +223,7 @@ function rollBack(tx: Tx, table: ContentTable, id: string, held: Set<string>): v
   const sync = row.sync as (SyncMeta & { remote?: unknown; base?: object }) | undefined;
   if (sync?.held) held.add(sync.held);
   if (!sync?.remote || !sync.base) {
+    if (table === 'cards') leaveComments(tx, id, held);
     tx.purge(table, id);
     return;
   }
@@ -268,6 +317,7 @@ function discardContent(tx: Tx, boardId: string, pick: ContentPick, held: Set<st
     let data = card.data;
     if (gone.columns.has(data.columnId)) {
       if (!base) {
+        leaveComments(tx, id, held);
         tx.purge('cards', id);
         continue;
       }
@@ -484,7 +534,7 @@ async function pushBoards(ctx: EngineContext, backend: BoardsBackend, pass: Pass
     // Decision 12: a held card holds its board's archive or delete; an archive waits for the cards to send.
     const tables = ctx.store.getState().tables;
     if (contentsOf(tables, id).cards.some(([, card]) => !!card.sync?.held)) continue;
-    if (!sync.deleted && cardWorkPending(tables, id, ctx.backendId)) continue;
+    if (!sync.deleted && (cardWorkPending(tables, id, ctx.backendId) || (hasComments(backend) && commentWorkPending(tables, id, ctx.backendId)))) continue;
     if (!(await sendRemoval(ctx, backend, id, pass))) return;
   }
 }
@@ -814,7 +864,11 @@ export async function resolveBoard(ctx: EngineContext, conflict: Conflict, resol
           if (now?.sync) tx.setSync('boards', id, without(now.sync, 'refused', 'attempts'));
           const contents = contentsOf(tx.state().tables, id);
           for (const [table, rows] of contentTables(contents)) {
-            for (const [rowId, item] of rows) if (item.sync?.refused) tx.setSync(table, rowId, without(item.sync, 'refused', 'attempts'));
+            for (const [rowId, item] of rows) {
+              if (!item.sync?.refused) continue;
+              // A comment's stamp goes too: the user chose to send it again (it may already be posted).
+              tx.setSync(table, rowId, table === 'comments' ? without(item.sync, 'refused', 'attempts', 'sent') : without(item.sync, 'refused', 'attempts'));
+            }
           }
         });
         return;
@@ -863,7 +917,8 @@ function keepBoard(ctx: EngineContext, id: string): void {
 
 /**
  * Keep on This iPhone: the board and its rows become device rows. Every local edit stays, each row
- * keeps its origin (moving it back later loses nothing), unsent deletes are done.
+ * keeps its origin (moving it back later loses nothing), unsent deletes are done. A comment whose
+ * card is gone has nowhere to show and goes.
  */
 async function keepOnDevice(ctx: EngineContext, id: string): Promise<void> {
   ctx.write((tx) => {
@@ -873,7 +928,7 @@ async function keepOnDevice(ctx: EngineContext, id: string): Promise<void> {
     const contents = contentsOf(tx.state().tables, id);
     for (const [table, rows] of contentTables(contents)) {
       for (const [rowId, item] of rows) {
-        if (item.sync?.deleted) tx.purge(table, rowId);
+        if (item.sync?.deleted || (table === 'comments' && !tx.raw('cards', (item.data as Comment).cardId))) tx.purge(table, rowId);
         else if (item.sync) tx.setSync(table, rowId, undefined);
       }
     }

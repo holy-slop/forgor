@@ -76,18 +76,26 @@ export type CardBase = Pick<Card, 'title' | 'description' | 'due' | 'done' | 'la
  * unchecked. Unarchive and Apply (#39) is a base that says archived under a row that doesn't.
  * `folded`: fields the merge of a `moveClash` (#37) found changed on both sides, decided as a
  * merge once the move is chosen (a copy, or a `fields` conflict; `cardMoves.ts`).
+ * `comments`: the card's comment count its comments were last listed at (absent: never listed).
  */
 export interface CardSync extends SyncMeta {
   remote?: { id: number; column: number; lastModified?: number };
   base?: CardBase;
   force?: true;
   folded?: FieldConflict[];
+  comments?: number;
 }
 
-/** A comment row's sync metadata: its comment id, and the text as last synced. */
+/**
+ * A comment row's sync metadata: its comment id, and the text as last synced. No `remote`: a new
+ * comment (`sent` once its POST may have gone out: never sent again on its own). `board`: the
+ * local id of the board of a comment whose card left the device before it was created (its create
+ * was discarded): it waits on #50, and the board's sweeps reach it through this.
+ */
 export interface CommentSync extends SyncMeta {
   remote?: { id: number };
   base?: { message: string };
+  board?: string;
 }
 
 /** The list exists on its backend: it was listed or its create was answered. */
@@ -228,6 +236,8 @@ export interface Pass {
   gone: Set<string>;
   /** Lists and boards whose fields conflict could not be recorded: nothing of theirs is sent this pass. */
   unheld: Set<string>;
+  /** Cards (local ids) whose comments are read every pass while watched (an open card; `SyncEngine.watch`). */
+  readonly watched: ReadonlySet<string>;
 }
 
 /** A conflict as its owner records it (the center stamps `detectedAt`). */

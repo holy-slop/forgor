@@ -9,6 +9,7 @@ import { resolveContent } from './boardHolds';
 import { BOARDS, resolveBoard, syncBoards } from './boards';
 import { resolveCardMove } from './cardMoves';
 import { resolveCard } from './cards';
+import { refuseInterrupted, resolveComment } from './comments';
 import { syncCards } from './contents';
 import { resolveTask, reviewHolds } from './holds';
 import { COLLECTIONS, resolveList, syncLists } from './lists';
@@ -47,7 +48,9 @@ const HELD_TABLES: TableName[] = ['lists', 'tasks', 'boards', 'columns', 'cards'
  * updates and deletes; `tasks.ts`) for a lists part; `boards` (the board listing, then the boards'
  * own creates, field changes, archives and deletes; `boards.ts`) and `cards` (the listed boards'
  * contents: each board read when its token moved or it has rows to send, its columns, tags and
- * cards reconciled and pushed; `contents.ts`, `cards.ts`) for a boards part. The store is the source of truth:
+ * cards reconciled and pushed, then its cards' comments; `contents.ts`, `cards.ts`, `comments.ts`)
+ * for a boards part. The first pass after start refuses comments whose POST a previous run left
+ * out (it may have landed). The store is the source of truth:
  * every write here is a sync-source transaction, and a request goes out only once what describes
  * it is stored.
  *
@@ -61,6 +64,10 @@ export class SyncEngine implements SyncTarget {
   private stuck = false;
   private disposed = false;
   private attached = false;
+  /** A pass ran since this engine started (the first one settles what a previous run left out). */
+  private started = false;
+  /** Watched cards (local ids) and how many watchers each has. */
+  private readonly watching = new Map<string, number>();
   private readonly unregister: (() => void)[] = [];
   /** Registered `list:<id>` resolvers by list id. */
   private readonly listResolvers = new Map<string, () => void>();
@@ -109,11 +116,19 @@ export class SyncEngine implements SyncTarget {
   async run(options: { full: boolean; edit: boolean }, report: (step: string, error: unknown) => void): Promise<void> {
     if (this.disposed) return;
     this.stuck = false;
-    const pass: Pass = { full: options.full, edit: options.edit, gone: new Set(), unheld: new Set() };
+    const pass: Pass = { full: options.full, edit: options.edit, gone: new Set(), unheld: new Set(), watched: new Set(this.watching.keys()) };
     try {
       this.releaseOrphanHolds();
     } catch (error) {
       this.ctx.log(`sync: releasing holds failed: ${errorCategory(error)}`);
+    }
+    if (!this.started) {
+      this.started = true;
+      try {
+        refuseInterrupted(this.ctx); // a comment stamped by an earlier run may have been posted
+      } catch (error) {
+        this.ctx.log(`sync: interrupted comments not refused: ${errorCategory(error)}`);
+      }
     }
     for (const step of this.steps()) {
       if (this.disposed) return;
@@ -175,6 +190,19 @@ export class SyncEngine implements SyncTarget {
 
   stalled(): boolean {
     return this.stuck;
+  }
+
+  /** The card's comments are read every pass until the returned function is called (an open card). */
+  watch(cardId: string): () => void {
+    this.watching.set(cardId, (this.watching.get(cardId) ?? 0) + 1);
+    let watching = true;
+    return () => {
+      if (!watching) return;
+      watching = false;
+      const count = (this.watching.get(cardId) ?? 1) - 1;
+      if (count > 0) this.watching.set(cardId, count);
+      else this.watching.delete(cardId);
+    };
   }
 
   /**
@@ -259,8 +287,9 @@ export class SyncEngine implements SyncTarget {
   }
 }
 
-/** A `board:<id>` conflict's resolver: a card's move (#37, #41), a card's other cases, or a column's or tag's. */
+/** A `board:<id>` conflict's resolver: a card's move (#37, #41), a card's other cases, a comment's, or a column's or tag's. */
 function resolveContents(ctx: EngineContext, conflict: Conflict, resolution: Resolution): Promise<void> {
+  if (conflict.object.type === 'comment') return resolveComment(ctx, conflict, resolution);
   if (conflict.object.type !== 'card') return resolveContent(ctx, conflict, resolution);
   const move = conflict.kind === 'moveClash' || conflict.kind === 'containerGone';
   return move ? resolveCardMove(ctx, conflict, resolution) : resolveCard(ctx, conflict, resolution);

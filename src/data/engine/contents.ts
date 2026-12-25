@@ -3,10 +3,12 @@ import { outcomeOf } from '../backends/outcome';
 import { errorCategory } from '../errorText';
 import type { Row } from '../store/types';
 import { holdContent, reviewContent, type BoardRun, type ContentHold } from './boardHolds';
-import { cardDirty, cardWorkPending, columnDirty, contentsOf, dropHeld, labelDirty, reviewReadOnly } from './boards';
+import { cardDirty, cardWorkPending, columnDirty, commentWorkPending, contentsOf, dropHeld, labelDirty, reviewReadOnly } from './boards';
 import { afterRead, beforeRead, moveWaits, pushMoves, reviewMoves } from './cardMoves';
 import { pushCards, reconcileCards, reviewCards } from './cards';
 import { pushColumnDeletes, pushColumns, reconcileColumns } from './columns';
+import { reviewComments, syncComments } from './comments';
+import { hasComments } from './contentRows';
 import { pushLabelDeletes, pushLabels, reconcileLabels } from './labels';
 import { endsPass, StorageFailure, type BoardSync, type EngineContext, type Pass } from './types';
 
@@ -16,18 +18,23 @@ import { endsPass, StorageFailure, type BoardSync, type EngineContext, type Pass
  * were read at, or that has rows to send, is read; its columns, tags and cards are reconciled with
  * the read (`columns.ts`, `labels.ts`, `cards.ts`, `cardMoves.ts`), the conflicts found recorded
  * (`boardHolds.ts`), then its changes pushed: column and tag creates, renames and order, then the
- * card moves and the cards' other changes, then column and tag deletes. A failed read changes nothing (read again next pass); offline and sign-in
- * failures end the pass.
+ * card moves and the cards' other changes, then column and tag deletes. Then its comments are read
+ * and sent (`comments.ts`; watched cards' comments are read also when the board isn't). A failed
+ * read changes nothing (read again next pass); offline and sign-in failures end the pass.
  */
 export async function syncCards(ctx: EngineContext, backend: BoardsBackend, pass: Pass): Promise<void> {
   if (!pass.boards) return; // no listing this pass: nothing is known about the boards
   try {
     for (const [boardId, listed] of pass.boards) {
-      if (!contentSynced(ctx, boardId, pass) || !dueRead(ctx, boardId, listed)) continue;
-      const run = await readBoard(ctx, backend, boardId, listed);
-      if (!run) continue;
+      if (!contentSynced(ctx, backend, boardId, pass)) continue;
       try {
-        await pushContents(ctx, backend, run);
+        let run: BoardRun | undefined;
+        let pushed = false;
+        if (dueRead(ctx, backend, boardId, listed)) {
+          run = await readBoard(ctx, backend, boardId, listed);
+          if (run) pushed = await pushContents(ctx, backend, run);
+        }
+        await syncComments(ctx, backend, boardId, listed.ref, run, pass, pushed);
       } catch (error) {
         if (!(error instanceof StorageFailure)) throw error;
         ctx.log('sync: board changes not stored');
@@ -36,10 +43,11 @@ export async function syncCards(ctx: EngineContext, backend: BoardsBackend, pass
     }
   } finally {
     for (const [boardId] of pass.boards) {
-      if (!contentSynced(ctx, boardId, pass)) continue;
+      if (!contentSynced(ctx, backend, boardId, pass)) continue;
       await reviewContent(ctx, boardId);
       await reviewCards(ctx, boardId);
       await reviewMoves(ctx, boardId);
+      await reviewComments(ctx, boardId);
     }
     await reviewReadOnly(ctx, pass);
   }
@@ -47,23 +55,24 @@ export async function syncCards(ctx: EngineContext, backend: BoardsBackend, pass
 
 /**
  * The board's contents sync with this backend: confirmed, not deleted, not gone, and not archived
- * here (unless cards wait to be sent first: its archive waits for them, `cardWorkPending`).
+ * here (unless cards or comments wait to be sent first: its archive waits for them, `cardWorkPending`,
+ * `commentWorkPending`).
  */
-function contentSynced(ctx: EngineContext, boardId: string, pass: Pass): boolean {
+function contentSynced(ctx: EngineContext, backend: BoardsBackend, boardId: string, pass: Pass): boolean {
   const tables = ctx.store.getState().tables;
   const row = tables.boards.get(boardId);
   const sync = row?.sync as BoardSync | undefined;
   if (!row || sync?.backend !== ctx.backendId || !sync.remote || sync.deleted || pass.gone.has(boardId)) return false;
-  return !row.data.archived || cardWorkPending(tables, boardId, ctx.backendId);
+  return !row.data.archived || cardWorkPending(tables, boardId, ctx.backendId) || (hasComments(backend) && commentWorkPending(tables, boardId, ctx.backendId));
 }
 
 /**
  * A board is read when its listing token differs from the one its contents were last read at (or
  * either is missing: never read, or a server without tokens), or when it has column, tag or card
  * rows to send (not held or refused: those wait for the user; nor a card whose only change is a
- * move that waits, `moveWaits`).
+ * move that waits, `moveWaits`), or comments to send on a backend that stores them (`commentWorkPending`).
  */
-function dueRead(ctx: EngineContext, boardId: string, listed: RemoteBoard): boolean {
+function dueRead(ctx: EngineContext, backend: BoardsBackend, boardId: string, listed: RemoteBoard): boolean {
   const tables = ctx.store.getState().tables;
   const read = (tables.boards.get(boardId)?.sync as BoardSync | undefined)?.remote?.contentToken;
   if (listed.token === undefined || read === undefined || read !== listed.token) return true;
@@ -72,7 +81,8 @@ function dueRead(ctx: EngineContext, boardId: string, listed: RemoteBoard): bool
   const waits = moveWaits(ctx, tables, boardId);
   return contents.columns.some(([, row]) => !waiting(row) && columnDirty(row))
     || contents.labels.some(([, row]) => !waiting(row) && labelDirty(row))
-    || contents.cards.some(([id, row]) => !waiting(row) && cardDirty(row) && !waits(id, row));
+    || contents.cards.some(([id, row]) => !waiting(row) && cardDirty(row) && !waits(id, row))
+    || (hasComments(backend) && commentWorkPending(tables, boardId, ctx.backendId));
 }
 
 /**
@@ -115,14 +125,15 @@ async function readBoard(ctx: EngineContext, backend: BoardsBackend, boardId: st
 /**
  * The board's changes its rights allow (#48 discarded the others): column and tag creates, renames
  * and order (manage rights), the card moves, then the cards' other changes (edit rights), then the
- * column and tag deletes. A failure stops the board's push until the next pass.
+ * column and tag deletes. A failure stops the board's push until the next pass. True: the cards
+ * went through (comments may follow).
  */
-async function pushContents(ctx: EngineContext, backend: BoardsBackend, run: BoardRun): Promise<void> {
+async function pushContents(ctx: EngineContext, backend: BoardsBackend, run: BoardRun): Promise<boolean> {
   const board = ctx.store.getState().tables.boards.get(run.boardId);
-  if (!board?.data.canEdit) return;
+  if (!board?.data.canEdit) return false;
   const manage = board.data.canManage;
-  if (manage && (!(await pushColumns(ctx, backend, run)) || !(await pushLabels(ctx, backend, run)))) return;
-  if (!(await pushMoves(ctx, backend, run)) || !(await pushCards(ctx, backend, run)) || !manage) return;
-  if (!(await pushColumnDeletes(ctx, backend, run))) return;
-  await pushLabelDeletes(ctx, backend, run);
+  if (manage && (!(await pushColumns(ctx, backend, run)) || !(await pushLabels(ctx, backend, run)))) return false;
+  if (!(await pushMoves(ctx, backend, run)) || !(await pushCards(ctx, backend, run))) return false;
+  if (manage && (await pushColumnDeletes(ctx, backend, run))) await pushLabelDeletes(ctx, backend, run);
+  return true;
 }

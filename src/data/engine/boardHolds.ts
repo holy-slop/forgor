@@ -4,7 +4,7 @@ import { mergeNamed } from '../deck/merge';
 import { errorCategory } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type ConflictOwner, type Resolution } from '../sync/conflicts';
-import { cardDirty, commentDirty, contentsOf, draftKeys, dropHeld, restoreCards } from './boards';
+import { cardDirty, commentDirty, contentsOf, draftKeys, dropHeld, leaveComments, restoreCards } from './boards';
 import { without, type BoardSync, type CardSync, type ColumnSync, type EngineContext, type LabelSync } from './types';
 
 /**
@@ -253,13 +253,12 @@ export function unsavedDrafts(tables: Tables, cardId: string): string[] {
   });
 }
 
-/** The card leaves the device with its comments and drafts; the conflicts they were held on join `held`. */
+/**
+ * The card leaves the device with its comments and drafts (a card never created keeps its unsent
+ * comments for #50, `leaveComments`); the conflicts they were held on join `held`.
+ */
 export function purgeCard(tx: Tx, cardId: string, held: Set<string>): void {
-  for (const [id, comment] of tx.state().tables.comments) {
-    if (comment.data.cardId !== cardId) continue;
-    if (comment.sync?.held) held.add(comment.sync.held);
-    tx.purge('comments', id);
-  }
+  leaveComments(tx, cardId, held);
   const card = tx.raw('cards', cardId);
   if (card?.sync?.held) held.add(card.sync.held);
   for (const key of draftKeys(cardId)) tx.purge('drafts', key);

@@ -1,4 +1,4 @@
-import type { Outcome } from '../backends/types';
+import type { BoardsBackend, Outcome } from '../backends/types';
 import type { Row, SyncMeta } from '../store/types';
 import type { Contents } from './boards';
 import { countAttempt, endsPass, passError, refuse, type EngineContext } from './types';
@@ -15,6 +15,14 @@ export type ContentTable = 'columns' | 'labels' | 'cards' | 'comments';
 /** A board's content rows per table, in this order: columns, tags, cards, comments. */
 export function contentTables(contents: Contents): [ContentTable, [string, Row<unknown>][]][] {
   return [['columns', contents.columns], ['labels', contents.labels], ['cards', contents.cards], ['comments', contents.comments]];
+}
+
+/** The comment calls of a boards backend. */
+export type CommentApi = Required<Pick<BoardsBackend, 'listComments' | 'createComment' | 'updateComment' | 'removeComment'>>;
+
+/** The backend stores comments: it says so and has every comment call (else comments stay on the device). */
+export function hasComments(backend: BoardsBackend): backend is BoardsBackend & CommentApi {
+  return backend.supports.comments && !!backend.listComments && !!backend.createComment && !!backend.updateComment && !!backend.removeComment;
 }
 
 /** What a refusal says when the server gave no safe message. */
