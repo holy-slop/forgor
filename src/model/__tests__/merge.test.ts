@@ -60,14 +60,7 @@ describe('mergeTask', () => {
     const r = mergeTask(b, { ...b, title: 'a X c' }, { ...b, title: 'a Y c' });
     expect(r.value.title).toBe('a X c');
     expect(r.conflicts).toEqual([
-      {
-        field: 'title', label: 'Title', type: 'text', unit: 'words', base: 'a b c', mine: 'a X c', cloud: 'a Y c',
-        hunks: [
-          { kind: 'ok', text: 'a ' },
-          { kind: 'conflict', base: 'b', mine: 'X', cloud: 'Y' },
-          { kind: 'ok', text: ' c' },
-        ],
-      },
+      { field: 'title', label: 'Title', type: 'text', base: 'a b c', mine: 'a X c', cloud: 'a Y c' },
     ]);
   });
 
@@ -80,14 +73,7 @@ describe('mergeTask', () => {
     const r = mergeTask(base, { ...base, notes: '1\n3\n' }, { ...base, notes: '1\n two\n3\n' });
     expect(r.value.notes).toBe('1\n3\n');
     expect(r.conflicts).toEqual([
-      {
-        field: 'notes', label: 'Notes', type: 'text', unit: 'lines', base: '1\n2\n3\n', mine: '1\n3\n', cloud: '1\n two\n3\n',
-        hunks: [
-          { kind: 'ok', text: '1\n' },
-          { kind: 'conflict', base: '2\n', mine: '', cloud: ' two\n' },
-          { kind: 'ok', text: '3\n' },
-        ],
-      },
+      { field: 'notes', label: 'Notes', type: 'text', base: '1\n2\n3\n', mine: '1\n3\n', cloud: '1\n two\n3\n' },
     ]);
   });
 
@@ -305,10 +291,6 @@ describe('applyTaskChoices', () => {
     expect(t.title).toBe('a X c');
   });
 
-  it('{ text } sets the title', () => {
-    expect(applyTaskChoices(value, conflicts, { title: { text: 'a X Y c' } }).title).toBe('a X Y c');
-  });
-
   it('mine and cloud choose that side; a missing choice leaves mine', () => {
     const t = applyTaskChoices(value, conflicts, { url: 'cloud', title: 'mine' });
     expect(t.url).toBe('https://example.com/c');
@@ -322,11 +304,6 @@ describe('applyTaskChoices', () => {
     const t = applyTaskChoices(r.value, r.conflicts, { parentUid: 'cloud', notes: 'cloud' });
     expect(t.parentUid).toBeUndefined();
     expect(t.notes).toBeUndefined();
-  });
-
-  it('ignores { text } for a scalar conflict', () => {
-    const t = applyTaskChoices(value, conflicts, { url: { text: 'https://example.com/t' }, schedule: { text: 'x' } });
-    expect(t).toEqual(value);
   });
 
   it('ignores choices for fields without a conflict', () => {
@@ -382,10 +359,11 @@ describe('shared field merges', () => {
     expect(mergeTextField('title', 'Title', 'words', 'a b', 'A b', 'a B', conflicts)).toBe('A B');
   });
 
-  it('withMine reads mine again and recomputes a text conflict’s hunks', () => {
-    const text: FieldConflict = { field: 'title', label: 'Title', type: 'text', unit: 'words', base: 'a', mine: 'b', cloud: 'c', hunks: [] };
-    expect(withMine(text, 'd')).toMatchObject({ mine: 'd', hunks: [{ kind: 'conflict', base: 'a', mine: 'd', cloud: 'c' }] });
+  it('withMine reads mine again', () => {
+    const text: FieldConflict = { field: 'title', label: 'Title', type: 'text', base: 'a', mine: 'b', cloud: 'c' };
+    expect(withMine(text, 'd')).toEqual({ ...text, mine: 'd' });
     const scalar: FieldConflict = { field: 'url', label: 'URL', type: 'scalar', base: 1, mine: 2, cloud: 3 };
     expect(withMine(scalar, 4)).toEqual({ ...scalar, mine: 4 });
   });
 });
+

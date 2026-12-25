@@ -1,7 +1,7 @@
 import { isAllDay } from './due';
 import { advance } from './recurrence';
 import { tagKey } from './tags';
-import { mergeText, type TextHunk, type TextUnit } from './textMerge';
+import { mergeText, type TextUnit } from './textMerge';
 import type { Recurrence, Task } from './types';
 
 /**
@@ -14,12 +14,9 @@ export interface FieldConflict {
   field: string;
   label: string;
   type: 'scalar' | 'text';
-  /** type 'text': the unit the text was merged in (joinHunks and re-plans use it). */
-  unit?: TextUnit;
   base: unknown;
   mine: unknown;
   cloud: unknown;
-  hunks?: TextHunk[];
 }
 
 /** `value` has every auto-merged field applied; conflicted fields hold mine. */
@@ -34,7 +31,7 @@ export interface Schedule {
   recurrence?: Recurrence;
 }
 
-export type FieldChoice = 'mine' | 'cloud' | { text: string };
+export type FieldChoice = 'mine' | 'cloud';
 
 const LABELS: Record<TaskField, string> = {
   title: 'Title',
@@ -163,9 +160,9 @@ export function mergeTextField(
 ): string {
   const simple = scalar3(base, mine, cloud);
   if (!simple.conflict) return simple.value;
-  const { merged, hunks } = mergeText(base, mine, cloud, unit);
+  const { merged } = mergeText(base, mine, cloud, unit);
   if (merged !== undefined) return merged;
-  conflicts.push({ field, label, type: 'text', unit, base, mine, cloud, hunks });
+  conflicts.push({ field, label, type: 'text', base, mine, cloud });
   return mine;
 }
 
@@ -184,11 +181,9 @@ export function mergeScalarField<T>(
   return r.value;
 }
 
-/** The conflict with "mine" as the item is now; a text conflict's hunks are recomputed. */
+/** The conflict with "mine" as the item is now. */
 export function withMine(conflict: FieldConflict, mine: unknown): FieldConflict {
-  if (conflict.type !== 'text') return { ...conflict, mine };
-  const { base, cloud, unit = 'words' } = conflict;
-  return { ...conflict, mine, hunks: mergeText(String(base ?? ''), String(mine ?? ''), String(cloud ?? ''), unit).hunks };
+  return { ...conflict, mine };
 }
 
 /**
@@ -225,9 +220,9 @@ export function mergeTask(base: Task, mine: Task, cloud: Task): MergeResult<Task
 }
 
 /**
- * Resolves `conflicts` from `mergeTask`: 'mine' or 'cloud' takes that side's value, `{ text }`
- * sets a text field (ignored for scalar conflicts), and `schedule` sets due, start and recurrence together. A missing choice
- * keeps the merged value (mine).
+ * Resolves `conflicts` from `mergeTask`: 'mine' or 'cloud' takes that side's value, and
+ * `schedule` sets due, start and recurrence together. A missing choice keeps the merged value
+ * (mine).
  */
 export function applyTaskChoices(
   merged: Task,
@@ -237,8 +232,8 @@ export function applyTaskChoices(
   let task = merged;
   for (const c of conflicts) {
     const choice = choices[c.field];
-    if (choice === undefined || (typeof choice === 'object' && c.type !== 'text')) continue;
-    const picked = typeof choice === 'object' ? choice.text : choice === 'mine' ? c.mine : c.cloud;
+    if (choice !== 'mine' && choice !== 'cloud') continue;
+    const picked = choice === 'mine' ? c.mine : c.cloud;
     if (c.field === 'schedule') {
       const s = picked as Schedule;
       task = assign(task, { due: s.due, start: s.start, recurrence: s.recurrence });

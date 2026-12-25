@@ -1,6 +1,6 @@
 import type { FieldConflict } from '../../model/merge';
 import type { SyncStore } from './store';
-import { isObject } from './guards';
+import { isObject, isPlainObject } from './guards';
 
 export type ConflictOwner =
   /** A list's reminders, by the list's local id. */
@@ -54,9 +54,18 @@ export interface Conflict {
   detectedAt: string;
 }
 
+/** A `fields` conflict takes one side per field; the other kinds take one of their options. */
 export type Resolution =
-  | { kind: 'fields'; choices: Record<string, 'mine' | 'cloud' | { text: string }> }
+  | { kind: 'fields'; choices: Record<string, 'mine' | 'cloud'> }
   | { kind: 'option'; option: string };
+
+/** A resolution of a known shape: a `fields` choice is 'mine' or 'cloud' (a text choice is gone). */
+function isResolution(v: unknown): v is Resolution {
+  if (!isObject(v)) return false;
+  if (v.kind === 'option') return typeof v.option === 'string';
+  if (v.kind !== 'fields' || !isPlainObject(v.choices)) return false;
+  return Object.values(v.choices).every((choice) => choice === 'mine' || choice === 'cloud');
+}
 
 export interface ConflictSnapshot {
   conflicts: readonly Conflict[];
@@ -241,9 +250,11 @@ export class ConflictCenter {
     });
   }
 
+  /** Applies `resolution` through the owner's resolver; one of an unknown shape is refused first. */
   async resolve(id: string, resolution: Resolution): Promise<void> {
     const conflict = this.records.get(id);
     if (!conflict) throw new Error(`Unknown conflict: ${id}`);
+    if (!isResolution(resolution)) throw new Error(`The choice for ${id} is not a valid resolution`);
     const resolver = this.resolvers.get(ownerKey(conflict.owner));
     if (!resolver) throw new Error(`No resolver registered for ${ownerKey(conflict.owner)}`);
     const seen = this.revisions.get(id);

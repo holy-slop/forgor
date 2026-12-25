@@ -1,4 +1,4 @@
-import { ConflictCenter, conflictId, ownerKey, type Conflict, type ConflictOwner } from '../conflicts';
+import { ConflictCenter, conflictId, ownerKey, type Conflict, type ConflictOwner, type Resolution } from '../conflicts';
 import { MemorySyncStore } from '../store';
 
 const listOwner: ConflictOwner = { kind: 'list', id: 'l1' };
@@ -96,6 +96,34 @@ describe('ConflictCenter', () => {
     await expect(center.resolve(id, { kind: 'option', option: 'mine' })).rejects.toThrow('boom');
     expect(center.has(id)).toBe(true);
     expect(await store.get(`conflict/${id}`)).toBeDefined();
+  });
+
+  it('a stored text choice is not a valid resolution', async () => {
+    const { store, now } = setup();
+    // A title clash held by an earlier version: it still carries the unit and hunks of the text merge.
+    const id = conflictId(listOwner, 't', 'fields');
+    const stored = {
+      ...make(listOwner, 't', 'fields'), options: undefined, detectedAt: 't',
+      fields: [{
+        field: 'title', label: 'Title', type: 'text', unit: 'words', base: 'a b c', mine: 'a X c', cloud: 'a Y c',
+        hunks: [{ kind: 'ok', text: 'a ' }, { kind: 'conflict', base: 'b', mine: 'X', cloud: 'Y' }, { kind: 'ok', text: ' c' }],
+      }],
+    };
+    await store.batch([{ key: `conflict/${id}`, value: stored }]);
+    const center = new ConflictCenter(store, now);
+    await center.hydrate();
+    const calls: unknown[] = [];
+    center.register(ownerKey(listOwner), async (_c, r) => void calls.push(r));
+
+    const text = { kind: 'fields', choices: { title: { text: 'a X Y c' } } } as unknown as Resolution;
+    await expect(center.resolve(id, text)).rejects.toThrow(/not a valid resolution/);
+    expect(calls).toEqual([]);
+    expect(center.has(id)).toBe(true);
+    expect(await store.get(`conflict/${id}`)).toBeDefined();
+
+    await center.resolve(id, { kind: 'fields', choices: { title: 'mine' } });
+    expect(calls).toEqual([{ kind: 'fields', choices: { title: 'mine' } }]);
+    expect(center.has(id)).toBe(false);
   });
 
   it('throws without a registered resolver and keeps the record', async () => {

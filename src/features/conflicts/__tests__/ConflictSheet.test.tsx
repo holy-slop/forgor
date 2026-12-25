@@ -1,12 +1,12 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
-import { ConflictCenter, ResolutionRefused, type Conflict, type Resolution } from '../../../data/sync/conflicts';
+import { ConflictCenter, conflictId, ResolutionRefused, type Conflict, type Resolution } from '../../../data/sync/conflicts';
+import { MemorySyncStore } from '../../../data/sync/store';
 import { copyText } from '../../../platform/clipboard';
-import { mergeText } from '../../../model/textMerge';
 import { ConflictSheet } from '../ConflictSheet';
 
-/** Spec "Conflict editor": one section per conflict; Done applies what has its choices. */
+/** Spec "Conflict editor": one row per conflict with a menu; Done applies what has its choice. */
 
 jest.mock('@expo/ui/swift-ui', () => {
   const React = jest.requireActual('react');
@@ -59,214 +59,390 @@ async function render(center: ReturnType<typeof fakeCenter> | ConflictCenter, on
   return onClose;
 }
 const press = (id: string) => act(async () => byId(id).onPress());
-const pick = (id: string, value: string) => act(async () => byId(id).onSelectionChange(value));
+/** Picks a menu item: `conflict-option-<id>-<choice>`. */
+const choose = (id: string, choice: string) => press(`conflict-option-${id}-${choice}`);
+const nodeOf = (id: string) => view.container.queryAll((i: Node) => i.props.testID === id)[0] as
+  (Node & { queryAll: typeof view.container.queryAll }) | undefined;
+/** The strings in an element tree that the mock doesn't render (a menu's label). */
+const strings = (node: unknown): string[] => {
+  if (typeof node === 'string') return [node];
+  if (Array.isArray(node)) return node.flatMap(strings);
+  const children = (node as { props?: { children?: unknown } } | null)?.props?.children;
+  return children === undefined ? [] : strings(children);
+};
+const menuLabel = (id: string) => strings(byId(`conflict-option-${id}`)?.label);
+/** The menu's header line: the title of its first group. */
+const menuHeader = (id: string) => nodeOf(`conflict-option-${id}`)?.queryAll((i: Node) => i.type === 'Section')[0]?.props.title;
+/** The menu's items, in order: [testID, label]. */
+const items = (id: string) => nodeOf(`conflict-option-${id}`)!.queryAll((i: Node) => i.type === 'Button')
+  .map((b: Node) => [b.props.testID, b.props.label]);
+const statusIcons = () => view.container.queryAll((i: Node) => i.type === 'Image' && i.props.systemName !== 'chevron.up.chevron.down')
+  .map((i: Node) => [i.props.systemName, i.props.color]);
+const doneDisabled = () => byId('conflict-done').modifiers.some((m: { name: string; args: unknown[] }) => m.name === 'disabled' && m.args[0] === true);
 
 afterEach(async () => {
   await act(async () => view.unmount());
   jest.clearAllMocks();
 });
 
-test('a scalar field: Mine and Cloud values, a Mine/Cloud choice, Done resolves with it', async () => {
+const RESTORE = [{ id: 'restore', label: 'Restore with My Edits' }, { id: 'accept', label: 'Accept Deletion' }];
+const KEEP = [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep Cloud Version' }];
+const scalar = (field: string, label: string, mine: unknown, cloud: unknown) =>
+  ({ field, label, type: 'scalar' as const, base: undefined, mine, cloud });
+
+test('every kind is one row with a menu, in kind order (oldest first), with no group headers', async () => {
+  const center = fakeCenter([
+    base('d', { kind: 'deletedEdited', options: KEEP }),
+    base('f1', { fields: [scalar('url', 'URL', 'a', 'b')] }),
+    base('e', { kind: 'editedDeleted', options: RESTORE }),
+    base('r', { kind: 'readOnly', options: [{ id: 'discard', label: 'Discard' }], detail: { reason: 'refused' } }),
+    base('g', { kind: 'containerGone', options: [{ id: 'discard', label: 'Discard' }] }),
+    base('m', { kind: 'moveClash', options: [{ id: 'mine', label: 'Move to Home' }, { id: 'cloud', label: 'Keep in Work' }] }),
+    base('c', { kind: 'containerDeleteChanged', options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep List' }] }),
+    base('f2', { fields: [scalar('url', 'URL', 'a', 'b')] }),
+  ]);
+  await render(center);
+  const rows = view.container.queryAll((i: Node) => typeof i.props.testID === 'string' && /^conflict-section-/.test(i.props.testID))
+    .map((i: Node) => i.props.testID);
+  expect(rows).toEqual(['f1', 'f2', 'e', 'd', 'm', 'g', 'c', 'r'].map((id) => 'conflict-section-' + id));
+  for (const id of ['f1', 'f2', 'e', 'd', 'm', 'g', 'c', 'r']) {
+    expect(nodeOf(`conflict-option-${id}`)?.type).toBe('Menu');
+    expect(menuLabel(id)).toContain('Choose');
+    expect(JSON.stringify(byId(`conflict-option-${id}`).modifiers)).toContain('borderless');
+  }
+  // One section of rows; no headers, no pickers.
+  const inMenus: unknown[] = view.container.queryAll((i: Node) => i.type === 'Menu')
+    .flatMap((m: Node & { queryAll: typeof view.container.queryAll }) => m.queryAll((i: Node) => i.type === 'Section'));
+  expect(view.container.queryAll((i: Node) => i.type === 'Section' && !inMenus.includes(i))).toHaveLength(1);
+  expect(view.container.queryAll((i: Node) => /^conflict-group-/.test(String(i.props.testID)))).toEqual([]);
+  expect(view.container.queryAll((i: Node) => i.type === 'Picker')).toEqual([]);
+  expect(texts()).toEqual(expect.arrayContaining(['Task e', 'Work · Deleted in the cloud']));
+});
+
+test.each<[string, Partial<Conflict>, string]>([
+  ['fields', { fields: [scalar('url', 'URL', 'a', 'b')] }, 'Changed here and in the cloud'],
+  ['editedDeleted', { kind: 'editedDeleted', options: RESTORE }, 'Deleted in the cloud'],
+  ['editedDeleted (archived)', { kind: 'editedDeleted', object: { type: 'card', key: '1', title: 'Task x', where: 'Work' },
+    options: [{ id: 'unarchive', label: 'Unarchive and Apply' }, { id: 'keepArchived', label: 'Keep Archived' }] }, 'Archived in the cloud'],
+  ['deletedEdited', { kind: 'deletedEdited', options: KEEP }, 'Deleted here, changed in the cloud'],
+  ['moveClash', { kind: 'moveClash', options: [{ id: 'mine', label: 'Move to A' }, { id: 'cloud', label: 'Keep in B' }] }, 'Moved here and in the cloud'],
+  ['containerGone (a container)', { kind: 'containerGone', object: { type: 'list', key: 'u', title: 'Task x', where: 'Work' },
+    options: [{ id: 'discard', label: 'Discard' }] }, 'Deleted in the cloud'],
+  ['containerGone (a card)', { kind: 'containerGone', object: { type: 'card', key: '1', title: 'Task x', where: 'Work' },
+    options: [{ id: 'discard', label: 'Discard' }] }, 'Its column was deleted in the cloud'],
+  ['containerDeleteChanged', { kind: 'containerDeleteChanged', options: KEEP }, 'Deleted here, changed in the cloud'],
+  ['readOnly (became read-only)', { kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Task x', where: 'Work' },
+    options: [{ id: 'discard', label: 'Discard' }], detail: { reason: 'becameReadOnly' } }, 'Became read-only'],
+])('%s: the subtitle says where and what happened, short', async (_name, extra, what) => {
+  await render(fakeCenter([base('x', extra)]));
+  expect(texts()).toContain('Work · ' + what);
+});
+
+test('the status icon is an orange warning until a choice, then a green check', async () => {
+  await render(fakeCenter([base('e', { kind: 'editedDeleted', options: RESTORE })]));
+  expect(statusIcons()).toEqual([['exclamationmark.triangle', '#FF9500']]);
+  await choose('e', 'restore');
+  expect(statusIcons()).toEqual([['checkmark', '#34C759']]);
+});
+
+test('the menu: a header line, the options (destructive ones red, a check on the chosen one)', async () => {
+  const center = fakeCenter([base('d', {
+    kind: 'deletedEdited', options: KEEP, detail: { affected: ['Book hotel', ''], keys: ['x', 'y'] },
+  })]);
+  await render(center);
+  expect(menuHeader('d')).toBe('You deleted this reminder here, but it was changed in the cloud. The cloud added Book hotel and Untitled.');
+  expect(items('d')).toEqual([['conflict-option-d-delete', 'Delete Anyway'], ['conflict-option-d-keep', 'Keep Cloud Version']]);
+  expect(byId('conflict-option-d-delete').role).toBe('destructive');
+  expect(byId('conflict-option-d-keep').role).toBeUndefined();
+  expect(byId('conflict-option-d-keep').systemImage).toBeUndefined();
+  expect(doneDisabled()).toBe(true);
+  await choose('d', 'keep');
+  expect(byId('conflict-option-d-keep').systemImage).toBe('checkmark');
+  expect(byId('conflict-option-d-delete').systemImage).toBeUndefined();
+  expect(menuLabel('d')).toContain('Keep Cloud Version');
+  expect(doneDisabled()).toBe(false);
+  await press('conflict-done');
+  expect(center.resolve).toHaveBeenCalledWith('d', { kind: 'option', option: 'keep' });
+});
+
+test.each(['accept', 'delete', 'discard', 'keepArchived'])('%s is destructive', async (option) => {
+  await render(fakeCenter([base('o', { kind: 'editedDeleted', options: [{ id: 'other', label: 'Other' }, { id: option, label: 'It' }] })]));
+  expect(byId(`conflict-option-o-${option}`).role).toBe('destructive');
+  expect(byId('conflict-option-o-other').role).toBeUndefined();
+});
+
+test('a fields conflict: Mine and Cloud with their values; Cloud resolves every field with the cloud', async () => {
   const center = fakeCenter([base('a', {
-    fields: [{ field: 'schedule', label: 'Date and Repeat', type: 'scalar', base: {}, mine: { due: '2027-03-05' }, cloud: {} }],
+    fields: [scalar('schedule', 'Date and Repeat', { due: '2027-03-05' }, {}), scalar('url', 'URL', 'https://mine', 'https://cloud')],
   })]);
   const onClose = await render(center);
-  expect(byId('conflict-section-a')).toBeDefined();
-  expect(texts()).toEqual(expect.arrayContaining(['Task a', 'Work', 'Date and Repeat', 'Cloud: None']));
-  expect(byId('conflict-done').modifiers).toContainEqual({ name: 'disabled', args: [true] }); // nothing chosen yet
-  expect(byId('conflict-choice-a-schedule').selection).toBeNull();
-  await pick('conflict-choice-a-schedule', 'cloud');
-  expect(byId('conflict-choice-a-schedule').selection).toBe('cloud');
+  expect(menuHeader('a')).toBe('This reminder was changed here and in the cloud. Choose what to keep.');
+  const [[mineId, mine], [cloudId, cloud]] = items('a');
+  expect([mineId, cloudId]).toEqual(['conflict-option-a-mine', 'conflict-option-a-cloud']);
+  expect(mine).toMatch(/^Mine: .+ · https:\/\/mine$/);
+  expect(cloud).toBe('Cloud: None · https://cloud');
+  expect(doneDisabled()).toBe(true);
+  await choose('a', 'cloud');
+  expect(menuLabel('a')).toContain('Cloud');
+  expect(byId('conflict-option-a-cloud').systemImage).toBe('checkmark');
+  expect(doneDisabled()).toBe(false);
   await press('conflict-done');
-  expect(center.resolve).toHaveBeenCalledWith('a', { kind: 'fields', choices: { schedule: 'cloud' } });
+  expect(center.resolve).toHaveBeenCalledWith('a', { kind: 'fields', choices: { schedule: 'cloud', url: 'cloud' } });
   expect(onClose).toHaveBeenCalled(); // nothing left
 });
 
-test('a text field: a hunk choice regenerates the result, a hand edit survives later hunk choices', async () => {
-  const hunks = mergeText('buy milk at the shop', 'buy oat milk at the market', 'buy soy milk at the store', 'words').hunks;
-  expect(hunks.filter((h) => h.kind === 'conflict')).toHaveLength(2);
+test('a held text conflict from before copies: Mine / Cloud with a one-line preview, Mine keeps mine', async () => {
+  const long = 'Buy oat milk\nat the market, and bread, and eggs, and a newspaper for Sunday';
   const center = fakeCenter([base('t', {
-    fields: [{
-      field: 'title', label: 'Title', type: 'text', unit: 'words',
-      base: 'buy milk at the shop', mine: 'buy oat milk at the market', cloud: 'buy soy milk at the store', hunks,
-    }],
+    fields: [{ field: 'notes', label: 'Notes', type: 'text', base: 'x', mine: long, cloud: 'Soy' }],
   })]);
   await render(center);
-  const result = () => byId('conflict-text-t-title').text.value;
-  expect(result()).toBe('buy oat milk at the market'); // unchosen hunks read as mine
-  await pick('conflict-hunk-t-title-0', 'both');
-  expect(result()).toBe('buy oat soy milk at the market');
-  await pick('conflict-hunk-t-title-1', 'cloud');
-  expect(result()).toBe('buy oat soy milk at the store');
-  // By hand, then another hunk choice: the hand edit stays.
-  await act(async () => {
-    const field = byId('conflict-text-t-title');
-    field.text.value = 'buy oat and soy milk at the store'; // typed: the native field holds it
-    field.onTextChange('buy oat and soy milk at the store');
-  });
-  await pick('conflict-hunk-t-title-1', 'mine');
-  expect(result()).toBe('buy oat and soy milk at the store');
+  const [[, mine], [, cloud]] = items('t');
+  expect(mine).not.toContain('\n');
+  expect(mine.startsWith('Mine: Buy oat milk at the market')).toBe(true);
+  expect(mine.endsWith('…')).toBe(true);
+  expect(mine.length).toBeLessThan(long.length);
+  expect(cloud).toBe('Cloud: Soy');
+  await choose('t', 'mine');
+  expect(menuLabel('t')).toContain('Mine');
   await press('conflict-done');
-  expect(center.resolve).toHaveBeenCalledWith('t', { kind: 'fields', choices: { title: { text: 'buy oat and soy milk at the store' } } });
+  expect(center.resolve).toHaveBeenCalledWith('t', { kind: 'fields', choices: { notes: 'mine' } });
 });
 
-test('a text field resolves only once every change is chosen (or it was edited by hand)', async () => {
-  const hunks = mergeText('1\n2\n', '1\nb\n', '1\nc\n', 'lines').hunks;
-  const center = fakeCenter([base('n', {
-    fields: [{ field: 'notes', label: 'Notes', type: 'text', unit: 'lines', base: '1\n2\n', mine: '1\nb\n', cloud: '1\nc\n', hunks }],
+test('long texts that differ only at the end show the difference, with the shared start cut', async () => {
+  const start = 'Pack the tent, the stove, two sleeping bags and the lantern for';
+  await render(fakeCenter([base('t', {
+    fields: [{ field: 'notes', label: 'Notes', type: 'text', base: '', mine: start + ' Friday', cloud: start + ' Saturday' }],
+  })]));
+  const [[, mine], [, cloud]] = items('t');
+  expect(mine).not.toBe(cloud.replace('Cloud', 'Mine'));
+  expect(mine).toMatch(/^Mine: ….*Friday$/);
+  expect(cloud).toMatch(/^Cloud: ….*Saturday$/);
+});
+
+test('texts that differ only in line breaks show them', async () => {
+  await render(fakeCenter([base('t', {
+    fields: [{ field: 'notes', label: 'Notes', type: 'text', base: '', mine: 'Eggs\nMilk', cloud: 'Eggs Milk' }],
+  })]));
+  const [[, mine], [, cloud]] = items('t');
+  expect(mine).toBe('Mine: Eggs↵Milk');
+  expect(cloud).toBe('Cloud: Eggs Milk');
+});
+
+test('a held text conflict offers Copy All Text: mine, then the cloud, and resolves nothing', async () => {
+  const center = fakeCenter([base('t', {
+    fields: [
+      { field: 'title', label: 'Title', type: 'text', base: 'a', mine: 'Mine title', cloud: 'Cloud title' },
+      scalar('url', 'URL', 'https://mine', 'https://cloud'),
+      { field: 'notes', label: 'Notes', type: 'text', base: 'a', mine: 'Mine notes', cloud: 'Cloud notes' },
+    ],
   })]);
   await render(center);
-  expect(byId('conflict-done').modifiers).toContainEqual({ name: 'disabled', args: [true] });
-  await pick('conflict-hunk-n-notes-0', 'both');
-  // Lines: Both puts the cloud's line under mine.
-  expect(byId('conflict-text-n-notes').text.value).toBe('1\nb\nc\n');
-  await press('conflict-done');
-  expect(center.resolve).toHaveBeenCalledWith('n', { kind: 'fields', choices: { notes: { text: '1\nb\nc\n' } } });
+  const groups = nodeOf('conflict-option-t')!.queryAll((i: Node) => i.type === 'Section');
+  expect(groups[1].queryAll((i: Node) => i.type === 'Button').map((b: Node) => b.props.label)).toEqual(['Copy All Text']);
+  await press('conflict-copy-t');
+  expect(copyText).toHaveBeenCalledWith('Mine title\n\nMine notes\n\nCloud title\n\nCloud notes');
+  expect(menuLabel('t')).toContain('Choose');
+  expect(center.resolve).not.toHaveBeenCalled();
 });
 
-test('an option conflict resolves with the option chosen', async () => {
-  const center = fakeCenter([base('o', {
-    kind: 'editedDeleted', options: [{ id: 'restore', label: 'Restore with My Edits' }, { id: 'accept', label: 'Accept Deletion' }],
-  })]);
-  await render(center);
-  expect(texts()).toEqual(expect.arrayContaining(['Restore with My Edits', 'Accept Deletion']));
-  await pick('conflict-option-o', 'accept');
-  await press('conflict-done');
-  expect(center.resolve).toHaveBeenCalledWith('o', { kind: 'option', option: 'accept' });
+test('a scalar fields conflict has nothing to Copy', async () => {
+  await render(fakeCenter([base('a', { fields: [scalar('url', 'URL', 'a', 'b')] })]));
+  expect(byId('conflict-copy-a')).toBeUndefined();
 });
 
-test('Done applies the sections that have their choices; the others stay, and the sheet stays open', async () => {
+test('Copy Text copies the text and never resolves anything; several texts are Copy All Text, joined by a blank line', async () => {
   const center = fakeCenter([
-    base('a', { kind: 'deletedEdited', options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep Cloud Version' }] }),
-    base('b', { kind: 'deletedEdited', options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep Cloud Version' }] }),
-    base('c', { kind: 'deletedEdited', options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep Cloud Version' }] }),
+    base('g', {
+      owner: { kind: 'collections' }, kind: 'containerGone',
+      object: { type: 'list', key: 'memory://w/', title: 'Work', where: 'Lists' },
+      options: [{ id: 'device', label: 'Keep on This iPhone' }, { id: 'recreate', label: 'Recreate List' }, { id: 'discard', label: 'Discard' }],
+      detail: { texts: ['First', 'Second'] },
+    }),
+    base('c', { kind: 'containerGone', options: [{ id: 'discard', label: 'Discard' }], detail: { texts: ['Only'] } }),
+  ]);
+  await render(center);
+  // In its own group, after the options.
+  const groups = nodeOf('conflict-option-g')!.queryAll((i: Node) => i.type === 'Section');
+  expect(groups).toHaveLength(2);
+  expect(groups[1].queryAll((i: Node) => i.type === 'Button').map((b: Node) => b.props.testID)).toEqual(['conflict-copy-g']);
+  expect(byId('conflict-copy-g').label).toBe('Copy All Text');
+  expect(byId('conflict-copy-c').label).toBe('Copy Text');
+  await press('conflict-copy-g');
+  expect(copyText).toHaveBeenCalledWith('First\n\nSecond');
+  await press('conflict-copy-c');
+  expect(copyText).toHaveBeenCalledWith('Only');
+  expect(menuLabel('g')).toContain('Choose');
+  await press('conflict-done'); // nothing chosen: Done does nothing either
+  expect(center.resolve).not.toHaveBeenCalled();
+  expect(byId('conflict-section-g')).toBeDefined();
+});
+
+test('Done applies the rows that have a choice; the others stay, and the sheet stays open', async () => {
+  const center = fakeCenter([
+    base('a', { kind: 'deletedEdited', options: KEEP }),
+    base('b', { kind: 'deletedEdited', options: KEEP }),
+    base('c', { kind: 'deletedEdited', options: KEEP }),
   ], ['c']);
   const onClose = await render(center);
-  await pick('conflict-option-a', 'keep');
-  await pick('conflict-option-c', 'keep');
+  await choose('a', 'keep');
+  await choose('c', 'keep');
   await press('conflict-done');
   expect(center.resolve.mock.calls.map(([id]) => id)).toEqual(['a', 'c']);
   expect(byId('conflict-section-a')).toBeUndefined();
   expect(byId('conflict-section-b')).toBeDefined();
   // A failed one stays with its choice and says so.
   expect(byId('conflict-section-c')).toBeDefined();
-  expect(byId('conflict-option-c').selection).toBe('keep');
-  expect(texts().some((t: unknown) => typeof t === 'string' && t.startsWith('Couldn’t apply this:'))).toBe(true);
+  expect(menuLabel('c')).toContain('Keep Cloud Version');
   expect(onClose).not.toHaveBeenCalled();
   expect(sheet().isPresented).toBe(true);
 });
 
-test('a refused resolution says why; another failure says what errorText says', async () => {
-  const options = [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep Cloud Version' }];
-  const center = fakeCenter([base('a', { kind: 'deletedEdited', options })], ['a'],
-    () => new ResolutionRefused('This list is read-only.'));
+test('a refused resolution shows its message under its row; another failure says what errorText says', async () => {
+  const center = fakeCenter([base('a', { kind: 'deletedEdited', options: KEEP }), base('b', { kind: 'deletedEdited', options: KEEP })],
+    ['a'], () => new ResolutionRefused('This list is read-only.'));
   await render(center);
-  await pick('conflict-option-a', 'keep');
+  await choose('a', 'keep');
   await press('conflict-done');
-  expect(texts()).toContain('Couldn’t apply this: This list is read-only.');
+  const row = nodeOf('conflict-section-a')!.queryAll((i: Node) => i.type === 'Text').map((t: Node) => t.props.children);
+  expect(row).toEqual(['Task a', 'Work · Deleted here, changed in the cloud', 'Couldn’t apply this: This list is read-only.']);
+  expect(nodeOf('conflict-section-b')!.queryAll((i: Node) => i.type === 'Text')).toHaveLength(2);
   await act(async () => view.unmount());
-  const other = fakeCenter([base('b', { kind: 'deletedEdited', options })], ['b'], () => new Error('internal detail'));
+  const other = fakeCenter([base('b', { kind: 'deletedEdited', options: KEEP })], ['b'], () => new Error('internal detail'));
   await render(other);
-  await pick('conflict-option-b', 'keep');
+  await choose('b', 'keep');
   await press('conflict-done');
   expect(texts()).toContain('Couldn’t apply this: Something went wrong.');
   expect(texts().some((t: unknown) => typeof t === 'string' && t.includes('internal detail'))).toBe(false);
 });
 
-test('Copy copies a text and never resolves anything', async () => {
-  const center = fakeCenter([base('g', {
-    owner: { kind: 'collections' }, kind: 'containerGone',
-    object: { type: 'list', key: 'memory://w/', title: 'Work', where: 'Lists' },
-    options: [{ id: 'recreate', label: 'Recreate List' }, { id: 'discard', label: 'Discard' }],
-    detail: { texts: ['First', 'Second'] },
-  })]);
-  await render(center);
-  expect(JSON.stringify(byId('conflict-copy-g-1').modifiers)).toContain('borderless');
-  await press('conflict-copy-g-1');
-  expect(copyText).toHaveBeenCalledWith('Second');
-  expect(center.resolve).not.toHaveBeenCalled();
-  await press('conflict-done'); // nothing chosen: Done does nothing either
-  expect(center.resolve).not.toHaveBeenCalled();
-  expect(byId('conflict-section-g')).toBeDefined();
-});
-
 test('Later closes without resolving', async () => {
-  const center = fakeCenter([base('a', { kind: 'orphan', options: [{ id: 'discard', label: 'Discard' }] })]);
+  const center = fakeCenter([base('a', { kind: 'containerGone', options: [{ id: 'discard', label: 'Discard' }] })]);
   const onClose = await render(center);
-  await pick('conflict-option-a', 'discard');
+  await choose('a', 'discard');
   await press('conflict-later');
   expect(onClose).toHaveBeenCalled();
   expect(center.resolve).not.toHaveBeenCalled();
 });
 
 // Home's former refused-lists banner and gone-list Discard live here now (and the refused board create).
-test.each<[string, Partial<Conflict>, string[], RegExp]>([
+// A list gone, refused or read-only offers Keep on This iPhone first (docs/conflicts.md #28, #30).
+test.each<[string, Partial<Conflict>, string[], RegExp, string]>([
   ['a list gone in the cloud (#28)', {
     owner: { kind: 'collections' }, kind: 'containerGone', object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' },
-    options: [{ id: 'recreate', label: 'Recreate List' }, { id: 'discard', label: 'Discard' }],
-  }, ['Recreate List', 'Discard'], /deleted in the cloud/],
+    options: [{ id: 'device', label: 'Keep on This iPhone' }, { id: 'recreate', label: 'Recreate List' }, { id: 'discard', label: 'Discard' }],
+  }, ['Keep on This iPhone', 'Recreate List', 'Discard'], /deleted in the cloud/, 'Deleted in the cloud'],
   ['a refused list create', {
     owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Trip', where: 'Lists' },
-    options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }], detail: { reason: 'createRefused' },
-  }, ['Try Again', 'Discard'], /didn’t create this list/],
+    options: [{ id: 'device', label: 'Keep on This iPhone' }, { id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }], detail: { reason: 'createRefused' },
+  }, ['Keep on This iPhone', 'Try Again', 'Discard'], /didn’t create this list/, 'Not created by the server'],
   ['a list that became read-only (#30)', {
     owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Shared', where: 'Lists' },
-    options: [{ id: 'discard', label: 'Discard' }], detail: { reason: 'becameReadOnly' },
-  }, ['Discard'], /became read-only/],
+    options: [{ id: 'device', label: 'Keep on This iPhone' }, { id: 'discard', label: 'Discard' }], detail: { reason: 'becameReadOnly' },
+  }, ['Keep on This iPhone', 'Discard'], /became read-only/, 'Became read-only'],
   ['a list whose writes the server refused', {
     owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' },
-    options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }], detail: { reason: 'refused' },
-  }, ['Try Again', 'Discard'], /didn’t accept some changes in this list/],
+    options: [{ id: 'device', label: 'Keep on This iPhone' }, { id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }], detail: { reason: 'refused' },
+  }, ['Keep on This iPhone', 'Try Again', 'Discard'], /didn’t accept some changes in this list/, 'Some changes not accepted'],
   ['a list whose saved changes can’t be read', {
     owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' },
     options: [{ id: 'discard', label: 'Discard' }], detail: { reason: 'unreadable' },
-  }, ['Discard'], /list’s saved changes can’t be read/],
+  }, ['Discard'], /list’s saved changes can’t be read/, 'Saved changes can’t be read'],
   ['a list deleted here and changed in the cloud (#29)', {
     owner: { kind: 'collections' }, kind: 'containerDeleteChanged', object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' },
     options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep List' }],
-  }, ['Delete Anyway', 'Keep List'], /You deleted this list here/],
+  }, ['Delete Anyway', 'Keep List'], /You deleted this list here/, 'Deleted here, changed in the cloud'],
   ['a refused board create', {
     owner: { kind: 'boards' }, kind: 'readOnly', object: { type: 'board', key: '-1', title: 'Plans', where: 'Boards' },
     options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }], detail: { reason: 'createRefused' },
-  }, ['Try Again', 'Discard'], /didn’t create this board/],
+  }, ['Try Again', 'Discard'], /didn’t create this board/, 'Not created by the server'],
   ['a board created here whose saved changes can’t be read', {
     owner: { kind: 'boards' }, kind: 'readOnly', object: { type: 'board', key: '-1', title: 'Plans', where: 'Boards' },
     options: [{ id: 'discard', label: 'Discard' }], detail: { reason: 'unreadable' },
-  }, ['Discard'], /board’s saved changes can’t be read/],
+  }, ['Discard'], /board’s saved changes can’t be read/, 'Saved changes can’t be read'],
   ['lost edit rights on a board (#48)', {
     owner: { kind: 'board', id: 7 }, kind: 'readOnly', object: { type: 'board', key: '7', title: 'Plans', where: 'Boards' },
     options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }],
-  }, ['Try Again', 'Discard'], /can no longer change this board/],
-])('%s: its named options, its copy, and resolving with each', async (_name, extra, labels, copy) => {
+  }, ['Try Again', 'Discard'], /can no longer change this board/, 'No longer editable'],
+  ['a move the server refused', {
+    owner: { kind: 'transfer', id: 't' }, kind: 'readOnly', object: { type: 'task', key: 'u', title: 'Report', where: 'Work' },
+    options: [{ id: 'retry', label: 'Try Again' }, { id: 'cancel', label: 'Cancel Move' }],
+  }, ['Try Again', 'Cancel Move'], /didn’t accept this move/, 'Move not accepted'],
+])('%s: its named options, its copy, and resolving with each', async (_name, extra, labels, copy, what) => {
   const conflict = base('x', extra);
   const center = fakeCenter([conflict]);
   await render(center);
-  expect(texts()).toEqual(expect.arrayContaining(labels));
-  expect(texts().some((t: unknown) => typeof t === 'string' && copy.test(t))).toBe(true);
+  expect(items('x').map(([, label]) => label)).toEqual(labels);
+  expect(menuHeader('x')).toMatch(copy);
+  expect(texts()).toContain(`${conflict.object.where} · ${what}`);
   const last = conflict.options!.at(-1)!.id;
-  await pick('conflict-option-x', last);
+  await choose('x', last);
   await press('conflict-done');
   expect(center.resolve).toHaveBeenCalledWith('x', { kind: 'option', option: last });
 });
 
-test('the Affected list shows the items a choice touches (e.g. new children, #18)', async () => {
-  const center = fakeCenter([base('d', {
-    kind: 'deletedEdited', options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep Cloud Version' }],
-    detail: { affected: ['Buy bread', ''], keys: ['b', 'c'] },
+test('a list conflict row offers Keep on This iPhone first, not red', async () => {
+  const center = fakeCenter([base('g', {
+    owner: { kind: 'collections' }, kind: 'containerGone', object: { type: 'list', key: 'l1', title: 'Work', where: 'Lists' },
+    options: [{ id: 'device', label: 'Keep on This iPhone' }, { id: 'recreate', label: 'Recreate List' }, { id: 'discard', label: 'Discard' }],
   })]);
   await render(center);
-  const t = texts();
-  expect(t.indexOf('Affected')).toBeGreaterThan(-1);
-  expect(t.slice(t.indexOf('Affected') + 1, t.indexOf('Affected') + 3)).toEqual(['Buy bread', 'Untitled']);
+  expect(items('g')[0]).toEqual(['conflict-option-g-device', 'Keep on This iPhone']);
+  expect(byId('conflict-option-g-device').role).toBeUndefined();
+  expect(byId('conflict-option-g-recreate').role).toBeUndefined();
+  expect(byId('conflict-option-g-discard').role).toBe('destructive');
+  await choose('g', 'device');
+  expect(menuLabel('g')).toContain('Keep on This iPhone');
+  await press('conflict-done');
+  expect(center.resolve).toHaveBeenCalledWith('g', { kind: 'option', option: 'device' });
 });
 
-test('the merged result keeps titles as typed and capitalises prose (notes, descriptions)', async () => {
-  const text = (unit: 'words' | 'lines', field: string) => ({
-    field, label: field, type: 'text' as const, unit, base: 'a', mine: 'b', cloud: 'c',
-    hunks: mergeText('a', 'b', 'c', unit).hunks,
-  });
-  await render(fakeCenter([base('t', { fields: [text('words', 'title'), text('lines', 'notes')] })]));
-  const caps = (id: string) => byId(id).modifiers.some((m: { name: string }) => m.name === 'textInputAutocapitalization');
-  expect(caps('conflict-text-t-title')).toBe(true);
-  expect(caps('conflict-text-t-notes')).toBe(false);
+test('a held text conflict stored before copies resolves with Mine', async () => {
+  // A title clash held by part 3: stored with the text merge's unit and hunks, read back after a restart.
+  const records = new MemorySyncStore();
+  const owner = { kind: 'list', id: 'w' } as const;
+  const id = conflictId(owner, 'm', 'fields');
+  await records.batch([{
+    key: `conflict/${id}`,
+    value: {
+      id, owner, kind: 'fields', detectedAt: AT,
+      object: { type: 'task', key: 'm', title: 'buy oat milk', where: 'Work' },
+      fields: [{
+        field: 'title', label: 'Title', type: 'text', unit: 'words', base: 'buy milk', mine: 'buy oat milk', cloud: 'buy soy milk',
+        hunks: [{ kind: 'ok', text: 'buy ' }, { kind: 'conflict', base: '', mine: 'oat ', cloud: 'soy ' }, { kind: 'ok', text: 'milk' }],
+      }],
+    },
+  }]);
+  const center = new ConflictCenter(records);
+  await center.hydrate();
+  const resolved: Resolution[] = [];
+  center.register('list:w', async (_conflict, resolution) => void resolved.push(resolution));
+  const onClose = await render(center);
+  expect(items(id)).toEqual([
+    [`conflict-option-${id}-mine`, 'Mine: buy oat milk'], [`conflict-option-${id}-cloud`, 'Cloud: buy soy milk'],
+    [`conflict-copy-${id}`, 'Copy All Text'],
+  ]);
+  await choose(id, 'mine');
+  await press('conflict-done');
+  expect(resolved).toEqual([{ kind: 'fields', choices: { title: 'mine' } }]);
+  expect(center.has(id)).toBe(false);
+  expect(onClose).toHaveBeenCalled();
+});
+
+test('kinds recorded until they merge by themselves (orphan, labelGone) are plain rows with their options', async () => {
+  const center = fakeCenter([
+    base('o', { kind: 'orphan', options: [{ id: 'restoreParent', label: 'Restore Parent' }, { id: 'topLevel', label: 'Make Top-Level' }, { id: 'discard', label: 'Discard' }] }),
+    base('l', { kind: 'labelGone', object: { type: 'card', key: '1', title: 'Card', where: 'Plans' },
+      options: [{ id: 'recreate', label: 'Recreate Tag' }, { id: 'drop', label: 'Drop It' }] }),
+  ]);
+  await render(center);
+  expect(nodeOf('conflict-option-o')?.type).toBe('Menu');
+  expect(items('o').map(([, label]) => label)).toEqual(['Restore Parent', 'Make Top-Level', 'Discard']);
+  expect(items('l').map(([, label]) => label)).toEqual(['Recreate Tag', 'Drop It']);
+  expect(menuHeader('o')).toMatch(/added here under a reminder that was deleted in the cloud/);
+  expect(menuHeader('l')).toMatch(/tag on this card was deleted in the cloud/);
+  expect(texts()).toEqual(expect.arrayContaining(['Work · Its parent was deleted in the cloud', 'Plans · A tag was deleted in the cloud']));
+  await choose('o', 'topLevel');
+  await press('conflict-done');
+  expect(center.resolve).toHaveBeenCalledWith('o', { kind: 'option', option: 'topLevel' });
 });

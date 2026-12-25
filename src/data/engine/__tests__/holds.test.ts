@@ -141,17 +141,17 @@ describe('merges and holds', () => {
     expect(dirty(h, id, 'm')).toBe(false);
     expect(writes((await passCalls(h)).calls)).toEqual([]);
 
-    // Another overlap, resolved with a text: written with the cloud's ETag.
+    // Another overlap, resolved with Mine: written with the cloud's ETag.
     retitle(h, 'm', 'buy rice milk');
     rename(h, id, 'm', 'buy oat milk');
     expect(writes((await passCalls(h)).calls)).toEqual([]);
     expect(h.center.has(cid)).toBe(true);
     const cloudEtag = object(h, 'm')!.etag;
     const put = jest.spyOn(h.todos, 'updateTodo');
-    await h.center.resolve(cid, { kind: 'fields', choices: { title: { text: 'buy rice and oat milk' } } });
+    await h.center.resolve(cid, { kind: 'fields', choices: { title: 'mine' } });
     expect(writes((await passCalls(h)).calls)).toEqual(['PUT m.ics']);
     expect(put.mock.calls[0][0]).toEqual({ url: url('m'), etag: cloudEtag });
-    expect(serverTask(h, 'm').title).toBe('buy rice and oat milk');
+    expect(serverTask(h, 'm').title).toBe('buy oat milk');
     expect(syncOf(h, id, 'm')?.held).toBeUndefined();
     expect(dirty(h, id, 'm')).toBe(false);
     expect(conflicts(h)).toEqual([]);

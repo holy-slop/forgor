@@ -156,15 +156,15 @@ describe('fields', () => {
     expect(listSync(h, id)?.held).toBeUndefined();
     expect((await passCalls(h)).calls).toEqual(['PROPFIND']);
 
-    // A text: it is sent.
+    // Mine: it is sent.
     h.edit((tx) => updateList(tx, id, { name: 'Office' }));
     await h.lists.updateList(WORK.url, { displayName: 'Job 2' });
     await h.pass();
-    await h.center.resolve(cid, { kind: 'fields', choices: { name: { text: 'Office and Job' } } });
+    await h.center.resolve(cid, { kind: 'fields', choices: { name: 'mine' } });
     expect((await passCalls(h)).calls).toEqual(['PROPFIND', 'PROPPATCH work displayName']);
-    expect((await h.lists.listTaskLists()).find((l) => l.url === WORK.url)?.displayName).toBe('Office and Job');
-    expect(row(h, id)?.data.name).toBe('Office and Job');
-    expect(listSync(h, id)?.base?.name).toBe('Office and Job');
+    expect((await h.lists.listTaskLists()).find((l) => l.url === WORK.url)?.displayName).toBe('Office');
+    expect(row(h, id)?.data.name).toBe('Office');
+    expect(listSync(h, id)?.base?.name).toBe('Office');
     expect(conflicts(h)).toEqual([]);
   });
 

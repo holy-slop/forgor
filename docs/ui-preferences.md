@@ -26,6 +26,10 @@ The owner tests every round on the phone. Keep these unless the owner changes th
 - **One ••• menu per screen**, no separate Edit or + buttons. Home's holds New List/Group/Board/Smart List, **Resolve Conflicts (N)** while any exist, and Edit (in demo mode also the **Demo** submenu); while editing, Done takes its place. A list's ••• holds List Settings (and the rest); a board's holds only **Board Settings** and **Refresh**.
 - **Settings sheets**, not editors scattered over menus: one per list, board or group (name, colour, icon), opened from the **gear** in Home's Edit mode. The gear is its own element beside the row, not inside the row's button. List Settings is also in the list's ••• and ends with Delete List. Board Settings holds rename and recolour, columns (rename, delete, reorder, add), tags, and Archive/Delete Board. Columns and tags apply at once; name and colour apply on Done.
 
+## Conflict editor
+
+- One sheet (Later · Conflicts · Done) of menu rows, no sub-pages; destructive options in red.
+
 ## Home and tags
 
 - Section headings "My Lists", "My Decks" and "My Tags" (title2 bold, primary colour); list icons 25 pt, rows grow with the icon.

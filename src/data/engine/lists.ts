@@ -699,8 +699,8 @@ export async function resolveList(ctx: EngineContext, conflict: Conflict, resolu
   }
 }
 
-/** Mine stays; cloud takes the base (the cloud as last listed); a text replaces the value. The hold ends. */
-function chooseFields(ctx: EngineContext, id: string, conflict: Conflict, choices: Record<string, 'mine' | 'cloud' | { text: string }>): void {
+/** Mine stays; cloud takes the base (the cloud as last listed). The hold ends. */
+function chooseFields(ctx: EngineContext, id: string, conflict: Conflict, choices: Record<string, 'mine' | 'cloud'>): void {
   ctx.write((tx) => {
     const row = tx.raw('lists', id);
     if (!row?.sync) return;
@@ -710,7 +710,6 @@ function chooseFields(ctx: EngineContext, id: string, conflict: Conflict, choice
       const field = f.field as Field;
       const choice = choices[f.field];
       if (choice === 'cloud') setField(data, field, sync.base ? sync.base[field] : f.cloud);
-      else if (typeof choice === 'object') setField(data, field, choice.text);
     }
     tx.putRow('lists', id, { data, sync: sync.held === conflict.id ? without(sync, 'held') : sync, origin: row.origin });
   });

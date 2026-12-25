@@ -143,35 +143,3 @@ export function mergeText(
     hunks,
   };
 }
-
-function both(mine: string, cloud: string, unit: TextUnit): string {
-  if (!mine) return cloud;
-  if (!cloud) return mine;
-  if (unit === 'words') {
-    return /\s$/.test(mine) || /^\s/.test(cloud) ? mine + cloud : `${mine} ${cloud}`;
-  }
-  if (/\n$/.test(mine)) return mine + cloud;
-  const eol = mine.includes('\r\n') || cloud.includes('\r\n') ? '\r\n' : '\n';
-  return mine + eol + cloud;
-}
-
-/** Joins hunks; `choices` is indexed by conflict hunk order. 'both' is mine, then cloud. */
-export function joinHunks(
-  hunks: TextHunk[],
-  choices: ('mine' | 'cloud' | 'both')[],
-  unit: TextUnit,
-): string {
-  let index = 0;
-  let out = '';
-  for (const hunk of hunks) {
-    if (hunk.kind === 'ok') {
-      out += hunk.text;
-      continue;
-    }
-    const choice = choices[index++] ?? 'mine';
-    if (choice === 'mine') out += hunk.mine;
-    else if (choice === 'cloud') out += hunk.cloud;
-    else out += both(hunk.mine, hunk.cloud, unit);
-  }
-  return out;
-}

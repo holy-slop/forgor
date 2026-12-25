@@ -175,12 +175,6 @@ at an edge, next to the other side's insertion there, would glue two tokens (`me
 `{ base, mine, cloud }`. A conflict where one side is empty (a deletion against an edit) is still
 a conflict. `merged` is the joined text, or `undefined` when any hunk conflicts.
 
-`joinHunks(hunks, choices, unit)` resolves conflicts in order with `'mine'`, `'cloud'` or `'both'`;
-the unit is required (hunks do not carry it; a `text` `FieldConflict` has it as `unit`). `'both'` is mine then cloud. Words: one space,
-none added when mine ends or cloud starts with whitespace. Lines: exactly one line ending
-between them (none added when mine already ends with one; CRLF if either side uses it). An empty
-side yields the other unchanged. A missing choice means `'mine'`.
-
 ## `merge.ts`
 
 Three-way merge of one task for offline sync: `mergeTask(base, mine, cloud)` → `{ value, conflicts }`.
@@ -193,7 +187,7 @@ cloud's value, and differing changes follow the field's rule (`scalar3(base, min
 
 | Field | Both changed differently |
 |---|---|
-| `title` | `mergeText` on words; an overlap is a `text` conflict "Title" with `hunks` |
+| `title` | `mergeText` on words; an overlap is a `text` conflict "Title" |
 | `notes` | `mergeText` on lines (missing ≡ `''`, an empty result is absent); overlap → `text` conflict "Notes" |
 | `due`, `start`, `recurrence` | One unit `{ due, start, recurrence }`, `scalar` conflict "Date and Repeat". Instants compare by epoch, all-day dates by string (never equal to an instant), structured rules by frequency, interval, end and weekday set (not `raw`), custom rules by `raw`. A recurring completion is a schedule change, so both advancing alike merges and advancing against a rule or date edit conflicts |
 | `completed`, `completedAt` | Cannot diverge: the side that flipped wins. Completed → the cloud's `completedAt` if the cloud is completed, else mine; open → no `completedAt`. When one side advanced an open recurring base to its next occurrence (`advance(base)`'s schedule) and the other only completed it (schedule unchanged), both completed the same occurrence: the advanced open version wins, without `completedAt` |
@@ -202,19 +196,19 @@ cloud's value, and differing changes follow the field's rule (`scalar3(base, min
 | `sortOrder` | Never conflicts: mine if it changed, else the cloud's |
 | `createdAt`, `modifiedAt` | Always the cloud's (unknown properties survive through the codec writing onto the cloud ICS) |
 
-`FieldConflict { field, label, type: 'scalar' | 'text', unit?, base, mine, cloud, hunks? }`; `field` is
-`'title' | 'notes' | 'schedule' | 'url' | 'parentUid'`, in that order. A `text` conflict carries the
-`unit` it was merged in (`'words'` for titles, `'lines'` for notes): re-plans and `joinHunks` use it.
-`applyTaskChoices(merged, conflicts, choices)` resolves by field: `'mine'` / `'cloud'` takes that
-side's value (`schedule` sets due, start and recurrence together; an absent value removes the
-field), `{ text }` sets a text field and is ignored for a `scalar` conflict. A missing choice keeps the merged value (mine).
+`FieldConflict { field, label, type: 'scalar' | 'text', base, mine, cloud }`; `field` is
+`'title' | 'notes' | 'schedule' | 'url' | 'parentUid'`, in that order. Conflicts stored by older
+versions may also carry `unit` and `hunks`; they are ignored.
+`applyTaskChoices(merged, conflicts, choices)` resolves by field: `'mine'` / `'cloud'` (`FieldChoice`)
+takes that side's value (`schedule` sets due, start and recurrence together; an absent value removes
+the field). A missing choice keeps the merged value (mine).
 
 The field rules are shared with Deck's card merge (`data/deck/merge.ts`): `mergeTextField(field,
 label, unit, base, mine, cloud, conflicts)` (a one-sided change wins, else `mergeText`, else a
 `text` conflict keeping mine), `mergeScalarField(field, label, base, mine, cloud, conflicts, equal?)`
 (`scalar3`, else a `scalar` conflict keeping mine) and `mergeSets(base, mine, cloud, key?)` (the set
 rule of `mergeTagSets`, by any key; identity by default, e.g. tag ids). `withMine(conflict, mine)`
-is the conflict with another "mine" (the item as it is now), a text conflict's hunks recomputed.
+is the conflict with another "mine" (the item as it is now).
 
 `sameFields(a, b)`: equal for every field the codec writes (`completedAt` at second precision);
 the list controller uses it to match server versions and uncertain candidates.

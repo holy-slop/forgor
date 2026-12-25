@@ -27,13 +27,13 @@ describe('mergeCard', () => {
   it('#32 a clashing title is a text conflict that keeps mine', () => {
     const r = mergeCard(base, { title: 'Buy oats' }, { ...base, title: 'Buy eggs' });
     expect(r.conflicts).toHaveLength(1);
-    expect(r.conflicts[0]).toMatchObject({ field: 'title', label: 'Title', type: 'text', unit: 'words', base: 'Buy milk', mine: 'Buy oats', cloud: 'Buy eggs' });
+    expect(r.conflicts[0]).toEqual({ field: 'title', label: 'Title', type: 'text', base: 'Buy milk', mine: 'Buy oats', cloud: 'Buy eggs' });
     expect(r.value.title).toBe('Buy oats');
   });
 
   it('#32 a clashing description is labelled Description', () => {
     const r = mergeCard(base, { description: 'x' }, { ...base, description: 'y' });
-    expect(r.conflicts.map((c) => [c.field, c.label, c.type, c.unit])).toEqual([['description', 'Description', 'text', 'lines']]);
+    expect(r.conflicts.map((c) => [c.field, c.label, c.type])).toEqual([['description', 'Description', 'text']]);
   });
 
   it('absent fields count as unchanged, so cloud changes survive', () => {
@@ -165,7 +165,7 @@ describe('mergeComment', () => {
   it('#49 a clashing edit is a text conflict labelled Comment', () => {
     const r = mergeComment('hello', 'hi', 'hey');
     expect(r.conflicts).toHaveLength(1);
-    expect(r.conflicts[0]).toMatchObject({ field: 'message', label: 'Comment', type: 'text', unit: 'words', base: 'hello', mine: 'hi', cloud: 'hey' });
+    expect(r.conflicts[0]).toEqual({ field: 'message', label: 'Comment', type: 'text', base: 'hello', mine: 'hi', cloud: 'hey' });
     expect(r.value).toBe('hi');
   });
 });
