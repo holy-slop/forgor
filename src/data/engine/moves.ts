@@ -2,12 +2,12 @@ import { descendantsOf, sameFields, type Task, type TaskRecord } from '../../mod
 import { outcomeOf } from '../backends/outcome';
 import type { ListsBackend, Outcome, RemoteTask, TaskAddress, TaskRef } from '../backends/types';
 import { errorCategory, errorText } from '../errorText';
-import type { Row, Tables, Tx } from '../store/types';
+import type { Row, StoreState, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type Resolution } from '../sync/conflicts';
 import { planMerge } from '../taskConflicts';
 import type { SyncedList, TaskRun } from './tasks';
 import {
-  depthOf, endsPass, listConfirmed, mine, passError, sameTask, StorageFailure, syncsAt, without,
+  depthOf, endsPass, listConfirmed, mine, passError, sameTask, StorageFailure, syncsAt, without, withParent,
   type ConflictRecord, type EngineContext, type ListSync, type TaskSync,
 } from './types';
 
@@ -377,7 +377,7 @@ function copied(ctx: EngineContext, id: string, sent: Task, value: RemoteTask): 
     const sync = row && syncOf(row);
     if (!row || !sync) return;
     leaveSource(ctx, tx, row);
-    const rest = without(sync, 'uncertain', 'attempts', 'refused', 'acceptedParent', 'seed');
+    const rest = without(sync, 'uncertain', 'attempts', 'refused', 'acceptedParent', 'seed', 'folded');
     const data = !sync.deleted && sameFields(row.data.task, sent) ? { ...row.data, task: value.task } : row.data;
     tx.putRow('tasks', id, { data, sync: { ...rest, remote: value.ref, base: value.task }, origin: value.origin });
   });
@@ -493,7 +493,11 @@ async function clash(ctx: EngineContext, run: TaskRun, target: SyncedList, id: s
   return 'next';
 }
 
-/** The row's server copy is the cloud's copy elsewhere now: its base, and merged into its fields. */
+/**
+ * The row's server copy is the cloud's copy elsewhere now: its base, and merged into its fields
+ * (the move is merged like a field, decision 9 withdrawn). Fields both sides changed keep mine and
+ * are kept in `folded`.
+ */
 function fold(tx: Tx, id: string, cloud: RemoteTask): void {
   const row = tx.raw('tasks', id)!;
   const sync = syncOf(row)!;
@@ -507,45 +511,119 @@ function fold(tx: Tx, id: string, cloud: RemoteTask): void {
     editDuringWrite: false,
   });
   const task = plan.local ?? row.data.task;
-  tx.putRow('tasks', id, { data: { ...row.data, task }, sync: { ...without(sync, 'uncertain'), remote: cloud.ref, base: cloud.task }, origin: cloud.origin });
+  // Fields changed on both sides show mine; they ask once the move is chosen (`resolveMoveClash`).
+  const folded = plan.next === 'hold' && plan.conflict?.kind === 'fields' ? plan.conflict.fields : undefined;
+  const rest = without(sync, 'uncertain', 'folded');
+  const next: TaskSync = folded?.length ? { ...rest, remote: cloud.ref, base: cloud.task, folded } : { ...rest, remote: cloud.ref, base: cloud.task };
+  tx.putRow('tasks', id, { data: { ...row.data, task }, sync: next, origin: cloud.origin });
 }
 
 // -- resolving -------------------------------------------------------------------------------------
 
+/** Where a `moveClash` choice puts the task and its subtasks (`home`: the list the cloud has it in). */
+interface ClashPlan {
+  id: string;
+  /** The list the task ends in. */
+  listId: string;
+  /** The task's uid there (a reminted uid goes back to its server copy's in the cloud's list). */
+  uid: string;
+  /** Subtasks going along to `home` (by row id). */
+  along: string[];
+  home?: string;
+}
+
+function planClash(ctx: EngineContext, tables: Tables, index: StoreState['index'], listId: string, uid: string, option: 'mine' | 'cloud'): ClashPlan | undefined {
+  const id = index.taskIdByUid.get(listId)?.get(uid);
+  const row = id ? tables.tasks.get(id) : undefined;
+  const sync = row && syncOf(row);
+  if (!id || !row || !sync) return undefined;
+  const home = option === 'cloud' ? listAt(ctx, tables, sync.remote?.list) : undefined;
+  const homeUid = sync.base?.uid ?? uid;
+  if (!home || home === listId || index.tasksByList.get(home)?.[homeUid]) return { id, listId, uid, along: [] };
+  const map = index.tasksByList.get(listId) ?? {};
+  const ids = index.taskIdByUid.get(listId);
+  const along: string[] = [];
+  for (const child of descendantsOf(map, uid)) {
+    const cid = ids?.get(child);
+    const childRow = cid ? tables.tasks.get(cid) : undefined;
+    if (cid && childRow && syncOf(childRow)?.remote?.list === sync.remote!.list) along.push(cid);
+  }
+  return { id, listId: home, uid: homeUid, along, home };
+}
+
 /**
- * A `moveClash` choice, applied in one transaction that ends the hold. `mine`: the task stays in
- * the target (the conflict's list), so the next pass moves it from where the cloud has it.
- * `cloud`: it goes to the list the cloud has it in, as the cloud has it, with the subtasks that
- * are there too.
+ * A `moveClash` choice, applied in one transaction that ends the hold. Only the location is
+ * chosen: the row keeps its merged fields (decision 9 withdrawn: the move merges like a field).
+ * `mine`: the task stays in the target (the conflict's list), so the next pass moves it from where
+ * the cloud has it. `cloud`: it goes to the list the cloud has it in, with the subtasks that are
+ * there too; its edits are sent there. Fields both sides changed (`folded`) then ask: their
+ * `fields` conflict is recorded first and the row held on it, so nothing of them is sent unasked.
  */
-export function resolveMoveClash(ctx: EngineContext, conflict: Conflict, resolution: Resolution): void {
+export async function resolveMoveClash(ctx: EngineContext, conflict: Conflict, resolution: Resolution): Promise<void> {
   const option = resolution.kind === 'option' ? resolution.option : undefined;
   if (conflict.owner.kind !== 'list' || (option !== 'mine' && option !== 'cloud')) {
     throw new Error(`Unsupported resolution for a ${conflict.kind} conflict.`);
   }
   const listId = conflict.owner.id;
   const uid = conflict.object.key;
+  const fieldsOf = (tables: Tables, plan: ClashPlan) => {
+    const out: { id: string; record: ConflictRecord }[] = [];
+    for (const rid of [plan.id, ...plan.along]) {
+      const row = tables.tasks.get(rid);
+      // The parent link is part of the location: the chosen side's (mine in the target, the cloud's there).
+      const folded = row && syncOf(row)?.folded?.filter((f) => f.field !== 'parentUid');
+      if (!row || !folded?.length) continue;
+      const key = rid === plan.id ? plan.uid : row.data.task.uid;
+      const owner = { kind: 'list', id: plan.listId } as const;
+      const title = row.data.task.title || (syncOf(row)?.base?.title ?? '');
+      const where = tables.lists.get(plan.listId)?.data.name ?? '';
+      out.push({ id: rid, record: { id: conflictId(owner, key, 'fields'), owner, object: { type: 'task', key, title, where }, kind: 'fields', fields: folded } });
+    }
+    return out;
+  };
+  const before = ctx.store.getState();
+  const planned = planClash(ctx, before.tables, before.index, listId, uid, option);
+  const wanted = planned ? fieldsOf(before.tables, planned) : [];
+  const recorded: string[] = [];
+  try {
+    for (const { record } of wanted) {
+      await ctx.record(record);
+      recorded.push(record.id);
+    }
+  } catch (error) {
+    for (const cid of recorded) await ctx.center.drop(cid).catch(() => undefined);
+    throw error;
+  }
+  const held = new Set<string>();
   ctx.write((tx) => {
     const { tables, index } = tx.state();
-    const id = index.taskIdByUid.get(listId)?.get(uid);
-    const row = id ? tables.tasks.get(id) : undefined;
-    const sync = row && syncOf(row);
-    if (!id || !row || !sync) return;
-    const released = sync.held === conflict.id ? without(sync, 'held') : sync;
-    const home = option === 'cloud' ? listAt(ctx, tables, sync.remote?.list) : undefined;
-    if (!home || home === listId || index.tasksByList.get(home)?.[uid]) {
-      tx.setSync('tasks', id, released);
+    const plan = planClash(ctx, tables, index, listId, uid, option);
+    if (!plan) return;
+    const holds = new Map(fieldsOf(tables, plan).filter(({ record }) => recorded.includes(record.id)).map(({ id, record }) => [id, record.id]));
+    const settle = (rid: string, sync: TaskSync) => {
+      const rest = without(sync.held === conflict.id ? without(sync, 'held') : sync, 'folded');
+      const hold = holds.get(rid);
+      if (hold) held.add(hold);
+      return hold ? { ...rest, held: hold } : rest;
+    };
+    const row = tables.tasks.get(plan.id)!;
+    const sync = syncOf(row)!;
+    if (!plan.home) {
+      tx.setSync('tasks', plan.id, settle(plan.id, sync));
       return;
     }
-    const map = index.tasksByList.get(listId) ?? {};
-    const ids = index.taskIdByUid.get(listId);
-    for (const child of descendantsOf(map, uid)) {
-      const cid = ids?.get(child);
-      const childRow = cid ? tables.tasks.get(cid) : undefined;
-      if (cid && childRow && syncOf(childRow)?.remote?.list === sync.remote!.list) tx.put('tasks', cid, { ...childRow.data, listId: home });
+    const oldUid = row.data.task.uid;
+    for (const cid of plan.along) {
+      const child = tables.tasks.get(cid)!;
+      const task = child.data.task.parentUid === oldUid ? { ...child.data.task, parentUid: plan.uid } : child.data.task;
+      tx.putRow('tasks', cid, { data: { ...child.data, listId: plan.home, task }, sync: settle(cid, syncOf(child)!), origin: child.origin });
     }
-    tx.putRow('tasks', id, { data: { ...row.data, listId: home, task: sync.base ?? row.data.task }, sync: released, origin: row.origin });
+    // The location is the cloud's: its parent link and place there; every other field stays merged.
+    const task = withParent({ ...row.data.task, uid: plan.uid, sortOrder: sync.base?.sortOrder ?? row.data.task.sortOrder }, sync.base?.parentUid);
+    tx.putRow('tasks', plan.id, { data: { ...row.data, listId: plan.home, task }, sync: settle(plan.id, sync), origin: row.origin });
   });
+  // A conflict whose row changed meanwhile, so it wasn't held on it, goes again.
+  for (const cid of recorded) if (!held.has(cid)) await ctx.center.drop(cid).catch(() => undefined);
 }
 
 /**

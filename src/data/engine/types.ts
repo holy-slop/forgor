@@ -1,4 +1,4 @@
-import { effectiveParent, sameFields, sameListFields, type ListFields, type Task, type TaskList, type TaskMap, type TaskRecord } from '../../model';
+import { effectiveParent, sameFields, sameListFields, type FieldConflict, type ListFields, type Task, type TaskList, type TaskMap, type TaskRecord } from '../../model';
 import type { RemoteList, TaskAddress } from '../backends/types';
 import { AuthError, OfflineError } from '../errors';
 import type { Conflict, ConflictCenter } from '../sync/conflicts';
@@ -21,12 +21,14 @@ export interface ListSync extends SyncMeta {
  * A task row's sync metadata. `remote` without an `etag` is the claimed address of a create not
  * confirmed yet; `moving` the address in another list of a MOVE that may have gone out (`copy`: a
  * create there from the row's text, whose source is deleted once it landed). `uncertain`: payloads
- * of writes whose answer was lost.
+ * of writes whose answer was lost. `folded`: fields the merge of a `moveClash` (#22) found changed
+ * on both sides, held on a `fields` conflict once the move is chosen (`moves.ts`).
  */
 export interface TaskSync extends SyncMeta {
   remote?: TaskAddress & { etag?: string; moving?: TaskAddress & { copy?: true } };
   base?: Task;
   uncertain?: Task[];
+  folded?: FieldConflict[];
 }
 
 /** The list exists on its backend: it was listed or its create was answered. */

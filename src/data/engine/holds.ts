@@ -286,7 +286,7 @@ export async function resolveTask(ctx: EngineContext, conflict: Conflict, resolu
     return; // gone: nothing left to decide
   }
   if (conflict.kind === 'moveClash') {
-    resolveMoveClash(ctx, conflict, resolution);
+    await resolveMoveClash(ctx, conflict, resolution);
     return;
   }
   const server = new Map<string, { task: Task }>();

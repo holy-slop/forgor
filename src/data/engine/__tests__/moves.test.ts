@@ -253,7 +253,7 @@ describe('moves', () => {
   });
 
   it.each(['mine', 'cloud'])(
-    '#22: moved here, moved elsewhere in the cloud: moveClash; mine moves it to my target; cloud keeps it there (%s)',
+    '#22: moved here, moved elsewhere in the cloud: moveClash; mine moves it to my target; cloud keeps it there with my edit (%s)',
     async (choice) => {
       const { h, work, personal, errands } = await setup(TRIP, [], []);
       move(h, work, 'milk', personal);
@@ -285,12 +285,59 @@ describe('moves', () => {
         expect(serverTask(h, PERSONAL.url, 'milk').title).toBe('Oat milk');
         expect(dirty(h, personal, 'milk')).toBe(false);
       } else {
-        expect(writes(calls)).toEqual([]);
+        // Only the location is the cloud's: the rename made here is kept and sent there.
+        expect(writes(calls)).toEqual(['PUT milk.ics']);
         expect(rowOf(h, personal, 'milk')).toBeUndefined();
         expect(rowOf(h, errands, 'milk')?.data.task).toEqual(serverTask(h, ERRANDS.url, 'milk'));
-        expect(serverTask(h, ERRANDS.url, 'milk').title).toBe('Milk');
+        expect(serverTask(h, ERRANDS.url, 'milk').title).toBe('Oat milk');
         expect(dirty(h, errands, 'milk')).toBe(false);
       }
+      expect(rowsWithUid(h, 'milk')).toHaveLength(1);
+      expect(conflicts(h)).toEqual([]);
+    },
+  );
+
+  it.each(['mine', 'cloud'] as const)(
+    '#22 with the same field changed on both sides: once the move is chosen (%s), the field asks before anything is sent',
+    async (choice) => {
+      const { h, work, personal, errands } = await setup(TRIP, [], []);
+      move(h, work, 'milk', personal);
+      rename(h, personal, 'milk', 'Oat milk');
+      cloudMove(h, WORK.url, 'milk', ERRANDS.url);
+      h.cloudEdit('Errands', 'Milk', (ics) => ics.replace('SUMMARY:Milk', 'SUMMARY:Soy milk'));
+
+      expect(await h.pass()).toEqual([]);
+      const clash = conflictId({ kind: 'list', id: personal }, 'milk', 'moveClash');
+      expect(conflicts(h).map((c) => c.id)).toEqual([clash]);
+      await h.center.resolve(clash, { kind: 'option', option: choice });
+
+      const where = choice === 'mine' ? personal : errands;
+      const fields = conflictId({ kind: 'list', id: where }, 'milk', 'fields');
+      expect(conflicts(h)).toEqual([
+        expect.objectContaining({
+          id: fields,
+          kind: 'fields',
+          fields: [expect.objectContaining({ field: 'title', base: 'Milk', mine: 'Oat milk', cloud: 'Soy milk' })],
+        }),
+      ]);
+      expect(syncOf(h, where, 'milk')?.held).toBe(fields);
+      expect(rowOf(h, where, 'milk')?.data.task.title).toBe('Oat milk');
+      expect(writes((await passCalls(h)).calls)).toEqual([]); // held: the field waits for its choice
+      expect(serverTask(h, ERRANDS.url, 'milk').title).toBe('Soy milk');
+
+      await h.center.resolve(fields, { kind: 'fields', choices: { title: choice } });
+      const { calls, failures } = await passCalls(h);
+      expect(failures).toEqual([]);
+      if (choice === 'mine') {
+        expect(writes(calls)).toEqual(['MOVE milk.ics', 'PUT milk.ics']);
+        expect(serverUids(h, ERRANDS.url)).toEqual([]);
+        expect(serverTask(h, PERSONAL.url, 'milk').title).toBe('Oat milk');
+      } else {
+        expect(writes(calls)).toEqual([]);
+        expect(serverTask(h, ERRANDS.url, 'milk').title).toBe('Soy milk');
+        expect(rowOf(h, errands, 'milk')?.data.task.title).toBe('Soy milk');
+      }
+      expect(dirty(h, where, 'milk')).toBe(false);
       expect(rowsWithUid(h, 'milk')).toHaveLength(1);
       expect(conflicts(h)).toEqual([]);
     },

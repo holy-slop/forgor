@@ -530,7 +530,7 @@ function written(ctx: EngineContext, id: string, sent: Task, value: RemoteTask):
     // Unlinked meanwhile (its list kept on this iPhone): the device copy stays as it is.
     if (!row?.sync || row.sync.backend !== ctx.backendId) return;
     // A parent kept despite a cycle (#20) and an orphan's parent text (#17) end once sent.
-    const rest = without(syncOf(row)!, 'uncertain', 'attempts', 'refused', 'acceptedParent', 'seed');
+    const rest = without(syncOf(row)!, 'uncertain', 'attempts', 'refused', 'acceptedParent', 'seed', 'folded');
     const sync: TaskSync = { ...rest, remote: value.ref, base: value.task };
     // Unchanged since it was sent: the server's stamps land locally. An edit made meanwhile stays dirty.
     const data = !sync.deleted && sameFields(row.data.task, sent) ? { ...row.data, task: value.task } : row.data;
