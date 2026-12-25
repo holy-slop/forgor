@@ -126,6 +126,22 @@ test('a board opens a card in one details sheet; closing it sends the writes, th
   expect(flush.mock.invocationCallOrder[0]).toBeLessThan(refresh.mock.invocationCallOrder[0]);
 });
 
+test.each([
+  [new TypeError('Network request failed'), undefined],
+  [new Error('disk'), 'Could not refresh due cards. Refresh the list to try again.'],
+])('closing the card sheet says nothing for an offline failure (%s)', async (failure, message) => {
+  const home = await demo();
+  const { deck } = home.services;
+  const [first] = await deck.listBoards();
+  await act(async () => { await home.services.boards.refresh(); });
+  await act(async () => home.navigate('deck:' + first.id));
+  const board = one('Board').props;
+  await act(async () => board.onOpen(first.id, 101));
+  jest.spyOn(board.controller, 'flush').mockRejectedValueOnce(failure);
+  await act(async () => one('CardSheet').props.onClose());
+  expect(one('Notice').props.message).toBe(message);
+});
+
 test('the card sheet closes when its board goes away', async () => {
   const home = await demo();
   const { deck } = home.services;

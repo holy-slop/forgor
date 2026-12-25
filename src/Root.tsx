@@ -10,6 +10,7 @@ import { authHeader, type NextcloudAccount } from './data/account';
 import { AccountRuntime } from './data/accountRuntime';
 import { DeckBoardController, type BoardControllerFor, type DeckBoard } from './data/deck';
 import { createDemo, type DemoFaults } from './data/demo';
+import { errorCategory } from './data/errorText';
 import { revokeAppPassword } from './data/loginFlow';
 import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
 import { onForeground } from './platform/appState';
@@ -250,7 +251,10 @@ function SignedIn({ services, demo, signOutLabel, onSignOut }: {
     if (!controller) return;
     void controller.flush()
       .then(() => store.refreshDueItems())
-      .catch(() => reportFailure('Could not refresh due cards. Refresh the list to try again.'));
+      .catch((err) => {
+        // Offline is silent: the writes wait and sync once back online.
+        if (errorCategory(err) !== 'offline') reportFailure('Could not refresh due cards. Refresh the list to try again.');
+      });
   }, [openCard, controllers, store, reportFailure, boardList]);
   // A smart route opens a card only while it is still the top screen.
   const top = useRef<string | undefined>(undefined);

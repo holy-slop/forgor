@@ -7,7 +7,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { errorText } from '../../data/errorText';
+import { errorCategory, errorText } from '../../data/errorText';
 import type { CommentChange, CommentRow, DeckBoardController, DeckComment, QueuedComment } from '../../data/deck';
 import { fieldFill, rowChrome, secondaryText } from '../../ui/theme';
 import { commentAge } from './details';
@@ -34,8 +34,9 @@ export function useDiscussion(controller: DeckBoardController, id: number, notif
     try {
       await controller.listComments(id);
       if (current === request.current) setFailed(false);
-    } catch {
-      if (current === request.current) setFailed(true);
+    } catch (err) {
+      // Offline is silent: the cached comments (or "Loading…") stay until a later read works.
+      if (current === request.current) setFailed(errorCategory(err) !== 'offline');
     }
   }, [controller, id]);
 
@@ -50,8 +51,8 @@ export function useDiscussion(controller: DeckBoardController, id: number, notif
       await reload();
       return saved;
     } catch (error) {
-      // Nothing was queued (a send's own failures show on its row).
-      notify(`Couldn’t save the comment. ${errorText(error)}`);
+      // Nothing was queued (a send's own failures show on its row). Offline is silent.
+      if (errorCategory(error) !== 'offline') notify(`Couldn’t save the comment. ${errorText(error)}`);
       return false;
     } finally {
       writing.current = false;

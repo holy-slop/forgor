@@ -124,7 +124,8 @@ export function useHome(services: HomeServices, active: boolean, boardController
       success = true;
     } catch (e) {
       onFailure?.(e);
-      setError(failureText(e));
+      // Offline is silent: the change waits and syncs once back online.
+      if (errorCategory(e) !== 'offline') setError(failureText(e));
     } finally {
       // A server write may have succeeded even if its readback failed.
       await reload(full, !write && !full);
@@ -253,7 +254,7 @@ export function useHome(services: HomeServices, active: boolean, boardController
     }, false, e => {
       // Only a final failure gets here: homeWrite has already retried the closure after renewal.
       epoch.current++;
-      moveFailure.current = errorText(e);
+      moveFailure.current = errorCategory(e) === 'offline' ? '' : errorText(e);
       setOptimistic(undefined);
     }).finally(() => {
       // run() reloads before it settles, so the server order is current here.
@@ -285,7 +286,7 @@ export function useHome(services: HomeServices, active: boolean, boardController
         const failed = await editTagEverywhere({ store, deck, meta, boardController }, boards, from, to);
         failure = failed ? tagFailureText(failed) : '';
       } catch (e) {
-        failure = errorText(e);
+        failure = errorCategory(e) === 'offline' ? '' : errorText(e);
       }
     }, true).then(() => failure, () => failure).finally(() => setTagEdits(n => n - 1));
   }

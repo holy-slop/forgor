@@ -51,7 +51,7 @@ jest.mock('../../../ui/components/ListHeading', () => ({
   useTitleInBar: () => ({}),
 }));
 jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
-jest.mock('../../../ui/components/States', () => ({ EmptyState: 'Empty', LoadingState: 'Loading', StatusLine: 'Status' }));
+jest.mock('../../../ui/components/States', () => ({ EmptyState: 'Empty', LoadingState: 'Loading' }));
 jest.mock('../../tasks/EditableTitle', () => ({ EditableTitle: 'Field' }));
 jest.mock('../../tasks/TaskRowDetails', () => ({ TaskRowDetails: 'Details' }));
 jest.mock('../../../ui/dateFormat', () => ({ ...jest.requireActual('../../../ui/dateFormat'), formatDue: String }));
@@ -424,6 +424,17 @@ test('Completed Clear keeps the parent when its surviving child PUT meets a 412'
   expect(parseTodo(todos.icsOf('child', a)!)!.task).toMatchObject({ parentUid: 'root', title: 'remote' });
   expect(todos.icsOf('parent', a)).toBeDefined();
   expect(view.container.queryAll(i => i.type === 'Notice')[0].props.message).toContain('Clear stopped');
+});
+
+test.each([
+  [new TypeError('Network request failed'), undefined],
+  [new Error('disk'), 'Could not refresh this list. Try again.'],
+])('Refresh says nothing for an offline failure (%s)', async (failure, message) => {
+  const { screen } = await setup();
+  await screen('Today');
+  jest.spyOn(store, 'flush').mockRejectedValue(failure);
+  await press('smart-refresh');
+  expect(view.container.queryAll((i) => i.type === ('Notice' as never))[0].props.message).toBe(message);
 });
 
 test.each([

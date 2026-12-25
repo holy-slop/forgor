@@ -1,5 +1,6 @@
 import type { DeckApi, DeckBoard, DeckBoardController } from '../../data/deck';
 import type { DueItem } from '../../data/dueItems';
+import { errorCategory } from '../../data/errorText';
 
 export class DueCardUnavailable extends Error {}
 
@@ -26,20 +27,24 @@ export async function actOnCard(
   const unsubscribe = controller.subscribe(() => {
     if (++publications === 1) started = controller.getSnapshot().loading;
   });
+  // Offline, a board the device has (read or cached) is acted on as it is: the write waits.
+  let offline = false;
   try {
     // Removed controllers skip refresh entirely. Check the catalog in that case too.
     if (controller.getSnapshot().removed) throw new Error('Board refresh unavailable');
     await controller.refresh();
   } catch (error) {
+    const known = controller.getSnapshot().loadedOnce && !!controller.card(item.cardId);
+    if (errorCategory(error) === 'offline' && known) offline = true;
     // A deleted board can reject the stacks request. Only a fresh catalog confirms removal.
-    if (!(await deck.listBoards()).some(matches)) throw new DueCardUnavailable();
-    throw error;
+    else if (!(await deck.listBoards()).some(matches)) throw new DueCardUnavailable();
+    else throw error;
   } finally {
     unsubscribe();
   }
   const snapshot = controller.getSnapshot();
-  if (!started || publications !== 2 || snapshot.loading || !snapshot.loadedOnce ||
-      snapshot.pending || snapshot.removed) {
+  if (!offline && (!started || publications !== 2 || snapshot.loading || !snapshot.loadedOnce ||
+      snapshot.pending || snapshot.removed)) {
     throw new Error('Board refresh incomplete');
   }
   // A completed refresh sets an error when the active catalog omits this board.

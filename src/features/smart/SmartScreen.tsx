@@ -15,6 +15,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { localDayOf, tagIndex } from '../../model';
+import { errorCategory } from '../../data/errorText';
 import type { DueItem } from '../../data/dueItems';
 import type { SmartListDefinition } from '../../data/local';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
@@ -146,8 +147,9 @@ export function SmartScreen({
       setDismissed(undefined);
       await Promise.all([sync.run({ full: true }).then(() => store.flush({ retry: true })), tagged.reload()]);
       setNow(new Date());
-    } catch {
-      setError('Could not refresh this list. Try again.');
+    } catch (err) {
+      // Offline is silent: the results show what the device has.
+      if (errorCategory(err) !== 'offline') setError('Could not refresh this list. Try again.');
     }
   }
   async function run(action: () => Promise<void>) {
@@ -157,6 +159,8 @@ export function SmartScreen({
       setBusy(true);
       await action();
     } catch (error) {
+      // Offline is silent: what could be done was done or queued.
+      if (errorCategory(error) === 'offline') return;
       if (error instanceof DueCardUnavailable) {
         await store.refreshDueItems();
         setError('This card was deleted or moved to another board.');

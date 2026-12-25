@@ -10,6 +10,7 @@ import {
   tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { useRef, useState, useSyncExternalStore } from 'react';
+import { errorCategory } from '../../data/errorText';
 import { STILL_MOVING, withoutMoving } from '../../data/movingLocks';
 import type { TaskListController } from '../../data/taskListController';
 import { isAllDay, tagIndex, type TaskMap } from '../../model';
@@ -130,7 +131,8 @@ export function ListPanel({
       success.current = true;
       setPresented(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not save. Try again.');
+      // Offline is silent: the change waits and syncs once back online.
+      if (errorCategory(e) !== 'offline') setError(e instanceof Error ? e.message : 'Could not save. Try again.');
     } finally {
       working.current = false;
       setBusy(false);

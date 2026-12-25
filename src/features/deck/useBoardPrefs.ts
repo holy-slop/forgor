@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import type { DeckBoardController, DeckStack } from '../../data/deck';
+import { errorCategory } from '../../data/errorText';
 import type { BoardPrefs, LocalMeta } from '../../data/local';
 import { boardSelection, loadSelection, rememberSelection } from './board';
 
@@ -30,7 +31,10 @@ export function useBoardPrefs(controller: DeckBoardController, meta: LocalMeta, 
 
   useEffect(() => {
     if (!prefs || !loadedOnce) return;
-    rememberSelection(meta, controller, view, selected).catch(() => notify('Could not remember the board view.'));
+    rememberSelection(meta, controller, view, selected).catch((err: unknown) => {
+      // A new column's id waits for the network: offline is silent.
+      if (errorCategory(err) !== 'offline') notify('Could not remember the board view.');
+    });
   }, [controller, loadedOnce, meta, prefs, selected, view, notify]);
 
   return { prefs, setPrefs, view, selected };
