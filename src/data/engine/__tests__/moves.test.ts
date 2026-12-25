@@ -252,6 +252,43 @@ describe('moves', () => {
     expect(rowOf(h, work, 'milk')).toBeUndefined();
   });
 
+  it.each(['mine', 'cloud'] as const)(
+    '#22 for a reminted task: the cloud moved its source to a third list, so no copy goes out before the choice (%s)',
+    async (choice) => {
+      const { h, work, personal, errands } = await setup([t('milk', 'Milk')], [t('milk', 'Other milk')], []);
+      const uid = move(h, work, 'milk', personal);
+      expect(uid).not.toBe('milk');
+      cloudMove(h, WORK.url, 'milk', ERRANDS.url);
+
+      const first = await passCalls(h);
+      expect(first.failures).toEqual([]);
+      expect(writes(first.calls)).toEqual([]);
+      const id = conflictId({ kind: 'list', id: personal }, uid, 'moveClash');
+      expect(conflicts(h).map((c) => c.id)).toEqual([id]);
+      expect(syncOf(h, personal, uid)?.held).toBe(id);
+      expect(serverUids(h, PERSONAL.url)).toEqual(['milk']);
+      expect(serverUids(h, ERRANDS.url)).toEqual(['milk']);
+      expect(rowOf(h, errands, 'milk')).toBeUndefined();
+
+      await h.center.resolve(id, { kind: 'option', option: choice });
+      const { calls, failures } = await passCalls(h);
+      expect(failures).toEqual([]);
+      if (choice === 'mine') {
+        expect(writes(calls)).toEqual([`PUT-new ${uid}`, 'DELETE milk.ics']);
+        expect(serverUids(h, ERRANDS.url)).toEqual([]);
+        expect(serverUids(h, PERSONAL.url)).toEqual([uid, 'milk'].sort());
+        expect(rowsWithUid(h, uid)).toHaveLength(1);
+      } else {
+        expect(writes(calls)).toEqual([]);
+        expect(serverUids(h, ERRANDS.url)).toEqual(['milk']);
+        expect(rowsWithUid(h, uid)).toHaveLength(0);
+        expect(rowOf(h, errands, 'milk')?.data.task).toEqual(serverTask(h, ERRANDS.url, 'milk'));
+        expect(dirty(h, errands, 'milk')).toBe(false);
+      }
+      expect(conflicts(h)).toEqual([]);
+    },
+  );
+
   it.each(['mine', 'cloud'])(
     '#22: moved here, moved elsewhere in the cloud: moveClash; mine moves it to my target; cloud keeps it there with my edit (%s)',
     async (choice) => {

@@ -31,6 +31,8 @@ export interface TaskRun {
    * move whose source lacks the task looks here for where the cloud put it (#22).
    */
   readonly elsewhere: Map<string, { listId: string; cloud: RemoteTask }>;
+  /** Rows moving out of a list whose read this pass still had their server copy (by row id). */
+  readonly atSource: Set<string>;
 }
 
 /** A synced list the step works on. */
@@ -218,7 +220,7 @@ function applyPlan(
  */
 export async function syncTasks(ctx: EngineContext, backend: ListsBackend, pass: Pass): Promise<void> {
   if (!pass.listed) return; // no listing this pass: nothing is known about the lists
-  const run: TaskRun = { read: new Map(), unread: new Set(), waiting: new Set(), elsewhere: new Map() };
+  const run: TaskRun = { read: new Map(), unread: new Set(), waiting: new Set(), elsewhere: new Map(), atSource: new Set() };
   const lists = syncedLists(ctx, pass);
   try {
     for (const list of lists) {
@@ -303,7 +305,8 @@ async function pullList(ctx: EngineContext, backend: ListsBackend, run: TaskRun,
         // Moved here (the cloud moved it here too), or a MOVE to here may have landed (`moving`,
         // whatever list the row is in now): matched by uid, adopted where it is.
         else if (here || remote.moving?.list === list.href) movedHere.set(row.data.task.uid, id);
-        else if (!row.sync?.deleted && remote.list !== hrefOf(tables, row.data.listId)) away.add(row.data.task.uid);
+        // (By its server copy's uid: a reminted row's differs from the row's.)
+        else if (!row.sync?.deleted && remote.list !== hrefOf(tables, row.data.listId)) away.add(syncOf(row)?.base?.uid ?? row.data.task.uid);
       } else if (here || remote?.list === list.href) {
         byUid.set(row.data.task.uid, id); // a create not confirmed yet (claimed here, or here now)
       }
@@ -318,6 +321,7 @@ async function pullList(ctx: EngineContext, backend: ListsBackend, run: TaskRun,
         continue;
       }
       if (id) seen.add(id);
+      if (matched && byHref.get(cloud.ref.href) === matched && tables.tasks.get(matched)?.data.listId !== list.id) run.atSource.add(matched);
       const before = moved ? tx.raw('tasks', moved) : undefined;
       note(id, cloud, reconcileTask(tx, id ? tx.raw('tasks', id) : undefined, cloud, context));
       if (before) landed(ctx, tx, before);

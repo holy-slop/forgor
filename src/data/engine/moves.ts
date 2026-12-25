@@ -284,7 +284,11 @@ async function moveOne(
   const remote = syncOf(row)!.remote!;
   const base = syncOf(row)!.base;
   if (base && base.uid !== row.data.task.uid) {
-    // Reminted (the target has the uid): the object can't keep its UID there.
+    // Reminted (the target has the uid): the object can't keep its UID there. The copy goes only
+    // while the source still has the object; one its read lacked (moved or deleted in the cloud)
+    // is looked for first, as a MOVE answered "gone" is (#22).
+    const source = lists.find((list) => list.href === remote.list);
+    if (source && run.read.has(source.id) && !run.atSource.has(id)) return gone(ctx, run, lists, ops, target, id);
     return copy(ctx, backend, ops, target, id, backend.claimTask({ href: target.href }, row.data.task.uid));
   }
   const moving = { list: target.href, href: `${withSlash(target.href)}${remote.href.slice(remote.href.lastIndexOf('/') + 1)}` };
@@ -406,7 +410,7 @@ function dropCopy(ctx: EngineContext, id: string, sent: Task): void {
 async function gone(ctx: EngineContext, run: TaskRun, lists: readonly SyncedList[], ops: MoveOps, target: SyncedList, id: string): Promise<Next> {
   const row = ctx.store.getState().tables.tasks.get(id);
   if (!row) return 'next';
-  const found = await locate(run, lists, ops, row.data.task.uid);
+  const found = await locate(run, lists, ops, syncOf(row)?.base?.uid ?? row.data.task.uid);
   if (found === undefined) {
     run.waiting.add(id);
     return 'next';
