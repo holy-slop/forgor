@@ -417,6 +417,34 @@ describe('moves: edge cases', () => {
     expect(serverUids(h, WORK.url)).toEqual(['bags', 'hotel', 'milk', 'prices', 'trip']);
   });
 
+  it('Try Again moves a refused root with a root reparented under it meanwhile (old "retry moves a waiting root")', async () => {
+    const { h, work, personal } = await setup([t('a', 'A'), t('b', 'B'), t('c', 'C')]);
+    for (const uid of ['a', 'b', 'c']) move(h, work, uid, personal);
+    // While the moves wait, c (moved as a root of its own) becomes b's subtask.
+    h.edit((tx) => {
+      const rid = tx.state().index.taskIdByUid.get(personal)!.get('c')!;
+      const row = tx.get('tasks', rid)!;
+      tx.put('tasks', rid, { ...row.data, task: { ...row.data.task, parentUid: 'b' } });
+    });
+    h.todos.failNext = (call) => (call === 'MOVE b.ics' ? new HttpError('Moving the task failed (HTTP 409)', 409) : false);
+    // a's PUT is its new place last in Personal; nothing of c goes out while its parent's move is refused.
+    expect(writes((await passCalls(h)).calls)).toEqual(['MOVE a.ics', 'MOVE b.ics', 'PUT a.ics']);
+    expect(syncOf(h, personal, 'b')?.refused).toBeDefined();
+    expect(serverUids(h, WORK.url)).toEqual(['b', 'c']);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['a']);
+
+    await h.center.resolve(conflictId({ kind: 'collections' }, personal, 'readOnly'), { kind: 'option', option: 'retry' });
+    const sent = writes((await passCalls(h)).calls);
+    // Parent first, then its subtask; then each one's place (and c's new parent) as a field update.
+    expect(sent).toEqual(['MOVE b.ics', 'MOVE c.ics', 'PUT b.ics', 'PUT c.ics']);
+    expect(serverUids(h, WORK.url)).toEqual([]);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['a', 'b', 'c']);
+    expect(serverTask(h, PERSONAL.url, 'c').parentUid).toBe('b');
+    expect(serverTask(h, PERSONAL.url, 'b').parentUid).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
+    expect(dirty(h, personal, 'b') || dirty(h, personal, 'c')).toBe(false);
+  });
+
   it('a task moved and then deleted here is deleted where the server has it', async () => {
     const { h, work, personal } = await setup(TRIP);
     move(h, work, 'milk', personal);
