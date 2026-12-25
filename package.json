@@ -58,7 +58,8 @@
     "nc:login": "tsx scripts/nc-login.ts",
     "nc:setup": "tsx scripts/nc-setup.ts",
     "nc:fixtures": "tsx scripts/nc-fixtures.ts",
-    "nc:deck-integration": "tsx scripts/deck-integration.ts"
+    "nc:deck-integration": "tsx scripts/deck-integration.ts",
+    "nc:lists": "tsx scripts/lists-integration.ts"
   },
   "private": true,
   "jest": {

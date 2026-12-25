@@ -43,15 +43,17 @@ The data is edited mostly by one person, so auto-merge leans aggressive: orderin
 | 24 | Clear Completed or smart-result delete here, cloud reopened the task or added an open child | Auto skip, with a notice |
 | 25 | Tag renamed or deleted everywhere | Auto, applied to the items it covered when confirmed, as set merges |
 
+#21–#23 and #37: a move is a field of the row's state (a reminder's list, a card's column), merged like the other fields and sent by the next pass; nothing is locked while it waits (decision 9 is withdrawn). #22 and #37 remain `moveClash`.
+
 ### Lists
 
 | # | Case | Result |
 | --- | --- | --- |
 | 26 | Name, colour or icon changed on both sides | Editor `fields` (scalar) |
 | 27 | List order | Auto, local wins if changed |
-| 28 | Deleted in the cloud with pending local work | Editor `containerGone`: Recreate List / Discard (Copy) |
+| 28 | Deleted in the cloud with pending local work | Editor `containerGone`: Keep on This iPhone / Recreate List / Discard (Copy). Keep on This iPhone makes it a device list with every local change |
 | 29 | Deleted here, cloud added or changed tasks | Editor `containerDeleteChanged`: Delete Anyway / Keep List |
-| 30 | List became read-only (or the server refused its writes or its create) | Editor `readOnly`: Discard (Copy); a refused create also Try Again |
+| 30 | List became read-only (or the server refused its writes or its create) | Editor `readOnly`: Keep on This iPhone / Discard (Copy); refused writes and a refused create also Try Again. Keep on This iPhone for a list the server still has intentionally leaves two lists: the device copy holding my changes, and the server's shared list |
 | 31 | Created here with the same name as a list created in the cloud | Auto, both kept |
 
 ### Deck cards
@@ -63,7 +65,7 @@ The data is edited mostly by one person, so auto-merge leans aggressive: orderin
 | 34 | Done on one side, undone on the other | Auto (as #6) |
 | 35 | Tags (labels) | Auto, set merge by id |
 | 36 | Tag assigned here, tag deleted in the cloud | Editor `labelGone`: Recreate Tag / Drop It |
-| 37 | Moved to different columns on each side | Editor `moveClash`: Move to (mine) / Keep in (the cloud's) |
+| 37 | Moved to different columns on each side | Editor `moveClash`: Move to (mine) / Keep in (the cloud's). The column is a field of the card's state (see #21–#23) |
 | 38 | Order within a column | Auto, local order |
 | 39 | Edited here, archived in the cloud | Editor `editedDeleted`: Unarchive and Apply / Keep Archived |
 | 40 | Edited here, deleted in the cloud; or deleted here, edited in the cloud | Editor `editedDeleted`: Restore with My Edits (a new card, call 3) / Accept Deletion; or `deletedEdited`: Delete Anyway / Keep Cloud Version |
@@ -90,8 +92,8 @@ Local-only data (groups, smart lists, view preferences) never conflicts.
 Numbered 8 to 12 as the code cites them.
 
 8. **Uncertain Deck creates (card, column, tag, board).** A create is stamped (`sent`: when, and the ids its container had) and stored before its POST. After a transport failure, or a restart while it was out, it re-lists the container (the stack for a card, the board for a column or tag, the board list for a board). An item not known before, not taken by another create, with the same title (and the same colour for tags and boards) and made no earlier than the stamp less 15 minutes (the stamp is device time, `lastModified` server time) is **adopted**: the temporary id maps to it. Without a match the POST did not commit and is sent again. HTTP refusals follow decision 10. Comments keep their own rule: one that may have been posted is refused ("may already be posted"), never resent on its own.
-9. **Queued moves between lists.** An offline move shows the subtree at the end of the target, dimmed and marked "Moving". The moved subtree is **locked**: edits, deletes and completion on it are refused with "This reminder is still moving. You can edit it once it has synced." Both lists otherwise stay editable. Moving a queued subtree again updates the queued record's target; moving it back to its source cancels the record. `moveTask` resolves at once with `placement: 'queued'`, and Move Results shows a queued move as pending, not as failed.
-10. **Non-offline Deck failures** follow the task rules. Transient failures (5xx other than Deck's readable refusals, 429, timeouts) keep the op and retry with the scheduler's backoff. Permanent refusals (400, 403 for a present item, Deck's readable 500s such as "This board is archived.", and transient failures after 5 attempts) **refuse** the op: the board snapshot lists it in `refused`, and the board screen offers Retry and Discard as task lists do. Discard rolls back the optimistic change. A 403 or 404 for a missing item goes through the existence cases.
+9. **Queued moves between lists.** *Withdrawn:* rows are never locked. A move is a field of the row's state (#21–#23): the subtree shows in the target at once and stays editable, and its later edits go out after the MOVE.
+10. **Non-offline failures** are handled alike for every backend, as the sync engine's outcomes (`backends/outcome.ts`). Transient failures (5xx other than Deck's readable refusals, 429, timeouts) keep the change, count an attempt and retry with the scheduler's backoff. Permanent refusals (400, 403 for a present item, Deck's readable 500s such as "This board is archived.", and a transient failure on the fifth attempt) **refuse** the change: it waits for the user in a `readOnly` conflict (#30, #48) with Try Again and Discard. Discard rolls back the change. A 403 or 404 for a missing item goes through the existence cases. Offline and sign-in failures never count an attempt.
 11. **Board caching.** A full sync (launch, foreground after at least 5 minutes, Home's pull-to-refresh) reads the board list and fetches the stacks of every board whose `lastModified` differs from its cache, so every non-archived board works offline, in tag views and tag edits too. The cost stays one stack request per changed board. The caches of boards no longer listed go, unless queued work still needs them; unsent comment drafts stay.
 12. **Editing held items.** Items held on a conflict stay editable. A conflict stores `base` and `cloud`; its "mine" side is always read from the current local state, so later edits show up in the editor and are what Keep Mine applies. A new edit never resolves a conflict by itself. In a board queue a held op holds later ops on the same card, ops that delete or archive that card's column, the deletion of a tag the card carries, and board archive or delete. Ops on other cards keep running.
 
