@@ -10,13 +10,20 @@ import {
   type Resolution,
 } from './sync/conflicts';
 import { structuralConflicts } from './structure';
-import type { ServerEntry } from './taskListTypes';
+
+/** A task as the server last sent it: its object URL, ETag and ICS. */
+export interface ServerEntry {
+  url: string;
+  etag: string;
+  ics: string;
+  task: Task;
+}
 
 /**
  * Merging a task list's writes with the server's changes (docs/behaviour-rules.md, "Sync and
  * conflicts"): the pure decisions (`planMerge`, the structural drafts, `planResolution`) and the
- * held tasks with their conflict records (`TaskHolds`). `TaskListConflicts` (taskListConflicts.ts)
- * applies the decisions to the list's state.
+ * held tasks with their conflict records (`TaskHolds`). Kept for the sync engine: the controller
+ * that applied them to a list's state went with the account layer (commit 51e68d8 has it).
  */
 
 /** At most this many merges per write (the server keeps changing the task): then the write fails. */

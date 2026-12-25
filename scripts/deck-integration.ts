@@ -2,8 +2,8 @@
  * Manual integration run of the Deck data layer against the real Deck board titled exactly
  * "Spike Test" (never any other board; this script never creates, renames or deletes boards):
  * columns, cards, every editable field (checking that description, due, start and done survive
- * edits of other fields), labels, moves and reorders, the board controller, comments, the
- * upcoming-cards overview (and its fallback), archive and delete. Everything it creates is named
+ * edits of other fields), labels, moves and reorders, comments, the upcoming-cards overview (and
+ * its fallback), archive and delete. Everything it creates is named
  * "Spike Test <run id> ..." and is deleted again at the end, also on failure (Deck keeps deleted
  * columns and cards as soft-deleted rows until its cron job purges them).
  * All writes go through scripts/lib/deckScope.ts, which refuses anything outside that board.
@@ -13,8 +13,6 @@
 import { redact } from '../src/data/account';
 import {
   createDeckClient,
-  DeckBoardController,
-  DeckDueItemsSource,
   httpTransport,
   toDeckDate,
   writeCardFields,
@@ -129,7 +127,7 @@ async function main() {
     // 4. labels
     const label = await deck.createLabel(B, { title: `${prefix} L`, color: '#34c759' });
     check('labels: created with a normalised colour', label.color === '34C759', label.color);
-    // The board controller reads one board (its tags included) instead of listing every board.
+    // One board reads (its tags included) without listing every board.
     const one = await deck.getBoard(B);
     check('board: one board reads with its tags', one.id === B && one.labels.some((l) => l.id === label.id));
     const beforeLabel = await deck.getCard(r1);
@@ -159,35 +157,10 @@ async function main() {
     check('move: REST fallback route moves to the URL column', titles(await stackById(sB.id)) === 'c1 elsewhere c2', titles(await stackById(sB.id)));
     const values = (await stackById(sB.id))!.cards.map((c) => c.order).join();
     check('move: target column renumbered from 0', values === '0,1', values);
-    // back to A for the controller part
+    // back to A for the comments
     await deck.moveCard(await refOf(c2.id), { stackId: sA.id, order: 1 });
 
-    // 6. the board controller (what the app runs)
-    const ctl = new DeckBoardController(deck, board);
-    await ctl.refresh();
-    const temp = ctl.createCard(sA.id, `${prefix} ctl`, { description: 'from the controller', duedate: localDay(1) });
-    ctl.updateCard(temp, { title: `${prefix} ctl edited` });
-    ctl.setDone(temp, true);
-    ctl.assignLabel(temp, label.id);
-    ctl.moveCardToStackEnd(c3.id, sB.id);
-    ctl.moveCard(c1.id, sB.id, 0);
-    ctl.renameStack(sA.id, `${prefix} A2`);
-    await ctl.flush();
-    const ctlId = ctl.resolveId(temp);
-    const snap = ctl.getSnapshot();
-    check('controller: no pending writes and no notice', snap.pending === 0 && !snap.notice, snap.notice ?? '');
-    const serverShape = ours(await client.listStacks(B)).map((s) => `${s.title}: ${s.cards.map((c) => `${c.title}@${c.order}`).join(',')}`).join(' | ');
-    const ctlShape = ours(snap.stacks).map((s) => `${s.title}: ${s.cards.map((c) => `${c.title}@${c.order}`).join(',')}`).join(' | ');
-    check('controller: snapshot equals the server', ctlShape === serverShape);
-    const ctlCard = await deck.getCard(await refOf(ctlId));
-    check('controller: created card has its edits, done, label and due',
-      ctlCard.title === `${prefix} ctl edited` && !!ctlCard.done && ctlCard.labels.some((l) => l.id === label.id) &&
-      ctlCard.duedate === localDay(1) && ctlCard.description === 'from the controller');
-    check('controller: moves and rename landed',
-      titles(await stackById(sB.id)) === 'c1 elsewhere c3' && (await stackById(sA.id))?.title === `${prefix} A2`,
-      titles(await stackById(sB.id)));
-
-    // 7. comments
+    // 6. comments
     const rc2 = await refOf(c2.id);
     const first = await deck.createComment(rc2, 'first');
     const second = await deck.createComment(rc2, 'second with **Markdown**');
@@ -201,25 +174,22 @@ async function main() {
     comments = await deck.listComments(rc2);
     check('comments: deleted', comments.length === 0 && (await deck.getCard(rc2)).commentsCount === 0);
 
-    // 8. Today / Scheduled
+    // 7. Today / Scheduled
     await writeCardFields(deck, rc2, { duedate: localDay(1) });
     const upcoming = await client.listOverviewCards();
     const hit = upcoming.find((c) => c.id === c2.id);
     check('upcoming: overview lists the card with board and day', !!hit && hit.boardId === B && hit.duedate === localDay(1));
-    check('upcoming: done cards are left out', !upcoming.some((c) => c.id === ctlId));
-    const items = await new DeckDueItemsSource(client).listDueItems();
-    check('upcoming: due items include it', items.some((i) => i.cardId === c2.id && i.kind === 'deckCard' && i.due === localDay(1)));
     const fallback = await client.listUpcomingCardsViaBoards();
     check('upcoming: the N+1 fallback lists it too', fallback.some((c) => c.id === c2.id && c.duedate === localDay(1)));
 
-    // 9. archive
+    // 8. archive
     await deck.setArchived(rc2, true);
     check('archive: gone from the column', !(await stackById(sA.id))?.cards.some((c) => c.id === c2.id));
     check('archive: card reads back archived', (await deck.getCard(rc2)).archived);
     await deck.setArchived(rc2, false);
     check('unarchive: back in the column', !!(await stackById(sA.id))?.cards.some((c) => c.id === c2.id));
 
-    // 10. delete
+    // 9. delete
     const rc3 = await refOf(c3.id);
     await deck.deleteCard(rc3);
     check('delete: card gone', !(await client.listStacks(B)).some((s) => s.cards.some((c) => c.id === c3.id)));

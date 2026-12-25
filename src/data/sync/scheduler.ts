@@ -1,6 +1,12 @@
 import { errorCategory } from '../errorText';
-import type { BoardListing } from '../deck/tagEdits';
+import type { DeckBoard } from '../deck/types';
 import { ManualConnectivity, type Connectivity } from './connectivity';
+
+/** A live board listing, and the tag-edit commit mark taken before it was asked for. */
+export interface BoardListing {
+  boards: readonly DeckBoard[];
+  since: number;
+}
 
 /**
  * What one sync pass drives, in run order (docs/architecture.md, "Sync passes"). Narrow on purpose:

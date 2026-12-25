@@ -1,7 +1,6 @@
 import { HttpError, OfflineError } from '../../errors';
-import type { BoardListing } from '../../deck/tagEdits';
 import { ManualConnectivity } from '../connectivity';
-import { SyncScheduler, type SyncParticipants } from '../scheduler';
+import { SyncScheduler, type BoardListing, type SyncParticipants } from '../scheduler';
 
 /**
  * E1: the scheduler owns every sync trigger and runs one ordered pass at a time (docs/architecture.md,

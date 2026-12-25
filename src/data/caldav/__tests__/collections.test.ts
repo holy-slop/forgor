@@ -1,10 +1,5 @@
 import type { DAVCalendar } from 'tsdav';
 
-import { AccountStore } from '../../accountStore';
-import { MemoryTodoStore } from '../../memoryStore';
-import { MemoryKeyValueStore } from '../../local';
-import { defaultList } from '../../../features/smart/logic';
-import { buildHome } from '../../../features/home/home';
 import { MemoryListCollections } from '../../demo/collections';
 import { CalDavClient } from '../client';
 import { taskListInfoOf, CalDavCollections, listSlug } from '../collections';
@@ -185,16 +180,10 @@ it('appends a list after zero-order calendars in CalDAV and unranked memory seed
     });
   for (const source of [new MemoryListCollections(seed), lists]) {
     const probe = await source.createList({ displayName: 'Probe' });
-    const todos = new MemoryTodoStore(probe.url, seed.map(item => item.url));
-    const store = new AccountStore({ lists: source, todos, local: new MemoryKeyValueStore() });
-    await store.refresh();
-    const snapshot = store.getSnapshot();
+    const listed = await source.listTaskLists();
     const expected = [...seed.map(item => item.url).sort(), probe.url];
-    expect(defaultList(snapshot.lists)).toBe(expected[0]);
-    expect(snapshot.lists.map(item => item.url)).toEqual(expected);
-    expect(snapshot.lists.map(item => item.order)).toEqual([0, 0, 0, 0, 1]);
-    expect(buildHome(snapshot, [], [], new Date()).rows.map(item => item.key)).toEqual(expected.map(url => 'list:' + url));
-    store.dispose();
+    expect(listed.map(item => item.url)).toEqual(expected);
+    expect(listed.map(item => item.order)).toEqual([0, 0, 0, 0, 1]);
   }
   expect(send.mock.calls[0][1].method).toBe('PROPFIND');
   expect(send.mock.calls[1][1].method).toBe('MKCALENDAR');

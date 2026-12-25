@@ -1,13 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
-import { createTodoIcs } from '../../../model';
-import { AccountStore } from '../../../data/accountStore';
-import { MemoryListCollections } from '../../../data/demo/collections';
-import { MemoryKeyValueStore } from '../../../data/local';
-import { MemoryTodoStore } from '../../../data/memoryStore';
-import { ConflictCenter, conflictId, ResolutionRefused, type Conflict, type Resolution } from '../../../data/sync/conflicts';
-import { MemorySyncStore } from '../../../data/sync/store';
+import { ConflictCenter, ResolutionRefused, type Conflict, type Resolution } from '../../../data/sync/conflicts';
 import { copyText } from '../../../platform/clipboard';
 import { mergeText } from '../../../model/textMerge';
 import { ConflictSheet } from '../ConflictSheet';
@@ -253,35 +247,6 @@ test.each<[string, Partial<Conflict>, string[], RegExp]>([
   await pick('conflict-option-x', last);
   await press('conflict-done');
   expect(center.resolve).toHaveBeenCalledWith('x', { kind: 'option', option: last });
-});
-
-test('end to end: Keep List on a list deleted here and changed in the cloud keeps it (#29)', async () => {
-  const WORK = 'memory://demo/work/';
-  const todos = new MemoryTodoStore(WORK, []);
-  const seeded = new Date('2026-12-15T11:00:00Z');
-  const task = (uid: string, title: string) => ({ uid, title, tags: [], completed: false, sortOrder: 1 });
-  todos.seed('report', createTodoIcs(task('report', 'Report'), seeded), WORK);
-  const lists = new MemoryListCollections([{ url: WORK, displayName: 'Work', readOnly: false, order: 1 }], (url) => todos.addList(url));
-  const conflicts = new ConflictCenter(new MemorySyncStore());
-  const store = new AccountStore({ todos, lists, local: new MemoryKeyValueStore(), records: new MemorySyncStore(), conflicts });
-  await store.refresh();
-  todos.seed('new', createTodoIcs(task('new', 'Added elsewhere'), seeded), WORK);
-  store.collections.remove(WORK);
-  await store.flush();
-  await store.collections.settled();
-  const id = conflictId({ kind: 'collections' }, WORK, 'containerDeleteChanged');
-  expect(conflicts.has(id)).toBe(true);
-
-  const onClose = await render(conflicts);
-  expect(texts()).toEqual(expect.arrayContaining(['Delete Anyway', 'Keep List']));
-  await pick(`conflict-option-${id}`, 'keep');
-  await press('conflict-done');
-  await store.sync();
-  await store.collections.settled();
-  expect(conflicts.has(id)).toBe(false);
-  expect(store.isBrowseable(WORK)).toBe(true);
-  expect(onClose).toHaveBeenCalled();
-  store.dispose?.();
 });
 
 test('the Affected list shows the items a choice touches (e.g. new children, #18)', async () => {

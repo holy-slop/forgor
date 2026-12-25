@@ -1,8 +1,6 @@
 /** @jest-environment ./src/model/__tests__/timeZone.cjs */
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { MemoryTodoStore } from '../../../data/memoryStore';
-import { TaskListController } from '../../../data/taskListController';
 import { parseTodo, updateTodoIcs } from '../../../model';
 import { bulkEdit, datePatch } from '../listLogic';
 
@@ -40,26 +38,19 @@ test.each([
   ['Europe/Berlin', berlin, '20261026T023037', '2026-10-25', '20261025T023037', '2026-10-25T00:30:37.000Z'],
   ['America/New_York', '', '20260307T023037', '2026-03-08', '20260308T030000', '2026-03-08T07:00:00.000Z'],
   ['Europe/Berlin', berlin, '20260328T023037', '2026-03-29', '20260329T030000', '2026-03-29T01:00:00.000Z'],
-])('UTC device moves %s DUE across DST (#%#)', async (zone, component, from, day, wall, instant) => {
+])('UTC device moves %s DUE across DST (#%#)', (zone, component, from, day, wall, instant) => {
   setTimeZone('UTC');
   try {
     const rule = 'RRULE:FREQ=DAILY;INTERVAL=1';
     const prefix = 'DUE;TZID=' + zone + ':';
     const src = ['BEGIN:VCALENDAR', 'VERSION:2.0', component, 'BEGIN:VTODO', 'UID:a', 'SUMMARY:a',
       prefix + from, rule, 'END:VTODO', 'END:VCALENDAR'].filter(Boolean).join('\r\n');
-    const store = new MemoryTodoStore('memory://demo/list/');
-    store.seed('a', src);
-    const controller = new TaskListController(store, store.listUrl, { now: () => now });
-    await controller.refresh();
-    const tasks = bulkEdit(controller.getSnapshot().ui.tasks, ['a'], datePatch(day)!, now);
+    const a = parseTodo(src)!.task;
+    const tasks = bulkEdit({ a }, ['a'], datePatch(day)!, now);
     expect(tasks.a.due).toBe(instant);
-    controller.dispatch({ type: 'setTasks', tasks });
-    await controller.flush();
-    const ics = store.icsOf('a')!;
+    const { ics } = updateTodoIcs(src, a, tasks.a, now);
     expect(ics.split(/\r?\n/)).toEqual(expect.arrayContaining([prefix + wall, rule]));
     expect(parseTodo(ics)!.task.due).toBe(instant);
-    await controller.refresh();
-    expect(controller.getSnapshot().ui.tasks.a.due).toBe(instant);
   } finally {
     setTimeZone('America/New_York');
   }

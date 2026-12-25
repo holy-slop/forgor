@@ -1,9 +1,13 @@
 import { tagKey } from '../../model';
-import type { NewDeckOp } from './ops';
 import type { DeckBoard, DeckLabel } from './types';
 
+/** One label change on a board: a rename (`patch.title`, from `base`) or a delete. */
+export type LabelOp =
+  | { kind: 'updateLabel'; labelId: number; base: DeckLabel; patch: { title: string } }
+  | { kind: 'deleteLabel'; labelId: number };
+
 /**
- * The queued label ops that rename (`to`) or delete (`to === null`) a tag on one board ("rename or
+ * The label ops that rename (`to`) or delete (`to === null`) a tag on one board ("rename or
  * delete a tag everywhere", docs/architecture.md, "Architecture and data flow"). Labels match
  * `from` by `tagKey` (trimmed, lower case); several labels matching it (titles differing in case)
  * all end up as one.
@@ -12,15 +16,15 @@ import type { DeckBoard, DeckLabel } from './types';
  * - rename: an `updateLabel` of the label spelled like `from` (else the first match), keeping its id
  *   and colour; a case-only rename is a rename;
  * - merge, when the board already has another label named `to` (exactly, else by key): each
- *   matching label is renamed onto that name, and the executor merges it into that label when it
- *   runs (#45: the cards carrying it, as the cloud has them then, get the other label, then it is
+ *   matching label is renamed onto that name, and whoever applies the ops merges it into that label
+ *   (#45: the cards carrying it, as the cloud has them then, get the other label, then it is
  *   deleted). The existing label keeps its spelling.
  *
  * Nothing is planned for a board without the tag, nor for one whose labels the user cannot manage
  * (`canManage` false: shared without MANAGE, which Deck would refuse every time). Archived cards are
  * not listed by Deck, so a merge does not move them to the existing label.
  */
-export function planLabelEdit(board: DeckBoard, from: string, to: string | null): NewDeckOp[] {
+export function planLabelEdit(board: DeckBoard, from: string, to: string | null): LabelOp[] {
   const key = tagKey(from);
   const target = to === null ? null : to.trim();
   if (!key || target === '' || !board.canManage) return [];
@@ -34,7 +38,7 @@ export function planLabelEdit(board: DeckBoard, from: string, to: string | null)
   const keep = board.labels.find((l) => l.title === target)
     ?? board.labels.find((l) => !sources.includes(l) && tagKey(l.title) === tagKey(target))
     ?? sources[0];
-  const rename = (label: DeckLabel): NewDeckOp => ({ kind: 'updateLabel', labelId: label.id, base: label, patch: { title: target } });
+  const rename = (label: DeckLabel): LabelOp => ({ kind: 'updateLabel', labelId: label.id, base: label, patch: { title: target } });
   const merges = sources.filter((l) => l !== keep).map(rename);
   if (!sources.includes(keep) || keep.title === target) return merges;
   // The kept label is renamed as well. With a new key it goes first, so the others find it by its
