@@ -242,9 +242,14 @@ export function cardPending(tables: Tables, cardId: string): boolean {
   if (!card) return false;
   if (cardDirty(card)) return true;
   for (const comment of tables.comments.values()) if (comment.data.cardId === cardId && commentDirty(comment)) return true;
-  return draftKeys(cardId).some((key) => {
+  return unsavedDrafts(tables, cardId).length > 0;
+}
+
+/** The texts of the card's comment and description drafts not saved yet (the user's typing). */
+export function unsavedDrafts(tables: Tables, cardId: string): string[] {
+  return draftKeys(cardId).flatMap((key) => {
     const draft = tables.drafts.get(key)?.data;
-    return !!draft?.text.trim() && draft.text !== draft.original;
+    return draft?.text.trim() && draft.text !== draft.original ? [draft.text] : [];
   });
 }
 

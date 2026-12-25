@@ -2,7 +2,7 @@ import type { Card, Column, Label } from '../../../model';
 import { writeCardFields } from '../../deck/client';
 import { deckHttpError } from '../../deck/transport';
 import type { CardRef, CardWriteFields } from '../../deck/types';
-import { archiveCard, createCard, deleteCard, deleteColumn, deleteLabel, setCardDone, updateBoard, updateCard } from '../../store/boards';
+import { archiveCard, createCard, deleteCard, deleteColumn, deleteLabel, setCardDone, setDraft, updateBoard, updateCard } from '../../store/boards';
 import type { Row } from '../../store/types';
 import { conflictId, type Conflict } from '../../sync/conflicts';
 import { cardDirty } from '../boards';
@@ -380,6 +380,48 @@ describe('cards', () => {
     expect(await h.pass()).toEqual([]);
     await h.center.resolve(conflictOf(otherRow, 'editedDeleted')!.id, option('accept'));
     expect(tables().cards.has(otherRow)).toBe(false);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a clean card gone from the cloud keeps an unsaved draft and asks (#40, #39)', async () => {
+    const { h, remote, todo, draft, other, tables, cardId, syncOf, refOf, conflictOf } = await synced();
+    const card = cardId('Draft');
+    const key = `description:${card}`;
+    h.edit((tx) => setDraft(tx, key, { text: 'Unsaved text', original: 'Text' }));
+    await h.deckCloud.deleteCard(refOf(draft));
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    expect(tables().cards.has(card)).toBe(true);
+    expect(tables().drafts.get(key)?.data.text).toBe('Unsaved text');
+    const conflict = conflictOf(card, 'editedDeleted');
+    expect(conflict).toEqual(expect.objectContaining({
+      kind: 'editedDeleted', options: [{ id: 'restore', label: 'Restore with My Edits' }, { id: 'accept', label: 'Accept Deletion' }],
+      detail: { texts: ['Draft', 'Text', 'Unsaved text'] },
+    }));
+    expect(syncOf(card)?.held).toBe(conflict!.id);
+
+    // Restore with My Edits: a new card, the draft stays with it (same row).
+    await h.center.resolve(conflict!.id, option('restore'));
+    expect(await h.pass()).toEqual([]);
+    const restored = (await h.deckCloud.listStacks(remote)).find((s) => s.id === todo)!.cards.find((c) => c.title === 'Draft')!;
+    expect(restored.id).not.toBe(draft);
+    expect(syncOf(card)?.remote?.id).toBe(restored.id);
+    expect(tables().drafts.get(key)?.data.text).toBe('Unsaved text');
+    expect(conflicts(h)).toEqual([]);
+
+    // Archived in the cloud: Unarchive and Apply / Keep Archived; Keep Archived takes the draft along.
+    const otherRow = cardId('Other');
+    const otherKey = `description:${otherRow}`;
+    h.edit((tx) => setDraft(tx, otherKey, { text: 'Typing', original: '' }));
+    await h.deckCloud.setArchived(refOf(other), true);
+    expect(await h.pass()).toEqual([]);
+    const archived = conflictOf(otherRow, 'editedDeleted');
+    expect(archived?.options).toEqual([{ id: 'unarchive', label: 'Unarchive and Apply' }, { id: 'keepArchived', label: 'Keep Archived' }]);
+    expect(tables().drafts.get(otherKey)?.data.text).toBe('Typing');
+    await h.center.resolve(archived!.id, option('keepArchived'));
+    expect(tables().cards.has(otherRow)).toBe(false);
+    expect(tables().drafts.has(otherKey)).toBe(false);
     expect(conflicts(h)).toEqual([]);
   });
 

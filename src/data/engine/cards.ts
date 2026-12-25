@@ -7,7 +7,7 @@ import { errorCategory } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { ResolutionRefused, type Conflict, type ConflictOption, type Resolution } from '../sync/conflicts';
 import { copyNotice } from '../taskConflicts';
-import { contentId, ownerOf, purgeCard, type BoardRun } from './boardHolds';
+import { contentId, ownerOf, purgeCard, unsavedDrafts, type BoardRun } from './boardHolds';
 import { cardDirty, commentDirty, contentsOf, dropHeld, restoreCards } from './boards';
 import { adoptable, failed, sendable } from './contentRows';
 import { without, type BoardSync, type CardBase, type CardSync, type ColumnSync, type EngineContext, type LabelSync } from './types';
@@ -159,9 +159,10 @@ function rebased(tx: Tx, ids: Ids, row: Row<Card>, cloud: RemoteCard, data: Card
  * columns and tags): stamped creates whose POST may have landed are adopted (decision 8), new cards
  * become rows, and a clean row takes the cloud's card (a due by `sameDue`). Dirty, held and deleted
  * rows wait for their push, which reads them fresh. A clean row the read lacks (archived or
- * deleted in the cloud) leaves the device. A card in a column deleted here that no row had there is
- * left to that delete's check (#44): `deferred`, so the board is read again next pass. `held`
- * collects the conflicts of rows that went.
+ * deleted in the cloud) leaves the device, unless the user has an unsaved draft on it: then its
+ * push asks (#39, #40). A card in a column deleted here that no row had there is left to that
+ * delete's check (#44). Either way the board is read again next pass (`deferred`) until that is
+ * settled. `held` collects the conflicts of rows that went.
  */
 export function reconcileCards(ctx: EngineContext, tx: Tx, run: BoardRun, held: Set<string>): { deferred: boolean } {
   const rows = ownCards(ctx, tx.state().tables, run.boardId);
@@ -209,6 +210,10 @@ export function reconcileCards(ctx: EngineContext, tx: Tx, run: BoardRun, held: 
     if (!row || !sync?.remote || listed.has(sync.remote.id) || sync.deleted || sync.held || cardDirty(row)) continue;
     const comments = [...tx.state().tables.comments.values()].filter((c) => c.data.cardId === id);
     if (comments.some(commentDirty)) continue; // its comments' case decides it (#50)
+    if (unsavedDrafts(tx.state().tables, id).length) {
+      deferred = true; // kept for the draft: read again until its push has asked
+      continue;
+    }
     purgeCard(tx, id, held);
   }
   return { deferred };
@@ -261,6 +266,11 @@ export async function pushCards(ctx: EngineContext, backend: BoardsBackend, run:
   return true;
 }
 
+/** A clean card the read lacks, kept for an unsaved draft: its push reads it to ask (#39, #40) instead of dropping the draft. */
+function draftOnGone(ctx: EngineContext, run: BoardRun, id: string, remote: NonNullable<CardSync['remote']>): boolean {
+  return !run.contents.cards.some((c) => c.ref.cardId === remote.id) && unsavedDrafts(ctx.store.getState().tables, id).length > 0;
+}
+
 /** The card read fresh; a failure is `failed`'s answer (decision 10). */
 async function readFresh(ctx: EngineContext, backend: BoardsBackend, run: BoardRun, id: string, remote: NonNullable<CardSync['remote']>): Promise<Fresh | 'gone' | 'archived' | boolean> {
   try {
@@ -279,7 +289,8 @@ async function readFresh(ctx: EngineContext, backend: BoardsBackend, run: BoardR
 async function sendUpdate(ctx: EngineContext, backend: BoardsBackend, run: BoardRun, id: string): Promise<boolean> {
   const row = cardRow(ctx, id);
   const sync = syncOf(row);
-  if (!row || !sync?.remote || !sync.base || sync.deleted || !sendable(run.waiting, id, row) || !fieldsDirty(row)) return true;
+  if (!row || !sync?.remote || !sync.base || sync.deleted || !sendable(run.waiting, id, row)) return true;
+  if (!fieldsDirty(row) && !draftOnGone(ctx, run, id, sync.remote)) return true;
   if (waitsForTag(idsOf(ctx, ctx.store.getState().tables, run), row)) return true;
   let fresh = await readFresh(ctx, backend, run, id, sync.remote);
   if (typeof fresh === 'boolean') return fresh;
@@ -583,14 +594,14 @@ async function holdMissing(ctx: EngineContext, run: BoardRun, id: string, option
   const tables = ctx.store.getState().tables;
   const row = tables.cards.get(id);
   if (!row) return;
-  const texts = [row.data.title, row.data.description].filter((t) => t.trim());
+  const texts = [row.data.title, row.data.description, ...unsavedDrafts(tables, id)].filter((t) => t.trim());
   const conflict: Wanted = {
     id: contentId(run.boardId, id, 'editedDeleted'), owner: ownerOf(run.boardId), object: cardObject(tables, run.boardId, id, row.data), kind: 'editedDeleted',
     options, ...(options[0] === RESTORE ? { detail: { texts } } : {}),
   };
   const held = await ctx.hold('cards', id, conflict, (tx) => {
     const now = tx.raw('cards', id);
-    return !!now?.sync && !now.sync.deleted && !!syncOf(now)?.remote && cardDirty(now);
+    return !!now?.sync && !now.sync.deleted && !!syncOf(now)?.remote && (cardDirty(now) || unsavedDrafts(tx.state().tables, id).length > 0);
   });
   if (!held) run.waiting.add(id);
 }
