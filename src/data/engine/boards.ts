@@ -54,7 +54,7 @@ interface Contents {
   comments: [string, Row<Comment>][];
 }
 
-function contentsOf(tables: Tables, boardId: string): Contents {
+export function contentsOf(tables: Tables, boardId: string): Contents {
   const cards = [...tables.cards].filter(([, row]) => row.data.boardId === boardId);
   const cardIds = new Set(cards.map(([id]) => id));
   return {
@@ -65,7 +65,7 @@ function contentsOf(tables: Tables, boardId: string): Contents {
   };
 }
 
-const draftKeys = (cardId: string) => [`comment:${cardId}`, `description:${cardId}`];
+export const draftKeys = (cardId: string) => [`comment:${cardId}`, `description:${cardId}`];
 
 /** The board's title or colour differs from its base. */
 function boardFieldsChanged(row: Row<Board>): boolean {
@@ -78,22 +78,22 @@ function unsent(sync: (SyncMeta & { remote?: unknown; base?: unknown }) | undefi
   return !sync?.remote || !sync.base || !!sync.deleted || changed();
 }
 
-const columnDirty = (row: Row<Column>) => unsent(row.sync as ColumnSync | undefined, () => {
+export const columnDirty = (row: Row<Column>) => unsent(row.sync as ColumnSync | undefined, () => {
   const base = (row.sync as ColumnSync).base!;
   return row.data.title !== base.title || row.data.order !== base.order;
 });
-const labelDirty = (row: Row<Label>) => unsent(row.sync as LabelSync | undefined, () => {
+export const labelDirty = (row: Row<Label>) => unsent(row.sync as LabelSync | undefined, () => {
   const base = (row.sync as LabelSync).base!;
   return row.data.title !== base.title || !sameColor(row.data.color, base.color);
 });
 const sameIds = (a: readonly string[], b: readonly string[]) => [...a].sort().join('\n') === [...b].sort().join('\n');
-const cardDirty = (row: Row<Card>) => unsent(row.sync as CardSync | undefined, () => {
+export const cardDirty = (row: Row<Card>) => unsent(row.sync as CardSync | undefined, () => {
   const base = (row.sync as CardSync).base!;
   const card = row.data;
   return card.title !== base.title || card.description !== base.description || card.due !== base.due || card.done !== base.done
     || card.columnId !== base.columnId || card.order !== base.order || card.archived !== base.archived || !sameIds(card.labelIds, base.labelIds);
 });
-const commentDirty = (row: Row<Comment>) => unsent(row.sync as CommentSync | undefined, () => row.data.message !== (row.sync as CommentSync).base!.message);
+export const commentDirty = (row: Row<Comment>) => unsent(row.sync as CommentSync | undefined, () => row.data.message !== (row.sync as CommentSync).base!.message);
 
 /**
  * Unsent work of a board: its own fields, its rows with something to send, and comment or
@@ -149,11 +149,11 @@ function rollBack(tx: Tx, table: ContentTable, id: string, held: Set<string>): v
     return;
   }
   const data = { ...row.data, ...sync.base } as DataOf<ContentTable>;
-  tx.putRow(table, id, { data, sync: without(sync, 'deleted', 'refused', 'attempts', 'held'), origin: row.origin });
+  tx.putRow(table, id, { data, sync: without(sync as SyncMeta & { force?: true }, 'deleted', 'refused', 'attempts', 'held', 'force'), origin: row.origin });
 }
 
 /** Tombstones of the cards back, and of their comments (a column or board removal took them along). */
-function restoreCards(tx: Tx, cards: readonly [string, Row<Card>][], comments: readonly [string, Row<Comment>][]): void {
+export function restoreCards(tx: Tx, cards: readonly [string, Row<Card>][], comments: readonly [string, Row<Comment>][]): void {
   const ids = new Set(cards.map(([id]) => id));
   for (const [id, card] of cards) if (card.sync?.deleted) tx.setSync('cards', id, without(card.sync, 'deleted'));
   for (const [id, comment] of comments) {
@@ -190,22 +190,41 @@ function rollBackBoard(tx: Tx, boardId: string, held: Set<string>): void {
  */
 function discardLostRights(tx: Tx, boardId: string, cloud: RemoteBoard, held: Set<string>): void {
   if (cloud.canEdit && cloud.canManage) return;
-  let contents = contentsOf(tx.state().tables, boardId);
   if (!cloud.canEdit) {
-    for (const [id, comment] of contents.comments) if (commentDirty(comment)) rollBack(tx, 'comments', id, held);
-    for (const [id, card] of contents.cards) if (cardDirty(card)) rollBack(tx, 'cards', id, held);
+    discardContent(tx, boardId, { comments: commentDirty, cards: cardDirty }, held);
   }
   rollBackBoard(tx, boardId, held);
+  discardContent(tx, boardId, { columns: columnDirty, labels: labelDirty }, held);
+}
+
+/** Which content rows `discardContent` rolls back, per table. */
+interface ContentPick {
+  columns?: (row: Row<Column>) => boolean;
+  labels?: (row: Row<Label>) => boolean;
+  cards?: (row: Row<Card>) => boolean;
+  comments?: (row: Row<Comment>) => boolean;
+}
+
+/**
+ * The board's content rows `pick` chooses back to their base (`rollBack`): comments, cards, then
+ * columns and tags. Undoing a column delete brings its cards back (the cascade); a card kept
+ * pointing at a column or tag that went (never created) goes back to its column, or goes if it
+ * was new there, and loses the tag.
+ */
+function discardContent(tx: Tx, boardId: string, pick: ContentPick, held: Set<string>): void {
+  let contents = contentsOf(tx.state().tables, boardId);
+  if (pick.comments) for (const [id, comment] of contents.comments) if (pick.comments(comment)) rollBack(tx, 'comments', id, held);
+  if (pick.cards) for (const [id, card] of contents.cards) if (pick.cards(card)) rollBack(tx, 'cards', id, held);
   contents = contentsOf(tx.state().tables, boardId);
   const gone = { columns: new Set<string>(), labels: new Set<string>() };
   for (const [id, column] of contents.columns) {
-    if (!columnDirty(column)) continue;
+    if (!pick.columns?.(column)) continue;
     if (!(column.sync as ColumnSync | undefined)?.remote) gone.columns.add(id);
     else if (column.sync?.deleted) restoreCards(tx, contents.cards.filter(([, card]) => card.data.columnId === id), contents.comments);
     rollBack(tx, 'columns', id, held);
   }
   for (const [id, label] of contents.labels) {
-    if (!labelDirty(label)) continue;
+    if (!pick.labels?.(label)) continue;
     if (!(label.sync as LabelSync | undefined)?.remote) gone.labels.add(id);
     rollBack(tx, 'labels', id, held);
   }
@@ -229,7 +248,7 @@ function discardLostRights(tx: Tx, boardId: string, cloud: RemoteBoard, held: Se
 }
 
 /** Conflicts of rows that were rolled back or removed: dropped. Never throws. */
-async function dropHeld(ctx: EngineContext, held: Set<string>): Promise<void> {
+export async function dropHeld(ctx: EngineContext, held: Set<string>): Promise<void> {
   for (const id of held) {
     try {
       await ctx.center.drop(id);
@@ -309,6 +328,7 @@ async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pa
       if (before.data.canEdit !== cloud.canEdit || before.data.canManage !== cloud.canManage) {
         tx.putRow('boards', id, { data: { ...before.data, canEdit: cloud.canEdit, canManage: cloud.canManage }, sync: before.sync, origin: before.origin });
       }
+      refreshToken(tx, id, cloud);
       discardLostRights(tx, id, cloud, held);
       const row = tx.raw('boards', id)!;
       if (syncOf(row).deleted) continue; // a queued delete keeps the base it was made against
@@ -327,6 +347,14 @@ async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pa
     else await forgetBoard(ctx, id); // removed on both sides, or nothing to lose
   }
   for (const { id, cloud } of holds) await holdFields(ctx, id, cloud, pass);
+}
+
+/** The listed token (lastModified) is server data: the row takes it as listed (its `contentToken` stays). */
+function refreshToken(tx: Tx, id: string, cloud: RemoteBoard): void {
+  const sync = tx.raw('boards', id)?.sync as BoardSync | undefined;
+  if (!sync?.remote || sync.remote.token === cloud.token) return;
+  const remote = without(sync.remote, 'token');
+  tx.setSync('boards', id, { ...sync, remote: cloud.token === undefined ? remote : { ...remote, token: cloud.token } } as BoardSync);
 }
 
 /**
@@ -613,8 +641,28 @@ function readOnlyConflict(tables: Tables, id: string, row: Row<Board>): Wanted |
     id: idOf(id, 'readOnly'), owner: BOARDS, object: objectOf(id, row.data.title), kind: 'readOnly', options,
     detail: { texts: pendingWork(tables, id, { deletes: false }).texts, reason },
   });
-  if (!sync.refused) return undefined;
-  return sync.remote ? make('refused', [RETRY, DISCARD]) : make('createRefused', [DEVICE, RETRY, DISCARD]);
+  if (!sync.remote) return sync.refused ? make('createRefused', [DEVICE, RETRY, DISCARD]) : undefined;
+  return sync.refused || refusedContent(tables, id) ? make('refused', [RETRY, DISCARD]) : undefined;
+}
+
+const refused = (row: Row<unknown>) => !!row.sync?.refused;
+const REFUSED: ContentPick = { columns: refused, labels: refused, cards: refused, comments: refused };
+
+/** A content row of the board whose change the server refused (decision 10): it waits for the board's `readOnly` conflict. */
+function refusedContent(tables: Tables, boardId: string): boolean {
+  const contents = contentsOf(tables, boardId);
+  return [contents.columns, contents.labels, contents.cards, contents.comments].some((rows) => rows.some(([, row]) => refused(row)));
+}
+
+/**
+ * The `readOnly` conflict of each board of this backend, brought in line after the cards step
+ * (content rows it refused). Never throws.
+ */
+export async function reviewReadOnly(ctx: EngineContext, pass: Pass): Promise<void> {
+  for (const [id, row] of ownBoards(ctx)) {
+    const gone = pass.gone.has(id) && !removing(row);
+    await reconcile(ctx, idOf(id, 'readOnly'), gone ? undefined : readOnlyConflict(ctx.store.getState().tables, id, row));
+  }
 }
 
 /** A board no longer archived or deleted here (Keep Board, a refusal, an undo): its #47 conflict, hold and Anyway go. */
@@ -731,12 +779,22 @@ export async function resolveBoard(ctx: EngineContext, conflict: Conflict, resol
         ctx.write((tx) => {
           const now = tx.raw('boards', id);
           if (now?.sync) tx.setSync('boards', id, without(now.sync, 'refused', 'attempts'));
+          const contents = contentsOf(tx.state().tables, id);
+          const tables: [ContentTable, [string, Row<unknown>][]][] = [['columns', contents.columns], ['labels', contents.labels], ['cards', contents.cards], ['comments', contents.comments]];
+          for (const [table, rows] of tables) {
+            for (const [rowId, item] of rows) if (item.sync?.refused) tx.setSync(table, rowId, without(item.sync, 'refused', 'attempts'));
+          }
         });
         return;
       }
       if (chosen === 'discard') {
         if (conflict.detail?.reason === 'createRefused') return forgetBoard(ctx, id);
-        ctx.write((tx) => rollBackBoard(tx, id, new Set()));
+        const held = new Set<string>();
+        ctx.write((tx) => {
+          rollBackBoard(tx, id, held);
+          discardContent(tx, id, REFUSED, held);
+        });
+        await dropHeld(ctx, held);
         return;
       }
       throw unsupported();

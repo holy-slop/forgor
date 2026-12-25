@@ -49,10 +49,15 @@ export interface BoardSync extends SyncMeta {
   force?: true;
 }
 
-/** A column row's sync metadata: its stack id, and the column as last synced. */
+/**
+ * A column row's sync metadata: its stack id, and the column as last synced. No `remote`: a create
+ * not confirmed yet (`sent` once its POST may have gone out, decision 8). `force`: Delete Anyway
+ * was chosen (#44), so the delete goes out unchecked.
+ */
 export interface ColumnSync extends SyncMeta {
   remote?: { id: number };
   base?: { title: string; order: number };
+  force?: true;
 }
 
 /** A tag row's sync metadata: its label id, and the tag as last synced. */

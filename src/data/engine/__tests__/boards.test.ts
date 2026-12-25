@@ -65,7 +65,10 @@ describe('listing', () => {
     const id = h.boardId('Plans');
     expect(boardRow(h, id)).toEqual({
       data: { id, title: 'Plans', color: '0082c9', archived: false, canEdit: true, canManage: true },
-      sync: { backend: BACKEND, remote: { id: plans, token: String(h.deck.board(plans)!.lastModified) }, base: { title: 'Plans', color: '0082c9' } },
+      sync: {
+        backend: BACKEND, remote: { id: plans, token: String(h.deck.board(plans)!.lastModified), contentToken: String(h.deck.board(plans)!.lastModified) },
+        base: { title: 'Plans', color: '0082c9' },
+      },
       origin: expect.objectContaining({ id: plans, title: 'Plans' }),
     });
     expect(boardRow(h, h.boardId('Shared'))?.data).toEqual(expect.objectContaining({ canEdit: false, canManage: false }));
@@ -104,7 +107,9 @@ describe('creates', () => {
     expect(h.deck.calls.filter((c) => c === 'POST /boards')).toHaveLength(1);
     const ideasRemote = boardRow(h, ideas)?.sync?.remote?.id;
     expect(h.deck.board(ideasRemote!)?.title).toBe('Ideas');
-    expect(boardRow(h, ideas)?.sync).toEqual({ backend: BACKEND, remote: { id: ideasRemote, token: expect.any(String) }, base: { title: 'Ideas', color: expect.any(String) } });
+    expect(boardRow(h, ideas)?.sync).toEqual({
+      backend: BACKEND, remote: { id: ideasRemote, token: expect.any(String), contentToken: expect.any(String) }, base: { title: 'Ideas', color: expect.any(String) },
+    });
 
     // The POST lands, its answer is lost; the app restarts.
     const trip = newBoard(h, 'Trip');
@@ -119,7 +124,9 @@ describe('creates', () => {
     expect(writes(h, from)).toEqual([]);
     const onServer = (await h.deckCloud.listBoards()).filter((b) => b.title === 'Trip');
     expect(onServer).toHaveLength(1);
-    expect(boardRow(h, trip)?.sync).toEqual({ backend: BACKEND, remote: { id: onServer[0].id, token: expect.any(String) }, base: { title: 'Trip', color: onServer[0].color } });
+    expect(boardRow(h, trip)?.sync).toEqual({
+      backend: BACKEND, remote: { id: onServer[0].id, token: expect.any(String), contentToken: expect.any(String) }, base: { title: 'Trip', color: onServer[0].color },
+    });
 
     const again = h.deck.calls.length;
     expect(await h.pass()).toEqual([]);
@@ -283,7 +290,7 @@ describe('gone and removed', () => {
   it('archiving here while the cloud added a card asks first', async () => {
     const { h, id, remote, todo } = await synced();
     h.edit((tx) => updateBoard(tx, id, { archived: true }));
-    const added = h.deck.addCard(todo, { title: 'Added elsewhere' });
+    const added = (await h.deckCloud.createCard(remote, todo, { title: 'Added elsewhere', order: 1 })).id;
     const from = h.deck.calls.length;
     expect(await h.pass()).toEqual([]);
     expect(writes(h, from)).toEqual([]);
@@ -307,7 +314,7 @@ describe('gone and removed', () => {
   it('deleting here while the cloud added a card asks first; Keep Board brings it back', async () => {
     const { h, id, remote, todo, card, tables } = await synced();
     h.edit((tx) => deleteBoard(tx, id));
-    h.deck.addCard(todo, { title: 'Added elsewhere' });
+    await h.deckCloud.createCard(remote, todo, { title: 'Added elsewhere', order: 1 });
     expect(await h.pass()).toEqual([]);
     const conflict = conflictOf(h, id, 'containerDeleteChanged');
     expect(conflict?.options).toEqual([{ id: 'delete', label: 'Delete Anyway' }, KEEP]);
