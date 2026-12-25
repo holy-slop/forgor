@@ -250,6 +250,19 @@ describe('moves', () => {
     expect(serverUids(h, WORK.url)).toEqual([]);
   });
 
+  it('a part 3 parent seed goes when a reminted move\'s create lands', async () => {
+    const { h, work, personal } = await setup([t('milk', 'Milk')], [t('milk', 'Other milk')]);
+    const uid = move(h, work, 'milk', personal);
+    const rid = [...h.store.getState().tables.tasks].find(([, row]) => row.data.listId === personal && row.data.task.uid === uid)![0];
+    h.store.transact((tx) => {
+      const sync = tx.raw('tasks', rid)!.sync!;
+      tx.setSync('tasks', rid, { ...sync, seed: { uid: 'p', ics: 'BEGIN:VCALENDAR' } } as TaskSync);
+    }, { source: 'sync' });
+
+    expect(writes((await passCalls(h)).calls)).toEqual([`PUT-new ${uid}`, 'DELETE milk.ics']);
+    expect((syncOf(h, personal, uid) as { seed?: unknown } | undefined)?.seed).toBeUndefined();
+  });
+
   it('a reminted uid whose create answer was lost is adopted in the target, and the source is deleted', async () => {
     const { h, work, personal } = await setup([t('milk', 'Milk')], [t('milk', 'Other milk')]);
     const uid = move(h, work, 'milk', personal);

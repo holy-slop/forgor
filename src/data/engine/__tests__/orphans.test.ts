@@ -292,6 +292,7 @@ describe('#17: created or moved here under a parent the cloud deleted', () => {
 
     expect(writes((await passCalls(h)).calls)).toEqual(['PUT-new c']);
     expect(syncOf(h, id, 'c')?.held).toBeUndefined();
+    expect((syncOf(h, id, 'c') as { seed?: unknown } | undefined)?.seed).toBeUndefined(); // gone with the write
     expect(rowOf(h, id, 'c')?.data.task.parentUid).toBeUndefined();
     expect(serverTask(h, 'c').parentUid).toBeUndefined();
     expect(conflicts(h)).toEqual([]);

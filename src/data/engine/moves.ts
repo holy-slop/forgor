@@ -12,7 +12,7 @@ import { liftBeforeSend } from './holds';
 import type { SyncedList, TaskRun } from './tasks';
 import {
   depthOf, endsPass, listConfirmed, mine, passError, sameTask, StorageFailure, syncsAt, without, withParent,
-  type ConflictRecord, type EngineContext, type ListSync, type TaskSync,
+  type ConflictRecord, type EngineContext, type ListSync, type StoredTaskSync, type TaskSync,
 } from './types';
 import { allTasks, rowsFrom, rowsIn, rowsMovingTo } from './rows';
 
@@ -384,7 +384,7 @@ function copied(ctx: EngineContext, id: string, sent: Task, value: RemoteTask): 
     const sync = row && syncOf(row);
     if (!row || !sync) return;
     leaveSource(ctx, tx, row);
-    const rest = without(sync, 'uncertain', 'attempts', 'refused', 'acceptedParent', 'folded');
+    const rest = without(sync as StoredTaskSync, 'uncertain', 'attempts', 'refused', 'acceptedParent', 'folded', 'seed');
     const data = !sync.deleted && sameFields(row.data.task, sent) ? { ...row.data, task: value.task } : row.data;
     tx.putRow('tasks', id, { data, sync: { ...rest, remote: value.ref, base: value.task }, origin: value.origin });
   });

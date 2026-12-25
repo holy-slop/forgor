@@ -11,7 +11,7 @@ import { reviewReadOnly } from './lists';
 import { awaitsClash, fold, landed, movesTouch, settleFolded, syncMoves } from './moves';
 import {
   countAttempt, depthOf, endsPass, mine, passError, refuse, sameTask, StorageFailure, syncsAt, taskDirty, without,
-  type EngineContext, type ListSync, type Pass, type TaskSync,
+  type EngineContext, type ListSync, type Pass, type StoredTaskSync, type TaskSync,
 } from './types';
 import { inTableOrder, rowsFrom, rowsIn, rowsMovingTo, strays } from './rows';
 
@@ -577,7 +577,7 @@ function written(ctx: EngineContext, id: string, sent: Task, value: RemoteTask):
     // Unlinked meanwhile (its list kept on this iPhone): the device copy stays as it is.
     if (!row?.sync || row.sync.backend !== ctx.backendId) return;
     // A parent kept despite a cycle (#20) ends once sent.
-    const rest = without(syncOf(row)!, 'uncertain', 'attempts', 'refused', 'acceptedParent', 'folded');
+    const rest = without(syncOf(row)! as StoredTaskSync, 'uncertain', 'attempts', 'refused', 'acceptedParent', 'folded', 'seed');
     const sync: TaskSync = { ...rest, remote: value.ref, base: value.task };
     // Unchanged since it was sent: the server's stamps land locally. An edit made meanwhile stays dirty.
     const data = !sync.deleted && sameFields(row.data.task, sent) ? { ...row.data, task: value.task } : row.data;

@@ -32,6 +32,9 @@ export interface TaskSync extends SyncMeta {
   folded?: FieldConflict[];
 }
 
+/** A task's sync as part 3 may have stored it: `seed` (an orphan's parent text) is unused now and goes at the row's next write. */
+export type StoredTaskSync = TaskSync & { seed?: unknown };
+
 /** The list exists on its backend: it was listed or its create was answered. */
 export function listConfirmed(sync: SyncMeta | undefined): boolean {
   const s = sync as ListSync | undefined;
