@@ -9,6 +9,7 @@ import {
   countAttempt, endsPass, listConfirmed, listFields, passError, refuse, taskDirty, without, withParent,
   type EngineContext, type ListSync, type Pass, type TaskSync,
 } from './types';
+import { inTableOrder, rowsFrom, rowsIn, type TaskEntry } from './rows';
 
 /** The owner of every list-level conflict (docs/conflicts.md #26–#30). */
 export const COLLECTIONS = { kind: 'collections' } as const;
@@ -43,8 +44,8 @@ function ownLists(ctx: EngineContext): [string, Row<TaskList>][] {
 const listRow = (ctx: EngineContext, id: string) => ctx.store.getState().tables.lists.get(id);
 
 /** The task rows of a list, tombstones included. */
-function taskRows(tables: Tables, listId: string): [string, Row<TaskRecord>][] {
-  return [...tables.tasks].filter(([, row]) => row.data.listId === listId);
+function taskRows(ctx: EngineContext, tables: Tables, listId: string): readonly TaskEntry[] {
+  return rowsIn(ctx.store, tables, listId);
 }
 
 /** A list's fields with `fields` over them (no icon: the key goes). */
@@ -96,13 +97,13 @@ function setField(list: TaskList, field: Field, value: unknown): void {
  * `deletes`: unsent task deletes count (not for a list gone in the cloud: they are done there).
  * `texts`: what the conflict offers to Copy (the list's name, the tasks' titles).
  */
-function pendingWork(tables: Tables, listId: string, options: { deletes: boolean }): { count: number; texts: string[] } {
+function pendingWork(ctx: EngineContext, tables: Tables, listId: string, options: { deletes: boolean }): { count: number; texts: string[] } {
   const row = tables.lists.get(listId);
   if (!row) return { count: 0, texts: [] };
   const sync = syncOf(row);
   let count = sync.base && listFieldsChanged(row) ? 1 : 0;
   const texts = row.data.name.trim() ? [row.data.name] : [];
-  for (const [, task] of taskRows(tables, listId)) {
+  for (const [, task] of taskRows(ctx, tables, listId)) {
     if (!taskDirty(task, sync.remote?.href) || (task.sync?.deleted && !options.deletes)) continue;
     count++;
     if (task.data.task.title.trim()) texts.push(task.data.task.title);
@@ -198,7 +199,7 @@ async function applyListing(ctx: EngineContext, listing: RemoteList[], pass: Pas
   for (const id of missing) {
     const row = listRow(ctx, id);
     if (!row) continue;
-    if (!syncOf(row).deleted && pendingWork(ctx.store.getState().tables, id, { deletes: false }).count > 0) pass.gone.add(id);
+    if (!syncOf(row).deleted && pendingWork(ctx, ctx.store.getState().tables, id, { deletes: false }).count > 0) pass.gone.add(id);
     else await forgetList(ctx, id); // deleted on both sides, or nothing to lose
   }
   for (const { id, cloud } of holds) await holdFields(ctx, id, cloud, pass);
@@ -428,7 +429,7 @@ async function sendDelete(ctx: EngineContext, backend: ListsBackend, id: string,
     }
     const row = listRow(ctx, id);
     if (!row?.sync?.deleted) return true; // kept meanwhile
-    if (cloudChanged(ctx.store.getState().tables, id, href, contents)) {
+    if (cloudChanged(ctx, ctx.store.getState().tables, id, href, contents)) {
       const conflict: Wanted = {
         id: idOf(id, 'containerDeleteChanged'), owner: COLLECTIONS, object: objectOf(id, row.data.name),
         kind: 'containerDeleteChanged', options: [DELETE, KEEP],
@@ -446,9 +447,9 @@ async function sendDelete(ctx: EngineContext, backend: ListsBackend, id: string,
 }
 
 /** The cloud has tasks the device doesn't know as they are: an address no row has, or another etag. */
-function cloudChanged(tables: Tables, listId: string, href: string, contents: RemoteTask[]): boolean {
+function cloudChanged(ctx: EngineContext, tables: Tables, listId: string, href: string, contents: RemoteTask[]): boolean {
   const known = new Map<string, string>();
-  for (const [, row] of tables.tasks) {
+  for (const [, row] of inTableOrder(ctx.store, tables, rowsIn(ctx.store, tables, listId), rowsFrom(ctx.store, tables, href))) {
     const remote = (row.sync as TaskSync | undefined)?.remote;
     if (remote?.etag && (row.data.listId === listId || remote.list === href)) known.set(remote.href, remote.etag);
   }
@@ -487,7 +488,7 @@ function failed(ctx: EngineContext, id: string, result: { outcome: Outcome; mess
       delete next.deleted;
       delete next.force;
       delete next.held;
-      for (const [taskId, task] of taskRows(tx.state().tables, id)) {
+      for (const [taskId, task] of taskRows(ctx, tx.state().tables, id)) {
         if (task.sync?.deleted) tx.setSync('tasks', taskId, without(task.sync, 'deleted'));
       }
     }
@@ -512,10 +513,10 @@ async function reviewConflicts(ctx: EngineContext, pass: Pass): Promise<void> {
     const gone = pass.gone.has(id) && !sync.deleted;
     const tables = ctx.store.getState().tables;
     const goneConflict: Wanted | undefined = gone
-      ? { id: idOf(id, 'containerGone'), owner: COLLECTIONS, object: objectOf(id, row.data.name), kind: 'containerGone', options: [DEVICE, RECREATE, DISCARD], detail: { texts: pendingWork(tables, id, { deletes: false }).texts } }
+      ? { id: idOf(id, 'containerGone'), owner: COLLECTIONS, object: objectOf(id, row.data.name), kind: 'containerGone', options: [DEVICE, RECREATE, DISCARD], detail: { texts: pendingWork(ctx, tables, id, { deletes: false }).texts } }
       : undefined;
     await reconcile(ctx, idOf(id, 'containerGone'), goneConflict);
-    await reconcile(ctx, idOf(id, 'readOnly'), gone ? undefined : readOnlyConflict(tables, id, row));
+    await reconcile(ctx, idOf(id, 'readOnly'), gone ? undefined : readOnlyConflict(ctx, tables, id, row));
     if (sync.held === idOf(id, 'fields')) await reviewFields(ctx, id, row, gone);
     if (!sync.deleted) await reviewUndeleted(ctx, id, sync);
   }
@@ -533,22 +534,22 @@ async function reviewUndeleted(ctx: EngineContext, id: string, sync: ListSync): 
   });
 }
 
-function readOnlyConflict(tables: Tables, id: string, row: Row<TaskList>): Wanted | undefined {
+function readOnlyConflict(ctx: EngineContext, tables: Tables, id: string, row: Row<TaskList>): Wanted | undefined {
   const sync = syncOf(row);
   if (sync.deleted) return undefined;
   const make = (reason: ConflictReason, options: ConflictOption[]): Wanted => ({
     id: idOf(id, 'readOnly'), owner: COLLECTIONS, object: objectOf(id, row.data.name), kind: 'readOnly', options,
-    detail: { texts: pendingWork(tables, id, { deletes: false }).texts, reason },
+    detail: { texts: pendingWork(ctx, tables, id, { deletes: false }).texts, reason },
   });
   if (!listConfirmed(sync)) return sync.refused ? make('createRefused', [DEVICE, RETRY, DISCARD]) : undefined;
-  if (sync.base?.readOnly && pendingWork(tables, id, { deletes: true }).count > 0) return make('becameReadOnly', [DEVICE, DISCARD]);
-  if (sync.refused || refusedTasks(tables, id).length) return make('refused', [DEVICE, RETRY, DISCARD]);
+  if (sync.base?.readOnly && pendingWork(ctx, tables, id, { deletes: true }).count > 0) return make('becameReadOnly', [DEVICE, DISCARD]);
+  if (sync.refused || refusedTasks(ctx, tables, id).length) return make('refused', [DEVICE, RETRY, DISCARD]);
   return undefined;
 }
 
 /** The list's task rows whose change the server refused (decision 10). */
-function refusedTasks(tables: Tables, listId: string): [string, Row<TaskRecord>][] {
-  return taskRows(tables, listId).filter(([, task]) => task.sync?.refused);
+function refusedTasks(ctx: EngineContext, tables: Tables, listId: string): TaskEntry[] {
+  return taskRows(ctx, tables, listId).filter(([, task]) => task.sync?.refused);
 }
 
 /**
@@ -558,7 +559,7 @@ function refusedTasks(tables: Tables, listId: string): [string, Row<TaskRecord>]
 export async function reviewReadOnly(ctx: EngineContext, pass: Pass): Promise<void> {
   for (const [id, row] of ownLists(ctx)) {
     const gone = pass.gone.has(id) && !syncOf(row).deleted;
-    await reconcile(ctx, idOf(id, 'readOnly'), gone ? undefined : readOnlyConflict(ctx.store.getState().tables, id, row));
+    await reconcile(ctx, idOf(id, 'readOnly'), gone ? undefined : readOnlyConflict(ctx, ctx.store.getState().tables, id, row));
   }
 }
 
@@ -633,7 +634,7 @@ function returnHome(ctx: EngineContext, tx: Tx, taskId: string, task: Row<TaskRe
 async function forgetList(ctx: EngineContext, id: string, options: { discard?: boolean } = {}): Promise<void> {
   ctx.write((tx) => {
     const list = tx.raw('lists', id);
-    for (const [taskId, task] of taskRows(tx.state().tables, id)) {
+    for (const [taskId, task] of taskRows(ctx, tx.state().tables, id)) {
       if (list && movedIn(list, task)) {
         if (options.discard && returnHome(ctx, tx, taskId, task)) continue;
         if (!options.discard) leaveSource(ctx, tx, task);
@@ -721,7 +722,7 @@ function restore(ctx: EngineContext, id: string): void {
     const row = tx.raw('lists', id);
     if (!row?.sync) return;
     tx.putRow('lists', id, { data: row.data, sync: without(syncOf(row), 'deleted', 'held', 'force'), origin: row.origin });
-    for (const [taskId, task] of taskRows(tx.state().tables, id)) {
+    for (const [taskId, task] of taskRows(ctx, tx.state().tables, id)) {
       if (task.sync?.deleted) tx.setSync('tasks', taskId, without(task.sync, 'deleted'));
     }
   });
@@ -737,7 +738,7 @@ async function keepOnDevice(ctx: EngineContext, id: string): Promise<void> {
   ctx.write((tx) => {
     const row = tx.raw('lists', id);
     if (!row) return;
-    const rows = taskRows(tx.state().tables, id);
+    const rows = taskRows(ctx, tx.state().tables, id);
     for (const [, task] of rows) if (movedIn(row, task)) leaveSource(ctx, tx, task);
     tx.putRow('lists', id, { data: { ...row.data, readOnly: false }, origin: row.origin });
     for (const [taskId, task] of rows) {
@@ -756,7 +757,7 @@ async function recreate(ctx: EngineContext, id: string): Promise<void> {
   ctx.write((tx) => {
     const row = tx.raw('lists', id);
     if (!row) return;
-    const rows = taskRows(tx.state().tables, id);
+    const rows = taskRows(ctx, tx.state().tables, id);
     for (const [, task] of rows) if (movedIn(row, task)) leaveSource(ctx, tx, task);
     tx.putRow('lists', id, { data: { ...row.data, readOnly: false }, sync: { backend: ctx.backendId }, origin: row.origin });
     for (const [taskId, task] of rows) {
@@ -772,7 +773,7 @@ function retry(ctx: EngineContext, id: string): void {
   ctx.write((tx) => {
     const row = tx.raw('lists', id);
     if (row?.sync) tx.setSync('lists', id, without(row.sync, 'refused', 'attempts'));
-    for (const [taskId, task] of refusedTasks(tx.state().tables, id)) tx.setSync('tasks', taskId, without(task.sync!, 'refused', 'attempts'));
+    for (const [taskId, task] of refusedTasks(ctx, tx.state().tables, id)) tx.setSync('tasks', taskId, without(task.sync!, 'refused', 'attempts'));
   });
 }
 
@@ -792,7 +793,7 @@ function discardWork(ctx: EngineContext, id: string, reason: ConflictReason | un
     tx.putRow('lists', id, { data, sync: without(sync, 'refused', 'attempts'), origin: row.origin });
     const tables = tx.state().tables;
     const href = sync.remote?.href;
-    const rows = readOnly ? taskRows(tables, id).filter(([, task]) => taskDirty(task, href)) : refusedTasks(tables, id);
+    const rows = readOnly ? taskRows(ctx, tables, id).filter(([, task]) => taskDirty(task, href)) : refusedTasks(ctx, tables, id);
     for (const [taskId, task] of rows) {
       const taskSync = task.sync as TaskSync | undefined;
       if (!taskSync?.remote?.etag || !taskSync.base) {

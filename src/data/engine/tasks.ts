@@ -12,6 +12,7 @@ import {
   countAttempt, depthOf, endsPass, mine, passError, refuse, sameTask, StorageFailure, syncsAt, taskDirty, without,
   type EngineContext, type ListSync, type Pass, type TaskSync,
 } from './types';
+import { inTableOrder, rowsFrom, rowsIn, rowsMovingTo, strays } from './rows';
 
 const FALLBACK_MESSAGE = 'Something went wrong.';
 
@@ -261,7 +262,8 @@ function dueRead(ctx: EngineContext, pass: Pass, list: SyncedList): boolean {
   const sync = ctx.store.getState().tables.lists.get(list.id)?.sync as ListSync | undefined;
   const read = sync?.remote?.contentToken;
   if (list.listed.token === undefined || read === undefined || read !== list.listed.token) return true;
-  return [...tasksOf(ctx).values()].some((row) => row.data.listId === list.id && pushable(ctx, row, list)) || movesTouch(ctx, list.href);
+  const tables = ctx.store.getState().tables;
+  return rowsIn(ctx.store, tables, list.id).some(([, row]) => pushable(ctx, row, list)) || movesTouch(ctx, list.id, list.href);
 }
 
 /**
@@ -296,7 +298,13 @@ async function pullList(ctx: EngineContext, backend: ListsBackend, run: TaskRun,
     const byUid = new Map<string, string>();
     const movedHere = new Map<string, string>();
     const away = new Set<string>();
-    for (const [id, row] of tables.tasks) {
+    const listRows = rowsIn(ctx.store, tables, list.id);
+    const added: string[] = [];
+    // The rows the read can be about: in the list, claimed or copied there, or elsewhere moving.
+    const candidates = inTableOrder(
+      ctx.store, tables, listRows, rowsFrom(ctx.store, tables, list.href), rowsMovingTo(ctx.store, tables, list.href), strays(ctx.store, tables, ctx.backendId),
+    );
+    for (const [id, row] of candidates) {
       if (!mine(ctx, row, tables)) continue;
       const remote = syncOf(row)?.remote;
       const here = row.data.listId === list.id;
@@ -323,10 +331,12 @@ async function pullList(ctx: EngineContext, backend: ListsBackend, run: TaskRun,
       if (id) seen.add(id);
       if (matched && byHref.get(cloud.ref.href) === matched && tables.tasks.get(matched)?.data.listId !== list.id) run.atSource.add(matched);
       const before = moved ? tx.raw('tasks', moved) : undefined;
-      note(id, cloud, reconcileTask(tx, id ? tx.raw('tasks', id) : undefined, cloud, context));
+      const result = reconcileTask(tx, id ? tx.raw('tasks', id) : undefined, cloud, context);
+      if (result.kind === 'added') added.push(result.id);
+      note(id, cloud, result);
       if (before) landed(ctx, tx, before);
     }
-    for (const [id] of tables.tasks) {
+    for (const [id] of listRows) {
       const row = seen.has(id) ? undefined : tx.raw('tasks', id);
       // Rows in another list now are moves (moves.ts), and a row whose MOVE may have landed
       // elsewhere (`moving`) is found there: the read says nothing about them.
@@ -344,7 +354,7 @@ async function pullList(ctx: EngineContext, backend: ListsBackend, run: TaskRun,
       const remote = without(sync.remote, 'token', 'contentToken');
       tx.setSync('lists', list.id, { ...sync, remote: token === undefined ? remote : { ...remote, token, contentToken: token } } as ListSync);
     }
-    found = checkStructure(ctx, tx, list.id, list.href, before, contents, purged);
+    found = checkStructure(ctx, tx, list.id, list.href, before, contents, purged, [...listRows.map(([id]) => id), ...added]);
   });
   run.read.set(list.id, list.href);
   for (const hold of holds) await holdMerge(ctx, run, list, hold.id, hold.cloud, hold.plan);
@@ -420,7 +430,7 @@ async function pushList(ctx: EngineContext, backend: ListsBackend, pass: Pass, r
 function writeOrder(ctx: EngineContext, run: TaskRun, list: SyncedList): string[] {
   const { tables, index } = ctx.store.getState();
   const map = index.tasksByList.get(list.id) ?? {};
-  return [...tables.tasks]
+  return rowsIn(ctx.store, tables, list.id)
     .filter(([, row]) => !row.sync?.deleted && pushable(ctx, row, list, run))
     .map(([id, row]) => ({ id, depth: depthOf(map, row.data.task.uid) }))
     .sort((a, b) => a.depth - b.depth)
@@ -429,7 +439,7 @@ function writeOrder(ctx: EngineContext, run: TaskRun, list: SyncedList): string[
 
 /** The list's deletes, parents first by the server's parents (the bases). */
 function deleteOrder(ctx: EngineContext, list: SyncedList): { ids: string[]; server: Map<string, { task: Task }> } {
-  const rows = [...tasksOf(ctx)].filter(([, row]) => row.data.listId === list.id && mine(ctx, row));
+  const rows = rowsIn(ctx.store, ctx.store.getState().tables, list.id).filter(([, row]) => mine(ctx, row));
   const server = new Map<string, { task: Task }>();
   for (const [, row] of rows) {
     const base = syncOf(row)?.base;

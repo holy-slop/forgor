@@ -11,6 +11,7 @@ import {
 } from '../taskConflicts';
 import { resolveMoveClash, settleMoved } from './moves';
 import { mine, taskDirty, without, withParent, type ConflictRecord, type EngineContext, type ListSync, type TaskSync } from './types';
+import { allTasks, rowsIn } from './rows';
 
 /**
  * Reminder conflicts in the engine (docs/conflicts.md #14–#20, #24; decision 12): the conflict
@@ -29,7 +30,17 @@ const syncOf = (row: Row<TaskRecord>) => row.sync as TaskSync | undefined;
 
 /** The list's task rows of this backend, tombstones included. */
 function listRows(ctx: EngineContext, tables: Tables, listId: string): Entry[] {
-  return [...tables.tasks].filter(([, row]) => row.data.listId === listId && mine(ctx, row, tables));
+  return rowsIn(ctx.store, tables, listId).filter(([, row]) => mine(ctx, row, tables));
+}
+
+/** The given rows as they are in `tx`, those still in the list and of this backend. */
+function rowsById(ctx: EngineContext, tx: Tx, listId: string, ids: readonly string[]): Entry[] {
+  const out: Entry[] = [];
+  for (const id of new Set(ids)) {
+    const row = tx.raw('tasks', id);
+    if (row && row.data.listId === listId && mine(ctx, row, tx.state().tables)) out.push([id, row]);
+  }
+  return out;
 }
 
 /** The row of `uid` in the list (a live row before a tombstone). */
@@ -80,9 +91,9 @@ export function listBefore(ctx: EngineContext, tables: Tables, listId: string): 
  */
 export function checkStructure(
   ctx: EngineContext, tx: Tx, listId: string, listHref: string, before: ListBefore, cloud: readonly RemoteTask[],
-  purged: ReadonlyMap<string, string>,
+  purged: ReadonlyMap<string, string>, ids?: readonly string[],
 ): StructureHold[] {
-  const rows = listRows(ctx, tx.state().tables, listId);
+  const rows = ids ? rowsById(ctx, tx, listId, ids) : listRows(ctx, tx.state().tables, listId);
   const next: Record<string, Task> = {};
   const deleted = new Map<string, 'user' | 'clear'>();
   for (const [, row] of rows) {
@@ -173,11 +184,10 @@ function mergeChildren(detail: Conflict['detail'], added: Conflict['detail']): C
 }
 
 /** The listed children (#18) still under the task here; none left: no detail. */
-function listedChildren(tables: Tables, listId: string, uid: string, detail: NonNullable<Conflict['detail']>): Conflict['detail'] {
-  const live = tables.tasks;
+function listedChildren(ctx: EngineContext, tables: Tables, listId: string, uid: string, detail: NonNullable<Conflict['detail']>): Conflict['detail'] {
   const under = new Set<string>();
-  for (const [, row] of live) {
-    if (row.data.listId === listId && !row.sync?.deleted && row.data.task.parentUid === uid) under.add(row.data.task.uid);
+  for (const [, row] of rowsIn(ctx.store, tables, listId)) {
+    if (!row.sync?.deleted && row.data.task.parentUid === uid) under.add(row.data.task.uid);
   }
   const keys: string[] = [];
   const affected: string[] = [];
@@ -199,7 +209,7 @@ function listedChildren(tables: Tables, listId: string, uid: string, detail: Non
 export async function reviewHolds(ctx: EngineContext): Promise<void> {
   await reviewOwners(ctx);
   const tables = ctx.store.getState().tables;
-  for (const [, row] of tables.tasks) {
+  for (const [, row] of allTasks(tables)) {
     const held = row.sync?.held;
     if (!held || row.sync?.backend !== ctx.backendId) continue;
     const conflict = ctx.center.getSnapshot().conflicts.find((c) => c.id === held);
@@ -210,7 +220,7 @@ export async function reviewHolds(ctx: EngineContext): Promise<void> {
       if (JSON.stringify(fields) !== JSON.stringify(conflict.fields)) patch.fields = fields;
     }
     if (conflict.kind === 'deletedEdited' && conflict.detail?.keys) {
-      const detail = listedChildren(tables, conflict.owner.id, conflict.object.key, conflict.detail);
+      const detail = listedChildren(ctx, tables, conflict.owner.id, conflict.object.key, conflict.detail);
       if (JSON.stringify(detail) !== JSON.stringify(conflict.detail)) patch.detail = detail;
     }
     if (!('fields' in patch) && !('detail' in patch)) continue;

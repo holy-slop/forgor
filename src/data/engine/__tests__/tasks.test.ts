@@ -6,9 +6,10 @@ import { deleteTasks, updateTask } from '../../store/lists';
 import type { Row } from '../../store/types';
 import type { Conflict } from '../../sync/conflicts';
 import { MERGE_ROUNDS } from '../../taskConflicts';
-import { todoIcs } from '../../__tests__/helpers/caldav';
+import { listEntry, todoIcs } from '../../__tests__/helpers/caldav';
 import { taskDirty, type ListSync, type TaskSync } from '../types';
-import { BACKEND, harness, WORK, type Harness } from './harness';
+import { __taskScans } from '../rows';
+import { BACKEND, harness, HOME, WORK, type Harness } from './harness';
 
 const REPORT = `${WORK.url}work-report-0.ics`;
 const SLIDES = `${WORK.url}work-slides-1.ics`;
@@ -789,5 +790,25 @@ describe('the step', () => {
     expect(await passCalls(h)).toEqual({ calls: ['PROPFIND'], failures: ['error'] });
     expect(h.store.getState().tables.tasks.size).toBe(0);
     expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'REPORT', 'REPORT'], failures: [] });
+  });
+
+  it('a pass over 20 lists of 50 tasks goes through the task table a bounded number of times, not once per list', async () => {
+    const lists = Array.from({ length: 20 }, (_, i) => listEntry(`${HOME}list-${i}/`, `List ${i}`, { color: '#007AFF', order: i }));
+    const tasks = Object.fromEntries(lists.map((list) => [list.displayName, Array.from({ length: 50 }, (_, j) => `Task ${j}`)]));
+    const h = await harness({ lists, tasks });
+    expect(await h.pass()).toEqual([]);
+    const rows = h.store.getState().tables.tasks.size;
+    expect(rows).toBe(1000);
+    const scans = async (full: boolean) => {
+      __taskScans.count = 0;
+      expect(await h.pass({ full })).toEqual([]);
+      return __taskScans.count;
+    };
+    // An idle pass (nothing to send) and a full one: a few looks at the whole table, none per list.
+    expect(await scans(false)).toBeLessThanOrEqual(6 * rows);
+    expect(await scans(true)).toBeLessThanOrEqual(6 * rows);
+    // One edit in one list: the same bound.
+    rename(h, h.listId('List 7'), 'list-7-task-3-3', 'Edited');
+    expect(await scans(false)).toBeLessThanOrEqual(8 * rows);
   });
 });

@@ -10,6 +10,7 @@ import {
   depthOf, endsPass, listConfirmed, mine, passError, sameTask, StorageFailure, syncsAt, without, withParent,
   type ConflictRecord, type EngineContext, type ListSync, type TaskSync,
 } from './types';
+import { allTasks, rowsFrom, rowsIn, rowsMovingTo } from './rows';
 
 /**
  * Moves between lists of one backend (docs/conflicts.md #21–#23), the `moves` stage of the tasks
@@ -77,22 +78,18 @@ export function moveTarget(ctx: EngineContext, tables: Tables, row: Row<TaskReco
 }
 
 /** The list is the source or the target of a move to send, or a MOVE may have landed in it: it is read first. */
-export function movesTouch(ctx: EngineContext, href: string): boolean {
-  const tables = ctx.store.getState().tables;
-  for (const row of tables.tasks.values()) {
-    if (mine(ctx, row) && syncOf(row)?.remote?.moving?.list === href) return true; // a MOVE that may have landed there
-    const to = moveTarget(ctx, tables, row);
-    if (to !== undefined && (to === href || syncOf(row)!.remote!.list === href)) return true;
-  }
-  return false;
+export function movesTouch(ctx: EngineContext, listId: string, href: string): boolean {
+  const { store } = ctx;
+  const tables = store.getState().tables;
+  if (rowsMovingTo(store, tables, href).some(([, row]) => mine(ctx, row))) return true; // a MOVE that may have landed there
+  if (rowsIn(store, tables, listId).some(([, row]) => moveTarget(ctx, tables, row) === href)) return true;
+  return rowsFrom(store, tables, href).some(([, row]) => moveTarget(ctx, tables, row) !== undefined);
 }
 
 /** A task moves out of the list (its server copy is there, the row is in another list): its delete waits. */
 export function movesOut(ctx: EngineContext, listId: string, href: string): boolean {
-  for (const row of ctx.store.getState().tables.tasks.values()) {
-    if (mine(ctx, row) && !row.sync?.deleted && row.data.listId !== listId && syncOf(row)?.remote?.list === href) return true;
-  }
-  return false;
+  const tables = ctx.store.getState().tables;
+  return rowsFrom(ctx.store, tables, href).some(([, row]) => mine(ctx, row) && !row.sync?.deleted && row.data.listId !== listId);
 }
 
 /**
@@ -155,7 +152,7 @@ export async function syncMoves(ctx: EngineContext, backend: ListsBackend, run: 
 
 /** A live row of this backend moving out of the list at `href` with that uid. */
 function movingOut(ctx: EngineContext, tables: Tables, listId: string, href: string, uid: string): Row<TaskRecord> | undefined {
-  for (const row of tables.tasks.values()) {
+  for (const [, row] of rowsFrom(ctx.store, tables, href)) {
     if (row.data.task.uid !== uid || row.data.listId === listId || row.sync?.deleted || !mine(ctx, row)) continue;
     if (syncOf(row)?.remote?.list === href) return row;
   }
@@ -191,7 +188,7 @@ function follow(ctx: EngineContext, lists: readonly SyncedList[]): void {
  */
 function unclaim(ctx: EngineContext, run: TaskRun, lists: readonly SyncedList[]): void {
   ctx.write((tx) => {
-    for (const [id, row] of tx.state().tables.tasks) {
+    for (const [id, row] of allTasks(tx.state().tables)) {
       const remote = syncOf(row)?.remote;
       const target = remote?.moving && lists.find((list) => list.href === remote.moving!.list);
       if (!remote?.moving || !mine(ctx, row) || (target && !run.read.has(target.id))) continue;
@@ -209,7 +206,7 @@ function unclaim(ctx: EngineContext, run: TaskRun, lists: readonly SyncedList[])
 function reclaim(ctx: EngineContext, backend: ListsBackend, run: TaskRun, lists: readonly SyncedList[]): void {
   ctx.write((tx) => {
     const tables = tx.state().tables;
-    for (const [id, row] of tables.tasks) {
+    for (const [id, row] of allTasks(tables)) {
       const sync = syncOf(row);
       if (!sync?.remote || sync.remote.etag || sync.deleted || run.waiting.has(id)) continue;
       const to = moveTarget(ctx, tables, row);
@@ -225,7 +222,7 @@ function reclaim(ctx: EngineContext, backend: ListsBackend, run: TaskRun, lists:
 function moveOrder(ctx: EngineContext, run: TaskRun, lists: readonly SyncedList[]): string[] {
   const { tables, index } = ctx.store.getState();
   const out: { id: string; depth: number }[] = [];
-  for (const [id, row] of tables.tasks) {
+  for (const [id, row] of allTasks(tables)) {
     const target = movable(ctx, run, lists, tables, id, row);
     if (target) out.push({ id, depth: depthOf(index.tasksByList.get(target.id) ?? {}, row.data.task.uid) });
   }
