@@ -11,7 +11,7 @@ npx expo start --go
 
 Add `--tunnel` (and a fixed `--port` if you like) when the phone is not on the same network; see [Dev server and Fast Refresh](#dev-server-and-fast-refresh).
 
-Open the QR code on an iPhone with a compatible Expo Go on the same network, then choose **Try with sample data** or sign in (see [Signing in](features.md#signing-in)).
+Open the QR code on an iPhone with a compatible Expo Go on the same network. This build runs device-only: it opens straight into Home on the iPhone's own store and needs no sign-in.
 
 Run Metro from a checkout with its own installed `node_modules`, including for editor and rich-text checks. A worktree symlink to dependencies outside the project can pass tests while Expo DOM components fail to load in development. Use the checkout containing the dependencies and the revision you want to test.
 
@@ -62,7 +62,7 @@ EAS Workflows run `.eas/workflows/checks.yml` (Jest, tsc, lint on a Linux worker
 
 ## Checking on a phone
 
-Device checks happen on the owner's iPhone: open Forgor in Expo Go on iOS 26+, choose **Try with sample data** and stay in demo. Record the screen, taps and actual result for any failure, and take screenshots only in demo. Things worth checking by hand because nothing else covers them:
+Device checks happen on the owner's iPhone: open Forgor in Expo Go on iOS 26+; it runs device-only on the iPhone's own store, with no sign-in. Never sign it in to the real server. Record the screen, taps and actual result for any failure, and take screenshots only of the device-only app. Things worth checking by hand because nothing else covers them:
 
 - Native VoiceOver speech, Dynamic Type at the largest size, light and dark mode, 12/24-hour time, caret continuity and keyboard timing.
 - Taps on multi-button rows (see [SwiftUI List rows](expo-ui.md#swiftui-list-rows)).
