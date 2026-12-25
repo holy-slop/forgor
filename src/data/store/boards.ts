@@ -34,6 +34,7 @@ function removeColumnCards(tx: Tx, columnId: string): void {
 }
 
 export function deleteBoard(tx: Tx, id: string): void {
+  need(tx.get('boards', id), 'board');
   const { tables } = tx.state();
   for (const [cardId, row] of tables.cards) if (row.data.boardId === id) removeCardCascade(tx, cardId);
   for (const [columnId, row] of tables.columns) if (row.data.boardId === id) tx.remove('columns', columnId);
@@ -65,6 +66,7 @@ export function moveColumn(tx: Tx, id: string, toIndex: number): void {
 }
 
 export function deleteColumn(tx: Tx, id: string): void {
+  need(tx.get('columns', id), 'column');
   removeColumnCards(tx, id);
   tx.remove('columns', id);
 }

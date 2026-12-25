@@ -1,6 +1,7 @@
 import type { Task } from '../../../model';
 import { MemorySyncStore } from '../../sync/store';
 import { LocalStore } from '../localStore';
+import { updateTask as modelUpdateTask } from '../../../model/tree';
 import {
   applyTaskMap, createList, deleteList, deleteTasks, moveTasks, reorderLists, retagAllTasks, updateList, updateTask,
 } from '../lists';
@@ -60,6 +61,30 @@ describe('list and task mutations', () => {
     });
     expect(ok).toEqual([true, false]);
     expect(store.getState().tables.tasks.get('r1')?.data.task.title).toBe('x');
+  });
+
+  it('updateTask ignores uid, parentUid and sortOrder in the patch', () => {
+    const store = makeStore();
+    store.transact((tx) => tx.put('tasks', 'r1', row('r1', 'L', t('a', { parentUid: 'p' }))));
+    store.transact((tx) => {
+      updateTask(tx, 'L', 'a', { uid: 'z', parentUid: 'q', sortOrder: 5, title: 'x' });
+    });
+    const task = store.getState().tables.tasks.get('r1')!.data.task;
+    expect([task.uid, task.parentUid, task.sortOrder, task.title]).toEqual(['a', 'p', 1024, 'x']);
+    expect(store.getState().index.taskIdByUid.get('L')?.get('a')).toBe('r1');
+    expect(store.getState().index.taskIdByUid.get('L')?.has('z')).toBe(false);
+  });
+
+  it('updateTask completes a recurring task like the model helper', () => {
+    const now = '2026-03-01T10:00:00.000Z';
+    const rec = t('a', { due: '2026-03-01T09:00:00.000Z', rrule: 'FREQ=DAILY' } as Partial<Task>);
+    const expected = modelUpdateTask({ a: rec }, 'a', { completed: true }, now).a;
+    const store = makeStore();
+    store.transact((tx) => tx.put('tasks', 'r1', row('r1', 'L', rec)));
+    store.transact((tx) => {
+      updateTask(tx, 'L', 'a', { completed: true }, now);
+    });
+    expect(store.getState().tables.tasks.get('r1')?.data.task).toEqual(expected);
   });
 
   it('deleteTasks removes descendants', () => {

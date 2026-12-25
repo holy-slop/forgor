@@ -130,6 +130,67 @@ describe('LocalStore persistence', () => {
   });
 });
 
+describe('LocalStore hardening', () => {
+  it('treats a record without a data object as corrupt', async () => {
+    const inner = new MemorySyncStore();
+    await inner.batch([
+      { key: 'cards/z', value: null },
+      { key: 'cards/n', value: 42 },
+      { key: 'cards/e', value: {} },
+      { key: 'cards/ok', value: { data: card('ok') } },
+    ]);
+    const batch = jest.spyOn(inner, 'batch');
+    const store = make(inner);
+    await store.hydrate();
+    const cards = store.getState().tables.cards;
+    expect([...cards.keys()]).toEqual(['ok']);
+    expect(store.getState().storage).toBe(CORRUPT);
+    batch.mockClear();
+    store.transact((tx) => tx.put('cards', 'z', card('z')));
+    store.transact((tx) => tx.remove('cards', 'z'));
+    await store.persisted();
+    const all = batch.mock.calls.flatMap(([puts, deletes]) => [...puts.map((p) => p.key), ...(deletes ?? [])]);
+    expect(all).not.toContain('cards/z');
+    expect(await inner.get('cards/z')).toBeNull();
+  });
+
+  it('skips a record of another version silently', async () => {
+    const inner = new MemorySyncStore();
+    (inner as unknown as { rows: Map<string, string> }).rows.set(
+      'cards/v', JSON.stringify({ v: 2, value: { data: card('v') } }),
+    );
+    const store = make(inner);
+    await store.hydrate();
+    expect(store.getState().tables.cards.size).toBe(0);
+    expect(store.getState().storage).toBeUndefined();
+  });
+
+  it('a throwing subscriber does not break the write retry', async () => {
+    const inner = new MemorySyncStore();
+    let fail = true;
+    const records: SyncStore = {
+      get: (k) => inner.get(k),
+      scan: (p, o) => inner.scan(p, o),
+      batch: (puts, deletes) => (fail ? ((fail = false), Promise.reject(new Error('disk'))) : inner.batch(puts, deletes)),
+      clear: () => inner.clear(),
+    };
+    const queue: (() => void)[] = [];
+    const timers: Timers = { set: (fn) => (queue.push(fn), () => undefined) };
+    const store = make(records, { timers });
+    store.transact((tx) => tx.put('cards', 'a', card('a')));
+    store.subscribe(() => { throw new Error('boom'); });
+    const second = jest.fn();
+    store.subscribe(second);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.getState().storage).toBe("Couldn't save changes on this iPhone. Retrying…");
+    expect(second).toHaveBeenCalled();
+    queue.shift()!();
+    await store.persisted();
+    expect(await inner.get('cards/a')).toBeDefined();
+    expect(store.getState().storage).toBeUndefined();
+  });
+});
+
 describe('LocalStore review follow-ups', () => {
   it('put on a tombstoned row restores it keeping sync and origin', () => {
     const store = make(new MemorySyncStore());

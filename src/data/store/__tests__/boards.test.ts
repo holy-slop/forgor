@@ -47,7 +47,7 @@ describe('boards', () => {
 
   it('moveCard reorders like Deck', () => {
     const { store, c1, c2 } = setup();
-    const [a, b, c] = store.transact((tx) => ['a', 'b', 'c'].map((t) => createCard(tx, c1, t)));
+    const [a, , c] = store.transact((tx) => ['a', 'b', 'c'].map((t) => createCard(tx, c1, t)));
     expect(orders(store, c1)).toEqual({ a: 0, b: 1, c: 2 });
     store.transact((tx) => moveCard(tx, c, c1, 0));
     expect(orders(store, c1)).toEqual({ c: 0, a: 1, b: 2 });
@@ -55,7 +55,6 @@ describe('boards', () => {
     expect(orders(store, c2)).toEqual({ a: 0 });
     expect(orders(store, c1)).toEqual({ c: 0, b: 2 });
     expect(store.getState().tables.cards.get(a)?.data.columnId).toBe(c2);
-    void b;
   });
 
   it('cascades', () => {
@@ -84,6 +83,12 @@ describe('boards', () => {
     for (const name of ['boards', 'columns', 'cards', 'labels', 'comments', 'drafts'] as const) {
       expect(t[name].size).toBe(0);
     }
+  });
+
+  it('deleteBoard and deleteColumn throw on a missing id', () => {
+    const { store } = setup();
+    expect(() => store.transact((tx) => deleteBoard(tx, 'nope'))).toThrow('board not found');
+    expect(() => store.transact((tx) => deleteColumn(tx, 'nope'))).toThrow('column not found');
   });
 
   it('deleteCard cascades comments and drafts', () => {

@@ -163,8 +163,8 @@ export class LocalStore {
     }
   }
 
-  /** Every listener runs; the first error is rethrown afterwards. */
-  private notify(): void {
+  /** Every listener runs; the first error is rethrown afterwards unless `swallow` (background callers). */
+  private notify(swallow = false): void {
     const errors: unknown[] = [];
     for (const listener of [...this.listeners]) {
       try {
@@ -173,7 +173,7 @@ export class LocalStore {
         errors.push(error);
       }
     }
-    if (errors.length > 0) throw errors[0];
+    if (!swallow && errors.length > 0) throw errors[0];
   }
 
   private baseStorage(): string | undefined {
@@ -184,7 +184,7 @@ export class LocalStore {
     if (this.state.storage === storage) return;
     const { storage: _old, ...rest } = this.state;
     this.state = storage === undefined ? rest : { ...rest, storage };
-    this.notify();
+    this.notify(true);
   }
 
   private buildBatch(tokens: readonly string[]): WriteBatch {
@@ -222,6 +222,11 @@ export class LocalStore {
       const records = await this.records.scan<string>(prefix, options);
       const ids = new Set<string>();
       for (const { key, value } of records) {
+        const data = (value as { data?: unknown } | null)?.data;
+        if (typeof data !== 'object' || data === null) {
+          this.corrupt.add(key);
+          continue;
+        }
         const id = key.slice(prefix.length);
         tables[table].set(id, value as unknown as Row<unknown>);
         ids.add(id);

@@ -1,7 +1,7 @@
 import type { Task, TaskList, TaskMap } from '../../model';
 import { SORT_ORDER_STEP } from '../../model/types';
 import { retagTasks } from '../../model/tags';
-import { childrenOf, descendantsOf } from '../../model/tree';
+import { childrenOf, descendantsOf, updateTask as updateTaskMap } from '../../model/tree';
 import type { Tx } from './types';
 
 const EMPTY_MAP: TaskMap = {};
@@ -62,11 +62,13 @@ export function applyTaskMap(tx: Tx, listId: string, next: TaskMap, skipUid?: st
   }
 }
 
-export function updateTask(tx: Tx, listId: string, uid: string, patch: Partial<Task>): boolean {
+/** Patches like the model's `updateTask`: `uid`, `parentUid` and `sortOrder` are ignored and dates are normalised. */
+export function updateTask(tx: Tx, listId: string, uid: string, patch: Partial<Task>, nowIso?: string): boolean {
   const id = rowId(tx, listId, uid);
   const row = id ? tx.get('tasks', id) : undefined;
   if (!id || !row) return false;
-  tx.put('tasks', id, { ...row.data, task: { ...row.data.task, ...patch } });
+  const task = updateTaskMap({ [uid]: row.data.task }, uid, patch, nowIso)[uid];
+  tx.put('tasks', id, { ...row.data, task });
   return true;
 }
 
