@@ -1,4 +1,6 @@
-import type { Task } from '../../model';
+import type { ListFields, Task } from '../../model';
+
+export type { ListFields };
 
 /**
  * A place lists and boards can also live, as the sync engine sees it. An adapter does I/O and wire
@@ -17,7 +19,6 @@ export interface BoardsBackend {
   readonly supports: { comments: boolean; labels: boolean; doneColumns: boolean };
 }
 
-export interface ListFields { name: string; color: string; icon?: string; order?: number }
 export interface ListRef { href: string }
 export interface RemoteList { ref: ListRef; fields: ListFields; readOnly: boolean; token?: string }
 export interface TaskAddress { list: string; href: string }          // list = the list's href
