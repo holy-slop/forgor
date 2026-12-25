@@ -490,6 +490,128 @@ describe('moves: edge cases', () => {
   });
 });
 
+describe('moves: review fixes', () => {
+  it('a lost MOVE answer, then moved back: adopted where it landed, moved back; one row, no conflict', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'milk', personal);
+    h.todos.failAfter = (call) => call === 'MOVE milk.ics';
+    expect(await h.pass()).toEqual(['offline']);
+    await h.restart();
+    move(h, personal, 'milk', work);
+
+    expect(await h.pass()).toEqual([]);
+    expect(await h.pass({ full: true })).toEqual([]);
+    expect(rowsWithUid(h, 'milk')).toHaveLength(1);
+    expect(rowOf(h, work, 'milk')).toBeDefined();
+    expect(conflicts(h)).toEqual([]);
+    expect(serverUids(h, WORK.url)).toContain('milk');
+    expect(serverUids(h, PERSONAL.url)).toEqual([]);
+    expect(dirty(h, work, 'milk')).toBe(false);
+  });
+
+  it('a lost MOVE answer, then moved to a third list: adopted where it landed, then moved there; no conflict', async () => {
+    const { h, work, personal, errands } = await setup(TRIP, [], []);
+    move(h, work, 'milk', personal);
+    h.todos.failAfter = (call) => call === 'MOVE milk.ics';
+    expect(await h.pass()).toEqual(['offline']);
+    await h.restart();
+    move(h, personal, 'milk', errands);
+
+    expect(await h.pass()).toEqual([]);
+    expect(await h.pass({ full: true })).toEqual([]);
+    expect(rowsWithUid(h, 'milk')).toHaveLength(1);
+    expect(rowOf(h, errands, 'milk')).toBeDefined();
+    expect(conflicts(h)).toEqual([]);
+    expect(serverUids(h, ERRANDS.url)).toEqual(['milk']);
+    expect(serverUids(h, PERSONAL.url)).toEqual([]);
+    expect(serverUids(h, WORK.url)).not.toContain('milk');
+  });
+
+  it('a lost MOVE answer, then moved back, while the target can\'t be read: nothing is written until it is', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'milk', personal);
+    h.todos.failAfter = (call) => call === 'MOVE milk.ics';
+    expect(await h.pass()).toEqual(['offline']);
+    move(h, personal, 'milk', work);
+    let reports = 0;
+    h.todos.failWhen = (call) => call === 'REPORT' && ++reports === 2; // Personal's read fails
+
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    h.todos.failWhen = undefined;
+    expect(await h.pass()).toEqual([]);
+    expect(rowsWithUid(h, 'milk')).toHaveLength(1);
+    expect(conflicts(h)).toEqual([]);
+    expect(serverUids(h, WORK.url)).toContain('milk');
+    expect(serverUids(h, PERSONAL.url)).toEqual([]);
+  });
+
+  it('a lost MOVE answer, then deleted here while the target can\'t be read: deleted where it landed', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'milk', personal);
+    h.todos.failAfter = (call) => call === 'MOVE milk.ics';
+    expect(await h.pass()).toEqual(['offline']);
+    h.edit((tx) => void deleteTasks(tx, personal, ['milk'], 'user'));
+    let reports = 0;
+    h.todos.failWhen = (call) => call === 'REPORT' && ++reports === 2; // Personal's read fails
+
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    h.todos.failWhen = undefined;
+    expect(writes((await passCalls(h)).calls)).toEqual(['DELETE milk.ics']);
+    expect(serverUids(h, PERSONAL.url)).toEqual([]);
+    expect(serverUids(h, WORK.url)).not.toContain('milk');
+    expect(rowsWithUid(h, 'milk')).toEqual([]);
+  });
+
+  it('a MOVE that did not land, then moved back and edited: written where it is', async () => {
+    const { h, work, personal } = await setup(TRIP);
+    move(h, work, 'milk', personal);
+    h.todos.failNext = (call) => (call === 'MOVE milk.ics' ? new OfflineError() : false);
+    expect(await h.pass()).toEqual(['offline']);
+    move(h, personal, 'milk', work);
+    rename(h, work, 'milk', 'Oat milk');
+
+    expect(writes((await passCalls(h)).calls)).toEqual(['PUT milk.ics']);
+    expect(serverTask(h, WORK.url, 'milk').title).toBe('Oat milk');
+    expect(syncOf(h, work, 'milk')?.remote?.moving).toBeUndefined();
+    expect(dirty(h, work, 'milk')).toBe(false);
+  });
+
+  it('restored subtasks wait for their source\'s read before they are created in the target', async () => {
+    const { h, work, personal } = await setup([t('trip', 'Plan trip'), t('hotel', 'Book hotel', under('trip')), t('milk', 'Milk')]);
+    move(h, work, 'trip', personal);
+    h.todos.tamperDelete(`${WORK.url}trip.ics`); // the cloud deleted the parent only
+    await h.pass();
+    expect(conflicts(h).map((c) => c.kind)).toEqual(['editedDeleted']);
+    await h.center.resolve(conflicts(h)[0].id, { kind: 'option', option: 'restore' });
+
+    h.todos.failNext = (call) => call === 'REPORT'; // Work's read fails (a transient error)
+    await h.pass();
+    expect(h.todos.calls.filter((c) => c === 'PUT-new hotel')).toEqual([]);
+    for (let i = 0; i < 3; i++) await h.pass();
+
+    expect(rowsWithUid(h, 'hotel')).toHaveLength(1);
+    expect(serverUids(h, WORK.url)).toEqual(['milk']);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['hotel', 'trip']);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('accepting a moved parent\'s deletion keeps a subtask edited since the move', async () => {
+    const { h, work, personal } = await setup([t('trip', 'Plan trip'), t('hotel', 'Book hotel', under('trip')), t('milk', 'Milk')]);
+    move(h, work, 'trip', personal);
+    rename(h, personal, 'hotel', 'Book a hotel');
+    h.todos.tamperDelete(`${WORK.url}trip.ics`); // the cloud deleted the parent only
+    await h.pass();
+    expect(conflicts(h).map((c) => c.kind)).toEqual(['editedDeleted']);
+    await h.center.resolve(conflicts(h)[0].id, { kind: 'option', option: 'accept' });
+
+    await h.pass();
+    await h.pass();
+    expect(rowsWithUid(h, 'hotel')).toHaveLength(1);
+    expect(serverTask(h, PERSONAL.url, 'hotel').title).toBe('Book a hotel');
+    expect(serverUids(h, WORK.url)).toEqual(['milk']);
+  });
+});
+
 describe('moves: carried rules', () => {
   it('a MOVE read back without an ETag is adopted from the target\'s read; no write goes out unconditional', async () => {
     const { h, work, personal } = await setup(TRIP);

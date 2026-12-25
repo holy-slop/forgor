@@ -300,7 +300,9 @@ async function pullList(ctx: EngineContext, backend: ListsBackend, run: TaskRun,
       const here = row.data.listId === list.id;
       if (remote?.etag) {
         if (remote.list === list.href) byHref.set(remote.href, id);
-        else if (here) movedHere.set(row.data.task.uid, id); // moved here: a lost MOVE, or the cloud moved it here too
+        // Moved here (the cloud moved it here too), or a MOVE to here may have landed (`moving`,
+        // whatever list the row is in now): matched by uid, adopted where it is.
+        else if (here || remote.moving?.list === list.href) movedHere.set(row.data.task.uid, id);
         else if (!row.sync?.deleted && remote.list !== hrefOf(tables, row.data.listId)) away.add(row.data.task.uid);
       } else if (here || remote?.list === list.href) {
         byUid.set(row.data.task.uid, id); // a create not confirmed yet (claimed here, or here now)
@@ -322,8 +324,10 @@ async function pullList(ctx: EngineContext, backend: ListsBackend, run: TaskRun,
     }
     for (const [id] of tables.tasks) {
       const row = seen.has(id) ? undefined : tx.raw('tasks', id);
-      // Rows in another list now are moves (moves.ts); the read says nothing about them.
-      if (!row || !mine(ctx, row) || row.data.listId !== list.id || syncOf(row)?.remote?.list !== list.href) continue;
+      // Rows in another list now are moves (moves.ts), and a row whose MOVE may have landed
+      // elsewhere (`moving`) is found there: the read says nothing about them.
+      const remote = row && syncOf(row)?.remote;
+      if (!row || !mine(ctx, row) || row.data.listId !== list.id || remote?.list !== list.href || remote.moving) continue;
       const result = reconcileTask(tx, row, 'gone', context);
       const origin = originOf(row);
       if (result.kind === 'purged' && origin) purged.set(row.data.task.uid, origin.ics);
@@ -375,7 +379,7 @@ function pushable(ctx: EngineContext, row: Row<TaskRecord>, list: SyncedList, ru
   const sync = syncOf(row);
   if (!mine(ctx, row) || row.data.listId !== list.id) return false;
   if (sync?.held || sync?.refused || run?.waiting.has(row.data.id)) return false;
-  if (sync?.remote && sync.remote.list !== list.href) return false;
+  if (sync?.remote && (sync.remote.list !== list.href || sync.remote.moving)) return false; // a move (or one that may have landed)
   if (!taskDirty(row, list.href)) return false;
   return !!sync?.remote?.etag || !!sync?.deleted || row.data.task.title.trim() !== '';
 }
@@ -582,7 +586,8 @@ async function pushDelete(
     const sync = row && syncOf(row);
     if (!row || !sync?.deleted || sync.backend !== ctx.backendId) return 'next';
     const uid = row.data.task.uid;
-    const waits = sync.held || sync.refused || run.waiting.has(id); // a moved row's delete goes to where it is
+    // A moved row's delete goes to where it is; one whose MOVE may have landed waits to be found.
+    const waits = sync.held || sync.refused || run.waiting.has(id) || sync.remote?.moving;
     if (waits || serverAncestors(server, uid).some((parent) => blocked.has(parent))) {
       blocked.add(uid);
       return 'next';
