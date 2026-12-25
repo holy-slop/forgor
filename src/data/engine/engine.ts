@@ -6,6 +6,7 @@ import type { TableName } from '../store/types';
 import { ownerKey, type Conflict, type ConflictCenter, type Resolution } from '../sync/conflicts';
 import type { SyncTarget } from '../sync/scheduler';
 import { COLLECTIONS, resolveList, syncLists } from './lists';
+import { syncTasks } from './tasks';
 import { StorageFailure, without, type EngineContext, type Pass } from './types';
 
 export interface EngineOptions {
@@ -32,9 +33,10 @@ const HELD_TABLES: TableName[] = ['lists', 'tasks'];
 /**
  * Syncs the `LocalStore` with one backend (docs/superpowers/specs/2026-12-25-local-first-design.md,
  * "SyncEngine"). A pass runs one step per part the adapter has, in order: `lists` (the listing,
- * then the lists' own creates, field changes and deletes; `lists.ts`) and, from Task 5 on, the
- * tasks of the listed lists. The store is the source of truth: every write here is a sync-source
- * transaction, and a request goes out only once what describes it is stored.
+ * then the lists' own creates, field changes and deletes; `lists.ts`) and `tasks` (the listed
+ * lists' tasks read and reconciled, then their creates, updates and deletes; `tasks.ts`). The
+ * store is the source of truth: every write here is a sync-source transaction, and a request goes
+ * out only once what describes it is stored.
  *
  * Outcomes: offline and sign-in failures end the pass (reported to the scheduler); a transient
  * failure counts an attempt on its row and stalls the engine (the backoff retries), the fifth
@@ -71,11 +73,14 @@ export class SyncEngine implements SyncTarget {
     };
   }
 
-  /** The steps of a pass, for the parts this adapter has. Later tasks add theirs after `lists`. */
+  /** The steps of a pass, for the parts this adapter has. */
   private steps(): Step[] {
     const steps: Step[] = [];
     const lists = this.options.adapter.lists;
-    if (lists) steps.push({ name: 'lists', run: (pass) => syncLists(this.ctx, lists, pass) });
+    if (lists) {
+      steps.push({ name: 'lists', run: (pass) => syncLists(this.ctx, lists, pass) });
+      steps.push({ name: 'tasks', run: (pass) => syncTasks(this.ctx, lists, pass) });
+    }
     return steps;
   }
 

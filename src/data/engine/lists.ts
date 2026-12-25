@@ -411,15 +411,16 @@ async function sendUpdate(ctx: EngineContext, backend: ListsBackend, id: string,
 }
 
 /**
- * #29: before the DELETE, a list whose token changed since its tasks were read is read again; tasks
- * the device doesn't know (new, or another etag) hold the delete on `containerDeleteChanged`.
- * Delete Anyway (`force`) skips the check.
+ * #29: before the DELETE, a list whose tasks were never read, or whose token changed since they
+ * were (`contentToken`), is read; tasks the device doesn't know (new, or another etag) hold the
+ * delete on `containerDeleteChanged`. Delete Anyway (`force`) skips the check.
  */
 async function sendDelete(ctx: EngineContext, backend: ListsBackend, id: string, pass: Pass): Promise<boolean> {
   const sync = syncOf(listRow(ctx, id)!);
   const href = sync.remote!.href;
   const token = pass.listed!.get(id)!.token;
-  if (!sync.force && (sync.remote!.token === undefined || sync.remote!.token !== token)) {
+  const read = sync.remote!.contentToken;
+  if (!sync.force && (read === undefined || read !== token)) {
     let contents: RemoteTask[];
     try {
       contents = await backend.readContents({ href });

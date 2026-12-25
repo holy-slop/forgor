@@ -82,7 +82,7 @@ describe('listing', () => {
       data: { id, name: 'Work', color: '#007AFF', order: 1, readOnly: false },
       sync: {
         backend: BACKEND,
-        remote: { href: WORK.url, token: h.todos.ctag(WORK.url) },
+        remote: { href: WORK.url, token: h.todos.ctag(WORK.url), contentToken: h.todos.ctag(WORK.url) },
         base: { name: 'Work', color: '#007AFF', order: 1, readOnly: false },
       },
     });
@@ -285,7 +285,7 @@ describe('creates', () => {
     expect(h.todos.calls.filter((c) => c.startsWith('MKCALENDAR'))).toEqual([`MKCALENDAR ${slugOf(href!)}`]);
     expect(row(h, id)?.sync).toEqual({
       backend: BACKEND,
-      remote: { href, token: h.todos.ctag(href!) },
+      remote: { href, token: h.todos.ctag(href!), contentToken: h.todos.ctag(href!) },
       base: { name: 'Errands', color: '#FF9500', order: 3, readOnly: false },
     });
     expect((await h.lists.listTaskLists()).filter((l) => l.displayName === 'Errands')).toHaveLength(1);
@@ -307,7 +307,7 @@ describe('creates', () => {
     expect(h.todos.calls.filter((c) => c.startsWith('MKCALENDAR'))).toHaveLength(1);
     expect(listSync(h, id)).toEqual({
       backend: BACKEND,
-      remote: { href, token: h.todos.ctag(href!) },
+      remote: { href, token: h.todos.ctag(href!), contentToken: h.todos.ctag(href!) },
       base: { name: 'Errands', color: '#FF9500', order: 3, readOnly: false },
     });
     expect([...h.store.getState().tables.lists.values()].filter((r) => r.data.name === 'Errands')).toHaveLength(1);
@@ -315,12 +315,11 @@ describe('creates', () => {
     expect(conflicts(h)).toEqual([]);
   });
 
-  it('a taken address moves the list to the new address the adapter claimed; its tasks are untouched', async () => {
+  it('a taken address moves the list to the new address the adapter claimed; its tasks go there', async () => {
     const h = await harness();
     await h.pass();
     const id = newList(h, 'Errands');
     const taskId = newTask(h, id, 'errand-1', 'Post office');
-    const task = h.store.getState().tables.tasks.get(taskId);
     h.todos.gate.hold((call) => call.startsWith('MKCALENDAR'));
     const running = h.pass();
     await waitFor(() => h.todos.calls.some((c) => c.startsWith('MKCALENDAR')));
@@ -335,7 +334,9 @@ describe('creates', () => {
     const server = await h.lists.listTaskLists();
     expect(server.find((l) => l.url === href)?.displayName).toBe('Errands');
     expect(server.find((l) => l.url === claimed)?.displayName).toBe('Someone else');
-    expect(h.store.getState().tables.tasks.get(taskId)).toBe(task);
+    const task = h.store.getState().tables.tasks.get(taskId);
+    expect(task?.data).toEqual(expect.objectContaining({ listId: id, task: expect.objectContaining({ uid: 'errand-1', title: 'Post office' }) }));
+    expect((task?.sync as TaskSync).remote).toEqual(expect.objectContaining({ list: href, etag: expect.any(String) }));
 
     await h.pass();
     const other = row(h, h.listId('Someone else'));
@@ -485,6 +486,20 @@ describe('deletes', () => {
     expect(conflicts(second.h)).toEqual([]);
   });
 
+  it('#29: a list whose tasks were never read is checked before its delete, even with an unchanged token', async () => {
+    const h = await harness({ tasks: { Work: ['Report'] } });
+    h.todos.failNext = (call) => call === 'REPORT';
+    await h.pass();
+    h.todos.failNext = undefined;
+    const id = h.listId('Work');
+    expect(tasksOf(h, id)).toEqual([]);
+    expect(listSync(h, id)?.remote?.token).toBe(h.todos.ctag(WORK.url));
+    h.edit((tx) => deleteList(tx, id));
+    expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'REPORT'], failures: [] });
+    expect(conflictOf(h, id, 'containerDeleteChanged')).toBeDefined();
+    expect((await h.lists.listTaskLists()).map((l) => l.url)).toContain(WORK.url);
+  });
+
   it('a refused delete after Delete Anyway brings the list back without force or hold', async () => {
     const { h, id } = await pulled();
     h.todos.seed('added-1', todoIcs({ UID: 'added-1', SUMMARY: 'Added elsewhere' }), WORK.url);
@@ -508,21 +523,27 @@ describe('deletes', () => {
     const cid = conflictId(COLLECTIONS, id, 'containerDeleteChanged');
     expect(listSync(h, id)?.held).toBe(cid);
     // Undone here (a user transaction keeps the rest of the sync metadata).
-    h.edit((tx) => tx.put('lists', id, row(h, id)!.data));
+    const undo = () => h.edit((tx) => {
+      tx.put('lists', id, row(h, id)!.data);
+      for (const task of tasksOf(h, id)) tx.put('tasks', task.data.id, task.data);
+    });
+    undo();
     expect(listSync(h, id)?.deleted).toBeUndefined();
     expect(await h.pass()).toEqual([]);
     expect(conflictOf(h, id, 'containerDeleteChanged')).toBeUndefined();
     expect(listSync(h, id)?.held).toBeUndefined();
 
     // Delete Anyway, then undone before the next pass: the force goes too.
+    h.todos.seed('added-2', todoIcs({ UID: 'added-2', SUMMARY: 'Added again' }), WORK.url);
     h.edit((tx) => deleteList(tx, id));
     await h.pass();
     await h.center.resolve(cid, option('delete'));
-    h.edit((tx) => tx.put('lists', id, row(h, id)!.data));
+    undo();
     expect(listSync(h, id)?.force).toBe(true);
     await h.pass();
     expect(listSync(h, id)?.force).toBeUndefined();
     expect(row(h, id)?.data.name).toBe('Work');
+    expect(h.todos.calls.filter((c) => c.startsWith('DELETE'))).toEqual([]);
   });
 
   it('a list deleted on both sides is purged without asking', async () => {

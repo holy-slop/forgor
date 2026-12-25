@@ -1,0 +1,587 @@
+import { effectiveParent, sameFields, type Task, type TaskMap, type TaskRecord } from '../../model';
+import { outcomeOf } from '../backends/outcome';
+import type { ListsBackend, Outcome, RemoteList, RemoteTask, TaskAddress, TaskRef } from '../backends/types';
+import { errorCategory } from '../errorText';
+import type { Row, Tables, Tx } from '../store/types';
+import { MERGE_ROUNDS, planMerge, serverAncestors, type MergePlan } from '../taskConflicts';
+import {
+  countAttempt, endsPass, passError, refuse, sameTask, StorageFailure, taskDirty, without,
+  type EngineContext, type ListSync, type Pass, type TaskSync,
+} from './types';
+
+const FALLBACK_MESSAGE = 'Something went wrong.';
+
+/** What one pass of the tasks step keeps; Tasks 6 and 7 read and extend it. */
+export interface TaskRun {
+  /** Lists read in full this pass (local id -> href): a row of one that the read lacks is gone. */
+  readonly read: Map<string, string>;
+  /** Lists whose read failed: nothing of theirs is sent this pass, and the next pass reads them again. */
+  readonly unread: Set<string>;
+  /** Rows a merge would hold (Task 6 records their conflicts): not sent this pass. */
+  readonly waiting: Set<string>;
+}
+
+/** A synced list the step works on. */
+interface SyncedList {
+  id: string;
+  href: string;
+  listed: RemoteList;
+}
+
+/** What `reconcileTask` needs besides the transaction. */
+export interface ReconcileContext {
+  readonly backendId: string;
+  /** The list the cloud copy was read from: a new row goes there. */
+  readonly listId: string;
+  notice(listId: string, message: string): void;
+}
+
+/**
+ * What `reconcileTask` did to the row:
+ * - `unchanged`: nothing (the cloud didn't change, or there was nothing to do);
+ * - `added`: a new row for a cloud task;
+ * - `taken`: a clean row took the cloud copy as data and base;
+ * - `adopted`: the cloud copy is one of the row's lost writes (`uncertain`): it became the base;
+ * - `merged`: a dirty row was merged onto the cloud copy (now its base); it stays dirty;
+ * - `settled`: a merge ended the row's pending change (taken, restored or purged; see `notice`);
+ * - `purged`: the row left the device (deleted on both sides, or a clean row gone in the cloud);
+ * - `recreate`: an unconfirmed create isn't on the server: its candidates went, it is sent again;
+ * - `hold`: the merge holds the row on `plan.conflict` (Task 6 records it); nothing was changed.
+ */
+export type ReconcileResult =
+  | { kind: 'unchanged' | 'taken' | 'adopted' | 'merged' | 'settled' | 'purged' | 'recreate' }
+  | { kind: 'added'; id: string }
+  | { kind: 'hold'; plan: MergePlan };
+
+type Next = 'next' | 'stop';
+
+const tasksOf = (ctx: EngineContext) => ctx.store.getState().tables.tasks;
+const syncOf = (row: Row<TaskRecord>) => row.sync as TaskSync | undefined;
+const originOf = (row: Row<TaskRecord>) => row.origin as { ics: string } | undefined;
+const hrefOf = (tables: Tables, listId: string) => (tables.lists.get(listId)?.sync as ListSync | undefined)?.remote?.href;
+const refOf = (remote: NonNullable<TaskSync['remote']>): TaskRef => ({ list: remote.list, href: remote.href, etag: remote.etag ?? '' });
+
+// -- reconciling one row with the cloud ------------------------------------------------------------
+
+/**
+ * Brings one row in line with its cloud copy (catalogue §2–3), against the row as it is in `tx`
+ * (never a copy taken before a request). `row` undefined: a cloud task the device doesn't have.
+ * `cloud` 'gone': missing from a full read of its list, or from its address.
+ *
+ * The etag unchanged: nothing. A copy that is one of the row's lost writes (`uncertain`, by
+ * `sameTask`) is adopted as the base. A clean row takes the cloud; a dirty one is merged three ways
+ * (`planMerge`: base, the row, the cloud), the merge becoming its data and the cloud its base.
+ * Gone: a tombstone (#16) and a clean row are purged, an unconfirmed create is sent again, a
+ * dirty row is planned as edited here and deleted there (#14: a hold).
+ */
+export function reconcileTask(tx: Tx, row: Row<TaskRecord> | undefined, cloud: RemoteTask | 'gone', context: ReconcileContext): ReconcileResult {
+  if (!row) {
+    if (cloud === 'gone') return { kind: 'unchanged' };
+    const id = tx.newId();
+    const sync: TaskSync = { backend: context.backendId, remote: cloud.ref, base: cloud.task };
+    tx.putRow('tasks', id, { data: { id, listId: context.listId, task: cloud.task }, sync, origin: cloud.origin });
+    return { kind: 'added', id };
+  }
+  const id = row.data.id;
+  const sync: TaskSync = syncOf(row) ?? { backend: context.backendId };
+  const listHref = hrefOf(tx.state().tables, row.data.listId);
+  if (cloud === 'gone') return reconcileGone(tx, row, sync, listHref, context);
+  if (sync.remote?.etag === cloud.ref.etag && sync.remote.href === cloud.ref.href) return { kind: 'unchanged' };
+
+  const candidate = sync.uncertain?.find((sent) => sameTask(sent, cloud.task));
+  if (candidate) {
+    // A write whose answer was lost made this copy: it is the base now, no merge.
+    const data = !sync.deleted && sameFields(row.data.task, candidate) ? { ...row.data, task: cloud.task } : row.data;
+    tx.putRow('tasks', id, { data, sync: confirmed(sync, cloud), origin: cloud.origin });
+    return { kind: 'adopted' };
+  }
+  if (!taskDirty(row, listHref)) {
+    tx.putRow('tasks', id, { data: { ...row.data, task: cloud.task }, sync: confirmed(sync, cloud), origin: cloud.origin });
+    return { kind: 'taken' };
+  }
+  const plan = planMerge({
+    base: sync.base ?? sync.uncertain?.at(-1),
+    local: sync.deleted ? undefined : row.data.task,
+    fresh: { url: cloud.ref.href, etag: cloud.ref.etag, ics: cloud.origin.ics, task: cloud.task },
+    reason: sync.deleted?.reason,
+    named: (sync.base ?? cloud.task).title,
+    recordable: true,
+    editDuringWrite: false,
+  });
+  return applyPlan(tx, row, sync, cloud, plan, context);
+}
+
+/** The row's sync confirmed at the cloud copy: its address, etag and task as base; lost writes gone. */
+function confirmed(sync: TaskSync, cloud: RemoteTask): TaskSync {
+  return { ...without(sync, 'uncertain', 'attempts'), remote: cloud.ref, base: cloud.task };
+}
+
+function reconcileGone(tx: Tx, row: Row<TaskRecord>, sync: TaskSync, listHref: string | undefined, context: ReconcileContext): ReconcileResult {
+  const id = row.data.id;
+  if (sync.deleted) {
+    tx.purge('tasks', id); // #16: deleted on both sides
+    return { kind: 'purged' };
+  }
+  if (!sync.remote?.etag) {
+    if (!sync.uncertain?.length) return { kind: 'unchanged' }; // not sent yet
+    tx.setSync('tasks', id, without(sync, 'uncertain')); // the lost create never landed: sent again
+    return { kind: 'recreate' };
+  }
+  if (!taskDirty(row, listHref)) {
+    tx.purge('tasks', id);
+    return { kind: 'purged' };
+  }
+  const plan = planMerge({
+    base: sync.base,
+    local: row.data.task,
+    fresh: null,
+    reason: undefined,
+    named: (sync.base ?? row.data.task).title,
+    recordable: true,
+    editDuringWrite: false,
+  });
+  return applyPlan(tx, row, sync, undefined, plan, context);
+}
+
+/** A merge plan applied to the row (a `hold` changes nothing: Task 6 records and holds it). */
+function applyPlan(tx: Tx, row: Row<TaskRecord>, sync: TaskSync, cloud: RemoteTask | undefined, plan: MergePlan, context: ReconcileContext): ReconcileResult {
+  const id = row.data.id;
+  if (plan.next === 'hold') return { kind: 'hold', plan }; // TODO(Task 6): record plan.conflict, then hold the row on it.
+  const remote = cloud?.ref ?? sync.remote;
+  if (plan.next === 'write') {
+    // The merge becomes the row (still dirty, sent by the push), the fresh copy its base.
+    const base = plan.base!;
+    const data = plan.local ? { ...row.data, task: plan.local } : row.data;
+    tx.putRow('tasks', id, { data, sync: { ...without(sync, 'uncertain'), remote, base: base.task }, origin: { ics: base.ics } });
+    return { kind: 'merged' };
+  }
+  if (plan.notice) context.notice(row.data.listId, plan.notice);
+  if (!plan.base || !plan.local) {
+    tx.purge('tasks', id);
+    return { kind: 'settled' };
+  }
+  // The pending change ends: the row is the cloud's copy (a skipped Clear comes back, #24).
+  const next: TaskSync = { ...without(sync, 'uncertain', 'deleted', 'attempts', 'refused'), remote, base: plan.base.task };
+  tx.putRow('tasks', id, { data: { ...row.data, task: plan.local }, sync: next, origin: { ics: plan.base.ics } });
+  return { kind: 'settled' };
+}
+
+// -- the step --------------------------------------------------------------------------------------
+
+/**
+ * The tasks step of a pass, after the lists step: every listed list due a read is read and its
+ * rows reconciled (`reconcileTask`), then each list's changes are pushed (`pushList`). Lists the
+ * listing didn't confirm, gone or deleted lists (Task 4 deletes those) are left alone.
+ */
+export async function syncTasks(ctx: EngineContext, backend: ListsBackend, pass: Pass): Promise<void> {
+  if (!pass.listed) return; // no listing this pass: nothing is known about the lists
+  const run: TaskRun = { read: new Map(), unread: new Set(), waiting: new Set() };
+  const lists = syncedLists(ctx, pass);
+  for (const list of lists) {
+    if (dueRead(ctx, pass, list)) await pullList(ctx, backend, run, list);
+  }
+  // Task 7: moves between lists go here, after every pull and before the pushes.
+  for (const list of lists) await pushList(ctx, backend, pass, run, list);
+}
+
+/** The listed lists of this backend whose tasks sync this pass, in listing order. */
+function syncedLists(ctx: EngineContext, pass: Pass): SyncedList[] {
+  const out: SyncedList[] = [];
+  const lists = ctx.store.getState().tables.lists;
+  for (const [id, listed] of pass.listed ?? []) {
+    const sync = lists.get(id)?.sync as ListSync | undefined;
+    if (!sync?.remote || sync.backend !== ctx.backendId || sync.deleted || pass.gone.has(id)) continue;
+    out.push({ id, href: sync.remote.href, listed });
+  }
+  return out;
+}
+
+/**
+ * A list is read when its listing token differs from the one its tasks were last read at (or
+ * either is missing: never read, or a server without tokens), when it has rows to send, or on a
+ * full pass.
+ */
+function dueRead(ctx: EngineContext, pass: Pass, list: SyncedList): boolean {
+  if (pass.full) return true;
+  const sync = ctx.store.getState().tables.lists.get(list.id)?.sync as ListSync | undefined;
+  const read = sync?.remote?.contentToken;
+  if (list.listed.token === undefined || read === undefined || read !== list.listed.token) return true;
+  return [...tasksOf(ctx).values()].some((row) => row.data.listId === list.id && pushable(ctx, row, list));
+}
+
+/**
+ * Reads the list's tasks and reconciles every row with them, in one transaction against the rows
+ * as they are then. A failed read changes nothing (the list is read again next pass); offline and
+ * sign-in failures end the pass.
+ */
+async function pullList(ctx: EngineContext, backend: ListsBackend, run: TaskRun, list: SyncedList): Promise<void> {
+  let contents: RemoteTask[];
+  try {
+    contents = await backend.readContents({ href: list.href });
+  } catch (error) {
+    const outcome = outcomeOf(error);
+    ctx.log(`sync: task read failed: ${errorCategory(error)}`);
+    if (endsPass(outcome)) throw error;
+    run.unread.add(list.id);
+    if (outcome !== 'gone') ctx.stall(); // gone: the next listing finds the list gone (#28)
+    return;
+  }
+  const context = reconcileContext(ctx, list.id);
+  ctx.write((tx) => {
+    const tables = tx.state().tables;
+    const byHref = new Map<string, string>();
+    const byUid = new Map<string, string>();
+    for (const [id, row] of tables.tasks) {
+      if (!mine(ctx, row)) continue;
+      const remote = syncOf(row)?.remote;
+      if (remote?.etag) {
+        if (remote.list === list.href) byHref.set(remote.href, id);
+      } else if (row.data.listId === list.id) {
+        byUid.set(row.data.task.uid, id); // a create not confirmed yet
+      }
+    }
+    const seen = new Set<string>();
+    for (const cloud of contents) {
+      const id = byHref.get(cloud.ref.href) ?? byUid.get(cloud.task.uid);
+      if (id) seen.add(id);
+      note(run, id, reconcileTask(tx, id ? tx.raw('tasks', id) : undefined, cloud, context));
+    }
+    for (const [id] of tables.tasks) {
+      const row = seen.has(id) ? undefined : tx.raw('tasks', id);
+      // Rows in another list now are moves (Task 7); the read says nothing about them.
+      if (!row || !mine(ctx, row) || row.data.listId !== list.id || syncOf(row)?.remote?.list !== list.href) continue;
+      note(run, id, reconcileTask(tx, row, 'gone', context));
+    }
+    const row = tx.raw('lists', list.id);
+    const sync = row?.sync as ListSync | undefined;
+    const token = list.listed.token;
+    if (sync?.remote && (sync.remote.token !== token || sync.remote.contentToken !== token)) {
+      const remote = without(sync.remote, 'token', 'contentToken');
+      tx.setSync('lists', list.id, { ...sync, remote: token === undefined ? remote : { ...remote, token, contentToken: token } } as ListSync);
+    }
+  });
+  run.read.set(list.id, list.href);
+}
+
+function reconcileContext(ctx: EngineContext, listId: string): ReconcileContext {
+  return { backendId: ctx.backendId, listId, notice: (id, message) => ctx.notice(id, message) };
+}
+
+/** A row a merge would hold waits this pass. */
+function note(run: TaskRun, id: string | undefined, result: ReconcileResult): void {
+  if (result.kind === 'hold' && id) run.waiting.add(id);
+}
+
+/** A row of this backend (or without sync, in a list of it: a create). */
+const mine = (ctx: EngineContext, row: Row<TaskRecord>) => !row.sync || row.sync.backend === ctx.backendId;
+
+/**
+ * The row has something to send to `list` now: it is dirty and not held, refused or waiting, it
+ * is not a move (Task 7), and it is not a create with a blank title (never written).
+ */
+function pushable(ctx: EngineContext, row: Row<TaskRecord>, list: SyncedList, run?: TaskRun): boolean {
+  const sync = syncOf(row);
+  if (!mine(ctx, row) || row.data.listId !== list.id) return false;
+  if (sync?.held || sync?.refused || run?.waiting.has(row.data.id)) return false;
+  if (sync?.remote && sync.remote.list !== list.href) return false;
+  if (!taskDirty(row, list.href)) return false;
+  return !!sync?.remote?.etag || !!sync?.deleted || row.data.task.title.trim() !== '';
+}
+
+// -- pushing ---------------------------------------------------------------------------------------
+
+/**
+ * The list's changes: creates and updates by tree depth (parents first), then deletes by their
+ * number of server ancestors (parents first). Read-only lists, lists whose read failed and lists
+ * whose fields conflict couldn't be stored send nothing. A transient failure (or the device store
+ * failing) stops the list until the next pass; a refusal lets the other rows go.
+ */
+async function pushList(ctx: EngineContext, backend: ListsBackend, pass: Pass, run: TaskRun, list: SyncedList): Promise<void> {
+  const row = ctx.store.getState().tables.lists.get(list.id);
+  if (!row || row.data.readOnly || list.listed.readOnly || run.unread.has(list.id) || pass.unheld.has(list.id)) return;
+  try {
+    for (const id of writeOrder(ctx, run, list)) {
+      if ((await pushWrite(ctx, backend, run, list, id)) === 'stop') return;
+    }
+    const { ids, server } = deleteOrder(ctx, list);
+    const blocked = new Set<string>();
+    for (const id of ids) {
+      if ((await pushDelete(ctx, backend, run, list, id, server, blocked)) === 'stop') return;
+    }
+  } catch (error) {
+    if (!(error instanceof StorageFailure)) throw error;
+    ctx.log('sync: task changes not stored');
+    ctx.stall();
+  }
+}
+
+function depthOf(tasks: TaskMap, uid: string): number {
+  let depth = 0;
+  const seen = new Set([uid]);
+  for (let p = tasks[uid] && effectiveParent(tasks, tasks[uid]); p && !seen.has(p); p = effectiveParent(tasks, tasks[p])) {
+    seen.add(p);
+    depth++;
+  }
+  return depth;
+}
+
+/** The list's creates and updates, parents first. */
+function writeOrder(ctx: EngineContext, run: TaskRun, list: SyncedList): string[] {
+  const { tables, index } = ctx.store.getState();
+  const map = index.tasksByList.get(list.id) ?? {};
+  return [...tables.tasks]
+    .filter(([, row]) => !row.sync?.deleted && pushable(ctx, row, list, run))
+    .map(([id, row]) => ({ id, depth: depthOf(map, row.data.task.uid) }))
+    .sort((a, b) => a.depth - b.depth)
+    .map(({ id }) => id);
+}
+
+/** The list's deletes, parents first by the server's parents (the bases). */
+function deleteOrder(ctx: EngineContext, list: SyncedList): { ids: string[]; server: Map<string, { task: Task }> } {
+  const rows = [...tasksOf(ctx)].filter(([, row]) => row.data.listId === list.id && mine(ctx, row));
+  const server = new Map<string, { task: Task }>();
+  for (const [, row] of rows) {
+    const base = syncOf(row)?.base;
+    if (base) server.set(base.uid, { task: base });
+  }
+  const ids = rows
+    .filter(([, row]) => row.sync?.deleted)
+    .map(([id, row]) => ({ id, depth: serverAncestors(server, row.data.task.uid).length }))
+    .sort((a, b) => a.depth - b.depth)
+    .map(({ id }) => id);
+  return { ids, server };
+}
+
+/** A parent the row needs on the server is a create not confirmed (waiting, held or refused): the row waits. */
+function parentWaits(ctx: EngineContext, list: SyncedList, row: Row<TaskRecord>): boolean {
+  const parentUid = row.data.task.parentUid;
+  if (!parentUid) return false;
+  const { tables, index } = ctx.store.getState();
+  const parentId = index.taskIdByUid.get(list.id)?.get(parentUid);
+  const parent = parentId ? tables.tasks.get(parentId) : undefined;
+  return !!parent && !syncOf(parent)?.remote?.etag;
+}
+
+/**
+ * One create or update. The payload is stored as a candidate (`uncertain`; a create's claimed
+ * address with it) before the request. A 412 reads the fresh copy and reconciles with it (a lost
+ * write is adopted, else merged) and writes again, at most `MERGE_ROUNDS` times; a taken file name
+ * gets one fresh name per pass.
+ */
+async function pushWrite(ctx: EngineContext, backend: ListsBackend, run: TaskRun, list: SyncedList, id: string): Promise<Next> {
+  let rounds = 0;
+  let renamed = false;
+  for (;;) {
+    const row = tasksOf(ctx).get(id);
+    if (!row || row.sync?.deleted || !pushable(ctx, row, list, run) || parentWaits(ctx, list, row)) return 'next';
+    const sync = syncOf(row);
+    const next = row.data.task;
+    const create = !sync?.remote?.etag;
+    if (!create && sameTask(sync!.base!, next)) return 'next'; // nothing of the fields to send
+    const address = storeCandidate(ctx, backend, list, id, next);
+    await ctx.stored();
+    const result = create
+      ? await backend.createTask(address, next, originOf(row))
+      : await backend.updateTask(refOf(sync!.remote!), originOf(row)!, sync!.base!, next);
+    if (result.ok) {
+      written(ctx, id, next, result.value);
+      return 'next';
+    }
+    const { outcome } = result;
+    ctx.log(`sync: task ${create ? 'create' : 'update'} failed: ${outcome}`);
+    if (endsPass(outcome)) throw passError(outcome); // the candidate stays: the write may have landed
+    dropCandidate(ctx, id, next);
+    if (outcome === 'stale' || outcome === 'gone') {
+      if (rounds++ >= MERGE_ROUNDS) return 'next'; // the server keeps changing it: the edit waits
+      if (outcome === 'gone') reconcileNow(ctx, run, list, id, 'gone');
+      else if ((await refetch(ctx, backend, run, list, id, address)) === 'stop') return 'stop';
+      continue;
+    }
+    if (outcome === 'taken') {
+      // Another task has this file name: a fresh one, stored with the next candidate.
+      ctx.write((tx) => {
+        const now = tx.raw('tasks', id);
+        const s = now && syncOf(now);
+        if (s) tx.setSync('tasks', id, { ...s, remote: backend.claimTask({ href: list.href }, next.uid, true) });
+      });
+      if (renamed) return 'next'; // the next pass tries the new name
+      renamed = true;
+      continue;
+    }
+    return failed(ctx, id, outcome, result.message);
+  }
+}
+
+/** Stores the write's payload as a candidate (and a create's claimed address) before it is sent. */
+function storeCandidate(ctx: EngineContext, backend: ListsBackend, list: SyncedList, id: string, next: Task): TaskAddress {
+  let address: TaskAddress | undefined;
+  ctx.write((tx) => {
+    const row = tx.raw('tasks', id)!;
+    const sync: TaskSync = syncOf(row) ?? { backend: ctx.backendId };
+    const remote = sync.remote ?? backend.claimTask({ href: list.href }, next.uid);
+    address = { list: remote.list, href: remote.href };
+    tx.setSync('tasks', id, { ...sync, remote, uncertain: [...(sync.uncertain ?? []), next] });
+  });
+  return address!;
+}
+
+/** The write landed: the result is the base; the local copy takes it only if unchanged meanwhile. */
+function written(ctx: EngineContext, id: string, sent: Task, value: RemoteTask): void {
+  ctx.write((tx) => {
+    const row = tx.raw('tasks', id);
+    if (!row) return;
+    const sync: TaskSync = { ...without(syncOf(row) ?? { backend: ctx.backendId }, 'uncertain', 'attempts', 'refused'), remote: value.ref, base: value.task };
+    // Unchanged since it was sent: the server's stamps land locally. An edit made meanwhile stays dirty.
+    const data = !sync.deleted && sameFields(row.data.task, sent) ? { ...row.data, task: value.task } : row.data;
+    tx.putRow('tasks', id, { data, sync, origin: value.origin });
+  });
+}
+
+/** This write's candidate goes: the server answered, so it didn't land as sent. */
+function dropCandidate(ctx: EngineContext, id: string, sent: Task): void {
+  ctx.write((tx) => {
+    const row = tx.raw('tasks', id);
+    const sync = row && syncOf(row);
+    if (!sync?.uncertain) return;
+    const rest = [...sync.uncertain];
+    let at = rest.lastIndexOf(sent);
+    if (at < 0) at = rest.map((task) => sameFields(task, sent)).lastIndexOf(true);
+    if (at < 0) return;
+    rest.splice(at, 1);
+    tx.setSync('tasks', id, rest.length ? { ...sync, uncertain: rest } : without(sync, 'uncertain'));
+  });
+}
+
+/** Reads the row's copy at `address` and reconciles with it ('stop': the read failed, the list waits). */
+async function refetch(ctx: EngineContext, backend: ListsBackend, run: TaskRun, list: SyncedList, id: string, address: TaskAddress): Promise<Next> {
+  let fresh: RemoteTask | 'gone';
+  try {
+    fresh = await backend.readTask({ list: address.list, href: address.href });
+  } catch (error) {
+    const outcome = outcomeOf(error);
+    ctx.log(`sync: task read failed: ${errorCategory(error)}`);
+    if (endsPass(outcome)) throw error;
+    ctx.stall();
+    return 'stop';
+  }
+  const row = tasksOf(ctx).get(id);
+  // Another task at the address: this one isn't there.
+  if (fresh !== 'gone' && row && fresh.task.uid !== row.data.task.uid) fresh = 'gone';
+  reconcileNow(ctx, run, list, id, fresh);
+  return 'next';
+}
+
+function reconcileNow(ctx: EngineContext, run: TaskRun, list: SyncedList, id: string, cloud: RemoteTask | 'gone'): void {
+  const context = reconcileContext(ctx, list.id);
+  ctx.write((tx) => {
+    const row = tx.raw('tasks', id);
+    if (row) note(run, id, reconcileTask(tx, row, cloud, context));
+  });
+}
+
+/**
+ * One delete, with the base etag. A held, refused or waiting delete holds the deletes of its
+ * subtree (`blocked`, by server uid). A tombstone never confirmed is purged without a request,
+ * unless a create of it may have landed (`uncertain`): its address is read first.
+ */
+async function pushDelete(
+  ctx: EngineContext, backend: ListsBackend, run: TaskRun, list: SyncedList, id: string,
+  server: ReadonlyMap<string, { task: Task }>, blocked: Set<string>,
+): Promise<Next> {
+  let rounds = 0;
+  for (;;) {
+    const row = tasksOf(ctx).get(id);
+    const sync = row && syncOf(row);
+    if (!row || !sync?.deleted || sync.backend !== ctx.backendId) return 'next';
+    const uid = row.data.task.uid;
+    const waits = sync.held || sync.refused || run.waiting.has(id) || (sync.remote && sync.remote.list !== list.href);
+    if (waits || serverAncestors(server, uid).some((parent) => blocked.has(parent))) {
+      blocked.add(uid);
+      return 'next';
+    }
+    const remote = sync.remote;
+    if (!remote?.etag) {
+      if (!remote || !sync.uncertain?.length) {
+        purge(ctx, id); // never made
+        return 'next';
+      }
+      // A create that may have landed: the same task at its address is adopted, then deleted.
+      let fresh: RemoteTask | 'gone';
+      try {
+        fresh = await backend.readTask({ list: remote.list, href: remote.href });
+      } catch (error) {
+        const outcome = outcomeOf(error);
+        ctx.log(`sync: task read failed: ${errorCategory(error)}`);
+        if (endsPass(outcome)) throw error;
+        ctx.stall();
+        return 'stop';
+      }
+      if (fresh === 'gone' || fresh.task.uid !== uid) {
+        purge(ctx, id);
+        return 'next';
+      }
+      reconcileNow(ctx, run, list, id, fresh);
+      continue;
+    }
+    await ctx.stored();
+    const result = await backend.removeTask(refOf(remote));
+    if (result.ok) {
+      deleted(ctx, id);
+      return 'next';
+    }
+    const { outcome } = result;
+    ctx.log(`sync: task delete failed: ${outcome}`);
+    if (endsPass(outcome)) throw passError(outcome);
+    if (outcome === 'gone') {
+      purge(ctx, id);
+      return 'next';
+    }
+    if (outcome === 'stale') {
+      if (rounds++ >= MERGE_ROUNDS) {
+        blocked.add(uid);
+        return 'next';
+      }
+      if ((await refetch(ctx, backend, run, list, id, remote)) === 'stop') return 'stop';
+      continue;
+    }
+    blocked.add(uid);
+    return failed(ctx, id, outcome, result.message);
+  }
+}
+
+/** The tombstone leaves the device (still a tombstone: an undo meanwhile is kept). */
+function purge(ctx: EngineContext, id: string): void {
+  ctx.write((tx) => {
+    if (tx.raw('tasks', id)?.sync?.deleted) tx.purge('tasks', id);
+  });
+}
+
+/** The DELETE landed. A delete undone meanwhile makes the task a create again, on its last server text. */
+function deleted(ctx: EngineContext, id: string): void {
+  ctx.write((tx) => {
+    const row = tx.raw('tasks', id);
+    if (!row?.sync) return;
+    if (row.sync.deleted) tx.purge('tasks', id);
+    else tx.setSync('tasks', id, { backend: row.sync.backend });
+  });
+}
+
+/**
+ * A failed write, neither offline nor sign-in: a refusal (or the fifth transient failure) marks
+ * the row `refused` and the push goes on; any other attempt counts, and the list stops until the
+ * backoff's next pass.
+ */
+function failed(ctx: EngineContext, id: string, outcome: Outcome, message: string | undefined): Next {
+  let refused = false;
+  ctx.write((tx) => {
+    const row = tx.raw('tasks', id);
+    const sync = row && syncOf(row);
+    if (!sync) return;
+    const next = outcome === 'refused' ? refuse(sync, message ?? FALLBACK_MESSAGE) : countAttempt(sync, message ?? FALLBACK_MESSAGE);
+    refused = next.refused !== undefined;
+    tx.setSync('tasks', id, next);
+  });
+  if (refused) return 'next';
+  ctx.stall();
+  return 'stop';
+}

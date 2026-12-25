@@ -7,11 +7,12 @@ import type { Row, SyncMeta, Tx } from '../store/types';
 
 /**
  * A list row's sync metadata. `remote` without a `token` or a `base` is a create not confirmed yet:
- * its claimed address, `attempted` once a MKCALENDAR may have gone out there. `base` is the list
- * as last synced. `force`: Delete Anyway was chosen (#29), so the delete goes out unchecked.
+ * its claimed address, `attempted` once a MKCALENDAR may have gone out there. `contentToken` is
+ * the listing token the last full read of its tasks was made at (absent: never read). `base` is
+ * the list as last synced. `force`: Delete Anyway was chosen (#29), so the delete goes out unchecked.
  */
 export interface ListSync extends SyncMeta {
-  remote?: { href: string; token?: string; attempted?: boolean };
+  remote?: { href: string; token?: string; contentToken?: string; attempted?: boolean };
   base?: ListFields & { readOnly: boolean };
   force?: true;
 }
