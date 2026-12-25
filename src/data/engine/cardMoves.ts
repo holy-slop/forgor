@@ -8,9 +8,9 @@ import type { Row, Tables, Tx } from '../store/types';
 import type { Conflict, ConflictOption, Resolution } from '../sync/conflicts';
 import { copyNotice } from '../taskConflicts';
 import { contentId, ownerOf, purgeCard, type BoardRun } from './boardHolds';
-import { contentsOf, dropHeld } from './boards';
+import { contentsOf, dropHeld, fieldsDirty } from './boards';
 import {
-  ACCEPT, addCopy, baseOf, cardObject, cardRow, cloudFields, fieldKey, fieldsDirty, fieldsOf, holdMissing, idsOf, KEEP_ARCHIVED, liveColumn, moving,
+  ACCEPT, addCopy, baseOf, cardObject, cardRow, cloudFields, fieldKey, fieldsOf, holdMissing, idsOf, KEEP_ARCHIVED, liveColumn, moving,
   ownCards, readFresh, reconcileCards, remoteOf, RESTORE, shown, UNARCHIVE, withFields, type Ids,
 } from './cards';
 import { commonRun } from './columns';
@@ -563,13 +563,14 @@ export async function resolveCardMove(ctx: EngineContext, conflict: Conflict, re
  * stays in its column here (the next pass moves it from the cloud's column, its base), `cloud`
  * goes to the cloud's column and place. The folded fields are then decided as any merge, where the
  * card ends: a complex clash keeps both (decision 13: the copy at the end of that column), one
- * scalar field asks in the card's `fields` conflict (recorded first).
+ * scalar field asks in the card's `fields` conflict (recorded first). A card deleted here meanwhile
+ * has nothing left to decide: its folded fields go with it (no copy, no question).
  */
 async function chooseMove(ctx: EngineContext, boardId: string, id: string, clashId: string, chosen: 'mine' | 'cloud'): Promise<void> {
   const tables = ctx.store.getState().tables;
   const row = tables.cards.get(id)!;
   const sync = syncOf(row)!;
-  const folded = sync.folded ?? [];
+  const folded = sync.deleted ? [] : sync.folded ?? [];
   const fieldsId = contentId(boardId, id, 'fields');
   const ask = !!sync.base && folded.length > 0 && !needsCopy(folded);
   if (ask) {
@@ -592,7 +593,7 @@ async function chooseMove(ctx: EngineContext, boardId: string, id: string, clash
       let data: Card = chosen === 'cloud' && base ? { ...now.data, columnId: base.columnId, order: base.order } : now.data;
       let next: CardSync = without(nowSync, 'folded');
       if (next.held === clashId) next = without(next, 'held');
-      const fields = nowSync.folded ?? [];
+      const fields = nowSync.deleted ? [] : nowSync.folded ?? [];
       if (base && fields.length && needsCopy(fields)) {
         const copy = addCopy(ctx, tx, data, data.columnId);
         const original = { ...data } as unknown as Record<string, unknown>;

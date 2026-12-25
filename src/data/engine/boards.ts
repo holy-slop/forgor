@@ -84,29 +84,44 @@ export const labelDirty = (row: Row<Label>) => unsent(row.sync as LabelSync | un
   const base = (row.sync as LabelSync).base!;
   return row.data.title !== base.title || !sameColor(row.data.color, base.color);
 });
-const sameIds = (a: readonly string[], b: readonly string[]) => [...a].sort().join('\n') === [...b].sort().join('\n');
-export const cardDirty = (row: Row<Card>) => unsent(row.sync as CardSync | undefined, () => {
+export const sameSet = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x) => b.includes(x)) && b.every((x) => a.includes(x));
+/** Title, description, due, done or tags differ from the base (of a card that has one). */
+export function editedFields(row: Row<Card>): boolean {
   const base = (row.sync as CardSync).base!;
   const card = row.data;
   return card.title !== base.title || card.description !== base.description || card.due !== base.due || card.done !== base.done
-    || card.columnId !== base.columnId || card.order !== base.order || card.archived !== base.archived || !sameIds(card.labelIds, base.labelIds);
+    || !sameSet(card.labelIds, base.labelIds);
+}
+/** A synced field other than the card's place differs from its base: title, description, due, done, tags or archived (no base: all of it). */
+export function fieldsDirty(row: Row<Card>): boolean {
+  const base = (row.sync as CardSync | undefined)?.base;
+  if (!base) return true;
+  return editedFields(row) || row.data.archived !== base.archived;
+}
+export const cardDirty = (row: Row<Card>) => unsent(row.sync as CardSync | undefined, () => {
+  const base = (row.sync as CardSync).base!;
+  return fieldsDirty(row) || row.data.columnId !== base.columnId || row.data.order !== base.order;
 });
 /**
- * A change of a card the cloud has waits to be sent (not held or refused): a board archive goes
- * after it, so an edit (a resolved Mine too) isn't lost with the archive. A new order alone, or a
- * move whose column isn't there yet, doesn't count.
+ * The board has a card row with something to send to this backend: its archive goes after them,
+ * so nothing is left behind it. Every dirty card row counts except those that can't
+ * go before the user acts: held or refused (a held card holds the archive anyway), a delete of a
+ * card the cloud never had or that goes with its column's delete, and a create or move without a title or into a column that won't get a
+ * server copy (deleted here, held, refused, or new without a title).
  */
-export function cardEditsPending(tables: Tables, boardId: string, backendId: string): boolean {
+export function cardWorkPending(tables: Tables, boardId: string, backendId: string): boolean {
+  const columnGoes = (columnId: string) => {
+    const column = tables.columns.get(columnId);
+    const sync = column?.sync as ColumnSync | undefined;
+    if (!column || sync?.deleted || sync?.held || sync?.refused) return false;
+    return !!sync?.remote || !!column.data.title.trim();
+  };
   return contentsOf(tables, boardId).cards.some(([, card]) => {
     const sync = card.sync as CardSync | undefined;
-    if (!sync?.remote || !sync.base || sync.backend !== backendId || sync.deleted || sync.held || sync.refused || !cardDirty(card)) return false;
-    const { base } = sync;
-    const data = card.data;
-    if (data.title !== base.title || data.description !== base.description || data.due !== base.due || data.done !== base.done
-      || data.archived !== base.archived || !sameIds(data.labelIds, base.labelIds)) return true;
-    if (data.columnId === base.columnId) return false;
-    const column = tables.columns.get(data.columnId)?.sync as ColumnSync | undefined;
-    return !!column?.remote && !column.held && !column.refused && !column.deleted;
+    if ((sync && sync.backend !== backendId) || sync?.held || sync?.refused || !cardDirty(card)) return false;
+    if (sync?.deleted) return !!sync.remote && !tables.columns.get(card.data.columnId)?.sync?.deleted; // or it goes with its column
+    if (sync?.remote && sync.base && fieldsDirty(card)) return true;
+    return !!card.data.title.trim() && columnGoes(card.data.columnId);
   });
 }
 
@@ -466,10 +481,10 @@ async function pushBoards(ctx: EngineContext, backend: BoardsBackend, pass: Pass
     const row = boardRow(ctx, id);
     const sync = row?.sync as BoardSync | undefined;
     if (!row || !sync?.remote || !removing(row) || sync.refused || sync.held === idOf(id, 'containerDeleteChanged') || !pass.boards?.has(id)) continue;
-    // Decision 12: a held card holds its board's archive or delete; an archive waits for its card edits.
+    // Decision 12: a held card holds its board's archive or delete; an archive waits for the cards to send.
     const tables = ctx.store.getState().tables;
     if (contentsOf(tables, id).cards.some(([, card]) => !!card.sync?.held)) continue;
-    if (!sync.deleted && cardEditsPending(tables, id, ctx.backendId)) continue;
+    if (!sync.deleted && cardWorkPending(tables, id, ctx.backendId)) continue;
     if (!(await sendRemoval(ctx, backend, id, pass))) return;
   }
 }

@@ -8,7 +8,7 @@ import type { Row, Tables, Tx } from '../store/types';
 import { ResolutionRefused, type Conflict, type ConflictOption, type Resolution } from '../sync/conflicts';
 import { copyNotice } from '../taskConflicts';
 import { contentId, ownerOf, purgeCard, unsavedDrafts, type BoardRun } from './boardHolds';
-import { cardDirty, commentDirty, contentsOf, dropHeld, restoreCards } from './boards';
+import { cardDirty, commentDirty, contentsOf, dropHeld, editedFields, fieldsDirty, restoreCards, sameSet } from './boards';
 import { adoptable, failed, sendable } from './contentRows';
 import { without, type BoardSync, type CardBase, type CardSync, type ColumnSync, type EngineContext, type LabelSync } from './types';
 
@@ -37,28 +37,12 @@ export const cardRow = (ctx: EngineContext, id: string) => ctx.store.getState().
 const refOf = (run: BoardRun, remote: NonNullable<CardSync['remote']>): CardRef => ({ boardId: run.ref.id, stackId: remote.column, cardId: remote.id });
 export const remoteOf = (cloud: RemoteCard): NonNullable<CardSync['remote']> =>
   (cloud.lastModified === undefined ? { id: cloud.ref.cardId, column: cloud.ref.stackId } : { id: cloud.ref.cardId, column: cloud.ref.stackId, lastModified: cloud.lastModified });
-const sameSet = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x) => b.includes(x)) && b.every((x) => a.includes(x));
 const sameDone = (a: string | null, b: string | null) => a === b || (!!a && !!b && Date.parse(a) === Date.parse(b));
 const sortIds = (ids: readonly number[]) => [...new Set(ids)].sort((a, b) => a - b);
 
 /** The board's card rows of this backend (a row without sync is a create here), tombstones included, in table order. */
 export function ownCards(ctx: EngineContext, tables: Tables, boardId: string): Entry[] {
   return contentsOf(tables, boardId).cards.filter(([, row]) => !row.sync || row.sync.backend === ctx.backendId);
-}
-
-/** A synced field other than the card's place differs from its base: title, description, due, done, tags or archived. */
-export function fieldsDirty(row: Row<Card>): boolean {
-  const base = syncOf(row)?.base;
-  if (!base) return true;
-  return editedFields(row) || row.data.archived !== base.archived;
-}
-
-/** Title, description, due, done or tags differ from the base. */
-function editedFields(row: Row<Card>): boolean {
-  const base = syncOf(row)!.base!;
-  const card = row.data;
-  return card.title !== base.title || card.description !== base.description || card.due !== base.due || card.done !== base.done
-    || !sameSet(card.labelIds, base.labelIds);
 }
 
 /** The card's column or place differs from its base: a move, sent by the moves of the cards step (`cardMoves.ts`). */

@@ -2,7 +2,7 @@ import type { Card, Column } from '../../../model';
 import { writeCardFields } from '../../deck/client';
 import { deckHttpError } from '../../deck/transport';
 import type { CardRef, CardWriteFields } from '../../deck/types';
-import { createCard, createColumn, deleteColumn, moveCard, renameColumn, setCardDone, updateBoard, updateCard } from '../../store/boards';
+import { createCard, createColumn, deleteBoard, deleteCard, deleteColumn, moveCard, renameColumn, setCardDone, updateBoard, updateCard } from '../../store/boards';
 import type { Row } from '../../store/types';
 import { conflictId, type Conflict } from '../../sync/conflicts';
 import { cardDirty } from '../boards';
@@ -355,6 +355,35 @@ describe('card moves', () => {
     expect(clean()).toBe(true);
   });
 
+  it('a card restored into a column the cloud deleted asks too (#41); Recreate Column sends both', async () => {
+    const { h, remote, todo, draft, tables, cardId, columnId, syncOf, refOf, conflictOf, clean } = await synced();
+    const card = cardId('Draft');
+    const todoRow = columnId('To do');
+    h.edit((tx) => updateCard(tx, card, { title: 'Edited' }));
+    await h.deckCloud.deleteCard(refOf(draft));
+    await h.deckCloud.deleteStack(remote, todo);
+    expect(await h.pass()).toEqual([]);
+    const missing = conflictOf(card, 'editedDeleted')!;
+    await h.center.resolve(missing.id, option('restore'));
+
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    const gone = conflictOf(card, 'containerGone')!;
+    expect(gone).toEqual(expect.objectContaining({ options: [{ id: 'recreate', label: 'Recreate Column' }, { id: 'discard', label: 'Discard' }] }));
+    expect(syncOf(card)?.held).toBe(gone.id);
+    expect(tables().columns.has(todoRow)).toBe(true);
+
+    await h.center.resolve(gone.id, option('recreate'));
+    const resolved = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    const stack = (await h.deckCloud.listStacks(remote)).find((s) => s.title === 'To do')!;
+    expect(writes(h, resolved).slice(0, 2)).toEqual([`POST /boards/${remote}/stacks`, `POST /boards/${remote}/stacks/${stack.id}/cards`]);
+    expect(stack.cards.map((c) => c.title)).toEqual(['Edited']);
+    expect(conflicts(h)).toEqual([]);
+    expect(clean()).toBe(true);
+  });
+
   it('a move into the done column takes the server\'s done time', async () => {
     const { h, done, draft, other, tables, cardId, columnId, cloudCard, cloudTitles, clean } = await synced();
     const card = cardId('Draft');
@@ -454,6 +483,78 @@ describe('card moves', () => {
 
     expect(await h.pass()).toEqual([]);
     expect(h.deck.board(remote)?.archived).toBe(true);
+  });
+
+  it('a card created just before Archive goes before the archive', async () => {
+    const { h, id, remote, todo, columnId } = await synced();
+    h.edit((tx) => {
+      createCard(tx, columnId('To do'), 'New', {}, '2026-12-25T10:00:00.000Z');
+      updateBoard(tx, id, { archived: true });
+    });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([`POST /boards/${remote}/stacks/${todo}/cards`]);
+    expect(h.deck.board(remote)?.archived).toBe(false);
+
+    expect(await h.pass()).toEqual([]);
+    expect(h.deck.board(remote)?.archived).toBe(true);
+    expect((await h.deckCloud.listStacks(remote)).find((s) => s.id === todo)?.cards.map((c) => c.title)).toEqual(['Draft', 'Other', 'Third', 'New']);
+  });
+
+  it('a board delete goes out at once, pending card edits or not', async () => {
+    const { h, id, remote, cardId, columnId } = await synced();
+    h.edit((tx) => {
+      updateCard(tx, cardId('Draft'), { title: 'Edited' });
+      createCard(tx, columnId('To do'), 'New', {}, '2026-12-25T10:00:00.000Z');
+      deleteBoard(tx, id);
+    });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([`DELETE /boards/${remote}`]);
+  });
+
+  it('a card deleted while it waits on its move choice stays deleted whatever the choice', async () => {
+    const { h, remote, later, draft, other, tables, cardId, columnId, syncOf, cloudEdit, cloudMove, conflictOf } = await synced();
+    const complex = cardId('Draft');
+    const scalar = cardId('Other');
+    h.edit((tx) => {
+      moveCard(tx, complex, columnId('Doing'), 2);
+      updateCard(tx, complex, { description: 'Mine text' });
+      moveCard(tx, scalar, columnId('Doing'), 3);
+      updateCard(tx, scalar, { due: '2026-12-30' });
+    });
+    await cloudMove(draft, later, 0);
+    await cloudEdit(draft, { description: 'Cloud text' });
+    await cloudMove(other, later, 1);
+    await cloudEdit(other, { duedate: '2026-12-31' });
+    expect(await h.pass()).toEqual([]);
+    const complexClash = conflictOf(complex, 'moveClash')!;
+    const scalarClash = conflictOf(scalar, 'moveClash')!;
+    expect(syncOf(complex)?.folded).toHaveLength(1);
+    expect(syncOf(scalar)?.folded).toHaveLength(1);
+    h.edit((tx) => {
+      deleteCard(tx, complex);
+      deleteCard(tx, scalar);
+    });
+
+    await h.center.resolve(complexClash.id, option('mine'));
+    await h.center.resolve(scalarClash.id, option('cloud'));
+    expect(h.notices).toEqual([]);
+    expect(rowsOf(tables().cards, (c: Card) => c.title.endsWith('(copy)'))).toEqual([]);
+    expect(conflictOf(scalar, 'fields')).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
+    for (const card of [complex, scalar]) {
+      expect(syncOf(card)?.folded).toBeUndefined();
+      expect(syncOf(card)?.held).toBeUndefined();
+    }
+
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from).sort()).toEqual([
+      `DELETE /boards/${remote}/stacks/${later}/cards/${draft}`, `DELETE /boards/${remote}/stacks/${later}/cards/${other}`,
+    ].sort());
+    expect((await h.deckCloud.listStacks(remote)).flatMap((s) => s.cards.map((c) => c.title))).toEqual(['Third', 'Plan', 'Queue']);
+    expect(h.notices).toEqual([]);
   });
 
   it('lost edit rights roll a card waiting on its move choice back to the cloud\'s', async () => {

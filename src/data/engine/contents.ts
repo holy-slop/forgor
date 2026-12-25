@@ -3,7 +3,7 @@ import { outcomeOf } from '../backends/outcome';
 import { errorCategory } from '../errorText';
 import type { Row } from '../store/types';
 import { holdContent, reviewContent, type BoardRun, type ContentHold } from './boardHolds';
-import { cardDirty, cardEditsPending, columnDirty, contentsOf, dropHeld, labelDirty, reviewReadOnly } from './boards';
+import { cardDirty, cardWorkPending, columnDirty, contentsOf, dropHeld, labelDirty, reviewReadOnly } from './boards';
 import { afterRead, beforeRead, moveWaits, pushMoves, reviewMoves } from './cardMoves';
 import { pushCards, reconcileCards, reviewCards } from './cards';
 import { pushColumnDeletes, pushColumns, reconcileColumns } from './columns';
@@ -47,14 +47,14 @@ export async function syncCards(ctx: EngineContext, backend: BoardsBackend, pass
 
 /**
  * The board's contents sync with this backend: confirmed, not deleted, not gone, and not archived
- * here (unless its card edits go first: its archive waits for them).
+ * here (unless cards wait to be sent first: its archive waits for them, `cardWorkPending`).
  */
 function contentSynced(ctx: EngineContext, boardId: string, pass: Pass): boolean {
   const tables = ctx.store.getState().tables;
   const row = tables.boards.get(boardId);
   const sync = row?.sync as BoardSync | undefined;
   if (!row || sync?.backend !== ctx.backendId || !sync.remote || sync.deleted || pass.gone.has(boardId)) return false;
-  return !row.data.archived || cardEditsPending(tables, boardId, ctx.backendId);
+  return !row.data.archived || cardWorkPending(tables, boardId, ctx.backendId);
 }
 
 /**
