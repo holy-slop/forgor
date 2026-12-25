@@ -1,4 +1,4 @@
-import { applyTaskChoices, mergeScalarField, mergeSets, mergeTagSets, mergeTask, mergeTextField, sameFields, scalar3, withMine, type FieldConflict } from '../merge';
+import { applyTaskChoices, mergeScalarField, mergeSets, mergeTagSets, mergeTask, mergeTextField, sameFields, scalar3, withMine, type FieldConflict, copyTitle, needsCopy } from '../merge';
 import { advance, advancedTo, type AdvancedTask } from '../recurrence';
 import type { Recurrence } from '../types';
 import { mk } from './helpers';
@@ -367,3 +367,19 @@ describe('shared field merges', () => {
   });
 });
 
+describe('complex conflicts keep both versions', () => {
+  const scalar = (field: string): FieldConflict => ({ field, label: field, type: 'scalar', base: 'a', mine: 'b', cloud: 'c' });
+
+  it('needsCopy: a text conflict or two conflicts, not one scalar or none', () => {
+    expect(needsCopy([{ ...scalar('title'), type: 'text' }])).toBe(true);
+    expect(needsCopy([scalar('schedule'), scalar('url')])).toBe(true);
+    expect(needsCopy([scalar('url')])).toBe(false);
+    expect(needsCopy([])).toBe(false);
+  });
+
+  it('copyTitle marks the copy, and names an empty title', () => {
+    expect(copyTitle('Weekend trip')).toBe('Weekend trip (copy)');
+    expect(copyTitle('  Weekend trip ')).toBe('Weekend trip (copy)');
+    expect(copyTitle('  ')).toBe('Untitled (copy)');
+  });
+});

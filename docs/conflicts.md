@@ -6,7 +6,7 @@ The data is edited mostly by one person, so auto-merge leans aggressive: orderin
 
 ## Conflict catalogue
 
-"Auto" merges without asking. "Editor" records a conflict of the named kind, with its choices; the first choice is "mine".
+"Auto" merges without asking. "Editor" records a conflict of the named kind, with its choices; the first choice is "mine". A clash in a text field, or in two or more fields of one reminder, is not asked about either: both versions are kept (decision 13).
 
 ### Reminder fields
 
@@ -14,8 +14,8 @@ The data is edited mostly by one person, so auto-merge leans aggressive: orderin
 | --- | --- | --- |
 | 1 | Different fields changed | Auto, per field |
 | 2 | Same field, same new value (also the same instant in another time-zone form) | Auto |
-| 3 | Title changed on both sides | Auto unless the same words changed both ways or words were added at the same spot; then Editor `fields` (text) |
-| 4 | Notes changed on both sides | Auto unless the same lines changed both ways or lines were added at the same spot; then Editor `fields` (text) |
+| 3 | Title changed on both sides | Auto, word by word; when the same words changed both ways or words were added at the same spot, both are kept, yours as a copy titled "… (copy)" (decision 13) |
+| 4 | Notes changed on both sides | Auto, line by line; when the same lines changed both ways or lines were added at the same spot, both are kept, yours as a copy titled "… (copy)" (decision 13) |
 | 5 | Due, start and repeat as one unit, changed on both sides | Editor `fields` (scalar, "Date and Repeat") |
 | 6 | Completed on one side, reopened on the other | Auto (a boolean cannot diverge three-way); both completed keeps the cloud's `completedAt` |
 | 7 | Recurring task, both sides advanced the same occurrence | Auto (equal) |
@@ -25,6 +25,7 @@ The data is edited mostly by one person, so auto-merge leans aggressive: orderin
 | 11 | Parent changed to different parents | Editor `fields` (scalar) |
 | 12 | Order among siblings | Auto, local wins if changed |
 | 13 | Properties Forgor doesn't edit | Auto, cloud |
+| 51 | Two or more fields clash on one reminder (any of #5, #8, #10, #11 or a text clash together) | Auto: both kept, yours as a copy titled "… (copy)" (decision 13). One scalar field alone stays Editor `fields`. #20 does not count: the structural check records it on its own, so it is always asked in the editor |
 
 ### Reminder existence and structure
 
@@ -89,13 +90,17 @@ Local-only data (groups, smart lists, view preferences) never conflicts.
 
 ## Decisions
 
-Numbered 8 to 12 as the code cites them.
+Numbered 8 to 13 as the code cites them.
 
 8. **Uncertain Deck creates (card, column, tag, board).** A create is stamped (`sent`: when, and the ids its container had) and stored before its POST. After a transport failure, or a restart while it was out, it re-lists the container (the stack for a card, the board for a column or tag, the board list for a board). An item not known before, not taken by another create, with the same title (and the same colour for tags and boards) and made no earlier than the stamp less 15 minutes (the stamp is device time, `lastModified` server time) is **adopted**: the temporary id maps to it. Without a match the POST did not commit and is sent again. HTTP refusals follow decision 10. Comments keep their own rule: one that may have been posted is refused ("may already be posted"), never resent on its own.
 9. **Queued moves between lists.** *Withdrawn:* rows are never locked. A move is a field of the row's state (#21–#23): the subtree shows in the target at once and stays editable, and its later edits go out after the MOVE.
 10. **Non-offline failures** are handled alike for every backend, as the sync engine's outcomes (`backends/outcome.ts`). Transient failures (5xx other than Deck's readable refusals, 429, timeouts) keep the change, count an attempt and retry with the scheduler's backoff. Permanent refusals (400, 403 for a present item, Deck's readable 500s such as "This board is archived.", and a transient failure on the fifth attempt) **refuse** the change: it waits for the user in a `readOnly` conflict (#30, #48) with Try Again and Discard. Discard rolls back the change. A 403 or 404 for a missing item goes through the existence cases. Offline and sign-in failures never count an attempt.
 11. **Board caching.** A full sync (launch, foreground after at least 5 minutes, Home's pull-to-refresh) reads the board list and fetches the stacks of every board whose `lastModified` differs from its cache, so every non-archived board works offline, in tag views and tag edits too. The cost stays one stack request per changed board. The caches of boards no longer listed go, unless queued work still needs them; unsent comment drafts stay.
 12. **Editing held items.** Items held on a conflict stay editable. A conflict stores `base` and `cloud`; its "mine" side is always read from the current local state, so later edits show up in the editor and are what Keep Mine applies. A new edit never resolves a conflict by itself. In a board queue a held op holds later ops on the same card, ops that delete or archive that card's column, the deletion of a tag the card carries, and board archive or delete. Ops on other cards keep running.
+13. **Complex conflicts keep both versions.** A conflict is complex when a text field clashes (title, notes) or two or more fields clash on one reminder (`needsCopy`). Nothing is asked. The original keeps its identity (uid, subtasks) and takes the cloud's value for every clashing field; the fields that merge on their own still merge. My version is a new item titled "<title> (copy)" (`copyTitle`; "Untitled (copy)" for an empty title). A notice says: `"<named>" changed here and in the cloud in ways that can’t be merged. Yours is now "<copy title>".` The editor does not list it. Lists are never copied.
+    - **Reminders.** The copy is an ordinary new reminder built from the parsed fields, so properties Forgor doesn't edit (`PRIORITY`, alarms, `X-` properties, a date's `TZID`) are not carried to it, nor are the original's created and modified stamps. It keeps the recurrence and has no subtasks: they stay with the original. It sits right after the original. When a neighbouring reminder is held, has a refused change, or has a MOVE that may have landed (`remote.moving`), no sibling is renumbered and the copy takes the original's sort order + 1. When the parent clashed too, the copy goes to the end under my parent. It never goes under a reminder whose MOVE may have landed: it goes under the original's parent instead, or the nearest one that stays. The fields a `moveClash` (#22) folds in are not decided before the move is chosen. The notice shows at most once: it waits with that list's notices, so it appears only on that list's screen and is lost if the app restarts first. The copy itself stays.
+    - **Once.** The copy is written in the same store transaction that rewrites the original, so a crash keeps both or neither, and nothing is sent before that transaction is stored. Once applied the merge no longer clashes, so merging the reminder again makes no second copy. The copy is sent like any create: its claimed address and payload are stored first (`uncertain`), and a create whose answer was lost is adopted, not sent twice.
+    - **Without a conflict center** (`planMerge` with `recordable: false`) nothing changes: the server wins with the existing notice.
 
 ## Calls made without the owner
 

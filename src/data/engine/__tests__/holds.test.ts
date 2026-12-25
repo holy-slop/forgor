@@ -61,6 +61,12 @@ function newTask(h: Harness, listId: string, uid: string, title: string, extra: 
 const rename = (h: Harness, listId: string, uid: string, title: string) => h.edit((tx) => void updateTask(tx, listId, uid, { title }));
 const retitle = (h: Harness, uid: string, title: string) =>
   h.todos.tamper(url(uid), (ics) => ics.replace(/^SUMMARY:.*$/m, `SUMMARY:${title}`));
+// A clash of one scalar field (here the URL) is the field conflict still asked about (decision 13).
+const link = (name: string) => `https://${name}.test`;
+const relink = (h: Harness, uid: string, name: string) =>
+  h.todos.tamper(url(uid), (ics) => ics.replace(/^URL[;:].*$/m, `URL:${link(name)}`));
+const setUrl = (h: Harness, listId: string, uid: string, name: string) =>
+  h.edit((tx) => void updateTask(tx, listId, uid, { url: link(name) }));
 const remove = (h: Harness, listId: string, uids: string[], reason: 'user' | 'clear' = 'user') =>
   h.edit((tx) => void deleteTasks(tx, listId, uids, reason));
 
@@ -84,11 +90,11 @@ function tweakListing(h: Harness, change: (info: TaskListInfo) => TaskListInfo):
   h.lists.listTaskLists = async () => (await original()).map(change);
 }
 
-/** "buy milk" renamed here to "buy oat milk" and in the cloud to "buy soy milk", then a pass. */
+/** The URL of "buy milk" changed here to oat's and in the cloud to soy's, then a pass. */
 async function overlap() {
-  const { h, id } = await setup(t('m', 'buy milk'));
-  retitle(h, 'm', 'buy soy milk');
-  rename(h, id, 'm', 'buy oat milk');
+  const { h, id } = await setup(t('m', 'buy milk', { URL: link('milk') }));
+  relink(h, 'm', 'soy');
+  setUrl(h, id, 'm', 'oat');
   expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'REPORT'], failures: [] });
   return { h, id, cid: conflictId(owner(id), 'm', 'fields') };
 }
@@ -115,43 +121,43 @@ describe('merges and holds', () => {
     expect(conflict).toMatchObject({
       owner: owner(id),
       kind: 'fields',
-      object: { type: 'task', key: 'm', title: 'buy oat milk', where: 'Work' },
+      object: { type: 'task', key: 'm', title: 'buy milk', where: 'Work' },
     });
     expect(conflict!.fields).toEqual([
-      expect.objectContaining({ field: 'title', type: 'text', base: 'buy milk', mine: 'buy oat milk', cloud: 'buy soy milk' }),
+      expect.objectContaining({ field: 'url', type: 'scalar', base: link('milk'), mine: link('oat'), cloud: link('soy') }),
     ]);
-    // Held: the cloud copy is the base, the local title shows, nothing is sent.
+    // Held: the cloud copy is the base, the local URL shows, nothing is sent.
     expect(syncOf(h, id, 'm')?.held).toBe(cid);
     expect(syncOf(h, id, 'm')?.base).toEqual(serverTask(h, 'm'));
-    expect(rowOf(h, id, 'm')?.data.task.title).toBe('buy oat milk');
-    expect(serverTask(h, 'm').title).toBe('buy soy milk');
+    expect(rowOf(h, id, 'm')?.data.task.url).toBe(link('oat'));
+    expect(serverTask(h, 'm').url).toBe(link('soy'));
     expect(writes((await passCalls(h, { full: true })).calls)).toEqual([]);
 
     // A later local edit is the conflict's live "mine" (decision 12); still nothing is sent.
-    rename(h, id, 'm', 'buy almond milk');
+    setUrl(h, id, 'm', 'almond');
     expect(writes((await passCalls(h)).calls)).toEqual([]);
-    expect(conflictOf(h, id, 'm', 'fields')!.fields![0]).toMatchObject({ base: 'buy milk', mine: 'buy almond milk', cloud: 'buy soy milk' });
+    expect(conflictOf(h, id, 'm', 'fields')!.fields![0]).toMatchObject({ base: link('milk'), mine: link('almond'), cloud: link('soy') });
     expect(syncOf(h, id, 'm')?.held).toBe(cid);
 
-    // The cloud's title: taken locally, the hold ends, nothing left to send.
-    await h.center.resolve(cid, { kind: 'fields', choices: { title: 'cloud' } });
+    // The cloud's URL: taken locally, the hold ends, nothing left to send.
+    await h.center.resolve(cid, { kind: 'fields', choices: { url: 'cloud' } });
     expect(h.center.has(cid)).toBe(false);
     expect(syncOf(h, id, 'm')?.held).toBeUndefined();
-    expect(rowOf(h, id, 'm')?.data.task.title).toBe('buy soy milk');
+    expect(rowOf(h, id, 'm')?.data.task.url).toBe(link('soy'));
     expect(dirty(h, id, 'm')).toBe(false);
     expect(writes((await passCalls(h)).calls)).toEqual([]);
 
     // Another overlap, resolved with Mine: written with the cloud's ETag.
-    retitle(h, 'm', 'buy rice milk');
-    rename(h, id, 'm', 'buy oat milk');
+    relink(h, 'm', 'rice');
+    setUrl(h, id, 'm', 'oat');
     expect(writes((await passCalls(h)).calls)).toEqual([]);
     expect(h.center.has(cid)).toBe(true);
     const cloudEtag = object(h, 'm')!.etag;
     const put = jest.spyOn(h.todos, 'updateTodo');
-    await h.center.resolve(cid, { kind: 'fields', choices: { title: 'mine' } });
+    await h.center.resolve(cid, { kind: 'fields', choices: { url: 'mine' } });
     expect(writes((await passCalls(h)).calls)).toEqual(['PUT m.ics']);
     expect(put.mock.calls[0][0]).toEqual({ url: url('m'), etag: cloudEtag });
-    expect(serverTask(h, 'm').title).toBe('buy oat milk');
+    expect(serverTask(h, 'm').url).toBe(link('oat'));
     expect(syncOf(h, id, 'm')?.held).toBeUndefined();
     expect(dirty(h, id, 'm')).toBe(false);
     expect(conflicts(h)).toEqual([]);
@@ -161,12 +167,12 @@ describe('merges and holds', () => {
     const { h, id, cid } = await overlap();
     await h.restart();
     expect(syncOf(h, id, 'm')?.held).toBe(cid);
-    expect(rowOf(h, id, 'm')?.data.task.title).toBe('buy oat milk');
+    expect(rowOf(h, id, 'm')?.data.task.url).toBe(link('oat'));
     expect(writes((await passCalls(h, { full: true })).calls)).toEqual([]);
 
-    await h.center.resolve(cid, { kind: 'fields', choices: { title: 'mine' } });
+    await h.center.resolve(cid, { kind: 'fields', choices: { url: 'mine' } });
     expect(writes((await passCalls(h)).calls)).toEqual(['PUT m.ics']);
-    expect(serverTask(h, 'm').title).toBe('buy oat milk');
+    expect(serverTask(h, 'm').url).toBe(link('oat'));
     expect(syncOf(h, id, 'm')?.held).toBeUndefined();
     expect(conflicts(h)).toEqual([]);
   });
@@ -177,25 +183,25 @@ describe('merges and holds', () => {
     expect(syncOf(h, id, 'm')?.held).toBe(cid);
     expect(writes((await passCalls(h)).calls)).toEqual(['PUT m.ics']);
     expect(syncOf(h, id, 'm')?.held).toBeUndefined();
-    expect(serverTask(h, 'm').title).toBe('buy oat milk');
+    expect(serverTask(h, 'm').url).toBe(link('oat'));
   });
 
   it('a conflict that cannot be stored holds nothing; the next pass tries again', async () => {
-    const { h, id } = await setup(t('m', 'buy milk'));
-    retitle(h, 'm', 'buy soy milk');
-    rename(h, id, 'm', 'buy oat milk');
+    const { h, id } = await setup(t('m', 'buy milk', { URL: link('milk') }));
+    relink(h, 'm', 'soy');
+    setUrl(h, id, 'm', 'oat');
     const record = jest.spyOn(h.center, 'record').mockRejectedValueOnce(new Error('disk full'));
     expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'REPORT'], failures: [] });
     expect(conflicts(h)).toEqual([]);
     expect(syncOf(h, id, 'm')?.held).toBeUndefined();
-    expect(syncOf(h, id, 'm')?.base?.title).toBe('buy milk');
-    expect(rowOf(h, id, 'm')?.data.task.title).toBe('buy oat milk');
+    expect(syncOf(h, id, 'm')?.base?.url).toBe(link('milk'));
+    expect(rowOf(h, id, 'm')?.data.task.url).toBe(link('oat'));
 
     record.mockRestore();
     expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'REPORT'], failures: [] });
     expect(conflictOf(h, id, 'm', 'fields')).toBeDefined();
     expect(syncOf(h, id, 'm')?.held).toBe(conflictId(owner(id), 'm', 'fields'));
-    expect(serverTask(h, 'm').title).toBe('buy soy milk');
+    expect(serverTask(h, 'm').url).toBe(link('soy'));
   });
 
   it('a held row held again on another conflict loses the first one', async () => {
@@ -210,19 +216,19 @@ describe('merges and holds', () => {
   });
 
   it('a hold that no longer applies once its conflict is stored drops the conflict', async () => {
-    const { h, id } = await setup(t('m', 'buy milk'));
-    retitle(h, 'm', 'buy soy milk');
-    rename(h, id, 'm', 'buy oat milk');
+    const { h, id } = await setup(t('m', 'buy milk', { URL: link('milk') }));
+    relink(h, 'm', 'soy');
+    setUrl(h, id, 'm', 'oat');
     const record = h.center.record.bind(h.center);
-    // While the conflict is stored, the user types the cloud's title: nothing conflicts any more.
+    // While the conflict is stored, the user types the cloud's URL: nothing conflicts any more.
     jest.spyOn(h.center, 'record').mockImplementationOnce(async (conflict) => {
       await record(conflict);
-      rename(h, id, 'm', 'buy soy milk');
+      setUrl(h, id, 'm', 'soy');
     });
     expect(writes((await passCalls(h)).calls)).toEqual([]);
     expect(conflicts(h)).toEqual([]);
     expect(syncOf(h, id, 'm')?.held).toBeUndefined();
-    expect(rowOf(h, id, 'm')?.data.task.title).toBe('buy soy milk');
+    expect(rowOf(h, id, 'm')?.data.task.url).toBe(link('soy'));
     expect(dirty(h, id, 'm')).toBe(false);
   });
 });
@@ -539,12 +545,12 @@ describe('refusals and read-only lists', () => {
     const { h, id, cid } = await overlap();
     tweakListing(h, (info) => (info.url === WORK.url ? { ...info, readOnly: true } : info));
     await h.pass();
-    const refused = h.center.resolve(cid, { kind: 'fields', choices: { title: 'cloud' } });
+    const refused = h.center.resolve(cid, { kind: 'fields', choices: { url: 'cloud' } });
     await expect(refused).rejects.toThrow('This list is read-only.');
     await expect(refused).rejects.toBeInstanceOf(ResolutionRefused);
     expect(h.center.has(cid)).toBe(true);
     expect(syncOf(h, id, 'm')?.held).toBe(cid);
-    expect(rowOf(h, id, 'm')?.data.task.title).toBe('buy oat milk');
+    expect(rowOf(h, id, 'm')?.data.task.url).toBe(link('oat'));
   });
 });
 
@@ -555,11 +561,11 @@ describe('holds of tasks that left their list', () => {
     const { h, id, cid } = await overlap();
     const personal = h.listId('Personal');
     move(h, id, 'm', personal);
-    const refused = h.center.resolve(cid, { kind: 'fields', choices: { title: 'cloud' } });
+    const refused = h.center.resolve(cid, { kind: 'fields', choices: { url: 'cloud' } });
     await expect(refused).rejects.toBeInstanceOf(ResolutionRefused);
     expect(h.center.has(cid)).toBe(true);
     expect(rowOf(h, personal, 'm')?.sync?.held).toBe(cid);
-    expect(rowOf(h, personal, 'm')?.data.task.title).toBe('buy oat milk');
+    expect(rowOf(h, personal, 'm')?.data.task.url).toBe(link('oat'));
   });
 
   it('a held task moved to another list takes its conflict along; resolving it there applies the choice', async () => {
@@ -572,9 +578,9 @@ describe('holds of tasks that left their list', () => {
     expect(h.center.has(cid)).toBe(false);
     expect(rowOf(h, personal, 'm')?.sync?.held).toBe(moved!.id);
 
-    await h.center.resolve(moved!.id, { kind: 'fields', choices: { title: 'cloud' } });
+    await h.center.resolve(moved!.id, { kind: 'fields', choices: { url: 'cloud' } });
     expect(writes((await passCalls(h)).calls)).toEqual(['MOVE m.ics', 'PUT m.ics']);
-    expect(parseTodo(h.todos.objects.get(`${PERSONAL.url}m.ics`)!.ics)!.task.title).toBe('buy soy milk');
+    expect(parseTodo(h.todos.objects.get(`${PERSONAL.url}m.ics`)!.ics)!.task.url).toBe(link('soy'));
     expect(conflicts(h)).toEqual([]);
   });
 

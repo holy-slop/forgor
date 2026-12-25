@@ -1,10 +1,11 @@
-import { sameFields, type Task, type TaskRecord } from '../../model';
+import { defaultNewUid, sameFields, type Task, type TaskRecord } from '../../model';
 import { outcomeOf } from '../backends/outcome';
 import type { ListsBackend, Outcome, RemoteList, RemoteTask, TaskAddress, TaskRef } from '../backends/types';
 import { errorCategory, errorText } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId } from '../sync/conflicts';
 import { MERGE_ROUNDS, planMerge, serverAncestors, skippedNotice, type MergePlan, type StructureHold } from '../taskConflicts';
+import { addCopy } from './copies';
 import { checkStructure, holdStructure, liftBeforeSend, listBefore, sameConflict, taskConflict } from './holds';
 import { reviewReadOnly } from './lists';
 import { landed, movesTouch, syncMoves } from './moves';
@@ -34,6 +35,8 @@ export interface TaskRun {
   readonly elsewhere: Map<string, { listId: string; cloud: RemoteTask }>;
   /** Rows moving out of a list whose read this pass still had their server copy (by row id). */
   readonly atSource: Set<string>;
+  /** Copies a merge made after the reads (decision 13; by row id): sent by their list's push this pass. */
+  readonly copies: string[];
 }
 
 /** A synced list the step works on. */
@@ -57,7 +60,8 @@ export interface ReconcileContext {
  * - `added`: a new row for a cloud task;
  * - `taken`: a clean row took the cloud copy as data and base;
  * - `adopted`: the cloud copy is one of the row's lost writes (`uncertain`): it became the base;
- * - `merged`: a dirty row was merged onto the cloud copy (now its base); it stays dirty;
+ * - `merged`: a dirty row was merged onto the cloud copy (now its base); it stays dirty. A complex
+ *   clash took the cloud's values and made my version a new row, `copy` (decision 13);
  * - `settled`: a merge ended the row's pending change (taken, restored or purged; see `notice`);
  * - `purged`: the row left the device (deleted on both sides, or a clean row gone in the cloud);
  * - `recreate`: an unconfirmed create isn't on the server: its candidates went, it is sent again;
@@ -66,7 +70,8 @@ export interface ReconcileContext {
  *   as data; the caller sets `held`).
  */
 export type ReconcileResult =
-  | { kind: 'unchanged' | 'taken' | 'adopted' | 'merged' | 'settled' | 'purged' | 'recreate' }
+  | { kind: 'unchanged' | 'taken' | 'adopted' | 'settled' | 'purged' | 'recreate' }
+  | { kind: 'merged'; copy?: string }
   | { kind: 'added'; id: string }
   | { kind: 'hold' | 'held'; plan: MergePlan };
 
@@ -129,6 +134,7 @@ export function reconcileTask(
     named: (sync.base ?? cloud.task).title,
     recordable: true,
     editDuringWrite: false,
+    newUid: defaultNewUid,
   });
   return applyPlan(tx, row, sync, cloud, plan, context, holdOn);
 }
@@ -165,6 +171,7 @@ function reconcileGone(
     named: (sync.base ?? row.data.task).title,
     recordable: true,
     editDuringWrite: false,
+    newUid: defaultNewUid,
   });
   return applyPlan(tx, row, sync, undefined, plan, context, holdOn);
 }
@@ -172,7 +179,8 @@ function reconcileGone(
 /**
  * A merge plan applied to the row. A `hold` changes nothing unless `holdOn` names its conflict:
  * then the fresh copy is the base (gone: none, the address stays claimed for a restore) and the
- * merge the data, conflicted fields showing the local value.
+ * merge the data, conflicted fields showing the local value. A plan's `copy` (decision 13) is
+ * created in the same transaction as the merged row, with its notice.
  */
 function applyPlan(
   tx: Tx, row: Row<TaskRecord>, sync: TaskSync, cloud: RemoteTask | undefined, plan: MergePlan, context: ReconcileContext,
@@ -199,7 +207,10 @@ function applyPlan(
     const base = plan.base!;
     const data = plan.local ? { ...row.data, task: plan.local } : row.data;
     tx.putRow('tasks', id, { data, sync: { ...without(sync, 'uncertain'), remote, base: base.task }, origin: { ics: base.ics } });
-    return { kind: 'merged' };
+    if (!plan.copy) return { kind: 'merged' };
+    const copy = addCopy(tx, row.data.listId, data.task.uid, plan.copy);
+    if (plan.notice) context.notice(row.data.listId, plan.notice);
+    return { kind: 'merged', copy };
   }
   if (plan.notice) context.notice(row.data.listId, plan.notice);
   if (!plan.base || !plan.local) {
@@ -221,7 +232,7 @@ function applyPlan(
  */
 export async function syncTasks(ctx: EngineContext, backend: ListsBackend, pass: Pass): Promise<void> {
   if (!pass.listed) return; // no listing this pass: nothing is known about the lists
-  const run: TaskRun = { read: new Map(), unread: new Set(), waiting: new Set(), elsewhere: new Map(), atSource: new Set() };
+  const run: TaskRun = { read: new Map(), unread: new Set(), waiting: new Set(), elsewhere: new Map(), atSource: new Set(), copies: [] };
   const lists = syncedLists(ctx, pass);
   try {
     for (const list of lists) {
@@ -410,6 +421,10 @@ async function pushList(ctx: EngineContext, backend: ListsBackend, pass: Pass, r
     for (const id of writeOrder(ctx, run, list)) {
       if ((await pushWrite(ctx, backend, run, list, id)) === 'stop') return;
     }
+    // Copies a 412's merge made meanwhile (decision 13) go out in this pass too.
+    for (let id = run.copies.shift(); id !== undefined; id = run.copies.shift()) {
+      if ((await pushWrite(ctx, backend, run, list, id)) === 'stop') return;
+    }
     const { ids, server } = deleteOrder(ctx, list);
     const blocked = new Set<string>();
     for (const id of ids) {
@@ -592,6 +607,7 @@ async function reconcileNow(ctx: EngineContext, run: TaskRun, list: SyncedList, 
     const row = tx.raw('tasks', id);
     return row && mine(ctx, row) ? reconcileTask(tx, row, cloud, context) : undefined;
   });
+  if (result?.kind === 'merged' && result.copy) run.copies.push(result.copy);
   if (result?.kind === 'hold') await holdMerge(ctx, run, list, id, cloud, result.plan);
 }
 

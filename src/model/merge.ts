@@ -187,6 +187,18 @@ export function withMine(conflict: FieldConflict, mine: unknown): FieldConflict 
 }
 
 /**
+ * A conflict too complex to ask about (a text field, or two or more fields): both versions are
+ * kept, the cloud's on the original and mine as a copy (`copyTitle`; docs/conflicts.md decision 13).
+ */
+export function needsCopy(conflicts: readonly FieldConflict[]): boolean {
+  return conflicts.length > 1 || conflicts.some((c) => c.type === 'text');
+}
+
+export function copyTitle(title: string): string {
+  return `${title.trim() || 'Untitled'} (copy)`;
+}
+
+/**
  * Per-field three-way merge. The result starts from `mine`, so the model's internal edit intents
  * (recurrence advancement, day moves) travel with a local change that wins.
  */

@@ -1,10 +1,9 @@
-import { descendantsOf, sameFields, type Task, type TaskRecord } from '../../model';
+import { descendantsOf, mergeTask, sameFields, type Task, type TaskRecord } from '../../model';
 import { outcomeOf } from '../backends/outcome';
 import type { ListsBackend, Outcome, RemoteTask, TaskAddress, TaskRef } from '../backends/types';
 import { errorCategory, errorText } from '../errorText';
 import type { Row, StoreState, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type Resolution } from '../sync/conflicts';
-import { planMerge } from '../taskConflicts';
 import { liftBeforeSend } from './holds';
 import type { SyncedList, TaskRun } from './tasks';
 import {
@@ -499,23 +498,15 @@ async function clash(ctx: EngineContext, run: TaskRun, target: SyncedList, id: s
 /**
  * The row's server copy is the cloud's copy elsewhere now: its base, and merged into its fields
  * (the move is merged like a field, decision 9 withdrawn). Fields both sides changed keep mine and
- * are kept in `folded`.
+ * are kept in `folded`. Not `planMerge`: nothing is decided before the move is chosen, so a
+ * complex clash makes no copy here (its copy would land in a list the choice may leave).
  */
 function fold(tx: Tx, id: string, cloud: RemoteTask): void {
   const row = tx.raw('tasks', id)!;
   const sync = syncOf(row)!;
-  const plan = planMerge({
-    base: sync.base,
-    local: row.data.task,
-    fresh: { url: cloud.ref.href, etag: cloud.ref.etag, ics: cloud.origin.ics, task: cloud.task },
-    reason: undefined,
-    named: (sync.base ?? cloud.task).title,
-    recordable: true,
-    editDuringWrite: false,
-  });
-  const task = plan.local ?? row.data.task;
+  const { value: task, conflicts } = mergeTask(sync.base ?? cloud.task, row.data.task, cloud.task);
   // Fields changed on both sides show mine; they ask once the move is chosen (`resolveMoveClash`).
-  const folded = plan.next === 'hold' && plan.conflict?.kind === 'fields' ? plan.conflict.fields : undefined;
+  const folded = conflicts.length ? conflicts : undefined;
   const rest = without(sync, 'uncertain', 'folded');
   const next: TaskSync = folded?.length ? { ...rest, remote: cloud.ref, base: cloud.task, folded } : { ...rest, remote: cloud.ref, base: cloud.task };
   tx.putRow('tasks', id, { data: { ...row.data, task }, sync: next, origin: cloud.origin });

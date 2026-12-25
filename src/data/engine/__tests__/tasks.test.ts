@@ -420,7 +420,9 @@ describe('lost answers', () => {
     const { h, id } = await pulled();
     const report = idOf(h, id, 'Report');
     const put = jest.spyOn(h.todos, 'updateTodo');
-    rename(h, id, 'work-report-0', 'First');
+    // (A URL: one clashing scalar field is held, so the merge is seen; decision 13.)
+    const setUrl = (name: string) => h.edit((tx) => void updateTask(tx, id, 'work-report-0', { url: `https://${name}.test` }));
+    setUrl('first');
     h.todos.failNext = (call) => (call === 'PUT work-report-0.ics' ? new HttpError('Rejected', 403) : false);
     expect(await h.pass()).toEqual([]);
     expect(syncOf(h, report)?.uncertain).toBeUndefined();
@@ -428,11 +430,11 @@ describe('lost answers', () => {
 
     // The web app then writes the same fields; a newer edit here is not taken for the lost write.
     h.todos.tamper(REPORT, () => put.mock.calls[0][1]);
-    rename(h, id, 'work-report-0', 'Second');
+    setUrl('second');
     h.store.transact((tx) => tx.setSync('tasks', report, { ...tx.raw('tasks', report)!.sync!, refused: undefined, attempts: undefined }), { source: 'sync' });
     expect(writes((await passCalls(h)).calls)).toEqual([]);
-    expect(rowOf(h, report)?.data.task.title).toBe('Second');
-    expect(object(h, REPORT)?.ics).toContain('SUMMARY:First');
+    expect(rowOf(h, report)?.data.task.url).toBe('https://second.test');
+    expect(object(h, REPORT)?.ics).toContain('URL:https://first.test');
   });
 });
 

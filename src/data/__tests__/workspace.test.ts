@@ -318,8 +318,9 @@ describe('Workspace with a backend', () => {
     first.connect(server.adapter);
     await first.sync();
     const id = listIdOf(first, 'Work');
-    server.todos.tamper(server.url('m'), (ics) => ics.replace('SUMMARY:buy milk', 'SUMMARY:buy soy milk'));
-    rename(first, id, 'm', 'buy oat milk');
+    // A link set on both sides: one clashing field, so it is asked about (decision 13).
+    server.todos.tamper(server.url('m'), (ics) => ics.replace('SUMMARY:buy milk', 'SUMMARY:buy milk\r\nURL:https://soy.test'));
+    first.store.transact((tx) => void updateTask(tx, id, 'm', { url: 'https://oat.test' }));
     await first.sync();
     const cid = conflictId({ kind: 'list', id }, 'm', 'fields');
     expect(first.conflicts.has(cid)).toBe(true);
@@ -335,13 +336,13 @@ describe('Workspace with a backend', () => {
     await second.sync();
     server.passes.mockClear();
     const before = server.writes().length;
-    await second.conflicts.resolve(cid, { kind: 'fields', choices: { title: 'mine' } });
+    await second.conflicts.resolve(cid, { kind: 'fields', choices: { url: 'mine' } });
     expect(second.conflicts.has(cid)).toBe(false);
     // Written as a sync transaction, so no edit trigger: the resolution asks for the pass itself.
     await settle();
     expect(server.passes).toHaveBeenCalledTimes(1);
     expect(server.writes().slice(before)).toEqual(['PUT m.ics']);
-    expect(server.todos.objects.get(server.url('m'))!.ics).toContain('SUMMARY:buy oat milk');
+    expect(server.todos.objects.get(server.url('m'))!.ics).toContain('URL:https://oat.test');
     await second.disconnect();
   });
 

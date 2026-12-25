@@ -210,6 +210,10 @@ label, unit, base, mine, cloud, conflicts)` (a one-sided change wins, else `merg
 rule of `mergeTagSets`, by any key; identity by default, e.g. tag ids). `withMine(conflict, mine)`
 is the conflict with another "mine" (the item as it is now).
 
+`needsCopy(conflicts)`: the conflict is too complex to ask about (any `text` conflict, or two or
+more conflicts), so both versions are kept (docs/conflicts.md decision 13). `copyTitle(title)`
+names the copy: `(title.trim() || 'Untitled') + ' (copy)'`.
+
 `sameFields(a, b)`: equal for every field the codec writes (`completedAt` at second precision);
 the list controller uses it to match server versions and uncertain candidates.
 

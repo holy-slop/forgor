@@ -1,4 +1,7 @@
-import { applyTaskChoices, mergeTask, sameFields, withMine, type FieldConflict, type Task, type TaskMap } from '../model';
+import {
+  applyTaskChoices, copyTitle, mergeTask, needsCopy, sameFields, withMine,
+  type FieldConflict, type NewUid, type Task, type TaskMap,
+} from '../model';
 import { errorCategory } from './errorText';
 import {
   conflictId,
@@ -162,18 +165,22 @@ export interface MergeInput {
   recordable: boolean;
   /** An edit arrived while this write was out (the old "left the list" notice). */
   editDuringWrite: boolean;
+  /** The uid of the copy a complex conflict makes (decision 13). */
+  newUid: NewUid;
 }
 
 /**
  * What to do with a task after a 412 that matched no lost write. The controller sets the server
  * base to `base` (null: none), shows `local` (null: removed; undefined: unchanged), then
  * `write`s again, `hold`s the task on `conflict`, or ends it as `settled` (no longer pending).
+ * `copy` is a new task to create beside it: a complex conflict keeps both versions (decision 13).
  */
 export interface MergePlan {
   base: ServerEntry | null;
   local?: Task | null;
   next: 'write' | 'hold' | 'settled';
   conflict?: ConflictDraft;
+  copy?: Task;
   notice?: string;
   /** The notice is about an edit made during the write: keep it as the refused edit. */
   refusedEdit?: boolean;
@@ -198,10 +205,18 @@ export function planMerge(input: MergeInput): MergePlan {
   }
   const { value, conflicts } = mergeTask(base ?? fresh.task, local, fresh.task);
   if (!conflicts.length) return { base: fresh, local: value, next: 'write' };
+  const cloud = () =>
+    applyTaskChoices(value, conflicts, Object.fromEntries(conflicts.map((c) => [c.field, 'cloud' as const])));
   if (!input.recordable) {
     // Nothing could resolve a hold: where both sides changed, the server's value wins.
-    const cloud = Object.fromEntries(conflicts.map((c) => [c.field, 'cloud' as const]));
-    return { base: fresh, local: applyTaskChoices(value, conflicts, cloud), next: 'write', notice: changedNotice(named) };
+    return { base: fresh, local: cloud(), next: 'write', notice: changedNotice(named) };
+  }
+  if (needsCopy(conflicts)) {
+    // Not asked about (decision 13): mine is kept whole, as a new reminder without the original's stamps.
+    const { createdAt: _createdAt, modifiedAt: _modifiedAt, ...mine } = local;
+    const copy: Task = { ...mine, uid: input.newUid(), title: copyTitle(local.title) };
+    const notice = `"${named}" changed here and in the cloud in ways that can’t be merged. Yours is now "${copy.title}".`;
+    return { base: fresh, local: cloud(), next: 'write', copy, notice };
   }
   // The auto-merged fields apply now; the conflicted ones show the local value.
   return { base: fresh, local: value, next: 'hold', conflict: { kind: 'fields', title: value.title || named, fields: conflicts } };
