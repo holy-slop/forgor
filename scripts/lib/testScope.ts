@@ -15,7 +15,7 @@
  * or fragment are refused, and the store is handed the checked, canonical URL rather than the
  * caller's string, so what was checked is exactly what gets written to.
  */
-import type { CalDavCollections, TaskListInfo, TodoStore } from '../../src/data/caldav';
+import type { CalDavCollections, ListCollections, TaskListInfo, TodoStore } from '../../src/data/caldav';
 
 /** Every name a script may write under starts with this. */
 export const TEST_PREFIX = 'Spike Test';
@@ -157,6 +157,34 @@ export function testScopedStore(store: TodoStore, lookup: TaskListLookup): TodoS
       await assertTestList(lookup, collection);
       const target = await assertTestList(lookup, targetListUrl);
       return store.moveTodo({ ...obj, url: object }, target.url);
+    },
+  };
+}
+
+/**
+ * Wraps list collections so that the listing passes through and every write is guarded: a new
+ * list must carry a test name and a plain slug; an update or delete must target a listed "Spike
+ * Test…" list (looked up afresh for each write) and goes to its checked, canonical URL; a rename
+ * must keep a test name.
+ */
+export function testScopedLists(lists: ListCollections, lookup: TaskListLookup): ListCollections {
+  return {
+    listTaskLists: () => lists.listTaskLists(),
+    async createList(input, slug) {
+      assertTestName(input.displayName);
+      if (slug !== undefined && (slug === '' || slug === '.' || slug === '..' || /[/\\]/.test(slug))) {
+        throw new OutsideTestScopeError('the list address is not a single path segment');
+      }
+      return lists.createList(input, slug);
+    },
+    async updateList(url, patch) {
+      const list = await assertTestList(lookup, url);
+      if (patch.displayName !== undefined) assertTestName(patch.displayName);
+      return lists.updateList(list.url, patch);
+    },
+    async deleteList(url) {
+      const list = await assertTestList(lookup, url);
+      return lists.deleteList(list.url);
     },
   };
 }

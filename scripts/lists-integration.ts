@@ -9,7 +9,7 @@
  *
  * Only lists whose server display name starts with "Spike Test" are synced (`includeList`), and
  * every write goes through scripts/lib/testScope.ts: tasks through `testScopedStore`, lists
- * through the guarded collections below. Output is step names and pass/fail only: failures show
+ * through `testScopedLists`. Output is step names and pass/fail only: failures show
  * an error category, never a raw message, a URL or a name.
  *
  *   npm run nc:lists
@@ -21,7 +21,6 @@ import {
   CalDavCollections,
   CalDavTodoStore,
   withSlash,
-  type ListCollections,
   type TaskListInfo,
   type TodoObject,
   type TodoStore,
@@ -36,13 +35,12 @@ import { Workspace } from '../src/data/workspace';
 import { parseTodo, updateTodoIcs, type Task } from '../src/model';
 import { loadAccount } from './lib/localConfig';
 import {
-  assertTestList,
-  assertTestName,
   findTestList,
   isTestName,
   OutsideTestScopeError,
   TEST_LIST_NAME,
   TEST_PREFIX,
+  testScopedLists,
   testScopedStore,
   type TaskListLookup,
 } from './lib/testScope';
@@ -66,33 +64,6 @@ function safeDetail(error: unknown): string {
 
 function need(condition: unknown, message: string): asserts condition {
   if (!condition) throw new StepFailure(message);
-}
-
-/**
- * The list collections with every write guarded: a new list must carry a test name and a plain
- * slug; an update or delete must target a listed "Spike Test…" list (looked up afresh) and goes
- * to its checked, canonical URL; a rename must keep a test name.
- */
-function testScopedLists(lists: ListCollections, lookup: TaskListLookup): ListCollections {
-  return {
-    listTaskLists: () => lists.listTaskLists(),
-    async createList(input, slug) {
-      assertTestName(input.displayName);
-      if (slug !== undefined && (slug === '' || slug === '.' || slug === '..' || /[/\\]/.test(slug))) {
-        throw new OutsideTestScopeError('the list address is not a single path segment');
-      }
-      return lists.createList(input, slug);
-    },
-    async updateList(url, patch) {
-      const list = await assertTestList(lookup, url);
-      if (patch.displayName !== undefined) assertTestName(patch.displayName);
-      return lists.updateList(list.url, patch);
-    },
-    async deleteList(url) {
-      const list = await assertTestList(lookup, url);
-      return lists.deleteList(list.url);
-    },
-  };
 }
 
 const account = loadAccount();
