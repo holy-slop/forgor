@@ -55,6 +55,10 @@ function remoteTask(list: string, obj: TodoObject): RemoteTask | undefined {
 const plainStem = (uid: string) => (/^[A-Za-z0-9._~-]{1,200}$/.test(uid) ? uid : defaultNewUid());
 const stemOf = (href: string) => href.slice(href.lastIndexOf('/') + 1).replace(/\.ics$/, '');
 
+/** A fresh address for a list named `name` in the collection that holds `href` (no request, no listing). */
+const listAddress = (home: string, name: string) => new URL(`${encodeURIComponent(listSlug(name))}/`, home).href;
+const parentOf = (href: string) => withSlash(href).replace(/[^/]+\/$/, '');
+
 /**
  * A new task's resource: built on `origin` (another task's resource, with this UID) so its unknown
  * properties survive, else a fresh one.
@@ -133,7 +137,7 @@ export function createListsBackend(transport: ListsTransport): ListsBackend {
 
     claimList(name) {
       if (!home) throw new Error('No list address yet: list the containers first');
-      return { href: new URL(`${encodeURIComponent(listSlug(name))}/`, home).href };
+      return { href: listAddress(home, name) };
     },
 
     async createList(ref, fields, attempt) {
@@ -159,7 +163,8 @@ export function createListsBackend(transport: ListsTransport): ListsBackend {
             if (there) return ok(remoteList(there));
           }
           if (claims === TAKEN_RETRIES) return { ok: false, outcome: 'refused', message: 'No free list address' };
-          target = backend.claimList(fields.name);
+          // Beside the taken one: no listing is needed (a create may run before this session listed).
+          target = { href: listAddress(parentOf(target.href), fields.name) };
           try {
             await attempt.claim(target);
           } catch (claimError) {

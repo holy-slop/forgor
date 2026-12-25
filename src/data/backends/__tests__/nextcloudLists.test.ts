@@ -167,6 +167,20 @@ describe('Nextcloud lists backend: containers', () => {
     expect(moved).toEqual({ ok: true, value: expect.objectContaining({ ref: next[0] }) });
   });
 
+  it('createList before any listing: a taken address gets a new one beside it, no listing needed', async () => {
+    const { backend, lists } = setup();
+    const ref = { href: `${HOME}groceries-old/` }; // claimed in an earlier session (e.g. Recreate List right after launch)
+    await lists.createList({ displayName: 'Someone else', color: '#FF0000' }, slug(ref));
+    lists.calls.length = 0;
+    const claimed: ListRef[] = [];
+    const result = await backend.createList(ref, fields, { attempted: false, claim: async (next) => void claimed.push(next) });
+    expect(claimed).toHaveLength(1);
+    expect(claimed[0].href).toMatch(/^memory:\/\/demo\/groceries-[a-z0-9]+\/$/);
+    expect(claimed[0].href).not.toBe(ref.href);
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ ref: claimed[0] }) });
+    expect(lists.calls).toEqual([`MKCALENDAR ${slug(ref)}`, `MKCALENDAR ${slug(claimed[0])}`]);
+  });
+
   it('createList gives up after 3 new addresses with refused "No free list address"', async () => {
     const { backend, lists } = setup();
     await backend.listContainers();
