@@ -236,6 +236,29 @@ test('a board whose preferences cannot be forgotten is still deleted, with no un
   }
 });
 
+test('deleting a board from Home\'s Board Settings when its preferences cannot be forgotten leaves no unhandled rejection', async () => {
+  await launch();
+  const { id } = board();
+  await settle();
+  const forget = jest.spyOn(LocalMeta.prototype, 'forgetBoard').mockRejectedValueOnce(new Error('disk'));
+  const unhandled = jest.fn();
+  process.on('unhandledRejection', unhandled);
+  try {
+    await press('home-edit-start');
+    await press('deck-' + id);
+    await press('delete-board');
+    await press('deck-confirm');
+    await settle();
+    await settle();
+    expect(forget).toHaveBeenCalledWith(id);
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(home().services.boards.boards()).toEqual([]);
+  } finally {
+    process.off('unhandledRejection', unhandled);
+    forget.mockRestore();
+  }
+});
+
 test('Today opens a dated card in the card sheet and its circle marks it done', async () => {
   await launch();
   const { id, card, session } = board();

@@ -232,7 +232,7 @@ export function HomeScreen({
           {creating ? <SmartEditor services={services} close={() => setCreating(false)}
             saved={() => { setCreating(false); void reload().catch(() => {}); }} /> : boardSettings ? (
             <BoardSettings session={boardSettings} onClose={() => setBoardSettings(undefined)}
-              deleteBoard={() => void services.boards.delete(boardSettings.boardId)} />
+              deleteBoard={() => { services.boards.delete(boardSettings.boardId).catch(() => undefined); }} />
           ) : tagSettings ? (
             <TagSettings key={tagSettings.tag} tag={tagSettings.tag} color={tagSettings.color} disabled={tagging}
               scope={tagScope(tagSettings.tag, account, boards, labels)}
