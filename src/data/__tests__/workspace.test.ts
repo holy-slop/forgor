@@ -387,4 +387,34 @@ describe('Workspace with a backend', () => {
     await disconnected;
     expect(workspace.task(listIdOf(workspace, 'Work'), 'm')!.title).toBe('buy milk');
   });
+
+  it('a failed start never syncs over the empty store: connect refuses after it, and a connect made before it fails runs no pass', async () => {
+    /** Records whose first scans reject (the device store couldn't be read at launch). */
+    class Unreadable extends MemorySyncStore {
+      failing = true;
+      override async scan<T>(prefix: string, options?: Parameters<MemorySyncStore['scan']>[1]) {
+        if (this.failing) throw new Error('disk');
+        return super.scan<T>(prefix, options);
+      }
+    }
+    const make = () => new Workspace({ records: new Unreadable(), meta: new LocalMeta(new MemoryKeyValueStore()) });
+
+    const failed = make();
+    await expect(failed.start()).rejects.toThrow();
+    const late = demo({ m: 'buy milk' });
+    expect(() => failed.connect(late.adapter)).toThrow();
+    expect(failed.backend).toBeUndefined();
+    failed.dispose();
+
+    const early = make();
+    const starting = early.start();
+    const server = demo({ m: 'buy milk' });
+    early.connect(server.adapter);
+    await expect(starting).rejects.toThrow();
+    await early.sync({ full: true });
+    await settle(600_000);
+    expect(server.passes).not.toHaveBeenCalled();
+    expect(early.store.getState().tables.tasks.size).toBe(0);
+    early.dispose();
+  });
 });

@@ -84,6 +84,9 @@ export class Workspace {
   private readonly lists = new Map<string, ListSession>();
   private readonly boards = new Map<string, BoardSession>();
   private started: Promise<void> | undefined;
+  /** `start` loaded the store and the conflicts; until then (or after it failed) nothing syncs. */
+  private loaded = false;
+  private startFailed = false;
   private connection: Connection | undefined;
 
   constructor(options: WorkspaceOptions) {
@@ -98,8 +101,14 @@ export class Workspace {
   /** Loads the store, then the conflicts. */
   start(): Promise<void> {
     this.started ??= (async () => {
-      await this.store.hydrate();
-      await this.conflicts.hydrate();
+      try {
+        await this.store.hydrate();
+        await this.conflicts.hydrate();
+        this.loaded = true;
+      } catch (error) {
+        this.startFailed = true;
+        throw error;
+      }
     })();
     return this.started;
   }
@@ -112,12 +121,15 @@ export class Workspace {
   /**
    * Syncs the store with `adapter` from now on: its engine's resolvers are registered, user edits
    * (other than drafts) and the device going online start passes, and the launch pass runs (after
-   * `start`). One backend at a time: connecting another while one is connected throws.
+   * `start`). One backend at a time: connecting another while one is connected throws. A store
+   * that failed to load is never synced (a pass would pull every server object again as new rows
+   * over it): connecting after a failed `start` throws, and passes wait for a `start` that loads.
    */
   connect(adapter: BackendAdapter): void {
     if (this.connection) throw new Error('A backend is already connected');
     const started = this.started;
     if (!started) throw new Error('Start the workspace before connecting a backend');
+    if (this.startFailed) throw new Error('The device store could not be loaded');
     const engine = new SyncEngine({
       store: this.store,
       adapter,
@@ -131,7 +143,13 @@ export class Workspace {
     });
     let running: Promise<void> = Promise.resolve();
     const target: SyncTarget = {
-      run: (options, report) => (running = engine.run(options, report)),
+      run: (options, report) => {
+        if (!this.loaded) {
+          this.log?.('sync: skipped: the device store is not loaded');
+          return Promise.resolve();
+        }
+        return (running = engine.run(options, report));
+      },
       stalled: () => engine.stalled(),
     };
     const scheduler = new SyncScheduler(target, this.connectivity, { now: this.date, ready: () => started, log: this.log });
