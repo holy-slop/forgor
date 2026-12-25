@@ -5,6 +5,7 @@ import { errorCategory, errorText } from '../errorText';
 import type { Row, StoreState, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type Resolution } from '../sync/conflicts';
 import { planMerge } from '../taskConflicts';
+import { liftBeforeSend } from './holds';
 import type { SyncedList, TaskRun } from './tasks';
 import {
   depthOf, endsPass, listConfirmed, mine, passError, sameTask, StorageFailure, syncsAt, without, withParent,
@@ -344,6 +345,7 @@ async function copy(ctx: EngineContext, backend: ListsBackend, ops: MoveOps, tar
   let address = claimed;
   let renamed = false;
   for (;;) {
+    liftBeforeSend(ctx, target.id, id); // #17: its `moving` is cleared by now
     const row = ctx.store.getState().tables.tasks.get(id);
     const sync = row && syncOf(row);
     if (!row || sync?.deleted || !sync?.remote?.etag || !sync.base) return 'next';

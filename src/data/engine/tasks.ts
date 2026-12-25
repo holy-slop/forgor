@@ -5,7 +5,7 @@ import { errorCategory, errorText } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId } from '../sync/conflicts';
 import { MERGE_ROUNDS, planMerge, serverAncestors, skippedNotice, type MergePlan, type StructureHold } from '../taskConflicts';
-import { checkStructure, holdStructure, liftOrphans, listBefore, sameConflict, taskConflict } from './holds';
+import { checkStructure, holdStructure, liftBeforeSend, listBefore, sameConflict, taskConflict } from './holds';
 import { reviewReadOnly } from './lists';
 import { landed, movesTouch, syncMoves } from './moves';
 import {
@@ -460,15 +460,6 @@ function parentWaits(ctx: EngineContext, list: SyncedList, row: Row<TaskRecord>)
 }
 
 /**
- * The row's parent is no task of the list here: before a write it may have to go to the top level
- * (#17), when it became sendable since the read without one (a refusal retried, a move settled).
- */
-function parentGone(ctx: EngineContext, list: SyncedList, id: string): boolean {
-  const parentUid = tasksOf(ctx).get(id)?.data.task.parentUid;
-  return !!parentUid && !ctx.store.getState().index.tasksByList.get(list.id)?.[parentUid];
-}
-
-/**
  * After awaiting the store, right before a request: the row is still this backend's (it has its
  * sync) and its list still syncs at the href the pass works on (a resolution such as Keep on This
  * iPhone may have run meanwhile).
@@ -488,7 +479,7 @@ async function pushWrite(ctx: EngineContext, backend: ListsBackend, run: TaskRun
   let rounds = 0;
   let renamed = false;
   for (;;) {
-    if (parentGone(ctx, list, id)) ctx.write((tx) => liftOrphans(ctx, tx, list.id, [id])); // #17
+    liftBeforeSend(ctx, list.id, id); // #17
     const row = tasksOf(ctx).get(id);
     if (!row || row.sync?.deleted || !pushable(ctx, row, list, run) || parentWaits(ctx, list, row)) return 'next';
     const sync = syncOf(row);

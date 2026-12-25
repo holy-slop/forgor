@@ -1,11 +1,11 @@
 import { parseTodo, type Task, type TaskRecord } from '../../../model';
 import { HttpError, OfflineError } from '../../errors';
-import { updateTask } from '../../store/lists';
+import { moveTasks, updateTask } from '../../store/lists';
 import type { Row } from '../../store/types';
 import { conflictId, ownerKey, type Conflict } from '../../sync/conflicts';
 import { todoIcs } from '../../__tests__/helpers/caldav';
 import { taskDirty, type TaskSync } from '../types';
-import { harness, WORK, type Harness } from './harness';
+import { harness, PERSONAL, WORK, type Harness } from './harness';
 
 /**
  * #17: a task created or moved here under a parent the cloud deleted goes to the top level by
@@ -210,6 +210,57 @@ describe('#17: created or moved here under a parent the cloud deleted', () => {
     expect(rowOf(h, id, 'c')?.data.task.parentUid).toBeUndefined();
     expect(conflicts(h)).toEqual([]);
     expect(dirty(h, id, 'c')).toBe(false);
+  });
+
+  /** Work's Milk and Personal's tasks on the server, pulled; Milk moved to Personal (its uid there). */
+  async function moved(personal: Fields[]) {
+    const h = await harness();
+    h.todos.seed('milk', todoIcs({ DTSTAMP: '20261201T090000Z', ...t('milk', 'Milk') }), WORK.url);
+    for (const fields of personal) h.todos.seed(fields.UID, todoIcs({ DTSTAMP: '20261201T090000Z', ...fields }), PERSONAL.url);
+    expect(await h.pass()).toEqual([]);
+    const work = h.listId('Work');
+    const target = h.listId('Personal');
+    let uid = 'milk';
+    h.edit((tx) => {
+      uid = moveTasks(tx, work, 'milk', target).uid;
+    });
+    return { h, work, target, uid };
+  }
+  const inPersonal = (h: Harness, uid: string) => parseTodo(h.todos.objects.get(`${PERSONAL.url}${uid}.ics`)!.ics)!.task;
+
+  it('a moving orphan whose interrupted copy goes out again goes to the top level first', async () => {
+    // Personal has a Milk too: the moved one is reminted and created there as a copy.
+    const { h, target, uid } = await moved([t('milk', 'Other milk'), t('p', 'Parent')]);
+    expect(uid).not.toBe('milk');
+    setParent(h, target, uid, 'p');
+    h.todos.failNext = (call) => (call === `PUT-new ${uid}` ? new OfflineError() : false);
+    expect(await h.pass()).toEqual(['offline']);
+    expect(syncOf(h, target, uid)?.remote?.moving).toMatchObject({ list: PERSONAL.url, copy: true });
+    h.todos.tamperDelete(`${PERSONAL.url}p.ics`);
+
+    expect(writes((await passCalls(h)).calls)).toEqual([`PUT-new ${uid}`, 'DELETE milk.ics']);
+    expect(inPersonal(h, uid).parentUid).toBeUndefined();
+    expect(rowOf(h, target, uid)?.data.task.parentUid).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
+    expect(taskDirty(rowOf(h, target, uid)!, PERSONAL.url)).toBe(false);
+  });
+
+  it('a moving orphan whose MOVE landed is found by the read and goes to the top level', async () => {
+    const { h, target, uid } = await moved([t('p', 'Parent')]);
+    expect(uid).toBe('milk');
+    setParent(h, target, 'milk', 'p');
+    h.todos.failAfter = (call) => call === 'MOVE milk.ics';
+    expect(await h.pass()).toEqual(['offline']);
+    expect(syncOf(h, target, 'milk')?.remote?.moving).toEqual({ list: PERSONAL.url, href: `${PERSONAL.url}milk.ics` });
+    h.todos.tamperDelete(`${PERSONAL.url}p.ics`);
+
+    const sent = sentParents(h, 'milk');
+    expect(writes((await passCalls(h)).calls)).toEqual(['PUT milk.ics']);
+    expect(sent).toEqual([undefined]);
+    expect(inPersonal(h, 'milk').parentUid).toBeUndefined();
+    expect(rowOf(h, target, 'milk')?.data.task.parentUid).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
+    expect(taskDirty(rowOf(h, target, 'milk')!, PERSONAL.url)).toBe(false);
   });
 
   it('a stored orphan conflict from part 3 is deleted at hydrate and its row is released', async () => {

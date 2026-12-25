@@ -121,7 +121,8 @@ export function checkStructure(
  * #17 outside a read, against the server as last read (the bases): each row of the list (`only`:
  * of those row ids) under a parent that is gone, created or moved there here, goes to the top
  * level. Run where a row becomes sendable again without a read before its send: a released hold,
- * and right before a write (a refusal retried or a move settled since the read).
+ * and right before a write or a moved task's copy (`liftBeforeSend`: a refusal retried or a move
+ * settled since the read).
  */
 export function liftOrphans(ctx: EngineContext, tx: Tx, listId: string, only?: readonly string[]): void {
   const rows = listRows(ctx, tx.state().tables, listId);
@@ -133,6 +134,17 @@ export function liftOrphans(ctx: EngineContext, tx: Tx, listId: string, only?: r
   const { next } = liveTasks(rows);
   const { topLevel } = planStructure({ base, cloud: base, current: next, next }, new Map(), () => undefined);
   lift(ctx, tx, only ? rows.filter(([id]) => only.includes(id)) : rows, topLevel);
+}
+
+/**
+ * Right before the row is sent to the list (a write, or a moved task's copy): when its parent is
+ * no task of the list here, the row goes to the top level if that parent is gone (#17). It may
+ * have become sendable since the read without one: a refusal retried, a move settled.
+ */
+export function liftBeforeSend(ctx: EngineContext, listId: string, id: string): void {
+  const { tables, index } = ctx.store.getState();
+  const parentUid = tables.tasks.get(id)?.data.task.parentUid;
+  if (parentUid && !index.tasksByList.get(listId)?.[parentUid]) ctx.write((tx) => liftOrphans(ctx, tx, listId, [id]));
 }
 
 /**
