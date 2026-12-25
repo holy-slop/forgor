@@ -1,69 +1,31 @@
 import { HttpError, OfflineError } from '../../errors';
 import { ManualConnectivity } from '../connectivity';
-import { SyncScheduler, type BoardListing, type SyncParticipants } from '../scheduler';
+import { SyncScheduler, type SyncTarget } from '../scheduler';
 
 /**
- * E1: the scheduler owns every sync trigger and runs one ordered pass at a time (docs/architecture.md,
- * "Sync passes", run order steps 1–6).
+ * E1: the scheduler owns every sync trigger and runs one pass at a time over one `SyncTarget`
+ * (docs/architecture.md, "Sync passes"). The steps inside a pass are the engine's.
  */
 
-const LISTING: BoardListing = { boards: [], since: 0 };
-
-interface Board {
-  name: string;
-  pending: number;
-  /** False: never loaded (opened offline without a cache). */
-  loadedOnce?: boolean;
-}
-
-function setup(options: { online?: boolean; boards?: Board[] } = {}) {
+function setup(options: { online?: boolean; log?: (message: string) => void } = {}) {
   const calls: string[] = [];
-  /** Step name -> what it throws on its next call. */
+  /** Step name -> what the target reports on its next pass. */
   const failures = new Map<string, unknown>();
-  /** Step name -> a gate the step waits on. */
+  /** A gate the next passes wait on. */
   const gates = new Map<string, Promise<void>>();
-  const step = (name: string) => async () => {
-    calls.push(name);
-    const gate = gates.get(name);
-    if (gate) await gate;
-    const failure = failures.get(name);
-    if (failure) {
-      failures.delete(name);
-      throw failure;
-    }
-  };
-  /** `stalled`: work waits after a failure a retry may get past; `deck`: Deck work is pending. */
-  const work = { stalled: false, deck: false };
-  const boards = (options.boards ?? []).map((b) => ({
-    flush: jest.fn(step(`board ${b.name} flush`)),
-    refresh: jest.fn(step(`board ${b.name} refresh`)),
-    getSnapshot: () => ({ pending: b.pending, loadedOnce: b.loadedOnce ?? true }),
-  }));
-  const participants: SyncParticipants = {
-    collections: { flush: jest.fn(step('collections')) },
-    store: {
-      refresh: jest.fn(async (o: { full?: boolean; due?: boolean }) => {
-        await step(`lists${o.full ? ' full' : ''}`)();
-        expect(o.due).toBe(false); // due items are step 6
-      }),
-      flush: jest.fn(step('lists flush')),
-      runQueued: jest.fn(step('queue')),
-    },
-    boards: {
-      refresh: jest.fn(async (o: { full?: boolean }) => {
-        await step(`boards${o.full ? ' full' : ''}`)();
-        return LISTING;
-      }),
-      flush: jest.fn(step('board creates')),
-    },
-    boardControllers: () => boards,
-    replayTagEdits: jest.fn(async (listing: BoardListing) => {
-      expect(listing).toBe(LISTING);
-      await step('tag edits')();
+  /** `stalled`: work waits after a failure a retry may get past. */
+  const work = { stalled: false };
+  const target: SyncTarget = {
+    run: jest.fn(async (o, report) => {
+      calls.push(`run${o.full ? ' full' : ''}${o.edit ? ' edit' : ''}`);
+      for (const [step, err] of [...failures]) {
+        failures.delete(step);
+        report(step, err);
+      }
+      const gate = gates.get('run');
+      if (gate) await gate;
     }),
-    refreshDue: jest.fn(step('due')),
     stalled: () => work.stalled,
-    deckPending: () => work.deck,
   };
   const connectivity = new ManualConnectivity(options.online);
   let time = new Date('2026-12-24T10:00:00Z').getTime();
@@ -73,14 +35,14 @@ function setup(options: { online?: boolean; boards?: Board[] } = {}) {
       await jest.advanceTimersByTimeAsync(ms);
     },
   };
-  const scheduler = new SyncScheduler(participants, connectivity, { now: () => new Date(time) });
+  const scheduler = new SyncScheduler(target, connectivity, { now: () => new Date(time), log: options.log });
   /** Starts it; the launch pass is done and forgotten. */
   const started = async () => {
     scheduler.start();
     await clock.advance(0);
     calls.length = 0;
   };
-  return { scheduler, participants, connectivity, calls, failures, gates, work, clock, started };
+  return { scheduler, target, connectivity, calls, failures, gates, work, clock, started };
 }
 
 /** A promise the test opens by hand. */
@@ -90,50 +52,36 @@ function gate() {
   return { promise, open };
 }
 
-const PASS = ['collections', 'lists', 'lists flush', 'queue', 'boards', 'board creates', 'tag edits', 'due'];
-/** An edit's pass without Deck work: the lists only. */
-const EDIT_PASS = ['collections', 'lists', 'lists flush', 'queue'];
+const PASS = ['run'];
+const EDIT_PASS = ['run edit'];
 
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
 
-it('runs one pass in run order when connectivity goes online (steps 1–6)', async () => {
-  const s = setup({ boards: [{ name: 'a', pending: 2 }, { name: 'b', pending: 0 }] });
-  s.scheduler.start();
-  await s.clock.advance(0);
-  s.calls.length = 0; // the launch pass
-  s.connectivity.set(false);
-  s.connectivity.set(true);
-  await s.clock.advance(0);
-  expect(s.calls).toEqual([
-    'collections', 'lists', 'lists flush', 'queue', 'boards', 'board creates', 'tag edits',
-    // Only the board with pending ops: its queue, then a read of it.
-    'board a flush', 'board a refresh',
-    'due',
-  ]);
-  expect(s.scheduler.getSnapshot()).toMatchObject({ running: false, offline: false });
-});
-
-it('a live board never loaded (opened offline without a cache) is read in step 5, without a flush', async () => {
-  const s = setup({ boards: [{ name: 'a', pending: 0, loadedOnce: false }, { name: 'b', pending: 0 }] });
+it('a pass runs when connectivity goes online, and passes edit and full to the target', async () => {
+  const s = setup();
   await s.started();
   s.connectivity.set(false);
   s.connectivity.set(true);
   await s.clock.advance(0);
-  expect(s.calls).toEqual([...PASS.slice(0, -1), 'board a refresh', 'due']);
+  expect(s.calls).toEqual(['run']);
+  expect(s.scheduler.getSnapshot()).toMatchObject({ running: false, offline: false });
+  s.calls.length = 0;
+  await s.scheduler.run({ full: true });
+  expect(s.calls).toEqual(['run full']);
 });
 
 it('the launch pass is full and waits for the cold start (`ready`)', async () => {
   const s = setup();
   const hydrated = gate();
-  const scheduler = new SyncScheduler(s.participants, s.connectivity, { ready: () => hydrated.promise });
+  const scheduler = new SyncScheduler(s.target, s.connectivity, { ready: () => hydrated.promise });
   scheduler.start();
   await s.clock.advance(0);
   expect(s.calls).toEqual([]);
   expect(scheduler.getSnapshot().running).toBe(true);
   hydrated.open();
   await s.clock.advance(0);
-  expect(s.calls).toEqual(['collections', 'lists full', 'lists flush', 'queue', 'boards full', 'board creates', 'tag edits', 'due']);
+  expect(s.calls).toEqual(['run full']);
   expect(scheduler.getSnapshot().lastFullAt).toBeDefined();
   scheduler.dispose();
 });
@@ -142,7 +90,7 @@ it('three triggers during a pass give exactly one follow-up, full if any asked f
   const s = setup({ online: true });
   await s.started(); // the edit trigger listens
   const slow = gate();
-  s.gates.set('lists', slow.promise);
+  s.gates.set('run', slow.promise);
   const first = s.scheduler.run();
   await s.clock.advance(0);
   const a = s.scheduler.run();
@@ -150,10 +98,10 @@ it('three triggers during a pass give exactly one follow-up, full if any asked f
   s.scheduler.noteEdit();
   await s.clock.advance(300);
   const c = s.scheduler.run();
-  s.gates.delete('lists');
+  s.gates.delete('run');
   slow.open();
   await Promise.all([first, a, b, c]);
-  expect(s.calls).toEqual([...PASS, ...PASS.map((step) => (step === 'lists' || step === 'boards' ? `${step} full` : step))]);
+  expect(s.calls).toEqual(['run', 'run full']);
   await s.clock.advance(1000);
   expect(s.calls).toHaveLength(PASS.length * 2);
 });
@@ -174,10 +122,8 @@ it('offline failures set offline and schedule the backoff: 5, 10, 20 s', async (
   s.failures.set('lists', new OfflineError());
   await s.scheduler.run();
   expect(s.scheduler.getSnapshot().offline).toBe(true);
-  // The other steps still ran.
-  expect(s.calls).toEqual(PASS);
 
-  const passes = () => s.calls.filter((c) => c === 'collections').length;
+  const passes = () => s.calls.filter((c) => c.startsWith('run')).length;
   s.failures.set('boards', new OfflineError());
   await s.clock.advance(4999);
   expect(passes()).toBe(1);
@@ -201,7 +147,7 @@ it('offline failures set offline and schedule the backoff: 5, 10, 20 s', async (
 it('the backoff doubles up to 5 minutes and resets after a pass without offline failures', async () => {
   const s = setup({ online: true });
   await s.started();
-  const passes = () => s.calls.filter((c) => c === 'collections').length;
+  const passes = () => s.calls.filter((c) => c.startsWith('run')).length;
   const delays: number[] = [];
   for (let i = 0; i < 9; i++) {
     s.failures.set('lists', new OfflineError());
@@ -232,10 +178,10 @@ it('other failures are no offline state and schedule nothing', async () => {
   await s.started();
   s.failures.set('boards', new HttpError('Not Found', 404));
   await s.scheduler.run();
-  expect(s.calls).toEqual(PASS.filter((c) => c !== 'tag edits')); // no listing: nothing to replay over
+  expect(s.calls).toEqual(PASS);
   expect(s.scheduler.getSnapshot().offline).toBe(false);
   await s.clock.advance(600_000);
-  expect(s.calls).toHaveLength(PASS.length - 1);
+  expect(s.calls).toHaveLength(PASS.length);
 });
 
 it('an offline failure reported outside a pass (a worker) sets offline and schedules the backoff', async () => {
@@ -282,7 +228,7 @@ it('while the device is known offline the backoff runs no pass; going online doe
 it('work stalled after a failure that is not offline (a Deck 503, a conflict not stored) arms the backoff (review I1)', async () => {
   const s = setup({ online: true });
   await s.started();
-  const passes = () => s.calls.filter((c) => c === 'collections').length;
+  const passes = () => s.calls.filter((c) => c.startsWith('run')).length;
   s.work.stalled = true;
   await s.scheduler.run();
   expect(s.scheduler.getSnapshot().offline).toBe(false); // not offline: no status line
@@ -331,31 +277,39 @@ it('one launch pass: the device found online after a clean launch pass runs no s
   s.scheduler.dispose();
 });
 
-it('an edit-only pass skips the board listing and the due items while no Deck work is pending (review M5)', async () => {
-  const s = setup({ online: true, boards: [{ name: 'a', pending: 0 }] });
+it('an edit asks for an edit pass; joined by any other trigger the pass is a whole one', async () => {
+  const s = setup({ online: true });
   await s.started();
   s.scheduler.noteEdit();
   await s.clock.advance(300);
   expect(s.calls).toEqual(EDIT_PASS);
   s.calls.length = 0;
-  s.work.deck = true;
-  s.scheduler.noteEdit();
-  await s.clock.advance(300);
-  expect(s.calls).toEqual(PASS);
-  s.calls.length = 0;
-  // Joined by any other trigger, the pass is a whole one.
-  s.work.deck = false;
   const slow = gate();
-  s.gates.set('queue', slow.promise);
+  s.gates.set('run', slow.promise);
   const first = s.scheduler.run();
   await s.clock.advance(0);
   s.scheduler.noteEdit();
   await s.clock.advance(300);
   const other = s.scheduler.run();
-  s.gates.delete('queue');
+  s.gates.delete('run');
   slow.open();
   await Promise.all([first, other]);
-  expect(s.calls).toEqual([...PASS, ...PASS]);
+  expect(s.calls).toEqual(['run', 'run']);
+  s.scheduler.dispose();
+});
+
+it('a step reported offline sets offline and arms the backoff; a later clean pass clears it', async () => {
+  const log = jest.fn();
+  const s = setup({ online: true, log });
+  await s.started();
+  s.failures.set('lists', new OfflineError());
+  await s.scheduler.run();
+  expect(log).toHaveBeenCalledWith('sync: lists failed: offline');
+  expect(s.scheduler.getSnapshot().offline).toBe(true);
+  expect(jest.getTimerCount()).toBe(1);
+  await s.clock.advance(5000);
+  expect(s.scheduler.getSnapshot().offline).toBe(false);
+  expect(jest.getTimerCount()).toBe(0);
   s.scheduler.dispose();
 });
 
@@ -403,7 +357,7 @@ it('going online during a pass asks for a follow-up only when that pass already 
   s.connectivity.set(false);
 
   const slow = gate();
-  s.gates.set('queue', slow.promise);
+  s.gates.set('run', slow.promise);
   const clean = s.scheduler.run();
   await s.clock.advance(0);
   s.connectivity.set(true); // nothing failed yet: the pass's later requests go out online
@@ -415,13 +369,13 @@ it('going online during a pass asks for a follow-up only when that pass already 
   s.calls.length = 0;
   s.connectivity.set(false);
   const again = gate();
-  s.gates.set('queue', again.promise);
+  s.gates.set('run', again.promise);
   s.failures.set('lists', new OfflineError());
   const failing = s.scheduler.run();
   await s.clock.advance(0);
   s.connectivity.set(true);
   again.open();
-  s.gates.delete('queue');
+  s.gates.delete('run');
   await failing;
   await s.clock.advance(0);
   expect(s.calls).toEqual([...PASS, ...PASS]);
@@ -454,7 +408,7 @@ it('foreground: a full pass when the last full one is 5 minutes old (or none), e
   const s = setup({ online: true });
   s.scheduler.foreground();
   await s.clock.advance(0);
-  expect(s.calls).toContain('lists full');
+  expect(s.calls).toEqual(['run full']);
   s.calls.length = 0;
   await s.clock.advance(299_000);
   s.scheduler.foreground();
@@ -464,12 +418,12 @@ it('foreground: a full pass when the last full one is 5 minutes old (or none), e
   await s.clock.advance(1000);
   s.scheduler.foreground();
   await s.clock.advance(0);
-  expect(s.calls).toContain('lists full');
+  expect(s.calls).toEqual(['run full']);
 });
 
 it('a full pass that met an offline failure does not count as the last full one', async () => {
   const s = setup({ online: true });
-  s.failures.set('lists full', new OfflineError());
+  s.failures.set('lists', new OfflineError());
   await s.scheduler.run({ full: true });
   expect(s.scheduler.getSnapshot().lastFullAt).toBeUndefined();
 });

@@ -1,60 +1,12 @@
 import { errorCategory } from '../errorText';
-import type { DeckBoard } from '../deck/types';
 import { ManualConnectivity, type Connectivity } from './connectivity';
 
-/** A live board listing, and the tag-edit commit mark taken before it was asked for. */
-export interface BoardListing {
-  boards: readonly DeckBoard[];
-  since: number;
-}
-
-/**
- * What one sync pass drives, in run order (docs/architecture.md, "Sync passes"). Narrow on purpose:
- * the account's runtime passes its own objects, tests pass spies.
- */
-export interface SyncParticipants {
-  /** Step 1: the lists' own changes (create, fields, delete; a delete waits for the moves leaving it). */
-  collections: { flush(): Promise<void> };
-  store: {
-    /** Steps 2–3: discovery and ctag listing, then each stale list's read (never rejects). */
-    refresh(options: { full?: boolean; due?: boolean }): Promise<void>;
-    /** Step 3: each list's pending writes, after its read. */
-    flush(): Promise<void>;
-    /** Step 4: the moves queued offline (FIFO), then the list deletes that waited for them. */
-    runQueued(): Promise<void>;
-  };
-  boards: {
-    /** Step 5: the board listing (a full one also caches changed boards). Rejects when unreadable. */
-    refresh(options: { full?: boolean }): Promise<BoardListing>;
-    /** The boards created here: a board's queue waits for its create. */
-    flush(): Promise<void>;
-  };
-  /**
-   * The board controllers made so far: those with pending ops are flushed, then read; those never
-   * loaded (opened offline without a cache) are read too.
-   */
-  boardControllers(): readonly SyncedBoard[];
-  /** Tag edits made everywhere without a live board listing, planned again over this one. */
-  replayTagEdits?(listing: BoardListing): Promise<unknown>;
-  /** Step 6: the Deck due items. */
-  refreshDue(): Promise<void>;
-  /**
-   * Work waits after a failure another try may get past (not offline: e.g. a Deck op after a 5xx,
-   * 429 or timeout, a task edit whose conflict couldn't be stored): the backoff retries it. Work that
-   * waits for the user (refused, held) is not stalled.
-   */
+/** What one sync pass drives: the engine (`SyncEngine.run`), or a spy in tests. */
+export interface SyncTarget {
+  /** One pass. Never rejects; reports each failed step (the scheduler logs `sync: <step> failed: <category>` and counts offline). */
+  run(options: { full: boolean; edit: boolean }, report: (step: string, error: unknown) => void): Promise<void>;
+  /** Work waits after a failure another try may get past: the backoff retries it. */
   stalled?(): boolean;
-  /**
-   * Deck work is waiting (board creates or ops, tag edits to plan again). Without it an edit's pass
-   * skips the board listing and the due items. Absent: always.
-   */
-  deckPending?(): boolean;
-}
-
-export interface SyncedBoard {
-  flush(): Promise<void>;
-  refresh(): Promise<void>;
-  getSnapshot(): { pending: number; loadedOnce: boolean };
 }
 
 export interface SyncSnapshot {
@@ -108,20 +60,17 @@ interface FollowUp {
  *   met an offline failure (a probe too with nothing waiting, so the offline state ends) or left
  *   work stalled (`stalled`). A clean pass resets it; it runs no pass while the device is known
  *   offline. Refused and held work waits for the user and arms nothing.
- * - An edit's own pass skips the board listing and the due items while no Deck work is pending
- *   (`deckPending`); joined by any other trigger it is a whole pass.
+ * - An edit's own pass is told so (`edit`): the target may skip work an edit can't have made; joined
+ *   by any other trigger it is a whole pass.
  * - One pass at a time: requests during a pass queue exactly one follow-up (full if any asked for
  *   it), which starts after it; `join` takes the running pass instead. Going online during a pass
  *   asks for a follow-up only if that pass already met an offline failure (its other requests went
  *   out online).
  * - `offline` is the account's one offline state (the backoff's; never shown): set by an offline failure
- *   (`noteFailure`, or a step that rejects with one: `errorCategory(err) === 'offline'`) or by the
+ *   (`noteFailure`, or a step the target reports with one: `errorCategory(err) === 'offline'`) or by the
  *   device being known offline; cleared by a pass that meets no offline failure. Other failures
  *   are their owners' banners and refusals; 401 pauses stay the `WriteSession`'s.
- * - Run order: (1) the lists' own changes, (2) discovery and ctags, (3) each list read then sent,
- *   (4) queued moves, (5) boards: listing, board creates, tag edits planned over the listing, each
- *   board with pending ops flushed then read, each live board never loaded read, (6) due items.
- *   A failing step doesn't stop the others.
+ * - Run order: the target's pass (`SyncEngine.run`). A failing step doesn't stop the others.
  */
 export class SyncScheduler {
   private readonly listeners = new Set<() => void>();
@@ -148,8 +97,8 @@ export class SyncScheduler {
   private readonly clearTimer: typeof clearTimeout;
 
   constructor(
-    private readonly p: SyncParticipants,
-    private readonly connectivity: Connectivity,
+    private readonly target: SyncTarget,
+    private readonly connectivity: Connectivity = new ManualConnectivity(true),
     private readonly options: SyncOptions = {},
   ) {
     this.now = options.now ?? (() => new Date());
@@ -307,46 +256,20 @@ export class SyncScheduler {
       // The cold start reports its own trouble; the pass goes on from what there is.
     }
     if (this.disposed) return;
-    const { p } = this;
-    await this.step('collections', () => p.collections.flush());
-    await this.step('lists', () => p.store.refresh({ full, due: false }));
-    await this.step('list writes', () => p.store.flush());
-    await this.step('queued moves', () => p.store.runQueued());
-    // An edit's own pass: the boards and due items only when Deck work waits (each step
-    // skips what has no work).
-    if (edit && !full && !(p.deckPending?.() ?? true)) return this.finish(full, started);
-    let listing: BoardListing | undefined;
-    await this.step('board listing', async () => {
-      listing = await p.boards.refresh({ full });
-    });
-    await this.step('board creates', () => p.boards.flush());
-    const replay = p.replayTagEdits;
-    if (listing && replay) await this.step('tag edits', () => replay(listing!));
-    // Also restored ones nothing kicked at cold start, and ones an offline failure stopped. A board
-    // opened offline without a cache loads here once back online.
-    const live = p.boardControllers();
-    const boards = live.filter((board) => board.getSnapshot().pending > 0);
-    const unread = live.filter((board) => !boards.includes(board) && !board.getSnapshot().loadedOnce);
-    await Promise.all(boards.map((board) => this.step('board writes', () => board.flush())));
-    await Promise.all([...boards, ...unread].map((board) => this.step('board read', () => board.refresh())));
-    await this.step('due items', () => p.refreshDue());
+    await this.target.run({ full, edit }, (name, err) => this.report(name, err));
     this.finish(full, started);
   }
 
-  private async step(name: string, run: () => Promise<unknown>): Promise<void> {
+  private report(name: string, err: unknown) {
     if (this.disposed) return;
-    try {
-      await run();
-    } catch (err) {
-      this.options.log?.(`sync: ${name} failed: ${errorCategory(err)}`);
-      this.noteFailure(err);
-    }
+    this.options.log?.(`sync: ${name} failed: ${errorCategory(err)}`);
+    this.noteFailure(err);
   }
 
   private finish(full: boolean, started: Date) {
     if (this.disposed) return;
     const offline = this.failures !== this.passStart;
-    const stalled = this.p.stalled?.() ?? false;
+    const stalled = this.target.stalled?.() ?? false;
     if (!offline) {
       this.failing = false;
       this.fresh = this.online !== false;
@@ -375,29 +298,4 @@ export class SyncScheduler {
     if (this.backoff !== undefined) this.clearTimer(this.backoff);
     this.backoff = undefined;
   }
-}
-
-/**
- * A scheduler over a store and board list of their own (screen tests; the demo has its own in
- * data/demo/runtime.ts): always online and never started, so it sets no timers; the store follows
- * its offline state.
- */
-export function localSync(
-  store: SyncParticipants['store'] & {
-    collections: SyncParticipants['collections'];
-    refreshDueItems(): Promise<void>;
-    followSync(feed: SyncScheduler): unknown;
-  },
-  boards: SyncParticipants['boards'],
-  options: { replay?: SyncParticipants['replayTagEdits'] } = {},
-): SyncScheduler {
-  const sync = new SyncScheduler(
-    {
-      collections: store.collections, store, boards, boardControllers: () => [], refreshDue: () => store.refreshDueItems(),
-      replayTagEdits: options.replay,
-    },
-    new ManualConnectivity(true),
-  );
-  store.followSync(sync);
-  return sync;
 }
