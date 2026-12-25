@@ -100,18 +100,28 @@ describe('list and task mutations', () => {
     expect([...store.getState().tables.tasks.keys()]).toEqual(['r3']);
   });
 
-  it('deleteList cascades', () => {
+  it('deleteList cascades, and nothing deleted comes back after a relaunch', async () => {
     const store = makeStore();
     store.transact((tx) => {
       tx.put('lists', 'L', L('L'));
       tx.put('tasks', 'r1', row('r1', 'L', t('a')));
       tx.put('tasks', 'r2', row('r2', 'L', t('b')));
+      tx.put('lists', 'K', L('K', 1));
+      tx.put('tasks', 'r3', row('r3', 'K', t('c')));
     });
+    await store.persisted();
     store.transact((tx) => deleteList(tx, 'L'));
     const s = store.getState();
-    expect(s.tables.lists.size).toBe(0);
-    expect(s.tables.tasks.size).toBe(0);
+    expect([...s.tables.lists.keys()]).toEqual(['K']);
+    expect([...s.tables.tasks.keys()]).toEqual(['r3']);
     expect(s.index.tasksByList.has('L')).toBe(false);
+    await store.persisted();
+    const relaunched = new LocalStore(store.records);
+    await relaunched.hydrate();
+    const r = relaunched.getState();
+    expect(r.storage).toBeUndefined();
+    expect(r.tables).toEqual(s.tables);
+    expect([...r.index.tasksByList.keys()]).toEqual(['K']);
   });
 
   it('remints colliding uids when moving a subtree', () => {

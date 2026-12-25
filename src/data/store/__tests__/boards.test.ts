@@ -57,7 +57,7 @@ describe('boards', () => {
     expect(store.getState().tables.cards.get(a)?.data.columnId).toBe(c2);
   });
 
-  it('cascades', () => {
+  it('cascades, and nothing deleted comes back after a relaunch', async () => {
     const { store, board, c1, c2 } = setup();
     const r = store.transact((tx) => {
       const l = createLabel(tx, board, 'L', '#000');
@@ -78,11 +78,22 @@ describe('boards', () => {
     expect(t.comments.size).toBe(1);
     expect([...t.drafts.keys()]).toEqual([`description:${r.k2}`]);
     expect(t.labels.size).toBe(1);
+    await store.persisted();
     store.transact((tx) => deleteBoard(tx, board));
     t = store.getState().tables;
     for (const name of ['boards', 'columns', 'cards', 'labels', 'comments', 'drafts'] as const) {
       expect(t[name].size).toBe(0);
     }
+    await store.persisted();
+    expect(await store.records.scan('')).toEqual([]);
+    const relaunched = new LocalStore(store.records);
+    await relaunched.hydrate();
+    const after = relaunched.getState();
+    expect(after.storage).toBeUndefined();
+    for (const name of ['boards', 'columns', 'cards', 'labels', 'comments', 'drafts'] as const) {
+      expect(after.tables[name].size).toBe(0);
+    }
+    expect(after.index.cardsByColumn.size + after.index.labelsByBoard.size + after.index.commentsByCard.size).toBe(0);
   });
 
   it('deleteBoard and deleteColumn throw on a missing id', () => {
