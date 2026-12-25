@@ -1,0 +1,316 @@
+import { parseTodo, type Task, type TaskMap, type TaskRecord } from '../../model';
+import type { RemoteTask } from '../backends/types';
+import { errorCategory } from '../errorText';
+import { deleteTasks } from '../store/lists';
+import type { Row, Tables, Tx } from '../store/types';
+import { conflictId, ResolutionRefused, type Conflict, type Resolution } from '../sync/conflicts';
+import { READ_ONLY_LIST } from '../sync/messages';
+import {
+  liveFields, planResolution, planStructure, resolutionContext,
+  type ConflictDraft, type ResolutionPlan, type StructureHold,
+} from '../taskConflicts';
+import { taskDirty, without, withParent, type ConflictRecord, type EngineContext, type ListSync, type TaskSync } from './types';
+
+/**
+ * Reminder conflicts in the engine (docs/conflicts.md #14–#20, #24; decision 12): the conflict
+ * records of held task rows (owner `list:<id>`, object the task by uid), the structural checks
+ * after a read, the live "mine" side of held rows, and the resolutions applied to the rows. The
+ * merges themselves are `planMerge`'s (tasks.ts applies them); the pure decisions live in
+ * taskConflicts.ts and structure.ts. A conflict is always recorded before its hold
+ * (`EngineContext.hold`); a hold whose conflict is missing is released at the next pass start.
+ */
+
+type Entry = [string, Row<TaskRecord>];
+
+const ownerOf = (listId: string) => ({ kind: 'list', id: listId }) as const;
+const syncOf = (row: Row<TaskRecord>) => row.sync as TaskSync | undefined;
+
+/** A row of this backend (or without sync, in a list of it: a create). */
+export const mine = (ctx: EngineContext, row: Row<TaskRecord>) => !row.sync || row.sync.backend === ctx.backendId;
+
+/** The list's task rows of this backend, tombstones included. */
+function listRows(ctx: EngineContext, tables: Tables, listId: string): Entry[] {
+  return [...tables.tasks].filter(([, row]) => row.data.listId === listId && mine(ctx, row));
+}
+
+/** The row of `uid` in the list (a live row before a tombstone). */
+function rowByUid(rows: readonly Entry[], uid: string): Entry | undefined {
+  const matches = rows.filter(([, row]) => row.data.task.uid === uid);
+  return matches.find(([, row]) => !row.sync?.deleted) ?? matches[0];
+}
+
+/** The task conflict a draft describes, owned by the task's list. */
+export function taskConflict(tables: Tables, listId: string, uid: string, draft: ConflictDraft): ConflictRecord {
+  const { kind, title, ...extra } = draft;
+  const owner = ownerOf(listId);
+  const where = tables.lists.get(listId)?.data.name ?? '';
+  return { id: conflictId(owner, uid, kind), owner, object: { type: 'task', key: uid, title, where }, kind, ...extra };
+}
+
+/** The same choices to show (object, fields, options and detail). */
+export function sameConflict(a: ConflictRecord, b: ConflictRecord): boolean {
+  return JSON.stringify([a.object, a.fields, a.options, a.detail]) === JSON.stringify([b.object, b.fields, b.options, b.detail]);
+}
+
+// -- structural checks (#17, #18, #20) -----------------------------------------------------------
+
+/** The list as the structural checks need it from before a read: server bases and live tasks by uid. */
+export interface ListBefore {
+  base: TaskMap;
+  current: TaskMap;
+}
+
+export function listBefore(ctx: EngineContext, tables: Tables, listId: string): ListBefore {
+  const base: Record<string, Task> = {};
+  const current: Record<string, Task> = {};
+  for (const [, row] of listRows(ctx, tables, listId)) {
+    const sync = syncOf(row);
+    if (sync?.base) base[sync.base.uid] = sync.base;
+    if (!sync?.deleted) current[row.data.task.uid] = row.data.task;
+  }
+  return { base, current };
+}
+
+/**
+ * The structural checks after a read of the list, in the read's transaction (`planStructure`):
+ * `before` is the list before the read, `cloud` the read, `purged` the texts of rows the read
+ * purged (by uid: a parent the cloud deleted). They run while the list has dirty or held rows.
+ * Each orphan keeps its parent's text in `sync.seed` (Restore Parent creates the parent from it),
+ * even when its hold can't be stored; a seed whose parent is in the list again goes. Returns what
+ * to hold (`holdStructure`, once the transaction is done).
+ */
+export function checkStructure(
+  ctx: EngineContext, tx: Tx, listId: string, listHref: string, before: ListBefore, cloud: readonly RemoteTask[],
+  purged: ReadonlyMap<string, string>,
+): StructureHold[] {
+  const rows = listRows(ctx, tx.state().tables, listId);
+  const next: Record<string, Task> = {};
+  const deleted = new Map<string, 'user' | 'clear'>();
+  for (const [, row] of rows) {
+    const reason = row.sync?.deleted?.reason;
+    if (reason) deleted.set(row.data.task.uid, reason);
+    else next[row.data.task.uid] = row.data.task;
+  }
+  for (const [id, row] of rows) {
+    if (row.sync?.seed && next[row.sync.seed.uid]) tx.setSync('tasks', id, without(row.sync, 'seed'));
+  }
+  if (!rows.some(([, row]) => row.sync?.held || taskDirty(row, listHref))) return [];
+  const found = planStructure(
+    { base: before.base, cloud: Object.fromEntries(cloud.map((c) => [c.task.uid, c.task])), current: before.current, next },
+    deleted,
+    (uid) => purged.get(uid),
+    (uid) => rows.some(([, row]) => row.sync?.seed?.uid === uid && !next[uid]),
+    (uid) => rowByUid(rows, uid)?.[1].sync?.acceptedParent,
+  );
+  for (const { uid, seed } of found) {
+    const entry = seed && rowByUid(rows, uid);
+    if (!seed || !entry) continue;
+    const [id, row] = entry;
+    const sync = tx.raw('tasks', id)?.sync ?? row.sync ?? { backend: ctx.backendId };
+    if (sync.seed?.uid !== seed.uid || sync.seed.ics !== seed.ics) tx.setSync('tasks', id, { ...sync, seed });
+  }
+  return found;
+}
+
+/**
+ * Holds what a structural check found, each on its conflict (recorded first). A row held on the
+ * same conflict gets it brought up to date (fields and #18 children it doesn't list yet, the
+ * options); a row held on another conflict is checked again once released. A pending change
+ * whose hold can't be stored waits (`waiting`): it isn't sent before a later check holds it.
+ */
+export async function holdStructure(
+  ctx: EngineContext, listId: string, listHref: string, found: readonly StructureHold[], waiting: Set<string>,
+): Promise<void> {
+  for (const { uid, draft } of found) {
+    const tables = ctx.store.getState().tables;
+    const entry = rowByUid(listRows(ctx, tables, listId), uid);
+    if (!entry) continue;
+    const [id, row] = entry;
+    const wanted = taskConflict(tables, listId, uid, draft);
+    const held = row.sync?.held;
+    if (held === wanted.id) {
+      await refresh(ctx, wanted);
+      continue;
+    }
+    if (held || !taskDirty(row, listHref)) continue;
+    const stored = await ctx.hold('tasks', id, wanted, (tx) => {
+      const now = tx.raw('tasks', id);
+      return !!now && taskDirty(now, listHref) && (!now.sync?.held || now.sync.held === wanted.id);
+    });
+    if (!stored) waiting.add(id);
+  }
+}
+
+/** A held row's structural conflict found again: fields and #18 children it doesn't list yet are added. */
+async function refresh(ctx: EngineContext, wanted: ConflictRecord): Promise<void> {
+  const current = ctx.center.getSnapshot().conflicts.find((c) => c.id === wanted.id);
+  const next: ConflictRecord = { ...wanted };
+  if (current) {
+    next.object = current.object;
+    const known = new Set((current.fields ?? []).map((f) => f.field));
+    const fields = [...(current.fields ?? []), ...(wanted.fields ?? []).filter((f) => !known.has(f.field))];
+    next.fields = fields.length ? fields : undefined;
+    next.detail = mergeChildren(current.detail, wanted.detail); // (children moved away since go in `reviewHolds`)
+  }
+  if (current && sameConflict(current, next)) return;
+  try {
+    await ctx.record(next);
+  } catch (error) {
+    ctx.log(`sync: task conflict not stored: ${errorCategory(error)}`);
+  }
+}
+
+/** Two #18 child lists as one (by key, in order); otherwise the newer detail. */
+function mergeChildren(detail: Conflict['detail'], added: Conflict['detail']): Conflict['detail'] {
+  if (!detail?.keys || !added?.keys) return added ?? detail;
+  const keys = [...detail.keys];
+  const affected = [...(detail.affected ?? [])];
+  added.keys.forEach((key, i) => {
+    if (keys.includes(key)) return;
+    keys.push(key);
+    affected.push(added.affected?.[i] ?? '');
+  });
+  return { ...detail, affected, keys };
+}
+
+/** The listed children (#18) still under the task here; none left: no detail. */
+function listedChildren(tables: Tables, listId: string, uid: string, detail: NonNullable<Conflict['detail']>): Conflict['detail'] {
+  const live = tables.tasks;
+  const under = new Set<string>();
+  for (const [, row] of live) {
+    if (row.data.listId === listId && !row.sync?.deleted && row.data.task.parentUid === uid) under.add(row.data.task.uid);
+  }
+  const keys: string[] = [];
+  const affected: string[] = [];
+  (detail.keys ?? []).forEach((key, i) => {
+    if (!under.has(key)) return;
+    keys.push(key);
+    affected.push(detail.affected?.[i] ?? '');
+  });
+  return keys.length ? { ...detail, affected, keys } : undefined;
+}
+
+// -- the end of a pass ---------------------------------------------------------------------------
+
+/**
+ * Brings the conflicts of this backend's held task rows in line with the rows (at the end of each
+ * pass): a `fields` conflict's "mine" side is the row's current value (decision 12), and the
+ * children a #18 conflict lists are those still under the task. Never throws.
+ */
+export async function reviewHolds(ctx: EngineContext): Promise<void> {
+  const tables = ctx.store.getState().tables;
+  for (const [, row] of tables.tasks) {
+    const held = row.sync?.held;
+    if (!held || row.sync?.backend !== ctx.backendId) continue;
+    const conflict = ctx.center.getSnapshot().conflicts.find((c) => c.id === held);
+    if (!conflict || conflict.owner.kind !== 'list') continue;
+    const patch: Partial<Pick<Conflict, 'fields' | 'detail'>> = {};
+    if (conflict.fields && !row.sync?.deleted) {
+      const fields = liveFields(conflict.fields, row.data.task);
+      if (JSON.stringify(fields) !== JSON.stringify(conflict.fields)) patch.fields = fields;
+    }
+    if (conflict.kind === 'deletedEdited' && conflict.detail?.keys) {
+      const detail = listedChildren(tables, conflict.owner.id, conflict.object.key, conflict.detail);
+      if (JSON.stringify(detail) !== JSON.stringify(conflict.detail)) patch.detail = detail;
+    }
+    if (!('fields' in patch) && !('detail' in patch)) continue;
+    try {
+      await ctx.center.update(held, patch);
+    } catch (error) {
+      ctx.log(`sync: task conflict not stored: ${errorCategory(error)}`);
+    }
+  }
+}
+
+// -- resolutions ---------------------------------------------------------------------------------
+
+/**
+ * The `list:<id>` resolver: a choice on a task conflict (`planResolution`) applied to the rows in
+ * one transaction, ending the hold; a later pass sends what it changed. Refused on a read-only
+ * list (the conflict stays). A task or list no longer here has nothing left to decide.
+ */
+export async function resolveTask(ctx: EngineContext, conflict: Conflict, resolution: Resolution): Promise<void> {
+  const unsupported = () => new Error(`Unsupported resolution for a ${conflict.kind} conflict.`);
+  if (conflict.owner.kind !== 'list') throw unsupported();
+  const listId = conflict.owner.id;
+  const uid = conflict.object.key;
+  const { tables, index } = ctx.store.getState();
+  const list = tables.lists.get(listId);
+  if (!list?.sync || list.sync.backend !== ctx.backendId) return;
+  const listSync = list.sync as ListSync;
+  if (list.data.readOnly || listSync.base?.readOnly) throw new ResolutionRefused(READ_ONLY_LIST);
+  const rows = listRows(ctx, tables, listId);
+  if (!rowByUid(rows, uid)) return;
+  const server = new Map<string, { task: Task }>();
+  for (const [, row] of rows) {
+    const base = syncOf(row)?.base;
+    if (base) server.set(base.uid, { task: base });
+  }
+  const dirty = rows.filter(([, row]) => taskDirty(row, listSync.remote?.href)).map(([, row]) => row.data.task.uid);
+  const seeded = (parentUid: string) => rows.some(([, row]) => row.sync?.seed?.uid === parentUid);
+  const tasks = index.tasksByList.get(listId) ?? {};
+  const plan = planResolution(conflict, resolution, resolutionContext(uid, { tasks, server, dirty, seeded }));
+  if (!plan) throw unsupported();
+  const accepted = resolution.kind === 'fields' && resolution.choices.parentUid === 'mine';
+  ctx.write((tx) => {
+    applyResolution(ctx, tx, listId, uid, plan, accepted);
+    const entry = rowByUid(listRows(ctx, tx.state().tables, listId), uid);
+    const sync = entry?.[1].sync;
+    if (entry && sync?.held === conflict.id) tx.setSync('tasks', entry[0], without(sync, 'held'));
+  });
+}
+
+function applyResolution(ctx: EngineContext, tx: Tx, listId: string, uid: string, plan: ResolutionPlan, accepted: boolean): void {
+  const rows = listRows(ctx, tx.state().tables, listId);
+  const [id, row] = rowByUid(rows, uid)!;
+  switch (plan.kind) {
+    case 'set': {
+      // A parent link kept as "mine" on a cycle conflict (#20) isn't asked about again until sent.
+      const sync = accepted && plan.task.parentUid && row.sync ? { ...row.sync, acceptedParent: plan.task.parentUid } : row.sync;
+      tx.putRow('tasks', id, { data: { ...row.data, task: plan.task }, sync, origin: row.origin });
+      return;
+    }
+    case 'send': {
+      // The pending write goes as it is; the children the cloud added (#18) go with the delete,
+      // those still under the task (one moved away since stays).
+      const live = tx.state().index.tasksByList.get(listId) ?? {};
+      const present = plan.children.filter((child) => live[child]?.parentUid === uid);
+      if (present.length) deleteTasks(tx, listId, present, 'user');
+      return;
+    }
+    case 'remove':
+      tx.purge('tasks', id);
+      return;
+    case 'takeServer':
+      for (const restored of [uid, ...plan.also]) {
+        const entry = rowByUid(rows, restored);
+        const base = entry && syncOf(entry[1])?.base;
+        if (!entry || !base) continue;
+        const [rid, r] = entry;
+        tx.putRow('tasks', rid, { data: { ...r.data, task: base }, sync: without(r.sync!, 'deleted', 'attempts', 'refused'), origin: r.origin });
+      }
+      return;
+    case 'release':
+      return;
+    case 'restoreParent': {
+      // The parent again, as a create from its last server text (its unknown properties included).
+      const seed = rows.map(([, r]) => r.sync?.seed).find((s) => s?.uid === plan.parentUid);
+      const parsed = seed && parseTodo(seed.ics);
+      if (!seed || !parsed) throw new Error('Unsupported resolution for an orphan conflict.');
+      const newId = tx.newId();
+      tx.putRow('tasks', newId, { data: { id: newId, listId, task: parsed.task }, sync: { backend: ctx.backendId }, origin: { ics: seed.ics } });
+      for (const [rid, r] of rows) {
+        if (r.sync?.seed?.uid === plan.parentUid) tx.setSync('tasks', rid, without(tx.raw('tasks', rid)!.sync!, 'seed'));
+      }
+      return;
+    }
+    case 'discard':
+      tx.purge('tasks', id);
+      for (const [child, parentUid] of plan.moves) {
+        const entry = rowByUid(rows, child);
+        if (!entry || entry[1].sync?.deleted) continue;
+        tx.put('tasks', entry[0], { ...entry[1].data, task: withParent(entry[1].data.task, parentUid) });
+      }
+      return;
+  }
+}

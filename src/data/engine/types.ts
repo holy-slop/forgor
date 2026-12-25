@@ -3,7 +3,7 @@ import type { RemoteList, TaskAddress } from '../backends/types';
 import { AuthError, OfflineError } from '../errors';
 import type { Conflict, ConflictCenter } from '../sync/conflicts';
 import type { LocalStore } from '../store/localStore';
-import type { Row, SyncMeta, Tx } from '../store/types';
+import type { Row, SyncMeta, TableName, Tx } from '../store/types';
 
 /**
  * A list row's sync metadata. `remote` without a `token` or a `base` is a create not confirmed yet:
@@ -71,6 +71,13 @@ export function taskDirty(row: Row<TaskRecord>, listHref: string | undefined): b
   return sync.remote.list !== listHref;
 }
 
+/** The task under `parentUid` (none: top level). */
+export function withParent(task: Task, parentUid: string | undefined): Task {
+  const next = { ...task, parentUid };
+  if (parentUid === undefined) delete next.parentUid;
+  return next;
+}
+
 /** A transient failure that a row met this often turns into a refusal (decision 10). */
 export const MAX_ATTEMPTS = 5;
 
@@ -126,6 +133,15 @@ export interface Pass {
   unheld: Set<string>;
 }
 
+/** A conflict as its owner records it (the center stamps `detectedAt`). */
+export type ConflictRecord = Omit<Conflict, 'detectedAt'>;
+
+/**
+ * What a hold's check found in the row as it is once the conflict is stored: `false`, the hold no
+ * longer applies; `true`, it applies as recorded; a conflict, it applies as that one says now.
+ */
+export type HoldCheck = boolean | ConflictRecord;
+
 /** What every step and resolver of one engine shares. */
 export interface EngineContext {
   readonly store: LocalStore;
@@ -142,8 +158,19 @@ export interface EngineContext {
   write<T>(fn: (tx: Tx) => T): T;
   /** Resolves once everything written so far is stored; else throws `StorageFailure`. */
   stored(): Promise<void>;
-  /** Records the conflict, or updates it in place when one with its id is recorded. */
-  record(conflict: Omit<Conflict, 'detectedAt'>): Promise<void>;
+  /**
+   * Records the conflict, or replaces the recorded one with its id in place (object, fields,
+   * options and detail: an absent one is cleared; it stays the same conflict for a resolve).
+   */
+  record(conflict: ConflictRecord): Promise<void>;
+  /**
+   * Holds a row on a conflict: records the conflict first, then in one transaction runs `check`
+   * against the row as it is then (it applies what the hold changes) and sets `held`. A check that
+   * finds the hold no longer applies drops the conflict (and a `held` naming it); one that returns
+   * a changed conflict records that one. A conflict the row was held on before goes. False when
+   * nothing is held: the conflict couldn't be stored (logged), or the check said no.
+   */
+  hold(table: TableName, id: string, conflict: ConflictRecord, check: (tx: Tx) => HoldCheck): Promise<boolean>;
   /** Work waits after a failure another try may get past (`SyncEngine.stalled`). */
   stall(): void;
 }

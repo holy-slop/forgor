@@ -5,7 +5,7 @@ import { errorCategory } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type ConflictReason, type Resolution } from '../sync/conflicts';
 import {
-  countAttempt, endsPass, listConfirmed, listFields, passError, refuse, taskDirty, without,
+  countAttempt, endsPass, listConfirmed, listFields, passError, refuse, taskDirty, without, withParent,
   type EngineContext, type ListSync, type Pass, type TaskSync,
 } from './types';
 
@@ -257,27 +257,16 @@ async function holdFields(ctx: EngineContext, id: string, cloud: RemoteList, pas
   const cid = idOf(id, 'fields');
   const existing = ctx.center.getSnapshot().conflicts.find((c) => c.id === cid && syncOf(row).held === cid);
   const conflict: Wanted = { id: cid, owner: COLLECTIONS, object: objectOf(id, row.data.name), kind: 'fields', fields: [...(existing?.fields ?? []), ...plan.fresh] };
-  try {
-    await ctx.record(conflict);
-  } catch (error) {
-    pass.unheld.add(id);
-    ctx.log(`sync: list conflict not stored: ${errorCategory(error)}`);
-    return;
-  }
-  let extra: FieldConflict[] = [];
-  ctx.write((tx) => {
+  const held = await ctx.hold('lists', id, conflict, (tx) => {
     const now = tx.raw('lists', id);
-    if (!now?.sync || now.sync.deleted || !listConfirmed(now.sync)) return;
-    const held = new Set([...heldFields(ctx, id, syncOf(now)), ...conflict.fields!.map((f) => f.field)]);
-    const next = mergePlan(ctx, id, now, cloud, held);
-    extra = next.fresh; // conflicts an edit made while recording brought up
+    if (!now?.sync || now.sync.deleted || !listConfirmed(now.sync)) return false;
+    const kept = new Set([...heldFields(ctx, id, syncOf(now)), ...conflict.fields!.map((f) => f.field)]);
+    const next = mergePlan(ctx, id, now, cloud, kept);
     applyMerge(tx, id, now, cloud, next, cid);
+    // Conflicts an edit made while recording brought up join the conflict.
+    return next.fresh.length ? { ...conflict, fields: [...conflict.fields!, ...next.fresh] } : true;
   });
-  if (extra.length) {
-    await ctx.record({ ...conflict, fields: [...conflict.fields!, ...extra] }).catch((error) => {
-      ctx.log(`sync: list conflict not stored: ${errorCategory(error)}`);
-    });
-  }
+  if (!held) pass.unheld.add(id);
 }
 
 // -- pushing ---------------------------------------------------------------------------------------
@@ -442,16 +431,7 @@ async function sendDelete(ctx: EngineContext, backend: ListsBackend, id: string,
         id: idOf(id, 'containerDeleteChanged'), owner: COLLECTIONS, object: objectOf(id, row.data.name),
         kind: 'containerDeleteChanged', options: [DELETE, KEEP],
       };
-      try {
-        await ctx.record(conflict);
-      } catch (error) {
-        ctx.log(`sync: list conflict not stored: ${errorCategory(error)}`);
-        return true;
-      }
-      ctx.write((tx) => {
-        const now = tx.raw('lists', id);
-        if (now?.sync?.deleted) tx.setSync('lists', id, { ...now.sync, held: conflict.id });
-      });
+      await ctx.hold('lists', id, conflict, (tx) => !!tx.raw('lists', id)?.sync?.deleted);
       return true;
     }
   }
@@ -558,8 +538,24 @@ function readOnlyConflict(tables: Tables, id: string, row: Row<TaskList>): Wante
   });
   if (!listConfirmed(sync)) return sync.refused ? make('createRefused', [DEVICE, RETRY, DISCARD]) : undefined;
   if (sync.base?.readOnly && pendingWork(tables, id, { deletes: true }).count > 0) return make('becameReadOnly', [DEVICE, DISCARD]);
-  if (sync.refused) return make('refused', [DEVICE, RETRY, DISCARD]);
+  if (sync.refused || refusedTasks(tables, id).length) return make('refused', [DEVICE, RETRY, DISCARD]);
   return undefined;
+}
+
+/** The list's task rows whose change the server refused (decision 10). */
+function refusedTasks(tables: Tables, listId: string): [string, Row<TaskRecord>][] {
+  return taskRows(tables, listId).filter(([, task]) => task.sync?.refused);
+}
+
+/**
+ * The `readOnly` conflict of each list of this backend, brought in line after the tasks step
+ * (rows it refused, #30). Never throws.
+ */
+export async function reviewReadOnly(ctx: EngineContext, pass: Pass): Promise<void> {
+  for (const [id, row] of ownLists(ctx)) {
+    const gone = pass.gone.has(id) && !syncOf(row).deleted;
+    await reconcile(ctx, idOf(id, 'readOnly'), gone ? undefined : readOnlyConflict(ctx.store.getState().tables, id, row));
+  }
 }
 
 /** The held fields conflict with mine and cloud as they are now; dropped (and the hold released) once the list is gone. */
@@ -724,42 +720,55 @@ async function recreate(ctx: EngineContext, id: string): Promise<void> {
   await dropConflicts(ctx, id);
 }
 
-/** Try Again: the list's refused change goes out with the next pass. */
+/** Try Again: the refused changes of the list and its tasks go out with the next pass. */
 function retry(ctx: EngineContext, id: string): void {
   ctx.write((tx) => {
     const row = tx.raw('lists', id);
     if (row?.sync) tx.setSync('lists', id, without(row.sync, 'refused', 'attempts'));
+    for (const [taskId, task] of refusedTasks(tx.state().tables, id)) tx.setSync('tasks', taskId, without(task.sync!, 'refused', 'attempts'));
   });
 }
 
 /**
- * Discard: the list's fields go back to the base. On a list turned read-only its tasks' unsent
- * work goes too (#30): each goes back to its base (a delete comes back, a move returns to its
- * list), and unsent creates go.
+ * Discard: the list's fields go back to the base (on a refusal, only a refused change of the list
+ * itself). The tasks' unsent work goes too (#30), all of it on a list turned read-only, the
+ * refused rows otherwise: each goes back to its base (a delete comes back, a move returns to its
+ * list), and unsent creates go; a refused create's subtasks move up to its parent.
  */
 function discardWork(ctx: EngineContext, id: string, reason: ConflictReason | undefined): void {
   ctx.write((tx) => {
     const row = tx.raw('lists', id);
     if (!row?.sync) return;
     const sync = syncOf(row);
-    const data = sync.base ? { ...withFields(row.data, sync.base), readOnly: row.data.readOnly } : row.data;
+    const readOnly = reason === 'becameReadOnly';
+    const data = sync.base && (readOnly || sync.refused) ? { ...withFields(row.data, sync.base), readOnly: row.data.readOnly } : row.data;
     tx.putRow('lists', id, { data, sync: without(sync, 'refused', 'attempts'), origin: row.origin });
-    if (reason !== 'becameReadOnly') return;
     const tables = tx.state().tables;
     const href = sync.remote?.href;
-    for (const [taskId, task] of taskRows(tables, id)) {
-      if (!taskDirty(task, href)) continue;
+    const rows = readOnly ? taskRows(tables, id).filter(([, task]) => taskDirty(task, href)) : refusedTasks(tables, id);
+    for (const [taskId, task] of rows) {
       const taskSync = task.sync as TaskSync | undefined;
       if (!taskSync?.remote?.etag || !taskSync.base) {
+        if (!readOnly) moveChildrenUp(tx, id, task.data.task);
         tx.purge('tasks', taskId);
         continue;
       }
       const home = [...tables.lists].find(([, list]) => (list.sync as ListSync | undefined)?.remote?.href === taskSync.remote!.list)?.[0] ?? id;
       tx.putRow('tasks', taskId, {
         data: { ...task.data, listId: home, task: taskSync.base },
-        sync: without(taskSync, 'deleted', 'refused', 'attempts'),
+        sync: without(taskSync, 'deleted', 'refused', 'attempts', 'uncertain'),
         origin: task.origin,
       });
     }
   });
+}
+
+/** The live subtasks of `task` in the list go under its parent (it is going). */
+function moveChildrenUp(tx: Tx, listId: string, task: TaskRecord['task']): void {
+  const ids = tx.state().index.taskIdByUid.get(listId);
+  for (const child of Object.values(tx.state().index.tasksByList.get(listId) ?? {})) {
+    const childId = child.parentUid === task.uid ? ids?.get(child.uid) : undefined;
+    const row = childId ? tx.get('tasks', childId) : undefined;
+    if (childId && row) tx.put('tasks', childId, { ...row.data, task: withParent(child, task.parentUid) });
+  }
 }

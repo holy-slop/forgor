@@ -2,12 +2,13 @@ import type { BackendAdapter } from '../backends/types';
 import { outcomeOf } from '../backends/outcome';
 import { errorCategory } from '../errorText';
 import type { LocalStore } from '../store/localStore';
-import type { TableName } from '../store/types';
+import type { TableName, Tx } from '../store/types';
 import { ownerKey, type Conflict, type ConflictCenter, type Resolution } from '../sync/conflicts';
 import type { SyncTarget } from '../sync/scheduler';
+import { resolveTask, reviewHolds } from './holds';
 import { COLLECTIONS, resolveList, syncLists } from './lists';
 import { syncTasks } from './tasks';
-import { StorageFailure, without, type EngineContext, type Pass } from './types';
+import { StorageFailure, without, type ConflictRecord, type EngineContext, type HoldCheck, type Pass } from './types';
 
 export interface EngineOptions {
   store: LocalStore;
@@ -66,7 +67,8 @@ export class SyncEngine implements SyncTarget {
       stored: async () => {
         if (!(await store.stored())) throw new StorageFailure();
       },
-      record: (conflict) => (center.has(conflict.id) ? center.update(conflict.id, patchOf(conflict)) : center.record(conflict)),
+      record: (conflict) => (center.has(conflict.id) ? center.update(conflict.id, replacementOf(conflict)) : center.record(conflict)),
+      hold: (table, id, conflict, check) => this.hold(table, id, conflict, check),
       stall: () => {
         this.stuck = true;
       },
@@ -104,7 +106,46 @@ export class SyncEngine implements SyncTarget {
         if (outcome === 'transient') this.stuck = true;
       }
     }
-    if (this.attached && !this.disposed) this.syncResolvers();
+    if (this.disposed) return;
+    await reviewHolds(this.ctx); // held rows' live "mine" (decision 12), also after an offline pass
+    if (this.attached) this.syncResolvers();
+  }
+
+  /** `EngineContext.hold`: the conflict recorded first, then the hold checked and set in one transaction. */
+  private async hold(table: TableName, id: string, conflict: ConflictRecord, check: (tx: Tx) => HoldCheck): Promise<boolean> {
+    const { center } = this.ctx;
+    try {
+      await this.ctx.record(conflict);
+    } catch (error) {
+      this.ctx.log(`sync: conflict not stored: ${errorCategory(error)}`);
+      return false;
+    }
+    let found: HoldCheck = false;
+    let before: string | undefined;
+    this.ctx.write((tx) => {
+      before = tx.raw(table, id)?.sync?.held;
+      found = check(tx);
+      const row = tx.raw(table, id);
+      if (!row) return;
+      if (found === false) {
+        if (row.sync?.held === conflict.id) tx.setSync(table, id, without(row.sync, 'held'));
+        return;
+      }
+      const sync = row.sync ?? { backend: this.ctx.backendId };
+      if (sync.held !== conflict.id) tx.setSync(table, id, { ...sync, held: conflict.id });
+    });
+    const outcome = found as HoldCheck;
+    try {
+      if (outcome === false) {
+        await center.drop(conflict.id);
+        return false;
+      }
+      if (typeof outcome === 'object') await this.ctx.record(outcome);
+      if (before && before !== conflict.id) await center.drop(before);
+    } catch (error) {
+      this.ctx.log(`sync: conflict not stored: ${errorCategory(error)}`);
+    }
+    return true;
   }
 
   stalled(): boolean {
@@ -138,10 +179,6 @@ export class SyncEngine implements SyncTarget {
     if (this.attached) this.syncResolvers();
   }
 
-  /** A `list:<id>` conflict (a task's): Task 6 resolves these. */
-  private async resolveTask(conflict: Conflict, _resolution: Resolution): Promise<void> {
-    throw new Error(`Unsupported resolution for a ${conflict.kind} conflict.`);
-  }
 
   /** One `list:<id>` resolver per list of this backend: new lists get one, removed ones lose theirs. */
   private syncResolvers(): void {
@@ -157,7 +194,7 @@ export class SyncEngine implements SyncTarget {
     for (const id of ids) {
       if (this.listResolvers.has(id)) continue;
       const key = ownerKey({ kind: 'list', id });
-      this.listResolvers.set(id, this.ctx.center.register(key, (conflict, resolution) => this.resolveTask(conflict, resolution)));
+      this.listResolvers.set(id, this.ctx.center.register(key, (conflict, resolution) => resolveTask(this.ctx, conflict, resolution)));
     }
   }
 
@@ -179,11 +216,7 @@ export class SyncEngine implements SyncTarget {
   }
 }
 
-/** The parts of a conflict `ConflictCenter.update` changes in place. */
-function patchOf(conflict: Omit<Conflict, 'detectedAt'>): Partial<Pick<Conflict, 'object' | 'fields' | 'options' | 'detail'>> {
-  const patch: Partial<Pick<Conflict, 'object' | 'fields' | 'options' | 'detail'>> = { object: conflict.object };
-  if (conflict.fields) patch.fields = conflict.fields;
-  if (conflict.options) patch.options = conflict.options;
-  if (conflict.detail) patch.detail = conflict.detail;
-  return patch;
+/** Every part of a conflict `ConflictCenter.update` changes in place: an absent one is cleared. */
+function replacementOf(conflict: ConflictRecord): Pick<Conflict, 'object' | 'fields' | 'options' | 'detail'> {
+  return { object: conflict.object, fields: conflict.fields, options: conflict.options, detail: conflict.detail };
 }

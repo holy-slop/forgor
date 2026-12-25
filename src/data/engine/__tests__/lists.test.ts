@@ -714,10 +714,13 @@ describe('engine', () => {
     await h.pass();
     const id = h.listId('Work');
     const owner = { kind: 'list', id } as const;
-    await h.center.record({ id: conflictId(owner, 'x', 'fields'), owner, object: { type: 'task', key: 'x', title: 'X', where: 'Work' }, kind: 'fields', fields: [] });
-    // Task conflicts are Task 6's: the resolver is there and refuses what it can't do yet.
-    await expect(h.center.resolve(conflictId(owner, 'x', 'fields'), { kind: 'fields', choices: {} })).rejects.toThrow('Unsupported resolution for a fields conflict.');
+    const record = () => h.center.record({ id: conflictId(owner, 'x', 'fields'), owner, object: { type: 'task', key: 'x', title: 'X', where: 'Work' }, kind: 'fields', fields: [] });
+    await record();
+    // The list's resolver is there: a task no longer in the list leaves nothing to decide.
+    await h.center.resolve(conflictId(owner, 'x', 'fields'), { kind: 'fields', choices: {} });
+    expect(h.center.has(conflictId(owner, 'x', 'fields'))).toBe(false);
     expect(ownerKey(owner)).toBe(`list:${id}`);
+    await record();
     h.engine.dispose();
     await expect(h.center.resolve(conflictId(owner, 'x', 'fields'), { kind: 'fields', choices: {} })).rejects.toThrow('No resolver registered');
   });
