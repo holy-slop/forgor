@@ -1,0 +1,127 @@
+import type { Task, TaskList, TaskMap } from '../../model';
+import { SORT_ORDER_STEP } from '../../model/types';
+import { retagTasks } from '../../model/tags';
+import { childrenOf, descendantsOf } from '../../model/tree';
+import type { Tx } from './types';
+
+const EMPTY_MAP: TaskMap = {};
+
+function tasksOf(tx: Tx, listId: string): TaskMap {
+  return tx.state().index.tasksByList.get(listId) ?? EMPTY_MAP;
+}
+
+function rowId(tx: Tx, listId: string, uid: string): string | undefined {
+  return tx.state().index.taskIdByUid.get(listId)?.get(uid);
+}
+
+export function createList(tx: Tx, input: { name: string; color: string; icon?: string }): string {
+  const id = tx.newId();
+  let order = -1;
+  for (const { data } of tx.state().tables.lists.values()) order = Math.max(order, data.order);
+  const list: TaskList = { id, name: input.name, color: input.color, order: order + 1, readOnly: false };
+  if (input.icon !== undefined) list.icon = input.icon;
+  tx.put('lists', id, list);
+  return id;
+}
+
+export function updateList(
+  tx: Tx,
+  id: string,
+  patch: Partial<Pick<TaskList, 'name' | 'color' | 'icon' | 'order'>>,
+): void {
+  const row = tx.get('lists', id);
+  if (row) tx.put('lists', id, { ...row.data, ...patch });
+}
+
+export function reorderLists(tx: Tx, ids: readonly string[]): void {
+  ids.forEach((id, order) => updateList(tx, id, { order }));
+}
+
+export function deleteList(tx: Tx, id: string): void {
+  for (const rid of tx.state().index.taskIdByUid.get(id)?.values() ?? []) tx.remove('tasks', rid);
+  tx.remove('lists', id);
+}
+
+/** Writes what differs from the stored tasks of the list. `skipUid` is an unsaved draft: never stored. */
+export function applyTaskMap(tx: Tx, listId: string, next: TaskMap, skipUid?: string): void {
+  const prev = tasksOf(tx, listId);
+  const ids = tx.state().index.taskIdByUid.get(listId);
+  for (const uid of Object.keys(next)) {
+    if (uid === skipUid) continue;
+    const before = prev[uid];
+    if (before === next[uid]) continue;
+    const id = ids?.get(uid);
+    if (before && id && JSON.stringify(before) === JSON.stringify(next[uid])) continue;
+    const rid = id ?? tx.newId();
+    tx.put('tasks', rid, { id: rid, listId, task: next[uid] });
+  }
+  for (const uid of Object.keys(prev)) {
+    if (uid === skipUid || uid in next) continue;
+    const id = ids?.get(uid);
+    if (id) tx.remove('tasks', id, 'user');
+  }
+}
+
+export function updateTask(tx: Tx, listId: string, uid: string, patch: Partial<Task>): boolean {
+  const id = rowId(tx, listId, uid);
+  const row = id ? tx.get('tasks', id) : undefined;
+  if (!id || !row) return false;
+  tx.put('tasks', id, { ...row.data, task: { ...row.data.task, ...patch } });
+  return true;
+}
+
+export function deleteTasks(tx: Tx, listId: string, uids: readonly string[], reason: 'user' | 'clear'): string[] {
+  const map = tasksOf(tx, listId);
+  const doomed = new Set<string>();
+  for (const uid of uids) {
+    if (!map[uid]) continue;
+    doomed.add(uid);
+    for (const d of descendantsOf(map, uid)) doomed.add(d);
+  }
+  for (const uid of doomed) {
+    const id = rowId(tx, listId, uid);
+    if (id) tx.remove('tasks', id, reason);
+  }
+  return [...doomed];
+}
+
+export function moveTasks(tx: Tx, fromListId: string, uid: string, toListId: string): { uid: string } {
+  const source = tasksOf(tx, fromListId);
+  if (!source[uid] || fromListId === toListId) return { uid };
+  const target = tasksOf(tx, toListId);
+  const subtree = [uid, ...descendantsOf(source, uid)];
+  const rename = new Map<string, string>();
+  for (const u of subtree) rename.set(u, u in target ? tx.newId() : u);
+  const top = childrenOf(target, undefined);
+  const sortOrder = top.length ? top[top.length - 1].sortOrder + SORT_ORDER_STEP : SORT_ORDER_STEP;
+  const ids = subtree.map((u) => rowId(tx, fromListId, u));
+  subtree.forEach((u, i) => {
+    const id = ids[i];
+    const row = id ? tx.get('tasks', id) : undefined;
+    if (!id || !row) return;
+    const task: Task = { ...row.data.task, uid: rename.get(u)! };
+    if (u === uid) {
+      delete task.parentUid;
+      task.sortOrder = sortOrder;
+    } else if (task.parentUid !== undefined) {
+      task.parentUid = rename.get(task.parentUid) ?? task.parentUid;
+    }
+    tx.put('tasks', id, { ...row.data, listId: toListId, task });
+  });
+  return { uid: rename.get(uid)! };
+}
+
+export function retagAllTasks(tx: Tx, from: string, to: string | null): number {
+  let count = 0;
+  const { index } = tx.state();
+  for (const [listId, map] of index.tasksByList) {
+    const { tasks, changed } = retagTasks(map, from, to);
+    for (const uid of changed) {
+      const id = index.taskIdByUid.get(listId)?.get(uid);
+      const row = id ? tx.get('tasks', id) : undefined;
+      if (id && row) tx.put('tasks', id, { ...row.data, task: tasks[uid] });
+      count++;
+    }
+  }
+  return count;
+}
