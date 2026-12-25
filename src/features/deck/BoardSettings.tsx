@@ -27,9 +27,9 @@ type Confirm =
 /**
  * Everything about a board on one page, like Reminders' list info: the name and colour
  * (saved on Done), then the columns (rename, delete, drag to reorder, Add Column), the tags (the UI
- * name of Deck labels: edit on the New Tag page, delete, Add Tag), then Archive Board and Delete
- * Board. Column, tag and board commands change the board at once; deleting and archiving ask
- * first. Put it in a `BottomSheet`; `onClose` ends it.
+ * name of Deck labels: edit on the New Tag page, delete, Add Tag), then Archive Board (only while
+ * the board is `archivable`) and Delete Board. Column, tag and board commands change the board at
+ * once; deleting and archiving ask first. Put it in a `BottomSheet`; `onClose` ends it.
  */
 export function BoardSettings({ session, onClose, start, alert, deleteBoard }: {
   session: BoardSession;
@@ -41,7 +41,7 @@ export function BoardSettings({ session, onClose, start, alert, deleteBoard }: {
   /** The board's notice anchor, shown here while the sheet covers the board. */
   alert?: ReactNode;
 }) {
-  const { board, columns, labels } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const { board, columns, labels, archivable } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const accent = displayColor(board.color);
   // The name and colour survive a visit to a column or tag page.
   const [draft, setDraft] = useState(() => ({ name: board.title, color: accent }));
@@ -139,13 +139,15 @@ export function BoardSettings({ session, onClose, start, alert, deleteBoard }: {
         <AddRow testID="add-label" title="Add Tag" color={accent} onPress={() => setPage({ kind: 'Add Label' })} />
       </Section>
       <Section>
-        <Button testID="archive-board" onPress={() => setConfirm({ kind: 'Archive Board' })}
-          modifiers={[...rowChrome(10), buttonStyle('plain'), accessibilityLabel('Archive Board')]}>
-          <HStack spacing={12} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), rowHitShape()]}>
-            <Image systemName="archivebox" color="#FF9500" />
-            <Text>Archive Board</Text>
-          </HStack>
-        </Button>
+        {archivable ? (
+          <Button testID="archive-board" onPress={() => setConfirm({ kind: 'Archive Board' })}
+            modifiers={[...rowChrome(10), buttonStyle('plain'), accessibilityLabel('Archive Board')]}>
+            <HStack spacing={12} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), rowHitShape()]}>
+              <Image systemName="archivebox" color="#FF9500" />
+              <Text>Archive Board</Text>
+            </HStack>
+          </Button>
+        ) : null}
         <Button testID="delete-board" role="destructive" onPress={() => setConfirm({ kind: 'Delete Board' })}
           modifiers={[...rowChrome(10), buttonStyle('plain'), foregroundStyle('red'), accessibilityLabel('Delete Board')]}>
           <HStack spacing={12} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), rowHitShape()]}>

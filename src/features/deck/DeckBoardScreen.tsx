@@ -79,7 +79,7 @@ function BoardMenu({ settings, refresh }: { settings: () => void; refresh: () =>
 
 export function DeckBoardScreen({ session, meta, onOpen, active, sync, deleteBoard }: BoardProps) {
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const { board, columns, labels } = snapshot;
+  const { board, columns, labels, archivable } = snapshot;
   const accent = displayColor(board.color);
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -135,7 +135,7 @@ export function DeckBoardScreen({ session, meta, onOpen, active, sync, deleteBoa
   const ask = removal.ask;
   const { edit, close } = entry;
   const actions = useMemo<Actions>(() => ({
-    session, labels, accent, refresh, doneColumn, layout,
+    session, labels, accent, refresh, doneColumn, layout, archivable,
     open(id) {
       close();
       onOpen(session.boardId, id);
@@ -154,7 +154,7 @@ export function DeckBoardScreen({ session, meta, onOpen, active, sync, deleteBoa
       if (action.kind === 'move') close();
       runLeading(session, id, action);
     },
-  }), [session, labels, accent, refresh, onOpen, doneColumn, layout, ask, edit, close]);
+  }), [session, labels, accent, refresh, onOpen, doneColumn, layout, archivable, ask, edit, close]);
 
   // The empty board's button opens Board Settings on its Add Column page.
   const addColumn = (

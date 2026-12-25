@@ -56,8 +56,8 @@ afterEach(async () => {
   mockFields.clear();
 });
 
-async function renderBoard(view: 'list' | 'columns' = 'list') {
-  const { session, meta, cards: ids } = await launchPlan();
+async function renderBoard(view: 'list' | 'columns' = 'list', { synced = false } = {}) {
+  const { session, meta, cards: ids } = await launchPlan({ synced });
   await meta.setBoardPrefs(session.boardId, { view });
   const onOpen = jest.fn();
   const root = createRoot();
@@ -171,8 +171,17 @@ test.each(['return', 'blur', 'leave'] as const)('an unchanged title writes nothi
   expect(creates).not.toHaveBeenCalled();
 });
 
-test('the list rows swipe left to Delete and Archive, each asking first', async () => {
-  const { session, ids, root, find, press } = await renderBoard();
+test('a board kept only on the device swipes left to Delete only (no archive to go back to)', async () => {
+  const { ids, root } = await renderBoard();
+  const row = root.container.queryAll(i => i.type === 'SwipeActions'
+    && i.queryAll(j => j.props.testID === 'card-title-' + ids.announcement).length > 0)[0];
+  const trailing = row.queryAll(i => i.type === 'Actions' && i.props.edge === 'trailing')[0];
+  expect(trailing.queryAll(i => typeof i.props.testID === 'string').map(i => i.props.testID))
+    .toEqual(['delete-' + ids.announcement]);
+});
+
+test('the list rows of a synced board swipe left to Delete and Archive, each asking first', async () => {
+  const { session, ids, root, find, press } = await renderBoard('list', { synced: true });
   const archive = jest.spyOn(session, 'archiveCard');
   const remove = jest.spyOn(session, 'deleteCard');
   const row = root.container.queryAll(i => i.type === 'SwipeActions'

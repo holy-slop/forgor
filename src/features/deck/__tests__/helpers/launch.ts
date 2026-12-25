@@ -27,9 +27,9 @@ const LABELLED: Record<string, string[]> = {
  * (To do, In progress, Done), five labels, seven cards with descriptions, due dates and labels, and
  * two comments on the announcement (Alex's and one written on this device). `ids` maps every
  * title to its id. `doneColumn` makes Done the board's done column; `readOnly` takes away the
- * rights to edit and manage it.
+ * rights to edit and manage it; `synced` gives the board a sync backend (so it may be archived).
  */
-export async function launchPlan({ doneColumn = false, readOnly = false } = {}) {
+export async function launchPlan({ doneColumn = false, readOnly = false, synced = false } = {}) {
   const { workspace, ids } = await makeWorkspace({
     boards: [{
       title: 'Launch Plan',
@@ -69,6 +69,7 @@ export async function launchPlan({ doneColumn = false, readOnly = false } = {}) 
       id: 'mine', cardId: announcement, message: 'Yes, it is in the outline now.', author: '', createdAt: FIXED_NOW, mine: true,
     });
   });
+  if (synced) workspace.store.setSync('boards', board, { backend: 'deck' });
   const session = workspace.boardSession(board);
   // The old demo board's names for its cards, columns and labels.
   const cards = {

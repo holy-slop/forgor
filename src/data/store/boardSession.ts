@@ -10,6 +10,11 @@ export interface BoardSnapshot {
   board: Board;
   columns: readonly ColumnView[];
   labels: readonly Label[];
+  /**
+   * The board and its cards may be archived: only while the board syncs with a backend, whose
+   * archive is the way back. A board kept only on the device has no archive view and no unarchive.
+   */
+  archivable: boolean;
   removed?: 'deleted' | 'archived';
   notice?: string;
   noticeId?: number;
@@ -90,13 +95,15 @@ export class BoardSession {
     const columns = state.index.columnsByBoard.get(this.boardId) ?? EMPTY_COLUMNS;
     const labels = state.index.labelsByBoard.get(this.boardId) ?? EMPTY_LABELS;
     const cards = columns.map((c) => state.index.cardsByColumn.get(c.id));
-    const deps = [board, live === undefined, columns, labels, this.own, ...cards];
+    const archivable = this.archivable();
+    const deps = [board, live === undefined, archivable, columns, labels, this.own, ...cards];
     const hit = this.cached;
     if (hit && hit.deps.length === deps.length && hit.deps.every((d, i) => d === deps[i])) return hit.snapshot;
     const snapshot: BoardSnapshot = {
       board,
       columns: columns.map((c, i) => ({ ...c, cards: cards[i] ?? [] })),
       labels,
+      archivable,
     };
     if (!live) snapshot.removed = 'deleted';
     else if (live.archived) snapshot.removed = 'archived';
@@ -120,6 +127,12 @@ export class BoardSession {
     const live = row && !row.sync?.deleted ? row.data : undefined;
     if (live) this.lastBoard = live;
     return live;
+  }
+
+  /** The board's row syncs with a backend (set by sync); see `BoardSnapshot.archivable`. */
+  private archivable(): boolean {
+    const row = this.store.getState().tables.boards.get(this.boardId);
+    return !!row && !row.sync?.deleted && !!row.sync?.backend;
   }
 
   /** The board when cards may be edited; otherwise undefined (with a notice if read-only). */
@@ -187,7 +200,9 @@ export class BoardSession {
     this.cardWrite(cardId, (tx) => ops.setCardDone(tx, cardId, done ? this.now() : null));
   }
 
+  /** A no-op unless the board is `archivable`. */
   archiveCard(cardId: string): void {
+    if (!this.archivable()) return;
     this.cardWrite(cardId, (tx) => ops.archiveCard(tx, cardId));
   }
 
@@ -235,8 +250,9 @@ export class BoardSession {
     this.store.transact((tx) => ops.updateBoard(tx, this.boardId, edit));
   }
 
+  /** A no-op unless the board is `archivable`. */
   archiveBoard(): void {
-    if (!this.manageable()) return;
+    if (!this.archivable() || !this.manageable()) return;
     this.store.transact((tx) => ops.updateBoard(tx, this.boardId, { archived: true }));
   }
 

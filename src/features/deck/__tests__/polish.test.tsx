@@ -61,7 +61,7 @@ test.each([true, false])('board preview and spoken count with columns=%s', async
   const { columns: [column], labels } = session.getSnapshot();
   const root = createRoot();
   const actions = { session, labels, accent: 'blue', open: jest.fn(), move: jest.fn(), edit: jest.fn(), remove: jest.fn(),
-    refresh: jest.fn(), doneColumn: false, layout: [], lead: jest.fn() };
+    refresh: jest.fn(), doneColumn: false, layout: [], lead: jest.fn(), archivable: false };
   for (const commentsCount of [1, 2]) {
     session.writeComment(cards.photographer, { kind: 'add', message: 'Comment ' + commentsCount });
     const card = { ...session.card(cards.photographer)!, description: '**Summary**', due: null };
@@ -526,8 +526,9 @@ test('no page dots while a card entry is open in Columns view', async () => {
 });
 
 /** Board Settings rendered on its own, with finders for ids, visible texts and the open alert. */
-async function renderSettings(props: Partial<React.ComponentProps<typeof BoardSettings>> = {}) {
-  const plan = await setup();
+async function renderSettings(props: Partial<React.ComponentProps<typeof BoardSettings>> = {},
+  options: Parameters<typeof setup>[0] = {}) {
+  const plan = await setup(options);
   const { session } = plan;
   const close = jest.fn();
   const root = createRoot();
@@ -603,7 +604,8 @@ test('board settings lists columns with add, rename and delete', async () => {
 
 test('board settings rename and recolour on Done, and archive and delete ask first', async () => {
   for (const action of ['archive', 'delete'] as const) {
-    const { session, close, find, alerts, press, type } = await renderSettings();
+    // Archive Board is there only for a board that syncs (it has an archive to go back to).
+    const { session, close, find, alerts, press, type } = await renderSettings({}, { synced: action === 'archive' });
     const { board } = session.getSnapshot();
     const update = jest.spyOn(session, 'updateBoard');
     // Cancel keeps the board as it was.
@@ -637,6 +639,12 @@ test('board settings rename and recolour on Done, and archive and delete ask fir
     expect(close).toHaveBeenCalledTimes(1);
     expect(board).toBeDefined();
   }
+});
+
+test('a board kept only on the device offers Delete Board but no Archive Board', async () => {
+  const { find } = await renderSettings();
+  expect(find('archive-board')).toBeUndefined();
+  expect(find('delete-board')).toBeDefined();
 });
 
 test('board settings edit tags on the New Tag page and never say label', async () => {

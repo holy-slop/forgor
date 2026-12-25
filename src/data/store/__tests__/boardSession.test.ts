@@ -25,7 +25,8 @@ function setup() {
 
 describe('BoardSession', () => {
   it('getSnapshot lists columns in order with their open cards', () => {
-    const { session, c1, c2, k1 } = setup();
+    const { store, session, board, c1, c2, k1 } = setup();
+    store.setSync('boards', board, { backend: 'deck' });
     const archived = session.createCard(c1, 'gone');
     session.archiveCard(archived);
     const snap = session.getSnapshot();
@@ -54,9 +55,26 @@ describe('BoardSession', () => {
   });
 
   it('archiveBoard sets removed archived', () => {
-    const { session } = setup();
+    const { store, session, board } = setup();
+    store.setSync('boards', board, { backend: 'deck' });
     session.archiveBoard();
     expect(session.getSnapshot().removed).toBe('archived');
+  });
+
+  it('offers archiving only while the board has a sync backend (a device board has no archive)', () => {
+    const { store, session, board, k1 } = setup();
+    const before = session.getSnapshot();
+    expect(before.archivable).toBe(false);
+    session.archiveCard(k1);
+    session.archiveBoard();
+    expect(session.card(k1)?.archived).toBe(false);
+    expect(session.getSnapshot().removed).toBeUndefined();
+    store.setSync('boards', board, { backend: 'deck' });
+    expect(session.getSnapshot().archivable).toBe(true);
+    session.archiveCard(k1);
+    expect(session.card(k1)?.archived).toBe(true);
+    store.setSync('boards', board, undefined);
+    expect(session.getSnapshot().archivable).toBe(false);
   });
 
   it('writeComment add, edit and delete', () => {

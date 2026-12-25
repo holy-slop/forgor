@@ -40,8 +40,9 @@ interface SheetProps {
  * description, due date, labels, done state and column are a draft until Done, which writes only
  * what changed (`cardWrites`), fields first and the move last. Cancel discards the draft (asking
  * first when there are changes). Comments are not part of the draft: Send writes them at once.
- * Archive and Delete (with the Column row, as the Columns view's rows have no commands) act after
- * their alert (`useCardRemoval`) and close the sheet without applying the draft.
+ * Archive (only while the board is `archivable`) and Delete, with the Column row as the Columns
+ * view's rows have no commands, act after their alert (`useCardRemoval`) and close the sheet
+ * without applying the draft.
  */
 export function CardDetailsSheet({ session, cardId, onClose, meta }: SheetProps) {
   return cardId === null ? null : (
@@ -80,7 +81,7 @@ function useRecentLabels(meta: LocalMeta | undefined): string[] {
 function Presentation({ session, id, onClose, meta }: {
   session: BoardSession; id: string; onClose(): void; meta?: LocalMeta;
 }) {
-  const { board, columns, labels } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const { board, columns, labels, archivable } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const card = session.card(id);
   const accent = displayColor(board.color);
   const large = useWindowDimensions().fontScale >= 1.35;
@@ -233,8 +234,10 @@ function Presentation({ session, id, onClose, meta }: {
                   onPress={() => patch({ columnId: c.id })} />
               ))}
             </PickerRow>
-            <ActionRow label="Archive Card" spoken="Archive card" icon="archivebox" color="#FF9500" testID="archive-card"
-              onPress={() => remove('Archive')} />
+            {archivable ? (
+              <ActionRow label="Archive Card" spoken="Archive card" icon="archivebox" color="#FF9500" testID="archive-card"
+                onPress={() => remove('Archive')} />
+            ) : null}
             <ActionRow label="Delete Card" spoken="Delete card" icon="trash" color="#FF3B30" testID="delete-card"
               destructive onPress={() => remove('Delete')} />
           </Section>

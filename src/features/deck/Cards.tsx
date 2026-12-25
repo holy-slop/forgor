@@ -28,6 +28,8 @@ export interface Actions {
   edit: (card: Card) => void;
   /** Archive or Delete (a List-view swipe), after an alert. */
   remove: (id: string, action: Removal) => void;
+  /** The board's cards may be archived (`BoardSnapshot.archivable`): else no Archive swipe. */
+  archivable: boolean;
   refresh: () => Promise<void>;
   accent: string;
   /**
@@ -57,7 +59,7 @@ interface RowProps {
  * Columns view the (->) to the next column), then the title with the secondary lines
  * (`CardLines`). Tapping the title edits it in place (`CardEntry`); the (i) of the row being
  * edited opens the card sheet.
- * - List view: swipe left for Delete and Archive, right for Mark Done and Move to;
+ * - List view: swipe left for Delete and Archive (if `archivable`), right for Mark Done and Move to;
  * - Columns view: no row commands, like a reminder (a horizontal swipe pages columns). The card
  *   sheet holds them: its Column row, completion circle, Archive and Delete.
  */
@@ -95,7 +97,7 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
     modifiers={[accessibilityLabel(`Move ${title}`), tint(accent)]} onPress={() => actions.move(id)} />;
   const complete = doneColumn ? null : <Button label={mark} testID={`done-${id}`} systemImage={done ? 'circle' : 'checkmark.circle'}
     modifiers={[accessibilityLabel(`${mark}, ${title}`), tint('#34C759')]} onPress={toggle} />;
-  const archive = <Button label="Archive" testID={`archive-${id}`} systemImage="archivebox"
+  const archive = !actions.archivable ? null : <Button label="Archive" testID={`archive-${id}`} systemImage="archivebox"
     modifiers={[accessibilityLabel(`Archive ${title}`), tint('#FF9500')]} onPress={() => actions.remove(id, 'Archive')} />;
   // In a swipe, the destructive role makes SwiftUI slide the row away at once, even when the alert
   // is then cancelled; a red tint looks the same.

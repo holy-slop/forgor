@@ -56,7 +56,7 @@ const dismissDisabled = () => {
 const LABELS = [{ title: 'To review', color: '317CCC' }, { title: 'Bug', color: 'FF0000' }];
 
 async function setup({ doneColumn = false, description = 'original', labels = LABELS, applied = [] as string[],
-  meta = undefined as LocalMeta | undefined } = {}) {
+  meta = undefined as LocalMeta | undefined, synced = false } = {}) {
   const { workspace, ids } = await makeWorkspace({
     boards: [{
       title: 'Board', labels,
@@ -73,6 +73,8 @@ async function setup({ doneColumn = false, description = 'original', labels = LA
     tx.put('cards', id, { ...tx.get('cards', id)!.data, labelIds: applied.map((title) => ids[title]) });
     if (doneColumn) tx.put('columns', ids.Done, { ...tx.get('columns', ids.Done)!.data, isDoneColumn: true });
   });
+  // A board that syncs may archive its cards; one kept only on the device has no archive.
+  if (synced) workspace.store.setSync('boards', ids.Board, { backend: 'deck' });
   const session = workspace.boardSession(ids.Board);
   const onClose = jest.fn();
   const writes = {
@@ -190,7 +192,7 @@ test('the Column row shows the board colour, the column and every column of the 
 });
 
 test('sections follow the task sheet order', async () => {
-  await setup();
+  await setup({ synced: true });
   const order = view.container.queryAll((i: Node) =>
     ['Circle', 'Description', 'Due', 'Tags', 'Comments'].includes(i.type as string) ||
     ['card-title', 'card-column', 'archive-card', 'delete-card'].includes(i.props.testID))
@@ -202,7 +204,7 @@ test('sections follow the task sheet order', async () => {
 // Stage 5 feedback: the Columns ••• menu is gone; Archive and Delete live in the sheet again, with
 // the Column row, each with a leading badge like the Column row's.
 test('Archive and Delete sit below the Column row in its section, each with an icon badge', async () => {
-  await setup();
+  await setup({ synced: true });
   const section = view.container.queryAll((i) => i.type === 'Section'
     && i.queryAll((j) => j.props.testID === 'card-column').length > 0)[0];
   expect(section.queryAll((i) => ['card-column', 'archive-card', 'delete-card'].includes(i.props.testID))
@@ -217,6 +219,12 @@ test('Archive and Delete sit below the Column row in its section, each with an i
   expect(byId('delete-card').role).toBe('destructive');
   expect(byId('archive-card').modifiers).toContainEqual({ name: 'accessibilityLabel', args: ['Archive card'] });
   expect(byId('delete-card').modifiers).toContainEqual({ name: 'accessibilityLabel', args: ['Delete card'] });
+});
+
+test('a card of a board kept only on the device offers Delete Card but no Archive Card', async () => {
+  await setup();
+  expect(byId('archive-card')).toBeUndefined();
+  expect(byId('delete-card')).toBeDefined();
 });
 
 test('due date goes through the picker adapters and is written on Done', async () => {
@@ -314,7 +322,7 @@ test('a kept description draft offers Resume and Discard on the sheet', async ()
 });
 
 test.each(['archive', 'delete'] as const)('%s acts after its alert and closes without applying the draft', async (action) => {
-  const { session, id, writes, onClose } = await setup();
+  const { session, id, writes, onClose } = await setup({ synced: true });
   await act(async () => byId('card-title').onTextChange('Renamed'));
   await act(async () => byType('Description').onChange('typed'));
   await press(action + '-card');
