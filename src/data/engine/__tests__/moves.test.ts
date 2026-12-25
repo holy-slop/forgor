@@ -1137,6 +1137,95 @@ describe('moves: a moveClash decides its folded subtasks like any merge (decisio
     expect(syncOf(h, personal, 'hotel')?.folded).toBeUndefined();
   });
 
+  it.each(['mine', 'cloud'] as const)(
+    '%s: a folded title the cloud changes again before the choice makes no early copy and is not overwritten',
+    async (choice) => {
+      const { h, personal, errands, clash } = await clashed(renameHotel, hotelTitle);
+      h.todos.tamper(HOTEL_ICS, (ics) => ics.replace('SUMMARY:Book cheap hotel', 'SUMMARY:Book luxury hotel'));
+      expect(writes((await passCalls(h)).calls)).toEqual([]);
+
+      // Still undecided: no copy, no notice, no hold of its own; the folded clash has the newer cloud text.
+      expect(titlesIn(h, personal).filter((title) => title.includes('(copy)'))).toEqual([]);
+      expect(serverTitles(h, PERSONAL.url)).toEqual([]); // nothing sent: the MOVE found the clash
+      expect(h.notices).toEqual([]);
+      expect(conflicts(h).map((c) => c.id)).toEqual([clash]);
+      expect(syncOf(h, personal, 'hotel')?.held).toBeUndefined();
+      expect(syncOf(h, personal, 'hotel')?.folded).toEqual([
+        expect.objectContaining({ field: 'title', base: 'Book hotel', mine: 'Book beach hotel', cloud: 'Book luxury hotel' }),
+      ]);
+      expect(rowOf(h, personal, 'hotel')?.data.task.title).toBe('Book beach hotel');
+
+      await h.center.resolve(clash, { kind: 'option', option: choice });
+      const where = choice === 'mine' ? personal : errands;
+      const href = choice === 'mine' ? PERSONAL.url : ERRANDS.url;
+      expect(rowOf(h, where, 'hotel')?.data.task.title).toBe('Book luxury hotel');
+      expect(titlesIn(h, where).filter((title) => title.includes('(copy)'))).toEqual(['Book beach hotel (copy)']);
+      expect(h.notices).toEqual([{ listId: where, message: copyNotice('Book hotel', 'Book beach hotel (copy)') }]);
+
+      expect(await h.pass()).toEqual([]);
+      expect(serverTask(h, href, 'hotel').title).toBe('Book luxury hotel');
+      const copies = [...serverTitles(h, PERSONAL.url), ...serverTitles(h, ERRANDS.url)].filter((title) => title.includes('(copy)'));
+      expect(copies).toEqual(['Book beach hotel (copy)']);
+      expect(serverTitles(h, href)).toContain('Book beach hotel (copy)');
+      expect(conflicts(h)).toEqual([]);
+      expect(writes((await passCalls(h)).calls)).toEqual([]);
+      expect(h.notices).toHaveLength(1);
+    },
+  );
+
+  it('a subtask folded without a clash that clashes later, before the choice, makes no early copy', async () => {
+    const { h, personal, clash } = await clashed(() => undefined, hotelTitle);
+    expect(syncOf(h, personal, 'hotel')?.folded).toBeUndefined();
+    renameHotel(h, personal);
+    h.todos.tamper(HOTEL_ICS, (ics) => ics.replace('SUMMARY:Book cheap hotel', 'SUMMARY:Book luxury hotel'));
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(titlesIn(h, personal).filter((title) => title.includes('(copy)'))).toEqual([]);
+    expect(h.notices).toEqual([]);
+    expect(syncOf(h, personal, 'hotel')?.held).toBeUndefined();
+    expect(syncOf(h, personal, 'hotel')?.folded).toEqual([
+      expect.objectContaining({ field: 'title', base: 'Book cheap hotel', mine: 'Book beach hotel', cloud: 'Book luxury hotel' }),
+    ]);
+
+    await h.center.resolve(clash, { kind: 'option', option: 'mine' });
+    expect(rowOf(h, personal, 'hotel')?.data.task.title).toBe('Book luxury hotel');
+    expect(titlesIn(h, personal).filter((title) => title.includes('(copy)'))).toEqual(['Book beach hotel (copy)']);
+    expect(h.notices).toEqual([{ listId: personal, message: copyNotice('Book cheap hotel', 'Book beach hotel (copy)') }]);
+  });
+
+  it('a moveClash survives the cloud changing a folded scalar field of the held task again: the location is still asked', async () => {
+    const TRIP_ICS = `${ERRANDS.url}trip.ics`;
+    const { h, work, personal } = await setup(HOTEL, [], []);
+    move(h, work, 'trip', personal);
+    h.edit((tx) => void updateTask(tx, personal, 'trip', { url: 'https://mine.test' }));
+    cloudMove(h, WORK.url, 'trip', ERRANDS.url);
+    cloudMove(h, WORK.url, 'hotel', ERRANDS.url);
+    h.todos.tamper(TRIP_ICS, (ics) => ics.replace('SUMMARY:Plan trip', 'SUMMARY:Plan trip\r\nURL:https://cloud.test'));
+    expect(writes((await passCalls(h)).calls)).toEqual(['MOVE trip.ics']);
+    const clash = conflictId({ kind: 'list', id: personal }, 'trip', 'moveClash');
+    expect(syncOf(h, personal, 'trip')?.held).toBe(clash);
+
+    h.todos.tamper(TRIP_ICS, (ics) => ics.replace('URL:https://cloud.test', 'URL:https://cloud2.test'));
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(conflicts(h).map((c) => c.id)).toEqual([clash]);
+    expect(syncOf(h, personal, 'trip')?.held).toBe(clash);
+    expect(syncOf(h, personal, 'trip')?.folded).toEqual([
+      expect.objectContaining({ field: 'url', mine: 'https://mine.test', cloud: 'https://cloud2.test' }),
+    ]);
+    expect(rowOf(h, personal, 'trip')?.data.task.url).toBe('https://mine.test');
+
+    await h.center.resolve(clash, { kind: 'option', option: 'mine' });
+    const fields = conflictId({ kind: 'list', id: personal }, 'trip', 'fields');
+    expect(conflicts(h)).toEqual([
+      expect.objectContaining({ id: fields, fields: [expect.objectContaining({ field: 'url', cloud: 'https://cloud2.test' })] }),
+    ]);
+    await h.center.resolve(fields, { kind: 'fields', choices: { url: 'cloud' } });
+    expect(await h.pass()).toEqual([]);
+    expect(serverTask(h, PERSONAL.url, 'trip').url).toBe('https://cloud2.test');
+    expect(serverUids(h, ERRANDS.url)).toEqual([]);
+    expect(conflicts(h)).toEqual([]);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+  });
+
   it('a failed write applying a moveClash choice leaves no orphan conflicts', async () => {
     const { h, personal, clash } = await clashed(moveHotelDue, hotelDue);
     jest.spyOn(h.store, 'transact').mockImplementationOnce(() => {

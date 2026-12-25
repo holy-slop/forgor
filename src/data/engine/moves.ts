@@ -506,16 +506,40 @@ async function clash(ctx: EngineContext, run: TaskRun, target: SyncedList, id: s
  * are kept in `folded`. Not `planMerge`: nothing is decided before the move is chosen, so a
  * complex clash makes no copy here (its copy would land in a list the choice may leave); the
  * choice decides them (`resolveMoveClash`), and the row isn't sent before.
+ *
+ * Folded again (a newer cloud copy read before the choice, `reconcileTask`): a field folded before
+ * is merged from the value both sides changed from (its `base`), so the clash stays with the
+ * cloud's newer value (or ends, if the cloud now agrees with mine); new clashes join it.
  */
-function fold(tx: Tx, id: string, cloud: RemoteTask): void {
+export function fold(tx: Tx, id: string, cloud: RemoteTask): void {
   const row = tx.raw('tasks', id)!;
   const sync = syncOf(row)!;
-  const { value: task, conflicts } = mergeTask(sync.base ?? cloud.task, row.data.task, cloud.task);
+  const base = foldedBase(sync.base ?? cloud.task, sync.folded ?? []);
+  const { value: task, conflicts } = mergeTask(base, row.data.task, cloud.task);
   // Fields changed on both sides show mine; they ask once the move is chosen (`resolveMoveClash`).
   const folded = conflicts.length ? conflicts : undefined;
   const rest = without(sync, 'uncertain', 'folded');
   const next: TaskSync = folded?.length ? { ...rest, remote: cloud.ref, base: cloud.task, folded } : { ...rest, remote: cloud.ref, base: cloud.task };
   tx.putRow('tasks', id, { data: { ...row.data, task }, sync: next, origin: cloud.origin });
+}
+
+/** `task` with each folded field at its `base`: the value both sides changed from. */
+function foldedBase(task: Task, folded: readonly FieldConflict[]): Task {
+  const choices = Object.fromEntries(folded.map((f) => [f.field, 'cloud' as const]));
+  return applyTaskChoices(task, folded.map((f) => ({ ...f, cloud: f.base })), choices);
+}
+
+/**
+ * The row's merge waits for a `moveClash` choice (#22): it has folded fields, is held on its own
+ * moveClash, or is under a task held on one. A newer cloud copy is folded in (`fold`), not merged
+ * with `planMerge`: no copy, no hold and no notice before the move is chosen. A delete isn't: it
+ * is merged as any (#15).
+ */
+export function awaitsClash(tables: Tables, index: StoreState['index'], row: Row<TaskRecord>): boolean {
+  const sync = syncOf(row);
+  if (!sync || sync.deleted) return false;
+  if (sync.folded || sync.held === conflictId({ kind: 'list', id: row.data.listId }, row.data.task.uid, 'moveClash')) return true;
+  return underClash(tables, index, row);
 }
 
 // -- resolving -------------------------------------------------------------------------------------

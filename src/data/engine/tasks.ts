@@ -8,7 +8,7 @@ import { MERGE_ROUNDS, planMerge, serverAncestors, skippedNotice, type MergePlan
 import { addCopy } from './copies';
 import { checkStructure, holdStructure, liftBeforeSend, listBefore, sameConflict, taskConflict } from './holds';
 import { reviewReadOnly } from './lists';
-import { landed, movesTouch, settleFolded, syncMoves } from './moves';
+import { awaitsClash, fold, landed, movesTouch, settleFolded, syncMoves } from './moves';
 import {
   countAttempt, depthOf, endsPass, mine, passError, refuse, sameTask, StorageFailure, syncsAt, taskDirty, without,
   type EngineContext, type ListSync, type Pass, type TaskSync,
@@ -96,7 +96,8 @@ const refOf = (remote: NonNullable<TaskSync['remote']>): TaskRef => ({ list: rem
  *
  * The etag unchanged: nothing. A copy that is one of the row's lost writes (`uncertain`, by
  * `sameTask`) is adopted as the base. A clean row takes the cloud; a dirty one is merged three ways
- * (`planMerge`: base, the row, the cloud), the merge becoming its data and the cloud its base.
+ * (`planMerge`: base, the row, the cloud), the merge becoming its data and the cloud its base. A
+ * row whose merge waits for a moveClash choice (`awaitsClash`) is folded instead (`fold`, #22).
  * Gone: a tombstone (#16) and a clean row are purged, an unconfirmed create is sent again, a
  * dirty row is planned as edited here and deleted there (#14: a hold).
  *
@@ -129,6 +130,10 @@ export function reconcileTask(
   if (!taskDirty(row, listHref)) {
     tx.putRow('tasks', id, { data: { ...row.data, task: cloud.task }, sync: confirmed(sync, cloud), origin: cloud.origin });
     return { kind: 'taken' };
+  }
+  if (awaitsClash(tx.state().tables, tx.state().index, row)) {
+    fold(tx, id, cloud); // decided once the move is chosen (#22)
+    return { kind: 'merged' };
   }
   const plan = planMerge({
     base: sync.base ?? sync.uncertain?.at(-1),
