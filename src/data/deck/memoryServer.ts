@@ -145,8 +145,9 @@ export class MemoryDeckServer {
   readonly user: MemoryDeckUser;
   readonly now: () => Date;
   /**
-   * The device's network as the demo switches it (`DemoFaults`): while `online` is false every
-   * request fails with what `fetch` throws offline (still logged in `calls`), before it is served.
+   * The device's network as the demo server switches it (the Demo menu's network switch, back with
+   * part 5): while `online` is false every request fails with what `fetch` throws offline (still
+   * logged in `calls`), before it is served.
    */
   network?: { online: boolean };
   private readonly users = new Map<string, string>();

@@ -5,12 +5,18 @@ import { DEMO_LIST } from './sampleTasks';
 
 export class MemoryListCollections implements ListCollections {
   private readonly lists = new Map<string, TaskListInfo>();
-  /** The device's network as the demo switches it (`DemoFaults`): offline, every call fails as `fetch` does. */
+  /**
+   * The device's network as the demo server switches it (the Demo menu's network switch, back with
+   * part 5): offline, every call fails as `fetch` does.
+   */
   network?: { online: boolean };
   /** Lists the listing leaves out (the demo's Hide a List: as if unshared elsewhere); they stay writable. */
   readonly hidden = new Set<string>();
 
-  /** `onCreate`: a list was created (the demo's task store learns its URL). */
+  /**
+   * The demo server's task lists, behind `createDemoAdapter` and the adapter and engine tests.
+   * `onCreate`: a list was created (wire it to the task store's `addList`, so it learns the URL).
+   */
   constructor(seed: readonly TaskListInfo[] = [DEMO_LIST], private readonly onCreate?: (url: string) => void) {
     for (const item of seed) this.lists.set(item.url, { ...item, order: item.order ?? 0 });
   }

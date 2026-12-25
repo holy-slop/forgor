@@ -376,6 +376,47 @@ export function updateTodoIcs(
   return { ics: changed.length > 0 ? serialize(vcal) : ics, changed };
 }
 
+/**
+ * The resource with the master VTODO's UID set to `uid`, everything else byte for byte (exceptions
+ * keep theirs, as do nested components such as VALARM). For a create from another task's resource:
+ * the text is edited, not re-serialized, so nothing else in it changes.
+ */
+export function withUid(ics: string, uid: string): string {
+  if (/[\r\n]/.test(uid)) throw new Error('Invalid UID');
+  const lines = ics.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const todos: { begin: number; uid?: [number, number]; exception: boolean }[] = [];
+  const stack: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^[ \t]/.test(line)) continue; // a folded continuation
+    const name = /^[^:;\r\n]*/.exec(line)![0].toUpperCase();
+    if (name === 'BEGIN') {
+      const component = line.slice(6).trim().toUpperCase();
+      stack.push(component);
+      if (component === 'VTODO' && stack.length === 2) todos.push({ begin: i, exception: false });
+    } else if (name === 'END') {
+      stack.pop();
+    } else if (stack.length === 2 && stack[1] === 'VTODO') {
+      const todo = todos[todos.length - 1];
+      if (name === 'RECURRENCE-ID') todo.exception = true;
+      if (name === 'UID' && !todo.uid) {
+        let end = i + 1;
+        while (end < lines.length && /^[ \t]/.test(lines[end])) end++;
+        todo.uid = [i, end];
+      }
+    }
+  }
+  const master = todos.find((t) => !t.exception);
+  if (!master) throw new Error('withUid: resource has no VTODO');
+  if (!master.uid) {
+    const begin = lines[master.begin];
+    return [...lines.slice(0, master.begin + 1), `UID:${uid}${/\r?\n$/.exec(begin)?.[0] ?? '\r\n'}`, ...lines.slice(master.begin + 1)].join('');
+  }
+  const [from, to] = master.uid;
+  const ending = /\r?\n$/.exec(lines[to - 1])?.[0] ?? '';
+  return [...lines.slice(0, from), `UID:${uid}${ending}`, ...lines.slice(to)].join('');
+}
+
 /** A new resource for `task`. Writes X-APPLE-SORT-ORDER, because the model placed it by sortOrder. */
 export function createTodoIcs(task: Task, now: Date = new Date()): string {
   const vcal = new ICAL.Component(['vcalendar', [], []]);

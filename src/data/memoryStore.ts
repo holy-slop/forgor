@@ -3,8 +3,8 @@ import { PreconditionFailedError, type TodoObject, type TodoStore } from './cald
 
 /**
  * In-memory CalDAV collections with Sabre-like ETag / If-Match / If-None-Match / MOVE behaviour.
- * Backs the demo mode and the controller, account-store and script-guard tests, so they run the
- * real controllers and VTODO codec without a server.
+ * Backs the demo server (`createDemoAdapter`) and the backend-adapter, sync-engine and script-guard
+ * tests, so they run the real lists adapter and VTODO codec without a server.
  *
  * `collectionUrl` is the default list (what `seed` and `icsOf` use without a list argument); more lists
  * come from the constructor or `addList`. Every write bumps the touched lists' `ctag`.
@@ -23,13 +23,14 @@ export class MemoryTodoStore implements TodoStore {
   /** Called after a write took effect, before its response returns; a throw loses the response. */
   afterRequest?: (call: string) => void | Promise<void>;
   /**
-   * The device's network as the demo switches it (`DemoFaults`): while `online` is false every call
-   * fails with what `fetch` throws offline, before it is served.
+   * The device's network as the demo server switches it (the Demo menu's network switch, back with
+   * part 5): while `online` is false every call fails with what `fetch` throws offline, before it
+   * is served.
    */
   network?: { online: boolean };
   /**
-   * The demo's Fail Next Move (`DemoFaults`): the next MOVE fails with this error, before it is
-   * served, then the hook clears. Independent of the test seams.
+   * The demo server's Fail Next Move (the Demo menu, back with part 5): the next MOVE fails with
+   * this error, before it is served, then the hook clears. Independent of the test seams.
    */
   failNextMove?: Error;
   private readonly lists = new Map<string, number>();

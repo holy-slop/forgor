@@ -3,7 +3,7 @@ import { existsSync } from 'fs';
 import { join } from 'path';
 
 import type { Task } from '../types';
-import { createTodoIcs, parseTodo, updateTodoIcs } from '../vtodo';
+import { createTodoIcs, parseTodo, updateTodoIcs, withUid } from '../vtodo';
 import { changedNames, loadFixtures, semanticDiff } from './icsDiff';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
@@ -246,5 +246,43 @@ describe('createTodoIcs', () => {
   it("names the app in PRODID", () => {
     const ics = createTodoIcs({ uid: 'n', title: 'New', tags: [], completed: false, sortOrder: 1024 }, NOW);
     expect(ics).toMatch(/^PRODID:-\/\/Forgor\/\/Forgor for iOS\/\/EN\r?$/m);
+  });
+});
+
+describe('withUid', () => {
+  it('withUid replaces only the master UID', () => {
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Other client//EN',
+      'BEGIN:VTODO',
+      'UID:old-uid',
+      'RECURRENCE-ID:20261216T090000Z',
+      'SUMMARY:Exception',
+      'END:VTODO',
+      'BEGIN:VTODO',
+      'UID:old-',
+      ' uid',
+      'SUMMARY:Master',
+      'PRIORITY:1',
+      'X-OTHER;FOO=bar:keep',
+      'RRULE:FREQ=DAILY',
+      'BEGIN:VALARM',
+      'UID:alarm-uid',
+      'ACTION:DISPLAY',
+      'TRIGGER:-PT15M',
+      'END:VALARM',
+      'END:VTODO',
+      'END:VCALENDAR',
+      '',
+    ].join('\r\n');
+    const out = withUid(ics, 'new-uid');
+    expect(out).toBe(ics.replace('UID:old-\r\n uid\r\n', 'UID:new-uid\r\n'));
+    expect(parseTodo(out)!.task.uid).toBe('new-uid');
+  });
+
+  it('keeps LF line endings', () => {
+    const ics = createTodoIcs({ uid: 'a', title: 'A', tags: [], completed: false, sortOrder: 1 }, NOW).replace(/\r\n/g, '\n');
+    expect(withUid(ics, 'b')).toBe(ics.replace('\nUID:a\n', '\nUID:b\n'));
   });
 });
