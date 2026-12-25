@@ -218,3 +218,12 @@ is the conflict with another "mine" (the item as it is now), a text conflict's h
 
 `sameFields(a, b)`: equal for every field the codec writes (`completedAt` at second precision);
 the list controller uses it to match server versions and uncertain candidates.
+
+## `listMerge.ts`
+
+`mergeListFields(base, mine, cloud)` → `{ value, conflicts }` merges a list's `ListFields` three ways
+(docs/conflicts.md #26, #27). `name`, `color` and `icon` follow `scalar3`; a field changed on both
+sides to different values is a `scalar` conflict ("Name", "Colour", "Icon") that keeps mine. Colours
+compare by `sameColor` (two empty ones are the same), and no icon equals `''`. `order` is mine
+whenever mine differs from the base, else the cloud's, and never conflicts. `sameListFields(a, b)`
+compares the same way, with order exactly.

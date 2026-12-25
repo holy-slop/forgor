@@ -1,0 +1,184 @@
+import type { BackendAdapter } from '../backends/types';
+import { outcomeOf } from '../backends/outcome';
+import { errorCategory } from '../errorText';
+import type { LocalStore } from '../store/localStore';
+import type { TableName } from '../store/types';
+import { ownerKey, type Conflict, type ConflictCenter, type Resolution } from '../sync/conflicts';
+import type { SyncTarget } from '../sync/scheduler';
+import { COLLECTIONS, resolveList, syncLists } from './lists';
+import { StorageFailure, without, type EngineContext, type Pass } from './types';
+
+export interface EngineOptions {
+  store: LocalStore;
+  adapter: BackendAdapter;
+  center: ConflictCenter;
+  now?: () => Date;
+  /** Categories only: never names, titles, URLs or raw messages. */
+  log?: (message: string) => void;
+  onNotice?: (listId: string, message: string) => void;
+  /** The workspace forgets the list's LocalMeta. */
+  onListRemoved?: (listId: string) => void;
+}
+
+/** One step of a pass: a part of the backend synced on its own (a failing step doesn't stop the next). */
+interface Step {
+  name: string;
+  run(pass: Pass): Promise<void>;
+}
+
+/** Tables whose rows carry `held` (a conflict id). */
+const HELD_TABLES: TableName[] = ['lists', 'tasks'];
+
+/**
+ * Syncs the `LocalStore` with one backend (docs/superpowers/specs/2026-12-25-local-first-design.md,
+ * "SyncEngine"). A pass runs one step per part the adapter has, in order: `lists` (the listing,
+ * then the lists' own creates, field changes and deletes; `lists.ts`) and, from Task 5 on, the
+ * tasks of the listed lists. The store is the source of truth: every write here is a sync-source
+ * transaction, and a request goes out only once what describes it is stored.
+ *
+ * Outcomes: offline and sign-in failures end the pass (reported to the scheduler); a transient
+ * failure counts an attempt on its row and stalls the engine (the backoff retries), the fifth
+ * refuses it; a refusal waits for the user through a conflict. Conflicts are recorded before any
+ * hold is stored; a hold whose conflict is missing is released at the start of the next pass.
+ */
+export class SyncEngine implements SyncTarget {
+  private readonly ctx: EngineContext;
+  private stuck = false;
+  private disposed = false;
+  private attached = false;
+  private readonly unregister: (() => void)[] = [];
+  /** Registered `list:<id>` resolvers by list id. */
+  private readonly listResolvers = new Map<string, () => void>();
+
+  constructor(private readonly options: EngineOptions) {
+    const { store, adapter, center } = options;
+    this.ctx = {
+      store,
+      backendId: adapter.id,
+      center,
+      now: options.now ?? (() => new Date()),
+      log: (message) => options.log?.(message),
+      notice: (listId, message) => options.onNotice?.(listId, message),
+      listRemoved: (listId) => options.onListRemoved?.(listId),
+      write: (fn) => store.transact(fn, { source: 'sync' }),
+      stored: async () => {
+        if (!(await store.stored())) throw new StorageFailure();
+      },
+      record: (conflict) => (center.has(conflict.id) ? center.update(conflict.id, patchOf(conflict)) : center.record(conflict)),
+      stall: () => {
+        this.stuck = true;
+      },
+    };
+  }
+
+  /** The steps of a pass, for the parts this adapter has. Later tasks add theirs after `lists`. */
+  private steps(): Step[] {
+    const steps: Step[] = [];
+    const lists = this.options.adapter.lists;
+    if (lists) steps.push({ name: 'lists', run: (pass) => syncLists(this.ctx, lists, pass) });
+    return steps;
+  }
+
+  async run(options: { full: boolean; edit: boolean }, report: (step: string, error: unknown) => void): Promise<void> {
+    if (this.disposed) return;
+    this.stuck = false;
+    const pass: Pass = { full: options.full, edit: options.edit, gone: new Set(), unheld: new Set() };
+    try {
+      this.releaseOrphanHolds();
+    } catch (error) {
+      this.ctx.log(`sync: releasing holds failed: ${errorCategory(error)}`);
+    }
+    for (const step of this.steps()) {
+      if (this.disposed) return;
+      try {
+        await step.run(pass);
+      } catch (error) {
+        report(step.name, error);
+        const outcome = outcomeOf(error);
+        if (outcome === 'offline' || outcome === 'auth') break;
+        if (outcome === 'transient') this.stuck = true;
+      }
+    }
+    if (this.attached && !this.disposed) this.syncResolvers();
+  }
+
+  stalled(): boolean {
+    return this.stuck;
+  }
+
+  /** Registers this engine's resolvers ('collections' and every `list:<id>` of its backend). */
+  attach(): () => void {
+    if (!this.attached) {
+      this.attached = true;
+      this.unregister.push(this.ctx.center.register(ownerKey(COLLECTIONS), (conflict, resolution) => this.resolveCollections(conflict, resolution)));
+      this.syncResolvers();
+    }
+    return () => this.detach();
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.detach();
+  }
+
+  private detach(): void {
+    this.attached = false;
+    for (const off of this.unregister.splice(0)) off();
+    for (const off of this.listResolvers.values()) off();
+    this.listResolvers.clear();
+  }
+
+  private async resolveCollections(conflict: Conflict, resolution: Resolution): Promise<void> {
+    await resolveList(this.ctx, conflict, resolution);
+    if (this.attached) this.syncResolvers();
+  }
+
+  /** A `list:<id>` conflict (a task's): Task 6 resolves these. */
+  private async resolveTask(conflict: Conflict, _resolution: Resolution): Promise<void> {
+    throw new Error(`Unsupported resolution for a ${conflict.kind} conflict.`);
+  }
+
+  /** One `list:<id>` resolver per list of this backend: new lists get one, removed ones lose theirs. */
+  private syncResolvers(): void {
+    const ids = new Set<string>();
+    for (const [id, row] of this.ctx.store.getState().tables.lists) {
+      if (row.sync?.backend === this.ctx.backendId) ids.add(id);
+    }
+    for (const [id, off] of this.listResolvers) {
+      if (ids.has(id)) continue;
+      off();
+      this.listResolvers.delete(id);
+    }
+    for (const id of ids) {
+      if (this.listResolvers.has(id)) continue;
+      const key = ownerKey({ kind: 'list', id });
+      this.listResolvers.set(id, this.ctx.center.register(key, (conflict, resolution) => this.resolveTask(conflict, resolution)));
+    }
+  }
+
+  /** Holds of this backend's rows whose conflict is not recorded (a crash between the two, or a drop) end. */
+  private releaseOrphanHolds(): void {
+    const { center, store, backendId } = this.ctx;
+    if (!center.getSnapshot().loaded) return; // the conflicts aren't known yet
+    const tables = store.getState().tables;
+    const orphans = HELD_TABLES.flatMap((table) =>
+      [...tables[table]].filter(([, row]) => row.sync?.backend === backendId && row.sync.held && !center.has(row.sync.held)).map(([id]) => ({ table, id })),
+    );
+    if (!orphans.length) return;
+    this.ctx.write((tx) => {
+      for (const { table, id } of orphans) {
+        const sync = tx.raw(table, id)?.sync;
+        if (sync?.held && !center.has(sync.held)) tx.setSync(table, id, without(sync, 'held'));
+      }
+    });
+  }
+}
+
+/** The parts of a conflict `ConflictCenter.update` changes in place. */
+function patchOf(conflict: Omit<Conflict, 'detectedAt'>): Partial<Pick<Conflict, 'object' | 'fields' | 'options' | 'detail'>> {
+  const patch: Partial<Pick<Conflict, 'object' | 'fields' | 'options' | 'detail'>> = { object: conflict.object };
+  if (conflict.fields) patch.fields = conflict.fields;
+  if (conflict.options) patch.options = conflict.options;
+  if (conflict.detail) patch.detail = conflict.detail;
+  return patch;
+}

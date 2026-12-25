@@ -1,0 +1,148 @@
+import { sameFields, sameListFields, type ListFields, type Task, type TaskList, type TaskRecord } from '../../model';
+import type { RemoteList, TaskAddress } from '../backends/types';
+import { AuthError, OfflineError } from '../errors';
+import type { Conflict, ConflictCenter } from '../sync/conflicts';
+import type { LocalStore } from '../store/localStore';
+import type { Row, SyncMeta, Tx } from '../store/types';
+
+/**
+ * A list row's sync metadata. `remote` without a `token` or a `base` is a create not confirmed yet:
+ * its claimed address, `attempted` once a MKCALENDAR may have gone out there. `base` is the list
+ * as last synced. `force`: Delete Anyway was chosen (#29), so the delete goes out unchecked.
+ */
+export interface ListSync extends SyncMeta {
+  remote?: { href: string; token?: string; attempted?: boolean };
+  base?: ListFields & { readOnly: boolean };
+  force?: true;
+}
+
+/**
+ * A task row's sync metadata. `remote` without an `etag` is the claimed address of a create not
+ * confirmed yet; `moving` the address of a MOVE that may have gone out. `uncertain`: payloads of
+ * writes whose answer was lost.
+ */
+export interface TaskSync extends SyncMeta {
+  remote?: TaskAddress & { etag?: string; moving?: TaskAddress };
+  base?: Task;
+  uncertain?: Task[];
+}
+
+/** The list exists on its backend: it was listed or its create was answered. */
+export function listConfirmed(sync: SyncMeta | undefined): boolean {
+  const s = sync as ListSync | undefined;
+  return !!s?.remote && (s.remote.token !== undefined || s.base !== undefined);
+}
+
+/** The list's synced fields as the row has them. */
+export function listFields(list: TaskList): ListFields {
+  const fields: ListFields = { name: list.name, color: list.color, order: list.order };
+  if (list.icon !== undefined) fields.icon = list.icon;
+  return fields;
+}
+
+/**
+ * Something of the list itself waits to be sent: it has no confirmed remote (a row without sync in
+ * the engine's hands is one to create), it is a tombstone, or a field differs from its base.
+ */
+export function listDirty(row: Row<TaskList>): boolean {
+  const sync = row.sync as ListSync | undefined;
+  if (!sync || !listConfirmed(sync) || sync.deleted || !sync.base) return true;
+  return !sameListFields(listFields(row.data), sync.base);
+}
+
+/** The server stamps creation and modification times on every write: they are no local edit. */
+const unstamped = (task: Task): Task => ({ ...task, createdAt: undefined, modifiedAt: undefined });
+
+/** The same task fields, ignoring the server's stamps. */
+export function sameTask(a: Task, b: Task): boolean {
+  return sameFields(unstamped(a), unstamped(b));
+}
+
+/**
+ * Something of the task waits to be sent to the list at `listHref` (the href of the list its row
+ * is in now): it has no etag (a create; a row without sync too), it is a tombstone, a field
+ * differs from its base (stamps aside), or it is in another list than its server copy (a move).
+ */
+export function taskDirty(row: Row<TaskRecord>, listHref: string | undefined): boolean {
+  const sync = row.sync as TaskSync | undefined;
+  if (!sync?.remote?.etag || sync.deleted || !sync.base) return true;
+  if (!sameTask(sync.base, row.data.task)) return true;
+  return sync.remote.list !== listHref;
+}
+
+/** A transient failure that a row met this often turns into a refusal (decision 10). */
+export const MAX_ATTEMPTS = 5;
+
+/** One more transient failure on the row: the fifth makes it refused. */
+export function countAttempt<S extends SyncMeta>(sync: S, message: string): S {
+  const attempts = (sync.attempts ?? 0) + 1;
+  return attempts >= MAX_ATTEMPTS ? { ...sync, attempts, refused: { message, attempts } } : { ...sync, attempts };
+}
+
+/** The server refused the row's change: it waits for the user (Try Again or Discard). */
+export function refuse<S extends SyncMeta>(sync: S, message: string): S {
+  const attempts = (sync.attempts ?? 0) + 1;
+  return { ...sync, attempts, refused: { message, attempts } };
+}
+
+/** The row's sync without the given keys (absent, not undefined, so stored records stay clean). */
+export function without<S extends object, K extends keyof S>(sync: S, ...keys: K[]): Omit<S, K> {
+  const next = { ...sync };
+  for (const key of keys) delete next[key];
+  return next;
+}
+
+/** What ends a backend's pass: offline and sign-in failures (the scheduler backs off or renews). */
+export function endsPass(outcome: string): outcome is 'offline' | 'auth' {
+  return outcome === 'offline' || outcome === 'auth';
+}
+
+/** The error a write's offline or auth outcome ends the pass with, as the scheduler reads it. */
+export function passError(outcome: 'offline' | 'auth'): Error {
+  return outcome === 'auth' ? new AuthError() : new OfflineError();
+}
+
+/** The device store could not save what a request needs stored first: the step ends, to be retried. */
+export class StorageFailure extends Error {
+  constructor() {
+    super('Changes could not be saved on this device');
+    this.name = 'StorageFailure';
+  }
+}
+
+/** One pass of one backend, as its steps fill it in. */
+export interface Pass {
+  readonly full: boolean;
+  readonly edit: boolean;
+  /**
+   * The lists this pass listed (local id -> its listing entry), lists created in this pass
+   * included. Set once the listing succeeded; later steps read and push only these lists.
+   */
+  listed?: Map<string, RemoteList>;
+  /** Lists missing from this pass's listing that are kept for their pending work (#28). */
+  gone: Set<string>;
+  /** Lists whose fields conflict could not be recorded: nothing of theirs is sent this pass. */
+  unheld: Set<string>;
+}
+
+/** What every step and resolver of one engine shares. */
+export interface EngineContext {
+  readonly store: LocalStore;
+  /** The adapter's id: rows with this `sync.backend` are this engine's. */
+  readonly backendId: string;
+  readonly center: ConflictCenter;
+  readonly now: () => Date;
+  /** Categories only: never names, titles, URLs or raw messages. */
+  log(message: string): void;
+  notice(listId: string, message: string): void;
+  /** The list and its rows are gone from the device (its local metadata can go). */
+  listRemoved(listId: string): void;
+  /** A sync-source transaction (never wakes the scheduler's edit trigger). */
+  write<T>(fn: (tx: Tx) => T): T;
+  /** Resolves once everything written so far is stored; else throws `StorageFailure`. */
+  stored(): Promise<void>;
+  /** Records the conflict, or updates it in place when one with its id is recorded. */
+  record(conflict: Omit<Conflict, 'detectedAt'>): Promise<void>;
+  /** Work waits after a failure another try may get past (`SyncEngine.stalled`). */
+  stall(): void;
+}
