@@ -1,5 +1,6 @@
 import { createDemoAdapter } from '../backends/demo';
 import type { BackendAdapter } from '../backends/types';
+import { MemoryDeckServer } from '../deck/memoryServer';
 import { MemoryListCollections } from '../demo/collections';
 import { LocalMeta, MemoryKeyValueStore } from '../local';
 import { MemoryTodoStore } from '../memoryStore';
@@ -270,7 +271,7 @@ describe('Workspace with a backend', () => {
 
   it('with a boards-only adapter a new list stays on the device', async () => {
     const { workspace } = await makeWorkspace();
-    const boardsOnly: BackendAdapter = { id: 'boards-only', label: 'Boards Only', boards: { supports: { comments: true, labels: true, doneColumns: true } } };
+    const boardsOnly: BackendAdapter = { ...createDemoAdapter({ deck: new MemoryDeckServer() }), id: 'boards-only', label: 'Boards Only' };
     workspace.connect(boardsOnly);
     expect(workspace.backend).toEqual({ id: 'boards-only', label: 'Boards Only', lists: false, boards: true });
     const id = workspace.createList({ name: 'Errands', color: '#FF2D55' });

@@ -1,6 +1,7 @@
 import type { ListFields, Task } from '../../model';
+import type { CardRead, CardRef, CardWriteFields } from '../deck/types';
 
-export type { ListFields };
+export type { CardRead, CardRef, CardWriteFields, ListFields };
 
 /**
  * A place lists and boards can also live, as the sync engine sees it. An adapter does I/O and wire
@@ -12,11 +13,6 @@ export interface BackendAdapter {
   readonly label: string;         // 'Nextcloud' | 'Demo Server'
   readonly lists?: ListsBackend;
   readonly boards?: BoardsBackend;
-}
-
-/** Filled in by part 4 (Deck). */
-export interface BoardsBackend {
-  readonly supports: { comments: boolean; labels: boolean; doneColumns: boolean };
 }
 
 export interface ListRef { href: string }
@@ -51,4 +47,74 @@ export interface ListsBackend {
   updateTask(ref: TaskRef, origin: { ics: string }, base: Task, next: Task): Promise<WriteResult<RemoteTask>>;
   removeTask(ref: TaskRef): Promise<WriteResult<void>>;
   moveTask?(ref: TaskRef, to: ListRef): Promise<WriteResult<RemoteTask>>;
+}
+
+export interface BoardRef { id: number }
+/** `token` is the board's lastModified (comments don't move it); `origin` is the board as the server gave it. */
+export interface RemoteBoard {
+  ref: BoardRef;
+  fields: { title: string; color: string };
+  archived: boolean;
+  canEdit: boolean;
+  canManage: boolean;
+  token?: string;
+  origin: unknown;
+}
+export interface RemoteColumn {
+  id: number;
+  boardId: number;
+  title: string;
+  order: number;
+  isDoneColumn?: boolean;
+  lastModified?: number;
+  origin: unknown;
+}
+export interface RemoteLabel { id: number; boardId: number; title: string; color: string }
+export interface RemoteCard {
+  ref: CardRef;
+  card: CardWriteFields & { order: number; archived: boolean; labelIds: number[]; commentsCount?: number };
+  lastModified?: number;
+  /** The PUT body as read (`readCard`); from a listing or a write's answer, the card as the server gave it. */
+  origin: unknown;
+}
+export interface RemoteComment { id: number; cardId: number; message: string; author: string; createdAt: string; mine: boolean }
+export interface BoardContents { columns: RemoteColumn[]; cards: RemoteCard[]; labels: RemoteLabel[] }
+
+/**
+ * Deck has no conditional writes: the engine reads an item right before writing it and merges. A
+ * write to an item that turns out to be gone answers `gone`, one the server forbids `refused`; a
+ * removal of something already gone is ok.
+ */
+export interface BoardsBackend {
+  readonly supports: { comments: boolean; labels: boolean; doneColumns: boolean };
+  /** Reads throw; the engine maps errors with `outcomeOf`. Archived and deleted boards are not listed. */
+  listContainers(): Promise<RemoteBoard[]>;
+  /** Active columns and cards, and the tags. `gone`: the board was deleted, archived or unshared. */
+  readContents(board: BoardRef): Promise<BoardContents | 'gone'>;
+  /** A card to write over; `read` is what `updateCard` takes. A stale `stackId` is followed. */
+  readCard(card: CardRef): Promise<{ card: RemoteCard; read: CardRead } | 'gone' | 'archived'>;
+  createBoard(input: { title: string; color: string }): Promise<WriteResult<RemoteBoard>>;
+  /** `current`: the board as just listed (the fields not in the patch are sent as it has them). */
+  updateBoard(ref: BoardRef, patch: { title?: string; color?: string }, current?: RemoteBoard): Promise<WriteResult<RemoteBoard>>;
+  archiveBoard(ref: BoardRef, current?: RemoteBoard): Promise<WriteResult<void>>;
+  removeBoard(ref: BoardRef): Promise<WriteResult<void>>;
+  createColumn(board: BoardRef, input: { title: string; order: number }): Promise<WriteResult<RemoteColumn>>;
+  updateColumn(board: BoardRef, columnId: number, patch: { title?: string; order?: number }): Promise<WriteResult<RemoteColumn>>;
+  removeColumn(board: BoardRef, columnId: number): Promise<WriteResult<void>>;
+  createLabel(board: BoardRef, input: { title: string; color: string }): Promise<WriteResult<RemoteLabel>>;
+  updateLabel(board: BoardRef, labelId: number, patch: { title?: string; color?: string }, current?: RemoteLabel): Promise<WriteResult<RemoteLabel>>;
+  removeLabel(board: BoardRef, labelId: number): Promise<WriteResult<void>>;
+  createCard(board: BoardRef, columnId: number, input: { title: string; order: number; description?: string; due?: string | null }): Promise<WriteResult<RemoteCard>>;
+  /** One full PUT over `read`. The answer's `labelIds` are the read's (tags go through `setLabels`). */
+  updateCard(read: CardRead, fields: CardWriteFields): Promise<WriteResult<RemoteCard>>;
+  /** `dropped`: added tags the board no longer has (#36); the others are applied. */
+  setLabels(card: CardRef, add: number[], remove: number[]): Promise<WriteResult<{ dropped: number[] }>>;
+  /** `index` is the card's place in the target column; the server renumbers that column. */
+  moveCard(card: CardRef, target: { columnId: number; index: number }): Promise<WriteResult<void>>;
+  setArchived(card: CardRef, archived: boolean): Promise<WriteResult<void>>;
+  removeCard(card: CardRef): Promise<WriteResult<void>>;
+  listComments?(card: CardRef): Promise<RemoteComment[]>;
+  createComment?(card: CardRef, message: string): Promise<WriteResult<RemoteComment>>;
+  updateComment?(card: CardRef, commentId: number, message: string): Promise<WriteResult<RemoteComment>>;
+  removeComment?(card: CardRef, commentId: number): Promise<WriteResult<void>>;
 }

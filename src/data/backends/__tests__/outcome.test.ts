@@ -1,6 +1,7 @@
 import { PreconditionFailedError } from '../../caldav';
+import { deckHttpError } from '../../deck/transport';
 import { AuthError, HttpError, OfflineError } from '../../errors';
-import { outcomeOf } from '../outcome';
+import { failure, outcomeOf } from '../outcome';
 
 describe('outcomeOf', () => {
   it('outcomeOf maps offline, auth, 412, 404, 403, 500, 429 and unknown errors', () => {
@@ -19,5 +20,12 @@ describe('outcomeOf', () => {
     expect(outcomeOf(new HttpError('x', 408))).toBe('transient');
     expect(outcomeOf(new Error('boom'))).toBe('transient');
     expect(outcomeOf('nope')).toBe('transient');
+  });
+
+  it('a readable Deck 500 is refused with its fixed message', () => {
+    const refusal = deckHttpError(500, 'Operation not allowed. This board is archived.');
+    expect(outcomeOf(refusal)).toBe('refused');
+    expect(failure(refusal)).toEqual({ ok: false, outcome: 'refused', message: 'This board is archived.' });
+    expect(outcomeOf(deckHttpError(500, 'database went away'))).toBe('transient');
   });
 });

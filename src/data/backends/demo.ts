@@ -1,5 +1,8 @@
 import type { ListCollections, TaskListInfo } from '../caldav/collections';
+import { DeckClient } from '../deck/client';
+import type { MemoryDeckServer } from '../deck/memoryServer';
 import type { MemoryTodoStore } from '../memoryStore';
+import { createBoardsBackend } from './nextcloud/boards';
 import { createListsBackend } from './nextcloud/lists';
 import type { BackendAdapter } from './types';
 
@@ -20,15 +23,24 @@ function withCtags(lists: ListCollections, todos: MemoryTodoStore): ListCollecti
   };
 }
 
+type DemoServers =
+  | { lists: ListCollections; todos: MemoryTodoStore; deck?: MemoryDeckServer }
+  | { lists?: undefined; todos?: undefined; deck: MemoryDeckServer };
+
 /**
- * The demo server as a backend: the same lists part as Nextcloud, over the memory fakes (the
- * caller wires `MemoryListCollections`' `onCreate` to the todo store's `addList`; the engine
- * tests put a call log in between). Listings carry the todo store's ctags as tokens. No boards yet.
+ * The demo server as a backend: the same lists and boards parts as Nextcloud, over the memory fakes
+ * (the caller wires `MemoryListCollections`' `onCreate` to the todo store's `addList`; the engine
+ * tests put a call log in between). Listings carry the todo store's ctags as tokens. Each part is
+ * there when its servers are given.
  */
-export function createDemoAdapter(servers: { lists: ListCollections; todos: MemoryTodoStore }): BackendAdapter {
+export function createDemoAdapter(servers: DemoServers): BackendAdapter {
+  const { deck } = servers;
   return {
     id: 'demo',
     label: 'Demo Server',
-    lists: createListsBackend({ lists: withCtags(servers.lists, servers.todos), todos: servers.todos, home: async () => DEMO_HOME }),
+    ...(servers.lists ? {
+      lists: createListsBackend({ lists: withCtags(servers.lists, servers.todos), todos: servers.todos, home: async () => DEMO_HOME }),
+    } : {}),
+    ...(deck ? { boards: createBoardsBackend(new DeckClient(deck.transport, { now: deck.now })) } : {}),
   };
 }

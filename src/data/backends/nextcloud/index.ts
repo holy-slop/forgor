@@ -1,13 +1,17 @@
 import type { NextcloudAccount } from '../../account';
 import { CalDavClient, CalDavCollections, CalDavTodoStore, type TaskListInfo } from '../../caldav';
+import { createDeckClient } from '../../deck/client';
 import type { BackendAdapter } from '../types';
+import { createBoardsBackend } from './boards';
 import { createListsBackend } from './lists';
 
+export { createBoardsBackend } from './boards';
 export { createListsBackend, type ListsTransport } from './lists';
 
 /**
  * Nextcloud as a backend: task lists over CalDAV (`createCalDav`'s collections and todo store, on
- * one shared client, whose discovered calendar home is where new lists go). Boards come with part 4.
+ * one shared client, whose discovered calendar home is where new lists go), and boards over the
+ * Deck API.
  */
 export function createNextcloudAdapter(
   account: NextcloudAccount,
@@ -23,5 +27,6 @@ export function createNextcloudAdapter(
       includeList: options.includeList,
       home: () => client.homeUrl(),
     }),
+    boards: createBoardsBackend(createDeckClient(account)),
   };
 }

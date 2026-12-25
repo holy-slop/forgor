@@ -1,5 +1,6 @@
 import { parseTodo, type TaskRecord } from '../../../model';
 import { createDemoAdapter } from '../../backends/demo';
+import { MemoryDeckServer } from '../../deck/memoryServer';
 import type { BackendAdapter } from '../../backends/types';
 import { slugOf, type ListCollections, type TaskListInfo } from '../../caldav/collections';
 import { MemoryListCollections } from '../../demo/collections';
@@ -201,9 +202,9 @@ export function pullTasks(h: Harness, listName: string): void {
   }, { source: 'sync' });
 }
 
-/** A backend with boards only (part 4 fills in `BoardsBackend`). */
+/** A backend with boards only. */
 export function boardsOnlyAdapter(): BackendAdapter {
-  return { id: 'boards-only', label: 'Boards Only', boards: { supports: { comments: true, labels: true, doneColumns: true } } };
+  return { ...createDemoAdapter({ deck: new MemoryDeckServer() }), id: 'boards-only', label: 'Boards Only' };
 }
 
 /** Another engine over the harness's store and center (e.g. with a fake adapter). */
