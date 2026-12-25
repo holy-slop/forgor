@@ -135,16 +135,21 @@ export class SyncEngine implements SyncTarget {
       if (sync.held !== conflict.id) tx.setSync(table, id, { ...sync, held: conflict.id });
     });
     const outcome = found as HoldCheck;
-    try {
-      if (outcome === false) {
-        await center.drop(conflict.id);
-        return false;
+    const settle = async (step: () => Promise<void>) => {
+      try {
+        await step();
+      } catch (error) {
+        this.ctx.log(`sync: conflict not stored: ${errorCategory(error)}`);
       }
-      if (typeof outcome === 'object') await this.ctx.record(outcome);
-      if (before && before !== conflict.id) await center.drop(before);
-    } catch (error) {
-      this.ctx.log(`sync: conflict not stored: ${errorCategory(error)}`);
+    };
+    if (outcome === false) {
+      await settle(() => center.drop(conflict.id));
+      return false;
     }
+    // Each on its own: a changed conflict that can't be stored again still lets the old one go.
+    if (typeof outcome === 'object') await settle(() => this.ctx.record(outcome));
+    const previous = before as string | undefined;
+    if (previous && previous !== conflict.id) await settle(() => center.drop(previous));
     return true;
   }
 

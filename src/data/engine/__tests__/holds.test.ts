@@ -5,7 +5,7 @@ import { deleteTasks, updateTask } from '../../store/lists';
 import type { Row } from '../../store/types';
 import { conflictId, ResolutionRefused, type Conflict, type Resolution } from '../../sync/conflicts';
 import { todoIcs } from '../../__tests__/helpers/caldav';
-import { taskDirty, type TaskSync } from '../types';
+import { taskDirty, type EngineContext, type TaskSync } from '../types';
 import { harness, WORK, type Harness } from './harness';
 
 /**
@@ -622,5 +622,24 @@ describe('refusals and read-only lists', () => {
     expect(h.center.has(cid)).toBe(true);
     expect(syncOf(h, id, 'm')?.held).toBe(cid);
     expect(rowOf(h, id, 'm')?.data.task.title).toBe('buy oat milk');
+  });
+});
+
+describe('engine holds', () => {
+  it('a hold whose changed conflict cannot be stored again still drops the conflict it held before', async () => {
+    const { h, id } = await setup(t('m', 'Milk'));
+    const ctx = (h.engine as unknown as { ctx: EngineContext }).ctx;
+    const rid = rowOf(h, id, 'm')!.data.id;
+    const record = (kind: Conflict['kind'], extra: Partial<Conflict> = {}) => ({
+      id: conflictId(owner(id), 'm', kind), owner: owner(id), object: { type: 'task' as const, key: 'm', title: 'Milk', where: 'Work' }, kind, ...extra,
+    });
+    const first = record('editedDeleted');
+    expect(await ctx.hold('tasks', rid, first, () => true)).toBe(true);
+    const second = record('fields', { fields: [] });
+    jest.spyOn(h.center, 'update').mockRejectedValueOnce(new Error('disk full'));
+    const changed = { ...second, fields: [{ field: 'title', label: 'Title', type: 'text' as const, base: 'a', mine: 'b', cloud: 'c' }] };
+    expect(await ctx.hold('tasks', rid, second, () => changed)).toBe(true);
+    expect(h.center.has(first.id)).toBe(false);
+    expect(rowOf(h, id, 'm')?.sync?.held).toBe(second.id);
   });
 });
