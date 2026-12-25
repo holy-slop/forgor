@@ -12,3 +12,4 @@ export * from './tags';
 export * from './color';
 export * from './textMerge';
 export * from './merge';
+export * from './entities';
