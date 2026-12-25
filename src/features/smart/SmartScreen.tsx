@@ -21,7 +21,7 @@ import type { SmartListDefinition } from '../../data/local';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
-import { LoadingState, ErrorBanner } from '../../ui/components/States';
+import { LoadingState } from '../../ui/components/States';
 import { DEFAULT_LIST_COLOR } from '../../ui/theme';
 import type { HomeServices } from '../home/useHome';
 import { runLeading } from '../deck/board';
@@ -37,6 +37,10 @@ import { SmartMenu } from './SmartMenu';
 import { SmartEditor } from './SmartEditor';
 import { TaggedCards, useTaggedCards, type TagDeck } from './TaggedCards';
 import { useSmartRows } from './useSmartRows';
+
+const idle = () => () => {};
+const NO_DUE: readonly DueItem[] = [];
+const noDue = () => NO_DUE;
 
 function actionGuard() {
   let pending = false;
@@ -68,8 +72,10 @@ export function SmartScreen({
   /** Deck access for a tag view, which also lists the cards carrying a label of that name. */
   deck?: TagDeck;
 }) {
-  const { store, meta, sync } = services;
-  const account = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const { account, meta, sync, due } = services;
+  const lists = useSyncExternalStore(account.subscribe, account.lists);
+  const tasks = useSyncExternalStore(account.subscribe, account.tasks);
+  const dueItems = useSyncExternalStore(due?.subscribe ?? idle, due?.items ?? noDue);
   const [now, setNow] = useState(() => new Date());
   const [definition, setDefinition] = useState<SmartListDefinition>();
   const [inline, setInline] = useState(false);
@@ -82,7 +88,6 @@ export function SmartScreen({
   const setError = useCallback((message: string) => {
     setLocal(({ seq, queue }) => ({ seq: seq + 1, queue: [...queue, { id: seq + 1, message }] }));
   }, []);
-  const [dismissed, setDismissed] = useState<string>();
   const [tags, setTags] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [guard] = useState(actionGuard);
@@ -96,23 +101,23 @@ export function SmartScreen({
   const scheduled = route === 'smart:Scheduled';
   const title =
     definition?.name ?? (custom ? 'Smart List' : tag ? [key, ...tags].map((t) => '#' + t).join(' ') : key);
-  const url = defaultList(account.lists);
+  const url = defaultList(lists);
   const accent =
     definition?.color ??
     (scheduled ? '#FF3B30' : completed ? '#8E8E93' : all ? '#48484A' : DEFAULT_LIST_COLOR);
   const notices = useSmartNotices(
     local.queue,
     (id) => setLocal((l) => ({ ...l, queue: l.queue.filter((e) => e.id !== id) })),
-    store,
     account,
+    lists,
     !!details,
   );
-  const resultDelete = useResultDelete(store);
+  const resultDelete = useResultDelete(account);
   const sections = (lingering?: ReadonlySet<string>) =>
-    sectionsFor(route, account, now, show, definition?.filter, tags, lingering);
-  const results = useSmartRows(store, all ? { tree: sections } : sections());
+    sectionsFor(route, { tasks, dueItems, lists }, now, show, definition?.filter, tags, lingering);
+  const results = useSmartRows(account, all ? { tree: sections } : sections());
   const tagged = useTaggedCards(tag ? deck : undefined, [key, ...tags]);
-  const locked = account.moving || !!details || editor || busy || !active;
+  const locked = !!details || editor || busy || !active;
   useEffect(() => {
     if (!custom) return;
     let current = true;
@@ -139,18 +144,12 @@ export function SmartScreen({
       clearInterval(timer);
     };
   }, [active]);
-  // Pull-to-refresh, More → Refresh and Retry: like the list screen, a full sync pass (it reads
-  // every list before sending), then the writes the server refused are sent again.
+  // Pull-to-refresh and More → Refresh: like the list screen, the sync pass when there is one
+  // (its trouble is not this screen's to show), and the tag view's boards again.
   async function refresh() {
-    try {
-      if (!(await results.finish())) return;
-      setDismissed(undefined);
-      await Promise.all([sync.run({ full: true }).then(() => store.flush({ retry: true })), tagged.reload()]);
-      setNow(new Date());
-    } catch (err) {
-      // Offline is silent: the results show what the device has.
-      if (errorCategory(err) !== 'offline') setError('Could not refresh this list. Try again.');
-    }
+    if (!(await results.finish())) return;
+    await Promise.all([sync?.run().catch(() => {}), tagged.reload()]);
+    setNow(new Date());
   }
   async function run(action: () => Promise<void>) {
     if (locked || !guard.begin()) return;
@@ -162,7 +161,7 @@ export function SmartScreen({
       // Offline is silent: what could be done was done or queued.
       if (errorCategory(error) === 'offline') return;
       if (error instanceof DueCardUnavailable) {
-        await store.refreshDueItems();
+        await due?.refresh().catch(() => {});
         setError('This card was deleted or moved to another board.');
       } else {
         setError('Could not finish this action. Refresh and try again.');
@@ -183,19 +182,13 @@ export function SmartScreen({
         close();
         return;
       }
-      const stop = await clearCompleted(store, choice);
-      if (stop) setError(stop);
+      clearCompleted(account, choice);
     });
   }
   function add(section: Section) {
     const target = section.listUrl ?? url;
     if (!locked && target) results.add(target, section);
   }
-  const message =
-    account.error ||
-    Object.values(account.listErrors)[0] ||
-    (today || scheduled ? account.dueItemsError : undefined);
-
   const showBubble = !locked && url && (today || scheduled || all);
   return (
     <Toolbar modifiers={[navigationTitle(titleInBar ? title : ''), toolbarTitleDisplayMode('inline')]}>
@@ -210,7 +203,7 @@ export function SmartScreen({
               tagKey={key}
               kind={{ tag, all, completed }}
               hasDefinition={!!definition}
-              tagChoices={tagIndex(account.tasks).map((t) => t.tag)}
+              tagChoices={tagIndex(tasks).map((t) => t.tag)}
               refresh={() => void refresh()}
               run={run}
               setInline={setInline}
@@ -233,10 +226,7 @@ export function SmartScreen({
           ]}
         >
           <ListHeading title={title} color={accent} onGeometry={onHeadingGeometry} />
-          {message && message !== dismissed ? (
-            <ErrorBanner message={message} onRetry={refresh} onDismiss={() => setDismissed(message)} />
-          ) : null}
-          {account.loading || busy ? <LoadingState /> : null}
+          {busy ? <LoadingState /> : null}
           <Results
             remove={resultDelete.remove}
             inline={inline}
@@ -251,7 +241,7 @@ export function SmartScreen({
                 onLead={(controller, item, action) => void run(async () => {
                   runLeading(controller, item.id, action);
                   await controller.flush();
-                  await store.refreshDueItems();
+                  await due?.refresh();
                 })} />
             ) : undefined}
           />

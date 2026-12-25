@@ -113,10 +113,12 @@ export function moveTasks(tx: Tx, fromListId: string, uid: string, toListId: str
   return { uid: rename.get(uid)! };
 }
 
+/** Renames or (with null) removes a tag on every task of the writable lists; returns how many changed. */
 export function retagAllTasks(tx: Tx, from: string, to: string | null): number {
   let count = 0;
   const { index } = tx.state();
   for (const [listId, map] of index.tasksByList) {
+    if (tx.get('lists', listId)?.data.readOnly) continue;
     const { tasks, changed } = retagTasks(map, from, to);
     for (const uid of changed) {
       const id = index.taskIdByUid.get(listId)?.get(uid);

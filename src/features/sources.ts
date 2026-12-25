@@ -29,10 +29,10 @@ export interface MoveOutcome {
 }
 
 /**
- * The account-wide reads and moves the task screens need. Root builds it over the old account
- * store until the workspace takes over. `lists()` and `tasks()` keep their identity while
- * nothing changed (they are `useSyncExternalStore` snapshots). `moveTask` rejects with display
- * text when the move did not complete.
+ * The account-wide reads and changes the task screens, Home and smart results need. Root builds
+ * it over the old account store until the workspace takes over. `lists()` and `tasks()` keep their
+ * identity while nothing changed (they are `useSyncExternalStore` snapshots). `moveTask` rejects
+ * with display text when the move did not complete. List ids never change.
  */
 export interface AccountSource {
   subscribe(listener: () => void): () => void;
@@ -41,4 +41,20 @@ export interface AccountSource {
   listSource(listUrl: string): ListSource;
   task(listUrl: string, uid: string): Task | undefined;
   moveTask(fromListUrl: string, uid: string, toListUrl: string): Promise<MoveOutcome>;
+  /** Creates a list (last in order); returns its id. */
+  createList(input: { name: string; color: string; icon?: string }): string;
+  /** Changes only the fields given. */
+  updateList(listUrl: string, patch: Partial<{ displayName: string; color: string; icon: string; order: number }>): void;
+  /** Gives the lists these orders: 0, 1, 2, … in the order given. */
+  reorderLists(listUrls: readonly string[]): void;
+  /** Deletes the list with its tasks, its device settings and its group membership. */
+  deleteList(listUrl: string): Promise<void>;
+  /**
+   * Renames (`to`) or removes (`null`) a tag on every reminder of the writable lists, and in the
+   * recent tags (the workspace also renames the manageable boards' labels). `to` is already
+   * cleaned (`tagRenameTarget`). Resolves with how many changed.
+   */
+  editTag(from: string, to: string | null): Promise<{ changed: number }>;
+  /** One list's action (the list's `ListSource.dispatch`). */
+  dispatch(listUrl: string, action: Action): boolean;
 }

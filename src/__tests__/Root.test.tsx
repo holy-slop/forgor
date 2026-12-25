@@ -14,7 +14,11 @@ import { slugOf } from '../data/caldav/collections';
 import type { BoardListController, MemoryDeckStore } from '../data/deck';
 import type { HomeServices } from '../features/home/useHome';
 import type { AccountRuntime } from '../data/accountRuntime';
+import type { AccountStore } from '../data/accountStore';
 import { SyncedAccount } from '../data/syncedAccount';
+
+/** What Root gives Home: its services, plus the old store the list route still follows. */
+type RootHome = HomeServices & { store: AccountStore; sync: { run(): Promise<void> } };
 
 jest.mock('@expo/ui/swift-ui', () => ({
   Host: 'Host', ZStack: 'Stack', NavigationStack: 'Navigation', NavigationDestination: 'Destination',
@@ -391,7 +395,7 @@ describe('switching accounts (C7)', () => {
 
 test("the demo's sync passes plan a tag edit made without a board listing again (E1 review M6)", async () => {
   const home = await demo();
-  const { deck, store, sync } = home.services as HomeServices & { deck: MemoryDeckStore };
+  const { deck, store, sync } = home.services as RootHome & { deck: MemoryDeckStore };
   await act(async () => { await store.tagEdits.add({ from: 'To review', to: 'Check' }, { planned: false }); });
   await act(async () => {
     await sync.run();
@@ -405,7 +409,7 @@ test("the demo's sync passes plan a tag edit made without a board listing again 
 
 test('the conflict editor sits over the stack: new conflicts open it, Later closes it, Home’s menu opens it again (F1)', async () => {
   const home = await demo();
-  const { store } = home.services as HomeServices;
+  const { store } = home.services as RootHome;
   const sheet = () => one('ConflictSheet').props;
   expect(sheet().center).toBe(store.conflicts);
   expect(sheet().isPresented).toBe(false);

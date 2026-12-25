@@ -10,7 +10,6 @@ import {
   lineLimit,
   foregroundStyle,
   frame,
-  opacity,
   padding,
 } from '@expo/ui/swift-ui/modifiers';
 import { memo } from 'react';
@@ -46,12 +45,6 @@ interface TaskRowProps {
   actions: RowActions;
   /** Opens the details sheet; the ⓘ shows on the row being edited, like Reminders. */
   onInfo?: (uid: string) => void;
-  /**
-   * A queued move is bringing the task here (it syncs when the app is back online): dimmed and
-   * labelled "Moving" (decision 9, docs/conflicts.md). Its `actions` say it is still moving
-   * (`stillMoving`).
-   */
-  moving?: boolean;
   /** The task waits on an unresolved conflict (`isHeld`): a warning symbol in the trailing area. */
   held?: boolean;
 }
@@ -71,7 +64,6 @@ export const TaskRow = memo(function TaskRow({
   collapsedCount,
   selected,
   onSelect,
-  moving,
   held,
 }: TaskRowProps) {
   const { task, uid, depth, hasChildren, isCollapsed } = row;
@@ -107,7 +99,7 @@ export const TaskRow = memo(function TaskRow({
     <HStack
       alignment="firstTextBaseline"
       spacing={12}
-      modifiers={[padding({ leading: depth * INDENT, vertical: 2 }), ...(moving ? [opacity(0.5)] : [])]}
+      modifiers={[padding({ leading: depth * INDENT, vertical: 2 })]}
     >
       {onSelect ? (
         <SelectionCircle selected={selected} color={actions.accent} />
@@ -172,9 +164,8 @@ export const TaskRow = memo(function TaskRow({
           </Button>
         ) : null}
         {listName ? <Text modifiers={[small, secondaryText]}>{listName}</Text> : null}
-        {moving ? <Text testID={'moving-' + uid} modifiers={[small, secondaryText]}>Moving</Text> : null}
       </VStack>
-      {!moving && !onSelect && (isEditing || actions.readOnly) && onInfo ? (
+      {!onSelect && (isEditing || actions.readOnly) && onInfo ? (
         <InfoButton uid={uid} title={task.title} color={actions.accent} onPress={() => onInfo(uid)} />
       ) : null}
       {held ? <HeldMark kind="task" id={uid} /> : null}

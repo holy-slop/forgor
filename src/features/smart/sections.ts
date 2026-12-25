@@ -1,4 +1,4 @@
-import type { AccountSnapshot } from '../../data/accountStore';
+import type { TaskListInfo } from '../../data/caldav';
 import type { DueItem } from '../../data/dueItems';
 import {
   todayList,
@@ -8,12 +8,14 @@ import {
   searchTasks,
   evaluateSmartList,
   localDayOf,
+  type ListTask,
   type SmartItem,
   type SmartListFilter,
 } from '../../model';
 import { completedContext } from '../tasks/listLogic';
 import { dayLabel, todayLabels } from './logic';
 
+/** Deck items are the old due feed's cards until Task 11 reads them from the store. */
 export type Item = SmartItem<DueItem>;
 export type Section = { id: string; title?: string; listUrl?: string; day?: string; items: Item[] };
 
@@ -23,7 +25,7 @@ export function sectionsFor(
     tasks,
     dueItems,
     lists,
-  }: Partial<Pick<AccountSnapshot, 'lists'>> & Pick<AccountSnapshot, 'tasks' | 'dueItems'>,
+  }: { tasks: readonly ListTask[]; dueItems: readonly DueItem[]; lists?: readonly TaskListInfo[] },
   now: Date,
   show: boolean,
   filter?: SmartListFilter,

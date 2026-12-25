@@ -1,9 +1,7 @@
 import { AppState } from 'react-native';
 import { act, useSyncExternalStore } from 'react';
 import { createRoot } from 'test-renderer';
-import { AccountStore } from '../../../data/accountStore';
-import { createDemoStore, DEMO_LISTS, MemoryListCollections } from '../../../data/demo';
-import { MemoryKeyValueStore } from '../../../data/local';
+import { demoWorkspace } from '../../__tests__/helpers/workspaceSource';
 import { sectionsFor } from '../sections';
 import { useSmartRows } from '../useSmartRows';
 
@@ -11,22 +9,18 @@ jest.mock('../../../ui/theme', () => ({ DEFAULT_LIST_COLOR: '#007AFF' }));
 
 async function setup() {
   const now = new Date(2026, 11, 16, 12);
-  const store = new AccountStore({
-    local: new MemoryKeyValueStore(),
-    lists: new MemoryListCollections(DEMO_LISTS),
-    todos: createDemoStore(now),
-    now: () => now,
-  });
-  await store.refresh();
+  const { account, ids } = await demoWorkspace(now);
   const root = createRoot();
   let rows!: ReturnType<typeof useSmartRows>;
   function Screen() {
-    const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);
-    rows = useSmartRows(store, sectionsFor('smart:Scheduled', snap, now, false));
+    const tasks = useSyncExternalStore(account.subscribe, account.tasks);
+    rows = useSmartRows(account, sectionsFor('smart:Scheduled', { tasks, dueItems: [] }, now, false));
     return <>{rows.bindings}</>;
   }
   await act(async () => root.render(<Screen />));
-  const url = DEMO_LISTS[1].url;
+  const url = ids.Groceries;
+  // A stored reminder, or the blank draft (kept in the list's own state until it has a title).
+  const task = (uid: string) => account.listSource(url).getSnapshot().ui.tasks[uid];
   const day = '2026-12-19';
   await act(async () => rows.add(url, { id: day, day, items: [] }));
   function editor() {
@@ -37,44 +31,40 @@ async function setup() {
     if (item?.kind !== 'task') throw Error('Missing active editor');
     return { uid: item.task.uid, actions: rows.props(item, group)!.actions };
   }
-  return { editor, root, store, url, day, add: (target = day) => rows.add(url, { id: target, day: target, items: [] }) };
+  return { editor, root, account, task, url, day, add: (target = day) => rows.add(url, { id: target, day: target, items: [] }) };
 }
 
 test('Scheduled commits to the target calendar on Return and when leaving, retaining the chosen date', async () => {
-  const { editor, root, store, url, day } = await setup();
+  const { editor, root, account, url, day } = await setup();
   const first = editor();
   await act(async () => first.actions.submitTitle(first.uid, 'first'));
   const second = editor();
   await act(async () => second.actions.focusTitle(second.uid));
   second.actions.drafts.set(second.uid, 'second');
   await act(async () => root.unmount());
-  await store.flush();
-  await store.refresh({ full: true });
-  expect(store.task(url, first.uid)).toMatchObject({ title: 'first', due: day });
-  expect(store.task(url, second.uid)).toMatchObject({ title: 'second', due: day });
-  store.dispose();
+  expect(account.task(url, first.uid)).toMatchObject({ title: 'first', due: day });
+  expect(account.task(url, second.uid)).toMatchObject({ title: 'second', due: day });
 });
 
 test.each(['timeout', 'unmount'])('Scheduled drops an unfocused draft on %s', async reason => {
   jest.useFakeTimers();
   try {
-    const { editor, root, store, url, add } = await setup();
+    const { editor, root, account, task, url, add } = await setup();
     const { uid } = editor();
     await act(async () => add());
-    expect(store.controllerFor(url).getSnapshot().ui.editingUid).toBe(uid);
+    expect(account.listSource(url).getSnapshot().ui.editingUid).toBe(uid);
     if (reason === 'timeout') {
       // FX6 I2: kept while its row hasn't mounted (an off-screen section)...
       await act(async () => { jest.advanceTimersByTime(801); });
-      expect(store.task(url, uid)).toBeDefined();
+      expect(task(uid)).toBeDefined();
       // ...dropped once a mounted field never takes focus.
       const { actions } = editor();
       await act(async () => actions.registerField(uid, { blur: async () => {}, current: () => '' }));
       await act(async () => { jest.advanceTimersByTime(801); });
-      expect(store.task(url, uid)).toBeUndefined();
+      expect(task(uid)).toBeUndefined();
     }
     await act(async () => root.unmount());
-    expect(store.task(url, uid)).toBeUndefined();
-    store.dispose();
+    expect(task(uid)).toBeUndefined();
   } finally {
     jest.useRealTimers();
   }
@@ -84,7 +74,7 @@ test('focus protects the draft until background, and + keeps a typed predecessor
   jest.useFakeTimers();
   const listener = jest.spyOn(AppState, 'addEventListener');
   try {
-    const { editor, root, store, url, add } = await setup();
+    const { editor, root, task, add } = await setup();
     const first = editor();
     await act(async () => first.actions.focusTitle(first.uid));
     await act(async () => { jest.advanceTimersByTime(801); });
@@ -100,10 +90,9 @@ test('focus protects the draft until background, and + keeps a typed predecessor
         if (event === 'change') handler('background');
       }
     });
-    expect(store.task(url, first.uid)?.title).toBe('Keep me');
-    expect(store.task(url, second.uid)).toBeUndefined();
+    expect(task(first.uid)?.title).toBe('Keep me');
+    expect(task(second.uid)).toBeUndefined();
     await act(async () => root.unmount());
-    store.dispose();
   } finally {
     listener.mockClear();
     jest.useRealTimers();
@@ -113,7 +102,7 @@ test('focus protects the draft until background, and + keeps a typed predecessor
 test('Scheduled gives a reused draft a fresh deadline in another date section', async () => {
   jest.useFakeTimers();
   try {
-    const { editor, root, store, url, add } = await setup();
+    const { editor, root, task, add } = await setup();
     const { uid, actions } = editor();
     const old = { blur: async () => {} };
     await act(async () => {
@@ -122,7 +111,7 @@ test('Scheduled gives a reused draft a fresh deadline in another date section', 
     });
     await act(async () => { jest.advanceTimersByTime(801); });
     await act(async () => add('2026-12-20'));
-    expect(store.task(url, uid)?.due).toBe('2026-12-20');
+    expect(task(uid)?.due).toBe('2026-12-20');
     await act(async () => {
       actions.registerField(uid, null);
       actions.registerField(uid, { blur: async () => {}, current: () => '' });
@@ -130,11 +119,10 @@ test('Scheduled gives a reused draft a fresh deadline in another date section', 
       actions.blurTitle(uid, '', old);
     });
     await act(async () => { jest.advanceTimersByTime(799); });
-    expect(store.task(url, uid)).toBeDefined();
+    expect(task(uid)).toBeDefined();
     await act(async () => { jest.advanceTimersByTime(2); });
-    expect(store.task(url, uid)).toBeUndefined();
+    expect(task(uid)).toBeUndefined();
     await act(async () => root.unmount());
-    store.dispose();
   } finally {
     jest.useRealTimers();
   }
@@ -143,23 +131,22 @@ test('Scheduled gives a reused draft a fresh deadline in another date section', 
 test('Scheduled retains the Backspaced editor through + until the handoff expires', async () => {
   jest.useFakeTimers();
   try {
-    const { editor, root, store, url, add } = await setup();
+    const { editor, root, account, task, url, add } = await setup();
     const first = editor();
     await act(async () => first.actions.submitTitle(first.uid, 'First'));
     const outgoing = editor();
     await act(async () => outgoing.actions.focusTitle(outgoing.uid));
     await act(async () => outgoing.actions.backspaceEmpty(outgoing.uid));
     await act(async () => add('2026-12-20'));
-    const next = store.controllerFor(url).getSnapshot().ui.draftUid!;
+    const next = account.listSource(url).getSnapshot().ui.draftUid!;
     expect(next).toBeDefined();
     expect(next).not.toBe(outgoing.uid);
-    expect(store.task(url, outgoing.uid)).toBeUndefined();
+    expect(task(outgoing.uid)).toBeUndefined();
     await act(async () => { jest.advanceTimersByTime(799); });
     expect(editor().uid).toBe(outgoing.uid);
     await act(async () => { jest.advanceTimersByTime(2); });
     expect(() => editor()).toThrow('Missing active editor');
     await act(async () => root.unmount());
-    store.dispose();
   } finally {
     jest.useRealTimers();
   }

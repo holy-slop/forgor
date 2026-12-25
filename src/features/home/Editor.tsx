@@ -1,5 +1,5 @@
-import { Alert, Button, HStack, Image, Section, Spacer, Text, VStack } from '@expo/ui/swift-ui';
-import { accessibilityLabel, buttonStyle, foregroundStyle, frame, padding } from '@expo/ui/swift-ui/modifiers';
+import { Alert, Button, HStack, Image, Section, Spacer, Text } from '@expo/ui/swift-ui';
+import { accessibilityLabel, buttonStyle, foregroundStyle, frame } from '@expo/ui/swift-ui/modifiers';
 import { useState, type ReactNode } from 'react';
 
 import type { TaskListInfo } from '../../data/caldav';
@@ -38,10 +38,11 @@ export function ConfirmDelete({ kind, visible, setVisible, confirm, children }: 
  * `SettingsSheet`: name and colour, the icon for lists and smart lists, a group's member lists,
  * a smart list's filters, and Delete List or Delete Group as the destructive row.
  */
-export function HomeEditor({ editor, lists, close, save, remove, blocked, retryCleanup, error, smart }: {
+export function HomeEditor({ editor, lists, close, save, remove, blocked, error, smart }: {
   smart?: { name?: string; icon?: string; color?: string; filters: ReactNode };
   editor: Editor; lists: readonly TaskListInfo[]; close: () => void;
-  save: (draft: Draft) => void; remove?: () => void; blocked: boolean; retryCleanup: boolean; error: string;
+  /** `blocked`: a save is running (the smart list editor). */
+  save: (draft: Draft) => void; remove?: () => void; blocked: boolean; error: string;
 }) {
   const { kind, item } = editor;
   const initial = smart ? smart.name : kind === 'List' ? item?.displayName : kind === 'Group' ? item?.name : item?.title;
@@ -51,17 +52,6 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, retryC
     : initialColor ? '#' + initialColor.replace(/^#/, '') : DEFAULT_LIST_COLOR;
   const [listUrls, setUrls] = useState(kind === 'Group' ? item?.listUrls ?? [] : []);
   const [confirm, setConfirm] = useState(false);
-  if (retryCleanup) {
-    return (
-      <VStack spacing={16} modifiers={[padding({ all: 16 })]}>
-        <Text>The list was deleted. Local settings still need to be removed.</Text>
-        <Button label="Retry" testID="retry-list-cleanup" onPress={remove}
-          modifiers={[buttonStyle('borderless'), accessibilityLabel('Retry removing local list settings')]} />
-        <Button label="Close" testID="close-list-cleanup" onPress={close}
-          modifiers={[buttonStyle('borderless'), accessibilityLabel('Close')]} />
-      </VStack>
-    );
-  }
   const noun = smart ? 'Smart List' : kind;
   const creating = !item && smart?.name === undefined;
   // What an existing list, group or board opened with, as the sheet shows it (a colourless list

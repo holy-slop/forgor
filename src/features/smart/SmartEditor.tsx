@@ -49,8 +49,9 @@ export function SmartEditor({
   close: () => void;
   saved: (s: SmartListDefinition) => void;
 }) {
-  const { meta, store } = services;
-  const { lists, tasks } = store.getSnapshot();
+  const { meta, account } = services;
+  const lists = account.lists();
+  const tasks = account.tasks();
   const filter = item?.filter;
   const date = filter?.date;
   const [f, set] = useState<Filters>({
@@ -101,13 +102,12 @@ export function SmartEditor({
         editor={{ kind: 'List' }}
         lists={lists}
         blocked={busy}
-        retryCleanup={false}
         close={() => {
           if (!saving.current) close();
         }}
         error={invalid ? 'Enter 1 to 9999 days.' : error}
         save={async ({ name, icon, color }) => {
-          if (saving.current || invalid || store.getSnapshot().moving) return;
+          if (saving.current || invalid) return;
           saving.current = true;
           setBusy(true);
           try {

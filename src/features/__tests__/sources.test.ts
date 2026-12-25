@@ -33,3 +33,24 @@ test('the workspace account source moves a task and reports its uid', async () =
   expect(account.task(ids.Work, 'a')?.title).toBe('a');
   expect(account.listSource(ids.Work)).toBe(workspace.listSession(ids.Work));
 });
+
+test('the workspace account source creates, changes, reorders and deletes lists and edits tags', async () => {
+  const { workspace, ids } = await makeWorkspace({
+    lists: [{ name: 'Home', tasks: [{ title: 'a', tags: ['x'] }] }, { name: 'Work' }],
+  });
+  const account = workspaceAccount(workspace);
+  const trip = account.createList({ name: 'Trip', color: '#34C759', icon: 'airplane' });
+  account.updateList(ids.Work, { displayName: 'Office', color: '#FF3B30' });
+  expect(account.lists().map((l) => [l.displayName, l.color])).toEqual([
+    ['Home', '#007AFF'], ['Office', '#FF3B30'], ['Trip', '#34C759'],
+  ]);
+  account.reorderLists([trip, ids.Home, ids.Work]);
+  expect(account.lists().map((l) => l.displayName)).toEqual(['Trip', 'Home', 'Office']);
+  expect(await account.editTag('x', 'y')).toEqual({ changed: 1 });
+  expect(account.task(ids.Home, 'a')?.tags).toEqual(['y']);
+  expect(account.dispatch(ids.Home, { type: 'rename', uid: 'a', title: 'b' })).toBe(true);
+  expect(account.task(ids.Home, 'a')?.title).toBe('b');
+  await account.deleteList(ids.Home);
+  expect(account.lists().map((l) => l.displayName)).toEqual(['Trip', 'Office']);
+  expect(account.task(ids.Home, 'a')).toBeUndefined();
+});

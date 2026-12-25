@@ -149,4 +149,20 @@ describe('list and task mutations', () => {
     expect(tasks.get('r1')?.data.task.tags).toEqual(['Home']);
     expect(tasks.get('r2')?.data.task.tags).toEqual(['Home']);
   });
+
+  it('retagAllTasks leaves read-only lists alone', () => {
+    const store = makeStore();
+    store.transact((tx) => {
+      tx.put('lists', 'L', L('L'));
+      tx.put('lists', 'R', { ...L('R'), readOnly: true });
+      tx.put('tasks', 'r1', row('r1', 'L', t('a', { tags: ['work'] })));
+      tx.put('tasks', 'r2', row('r2', 'R', t('b', { tags: ['work'] })));
+    });
+    let n = 0;
+    store.transact((tx) => { n = retagAllTasks(tx, 'work', null); });
+    expect(n).toBe(1);
+    const tasks = store.getState().tables.tasks;
+    expect(tasks.get('r1')?.data.task.tags).toEqual([]);
+    expect(tasks.get('r2')?.data.task.tags).toEqual(['work']);
+  });
 });

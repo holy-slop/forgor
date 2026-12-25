@@ -23,17 +23,13 @@ jest.mock('../../../ui/components/States', () => ({
 }));
 jest.mock('../useHome', () => ({
   useHome: () => ({
-    loaded: true, rows: [], blocked: false,
-    home: { rows: [], counts: {}, smart: [], tags: [] },
-    snapshot: { listErrors: {}, keptLists: [] },
-    error: '', setError: jest.fn(), calendars: [], refresh: jest.fn(),
+    rows: [], home: { rows: [], counts: {}, smart: [], tags: [] }, lists: [], tasks: [], refresh: jest.fn(),
   }),
 }));
 jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));
 jest.mock('../../smart/SmartEditor', () => ({}));
 jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sheet' }));
 
-const store = { subscribe: () => () => {}, getSnapshot: () => 0, keptTitles: () => [], discardKept: jest.fn() };
 const NOW = new Date(2026, 11, 15, 12, 0);
 
 let demo: DemoRuntime;
@@ -54,7 +50,7 @@ afterEach(async () => {
 
 async function render(withDemo: boolean) {
   root = createRoot();
-  await act(async () => root.render(<HomeScreen services={{ store } as any} boards={[]} boardController={jest.fn()}
+  await act(async () => root.render(<HomeScreen services={{} as any} boards={[]} boardController={jest.fn()}
     navigate={jest.fn()} active signOutLabel="Leave demo" onSignOut={jest.fn()} demo={withDemo ? demo.faults : undefined} />));
 }
 

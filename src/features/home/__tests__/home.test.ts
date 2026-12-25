@@ -1,5 +1,5 @@
 import { tagColor } from '../../../ui/tagColor';
-import { applyChange, applyMove, buildHome, moveRows, myTags, placeGroups, replaceGroup } from '../home';
+import { buildHome, moveRows, myTags, replaceGroup } from '../home';
 
 const lists = ['a', 'b', 'c', 'd'].map((url, order) => ({
   url, displayName: url, order, readOnly: false,
@@ -63,40 +63,10 @@ test('All counts the open child without counting its completed context', () => {
   expect(buildHome({ lists, tasks: [tasks[1], child], dueItems: [] }, [], [], now).counts.all).toBe(1);
 });
 
-test('applyMove moves a root list below the next root', () => {
-  // rows: a, group g, b, d (children of g), c
-  expect(applyMove(data.rows, 0, 2).map(r => r.key)).toEqual(['group:g', 'list:b', 'list:d', 'list:a', 'list:c']);
-});
-test('applyMove moves a group together with its children', () => {
-  expect(applyMove(data.rows, 1, 5).map(r => r.key)).toEqual(['list:a', 'list:c', 'group:g', 'list:b', 'list:d']);
-});
-test('applyMove returns the same array for a no-op drop', () => {
-  expect(applyMove(data.rows, 2, 3)).toBe(data.rows);
-  expect(applyMove(data.rows, 9, 0)).toBe(data.rows);
-});
-
-test('a second drag before the first is saved writes orders relative to the first', () => {
+test('a drag writes the orders of the lists that moved', () => {
   const { rows } = buildHome({ lists: lists.slice(0, 3), tasks: [], dueItems: [] }, [], [], now);
-  const first = moveRows(rows, 0, 2)!;
-  expect(first.orders).toEqual([{ url: 'b', order: 0 }, { url: 'a', order: 1 }]);
-  const shown = applyChange(applyMove(rows, 0, 2), first);
-  expect(shown.map(r => r.key)).toEqual(['list:b', 'list:a', 'list:c']);
-  const second = moveRows(shown, 2, 0)!;
-  expect(second.orders).toEqual([{ url: 'c', order: 0 }, { url: 'b', order: 1 }, { url: 'a', order: 2 }]);
-  expect(applyChange(applyMove(shown, 2, 0), second).map(r => r.key)).toEqual(['list:c', 'list:b', 'list:a']);
-});
-
-test('pending rows carry the account order their list orders give, so groups are placed against it', () => {
-  // rows: a, g (c), b, d. Dragging d to the top writes d 0, a 1, b 3 and moves g to root index 2.
-  const grouped = { id: 'g', name: 'G', listUrls: ['c'], position: 1 };
-  const { rows } = buildHome({ lists, tasks: [], dueItems: [] }, [grouped], [], now);
-  const change = moveRows(rows, 4, 0)!;
-  const shown = applyChange(applyMove(rows, 4, 0), change);
-  expect(shown.map(r => r.key)).toEqual(['list:d', 'list:a', 'group:g', 'list:c', 'list:b']);
-  expect(shown.flatMap(r => r.kind === 'list' ? [[r.list.url, r.accountIndex]] : []))
-    .toEqual([['d', 0], ['a', 1], ['c', 2], ['b', 3]]);
-  // A group edit saved while the drag is queued keeps the dragged position.
-  expect(placeGroups(shown, [change.groups[0]])[0].position).toBe(change.groups[0].position);
+  expect(moveRows(rows, 0, 2)!.orders).toEqual([{ url: 'b', order: 0 }, { url: 'a', order: 1 }]);
+  expect(moveRows(rows, 2, 3)).toBeUndefined();
 });
 
 test('myTags merges task tags and deck labels once, deck spelling first', () => {

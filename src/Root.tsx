@@ -22,10 +22,10 @@ import { CardDetailsSheet } from './features/deck/CardDetailsSheet';
 import { ConflictSheet } from './features/conflicts/ConflictSheet';
 import { useConflictPrompt } from './features/conflicts/useConflictPrompt';
 import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
-import { HomeScreen, type HomeServices } from './features/home/HomeScreen';
+import { HomeScreen } from './features/home/HomeScreen';
 import { createListDeletion, ListDeletionContext, type ListDeletion } from './features/home/listDeletion';
 import { saveList } from './features/home/operations';
-import type { Draft } from './features/home/useHome';
+import type { Draft, HomeServices as HomeServicesType } from './features/home/useHome';
 import { accountSourceFor } from './accountStoreSource';
 import { LoginScreen } from './features/auth/LoginScreen';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
@@ -65,6 +65,9 @@ async function discardAccount(runtime: AccountRuntime, cleanup: () => Promise<vo
     await retrying(() => runtime.clearRecords(), CLEAR_FAILED);
   }
 }
+
+/** Home's services plus the old store, which the list route still follows (a list created here can move to another URL). */
+type RootServices = HomeServicesType & { store: SyncedAccount['store']; sync: NonNullable<HomeServicesType['sync']> };
 
 type Session = { kind: 'nextcloud'; generation: number; account: NextcloudAccount; runtime: AccountRuntime; expired: boolean }
   | { kind: 'demo' };
@@ -191,11 +194,11 @@ function Demo({ onLeave }: { onLeave: () => void }) {
  * here whose slug was taken moves to the address it got: the route follows it.
  */
 function TaskListRoute({ url, services, deletion, leave }: {
-  url: string; services: HomeServices; deletion: ListDeletion; leave: (url: string) => void;
+  url: string; services: RootServices; deletion: ListDeletion; leave: (url: string) => void;
 }) {
   const { store, account, meta } = services;
   const { collections } = store;
-  const open = (at: string) => ({ url: at, controller: store.controllerFor(at), info: store.listInfo(at) });
+  const open = (at: string) => ({ url: at, controller: account.listSource(at), info: store.listInfo(at) });
   const [opened, setOpened] = useState(() => open(collections.current(url)));
   // Followed from the list it shows, so another list later found at the route's URL doesn't take over.
   const current = useSyncExternalStore(collections.subscribe, () => collections.current(opened.url));
@@ -207,12 +210,10 @@ function TaskListRoute({ url, services, deletion, leave }: {
     return failure && store.getSnapshot().lists.some(l => l.url === current) ? failure : undefined;
   }, [deletion, store, current]);
   const save = useCallback(async (draft: Draft) => {
-    await saveList({ collections, meta }, draft, current);
-    await store.refresh({ full: true });
-  }, [collections, meta, store, current]);
-  const sync = useCallback(() => services.sync.run({ full: true }).then(() => {}), [services]);
+    saveList(account, draft, current);
+  }, [account, current]);
   return (
-    <TaskListScreen source={opened.controller} account={account} meta={meta} sync={sync} saveList={save}
+    <TaskListScreen source={opened.controller} account={account} meta={meta} sync={services.sync.run} saveList={save}
       title={opened.info?.displayName ?? ''} color={opened.info?.color} deleteList={deleteList} onDeleted={() => leave(url)} />
   );
 }
@@ -226,9 +227,18 @@ function SignedIn({ services, demo, signOutLabel, onSignOut }: {
   onSignOut: () => void;
 }) {
   const { store, deck } = services;
-  // What Home, smart results and the list screens get: the runtime's members plus the task screens' account source.
-  const home = useMemo<HomeServices>(() => ({
-    store, deck, meta: services.meta, boards: services.boards, sync: services.sync, account: accountSourceFor(store),
+  // What Home, smart results and the list screens get: the account source over the runtime's
+  // store, a pull's sync pass (it reads, then resends what the server refused), the old due feed
+  // and pending tag edits, and the Deck members.
+  const home = useMemo<RootServices>(() => ({
+    store,
+    deck,
+    meta: services.meta,
+    boards: services.boards,
+    account: accountSourceFor(store, services.meta),
+    sync: { run: () => services.sync.run({ full: true }).then(() => store.flush({ retry: true })) },
+    due: { subscribe: store.subscribe, items: () => store.getSnapshot().dueItems, refresh: () => store.refreshDueItems() },
+    tagEdits: store.tagEdits,
   }), [services, store, deck]);
   const [path, setPath] = useState<string[]>([]);
   const navigate = useCallback((value: string) => setPath([value]), []);

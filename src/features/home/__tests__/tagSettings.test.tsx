@@ -28,15 +28,11 @@ const mockEdit = jest.fn(async (..._args: unknown[]) => '');
 let mockTagging = false;
 jest.mock('../useHome', () => ({
   useHome: () => ({
-    loaded: true, rows: [],
+    rows: [],
     home: { rows: [], counts: {}, smart: [], tags: [{ tag: 'Work', count: 1 }, { tag: 'Job', count: 1 }] },
-    snapshot: {
-      listErrors: {}, keptLists: [],
-      notice: 'Some cards moved.',
-      lists: [{ url: 'a', displayName: 'A', readOnly: false }, { url: 'r', displayName: 'R', readOnly: true }],
-      tasks: mockTasks,
-    },
-    error: '', setError: jest.fn(), calendars: [], refresh: mockRefresh,
+    lists: [{ url: 'a', displayName: 'A', readOnly: false }, { url: 'r', displayName: 'R', readOnly: true }],
+    tasks: mockTasks,
+    refresh: mockRefresh,
     tagging: mockTagging, editTag: (...args: unknown[]) => mockEdit(...args),
   }),
 }));
@@ -56,7 +52,7 @@ const boardController = jest.fn();
 async function open() {
   const root = createRoot();
   const onTagEdited = jest.fn();
-  await act(async () => root.render(<HomeScreen services={{ store: {} } as any} boards={boards}
+  await act(async () => root.render(<HomeScreen services={{} as any} boards={boards}
     boardController={boardController} onTagEdited={onTagEdited} navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} />));
   const all = (id: string) => root.container.queryAll(i => i.props.testID === id);
   const get = (id: string) => all(id)[0].props;
@@ -192,20 +188,6 @@ test('delete asks, deletes everywhere, and a partial failure shows the banner', 
   await act(async () => get('tag-confirm').onPress());
   expect(mockEdit).toHaveBeenCalledWith('work', null, boards);
   expect(get('tag-edit-failure').message).toBe('2 lists or boards couldn’t be updated. Pull to refresh to retry.');
-  await act(async () => root.unmount());
-});
-
-test('R15: every other banner\'s Retry only refreshes; the failed tag edit is not repeated', async () => {
-  const { root, get, all } = await failedDelete();
-  mockRefresh.mockClear();
-  // The move notice is the other banner.
-  const others = all('move-notice');
-  expect(others).toHaveLength(1);
-  for (const banner of others) await act(async () => banner.props.onRetry());
-  expect(mockEdit).toHaveBeenCalledTimes(1);
-  expect(mockRefresh).toHaveBeenCalledTimes(1);
-  expect(get('tag-edit-failure')).toBeTruthy();
-  expect(all('tag-retry-confirm')).toHaveLength(0);
   await act(async () => root.unmount());
 });
 

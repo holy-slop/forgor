@@ -22,7 +22,7 @@ export type { LatestList, NativeField, TitleEditing } from './handoffTypes';
  */
 export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
   const suspended = useRef(false);
-  const { dispatch, fields, drafts, focusedRef, removingRef, knownTitle } = useTypedTitles(controller);
+  const { fields, drafts, focusedRef, removingRef, knownTitle } = useTypedTitles(controller);
   const [deadlines] = useState(() => createRetirement({ fallbackMs: RETIRE_FALLBACK_MS }));
   useEffect(() => () => deadlines.dispose(), [deadlines]);
 
@@ -36,19 +36,19 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
   const reconcile = useMemo(() => (uid: string, title?: string) => {
     const task = controller.getSnapshot().ui.tasks[uid];
     if (task && title?.trim() && title !== task.title) {
-      dispatch({ type: 'rename', uid, title });
+      controller.dispatch({ type: 'rename', uid, title });
     }
-  }, [controller, dispatch]);
+  }, [controller]);
 
   // Promote before changing editors. Rename keeps the field mounted for handoff.
   const commitDraft = useMemo(() => () => {
     const uid = controller.getSnapshot().ui.draftUid;
     if (!uid) return;
     const title = knownTitle(uid);
-    if (title.trim() && dispatch({ type: 'rename', uid, title })) drafts.delete(uid);
-  }, [controller, dispatch, drafts, knownTitle]);
+    if (title.trim() && controller.dispatch({ type: 'rename', uid, title })) drafts.delete(uid);
+  }, [controller, drafts, knownTitle]);
 
-  useCommitOnLeave({ controller, dispatch, drafts, fields, knownTitle, removingRef, focusedRef, setRetiring });
+  useCommitOnLeave({ controller, drafts, fields, knownTitle, removingRef, focusedRef, setRetiring });
 
   useEffect(() => {
     if (!draftUid) return;
@@ -64,10 +64,10 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
       const active = focusedRef.current;
       if (ui.editingUid === draftUid && active?.uid === draftUid && active.field === field) return;
       const title = knownTitle(draftUid);
-      if (dispatch({ type: 'blurEdit', uid: draftUid, title })) drafts.delete(draftUid);
+      if (controller.dispatch({ type: 'blurEdit', uid: draftUid, title })) drafts.delete(draftUid);
     }, RETIRE_FALLBACK_MS);
     return () => clearTimeout(id);
-  }, [controller, dispatch, draftUid, drafts, editingUid, fields, fieldVersion, knownTitle, focusedRef]);
+  }, [controller, draftUid, drafts, editingUid, fields, fieldVersion, knownTitle, focusedRef]);
 
   useEffect(() => {
     if (!retiringUid) return;
@@ -78,12 +78,12 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
       // A detached draft has its own deadline, which may have just restarted.
       if (draft !== undefined && controller.getSnapshot().ui.draftUid !== uid) {
         drafts.delete(uid);
-        dispatch({ type: 'blurEdit', uid, title: draft });
+        controller.dispatch({ type: 'blurEdit', uid, title: draft });
       }
       setRetiring(undefined);
     });
     return () => deadlines.cancel(retiringUid);
-  }, [controller, retiringUid, drafts, dispatch, deadlines, removingRef]);
+  }, [controller, retiringUid, drafts, deadlines, removingRef]);
 
   const blocked = useMemo(() => () => suspended.current || controller.getSnapshot().readOnly, [controller]);
 
@@ -93,8 +93,8 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
     removingRef.current = undefined;
     if (!controller.getSnapshot().ui.tasks[uid]) return;
     const title = knownTitle(uid);
-    if (dispatch({ type: 'blurEdit', uid, title })) drafts.delete(uid);
-  }, [controller, dispatch, drafts, knownTitle, removingRef]);
+    if (controller.dispatch({ type: 'blurEdit', uid, title })) drafts.delete(uid);
+  }, [controller, drafts, knownTitle, removingRef]);
 
   const editing: TitleEditing = useMemo(
     () => ({
@@ -138,7 +138,7 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
         }
         for (const [uid, title] of drafts) {
           const final = uid === draftUid ? knownTitle(uid, title) : title;
-          if (!dispatch({ type: 'blurEdit', uid, title: final })) {
+          if (!controller.dispatch({ type: 'blurEdit', uid, title: final })) {
             suspended.current = false;
             return false;
           }
@@ -154,7 +154,7 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
         const { editingUid: prev } = controller.getSnapshot().ui;
         if (prev !== uid) commitDraft();
         if (prev && prev !== uid) setRetiring({ uid: prev });
-        dispatch({ type: 'startEditing', uid });
+        controller.dispatch({ type: 'startEditing', uid });
       },
       submitTitle(uid, title) {
         if (blocked()) return;
@@ -162,7 +162,7 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
         else commitDraft();
         drafts.delete(uid);
         if (title.trim() !== '') setRetiring({ uid });
-        dispatch({ type: 'submitEdit', uid, title });
+        controller.dispatch({ type: 'submitEdit', uid, title });
       },
       blurTitle(uid, title, field) {
         if (blocked()) return;
@@ -181,7 +181,7 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
         drafts.delete(uid);
         setRetiring(r => r?.uid === uid ? undefined : r);
         if (uid !== ui.editingUid && uid !== ui.draftUid) reconcile(uid, title);
-        else dispatch({ type: 'blurEdit', uid, title });
+        else controller.dispatch({ type: 'blurEdit', uid, title });
       },
       focusTitle(uid, field) {
         if (blocked()) return;
@@ -200,7 +200,7 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
           const native = fields.get(draftUid)?.current?.();
           const title = native?.trim() ? native : drafts.get(draftUid);
           if (native === undefined && !title?.trim()) return;
-          if (dispatch({ type: 'blurEdit', uid: draftUid, title: title ?? '' })) drafts.delete(draftUid);
+          if (controller.dispatch({ type: 'blurEdit', uid: draftUid, title: title ?? '' })) drafts.delete(draftUid);
         }
         setRetiring(undefined);
         finishRemoval();
@@ -218,13 +218,13 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
         const previous = i > 0 ? rows[i - 1].uid : undefined;
         if (!previous) {
           drafts.delete(uid);
-          dispatch({ type: 'blurEdit', uid, title: '' });
+          controller.dispatch({ type: 'blurEdit', uid, title: '' });
           return;
         }
         removingRef.current = uid;
         drafts.set(uid, '');
         setRetiring({ uid });
-        dispatch({ type: 'startEditing', uid: previous });
+        controller.dispatch({ type: 'startEditing', uid: previous });
       },
       handOffToNewRow() {
         if (blocked()) return;
@@ -245,7 +245,7 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
         if (editingUid && !draftUid) setRetiring({ uid: editingUid });
       },
     }),
-    [blocked, controller, dispatch, drafts, fields, latest, finishRemoval, knownTitle, commitDraft, reconcile, focusedRef, removingRef]
+    [blocked, controller, drafts, fields, latest, finishRemoval, knownTitle, commitDraft, reconcile, focusedRef, removingRef]
   );
 
   return { drafts, retiringUid, retiring: retiring?.snapshot, editing };

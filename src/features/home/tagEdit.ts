@@ -1,9 +1,11 @@
-import type { AccountSnapshot, AccountStore } from '../../data/accountStore';
-import { liveListing, queueTagEdit, type BoardControllerFor, type BoardListing, type DeckApi, type DeckBoard } from '../../data/deck';
+import type { TaskListInfo } from '../../data/caldav';
+import {
+  liveListing, queueTagEdit, type BoardControllerFor, type BoardListing, type DeckApi, type DeckBoard, type PendingTagEdits,
+} from '../../data/deck';
 import { isTransient } from '../../data/errorText';
-import type { LocalMeta } from '../../data/local';
 import { runInSession } from '../../data/session';
-import { tagKey, tagRenameTarget } from '../../model';
+import { tagKey, tagRenameTarget, type ListTask } from '../../model';
+import type { AccountSource } from '../sources';
 
 /**
  * What renaming or deleting a tag touches: reminders in writable lists, boards, and the lists and
@@ -21,7 +23,7 @@ export interface TagScope {
 }
 
 /** Matched like everywhere else: trimmed, lower case. */
-export function tagScope(tag: string, { tasks, lists }: Pick<AccountSnapshot, 'tasks' | 'lists'>,
+export function tagScope(tag: string, { tasks, lists }: { tasks: readonly ListTask[]; lists: readonly TaskListInfo[] },
   boards: readonly DeckBoard[]): TagScope {
   const key = tagKey(tag);
   const readOnly = new Set(lists.filter(l => l.readOnly).map(l => l.url));
@@ -49,28 +51,29 @@ export function tagConfirmText(kind: 'rename' | 'delete', tag: string, scope: Ta
 export const tagFailureText = (failed: number) =>
   `${failed} lists or boards couldn’t be updated. Pull to refresh to retry.`;
 
-/** What a tag edit everywhere needs: the lists (and the account's pending tag edits), the Deck client, recent tags and the boards' controllers. */
+/** What a tag edit everywhere needs: the reminders, the Deck client, the old account's pending tag edits and the boards' controllers. */
 export interface TagEditServices {
-  store: Pick<AccountStore, 'editTag' | 'tagEdits'>;
+  account: Pick<AccountSource, 'editTag'>;
   deck: DeckApi;
-  meta: LocalMeta;
+  /** Without them (the device store) the boards are left to `account.editTag`. */
+  tagEdits?: PendingTagEdits;
   /** The board's controller (the account's own, hydrated from its cache: also for a board never opened). */
   boardController: BoardControllerFor;
 }
 
 /**
- * Renames (to `rename`) or deletes (`rename === null`) the tag in every writable list and on every
- * board (`queueTagEdit`), then in the recent tags and labels. The new name is cleaned like the tag
- * field (`tagRenameTarget`); one that cleans to the tag itself or to nothing writes nothing. Boards
- * are listed again first: with that live listing the edits remembered earlier are planned again
- * first (`PendingTagEdits.replay`). Without one (offline, sign-in or server trouble) the boards plan
- * as last read and the edit is remembered, to be planned again over the next listing; a listing
- * refused for good rejects (after the lists), the boards left alone. Returns how many lists and
- * boards could not be updated (a board counts when the server refused its change; offline its
- * changes wait in its queue and are sent later).
+ * Renames (to `rename`) or deletes (`rename === null`) the tag on every reminder of the writable
+ * lists and in the recent tags (`account.editTag`), and on every board (`queueTagEdit`) until the
+ * boards move to the device store. The new name is cleaned like the tag field (`tagRenameTarget`);
+ * one that cleans to the tag itself or to nothing writes nothing. Boards are listed again first:
+ * with that live listing the edits remembered earlier are planned again first
+ * (`PendingTagEdits.replay`). Without one (offline, sign-in or server trouble) the boards plan as
+ * last read and the edit is remembered, to be planned again over the next listing; a listing
+ * refused for good rejects (after the reminders), the boards left alone. Returns how many boards
+ * could not be updated (refused by the server; offline their changes wait in their queues).
  */
 export async function editTagEverywhere(
-  { store, deck, meta, boardController }: TagEditServices,
+  { account, deck, tagEdits, boardController }: TagEditServices,
   boards: readonly DeckBoard[],
   from: string,
   rename: string | null,
@@ -80,24 +83,23 @@ export async function editTagEverywhere(
     to = tagRenameTarget(from, rename);
     if (!to) return 0; // unchanged, or nothing left once cleaned
   }
-  const editBoards = async (): Promise<number> => {
+  const editBoards = async (pending: PendingTagEdits): Promise<number> => {
     let listing: BoardListing;
     try {
       listing = await liveListing(() => runInSession(deck.session, () => deck.listBoards()));
     } catch (err) {
       if (!isTransient(err)) throw err;
       const queued = await queueTagEdit(boardController, { cached: boards }, from, to);
-      await store.tagEdits.add({ from, to }, { planned: queued.boards > 0 });
+      await pending.add({ from, to }, { planned: queued.boards > 0 });
       return queued.refused;
     }
-    const replayed = await store.tagEdits.replay(listing, boardController);
+    const replayed = await pending.replay(listing, boardController);
     return replayed + (await queueTagEdit(boardController, listing, from, to)).refused;
   };
-  const [lists, onBoards] = await Promise.all([
-    store.editTag(from, to),
-    editBoards().then((failed) => ({ failed }), (error: unknown) => ({ error })),
+  const [, onBoards] = await Promise.all([
+    account.editTag(from, to),
+    tagEdits ? editBoards(tagEdits).then((failed) => ({ failed }), (error: unknown) => ({ error })) : { failed: 0 },
   ]);
-  await meta.renameRecentTag(from, to).catch(() => {});
   if ('error' in onBoards) throw onBoards.error;
-  return lists.failedLists.length + onBoards.failed;
+  return onBoards.failed;
 }

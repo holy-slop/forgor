@@ -27,10 +27,10 @@ const mockRows = [{ kind: 'list', key: 'a', count: 2, list: { url: 'a', displayN
 const mockSave = jest.fn(async () => true);
 jest.mock('../useHome', () => ({
   useHome: () => ({
-    loaded: true, rows: mockRows, save: mockSave,
+    rows: mockRows, save: mockSave,
     home: { rows: mockRows,
       counts: {}, smart: [{ id: 's', name: 'LongCustomSmartListName', count: 3 }], tags: [] },
-    snapshot: { listErrors: {}, keptLists: [], lists: [], tasks: [] }, setError: jest.fn(), calendars: [{ url: 'a', displayName: 'Work' }],
+    lists: [{ url: 'a', displayName: 'Work' }], tasks: [],
   }),
 }));
 jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));
@@ -109,9 +109,9 @@ test('one full-width Home button navigates or edits according to mode', async ()
 test('new Smart List focuses the name, labels days and toggles full-width tag and list rows', async () => {
   const root = createRoot();
   const get = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
-  const services = { store: { getSnapshot: () => ({
-    lists: [{ url: 'a', displayName: 'Work' }], tasks: [{ task: { tags: ['produce'] } }],
-  }) } };
+  const services = { account: {
+    lists: () => [{ url: 'a', displayName: 'Work' }], tasks: () => [{ task: { tags: ['produce'] } }],
+  } };
   await act(async () => root.render(<HomeScreen services={services as any} boards={[]} boardController={jest.fn()}
     navigate={jest.fn()} active signOutLabel="Leave" onSignOut={jest.fn()} />));
   await act(async () => get('new-smart').onPress());

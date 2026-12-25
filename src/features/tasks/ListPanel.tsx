@@ -180,7 +180,6 @@ export function ListPanel({
             lists={lists}
             blocked={locked || snap.readOnly}
             error={error}
-            retryCleanup={false}
             close={close}
             remove={deleteList && !item.readOnly && !snap.readOnly ? () => void run(async () => {
               const failure = await deleteList();

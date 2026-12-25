@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import type { Action } from '../../model/reducer';
 import type { ListSource } from '../sources';
 import type { NativeField } from './handoffTypes';
 
@@ -11,7 +10,6 @@ import type { NativeField } from './handoffTypes';
  * known title.
  */
 export function useTypedTitles(controller: ListSource) {
-  const dispatch = useMemo(() => (action: Action) => controller.dispatch(action), [controller]);
   const [fields] = useState(() => new Map<string, NativeField>());
   const [drafts] = useState(() => new Map<string, string>());
   const focusedRef = useRef<{ uid: string; field?: NativeField } | undefined>(undefined);
@@ -23,7 +21,7 @@ export function useTypedTitles(controller: ListSource) {
     return native?.trim() ? native : drafts.get(uid) ?? '';
   }, [fields, drafts]);
 
-  return { dispatch, fields, drafts, focusedRef, removingRef, knownTitle };
+  return { fields, drafts, focusedRef, removingRef, knownTitle };
 }
 
 type Typed = ReturnType<typeof useTypedTitles>;
@@ -34,14 +32,13 @@ type Typed = ReturnType<typeof useTypedTitles>;
  */
 export function useCommitOnLeave({
   controller,
-  dispatch,
   drafts,
   fields,
   knownTitle,
   removingRef,
   focusedRef,
   setRetiring,
-}: Pick<Typed, 'dispatch' | 'drafts' | 'fields' | 'knownTitle' | 'removingRef' | 'focusedRef'> & {
+}: Pick<Typed, 'drafts' | 'fields' | 'knownTitle' | 'removingRef' | 'focusedRef'> & {
   controller: ListSource;
   /** The state setter of the retiring row: the app going to the background stops showing it. */
   setRetiring: (none: undefined) => void;
@@ -58,7 +55,7 @@ export function useCommitOnLeave({
         const title = uid === ui.draftUid
           ? knownTitle(uid)
           : fields.get(uid)?.current?.() ?? drafts.get(uid) ?? task?.title;
-        if (!task || dispatch({ type: 'blurEdit', uid, title })) {
+        if (!task || controller.dispatch({ type: 'blurEdit', uid, title })) {
           drafts.delete(uid);
         }
       }
@@ -73,5 +70,5 @@ export function useCommitOnLeave({
       subscription.remove();
       finish();
     };
-  }, [controller, dispatch, drafts, fields, knownTitle, removingRef, focusedRef, setRetiring]);
+  }, [controller, drafts, fields, knownTitle, removingRef, focusedRef, setRetiring]);
 }

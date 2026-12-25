@@ -46,7 +46,6 @@ export function useListMeta(meta: LocalMeta, controller: ListSource) {
     sort,
     error,
     notices,
-    notify,
     dismissNotice(id: number) {
       setNotices((queue) => queue.filter((n) => n.id !== id));
     },

@@ -1,24 +1,14 @@
-import { localSync } from '../../../data/sync/scheduler';
 import { actOnCard } from '../card';
 import { BoardListController, DeckBoardController, DeckDueItemsSource, type DeckBoard } from '../../../data/deck';
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
-import { createTodoIcs, homeCounts, parseTodo, descendantsOf, reparent } from '../../../model';
-import { AccountStore } from '../../../data/accountStore';
-import {
-  createDemoStore,
-  createDemoDeckStore,
-  DEMO_LISTS,
-  DEMO_TASKS,
-  MemoryListCollections,
-} from '../../../data/demo';
-import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
-import { STILL_MOVING } from '../../../data/movingLocks';
-import { ManualConnectivity } from '../../../data/sync/connectivity';
-import { MemorySyncStore } from '../../../data/sync/store';
-import { transferId } from '../../../data/transfers';
+import { homeCounts, descendantsOf, reparent } from '../../../model';
+import { createDemoDeckStore, DEMO_TASKS } from '../../../data/demo';
+import type { DueItemsSource } from '../../../data/dueItems';
+import type { Workspace } from '../../../data/workspace';
+import { demoWorkspace, dueFeed, workspaceHome } from '../../__tests__/helpers/workspaceSource';
+import type { AccountSource } from '../../sources';
 import { SearchResults, useResultDelete } from '../Results';
-import { accountSourceFor } from '../../../accountStoreSource';
 import { SmartScreen } from '../SmartScreen';
 
 jest.mock('@expo/ui/swift-ui', () => {
@@ -60,12 +50,14 @@ jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sh
 jest.mock('../../tasks/TaskListToolbar', () => ({ ages: ['All'] }));
 jest.mock('../SmartEditor', () => ({}));
 
-const a = DEMO_LISTS[0].url;
-const b = DEMO_LISTS[1].url;
-const empty = { ...DEMO_LISTS[0], url: 'memory://demo/empty/', displayName: 'Empty' };
-
 let view: ReturnType<typeof createRoot>;
-let store: AccountStore;
+let workspace: Workspace;
+let account: AccountSource;
+let ids: Record<string, string>;
+/** Reminders, Groceries and an empty list (`ids.Empty`). */
+let a: string;
+let b: string;
+let due: ReturnType<typeof dueFeed> | undefined;
 const find = (id: string) => view.container.queryAll((i) => i.props.testID === id)[0];
 const press = (id: string) =>
   act(async () => {
@@ -75,22 +67,20 @@ const field = () => view.container.queryAll((i) => i.type === 'Field')[0].props;
 
 async function setup(
   readOnly = false,
-  dueItems?: import('../../../data/dueItems').DueItemsSource,
+  dueItems?: DueItemsSource,
   demo = false,
   deck = createDemoDeckStore(),
-  options: Partial<ConstructorParameters<typeof AccountStore>[0]> = {},
 ) {
   view = createRoot();
-  const local = new MemoryKeyValueStore();
-  const todos = createDemoStore();
-  todos.addList(empty.url);
-  const lists = new MemoryListCollections(
-    demo ? DEMO_LISTS : [{ ...DEMO_LISTS[0], readOnly }, DEMO_LISTS[1], empty].map((l, order) => ({ ...l, order })),
-  );
-  store = new AccountStore({ local, todos, lists, dueItems, ...options });
-  await store.refresh();
+  ({ workspace, ids, account } = await demoWorkspace(new Date(), demo ? {} : {
+    only: ['Reminders', 'Groceries'], readOnly: readOnly ? ['Reminders'] : [], extra: ['Empty'],
+  }));
+  a = ids.Reminders;
+  b = ids.Groceries;
+  due = dueItems ? dueFeed(dueItems) : undefined;
+  await due?.load();
   const boardList = new BoardListController({ api: deck });
-  const services = { store, account: accountSourceFor(store), lists, deck, meta: new LocalMeta(local), boards: boardList, sync: localSync(store, boardList) };
+  const services = workspaceHome(workspace, { deck, boards: boardList, due });
   const boards = await services.deck.listBoards();
   const controllers = new Map<number, DeckBoardController>();
   function controllerFor(board: DeckBoard) {
@@ -99,7 +89,7 @@ async function setup(
   }
   const details = jest.fn();
   function Search() {
-    const { alert, remove } = useResultDelete(store);
+    const { alert, remove } = useResultDelete(account);
     return (
       <>
         <SearchResults remove={remove} services={services} query="Plan trip" details={details} />
@@ -136,16 +126,15 @@ async function setup(
         />,
       ),
     );
-  return { search, screen, details, lists, todos, deck, controllerFor, tagScreen, open };
+  return { search, screen, details, deck, controllerFor, tagScreen, open };
 }
+/** Leaves the screen: its edits end (a typed draft is saved). */
 async function reload() {
   await act(async () => view.unmount());
-  await store.flush();
-  await store.refresh({ full: true });
 }
 afterEach(async () => {
   await act(async () => view.unmount());
-  store.dispose();
+  workspace.dispose();
   jest.useRealTimers();
 });
 
@@ -161,13 +150,13 @@ test('full swipe on a search parent discloses hidden descendants before recursiv
     view.container.queryAll((i) => i.type === 'Text').some((i) => i.children.join('').includes('3 subtasks')),
   ).toBe(true);
   await press('subtree-cancel');
-  expect(ids.every((id) => store.task(a, id))).toBe(true);
+  expect(ids.every((id) => account.task(a, id))).toBe(true);
   await swipe();
-  const remove = jest.spyOn(store.controllerFor(a), 'deleteTasks');
+  const remove = jest.spyOn(account.listSource(a), 'deleteTasks');
   await press('subtree-confirm');
   expect(remove).toHaveBeenCalledWith(expect.arrayContaining(ids), 'clear'); // skips cloud reopens (#24)
   await reload();
-  expect(ids.some((id) => store.task(a, id))).toBe(false);
+  expect(ids.some((id) => account.task(a, id))).toBe(false);
 });
 
 test('confirmation cancels when a refresh swaps descendants without changing the count', async () => {
@@ -175,11 +164,9 @@ test('confirmation cancels when a refresh swaps descendants without changing the
   const { planTrip, packBags, groceries } = DEMO_TASKS;
   await search();
   await act(async () => view.container.queryAll((i) => i.props.label === 'Delete')[0].props.onPress());
-  const tasks = () => store.controllerFor(a).getSnapshot().ui.tasks;
+  const tasks = () => account.listSource(a).getSnapshot().ui.tasks;
   const detached = reparent(tasks(), packBags, undefined, 0);
-  store.dispatch(a, { type: 'setTasks', tasks: reparent(detached, groceries, planTrip, 1) });
-  await store.flush();
-  await store.refresh({ full: true });
+  account.dispatch(a, { type: 'setTasks', tasks: reparent(detached, groceries, planTrip, 1) });
   const children = descendantsOf(tasks(), planTrip);
   expect(children).toHaveLength(3);
   expect(children).toContain(groceries);
@@ -188,27 +175,27 @@ test('confirmation cancels when a refresh swaps descendants without changing the
   expect(find('subtree-confirm')).toBeUndefined();
   expect(view.container.queryAll((i) => i.type === 'Notice')[0].props.title).toBe('Deletion Cancelled');
   await reload();
-  expect(store.task(a, groceries)?.parentUid).toBe(planTrip);
-  expect(store.task(a, packBags)).toBeDefined();
-  expect(store.task(a, planTrip)).toBeDefined();
+  expect(account.task(a, groceries)?.parentUid).toBe(planTrip);
+  expect(account.task(a, packBags)).toBeDefined();
+  expect(account.task(a, planTrip)).toBeDefined();
 });
 
 test('confirmation shows a notice if the root has left the owning list', async () => {
   const { search } = await setup();
   await search();
   await act(async () => view.container.queryAll((i) => i.props.label === 'Delete')[0].props.onPress());
-  await store.moveTask(a, DEMO_TASKS.planTrip, b);
-  expect(store.task(a, DEMO_TASKS.planTrip)).toBeUndefined();
+  await account.moveTask(a, DEMO_TASKS.planTrip, b);
+  expect(account.task(a, DEMO_TASKS.planTrip)).toBeUndefined();
   await press('subtree-confirm');
   expect(view.container.queryAll((i) => i.type === 'Notice')[0].props.title).toBe('Deletion Cancelled');
   await reload();
-  expect(store.task(b, DEMO_TASKS.planTrip)).toBeDefined();
+  expect(account.task(b, DEMO_TASKS.planTrip)).toBeDefined();
 });
 
 test('All shows No Reminders above writable lists when all reminders are hidden', async () => {
   const { screen } = await setup();
-  for (const { listUrl, task } of store.getSnapshot().tasks) {
-    store.dispatch(listUrl, {
+  for (const { listUrl, task } of account.tasks()) {
+    account.dispatch(listUrl, {
       type: 'setCompleted',
       uid: task.uid,
       completed: true,
@@ -235,27 +222,6 @@ test.each([true, false])('search title Button opens details with readOnly=%s', a
   expect(details).toHaveBeenCalledWith({ listUrl: a, uid: DEMO_TASKS.planTrip });
 });
 
-test('Clear ignores a refused title left behind by a move and keeps the refusal', async () => {
-  const { screen } = await setup();
-  const c = store.controllerFor(a);
-  const lease = await c.reserve();
-  const uid = DEMO_TASKS.groceries;
-  const edit = { type: 'rename', uid, title: 'unsaved' } as const;
-  expect(c.dispatch(edit)).toBe(false);
-  lease.end();
-  await store.moveTask(a, uid, b);
-  c.clearNotice();
-  const target = store.getSnapshot().tasks.find((t) => t.listUrl === b && t.task.uid !== uid)!.task.uid;
-  store.dispatch(b, { type: 'setCompleted', uid: target, completed: true, nowIso: new Date().toISOString() });
-  await screen('Completed');
-  await press('clear-0');
-  await press('smart-confirm');
-  await reload();
-  expect(store.task(b, target)).toBeUndefined();
-  expect(store.task(b, uid)?.title).toBe('Groceries');
-  expect(c.getSnapshot().refusedEdit).toEqual(edit);
-});
-
 test('Today regroups on return and reads the local date again on press', async () => {
   jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'setImmediate', 'nextTick'] });
   jest.setSystemTime(new Date(2026, 11, 16, 23, 59));
@@ -272,7 +238,7 @@ test('Today regroups on return and reads the local date again on press', async (
   const { uid, drafts } = field();
   drafts.set(uid, 'new day');
   await reload();
-  expect(store.task(a, uid)).toMatchObject({ title: 'new day', due: '2026-12-18' });
+  expect(account.task(a, uid)).toMatchObject({ title: 'new day', due: '2026-12-18' });
 });
 
 test('All adds directly to an empty non-default calendar', async () => {
@@ -283,30 +249,34 @@ test('All adds directly to an empty non-default calendar', async () => {
   const { uid, drafts } = field();
   drafts.set(uid, 'target');
   await reload();
-  expect(store.task(empty.url, uid)?.title).toBe('target');
+  expect(account.task(ids.Empty, uid)?.title).toBe('target');
 });
 
-test('Clear protects a candidate with a refused title until the user resolves it', async () => {
-  const { screen } = await setup();
-  const controller = store.controllerFor(a);
-  const lease = await controller.reserve();
-  const uid = DEMO_TASKS.oldTask;
-  expect(controller.dispatch({ type: 'rename', uid, title: 'unsaved' })).toBe(false);
-  lease.end();
-  controller.clearNotice();
+test('Completed Clear deletes the completed reminders of writable lists, lifting their open subtasks first', async () => {
+  const { screen } = await setup(true);
+  const task = { tags: [], sortOrder: 1 };
+  account.dispatch(b, { type: 'setTasks', tasks: {
+    root: { ...task, uid: 'root', title: 'root', completed: false },
+    parent: { ...task, uid: 'parent', title: 'parent', completed: true, completedAt: new Date().toISOString(), parentUid: 'root' },
+    child: { ...task, uid: 'child', title: 'child', completed: false, parentUid: 'parent' },
+  } });
+  const remove = jest.spyOn(account.listSource(b), 'deleteTasks');
   await screen('Completed');
   await press('clear-0');
   await press('smart-confirm');
-  expect(store.task(a, uid)).toBeDefined();
-  expect(view.container.queryAll((i) => i.type === 'Notice')[0].props.message).toContain('Reminders');
-  expect(controller.getSnapshot().refusedEdit?.title).toBe('unsaved');
+  // A Clear, not a user delete (the sync engine skips a task the cloud reopened, #24).
+  expect(remove).toHaveBeenCalledWith(['parent'], 'clear');
+  expect(account.task(b, 'parent')).toBeUndefined();
+  expect(account.task(b, 'child')?.parentUid).toBe('root');
+  // The read-only list keeps its completed reminder.
+  expect(account.task(a, DEMO_TASKS.oldTask)).toBeDefined();
 });
 
 test('Scheduled bubble and Return keep Today above future dates through reload', async () => {
   const { screen } = await setup();
-  const tasks = store.controllerFor(b).getSnapshot().ui.tasks;
+  const tasks = account.listSource(b).getSnapshot().ui.tasks;
   for (const task of Object.values(tasks)) {
-    store.dispatch(b, {
+    account.dispatch(b, {
       type: 'setCompleted',
       uid: task.uid,
       completed: true,
@@ -325,7 +295,7 @@ test('Scheduled bubble and Return keep Today above future dates through reload',
   await act(async () => first.onSubmitTitle(first.uid, 'scheduled now'));
   expect(headers()[0]).toBe('Add reminder to Today');
   await reload();
-  expect(store.task(a, first.uid)?.title).toBe('scheduled now');
+  expect(account.task(a, first.uid)?.title).toBe('scheduled now');
   view = createRoot();
   await screen('Scheduled');
   expect(headers().slice(0, 2)).toEqual(['Add reminder to Today', 'Add reminder to Tomorrow']);
@@ -373,24 +343,22 @@ test('All exposes Show Completed as a toggle reflecting the current state', asyn
 });
 
 test('Today + still saves in the first list after creating and refreshing a demo calendar', async () => {
-  const { screen, lists, todos } = await setup(false, undefined, true);
-  const first = store.getSnapshot().lists[0].url;
-  const probe = await lists.createList({ displayName: 'Probe' });
-  todos.addList(probe.url);
-  await store.refresh({ full: true });
+  const { screen } = await setup(false, undefined, true);
+  const first = account.lists()[0].url;
+  account.createList({ name: 'Probe', color: '#007AFF' });
   await screen('Today');
   await press('smart-add');
   const { uid, drafts } = field();
   drafts.set(uid, 'Check default');
   await reload();
-  expect(store.task(first, uid)?.title).toBe('Check default');
+  expect(account.task(first, uid)?.title).toBe('Check default');
 });
 
 test('All keeps the completed parent until its last child finishes lingering', async () => {
   jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'setImmediate', 'nextTick'] });
   const { screen } = await setup();
   const task = { tags: [], completed: false, sortOrder: 1 };
-  store.dispatch(empty.url, { type: 'setTasks', tasks: {
+  account.dispatch(ids.Empty, { type: 'setTasks', tasks: {
     A: { ...task, uid: 'A', title: 'A', completed: true },
     B: { ...task, uid: 'B', title: 'B', parentUid: 'A' },
     C: { ...task, uid: 'C', title: 'C', sortOrder: 2 },
@@ -404,38 +372,6 @@ test('All keeps the completed parent until its last child finishes lingering', a
   expect(order()).toEqual(['title-A', 'title-B', 'title-C']);
   await act(async () => { jest.advanceTimersByTime(1); });
   expect(order()).toEqual(['title-C']);
-});
-
-test('Completed Clear keeps the parent when its surviving child PUT meets a 412', async () => {
-  const { screen, todos } = await setup();
-  for (const uid of ['root', 'parent', 'child']) {
-    todos.seed(uid, createTodoIcs({
-      uid, title: uid, tags: [], sortOrder: 1, completed: uid === 'parent',
-      parentUid: uid === 'child' ? 'parent' : uid === 'parent' ? 'root' : undefined,
-    }, new Date()), a);
-  }
-  await store.refresh({ full: true });
-  todos.tamper(a + 'child.ics', ics => ics.replace('SUMMARY:child', 'SUMMARY:remote'));
-  await screen('Completed');
-  await press('clear-0');
-  await press('smart-confirm');
-  await act(async () => { await store.flush(); });
-  expect(todos.calls).toContain('PUT child.ics');
-  // The lift is merged with the remote rename; Clear still stops because the tasks changed.
-  expect(parseTodo(todos.icsOf('child', a)!)!.task).toMatchObject({ parentUid: 'root', title: 'remote' });
-  expect(todos.icsOf('parent', a)).toBeDefined();
-  expect(view.container.queryAll(i => i.type === 'Notice')[0].props.message).toContain('Clear stopped');
-});
-
-test.each([
-  [new TypeError('Network request failed'), undefined],
-  [new Error('disk'), 'Could not refresh this list. Try again.'],
-])('Refresh says nothing for an offline failure (%s)', async (failure, message) => {
-  const { screen } = await setup();
-  await screen('Today');
-  jest.spyOn(store, 'flush').mockRejectedValue(failure);
-  await press('smart-refresh');
-  expect(view.container.queryAll((i) => i.type === ('Notice' as never))[0].props.message).toBe(message);
 });
 
 test.each([
@@ -462,8 +398,7 @@ test.each([
     if (outcome === 'deleted board') catalog.mockResolvedValue([]);
   }
   const counts = () => {
-    const { tasks, dueItems } = store.getSnapshot();
-    return homeCounts(tasks, dueItems, { now: new Date() });
+    return homeCounts(account.tasks(), due!.items(), { now: new Date() });
   };
   const before = counts();
   await screen(route);
@@ -550,7 +485,7 @@ test.each(['Today', 'Scheduled'])('%s keeps the same field in place until a date
   await act(async () => {
     expect(field().onDue(uid, title, '2026-12-24')).toBe(true);
   });
-  expect(store.task(b, uid)?.due).toBe('2026-12-24');
+  expect(account.task(b, uid)?.due).toBe('2026-12-24');
   expect(fields()).toHaveLength(1);
   expect(fields()[0] === original).toBe(true);
   expect(field().uid).toBe(uid);
@@ -565,11 +500,11 @@ async function editDatedRow(route: string, day: string) {
   const { screen } = await setup();
   const uid = 'demo-basil';
   for (const url of [a, b]) {
-    const tasks = { ...store.controllerFor(url).getSnapshot().ui.tasks };
+    const tasks = { ...account.listSource(url).getSnapshot().ui.tasks };
     for (const task of Object.values(tasks)) {
       tasks[task.uid] = { ...task, due: task.uid === uid ? day : '2026-12-16' };
     }
-    store.dispatch(url, { type: 'setTasks', tasks });
+    account.dispatch(url, { type: 'setTasks', tasks });
   }
   await screen(route);
   await press('smart-edit-titles');
@@ -599,7 +534,7 @@ test.each([
   const original = view.container.queryAll(i => i.type === 'Field')[0];
   expect(dayHeaders()).toEqual(headers);
   await act(async () => { expect(field().onDue(uid, title, '2026-12-15')).toBe(true); });
-  expect(store.task(b, uid)?.due).toBe('2026-12-15');
+  expect(account.task(b, uid)?.due).toBe('2026-12-15');
   expect(dayHeaders()).toEqual(headers);
   const fields = view.container.queryAll(i => i.type === 'Field');
   expect(fields).toHaveLength(1);
@@ -618,7 +553,7 @@ test('Scheduled keeps the pinned Tomorrow editor below Overdue at midnight', asy
 
   await act(async () => { jest.advanceTimersByTime(12 * 60 * 60 * 1000); });
   expect(dayHeaders()).toEqual(['Overdue', 'Tomorrow']);
-  expect(store.task(b, uid)?.due).toBe('2026-12-24');
+  expect(account.task(b, uid)?.due).toBe('2026-12-24');
   const fields = view.container.queryAll(i => i.type === 'Field');
   expect(fields).toHaveLength(1);
   expect(fields[0]).toBe(original);
@@ -732,42 +667,3 @@ test('the tag view lists cards carrying a label of that name and opens them in t
     .toHaveLength(0);
 });
 
-test('a due card with a conflict of its own shows the warning mark (F1 review)', async () => {
-  const { screen } = await setup(false, {
-    listDueItems: async () => [7, 8].map((cardId) => ({
-      kind: 'deckCard', boardId: 1, boardTitle: 'Launch', stackId: 1, cardId, title: 'Card ' + cardId, due: '2001-01-01', done: null,
-    })),
-  });
-  await screen('Today');
-  expect(find('held-card-7')).toBeUndefined();
-  await act(async () => {
-    await store.conflicts.record({
-      id: 'board:1|7|fields', owner: { kind: 'board', id: 1 }, kind: 'fields',
-      object: { type: 'card', key: '7', title: 'Card 7', where: 'Launch › To do' }, fields: [],
-    });
-  });
-  expect(find('held-card-7')).toBeDefined();
-  expect(find('held-card-8')).toBeUndefined();
-  await act(async () => { await store.conflicts.drop('board:1|7|fields'); });
-  expect(find('held-card-7')).toBeUndefined();
-});
-
-test('a task a queued move brings shows as Moving in smart results; edits say it is still moving; a held move shows the mark', async () => {
-  const network = new ManualConnectivity(true);
-  const { screen } = await setup(false, undefined, false, undefined, { records: new MemorySyncStore(), connectivity: network });
-  const uid = DEMO_TASKS.groceries;
-  network.set(false);
-  expect((await store.moveTask(a, uid, b)).placement).toBe('queued');
-  await screen('All');
-  expect(find('moving-' + uid)).toBeDefined();
-  expect(find('held-task-' + uid)).toBeUndefined();
-  await press('title-' + uid);
-  expect(store.controllerFor(b).getSnapshot().notice).toBe(STILL_MOVING);
-  await act(async () => {
-    await store.conflicts.record({
-      id: `transfer:${transferId(a, uid, b)}|${uid}|moveClash`, owner: { kind: 'transfer', id: transferId(a, uid, b) },
-      kind: 'moveClash', object: { type: 'task', key: uid, title: 'Groceries', where: 'Work' },
-    });
-  });
-  expect(find('held-task-' + uid)).toBeDefined();
-});

@@ -1,9 +1,9 @@
-import type { AccountSnapshot } from '../../data/accountStore';
 import { type TaskListInfo } from '../../data/caldav';
-import { compareLists } from '../../data/listOrder';
 import type { ListGroup, SmartListDefinition } from '../../data/local';
 import type { DeckBoard } from '../../data/deck';
-import { evaluateSmartList, foldText, homeCounts, tagIndex, tagKey, type TagCount } from '../../model';
+import {
+  evaluateSmartList, foldText, homeCounts, tagIndex, tagKey, type DeckDue, type ListTask, type TagCount,
+} from '../../model';
 import { tagColor } from '../../ui/tagColor';
 
 // Older LocalMeta snapshots only have array order. Position counts top-level rows.
@@ -13,8 +13,10 @@ type Row = { key: string; count: number } & (
   | { kind: 'list'; list: TaskListInfo; accountIndex: number; parent?: string }
 );
 
-export function buildHome({ lists, tasks, dueItems }: Pick<AccountSnapshot, 'lists' | 'tasks' | 'dueItems'>,
-  groups: Group[], definitions: SmartListDefinition[], now: Date) {
+/** Groups hold list ids (`listUrls`); Deck cards count in Today and Scheduled. */
+export function buildHome({ lists, tasks, dueItems }: {
+  lists: readonly TaskListInfo[]; tasks: readonly ListTask[]; dueItems: readonly DeckDue[];
+}, groups: Group[], definitions: SmartListDefinition[], now: Date) {
   const open = new Map<string, number>();
   for (const { listUrl, task } of tasks) {
     if (!task.completed && task.title.trim()) open.set(listUrl, (open.get(listUrl) ?? 0) + 1);
@@ -61,33 +63,6 @@ function reorderSiblings<R extends { key: string }>(rows: R[], source: number, d
   after.splice(rows.slice(0, destination).filter(r => sibling(r) && r !== item).length, 0, item);
   if (after.indexOf(item) === before.indexOf(item)) return;
   return { item, before, after };
-}
-
-// The rows in the order SwiftUI shows after a drop: a group's children travel with it.
-export function applyMove<R extends { key: string }>(rows: R[], source: number, destination: number): R[] {
-  // Home rows are the only caller; the generic keeps the row type for the caller.
-  const typed = rows as unknown as Row[];
-  const moved = reorderSiblings(typed, source, destination, parentOf);
-  if (!moved) return rows;
-  const owner = parentOf(moved.item);
-  const roots = owner === undefined ? moved.after : typed.filter(r => parentOf(r) === undefined);
-  const flat = roots.flatMap(r => r.kind !== 'group' ? [r]
-    : [r, ...(r.group.id === owner ? moved.after : typed.filter(c => parentOf(c) === r.group.id))]);
-  return flat as unknown as R[];
-}
-
-// Show a pending change before the server confirms it: the moved lists carry their new orders
-// and groups their new positions, so a following drag computes against the pending state. The
-// lists also get the account order those orders will give, which `placeGroups` places groups by.
-export function applyChange<R extends { key: string }>(rows: R[], change: NonNullable<ReturnType<typeof moveRows>>): R[] {
-  const orders = new Map(change.orders.map(o => [o.url, o.order]));
-  const groups = new Map(change.groups.map(g => [g.id, g]));
-  const next = (rows as unknown as Row[]).map(r => r.kind === 'group'
-    ? { ...r, group: groups.get(r.group.id) ?? r.group }
-    : orders.has(r.list.url) ? { ...r, list: { ...r.list, order: orders.get(r.list.url) } } : r);
-  const account = next.flatMap(r => r.kind === 'list' ? [r.list] : []).sort(compareLists);
-  return next.map(r => r.kind === 'list' && account.indexOf(r.list) !== r.accountIndex
-    ? { ...r, accountIndex: account.indexOf(r.list) } : r) as unknown as R[];
 }
 
 // Reuse sibling calendar slots when possible, renumber ties or absent orders.
