@@ -127,6 +127,7 @@ function Device({ workspace }: { workspace: Workspace }) {
   // A smart route opens a card only while it is still the top screen.
   const top = useRef<string | undefined>(undefined);
   useEffect(() => { top.current = path.at(-1); }, [path]);
+  const cardSession = openCard ? workspace.existingBoardSession(openCard.boardId) : undefined;
 
   const destination = (value: string) => {
     if (value.startsWith('tasks:')) {
@@ -135,8 +136,11 @@ function Device({ workspace }: { workspace: Workspace }) {
     }
     if (value.startsWith('deck:')) {
       const id = value.slice('deck:'.length);
-      return <DeckBoardScreen session={boards.session(id)} meta={workspace.meta} onOpen={openCardSheet}
-        deleteBoard={() => void boards.delete(id)} active={path.at(-1) === value && !openCard} />;
+      // A deleted board's route renders nothing while it closes (a session would outlive the board).
+      const session = workspace.existingBoardSession(id);
+      if (!session) return null;
+      return <DeckBoardScreen session={session} meta={workspace.meta} onOpen={openCardSheet}
+        deleteBoard={() => { boards.delete(id).catch(() => undefined); }} active={path.at(-1) === value && !openCard} />;
     }
     const openHere = (boardId: string, cardId: string) => {
       if (top.current === value) openCardSheet(boardId, cardId);
@@ -159,8 +163,8 @@ function Device({ workspace }: { workspace: Workspace }) {
           </NavigationDestination>
         ))}
       </NavigationStack>
-      {openCard ? (
-        <CardDetailsSheet session={boards.session(openCard.boardId)} cardId={openCard.cardId}
+      {openCard && cardSession ? (
+        <CardDetailsSheet session={cardSession} cardId={openCard.cardId}
           onClose={() => setOpenCard(null)} meta={workspace.meta} />
       ) : null}
     </ZStack>

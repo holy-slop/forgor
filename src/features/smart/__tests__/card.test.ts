@@ -30,9 +30,12 @@ test('a due card that has left its board throws DueCardUnavailable and opens not
   expect(open).not.toHaveBeenCalled();
 });
 
-test('a due card of a deleted board throws DueCardUnavailable', async () => {
+test('a due card of a deleted board throws DueCardUnavailable and makes no session for the board', async () => {
   const { workspace, ids } = await makeWorkspace(seed);
   const [item] = selectDueCards(workspace.store.getState());
   await workspace.deleteBoard(ids.Board);
+  const made = jest.spyOn(workspace, 'boardSession');
   expect(() => actOnCard(workspace, item, false, jest.fn())).toThrow(DueCardUnavailable);
+  expect(() => actOnCard(workspace, item, true, jest.fn())).toThrow(DueCardUnavailable);
+  expect(made).not.toHaveBeenCalled();
 });

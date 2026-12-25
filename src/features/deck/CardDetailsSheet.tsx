@@ -211,7 +211,7 @@ function Presentation({ session, id, onClose, meta }: {
               // A kept draft's Resume/Discard is offered until the description is edited here (Resume
               // is such an edit); Done then saves the new text in its place.
               recovery={kept !== undefined && draft.description === base.description ? {
-                pending: false, markdown: kept, onDiscard: () => session.discardDescription(id),
+                markdown: kept, onDiscard: () => session.discardDescription(id),
               } : undefined} />
           </Section>
           <DueDatePicker value={cardDueToPicker(draft.due)} accent={accent}

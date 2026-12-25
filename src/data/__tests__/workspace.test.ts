@@ -107,4 +107,19 @@ describe('Workspace', () => {
     expect(workspace.boardSession(ids.P)).toBe(workspace.boardSession(ids.P));
     workspace.dispose();
   });
+
+  it('existingBoardSession gives the session while the board exists and never makes one for a deleted board', async () => {
+    const { workspace, ids } = await makeWorkspace({ boards: [{ title: 'P' }, { title: 'Q' }] });
+    const made = jest.spyOn(workspace, 'boardSession');
+    // Made on first use for a board on the device, then the same one.
+    const p = workspace.existingBoardSession(ids.P);
+    expect(p).toBe(workspace.boardSession(ids.P));
+    await workspace.deleteBoard(ids.P);
+    made.mockClear();
+    expect(workspace.existingBoardSession(ids.P)).toBeUndefined();
+    expect(workspace.existingBoardSession('missing')).toBeUndefined();
+    expect(made).not.toHaveBeenCalled();
+    expect(workspace.existingBoardSession(ids.Q)?.boardId).toBe(ids.Q);
+    workspace.dispose();
+  });
 });

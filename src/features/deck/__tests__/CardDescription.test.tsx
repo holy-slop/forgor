@@ -159,26 +159,6 @@ test('unedited description with trailing whitespace and CRLF yields no descripti
   await act(async () => root.unmount());
 });
 
-test('a pending save shows its progress and keeps the field from being edited', async () => {
-  const root = createRoot();
-  const onChange = jest.fn();
-  const render = (pending: boolean, draft: string) => act(async () => root.render(
-    <CardDescriptionField markdown="" draft={draft} docKey="1:7" onChange={onChange}
-      recovery={{ pending, markdown: 'saving', onDiscard: jest.fn() }} />));
-  // Even the empty placeholder field (an editable TextField) is disabled while the save runs.
-  mockContainer.mockClear();
-  await render(true, '');
-  expect(mockText).toHaveBeenCalledWith('Saving description…');
-  expect(mockContainer.mock.calls.at(-1)![0]).toContain(true);
-  await render(true, 'text');
-  await act(async () => shown().editor!.onPress());
-  expect(shown().editor).toBeDefined();
-  await render(false, 'text');
-  expect(mockContainer.mock.calls.at(-1)![0]).not.toContain(true);
-  expect(mockActions.has('resume-description')).toBe(true);
-  await act(async () => root.unmount());
-});
-
 const comment = (id: string) => ({ id, cardId: 'card', message: 'old', author: '', createdAt: '', mine: true });
 const quiet = { read: () => 'hello', write: jest.fn(), subscribe: () => jest.fn() };
 

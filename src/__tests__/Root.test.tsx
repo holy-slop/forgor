@@ -3,6 +3,7 @@ import { createRoot } from 'test-renderer';
 
 import { LocalMeta, MemoryKeyValueStore } from '../data/local';
 import { MemorySyncStore } from '../data/sync/store';
+import { Workspace } from '../data/workspace';
 import type { HomeServices } from '../features/home/useHome';
 import { Root, type DeviceStorage } from '../Root';
 
@@ -57,11 +58,32 @@ function phone() {
   return { records, kv, device: (): DeviceStorage => ({ records, meta: new LocalMeta(kv) }) };
 }
 
+/** The workspace the latest launch opened (what Root holds while it runs). */
+let opened: Workspace | undefined;
+const running = () => opened!;
+
 async function launch(device = phone().device, clearLegacy = jest.fn(async () => {})) {
-  view = createRoot();
-  await act(async () => view!.render(<Root device={device} clearLegacy={clearLegacy} />));
-  await settle();
+  const start = jest.spyOn(Workspace.prototype, 'start');
+  try {
+    view = createRoot();
+    await act(async () => view!.render(<Root device={device} clearLegacy={clearLegacy} />));
+    await settle();
+    opened = start.mock.contexts.at(-1) as Workspace | undefined;
+  } finally {
+    start.mockRestore();
+  }
   return clearLegacy;
+}
+
+/**
+ * The app killed right after an edit (call it once `running().persisted()` resolved): a second Root
+ * launches over the same files while the first is still mounted, so the first never flushed on
+ * unmount. `mounted()` unmounts the first afterwards, as cleanup.
+ */
+async function killAndRelaunch(device: () => DeviceStorage) {
+  const first = view!;
+  await launch(device);
+  return { mounted: () => act(async () => first.unmount()) };
 }
 
 /** Quits the app: Root stores what changed, then lets the store go. */
@@ -98,14 +120,23 @@ test('launches into Home with no account and shows a list created before a relau
   await act(async () => all('settings-name')[0].props.onTextChange('Groceries'));
   await press('settings-save');
   expect(all('list-0')).toHaveLength(1);
-  await quit();
+  await act(async () => running().persisted());
 
-  const again = await launch(device);
-  expect(again).toHaveBeenCalledTimes(1);
+  const { mounted } = await killAndRelaunch(device);
   expect(all('sign-in')).toHaveLength(0);
   expect(all('try-demo')).toHaveLength(0);
   expect(all('list-0')).toHaveLength(1);
   expect(home().services.account.lists().map((l) => l.name)).toEqual(['Groceries']);
+  await mounted();
+});
+
+test('a relaunch clears the old data again (a no-op once cleared) before Home', async () => {
+  const { device } = phone();
+  await launch(device);
+  await quit();
+  const again = await launch(device);
+  expect(again).toHaveBeenCalledTimes(1);
+  expect(all('new-list')).toHaveLength(1);
 });
 
 test('a board and its cards are still there after a relaunch', async () => {
@@ -114,10 +145,11 @@ test('a board and its cards are still there after a relaunch', async () => {
   const { id, card } = board();
   await settle();
   expect(all('deck-' + id)).toHaveLength(1);
-  await quit();
-  await launch(device);
+  await act(async () => running().persisted());
+  const { mounted } = await killAndRelaunch(device);
   expect(all('deck-' + id)).toHaveLength(1);
   expect(home().services.boards.session(id).card(card)?.title).toBe('Draft');
+  await mounted();
 });
 
 test('a failure to remove the old data never blocks the launch', async () => {
@@ -155,17 +187,45 @@ test('a board opens a card in one details sheet over it; the board waits while t
   expect(one('Board').props.active).toBe(true);
 });
 
-test('a board that goes away takes its route and its card sheet with it', async () => {
+test('a board that goes away takes its route and its card sheet with it, and gets no new session', async () => {
   await launch();
   const { id, card } = board();
   await act(async () => home().navigate('deck:' + id));
   await act(async () => one('Board').props.onOpen(id, card));
-  await act(async () => one('Board').props.deleteBoard());
-  await settle();
-  expect(one('Board')).toBeUndefined();
-  expect(one('CardSheet')).toBeUndefined();
-  expect(home().active).toBe(true);
-  expect(home().services.boards.boards()).toEqual([]);
+  const made = jest.spyOn(Workspace.prototype, 'boardSession');
+  try {
+    await act(async () => one('Board').props.deleteBoard());
+    await settle();
+    expect(one('Board')).toBeUndefined();
+    expect(one('CardSheet')).toBeUndefined();
+    expect(home().active).toBe(true);
+    expect(home().services.boards.boards()).toEqual([]);
+    // Neither the route nor the sheet made the deleted board a fresh session while closing.
+    expect(made).not.toHaveBeenCalledWith(id);
+  } finally {
+    made.mockRestore();
+  }
+});
+
+test('a board whose preferences cannot be forgotten is still deleted, with no unhandled rejection', async () => {
+  await launch();
+  const { id } = board();
+  await act(async () => home().navigate('deck:' + id));
+  const forget = jest.spyOn(LocalMeta.prototype, 'forgetBoard').mockRejectedValueOnce(new Error('disk'));
+  const unhandled = jest.fn();
+  process.on('unhandledRejection', unhandled);
+  try {
+    await act(async () => one('Board').props.deleteBoard());
+    await settle();
+    await settle();
+    expect(forget).toHaveBeenCalledWith(id);
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(one('Board')).toBeUndefined();
+    expect(home().services.boards.boards()).toEqual([]);
+  } finally {
+    process.off('unhandledRejection', unhandled);
+    forget.mockRestore();
+  }
 });
 
 test('Today opens a dated card in the card sheet and its circle marks it done', async () => {

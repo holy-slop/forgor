@@ -47,6 +47,16 @@ export class Workspace {
     return s;
   }
 
+  /**
+   * The board's session while the board is on the device (made on first use, archived boards
+   * included); undefined once it is deleted or unknown, without making one.
+   */
+  existingBoardSession(boardId: string): BoardSession | undefined {
+    const row = this.store.getState().tables.boards.get(boardId);
+    if (!row || row.sync?.deleted) return undefined;
+    return this.boardSession(boardId);
+  }
+
   createList(input: { name: string; color: string; icon?: string }): string {
     return this.store.transact((tx) => createList(tx, input));
   }

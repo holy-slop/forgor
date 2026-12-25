@@ -7,19 +7,17 @@
  * - Editing: the raw Markdown in a native multi-line field with the keyboard up. Return is a
  *   newline. Every change goes to `onChange`; leaving the field goes back to the read-only view.
  *
- * The field holds no save logic: the caller owns the draft and decides when to write it. While a
- * save is pending (`recovery.pending`) it cannot be edited.
+ * The field holds no save logic: the caller owns the draft and decides when to write it.
  */
 import { Button, Text, VStack } from '@expo/ui/swift-ui';
-import { accessibilityLabel, buttonStyle, disabled } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, buttonStyle } from '@expo/ui/swift-ui/modifiers';
 import { useState } from 'react';
 
 import { rowChrome } from '../../ui/theme';
 import { DescriptionEditor, MarkdownDescriptionField } from './editor';
 
-/** A description save the controller kept after it failed (or while it is still running). */
+/** A description draft the card kept (`BoardSession.descriptionDraft`), offered until it is resumed or discarded. */
 export interface DescriptionRecovery {
-  pending: boolean;
   markdown: string;
   onDiscard(): void;
 }
@@ -33,7 +31,7 @@ export function CardDescriptionField({ markdown, draft, onChange, docKey, onBlur
   docKey: string;
   /** The field lost focus. */
   onBlur?(): void;
-  /** Shows "Resume Draft" / "Discard Draft" for a failed save. */
+  /** Shows "Resume Draft" / "Discard Draft" for a kept draft. */
   recovery?: DescriptionRecovery;
 }) {
   const [editing, setEditing] = useState(false);
@@ -41,7 +39,7 @@ export function CardDescriptionField({ markdown, draft, onChange, docKey, onBlur
   const [resumed, setResumed] = useState(0);
 
   function edit() {
-    if (!recovery?.pending) setEditing(true);
+    setEditing(true);
   }
 
   function resume() {
@@ -51,7 +49,7 @@ export function CardDescriptionField({ markdown, draft, onChange, docKey, onBlur
     setEditing(true);
   }
 
-  const notice = editing || !recovery ? null : recovery.pending ? <Text>Saving description…</Text> : (
+  const notice = editing || !recovery ? null : (
     <VStack alignment="leading" spacing={10} modifiers={[buttonStyle('borderless')]}>
       <Text>Couldn’t save description. Your draft is available.</Text>
       <Button label="Resume Draft" testID="resume-description" onPress={resume}
@@ -76,10 +74,8 @@ export function CardDescriptionField({ markdown, draft, onChange, docKey, onBlur
       testID="card-description-edit" onPress={edit} />
   );
 
-  // While a save runs nothing can be typed (it could not be saved and would be lost).
   return (
-    <VStack alignment="leading" spacing={10}
-      modifiers={[...rowChrome(10), buttonStyle('borderless'), disabled(!!recovery?.pending)]}>
+    <VStack alignment="leading" spacing={10} modifiers={[...rowChrome(10), buttonStyle('borderless')]}>
       {notice}
       {content}
     </VStack>

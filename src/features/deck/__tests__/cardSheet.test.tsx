@@ -297,7 +297,7 @@ test('a kept description draft offers Resume and Discard on the sheet', async ()
   keep('draft');
   await open();
   const recovery = byType('Description').recovery;
-  expect(recovery).toMatchObject({ pending: false, markdown: 'draft' });
+  expect(recovery).toMatchObject({ markdown: 'draft' });
   // Resume puts the kept text into the draft; Done saves it.
   await act(async () => byType('Description').onChange(recovery.markdown));
   expect(byType('Description').recovery).toBeUndefined();
