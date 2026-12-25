@@ -40,6 +40,14 @@ describe('Workspace', () => {
     expect(workspace.store.getState().tables.cards.has(ids.k)).toBe(false);
   });
 
+  it('deleteBoard leaves groups alone (they hold list ids only)', async () => {
+    const { workspace, ids } = await makeWorkspace({ lists: [{ name: 'A' }], boards: [{ title: 'P' }] });
+    const groups = [{ id: 'g', name: 'G', listUrls: [ids.A, ids.P] }];
+    await workspace.meta.setGroups(groups);
+    await workspace.deleteBoard(ids.P);
+    expect(await workspace.meta.getGroups()).toEqual(groups);
+  });
+
   it('editTag merges into an existing label', async () => {
     const { workspace, ids } = await makeWorkspace({
       lists: [{ name: 'L', tasks: [{ title: 't', tags: ['urgent!'] }, { title: 'u', tags: ['other'] }] }],

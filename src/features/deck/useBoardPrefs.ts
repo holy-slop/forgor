@@ -14,6 +14,7 @@ export function useBoardPrefs(controller: DeckBoardController, meta: LocalMeta, 
   loadedOnce: boolean, notify: (message: string) => void) {
   const [prefs, setPrefs] = useState<BoardPrefs>();
   const view = prefs?.view ?? 'list';
+  // TODO(Task 12): string column ids once BoardPrefs.currentColumnId lands
   const selected = boardSelection(typeof prefs?.currentStackId === 'number' ? prefs.currentStackId : undefined, stacks.map(s => s.id), id => controller.resolveId(id));
 
   useEffect(() => {

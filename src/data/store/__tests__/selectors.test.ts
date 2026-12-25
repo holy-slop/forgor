@@ -41,4 +41,41 @@ describe('selectors', () => {
     expect(selectLists(s2)).toBe(lists);
     expect(selectListInfos(s2)).toBe(infos);
   });
+
+  it('selectLists breaks ties on order and name by id', async () => {
+    const { workspace } = await makeWorkspace();
+    workspace.store.transact((tx) => {
+      for (const id of ['z', 'a', 'm']) {
+        tx.put('lists', id, { id, name: 'Same', color: '#fff', order: 0, readOnly: false });
+      }
+    });
+    expect(selectLists(workspace.store.getState()).map((l) => l.id)).toEqual(['a', 'm', 'z']);
+  });
+
+  it('selectBoards and selectDueCards keep identity when only lists change', async () => {
+    const { workspace } = await makeWorkspace({
+      boards: [{ title: 'B', columns: [{ title: 'C', cards: [{ title: 'k', due: '2026-02-01' }] }] }],
+    });
+    const s1 = workspace.store.getState();
+    const boards = selectBoards(s1);
+    const due = selectDueCards(s1);
+    workspace.createList({ name: 'L', color: '#fff' });
+    const s2 = workspace.store.getState();
+    expect(selectBoards(s2)).toBe(boards);
+    expect(selectDueCards(s2)).toBe(due);
+  });
+
+  it('selectDueCards returns a new array when a dated card changes', async () => {
+    const { workspace, ids } = await makeWorkspace({
+      boards: [{ title: 'B', columns: [{ title: 'C', cards: [{ title: 'k', due: '2026-02-01' }] }] }],
+    });
+    const before = selectDueCards(workspace.store.getState());
+    workspace.store.transact((tx) => {
+      const row = tx.get('cards', ids.k)!;
+      tx.put('cards', ids.k, { ...row.data, due: '2026-03-01' });
+    });
+    const after = selectDueCards(workspace.store.getState());
+    expect(after).not.toBe(before);
+    expect(after[0].due).toBe('2026-03-01');
+  });
 });

@@ -31,10 +31,14 @@ export async function makeWorkspace(
   });
   await workspace.start();
   const ids: Record<string, string> = {};
+  const seen = (name: string, id: string) => {
+    if (name in ids) throw new Error(`makeWorkspace: duplicate seed name "${name}"`);
+    ids[name] = id;
+  };
   workspace.store.transact((tx) => {
     for (const list of seed.lists ?? []) {
       const listId = createList(tx, { name: list.name, color: '#007AFF' });
-      ids[list.name] = listId;
+      seen(list.name, listId);
       list.tasks?.forEach((t, i) => {
         const id = tx.newId();
         const task: Task = { uid: t.title, completed: false, tags: [], sortOrder: (i + 1) * 1024, ...t };
@@ -43,20 +47,20 @@ export async function makeWorkspace(
     }
     for (const board of seed.boards ?? []) {
       const boardId = createBoard(tx, { title: board.title, color: '#007AFF' });
-      ids[board.title] = boardId;
+      seen(board.title, boardId);
       for (const label of board.labels ?? []) {
         const id = tx.newId();
         tx.put('labels', id, { id, boardId, title: label.title, color: label.color });
-        ids[label.title] = id;
+        seen(label.title, id);
       }
       for (const column of board.columns ?? []) {
         const columnId = createColumn(tx, boardId, column.title);
-        ids[column.title] = columnId;
+        seen(column.title, columnId);
         for (const { title, ...rest } of column.cards ?? []) {
           const cardId = createCard(tx, columnId, title, {}, FIXED_NOW);
           const row = tx.get('cards', cardId)!;
           tx.put('cards', cardId, { ...row.data, ...rest, id: cardId, boardId, columnId });
-          ids[title] = cardId;
+          seen(title, cardId);
         }
       }
     }

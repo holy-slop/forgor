@@ -75,8 +75,6 @@ export class Workspace {
     this.boards.get(id)?.dispose();
     this.boards.delete(id);
     await this.meta.forgetBoard(id);
-    await this.meta.updateGroups((groups) =>
-      groups.map((g) => (g.listUrls.includes(id) ? { ...g, listUrls: g.listUrls.filter((u) => u !== id) } : g)));
   }
 
   task(listId: string, uid: string): Task | undefined {

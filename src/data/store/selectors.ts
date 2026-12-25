@@ -15,6 +15,10 @@ function memo<Deps extends readonly unknown[], R>(compute: (...deps: Deps) => R)
   };
 }
 
+function compareById(a: { id: string }, b: { id: string }): number {
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
 function liveData<T>(rows: ReadonlyMap<string, Row<T>>): T[] {
   const out: T[] = [];
   for (const row of rows.values()) if (live(row)) out.push(row.data);
@@ -22,9 +26,9 @@ function liveData<T>(rows: ReadonlyMap<string, Row<T>>): T[] {
 }
 
 const lists = memo((rows: ReadonlyMap<string, Row<TaskList>>): readonly TaskList[] =>
-  liveData(rows).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)));
+  liveData(rows).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name) || compareById(a, b)));
 
-/** By order, then name. */
+/** By order, then name, then id. */
 export function selectLists(state: StoreState): readonly TaskList[] {
   return lists(state.tables.lists);
 }
@@ -52,7 +56,7 @@ export function selectListTasks(state: StoreState): readonly ListTask[] {
 }
 
 const boards = memo((rows: ReadonlyMap<string, Row<Board>>): readonly Board[] =>
-  liveData(rows).filter((b) => !b.archived).sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1)));
+  liveData(rows).filter((b) => !b.archived).sort((a, b) => a.title.localeCompare(b.title) || compareById(a, b)));
 
 /** Not archived, by title. */
 export function selectBoards(state: StoreState): readonly Board[] {
