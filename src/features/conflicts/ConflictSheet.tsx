@@ -14,7 +14,7 @@ type TaskTitle = (listId: string, uid: string) => string | undefined;
 function formatFor(conflict: Conflict, taskTitle: TaskTitle | undefined): FormatContext {
   const { owner } = conflict;
   if (owner.kind !== 'list' || !taskTitle) return {};
-  return { taskTitle: (uid) => taskTitle(owner.url, uid) };
+  return { taskTitle: (uid) => taskTitle(owner.id, uid) };
 }
 
 /**

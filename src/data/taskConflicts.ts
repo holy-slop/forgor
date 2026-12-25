@@ -377,8 +377,8 @@ export class TaskHolds {
   private writes: Promise<void> = Promise.resolve();
   private readonly owner: ConflictOwner;
 
-  constructor(url: string, private readonly host: TaskHoldsHost) {
-    this.owner = { kind: 'list', url };
+  constructor(listId: string, private readonly host: TaskHoldsHost) {
+    this.owner = { kind: 'list', id: listId };
     host.center?.register(ownerKey(this.owner), host.resolve);
   }
 

@@ -1,7 +1,7 @@
 import { ConflictCenter, conflictId, ownerKey, type Conflict, type ConflictOwner } from '../conflicts';
 import { MemorySyncStore } from '../store';
 
-const listOwner: ConflictOwner = { kind: 'list', url: 'https://x/l1/' };
+const listOwner: ConflictOwner = { kind: 'list', id: 'l1' };
 const boardOwner: ConflictOwner = { kind: 'board', id: 7 };
 
 function make(owner: ConflictOwner, objectKey: string, kind: Conflict['kind'] = 'editedDeleted'): Omit<Conflict, 'detectedAt'> {
@@ -23,7 +23,7 @@ function setup(start = '2026-01-01T00:00:00.000Z') {
 
 describe('ids', () => {
   it('builds owner keys and ids', () => {
-    expect(ownerKey(listOwner)).toBe('list:https://x/l1/');
+    expect(ownerKey(listOwner)).toBe('list:l1');
     expect(ownerKey({ kind: 'collections' })).toBe('collections');
     expect(ownerKey(boardOwner)).toBe('board:7');
     expect(ownerKey({ kind: 'transfer', id: 'abc' })).toBe('transfer:abc');
@@ -210,6 +210,8 @@ describe('ConflictCenter', () => {
       { key: 'conflict/x', value: { ...make(listOwner, 'q'), detectedAt: 'now' } }, // id differs from key
       { key: 'conflict/list:u|nokind|orphan', value: { ...make(listOwner, 'nokind'), id: 'list:u|nokind|orphan', owner: { kind: 'wat' }, detectedAt: 't' } },
       { key: 'conflict/list:u|\u00e9|orphan', value: { ...make(listOwner, '\u00e9', 'orphan'), id: 'list:u|\u00e9|orphan', detectedAt: 't' } },
+      // A list owner of the online-first layer (by URL): unusable now that lists have local ids.
+      { key: 'conflict/list:https://x/|old|orphan', value: { ...make(listOwner, 'old', 'orphan'), id: 'list:https://x/|old|orphan', owner: { kind: 'list', url: 'https://x/' }, detectedAt: 't' } },
     ]);
     (store as unknown as { rows: Map<string, string> }).rows.set('conflict/' + good + 'x', '{nope');
     const other = new ConflictCenter(store, now);

@@ -3,7 +3,8 @@ import type { SyncStore } from './store';
 import { isObject } from './guards';
 
 export type ConflictOwner =
-  | { kind: 'list'; url: string }
+  /** A list's reminders, by the list's local id. */
+  | { kind: 'list'; id: string }
   | { kind: 'collections' }
   | { kind: 'board'; id: number }
   /** The board list: boards created here whose create the server refused (deck/boardList.ts). */
@@ -94,7 +95,7 @@ function isOwner(v: unknown): v is ConflictOwner {
   if (!isObject(v)) return false;
   switch (v.kind) {
     case 'list':
-      return typeof v.url === 'string';
+      return typeof v.id === 'string';
     case 'collections':
     case 'boards':
       return true;
@@ -123,7 +124,7 @@ function isConflict(v: unknown): v is Conflict {
 export function ownerKey(owner: ConflictOwner): string {
   switch (owner.kind) {
     case 'list':
-      return `list:${owner.url}`;
+      return `list:${owner.id}`;
     case 'collections':
       return 'collections';
     case 'boards':

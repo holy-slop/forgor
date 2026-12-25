@@ -33,7 +33,7 @@ const texts = () => view.container.queryAll((i: Node) => i.type === 'Text').map(
 
 const AT = '2026-12-24T10:00:00.000Z';
 const base = (id: string, extra: Partial<Conflict>): Conflict => ({
-  id, owner: { kind: 'list', url: 'memory://w/' }, kind: 'fields',
+  id, owner: { kind: 'list', id: 'w' }, kind: 'fields',
   object: { type: 'task', key: id, title: 'Task ' + id, where: 'Work' }, detectedAt: AT, ...extra,
 });
 
