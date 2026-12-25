@@ -268,3 +268,18 @@ Each phase ends with jest, tsc and lint green and the app runnable in Expo Go. S
 8. Task ids are local UUIDs; the VTODO UID is data. Each row keeps an opaque `origin` payload so data Forgor doesn't edit survives location round trips.
 
 Decided by the owner during review: moving to the device always deletes from Nextcloud (confirmation, no "keep a copy"); after sign-out Keep, signing back in to the same account re-links kept items instead of showing duplicates; an adapter may implement reminders only, boards only or both; no data is imported from `offline-sync`.
+
+## Carried into later parts (from the part 1–2 final review)
+
+- Part 3: `regroupTasks` costs O(k·N); make it incremental before bulk pulls.
+- Part 3: `Tx` needs `setSync` and `purge`, and an engine put that doesn't bring back a row the user deleted.
+- Part 3: `setTasks` treats a missing task as deleted; diff against the caller's base map or require a fresh `getSnapshot()`.
+- Part 3: a draft given children via indent writes orphans; `discardRefusedEdit` and read-only notices in smart views; the deleted "retry moves a waiting root" test returns with the engine.
+- Part 3: stale DemoFaults and controller comments (`memoryStore.ts`, `memoryServer.ts`, `demo/collections.ts`).
+- Part 4: `editTag` with two labels sharing a `tagKey`; `setCommentDraft` on read-only boards; BoardSettings in Home has no alert.
+- Part 5: `LocalMeta` loads asynchronously, causing the list and board settings gates and Home's group flicker; load it in `Workspace.start()`.
+- Part 5: local write failures are shown nowhere; route them to Sync Issues. `Root.tsx`'s board-delete `.catch` swallows errors.
+- Part 5: restore Archive (now offered only for boards with a sync backend, `BoardSnapshot.archivable`) when archive browsing or sync exists.
+- Part 6: online-first leftovers: Home's tag-edit retry queue, description-draft recovery, `createLocalMeta`/`createAccountStorage`/`openAccountRecords`.
+- Part 6: `killAndRelaunch` leaks on early failure; the deck-integration "upcoming: done cards left out" live check; the `listUrls` fallback in saved smart lists; leftover `url` variable names.
+- Part 6: the AGENTS.md Purity line, the `Tx` type export, fixtures' `name in ids`, and `ListSession`'s unused `now`.
