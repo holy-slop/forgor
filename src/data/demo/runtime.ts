@@ -1,10 +1,9 @@
-import { AccountStore } from '../accountStore';
-import { BoardListController, DeckDueItemsSource, LiveBoards, type BoardControllerFor } from '../deck';
+import type { MemoryDeckStore } from '../deck/memoryStore';
 import { LocalMeta, MemoryKeyValueStore } from '../local';
-import { ConflictCenter } from '../sync/conflicts';
+import type { MemoryTodoStore } from '../memoryStore';
 import { ManualConnectivity } from '../sync/connectivity';
-import { SyncScheduler } from '../sync/scheduler';
 import { MemorySyncStore } from '../sync/store';
+import { SyncedAccount } from '../syncedAccount';
 import { MemoryListCollections } from './collections';
 import { createDemoDeckStore } from './deckBoard';
 import { DemoFaults } from './faults';
@@ -19,99 +18,60 @@ export interface DemoOptions {
 }
 
 /**
- * One demo session ("Try with sample data"): the sample lists and boards in memory, run like an
- * account (records, conflicts, connectivity and the sync scheduler in memory), with the Demo menu's
- * network switch and fault hooks (`faults`). Call `start` once mounted and `dispose` when the demo
- * is left. The board controllers are the screens' (`controllers`, filled by the signed-in screen's
- * factory): the scheduler flushes their queued ops when the demo goes back online.
+ * One demo session ("Try with sample data"): the sample lists and boards on memory servers, run
+ * exactly as an account is (`SyncedAccount`: records, conflicts, the board cache and controllers,
+ * connectivity and the sync scheduler, all in memory), with the Demo menu's network switch and fault
+ * hooks (`faults`). Call `start` once mounted and `dispose` when the demo is left.
  */
-export class DemoRuntime {
-  readonly local = new MemoryKeyValueStore();
-  readonly meta = new LocalMeta(this.local);
-  readonly todos;
-  readonly lists;
-  readonly deck;
-  readonly store: AccountStore;
-  readonly boards: BoardListController;
-  /** The screens' board controllers (counted as the account's unsent work, as the runtime's). */
-  readonly controllers = new LiveBoards();
-  readonly connectivity = new ManualConnectivity(true);
-  readonly sync: SyncScheduler;
+interface DemoBackend {
+  todos: MemoryTodoStore;
+  lists: MemoryListCollections;
+  deck: MemoryDeckStore;
+}
+
+export class DemoRuntime extends SyncedAccount<DemoBackend> {
+  readonly local: MemoryKeyValueStore;
+  readonly todos: MemoryTodoStore;
+  readonly connectivity: ManualConnectivity;
   readonly faults: DemoFaults;
-  /** Tag edits made without a board listing are planned again over the next one, on these controllers. */
-  readonly replayTo = { set: (controllerFor: BoardControllerFor) => { this.controllerFor = controllerFor; } };
-  private controllerFor: BoardControllerFor | undefined;
-  private readonly undo: (() => void)[] = [];
 
   constructor(options: DemoOptions = {}) {
     const now = options.now ?? new Date();
+    // The memory servers read the Demo menu's network switch: off, they fail as `fetch` does.
     const network = { online: true };
-    this.todos = createDemoStore(now);
-    this.todos.network = network;
-    this.lists = new MemoryListCollections(DEMO_LISTS, (url) => this.todos.addList(url));
-    this.lists.network = network;
-    this.deck = createDemoDeckStore(now, options.clock);
-    this.deck.server.network = network;
-    const records = new MemorySyncStore();
-    this.store = new AccountStore({
-      local: this.local,
-      todos: this.todos,
-      lists: this.lists,
-      dueItems: new DeckDueItemsSource(this.deck),
-      records,
-      conflicts: new ConflictCenter(records),
-      connectivity: this.connectivity,
+    const todos = createDemoStore(now);
+    todos.network = network;
+    const lists = new MemoryListCollections(DEMO_LISTS, (url) => todos.addList(url));
+    lists.network = network;
+    const deck = createDemoDeckStore(now, options.clock);
+    deck.server.network = network;
+    const local = new MemoryKeyValueStore();
+    const connectivity = new ManualConnectivity(true);
+    const hooks: { faults?: DemoFaults } = {};
+    super({ todos, lists, deck }, { local, meta: new LocalMeta(local), records: new MemorySyncStore(), connectivity }, {
+      refreshing: (full) => hooks.faults?.refreshing(full),
     });
-    this.boards = new BoardListController({ api: this.deck, conflicts: this.store.conflicts });
-    this.undo.push(this.store.countPending(this.boards));
-    this.undo.push(this.store.countPending(this.controllers));
-    const boards = () => [...this.controllers.values()];
-    this.sync = new SyncScheduler({
-      collections: this.store.collections,
-      store: {
-        refresh: (o) => {
-          this.faults.refreshing(o.full ?? false);
-          return this.store.refresh(o);
-        },
-        flush: () => this.store.flush(),
-        runQueued: () => this.store.runQueued(),
-      },
-      boards: this.boards,
-      boardControllers: boards,
-      replayTagEdits: (listing) => this.controllerFor ? this.store.tagEdits.replay(listing, this.controllerFor) : Promise.resolve(),
-      refreshDue: () => this.store.refreshDueItems(),
-      stalled: () => this.store.stalled() || this.boards.stalled() || boards().some((board) => board.stalled()),
-      deckPending: () => this.boards.getSnapshot().pending > 0 || this.store.tagEdits.count > 0 ||
-        boards().some((board) => board.getSnapshot().pending > 0),
-    }, this.connectivity);
-    this.undo.push(this.store.followSync(this.sync));
+    this.local = local;
+    this.todos = todos;
+    this.connectivity = connectivity;
     this.faults = new DemoFaults({
-      connectivity: this.connectivity,
+      connectivity,
       network,
-      todos: this.todos,
-      lists: this.lists,
-      deck: this.deck.server,
+      todos,
+      lists,
+      deck: deck.server,
       store: this.store,
-      boards,
+      boards: () => [...this.controllers.values()],
       sync: this.sync,
       now: options.clock,
     });
-  }
-
-  /** The launch pass, then the scheduler's triggers (going online, backoff). Call once. */
-  start(): void {
-    this.sync.start();
+    hooks.faults = this.faults;
   }
 
   /** Stops the scheduler, the fault timers and the controllers: nothing runs after it. */
-  dispose(): void {
-    this.sync.dispose();
+  override dispose(): void {
+    super.dispose();
     this.faults.dispose();
-    for (const undo of this.undo.splice(0)) undo();
-    for (const controller of this.controllers.values()) controller.dispose();
-    this.controllers.clear();
-    this.boards.dispose();
-    this.store.dispose();
   }
 }
 

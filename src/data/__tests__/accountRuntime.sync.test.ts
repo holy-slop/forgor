@@ -202,3 +202,40 @@ describe('the backoff for stalled work (review I1) and edit passes (review M5)',
     w.runtime.dispose();
   });
 });
+
+it('a board never opened works offline after a full sync: its cards show, with no error (decision 11)', async () => {
+  const w = world();
+  const board = await w.cloud.createBoard({ title: 'Trip', color: '0082c9' });
+  const stack = await w.cloud.createStack(board.id, 'To do', 0);
+  await w.cloud.createCard(board.id, stack.id, { title: 'Passport', order: 0 });
+  w.runtime.start();
+  await settle();
+  w.net.offline = true;
+  w.connectivity.set(false);
+  const controller = w.runtime.boardController(board.id);
+  await controller.refresh().catch(() => undefined); // the board screen's read fails offline
+  expect(controller.getSnapshot()).toMatchObject({ loadedOnce: true, loading: false });
+  expect(controller.getSnapshot().error).toBeUndefined();
+  expect(controller.getSnapshot().stacks.map((s) => [s.title, s.cards.map((c) => c.title)])).toEqual([['To do', ['Passport']]]);
+  w.runtime.dispose();
+});
+
+it('a board with no cache opened offline loads on the pass after going online', async () => {
+  const w = world();
+  w.runtime.start();
+  await settle();
+  w.net.offline = true;
+  w.connectivity.set(false);
+  const board = await w.cloud.createBoard({ title: 'Later', color: '0082c9' }); // made elsewhere: never cached
+  await w.cloud.createStack(board.id, 'To do', 0);
+  const controller = w.runtime.boardController(board.id, board);
+  await controller.refresh().catch(() => undefined);
+  expect(controller.getSnapshot()).toMatchObject({ loadedOnce: false, loading: false });
+  expect(controller.getSnapshot().error).toBeUndefined();
+  w.net.offline = false;
+  w.connectivity.set(true);
+  await settle();
+  expect(controller.getSnapshot()).toMatchObject({ loadedOnce: true });
+  expect(controller.getSnapshot().stacks.map((s) => s.title)).toEqual(['To do']);
+  w.runtime.dispose();
+});

@@ -8,8 +8,9 @@ import { Alert } from 'react-native';
 
 import { authHeader, type NextcloudAccount } from './data/account';
 import { AccountRuntime } from './data/accountRuntime';
-import { DeckBoardController, type BoardControllerFor, type DeckBoard } from './data/deck';
+import type { DeckBoard } from './data/deck';
 import { createDemo, type DemoFaults } from './data/demo';
+import type { SyncedAccount } from './data/syncedAccount';
 import { errorCategory } from './data/errorText';
 import { revokeAppPassword } from './data/loginFlow';
 import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
@@ -208,12 +209,9 @@ function TaskListRoute({ url, services, deletion, leave }: {
   );
 }
 
-/** The demo's board controllers, for its sync passes' tag-edit replay (the account's runtime has its own). */
-type ReplayTo = { set(controllerFor: BoardControllerFor): void };
-
 function SignedIn({ services, demo, signOutLabel, onSignOut }: {
-  /** `controllers`: the board controllers the demo's scheduler flushes (the account's are the runtime's). */
-  services: HomeServices & { replayTo?: ReplayTo; controllers?: Map<number, DeckBoardController> };
+  /** The account's runtime, or the demo's (the same `SyncedAccount`: one board controller factory). */
+  services: SyncedAccount;
   /** Demo mode's network switch and fault hooks (Home's Demo menu). */
   demo?: DemoFaults;
   signOutLabel: string;
@@ -239,7 +237,7 @@ function SignedIn({ services, demo, signOutLabel, onSignOut }: {
   const reportFailure = useCallback((message: string) => {
     setFailures(queue => [...queue, { id: (queue.at(-1)?.id ?? 0) + 1, message }]);
   }, []);
-  const [controllers] = useState(() => services.controllers ?? new Map<number, DeckBoardController>());
+  const { controllers } = services;
   // Cards open in a details sheet over the current screen (board or smart results).
   const [openCard, setOpenCard] = useState<{ boardId: number; cardId: number } | null>(null);
   const openCardSheet = useCallback((boardId: number, cardId: number) => setOpenCard({ boardId, cardId }), []);
@@ -259,61 +257,20 @@ function SignedIn({ services, demo, signOutLabel, onSignOut }: {
   // A smart route opens a card only while it is still the top screen.
   const top = useRef<string | undefined>(undefined);
   useEffect(() => { top.current = path.at(-1); }, [path]);
+  // The runtime keeps its board list up to date itself (the demo's too).
   const updateHome = useCallback((id: number, board?: DeckBoard) => {
-    if (!board) {
-      setPath(path => routeBoard(path[0]) === id ? [] : path);
-      // The demo's own controllers go with their board (the account's are the runtime's to dispose).
-      if (!(services instanceof AccountRuntime)) controllers.get(id)?.dispose();
-      controllers.delete(id);
-      // Its card sheet goes with it (else every board would stay inactive behind no sheet).
-      setOpenCard(current => current && boardList.controllerId(current.boardId) === id ? null : current);
-    }
-    // The account's runtime keeps its board list up to date itself.
-    if (!(services instanceof AccountRuntime)) boardList.noteCommit(id, board);
-  }, [services, controllers, boardList, routeBoard]);
+    if (board) return;
+    setPath(path => routeBoard(path[0]) === id ? [] : path);
+    controllers.delete(id);
+    // Its card sheet goes with it (else every board would stay inactive behind no sheet).
+    setOpenCard(current => current && boardList.controllerId(current.boardId) === id ? null : current);
+  }, [controllers, boardList, routeBoard]);
 
-  // The demo's boards created here move to their server id with their controllers, as the
-  // account's runtime moves its own (`controllerId` leads there while they move).
-  useEffect(() => services instanceof AccountRuntime ? undefined : boardList.attach({
-    created: async (temp, id, _board, done) => {
-      const controller = controllers.get(temp);
-      if (controller && !controllers.has(id)) await boardList.moveController(controllers, controller, temp, id, done);
-      else boardList.follow(temp, id);
-      await services.meta.moveBoardPrefs(temp, id).catch(() => undefined);
-    },
-    discarded: async (temp) => {
-      updateHome(temp);
-      await services.meta.forgetBoard(temp).catch(() => undefined);
-    },
-    controller: (id) => controllers.get(id),
-  }), [services, boardList, controllers, updateHome]);
-
-  // A signed-in account's board controllers share its records (they show from the board cache).
-  useEffect(() => services instanceof AccountRuntime
-    ? services.presentBoards({ onBoardCommit: updateHome, onWriteFailure: reportFailure })
-    : undefined, [services, updateHome, reportFailure]);
+  // The board controllers share the account's records (they show from the board cache).
+  useEffect(() => services.presentBoards({ onBoardCommit: updateHome, onWriteFailure: reportFailure }),
+    [services, updateHome, reportFailure]);
   // Stable, so a tag view keeps its board subscriptions across renders.
-  const boardController = useCallback((board: DeckBoard) => {
-    if (services instanceof AccountRuntime) return services.boardController(board.id, board);
-    const id = boardList.controllerId(board.id);
-    let controller = controllers.get(id);
-    if (!controller) {
-      const made: DeckBoardController = new DeckBoardController(deck, { ...board, id }, {
-        // Conflicts go where the lists' go (the demo store's center).
-        conflicts: store.conflicts,
-        // Its id now: a board created here commits under its server id.
-        onBoardCommit: saved => updateHome(made.boardId, saved),
-        onWriteFailure: reportFailure,
-      });
-      controller = made;
-      controllers.set(id, controller);
-    }
-    return controller;
-  }, [services, controllers, deck, store, updateHome, reportFailure, boardList]);
-
-  useEffect(() => {
-    services.replayTo?.set(boardController);
-  }, [services, boardController]);
+  const boardController = useCallback((board: DeckBoard) => services.boardController(board.id, board), [services]);
 
   const sheetController = openCard ? controllers.get(boardList.controllerId(openCard.boardId)) : undefined;
   // The account's conflicts (the demo's too): the editor opens by itself when there are new ones

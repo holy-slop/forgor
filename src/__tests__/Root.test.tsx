@@ -163,21 +163,21 @@ test('the card sheet closes when its board goes away', async () => {
   expect(one('Board').props.active).toBe(true);
 });
 
-test('the demo disposes the controller of a board that went away', async () => {
+test('a demo board that went away leaves the live controllers, as an account\'s does', async () => {
   const home = await demo();
-  const { deck } = home.services;
+  const { deck, controllers } = home.services;
   const [first] = await deck.listBoards();
   await act(async () => { await home.services.boards.refresh(); });
   await act(async () => home.navigate('deck:' + first.id));
   const { controller } = one('Board').props;
-  const dispose = jest.spyOn(controller, 'dispose');
+  expect(controllers.get(first.id)).toBe(controller);
   await act(async () => {
     controller.deleteBoard();
     await controller.flush();
   });
-  expect(dispose).toHaveBeenCalled();
+  expect(controllers.has(first.id)).toBe(false);
+  expect(one('Board')).toBeUndefined();
 });
-
 test('a board created here opens at once; its route and card sheet follow it to the id its create got (D5)', async () => {
   const home = await demo();
   const { deck, boards } = home.services as HomeServices & { deck: MemoryDeckStore; boards: BoardListController };

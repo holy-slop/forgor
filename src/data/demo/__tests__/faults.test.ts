@@ -1,5 +1,4 @@
 import { mergeText, parseTodo, type Task } from '../../../model';
-import { DeckBoardController } from '../../deck';
 import { errorCategory, OFFLINE_TEXT } from '../../errorText';
 import { MemoryTodoStore } from '../../memoryStore';
 import { MemoryDeckServer } from '../../deck/memoryServer';
@@ -15,17 +14,14 @@ afterEach(() => {
   demo?.dispose();
 });
 
-/** The demo as Root mounts it: started, with the board controllers the screens would make. */
+/** The demo as Root mounts it: started, with the board controller a screen would get. */
 async function setup() {
   demo = createDemo({ now: NOW, clock: () => NOW });
   demo.start();
   await demo.sync.run({ join: true });
   const failures: string[] = [];
-  const [listed] = demo.boards.getSnapshot().boards;
-  const board = new DeckBoardController(demo.deck, listed, {
-    conflicts: demo.store.conflicts, onWriteFailure: (message) => failures.push(message),
-  });
-  demo.controllers.set(listed.id, board);
+  demo.presentBoards({ onWriteFailure: (message) => failures.push(message) });
+  const board = demo.boardController(DEMO_DECK.board);
   await board.refresh();
   const list = demo.store.controllerFor(DEMO_LIST.url);
   const task = (uid: string) => list.getSnapshot().ui.tasks[uid];
