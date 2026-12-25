@@ -137,6 +137,35 @@ describe('ListSession', () => {
     expect(Object.values(stored(store)).map((x) => x.title).sort()).toEqual(['A2', 'One', 'Two']);
   });
 
+  it('setTasks is a user edit: it writes what changed, keeps the blank draft unstored and is refused when read-only', () => {
+    const store = makeStore();
+    seed(store, [t('a'), t('b', { sortOrder: 2048 }), t('c', { sortOrder: 3072 })]);
+    const s = new ListSession(store, 'L', NOW);
+    s.dispatch({ type: 'addAtEnd' });
+    const d = s.getSnapshot().ui.draftUid!;
+    const { tasks } = s.getSnapshot().ui;
+    const next = { ...tasks, b: { ...tasks.b, parentUid: 'a' } };
+    delete (next as Record<string, Task>).c;
+    expect(s.dispatch({ type: 'setTasks', tasks: next })).toBe(true);
+    expect(stored(store).b.parentUid).toBe('a');
+    expect(stored(store).c).toBeUndefined();
+    expect(stored(store)[d]).toBeUndefined();
+    expect(s.getSnapshot().ui.draftUid).toBe(d);
+    // A map without the draft drops it.
+    const { [d]: _draft, ...rest } = s.getSnapshot().ui.tasks;
+    expect(s.dispatch({ type: 'setTasks', tasks: rest })).toBe(true);
+    expect(s.getSnapshot().ui.draftUid).toBeUndefined();
+    expect(s.getSnapshot().ui.tasks[d]).toBeUndefined();
+
+    const ro = makeStore();
+    seed(ro, [t('a')], true);
+    const r = new ListSession(ro, 'L', NOW);
+    const before = ro.getState();
+    expect(r.dispatch({ type: 'setTasks', tasks: {} })).toBe(false);
+    expect(r.getSnapshot().notice).toBe(READ_ONLY_NOTICE);
+    expect(ro.getState()).toBe(before);
+  });
+
   it('deleteTasks of the draft uid discards the draft; unrelated deletes keep the identity', () => {
     const store = makeStore();
     seed(store, [t('a')]);

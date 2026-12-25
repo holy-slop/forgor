@@ -113,7 +113,8 @@ export class ListSession {
   }
 
   dispatch = (action: Action): boolean => {
-    if (action.type === 'load' || action.type === 'setTasks') return false;
+    // Only `load` is a server read; `setTasks` is a user edit composed with the pure task logic.
+    if (action.type === 'load') return false;
     if (!this.exists()) return false;
     const prev = this.getSnapshot().ui;
     const refuse = (message: string): false => {
@@ -126,7 +127,11 @@ export class ListSession {
     if (mutation && this.readOnly()) return refuse(READ_ONLY_NOTICE);
     if ('uid' in action && action.type !== 'toggleCollapsed' && !prev.tasks[action.uid]) return refuse(MISSING_TASK_NOTICE);
 
-    const next = reducer(prev, action);
+    let next = reducer(prev, action);
+    // A map without the blank draft drops it.
+    if (next.draftUid && !next.tasks[next.draftUid]) {
+      next = { ...next, draftUid: undefined, editingUid: next.editingUid === next.draftUid ? undefined : next.editingUid };
+    }
     const reapplied = 'title' in action && this.own.refusedEdit?.uid === action.uid;
     this.set({
       collapsed: next.collapsed,
