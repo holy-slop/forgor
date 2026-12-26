@@ -153,6 +153,21 @@ export class ListSession {
     return true;
   };
 
+  /**
+   * Drops `edit`, the refused in-place edit (a smart view's way out: it has nowhere to keep the
+   * typed text), so its row stops editing and shows the stored value; a refused blank draft goes.
+   * The notice stays until it is seen. Any other edit (a stale one) drops nothing.
+   */
+  discardRefusedEdit(edit: Extract<Action, { title: string }>): void {
+    const o = this.own;
+    if (edit !== o.refusedEdit) return;
+    const patch: Partial<Own> = { refusedEdit: undefined };
+    if (o.editingUid === edit.uid) patch.editingUid = undefined;
+    if (o.draftUid === edit.uid) Object.assign(patch, { draftUid: undefined, draft: undefined });
+    this.set(patch);
+    this.emit();
+  }
+
   deleteTasks(uids: readonly string[], reason: 'user' | 'clear'): boolean {
     if (!this.exists()) return false;
     if (this.readOnly()) {

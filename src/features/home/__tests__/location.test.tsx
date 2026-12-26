@@ -136,3 +136,15 @@ test.each(['list', 'board'] as const)('choosing On This iPhone asks first (%s)',
   expect(alert().props.isPresented).toBe(false);
   await act(async () => root.unmount());
 });
+
+test('a list on a backend without list icons still offers the icon row (the device keeps the icon)', async () => {
+  const adapter = demo({ lists: true });
+  const lists = adapter.lists!;
+  await act(async () => workspace.connect({ ...adapter, lists: { ...lists, supports: { ...lists.supports, listIcons: false } } }));
+  workspace.setLocation('list', ids.Errands, 'demo');
+  const { root, find } = await render('list');
+  expect(syncOf('lists', ids.Errands)).toEqual({ backend: 'demo' });
+  expect(find('icon-list.bullet')).toBeDefined();
+  expect(find('icon-cart.fill')).toBeDefined();
+  await act(async () => root.unmount());
+});

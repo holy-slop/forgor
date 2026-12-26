@@ -901,6 +901,30 @@ describe('Workspace locations', () => {
     await workspace.disconnect();
   });
 
+  it('a board has its backend\'s features; on the device, or while its backend is not connected, every one', async () => {
+    const { workspace, ids } = await makeWorkspace({ boards: [{ title: 'Trips' }] });
+    const ALL = { comments: true, labels: true, doneColumns: true };
+    expect(workspace.boardSupports(ids.Trips)).toEqual(ALL);
+    const server = deckDemo();
+    const boards = server.adapter.boards!;
+    await workspace.connect({ ...server.adapter, boards: { ...boards, supports: { ...boards.supports, comments: false } } });
+    // Still on the device.
+    expect(workspace.boardSupports(ids.Trips)).toEqual(ALL);
+    workspace.setLocation('board', ids.Trips, 'demo');
+    expect(workspace.boardSupports(ids.Trips)).toEqual({ ...ALL, comments: false });
+    await workspace.disconnect();
+    expect(workspace.boardSupports(ids.Trips)).toEqual(ALL);
+    // A backend that says it stores comments but lacks a comment call keeps them on the device.
+    const { listComments: _list, ...partial } = boards;
+    await workspace.connect({ ...server.adapter, boards: partial });
+    expect(workspace.boardSupports(ids.Trips).comments).toBe(false);
+    await workspace.disconnect();
+    await workspace.connect(server.adapter);
+    expect(workspace.boardSupports(ids.Trips)).toEqual(ALL);
+    expect(workspace.boardSupports('unknown')).toEqual(ALL);
+    await workspace.disconnect();
+  });
+
   it('a device list moved to the backend is sent with its tasks; moved back it leaves the server', async () => {
     const { workspace, ids } = await makeWorkspace({ lists: [{ name: 'Errands', tasks: [{ title: 'stamps' }] }] });
     const server = demo();

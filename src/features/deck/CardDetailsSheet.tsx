@@ -16,6 +16,7 @@ import { DetailsSheetFrame } from '../../ui/details/DetailsSheetFrame';
 import { PickerRow } from '../../ui/details/PickerRow';
 import { useReturnKey } from '../../ui/returnKey';
 import { rowChrome, rowHitShape } from '../../ui/theme';
+import { useWorkspace } from '../../ui/WorkspaceContext';
 import { DueDatePicker } from '../tasks/details/DueDatePicker';
 import { CompletionCircle } from '../tasks/TaskRowControls';
 import { displayColor, hasDoneColumn } from './board';
@@ -42,7 +43,8 @@ interface SheetProps {
  * first when there are changes). Comments are not part of the draft: Send writes them at once.
  * Archive (only while the board is `archivable`) and Delete, with the Column row as the Columns
  * view's rows have no commands, act after their alert (`useCardRemoval`) and close the sheet
- * without applying the draft.
+ * without applying the draft. While open, the card's comments are watched (read every pass); a
+ * board whose backend cannot store comments has no Comments section.
  */
 export function CardDetailsSheet({ session, cardId, onClose, meta }: SheetProps) {
   return cardId === null ? null : (
@@ -98,6 +100,12 @@ function Presentation({ session, id, onClose, meta }: {
   // so nothing may be written to it afterwards.
   const removal = useCardRemoval(session, () => close());
   const discussion = useDiscussion(session, id);
+  const workspace = useWorkspace();
+  // Comments don't move the board's change token: an open card has its own read every pass, until
+  // the sheet closes (Done, Cancel, Archive or Delete) or leaves.
+  useEffect(() => (closed ? undefined : workspace.watchComments(id)), [workspace, id, closed]);
+  // A backend that cannot store comments hides the section; the comments stay on the device.
+  const comments = useSyncExternalStore(workspace.subscribeStatus, () => workspace.boardSupports(session.boardId).comments);
   const recentLabels = useRecentLabels(meta);
   // A description kept from an earlier edit that was not saved: Resume or Discard. Drafts are not
   // part of the board snapshot, so the sheet reads them as their own subscription.
@@ -221,9 +229,11 @@ function Presentation({ session, id, onClose, meta }: {
             applied={draft.labelIds} recent={recentLabels}
             onChange={(labelIds) => patch({ labelIds })}
             onCreate={setNewLabel} />
-          <Section>
-            <Comments large={large} accent={accent} discussion={discussion} />
-          </Section>
+          {comments ? (
+            <Section>
+              <Comments large={large} accent={accent} discussion={discussion} />
+            </Section>
+          ) : null}
           <Section>
             <PickerRow label="Column" value={column?.title ?? 'Choose'} icon="rectangle.stack" color={accent}
               testID="card-column">

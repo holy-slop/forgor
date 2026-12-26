@@ -1,8 +1,12 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
+import { createDemoAdapter } from '../../../data/backends/demo';
+import { MemoryDeckServer } from '../../../data/deck/memoryServer';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { makeWorkspace } from '../../../data/store/__tests__/fixtures';
+import type { Workspace } from '../../../data/workspace';
+import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
 import { CardDetailsSheet } from '../CardDetailsSheet';
 
 /** Spec 14-16, 19-21: the card details sheet holds a draft and writes it on Done. */
@@ -56,7 +60,7 @@ const dismissDisabled = () => {
 const LABELS = [{ title: 'To review', color: '317CCC' }, { title: 'Bug', color: 'FF0000' }];
 
 async function setup({ doneColumn = false, description = 'original', labels = LABELS, applied = [] as string[],
-  meta = undefined as LocalMeta | undefined, synced = false } = {}) {
+  meta = undefined as LocalMeta | undefined, synced = false, before = undefined as ((workspace: Workspace, ids: Record<string, string>) => Promise<void>) | undefined } = {}) {
   const { workspace, ids } = await makeWorkspace({
     boards: [{
       title: 'Board', labels,
@@ -75,6 +79,7 @@ async function setup({ doneColumn = false, description = 'original', labels = LA
   });
   // A board that syncs may archive its cards; one kept only on the device has no archive.
   if (synced) workspace.store.setSync('boards', ids.Board, { backend: 'deck' });
+  await before?.(workspace, ids);
   const session = workspace.boardSession(ids.Board);
   const onClose = jest.fn();
   const writes = {
@@ -88,8 +93,8 @@ async function setup({ doneColumn = false, description = 'original', labels = LA
     deleteCard: jest.spyOn(session, 'deleteCard'),
   };
   view = createRoot();
-  const open = () => act(async () => view.render(
-    <CardDetailsSheet key={Math.random()} session={session} cardId={id} onClose={onClose} meta={meta} />));
+  const open = () => act(async () => view.render(withWorkspace(workspace,
+    <CardDetailsSheet key={Math.random()} session={session} cardId={id} onClose={onClose} meta={meta} />)));
   await open();
   return { workspace, session, ids, id, todo: ids.Todo, doing: ids.Doing, onClose, writes, open };
 }
@@ -376,9 +381,73 @@ test('a card that is gone offers its unsent comment for Copy', async () => {
   expect(jest.requireMock('../../../platform/clipboard').copyText).toHaveBeenCalledWith('half a thought');
 });
 
+test('an open card watches its comments and stops on close', async () => {
+  const watches: { cardId: string; release: jest.Mock }[] = [];
+  const { id, session, workspace, open } = await setup({
+    before: async (workspace, ids) => {
+      workspace.store.transact((tx) => tx.put('cards', 'second', { ...tx.get('cards', ids.Card)!.data, id: 'second', title: 'Second' }));
+      jest.spyOn(workspace, 'watchComments').mockImplementation((cardId) => {
+        const release = jest.fn();
+        watches.push({ cardId, release });
+        return release;
+      });
+    },
+  });
+  expect(watches.map((w) => w.cardId)).toEqual([id]);
+  expect(watches[0].release).not.toHaveBeenCalled();
+  // Done closes the sheet: the watch ends at once, before the sheet has gone.
+  await press('card-done');
+  expect(sheet().isPresented).toBe(false);
+  expect(watches[0].release).toHaveBeenCalledTimes(1);
+  await act(async () => sheet().onDismiss());
+  expect(watches).toHaveLength(1);
+
+  // Opened again: a new watch. Another card in its place: that card's watch, the first one ended.
+  await open();
+  expect(watches.map((w) => w.cardId)).toEqual([id, id]);
+  await act(async () => view.render(withWorkspace(workspace,
+    <CardDetailsSheet session={session} cardId="second" onClose={jest.fn()} />)));
+  expect(watches.map((w) => w.cardId)).toEqual([id, id, 'second']);
+  expect(watches[1].release).toHaveBeenCalledTimes(1);
+  // Leaving the screen ends it too.
+  await act(async () => view.unmount());
+  expect(watches[2].release).toHaveBeenCalledTimes(1);
+  expect(watches.every((w) => w.release.mock.calls.length === 1)).toBe(true);
+  view = createRoot();
+});
+
+test('a board without comment support hides the comments section', async () => {
+  const deviceBoard = await setup();
+  expect(byType('Comments')).toBeDefined();
+  deviceBoard.workspace.dispose();
+  await act(async () => view.unmount());
+
+  const deck = new MemoryDeckServer();
+  const adapter = createDemoAdapter({ deck });
+  const boards = adapter.boards!;
+  const { workspace } = await setup({
+    before: async (workspace, ids) => {
+      await workspace.connect({ ...adapter, boards: { ...boards, supports: { ...boards.supports, comments: false } } });
+      workspace.setLocation('board', ids.Board, 'demo');
+    },
+  });
+  try {
+    expect(byType('Comments')).toBeUndefined();
+    // Only the section: the rest of the sheet stays.
+    expect(byId('card-title')).toBeDefined();
+    expect(byId('card-column')).toBeDefined();
+    // Signed out, nothing says the backend lacks comments: the section shows again.
+    await act(async () => workspace.disconnect());
+    expect(byType('Comments')).toBeDefined();
+  } finally {
+    await workspace.disconnect();
+    workspace.dispose();
+  }
+});
+
 test('no card id renders nothing', async () => {
-  const { session } = await setup();
-  await act(async () => view.render(<CardDetailsSheet session={session} cardId={null} onClose={jest.fn()} />));
+  const { session, workspace } = await setup();
+  await act(async () => view.render(withWorkspace(workspace, <CardDetailsSheet session={session} cardId={null} onClose={jest.fn()} />)));
   expect(sheet()).toBeUndefined();
 });
 

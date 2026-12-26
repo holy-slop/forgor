@@ -106,6 +106,50 @@ describe('ListSession', () => {
     expect(s.getSnapshot().notice).toBeUndefined();
   });
 
+  it('discardRefusedEdit drops a refused in-place edit: the row stops editing and shows the stored title', () => {
+    const store = makeStore();
+    seed(store, [t('a')]);
+    const s = new ListSession(store, 'L', NOW);
+    s.dispatch({ type: 'startEditing', uid: 'a' });
+    store.transact((tx) => tx.put('lists', 'L', L('L', true)));
+    expect(s.dispatch({ type: 'blurEdit', uid: 'a', title: 'typed' })).toBe(false);
+    const refused = s.getSnapshot().refusedEdit!;
+    expect(refused).toMatchObject({ uid: 'a', title: 'typed' });
+    expect(s.getSnapshot().ui.editingUid).toBe('a');
+    const listener = jest.fn();
+    s.subscribe(listener);
+    // Another edit than the one refused (a stale one) drops nothing.
+    s.discardRefusedEdit({ ...refused });
+    expect(s.getSnapshot().refusedEdit).toBe(refused);
+    expect(listener).not.toHaveBeenCalled();
+    const before = store.getState();
+    s.discardRefusedEdit(refused);
+    const snap = s.getSnapshot();
+    expect(snap.refusedEdit).toBeUndefined();
+    expect(snap.ui.editingUid).toBeUndefined();
+    expect(snap.ui.tasks.a.title).toBe('a');
+    expect(store.getState()).toBe(before);
+    expect(listener).toHaveBeenCalledTimes(1);
+    // The notice stays until it is seen.
+    expect(snap.notice).toBe(READ_ONLY_NOTICE);
+  });
+
+  it('discardRefusedEdit drops a refused blank draft, which was never stored', () => {
+    const store = makeStore();
+    seed(store, [t('a')]);
+    const s = new ListSession(store, 'L', NOW);
+    s.dispatch({ type: 'addAtEnd' });
+    const draft = s.getSnapshot().ui.draftUid!;
+    store.transact((tx) => tx.put('lists', 'L', L('L', true)));
+    expect(s.dispatch({ type: 'blurEdit', uid: draft, title: 'typed' })).toBe(false);
+    s.discardRefusedEdit(s.getSnapshot().refusedEdit!);
+    const { ui } = s.getSnapshot();
+    expect(ui.draftUid).toBeUndefined();
+    expect(ui.editingUid).toBeUndefined();
+    expect(ui.tasks[draft]).toBeUndefined();
+    expect(Object.keys(stored(store))).toEqual(['a']);
+  });
+
   it('refuses startEditing on a read-only list with the notice', () => {
     const store = makeStore();
     seed(store, [t('a')], true);

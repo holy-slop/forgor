@@ -10,6 +10,7 @@ import { CardDetailsSheet } from '../CardDetailsSheet';
 import { NewLabelSheet } from '../CardLabels';
 import { shortPreview } from '../preview';
 import { launchPlan } from './helpers/launch';
+import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
 import { setBoardLocation } from '../../../data/store/boards';
 
 jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
@@ -124,13 +125,13 @@ test('New Tag keeps Done disabled while the name is blank or taken', async () =>
 });
 
 test('the comment composer sends with an icon-only button that is disabled while blank', async () => {
-  const { session, cards } = await setup();
+  const { session, cards, workspace } = await setup();
   const id = cards.photographer;
   const accent = '#' + session.getSnapshot().board.color.replace(/^#/, '').toUpperCase();
   const root = createRoot();
   const find = (testID: string) => root.container.queryAll(i => i.props.testID === testID && typeof i.type === 'string')[0];
   try {
-    await act(async () => root.render(<CardDetailsSheet session={session} cardId={id} onClose={jest.fn()} />));
+    await act(async () => root.render(withWorkspace(workspace, <CardDetailsSheet session={session} cardId={id} onClose={jest.fn()} />)));
     const send = find('send-comment');
     expect(send.props.label).toBeUndefined();
     expect(send.props.systemImage).toBeUndefined();
@@ -256,11 +257,11 @@ test('Deck queues batched board and local notices without clearing a later event
 
 test.each([1, 1.6])('card sheet title and composer at font scale %s', async scale => {
   mockFontScale = scale;
-  const { session, cards } = await setup();
+  const { session, cards, workspace } = await setup();
   const id = cards.announcement;
   const root = createRoot();
   try {
-    await act(async () => root.render(<CardDetailsSheet session={session} cardId={id} onClose={jest.fn()} />));
+    await act(async () => root.render(withWorkspace(workspace, <CardDetailsSheet session={session} cardId={id} onClose={jest.fn()} />)));
     const field = (id: string) => root.container.queryAll(i => i.props.testID === id)[0].props;
     const title = field('card-title');
     const composer = field('add-comment-field');

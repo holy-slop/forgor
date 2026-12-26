@@ -19,6 +19,8 @@ export interface ListSource {
     refusedEdit?: Extract<Action, { title: string }>;
   };
   dispatch(action: Action): boolean;
+  /** Drops the refused in-place edit (a smart view's way out): its row shows the stored value. */
+  discardRefusedEdit(edit: Extract<Action, { title: string }>): void;
   clearNotice(id?: number): void;
   note(message: string): void;
   deleteTasks(uids: readonly string[], reason: 'user' | 'clear'): boolean;

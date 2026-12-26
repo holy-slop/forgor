@@ -3,6 +3,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'test-renderer';
 import { descendantsOf, reparent } from '../../../model';
 import { DEMO_TASKS } from '../../../data/demo';
+import { READ_ONLY_NOTICE } from '../../../data/store/listSession';
 import type { WorkspaceSeed } from '../../../data/store/__tests__/fixtures';
 import type { DueCard } from '../../../data/store/selectors';
 import type { Workspace } from '../../../data/workspace';
@@ -190,6 +191,48 @@ test('confirmation shows a notice if the root has left the owning list', async (
   expect(view.container.queryAll((i) => i.type === 'Notice')[0].props.title).toBe('Deletion Cancelled');
   await reload();
   expect(account.task(b, DEMO_TASKS.planTrip)).toBeDefined();
+});
+
+/** Takes the rights to edit Reminders away, as a sync that finds the calendar shared read-only does. */
+const makeReadOnly = () => act(async () => workspace.store.transact((tx) =>
+  tx.put('lists', a, { ...tx.get('lists', a)!.data, readOnly: true })));
+
+test('a read-only edit in a smart view shows the notice and keeps the stored value', async () => {
+  const { screen, details } = await setup();
+  const uid = DEMO_TASKS.planTrip;
+  await screen('All');
+  await press('smart-edit-titles');
+  await press('title-' + uid);
+  expect(field().uid).toBe(uid);
+  field().drafts.set(uid, 'typed');
+  await makeReadOnly();
+  // Info ends the edit first, saving what was typed: the list refuses it.
+  await press('info-' + uid);
+  const notice = () => view.container.queryAll((i) => i.type === 'Notice')[0].props;
+  expect(notice().message).toBe(READ_ONLY_NOTICE);
+  expect(details).not.toHaveBeenCalled();
+  // The row shows the stored title again, out of editing, and nothing is left to save.
+  expect(view.container.queryAll((i) => i.type === 'Field')).toHaveLength(0);
+  expect(find('title-' + uid)).toBeDefined();
+  expect(account.task(a, uid)?.title).toBe('Plan trip');
+  expect(account.listSource(a).getSnapshot().refusedEdit).toBeUndefined();
+  await act(async () => notice().onDismiss(notice().eventKey));
+  await reload();
+  expect(account.task(a, uid)?.title).toBe('Plan trip');
+  // Leaving the screen tried nothing again.
+  expect(account.listSource(a).getSnapshot().notice).toBeUndefined();
+});
+
+test('a delete confirmed after its list became read-only shows the notice and deletes nothing', async () => {
+  const { search } = await setup();
+  await search();
+  await act(async () => view.container.queryAll((i) => i.props.label === 'Delete')[0].props.onPress());
+  await makeReadOnly();
+  await press('subtree-confirm');
+  expect(find('search-notice').props.label).toBe(READ_ONLY_NOTICE);
+  await reload();
+  expect(account.task(a, DEMO_TASKS.planTrip)).toBeDefined();
+  expect(account.task(a, DEMO_TASKS.packBags)).toBeDefined();
 });
 
 test('All shows No Reminders above writable lists when all reminders are hidden', async () => {

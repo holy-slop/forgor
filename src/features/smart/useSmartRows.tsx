@@ -53,12 +53,20 @@ function Session({
   register: Register;
   accent: string;
 }) {
-  const { ui: state, readOnly } = controller.getSnapshot();
+  const { ui: state, readOnly, refusedEdit } = controller.getSnapshot();
   const latest = useRef({ state, rows });
   useLayoutEffect(() => {
     latest.current = { state, rows };
   }, [state, rows]);
   const { editing, drafts, retiringUid, retiring: snapshot } = useKeyboardHandoff(controller, latest);
+  // An in-place edit the list refused because it became read-only: the list's notice says so, and
+  // with nowhere here to keep the typed text the row shows the stored value again. The typed
+  // titles go too, so leaving the screen does not try them again.
+  useLayoutEffect(() => {
+    if (!refusedEdit || !readOnly) return;
+    drafts.clear();
+    controller.discardRefusedEdit(refusedEdit);
+  }, [controller, drafts, readOnly, refusedEdit]);
   const actions = useRowActions({
     controller,
     latest,

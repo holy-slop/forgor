@@ -3,6 +3,7 @@ import { accessibilityLabel, buttonStyle, fixedSize, font, foregroundStyle, fram
 import { Fragment, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useDue } from '../deck/useDue';
 import { descendantsOf, indentTargets } from '../../model';
+import { READ_ONLY_NOTICE } from '../../data/store/listSession';
 import type { DueCard } from '../../data/store/selectors';
 import { HeldMark } from '../../ui/components/HeldMark';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
@@ -42,7 +43,8 @@ export function useResultDelete(account: AccountSource) {
       setChanged(true);
       return;
     }
-    if (readOnly) return;
+    // Like the list screen: say why nothing was deleted (the list became read-only meanwhile).
+    if (readOnly) return source.note(READ_ONLY_NOTICE);
     if (!confirmed && ids.length) {
       setPending({ listId, uid, descendants: new Set(ids) });
       return;

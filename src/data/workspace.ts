@@ -1,7 +1,8 @@
 import type { Task, TaskList } from '../model';
 import { tagKey } from '../model/tags';
 import { conflictsOf, containersOf, keepAll, pendingOf, removeAll, type Pending } from './account/leave';
-import type { BackendAdapter } from './backends/types';
+import type { BackendAdapter, BoardsBackend } from './backends/types';
+import { hasComments } from './engine/contentRows';
 import { SyncEngine } from './engine/engine';
 import { errorCategory } from './errorText';
 import type { LocalMeta } from './local';
@@ -57,9 +58,14 @@ export interface Location {
 
 const DEVICE: Location = { id: null, label: 'On This iPhone' };
 
+/** A board on the device keeps everything. */
+const ALL_BOARD_FEATURES: BoardsBackend['supports'] = { comments: true, labels: true, doneColumns: true };
+
 /** A connected backend: its engine, the scheduler driving it, and the hooks to undo. */
 interface Connection {
   backend: ConnectedBackend;
+  /** What its boards part can store (comments only with every comment call, as the engine syncs them). */
+  boards?: BoardsBackend['supports'];
   engine: SyncEngine;
   scheduler: SyncScheduler;
   /** Resolves once the engine's pass in progress (if any) has ended. */
@@ -242,6 +248,7 @@ export class Workspace {
     });
     this.connection = {
       backend: { id: adapter.id, label: adapter.label, lists: !!adapter.lists, boards: !!adapter.boards },
+      boards: adapter.boards && { ...adapter.boards.supports, comments: hasComments(adapter.boards) },
       engine,
       scheduler,
       settled: () => running.catch(() => undefined),
@@ -418,6 +425,17 @@ export class Workspace {
     const backend = this.connection?.backend;
     const has = kind === 'list' ? backend?.lists : backend?.boards;
     return backend && has ? [DEVICE, { id: backend.id, label: backend.label }] : [DEVICE];
+  }
+
+  /**
+   * What the board's backend can store, for the screens to hide what it cannot (the data stays on
+   * the rows). A board on the device, or on a backend not connected now, has every feature.
+   */
+  boardSupports(boardId: string): BoardsBackend['supports'] {
+    const backend = this.store.getState().tables.boards.get(boardId)?.sync?.backend;
+    const connection = this.connection;
+    const supports = backend !== undefined && connection?.backend.id === backend ? connection.boards : undefined;
+    return supports ?? ALL_BOARD_FEATURES;
   }
 
   /**
