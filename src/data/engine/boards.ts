@@ -528,8 +528,8 @@ async function holdFields(ctx: EngineContext, id: string, cloud: RemoteBoard, pa
 
 /**
  * The boards' own changes, after a listing: creates, then field changes, then archives and
- * deletes (a board with a held card waits). A transient failure stops the rest until the next
- * pass; refusals wait for the user.
+ * deletes (a board with a held card waits; an archive also waits for a refused card or comment).
+ * A transient failure stops the rest until the next pass; refusals wait for the user.
  */
 async function pushBoards(ctx: EngineContext, backend: BoardsBackend, pass: Pass): Promise<void> {
   for (const [id] of ownBoards(ctx)) {
@@ -554,10 +554,13 @@ async function pushBoards(ctx: EngineContext, backend: BoardsBackend, pass: Pass
     const row = boardRow(ctx, id);
     const sync = row?.sync as BoardSync | undefined;
     if (!row || !sync?.remote || !removing(row) || sync.refused || sync.held === idOf(id, 'containerDeleteChanged') || !pass.boards?.has(id)) continue;
-    // Decision 12: a held card holds its board's archive or delete; an archive waits for the cards to send.
+    // Decision 12: a held card holds its board's archive or delete; an archive waits for the cards to send,
+    // and for a refused card or comment change (its readOnly conflict decides it: archiving would drop it).
     const tables = ctx.store.getState().tables;
-    if (contentsOf(tables, id).cards.some(([, card]) => !!card.sync?.held)) continue;
-    if (!sync.deleted && (cardWorkPending(tables, id, ctx.backendId) || (hasComments(backend) && commentWorkPending(tables, id, ctx.backendId)))) continue;
+    const contents = contentsOf(tables, id);
+    if (contents.cards.some(([, card]) => !!card.sync?.held)) continue;
+    if (!sync.deleted && ([...contents.cards, ...contents.comments].some(([, item]) => refused(item))
+      || cardWorkPending(tables, id, ctx.backendId) || (hasComments(backend) && commentWorkPending(tables, id, ctx.backendId)))) continue;
     if (!(await sendRemoval(ctx, backend, id, pass))) return;
   }
 }
@@ -902,7 +905,8 @@ export async function resolveBoard(ctx: EngineContext, conflict: Conflict, resol
         const removed: string[] = [];
         ctx.write((tx) => {
           const comments = contentsOf(tx.state().tables, id).comments.filter(([, row]) => refused(row));
-          rollBackBoard(tx, id, held);
+          // The board's own change goes back only when it was the one refused (an archive waiting on a refused card goes next).
+          if (tx.raw('boards', id)?.sync?.refused) rollBackBoard(tx, id, held);
           removed.push(...discardContent(tx, id, REFUSED, held));
           if (!comments.length) return;
           backToComposers(tx, comments);

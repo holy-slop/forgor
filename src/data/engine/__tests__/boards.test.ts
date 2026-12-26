@@ -379,6 +379,49 @@ describe('gone and removed', () => {
     expect(h.deck.board(remote)?.archived).toBe(false);
   });
 
+  it('a refused card change holds the board archive until its readOnly conflict is resolved', async () => {
+    const { h, id, remote, todo, remoteCard, card, tables } = await synced();
+    h.edit((tx) => updateCard(tx, card, { description: 'Words to keep' }));
+    h.deckFaults.before = (req) => (req.method === 'PUT' && req.path === `/boards/${remote}/stacks/${todo}/cards/${remoteCard}` ? deckHttpError(400) : undefined);
+    expect(await h.pass()).toEqual([]);
+    h.deckFaults.before = undefined;
+    expect(tables().cards.get(card)?.sync?.refused).toBeDefined();
+
+    h.edit((tx) => updateBoard(tx, id, { archived: true }));
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    expect(h.deck.board(remote)?.archived).toBe(false);
+    expect(tables().cards.get(card)?.data.description).toBe('Words to keep');
+    const conflict = conflictOf(h, id, 'readOnly');
+    expect(conflict).toEqual(expect.objectContaining({ options: [RETRY, DISCARD], detail: expect.objectContaining({ texts: expect.arrayContaining(['Draft']) }) }));
+
+    await h.center.resolve(conflict!.id, option('discard'));
+    expect(await h.pass()).toEqual([]);
+    expect(h.deck.board(remote)?.archived).toBe(true);
+    expect(h.deck.card(remoteCard)?.description).toBe('Text');
+    expect(boardRow(h, id)).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a refused comment holds the board archive too', async () => {
+    const { h, id, remote, remoteCard, card, tables } = await synced();
+    let added = '';
+    h.edit((tx) => void (added = addComment(tx, card, 'Comment to keep', NOW)));
+    h.deckFaults.before = (req) => (req.method === 'POST' && req.path === `/apps/deck/api/v1.0/cards/${remoteCard}/comments` ? deckHttpError(400) : undefined);
+    expect(await h.pass()).toEqual([]);
+    h.deckFaults.before = undefined;
+    expect(tables().comments.get(added)?.sync?.refused).toBeDefined();
+
+    h.edit((tx) => updateBoard(tx, id, { archived: true }));
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    expect(h.deck.board(remote)?.archived).toBe(false);
+    expect(tables().comments.get(added)?.data.message).toBe('Comment to keep');
+    expect(conflictOf(h, id, 'readOnly')).toBeDefined();
+  });
+
   it('deleting here while the cloud added a card asks first; Keep Board brings it back', async () => {
     const { h, id, remote, todo, card, tables } = await synced();
     h.edit((tx) => deleteBoard(tx, id));
