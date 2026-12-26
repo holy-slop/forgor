@@ -126,6 +126,18 @@ it('looks like sample data apart from the conflicts: the sample lists and boards
   expect(venue?.data.title).toBe('Pick a venue');
 });
 
+it('refuses to seed a workspace connected to another backend, before it changes anything', async () => {
+  records = new MemorySyncStore();
+  server = await createDemoServer({ now: () => NOW, records, timers: idle });
+  workspace = new Workspace({ records, meta: new LocalMeta(new MemoryKeyValueStore()), now: () => NOW.toISOString(), timers: idle });
+  await workspace.start();
+  await workspace.connect({ ...server.adapter, id: 'other' }, { account: server.account });
+  await expect(server.seedConflicts(workspace)).rejects.toThrow('The demo seed needs the demo server connected');
+  const boards = (await server.adapter.boards!.listContainers()).map((b) => b.ref.id);
+  expect(boards).not.toContain(SEEDED.deck.website);
+  expect(conflicts()).toEqual([]);
+});
+
 it('a restored server, or one asked for a clean start, does not start with conflicts', async () => {
   records = new MemorySyncStore();
   const fresh = await createDemoServer({ now: () => NOW, records, timers: idle });

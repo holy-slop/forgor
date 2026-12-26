@@ -123,6 +123,8 @@ export interface ConflictSeedTarget {
  * starts a clean demo).
  */
 export async function seedConflicts(target: ConflictSeedTarget): Promise<void> {
+  // Never over another backend's workspace: it would change that one's rows.
+  if (target.workspace.backend?.id !== target.backend) throw new Error('The demo seed needs the demo server connected');
   addCloudData(target);
   await target.workspace.sync({ full: true });
   const device = deviceRows(target);
