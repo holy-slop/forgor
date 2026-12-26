@@ -1,10 +1,11 @@
 /**
- * Demo mode ("Try with sample data"): sample lists and tasks in memory, no server. CI (Expo
- * Simulators) and the agents' visual checks run against it, so they need no Nextcloud credentials
- * and their screenshots hold no personal data.
+ * The demo server ("Use Demo Server"): sample lists, tasks and boards on memory servers, saved in
+ * the device's records (`server.ts`), with the Demo menu's faults. Tests and the agents' visual
+ * checks run against it, so they need no Nextcloud credentials and hold no personal data.
  */
 export * from './sampleTasks';
 export * from './store';
 export * from './collections';
 export * from './deckBoard';
 export * from './faults';
+export * from './server';

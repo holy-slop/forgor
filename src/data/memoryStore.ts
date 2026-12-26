@@ -1,5 +1,6 @@
 import { HttpError } from './errors';
 import { PreconditionFailedError, type TodoObject, type TodoStore } from './caldav';
+import { isObject } from './sync/guards';
 
 /**
  * In-memory CalDAV collections with Sabre-like ETag / If-Match / If-None-Match / MOVE behaviour.
@@ -33,6 +34,8 @@ export class MemoryTodoStore implements TodoStore {
    * this error, before it is served, then the hook clears. Independent of the test seams.
    */
   failNextMove?: Error;
+  /** Called after anything changed the store's state (a write, a seed, an edit made elsewhere): the demo server saves then. */
+  changed?: () => void;
   private readonly lists = new Map<string, number>();
   private counter = 0;
 
@@ -61,6 +64,30 @@ export class MemoryTodoStore implements TodoStore {
     const list = collectionOf(objectUrl);
     const n = this.lists.get(list);
     if (n !== undefined) this.lists.set(list, n + 1);
+    this.changed?.();
+  }
+
+  /** The whole state as plain JSON (objects, list ctag counters, the ETag counter), for `restore`. */
+  snapshot(): TodoStoreState {
+    return {
+      objects: [...this.objects].map(([url, o]) => [url, { etag: o.etag, ics: o.ics }]),
+      lists: [...this.lists],
+      counter: this.counter,
+    };
+  }
+
+  /** Replaces the state with a `snapshot`'s: URLs, ETags and ctags carry on. Throws on a state of another shape, changing nothing. */
+  restore(state: TodoStoreState): void {
+    const ok = isObject(state) && Array.isArray(state.objects) && Array.isArray(state.lists) && Number.isInteger(state.counter) &&
+      state.objects.every((e) => Array.isArray(e) && typeof e[0] === 'string' && isObject(e[1]) &&
+        typeof e[1].etag === 'string' && typeof e[1].ics === 'string') &&
+      state.lists.every((e) => Array.isArray(e) && typeof e[0] === 'string' && Number.isInteger(e[1]));
+    if (!ok) throw new TypeError('Not a todo store state');
+    this.objects.clear();
+    for (const [url, o] of state.objects) this.objects.set(url, { etag: o.etag, ics: o.ics });
+    this.lists.clear();
+    for (const [url, n] of state.lists) this.lists.set(url, n);
+    this.counter = state.counter;
   }
 
   private record(call: string) {
@@ -88,6 +115,23 @@ export class MemoryTodoStore implements TodoStore {
     if (!obj) throw new Error(`No object at ${url}`);
     this.objects.set(url, { etag: this.etag(), ics: edit(obj.ics) });
     this.touch(url);
+  }
+
+  /**
+   * Simulates a move made elsewhere (MOVE, the ETag kept). Returns the new URL, or undefined when
+   * the move can't be made (no such object or list, or the target holds the name or the UID).
+   */
+  tamperMove(url: string, targetListUrl: string): string | undefined {
+    const cur = this.objects.get(url);
+    const destination = `${targetListUrl}${url.slice(url.lastIndexOf('/') + 1)}`;
+    if (!cur || !this.lists.has(targetListUrl) || this.objects.has(destination)) return undefined;
+    const uid = uidOf(cur.ics);
+    for (const [other, o] of this.objects) if (collectionOf(other) === targetListUrl && uidOf(o.ics) === uid) return undefined;
+    this.objects.delete(url);
+    this.objects.set(destination, cur);
+    this.touch(url);
+    this.touch(destination);
+    return destination;
   }
 
   /** The list was deleted: its objects go with it, as a real server deletes a collection's objects. */
@@ -189,6 +233,15 @@ export class MemoryTodoStore implements TodoStore {
     if (lost) await lost;
     return { url: destination, etag: this.returnEtags ? obj.etag || undefined : undefined };
   }
+}
+
+/** `MemoryTodoStore.snapshot`: plain JSON. */
+export interface TodoStoreState {
+  objects: [string, { etag: string; ics: string }][];
+  /** Each list's URL and its ctag counter. */
+  lists: [string, number][];
+  /** The ETag counter. */
+  counter: number;
 }
 
 const collectionOf = (objectUrl: string) => objectUrl.slice(0, objectUrl.lastIndexOf('/') + 1);

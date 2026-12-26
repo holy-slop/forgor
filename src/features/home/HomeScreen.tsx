@@ -12,6 +12,7 @@ import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetai
 import { useMemo, useState } from 'react';
 import { useWindowDimensions } from 'react-native';
 
+import type { DemoFaults } from '../../data/demo';
 import type { BoardSession } from '../../data/store/boardSession';
 import { selectBoards } from '../../data/store/selectors';
 import { BoardSettings } from '../deck/BoardSettings';
@@ -23,6 +24,7 @@ import { useEditingActivity } from '../../ui/editingActivity';
 import { useQuery } from '../../ui/useQuery';
 import { rowChrome } from '../../ui/theme';
 import { Heading, Row, Tiles } from './HomeRows';
+import { DemoMenu } from './DemoMenu';
 import { ConfirmDelete, HomeEditor } from './Editor';
 import { tagConfirmText, tagScope } from './tagEdit';
 import { TagSettings } from './TagSettings';
@@ -37,13 +39,15 @@ export type { HomeServices } from './useHome';
  * (`useQuery`), so Home needs a `WorkspaceContext` provider.
  */
 export function HomeScreen({
-  services, navigate, active, conflicts,
+  services, navigate, active, conflicts, faults,
 }: {
   services: HomeServices;
   navigate: (value: string) => void;
   active: boolean;
   /** The account's unresolved conflicts: while any exist the ••• menu opens the conflict editor. */
   conflicts?: { count: number; open(): void };
+  /** The connected demo server's faults: the ••• menu shows the Demo submenu while given. */
+  faults?: DemoFaults;
 }) {
   const {
     home, rows, lists, tasks, tagging, refresh, reload, save, remove, move, editTag: queueTagEdit,
@@ -131,6 +135,8 @@ export function HomeScreen({
               ) : null}
               <Button label="Edit" testID="home-edit-start" onPress={() => setEditing(true)}
                 modifiers={[accessibilityLabel('Edit lists and boards')]} />
+              {faults ? <Divider /> : null}
+              {faults ? <DemoMenu faults={faults} onChange={() => void services.sync?.run().catch(() => undefined)} /> : null}
             </Menu>
           )}
         </ToolbarItem>

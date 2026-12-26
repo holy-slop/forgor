@@ -1,0 +1,186 @@
+import { createDemoAdapter } from '../backends/demo';
+import type { BackendAdapter } from '../backends/types';
+import { MemoryDeckServer, type DeckServerState } from '../deck/memoryServer';
+import { HttpError } from '../errors';
+import { errorCategory } from '../errorText';
+import { MemoryTodoStore, type TodoStoreState } from '../memoryStore';
+import type { SyncStore } from '../sync/store';
+import { realTimers, type Timers } from '../sync/writeBehind';
+import { simulateCloudEdits } from './cloudEdits';
+import { MemoryListCollections, type ListCollectionsState } from './collections';
+import { createDemoDeckStore } from './deckBoard';
+import { DEMO_LIST, DEMO_LISTS } from './sampleTasks';
+import { createDemoStore } from './store';
+
+/** The records the demo server's state lives in: the task store, the list collections, the Deck server. */
+export const DEMO_RECORDS = { todos: 'demo/todos', lists: 'demo/lists', deck: 'demo/deck' } as const;
+
+/** A change is saved this long after the first served write that made it (later ones join that save). */
+export const SAVE_DELAY_MS = 300;
+
+/**
+ * The Demo menu's controls over the demo server (docs/development.md, "Demo menu"), so every
+ * conflict kind and recovery can be produced on the phone without an account. Faults are not the
+ * server's state: a restart comes back online, with no move failing and every list listed.
+ */
+export interface DemoFaults {
+  /** The network of all three servers: off, every request fails as `fetch` does offline. */
+  online: boolean;
+  /**
+   * Edits "another device" makes, aimed at the device's pending changes (one per conflict kind,
+   * `cloudEdits.ts`), not stopped by the network switch. Resolves with how many were made.
+   */
+  simulateCloudEdits(): Promise<number>;
+  /** The next move between lists fails once with server trouble (HTTP 503). */
+  failNextMove(): void;
+  /** The list (by its URL, `lists()`'s id) leaves the listings until the demo server is rebuilt, as if unshared elsewhere. */
+  hideList(id: string): void;
+  /** The lists Hide a List can hide: the listed ones, in listing order. */
+  lists(): { id: string; name: string }[];
+}
+
+export interface DemoServer {
+  /** The demo backend over these servers, with both parts (lists and boards). */
+  adapter: BackendAdapter;
+  faults: DemoFaults;
+  /** Saves the servers' state now (it also saves by itself after each change). Never rejects: a failure is logged. */
+  save(): Promise<void>;
+  /** Deletes the demo records: the next `createDemoServer` seeds again. Nothing is saved after it. */
+  clear(): Promise<void>;
+}
+
+export interface DemoServerOptions {
+  /** The sample data's "today", the Deck server's clock and the cloud edits' stamps. */
+  now: () => Date;
+  /**
+   * The device's records: the servers' state goes in `demo/…`, and the cloud edits read the
+   * device's rows from it to find its pending changes.
+   */
+  records: SyncStore;
+  /** The save delay (real timers by default). */
+  timers?: Timers;
+  /** Categories only: never names, titles, URLs or raw messages. */
+  log?: (message: string) => void;
+}
+
+interface Servers {
+  todos: MemoryTodoStore;
+  lists: MemoryListCollections;
+  deck: MemoryDeckServer;
+}
+
+/** The list collections wired to the task store as a real server is: a new list is known, a deleted one takes its tasks. */
+const listsOver = (todos: MemoryTodoStore, seed: typeof DEMO_LISTS) =>
+  new MemoryListCollections(seed, (url) => todos.addList(url), (url) => todos.removeList(url));
+
+function seed(now: () => Date): Servers {
+  const todos = createDemoStore(now());
+  return { todos, lists: listsOver(todos, DEMO_LISTS), deck: createDemoDeckStore(now(), now).server };
+}
+
+/** The servers as last saved; undefined without saved records. Throws on records it can't read. */
+async function restore(records: SyncStore, now: () => Date): Promise<Servers | undefined> {
+  const [todosState, listsState, deckState] = await Promise.all([
+    records.get<TodoStoreState>(DEMO_RECORDS.todos),
+    records.get<ListCollectionsState>(DEMO_RECORDS.lists),
+    records.get<DeckServerState>(DEMO_RECORDS.deck),
+  ]);
+  if (todosState === undefined && listsState === undefined && deckState === undefined) return undefined;
+  const todos = new MemoryTodoStore(DEMO_LIST.url);
+  todos.restore(todosState!);
+  const lists = listsOver(todos, []);
+  lists.restore(listsState!);
+  const deck = new MemoryDeckServer({ user: { uid: 'demo', displayName: 'You' }, now });
+  deck.restore(deckState!);
+  return { todos, lists, deck };
+}
+
+/**
+ * The demo server ("Use Demo Server"): the sample lists, tasks and boards on the memory servers,
+ * persisted in the `demo/…` records so a connected demo survives a restart and the device's stored
+ * remote refs keep pointing at the same items (ids, ETags and ctags carry on). Restores the saved
+ * state, or seeds the sample data (`DEMO_LISTS`, `createDemoDeckStore`) when there is none or it
+ * can't be read, and saves that seed at once (a later seed would have other dates under the same
+ * ETags). After that, every change (a served write, a cloud edit) is saved `SAVE_DELAY_MS` later.
+ */
+export async function createDemoServer(options: DemoServerOptions): Promise<DemoServer> {
+  const { now, records } = options;
+  const timers = options.timers ?? realTimers;
+  const log = options.log ?? (() => undefined);
+  let restored: Servers | undefined;
+  try {
+    restored = await restore(records, now);
+  } catch (error) {
+    log(`demo: restoring failed: ${errorCategory(error)}`);
+  }
+  const { todos, lists, deck } = restored ?? seed(now);
+  const network = { online: true };
+  todos.network = network;
+  lists.network = network;
+  deck.network = network;
+
+  let tail: Promise<void> = Promise.resolve();
+  let cancelSave: (() => void) | undefined;
+  let cleared = false;
+
+  const write = async () => {
+    if (cleared) return;
+    try {
+      await records.batch([
+        { key: DEMO_RECORDS.todos, value: todos.snapshot() },
+        { key: DEMO_RECORDS.lists, value: lists.snapshot() },
+        { key: DEMO_RECORDS.deck, value: deck.snapshot() },
+      ]);
+    } catch (error) {
+      log(`demo: saving failed: ${errorCategory(error)}`);
+    }
+  };
+  const save = (): Promise<void> => {
+    cancelSave?.();
+    cancelSave = undefined;
+    return (tail = tail.then(write));
+  };
+  const changed = () => {
+    if (cleared || cancelSave) return;
+    cancelSave = timers.set(() => {
+      cancelSave = undefined;
+      void save();
+    }, SAVE_DELAY_MS);
+  };
+  if (!restored) await save();
+  todos.changed = changed;
+  lists.changed = changed;
+  deck.changed = changed;
+
+  const adapter = createDemoAdapter({ lists, todos, deck });
+  const faults: DemoFaults = {
+    get online() {
+      return network.online;
+    },
+    set online(online: boolean) {
+      network.online = online;
+    },
+    simulateCloudEdits: () => simulateCloudEdits({ records, backend: adapter.id, todos, lists, deck, now }),
+    failNextMove() {
+      todos.failNextMove = new HttpError('Moving the task failed (HTTP 503)', 503);
+    },
+    hideList(id) {
+      lists.hidden.add(id);
+    },
+    lists: () => lists.all().filter((list) => !lists.hidden.has(list.url)).map((list) => ({ id: list.url, name: list.displayName })),
+  };
+
+  return {
+    adapter,
+    faults,
+    save,
+    clear() {
+      cleared = true;
+      cancelSave?.();
+      cancelSave = undefined;
+      const done = tail.then(() => records.batch([], Object.values(DEMO_RECORDS)));
+      tail = done.catch(() => undefined);
+      return done;
+    },
+  };
+}

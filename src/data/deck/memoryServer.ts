@@ -99,6 +99,18 @@ interface Comment {
   parentId: number;
 }
 
+/** `MemoryDeckServer.snapshot`: plain JSON, every table and counter (the user is the constructor's). */
+export interface DeckServerState {
+  users: [string, string][];
+  boards: Board[];
+  labels: Label[];
+  stacks: Stack[];
+  cards: Card[];
+  comments: Comment[];
+  nextId: number;
+  clock: number;
+}
+
 type Body = Record<string, unknown>;
 type Handler = (params: number[], body: Body, query: URLSearchParams) => unknown;
 
@@ -150,6 +162,8 @@ export class MemoryDeckServer {
    * logged in `calls`), before it is served.
    */
   network?: { online: boolean };
+  /** Called after a write changed the server's state (also one made elsewhere): the demo server saves then. */
+  changed?: () => void;
   private readonly users = new Map<string, string>();
   private readonly boards = new Map<number, Board>();
   private readonly labels = new Map<number, Label>();
@@ -234,7 +248,9 @@ export class MemoryDeckServer {
       if (!m) continue;
       const params = m.slice(1).filter((v) => v !== undefined && /^\d+$/.test(v)).map(Number);
       const body = (req.body ?? {}) as Body;
-      return clone(handler(params, typeof body === 'object' && body !== null ? body : {}, new URLSearchParams(search)));
+      const answer = clone(handler(params, typeof body === 'object' && body !== null ? body : {}, new URLSearchParams(search)));
+      if (req.method !== 'GET') this.changed?.();
+      return answer;
     }
     throw new HttpError(`No such route (HTTP 404): ${req.method} ${path}`, 404);
   }
@@ -313,6 +329,7 @@ export class MemoryDeckServer {
     const board = this.boards.get(boardId);
     if (!board) throw new Error(`No board ${boardId}`);
     Object.assign(board, rights);
+    this.changed?.();
   }
 
   card(id: number): (Card & { boardId: number }) | undefined {
@@ -325,6 +342,41 @@ export class MemoryDeckServer {
     const card = this.cards.get(cardId);
     if (!card) throw new Error(`No card ${cardId}`);
     Object.assign(card, patch, { lastModified: this.tick() });
+    this.changed?.();
+  }
+
+  /** The whole state as plain JSON, for `restore`. */
+  snapshot(): DeckServerState {
+    return clone({
+      users: [...this.users], boards: [...this.boards.values()], labels: [...this.labels.values()],
+      stacks: [...this.stacks.values()], cards: [...this.cards.values()], comments: [...this.comments.values()],
+      nextId: this.nextId, clock: this.clock,
+    });
+  }
+
+  /** Replaces the state with a `snapshot`'s: ids, the id counter and the clock carry on. Throws on a state of another shape, changing nothing. */
+  restore(state: DeckServerState): void {
+    const rows = (v: unknown) => Array.isArray(v) && v.every((row) => typeof row === 'object' && row !== null && Number.isInteger((row as { id?: unknown }).id));
+    const ok = typeof state === 'object' && state !== null && Array.isArray(state.users) &&
+      state.users.every((u) => Array.isArray(u) && typeof u[0] === 'string' && typeof u[1] === 'string') &&
+      rows(state.boards) && rows(state.labels) && rows(state.stacks) && rows(state.cards) && rows(state.comments) &&
+      Number.isInteger(state.nextId) && Number.isFinite(state.clock);
+    if (!ok) throw new TypeError('Not a Deck server state');
+    const copy = clone(state);
+    const fill = <T extends { id: number }>(map: Map<number, T>, items: T[]) => {
+      map.clear();
+      for (const item of items) map.set(item.id, item);
+    };
+    this.users.clear();
+    for (const [uid, name] of copy.users) this.users.set(uid, name);
+    this.users.set(this.user.uid, this.users.get(this.user.uid) ?? this.user.displayName);
+    fill(this.boards, copy.boards);
+    fill(this.labels, copy.labels);
+    fill(this.stacks, copy.stacks);
+    fill(this.cards, copy.cards);
+    fill(this.comments, copy.comments);
+    this.nextId = copy.nextId;
+    this.clock = copy.clock;
   }
 
   // -- helpers ---------------------------------------------------------------------------------
