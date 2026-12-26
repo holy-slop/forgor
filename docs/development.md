@@ -11,7 +11,7 @@ npx expo start --go
 
 Add `--tunnel` (and a fixed `--port` if you like) when the phone is not on the same network; see [Dev server and Fast Refresh](#dev-server-and-fast-refresh).
 
-Open the QR code on an iPhone with a compatible Expo Go on the same network. This build runs device-only: it opens straight into Home on the iPhone's own store and needs no sign-in.
+Open the QR code on an iPhone with a compatible Expo Go on the same network. It opens straight into Home on the iPhone's own store and needs no sign-in; Home's ••• → Nextcloud… → Use Demo Server syncs with sample data kept on the phone.
 
 Run Metro from a checkout with its own installed `node_modules`, including for editor and rich-text checks. A worktree symlink to dependencies outside the project can pass tests while Expo DOM components fail to load in development. Use the checkout containing the dependencies and the revision you want to test.
 
@@ -62,33 +62,36 @@ EAS Workflows run `.eas/workflows/checks.yml` (Jest, tsc, lint on a Linux worker
 
 ## Checking on a phone
 
-Device checks happen on the owner's iPhone: open Forgor in Expo Go on iOS 26+; it runs device-only on the iPhone's own store, with no sign-in. Never sign it in to the real server. Record the screen, taps and actual result for any failure, and take screenshots only of the device-only app. Things worth checking by hand because nothing else covers them:
+Device checks happen on the owner's iPhone: open Forgor in Expo Go on iOS 26+; it opens on the iPhone's own store and needs no account. Agents never sign it in to the real server (the app has no write guard); sync is checked with **Use Demo Server**. Record the screen, taps and actual result for any failure, and take screenshots only of the device's own data or the demo server. Things worth checking by hand because nothing else covers them:
 
 - Native VoiceOver speech, Dynamic Type at the largest size, light and dark mode, 12/24-hour time, caret continuity and keyboard timing.
 - Taps on multi-button rows (see [SwiftUI List rows](expo-ui.md#swiftui-list-rows)).
 - Comment edit and delete, board and tag recolour, Move to column and the 401 flow were never covered by an automated or QA run.
-- Offline sync and conflicts: see the checklist below.
+- Accounts, locations and Sync Issues: see the checklists below.
 - Interop with tasks *created in the Nextcloud Tasks web app* is still proven only by fixtures modelled on the web's source. Pending on a real account: recurrence end dates ("ends on" day near midnight), whether the web still shows a repeat badge after the final occurrence, and tags containing an escaped comma.
 
 ### Demo menu
 
-In demo mode Home's ••• menu ends with a **Demo** submenu (`features/home/DemoMenu.tsx` over `data/demo/faults.ts`). It is not shown for a real account.
+While the demo server is connected (Home's ••• → **Nextcloud…** → **Use Demo Server**), Home's ••• menu ends with a **Demo** submenu (`features/home/DemoMenu.tsx` over `data/demo/server.ts` and `data/demo/cloudEdits.ts`). Every item runs a sync pass after its change.
 
-- **Go Offline / Go Online.** Offline, the in-memory CalDAV and Deck servers fail every request the way `fetch` does without a network, and the demo's connectivity says offline. Going online runs a sync pass.
-- **Simulate Cloud Edits.** Edits "another device" makes, aimed at your pending changes so each kind of conflict can be produced: the first pending reminder is changed where you changed it (overlapping title words or notes lines, another date or URL; any change if you deleted it), the second is deleted and the third rescheduled; the first edited card's description (or title) is changed where you changed it, the first moved card is moved to another column, the second moved card's target column is deleted and the second edited card is archived. With nothing pending it adds a line to the first open reminder's notes and the first card's description, which merge with your next edits. An alert says what changed; while offline the edits arrive when you go online.
-- **Fail Next Move.** The next move to another list fails once with server trouble, for Move Results and Retry Move. Use it online: an offline move is queued instead.
-- **Hide a List.** Hides the first list after 10 seconds, so there is time to open it and start typing: the list turns into List Unavailable and the typed title is kept for Copy or Discard. Pull to refresh on Home lists it again.
+- **Go Offline / Go Online.** Offline, the demo's CalDAV and Deck servers fail every request the way `fetch` does without a network; nothing shows for it, and edits wait. Going online syncs them.
+- **Simulate Cloud Edits.** Edits "another device" makes, aimed at your pending changes, so it needs some: **Go Offline**, edit, **Simulate Cloud Edits**, then **Go Online**. A reminder or card deleted here is edited in the cloud; one moved here is moved elsewhere; a changed date or link is changed differently; a changed title, notes or description is changed where you changed it (you get a "… (copy)"); any other change meets a cloud delete; of the lists and boards with changes left over, the first list is deleted in the cloud, the second turns read-only, and the first board is deleted. An alert says how many edits were made (offline: "Go online to see them arrive."). With nothing pending it adds a line to the first open reminder's notes and the first card's description, which merge with your next edits.
+- **Fail Next Move.** The next move between lists fails once with server trouble. Use it online: an offline move just waits.
+- **Hide a List.** A submenu of the demo server's lists. The chosen list leaves the server's listing at once, as if unshared elsewhere: the pass removes it from the iPhone, or, with unsent changes in it, asks in Sync Issues as deleted in the cloud. It stays hidden until the app restarts; then the server lists it again.
 
-### Offline and conflicts on the phone
+### Accounts, locations and Sync Issues on the phone
 
-Leaving the demo discards its data, so restart survival can't be checked in demo (Jest covers it). In demo, check:
+The demo server keeps its data across restarts until it is disconnected. In demo, check:
 
-- **Status line.** Go Offline, then edit: Home, the list, smart results and a board show "Offline · N changes waiting" (just "Offline" with nothing waiting), N follows each edit and no error banner appears. Go Online: the line goes and the changes sync.
-- **Conflicts on Go Online.** Offline, edit the titles of three reminders, the descriptions of two cards, and move two other cards to different columns; Simulate Cloud Edits; Go Online. The editor opens with one section per conflict (an overlapping title, a reminder deleted in the cloud, an overlapping description, a card archived in the cloud, a move clash, a column gone); the rescheduled reminder merges on its own.
-- **Editor gate.** Repeat with a title field focused, or a details, settings or card sheet open, when going online: the editor waits until you close it. **Later** closes the editor; Home's ••• → **Resolve Conflicts (N)** reopens it, also while Home's own list actions are disabled.
+- **Use Demo Server and the Demo menu.** Nextcloud… → Use Demo Server: the sheet closes, the sample lists and boards appear beside the iPhone's own, and Home's ••• shows the Demo submenu nested inside it. Close Expo Go and reopen: the demo is still connected, with your edits.
+- **Sign in** (the owner only, with an account they are ready to let Forgor write to). Nextcloud… → address → Sign In opens the server's own login page; after granting access the sheet closes, the account's lists and boards appear and the iPhone's own stay. Cancelling the browser leaves everything as it was.
+- **Sign out: Keep and Remove.** Disconnect (or Sign Out) asks Remove from This iPhone / Keep on This iPhone, with how many lists and boards are on this iPhone. Keep after renaming a demo list: they stay as the iPhone's own and Location rows disappear; Use Demo Server again (a fresh demo server): the kept lists are not duplicated and the renamed one keeps its new name. Remove with an unsent change (Go Offline, edit first): a second alert asks Remove Anyway; Cancel keeps everything.
+- **Location in both directions.** In List Settings and Board Settings a Location row shows only while connected. Move an iPhone list and a board with comments to the demo server: they appear there with their reminders, cards and comments. Move one back: "Move to This iPhone?" first; afterwards Location says On This iPhone, the item keeps every change, and Archive is gone from Board Settings. Offline the move to the iPhone waits: Go Online, and it leaves the server.
+- **Sync Issues.** Go Offline; in one list change a reminder's title, another's date and delete a third; rename another list; change one card's title and another's due date; Simulate Cloud Edits; Go Online. The sheet opens by itself with one row each for the date, the deleted reminder, the card's due date and the renamed list (deleted in the cloud), grouped without headers (the list last); the two title clashes show as "… (copy)" items instead of rows. Home's ••• shows Resolve Issues (N) until they are answered.
+- **Editor gate.** Repeat with a title field focused, or a details, settings, card or Nextcloud… sheet open, when going online: the sheet waits until you close it. **Later** closes it; Home's ••• → **Resolve Issues (N)** reopens it, also while Home's own list actions are disabled.
 - **Warning triangles** on held rows: reminders in their list, cards on their board, and both in smart results and tag results.
-- **Menu rows.** Each conflict is one row; only its label opens the native menu. The menu starts with a header line saying what clashed, destructive options (Delete Anyway, Discard…) are red, the chosen option shows a check (and the row's triangle turns into a check), and Copy Text sits in its own group below: tapping it copies and does nothing else (it never resolves or discards).
-- **Demo menu.** The Demo submenu opens nested inside Home's •••. Hide a List takes 10 seconds; Fail Next Move shows Move Results and Retry Move.
+- **Menu rows.** Each issue is one row; only its label opens the native menu. The menu starts with a header line saying what clashed, destructive options (Delete Anyway, Discard, Discard My Change…) are red, the chosen option shows a check (and the row's triangle turns into a check), and Copy Text sits in its own group below: tapping it copies and does nothing else (it never resolves or discards).
+- **Fail Next Move and Hide a List.** Fail Next Move, then move a reminder to another list online: the move goes through on a later pass by itself. Hide a List: Home and smart results drop it at once, and it is back after a restart.
 
 ### Known gaps
 

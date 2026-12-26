@@ -23,12 +23,13 @@ The owner tests every round on the phone. Keep these unless the owner changes th
 
 ## Menus and settings
 
-- **One ••• menu per screen**, no separate Edit or + buttons. Home's holds New List/Group/Board/Smart List, **Resolve Conflicts (N)** while any exist, and Edit (in demo mode also the **Demo** submenu); while editing, Done takes its place. A list's ••• holds List Settings (and the rest); a board's holds only **Board Settings** and **Refresh**.
-- **Settings sheets**, not editors scattered over menus: one per list, board or group (name, colour, icon), opened from the **gear** in Home's Edit mode. The gear is its own element beside the row, not inside the row's button. List Settings is also in the list's ••• and ends with Delete List. Board Settings holds rename and recolour, columns (rename, delete, reorder, add), tags, and Archive/Delete Board. Columns and tags apply at once; name and colour apply on Done.
+- **One ••• menu per screen**, no separate Edit or + buttons. Home's holds New List/Group/Board/Smart List, **Resolve Issues (N)** while any exist, **Sign In Again…** while the server refuses the sign-in, Edit, **Nextcloud…** (the account sheet: Sign In, Use Demo Server, Sign Out or Disconnect) and, while the demo server is connected, the **Demo** submenu; while editing, Done takes its place. A list's ••• holds List Settings (and the rest); a board's holds only **Board Settings** and **Refresh**.
+- **Settings sheets**, not editors scattered over menus: one per list, board or group (name, colour, icon), opened from the **gear** in Home's Edit mode. The gear is its own element beside the row, not inside the row's button. List Settings is also in the list's ••• and ends with Delete List. List and Board Settings show a **Location** row (On This iPhone or the account) only while an account is connected; it applies at once, and moving to this iPhone asks first. Board Settings holds rename and recolour, columns (rename, delete, reorder, add), tags, and Archive/Delete Board. Columns and tags apply at once; name and colour apply on Done.
 
-## Conflict editor
+## Sync Issues
 
-- One sheet (Later · Conflicts · Done) of menu rows, no sub-pages; destructive options in red.
+- One sheet (Later · Sync Issues · Done) of menu rows, no sub-pages and no group headers: the rows keep their grouping (conflicts, changes the server refused, items deleted in the cloud, read-only ones, then the iPhone's storage issues) without titles. Destructive options in red.
+- It opens by itself only for an issue not seen before while nothing is being edited, and never for a failed save (that only counts in Resolve Issues (N)).
 
 ## Home and tags
 
