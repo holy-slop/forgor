@@ -1,9 +1,11 @@
 import type { Card, Task } from '../../../model';
 import { LocalMeta, MemoryKeyValueStore } from '../../local';
-import { MemorySyncStore } from '../../sync/store';
+import { MemorySyncStore, type SyncStore } from '../../sync/store';
+import type { Timers } from '../../timers';
 import { Workspace, type WorkspaceOptions } from '../../workspace';
 import { createBoard, createCard, createColumn } from '../boards';
 import { createList } from '../lists';
+import { LocalStore, type LocalStoreOptions } from '../localStore';
 
 export interface WorkspaceSeed {
   lists?: { name: string; tasks?: (Partial<Task> & { title: string })[] }[];
@@ -66,4 +68,20 @@ export async function makeWorkspace(
     }
   });
   return { workspace, ids };
+}
+
+/**
+ * A `LocalStore` over `inner` whose writes fail while `failing()` holds; its retries wait in `queue`
+ * (call one to run it). The device store of the storage-issue tests.
+ */
+export function flakyStore(inner: MemorySyncStore, failing: () => boolean = () => false, options: LocalStoreOptions = {}) {
+  const records: SyncStore = {
+    get: (k) => inner.get(k),
+    scan: (p, o) => inner.scan(p, o),
+    batch: (puts, deletes) => (failing() ? Promise.reject(new Error('disk')) : inner.batch(puts, deletes)),
+    clear: () => inner.clear(),
+  };
+  const queue: (() => void)[] = [];
+  const timers: Timers = { set: (fn) => (queue.push(fn), () => undefined) };
+  return { store: new LocalStore(records, { ...options, timers }), queue };
 }

@@ -10,7 +10,7 @@ import { BoardSession } from './store/boardSession';
 import { createBoard, deleteBoard, deleteLabel, mergeLabel, setBoardLocation, updateLabel } from './store/boards';
 import { createList, deleteList, moveTasks, reorderLists, retagAllTasks, setListLocation, updateList } from './store/lists';
 import { ListSession } from './store/listSession';
-import { LocalStore, type StorageIssue } from './store/localStore';
+import { LocalStore, storageIssue, type StorageIssue, type StorageIssues } from './store/localStore';
 import type { TableName } from './store/types';
 import { ConflictCenter, type Resolution } from './sync/conflicts';
 import type { Connectivity } from './sync/connectivity';
@@ -106,7 +106,7 @@ const LOCAL_ONLY: ReadonlySet<TableName> = new Set(['drafts']);
  * synced by a `SyncEngine` that a `SyncScheduler` drives (passes on launch, on connectivity, after
  * user edits, on `foreground` and on `sync`), with its state in `status`.
  */
-export class Workspace {
+export class Workspace implements StorageIssues {
   readonly store: LocalStore;
   readonly meta: LocalMeta;
   /** Over `records` (`conflict/…`); hydrated by `start`. */
@@ -130,6 +130,10 @@ export class Workspace {
   private disposed = false;
   private statusSnapshot: WorkspaceStatus = UNCONNECTED;
   private readonly statusListeners = new Set<() => void>();
+  /** Saved items read elsewhere that couldn't be read (`noteUnreadable`), until Discard. */
+  private unreadableElsewhere = 0;
+  private mergedIssues?: { from: readonly StorageIssue[]; extra: number; issues: readonly StorageIssue[] };
+  private readonly storageListeners = new Set<() => void>();
   /** Open `watchComments` watches, each with the connected engine's watch while one is connected. */
   private readonly watches = new Set<Watch>();
 
@@ -494,15 +498,58 @@ export class Workspace {
     return this.store.persisted();
   }
 
-  /** What is wrong with the device's storage (Sync Issues lists and counts it beside the conflicts). */
-  storageIssues = (): readonly StorageIssue[] => this.store.storageIssues();
+  /**
+   * What is wrong with the device's storage (Sync Issues lists and counts it beside the conflicts):
+   * the device store's issues, with the saved items read elsewhere that couldn't be read
+   * (`noteUnreadable`) counted in its unreadable ones. The same array until that changes.
+   */
+  storageIssues = (): readonly StorageIssue[] => {
+    const own = this.store.storageIssues();
+    if (!this.unreadableElsewhere) return own;
+    if (this.mergedIssues?.from !== own || this.mergedIssues.extra !== this.unreadableElsewhere) {
+      const unreadable = own.find((issue) => issue.kind === 'unreadable')?.count ?? 0;
+      const issues = [...own.filter((issue) => issue.kind !== 'unreadable'), storageIssue('unreadable', unreadable + this.unreadableElsewhere)];
+      this.mergedIssues = { from: own, extra: this.unreadableElsewhere, issues };
+    }
+    return this.mergedIssues.issues;
+  };
 
   /** Runs whenever `storageIssues()` changes; returns the undo. */
-  subscribeStorage = (listener: () => void): (() => void) => this.store.subscribeStorage(listener);
+  subscribeStorage = (listener: () => void): (() => void) => {
+    this.storageListeners.add(listener);
+    const stop = this.store.subscribeStorage(listener);
+    return () => {
+      this.storageListeners.delete(listener);
+      stop();
+    };
+  };
+
+  /**
+   * Saved state outside the device store that couldn't be read and was set up again (the demo
+   * server's): one more unreadable saved item in Sync Issues, so it isn't replaced silently.
+   * Discard clears it (nothing is left to delete).
+   */
+  noteUnreadable(): void {
+    this.unreadableElsewhere++;
+    this.tellStorage();
+  }
 
   /** Deletes the records kept at launch because they couldn't be read (Sync Issues' Discard). */
-  discardUnreadable(): Promise<void> {
-    return this.store.discardUnreadable();
+  async discardUnreadable(): Promise<void> {
+    await this.store.discardUnreadable();
+    if (!this.unreadableElsewhere) return;
+    this.unreadableElsewhere = 0;
+    this.tellStorage();
+  }
+
+  private tellStorage(): void {
+    for (const listener of [...this.storageListeners]) {
+      try {
+        listener();
+      } catch {
+        // ignored: one listener's error doesn't stop the others
+      }
+    }
   }
 
   dispose(): void {
@@ -515,6 +562,7 @@ export class Workspace {
       connection.engine.dispose();
     }
     this.statusListeners.clear();
+    this.storageListeners.clear();
     for (const s of this.lists.values()) s.dispose();
     for (const s of this.boards.values()) s.dispose();
     this.lists.clear();

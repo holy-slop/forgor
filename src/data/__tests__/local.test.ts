@@ -1,4 +1,4 @@
-import { LocalMeta, MemoryKeyValueStore, type SmartListDefinition } from '../local';
+import { cachedKey, LocalMeta, MemoryKeyValueStore, type SmartListDefinition } from '../local';
 
 const store = new MemoryKeyValueStore();
 const meta = new LocalMeta(store);
@@ -205,4 +205,9 @@ describe('synchronous reads (what the screens gate on)', () => {
     expect(await local.getBoardPrefs('b')).toEqual({ view: 'list' });
     expect(local.boardPrefs('b')).toEqual({ view: 'list' });
   });
+});
+
+it('only the keys the synchronous reads answer are kept in memory (the CACHED pattern is anchored)', () => {
+  for (const key of ['groups', 'smartLists', 'list:a', 'board:b', 'icon:c']) expect(cachedKey(key)).toBe(true);
+  for (const key of ['groupsBackup', 'smartListsOld', 'recentTags', 'recentLabels', 'xlist:a', 'my-board:b']) expect(cachedKey(key)).toBe(false);
 });

@@ -248,7 +248,10 @@ export function HomeScreen({
           ) : creating ? <SmartEditor services={services} close={() => setCreating(false)}
             saved={() => { setCreating(false); void reload().catch(() => {}); }} /> : boardSettings ? (
             <HomeBoardSettings session={boardSettings} onClose={() => setBoardSettings(undefined)}
-              deleteBoard={() => { services.boards.delete(boardSettings.boardId).catch(() => undefined); }} />
+              deleteBoard={() => {
+                services.boards.delete(boardSettings.boardId)
+                  .catch((error) => log?.(`deck: deleting a board failed: ${errorCategory(error)}`));
+              }} />
           ) : tagSettings ? (
             <TagSettings key={tagSettings.tag} tag={tagSettings.tag} color={tagSettings.color}
               scope={tagScope(tagSettings.tag, account, boards, labels)}

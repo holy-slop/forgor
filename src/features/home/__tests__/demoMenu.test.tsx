@@ -20,7 +20,7 @@ jest.mock('@expo/ui/swift-ui', () => {
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
 jest.mock('../../../ui/components/States', () => ({
-  ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading',
+  EmptyState: 'Empty', LoadingState: 'Loading',
 }));
 jest.mock('../useHome', () => ({
   useHome: () => ({
@@ -42,13 +42,27 @@ beforeEach(async () => {
 });
 
 function fakeFaults(): DemoFaults & { hidden: string[] } {
+  const listeners = new Set<() => void>();
+  const tell = () => listeners.forEach((l) => l());
+  let online = true;
   return {
-    online: true,
+    get online() {
+      return online;
+    },
+    setOnline(next: boolean) {
+      online = next;
+      tell();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
     hidden: [],
     simulateCloudEdits: jest.fn(async () => 3),
     failNextMove: jest.fn(),
     hideList(id: string) {
       this.hidden.push(id);
+      tell();
     },
     lists() {
       return [{ id: 'a', name: 'Reminders' }, { id: 'b', name: 'Work' }].filter((l) => !this.hidden.includes(l.id));
@@ -124,5 +138,28 @@ test('each Demo item makes its change, then runs a sync pass', async () => {
   expect(faults.hidden).toEqual(['b']);
   expect(run).toHaveBeenCalledTimes(6);
   expect(lists().map((i) => i.props.label)).toEqual(['Reminders']);
+  await act(async () => root.unmount());
+});
+
+test('the network label redraws on any change, also one made elsewhere', async () => {
+  const faults = fakeFaults();
+  const root = await render(faults);
+  expect(find(root, 'demo-offline')[0].props.label).toBe('Go Offline');
+  await act(async () => faults.setOnline(false));
+  expect(find(root, 'demo-offline')[0].props.label).toBe('Go Online');
+  expect(run).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
+});
+
+test('Hide a List is hidden when every list is hidden', async () => {
+  const faults = fakeFaults();
+  const root = await render(faults);
+  expect(find(root, 'demo-hide-list')).toHaveLength(1);
+  await act(async () => faults.hideList('a'));
+  expect(find(root, 'demo-hide-list')).toHaveLength(1);
+  await act(async () => faults.hideList('b'));
+  expect(find(root, 'demo-hide-list')).toEqual([]);
+  // The rest of the menu stays.
+  for (const id of ['demo-menu', 'demo-offline', 'demo-cloud-edits', 'demo-fail-move']) expect(find(root, id)).toHaveLength(1);
   await act(async () => root.unmount());
 });

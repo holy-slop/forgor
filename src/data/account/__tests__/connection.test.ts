@@ -1207,3 +1207,66 @@ describe('part 6 coverage', () => {
     expect(workspace.conflicts.getSnapshot().conflicts).toEqual([]);
   });
 });
+
+describe('part 6 app residuals', () => {
+  test('renew revokes the old app password after the new sign-in succeeds', async () => {
+    const server = cloud();
+    const workspace = await open();
+    let as = ALICE;
+    const { connection, revoke, log } = connect(workspace, server, { as: () => as });
+    await connection.signIn('cloud.example');
+    await workspace.sync();
+    expect(revoke).not.toHaveBeenCalled();
+
+    as = { ...ALICE, appPassword: 'app-3' };
+    await connection.renew();
+    expect(revoke).toHaveBeenCalledTimes(1);
+    expect(revoke).toHaveBeenCalledWith(ALICE);
+    // A failed revoke of the old one is logged, and the renewed account stays.
+    revoke.mockRejectedValueOnce(new Error('HTTP 401'));
+    as = { ...ALICE, appPassword: 'app-4' };
+    await connection.renew();
+    await Promise.resolve();
+    expect(revoke).toHaveBeenLastCalledWith({ ...ALICE, appPassword: 'app-3' });
+    expect(log).toHaveBeenCalledWith('account: revoking failed: error');
+    expect(workspace.backend?.id).toBe('nextcloud');
+  });
+
+  test('AccountConnection survives an effect re-run', async () => {
+    const server = cloud();
+    const workspace = await open();
+    const { connection, makeAdapter } = connect(workspace, server, { storage: memoryStorage(ALICE) });
+    const listener = jest.fn();
+    // Strict Mode and Fast Refresh run the effect, its cleanup, and the effect again.
+    let unsubscribe = connection.subscribe(listener);
+    void connection.restore();
+    connection.dispose();
+    unsubscribe();
+    unsubscribe = connection.subscribe(listener);
+    await connection.restore();
+    expect(makeAdapter).toHaveBeenCalledTimes(1);
+    expect(connection.state).toEqual({ kind: 'nextcloud', loginName: 'alice', server: SERVER });
+    expect(workspace.backend?.id).toBe('nextcloud');
+    expect(listener).toHaveBeenCalled();
+    unsubscribe();
+  });
+
+  test('a demo restore that fails shows a storage issue instead of reseeding silently', async () => {
+    const records = new MemorySyncStore();
+    await records.batch([{ key: DEMO_CONNECTED, value: true }, { key: DEMO_RECORDS.todos, value: { objects: 42 } }]);
+    const workspace = await open(records);
+    const { connection } = connect(workspace, cloud());
+    expect(workspace.storageIssues()).toEqual([]);
+    await connection.restore();
+    // Seeded again, and said so in Sync Issues.
+    expect(connection.state).toEqual({ kind: 'demo' });
+    await workspace.sync();
+    expect(listsNamed(workspace, 'Reminders')).toHaveLength(1);
+    expect(workspace.storageIssues()).toEqual([
+      { kind: 'unreadable', count: 1, message: "1 saved item couldn't be read on this iPhone." },
+    ]);
+    // Discard clears it.
+    await workspace.discardUnreadable();
+    expect(workspace.storageIssues()).toEqual([]);
+  });
+});

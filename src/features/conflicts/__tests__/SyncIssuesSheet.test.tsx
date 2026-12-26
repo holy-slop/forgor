@@ -2,9 +2,9 @@ import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { ConflictCenter, conflictId, ResolutionRefused, type Conflict, type Resolution } from '../../../data/sync/conflicts';
-import { LocalStore } from '../../../data/store/localStore';
-import { MemorySyncStore, type SyncStore } from '../../../data/sync/store';
-import type { Timers } from '../../../data/timers';
+import type { StorageIssues } from '../../../data/store/localStore';
+import { MemorySyncStore } from '../../../data/sync/store';
+import { flakyStore } from '../../../data/store/__tests__/fixtures';
 import { copyText } from '../../../platform/clipboard';
 import { SyncIssuesSheet } from '../SyncIssuesSheet';
 
@@ -55,7 +55,7 @@ function fakeCenter(initial: Conflict[], failing: string[] = [], failure: () => 
   };
 }
 
-type Storage = Pick<LocalStore, 'storageIssues' | 'subscribeStorage' | 'discardUnreadable'>;
+type Storage = StorageIssues;
 
 async function render(center: ReturnType<typeof fakeCenter> | ConflictCenter, onClose = jest.fn(), storage?: Storage) {
   view = createRoot();
@@ -119,7 +119,7 @@ test('every kind is one row with a menu: conflicts, then refused changes, contai
     base('f2', { fields: [scalar('url', 'URL', 'a', 'b')] }),
   ]);
   await render(center);
-  expect(sheet().children).toBeDefined();
+  expect(sheet().isPresented).toBe(true);
   expect(sections()).toEqual([
     ['sync-issues-conflicts', undefined, ['f1', 'f2', 'e', 'd', 'm', 'c'].map((id) => 'conflict-section-' + id)],
     ['sync-issues-refused', undefined, ['conflict-section-r']],
@@ -138,7 +138,7 @@ test('every kind is one row with a menu: conflicts, then refused changes, contai
 test('the sections keep their grouping but have no group headers', async () => {
   const inner = new MemorySyncStore();
   await inner.batch([{ key: 'tasks/t', value: { data: { id: 't', listId: 'gone', task: { uid: 'u', title: 'Private' } } } }]);
-  const { store } = deviceStore(inner);
+  const { store } = flakyStore(inner);
   await store.hydrate();
   await render(fakeCenter([
     base('f', { fields: [scalar('url', 'URL', 'a', 'b')] }),
@@ -185,23 +185,10 @@ test('a refused change offers Try Again and Discard My Change, Keep on This iPho
   expect(center.resolve).toHaveBeenCalledWith('b', { kind: 'option', option: 'discard' });
 });
 
-/** The device store over `inner`, with writes failing while `failing()` holds and retries waiting for `queue`. */
-function deviceStore(inner: MemorySyncStore, failing: () => boolean = () => false) {
-  const records: SyncStore = {
-    get: (k) => inner.get(k),
-    scan: (p, o) => inner.scan(p, o),
-    batch: (puts, deletes) => (failing() ? Promise.reject(new Error('disk')) : inner.batch(puts, deletes)),
-    clear: () => inner.clear(),
-  };
-  const queue: (() => void)[] = [];
-  const timers: Timers = { set: (fn) => (queue.push(fn), () => undefined) };
-  return { store: new LocalStore(records, { timers }), queue };
-}
-
 test('an unreadable saved item shows with Discard, and Discard removes it', async () => {
   const inner = new MemorySyncStore();
   await inner.batch([{ key: 'tasks/t', value: { data: { id: 't', listId: 'gone', task: { uid: 'u', title: 'Private' } } } }]);
-  const { store } = deviceStore(inner);
+  const { store } = flakyStore(inner);
   await store.hydrate();
   const onClose = await render(fakeCenter([]), jest.fn(), store);
   expect(sections()).toEqual([['sync-issues-storage', undefined, ['storage-issue-unreadable']]]);
@@ -221,7 +208,7 @@ test('an unreadable saved item shows with Discard, and Discard removes it', asyn
 
 test('a save failure shows until saving recovers', async () => {
   let failing = true;
-  const { store, queue } = deviceStore(new MemorySyncStore(), () => failing);
+  const { store, queue } = flakyStore(new MemorySyncStore(), () => failing);
   const onClose = await render(fakeCenter([base('a', { kind: 'containerGone', options: [{ id: 'discard', label: 'Discard' }] })]), jest.fn(), store);
   await act(async () => {
     store.transact((tx) => tx.put('lists', 'L', { id: 'L', name: 'L', color: '#fff', order: 0, readOnly: false }));

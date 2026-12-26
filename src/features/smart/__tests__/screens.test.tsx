@@ -630,3 +630,62 @@ test('the tag view lists cards carrying a label of that name and opens them in t
   expect(view.container.queryAll((i) => typeof i.props.testID === 'string' && i.props.testID.startsWith('tag-card-')))
     .toHaveLength(0);
 });
+
+describe('part 6 residuals', () => {
+  const marks = () => view.container.queryAll((i) => typeof i.type === 'string' && /^held-(task|card)-/.test(i.props.testID ?? ''))
+    .map((i) => i.props.testID as string);
+  const hold = (owner: { kind: 'list' | 'board'; id: string }, type: 'task' | 'card', key: string) =>
+    act(async () => workspace.conflicts.record({
+      id: `${owner.id}:${key}`, owner, kind: 'fields', object: { type, key, title: key, where: 'There' }, fields: [],
+    }));
+
+  test('held rows show the warning mark in smart results and tagged cards', async () => {
+    const due: Boards = [{ title: 'Launch', columns: [{ title: 'Doing', cards: [{ title: 'Card 0', due: '2001-01-01' }] }] }];
+    const { screen, tagScreen } = await setup(false, { boards: [...launchBoard(), ...due] });
+    label({ 'Order team T-shirts': ['Later'], 'Plan the Q1 roadmap': ['Later'] });
+    await screen('All');
+    expect(marks()).toEqual([]);
+    await hold({ kind: 'list', id: a }, 'task', DEMO_TASKS.planTrip);
+    expect(marks()).toEqual(['held-task-' + DEMO_TASKS.planTrip]);
+
+    // A due card in Today.
+    await screen('Today');
+    expect(marks()).toEqual([]);
+    await hold({ kind: 'board', id: ids.Launch }, 'card', ids['Card 0']);
+    expect(marks()).toEqual(['held-card-' + ids['Card 0']]);
+
+    // A tagged card in a tag view.
+    await tagScreen('later');
+    expect(marks()).toEqual([]);
+    await hold({ kind: 'board', id: ids['Launch Plan'] }, 'card', ids['Plan the Q1 roadmap']);
+    expect(marks()).toEqual(['held-card-' + ids['Plan the Q1 roadmap']]);
+  });
+
+  test('a refused edit clears only its own row\'s typed title', async () => {
+    const { screen } = await setup();
+    const uid = DEMO_TASKS.planTrip;
+    await screen('All');
+    await press('smart-edit-titles');
+    await press('title-' + uid);
+    const drafts: Map<string, string> = field().drafts;
+    drafts.set(uid, 'typed');
+    await makeReadOnly();
+    // Another row's edit in the same list is refused (as a commit left behind would be).
+    const other = DEMO_TASKS.packBags;
+    await act(async () => void account.listSource(a).dispatch({ type: 'rename', uid: other, title: 'other' }));
+    expect(account.listSource(a).getSnapshot().refusedEdit).toBeUndefined();
+    expect(drafts.get(uid)).toBe('typed');
+    expect(field().uid).toBe(uid);
+  });
+
+  test('a refusedEdit left by the list screen is dropped when a smart view shows the list', async () => {
+    const { screen } = await setup();
+    await makeReadOnly();
+    // The list screen keeps a refused edit for its own way out; it unmounts before a smart view shows.
+    account.listSource(a).dispatch({ type: 'rename', uid: DEMO_TASKS.planTrip, title: 'typed in the list' });
+    expect(account.listSource(a).getSnapshot().refusedEdit).toBeDefined();
+    await screen('All');
+    expect(account.listSource(a).getSnapshot().refusedEdit).toBeUndefined();
+    expect(account.task(a, DEMO_TASKS.planTrip)?.title).toBe('Plan trip');
+  });
+});

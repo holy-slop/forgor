@@ -4,3 +4,5 @@ Add a refactor or a known follow-up here with its scope and starting files (path
 
 - A stored account whose restore fails at launch (`makeAdapter` throws) stays signed in but unconnected, with no Sign In Again, until the next launch: retry or offer Sign In Again (`data/account/connection.ts` `restore`).
 - Discard on a list that became read-only purges a reminder moved in from a list being deleted without moving its subtasks up first, as the refused branch does (`data/engine/lists.ts` `discardWork`, `moveChildrenUp`).
+- `LocalMeta.load` reads each list's and board's preferences and icon with its own `get` (two per list, one per board). One prefix scan would need a scan on `KeyValueStore`; expo-sqlite's kv-store has no prefix query (`getAllKeysAsync` reads every key, and `multiGet` is one `getItemAsync` per key), so it waits for a key-value store that can scan, or for `LocalMeta` to move onto the device's `SyncStore` (`data/local/index.ts` `load`, `data/local/store.ts`, `platform/localMeta.ts`).
+- A demo save that fails is logged but not shown in Sync Issues, and nothing retries it until the next change saves again (`data/demo/server.ts` `write`).

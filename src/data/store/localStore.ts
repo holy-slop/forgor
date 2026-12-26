@@ -23,9 +23,38 @@ export interface StorageIssue {
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-const savingText = (count: number) => `Couldn't save ${plural(count, 'change', 'changes')} on this iPhone. Retrying…`;
-const unreadableText = (count: number) => `${plural(count, 'saved item', 'saved items')} couldn't be read on this iPhone.`;
-const NO_ISSUES: readonly StorageIssue[] = [];
+const TEXT: Record<StorageIssue['kind'], (count: number) => string> = {
+  saving: (count) => `Couldn't save ${plural(count, 'change', 'changes')} on this iPhone. Retrying…`,
+  unreadable: (count) => `${plural(count, 'saved item', 'saved items')} couldn't be read on this iPhone.`,
+};
+
+/** The issue of that kind with `count` records, in plain words. */
+export const storageIssue = (kind: StorageIssue['kind'], count: number): StorageIssue => ({ kind, count, message: TEXT[kind](count) });
+
+/** No storage issues: the one empty array (`storageIssues()` answers it while nothing is wrong). */
+export const NO_STORAGE_ISSUES: readonly StorageIssue[] = [];
+
+/**
+ * Where the Sync Issues sheet and Home's count read the storage issues (the workspace routes the
+ * device store's and the demo server's), and the Discard of the unreadable ones.
+ */
+export interface StorageIssues {
+  /** What is wrong now (the same array until that changes). */
+  storageIssues(): readonly StorageIssue[];
+  /** Runs whenever `storageIssues()` changes; returns the undo. */
+  subscribeStorage(listener: () => void): () => void;
+  /** Deletes what couldn't be read; rejects, keeping it, when the device store fails. */
+  discardUnreadable(): Promise<void>;
+}
+
+/** The record key of a row: `<table>/<id>` (also what Simulate Cloud Edits scans for). */
+export const rowKey = (table: TableName, id: string): string => `${table}/${id}`;
+
+/** A row's table and id from its record key (`rowKey`'s inverse). */
+export function parseRowKey(key: string): { table: TableName; id: string } {
+  const slash = key.indexOf('/');
+  return { table: key.slice(0, slash) as TableName, id: key.slice(slash + 1) };
+}
 
 /** Told the tables a user commit changed. */
 export type EditListener = (tables: ReadonlySet<TableName>) => void;
@@ -148,7 +177,7 @@ class Transaction implements Tx {
   }
 }
 
-export class LocalStore {
+export class LocalStore implements StorageIssues {
   private state: StoreState = { tables: emptyTables(), index: emptyIndexes() };
   private listeners = new Set<() => void>();
   private editListeners = new Set<EditListener>();
@@ -158,7 +187,7 @@ export class LocalStore {
   private readonly corrupt = new Set<string>();
   /** Records waiting to be saved after the last failed write (0 while saving works). */
   private unsaved = 0;
-  private issues: readonly StorageIssue[] = NO_ISSUES;
+  private issues: readonly StorageIssue[] = NO_STORAGE_ISSUES;
   private storageListeners = new Set<() => void>();
   readonly timers?: Timers;
 
@@ -168,7 +197,9 @@ export class LocalStore {
     this.writes = new WriteBehind(records, {
       build: (tokens) => this.buildBatch(tokens),
       onFailure: (error) => {
-        this.unsaved = error === undefined ? 0 : Math.max(1, this.writes.waiting);
+        // A record kept unreadable is never written: a row made under its key doesn't wait to be saved.
+        const waiting = this.writes.waitingTokens().filter((token) => !this.corrupt.has(token)).length;
+        this.unsaved = error === undefined ? 0 : Math.max(1, waiting);
         this.updateIssues();
       },
       timers: options.timers,
@@ -211,7 +242,7 @@ export class LocalStore {
       }
       if (tx.changed.size > 0) {
         this.state = tx.state();
-        for (const [table, ids] of tx.changed) for (const id of ids) this.writes.mark(`${table}/${id}`);
+        for (const [table, ids] of tx.changed) for (const id of ids) this.writes.mark(rowKey(table, id));
       }
       tx.close();
       if (tx.changed.size > 0) this.notify(false, source === 'user' ? new Set(tx.changed.keys()) : undefined);
@@ -262,20 +293,20 @@ export class LocalStore {
     await this.records.batch([], keys);
     for (const key of keys) {
       this.corrupt.delete(key);
-      const slash = key.indexOf('/');
-      const rows = this.state.tables[key.slice(0, slash) as TableName] as ReadonlyMap<string, Row<unknown>> | undefined;
-      if (rows?.has(key.slice(slash + 1))) this.writes.mark(key);
+      const { table, id } = parseRowKey(key);
+      const rows = this.state.tables[table] as ReadonlyMap<string, Row<unknown>> | undefined;
+      if (rows?.has(id)) this.writes.mark(key);
     }
     this.updateIssues();
   }
 
   private updateIssues(): void {
     const next: StorageIssue[] = [];
-    if (this.unsaved > 0) next.push({ kind: 'saving', count: this.unsaved, message: savingText(this.unsaved) });
-    if (this.corrupt.size > 0) next.push({ kind: 'unreadable', count: this.corrupt.size, message: unreadableText(this.corrupt.size) });
+    if (this.unsaved > 0) next.push(storageIssue('saving', this.unsaved));
+    if (this.corrupt.size > 0) next.push(storageIssue('unreadable', this.corrupt.size));
     const prev = this.issues;
     if (next.length === prev.length && next.every((issue, i) => issue.kind === prev[i].kind && issue.count === prev[i].count)) return;
-    this.issues = next.length ? next : NO_ISSUES;
+    this.issues = next.length ? next : NO_STORAGE_ISSUES;
     // Background callers (a write's outcome): one listener's error doesn't stop the others.
     for (const listener of [...this.storageListeners]) {
       try {
@@ -291,9 +322,8 @@ export class LocalStore {
     const deletes: string[] = [];
     for (const token of tokens) {
       if (this.corrupt.has(token)) continue;
-      const slash = token.indexOf('/');
-      const table = token.slice(0, slash) as TableName;
-      const row = (this.state.tables[table] as ReadonlyMap<string, Row<unknown>>).get(token.slice(slash + 1));
+      const { table, id } = parseRowKey(token);
+      const row = (this.state.tables[table] as ReadonlyMap<string, Row<unknown>>).get(id);
       if (!row) {
         deletes.push(token);
         continue;
@@ -317,7 +347,7 @@ export class LocalStore {
     const changed = new Map<TableName, Set<string>>();
     this.corrupt.clear();
     for (const table of TABLES) {
-      const prefix = `${table}/`;
+      const prefix = rowKey(table, '');
       // A record of another version is kept as it is, like an unreadable one.
       const skip = (key: string) => void this.corrupt.add(key);
       const options = { onCorrupt: skip, onOtherVersion: skip };

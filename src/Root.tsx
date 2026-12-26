@@ -6,7 +6,7 @@ import { AccountConnection, type AccountStorage } from './data/account/connectio
 import { connectNextcloud } from './data/backends/nextcloud';
 import type { BackendAdapter } from './data/backends/types';
 import { createDemoServer } from './data/demo/server';
-import { errorText } from './data/errorText';
+import { errorCategory, errorText } from './data/errorText';
 import { revokeAppPassword } from './data/loginFlow';
 import type { LocalMeta } from './data/local';
 import { selectBoards } from './data/store/selectors';
@@ -211,9 +211,13 @@ function Device({ workspace, account }: { workspace: Workspace; account: Account
       const session = workspace.existingBoardSession(id);
       if (!session) return null;
       // A delete that failed shows in the board's alert; once the board is gone (only its preferences
-      // stayed behind) there is nothing to show it on.
+      // stayed behind) there is nothing to show it on, so the log names it (by its category).
       const deleteBoard = () => {
-        boards.delete(id).catch((error) => workspace.existingBoardSession(id)?.note(errorText(error)));
+        boards.delete(id).catch((error) => {
+          const left = workspace.existingBoardSession(id);
+          if (left) left.note(errorText(error));
+          else log(`deck: forgetting a board failed: ${errorCategory(error)}`);
+        });
       };
       return <DeckBoardScreen session={session} meta={workspace.meta} onOpen={openCardSheet} sync={sync}
         deleteBoard={deleteBoard} active={path.at(-1) === value && !openCard} />;

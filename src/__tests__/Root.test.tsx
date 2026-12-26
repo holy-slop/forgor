@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot } from 'test-renderer';
 
 import type { NextcloudAccount } from '../data/account';
@@ -298,11 +298,29 @@ test('a board whose preferences cannot be forgotten is still deleted, with no un
   }
 });
 
-test('deleting a board from Home\'s Board Settings when its preferences cannot be forgotten leaves no unhandled rejection', async () => {
+test('a board-delete metadata failure is logged, with the category only', async () => {
+  await launch();
+  const { id } = board();
+  await act(async () => home().navigate('deck:' + id));
+  const forget = jest.spyOn(LocalMeta.prototype, 'forgetBoard').mockRejectedValueOnce(new Error('disk: Secret board'));
+  const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+  try {
+    await act(async () => one('Board').props.deleteBoard());
+    await settle();
+    expect(info).toHaveBeenCalledWith('deck: forgetting a board failed: error');
+    expect(JSON.stringify(info.mock.calls)).not.toContain('Secret');
+  } finally {
+    info.mockRestore();
+    forget.mockRestore();
+  }
+});
+
+test('deleting a board from Home\'s Board Settings when its preferences cannot be forgotten leaves no unhandled rejection, and logs it', async () => {
   await launch();
   const { id } = board();
   await settle();
   const forget = jest.spyOn(LocalMeta.prototype, 'forgetBoard').mockRejectedValueOnce(new Error('disk'));
+  const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
   const unhandled = jest.fn();
   process.on('unhandledRejection', unhandled);
   try {
@@ -315,9 +333,11 @@ test('deleting a board from Home\'s Board Settings when its preferences cannot b
     expect(forget).toHaveBeenCalledWith(id);
     expect(unhandled).not.toHaveBeenCalled();
     expect(home().services.boards.boards()).toEqual([]);
+    expect(info).toHaveBeenCalledWith('deck: deleting a board failed: error');
   } finally {
     process.off('unhandledRejection', unhandled);
     forget.mockRestore();
+    info.mockRestore();
   }
 });
 
@@ -408,6 +428,25 @@ test('launch shows Home before the stored account connects', async () => {
     restore.mockRestore();
     connect.mockRestore();
   }
+});
+
+test('AccountConnection survives an effect re-run (Strict Mode runs every effect twice)', async () => {
+  const account = signedOut({ server: 'https://cloud.example', loginName: 'alice', appPassword: 'placeholder' });
+  account.makeAdapter = jest.fn(() => new Promise<never>(() => {}));
+  const { device } = phone();
+  const start = jest.spyOn(Workspace.prototype, 'start');
+  try {
+    view = createRoot();
+    await act(async () => view!.render(
+      <StrictMode><Root device={device} clearLegacy={jest.fn(async () => {})} account={account} /></StrictMode>));
+    await settle();
+    opened = start.mock.contexts.at(-1) as Workspace | undefined;
+  } finally {
+    start.mockRestore();
+  }
+  // The stored account still connects after the effect's cleanup and second run.
+  expect(account.makeAdapter).toHaveBeenCalledTimes(1);
+  expect(home().nextcloud!.connection.state).toEqual({ kind: 'nextcloud', loginName: 'alice', server: 'https://cloud.example' });
 });
 
 test('a demo server connected before reconnects at launch, saves when the app goes to the background, and hands Home its faults', async () => {

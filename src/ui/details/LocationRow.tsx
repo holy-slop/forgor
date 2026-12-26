@@ -24,7 +24,9 @@ export function LocationRow({ value, options, onChange, testID, name }: {
   name: string;
 }) {
   const [asking, setAsking] = useState(false);
-  const current = options.find((o) => o.id === value) ?? options[0];
+  // A value no option offers (its backend isn't connected now) shows the device, not the first option.
+  const current = options.find((o) => o.id === value) ?? options.find((o) => o.id === null);
+  const onDevice = !current || current.id === null;
   const choose = (id: string | null) => {
     if (id === value) return;
     if (id === null) setAsking(true);
@@ -37,8 +39,8 @@ export function LocationRow({ value, options, onChange, testID, name }: {
   return (
     <Alert title="Move to This iPhone?" isPresented={asking} onIsPresentedChange={setAsking}>
       <Alert.Trigger>
-        <PickerRow label="Location" value={current?.label ?? ''} icon={value === null ? 'iphone' : 'icloud.fill'}
-          color={value === null ? '#8E8E93' : '#007AFF'} testID={testID}>
+        <PickerRow label="Location" value={current?.label ?? ''} icon={onDevice ? 'iphone' : 'icloud.fill'}
+          color={onDevice ? '#8E8E93' : '#007AFF'} testID={testID}>
           {options.map((o) => (
             <Button key={o.id ?? 'device'} testID={optionId(o.id)} label={o.label}
               systemImage={o.id === value ? 'checkmark' : undefined}
@@ -47,7 +49,7 @@ export function LocationRow({ value, options, onChange, testID, name }: {
         </PickerRow>
       </Alert.Trigger>
       <Alert.Message>
-        <Text>{`"${name}" will be deleted from ${current?.label ?? ''}, and your other devices will lose it.`}</Text>
+        <Text>{`"${name}" will be deleted from ${onDevice ? 'its server' : current.label}, and your other devices will lose it.`}</Text>
       </Alert.Message>
       <Alert.Actions>
         <Button label="Cancel" role="cancel" testID="location-cancel" onPress={() => setAsking(false)}

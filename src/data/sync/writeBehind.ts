@@ -73,8 +73,8 @@ export class WriteBehind {
   }
 
   /** Tokens marked and not yet in a write (after a failure: the failed batch's, waiting for the retry). */
-  get waiting(): number {
-    return this.marked.size;
+  waitingTokens(): string[] {
+    return [...this.marked];
   }
 
   /** Resolves when every token marked so far is stored; waits through failures and retries. */

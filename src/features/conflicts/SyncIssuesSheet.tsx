@@ -2,17 +2,15 @@ import { Section, Text } from '@expo/ui/swift-ui';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { errorText } from '../../data/errorText';
-import type { LocalStore, StorageIssue } from '../../data/store/localStore';
+import { NO_STORAGE_ISSUES, type StorageIssues } from '../../data/store/localStore';
 import { ResolutionRefused, type Conflict, type ConflictCenter } from '../../data/sync/conflicts';
 import { DetailsSheetFrame } from '../../ui/details/DetailsSheetFrame';
-import { ConflictRow, readOnlyCause, StorageIssueRow } from './ConflictRow';
+import { ConflictRow, readOnlyCause } from './ConflictRow';
 import { draftKey, EMPTY_DRAFT, resolutionOf, type ConflictDraft } from './draft';
 import type { FormatContext } from './format';
+import { StorageIssueRow } from './StorageIssueRow';
 
 type TaskTitle = (listId: string, uid: string) => string | undefined;
-
-/** The device store's storage issues and their Discard (`Workspace` routes them from its `LocalStore`). */
-export type StorageSource = Pick<LocalStore, 'storageIssues' | 'subscribeStorage' | 'discardUnreadable'>;
 
 /** The order of the rows in the Conflicts section: by kind, oldest first within a kind (the center's order). */
 const KIND_ORDER: Record<Conflict['kind'], number> = {
@@ -43,7 +41,6 @@ function formatFor(conflict: Conflict, taskTitle: TaskTitle | undefined): Format
   return { taskTitle: (uid) => taskTitle(owner.id, uid) };
 }
 
-const NO_STORAGE: readonly StorageIssue[] = [];
 const idle = () => () => {};
 
 /**
@@ -57,8 +54,8 @@ const idle = () => () => {};
  */
 export function SyncIssuesSheet({ center, storage, isPresented, onClose, taskTitle }: {
   center: Pick<ConflictCenter, 'subscribe' | 'getSnapshot' | 'resolve'>;
-  /** The device store's storage issues (none without it). */
-  storage?: StorageSource;
+  /** The storage issues and their Discard, as the workspace routes them (none without it). */
+  storage?: StorageIssues;
   isPresented: boolean;
   /** Later, or nothing left to resolve. */
   onClose(): void;
@@ -69,7 +66,7 @@ export function SyncIssuesSheet({ center, storage, isPresented, onClose, taskTit
   const subscribe = useCallback((listener: () => void) => center.subscribe(listener), [center]);
   const { conflicts } = useSyncExternalStore(subscribe, () => center.getSnapshot());
   const subscribeStorage = useCallback((listener: () => void) => storage?.subscribeStorage(listener) ?? idle(), [storage]);
-  const issues = useSyncExternalStore(subscribeStorage, () => storage?.storageIssues() ?? NO_STORAGE);
+  const issues = useSyncExternalStore(subscribeStorage, () => storage?.storageIssues() ?? NO_STORAGE_ISSUES);
   const [drafts, setDrafts] = useState<Record<string, ConflictDraft>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   // Discard chosen for the unreadable saved items.

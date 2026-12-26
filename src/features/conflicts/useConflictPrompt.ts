@@ -1,15 +1,11 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 
-import type { StorageIssue } from '../../data/store/localStore';
+import { NO_STORAGE_ISSUES, type StorageIssue, type StorageIssues } from '../../data/store/localStore';
 import type { Conflict, ConflictCenter } from '../../data/sync/conflicts';
 import { editingActivity as defaultActivity, type EditingActivity } from '../../ui/editingActivity';
 
 type Center = Pick<ConflictCenter, 'subscribe' | 'getSnapshot'>;
 
-/** The device store's storage issues, as the workspace routes them (`Workspace.storageIssues`). */
-export type StorageIssues = { storageIssues(): readonly StorageIssue[]; subscribeStorage(listener: () => void): () => void };
-
-const NO_STORAGE: readonly StorageIssue[] = [];
 const idle = () => () => {};
 
 /** A save failure counts in "Resolve Issues (N)" but never opens the sheet by itself. */
@@ -41,13 +37,14 @@ interface PromptState {
 export function useConflictPrompt(
   center: Center,
   activity: Pick<EditingActivity, 'subscribe' | 'getSnapshot'> = defaultActivity,
-  storage?: StorageIssues,
+  /** The storage issues, as the workspace routes them (`Workspace.storageIssues`). */
+  storage?: Pick<StorageIssues, 'storageIssues' | 'subscribeStorage'>,
 ) {
   // The center's methods are not bound (a ConflictCenter is a class).
   const subscribe = useCallback((listener: () => void) => center.subscribe(listener), [center]);
   const { conflicts, loaded } = useSyncExternalStore(subscribe, () => center.getSnapshot());
   const subscribeStorage = useCallback((listener: () => void) => storage?.subscribeStorage(listener) ?? idle(), [storage]);
-  const issues = useSyncExternalStore(subscribeStorage, () => storage?.storageIssues() ?? NO_STORAGE);
+  const issues = useSyncExternalStore(subscribeStorage, () => storage?.storageIssues() ?? NO_STORAGE_ISSUES);
   const editing = useSyncExternalStore(activity.subscribe, activity.getSnapshot);
   const ids = useMemo(() => idsOf(conflicts, issues), [conflicts, issues]);
 
@@ -65,7 +62,7 @@ export function useConflictPrompt(
   if (next !== state) setState(next);
 
   const current = useCallback(
-    () => idsOf(center.getSnapshot().conflicts, storage?.storageIssues() ?? NO_STORAGE),
+    () => idsOf(center.getSnapshot().conflicts, storage?.storageIssues() ?? NO_STORAGE_ISSUES),
     [center, storage],
   );
   const show = useCallback(() => {

@@ -60,11 +60,14 @@ function Session({
   }, [state, rows]);
   const { editing, drafts, retiringUid, retiring: snapshot } = useKeyboardHandoff(controller, latest);
   // An in-place edit the list refused because it became read-only: the list's notice says so, and
-  // with nowhere here to keep the typed text the row shows the stored value again. The typed
-  // titles go too, so leaving the screen does not try them again.
+  // with nowhere here to keep the typed text the row shows the stored value again. Its typed title
+  // goes too, so leaving the screen does not try it again; other rows' typed titles stay.
+  // This drops whatever refused edit the list holds, also one the list screen left for its own way
+  // out: it relies on a list screen and a smart view never being mounted together (a smart view
+  // opens from Home, never over a list).
   useLayoutEffect(() => {
     if (!refusedEdit || !readOnly) return;
-    drafts.clear();
+    drafts.delete(refusedEdit.uid);
     controller.discardRefusedEdit(refusedEdit);
   }, [controller, drafts, readOnly, refusedEdit]);
   const actions = useRowActions({

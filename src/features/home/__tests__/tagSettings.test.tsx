@@ -21,7 +21,7 @@ jest.mock('@expo/ui/swift-ui', () => {
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
 jest.mock('../../../ui/components/States', () => ({
-  ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading',
+  EmptyState: 'Empty', LoadingState: 'Loading',
 }));
 const mockRefresh = jest.fn(async () => {});
 const mockTasks: any[] = [];
@@ -41,7 +41,7 @@ jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));
 jest.mock('../../smart/SmartEditor', () => ({}));
 jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sheet' }));
 
-async function open() {
+async function open(log?: (message: string) => void) {
   // Board can be managed; Shared (without MANAGE) is skipped, like the read-only list R.
   const { workspace, ids } = await makeWorkspace({ boards: [
     { title: 'Board', labels: [{ title: 'work', color: '#FF0000' }] },
@@ -52,7 +52,7 @@ async function open() {
   });
   const root = createRoot();
   await act(async () => root.render(withWorkspace(workspace,
-    <HomeScreen services={{} as any} navigate={jest.fn()} active />)));
+    <HomeScreen services={{} as any} navigate={jest.fn()} active log={log} />)));
   const all = (id: string) => root.container.queryAll(i => i.props.testID === id);
   const get = (id: string) => all(id)[0].props;
   const alert = () => root.container.queryAll(i => i.type === ('AlertHost' as any) && i.props.title !== 'Delete List?')[0].props;
@@ -187,5 +187,16 @@ test('a tag edit has no retry state', async () => {
   await act(async () => get('tag-confirm').onPress());
   expect(mockEdit).toHaveBeenLastCalledWith('work', 'Office');
   expect(retryRows()).toHaveLength(0);
+  await act(async () => root.unmount());
+});
+
+test('a failed tag edit logs its category only', async () => {
+  const log = jest.fn();
+  const { root, get } = await open(log);
+  mockEdit.mockRejectedValueOnce(new TypeError('Secret tag broke'));
+  await act(async () => get('tag-delete').onPress());
+  await act(async () => get('tag-confirm').onPress());
+  expect(log).toHaveBeenCalledWith('tags: edit failed: error');
+  expect(JSON.stringify(log.mock.calls)).not.toContain('Secret');
   await act(async () => root.unmount());
 });

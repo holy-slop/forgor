@@ -1,13 +1,8 @@
 import { Button, Menu } from '@expo/ui/swift-ui';
 import { accessibilityLabel } from '@expo/ui/swift-ui/modifiers';
-import { useReducer } from 'react';
+import { useEffect, useReducer } from 'react';
 import type { DemoFaults } from '../../data/demo';
 import { errorCategory } from '../../data/errorText';
-
-/** The demo server's network switch (the faults object holds it). */
-function setOnline(faults: DemoFaults, online: boolean): void {
-  faults.online = online;
-}
 
 /** What Simulate Cloud Edits says it did (offline, they arrive once online). */
 export function cloudEditsText(count: number, online: boolean): string {
@@ -18,9 +13,10 @@ export function cloudEditsText(count: number, online: boolean): string {
 /**
  * Home's Demo submenu, while the demo server is connected: go offline and back, simulate edits
  * made on another device (aimed at the pending changes), fail the next move between lists, hide a
- * list. Each conflict kind and recovery can be produced on the phone without an account. Every
- * item runs `onChange` (a sync pass) after its change. Simulate Cloud Edits says how many edits it
- * made (`onNotice`); one that failed says so, and is logged by its category only.
+ * list (gone once every list is hidden). Each conflict kind and recovery can be produced on the
+ * phone without an account. Every item runs `onChange` (a sync pass) after its change. Simulate
+ * Cloud Edits says how many edits it made (`onNotice`); one that failed says so, and is logged by
+ * its category only.
  */
 export function DemoMenu({ faults, onChange, onNotice, log }: {
   faults: DemoFaults;
@@ -29,19 +25,21 @@ export function DemoMenu({ faults, onChange, onNotice, log }: {
   /** Categories only. */
   log?: (message: string) => void;
 }) {
-  // The faults hold the switch's state: the menu redraws itself after changing it.
+  // The faults hold the switch and the hidden lists: the menu redraws on any change to them.
   const [, redraw] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => faults.subscribe(redraw), [faults]);
   const changed = () => {
     redraw();
     onChange();
   };
   const online = faults.online;
   const network = online ? 'Go Offline' : 'Go Online';
+  const hideable = faults.lists();
   return (
     <Menu label="Demo" systemImage="wand.and.stars" testID="demo-menu" modifiers={[accessibilityLabel('Demo')]}>
       <Button label={network} systemImage={online ? 'wifi.slash' : 'wifi'} testID="demo-offline"
         modifiers={[accessibilityLabel(network)]} onPress={() => {
-          setOnline(faults, !online);
+          faults.setOnline(!online);
           changed();
         }} />
       <Button label="Simulate Cloud Edits" systemImage="icloud" testID="demo-cloud-edits"
@@ -58,15 +56,18 @@ export function DemoMenu({ faults, onChange, onNotice, log }: {
           faults.failNextMove();
           changed();
         }} />
-      <Menu label="Hide a List" systemImage="eye.slash" testID="demo-hide-list" modifiers={[accessibilityLabel('Hide a List')]}>
-        {faults.lists().map((list, i) => (
-          <Button key={list.id} label={list.name} testID={`demo-hide-list-${i}`}
-            modifiers={[accessibilityLabel(`Hide ${list.name}`)]} onPress={() => {
-              faults.hideList(list.id);
-              changed();
-            }} />
-        ))}
-      </Menu>
+      {/* Nothing left to hide: no empty submenu. */}
+      {hideable.length ? (
+        <Menu label="Hide a List" systemImage="eye.slash" testID="demo-hide-list" modifiers={[accessibilityLabel('Hide a List')]}>
+          {hideable.map((list, i) => (
+            <Button key={list.id} label={list.name} testID={`demo-hide-list-${i}`}
+              modifiers={[accessibilityLabel(`Hide ${list.name}`)]} onPress={() => {
+                faults.hideList(list.id);
+                changed();
+              }} />
+          ))}
+        </Menu>
+      ) : null}
     </Menu>
   );
 }

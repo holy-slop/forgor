@@ -8,11 +8,12 @@ import { deleteTasks, moveTasks, updateList, updateTask } from '../../store/list
 import type { Conflict } from '../../sync/conflicts';
 import { MemorySyncStore, type SyncStore } from '../../sync/store';
 import type { Timers } from '../../timers';
+import { rowKey } from '../../store/localStore';
 import { Workspace } from '../../workspace';
 import { MemoryListCollections } from '../collections';
 import { createDemoDeckStore, DEMO_DECK } from '../deckBoard';
 import { DEMO_LIST, DEMO_LISTS, DEMO_TASKS } from '../sampleTasks';
-import { createDemoServer, SAVE_DELAY_MS, type DemoServer } from '../server';
+import { createDemoServer, type DemoServer } from '../server';
 import { createDemoStore } from '../store';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
@@ -41,10 +42,6 @@ function manualTimers() {
     },
   };
 }
-
-const settle = async () => {
-  for (let i = 0; i < 10; i++) await Promise.resolve();
-};
 
 /** A started workspace over `records` (shared with the demo server, as on the device). */
 async function deviceOver(records: SyncStore, timers: Timers): Promise<Workspace> {
@@ -178,27 +175,96 @@ describe('the demo server', () => {
     expect(fresh.account).not.toBe(first.account);
   });
 
-  it('saves a changed state after a served write, debounced', async () => {
+  it('a served write is saved before it answers; a read saves nothing', async () => {
     const records = new MemorySyncStore();
     const clock = manualTimers();
     const server = await createDemoServer({ now: () => NOW, records, timers: clock.timers });
     const saved = async () => (await records.scan('demo/')).length;
     expect(await saved()).toBeGreaterThan(0); // the seed is saved at once
+    const batch = jest.spyOn(records, 'batch');
     const lists = await server.adapter.lists!.listContainers();
-    expect(clock.count()).toBe(0); // a read changes nothing
     const reminders = lists.find((l) => l.fields.name === 'Reminders')!;
     const contents = await server.adapter.lists!.readContents(reminders.ref);
+    expect(batch).not.toHaveBeenCalled(); // a read changes nothing
     const task = contents.find((t) => t.task.uid === DEMO_TASKS.payRent)!;
     await server.adapter.lists!.updateTask(task.ref, task.origin, task.task, { ...task.task, title: 'Pay the rent' });
     await server.adapter.boards!.updateBoard({ id: DEMO_DECK.board }, { title: 'Launch' });
-    expect(clock.count()).toBe(1);
-    clock.advance(SAVE_DELAY_MS);
-    await settle();
+    // No timer had to run: each answer came after its save.
+    expect(clock.count()).toBe(0);
+    batch.mockRestore();
     const again = await createDemoServer({ now: () => LATER, records, timers: clock.timers });
     const restored = (await again.adapter.lists!.listContainers()).find((l) => l.fields.name === 'Reminders')!;
     const read = await again.adapter.lists!.readContents(restored.ref);
     expect(read.find((t) => t.task.uid === DEMO_TASKS.payRent)!.task.title).toBe('Pay the rent');
     expect((await again.adapter.boards!.listContainers())[0].fields.title).toBe('Launch');
+  });
+
+  it('a served demo write is saved before the device stores its result', async () => {
+    const records = new MemorySyncStore();
+    const clock = manualTimers();
+    const server = await createDemoServer({ now: () => NOW, records, timers: clock.timers });
+    device = await deviceOver(records, clock.timers);
+    await device.connect(server.adapter);
+    await device.sync({ full: true });
+    const reminders = listIdOf(device, 'Reminders');
+    // Each time the device stores the task, whether the demo server had saved the new title by then.
+    const original = records.batch.bind(records);
+    const serverHadIt: boolean[] = [];
+    jest.spyOn(records, 'batch').mockImplementation(async (puts, deletes) => {
+      if (puts.some((p) => p.key.startsWith('tasks/') && JSON.stringify(p.value).includes('Pay the rent'))) {
+        serverHadIt.push(JSON.stringify(await records.get('demo/todos')).includes('Pay the rent'));
+      }
+      return original(puts, deletes);
+    });
+    device.store.transact((tx) => void updateTask(tx, reminders, DEMO_TASKS.payRent, { title: 'Pay the rent' }));
+    await device.sync();
+    await device.persisted();
+    // The edit itself is stored before it is sent; the sent result only after the server saved it.
+    expect(serverHadIt.length).toBeGreaterThanOrEqual(2);
+    expect(serverHadIt[0]).toBe(false);
+    expect(serverHadIt.at(-1)).toBe(true);
+    // The app ended right now (no timer ran, nothing flushed): the restarted server has the edit.
+    const again = await createDemoServer({ now: () => LATER, records, timers: clock.timers });
+    const list = (await again.adapter.lists!.listContainers()).find((l) => l.fields.name === 'Reminders')!;
+    expect((await again.adapter.lists!.readContents(list.ref)).find((t) => t.task.uid === DEMO_TASKS.payRent)!.task.title)
+      .toBe('Pay the rent');
+  });
+
+  it('a save that fails on the request path never fails the request; it is logged by its category', async () => {
+    const records = new MemorySyncStore();
+    const log = jest.fn();
+    const server = await createDemoServer({ now: () => NOW, records, timers: manualTimers().timers, log });
+    jest.spyOn(records, 'batch').mockRejectedValueOnce(new Error('disk full: secret text'));
+    await expect(server.adapter.boards!.updateBoard({ id: DEMO_DECK.board }, { title: 'Launch' })).resolves.toMatchObject({ ok: true });
+    expect(log).toHaveBeenCalledWith('demo: saving failed: error');
+    expect(JSON.stringify(log.mock.calls)).not.toContain('secret');
+  });
+
+  it('a restore that fails says so (restoreFailed); a good one or a first seed does not', async () => {
+    const records = new MemorySyncStore();
+    const first = await createDemoServer({ now: () => NOW, records, timers: manualTimers().timers });
+    expect(first.restoreFailed).toBe(false);
+    expect((await createDemoServer({ now: () => NOW, records, timers: manualTimers().timers })).restoreFailed).toBe(false);
+    await records.batch([{ key: 'demo/todos', value: { objects: 42 } }]);
+    const log = jest.fn();
+    const reseeded = await createDemoServer({ now: () => NOW, records, timers: manualTimers().timers, log });
+    expect(reseeded.restoreFailed).toBe(true);
+    expect(log).toHaveBeenCalledWith('demo: restoring failed: error');
+  });
+
+  it('setOnline switches the network and tells subscribers; so do Hide a List and Fail Next Move', async () => {
+    const server = await createDemoServer({ now: () => NOW, records: new MemorySyncStore(), timers: manualTimers().timers });
+    const told = jest.fn();
+    const stop = server.faults.subscribe(told);
+    server.faults.setOnline(false);
+    expect(server.faults.online).toBe(false);
+    expect(told).toHaveBeenCalledTimes(1);
+    server.faults.hideList(server.faults.lists()[0].id);
+    server.faults.failNextMove();
+    expect(told).toHaveBeenCalledTimes(3);
+    stop();
+    server.faults.setOnline(true);
+    expect(told).toHaveBeenCalledTimes(3);
   });
 
   it('a failing save logs its category only and never throws; clear deletes the demo records', async () => {
@@ -233,7 +299,7 @@ describe('the demo server', () => {
     await device.connect(server.adapter);
     await device.sync({ full: true });
     const reminders = listIdOf(device, 'Reminders');
-    server.faults.online = false;
+    server.faults.setOnline(false);
     expect(server.faults.online).toBe(false);
     device.store.transact((tx) => void updateTask(tx, reminders, DEMO_TASKS.payRent, { title: 'Pay the rent' }));
     await expect(device.sync()).resolves.toBeUndefined();
@@ -245,7 +311,7 @@ describe('the demo server', () => {
       const [list] = (await server.adapter.lists!.listContainers()).filter((l) => l.fields.name === 'Reminders');
       return (await server.adapter.lists!.readContents(list.ref)).find((t) => t.task.uid === DEMO_TASKS.payRent)!.task.title;
     };
-    server.faults.online = true;
+    server.faults.setOnline(true);
     expect(await title()).toBe('Pay rent');
     await device.sync();
     expect(device.status.offline).toBe(false);
@@ -291,7 +357,7 @@ describe('Simulate Cloud Edits', () => {
   it('Simulate Cloud Edits produces each conflict kind after a pass', async () => {
     const reminders = listIdOf(device, 'Reminders');
     const work = listIdOf(device, 'Work');
-    server.faults.online = false;
+    server.faults.setOnline(false);
     device.store.transact((tx) => {
       updateTask(tx, reminders, DEMO_TASKS.planTrip, { title: 'Plan the summer trip' }); // text clash: a copy
       updateTask(tx, reminders, DEMO_TASKS.payRent, { due: '2026-12-31' }); // field clash
@@ -309,7 +375,7 @@ describe('Simulate Cloud Edits', () => {
     await device.persisted();
 
     expect(await server.faults.simulateCloudEdits()).toBe(12);
-    server.faults.online = true;
+    server.faults.setOnline(true);
     await device.sync();
     await device.sync();
 
@@ -321,13 +387,28 @@ describe('Simulate Cloud Edits', () => {
   });
 
   it('reaches a board gone', async () => {
-    server.faults.online = false;
+    server.faults.setOnline(false);
     device.store.transact((tx) => updateBoard(tx, boardIdOf(device, 'Launch Plan'), { title: 'Launch' }));
     await device.persisted();
     expect(await server.faults.simulateCloudEdits()).toBe(1);
-    server.faults.online = true;
+    server.faults.setOnline(true);
     await device.sync();
     expect(kindsOf('board')).toEqual(['containerGone']);
+  });
+
+  it('Simulate Cloud Edits finds pending rows through the store\'s own table layout', async () => {
+    const reminders = listIdOf(device, 'Reminders');
+    server.faults.setOnline(false);
+    device.store.transact((tx) => void updateTask(tx, reminders, DEMO_TASKS.payRent, { due: '2026-12-31' }));
+    await device.persisted();
+    // The row is where the store keeps it, under the key its own helper names.
+    const row = [...device.store.getState().tables.tasks].find(([, r]) => r.data.task.uid === DEMO_TASKS.payRent)!;
+    expect(rowKey('tasks', row[0])).toBe(`tasks/${row[0]}`);
+    expect(await device.store.records.get(rowKey('tasks', row[0]))).toMatchObject({ data: { task: { uid: DEMO_TASKS.payRent } } });
+    expect(await server.faults.simulateCloudEdits()).toBe(1);
+    server.faults.setOnline(true);
+    await device.sync();
+    expect(kindsOf('task')).toEqual(['fields']);
   });
 
   it('without pending changes, edits that merge', async () => {

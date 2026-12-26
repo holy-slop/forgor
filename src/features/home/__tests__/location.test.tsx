@@ -7,6 +7,7 @@ import { MemoryTodoStore } from '../../../data/memoryStore';
 import { makeWorkspace } from '../../../data/store/__tests__/fixtures';
 import type { Workspace } from '../../../data/workspace';
 import { BoardSettings } from '../../deck/BoardSettings';
+import { LocationRow } from '../../../ui/details/LocationRow';
 import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
 import { HomeEditor } from '../Editor';
 
@@ -146,5 +147,24 @@ test('a list on a backend without list icons still offers the icon row (the devi
   expect(syncOf('lists', ids.Errands)).toEqual({ backend: 'demo' });
   expect(find('icon-list.bullet')).toBeDefined();
   expect(find('icon-cart.fill')).toBeDefined();
+  await act(async () => root.unmount());
+});
+
+test('LocationRow shows the matching option\'s label, or the device, when the value isn\'t offered', async () => {
+  const options = [{ id: 'nextcloud', label: 'Nextcloud' }, { id: null, label: 'On This iPhone' }];
+  const root = createRoot();
+  const row = (value: string | null) => <LocationRow value={value} options={options} onChange={jest.fn()} testID="location-row" name="Errands" />;
+  const shown = () => {
+    const node = root.container.queryAll((i) => i.props.testID === 'location-row' && i.type === 'HStack')[0];
+    return node.queryAll((i: any) => i.type === 'Text' && typeof i.props.children === 'string').map((i: any) => i.props.children);
+  };
+  await act(async () => root.render(row('nextcloud')));
+  expect(shown()).toContain('Nextcloud');
+  await act(async () => root.render(row(null)));
+  expect(shown()).toContain('On This iPhone');
+  // A backend that isn't connected now: the device, not the first option.
+  await act(async () => root.render(row('demo')));
+  expect(shown()).toContain('On This iPhone');
+  expect(shown()).not.toContain('Nextcloud');
   await act(async () => root.unmount());
 });

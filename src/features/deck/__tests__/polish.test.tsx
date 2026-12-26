@@ -18,8 +18,10 @@ jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle', In
 jest.mock('../../tasks/EditableTitle', () => ({ EditableTitle: 'EditableTitle' }));
 jest.mock('../CardDescriptionField', () => ({ CardDescriptionField: 'CardDescriptionField' }));
 let mockFontScale = 1;
+// Due chips re-render on foreground (AppState).
 jest.mock('react-native', () => ({
   useWindowDimensions: () => ({ fontScale: mockFontScale }), PlatformColor: (name: string) => 'platform:' + name,
+  AppState: { addEventListener: () => ({ remove() {} }) },
 }));
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
   get: (_, key) => key === 'shapes'
@@ -294,8 +296,6 @@ afterEach(async () => {
 });
 
 async function renderBoard(view: 'list' | 'columns', { doneColumn = false, empty = false } = {}) {
-  // Due chips re-render on foreground; the react-native mock has no AppState of its own.
-  jest.requireMock<Record<string, unknown>>('react-native').AppState ??= { addEventListener: () => ({ remove() {} }) };
   const { session, meta, cards, columns } = await launchPlan({ doneColumn });
   if (empty) for (const column of session.getSnapshot().columns) session.deleteColumn(column.id);
   await meta.setBoardPrefs(session.boardId, { view });
@@ -309,7 +309,6 @@ async function renderBoard(view: 'list' | 'columns', { doneColumn = false, empty
 }
 
 test('a board whose view the device already knows opens in it on the first render, with no read', async () => {
-  jest.requireMock<Record<string, unknown>>('react-native').AppState ??= { addEventListener: () => ({ remove() {} }) };
   const { session, meta } = await launchPlan({});
   await meta.setBoardPrefs(session.boardId, { view: 'columns' });
   const read = jest.spyOn(meta, 'getBoardPrefs');

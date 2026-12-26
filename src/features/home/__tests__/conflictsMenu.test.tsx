@@ -28,7 +28,7 @@ jest.mock('@expo/ui/swift-ui/modifiers', () => {
   } };
 });
 jest.mock('../../../ui/components/States', () => ({
-  ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading',
+  EmptyState: 'Empty', LoadingState: 'Loading',
 }));
 jest.mock('../useHome', () => ({
   useHome: () => ({

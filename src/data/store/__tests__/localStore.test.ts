@@ -1,7 +1,7 @@
 import type { Card, Task } from '../../../model';
 import { MemorySyncStore, type ScanOptions, type SyncStore } from '../../sync/store';
-import type { Timers } from '../../timers';
 import { LocalStore } from '../localStore';
+import { flakyStore } from './fixtures';
 
 function makeStore() {
   let n = 0;
@@ -188,19 +188,6 @@ describe('LocalStore sync calls', () => {
   });
 });
 
-/** A store over `inner` whose writes fail while `failing()` holds; retries wait for `queue`. */
-function flaky(inner: MemorySyncStore, failing: () => boolean) {
-  const records: SyncStore = {
-    get: (k) => inner.get(k),
-    scan: (p, o) => inner.scan(p, o),
-    batch: (puts, deletes) => (failing() ? Promise.reject(new Error('disk')) : inner.batch(puts, deletes)),
-    clear: () => inner.clear(),
-  };
-  const queue: (() => void)[] = [];
-  const timers: Timers = { set: (fn) => (queue.push(fn), () => undefined) };
-  return { store: new LocalStore(records, { timers }), queue };
-}
-
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe('LocalStore storage issues', () => {
@@ -282,7 +269,7 @@ describe('LocalStore storage issues', () => {
   });
 
   it('the snapshot is the same array until the issues change', async () => {
-    const { store, queue } = flaky(new MemorySyncStore(), () => false);
+    const { store, queue } = flakyStore(new MemorySyncStore(), () => false);
     const first = store.storageIssues();
     store.transact((tx) => tx.put('lists', 'L', list));
     await store.persisted();
@@ -293,7 +280,7 @@ describe('LocalStore storage issues', () => {
   it('a save failure shows as saving, with how many records wait, until a retry saves them', async () => {
     let failing = true;
     const inner = new MemorySyncStore();
-    const { store, queue } = flaky(inner, () => failing);
+    const { store, queue } = flakyStore(inner, () => failing);
     const told = jest.fn();
     store.subscribeStorage(told);
     store.transact((tx) => { tx.put('lists', 'L', list); tx.put('lists', 'M', { ...list, id: 'M' }); });
@@ -314,11 +301,30 @@ describe('LocalStore storage issues', () => {
     expect(await inner.get('lists/M')).toBeDefined();
   });
 
+  it('the saving count leaves out unreadable records marked again', async () => {
+    const inner = new MemorySyncStore();
+    await inner.batch([{ key: 'lists/L', value: { data: list } }, { key: 'tasks/t', value: { data: { id: 't', listId: 'gone', task: task('u') } } }]);
+    let failing = false;
+    const { store } = flakyStore(inner, () => failing);
+    await store.hydrate();
+    failing = true;
+    // A row made here under the unreadable key is never written while it is kept; only the list's change waits.
+    store.transact((tx) => {
+      tx.put('tasks', 't', { id: 't', listId: 'L', task: task('mine') });
+      tx.put('lists', 'L', { ...list, name: 'Renamed' });
+    });
+    await tick();
+    expect(store.storageIssues()).toEqual([
+      expect.objectContaining({ kind: 'saving', count: 1 }),
+      expect.objectContaining({ kind: 'unreadable', count: 1 }),
+    ]);
+  });
+
   it('a failing discard keeps the unreadable issue and rejects', async () => {
     const inner = new MemorySyncStore();
     await inner.batch([{ key: 'cards/bad', value: { data: { id: 'bad' } } }]);
     let failing = false;
-    const { store } = flaky(inner, () => failing);
+    const { store } = flakyStore(inner, () => failing);
     await store.hydrate();
     failing = true;
     await expect(store.discardUnreadable()).rejects.toThrow('disk');

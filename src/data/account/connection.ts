@@ -105,8 +105,13 @@ export class AccountConnection {
     return this.options.workspace;
   }
 
-  /** At launch: the stored account connects, else the demo server if it was connected. Failures are logged. */
+  /**
+   * At launch: the stored account connects, else the demo server if it was connected. Failures are
+   * logged. After `dispose` it works again: an effect that runs, is cleaned up and runs again
+   * (Strict Mode, Fast Refresh) leaves the connection working, not inert.
+   */
   restore(): Promise<void> {
+    this.disposed = false;
     return this.serial(async () => {
       if (this.disposed || this.current.kind !== 'none') return;
       try {
@@ -145,10 +150,12 @@ export class AccountConnection {
 
   /**
    * Sign In Again for the signed-in account (its sign-in was refused): a new app password, and the
-   * backend connected anew (sync resumes). Another account is refused: its new app password is let
-   * go, and nothing changes. The new adapter is made before anything changes: if that fails, the
-   * new app password is let go too and the account stays as it was (sync paused, Sign In Again
-   * still offered); so it is when storing it fails, or when the app quits meanwhile.
+   * backend connected anew (sync resumes). Once the new one is stored and the old adapter let go,
+   * the old app password is revoked (a failure is logged: the server refused it anyway). Another
+   * account is refused: its new app password is let go, and nothing changes. The new adapter is
+   * made before anything changes: if that fails, the new app password is let go too and the
+   * account stays as it was (sync paused, Sign In Again still offered); so it is when storing it
+   * fails, or when the app quits meanwhile.
    */
   renew(): Promise<void> {
     return this.serial(async () => {
@@ -179,9 +186,14 @@ export class AccountConnection {
         throw error;
       }
       this.account = next;
-      await this.workspace.disconnect();
-      if (this.disposed) return;
-      await this.workspace.connect(adapter, { account: accountKey(next) });
+      try {
+        await this.workspace.disconnect();
+        if (this.disposed) return;
+        await this.workspace.connect(adapter, { account: accountKey(next) });
+      } finally {
+        // The old adapter's pass is over: nothing uses the old app password any more.
+        if (current.appPassword !== next.appPassword) this.letGo(current);
+      }
     });
   }
 
@@ -229,11 +241,13 @@ export class AccountConnection {
     return this.server?.save() ?? Promise.resolve();
   }
 
-  /** The app quits: the demo server's state is saved; nothing connects after this. */
+  /**
+   * The app quits (or the effect that made it is cleaned up): the demo server's state is saved, and
+   * nothing connects after this until `restore` runs again. Listeners leave by their own undo.
+   */
   dispose(): void {
     this.disposed = true;
     void this.flush();
-    this.listeners.clear();
   }
 
   private backend(): string | undefined {
@@ -255,6 +269,8 @@ export class AccountConnection {
     const server = await this.options.demo();
     if (this.disposed) return;
     if (fresh) await this.workspace.store.records.batch([{ key: DEMO_CONNECTED, value: true }]);
+    // Its saved state couldn't be read and was seeded again: Sync Issues says so.
+    if (server.restoreFailed) this.workspace.noteUnreadable();
     this.server = server;
     await this.workspace.connect(server.adapter, { account: server.account });
     this.set(DEMO);

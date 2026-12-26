@@ -48,6 +48,30 @@ describe('Workspace', () => {
     workspace.dispose();
   });
 
+  it('an unreadable item noted from elsewhere counts with the store\'s own until Discard', async () => {
+    const records = new MemorySyncStore();
+    await records.batch([{ key: 'cards/bad', value: { data: { id: 'bad' } } }]);
+    const workspace = new Workspace({ records, meta: new LocalMeta(new MemoryKeyValueStore()) });
+    await workspace.start();
+    const told = jest.fn();
+    const off = workspace.subscribeStorage(told);
+    workspace.noteUnreadable();
+    expect(told).toHaveBeenCalledTimes(1);
+    const issues = workspace.storageIssues();
+    expect(issues).toEqual([{ kind: 'unreadable', count: 2, message: "2 saved items couldn't be read on this iPhone." }]);
+    // The same array until it changes (for useSyncExternalStore).
+    expect(workspace.storageIssues()).toBe(issues);
+    await workspace.discardUnreadable();
+    expect(workspace.storageIssues()).toEqual([]);
+    expect(await records.get('cards/bad')).toBeUndefined();
+    // Discard told it for the store's records and for the noted item; after the undo, nothing.
+    expect(told).toHaveBeenCalledTimes(3);
+    off();
+    workspace.noteUnreadable();
+    expect(told).toHaveBeenCalledTimes(3);
+    workspace.dispose();
+  });
+
   it('deleteList cascades to groups and preferences', async () => {
     const { workspace, ids } = await makeWorkspace({ lists: [{ name: 'A', tasks: [{ title: 'x' }] }, { name: 'B' }] });
     const { meta } = workspace;
@@ -556,7 +580,9 @@ describe('Workspace with a backend', () => {
     expect(listener).toHaveBeenCalled();
     await workspace.sync();
     // The same snapshot while nothing changed (for useSyncExternalStore).
-    expect(workspace.status).toBe(workspace.status);
+    const settled = workspace.status;
+    await workspace.sync();
+    expect(workspace.status).toBe(settled);
 
     listener.mockClear();
     server.passes.mockRejectedValueOnce(new OfflineError());

@@ -6,7 +6,8 @@ import type { MemoryDeckServer } from '../deck/memoryServer';
 import type { DeckRequest } from '../deck/transport';
 import { listDirty, sameTask, taskDirty, type BoardSync, type CardBase, type CardSync, type ColumnSync, type ListSync, type TaskSync } from '../engine/types';
 import type { MemoryTodoStore } from '../memoryStore';
-import type { Row } from '../store/types';
+import { parseRowKey, rowKey } from '../store/localStore';
+import type { Row, TableName } from '../store/types';
 import { isObject } from '../sync/guards';
 import type { SyncStore } from '../sync/store';
 import type { MemoryListCollections } from './collections';
@@ -51,12 +52,13 @@ interface Device {
   cards: Row<Card>[];
 }
 
+/** The device's rows of each table, read where the `LocalStore` keeps them (`rowKey`). */
 async function readDevice(records: SyncStore, backend: string): Promise<Device> {
-  const read = async <T>(table: string): Promise<[string, Row<T>][]> => {
+  const read = async <T>(table: TableName): Promise<[string, Row<T>][]> => {
     try {
       const skip = () => undefined;
-      const rows = await records.scan<Row<T>>(`${table}/`, { onCorrupt: skip, onOtherVersion: skip });
-      return rows.filter(({ value }) => isObject(value) && isObject(value.data)).map(({ key, value }) => [key.slice(table.length + 1), value]);
+      const rows = await records.scan<Row<T>>(rowKey(table, ''), { onCorrupt: skip, onOtherVersion: skip });
+      return rows.filter(({ value }) => isObject(value) && isObject(value.data)).map(({ key, value }) => [parseRowKey(key).id, value]);
     } catch {
       return [];
     }

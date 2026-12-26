@@ -16,7 +16,10 @@ import { createDemoStore } from './store';
 /** The records the demo server's state lives in: the task store, the list collections, the Deck server. */
 export const DEMO_RECORDS = { todos: 'demo/todos', lists: 'demo/lists', deck: 'demo/deck', instance: 'demo/instance' } as const;
 
-/** A change is saved this long after the first served write that made it (later ones join that save). */
+/**
+ * A change made outside a request (none today but the cloud edits, which save when they are done)
+ * is saved this long after it (later ones join that save). A served request saves before it answers.
+ */
 export const SAVE_DELAY_MS = 300;
 
 /**
@@ -26,7 +29,11 @@ export const SAVE_DELAY_MS = 300;
  */
 export interface DemoFaults {
   /** The network of all three servers: off, every request fails as `fetch` does offline. */
-  online: boolean;
+  readonly online: boolean;
+  /** Turns the network on or off (`online`). */
+  setOnline(online: boolean): void;
+  /** Calls `listener` after any change made here (the Demo menu redraws); returns the undo. */
+  subscribe(listener: () => void): () => void;
   /**
    * Edits "another device" makes, aimed at the device's pending changes (one per conflict kind,
    * `cloudEdits.ts`), not stopped by the network switch. Resolves with how many were made.
@@ -48,6 +55,11 @@ export interface DemoServer {
   save(): Promise<void>;
   /** Deletes the demo records: the next `createDemoServer` seeds again. Nothing is saved after it. */
   clear(): Promise<void>;
+  /**
+   * The saved state was there but couldn't be read, so the sample data was seeded again (and
+   * saved). The account shows that in Sync Issues, so it isn't replaced silently.
+   */
+  readonly restoreFailed: boolean;
   /**
    * The account key the workspace connects with (`'demo:<instance>'`): each seeded server has its
    * own instance id, kept through restores, so lists and boards kept at a Disconnect re-link only
@@ -112,17 +124,21 @@ async function restore(records: SyncStore, now: () => Date): Promise<Servers | u
  * persisted in the `demo/…` records so a connected demo survives a restart and the device's stored
  * remote refs keep pointing at the same items (ids, ETags and ctags carry on). Restores the saved
  * state, or seeds the sample data (`DEMO_LISTS`, `createDemoDeckStore`) when there is none or it
- * can't be read, and saves that seed at once (a later seed would have other dates under the same
- * ETags). After that, every change (a served write, a cloud edit) is saved `SAVE_DELAY_MS` later.
+ * can't be read (`restoreFailed`), and saves that seed at once (a later seed would have other dates
+ * under the same ETags). After that, a served request that changed something answers only once
+ * that change is saved (a failed save is logged and never fails the request), so the device never
+ * stores a result the server could lose to a crash; the cloud edits save when they are done.
  */
 export async function createDemoServer(options: DemoServerOptions): Promise<DemoServer> {
   const { now, records } = options;
   const timers = options.timers ?? realTimers;
   const log = options.log ?? (() => undefined);
   let restored: Servers | undefined;
+  let restoreFailed = false;
   try {
     restored = await restore(records, now);
   } catch (error) {
+    restoreFailed = true;
     log(`demo: restoring failed: ${errorCategory(error)}`);
   }
   const { todos, lists, deck, instance: kept } = restored ?? seed(now);
@@ -162,25 +178,44 @@ export async function createDemoServer(options: DemoServerOptions): Promise<Demo
       void save();
     }, SAVE_DELAY_MS);
   };
+  /** A change waiting for its save is saved now; else the save in progress (if any) is waited for. */
+  const saved = (): Promise<void> => (cancelSave ? save() : tail);
   if (!restored || !kept) await save();
   todos.changed = changed;
   lists.changed = changed;
   deck.changed = changed;
 
-  const adapter = createDemoAdapter({ lists, todos, deck });
+  const adapter = createDemoAdapter({ lists, todos, deck }, { served: saved });
+  const listeners = new Set<() => void>();
+  const tell = () => {
+    for (const listener of [...listeners]) listener();
+  };
   const faults: DemoFaults = {
     get online() {
       return network.online;
     },
-    set online(online: boolean) {
+    setOnline(online) {
       network.online = online;
+      tell();
     },
-    simulateCloudEdits: () => simulateCloudEdits({ records, backend: adapter.id, todos, lists, deck, now }),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    simulateCloudEdits: async () => {
+      try {
+        return await simulateCloudEdits({ records, backend: adapter.id, todos, lists, deck, now });
+      } finally {
+        await saved();
+      }
+    },
     failNextMove() {
       todos.failNextMove = new HttpError('Moving the task failed (HTTP 503)', 503);
+      tell();
     },
     hideList(id) {
       lists.hidden.add(id);
+      tell();
     },
     lists: () => lists.all().filter((list) => !lists.hidden.has(list.url)).map((list) => ({ id: list.url, name: list.displayName })),
   };
@@ -189,6 +224,7 @@ export async function createDemoServer(options: DemoServerOptions): Promise<Demo
     adapter,
     faults,
     account: `demo:${instance}`,
+    restoreFailed,
     save,
     clear() {
       cleared = true;

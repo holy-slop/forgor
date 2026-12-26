@@ -37,7 +37,10 @@ const MAX_RECENT_TAGS = 10;
 const queues = new WeakMap<KeyValueStore, Map<string, Promise<unknown>>>();
 
 /** The keys the synchronous reads answer from memory (`load`, then every read and write of them). */
-const CACHED = /^(groups|smartLists|list:|board:|icon:)/;
+const CACHED = /^(?:groups$|smartLists$|list:|board:|icon:)/;
+
+/** Whether `key` is one the synchronous reads answer from memory (`CACHED`). */
+export const cachedKey = (key: string): boolean => CACHED.test(key);
 
 /**
  * Each entry is an independent JSON snapshot. Storage failures propagate to the caller.
@@ -93,7 +96,7 @@ export class LocalMeta {
   /** A read fills the memory only for a key not known yet: a write since it started is newer. */
   private async read<T>(key: string, fallback: T): Promise<T> {
     const value = this.parse(await this.store.get(key), fallback);
-    if (CACHED.test(key) && !this.cache.has(key)) this.cache.set(key, value);
+    if (cachedKey(key) && !this.cache.has(key)) this.cache.set(key, value);
     return value;
   }
 
@@ -109,12 +112,12 @@ export class LocalMeta {
 
   private async write(key: string, value: unknown) {
     await this.store.set(key, JSON.stringify({ version: 1, value }));
-    if (CACHED.test(key)) this.cache.set(key, value);
+    if (cachedKey(key)) this.cache.set(key, value);
   }
 
   private async remove(key: string) {
     await this.store.remove(key);
-    if (CACHED.test(key)) this.cache.set(key, null);
+    if (cachedKey(key)) this.cache.set(key, null);
   }
 
   /**
