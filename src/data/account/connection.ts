@@ -42,9 +42,8 @@ const DEMO: AccountState = { kind: 'demo' };
 const NEXTCLOUD = 'nextcloud';
 
 /**
- * The app's one account (docs/superpowers/specs/2026-12-25-local-first-design.md, "Account,
- * sign-in and sign-out"): a Nextcloud account signed in through Login Flow v2, or the demo server
- * used as if it were one. It connects the workspace's backend and lets it go again:
+ * The app's one account (docs/architecture.md, "Account, demo server and locations"): a Nextcloud
+ * account signed in through Login Flow v2, or the demo server used as if it were one. It connects the workspace's backend and lets it go again:
  *
  * - `restore` (at launch, after Home rendered) connects the stored account, or the demo server if
  *   it was connected; nothing at launch waits for it.

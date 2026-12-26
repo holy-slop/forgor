@@ -1,7 +1,7 @@
 /**
  * An in-memory Deck server: answers the client's REST and OCS requests (transport.ts) with the
  * behaviour measured on Deck 1.19.3 (R3 Part A, live results in Part E), so the real client code
- * runs unchanged in the demo mode and in tests:
+ * runs unchanged against the demo server and in tests:
  * - card PUT is a full overwrite: omitted description/order/duedate/startdate/done are wiped,
  *   archived is kept, title/type/owner are required (E.3); the URL stack becomes the card's stack;
  * - dates keep the digits of an offset and drop the offset (E.5);

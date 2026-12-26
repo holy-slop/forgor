@@ -225,7 +225,7 @@ export function heldCard(tables: Tables, boardId: string, test: (card: Row<Card>
   return contentsOf(tables, boardId).cards.some(([, card]) => !!card.sync?.held && test(card));
 }
 
-/** The card has unsent work: a change, a comment change, or a draft with unsaved text. */
+/** The card has unsent work: a change, a comment change, or comment draft text not sent yet. */
 export function cardPending(tables: Tables, cardId: string): boolean {
   const card = tables.cards.get(cardId);
   if (!card) return false;
@@ -234,7 +234,7 @@ export function cardPending(tables: Tables, cardId: string): boolean {
   return unsavedDrafts(tables, cardId).length > 0;
 }
 
-/** The texts of the card's comment and description drafts not saved yet (the user's typing). */
+/** The text of the card's comment draft not sent yet (the user's typing). */
 export function unsavedDrafts(tables: Tables, cardId: string): string[] {
   return draftKeys(cardId).flatMap((key) => {
     const draft = tables.drafts.get(key)?.data;

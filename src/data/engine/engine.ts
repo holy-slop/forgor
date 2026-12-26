@@ -46,8 +46,8 @@ interface Step {
 const HELD_TABLES: TableName[] = ['lists', 'tasks', 'boards', 'columns', 'cards', 'labels', 'comments'];
 
 /**
- * Syncs the `LocalStore` with one backend (docs/superpowers/specs/2026-12-25-local-first-design.md,
- * "SyncEngine"). A pass runs one step per part the adapter has, in order: `lists` (the listing,
+ * Syncs the `LocalStore` with one backend (docs/architecture.md, "Engine and adapters"). A pass
+ * runs one step per part the adapter has, in order: `lists` (the listing,
  * then the lists' own creates, field changes and deletes; `lists.ts`), `tasks` (the listed lists'
  * tasks read and reconciled, then the moves between them (`moves.ts`), then their creates, updates
  * and deletes; `tasks.ts`) and `relocateLists` (lists moving to the device; `relocate.ts`) for a lists

@@ -88,7 +88,7 @@ function Presentation({ session, id, onClose, meta }: {
   const accent = displayColor(board.color);
   const large = useWindowDimensions().fontScale >= 1.35;
   const [presented, setPresented] = useState(true);
-  // What the sheet opened with: the dirty baseline, and the text a description draft started from.
+  // What the sheet opened with: the dirty baseline, and the text a description edit starts from.
   const [base] = useState<CardDraft | undefined>(() => card && cardDraftOf(card));
   const [draft, setDraft] = useState<CardDraft | undefined>(base);
   const [newLabel, setNewLabel] = useState<string>();

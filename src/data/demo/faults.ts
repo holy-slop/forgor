@@ -1,9 +1,8 @@
 import { mergeText, tokenize, type TextUnit } from '../../model';
 
 /**
- * What is left of demo mode's fault hooks (the Demo menu's network switch and scripted cloud
- * edits went with the account runtime; the sync engine brings them back): the text a cloud edit
- * writes so the three-way merge has to ask.
+ * The text Simulate Cloud Edits writes (`cloudEdits.ts`), so the three-way merge with the device's
+ * pending change has to ask.
  */
 
 const ADDED = 'Added in the cloud.';

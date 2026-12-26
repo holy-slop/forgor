@@ -335,8 +335,8 @@ export class ConflictCenter {
   /**
    * Moves `from`'s conflicts to another owner (a board created here got its server id): `move` gives
    * each one as it is from then on, its new id included. Stored in one batch with `extra` (the
-   * owner's own records moving along), so a held op never names a conflict that isn't stored.
-   * `stored` runs once the batch is stored, before anyone sees the moved records (the owner's ops
+   * owner's own records moving along), so a held row never names a conflict that isn't stored.
+   * `stored` runs once the batch is stored, before anyone sees the moved records (the owner's rows
    * name the new ids from then on). A resolve begun before the move removes the moved record.
    */
   async moveOwner(

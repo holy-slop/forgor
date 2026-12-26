@@ -1,8 +1,8 @@
-/** One place that can hold a one-off notice (a screen's own queue, a list controller, the account store). */
+/** One place that can hold a one-off notice (a screen's own queue, a list or board session). */
 export interface NoticeSource {
   /**
-   * Identity of the source (event keys are `<key>:<id>`). Include whatever makes a replacement distinct (e.g. a controller's
-   * instance id): a list that leaves and returns has a new controller whose notice ids start over.
+   * Identity of the source (event keys are `<key>:<id>`). Include whatever makes a replacement distinct (e.g. a session's
+   * instance id): a list that leaves and returns has a new session whose notice ids start over.
    */
   key: string;
   notice?: { id: number; message: string };

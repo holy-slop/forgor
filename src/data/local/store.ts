@@ -1,4 +1,4 @@
-/** Supply a separate store or namespace for each account. */
+/** Where `LocalMeta` keeps its keys: the device's namespace of `forgor-local-meta.db` in the app (`platform/localMeta.ts`), memory in tests and scripts. */
 export interface KeyValueStore {
   get(key: string): Promise<string | null>;
   set(key: string, value: string): Promise<void>;

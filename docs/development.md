@@ -11,7 +11,7 @@ npx expo start --go
 
 Add `--tunnel` (and a fixed `--port` if you like) when the phone is not on the same network; see [Dev server and Fast Refresh](#dev-server-and-fast-refresh).
 
-Open the QR code on an iPhone with a compatible Expo Go on the same network. It opens straight into Home on the iPhone's own store and needs no sign-in; Home's ••• → Nextcloud… → Use Demo Server syncs with sample data kept on the phone.
+Open the QR code on an iPhone with a compatible Expo Go on the same network. It opens straight into Home on the iPhone's own store and needs no sign-in; Home's ••• → Nextcloud… → Use Demo Server syncs with a demo server kept on the phone, seeded with sample lists and boards.
 
 Run Metro from a checkout with its own installed `node_modules`, including for editor and rich-text checks. A worktree symlink to dependencies outside the project can pass tests while Expo DOM components fail to load in development. Use the checkout containing the dependencies and the revision you want to test.
 
@@ -50,9 +50,9 @@ npx expo lint
 scripts/leak-check.sh
 ```
 
-Jest covers the model and codec, clients and recovery, demo stores, platform adapters, feature interactions, description rendering and script guards. Tests live beside their modules in `__tests__`. Write a failing test first for model and data changes. For device checks see [Checking on a phone](#checking-on-a-phone).
+Jest covers the model and codec, the local store and device metadata, the sync engine against the demo server's memory servers (lost responses, refusals, crash windows), the backend adapters and clients, the account connection, platform adapters, feature interactions, description rendering and script guards. Tests live beside their modules in `__tests__`. Write a failing test first for model and data changes. For device checks see [Checking on a phone](#checking-on-a-phone).
 
-Run the leak check before pushing. It scans committed changes against local `origin/main`, commit messages and staged and unstaged changes. Missing local configuration skips the corresponding checks with a warning. Use sample data for UI checks and CI.
+Run the leak check before pushing. It scans committed changes against local `origin/main`, commit messages and staged and unstaged changes. Missing local configuration skips the corresponding checks with a warning. UI checks use the device's own store or the demo server, never a real account; CI needs neither.
 
 ## CI
 

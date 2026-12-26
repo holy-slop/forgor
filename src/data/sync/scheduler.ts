@@ -70,10 +70,10 @@ interface FollowUp {
  *   it), which starts after it; `join` takes the running pass instead. Going online during a pass
  *   asks for a follow-up only if that pass already met an offline failure (its other requests went
  *   out online).
- * - `offline` is the account's one offline state (the backoff's; never shown): set by an offline failure
+ * - `offline` is the connected backend's one offline state (the backoff's; never shown): set by an offline failure
  *   (`noteFailure`, or a step the target reports with one: `errorCategory(err) === 'offline'`) or by the
  *   device being known offline; cleared by a pass that meets no offline failure. Other failures
- *   are their owners' banners and refusals.
+ *   are the engine's refusals (Sync Issues).
  * - `auth`: a sign-in failure (401, `errorCategory(err) === 'auth'`) reported in a pass or noted by a
  *   worker. It pauses sync quietly: from then on no pass starts, whatever asks (a follow-up queued
  *   meanwhile is dropped), and it arms no backoff. Sign In Again connects anew with a new scheduler.

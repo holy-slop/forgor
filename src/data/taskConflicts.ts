@@ -151,7 +151,7 @@ export interface MergeInput {
 }
 
 /**
- * What to do with a task after a 412 that matched no lost write. The controller sets the server
+ * What to do with a task after a 412 that matched no lost write. The engine sets the server
  * base to `base` (null: none), shows `local` (null: removed; undefined: unchanged), then
  * `write`s again, `hold`s the task on `conflict`, or ends it as `settled` (no longer pending).
  * `copy` is a new task to create beside it: a complex conflict keeps both versions (decision 13).

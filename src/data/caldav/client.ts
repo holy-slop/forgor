@@ -9,7 +9,7 @@ import { authHeader, type NextcloudAccount } from '../account';
  * - `client.ts` (this file): the connection shared by the others: the Authorization header and
  *   discovery of the calendar home (cached);
  * - `collections.ts`: the task lists themselves (discovery, creation);
- * - `objects.ts`: the tasks in a list (the `TodoStore` the sync controller uses).
+ * - `objects.ts`: the tasks in a list (the `TodoStore` the lists adapter uses).
  *
  * Transport: tsdav (PROPFIND / REPORT / MKCALENDAR, XML via xml-js + sax, no DOMParser) for
  * discovery and listing; plain `fetch` for GET / PUT / DELETE so the conditional headers are

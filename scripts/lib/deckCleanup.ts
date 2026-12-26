@@ -1,6 +1,6 @@
 import type { CardRef, DeckApi } from '../../src/data/deck/types';
 
-/** Wrap the plain API returned by testScopedDeck, including writes from the controller. */
+/** Wrap the plain API returned by testScopedDeck, including writes from the sync engine. */
 export function trackDeckRun(scoped: DeckApi, boardId: number) {
   const stacks: number[] = [];
   const labels: number[] = [];

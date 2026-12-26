@@ -18,7 +18,7 @@ import type { Task, TaskMap } from './types';
  * functions run in the app (device zone) and in tests (fixed or IANA zones).
  *
  * Input order matters: lists appear in the order of their first task, and ties keep input order.
- * The account store supplies tasks list by list, each list in tree pre-order (sibling order).
+ * The app passes the store's tasks as `selectListTasks` gives them.
  * Home tile counts are the `count` of the same results (`homeCounts`).
  */
 

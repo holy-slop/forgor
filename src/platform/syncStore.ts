@@ -19,7 +19,7 @@ function upperBound(prefix: string): string {
 /**
  * Every read, write and transaction of the app goes through this queue: one shared connection
  * cannot interleave statements of two transactions, and a read sees every write queued before it
- * (e.g. the next runtime of an account reads after the last batch of the one before). A failed
+ * (e.g. a new workspace reads after the last batch of the one before). A failed
  * task does not block the next one.
  */
 let writeQueue: Promise<unknown> = Promise.resolve();

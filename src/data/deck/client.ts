@@ -38,8 +38,8 @@ export type * from './types';
  * server (`createDeckClient`), memory for the demo and tests (`MemoryDeckStore`).
  *
  * - A card write is one PUT of the whole object (Deck 1.19.3 wipes omitted fields) over a read
- *   (`readCard`), to the stack the card was in then. It doesn't merge: the board controller reads,
- *   merges (executor.ts) and writes its merged field set; a field it leaves goes out as read.
+ *   (`readCard`), to the stack the card was in then. It doesn't merge: the sync engine reads,
+ *   merges (engine/cards.ts) and writes its merged field set; a field it leaves goes out as read.
  * - Board and tag PUTs need every field: given the item as just read, they write without reading again.
  * - Dates go out as UTC with Z (dates.ts). Done is a timestamp set with the card PUT.
  * - Moves use the OCS reorder (body stackId decides, E.4) and fall back to the REST reorder with
@@ -334,7 +334,7 @@ export class DeckClient implements DeckApi {
 
 /**
  * Reads the card and writes `fields` over it, the others as read: one edit made by hand (the scripts,
- * and tests standing in for another client). The app's edits go through the board controller,
+ * and tests standing in for another client). The app's edits go through the sync engine,
  * which merges with the read first.
  */
 export async function writeCardFields(

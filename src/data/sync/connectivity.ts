@@ -5,7 +5,7 @@ export interface Connectivity {
   subscribe(listener: (online: boolean | undefined) => void): () => void;
 }
 
-/** A Connectivity driven by hand: demo mode and tests. */
+/** A Connectivity driven by hand: the scheduler's default, the platform's wrapper and tests. */
 export class ManualConnectivity implements Connectivity {
   private value: boolean | undefined;
   private readonly listeners = new Set<(online: boolean | undefined) => void>();

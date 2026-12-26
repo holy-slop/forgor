@@ -49,7 +49,7 @@ without `X-APPLE-SORT-ORDER` reads as the seconds from 2001-01-01 to its `CREATE
 Pure functions over `ListTask { listId, task }` items from many lists. No clock, no implicit zone:
 `QueryContext { now, timeZone? }` (default `deviceTimeZone`; tests use `fixedOffsetTimeZone` /
 `ianaTimeZone`). Input order is significant: list groups appear in order of their first task and ties
-keep input order (the account store passes lists in display order, each in tree pre-order).
+keep input order (the app passes the store's tasks as `selectListTasks` gives them).
 Every result has `count` = number of items; home tiles use `homeCounts`, which calls the same functions.
 Items are `TaskItem` (`key = taskKey(listId, uid)`, UIDs are unique only per list) or, in Today and
 Scheduled only, `DeckItem` (`kind: 'deck'`, the caller's `DueItem` as `card`, `key = deck:<cardId>`).
@@ -215,7 +215,7 @@ more conflicts), so both versions are kept (docs/conflicts.md decision 13). `cop
 names the copy: `(title.trim() || 'Untitled') + ' (copy)'`.
 
 `sameFields(a, b)`: equal for every field the codec writes (`completedAt` at second precision);
-the list controller uses it to match server versions and uncertain candidates.
+the sync engine uses it to match server versions and uncertain candidates.
 
 ## `listMerge.ts`
 

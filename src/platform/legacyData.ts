@@ -2,7 +2,7 @@ import { deleteDatabaseAsync } from 'expo-sqlite';
 
 import { DEVICE_NAMESPACE, metaStorage } from './localMeta';
 
-/** The offline-sync branch's records (per account): not read; the local store starts empty. */
+/** The offline-sync branch's records file: never read (nothing is imported); deleted at launch. */
 const LEGACY_RECORDS = 'forgor-sync.db';
 /** Set in the device namespace once the metadata of earlier versions is gone. */
 const CLEARED = `${DEVICE_NAMESPACE}/legacy-cleared`;

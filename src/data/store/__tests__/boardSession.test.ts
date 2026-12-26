@@ -127,6 +127,21 @@ describe('BoardSession', () => {
     expect(session.getSnapshot().columns[0].title).toBe('One');
   });
 
+  it('writes to a card that went (deleted between render and Done) are silent no-ops', () => {
+    const { store, session, board, c2, k1 } = setup();
+    const labelId = session.createLabel('L', '#f00');
+    store.transact((tx) => tx.remove('cards', k1));
+    const before = store.getState();
+    session.updateCard(k1, { title: 'typed', description: 'text' });
+    session.setDone(k1, true);
+    session.assignLabel(k1, labelId);
+    session.moveCardToColumnEnd(k1, c2);
+    expect(store.getState()).toBe(before);
+    expect(session.card(k1)).toBeUndefined();
+    expect(session.getSnapshot().notice).toBeUndefined();
+    expect(store.getState().tables.boards.get(board)).toBeDefined();
+  });
+
   it('a read-only board takes no comment draft text; a draft kept from before can still be cleared', () => {
     const { store, session, board, k1 } = setup();
     session.setCommentDraft(k1, 'written before');

@@ -28,7 +28,7 @@ export function metaStorage(): Storage {
   return sharedStorage;
 }
 
-/** A `KeyValueStore` over expo-sqlite's kv-store, scoped to one namespace (one account). */
+/** A `KeyValueStore` over expo-sqlite's kv-store, scoped to one namespace (the app uses `DEVICE_NAMESPACE`). */
 export class SqliteKeyValueStore implements KeyValueStore {
   private readonly prefix: string;
 
@@ -55,7 +55,7 @@ export class SqliteKeyValueStore implements KeyValueStore {
     await this.storage.removeItemAsync(this.prefix + key);
   }
 
-  /** Remove every key of this namespace (e.g. when the user chooses to erase an account's data). */
+  /** Remove every key of this namespace. */
   async clear(): Promise<void> {
     const keys = (await this.storage.getAllKeysAsync()).filter((key) => key.startsWith(this.prefix));
     if (keys.length > 0) await this.storage.multiRemove(keys);

@@ -1,7 +1,7 @@
 import { appendChild, foldText, tagKey, updateTask, type Recurrence, type Task, type TaskMap } from '../../../model';
 import { retargetRecurrence } from './repeatLogic';
 
-/** What the details sheet edits. Nothing reaches the controller until Done. */
+/** What the details sheet edits. Nothing reaches the list until Done. */
 export interface TaskDraft {
   readonly original: Task;
   title: string;
@@ -41,7 +41,7 @@ export function isDraftDirty(draft: TaskDraft): boolean {
 }
 
 /**
- * The task map after Done: one patch for the task (so a single controller update), plus the new
+ * The task map after Done: one patch for the task (so a single store transaction), plus the new
  * subtasks. Returns the same map when nothing changed.
  *  - a blank title keeps the old one;
  *  - blank notes / URL are removed;

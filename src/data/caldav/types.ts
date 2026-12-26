@@ -29,5 +29,5 @@ export interface ListCollections {
   deleteList(url: string): Promise<void>;
 }
 
-/** The task-list operations the `CollectionController` sends. */
+/** The task-list operations the lists adapter sends. */
 export type TaskListsApi = ListCollections;

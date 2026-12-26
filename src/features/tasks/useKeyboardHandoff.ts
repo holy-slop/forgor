@@ -18,7 +18,7 @@ export type { LatestList, NativeField, TitleEditing } from './handoffTypes';
  * on a native view still being alive.
  *
  * Leaving the list ends editing: the typed text is kept (a blank row goes), and the list does not
- * reopen with a row in edit mode (the controller outlives the screen).
+ * reopen with a row in edit mode (the list's session outlives the screen).
  */
 export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
   const suspended = useRef(false);
@@ -109,7 +109,7 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
         if (focusedRef.current?.uid === uid) focusedRef.current = undefined;
         if (controller.getSnapshot().ui.draftUid === uid) {
           if (previous) drafts.set(uid, knownTitle(uid));
-          // Ref changes can leave both controller UIDs unchanged (e.g. collapsing a parent).
+          // Ref changes can leave both session UIDs unchanged (e.g. collapsing a parent).
           setFieldVersion(v => v + 1);
         }
         if (field) fields.set(uid, field);

@@ -51,7 +51,7 @@ const ANALYTICS = `### Events
 Use \`launch_\` as the event prefix.`;
 
 /**
- * A fresh in-memory Deck for one demo session: one board ("Launch Plan") with three stacks,
+ * A fresh in-memory Deck with the demo server's sample board (when it has no saved state): one board ("Launch Plan") with three stacks,
  * labelled cards, Markdown descriptions, comments and due dates around `now` (today, overdue,
  * tomorrow, next week). It runs the real Deck client over the memory server, so demo edits follow
  * the server's rules. `clock` is the server's clock for new timestamps (comments, done).

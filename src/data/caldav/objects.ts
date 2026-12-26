@@ -18,7 +18,7 @@ export interface TodoObject {
   ics: string;
 }
 
-/** The narrow interface the sync controller needs (tests use an in-memory fake). */
+/** The narrow interface the lists adapter needs (`backends/nextcloud/lists.ts`; the demo and tests use `MemoryTodoStore`). */
 export interface TodoStore {
   listTodos(listUrl: string): Promise<TodoObject[]>;
   getTodo(url: string): Promise<TodoObject | null>;

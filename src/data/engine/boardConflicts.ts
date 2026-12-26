@@ -47,8 +47,8 @@ export function boardFieldsChanged(row: Row<Board>): boolean {
 }
 
 /**
- * Unsent work of a board: its own fields, its rows with something to send, and comment or
- * description drafts with text not saved yet. `deletes`: unsent deletes count (not for a board
+ * Unsent work of a board: its own fields, its rows with something to send, and comment drafts
+ * with text not sent yet. `deletes`: unsent deletes count (not for a board
  * gone in the cloud: they are done there). `texts`: what a conflict offers to Copy.
  */
 export function pendingWork(tables: Tables, boardId: string, options: { deletes: boolean }): { count: number; texts: string[] } {

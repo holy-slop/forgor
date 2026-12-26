@@ -1,6 +1,6 @@
 /**
- * Deck ordering, shared by the memory store (to behave like the server) and the board controller
- * (to predict the server's result optimistically). Order values in real boards have gaps, ties
+ * Deck ordering, shared by the memory server (to behave like the server), the local store's board
+ * edits and the sync engine (to number cards and columns as the server would). Order values in real boards have gaps, ties
  * and negative numbers, so lists are always sorted by `order`, then `id`.
  */
 
