@@ -360,10 +360,10 @@ test.each<[string, Partial<Conflict>, string[], RegExp, string]>([
     owner: { kind: 'boards' }, kind: 'readOnly', object: { type: 'board', key: '-1', title: 'Plans', where: 'Boards' },
     options: [{ id: 'discard', label: 'Discard' }], detail: { reason: 'unreadable' },
   }, ['Discard'], /board’s saved changes can’t be read/, 'Saved changes can’t be read'],
-  ['lost edit rights on a board (#48)', {
-    owner: { kind: 'board', id: '7' }, kind: 'readOnly', object: { type: 'board', key: '7', title: 'Plans', where: 'Boards' },
-    options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }],
-  }, ['Try Again', 'Discard'], /can no longer change this board/, 'No longer editable'],
+  ['a board whose update, archive or delete the server refused', {
+    owner: { kind: 'boards' }, kind: 'readOnly', object: { type: 'board', key: '7', title: 'Plans', where: 'Boards' },
+    options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }], detail: { reason: 'refused' },
+  }, ['Try Again', 'Discard'], /didn’t accept some changes in this board/, 'Some changes not accepted'],
   ['a move the server refused', {
     owner: { kind: 'transfer', id: 't' }, kind: 'readOnly', object: { type: 'task', key: 'u', title: 'Report', where: 'Work' },
     options: [{ id: 'retry', label: 'Try Again' }, { id: 'cancel', label: 'Cancel Move' }],

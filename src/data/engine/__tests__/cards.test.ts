@@ -425,6 +425,48 @@ describe('cards', () => {
     expect(conflicts(h)).toEqual([]);
   });
 
+  it('on a board without edit rights, a card gone from the cloud with an unsaved draft asks once, with only what can be done', async () => {
+    const { h, remote, draft, other, tables, cardId, syncOf, refOf, conflictOf } = await synced();
+    const card = cardId('Draft');
+    const key = `comment:${card}`;
+    h.edit((tx) => setDraft(tx, key, { text: 'Unsent thought' }));
+    const otherRow = cardId('Other');
+    const otherKey = `description:${otherRow}`;
+    h.edit((tx) => setDraft(tx, otherKey, { text: 'Typing', original: '' }));
+    await h.deckCloud.deleteCard(refOf(draft));
+    await h.deckCloud.setArchived(refOf(other), true);
+    h.deck.setRights(remote, { canEdit: false, canManage: false });
+
+    let from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    // Restore and Unarchive can't be sent here: only the cloud's outcome is offered, the drafts to copy.
+    const deleted = conflictOf(card, 'editedDeleted');
+    expect(deleted).toEqual(expect.objectContaining({
+      options: [{ id: 'accept', label: 'Accept Deletion' }], detail: { texts: ['Draft', 'Text', 'Unsent thought'] },
+    }));
+    const archived = conflictOf(otherRow, 'editedDeleted');
+    expect(archived).toEqual(expect.objectContaining({
+      options: [{ id: 'keepArchived', label: 'Keep Archived' }], detail: { texts: ['Other', 'Typing'] },
+    }));
+    expect(syncOf(card)?.held).toBe(deleted!.id);
+    expect(syncOf(otherRow)?.held).toBe(archived!.id);
+
+    // Held now: after the read that finds them held, the board isn't read again for them.
+    expect(await h.pass()).toEqual([]);
+    from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(h.deck.calls.slice(from).filter((call) => call.includes('/stacks'))).toEqual([]);
+
+    await h.center.resolve(deleted!.id, option('accept'));
+    await h.center.resolve(archived!.id, option('keepArchived'));
+    expect(tables().cards.has(card)).toBe(false);
+    expect(tables().cards.has(otherRow)).toBe(false);
+    expect(tables().drafts.has(key)).toBe(false);
+    expect(tables().drafts.has(otherKey)).toBe(false);
+    expect(conflicts(h)).toEqual([]);
+  });
+
   it('deleting a card the cloud changed asks; deleting one the cloud only moved does not', async () => {
     const { h, remote, doing, draft, other, tables, cardId, syncOf, refOf, cloudEdit, owner, conflictOf } = await synced();
     const draftRow = cardId('Draft');

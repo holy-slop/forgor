@@ -5,7 +5,7 @@ import type { Row } from '../store/types';
 import { holdContent, reviewContent, type BoardRun, type ContentHold } from './boardHolds';
 import { cardDirty, cardWorkPending, columnDirty, commentWorkPending, contentsOf, dropHeld, labelDirty, reviewReadOnly } from './boards';
 import { afterRead, beforeRead, moveWaits, pushMoves, reviewMoves } from './cardMoves';
-import { pushCards, reconcileCards, reviewCards } from './cards';
+import { askGoneReadOnly, pushCards, reconcileCards, reviewCards } from './cards';
 import { pushColumnDeletes, pushColumns, reconcileColumns } from './columns';
 import { reviewComments, syncComments } from './comments';
 import { hasComments } from './contentRows';
@@ -125,12 +125,17 @@ async function readBoard(ctx: EngineContext, backend: BoardsBackend, boardId: st
 /**
  * The board's changes its rights allow (#48 discarded the others): column and tag creates, renames
  * and order (manage rights), the card moves, then the cards' other changes (edit rights), then the
- * column and tag deletes. A failure stops the board's push until the next pass. True: the cards
- * went through (comments may follow).
+ * column and tag deletes. Without edit rights nothing is sent, but a card gone from the cloud that
+ * an unsaved draft kept asks (`askGoneReadOnly`). A failure stops the board's push until the next
+ * pass. True: the cards went through (comments may follow).
  */
 async function pushContents(ctx: EngineContext, backend: BoardsBackend, run: BoardRun): Promise<boolean> {
   const board = ctx.store.getState().tables.boards.get(run.boardId);
-  if (!board?.data.canEdit) return false;
+  if (!board) return false;
+  if (!board.data.canEdit) {
+    await askGoneReadOnly(ctx, backend, run);
+    return false;
+  }
   const manage = board.data.canManage;
   if (manage && (!(await pushColumns(ctx, backend, run)) || !(await pushLabels(ctx, backend, run)))) return false;
   if (!(await pushMoves(ctx, backend, run)) || !(await pushCards(ctx, backend, run))) return false;

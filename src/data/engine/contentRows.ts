@@ -1,13 +1,19 @@
 import type { BoardsBackend, Outcome } from '../backends/types';
-import type { Row, SyncMeta } from '../store/types';
+import type { Row, SyncMeta, Tx } from '../store/types';
 import type { Contents } from './boards';
-import { countAttempt, endsPass, passError, refuse, type EngineContext } from './types';
+import { countAttempt, endsPass, passError, refuse, without, type BoardSync, type EngineContext } from './types';
 
 /**
  * What the boards step and the cards step share about board content rows (columns, tags, cards,
  * comments) and their writes: the tables, decision 8's adoption, which rows a push may send, and
  * how a failed write counts (decision 10).
  */
+
+/** The board is read again next pass (its `contentToken` goes), whatever its token says. */
+export function readBoardAgain(tx: Tx, boardId: string): void {
+  const sync = tx.raw('boards', boardId)?.sync as BoardSync | undefined;
+  if (sync?.remote?.contentToken !== undefined) tx.setSync('boards', boardId, { ...sync, remote: without(sync.remote, 'contentToken') } as BoardSync);
+}
 
 /** The tables of a board's contents. */
 export type ContentTable = 'columns' | 'labels' | 'cards' | 'comments';

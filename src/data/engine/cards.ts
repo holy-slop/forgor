@@ -256,6 +256,23 @@ function draftOnGone(ctx: EngineContext, run: BoardRun, id: string, remote: NonN
   return !run.contents.cards.some((c) => c.ref.cardId === remote.id) && unsavedDrafts(ctx.store.getState().tables, id).length > 0;
 }
 
+/**
+ * A board without edit rights sends nothing, but a clean card its read lacks, kept for an unsaved
+ * draft, still asks once (read fresh): deleted, Accept Deletion; archived, Keep Archived. Restore
+ * and Unarchive can't be sent there; the draft is offered to copy. One still there waits for the
+ * next read; a failed read stops until the next pass.
+ */
+export async function askGoneReadOnly(ctx: EngineContext, backend: BoardsBackend, run: BoardRun): Promise<void> {
+  for (const [id, row] of ownCards(ctx, ctx.store.getState().tables, run.boardId)) {
+    const sync = syncOf(row);
+    if (!sync?.remote || sync.deleted || sync.held || cardDirty(row) || !draftOnGone(ctx, run, id, sync.remote)) continue;
+    const fresh = await readFresh(ctx, backend, run, id, sync.remote);
+    if (fresh === 'gone') await holdMissing(ctx, run, id, [ACCEPT]);
+    else if (fresh === 'archived') await holdMissing(ctx, run, id, [KEEP_ARCHIVED]);
+    else if (fresh === false) return;
+  }
+}
+
 /** The card read fresh; a failure is `failed`'s answer (decision 10). */
 export async function readFresh(ctx: EngineContext, backend: BoardsBackend, run: BoardRun, id: string, remote: NonNullable<CardSync['remote']>): Promise<Fresh | 'gone' | 'archived' | boolean> {
   try {
@@ -582,7 +599,11 @@ async function holdFields(ctx: EngineContext, run: BoardRun, id: string, cloud: 
   if (!held) run.waiting.add(id);
 }
 
-/** #39 or #40: edited here, archived or deleted in the cloud (`options` tell which). Not held: it waits this pass. */
+/**
+ * #39 or #40: edited here, archived or deleted in the cloud (`options` tell which). What could be
+ * lost is offered to copy (`detail.texts`), unless Unarchive and Apply keeps it. Not held: it
+ * waits this pass.
+ */
 export async function holdMissing(ctx: EngineContext, run: BoardRun, id: string, options: ConflictOption[]): Promise<void> {
   const tables = ctx.store.getState().tables;
   const row = tables.cards.get(id);
@@ -590,7 +611,7 @@ export async function holdMissing(ctx: EngineContext, run: BoardRun, id: string,
   const texts = [row.data.title, row.data.description, ...unsavedDrafts(tables, id)].filter((t) => t.trim());
   const conflict: Wanted = {
     id: contentId(run.boardId, id, 'editedDeleted'), owner: ownerOf(run.boardId), object: cardObject(tables, run.boardId, id, row.data), kind: 'editedDeleted',
-    options, ...(options[0] === RESTORE ? { detail: { texts } } : {}),
+    options, ...(options[0] !== UNARCHIVE ? { detail: { texts } } : {}),
   };
   const held = await ctx.hold('cards', id, conflict, (tx) => {
     const now = tx.raw('cards', id);

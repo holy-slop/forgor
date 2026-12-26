@@ -149,6 +149,15 @@ describe('BoardSession', () => {
     expect(session.commentDraft(k1)).toBe('');
   });
 
+  it('comments of others can be neither edited nor deleted', () => {
+    const { store, session, k1 } = setup();
+    store.transact((tx) => tx.put('comments', 'theirs', { id: 'theirs', cardId: k1, message: 'Looks good', author: 'Alice', createdAt: NOW, mine: false }));
+    session.writeComment(k1, { kind: 'edit', id: 'theirs', message: 'Changed' });
+    expect(store.getState().tables.comments.get('theirs')?.data.message).toBe('Looks good');
+    session.writeComment(k1, { kind: 'delete', id: 'theirs' });
+    expect(store.getState().tables.comments.get('theirs')?.data.message).toBe('Looks good');
+  });
+
   it('snapshot identity is stable when another board changes', () => {
     const { store, session } = setup();
     const before = session.getSnapshot();

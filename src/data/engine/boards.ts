@@ -2,7 +2,8 @@ import { sameColor, type Board, type Card, type Column, type Comment, type Field
 import { outcomeOf } from '../backends/outcome';
 import type { BoardContents, BoardsBackend, Outcome, RemoteBoard } from '../backends/types';
 import { mergeNamed } from '../deck/merge';
-import { adoptable, contentTables, FALLBACK_MESSAGE, hasComments, type ContentTable } from './contentRows';
+import { setDraft } from '../store/boards';
+import { adoptable, contentTables, FALLBACK_MESSAGE, hasComments, readBoardAgain, type ContentTable } from './contentRows';
 import { errorCategory } from '../errorText';
 import type { DataOf, Row, SyncMeta, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type ConflictReason, type Resolution } from '../sync/conflicts';
@@ -155,10 +156,12 @@ export const commentDirty = (row: Row<Comment>) => unsent(row.sync as CommentSyn
 /**
  * A comment row with something to send to this backend now: a delete of one the server has, an
  * edit, or a new comment with text. A refusal, a hold or a stamp (a POST that may have landed)
- * waits for the user.
+ * waits for the user. Someone else's comment never goes out: a stray edit or delete of one (stored
+ * before the store refused them) takes the server's text back when its card is listed.
  */
 export function commentToSend(row: Row<Comment>, backendId: string): boolean {
   const sync = row.sync as CommentSync | undefined;
+  if (row.data.mine === false) return false;
   if ((sync && sync.backend !== backendId) || sync?.refused || sync?.held || sync?.sent || !commentDirty(row)) return false;
   return !!sync?.remote || (!sync?.deleted && !!row.data.message.trim());
 }
@@ -877,8 +880,12 @@ export async function resolveBoard(ctx: EngineContext, conflict: Conflict, resol
         if (conflict.detail?.reason === 'createRefused') return forgetBoard(ctx, id);
         const held = new Set<string>();
         ctx.write((tx) => {
+          const comments = contentsOf(tx.state().tables, id).comments.filter(([, row]) => refused(row));
           rollBackBoard(tx, id, held);
           discardContent(tx, id, REFUSED, held);
+          if (!comments.length) return;
+          backToComposers(tx, comments);
+          readBoardAgain(tx, id); // a card the cloud deleted, kept only by a discarded comment, leaves
         });
         await dropHeld(ctx, held);
         return;
@@ -886,6 +893,23 @@ export async function resolveBoard(ctx: EngineContext, conflict: Conflict, resol
       throw unsupported();
     default:
       throw unsupported();
+  }
+}
+
+/**
+ * The text of discarded new comments goes back into their card's composer, oldest first, when it
+ * is empty (it was never posted, and would otherwise be lost).
+ */
+function backToComposers(tx: Tx, comments: readonly [string, Row<Comment>][]): void {
+  const texts = new Map<string, string[]>();
+  const fresh = comments.filter(([, row]) => !(row.sync as CommentSync | undefined)?.remote && !row.sync?.deleted && row.data.message.trim());
+  for (const [, row] of [...fresh].sort(([, a], [, b]) => a.data.createdAt.localeCompare(b.data.createdAt))) {
+    texts.set(row.data.cardId, [...(texts.get(row.data.cardId) ?? []), row.data.message]);
+  }
+  for (const [cardId, messages] of texts) {
+    const card = tx.raw('cards', cardId);
+    if (!card || card.sync?.deleted || tx.get('drafts', `comment:${cardId}`)?.data.text.trim()) continue;
+    setDraft(tx, `comment:${cardId}`, { text: messages.join('\n\n') });
   }
 }
 

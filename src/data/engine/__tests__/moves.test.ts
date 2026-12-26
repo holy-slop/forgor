@@ -1154,6 +1154,25 @@ describe('moves: a moveClash decides its folded subtasks like any merge (decisio
     expect(writes((await passCalls(h)).calls)).toEqual([]);
   });
 
+  it('a subtask held on its own conflict, folded again on a newer cloud copy, shows the newer cloud value', async () => {
+    const { h, personal, clash } = await clashed(moveHotelDue, hotelDue, heldOnUrl);
+    await h.pass(); // its conflict follows the row to Personal
+    const own = conflictId({ kind: 'list', id: personal }, 'hotel', 'fields');
+    const url = () => conflicts(h).find((c) => c.id === own)?.fields?.find((f) => f.field === 'url');
+    expect(url()).toEqual(expect.objectContaining({ mine: 'https://mine.test', cloud: 'https://cloud.test' }));
+
+    h.todos.tamper(HOTEL_ICS, (ics) => ics.replace('URL:https://cloud.test', 'URL:https://cloud2.test'));
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(syncOf(h, personal, 'hotel')?.held).toBe(own);
+    expect(url()).toEqual(expect.objectContaining({ mine: 'https://mine.test', cloud: 'https://cloud2.test' }));
+    expect(conflicts(h).map((c) => c.id).sort()).toEqual([clash, own].sort());
+
+    // Answered with the cloud's value, the newer one is kept.
+    await h.center.resolve(clash, { kind: 'option', option: 'mine' });
+    await h.center.resolve(own, { kind: 'fields', choices: { url: 'cloud' } });
+    expect(rowOf(h, personal, 'hotel')?.data.task.url).toBe('https://cloud2.test');
+  });
+
   it('a pass while a resolution records the folded clash it released: the conflict stays, nothing is overwritten', async () => {
     const { h, personal, clash } = await clashed(moveHotelDue, hotelDue, heldOnUrl);
     await h.pass();

@@ -191,6 +191,16 @@ describe('boards', () => {
     expect(store.getState().tables.comments.size).toBe(0);
   });
 
+  it("someone else's comment can be neither edited nor deleted", () => {
+    const { store, c1 } = setup();
+    const k = store.transact((tx) => createCard(tx, c1, 'k'));
+    store.transact((tx) => tx.put('comments', 'theirs', { id: 'theirs', cardId: k, message: 'Looks good', author: 'Alice', createdAt: '2026-01-01T00:00:00Z', mine: false }));
+    store.transact((tx) => editComment(tx, 'theirs', 'edited'));
+    expect(store.getState().tables.comments.get('theirs')?.data.message).toBe('Looks good');
+    store.transact((tx) => deleteComment(tx, 'theirs'));
+    expect(store.getState().tables.comments.get('theirs')?.data.message).toBe('Looks good');
+  });
+
   it('setDraft increments rev and null deletes', () => {
     const { store } = setup();
     store.transact((tx) => setDraft(tx, 'comment:x', { text: 'a' }));

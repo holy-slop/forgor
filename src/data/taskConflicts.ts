@@ -150,6 +150,11 @@ export function liveFields(fields: readonly FieldConflict[], local: Task): Field
   return fields.map((f) => withMine(f, fieldValue(f.field, local)));
 }
 
+/** The conflict's fields with `cloud` read from the server copy as last read (a newer one may have been folded in since, #22). */
+export function cloudFields(fields: readonly FieldConflict[], server: Task): FieldConflict[] {
+  return fields.map((f) => ({ ...f, cloud: fieldValue(f.field, server) }));
+}
+
 export interface MergeInput {
   /** The version both sides started from (undefined: unknown, the server's copy stands in). */
   base: Task | undefined;

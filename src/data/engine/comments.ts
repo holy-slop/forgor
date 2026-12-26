@@ -8,7 +8,7 @@ import type { Conflict, ConflictOption, Resolution } from '../sync/conflicts';
 import { contentId, ownerOf, type BoardRun } from './boardHolds';
 import { commentDirty, commentToSend, contentsOf, dropHeld } from './boards';
 import { cardObject } from './cards';
-import { failed, hasComments, type CommentApi } from './contentRows';
+import { failed, hasComments, readBoardAgain, type CommentApi } from './contentRows';
 import {
   endsPass, passError, refuse, without, type BoardSync, type CardSync, type CommentSync, type EngineContext, type Pass,
 } from './types';
@@ -117,7 +117,7 @@ export async function syncComments(
     await dropHeld(ctx, held);
     if (!pending) continue;
     const done = await pushCard(ctx, backend, boardId, cardRef, cardId, listed);
-    if (run && !cloud) ctx.write((tx) => readAgain(tx, boardId)); // an archived card leaves once its comments went
+    if (run && !cloud) ctx.write((tx) => readBoardAgain(tx, boardId)); // an archived card leaves once its comments went
     if (!done) return;
   }
 }
@@ -166,12 +166,6 @@ async function stillThere(ctx: EngineContext, backend: BoardsBackend, ref: CardR
   }
 }
 
-/** The board is read again next pass. */
-function readAgain(tx: Tx, boardId: string): void {
-  const sync = tx.raw('boards', boardId)?.sync as BoardSync | undefined;
-  if (sync?.remote?.contentToken !== undefined) tx.setSync('boards', boardId, { ...sync, remote: without(sync.remote, 'contentToken') } as BoardSync);
-}
-
 /** A comment row as the server lists it. */
 function dataOf(id: string, cardId: string, cloud: RemoteComment): Comment {
   return { id, cardId, message: cloud.message, author: cloud.author, createdAt: cloud.createdAt, mine: cloud.mine };
@@ -181,7 +175,9 @@ function dataOf(id: string, cardId: string, cloud: RemoteComment): Comment {
  * The card's comment rows brought in line with its listing: new comments become rows, a clean row
  * takes the server's text, and a clean row the listing lacks (deleted elsewhere) or a delete here
  * of a comment the server no longer has leaves. Edits and deletes wait for the push; new comments
- * are never matched by their text. The card's count becomes the one its comments were listed at.
+ * are never matched by their text. Someone else's comment never waits: a stray edit or delete of
+ * one takes the server's text back, or leaves when the listing lacks it. The card's count becomes
+ * the one its comments were listed at.
  */
 function reconcile(ctx: EngineContext, tx: Tx, cardId: string, listed: readonly RemoteComment[], cloud: RemoteCard | undefined, held: Set<string>): void {
   const rows = cardComments(tx.state().tables, cardId).filter(([, row]) => own(ctx, row));
@@ -199,8 +195,8 @@ function reconcile(ctx: EngineContext, tx: Tx, cardId: string, listed: readonly 
       continue;
     }
     const row = tx.raw('comments', id)!;
-    if (row.sync?.deleted || row.sync?.held || commentDirty(row)) continue;
-    const next: Row<Comment> = { data: dataOf(id, cardId, comment), sync: { ...syncOf(row)!, base: { message: comment.message } }, origin: comment };
+    if (row.sync?.held || (row.data.mine !== false && (row.sync?.deleted || commentDirty(row)))) continue;
+    const next: Row<Comment> = { data: dataOf(id, cardId, comment), sync: { ...without(syncOf(row)!, 'deleted'), base: { message: comment.message } }, origin: comment };
     if (JSON.stringify(next) !== JSON.stringify(row)) tx.putRow('comments', id, next);
   }
   const ids = new Set(listed.map((c) => c.id));
@@ -208,7 +204,7 @@ function reconcile(ctx: EngineContext, tx: Tx, cardId: string, listed: readonly 
     const row = tx.raw('comments', id);
     const remote = syncOf(row)?.remote;
     if (!row || !remote || ids.has(remote.id)) continue;
-    if (!row.sync?.deleted && (row.sync?.held || commentDirty(row))) continue; // edited here: its push asks (#49)
+    if (!row.sync?.deleted && (row.sync?.held || (row.data.mine !== false && commentDirty(row)))) continue; // edited here: its push asks (#49)
     if (row.sync?.held) held.add(row.sync.held);
     tx.purge('comments', id);
   }
@@ -490,7 +486,7 @@ export async function resolveComment(ctx: EngineContext, conflict: Conflict, res
   if ((conflict.kind === 'editedDeleted' || conflict.kind === 'containerGone') && chosen === 'discard') {
     ctx.write((tx) => {
       tx.purge('comments', id);
-      if (conflict.kind === 'containerGone') readAgain(tx, boardId);
+      if (conflict.kind === 'containerGone') readBoardAgain(tx, boardId);
     });
     return;
   }

@@ -193,6 +193,62 @@ describe('comments', () => {
     expect(await cloudComments(draft)).toEqual(['Meet at noon', 'Looks good']);
   });
 
+  it('discarding a refused comment reads the board again: a card the cloud deleted leaves', async () => {
+    const { h, draft, mineRemote, tables, cardId, commentOf, refOf, readOnly } = await synced();
+    const card = cardId('Draft');
+    const mine = commentOf('Meet at noon');
+    h.edit((tx) => editComment(tx, mine, 'Meet at one'));
+    h.deckFaults.before = (req) => (req.method === 'PUT' && req.path.endsWith(`/comments/${mineRemote}`) ? deckHttpError(403) : undefined);
+    expect(await h.pass()).toEqual([]);
+    h.deckFaults.before = undefined;
+    expect(readOnly()?.options).toEqual([RETRY, DISCARD]);
+    // The card is deleted in the cloud; the refused edit keeps it here.
+    await h.deckCloud.deleteCard(refOf(draft));
+    expect(await h.pass()).toEqual([]);
+    expect(await h.pass()).toEqual([]);
+    expect(tables().cards.has(card)).toBe(true);
+
+    await h.center.resolve(readOnly()!.id, option('discard'));
+    expect(await h.pass()).toEqual([]);
+    expect(tables().cards.has(card)).toBe(false);
+    expect(conflicts(h)).toEqual([]);
+
+    // A refused new comment goes back into the composer: the card stays for that draft and asks (#39).
+    const other = await synced();
+    const kept = other.cardId('Draft');
+    other.h.edit((tx) => {
+      addComment(tx, kept, 'Note', NOW);
+    });
+    other.h.deckFaults.before = (req) => (isPost(other.draft)(req) ? deckHttpError(503) : undefined);
+    expect(await other.h.pass()).toEqual([]);
+    other.h.deckFaults.before = undefined;
+    await other.h.deckCloud.deleteCard(other.refOf(other.draft));
+    expect(await other.h.pass()).toEqual([]);
+    await other.h.center.resolve(other.readOnly()!.id, option('discard'));
+    expect(await other.h.pass()).toEqual([]);
+    expect(other.tables().cards.has(kept)).toBe(true);
+    expect(conflicts(other.h)).toEqual([expect.objectContaining({ kind: 'editedDeleted', object: expect.objectContaining({ key: kept }), detail: { texts: ['Draft', 'Note'] } })]);
+  });
+
+  it("discarding a refused comment puts its text back into the card's empty composer, oldest first", async () => {
+    const { h, draft, other, tables, cardId, readOnly } = await synced();
+    h.edit((tx) => {
+      addComment(tx, cardId('Draft'), 'First', '2026-12-25T10:00:00.000Z');
+      addComment(tx, cardId('Draft'), 'Second', '2026-12-25T10:01:00.000Z');
+      addComment(tx, cardId('Other'), 'Kept apart', NOW);
+    });
+    // The Other card's composer already holds text: it stays as it is.
+    h.edit((tx) => tx.put('drafts', `comment:${cardId('Other')}`, { key: `comment:${cardId('Other')}`, text: 'Typing', rev: 1 }));
+    h.deckFaults.before = (req) => (isPost(draft)(req) || isPost(other)(req) ? deckHttpError(503) : undefined);
+    expect(await h.pass()).toEqual([]);
+    h.deckFaults.before = undefined;
+
+    await h.center.resolve(readOnly()!.id, option('discard'));
+    expect(rowsOf(tables().comments, (c: Comment) => c.mine && !['Meet at noon'].includes(c.message))).toEqual([]);
+    expect(tables().drafts.get(`comment:${cardId('Draft')}`)?.data.text).toBe('First\n\nSecond');
+    expect(tables().drafts.get(`comment:${cardId('Other')}`)?.data.text).toBe('Typing');
+  });
+
   it('a stamp found at launch refuses the comment with the interrupted text', async () => {
     const { h, draft, cardId, syncOf, cloudComments, readOnly } = await synced();
     let added = '';
@@ -229,6 +285,32 @@ describe('comments', () => {
     expect(await h.pass()).toEqual([]);
     expect(writes(h, from)).toEqual([`POST ${commentsPath(draft)}`]);
     expect(await cloudComments(draft)).toEqual(['Meet at noon', 'Looks good', 'Note']);
+  });
+
+  it("a stored edit or delete of someone else's comment never goes out and takes the server's text back", async () => {
+    const { h, draft, cardId, commentOf, tables, syncOf, cloudComments } = await synced();
+    const theirs = commentOf('Looks good');
+    // Rows from before the store refused these: a stray edit, then (another card's watch) a delete.
+    h.edit((tx) => tx.put('comments', theirs, { ...tx.get('comments', theirs)!.data, message: 'Looks bad' }));
+    const stop = h.engine.watch(cardId('Draft'));
+    let from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    expect(tables().comments.get(theirs)?.data.message).toBe('Looks good');
+    expect(syncOf(theirs)?.base).toEqual({ message: 'Looks good' });
+
+    h.edit((tx) => tx.remove('comments', theirs));
+    from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    expect(tables().comments.get(theirs)?.data.message).toBe('Looks good');
+    expect(tables().comments.get(theirs)?.sync?.deleted).toBeUndefined();
+    stop();
+    from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    expect(await cloudComments(draft)).toEqual(['Meet at noon', 'Looks good']);
+    expect(conflicts(h)).toEqual([]);
   });
 
   it("an edit clash keeps the cloud's comment and posts mine as new", async () => {

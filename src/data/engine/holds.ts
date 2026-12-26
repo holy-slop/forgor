@@ -6,7 +6,7 @@ import type { Row, Tables, Tx } from '../store/types';
 import { conflictId, ResolutionRefused, type Conflict, type Resolution } from '../sync/conflicts';
 import { MOVED_AWAY, READ_ONLY_LIST } from '../sync/messages';
 import {
-  liveFields, planResolution, planStructure, resolutionContext,
+  cloudFields, liveFields, planResolution, planStructure, resolutionContext,
   type ConflictDraft, type ResolutionPlan, type StructureHold,
 } from '../taskConflicts';
 import { resolveMoveClash, settleFolded, settleMoved } from './moves';
@@ -245,8 +245,10 @@ function listedChildren(ctx: EngineContext, tables: Tables, listId: string, uid:
 
 /**
  * Brings the conflicts of this backend's held task rows in line with the rows (at the end of each
- * pass): a `fields` conflict's "mine" side is the row's current value (decision 12), and the
- * children a #18 conflict lists are those still under the task. Never throws.
+ * pass): a `fields` conflict's "mine" side is the row's current value (decision 12) and its
+ * "cloud" side the server copy as last read (the row's base: a row waiting on a moveClash folds
+ * newer copies in, `fold`), and the children a #18 conflict lists are those still under the task.
+ * Never throws.
  */
 export async function reviewHolds(ctx: EngineContext): Promise<void> {
   await reviewOwners(ctx);
@@ -258,7 +260,9 @@ export async function reviewHolds(ctx: EngineContext): Promise<void> {
     if (!conflict || conflict.owner.kind !== 'list') continue;
     const patch: Partial<Pick<Conflict, 'fields' | 'detail'>> = {};
     if (conflict.fields && !row.sync?.deleted) {
-      const fields = liveFields(conflict.fields, row.data.task);
+      const base = syncOf(row)?.base;
+      const live = liveFields(conflict.fields, row.data.task);
+      const fields = conflict.kind === 'fields' && base ? cloudFields(live, base) : live;
       if (JSON.stringify(fields) !== JSON.stringify(conflict.fields)) patch.fields = fields;
     }
     if (conflict.kind === 'deletedEdited' && conflict.detail?.keys) {

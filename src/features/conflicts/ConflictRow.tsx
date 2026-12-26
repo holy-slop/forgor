@@ -30,15 +30,14 @@ const PLACES: Record<Exclude<ObjectType, Container>, string> = {
 const DESTRUCTIVE: ReadonlySet<string> = new Set(['accept', 'delete', 'discard', 'keepArchived']);
 
 /**
- * readOnly has several causes: the producer says which (`detail.reason`), the owner tells boards
- * (a refused create or lost rights, #48) and moves apart.
+ * readOnly has several causes: the producer says which (`detail.reason`: a board's refused create
+ * or refused change too); a task's is a refused move.
  */
-type ReadOnlyCause = 'unreadable' | 'createRefused' | 'lostRights' | 'move' | 'becameReadOnly' | 'refused' | 'other';
+type ReadOnlyCause = 'unreadable' | 'createRefused' | 'move' | 'becameReadOnly' | 'refused' | 'other';
 
 function readOnlyCause(conflict: Conflict): ReadOnlyCause {
   const reason = conflict.detail?.reason;
   if (reason === 'unreadable') return 'unreadable';
-  if (conflict.object.type === 'board') return conflict.owner.kind === 'boards' ? 'createRefused' : 'lostRights';
   if (conflict.object.type === 'task') return 'move';
   return reason ?? 'other';
 }
@@ -46,7 +45,6 @@ function readOnlyCause(conflict: Conflict): ReadOnlyCause {
 const READ_ONLY_TEXT: Record<ReadOnlyCause, (noun: string) => string> = {
   unreadable: (noun) => `This ${noun}’s saved changes can’t be read on this device, so they can’t be sent.`,
   createRefused: (noun) => `The server didn’t create this ${noun}, so it and its changes can’t be sent.`,
-  lostRights: (noun) => `You can no longer change this ${noun}, so its changes can’t be sent.`,
   move: () => 'The server didn’t accept this move.',
   becameReadOnly: (noun) => `This ${noun} became read-only, so its changes can’t be sent.`,
   refused: (noun) => `The server didn’t accept some changes in this ${noun}.`,
@@ -56,7 +54,6 @@ const READ_ONLY_TEXT: Record<ReadOnlyCause, (noun: string) => string> = {
 const READ_ONLY_SHORT: Record<ReadOnlyCause, string> = {
   unreadable: 'Saved changes can’t be read',
   createRefused: 'Not created by the server',
-  lostRights: 'No longer editable',
   move: 'Move not accepted',
   becameReadOnly: 'Became read-only',
   refused: 'Some changes not accepted',

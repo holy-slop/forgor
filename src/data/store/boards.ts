@@ -190,12 +190,15 @@ export function addComment(tx: Tx, cardId: string, message: string, now: string)
   return id;
 }
 
+/** Only my own comments can be edited or deleted: Deck refuses someone else's. */
 export function editComment(tx: Tx, id: string, message: string): void {
   const row = need(tx.get('comments', id), 'comment');
+  if (row.data.mine === false) return;
   tx.put('comments', id, { ...row.data, message });
 }
 
 export function deleteComment(tx: Tx, id: string): void {
+  if (tx.get('comments', id)?.data.mine === false) return;
   tx.remove('comments', id);
 }
 

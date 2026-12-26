@@ -14,7 +14,7 @@ import {
   ownCards, readFresh, reconcileCards, remoteOf, RESTORE, shown, UNARCHIVE, withFields, type Ids,
 } from './cards';
 import { commonRun } from './columns';
-import { failed, sendable } from './contentRows';
+import { failed, readBoardAgain, sendable } from './contentRows';
 import { endsPass, without, type BoardSync, type CardBase, type CardSync, type ColumnSync, type EngineContext } from './types';
 
 /**
@@ -643,7 +643,5 @@ function discardMove(tx: Tx, boardId: string, id: string, held: Set<string>): vo
   if (!row || !sync) return;
   if (!sync.remote || !sync.base) purgeCard(tx, id, held);
   else tx.putRow('cards', id, { data: { ...row.data, columnId: sync.base.columnId, order: sync.base.order }, sync: without(sync, 'held'), origin: row.origin });
-  const board = tx.raw('boards', boardId);
-  const boardSync = board?.sync as BoardSync | undefined;
-  if (boardSync?.remote?.contentToken !== undefined) tx.setSync('boards', boardId, { ...boardSync, remote: without(boardSync.remote, 'contentToken') } as BoardSync);
+  readBoardAgain(tx, boardId);
 }
