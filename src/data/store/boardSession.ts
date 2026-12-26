@@ -34,6 +34,7 @@ export type CommentChange =
 
 const EMPTY_COLUMNS: readonly Column[] = [];
 const EMPTY_LABELS: readonly Label[] = [];
+const EMPTY_CARDS: readonly Card[] = [];
 const READ_ONLY = 'This board is read-only.';
 const RECOVER = 'This card is no longer available. Tap Add to resume your title in a new card.';
 
@@ -50,6 +51,8 @@ export class BoardSession {
   private recovered?: string;
   private own = 0;
   private cached?: { deps: readonly unknown[]; snapshot: BoardSnapshot };
+  /** The last view of each column (by its row's data), kept while its cards stay the same array. */
+  private views = new WeakMap<Column, ColumnView>();
 
   constructor(
     private readonly store: LocalStore,
@@ -94,7 +97,7 @@ export class BoardSession {
     if (hit && hit.deps.length === deps.length && hit.deps.every((d, i) => d === deps[i])) return hit.snapshot;
     const snapshot: BoardSnapshot = {
       board,
-      columns: columns.map((c, i) => ({ ...c, cards: cards[i] ?? [] })),
+      columns: columns.map((c, i) => this.view(c, cards[i] ?? EMPTY_CARDS)),
       labels,
       archivable,
     };
@@ -108,6 +111,18 @@ export class BoardSession {
     this.cached = { deps, snapshot };
     return snapshot;
   };
+
+  /**
+   * A column with its cards; the same object as last time while neither changed, so a screen can
+   * skip the columns a change left alone (the Columns view renders one page per column).
+   */
+  private view(column: Column, cards: readonly Card[]): ColumnView {
+    const last = this.views.get(column);
+    if (last?.cards === cards) return last;
+    const view = { ...column, cards };
+    this.views.set(column, view);
+    return view;
+  }
 
   private placeholder(): Board {
     return { id: this.boardId, title: '', color: '', archived: false, canManage: false, canEdit: false };

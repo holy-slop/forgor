@@ -13,7 +13,7 @@ import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
 import { useHeld } from '../conflicts/useHeldItems';
 import { cardLabels, dropIndex, rowLeading, type LeadingAction } from './board';
-import { rowKey, type CardEntry } from './CardEntry';
+import { rowKey, sameEntryFor, type CardEntry } from './CardEntry';
 import { CardLines, useCommentCount } from './CardLines';
 import { LeadingControl, type BoardColumn } from './RowLeading';
 import { shortPreview } from './preview';
@@ -128,6 +128,16 @@ interface ColumnProps {
 }
 
 /**
+ * The column, its cards and the entry's editors in it are unchanged: a board's render (a Return, a
+ * focus report, a stored write in another column) skips this column. Without it every column
+ * rendered every card on each of them, a large board's worth of work per typed card.
+ */
+function sameColumn(a: ColumnProps, b: ColumnProps): boolean {
+  return a.column === b.column && a.actions === b.actions && a.filtering === b.filtering
+    && sameEntryFor(a.entry, b.entry, b.column.id);
+}
+
+/**
  * A column's rows. Always this one `List.ForEach`, whether or not a title is being edited: an
  * editor replaces its card's row under the same key, or sits between rows for a new card, so
  * starting or ending an edit never remounts the column's rows.
@@ -159,11 +169,12 @@ export const Cards = memo(function Cards({ column, actions, entry, filtering = f
       </List.ForEach>
     </>
   );
-});
+}, (a, b) => a.columns === b.columns && sameColumn(a, b));
 
 /**
- * One Columns-view page: the column's cards as a list, ending with room for the + bubble. The
- * animated row count includes new-card rows, so a removed one leaves promptly (as on a task list).
+ * One Columns-view page: the column's cards as a list, ending with room for the + bubble (`inset`:
+ * keep it the same element while it doesn't change, or every page renders). The animated row count
+ * includes new-card rows, so a removed one leaves promptly (as on a task list).
  */
 export const Column = memo(function Column({ inset, ...props }: ColumnProps & { inset: ReactNode }) {
   return (
@@ -175,4 +186,4 @@ export const Column = memo(function Column({ inset, ...props }: ColumnProps & { 
       {inset}
     </List>
   );
-});
+}, (a, b) => a.inset === b.inset && sameColumn(a, b));

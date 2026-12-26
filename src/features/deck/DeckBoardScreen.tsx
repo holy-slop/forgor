@@ -166,7 +166,9 @@ export function DeckBoardScreen({ session, meta, onOpen, active, sync, deleteBoa
   // The view preference is read from the device first (a moment at most).
   const ready = !!prefs;
   const showBubble = !!(ready && target && !editing && search === undefined);
-  const inset = showBubble || search !== undefined ? <AddBubbleInset /> : null;
+  // One element while it stays: a new one would render every Columns page again (`Column`).
+  const insetShown = showBubble || search !== undefined;
+  const inset = useMemo(() => insetShown ? <AddBubbleInset /> : null, [insetShown]);
   const jump = (
     <Menu label={<Image systemName="rectangle.stack" size={22} color={accent} />} testID="jump-menu"
       modifiers={[buttonStyle('borderless'), tint(accent), accessibilityLabel('Jump to column')]}>

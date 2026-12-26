@@ -39,6 +39,22 @@ describe('BoardSession', () => {
     expect(snap.removed).toBeUndefined();
   });
 
+  it('a snapshot keeps the view of every column whose cards did not change', () => {
+    const { session, c1, c2, k1 } = setup();
+    const before = session.getSnapshot();
+    session.createCard(c1, 'second');
+    const added = session.getSnapshot();
+    // The Columns view's other pages skip rendering only if their column stays the same object.
+    expect(added.columns[0]).not.toBe(before.columns[0]);
+    expect(added.columns[1]).toBe(before.columns[1]);
+    session.setDone(k1, true);
+    session.note('a notice');
+    const later = session.getSnapshot();
+    expect(later.columns[1]).toBe(before.columns[1]);
+    session.renameColumn(c2, 'Renamed');
+    expect(session.getSnapshot().columns[1]).toMatchObject({ id: c2, title: 'Renamed', cards: [] });
+  });
+
   it('setDone writes now() as done and clears it', () => {
     const { session, k1 } = setup();
     session.setDone(k1, true);

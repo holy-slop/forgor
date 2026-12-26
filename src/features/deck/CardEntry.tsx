@@ -244,70 +244,87 @@ export function useCardEntry(session: BoardSession, options: {
   // Leaving the board ends editing: the typed text is saved, a blank new card discarded.
   useEffect(() => ops.saveOnDismiss, [ops]);
 
-  return useMemo(() => {
-    const inColumn = (columnId: string, f?: EntryField) => f && f.column === columnId ? f : undefined;
-    return {
-      /** The field being edited, if any. */
-      active: field,
-      start: ops.start,
-      edit: ops.edit,
-      /** Ends the entry (Back, another view or sheet): the typed text is saved, a blank one dropped. */
-      close: ops.close,
-      /** The rows of a column: its cards, with the editors in place of (or between) them. */
-      rows(column: ColumnView): readonly EntryRow[] {
-        const mine = inColumn(column.id, field);
-        let old = inColumn(column.id, retiring);
-        if (!mine && !old) return column.cards;
-        // An editor of the same card as the active field gives way to it.
-        if (old?.card !== undefined && old.card === mine?.card) old = undefined;
-        return entryRows(column.cards, old, mine);
-      },
-      /** New-card rows shown (in one column, or all): part of the Lists' animated row count. */
-      draftRows(columnId?: string) {
-        return [field, retiring].filter(f => f && f.card === undefined
-          && (columnId === undefined || f.column === columnId)).length;
-      },
-      /**
-       * An editor row: `CardRow`'s metrics, the same element tree for a new and a saved card. Its
-       * leading control is the one the card's row has (a new card's, not yet a button), so nothing
-       * moves when the row is saved.
-       */
-      editor(item: EntryField, column: ColumnView, view: 'list' | 'columns' = 'list'): ReactElement {
-        const saved = item.card === undefined ? undefined : session.card(item.card);
-        const { columns } = session.getSnapshot();
-        const leading = rowLeading(columns, column.id, !!saved?.done, view);
-        return (
-          <HStack alignment="firstTextBaseline" spacing={12} modifiers={[...rowChrome(10), padding({ vertical: 2 }), tint(accent)]}>
-            {saved ? (
-              <LeadingControl id={saved.id} title={saved.title} leading={leading} columns={columns} accent={accent}
-                onPress={() => {
-                  // A move takes the card out of this column: end the entry (saving its text) first.
-                  if (leading.action.kind === 'move') ops.close();
-                  runLeading(session, saved.id, leading.action);
-                }} />
-            ) : <LeadingMark leading={leading} accent={accent} />}
-            <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-              <EditableTitle key={item.uid} uid={item.uid} initialTitle={drafts.get(item.uid) ?? item.initial} drafts={drafts}
-                registerField={ops.registerField}
-                label={item.card === undefined ? 'New card title in ' + column.title : 'Edit card title in ' + column.title}
-                onSubmitTitle={(id, value) => ops.finish(id, value, true)}
-                onBlurTitle={ops.blur}
-                onFocusTitle={ops.focus}
-                onBackspaceEmpty={ops.backspace} />
-              {saved ? <CardLines card={saved} labels={labels} session={session} /> : null}
-            </VStack>
-            {/* Like a task row being edited: its (i) opens the details, at the trailing edge. There is
-                no Done button: editing ends as on a task list, with Return on an empty row, a tap
-                elsewhere or a scroll (each blurs the field, which saves). */}
-            {saved ? (
-              <InfoButton uid={`card-${saved.id}`} testID={`card-info-${saved.id}`} title={saved.title} color={accent}
-                onPress={() => ops.info(saved.id)} />
-            ) : null}
-          </HStack>
-        );
-      },
-    };
-  }, [field, retiring, ops, session, drafts, accent, labels]);
+  // What doesn't change with the fields (`sameEntryFor` compares it by `editor`).
+  const rendering = useMemo(() => ({
+    start: ops.start,
+    edit: ops.edit,
+    /** Ends the entry (Back, another view or sheet): the typed text is saved, a blank one dropped. */
+    close: ops.close,
+    /**
+     * An editor row: `CardRow`'s metrics, the same element tree for a new and a saved card. Its
+     * leading control is the one the card's row has (a new card's, not yet a button), so nothing
+     * moves when the row is saved.
+     */
+    editor(item: EntryField, column: ColumnView, view: 'list' | 'columns' = 'list'): ReactElement {
+      const saved = item.card === undefined ? undefined : session.card(item.card);
+      const { columns } = session.getSnapshot();
+      const leading = rowLeading(columns, column.id, !!saved?.done, view);
+      return (
+        <HStack alignment="firstTextBaseline" spacing={12} modifiers={[...rowChrome(10), padding({ vertical: 2 }), tint(accent)]}>
+          {saved ? (
+            <LeadingControl id={saved.id} title={saved.title} leading={leading} columns={columns} accent={accent}
+              onPress={() => {
+                // A move takes the card out of this column: end the entry (saving its text) first.
+                if (leading.action.kind === 'move') ops.close();
+                runLeading(session, saved.id, leading.action);
+              }} />
+          ) : <LeadingMark leading={leading} accent={accent} />}
+          <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+            <EditableTitle key={item.uid} uid={item.uid} initialTitle={drafts.get(item.uid) ?? item.initial} drafts={drafts}
+              registerField={ops.registerField}
+              label={item.card === undefined ? 'New card title in ' + column.title : 'Edit card title in ' + column.title}
+              onSubmitTitle={(id, value) => ops.finish(id, value, true)}
+              onBlurTitle={ops.blur}
+              onFocusTitle={ops.focus}
+              onBackspaceEmpty={ops.backspace} />
+            {saved ? <CardLines card={saved} labels={labels} session={session} /> : null}
+          </VStack>
+          {/* Like a task row being edited: its (i) opens the details, at the trailing edge. There is
+              no Done button: editing ends as on a task list, with Return on an empty row, a tap
+              elsewhere or a scroll (each blurs the field, which saves). */}
+          {saved ? (
+            <InfoButton uid={`card-${saved.id}`} testID={`card-info-${saved.id}`} title={saved.title} color={accent}
+              onPress={() => ops.info(saved.id)} />
+          ) : null}
+        </HStack>
+      );
+    },
+  }), [ops, session, drafts, accent, labels]);
+
+  return useMemo(() => ({
+    ...rendering,
+    /** The field being edited, if any. */
+    active: field,
+    /** The field handing the keyboard over to `active`, if any. */
+    retiring,
+    /** The rows of a column: its cards, with the editors in place of (or between) them. */
+    rows(column: ColumnView): readonly EntryRow[] {
+      const mine = inColumn(column.id, field);
+      let old = inColumn(column.id, retiring);
+      if (!mine && !old) return column.cards;
+      // An editor of the same card as the active field gives way to it.
+      if (old?.card !== undefined && old.card === mine?.card) old = undefined;
+      return entryRows(column.cards, old, mine);
+    },
+    /** New-card rows shown (in one column, or all): part of the Lists' animated row count. */
+    draftRows(columnId?: string) {
+      return [field, retiring].filter(f => f && f.card === undefined
+        && (columnId === undefined || f.column === columnId)).length;
+    },
+  }), [rendering, field, retiring]);
+}
+
+const inColumn = (columnId: string, f?: EntryField) => f && f.column === columnId ? f : undefined;
+
+/**
+ * The entry looks the same to column `columnId` in `a` and `b`: the same editors there, the same
+ * rendering, and an entry open (or not) in both, since no column can be reordered during one. A
+ * column whose cards are unchanged as well needn't render again (`Cards`): typing cards into one
+ * column of a large board then renders that column alone.
+ */
+export function sameEntryFor(a: CardEntry, b: CardEntry, columnId: string): boolean {
+  return a.editor === b.editor && !a.active === !b.active && inColumn(columnId, a.active) === inColumn(columnId, b.active)
+    && inColumn(columnId, a.retiring) === inColumn(columnId, b.retiring);
 }
 
 export type CardEntry = ReturnType<typeof useCardEntry>;
