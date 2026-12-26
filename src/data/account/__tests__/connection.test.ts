@@ -1324,3 +1324,84 @@ describe('part 6 app fix round 1', () => {
     expect(demo).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('part 6 final review', () => {
+  test('a dispose while sign out lets the backend go does not lose the Disconnect', async () => {
+    const workspace = await open();
+    const { connection } = connect(workspace, cloud());
+    await connection.useDemo();
+    await workspace.sync();
+    // Fast Refresh while Disconnect waits for the pass: the effect's cleanup disposes, its re-run restores.
+    const disconnect = workspace.disconnect.bind(workspace);
+    let quit = true;
+    const spy = jest.spyOn(workspace, 'disconnect').mockImplementation(() => {
+      if (quit) {
+        quit = false;
+        connection.dispose();
+      }
+      return disconnect();
+    });
+    const out = connection.signOut('keep');
+    const restored = connection.restore();
+    await expect(out).resolves.toBeUndefined();
+    await restored;
+    spy.mockRestore();
+    expect(connection.state).toEqual({ kind: 'none' });
+    expect(await workspace.store.records.get(DEMO_CONNECTED)).toBeFalsy();
+    expect(workspace.backend).toBeUndefined();
+  });
+
+  test('use demo connects nothing when the connection is disposed while its record is written', async () => {
+    const workspace = await open();
+    const { connection, demo } = connect(workspace, cloud());
+    const records = workspace.store.records;
+    const batch = records.batch.bind(records);
+    const spy = jest.spyOn(records, 'batch').mockImplementation(async (...args: Parameters<typeof records.batch>) => {
+      const result = await batch(...args);
+      if (args[0].some((entry) => entry.key === DEMO_CONNECTED)) connection.dispose(); // the app quits meanwhile
+      return result;
+    });
+    await connection.useDemo();
+    spy.mockRestore();
+    expect(connection.state).toEqual({ kind: 'none' });
+    expect(connection.faults).toBeUndefined();
+    expect(workspace.backend).toBeUndefined();
+    // The connected record stays: the next launch connects the demo again.
+    await connection.restore();
+    expect(connection.state).toEqual({ kind: 'demo' });
+    expect(workspace.backend?.id).toBe('demo');
+    expect(demo).toHaveBeenCalledTimes(2);
+  });
+
+  test('renew disposed while storing the new app password changes nothing after the dispose', async () => {
+    const server = cloud();
+    const workspace = await open();
+    let as = ALICE;
+    const { connection, storage, revoke, makeAdapter } = connect(workspace, server, { as: () => as });
+    await connection.signIn('cloud.example');
+    await workspace.sync();
+
+    as = { ...ALICE, appPassword: 'app-3' };
+    const store = storage.store.getMockImplementation()!;
+    storage.store.mockImplementationOnce(async (account: NextcloudAccount) => {
+      await store(account);
+      connection.dispose(); // the app quits while the Keychain writes
+    });
+    const disconnect = jest.spyOn(workspace, 'disconnect');
+    await connection.renew();
+    // Only the dispose let the backend go; the renew didn't touch the workspace after it.
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    disconnect.mockRestore();
+    expect(connection.state).toEqual({ kind: 'none' });
+    expect(workspace.backend).toBeUndefined();
+    // The new app password is stored and used from the next launch; the old one is revoked.
+    expect(storage.account).toEqual(as);
+    // `restore` waits for the dispose's disconnect, after which the old one is revoked.
+    await connection.restore();
+    expect(revoke).toHaveBeenCalledWith(ALICE);
+    expect(revoke).not.toHaveBeenCalledWith(as);
+    expect(makeAdapter).toHaveBeenLastCalledWith(as);
+    expect(connection.state).toEqual({ kind: 'nextcloud', loginName: 'alice', server: SERVER });
+    expect(workspace.backend?.id).toBe('nextcloud');
+  });
+});

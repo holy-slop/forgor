@@ -157,7 +157,8 @@ export class AccountConnection {
    * account is refused: its new app password is let go, and nothing changes. The new adapter is
    * made before anything changes: if that fails, the new app password is let go too and the
    * account stays as it was (sync paused, Sign In Again still offered); so it is when storing it
-   * fails, or when the app quits meanwhile.
+   * fails, or when the app quits before it is stored. If the app quits once it is stored, the next
+   * launch uses it and nothing else changes.
    */
   renew(): Promise<void> {
     return this.serial(async () => {
@@ -186,6 +187,12 @@ export class AccountConnection {
         this.log(`account: storing failed: ${errorCategory(error)}`);
         this.letGo(next);
         throw error;
+      }
+      if (this.disposed) {
+        // The app quit while it was stored: the next launch uses the new one, and once the dispose
+        // has let the old adapter go, nothing uses the old app password any more.
+        if (current.appPassword !== next.appPassword) void this.closing.then(() => this.letGo(current));
+        return;
       }
       this.account = next;
       try {
@@ -221,15 +228,17 @@ export class AccountConnection {
     return this.serial(async () => {
       const backend = this.backend();
       if (!backend) return;
+      // Captured now: a `dispose` while the backend is let go (Fast Refresh) clears both.
       const account = this.account;
+      const server = this.server;
       await this.workspace.disconnect();
-      await this.workspace.leave(backend, choice === 'remove' ? 'remove' : { keep: account ? accountKey(account) : this.server!.account });
+      await this.workspace.leave(backend, choice === 'remove' ? 'remove' : { keep: account ? accountKey(account) : server!.account });
       await this.workspace.persisted();
       if (account) {
         await this.options.revoke(account).catch((error) => this.log(`account: revoking failed: ${errorCategory(error)}`));
         await this.options.storage.forget();
       } else {
-        await this.server?.clear();
+        await server?.clear();
         await this.workspace.store.records.batch([], [DEMO_CONNECTED]);
       }
       this.account = undefined;
@@ -279,7 +288,10 @@ export class AccountConnection {
   private async connectDemo(fresh = false): Promise<void> {
     const server = await this.options.demo();
     if (this.disposed) return;
-    if (fresh) await this.workspace.store.records.batch([{ key: DEMO_CONNECTED, value: true }]);
+    if (fresh) {
+      await this.workspace.store.records.batch([{ key: DEMO_CONNECTED, value: true }]);
+      if (this.disposed) return; // the record stays: the next launch connects the demo
+    }
     // Its saved state couldn't be read and was seeded again: Sync Issues says so.
     if (server.restoreFailed) this.workspace.noteReset();
     this.server = server;
