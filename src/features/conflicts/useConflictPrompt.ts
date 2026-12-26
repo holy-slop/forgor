@@ -12,6 +12,9 @@ export type StorageIssues = { storageIssues(): readonly StorageIssue[]; subscrib
 const NO_STORAGE: readonly StorageIssue[] = [];
 const idle = () => () => {};
 
+/** A save failure counts in "Resolve Issues (N)" but never opens the sheet by itself. */
+const SAVING = 'storage:saving';
+
 /** One id per issue: a conflict's own, or `storage:<kind>`. */
 function idsOf(conflicts: readonly Conflict[], storage: readonly StorageIssue[]): string[] {
   return [...conflicts.map((c) => c.id), ...storage.map((s) => 'storage:' + s.kind)];
@@ -29,6 +32,7 @@ interface PromptState {
  * When the Sync Issues sheet shows (docs/behaviour-rules.md, "The editor gate", auto-open): it
  * opens by itself when an issue (a conflict or a storage issue) arrives that wasn't seen before
  * and nothing is being edited (`editingActivity` is zero); otherwise it waits until both hold.
+ * A save failure (`storage:saving`) never opens it: it only counts.
  * Issues there at the start (the stored conflicts a cold start restores, records kept unreadable
  * at launch) open nothing. After Later it stays closed for the issues it showed; only a new one
  * (or one that went and came back) opens it again. `open` is Home's "Resolve Issues (N)"; `count`
@@ -56,7 +60,7 @@ export function useConflictPrompt(
   // An issue that went is forgotten, so it is new if it comes back.
   const open = new Set(ids);
   if ([...next.seen].some((id) => !open.has(id))) next = { ...next, seen: new Set([...next.seen].filter((id) => open.has(id))) };
-  const fresh = ids.some((id) => !next.seen.has(id));
+  const fresh = ids.some((id) => id !== SAVING && !next.seen.has(id));
   if (fresh && (next.shown || editing === 0)) next = { ...next, shown: true, seen: open };
   if (next !== state) setState(next);
 

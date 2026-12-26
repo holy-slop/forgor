@@ -196,16 +196,16 @@ test('storage issues count beside the conflicts, and a new one opens it like a n
   act(() => prompt.close());
   let leave!: () => void;
   act(() => { leave = activity.enter(); });
-  act(() => storage.set(['saving']));
+  act(() => storage.set(['unreadable']));
   expect(prompt.count).toBe(2);
   expect(prompt.shown).toBe(false);
   act(() => leave());
   expect(prompt.shown).toBe(true);
   act(() => prompt.close());
-  // The same issues again: closed; a new kind: open.
-  act(() => storage.set(['saving']));
+  // The same issues again: closed; a new conflict: open.
+  act(() => storage.set(['unreadable']));
   expect(prompt.shown).toBe(false);
-  act(() => storage.set(['saving', 'unreadable']));
+  act(() => center.set(2));
   expect(prompt.count).toBe(3);
   expect(prompt.shown).toBe(true);
 });
@@ -222,4 +222,25 @@ test('storage issues there when it mounted do not open it by themselves', async 
   await act(async () => view.render(createElement(Probe)));
   expect(prompt.count).toBe(1);
   expect(prompt.shown).toBe(false);
+});
+
+test('a save failure counts but does not open the sheet', async () => {
+  const { center, storage } = await setup();
+  act(() => storage.set(['saving']));
+  expect(prompt.count).toBe(1);
+  expect(prompt.shown).toBe(false);
+  // A new issue of another kind opens it by itself, and so does a new conflict.
+  act(() => storage.set(['saving', 'unreadable']));
+  expect(prompt.shown).toBe(true);
+  act(() => prompt.close());
+  act(() => center.set(1));
+  expect(prompt.count).toBe(3);
+  expect(prompt.shown).toBe(true);
+  act(() => prompt.close());
+  // A save failure that went and came back stays quiet; Home's menu still opens it.
+  act(() => storage.set(['unreadable']));
+  act(() => storage.set(['saving', 'unreadable']));
+  expect(prompt.shown).toBe(false);
+  act(() => prompt.open());
+  expect(prompt.shown).toBe(true);
 });

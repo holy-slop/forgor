@@ -21,13 +21,8 @@ const KIND_ORDER: Record<Conflict['kind'], number> = {
 
 type Group = 'conflicts' | 'refused' | 'gone' | 'read-only';
 
-/** The sheet's sections of conflicts, in order, with their titles. */
-const GROUPS: { id: Group; title: string }[] = [
-  { id: 'conflicts', title: 'Conflicts' },
-  { id: 'refused', title: 'Not Accepted by the Server' },
-  { id: 'gone', title: 'Deleted in the Cloud' },
-  { id: 'read-only', title: 'Can’t Be Sent' },
-];
+/** The sheet's sections of conflicts, in order. They have no headers (docs/ui-preferences.md, Sync Issues). */
+const GROUPS: readonly Group[] = ['conflicts', 'refused', 'gone', 'read-only'];
 
 /**
  * Where a conflict shows: changes made on both sides, then changes the server refused (a refused
@@ -53,9 +48,9 @@ const idle = () => () => {};
 
 /**
  * Sync Issues (docs/behaviour-rules.md, "The editor gate"), mounted once over the navigation
- * stack: the conflicts of the account's `ConflictCenter` as rows (`ConflictRow`) in sections
- * (`GROUPS`: conflicts, refused changes, containers gone in the cloud, the rest of read-only),
- * then the device store's storage issues (`StorageIssueRow`: a failed save shows until saving
+ * stack: the conflicts of the account's `ConflictCenter` as rows (`ConflictRow`) in untitled
+ * sections (`GROUPS`: conflicts, refused changes, containers gone in the cloud, the rest of
+ * read-only), then the device store's storage issues (`StorageIssueRow`: a failed save shows until saving
  * recovers; unreadable saved items offer Discard). Each row has a menu of its choices. Done
  * applies every row that has a choice; the others stay. Later closes the sheet and keeps the
  * choices made so far (a choice goes when its conflict changes).
@@ -91,7 +86,7 @@ export function SyncIssuesSheet({ center, storage, isPresented, onClose, taskTit
 
   const setDraft = (key: string, next: ConflictDraft) => setDrafts((all) => ({ ...all, [key]: next }));
   const sorted = [...conflicts].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]); // a stable sort
-  const groups = GROUPS.map((group) => ({ ...group, rows: sorted.filter((c) => groupOf(c) === group.id) }))
+  const groups = GROUPS.map((id) => ({ id, rows: sorted.filter((c) => groupOf(c) === id) }))
     .filter((group) => group.rows.length);
 
   const empty = isPresented && !busy && !conflicts.length && !issues.length;
@@ -134,7 +129,7 @@ export function SyncIssuesSheet({ center, storage, isPresented, onClose, taskTit
       title="Sync Issues" cancelLabel="Later" testIDPrefix="conflict" cancelTestID="conflict-later" editing={false}
       doneDisabled={busy || (!ready.length && !discarding)} dismissDisabled={busy} formDisabled={busy}>
       {groups.map((group) => (
-        <Section key={group.id} title={group.title} testID={`sync-issues-${group.id}`}>
+        <Section key={group.id} testID={`sync-issues-${group.id}`}>
           {group.rows.map((conflict) => {
             const key = draftKey(conflict);
             return (
@@ -145,7 +140,7 @@ export function SyncIssuesSheet({ center, storage, isPresented, onClose, taskTit
         </Section>
       ))}
       {issues.length ? (
-        <Section title="On This iPhone" testID="sync-issues-storage">
+        <Section testID="sync-issues-storage">
           {issues.map((issue) => (
             <StorageIssueRow key={issue.kind} issue={issue} discard={issue.kind === 'unreadable' && discard}
               error={issue.kind === 'unreadable' ? discardError : undefined}

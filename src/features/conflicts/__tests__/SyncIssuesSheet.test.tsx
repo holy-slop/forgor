@@ -94,7 +94,7 @@ const KEEP = [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Ke
 const scalar = (field: string, label: string, mine: unknown, cloud: unknown) =>
   ({ field, label, type: 'scalar' as const, base: undefined, mine, cloud });
 
-/** The sheet's sections (outside the rows' menus), in order: [testID, title, the row ids in it]. */
+/** The sheet's sections (outside the rows' menus), in order: [testID, title, the row ids in it]. They are untitled. */
 function sections() {
   const inMenus: unknown[] = view.container.queryAll((i: Node) => i.type === 'Menu')
     .flatMap((m: Node & { queryAll: typeof view.container.queryAll }) => m.queryAll((i: Node) => i.type === 'Section'));
@@ -121,10 +121,10 @@ test('every kind is one row with a menu: conflicts, then refused changes, contai
   await render(center);
   expect(sheet().children).toBeDefined();
   expect(sections()).toEqual([
-    ['sync-issues-conflicts', 'Conflicts', ['f1', 'f2', 'e', 'd', 'm', 'c'].map((id) => 'conflict-section-' + id)],
-    ['sync-issues-refused', 'Not Accepted by the Server', ['conflict-section-r']],
-    ['sync-issues-gone', 'Deleted in the Cloud', ['conflict-section-g']],
-    ['sync-issues-read-only', 'Can’t Be Sent', ['conflict-section-b']],
+    ['sync-issues-conflicts', undefined, ['f1', 'f2', 'e', 'd', 'm', 'c'].map((id) => 'conflict-section-' + id)],
+    ['sync-issues-refused', undefined, ['conflict-section-r']],
+    ['sync-issues-gone', undefined, ['conflict-section-g']],
+    ['sync-issues-read-only', undefined, ['conflict-section-b']],
   ]);
   for (const id of ['f1', 'f2', 'e', 'd', 'm', 'g', 'c', 'r', 'b']) {
     expect(nodeOf(`conflict-option-${id}`)?.type).toBe('Menu');
@@ -133,6 +133,26 @@ test('every kind is one row with a menu: conflicts, then refused changes, contai
   }
   expect(view.container.queryAll((i: Node) => i.type === 'Picker')).toEqual([]);
   expect(texts()).toEqual(expect.arrayContaining(['Task e', 'Work · Deleted in the cloud']));
+});
+
+test('the sections keep their grouping but have no group headers', async () => {
+  const inner = new MemorySyncStore();
+  await inner.batch([{ key: 'tasks/t', value: { data: { id: 't', listId: 'gone', task: { uid: 'u', title: 'Private' } } } }]);
+  const { store } = deviceStore(inner);
+  await store.hydrate();
+  await render(fakeCenter([
+    base('f', { fields: [scalar('url', 'URL', 'a', 'b')] }),
+    base('r', { kind: 'readOnly', options: [{ id: 'discard', label: 'Discard' }], detail: { reason: 'refused' } }),
+    base('g', { kind: 'containerGone', options: [{ id: 'discard', label: 'Discard' }] }),
+    base('b', { kind: 'readOnly', object: { type: 'list', key: 'b', title: 'Shared', where: 'Lists' },
+      options: [{ id: 'discard', label: 'Discard' }], detail: { reason: 'becameReadOnly' } }),
+  ]), jest.fn(), store);
+  const all = sections();
+  expect(all.map(([id]) => id)).toEqual(['sync-issues-conflicts', 'sync-issues-refused', 'sync-issues-gone', 'sync-issues-read-only', 'sync-issues-storage']);
+  expect(all.map(([, title]) => title)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  for (const title of ['Conflicts', 'Not Accepted by the Server', 'Deleted in the Cloud', 'Can’t Be Sent', 'On This iPhone']) {
+    expect(texts()).not.toContain(title);
+  }
 });
 
 test('the sheet is titled Sync Issues, with Later and Done', async () => {
@@ -151,7 +171,7 @@ test('a refused change offers Try Again and Discard My Change, Keep on This iPho
       options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard My Change' }], detail: { reason: 'refused' } }),
   ]);
   await render(center);
-  expect(sections()).toEqual([['sync-issues-refused', 'Not Accepted by the Server', ['conflict-section-l', 'conflict-section-b']]]);
+  expect(sections()).toEqual([['sync-issues-refused', undefined, ['conflict-section-l', 'conflict-section-b']]]);
   expect(items('l').map(([, label]) => label)).toEqual(['Keep on This iPhone', 'Try Again', 'Discard My Change']);
   expect(items('b').map(([, label]) => label)).toEqual(['Try Again', 'Discard My Change']);
   expect(byId('conflict-option-l-device').role).toBeUndefined();
@@ -184,7 +204,7 @@ test('an unreadable saved item shows with Discard, and Discard removes it', asyn
   const { store } = deviceStore(inner);
   await store.hydrate();
   const onClose = await render(fakeCenter([]), jest.fn(), store);
-  expect(sections()).toEqual([['sync-issues-storage', 'On This iPhone', ['storage-issue-unreadable']]]);
+  expect(sections()).toEqual([['sync-issues-storage', undefined, ['storage-issue-unreadable']]]);
   expect(texts()).toContain('1 saved item couldn\'t be read on this iPhone.');
   expect(texts().some((t: unknown) => typeof t === 'string' && t.includes('Private'))).toBe(false);
   expect(items('unreadable', 'storage')).toEqual([['storage-option-unreadable-discard', 'Discard']]);
@@ -207,7 +227,7 @@ test('a save failure shows until saving recovers', async () => {
     store.transact((tx) => tx.put('lists', 'L', { id: 'L', name: 'L', color: '#fff', order: 0, readOnly: false }));
     await new Promise((r) => setTimeout(r, 0));
   });
-  expect(sections().at(-1)).toEqual(['sync-issues-storage', 'On This iPhone', ['storage-issue-saving']]);
+  expect(sections().at(-1)).toEqual(['sync-issues-storage', undefined, ['storage-issue-saving']]);
   expect(texts()).toContain('Couldn\'t save 1 change on this iPhone. Retrying…');
   // Nothing to choose: it goes by itself.
   expect(byId('storage-option-saving')).toBeUndefined();
