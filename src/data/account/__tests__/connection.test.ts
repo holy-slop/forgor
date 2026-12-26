@@ -1489,6 +1489,16 @@ describe('the demo\'s starting conflicts', () => {
     expect(await workspace.store.records.get(DEMO_SEEDING)).toBeUndefined();
   });
 
+  test('Disconnect clears a seed record left behind, with the demo\'s others', async () => {
+    const workspace = await open();
+    const { connection } = connect(workspace, cloud());
+    await connection.useDemo();
+    await workspace.store.records.batch([{ key: DEMO_SEEDING, value: true }]);
+    await connection.signOut('remove');
+    expect(await workspace.store.records.get(DEMO_SEEDING)).toBeUndefined();
+    expect(await workspace.store.records.get(DEMO_CONNECTED)).toBeUndefined();
+  });
+
   test('quitting while the seed runs never counts the demo as connected, and lets the workspace go', async () => {
     const workspace = await open();
     let reached!: () => void;

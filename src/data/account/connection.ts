@@ -248,7 +248,7 @@ export class AccountConnection {
         await this.options.storage.forget();
       } else {
         await server?.clear();
-        await this.workspace.store.records.batch([], [DEMO_CONNECTED]);
+        await this.workspace.store.records.batch([], [DEMO_CONNECTED, DEMO_SEEDING]);
       }
       this.account = undefined;
       this.server = undefined;
