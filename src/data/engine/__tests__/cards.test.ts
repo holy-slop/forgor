@@ -449,18 +449,19 @@ describe('cards', () => {
     expect(await h.pass()).toEqual([]);
     const restored = (await h.deckCloud.listStacks(remote)).find((s) => s.id === todo)!.cards.find((c) => c.title === 'Edited')!;
     expect(restored.id).not.toBe(draft);
+    // Posted at the end, it goes back to its place (first) in the same pass (#38).
     expect(writes(h, resolved)).toEqual([
       `POST /boards/${remote}/stacks/${todo}/cards`,
       `PUT /boards/${remote}/stacks/${todo}/cards/${restored.id}/assignLabel`,
+      `PUT ocs:/apps/deck/api/v1.0/cards/${restored.id}/reorder`,
     ]);
     expect(h.deck.card(restored.id)).toEqual(expect.objectContaining({ description: 'Text', labelIds: [red] }));
     expect(h.deck.card(draft)?.deletedAt).not.toBe(0);
     expect(syncOf(card)?.remote?.id).toBe(restored.id);
-    // Posted at the end, it goes back to its place (first) with the next pass (#38).
+    expect((await h.deckCloud.listStacks(remote)).find((s) => s.id === todo)!.cards.map((c) => c.title)).toEqual(['Edited', 'Other']);
     const placed = h.deck.calls.length;
     expect(await h.pass()).toEqual([]);
-    expect(writes(h, placed)).toEqual([`PUT ocs:/apps/deck/api/v1.0/cards/${restored.id}/reorder`]);
-    expect((await h.deckCloud.listStacks(remote)).find((s) => s.id === todo)!.cards.map((c) => c.title)).toEqual(['Edited', 'Other']);
+    expect(writes(h, placed)).toEqual([]);
     expect(cardDirty(tables().cards.get(card)!)).toBe(false);
     expect(conflicts(h)).toEqual([]);
 

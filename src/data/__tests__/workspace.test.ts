@@ -888,6 +888,26 @@ describe('Workspace with a boards backend', () => {
     await workspace.disconnect();
   });
 
+  it('a card added between others reaches its place on the server in the edit\'s own pass (#38)', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = deckDemo();
+    await workspace.connect(server.adapter);
+    await workspace.sync();
+    const { tables } = workspace.store.getState();
+    const board = idWhere(tables.boards, (b) => b.title === 'Plans');
+    const column = idWhere(tables.columns, (c) => c.title === 'To do');
+    const session = workspace.boardSession(board);
+    // As the board screen adds a card under Draft: created at the end, then moved.
+    const created = session.createCard(column, 'New');
+    session.moveCard(created, column, 1);
+    await settle(300); // the edit's debounced pass, and nothing after it
+    const stacks = server.deck.serve({ api: 'rest', method: 'GET', path: `/boards/${server.board}/stacks` }) as { id: number; cards?: { title: string; order: number; id: number }[] }[];
+    const cloud = [...(stacks.find((s) => s.id === server.todo)!.cards ?? [])].sort((a, b) => a.order - b.order || a.id - b.id).map((c) => c.title);
+    expect(cloud).toEqual(['Draft', 'New', 'Other']);
+    expect(workspace.store.getState().index.cardsByColumn.get(column)!.map((c) => c.title)).toEqual(['Draft', 'New', 'Other']);
+    await workspace.disconnect();
+  });
+
   it('a board notice reaches its session', async () => {
     const { workspace } = await makeWorkspace();
     const server = deckDemo();

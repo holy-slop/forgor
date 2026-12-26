@@ -229,13 +229,21 @@ function addRow(ctx: EngineContext, tx: Tx, boardId: string, cloud: RemoteCard, 
  * `columnId`, it takes the cloud's place there when that is its place here: still in that column,
  * after every card of it the cloud has (#38, as a move's index; creates after it go to the end
  * too). A card placed between others here (the board screen creates it at the end, then moves it)
- * keeps its order, so it is moving and the cards step sends it there.
+ * keeps its order, so it is moving and the cards step sends it there in the same pass (`landedMoving`).
  */
 function landed(ctx: EngineContext, tx: Tx, row: Row<Card>, cloud: RemoteCard, ids: Ids, columnId: string): Row<Card> {
   const sync = without(row.sync ?? { backend: ctx.backendId }, 'sent', 'attempts', 'refused') as CardSync;
   const stays = row.data.columnId === columnId && lastKnown(ctx, tx.state().tables, row);
   const data = stays ? { ...row.data, order: cloud.card.order } : row.data;
   return { data, sync: { ...sync, remote: remoteOf(cloud), base: baseOf(cloud, columnId, ids, row.data) }, origin: cloud.origin };
+}
+
+/** A create that landed this pass (`BoardRun.landed`) still has a move to send: it was placed between others. */
+export function landedMoving(ctx: EngineContext, run: BoardRun): boolean {
+  return [...run.landed].some((id) => {
+    const row = cardRow(ctx, id);
+    return !!row && !row.sync?.deleted && moving(row);
+  });
 }
 
 /** No card after `row` in its column here has a server copy. */
@@ -553,6 +561,7 @@ async function sendCreate(ctx: EngineContext, backend: BoardsBackend, run: Board
     if (now) tx.putRow('cards', id, landed(ctx, tx, now, created, idsOf(ctx, tx.state().tables, run), sent.data.columnId));
   });
   run.contents.cards.push(created);
+  run.landed.add(id);
   const now = cardRow(ctx, id);
   return now && !now.sync?.deleted && fieldsDirty(now) ? sendUpdate(ctx, backend, run, id) : true;
 }

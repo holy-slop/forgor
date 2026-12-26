@@ -23,6 +23,8 @@ export interface BoardRun {
   readonly contents: BoardContents;
   /** Rows a hold couldn't be stored for: not sent this pass, so the next pass meets the case again. */
   readonly waiting: Set<string>;
+  /** Creates whose POST landed this pass: one placed between others still has its move to send, in the same pass (#38). */
+  readonly landed: Set<string>;
 }
 
 /** The tables whose rows sync a name (and a tag its colour). */

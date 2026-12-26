@@ -5,7 +5,7 @@ import type { Row } from '../store/types';
 import { holdContent, reviewContent, type BoardRun, type ContentHold } from './boardHolds';
 import { reviewReadOnly } from './boardConflicts';
 import { afterRead, beforeRead, moveWaits, pushMoves, reviewMoves } from './cardMoves';
-import { askGoneReadOnly, pushCards, reconcileCards, reviewCards } from './cards';
+import { askGoneReadOnly, landedMoving, pushCards, reconcileCards, reviewCards } from './cards';
 import { pushColumnDeletes, pushColumns, reconcileColumns } from './columns';
 import { reviewComments, syncComments } from './comments';
 import { cardDirty, cardWorkPending, columnDirty, commentWorkPending, contentsOf, dropHeld, hasComments, labelDirty } from './contentRows';
@@ -116,7 +116,7 @@ async function readBoard(ctx: EngineContext, backend: BoardsBackend, boardId: st
     return undefined;
   }
   if (contents === 'gone') return undefined;
-  const run: BoardRun = { boardId, ref: listed.ref, contents, waiting: new Set() };
+  const run: BoardRun = { boardId, ref: listed.ref, contents, waiting: new Set(), landed: new Set() };
   const holds: ContentHold[] = [];
   const held = new Set<string>();
   ctx.write((tx) => {
@@ -137,7 +137,7 @@ async function readBoard(ctx: EngineContext, backend: BoardsBackend, boardId: st
 /**
  * The board's changes its rights allow (#48 discarded the others): column and tag creates, renames
  * and order (manage rights), the card moves, then the cards' other changes (edit rights), then the
- * column and tag deletes. Without edit rights nothing is sent, but a card gone from the cloud that
+ * column and tag deletes (and the moves of creates that landed between others, `landedMoving`). Without edit rights nothing is sent, but a card gone from the cloud that
  * an unsaved draft kept asks (`askGoneReadOnly`). A failure stops the board's push until the next
  * pass. True: the cards went through (comments may follow).
  */
@@ -151,6 +151,8 @@ async function pushContents(ctx: EngineContext, backend: BoardsBackend, run: Boa
   const manage = board.data.canManage;
   if (manage && (!(await pushColumns(ctx, backend, run)) || !(await pushLabels(ctx, backend, run)))) return false;
   if (!(await pushMoves(ctx, backend, run)) || !(await pushCards(ctx, backend, run))) return false;
+  // A create placed between others was posted at the end: its move goes in this pass too (#38).
+  if (landedMoving(ctx, run) && !(await pushMoves(ctx, backend, run))) return false;
   if (manage && (await pushColumnDeletes(ctx, backend, run))) await pushLabelDeletes(ctx, backend, run);
   return true;
 }

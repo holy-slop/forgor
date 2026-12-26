@@ -127,11 +127,15 @@ describe('card moves', () => {
     h.edit((tx) => moveCard(tx, created, column, 1));
     expect(localTitles(column)).toEqual(['Draft', 'New', 'Other', 'Third']);
     const from = h.deck.calls.length;
-    for (let i = 0; i < 3; i++) expect(await h.pass()).toEqual([]);
+    // One pass posts it and moves it there.
+    expect(await h.pass()).toEqual([]);
     expect(localTitles(column)).toEqual(['Draft', 'New', 'Other', 'Third']);
     expect(await cloudTitles(todo)).toEqual(['Draft', 'New', 'Other', 'Third']);
     const posted = (await h.deckCloud.listStacks(remote)).find((s) => s.id === todo)!.cards.find((c) => c.title === 'New')!.id;
     expect(writes(h, from)).toEqual([`POST /boards/${remote}/stacks/${todo}/cards`, reorder(posted)]);
+    for (let i = 0; i < 2; i++) expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([`POST /boards/${remote}/stacks/${todo}/cards`, reorder(posted)]);
+    expect(localTitles(column)).toEqual(['Draft', 'New', 'Other', 'Third']);
     expect(cardId('New')).toBe(created);
     expect(clean()).toBe(true);
   });
