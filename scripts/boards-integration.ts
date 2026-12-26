@@ -4,14 +4,17 @@
  * "Spike Test <timestamp>". It creates the board with two columns and a tag, adds a card with a
  * due date and the tag, merges a local rename with another client's description edit, keeps both
  * versions of a description edited on both sides (a "… (copy)" card and the notice), moves the
- * card to the other column, posts a comment once and deletes the board again. A `finally` deletes
- * the throwaway board, also on failure (Deck keeps a deleted board as a soft-deleted row until its
- * cron job purges it).
+ * card to the other column, posts a comment once and deletes the board again. Then a device board
+ * "Spike Test Relocate <timestamp>" with a column, a card and a comment moves to Nextcloud and,
+ * after another client's edit, back to the device (the location change: pulled, deleted on the
+ * server, kept here). A `finally` deletes every board of this run, also on failure (Deck keeps a
+ * deleted board as a soft-deleted row until its cron job purges it).
  *
  * Only boards whose title starts with "Spike Test" are synced (`includeBoard`), and every Deck
  * write, the app's and the other client's, goes through scripts/lib/deckScope.ts, which allows the
- * standing "Spike Test" board and throwaway "Spike Test…" boards only. Output is step names and
- * pass/fail only: failures show an error category, never a raw message, a URL or a title.
+ * standing "Spike Test" board and throwaway "Spike Test…" boards only, and deletes only boards this
+ * run created. Output is step names and pass/fail only: failures show an error category, never a
+ * raw message, a URL or a title.
  *
  *   npm run nc:boards
  */
@@ -22,6 +25,7 @@ import { sameDue } from '../src/data/deck/merge';
 import type { BoardSync, CardSync, ColumnSync, CommentSync, LabelSync } from '../src/data/engine/types';
 import { errorCategory } from '../src/data/errorText';
 import { LocalMeta, MemoryKeyValueStore } from '../src/data/local';
+import { createBoard } from '../src/data/store/boards';
 import { MemorySyncStore } from '../src/data/sync/store';
 import { copyNotice } from '../src/data/taskConflicts';
 import { Workspace } from '../src/data/workspace';
@@ -53,7 +57,13 @@ function need(condition: unknown, message: string): asserts condition {
 
 const account = loadAccount();
 const runId = Date.now().toString(36);
-const BOARD_TITLE = `${TEST_PREFIX} ${new Date().toISOString().slice(0, 19).replace('T', ' ')}`;
+const STAMP = new Date().toISOString().slice(0, 19).replace('T', ' ');
+const BOARD_TITLE = `${TEST_PREFIX} ${STAMP}`;
+const RELOCATE_TITLE = `${TEST_PREFIX} Relocate ${STAMP}`;
+const RELOCATE_COLUMN = `${TEST_PREFIX} Relocate column`;
+const RELOCATE_CARD = `${TEST_PREFIX} Relocate card`;
+const RELOCATE_COMMENT = `${TEST_PREFIX} Relocate comment ${runId}`;
+const RELOCATE_DESCRIPTION = 'Description from another client before the move';
 const COLUMN_A = `${TEST_PREFIX} A`;
 const COLUMN_B = `${TEST_PREFIX} B`;
 const TAG = `${TEST_PREFIX} tag`;
@@ -104,7 +114,7 @@ async function serverCards(board: number): Promise<{ stackId: number; card: Deck
   return (await other.listStacks(board)).flatMap((s) => s.cards.map((card) => ({ stackId: s.id, card })));
 }
 
-const serverBoards = async (): Promise<DeckBoard[]> => (await other.listBoards()).filter((b) => b.title === BOARD_TITLE);
+const serverBoards = async (title = BOARD_TITLE): Promise<DeckBoard[]> => (await other.listBoards()).filter((b) => b.title === title);
 const noConflicts = () => workspace.conflicts.getSnapshot().conflicts.length === 0;
 
 let failed = false;
@@ -120,7 +130,7 @@ async function step(name: string, run: () => Promise<void>): Promise<void> {
   }
 }
 
-/** Server ids of the throwaway board this run made, for the cleanup. */
+/** Server ids of the throwaway boards this run made, for the cleanup. */
 const madeBoards = new Set<number>();
 
 async function main() {
@@ -240,6 +250,58 @@ async function main() {
       need(left.length === 0, 'the board is still on the server');
       need(!tables().boards.has(boardId), 'the board is still on the device');
     });
+
+    // The location change is its own part: it runs after a failure above too.
+    failed = false;
+    let relocateId = '';
+    let relocateRemote = 0;
+    let relocateCard = '';
+
+    await step('9. relocate: a device board with a column, a card and a comment moves to Nextcloud; the server has them all', async () => {
+      relocateId = workspace.store.transact((tx) => createBoard(tx, { title: RELOCATE_TITLE, color: '31cc7c' }));
+      const session = workspace.boardSession(relocateId);
+      const column = session.createColumn(RELOCATE_COLUMN);
+      relocateCard = column && session.createCard(column, RELOCATE_CARD);
+      need(relocateCard, 'the device board did not take its column and card');
+      session.writeComment(relocateCard, { kind: 'add', message: RELOCATE_COMMENT });
+      need(!tables().boards.get(relocateId)?.sync, 'the new board is not on the device');
+      workspace.setLocation('board', relocateId, 'nextcloud');
+      await workspace.sync();
+      const found = await serverBoards(RELOCATE_TITLE);
+      for (const b of found) madeBoards.add(b.id);
+      need(found.length === 1, `expected one board on the server, found ${found.length}`);
+      relocateRemote = found[0].id;
+      need(remoteBoardOf(relocateId) === relocateRemote, 'the local board does not hold the server id');
+      const stacks = await other.listStacks(relocateRemote);
+      need(stacks.length === 1 && stacks[0].title === RELOCATE_COLUMN, 'the column is not on the server');
+      need(remoteColumnOf(column) === stacks[0].id, 'the local column does not hold the server id');
+      const ref = cardRef(relocateId, relocateCard);
+      need(stacks[0].cards.length === 1 && stacks[0].cards[0].title === RELOCATE_CARD && stacks[0].cards[0].id === ref.cardId, 'the card is not on the server');
+      const posted = (await other.listComments(ref)).filter((c) => c.message === RELOCATE_COMMENT);
+      need(posted.length === 1, `expected one comment on the server, found ${posted.length}`);
+      need(noConflicts(), 'a conflict was recorded');
+    });
+
+    await step('10. relocate: another client\'s edit merges, then the board moves to the device; gone from the server, kept here without sync', async () => {
+      await writeCardFields(other, cardRef(relocateId, relocateCard), { description: RELOCATE_DESCRIPTION });
+      workspace.setLocation('board', relocateId, null);
+      await workspace.sync();
+      const session = workspace.boardSession(relocateId);
+      need(session.card(relocateCard)?.description === RELOCATE_DESCRIPTION, 'the other client\'s edit did not reach the device');
+      need(session.comments(relocateCard).some((c) => c.message === RELOCATE_COMMENT), 'the comment is not kept on the device');
+      const left = (await other.listBoards()).filter((b) => b.id === relocateRemote || b.title === RELOCATE_TITLE);
+      need(left.length === 0, 'the board is still on the server');
+      const row = tables().boards.get(relocateId);
+      need(row && row.sync === undefined, 'the device board is gone or still synced');
+      const t = tables();
+      const contents = [
+        ...[...t.columns.values()].filter((r) => r.data.boardId === relocateId),
+        ...[...t.cards.values()].filter((r) => r.data.boardId === relocateId),
+        ...[...t.comments.values()].filter((r) => r.data.cardId === relocateCard),
+      ];
+      need(contents.length === 3 && contents.every((r) => r.sync === undefined), 'the board\'s contents are not kept here without sync');
+      need(noConflicts(), 'a conflict was recorded');
+    });
   } finally {
     try {
       await workspace.disconnect();
@@ -250,15 +312,27 @@ async function main() {
   }
 }
 
-/** Deletes what this run left on the server: its throwaway board (by id, and by its exact title). */
+/**
+ * Deletes what this run left on the server: its throwaway boards (by id, and by their exact titles;
+ * the guard deletes only boards this run created). Each delete is tried on its own.
+ */
 async function cleanup(): Promise<void> {
-  const name = 'cleanup: the throwaway board is gone from the server';
+  const name = 'cleanup: the throwaway boards are gone from the server';
+  const titles = [BOARD_TITLE, RELOCATE_TITLE];
+  const errors: string[] = [];
   try {
-    for (const b of await serverBoards()) madeBoards.add(b.id);
+    for (const title of titles) for (const b of await serverBoards(title)) madeBoards.add(b.id);
     const listed = new Set((await other.listBoards()).map((b) => b.id));
-    for (const id of madeBoards) if (listed.has(id)) await appDeck.deleteBoard(id);
-    const left = (await other.listBoards()).filter((b) => madeBoards.has(b.id) || b.title === BOARD_TITLE);
-    check(name, left.length === 0);
+    for (const id of madeBoards) {
+      if (!listed.has(id)) continue;
+      try {
+        await appDeck.deleteBoard(id);
+      } catch (error) {
+        errors.push(safeDetail(error));
+      }
+    }
+    const left = (await other.listBoards()).filter((b) => madeBoards.has(b.id) || titles.includes(b.title));
+    check(name, left.length === 0, errors[0] ?? (left.length ? `${left.length} boards left` : ''));
   } catch (error) {
     check(name, false, safeDetail(error));
   }

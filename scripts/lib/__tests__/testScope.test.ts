@@ -1,10 +1,18 @@
+import { createListsBackend } from '../../../src/data/backends/nextcloud';
 import type { ListCollections, TaskListInfo, TodoStore } from '../../../src/data/caldav';
+import { MemoryListCollections } from '../../../src/data/demo/collections';
+import { LocalMeta, MemoryKeyValueStore } from '../../../src/data/local';
 import { MemoryTodoStore } from '../../../src/data/memoryStore';
+import { createList } from '../../../src/data/store/lists';
+import { MemorySyncStore } from '../../../src/data/sync/store';
+import { Workspace } from '../../../src/data/workspace';
+import { parseTodo, updateTodoIcs } from '../../../src/model';
 import {
   assertTestList,
   assertTestName,
   createTestList,
   findTestList,
+  isTestName,
   OutsideTestScopeError,
   testScopedLists,
   testScopedStore,
@@ -260,18 +268,25 @@ describe('createTestList', () => {
 });
 
 describe('testScopedLists', () => {
-  /** Collections that record every call they get (a write past the guard would show here). */
-  function setup(lists: () => TaskListInfo[] = () => LISTS) {
+  /**
+   * Collections that record every call they get (a write past the guard would show here). A list
+   * created through them is listed from then on (`made`; its name may change there).
+   */
+  function setup(seed: () => TaskListInfo[] = () => LISTS) {
     const calls: unknown[][] = [];
+    const made: TaskListInfo[] = [];
+    const all = () => [...seed(), ...made];
     const info = (url: string, displayName: string): TaskListInfo => ({ readOnly: false, url, displayName, serverDisplayName: displayName });
     const inner: ListCollections = {
       listTaskLists: async () => {
         calls.push(['list']);
-        return lists();
+        return all();
       },
       createList: async (input, slug) => {
         calls.push(['create', input.displayName, slug]);
-        return info(`${HOME}${slug ?? 'x'}/`, input.displayName);
+        const list = info(`${HOME}${slug ?? 'x'}/`, input.displayName);
+        made.push(list);
+        return list;
       },
       updateList: async (url, patch) => {
         calls.push(['update', url, patch]);
@@ -280,7 +295,7 @@ describe('testScopedLists', () => {
       deleteList: async (url) => void calls.push(['delete', url]),
     };
     const writes = () => calls.filter(([op]) => op !== 'list');
-    return { calls, writes, lists: testScopedLists(inner, async () => lists()) };
+    return { calls, writes, made, lists: testScopedLists(inner, async () => all()) };
   }
 
   it('passes the listing through', async () => {
@@ -308,16 +323,39 @@ describe('testScopedLists', () => {
     expect(writes()).toEqual([]);
   });
 
-  it('updates and deletes a "Spike Test" list at its checked, canonical URL', async () => {
+  it('updates a "Spike Test" list and deletes one made in this run at its checked, canonical URL', async () => {
     const { writes, lists } = setup();
     await lists.updateList(THROWAWAY.slice(0, -1), { color: '#00FF00' });
     await lists.updateList(`${HOME}personal/../spike-test-tmp/`, { displayName: 'Spike Test 43' });
-    await lists.deleteList(THROWAWAY);
+    await lists.createList({ displayName: 'Spike Test 7', color: '#FF0000' }, 'spike-test-7');
+    await lists.deleteList(`${HOME}personal/../spike-test-7`);
     expect(writes()).toEqual([
       ['update', THROWAWAY, { color: '#00FF00' }],
       ['update', THROWAWAY, { displayName: 'Spike Test 43' }],
-      ['delete', THROWAWAY],
+      ['create', 'Spike Test 7', 'spike-test-7'],
+      ['delete', `${HOME}spike-test-7/`],
     ]);
+  });
+
+  it('deletes only a "Spike Test…" list this run made: an older one stays', async () => {
+    const { writes, lists } = setup();
+    await expect(lists.deleteList(THROWAWAY)).rejects.toBeInstanceOf(OutsideTestScopeError);
+    expect(writes()).toEqual([]);
+  });
+
+  it('never makes or deletes a list named exactly "Spike Test" (the standing list)', async () => {
+    const { writes, lists } = setup();
+    await expect(lists.deleteList(TEST)).rejects.toBeInstanceOf(OutsideTestScopeError);
+    await expect(lists.createList({ displayName: 'Spike Test', color: '#FF0000' }, 'spike-test-2')).rejects.toBeInstanceOf(OutsideTestScopeError);
+    expect(writes()).toEqual([]);
+  });
+
+  it('keeps the lists this run made apart from another guard\'s', async () => {
+    const first = setup();
+    await first.lists.createList({ displayName: 'Spike Test 7', color: '#FF0000' }, 'spike-test-7');
+    const second = setup(() => first.made);
+    await expect(second.lists.deleteList(`${HOME}spike-test-7/`)).rejects.toBeInstanceOf(OutsideTestScopeError);
+    expect(second.writes()).toEqual([]);
   });
 
   it.each([
@@ -340,11 +378,94 @@ describe('testScopedLists', () => {
   });
 
   it('looks the list up on every write: one renamed away from "Spike Test" is refused', async () => {
-    let name = 'Spike Test 42';
-    const { writes, lists } = setup(() => [{ readOnly: false, url: THROWAWAY, displayName: name, serverDisplayName: name }]);
-    await lists.updateList(THROWAWAY, { color: '#00FF00' });
-    name = 'Groceries';
-    await expect(lists.deleteList(THROWAWAY)).rejects.toBeInstanceOf(OutsideTestScopeError);
-    expect(writes()).toEqual([['update', THROWAWAY, { color: '#00FF00' }]]);
+    const { writes, made, lists } = setup(() => []);
+    const list = await lists.createList({ displayName: 'Spike Test 7', color: '#FF0000' }, 'spike-test-7');
+    await lists.updateList(list.url, { color: '#00FF00' });
+    made[0] = { ...made[0], displayName: 'Groceries', serverDisplayName: 'Groceries' };
+    await expect(lists.deleteList(list.url)).rejects.toBeInstanceOf(OutsideTestScopeError);
+    expect(writes()).toEqual([['create', 'Spike Test 7', 'spike-test-7'], ['update', list.url, { color: '#00FF00' }]]);
+  });
+});
+
+describe('a list moving to the device through the guards (nc:lists)', () => {
+  const DEMO = 'memory://demo/';
+  const seed = (url: string, name: string): TaskListInfo => ({ readOnly: false, url: `${DEMO}${url}/`, displayName: name, serverDisplayName: name });
+
+  /** A Workspace over memory storage, connected to the lists adapter over guarded memory collections. */
+  async function connected() {
+    const server = [seed('spike-test', 'Spike Test'), seed('spike-test-42', 'Spike Test 42'), seed('personal', 'Personal')];
+    const todos = new MemoryTodoStore(server[0].url, server.slice(1).map((l) => l.url));
+    const collections = new MemoryListCollections(server, (url) => todos.addList(url), (url) => todos.removeList(url));
+    const deletes: string[] = [];
+    const recording: ListCollections = {
+      listTaskLists: () => collections.listTaskLists(),
+      createList: (input, slug) => collections.createList(input, slug),
+      updateList: (url, patch) => collections.updateList(url, patch),
+      deleteList: async (url) => {
+        deletes.push(url);
+        await collections.deleteList(url);
+      },
+    };
+    const lookup = () => collections.listTaskLists();
+    const guarded = testScopedLists(recording, lookup);
+    const workspace = new Workspace({ records: new MemorySyncStore(), meta: new LocalMeta(new MemoryKeyValueStore()) });
+    await workspace.start();
+    await workspace.connect({
+      id: 'nextcloud',
+      label: 'Nextcloud',
+      lists: createListsBackend({
+        lists: guarded,
+        todos: testScopedStore(todos, lookup),
+        includeList: (info) => isTestName(info.serverDisplayName ?? ''),
+        home: async () => DEMO,
+      }),
+    });
+    await workspace.sync();
+    const names = async () => (await collections.listTaskLists()).map((l) => l.serverDisplayName);
+    const idOf = (name: string) => [...workspace.store.getState().tables.lists].find(([, row]) => row.data.name === name)![0];
+    return { workspace, guarded, deletes, names, idOf, collections, todos: testScopedStore(todos, lookup) };
+  }
+
+  it('moves a list this run made to the server and back: it leaves the server and stays on the device', async () => {
+    const { workspace, deletes, names, collections, todos } = await connected();
+    const id = workspace.store.transact((tx) => {
+      const list = createList(tx, { name: 'Spike Test Relocate 1', color: '#FF9500' });
+      const taskId = tx.newId();
+      tx.put('tasks', taskId, { id: taskId, listId: list, task: { uid: 'a', title: 'A', completed: false, tags: [], sortOrder: 1024 } });
+      return list;
+    });
+    workspace.setLocation('list', id, 'nextcloud');
+    await workspace.sync();
+    expect(await names()).toContain('Spike Test Relocate 1');
+    // Another client's edit before the move back is merged first.
+    const url = (await collections.listTaskLists()).find((l) => l.serverDisplayName === 'Spike Test Relocate 1')!.url;
+    const [obj] = await todos.listTodos(url);
+    const base = parseTodo(obj.ics)!.task;
+    await todos.updateTodo(obj, updateTodoIcs(obj.ics, base, { ...base, notes: 'from the web' }).ics);
+    workspace.setLocation('list', id, null);
+    await workspace.sync();
+    expect(await names()).not.toContain('Spike Test Relocate 1');
+    expect(deletes).toHaveLength(1);
+    expect(workspace.store.getState().tables.lists.get(id)?.sync).toBeUndefined();
+    expect(workspace.task(id, 'a')?.notes).toBe('from the web');
+    await workspace.disconnect();
+    workspace.dispose();
+  });
+
+  it('the relocation check refuses a target outside the test scope', async () => {
+    // The standing list and a "Spike Test…" list this run did not make, each on its own (a refused
+    // delete may stop the step for the pass): their deletes never go out.
+    for (const name of ['Spike Test', 'Spike Test 42']) {
+      const { workspace, guarded, deletes, names, idOf } = await connected();
+      workspace.setLocation('list', idOf(name), null);
+      await workspace.sync();
+      expect(deletes).toEqual([]);
+      expect(workspace.store.getState().tables.lists.get(idOf(name))?.sync?.relocating).toBeDefined();
+      expect(await names()).toEqual(expect.arrayContaining(['Spike Test', 'Spike Test 42', 'Personal']));
+      await expect(guarded.deleteList(`${DEMO}personal/`)).rejects.toBeInstanceOf(OutsideTestScopeError);
+      expect(deletes).toEqual([]);
+      await workspace.disconnect();
+      workspace.dispose();
+    }
   });
 });

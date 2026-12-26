@@ -1,10 +1,15 @@
+import { createBoardsBackend } from '../../../src/data/backends/nextcloud';
 import { DeckClient, writeCardFields } from '../../../src/data/deck/client';
+import { LocalMeta, MemoryKeyValueStore } from '../../../src/data/local';
+import { createBoard } from '../../../src/data/store/boards';
+import { MemorySyncStore } from '../../../src/data/sync/store';
+import { Workspace } from '../../../src/data/workspace';
 import { trackDeckRun } from '../deckCleanup';
 import { MemoryDeckServer } from '../../../src/data/deck/memoryServer';
 import { MemoryDeckStore } from '../../../src/data/deck/memoryStore';
 import type { CardRef, DeckApi } from '../../../src/data/deck/types';
 import { assertTestCard, findTestBoard, testScopedDeck, TEST_BOARD_TITLE } from '../deckScope';
-import { OutsideTestScopeError } from '../testScope';
+import { isTestName, OutsideTestScopeError } from '../testScope';
 
 function setup() {
   const server = new MemoryDeckServer({ user: { uid: 'me', displayName: 'Me' } });
@@ -85,9 +90,26 @@ describe('testScopedDeck', () => {
     const card = await deck.createCard(throwaway, stack.id, { title: 'x', order: 0 });
     await deck.assignLabel({ boardId: throwaway, stackId: stack.id, cardId: card.id }, label.id);
     await deck.deleteBoard(made.id);
-    await deck.deleteBoard(throwaway);
-    expect(writes().length).toBe(8);
-    await refused(deck.createStack(throwaway, 'Spike Test column', 1));
+    expect(writes().length).toBe(7);
+    await refused(deck.createStack(made.id, 'Spike Test column', 1));
+  });
+
+  it('deletes only a throwaway board this run made: an older one, or another guard\'s, stays', async () => {
+    const { deck, inner, writes, throwaway } = setup();
+    await refused(deck.deleteBoard(throwaway));
+    const made = await testScopedDeck(inner).createBoard({ title: 'Spike Test run', color: '000000' });
+    const before = writes().length;
+    await refused(deck.deleteBoard(made.id));
+    expect(writes().length).toBe(before);
+  });
+
+  it('refuses to delete a board this run made once it is renamed away from "Spike Test…"', async () => {
+    const { deck, inner, writes } = setup();
+    const made = await deck.createBoard({ title: 'Spike Test run', color: '000000' });
+    await inner.updateBoard(made.id, { title: 'Renamed elsewhere' });
+    const before = writes().length;
+    await refused(deck.deleteBoard(made.id));
+    expect(writes().length).toBe(before);
   });
 
   it('writes cards, comments and labels only in the "Spike Test" board', async () => {
@@ -208,4 +230,72 @@ it('reports failed child cleanup even when parent deletion succeeds', async () =
   jest.spyOn(deck, 'deleteComment').mockRejectedValueOnce(new Error('failed'));
   expect(await run.cleanup()).toMatchObject([{ kind: 'comment' }]);
   expect((await deck.listStacks(test)).some(s => s.id === stack.id)).toBe(false);
+});
+
+describe('a board moving to the device through the guards (nc:boards)', () => {
+  /** A Workspace over memory storage, connected to the boards adapter over a guarded memory Deck. */
+  async function connected() {
+    const { server, inner, test, throwaway } = setup();
+    const deck = testScopedDeck(inner);
+    const workspace = new Workspace({ records: new MemorySyncStore(), meta: new LocalMeta(new MemoryKeyValueStore()) });
+    await workspace.start();
+    await workspace.connect({
+      id: 'nextcloud',
+      label: 'Nextcloud',
+      boards: createBoardsBackend(deck, { includeBoard: (board) => isTestName(board.title) }),
+    });
+    await workspace.sync();
+    const deletes = () => server.calls.filter((c) => /^DELETE .*\/boards\/\d+$/.test(c));
+    const idOf = (remote: number) =>
+      [...workspace.store.getState().tables.boards].find(([, row]) => (row.sync as { remote?: { id: number } } | undefined)?.remote?.id === remote)![0];
+    return { server, inner, workspace, deck, deletes, idOf, test, throwaway };
+  }
+
+  it('moves a board this run made to the server and back: it leaves the server and stays on the device', async () => {
+    const { server, inner, workspace, deletes } = await connected();
+    const id = workspace.store.transact((tx) => createBoard(tx, { title: 'Spike Test Relocate 1', color: '0082c9' }));
+    const session = workspace.boardSession(id);
+    const column = session.createColumn('Spike Test column');
+    const card = session.createCard(column, 'Spike Test card');
+    session.writeComment(card, { kind: 'add', message: 'Spike Test comment' });
+    workspace.setLocation('board', id, 'nextcloud');
+    await workspace.sync();
+    const made = (await inner.listBoards()).find((b) => b.title === 'Spike Test Relocate 1');
+    expect(made).toBeDefined();
+    const [stack] = await inner.listStacks(made!.id);
+    expect(stack.title).toBe('Spike Test column');
+    expect(stack.cards.map((c) => c.title)).toEqual(['Spike Test card']);
+    const ref = { boardId: made!.id, stackId: stack.id, cardId: stack.cards[0].id };
+    expect((await inner.listComments(ref)).map((c) => c.message)).toEqual(['Spike Test comment']);
+    // Another client's edit before the move back is merged first.
+    await writeCardFields(inner, ref, { description: 'from the web' });
+    workspace.setLocation('board', id, null);
+    await workspace.sync();
+    expect(workspace.boardSession(id).card(card)?.description).toBe('from the web');
+    expect(workspace.boardSession(id).comments(card).map((c) => c.message)).toEqual(['Spike Test comment']);
+    expect(deletes()).toHaveLength(1);
+    expect(server.board(made!.id)?.deletedAt ?? 0).not.toBe(0);
+    expect(workspace.store.getState().tables.boards.get(id)?.sync).toBeUndefined();
+    await workspace.disconnect();
+    workspace.dispose();
+  });
+
+  it('the relocation check refuses a target outside the test scope', async () => {
+    // The standing board and a "Spike Test…" board this run did not make, each on its own (a refused
+    // delete stops the step for the pass): their deletes never go out.
+    for (const target of ['test', 'throwaway'] as const) {
+      const fixture = await connected();
+      const { inner, workspace, deck, deletes, idOf, server } = fixture;
+      workspace.setLocation('board', idOf(fixture[target]), null);
+      await workspace.sync();
+      expect(deletes()).toEqual([]);
+      expect(workspace.store.getState().tables.boards.get(idOf(fixture[target]))?.sync?.relocating).toBeDefined();
+      const personal = (await inner.listBoards()).find((b) => b.title === 'Personal')!.id;
+      await refused(deck.deleteBoard(personal));
+      expect(deletes()).toEqual([]);
+      expect([fixture.test, fixture.throwaway, personal].map((b) => server.board(b)?.deletedAt ?? 0)).toEqual([0, 0, 0]);
+      await workspace.disconnect();
+      workspace.dispose();
+    }
+  });
 });

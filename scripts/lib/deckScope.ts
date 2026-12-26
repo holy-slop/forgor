@@ -2,9 +2,9 @@
  * The agents' safety guard for Deck writes from the Node scripts. The user approved writes to the
  * existing board titled exactly "Spike Test" (never created, renamed, archived or deleted by a
  * script) and to throwaway boards whose title starts with "Spike Test" (a script creates one and
- * deletes it again). Every write looks its board up again by id in a fresh listing and checks its
- * title there. Inside a board, columns a script creates or changes must be named "Spike Test…"
- * (see testScope.ts).
+ * deletes it again; only a board it created in this run may be deleted). Every write looks its
+ * board up again by id in a fresh listing and checks its title there. Inside a board, columns a
+ * script creates or changes must be named "Spike Test…" (see testScope.ts).
  *
  * Cards are checked where they really are: the card is read and its stack must be a stack of the
  * test board (Deck's card routes act on the card id, whatever board and stack the URL names).
@@ -85,8 +85,14 @@ async function assertTestLabel(api: Reads, boardId: number, labelId: number): Pr
   if (!board.labels.some((l) => l.id === labelId)) throw new OutsideTestScopeError('the label is not in the test board');
 }
 
-/** Wraps a DeckApi: reads pass through, every write is checked first (see above). */
+/**
+ * Wraps a DeckApi: reads pass through, every write is checked first (see above). A board may be
+ * deleted only when this wrapper created it (this run's) and it still has a throwaway title: an
+ * older "Spike Test…" board, or one another wrapper made, stays.
+ */
 export function testScopedDeck(api: DeckApi): DeckApi {
+  /** Ids of the boards created through this wrapper and not deleted since. */
+  const made = new Set<number>();
   return {
     listBoards: () => api.listBoards(),
     listStacks: (boardId) => api.listStacks(boardId),
@@ -97,7 +103,9 @@ export function testScopedDeck(api: DeckApi): DeckApi {
 
     async createBoard(input) {
       assertThrowawayTitle(input.title);
-      return api.createBoard(input);
+      const board = await api.createBoard(input);
+      made.add(board.id);
+      return board;
     },
     // The fields not in the patch go out as the checked board has them, never as the caller's `current`.
     async updateBoard(boardId, patch) {
@@ -106,8 +114,10 @@ export function testScopedDeck(api: DeckApi): DeckApi {
       return api.updateBoard(boardId, patch, board);
     },
     async deleteBoard(boardId) {
+      if (!made.has(boardId)) throw new OutsideTestScopeError('the board was not created in this run');
       await assertThrowawayBoard(api, boardId);
-      return api.deleteBoard(boardId);
+      await api.deleteBoard(boardId);
+      made.delete(boardId);
     },
 
     async createLabel(boardId, input) {

@@ -5,7 +5,9 @@
  * The app itself has no write guard. Scripts may only write to the list "Spike Test" and to
  * throwaway lists/boards/columns whose name starts with "Spike Test" (which the script deletes
  * again). Everything else on the server is read-only for them. So every script wraps its store with
- * `testScopedStore`, and checks names with `assertTestName` before creating or renaming anything.
+ * `testScopedStore` and its lists with `testScopedLists`, and checks names with `assertTestName`
+ * before creating or renaming anything. A list may be deleted only when it is a "Spike Test…" list
+ * that this run created; the standing list never is.
  *
  * Every check throws before a write request is sent. Error messages never repeat the refused name
  * or URL: list names can be personal and URLs carry the server host.
@@ -163,19 +165,27 @@ export function testScopedStore(store: TodoStore, lookup: TaskListLookup): TodoS
 
 /**
  * Wraps list collections so that the listing passes through and every write is guarded: a new
- * list must carry a test name and a plain slug; an update or delete must target a listed "Spike
- * Test…" list (looked up afresh for each write) and goes to its checked, canonical URL; a rename
- * must keep a test name.
+ * list must carry a throwaway test name (not the standing list's exact name) and a plain slug; an
+ * update or delete must target a listed "Spike Test…" list (looked up afresh for each write) and
+ * goes to its checked, canonical URL; a rename must keep a test name. A delete also needs a list
+ * this wrapper created (this run's, by its canonical URL), never the standing "Spike Test" list:
+ * an older "Spike Test…" list, or one another wrapper made, stays.
  */
 export function testScopedLists(lists: ListCollections, lookup: TaskListLookup): ListCollections {
+  /** Canonical URLs of the lists created through this wrapper and not deleted since. */
+  const made = new Set<string>();
   return {
     listTaskLists: () => lists.listTaskLists(),
     async createList(input, slug) {
       assertTestName(input.displayName);
+      if (input.displayName === TEST_LIST_NAME) throw new OutsideTestScopeError('the standing test list is never created here');
       if (slug !== undefined && (slug === '' || slug === '.' || slug === '..' || /[/\\]/.test(slug))) {
         throw new OutsideTestScopeError('the list address is not a single path segment');
       }
-      return lists.createList(input, slug);
+      const info = await lists.createList(input, slug);
+      const key = serverCollectionKey(info.url);
+      if (key) made.add(key);
+      return info;
     },
     async updateList(url, patch) {
       const list = await assertTestList(lookup, url);
@@ -184,7 +194,10 @@ export function testScopedLists(lists: ListCollections, lookup: TaskListLookup):
     },
     async deleteList(url) {
       const list = await assertTestList(lookup, url);
-      return lists.deleteList(list.url);
+      if (list.serverDisplayName === TEST_LIST_NAME) throw new OutsideTestScopeError('the standing test list is never deleted');
+      if (!made.has(list.url)) throw new OutsideTestScopeError('the list was not created in this run');
+      await lists.deleteList(list.url);
+      made.delete(list.url);
     },
   };
 }
