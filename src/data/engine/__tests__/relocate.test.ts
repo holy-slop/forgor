@@ -64,6 +64,9 @@ function beforeListing(h: Harness, n: number, change: () => void): void {
 
 const keepOn = (label: string) => ({ id: 'keep', label: `Keep It on ${label}` });
 const DELETE_ANYWAY = { id: 'delete', label: 'Delete Anyway' };
+const REFUSED_OPTIONS = [
+  { id: 'device', label: 'Keep on This iPhone' }, { id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard My Change' },
+];
 
 describe('a list moved to the backend', () => {
   it('moving a device list to the backend creates it with its tasks', async () => {
@@ -268,15 +271,126 @@ describe('a list moved to the device', () => {
     expect(rowOf(h, work, 'milk')?.sync).toBeUndefined();
   });
 
-  it('a refused delete keeps the list on the backend, with a notice', async () => {
+  it('a refused move-to-device delete offers Keep on This iPhone, Try Again and Discard My Change', async () => {
     const { h, work } = await setup([t('milk', 'Milk')]);
     h.edit((tx) => setListLocation(tx, work, null));
+    h.edit((tx) => void updateTask(tx, work, 'milk', { title: 'Oat milk' }));
     h.todos.failNext = (call) => (call === 'DELETE work/' ? new HttpError('Forbidden (HTTP 403)', 403) : false);
     expect(await h.pass()).toEqual([]);
     expect(await listed(h)).toContain(WORK.url);
+    const cid = conflictId(COLLECTIONS, work, 'readOnly');
+    expect(conflicts(h).find((c) => c.id === cid)).toEqual(expect.objectContaining({
+      kind: 'readOnly', options: REFUSED_OPTIONS, detail: expect.objectContaining({ reason: 'refused' }),
+      object: expect.objectContaining({ type: 'list', key: work, title: 'Work' }),
+    }));
+    expect(h.notices).toEqual([]);
+    // It waits for the answer: nothing is sent meanwhile.
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(listRow(h, work)?.sync?.relocating).toBeDefined();
+
+    // Try Again sends the delete again.
+    await h.center.resolve(cid, option('retry'));
+    expect(writes((await passCalls(h)).calls)).toEqual(['DELETE work/']);
+    expect(await listed(h)).not.toContain(WORK.url);
+    expect(listRow(h, work)?.sync).toBeUndefined();
+    expect(tasksIn(h, work).map((r) => r.data.task.title)).toEqual(['Oat milk']);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('Discard My Change on a refused move keeps the list synced and sends what waited', async () => {
+    const { h, work } = await setup([t('milk', 'Milk')]);
+    h.edit((tx) => setListLocation(tx, work, null));
+    h.edit((tx) => void updateTask(tx, work, 'milk', { title: 'Oat milk' }));
+    h.todos.failNext = (call) => (call === 'DELETE work/' ? new HttpError('Forbidden (HTTP 403)', 403) : false);
+    await h.pass();
+    await h.center.resolve(conflictId(COLLECTIONS, work, 'readOnly'), option('discard'));
     expect(listRow(h, work)?.sync?.relocating).toBeUndefined();
+    expect(writes((await passCalls(h)).calls)).toEqual(['PUT milk.ics']);
+    expect(parseTodo(h.todos.objects.get(`${WORK.url}milk.ics`)!.ics)!.task.title).toBe('Oat milk');
     expect((listRow(h, work)?.sync as ListSync).remote?.href).toBe(WORK.url);
-    expect(h.notices).toEqual([{ listId: work, message: '"Work" couldn\'t be removed from Demo Server, so it stays there.' }]);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('Keep on This iPhone on a refused move keeps a device copy and leaves the server\'s', async () => {
+    const { h, work } = await setup([t('milk', 'Milk')]);
+    h.edit((tx) => setListLocation(tx, work, null));
+    h.todos.failNext = (call) => (call === 'DELETE work/' ? new HttpError('Forbidden (HTTP 403)', 403) : false);
+    await h.pass();
+    await h.center.resolve(conflictId(COLLECTIONS, work, 'readOnly'), option('device'));
+    expect(listRow(h, work)?.sync).toBeUndefined();
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(await listed(h)).toContain(WORK.url);
+    expect(tasksIn(h, work).map((r) => r.data.task.title)).toEqual(['Milk']);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a move to the device that keeps failing ends on the same conflict', async () => {
+    const { h, work } = await setup([t('milk', 'Milk')]);
+    h.edit((tx) => setListLocation(tx, work, null));
+    h.todos.failWhen = (call) => (call === 'DELETE work/' ? new HttpError('Server error (HTTP 503)', 503) : false);
+    for (let i = 0; i < 5; i++) await h.pass();
+    expect(h.todos.calls.filter((c) => c === 'DELETE work/')).toHaveLength(5);
+    expect(conflicts(h).find((c) => c.id === conflictId(COLLECTIONS, work, 'readOnly'))?.options).toEqual(REFUSED_OPTIONS);
+    await h.pass();
+    expect(h.todos.calls.filter((c) => c === 'DELETE work/')).toHaveLength(5);
+  });
+
+  it('Delete Anyway waits when the pull fails, then deletes after a good pull with the cloud change merged', async () => {
+    const { h, work } = await setup([t('milk', 'Milk')]);
+    h.edit((tx) => setListLocation(tx, work, null));
+    beforeListing(h, 2, () => h.cloudEdit('Work', 'Milk', (ics) => ics.replace('SUMMARY:Milk', 'SUMMARY:Oat milk')));
+    await h.pass();
+    await h.center.resolve(conflictId(COLLECTIONS, work, 'containerDeleteChanged'), option('delete'));
+    h.todos.failNext = (call) => (call === 'REPORT' ? new HttpError('Server error (HTTP 503)', 503) : false);
+    const failed = await passCalls(h);
+    expect(failed.calls).toContain('REPORT');
+    expect(writes(failed.calls)).toEqual([]);
+    expect(await listed(h)).toContain(WORK.url);
+    expect(rowOf(h, work, 'milk')?.data.task.title).toBe('Milk');
+
+    const { calls } = await passCalls(h);
+    expect(writes(calls)).toEqual(['DELETE work/']);
+    expect(calls.indexOf('REPORT')).toBeLessThan(calls.indexOf('DELETE work/'));
+    expect(listRow(h, work)?.sync).toBeUndefined();
+    expect(tasksIn(h, work).map((r) => r.data.task.title)).toEqual(['Oat milk']);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a list deleted here while its server delete was out is purged', async () => {
+    const { h, work } = await setup([t('milk', 'Milk')]);
+    h.edit((tx) => setListLocation(tx, work, null));
+    let done = false;
+    h.todos.failNext = (call) => {
+      if (call === 'DELETE work/' && !done) {
+        done = true;
+        h.edit((tx) => deleteList(tx, work));
+      }
+      return false;
+    };
+    expect(await h.pass()).toEqual([]);
+    expect(listRow(h, work)).toBeUndefined();
+    expect(tasksIn(h, work)).toEqual([]);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a list moved back to the account while its server delete was out is created there again', async () => {
+    const { h, work } = await setup([t('milk', 'Milk')]);
+    h.edit((tx) => setListLocation(tx, work, null));
+    let done = false;
+    h.todos.failNext = (call) => {
+      if (call === 'DELETE work/' && !done) {
+        done = true;
+        h.edit((tx) => setListLocation(tx, work, BACKEND));
+      }
+      return false;
+    };
+    expect(await h.pass()).toEqual([]);
+    expect(listRow(h, work)?.sync).toEqual({ backend: BACKEND });
+    const { calls } = await passCalls(h);
+    expect(writes(calls).map((c) => c.replace(/^MKCALENDAR work.*$/, 'MKCALENDAR work'))).toEqual(['MKCALENDAR work', 'PUT-new milk']);
+    expect(tasksIn(h, work).map((r) => r.data.task.title)).toEqual(['Milk']);
+    expect(conflicts(h)).toEqual([]);
   });
 });
 
@@ -474,6 +588,56 @@ describe('boards changing location', () => {
     expect(await h.pass()).toEqual([]);
     expect(h.deck.board(remote)?.deletedAt).toBeFalsy();
     expect(rows(h.store.getState().tables.cards, (c: Card) => c.boardId === id).map((r) => r.data.title).sort()).toEqual(['Draft', 'New']);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a board moved to the device brings cloud comments added before the move', async () => {
+    const h = await harness({ deck: true });
+    const remote = h.deck.addBoard({ title: 'Plans', color: '0082c9' });
+    const todo = h.deck.addStack(remote, { title: 'To do', order: 0 });
+    const draft = h.deck.addCard(todo, { title: 'Draft' });
+    expect(await h.pass()).toEqual([]);
+    const id = h.boardId('Plans');
+    // Comments don't move the board's token: nothing here has read this one.
+    h.deck.addComment(draft, { message: 'Seen?', actorId: 'alice', actorDisplayName: 'Alice' });
+    h.edit((tx) => setBoardLocation(tx, id, null));
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(deckWrites(h, from)).toEqual([`DELETE /boards/${remote}`]);
+    const comments = [...h.store.getState().tables.comments.values()];
+    expect(comments.map((r) => [r.data.message, r.data.mine, r.sync])).toEqual([['Seen?', false, undefined]]);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a refused board move to the device offers Keep on This iPhone, Try Again and Discard My Change', async () => {
+    const h = await harness({ deck: true });
+    const remote = h.deck.addBoard({ title: 'Plans', color: '0082c9' });
+    h.deck.addStack(remote, { title: 'To do', order: 0 });
+    expect(await h.pass()).toEqual([]);
+    const id = h.boardId('Plans');
+    h.edit((tx) => setBoardLocation(tx, id, null));
+    let refuse = true;
+    h.deckFaults.before = (req) => {
+      if (refuse && req.method === 'DELETE' && req.path === `/boards/${remote}`) {
+        refuse = false;
+        return new HttpError('Forbidden (HTTP 403)', 403);
+      }
+      return undefined;
+    };
+    expect(await h.pass()).toEqual([]);
+    expect(h.deck.board(remote)?.deletedAt).toBeFalsy();
+    const cid = conflictId(BOARDS, id, 'readOnly');
+    expect(conflicts(h).find((c) => c.id === cid)).toEqual(expect.objectContaining({
+      kind: 'readOnly', options: REFUSED_OPTIONS, detail: expect.objectContaining({ reason: 'refused' }),
+    }));
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(deckWrites(h, from)).toEqual([]);
+
+    await h.center.resolve(cid, option('discard'));
+    expect((boardRow(h, id)?.sync as BoardSync).relocating).toBeUndefined();
+    expect(await h.pass()).toEqual([]);
+    expect(h.deck.board(remote)?.deletedAt).toBeFalsy();
     expect(conflicts(h)).toEqual([]);
   });
 });

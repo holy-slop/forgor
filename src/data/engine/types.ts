@@ -265,6 +265,11 @@ export interface Pass {
    * after the pull, so the list moves in a later pass, pulled again).
    */
   relocations?: ReadonlySet<string>;
+  /**
+   * Lists and boards moving to the device whose contents this pass read in full (`relocate.ts`):
+   * a list's tasks, a board's columns, tags, cards and every card's comments.
+   */
+  pulled?: Set<string>;
 }
 
 /** A conflict as its owner records it (the center stamps `detectedAt`). */

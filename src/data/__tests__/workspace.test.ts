@@ -866,7 +866,7 @@ describe('Workspace locations', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
 
-  const DEVICE = { id: null, label: 'On This Device' };
+  const DEVICE = { id: null, label: 'On This iPhone' };
 
   it('offer the device, and the connected backend for the parts it has', async () => {
     const { workspace } = await makeWorkspace();

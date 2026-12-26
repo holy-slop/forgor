@@ -125,7 +125,7 @@ export class SyncEngine implements SyncTarget {
   async run(options: { full: boolean; edit: boolean }, report: (step: string, error: unknown) => void): Promise<void> {
     if (this.disposed) return;
     this.stuck = false;
-    const pass: Pass = { full: options.full, gone: new Set(), unheld: new Set(), watched: new Set(this.watching.keys()) };
+    const pass: Pass = { full: options.full, gone: new Set(), unheld: new Set(), watched: new Set(this.watching.keys()), pulled: new Set() };
     try {
       this.releaseOrphanHolds();
     } catch (error) {
@@ -250,13 +250,13 @@ export class SyncEngine implements SyncTarget {
   }
 
   private async resolveCollections(conflict: Conflict, resolution: Resolution): Promise<void> {
-    if (isRelocation(conflict)) resolveRelocation(this.ctx, 'lists', conflict, resolution);
+    if (isRelocation(this.ctx, 'lists', conflict)) await resolveRelocation(this.ctx, 'lists', conflict, resolution);
     else await resolveList(this.ctx, conflict, resolution);
     if (this.attached) this.syncResolvers();
   }
 
   private async resolveBoards(conflict: Conflict, resolution: Resolution): Promise<void> {
-    if (isRelocation(conflict)) resolveRelocation(this.ctx, 'boards', conflict, resolution);
+    if (isRelocation(this.ctx, 'boards', conflict)) await resolveRelocation(this.ctx, 'boards', conflict, resolution);
     else await resolveBoard(this.ctx, conflict, resolution);
     if (this.attached) this.syncResolvers();
   }

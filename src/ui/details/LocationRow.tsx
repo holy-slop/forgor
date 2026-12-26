@@ -10,12 +10,12 @@ import { PickerRow } from './PickerRow';
 const optionId = (id: string | null) => 'location-option-' + (id ?? 'device');
 
 /**
- * Where a list or board lives, as a `PickerRow` (Location): On This Device or the connected
+ * Where a list or board lives, as a `PickerRow` (Location): On This iPhone or the connected
  * backend. A change applies at once (not on Done). Moving a synced one to the device asks first,
  * because the backend's copy goes for every device: "Move to This iPhone?".
  */
 export function LocationRow({ value, options, onChange, testID, name }: {
-  /** The backend's id, or null for On This Device. */
+  /** The backend's id, or null for On This iPhone. */
   value: string | null;
   options: readonly Location[];
   onChange(id: string | null): void;
@@ -64,7 +64,7 @@ const NO_STATUS = () => () => undefined;
 /**
  * The Location row of a list's or board's settings, in its own section, from the provided
  * workspace: only while a backend that has the part is connected (`Workspace.locations`). A list
- * or board on its way to the device already shows On This Device.
+ * or board on its way to the device already shows On This iPhone.
  */
 export function ContainerLocation({ kind, id, name }: { kind: 'list' | 'board'; id: string; name: string }) {
   const workspace = useContext(WorkspaceContext);

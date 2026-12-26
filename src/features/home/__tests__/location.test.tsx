@@ -82,9 +82,9 @@ test('the Location row shows only while a backend is connected', async () => {
   await act(async () => workspace.connect(demo({ lists: true })));
   expect(list.find('location-row')).toBeDefined();
   expect(list.texts(list.root.container)).toContain('Location');
-  expect(list.find('location-option-device').label).toBe('On This Device');
+  expect(list.find('location-option-device').label).toBe('On This iPhone');
   expect(list.find('location-option-demo').label).toBe('Demo Server');
-  // A device list shows On This Device, ticked.
+  // A device list shows On This iPhone, ticked.
   expect(list.find('location-option-device').systemImage).toBe('checkmark');
   expect(list.find('location-option-demo').systemImage).toBeUndefined();
   expect(board.find('location-row')).toBeUndefined();
@@ -100,7 +100,7 @@ test('the Location row shows only while a backend is connected', async () => {
   for (const view of [list, board]) await act(async () => view.root.unmount());
 });
 
-test.each(['list', 'board'] as const)('choosing On This Device asks first (%s)', async (kind) => {
+test.each(['list', 'board'] as const)('choosing On This iPhone asks first (%s)', async (kind) => {
   const table = kind === 'list' ? 'lists' : 'boards';
   const id = kind === 'list' ? ids.Errands : ids.Trips;
   const name = kind === 'list' ? 'Errands' : 'Trips';
@@ -125,7 +125,7 @@ test.each(['list', 'board'] as const)('choosing On This Device asks first (%s)',
   expect(alert().props.isPresented).toBe(false);
   expect(syncOf(table, id)?.relocating).toBeUndefined();
 
-  // Confirmed, it is recorded at once and the row shows On This Device.
+  // Confirmed, it is recorded at once and the row shows On This iPhone.
   await act(async () => find('location-option-device').onPress());
   await act(async () => find('location-confirm').onPress());
   expect(alert().props.isPresented).toBe(false);

@@ -794,6 +794,7 @@ function readOnlyConflict(tables: Tables, id: string, row: Row<Board>): Wanted |
     id: idOf(id, 'readOnly'), owner: BOARDS, object: objectOf(id, row.data.title), kind: 'readOnly', options,
     detail: { texts: pendingWork(tables, id, { deletes: false }).texts, reason },
   });
+  if (sync.relocating?.refused) return make('refused', [DEVICE, RETRY, DISCARD_MINE]); // a refused move to the device (`relocate.ts`)
   if (!sync.remote) return sync.refused ? make('createRefused', [DEVICE, RETRY, DISCARD]) : undefined;
   return sync.refused || refusedContent(tables, id) ? make('refused', [RETRY, DISCARD_MINE]) : undefined;
 }
@@ -871,7 +872,7 @@ async function reconcile(ctx: EngineContext, cid: string, want: Wanted | undefin
 }
 
 /** The board and its rows (and its cards' drafts) leave the device: purged, their conflicts dropped, the workspace told. */
-async function forgetBoard(ctx: EngineContext, id: string): Promise<void> {
+export async function forgetBoard(ctx: EngineContext, id: string): Promise<void> {
   ctx.write((tx) => {
     const contents = contentsOf(tx.state().tables, id);
     for (const [commentId] of contents.comments) tx.purge('comments', commentId);

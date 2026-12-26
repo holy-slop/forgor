@@ -30,12 +30,17 @@ export async function syncCards(ctx: EngineContext, backend: BoardsBackend, pass
       try {
         let run: BoardRun | undefined;
         let pushed = false;
-        if (dueRead(ctx, backend, boardId, listed)) {
+        // A board moving to the device is read every pass and never pushed: its changes stay here.
+        // Until its first pull (and after Delete Anyway) every card's comments are listed too
+        // (`relocate.ts`: the move waits for a pass that read it all).
+        const moving = relocatingOf(ctx, boardId);
+        if (moving || dueRead(ctx, backend, boardId, listed)) {
           run = await readBoard(ctx, backend, boardId, listed);
-          // A board moving to the device is pulled, never pushed (`relocate.ts`): its changes stay here.
-          if (run && !relocating(ctx, boardId)) pushed = await pushContents(ctx, backend, run);
+          if (run && !moving) pushed = await pushContents(ctx, backend, run);
         }
-        await syncComments(ctx, backend, boardId, listed.ref, run, pass, pushed);
+        const all = !!moving && (!moving.pulled || !!moving.force);
+        const complete = await syncComments(ctx, backend, boardId, listed.ref, run, pass, pushed, all);
+        if (moving && run && complete) pass.pulled?.add(boardId);
       } catch (error) {
         if (!(error instanceof StorageFailure)) throw error;
         ctx.log('sync: board changes not stored');
@@ -54,7 +59,7 @@ export async function syncCards(ctx: EngineContext, backend: BoardsBackend, pass
   }
 }
 
-const relocating = (ctx: EngineContext, boardId: string) => !!ctx.store.getState().tables.boards.get(boardId)?.sync?.relocating;
+const relocatingOf = (ctx: EngineContext, boardId: string) => ctx.store.getState().tables.boards.get(boardId)?.sync?.relocating;
 
 /**
  * The board's contents sync with this backend: confirmed, not deleted, not gone, and not archived

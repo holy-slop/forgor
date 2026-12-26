@@ -16,10 +16,11 @@ export interface SyncMeta {
 }
 
 /**
- * A list or board on its way from a backend to this device (Location: On This Device). `pulled`:
+ * A list or board on its way from a backend to this device (Location: On This iPhone). `pulled`:
  * the change token and fields it had when its first pull was made (a later change asks, #55);
  * `force`: Delete Anyway was chosen, so the delete goes out unchecked; `attempts`: transient
- * failures of the delete (decision 10).
+ * failures of the delete (decision 10); `refused`: the delete was refused (or failed five times),
+ * so the move waits on the item's `readOnly` conflict.
  */
 export interface Relocating {
   from: string;
@@ -27,6 +28,7 @@ export interface Relocating {
   pulled?: { token?: string; fields: Record<string, string> };
   force?: true;
   attempts?: number;
+  refused?: true;
 }
 
 /**

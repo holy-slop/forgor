@@ -80,15 +80,19 @@ export function refuseInterrupted(ctx: EngineContext): void {
 /**
  * The board's comments in the cards step, after its contents: comments whose card left before it
  * was created ask #50; then each card of the board the server has is listed when its count in this
- * pass's read (`run`) differs from the one its comments were listed at, when it is watched, or
- * when it has comments to send (`push`: the board's read and card changes went through). A card
- * the read lacks is read to tell deleted (#50) from archived. A transient failure stops the
- * board's comment push until the next pass.
+ * pass's read (`run`) differs from the one its comments were listed at, when it is watched, when
+ * it has comments to send (`push`: the board's read and card changes went through), or with `all`
+ * when the read has it (a board moving to the device: comments don't move its token, so every
+ * card's are listed before the board goes). A card the read lacks is read to tell deleted (#50)
+ * from archived. A transient failure stops the board's comment push until the next pass. Returns
+ * whether every listing it needed went through.
  */
 export async function syncComments(
   ctx: EngineContext, backend: BoardsBackend, boardId: string, ref: BoardRef, run: BoardRun | undefined, pass: Pass, push: boolean,
-): Promise<void> {
-  if (!hasComments(backend)) return;
+  all = false,
+): Promise<boolean> {
+  if (!hasComments(backend)) return true;
+  let complete = true;
   await sweepDeleted(ctx, boardId);
   await holdOrphans(ctx, boardId);
   for (const [cardId] of contentsOf(ctx.store.getState().tables, boardId).cards) {
@@ -100,26 +104,33 @@ export async function syncComments(
     if (cloud) await releaseReturned(ctx, boardId, cardId);
     const pending = push && cardComments(ctx.store.getState().tables, cardId).some(([, row]) => toSend(ctx, row));
     const changed = cloud?.card.commentsCount !== undefined && cloud.card.commentsCount !== (sync.comments ?? 0);
-    if (!pending && !changed && !pass.watched.has(cardId)) continue;
+    if (!pending && !changed && !pass.watched.has(cardId) && !(all && cloud)) continue;
     const cardRef: CardRef = { boardId: ref.id, stackId: cloud?.ref.stackId ?? sync.remote.column, cardId: sync.remote.id };
     if (run && !cloud && pending) {
       const there = await stillThere(ctx, backend, cardRef);
-      if (there === undefined) continue;
+      if (there === undefined) {
+        complete = false;
+        continue;
+      }
       if (!there) {
         await holdCardGone(ctx, boardId, cardId);
         continue;
       }
     }
     const listed = await listComments(ctx, backend, cardRef);
-    if (!listed) continue;
+    if (!listed) {
+      complete = false;
+      continue;
+    }
     const held = new Set<string>();
     ctx.write((tx) => reconcile(ctx, tx, cardId, listed, cloud, held));
     await dropHeld(ctx, held);
     if (!pending) continue;
     const done = await pushCard(ctx, backend, boardId, cardRef, cardId, listed);
     if (run && !cloud) ctx.write((tx) => readBoardAgain(tx, boardId)); // an archived card leaves once its comments went
-    if (!done) return;
+    if (!done) return false;
   }
+  return complete;
 }
 
 /**

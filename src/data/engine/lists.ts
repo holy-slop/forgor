@@ -555,6 +555,8 @@ function readOnlyConflict(ctx: EngineContext, tables: Tables, id: string, row: R
   });
   // A refused delete: keeping a list the user deleted on this iPhone answers nothing, so no device.
   if (sync.deleted) return sync.refused && listConfirmed(sync) ? make('refused', [RETRY, DISCARD_MINE]) : undefined;
+  // A refused move to the device (`relocate.ts`): Discard My Change ends the move.
+  if (sync.relocating?.refused) return make('refused', [DEVICE, RETRY, DISCARD_MINE]);
   if (!listConfirmed(sync)) return sync.refused ? make('createRefused', [DEVICE, RETRY, DISCARD]) : undefined;
   if (sync.base?.readOnly && pendingWork(ctx, tables, id, { deletes: true }).count > 0) return make('becameReadOnly', [DEVICE, DISCARD]);
   if (sync.refused || refusedTasks(ctx, tables, id).length) return make('refused', [DEVICE, RETRY, DISCARD_MINE]);
@@ -645,7 +647,7 @@ function returnHome(ctx: EngineContext, tx: Tx, taskId: string, task: Row<TaskRe
  * Rows moved in whose server copy is in another list: their source object is deleted (the user
  * moved, or deleted, them; `leaveSource`), or with `discard` they go back there.
  */
-async function forgetList(ctx: EngineContext, id: string, options: { discard?: boolean } = {}): Promise<void> {
+export async function forgetList(ctx: EngineContext, id: string, options: { discard?: boolean } = {}): Promise<void> {
   ctx.write((tx) => {
     const list = tx.raw('lists', id);
     for (const [taskId, task] of taskRows(ctx, tx.state().tables, id)) {

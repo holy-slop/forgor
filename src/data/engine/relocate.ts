@@ -4,8 +4,8 @@ import type { BoardsBackend, ListsBackend, Outcome } from '../backends/types';
 import { errorCategory } from '../errorText';
 import type { Relocating, Row, SyncMeta } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type Resolution } from '../sync/conflicts';
-import { BOARDS, contentsOf, keepOnDevice as keepBoardOnDevice } from './boards';
-import { COLLECTIONS, keepOnDevice as keepListOnDevice } from './lists';
+import { BOARDS, contentsOf, forgetBoard, keepOnDevice as keepBoardOnDevice, reviewReadOnly as reviewBoardsReadOnly } from './boards';
+import { COLLECTIONS, forgetList, keepOnDevice as keepListOnDevice, reviewReadOnly as reviewListsReadOnly } from './lists';
 import { movesOut } from './moves';
 import { rowsIn } from './rows';
 import {
@@ -14,23 +14,27 @@ import {
 } from './types';
 
 /**
- * Moving a list or board from this backend to the device (Location: On This Device; docs/conflicts.md
+ * Moving a list or board from this backend to the device (Location: On This iPhone; docs/conflicts.md
  * #55). The user's choice sets `sync.relocating` (`store/location.ts`); the item stays synced and
  * fully usable until this step finishes, but sends none of its changes (they stay with it here).
- * It runs after the part's contents step, so the item was pulled and merged in this pass (its
- * contents read at the listed token, or unchanged since their last read): unseen cloud edits come
- * in first, and their conflicts are asked as usual (the move waits while a row of it is held, or a
- * task moves out of a list to another of this backend). The token and fields of that first pull are
- * kept (`pulled`). Right before the delete the containers are listed again: when the item's token or
+ * It runs after the part's contents step, which reads a moving item every pass (a board, until its
+ * first pull and after Delete Anyway, with every card's comments: they don't move its token), and
+ * goes only in a pass whose read went through (`Pass.pulled`): unseen cloud edits come in first,
+ * and their conflicts are asked as usual (the move waits while a row of it is held, or a task moves
+ * out of a list to another of this backend). The token and fields of the first pull are kept
+ * (`pulled`). Right before the delete the containers are listed again: when the item's token or
  * fields moved since that pull, the cloud changed it after the pull, so #55 asks (Delete Anyway / Keep
  * It on <backend>) and the item stays synced until it is answered. Otherwise it is deleted on the
  * server, then kept on the device as Keep on This iPhone keeps it (`keepListOnDevice`,
  * `keepBoardOnDevice`: its sync goes, `origin` stays, other people's comments stay read-only).
  *
  * An item the server doesn't have (never created, or deleted in the cloud meanwhile) just becomes a
- * device item. A refused delete (or the fifth transient failure) ends the move: the item stays on the
- * backend, with a notice. Offline, the pass ends before this step: the move waits like any change.
- * Comments don't move a board's token, so a comment added in the cloud after the pull isn't asked about.
+ * device item. An item deleted here while its delete was out goes; one moved back to the backend
+ * meanwhile is created there again. A refused delete (or the fifth transient failure) waits on the
+ * item's `readOnly` conflict (reason `refused`): Keep on This iPhone (a device copy; the server's
+ * stays) / Try Again / Discard My Change (the move ends; what waited is sent). Offline, the pass
+ * ends before this step: the move waits like any change. A comment added in the cloud after the
+ * first pull isn't asked about (comments don't move a board's token).
  */
 
 type Kind = 'lists' | 'boards';
@@ -44,8 +48,14 @@ const WHERE = { lists: 'Lists', boards: 'Boards' } as const;
 /** The #55 conflict of a list or board. */
 export const relocateConflictId = (kind: Kind, id: string): string => conflictId(OWNERS[kind], id, 'containerDeleteChanged');
 
-/** A `containerDeleteChanged` conflict this step recorded (#55), not a delete's (#29, #47). */
-export const isRelocation = (conflict: Conflict): boolean => conflict.kind === 'containerDeleteChanged' && conflict.detail?.reason === 'relocating';
+/**
+ * A conflict this step owns: the #55 `containerDeleteChanged` it recorded (not a delete's, #29,
+ * #47), or the `readOnly` of an item whose move was refused.
+ */
+export function isRelocation(ctx: EngineContext, kind: Kind, conflict: Conflict): boolean {
+  if (conflict.kind === 'containerDeleteChanged') return conflict.detail?.reason === 'relocating';
+  return conflict.kind === 'readOnly' && !!movingOf(ctx, rowOf(ctx, kind, conflict.object.key))?.refused;
+}
 
 /** The row's move to the device, while it is a live row of this backend. */
 function movingOf(ctx: EngineContext, row: Row<unknown> | undefined): Relocating | undefined {
@@ -100,7 +110,8 @@ export async function settleRelocations(ctx: EngineContext): Promise<Set<string>
 export async function relocateLists(ctx: EngineContext, backend: ListsBackend, pass: Pass): Promise<void> {
   if (!pass.listed) return; // no listing this pass: nothing is known about the lists
   for (const [id, row] of [...ctx.store.getState().tables.lists]) {
-    if (!movingOf(ctx, row)) continue;
+    const moving = movingOf(ctx, row);
+    if (!moving || moving.refused) continue; // refused: its readOnly conflict first
     if (!pass.relocations?.has(id)) {
       // A task moved out of it in this pass: the next pass pulls it again, then it moves.
       if (!movesOut(ctx, id, (row.sync as ListSync).remote?.href ?? '')) ctx.stall();
@@ -114,7 +125,9 @@ export async function relocateLists(ctx: EngineContext, backend: ListsBackend, p
 export async function relocateBoards(ctx: EngineContext, backend: BoardsBackend, pass: Pass): Promise<void> {
   if (!pass.boards) return;
   for (const [id, row] of [...ctx.store.getState().tables.boards]) {
-    if (movingOf(ctx, row) && pass.relocations?.has(id) && (await relocateBoard(ctx, backend, pass, id)) === 'stop') return;
+    const moving = movingOf(ctx, row);
+    if (!moving || moving.refused || !pass.relocations?.has(id)) continue;
+    if ((await relocateBoard(ctx, backend, pass, id)) === 'stop') return;
   }
 }
 
@@ -131,9 +144,9 @@ async function relocateList(ctx: EngineContext, backend: ListsBackend, pass: Pas
   if (!listed || pass.gone.has(id) || sync.held) return 'next'; // missing: the listing kept it here; held: its conflict first
   const held = rowsIn(ctx.store, tables, id).some(([, task]) => !!task.sync?.held || !!(task.sync as TaskSync | undefined)?.folded);
   if (held || movesOut(ctx, id, href)) return 'next';
+  if (!pass.pulled?.has(id)) return 'next'; // its read failed this pass: a later pass pulls it, Delete Anyway too
   const relocating = sync.relocating!;
   if (!relocating.force) {
-    if (listed.token !== undefined && sync.remote!.contentToken !== listed.token) return 'next'; // not pulled yet (its read failed)
     const base = sync.base!;
     const pulled = relocating.pulled ?? { token: listed.token, fields: { name: base.name, color: base.color, icon: base.icon ?? '' } };
     if (!relocating.pulled) setRelocating(ctx, 'lists', id, (r, s) => ({ ...s, relocating: { ...r, pulled } }));
@@ -141,7 +154,7 @@ async function relocateList(ctx: EngineContext, backend: ListsBackend, pass: Pas
     try {
       listing = await backend.listContainers();
     } catch (error) {
-      return failedCheck(ctx, 'lists', id, error);
+      return failedCheck(ctx, pass, 'lists', id, error);
     }
     const now = listing.find((cloud) => cloud.ref.href === href);
     if (!now) {
@@ -158,8 +171,8 @@ async function relocateList(ctx: EngineContext, backend: ListsBackend, pass: Pas
   await ctx.stored();
   if (!movingOf(ctx, rowOf(ctx, 'lists', id)) || rowOf(ctx, 'lists', id)?.sync?.held) return 'next'; // answered or changed meanwhile
   const result = await backend.removeList({ href });
-  if (!result.ok && result.outcome !== 'gone') return failed(ctx, 'lists', id, result);
-  await keepListOnDevice(ctx, id);
+  if (!result.ok && result.outcome !== 'gone') return failed(ctx, pass, 'lists', id, result);
+  await settle(ctx, 'lists', id);
   return 'next';
 }
 
@@ -177,9 +190,9 @@ async function relocateBoard(ctx: EngineContext, backend: BoardsBackend, pass: P
   const held = [...contents.columns, ...contents.labels, ...contents.cards, ...contents.comments]
     .some(([, item]) => !!item.sync?.held || !!(item.sync as CardSync | undefined)?.folded);
   if (held) return 'next';
+  if (!pass.pulled?.has(id)) return 'next'; // its read (or a card's comments) failed this pass
   const relocating = sync.relocating!;
   if (!relocating.force) {
-    if (listed.token !== undefined && sync.remote.contentToken !== listed.token) return 'next'; // not pulled yet
     const base = sync.base!;
     const pulled = relocating.pulled ?? { token: listed.token, fields: { title: base.title, color: base.color } };
     if (!relocating.pulled) setRelocating(ctx, 'boards', id, (r, s) => ({ ...s, relocating: { ...r, pulled } }));
@@ -187,7 +200,7 @@ async function relocateBoard(ctx: EngineContext, backend: BoardsBackend, pass: P
     try {
       listing = await backend.listContainers();
     } catch (error) {
-      return failedCheck(ctx, 'boards', id, error);
+      return failedCheck(ctx, pass, 'boards', id, error);
     }
     const now = listing.find((cloud) => cloud.ref.id === sync.remote!.id);
     if (!now) {
@@ -204,9 +217,30 @@ async function relocateBoard(ctx: EngineContext, backend: BoardsBackend, pass: P
   await ctx.stored();
   if (!movingOf(ctx, rowOf(ctx, 'boards', id)) || rowOf(ctx, 'boards', id)?.sync?.held) return 'next';
   const result = await backend.removeBoard(listed.ref);
-  if (!result.ok && result.outcome !== 'gone') return failed(ctx, 'boards', id, result);
-  await keepBoardOnDevice(ctx, id);
+  if (!result.ok && result.outcome !== 'gone') return failed(ctx, pass, 'boards', id, result);
+  await settle(ctx, 'boards', id);
   return 'next';
+}
+
+const KEEP = { lists: keepListOnDevice, boards: keepBoardOnDevice } as const;
+const FORGET = { lists: (ctx: EngineContext, id: string) => forgetList(ctx, id), boards: forgetBoard } as const;
+
+/**
+ * The server copy is gone: the item ends as the user wants it now. Deleted here meanwhile, it goes
+ * with its contents; moved back to the backend meanwhile, it is created there again (its rows as
+ * creates); otherwise it stays on the device.
+ */
+async function settle(ctx: EngineContext, kind: Kind, id: string): Promise<void> {
+  const now = rowOf(ctx, kind, id);
+  if (!now) return;
+  if (now.sync?.deleted) return FORGET[kind](ctx, id);
+  const back = !!now.sync && now.sync.backend === ctx.backendId && !now.sync.relocating;
+  await KEEP[kind](ctx, id);
+  if (!back) return;
+  ctx.write((tx) => {
+    const row = tx.raw(kind, id);
+    if (row && !row.sync) tx.putRow(kind, id, { data: row.data, sync: { backend: ctx.backendId }, ...(row.origin !== undefined ? { origin: row.origin } : {}) } as never);
+  });
 }
 
 /** #55: the cloud changed the item after its pull. Recorded first, then the item is held on it. */
@@ -221,19 +255,20 @@ async function ask(ctx: EngineContext, kind: Kind, id: string): Promise<void> {
 }
 
 /** The listing before the delete failed: offline and sign-in end the pass; anything else counts like the delete it is for. */
-function failedCheck(ctx: EngineContext, kind: Kind, id: string, error: unknown): Next {
+function failedCheck(ctx: EngineContext, pass: Pass, kind: Kind, id: string, error: unknown): Promise<Next> | Next {
   ctx.log(`sync: relocation check failed: ${errorCategory(error)}`);
   const outcome = outcomeOf(error);
   if (endsPass(outcome)) throw error;
-  return failed(ctx, kind, id, { outcome: outcome === 'refused' ? 'transient' : outcome });
+  return failed(ctx, pass, kind, id, { outcome: outcome === 'refused' ? 'transient' : outcome });
 }
 
 /**
  * A failed delete. Offline and sign-in end the pass. A refusal (or the fifth transient failure)
- * ends the move: the item stays on the backend, and a notice says so. Otherwise the attempt counts
- * and the step stops until the backoff's next pass.
+ * marks the move `refused`: it waits on the item's `readOnly` conflict, recorded now (Keep on This
+ * iPhone / Try Again / Discard My Change). Otherwise the attempt counts and the step stops until
+ * the backoff's next pass.
  */
-function failed(ctx: EngineContext, kind: Kind, id: string, result: { outcome: Outcome }): Next {
+async function failed(ctx: EngineContext, pass: Pass, kind: Kind, id: string, result: { outcome: Outcome }): Promise<Next> {
   const { outcome } = result;
   ctx.log(`sync: relocation delete failed: ${outcome}`);
   if (endsPass(outcome)) throw passError(outcome);
@@ -244,24 +279,32 @@ function failed(ctx: EngineContext, kind: Kind, id: string, result: { outcome: O
     ctx.stall();
     return 'stop';
   }
-  setRelocating(ctx, kind, id, (_r, s) => without(s, 'relocating'));
-  const row = rowOf(ctx, kind, id);
-  if (row) ctx.notice(id, `"${nameOf(row)}" couldn't be removed from ${ctx.backendLabel}, so it stays there.`);
+  setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: { ...without(r, 'attempts', 'force'), refused: true } }));
+  await (kind === 'lists' ? reviewListsReadOnly : reviewBoardsReadOnly)(ctx, pass);
   return 'next';
 }
 
 // -- resolving -------------------------------------------------------------------------------------
 
 /**
- * A #55 choice. Delete Anyway: the delete goes with the next pass, unchecked (that pass's pull
- * merges what changed first). Keep It on <backend>: the move ends; the item stays synced and its
- * changes go out again. The hold ends either way.
+ * A choice on a conflict of this step (`isRelocation`). #55: Delete Anyway sends the delete with
+ * the next pass whose read goes through, unchecked (that read merges what changed first); Keep It
+ * on <backend> ends the move: the item stays synced and its changes go out again. The hold ends
+ * either way. A refused move (`readOnly`): Keep on This iPhone keeps a device copy (the server's
+ * stays, and comes back as its own item); Try Again sends the delete again; Discard My Change ends
+ * the move as Keep It does.
  */
-export function resolveRelocation(ctx: EngineContext, kind: Kind, conflict: Conflict, resolution: Resolution): void {
+export async function resolveRelocation(ctx: EngineContext, kind: Kind, conflict: Conflict, resolution: Resolution): Promise<void> {
   const id = conflict.object.key;
   const row = rowOf(ctx, kind, id);
   if (!row?.sync || row.sync.backend !== ctx.backendId) return; // gone, or on the device already: nothing left to decide
   const chosen = resolution.kind === 'option' ? resolution.option : undefined;
+  if (conflict.kind === 'readOnly') {
+    if (chosen === 'device') return KEEP[kind](ctx, id);
+    if (chosen === 'retry') return setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: without(r, 'refused', 'attempts') }));
+    if (chosen === 'discard') return setRelocating(ctx, kind, id, (_r, s) => without(s, 'relocating'));
+    throw new Error(`Unsupported resolution for a ${conflict.kind} conflict.`);
+  }
   if (chosen !== 'delete' && chosen !== 'keep') throw new Error(`Unsupported resolution for a ${conflict.kind} conflict.`);
   ctx.write((tx) => {
     const sync = tx.raw(kind, id)?.sync;

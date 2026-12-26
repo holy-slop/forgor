@@ -49,13 +49,13 @@ export interface WorkspaceStatus {
 
 const UNCONNECTED: WorkspaceStatus = { offline: false, auth: false };
 
-/** Where a list or board lives: a backend's id, or null for On This Device. */
+/** Where a list or board lives: a backend's id, or null for On This iPhone. */
 export interface Location {
   id: string | null;
   label: string;
 }
 
-const DEVICE: Location = { id: null, label: 'On This Device' };
+const DEVICE: Location = { id: null, label: 'On This iPhone' };
 
 /** A connected backend: its engine, the scheduler driving it, and the hooks to undo. */
 interface Connection {
@@ -413,7 +413,7 @@ export class Workspace {
     await this.meta.forgetBoard(id);
   }
 
-  /** Where a list or board may live: On This Device, and the connected backend when it has that part. */
+  /** Where a list or board may live: On This iPhone, and the connected backend when it has that part. */
   locations(kind: 'list' | 'board'): Location[] {
     const backend = this.connection?.backend;
     const has = kind === 'list' ? backend?.lists : backend?.boards;

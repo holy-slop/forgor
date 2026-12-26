@@ -258,6 +258,7 @@ export async function syncTasks(ctx: EngineContext, backend: ListsBackend, pass:
         failed: (id, outcome, message) => failed(ctx, id, outcome, message),
       });
     }
+    for (const list of lists) if (run.read.has(list.id) && !run.unread.has(list.id)) pass.pulled?.add(list.id); // `relocate.ts`
     for (const list of lists) await pushList(ctx, backend, pass, run, list);
   } finally {
     await reviewReadOnly(ctx, pass); // refused rows (#30)
@@ -279,11 +280,11 @@ function syncedLists(ctx: EngineContext, pass: Pass): SyncedList[] {
 /**
  * A list is read when its listing token differs from the one its tasks were last read at (or
  * either is missing: never read, or a server without tokens), when it has rows to send or a move
- * in or out of it, or on a full pass.
+ * in or out of it, while it moves to the device, or on a full pass.
  */
 function dueRead(ctx: EngineContext, pass: Pass, list: SyncedList): boolean {
-  if (pass.full) return true;
   const sync = ctx.store.getState().tables.lists.get(list.id)?.sync as ListSync | undefined;
+  if (pass.full || sync?.relocating) return true; // moving to the device: it goes only after a pass that read it
   const read = sync?.remote?.contentToken;
   if (list.listed.token === undefined || read === undefined || read !== list.listed.token) return true;
   const tables = ctx.store.getState().tables;
