@@ -1,39 +1,30 @@
 import { mergeListFields, sameColor, type FieldConflict, type ListFields, type TaskList, type TaskRecord } from '../../model';
 import { failure, outcomeOf } from '../backends/outcome';
-import type { ListRef, ListsBackend, Outcome, RemoteList, RemoteTask } from '../backends/types';
+import type { ListRef, ListsBackend, RemoteList, RemoteTask } from '../backends/types';
 import { keptList, listRelinks, relinkList, settleRelinked, unlinkList } from '../account/formerRemote';
 import { errorCategory } from '../errorText';
-import { placeOn } from '../store/location';
 import type { Row, Tables, Tx } from '../store/types';
-import { conflictId, type Conflict, type ConflictOption, type ConflictReason, type Resolution } from '../sync/conflicts';
+import type { Conflict, ConflictOption, ConflictReason, Resolution } from '../sync/conflicts';
+import {
+  chooseFields, COLLECTIONS, containerId, containerObject, createAgain as createAgainOn, DEVICE, deviceList, DISCARD, DISCARD_MINE, dropConflicts,
+  failed, heldFields, holdFields as holdContainerFields, KEEP, reconcile, removeAnyway, RETRY, reviewFields, reviewKept,
+  type ContainerKind,
+} from './containers';
 import { leaveSource, movesOut } from './moves';
 import {
-  countAttempt, endsPass, listConfirmed, listFields, passError, refuse, taskDirty, without, withParent,
-  type EngineContext, type ListSync, type Pass, type TaskSync,
+  endsPass, listConfirmed, listFields, taskDirty, without, withParent,
+  type ConflictRecord, type EngineContext, type ListSync, type Pass, type TaskSync,
 } from './types';
 import { inTableOrder, rowsFrom, rowsIn, type TaskEntry } from './rows';
 
-/** The owner of every list-level conflict (docs/conflicts.md #26–#30). */
-export const COLLECTIONS = { kind: 'collections' } as const;
-
-const WHERE = 'Lists';
-const DEVICE: ConflictOption = { id: 'device', label: 'Keep on This iPhone' };
 const RECREATE: ConflictOption = { id: 'recreate', label: 'Recreate List' };
-const DISCARD: ConflictOption = { id: 'discard', label: 'Discard' };
-const DISCARD_MINE: ConflictOption = { id: 'discard', label: 'Discard My Change' };
-const RETRY: ConflictOption = { id: 'retry', label: 'Try Again' };
-const KEEP: ConflictOption = { id: 'keep', label: 'Keep List' };
 const DELETE: ConflictOption = { id: 'delete', label: 'Delete Anyway' };
-const FALLBACK_MESSAGE = 'Something went wrong.';
 
-type ListKind = 'fields' | 'containerGone' | 'containerDeleteChanged' | 'readOnly';
-type Wanted = Omit<Conflict, 'detectedAt'>;
 type Field = keyof ListFields;
 
-const KINDS: readonly ListKind[] = ['fields', 'containerGone', 'containerDeleteChanged', 'readOnly'];
-const idOf = (listId: string, kind: ListKind) => conflictId(COLLECTIONS, listId, kind);
+const idOf = (listId: string, kind: ContainerKind) => containerId('lists', listId, kind);
 const syncOf = (row: Row<TaskList>) => row.sync as ListSync;
-const objectOf = (listId: string, name: string): Conflict['object'] => ({ type: 'list', key: listId, title: name, where: WHERE });
+const objectOf = (listId: string, name: string): Conflict['object'] => containerObject('lists', listId, name);
 
 // -- rows ----------------------------------------------------------------------------------------
 
@@ -124,13 +115,6 @@ function listFieldsChanged(row: Row<TaskList>, order = true): boolean {
   const mine = listFields(row.data);
   const fields: readonly Field[] = order ? ['name', 'color', 'icon', 'order'] : ['name', 'color', 'icon'];
   return fields.some((field) => !sameField(field, mine[field], base[field]));
-}
-
-/** The fields held on the list's `fields` conflict (its conflict decides them). */
-function heldFields(ctx: EngineContext, listId: string, sync: ListSync): Set<string> {
-  if (sync.held !== idOf(listId, 'fields')) return new Set();
-  const conflict = ctx.center.getSnapshot().conflicts.find((c) => c.id === sync.held);
-  return new Set(conflict?.fields?.map((f) => f.field) ?? []);
 }
 
 // -- the step ------------------------------------------------------------------------------------
@@ -252,7 +236,7 @@ interface MergePlan {
 }
 
 /** The listing's fields merged into the row's (`held`: fields kept as mine, decided by their conflict). */
-function mergePlan(ctx: EngineContext, id: string, row: Row<TaskList>, cloud: RemoteList, held = heldFields(ctx, id, syncOf(row))): MergePlan {
+function mergePlan(ctx: EngineContext, id: string, row: Row<TaskList>, cloud: RemoteList, held = heldFields(ctx, idOf(id, 'fields'), syncOf(row).held)): MergePlan {
   const base = syncOf(row).base!;
   const theirs = cloudFields(cloud, base.order);
   const mine = listFields(row.data);
@@ -280,26 +264,16 @@ function applyMerge(tx: Tx, id: string, row: Row<TaskList>, cloud: RemoteList, p
  * can't be recorded, nothing of the list is sent this pass and the next pass meets it again.
  */
 async function holdFields(ctx: EngineContext, id: string, cloud: RemoteList, pass: Pass): Promise<void> {
-  const row = listRow(ctx, id);
-  if (!row || syncOf(row).deleted || !listConfirmed(row.sync)) return;
-  const plan = mergePlan(ctx, id, row, cloud);
-  if (!plan.fresh.length) {
-    ctx.write((tx) => applyMerge(tx, id, row, cloud, plan));
-    return;
-  }
-  const cid = idOf(id, 'fields');
-  const existing = ctx.center.getSnapshot().conflicts.find((c) => c.id === cid && syncOf(row).held === cid);
-  const conflict: Wanted = { id: cid, owner: COLLECTIONS, object: objectOf(id, row.data.name), kind: 'fields', fields: [...(existing?.fields ?? []), ...plan.fresh] };
-  const held = await ctx.hold('lists', id, conflict, (tx) => {
-    const now = tx.raw('lists', id);
-    if (!now?.sync || now.sync.deleted || !listConfirmed(now.sync)) return false;
-    const kept = new Set([...heldFields(ctx, id, syncOf(now)), ...conflict.fields!.map((f) => f.field)]);
-    const next = mergePlan(ctx, id, now, cloud, kept);
-    applyMerge(tx, id, now, cloud, next, cid);
-    // Conflicts an edit made while recording brought up join the conflict.
-    return next.fresh.length ? { ...conflict, fields: [...conflict.fields!, ...next.fresh] } : true;
+  const held = await holdContainerFields(ctx, {
+    table: 'lists', id, cid: idOf(id, 'fields'), owner: COLLECTIONS,
+    read: () => listRow(ctx, id),
+    readIn: (tx) => tx.raw('lists', id),
+    holdable: (row): row is Row<TaskList> => !!row?.sync && !row.sync.deleted && listConfirmed(row.sync),
+    object: (row) => objectOf(id, row.data.name),
+    plan: (row, kept) => mergePlan(ctx, id, row, cloud, kept),
+    apply: (tx, row, plan, cid) => applyMerge(tx, id, row, cloud, plan, cid),
   });
-  if (!held) pass.unheld.add(id);
+  if (held === false) pass.unheld.add(id);
 }
 
 // -- pushing ---------------------------------------------------------------------------------------
@@ -373,7 +347,7 @@ async function sendCreate(ctx: EngineContext, backend: ListsBackend, id: string,
     },
   });
   if (storeFailure) throw storeFailure;
-  if (!result.ok) return failed(ctx, id, result, 'create');
+  if (!result.ok) return failed(ctx, 'lists', id, result, 'create');
   const created = result.value;
   ctx.write((tx) => {
     const now = tx.raw('lists', id);
@@ -393,7 +367,7 @@ function patchOf(ctx: EngineContext, id: string, row: Row<TaskList>): Partial<Li
   const sync = syncOf(row);
   const base = sync.base!;
   const mine = listFields(row.data);
-  const held = heldFields(ctx, id, sync);
+  const held = heldFields(ctx, idOf(id, 'fields'), sync.held);
   const patch: Partial<ListFields> = {};
   for (const field of ['name', 'color', 'icon', 'order'] as const) {
     if (held.has(field) || sameField(field, mine[field], base[field])) continue;
@@ -407,7 +381,7 @@ async function sendUpdate(ctx: EngineContext, backend: ListsBackend, id: string,
   await ctx.stored();
   const href = syncOf(listRow(ctx, id)!).remote!.href;
   const result = await backend.updateList({ href }, patch);
-  if (!result.ok) return failed(ctx, id, result, 'update');
+  if (!result.ok) return failed(ctx, 'lists', id, result, 'update');
   const value = result.value;
   ctx.write((tx) => {
     const now = tx.raw('lists', id);
@@ -457,14 +431,14 @@ async function sendDelete(ctx: EngineContext, backend: ListsBackend, id: string,
         await forgetList(ctx, id); // deleted in the cloud meanwhile
         return true;
       }
-      return failed(ctx, id, failure(error, outcome), 'delete'); // counts like the DELETE it is for (decision 10)
+      return failed(ctx, 'lists', id, failure(error, outcome), 'delete'); // counts like the DELETE it is for (decision 10)
     }
     const row = listRow(ctx, id);
     if (!row?.sync?.deleted) return true; // kept meanwhile
     if (cloudChanged(ctx, ctx.store.getState().tables, id, href, contents)) {
-      const conflict: Wanted = {
+      const conflict: ConflictRecord = {
         id: idOf(id, 'containerDeleteChanged'), owner: COLLECTIONS, object: objectOf(id, row.data.name),
-        kind: 'containerDeleteChanged', options: [DELETE, KEEP],
+        kind: 'containerDeleteChanged', options: [DELETE, KEEP.lists],
       };
       await ctx.hold('lists', id, conflict, (tx) => !!tx.raw('lists', id)?.sync?.deleted);
       return true;
@@ -473,7 +447,7 @@ async function sendDelete(ctx: EngineContext, backend: ListsBackend, id: string,
   await ctx.stored();
   if (!listRow(ctx, id)?.sync?.deleted) return true;
   const result = await backend.removeList({ href });
-  if (!result.ok) return failed(ctx, id, result, 'delete');
+  if (!result.ok) return failed(ctx, 'lists', id, result, 'delete');
   await forgetList(ctx, id);
   return true;
 }
@@ -486,41 +460,6 @@ function cloudChanged(ctx: EngineContext, tables: Tables, listId: string, href: 
     if (remote?.etag && (row.data.listId === listId || remote.list === href)) known.set(remote.href, remote.etag);
   }
   return contents.some((task) => known.get(task.ref.href) !== task.ref.etag);
-}
-
-/**
- * A failed list write. Offline and sign-in end the pass; a refusal (or the fifth transient
- * failure) marks the list `refused` (its conflict follows in `reviewConflicts`): a refused field
- * change stays as typed (Try Again sends it, Discard My Change rolls it back), a refused delete
- * brings the list back. Otherwise the attempt counts and the push stops (false) until the
- * backoff's next pass.
- */
-function failed(ctx: EngineContext, id: string, result: { outcome: Outcome; message?: string }, op: 'create' | 'update' | 'delete'): boolean {
-  const { outcome } = result;
-  ctx.log(`sync: list ${op} failed: ${outcome}`);
-  if (endsPass(outcome)) throw passError(outcome);
-  // The next listing finds the list gone (#28). A create has no list to lose: its 404 (the home
-  // collection missing) counts an attempt, so it ends refused instead of retrying forever.
-  if (outcome === 'gone' && op !== 'create') return true;
-  const message = result.message ?? FALLBACK_MESSAGE;
-  let refused = false;
-  ctx.write((tx) => {
-    const row = tx.raw('lists', id);
-    if (!row?.sync) return;
-    const sync = syncOf(row);
-    const next = outcome === 'refused' ? refuse(sync, message) : countAttempt(sync, message);
-    refused = next.refused !== undefined;
-    if (refused && op === 'delete') {
-      // The delete stays, on the list's readOnly conflict: Try Again sends it again (checked again:
-      // no Delete Anyway, nothing holds it), Discard My Change brings the list back.
-      delete next.force;
-      delete next.held;
-    }
-    tx.putRow('lists', id, { data: row.data, sync: next, origin: row.origin });
-  });
-  if (refused) return true;
-  ctx.stall();
-  return false;
 }
 
 // -- conflicts -------------------------------------------------------------------------------------
@@ -536,31 +475,20 @@ async function reviewConflicts(ctx: EngineContext, pass: Pass): Promise<void> {
     const sync = syncOf(row);
     const gone = pass.gone.has(id) && !sync.deleted;
     const tables = ctx.store.getState().tables;
-    const goneConflict: Wanted | undefined = gone
+    const goneConflict: ConflictRecord | undefined = gone
       ? { id: idOf(id, 'containerGone'), owner: COLLECTIONS, object: objectOf(id, row.data.name), kind: 'containerGone', options: [DEVICE, RECREATE, DISCARD], detail: { texts: pendingWork(ctx, tables, id, { deletes: false }).texts } }
       : undefined;
-    await reconcile(ctx, idOf(id, 'containerGone'), goneConflict);
-    await reconcile(ctx, idOf(id, 'readOnly'), gone ? undefined : readOnlyConflict(ctx, tables, id, row));
-    if (sync.held === idOf(id, 'fields')) await reviewFields(ctx, id, row, gone);
-    if (!sync.deleted && !sync.relocating) await reviewUndeleted(ctx, id, sync); // a move to the device owns its #55
+    await reconcile(ctx, 'lists', idOf(id, 'containerGone'), goneConflict);
+    await reconcile(ctx, 'lists', idOf(id, 'readOnly'), gone ? undefined : readOnlyConflict(ctx, tables, id, row));
+    if (sync.held === idOf(id, 'fields')) await reviewFields(ctx, 'lists', id, gone, { object: objectOf(id, row.data.name), mine: listFields(row.data), base: sync.base });
+    // A list no longer deleted (Keep List, a refused delete, an undo): its #29 conflict, hold and Delete Anyway go.
+    if (!sync.deleted && !sync.relocating) await reviewKept(ctx, 'lists', id, sync, (now) => !!now.sync?.deleted); // a move to the device owns its #55
   }
 }
 
-/** A list no longer deleted (Keep List, a refused delete, an undo): its #29 conflict, hold and Delete Anyway go. */
-async function reviewUndeleted(ctx: EngineContext, id: string, sync: ListSync): Promise<void> {
-  const cid = idOf(id, 'containerDeleteChanged');
-  await reconcile(ctx, cid, undefined);
-  if (sync.held !== cid && !sync.force) return;
-  ctx.write((tx) => {
-    const now = tx.raw('lists', id)?.sync as ListSync | undefined;
-    if (!now || now.deleted) return;
-    tx.setSync('lists', id, now.held === cid ? without(now, 'held', 'force') : without(now, 'force'));
-  });
-}
-
-function readOnlyConflict(ctx: EngineContext, tables: Tables, id: string, row: Row<TaskList>): Wanted | undefined {
+function readOnlyConflict(ctx: EngineContext, tables: Tables, id: string, row: Row<TaskList>): ConflictRecord | undefined {
   const sync = syncOf(row);
-  const make = (reason: ConflictReason, options: ConflictOption[]): Wanted => ({
+  const make = (reason: ConflictReason, options: ConflictOption[]): ConflictRecord => ({
     id: idOf(id, 'readOnly'), owner: COLLECTIONS, object: objectOf(id, row.data.name), kind: 'readOnly', options,
     detail: { texts: pendingWork(ctx, tables, id, { deletes: false }).texts, reason },
   });
@@ -587,47 +515,7 @@ function refusedTasks(ctx: EngineContext, tables: Tables, listId: string): TaskE
 export async function reviewReadOnly(ctx: EngineContext, pass: Pass): Promise<void> {
   for (const [id, row] of ownLists(ctx)) {
     const gone = pass.gone.has(id) && !syncOf(row).deleted;
-    await reconcile(ctx, idOf(id, 'readOnly'), gone ? undefined : readOnlyConflict(ctx, ctx.store.getState().tables, id, row));
-  }
-}
-
-/** The held fields conflict with mine and cloud as they are now; dropped (and the hold released) once the list is gone. */
-async function reviewFields(ctx: EngineContext, id: string, row: Row<TaskList>, gone: boolean): Promise<void> {
-  const cid = idOf(id, 'fields');
-  const current = ctx.center.getSnapshot().conflicts.find((c) => c.id === cid);
-  if (!current) return; // released at the next pass start
-  try {
-    if (gone) {
-      await ctx.center.drop(cid);
-      ctx.write((tx) => {
-        const now = tx.raw('lists', id);
-        if (now?.sync?.held === cid) tx.setSync('lists', id, without(now.sync, 'held'));
-      });
-      return;
-    }
-    const base = syncOf(row).base;
-    const mine = listFields(row.data);
-    const fields = (current.fields ?? []).map((f) => ({ ...f, mine: mine[f.field as Field], cloud: base ? base[f.field as Field] : f.cloud }));
-    const object = objectOf(id, row.data.name);
-    if (JSON.stringify([current.object, current.fields]) !== JSON.stringify([object, fields])) await ctx.center.update(cid, { object, fields });
-  } catch (error) {
-    ctx.log(`sync: list conflict not stored: ${errorCategory(error)}`);
-  }
-}
-
-/** Brings one conflict in line: recorded (a new cause: recorded again), updated in place, or dropped. */
-async function reconcile(ctx: EngineContext, cid: string, want: Wanted | undefined): Promise<void> {
-  const current = ctx.center.getSnapshot().conflicts.find((c) => c.id === cid);
-  try {
-    if (!want) {
-      if (current) await ctx.center.drop(cid);
-      return;
-    }
-    if (current && JSON.stringify([current.object, current.options, current.detail]) === JSON.stringify([want.object, want.options, want.detail])) return;
-    if (current && current.detail?.reason !== want.detail?.reason) await ctx.center.record(want);
-    else await ctx.record(want);
-  } catch (error) {
-    ctx.log(`sync: list conflict not stored: ${errorCategory(error)}`);
+    await reconcile(ctx, 'lists', idOf(id, 'readOnly'), gone ? undefined : readOnlyConflict(ctx, ctx.store.getState().tables, id, row));
   }
 }
 
@@ -671,18 +559,8 @@ export async function forgetList(ctx: EngineContext, id: string, options: { disc
     }
     tx.purge('lists', id);
   });
-  await dropConflicts(ctx, id);
+  await dropConflicts(ctx, 'lists', id);
   ctx.listRemoved(id);
-}
-
-/** Every conflict of the list: its own (owner `collections`) and its tasks' (owner `list:<id>`). */
-async function dropConflicts(ctx: EngineContext, id: string): Promise<void> {
-  try {
-    for (const kind of KINDS) await ctx.center.drop(idOf(id, kind));
-    await ctx.center.dropOwner({ kind: 'list', id });
-  } catch (error) {
-    ctx.log(`sync: list conflicts not dropped: ${errorCategory(error)}`);
-  }
 }
 
 // -- resolutions -----------------------------------------------------------------------------------
@@ -698,18 +576,10 @@ export async function resolveList(ctx: EngineContext, conflict: Conflict, resolu
   switch (conflict.kind) {
     case 'fields':
       if (resolution.kind !== 'fields') throw unsupported();
-      chooseFields(ctx, id, conflict, resolution.choices);
+      chooseFields<TaskList>(ctx, 'lists', id, conflict, resolution.choices, (data, field, value) => setField(data, field as Field, value));
       return;
     case 'containerDeleteChanged':
-      if (chosen === 'delete') {
-        ctx.write((tx) => {
-          const now = tx.raw('lists', id);
-          if (!now?.sync) return;
-          const next: ListSync = { ...without(now.sync as ListSync, 'held'), force: true };
-          tx.setSync('lists', id, next);
-        });
-        return;
-      }
+      if (chosen === 'delete') return removeAnyway(ctx, 'lists', id);
       if (chosen === 'keep') return restore(ctx, id);
       throw unsupported();
     case 'containerGone':
@@ -725,22 +595,6 @@ export async function resolveList(ctx: EngineContext, conflict: Conflict, resolu
     default:
       throw unsupported();
   }
-}
-
-/** Mine stays; cloud takes the base (the cloud as last listed). The hold ends. */
-function chooseFields(ctx: EngineContext, id: string, conflict: Conflict, choices: Record<string, 'mine' | 'cloud'>): void {
-  ctx.write((tx) => {
-    const row = tx.raw('lists', id);
-    if (!row?.sync) return;
-    const sync = syncOf(row);
-    const data = { ...row.data };
-    for (const f of conflict.fields ?? []) {
-      const field = f.field as Field;
-      const choice = choices[f.field];
-      if (choice === 'cloud') setField(data, field, sync.base ? sync.base[field] : f.cloud);
-    }
-    tx.putRow('lists', id, { data, sync: sync.held === conflict.id ? without(sync, 'held') : sync, origin: row.origin });
-  });
 }
 
 /** Keep List (#29): the list and its tasks are back, nothing is deleted. */
@@ -768,24 +622,21 @@ export async function keepOnDevice(ctx: EngineContext, id: string): Promise<void
     if (!row) return;
     const rows = taskRows(ctx, tx.state().tables, id);
     for (const [, task] of rows) if (movedIn(row, task)) leaveSource(ctx, tx, task);
-    tx.putRow('lists', id, { data: { ...row.data, readOnly: false }, origin: row.origin });
+    tx.putRow('lists', id, { data: deviceList(row.data), origin: row.origin });
     for (const [taskId, task] of rows) {
       if (task.sync?.deleted) tx.purge('tasks', taskId);
       else if (task.sync) tx.setSync('tasks', taskId, undefined);
     }
   });
-  await dropConflicts(ctx, id);
+  await dropConflicts(ctx, 'lists', id);
 }
 
 /**
  * A list moved back to this backend after its server copy went (its move's delete landed): kept on
  * the device as the move would end, then created on this backend again with its tasks (`relocate.ts`).
  */
-export async function createAgain(ctx: EngineContext, id: string): Promise<void> {
-  await keepOnDevice(ctx, id);
-  ctx.write((tx) => {
-    if (tx.raw('lists', id) && !tx.raw('lists', id)!.sync) placeOn(tx, 'lists', id, ctx.backendId);
-  });
+export function createAgain(ctx: EngineContext, id: string): Promise<void> {
+  return createAgainOn(ctx, 'lists', id, keepOnDevice);
 }
 
 /**
@@ -804,7 +655,7 @@ async function recreate(ctx: EngineContext, id: string): Promise<void> {
       else if (task.sync) tx.setSync('tasks', taskId, { backend: ctx.backendId });
     }
   });
-  await dropConflicts(ctx, id);
+  await dropConflicts(ctx, 'lists', id);
 }
 
 /** Try Again: the refused changes of the list and its tasks go out with the next pass. */

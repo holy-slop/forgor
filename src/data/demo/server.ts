@@ -6,7 +6,7 @@ import { errorCategory } from '../errorText';
 import { defaultNewUid } from '../../model/tree';
 import { MemoryTodoStore, type TodoStoreState } from '../memoryStore';
 import type { SyncStore } from '../sync/store';
-import { realTimers, type Timers } from '../sync/writeBehind';
+import { realTimers, type Timers } from '../timers';
 import { simulateCloudEdits } from './cloudEdits';
 import { MemoryListCollections, type ListCollectionsState } from './collections';
 import { createDemoDeckStore } from './deckBoard';

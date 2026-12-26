@@ -5,7 +5,7 @@ import type { CardRef, CardWriteFields } from '../../deck/types';
 import { archiveCard, createCard, deleteCard, deleteColumn, deleteLabel, moveCard, setCardDone, setDraft, updateBoard, updateCard } from '../../store/boards';
 import type { Row } from '../../store/types';
 import { conflictId, type Conflict } from '../../sync/conflicts';
-import { cardDirty } from '../boards';
+import { cardDirty } from '../contentRows';
 import type { CardSync } from '../types';
 import { BACKEND, harness, type Harness } from './harness';
 

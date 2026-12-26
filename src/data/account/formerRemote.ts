@@ -1,5 +1,6 @@
 import type { TaskList, TaskRecord } from '../../model';
 import { normalizeServer } from '../account';
+import { contentsOf } from '../engine/contentRows';
 import { rowsIn } from '../engine/rows';
 import { listDirty, taskDirty, type BoardSync, type ListSync, type TaskSync } from '../engine/types';
 import type { LocalStore } from '../store/localStore';
@@ -197,13 +198,12 @@ export function settleRelinked(
 export function unlinkBoard(tx: Tx, id: string): void {
   const row = tx.raw('boards', id);
   if (!row || row.sync) return;
-  const tables = tx.state().tables;
-  const cards = [...tables.cards].filter(([, card]) => card.data.boardId === id);
-  const cardIds = new Set(cards.map(([cardId]) => cardId));
-  unlinkRows(tx, 'comments', [...tables.comments].filter(([, comment]) => cardIds.has(comment.data.cardId)));
-  unlinkRows(tx, 'cards', cards);
-  unlinkRows(tx, 'columns', [...tables.columns].filter(([, column]) => column.data.boardId === id));
-  unlinkRows(tx, 'labels', [...tables.labels].filter(([, label]) => label.data.boardId === id));
+  // Only device rows change: a comment kept for #50 (marked with the board) has its sync.
+  const contents = contentsOf(tx.state().tables, id);
+  unlinkRows(tx, 'comments', contents.comments);
+  unlinkRows(tx, 'cards', contents.cards);
+  unlinkRows(tx, 'columns', contents.columns);
+  unlinkRows(tx, 'labels', contents.labels);
   unlinkRows(tx, 'boards', [[id, row]]);
 }
 
@@ -216,11 +216,10 @@ export function relinkBoard(tx: Tx, id: string, backend: string, account: string
   const row = tx.raw('boards', id);
   if (!row || row.sync) return;
   tx.putRow('boards', id, relinkedContainer(row, backend, account));
-  const tables = tx.state().tables;
-  const cards = [...tables.cards].filter(([, card]) => card.data.boardId === id);
-  const cardIds = new Set(cards.map(([cardId]) => cardId));
-  relinkRows(tx, 'columns', [...tables.columns].filter(([, column]) => column.data.boardId === id), backend, account);
-  relinkRows(tx, 'labels', [...tables.labels].filter(([, label]) => label.data.boardId === id), backend, account);
-  relinkRows(tx, 'cards', cards, backend, account);
-  relinkRows(tx, 'comments', [...tables.comments].filter(([, comment]) => cardIds.has(comment.data.cardId)), backend, account);
+  // Only device rows change: a comment kept for #50 (marked with the board) has its sync.
+  const contents = contentsOf(tx.state().tables, id);
+  relinkRows(tx, 'columns', contents.columns, backend, account);
+  relinkRows(tx, 'labels', contents.labels, backend, account);
+  relinkRows(tx, 'cards', contents.cards, backend, account);
+  relinkRows(tx, 'comments', contents.comments, backend, account);
 }

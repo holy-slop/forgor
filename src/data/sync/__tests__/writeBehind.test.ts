@@ -1,5 +1,6 @@
 import { MemorySyncStore } from '../store';
-import { WriteBehind, type Timers, type WriteBatch } from '../writeBehind';
+import type { Timers } from '../../timers';
+import { WriteBehind, type WriteBatch } from '../writeBehind';
 
 /** Timers run by hand: `due()` lists the pending delays, `fire()` runs the earliest one. */
 function manualTimers() {

@@ -1,15 +1,17 @@
 import { sameColor } from '../../model';
 import { outcomeOf } from '../backends/outcome';
-import type { BoardsBackend, ListsBackend, Outcome } from '../backends/types';
+import type { BoardsBackend, ListsBackend, Outcome, RemoteBoard, RemoteList, WriteResult } from '../backends/types';
 import { errorCategory } from '../errorText';
 import { moveEnded } from '../store/location';
-import type { Relocating, Row, SyncMeta } from '../store/types';
-import { conflictId, type Conflict, type ConflictOption, type Resolution } from '../sync/conflicts';
+import type { Relocating, Row, SyncMeta, Tables } from '../store/types';
+import type { Conflict, ConflictOption, Resolution } from '../sync/conflicts';
 import {
-  BOARDS, contentsOf, createAgain as createBoardAgain, forgetBoard, keepOnDevice as keepBoardOnDevice, reviewReadOnly as reviewBoardsReadOnly,
-} from './boards';
+  createAgain as createBoardAgain, forgetBoard, keepOnDevice as keepBoardOnDevice, reviewReadOnly as reviewBoardsReadOnly,
+} from './boardConflicts';
+import { containerId, containerObject, OWNERS } from './containers';
+import { contentsOf } from './contentRows';
 import {
-  COLLECTIONS, createAgain as createListAgain, forgetList, keepOnDevice as keepListOnDevice, reviewReadOnly as reviewListsReadOnly,
+  createAgain as createListAgain, forgetList, keepOnDevice as keepListOnDevice, reviewReadOnly as reviewListsReadOnly,
 } from './lists';
 import { movesOut } from './moves';
 import { rowsIn } from './rows';
@@ -51,11 +53,9 @@ type Next = 'next' | 'stop';
 
 const DELETE: ConflictOption = { id: 'delete', label: 'Delete Anyway' };
 const keepOn = (label: string): ConflictOption => ({ id: 'keep', label: `Keep It on ${label}` });
-const OWNERS = { lists: COLLECTIONS, boards: BOARDS } as const;
-const WHERE = { lists: 'Lists', boards: 'Boards' } as const;
 
 /** The #55 conflict of a list or board. */
-export const relocateConflictId = (kind: Kind, id: string): string => conflictId(OWNERS[kind], id, 'containerDeleteChanged');
+export const relocateConflictId = (kind: Kind, id: string): string => containerId(kind, id, 'containerDeleteChanged');
 
 /**
  * A conflict this step owns: the #55 `containerDeleteChanged` it recorded (not a delete's, #29,
@@ -145,96 +145,108 @@ export async function relocateBoards(ctx: EngineContext, backend: BoardsBackend,
   }
 }
 
-async function relocateList(ctx: EngineContext, backend: ListsBackend, pass: Pass, id: string): Promise<Next> {
-  const tables = ctx.store.getState().tables;
-  const row = tables.lists.get(id)!;
-  const sync = row.sync as ListSync;
-  if (!listConfirmed(sync)) {
-    await keepListOnDevice(ctx, id); // not on the server: the listing would have adopted a create that landed
-    return 'next';
-  }
-  const listed = pass.listed!.get(id);
-  const href = sync.remote!.href;
-  if (!listed || pass.gone.has(id) || sync.held) return 'next'; // missing: the listing kept it here; held: its conflict first
-  const held = rowsIn(ctx.store, tables, id).some(([, task]) => !!task.sync?.held || !!(task.sync as TaskSync | undefined)?.folded);
-  if (held || movesOut(ctx, id, href)) return 'next';
-  if (!pass.pulled?.has(id)) return 'next'; // its read failed this pass: a later pass pulls it, Delete Anyway too
-  const relocating = sync.relocating!;
-  if (!relocating.force) {
-    const base = sync.base!;
-    const pulled = relocating.pulled ?? { token: listed.token, fields: { name: base.name, color: base.color, icon: base.icon ?? '' } };
-    if (!relocating.pulled) setRelocating(ctx, 'lists', id, (r, s) => ({ ...s, relocating: { ...r, pulled } }));
-    let listing;
-    try {
-      listing = await backend.listContainers();
-    } catch (error) {
-      return failedCheck(ctx, pass, 'lists', id, error);
-    }
-    const now = listing.find((cloud) => cloud.ref.href === href);
-    if (!now) {
-      await keepListOnDevice(ctx, id); // deleted in the cloud meanwhile
-      return 'next';
-    }
-    const same = now.fields.name === pulled.fields.name && sameColor(now.fields.color, pulled.fields.color)
-      && (now.fields.icon ?? '') === pulled.fields.icon && (pulled.token === undefined || now.token === pulled.token);
-    if (!same) {
-      await ask(ctx, 'lists', id);
-      return 'next';
-    }
-  }
-  stampSent(ctx, 'lists', id);
-  await ctx.stored();
-  if (!movingOf(ctx, rowOf(ctx, 'lists', id)) || rowOf(ctx, 'lists', id)?.sync?.held) return 'next'; // answered or changed meanwhile
-  const result = await backend.removeList({ href });
-  if (!result.ok && result.outcome !== 'gone') return failed(ctx, pass, 'lists', id, result);
-  await settle(ctx, 'lists', id);
-  return 'next';
+type Pulled = NonNullable<Relocating['pulled']>;
+
+/** How the move of one kind of container reads its state, lists it again and deletes it on the server. */
+interface Mover<L extends { token?: string }> {
+  kind: Kind;
+  /** The server has it: the listing would have adopted a create that landed. */
+  onServer(sync: SyncMeta): boolean;
+  /** As listed in this pass. */
+  listed(pass: Pass, id: string): L | undefined;
+  /** It waits: a row of it is held (or a merge folded), or a task moves out of a list. */
+  waits(tables: Tables, id: string, sync: SyncMeta): boolean;
+  /** The fields its first pull keeps (with the listed token). */
+  pulledFields(sync: SyncMeta): Pulled['fields'];
+  /** It in a fresh listing (none: deleted, or a board archived, in the cloud meanwhile). Throws when the listing fails. */
+  listAgain(sync: SyncMeta): Promise<L | undefined>;
+  /** The fresh listing has its fields as pulled. */
+  sameFields(now: L, pulled: Pulled): boolean;
+  remove(sync: SyncMeta, listed: L): Promise<WriteResult<void>>;
 }
 
-async function relocateBoard(ctx: EngineContext, backend: BoardsBackend, pass: Pass, id: string): Promise<Next> {
+const listMover = (ctx: EngineContext, backend: ListsBackend): Mover<RemoteList> => ({
+  kind: 'lists',
+  onServer: (sync) => listConfirmed(sync),
+  listed: (pass, id) => pass.listed!.get(id),
+  waits: (tables, id, sync) => {
+    const held = rowsIn(ctx.store, tables, id).some(([, task]) => !!task.sync?.held || !!(task.sync as TaskSync | undefined)?.folded);
+    return held || movesOut(ctx, id, (sync as ListSync).remote!.href);
+  },
+  pulledFields: (sync) => {
+    const base = (sync as ListSync).base!;
+    return { name: base.name, color: base.color, icon: base.icon ?? '' };
+  },
+  listAgain: async (sync) => (await backend.listContainers()).find((cloud) => cloud.ref.href === (sync as ListSync).remote!.href),
+  sameFields: (now, pulled) => now.fields.name === pulled.fields.name && sameColor(now.fields.color, pulled.fields.color)
+    && (now.fields.icon ?? '') === pulled.fields.icon,
+  remove: (sync) => backend.removeList({ href: (sync as ListSync).remote!.href }),
+});
+
+const boardMover = (backend: BoardsBackend): Mover<RemoteBoard> => ({
+  kind: 'boards',
+  onServer: (sync) => !!(sync as BoardSync).remote,
+  listed: (pass, id) => pass.boards!.get(id),
+  waits: (tables, id) => {
+    const contents = contentsOf(tables, id);
+    return [...contents.columns, ...contents.labels, ...contents.cards, ...contents.comments]
+      .some(([, item]) => !!item.sync?.held || !!(item.sync as CardSync | undefined)?.folded);
+  },
+  pulledFields: (sync) => {
+    const base = (sync as BoardSync).base!;
+    return { title: base.title, color: base.color };
+  },
+  listAgain: async (sync) => (await backend.listContainers()).find((cloud) => cloud.ref.id === (sync as BoardSync).remote!.id),
+  sameFields: (now, pulled) => now.fields.title === pulled.fields.title && sameColor(now.fields.color, pulled.fields.color),
+  remove: (_sync, listed) => backend.removeBoard(listed.ref),
+});
+
+const relocateList = (ctx: EngineContext, backend: ListsBackend, pass: Pass, id: string) => relocate(ctx, listMover(ctx, backend), pass, id);
+const relocateBoard = (ctx: EngineContext, backend: BoardsBackend, pass: Pass, id: string) => relocate(ctx, boardMover(backend), pass, id);
+
+/**
+ * One list or board moving to the device: kept on the device when the server never had it; waits
+ * while it is missing from this pass's listing, held, a row of it waits, or its read failed;
+ * otherwise (unless Delete Anyway) its first pull is kept and the containers are listed again
+ * (#55 asks when the cloud changed it since), then the delete is stamped, stored and sent.
+ */
+async function relocate<L extends { token?: string }>(ctx: EngineContext, mover: Mover<L>, pass: Pass, id: string): Promise<Next> {
+  const { kind } = mover;
   const tables = ctx.store.getState().tables;
-  const row = tables.boards.get(id)!;
-  const sync = row.sync as BoardSync;
-  if (!sync.remote) {
-    await keepBoardOnDevice(ctx, id); // not on the server: the listing would have adopted a create that landed
+  const sync = tables[kind].get(id)!.sync!;
+  if (!mover.onServer(sync)) {
+    await KEEP[kind](ctx, id); // not on the server: the listing would have adopted a create that landed
     return 'next';
   }
-  const listed = pass.boards!.get(id);
-  if (!listed || pass.gone.has(id) || sync.held) return 'next';
-  const contents = contentsOf(tables, id);
-  const held = [...contents.columns, ...contents.labels, ...contents.cards, ...contents.comments]
-    .some(([, item]) => !!item.sync?.held || !!(item.sync as CardSync | undefined)?.folded);
-  if (held) return 'next';
-  if (!pass.pulled?.has(id)) return 'next'; // its read (or a card's comments) failed this pass
+  const listed = mover.listed(pass, id);
+  if (!listed || pass.gone.has(id) || sync.held) return 'next'; // missing: the listing kept it here; held: its conflict first
+  if (mover.waits(tables, id, sync)) return 'next';
+  if (!pass.pulled?.has(id)) return 'next'; // its read (or a card's comments) failed this pass: a later pass pulls it, Delete Anyway too
   const relocating = sync.relocating!;
   if (!relocating.force) {
-    const base = sync.base!;
-    const pulled = relocating.pulled ?? { token: listed.token, fields: { title: base.title, color: base.color } };
-    if (!relocating.pulled) setRelocating(ctx, 'boards', id, (r, s) => ({ ...s, relocating: { ...r, pulled } }));
-    let listing;
+    const pulled = relocating.pulled ?? { token: listed.token, fields: mover.pulledFields(sync) };
+    if (!relocating.pulled) setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: { ...r, pulled } }));
+    let now: L | undefined;
     try {
-      listing = await backend.listContainers();
+      now = await mover.listAgain(sync);
     } catch (error) {
-      return failedCheck(ctx, pass, 'boards', id, error);
+      return failedCheck(ctx, pass, kind, id, error);
     }
-    const now = listing.find((cloud) => cloud.ref.id === sync.remote!.id);
     if (!now) {
-      await keepBoardOnDevice(ctx, id); // deleted (or archived) in the cloud meanwhile
+      await KEEP[kind](ctx, id); // deleted (or a board archived) in the cloud meanwhile
       return 'next';
     }
-    const same = now.fields.title === pulled.fields.title && sameColor(now.fields.color, pulled.fields.color)
-      && (pulled.token === undefined || now.token === pulled.token);
-    if (!same) {
-      await ask(ctx, 'boards', id);
+    if (!mover.sameFields(now, pulled) || (pulled.token !== undefined && now.token !== pulled.token)) {
+      await ask(ctx, kind, id);
       return 'next';
     }
   }
-  stampSent(ctx, 'boards', id);
+  stampSent(ctx, kind, id);
   await ctx.stored();
-  if (!movingOf(ctx, rowOf(ctx, 'boards', id)) || rowOf(ctx, 'boards', id)?.sync?.held) return 'next';
-  const result = await backend.removeBoard(listed.ref);
-  if (!result.ok && result.outcome !== 'gone') return failed(ctx, pass, 'boards', id, result);
-  await settle(ctx, 'boards', id);
+  if (!movingOf(ctx, rowOf(ctx, kind, id)) || rowOf(ctx, kind, id)?.sync?.held) return 'next'; // answered or changed meanwhile
+  const result = await mover.remove(sync, listed);
+  if (!result.ok && result.outcome !== 'gone') return failed(ctx, pass, kind, id, result);
+  await settle(ctx, kind, id);
   return 'next';
 }
 
@@ -265,7 +277,7 @@ async function ask(ctx: EngineContext, kind: Kind, id: string): Promise<void> {
   const row = rowOf(ctx, kind, id)!;
   const conflict: ConflictRecord = {
     id: relocateConflictId(kind, id), owner: OWNERS[kind],
-    object: { type: kind === 'lists' ? 'list' : 'board', key: id, title: nameOf(row), where: WHERE[kind] },
+    object: containerObject(kind, id, nameOf(row)),
     kind: 'containerDeleteChanged', options: [DELETE, keepOn(ctx.backendLabel)], detail: { reason: 'relocating' },
   };
   await ctx.hold(kind, id, conflict, (tx) => !!movingOf(ctx, tx.raw(kind, id)));

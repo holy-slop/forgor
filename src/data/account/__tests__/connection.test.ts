@@ -12,7 +12,7 @@ import { createCard, updateCard } from '../../store/boards';
 import { deleteTasks, reorderLists, updateList, updateTask } from '../../store/lists';
 import type { Row } from '../../store/types';
 import { MemorySyncStore } from '../../sync/store';
-import type { Timers } from '../../sync/writeBehind';
+import type { Timers } from '../../timers';
 import { Workspace } from '../../workspace';
 import { listEntry, todoIcs } from '../../__tests__/helpers/caldav';
 import { AccountConnection, DEMO_CONNECTED, type AccountStorage } from '../connection';

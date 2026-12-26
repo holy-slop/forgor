@@ -5,6 +5,7 @@ import { errorCategory, errorText } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId } from '../sync/conflicts';
 import { MERGE_ROUNDS, planMerge, serverAncestors, skippedNotice, type MergePlan, type StructureHold } from '../taskConflicts';
+import { FALLBACK_MESSAGE } from './containers';
 import { addCopy } from './copies';
 import { checkStructure, holdStructure, liftBeforeSend, listBefore, sameConflict, taskConflict } from './holds';
 import { reviewReadOnly } from './lists';
@@ -14,8 +15,6 @@ import {
   type EngineContext, type ListSync, type Pass, type StoredTaskSync, type TaskSync,
 } from './types';
 import { inTableOrder, rowsFrom, rowsIn, rowsMovingTo, strays } from './rows';
-
-const FALLBACK_MESSAGE = 'Something went wrong.';
 
 /** What one pass of the tasks step keeps; Tasks 6 and 7 read and extend it. */
 export interface TaskRun {

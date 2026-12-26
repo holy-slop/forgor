@@ -6,11 +6,10 @@ import { errorCategory } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import type { Conflict, ConflictOption, Resolution } from '../sync/conflicts';
 import { contentId, ownerOf, type BoardRun } from './boardHolds';
-import { commentDirty, commentToSend, contentsOf, dropHeld } from './boards';
 import { cardObject } from './cards';
-import { failed, hasComments, readBoardAgain, type CommentApi } from './contentRows';
+import { commentDirty, commentToSend, contentsOf, dropHeld, failed, hasComments, readBoardAgain, type CommentApi } from './contentRows';
 import {
-  endsPass, passError, refuse, without, type BoardSync, type CardSync, type CommentSync, type EngineContext, type Pass,
+  endsPass, passError, refuse, without, type BoardSync, type CardSync, type CommentSync, type ConflictRecord, type EngineContext, type Pass,
 } from './types';
 
 /**
@@ -25,7 +24,6 @@ import {
  */
 
 type Entry = [string, Row<Comment>];
-type Wanted = Omit<Conflict, 'detectedAt'>;
 
 const UNCERTAIN = 'This comment may already be posted.';
 const MATCHED = ' A matching comment appeared.';
@@ -390,7 +388,7 @@ async function holdEditedGone(ctx: EngineContext, boardId: string, id: string): 
   const tables = ctx.store.getState().tables;
   const row = tables.comments.get(id);
   if (!row) return;
-  const conflict: Wanted = {
+  const conflict: ConflictRecord = {
     id: contentId(boardId, id, 'editedDeleted'), owner: ownerOf(boardId), object: commentObject(tables, boardId, id, row.data), kind: 'editedDeleted',
     options: [POST, DISCARD], detail: { texts: [row.data.message] },
   };
@@ -406,7 +404,7 @@ async function holdGone(ctx: EngineContext, boardId: string, id: string): Promis
   const row = tables.comments.get(id);
   const cid = contentId(boardId, id, 'containerGone');
   if (!row || row.sync?.held === cid) return;
-  const conflict: Wanted = {
+  const conflict: ConflictRecord = {
     id: cid, owner: ownerOf(boardId), object: commentObject(tables, boardId, id, row.data), kind: 'containerGone',
     options: [DISCARD], detail: { texts: [row.data.message] },
   };

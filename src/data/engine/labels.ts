@@ -1,11 +1,10 @@
 import { sameColor, tagKey, type Label } from '../../model';
 import type { BoardsBackend, RemoteLabel } from '../backends/types';
 import type { Row, Tables, Tx } from '../store/types';
-import { contentsOf, dropHeld } from './boards';
 import {
   applyNamed, contentId, heldCard, planNamed, purgeLabel, releaseRestored, renamed, replaceTag, type BoardRun, type ContentHold,
 } from './boardHolds';
-import { failed, sendable } from './contentRows';
+import { contentsOf, dropHeld, failed, sendable } from './contentRows';
 import { without, type CardSync, type EngineContext, type LabelSync } from './types';
 
 /**

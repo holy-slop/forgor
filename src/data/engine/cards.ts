@@ -8,9 +8,10 @@ import type { Row, Tables, Tx } from '../store/types';
 import { ResolutionRefused, type Conflict, type ConflictOption, type Resolution } from '../sync/conflicts';
 import { copyNotice } from '../taskConflicts';
 import { contentId, ownerOf, purgeCard, unsavedDrafts, type BoardRun } from './boardHolds';
-import { cardDirty, columnDeleteFirst, commentDirty, contentsOf, dropHeld, editedFields, fieldsDirty, restoreCards, sameSet } from './boards';
-import { adoptable, failed, sendable } from './contentRows';
-import { without, type BoardSync, type CardBase, type CardSync, type ColumnSync, type EngineContext, type LabelSync } from './types';
+import {
+  adoptable, cardDirty, columnDeleteFirst, commentDirty, contentsOf, dropHeld, editedFields, failed, fieldsDirty, restoreCards, sameSet, sendable,
+} from './contentRows';
+import { without, type BoardSync, type CardBase, type CardSync, type ColumnSync, type ConflictRecord, type EngineContext, type LabelSync } from './types';
 
 /**
  * Cards in the cards step (docs/conflicts.md #32–#36, #39, #40, decision 13): a board's card rows
@@ -22,7 +23,6 @@ import { without, type BoardSync, type CardBase, type CardSync, type ColumnSync,
  */
 
 type Entry = [string, Row<Card>];
-type Wanted = Omit<Conflict, 'detectedAt'>;
 type Fresh = { card: RemoteCard; read: CardRead };
 
 export const UNARCHIVE: ConflictOption = { id: 'unarchive', label: 'Unarchive and Apply' };
@@ -624,7 +624,7 @@ async function holdFields(ctx: EngineContext, run: BoardRun, id: string, cloud: 
   const tables = ctx.store.getState().tables;
   const row = tables.cards.get(id)!;
   const plan = planOf(row, cloud, idsOf(ctx, tables, run));
-  const conflict: Wanted = {
+  const conflict: ConflictRecord = {
     id: contentId(run.boardId, id, 'fields'), owner: ownerOf(run.boardId), object: cardObject(tables, run.boardId, id, row.data), kind: 'fields', fields: plan.conflicts,
   };
   const held = await ctx.hold('cards', id, conflict, (tx) => {
@@ -651,7 +651,7 @@ export async function holdMissing(ctx: EngineContext, run: BoardRun, id: string,
   const row = tables.cards.get(id);
   if (!row) return;
   const texts = [row.data.title, row.data.description, ...unsavedDrafts(tables, id)].filter((t) => t.trim());
-  const conflict: Wanted = {
+  const conflict: ConflictRecord = {
     id: contentId(run.boardId, id, 'editedDeleted'), owner: ownerOf(run.boardId), object: cardObject(tables, run.boardId, id, row.data), kind: 'editedDeleted',
     options, ...(options[0] !== UNARCHIVE ? { detail: { texts } } : {}),
   };
@@ -666,7 +666,7 @@ export async function holdMissing(ctx: EngineContext, run: BoardRun, id: string,
 async function holdDeletedEdited(ctx: EngineContext, run: BoardRun, id: string, cloud: RemoteCard): Promise<void> {
   const tables = ctx.store.getState().tables;
   const row = tables.cards.get(id)!;
-  const conflict: Wanted = {
+  const conflict: ConflictRecord = {
     id: contentId(run.boardId, id, 'deletedEdited'), owner: ownerOf(run.boardId),
     object: cardObject(tables, run.boardId, id, { ...row.data, title: cloud.card.title }), kind: 'deletedEdited', options: [DELETE_ANYWAY, KEEP_CLOUD],
   };

@@ -8,14 +8,13 @@ import type { Row, Tables, Tx } from '../store/types';
 import type { Conflict, ConflictOption, Resolution } from '../sync/conflicts';
 import { copyNotice } from '../taskConflicts';
 import { contentId, ownerOf, purgeCard, type BoardRun } from './boardHolds';
-import { contentsOf, dropHeld, fieldsDirty } from './boards';
 import {
   ACCEPT, addCopy, baseOf, cardObject, cardRow, cloudFields, fieldKey, fieldsOf, holdMissing, idsOf, KEEP_ARCHIVED, liveColumn, moving,
   ownCards, readFresh, reconcileCards, remoteOf, RESTORE, shown, UNARCHIVE, withFields, type Ids,
 } from './cards';
 import { commonRun } from './columns';
-import { failed, readBoardAgain, sendable } from './contentRows';
-import { endsPass, without, type BoardSync, type CardBase, type CardSync, type ColumnSync, type EngineContext } from './types';
+import { contentsOf, dropHeld, failed, fieldsDirty, readBoardAgain, sendable } from './contentRows';
+import { endsPass, without, type BoardSync, type CardBase, type CardSync, type ColumnSync, type ConflictRecord, type EngineContext } from './types';
 
 /**
  * Card moves in the cards step (docs/conflicts.md #37, #38, #41): a card whose column or order
@@ -34,7 +33,6 @@ import { endsPass, without, type BoardSync, type CardBase, type CardSync, type C
  */
 
 type Entry = [string, Row<Card>];
-type Wanted = Omit<Conflict, 'detectedAt'>;
 
 const RECREATE: ConflictOption = { id: 'recreate', label: 'Recreate Column' };
 const DISCARD: ConflictOption = { id: 'discard', label: 'Discard' };
@@ -480,7 +478,7 @@ async function holdGone(ctx: EngineContext, run: BoardRun, id: string): Promise<
   const row = tables.cards.get(id);
   if (!row) return;
   const target = row.data.columnId;
-  const conflict: Wanted = {
+  const conflict: ConflictRecord = {
     id: contentId(run.boardId, id, 'containerGone'), owner: ownerOf(run.boardId), object: cardObject(tables, run.boardId, id, row.data),
     kind: 'containerGone', options: [RECREATE, DISCARD], detail: { texts: [row.data.title].filter((t) => t.trim()) },
   };
@@ -500,7 +498,7 @@ async function holdClash(ctx: EngineContext, run: BoardRun, id: string, cloud: R
   const row = tables.cards.get(id)!;
   const target = row.data.columnId;
   const there = idsOf(ctx, tables, run).column.get(cloud.ref.stackId)!;
-  const conflict: Wanted = {
+  const conflict: ConflictRecord = {
     id: contentId(run.boardId, id, 'moveClash'), owner: ownerOf(run.boardId), object: cardObject(tables, run.boardId, id, row.data), kind: 'moveClash',
     options: clashOptions(columnName(tables, target), columnName(tables, there)),
   };

@@ -4,8 +4,9 @@ import { mergeNamed } from '../deck/merge';
 import { errorCategory } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type ConflictOwner, type Resolution } from '../sync/conflicts';
-import { cardDirty, commentDirty, contentsOf, draftKeys, dropHeld, leaveComments, restoreCards } from './boards';
-import { moot, without, type BoardSync, type CardSync, type ColumnSync, type EngineContext, type LabelSync } from './types';
+import { heldFields as heldOn, holdFields as holdContainerFields, releaseHold } from './containers';
+import { cardDirty, commentDirty, contentsOf, draftKeys, dropHeld, leaveComments, restoreCards } from './contentRows';
+import { moot, without, type BoardSync, type CardSync, type ColumnSync, type ConflictRecord, type EngineContext, type LabelSync } from './types';
 
 /**
  * A board's content conflicts (docs/conflicts.md #43–#46, #52, #53): what the cards step holds its column
@@ -32,7 +33,6 @@ export type ContentHold =
   | { kind: 'fields'; table: NamedTable; id: string; cloud: NamedFields }
   | { kind: 'editedDeleted'; table: NamedTable; id: string };
 
-type Wanted = Omit<Conflict, 'detectedAt'>;
 type NamedSync = ColumnSync | LabelSync;
 type NamedRow = Row<Column> | Row<Label>;
 
@@ -66,12 +66,7 @@ export function renamed(table: NamedTable, row: NamedRow): boolean {
 }
 
 /** The fields held on the row's `fields` conflict (its conflict decides them). */
-function heldFields(ctx: EngineContext, boardId: string, id: string, row: NamedRow): Set<string> {
-  const cid = contentId(boardId, id, 'fields');
-  if (row.sync?.held !== cid) return new Set();
-  const conflict = ctx.center.getSnapshot().conflicts.find((c) => c.id === cid);
-  return new Set(conflict?.fields?.map((f) => f.field) ?? []);
-}
+const heldFields = (ctx: EngineContext, boardId: string, id: string, row: NamedRow) => heldOn(ctx, contentId(boardId, id, 'fields'), row.sync?.held);
 
 export interface NamedPlan {
   value: NamedFields;
@@ -119,29 +114,16 @@ export async function holdContent(ctx: EngineContext, run: BoardRun, hold: Conte
  */
 async function holdFields(ctx: EngineContext, run: BoardRun, table: NamedTable, id: string, cloud: NamedFields): Promise<boolean> {
   const tables = ctx.store.getState().tables;
-  const row = namedRow(tables, table, id);
-  const origin = row?.origin;
-  if (!row?.sync || row.sync.deleted || !syncOf(row)?.remote) return false;
-  const plan = planNamed(ctx, run.boardId, table, id, row, cloud);
-  if (!plan.fresh.length) {
-    ctx.write((tx) => applyNamed(tx, table, id, row, plan, origin));
-    return true;
-  }
-  const cid = contentId(run.boardId, id, 'fields');
-  const existing = row.sync.held === cid ? ctx.center.getSnapshot().conflicts.find((c) => c.id === cid) : undefined;
-  const conflict: Wanted = {
-    id: cid, owner: ownerOf(run.boardId), object: objectOf(tables, table, run.boardId, id, row.data.title), kind: 'fields',
-    fields: [...(existing?.fields ?? []), ...plan.fresh],
-  };
-  return ctx.hold(table, id, conflict, (tx) => {
-    const now = rawNamed(tx, table, id);
-    if (!now?.sync || now.sync.deleted || !syncOf(now)?.remote) return false;
-    const kept = new Set([...heldFields(ctx, run.boardId, id, now), ...conflict.fields!.map((f) => f.field)]);
-    const next = planNamed(ctx, run.boardId, table, id, now, cloud, kept);
-    applyNamed(tx, table, id, now, next, now.origin, cid);
-    // Conflicts an edit made while recording brought up join the conflict.
-    return next.fresh.length ? { ...conflict, fields: [...conflict.fields!, ...next.fresh] } : true;
+  const held = await holdContainerFields(ctx, {
+    table, id, cid: contentId(run.boardId, id, 'fields'), owner: ownerOf(run.boardId),
+    read: () => namedRow(tables, table, id),
+    readIn: (tx) => rawNamed(tx, table, id),
+    holdable: (row): row is NamedRow => !!row?.sync && !row.sync.deleted && !!syncOf(row)?.remote,
+    object: (row) => objectOf(tables, table, run.boardId, id, row.data.title),
+    plan: (row, kept) => planNamed(ctx, run.boardId, table, id, row, cloud, kept),
+    apply: (tx, row, plan, cid) => applyNamed(tx, table, id, row, plan, row.origin, cid),
   });
+  return held ?? false;
 }
 
 /** Renamed here (a tag: or recoloured) and deleted in the cloud: Recreate or Accept Deletion. */
@@ -149,7 +131,7 @@ async function holdGone(ctx: EngineContext, run: BoardRun, table: NamedTable, id
   const tables = ctx.store.getState().tables;
   const row = namedRow(tables, table, id);
   if (!row?.sync || row.sync.deleted) return false;
-  const conflict: Wanted = {
+  const conflict: ConflictRecord = {
     id: contentId(run.boardId, id, 'editedDeleted'), owner: ownerOf(run.boardId), object: objectOf(tables, table, run.boardId, id, row.data.title),
     kind: 'editedDeleted', options: [recreate(table), ACCEPT],
   };
@@ -178,7 +160,7 @@ export async function holdDeleteChanged(ctx: EngineContext, run: BoardRun, id: s
   const tables = ctx.store.getState().tables;
   const row = tables.columns.get(id);
   if (!row?.sync?.deleted) return;
-  const conflict: Wanted = {
+  const conflict: ConflictRecord = {
     id: contentId(run.boardId, id, 'containerDeleteChanged'), owner: ownerOf(run.boardId), object: objectOf(tables, 'columns', run.boardId, id, row.data.title),
     kind: 'containerDeleteChanged', options: [DELETE_ANYWAY, KEEP_COLUMN],
     detail: { affected: added.map((card) => card.card.title), keys: added.map((card) => String(card.ref.cardId)) },
@@ -218,7 +200,7 @@ export async function reviewContent(ctx: EngineContext, boardId: string): Promis
         // A tag's colour in another spelling is the same colour.
         const same = (field: string, a: unknown, b: unknown) => (field === 'color' ? sameColor(a as string | undefined, b as string | undefined) : a === b);
         if (base && moot(current.fields ?? [], fields, same)) {
-          await releaseMoot(ctx, table, id, cid);
+          await releaseHold(ctx, table, id, cid, 'board'); // dropped, then the hold ends (the merged row syncs normally)
           continue;
         }
         if (JSON.stringify(fields) !== JSON.stringify(current.fields)) patch.fields = fields;
@@ -231,20 +213,6 @@ export async function reviewContent(ctx: EngineContext, boardId: string): Promis
       }
     }
   }
-}
-
-/** A held column or tag's conflict went away: dropped, then the hold ends (the merged row syncs normally). Never throws. */
-async function releaseMoot(ctx: EngineContext, table: NamedTable, id: string, cid: string): Promise<void> {
-  try {
-    await ctx.center.drop(cid);
-  } catch (error) {
-    ctx.log(`sync: board conflict not dropped: ${errorCategory(error)}`);
-    return;
-  }
-  ctx.write((tx) => {
-    const sync = rawNamed(tx, table, id)?.sync;
-    if (sync?.held === cid) tx.setSync(table, id, without(sync, 'held'));
-  });
 }
 
 // -- rows leaving ----------------------------------------------------------------------------------

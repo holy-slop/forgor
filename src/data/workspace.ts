@@ -16,7 +16,7 @@ import { ConflictCenter, type Resolution } from './sync/conflicts';
 import type { Connectivity } from './sync/connectivity';
 import { SyncScheduler, type SyncTarget } from './sync/scheduler';
 import type { SyncStore } from './sync/store';
-import type { Timers } from './sync/writeBehind';
+import type { Timers } from './timers';
 
 export interface WorkspaceOptions {
   records: SyncStore;

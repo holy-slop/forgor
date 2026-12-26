@@ -1,6 +1,6 @@
 import { errorCategory } from '../errorText';
 import { ManualConnectivity, type Connectivity } from './connectivity';
-import { realTimers, type Timers } from './writeBehind';
+import { realTimers, type Timers } from '../timers';
 
 /** What one sync pass drives: the engine (`SyncEngine.run`), or a spy in tests. */
 export interface SyncTarget {

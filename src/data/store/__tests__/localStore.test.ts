@@ -1,6 +1,6 @@
 import type { Card, Task } from '../../../model';
 import { MemorySyncStore, type ScanOptions, type SyncStore } from '../../sync/store';
-import type { Timers } from '../../sync/writeBehind';
+import type { Timers } from '../../timers';
 import { LocalStore } from '../localStore';
 
 function makeStore() {

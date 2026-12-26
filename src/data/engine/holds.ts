@@ -9,6 +9,7 @@ import {
   cloudFields, liveFields, planResolution, planStructure, resolutionContext,
   type ConflictDraft, type ResolutionPlan, type StructureHold,
 } from '../taskConflicts';
+import { releaseHold } from './containers';
 import { resolveMoveClash, settleFolded, settleMoved } from './moves';
 import { mine, moot, taskDirty, without, withParent, type ConflictRecord, type EngineContext, type ListSync, type TaskSync } from './types';
 import { allTasks, rowsIn } from './rows';
@@ -264,7 +265,7 @@ export async function reviewHolds(ctx: EngineContext): Promise<void> {
       const live = liveFields(conflict.fields, row.data.task);
       const fields = conflict.kind === 'fields' && base ? cloudFields(live, base) : live;
       if (conflict.kind === 'fields' && base && moot(conflict.fields, fields)) {
-        await release(ctx, id, held);
+        await releaseHold(ctx, 'tasks', id, held, 'task'); // dropped, then the hold ends (the merged row syncs normally)
         continue;
       }
       if (JSON.stringify(fields) !== JSON.stringify(conflict.fields)) patch.fields = fields;
@@ -280,20 +281,6 @@ export async function reviewHolds(ctx: EngineContext): Promise<void> {
       ctx.log(`sync: task conflict not stored: ${errorCategory(error)}`);
     }
   }
-}
-
-/** A held row's conflict went away: dropped, then the hold ends (the merged row syncs normally). Never throws. */
-async function release(ctx: EngineContext, id: string, held: string): Promise<void> {
-  try {
-    await ctx.center.drop(held);
-  } catch (error) {
-    ctx.log(`sync: task conflict not dropped: ${errorCategory(error)}`);
-    return;
-  }
-  ctx.write((tx) => {
-    const sync = tx.raw('tasks', id)?.sync;
-    if (sync?.held === held) tx.setSync('tasks', id, without(sync, 'held'));
-  });
 }
 
 /**

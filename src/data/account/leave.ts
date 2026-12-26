@@ -1,7 +1,8 @@
 import { sameColor, type Board, type Card, type Column, type Comment, type Label, type TaskList } from '../../model';
-import { cardDirty, columnDirty, commentDirty, draftKeys, labelDirty } from '../engine/boards';
+import { deviceBoard, deviceList } from '../engine/containers';
+import { cardDirty, columnDirty, commentDirty, contentsOf, contentTables, draftKeys, labelDirty, leavesOnKeep } from '../engine/contentRows';
 import { rowsIn } from '../engine/rows';
-import { listDirty, taskDirty, type BoardSync, type CommentSync, type ListSync } from '../engine/types';
+import { listDirty, taskDirty, type BoardSync, type ListSync } from '../engine/types';
 import type { LocalStore } from '../store/localStore';
 import type { Row, TableName, Tables, Tx } from '../store/types';
 import { ownerKey, type Conflict } from '../sync/conflicts';
@@ -20,16 +21,7 @@ export interface Pending {
 }
 
 /** A board's columns, tags, cards and comments (tombstones included; comments waiting on #50 too). */
-function boardContents(tables: Tables, boardId: string): [TableName, [string, Row<unknown>][]][] {
-  const cards = [...tables.cards].filter(([, row]) => row.data.boardId === boardId);
-  const cardIds = new Set(cards.map(([id]) => id));
-  return [
-    ['columns', [...tables.columns].filter(([, row]) => row.data.boardId === boardId)],
-    ['labels', [...tables.labels].filter(([, row]) => row.data.boardId === boardId)],
-    ['cards', cards],
-    ['comments', [...tables.comments].filter(([, row]) => cardIds.has(row.data.cardId) || (row.sync as CommentSync | undefined)?.board === boardId)],
-  ];
-}
+const boardContents = (tables: Tables, boardId: string) => contentTables(contentsOf(tables, boardId));
 
 const ofBackend = <T>(rows: ReadonlyMap<string, Row<T>>, backend: string) => [...rows].filter(([, row]) => row.sync?.backend === backend);
 
@@ -143,7 +135,7 @@ function leaveAll(tx: Tx, store: LocalStore, backend: string, account: string | 
     const goes = (remove && !moving(row)) || !!row.sync!.deleted;
     if (goes) gone.lists.push(id);
     for (const [taskId, task] of rowsIn(store, tables, id)) settle('tasks', taskId, task, goes);
-    settle('lists', id, row, goes, { ...row.data, readOnly: false });
+    settle('lists', id, row, goes, deviceList(row.data));
   }
   for (const [id, row] of ofBackend(tables.boards, backend)) {
     const goes = (remove && !moving(row)) || !!row.sync!.deleted;
@@ -152,11 +144,10 @@ function leaveAll(tx: Tx, store: LocalStore, backend: string, account: string | 
     for (const [table, rows] of boardContents(tables, id)) {
       for (const [rowId, content] of rows) {
         if (table === 'cards' && goes) for (const key of draftKeys(rowId)) if (tables.drafts.has(key)) tx.purge('drafts', key);
-        const orphan = table === 'comments' && !tx.raw('cards', (content.data as Comment).cardId);
-        settle(table, rowId, content, goes || orphan);
+        settle(table, rowId, content, goes || leavesOnKeep(tx, table, content));
       }
     }
-    settle('boards', id, row, goes, { ...row.data, archived: false, canEdit: true, canManage: true });
+    settle('boards', id, row, goes, deviceBoard(row.data));
   }
   // The backend's rows elsewhere (on their way to a device list or board): device rows now, a delete done.
   for (const table of ['tasks', 'columns', 'labels', 'cards', 'comments'] as const) {

@@ -2,11 +2,10 @@ import type { Column } from '../../model';
 import type { BoardsBackend, RemoteColumn } from '../backends/types';
 import { nextOrder } from '../deck/order';
 import type { Row, Tables, Tx } from '../store/types';
-import { contentsOf, dropHeld } from './boards';
 import {
   applyNamed, contentId, dropGoneColumn, heldCard, holdDeleteChanged, planNamed, purgeColumn, releaseRestored, renamed, type BoardRun, type ContentHold,
 } from './boardHolds';
-import { adoptable, failed, sendable } from './contentRows';
+import { adoptable, contentsOf, dropHeld, failed, sendable } from './contentRows';
 import { without, type CardSync, type ColumnSync, type EngineContext } from './types';
 
 /**

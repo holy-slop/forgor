@@ -1,6 +1,7 @@
 import { defaultNewUid } from '../../model/tree';
 import type { SyncStore } from '../sync/store';
-import { WriteBehind, type Timers, type WriteBatch } from '../sync/writeBehind';
+import type { Timers } from '../timers';
+import { WriteBehind, type WriteBatch } from '../sync/writeBehind';
 import { emptyIndexes, emptyTables, live, updateIndexes } from './indexes';
 import { hasShape, parentOf } from './shapes';
 import type { DataOf, Row, StoreState, SyncMeta, TableName, Tables, Tx } from './types';

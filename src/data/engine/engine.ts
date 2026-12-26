@@ -5,14 +5,16 @@ import type { LocalStore } from '../store/localStore';
 import type { Row, TableName, Tx } from '../store/types';
 import { ownerKey, type Conflict, type ConflictCenter, type Resolution } from '../sync/conflicts';
 import type { SyncTarget } from '../sync/scheduler';
+import { resolveBoard } from './boardConflicts';
 import { resolveContent } from './boardHolds';
-import { BOARDS, resolveBoard, syncBoards } from './boards';
+import { syncBoards } from './boards';
 import { resolveCardMove } from './cardMoves';
 import { resolveCard } from './cards';
 import { refuseInterrupted, resolveComment } from './comments';
+import { BOARDS, COLLECTIONS } from './containers';
 import { syncCards } from './contents';
 import { resolveTask, reviewHolds } from './holds';
-import { COLLECTIONS, resolveList, syncLists } from './lists';
+import { resolveList, syncLists } from './lists';
 import { isRelocation, relocateBoards, relocateLists, resolveRelocation, settleRelocations } from './relocate';
 import { syncTasks } from './tasks';
 import { StorageFailure, without, type ConflictRecord, type EngineContext, type HoldCheck, type Pass } from './types';
@@ -48,11 +50,11 @@ const HELD_TABLES: TableName[] = ['lists', 'tasks', 'boards', 'columns', 'cards'
  * "SyncEngine"). A pass runs one step per part the adapter has, in order: `lists` (the listing,
  * then the lists' own creates, field changes and deletes; `lists.ts`), `tasks` (the listed lists'
  * tasks read and reconciled, then the moves between them (`moves.ts`), then their creates, updates
- * and deletes; `tasks.ts`) and `relocate` (lists moving to the device; `relocate.ts`) for a lists
+ * and deletes; `tasks.ts`) and `relocateLists` (lists moving to the device; `relocate.ts`) for a lists
  * part; `boards` (the board listing, then the boards' own creates, field changes, archives and
  * deletes; `boards.ts`), `cards` (the listed boards' contents: each board read when its token moved
  * or it has rows to send, its columns, tags and cards reconciled and pushed, then its cards'
- * comments; `contents.ts`, `cards.ts`, `comments.ts`) and `relocate` (boards moving to the device)
+ * comments; `contents.ts`, `cards.ts`, `comments.ts`) and `relocateBoards` (boards moving to the device)
  * for a boards part. The first pass after start refuses comments whose POST a previous run left
  * out (it may have landed). The store is the source of truth:
  * every write here is a sync-source transaction, and a request goes out only once what describes
@@ -110,13 +112,13 @@ export class SyncEngine implements SyncTarget {
     if (lists) {
       steps.push({ name: 'lists', run: (pass) => syncLists(this.ctx, lists, pass) });
       steps.push({ name: 'tasks', run: (pass) => syncTasks(this.ctx, lists, pass) });
-      steps.push({ name: 'relocate', run: (pass) => relocateLists(this.ctx, lists, pass) });
+      steps.push({ name: 'relocateLists', run: (pass) => relocateLists(this.ctx, lists, pass) });
     }
     const boards = this.options.adapter.boards;
     if (boards) {
       steps.push({ name: 'boards', run: (pass) => syncBoards(this.ctx, boards, pass) });
       steps.push({ name: 'cards', run: (pass) => syncCards(this.ctx, boards, pass) });
-      steps.push({ name: 'relocate', run: (pass) => relocateBoards(this.ctx, boards, pass) });
+      steps.push({ name: 'relocateBoards', run: (pass) => relocateBoards(this.ctx, boards, pass) });
     }
     return steps;
   }

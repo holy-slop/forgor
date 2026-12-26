@@ -7,7 +7,7 @@ import { deleteCard, moveCard, updateBoard, updateCard } from '../../store/board
 import { deleteTasks, moveTasks, updateList, updateTask } from '../../store/lists';
 import type { Conflict } from '../../sync/conflicts';
 import { MemorySyncStore, type SyncStore } from '../../sync/store';
-import type { Timers } from '../../sync/writeBehind';
+import type { Timers } from '../../timers';
 import { Workspace } from '../../workspace';
 import { MemoryListCollections } from '../collections';
 import { createDemoDeckStore, DEMO_DECK } from '../deckBoard';

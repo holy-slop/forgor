@@ -4,7 +4,7 @@ import { createRoot } from 'test-renderer';
 import { ConflictCenter, conflictId, ResolutionRefused, type Conflict, type Resolution } from '../../../data/sync/conflicts';
 import { LocalStore } from '../../../data/store/localStore';
 import { MemorySyncStore, type SyncStore } from '../../../data/sync/store';
-import type { Timers } from '../../../data/sync/writeBehind';
+import type { Timers } from '../../../data/timers';
 import { copyText } from '../../../platform/clipboard';
 import { SyncIssuesSheet } from '../SyncIssuesSheet';
 

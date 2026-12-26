@@ -5,7 +5,7 @@ import type { NextcloudAccount } from '../../../data/account';
 import { AccountConnection, DEMO_CONNECTED } from '../../../data/account/connection';
 import { createDemoServer } from '../../../data/demo/server';
 import { updateList } from '../../../data/store/lists';
-import type { Timers } from '../../../data/sync/writeBehind';
+import type { Timers } from '../../../data/timers';
 import { makeWorkspace } from '../../../data/store/__tests__/fixtures';
 import type { Workspace } from '../../../data/workspace';
 import { editingActivity } from '../../../ui/editingActivity';
