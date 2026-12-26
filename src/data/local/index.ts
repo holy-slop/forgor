@@ -36,9 +36,50 @@ const MAX_RECENT_TAGS = 10;
 /** Per store and key: the tail of its serialised reads and writes (shared by every `LocalMeta`). */
 const queues = new WeakMap<KeyValueStore, Map<string, Promise<unknown>>>();
 
-/** Each entry is an independent JSON snapshot. Storage failures propagate to the caller. */
+/** The keys the synchronous reads answer from memory (`load`, then every read and write of them). */
+const CACHED = /^(groups|smartLists|list:|board:|icon:)/;
+
+/**
+ * Each entry is an independent JSON snapshot. Storage failures propagate to the caller.
+ *
+ * Synchronous reads (`groups`, `smartLists`, `listPrefs`, `boardPrefs`, `icon`) answer from memory,
+ * so screens open on their stored settings without waiting: `load` (the workspace's `start`) reads
+ * them, and this instance's reads and successful writes keep them current. Each answers `undefined`
+ * while it is unknown (before `load`, or after it failed); once loaded, a key with nothing stored
+ * answers its empty value. Writes made through another `LocalMeta` on the same store aren't seen.
+ */
 export class LocalMeta {
+  /** Stored values by key, as their async reads would answer. */
+  private readonly cache = new Map<string, unknown>();
+  private loaded = false;
+
   constructor(private readonly store: KeyValueStore) {}
+
+  /**
+   * Reads the groups, the smart lists, and the preferences and icons of these lists and boards into
+   * memory, for the synchronous reads. A list or board made later has nothing stored until written here.
+   */
+  async load(ids: { lists: readonly string[]; boards: readonly string[] }): Promise<void> {
+    await Promise.all([
+      this.serial('groups', () => this.readGroups()),
+      this.read<SmartListDefinition[]>('smartLists', []),
+      ...ids.lists.flatMap(id => [this.getListPrefs(id), this.getIcon(id)]),
+      ...ids.boards.map(id => this.getBoardPrefs(id)),
+    ]);
+    this.loaded = true;
+  }
+
+  private peek<T>(key: string, empty: T): T | undefined {
+    if (this.cache.has(key)) return this.cache.get(key) as T;
+    return this.loaded ? empty : undefined;
+  }
+
+  /** The stored groups, or undefined while unknown. */
+  groups<G extends ListGroup = ListGroup>(): G[] | undefined { return this.peek<G[]>('groups', []); }
+  smartLists(): SmartListDefinition[] | undefined { return this.peek<SmartListDefinition[]>('smartLists', []); }
+  listPrefs(url: string): ListPrefs | null | undefined { return this.peek<ListPrefs | null>(`list:${url}`, null); }
+  boardPrefs(id: string): BoardPrefs | null | undefined { return this.peek<BoardPrefs | null>(`board:${id}`, null); }
+  icon(url: string): string | null | undefined { return this.peek<string | null>(`icon:${url}`, null); }
 
   /** Runs after every earlier serialised task on this store's key (of any `LocalMeta` instance). */
   private serial<T>(key: string, task: () => Promise<T>): Promise<T> {
@@ -49,8 +90,14 @@ export class LocalMeta {
     return run;
   }
 
+  /** A read fills the memory only for a key not known yet: a write since it started is newer. */
   private async read<T>(key: string, fallback: T): Promise<T> {
-    const raw = await this.store.get(key);
+    const value = this.parse(await this.store.get(key), fallback);
+    if (CACHED.test(key) && !this.cache.has(key)) this.cache.set(key, value);
+    return value;
+  }
+
+  private parse<T>(raw: string | null, fallback: T): T {
     if (raw === null) return fallback;
     try {
       const entry = JSON.parse(raw);
@@ -60,8 +107,14 @@ export class LocalMeta {
     }
   }
 
-  private write(key: string, value: unknown) {
-    return this.store.set(key, JSON.stringify({ version: 1, value }));
+  private async write(key: string, value: unknown) {
+    await this.store.set(key, JSON.stringify({ version: 1, value }));
+    if (CACHED.test(key)) this.cache.set(key, value);
+  }
+
+  private async remove(key: string) {
+    await this.store.remove(key);
+    if (CACHED.test(key)) this.cache.set(key, null);
   }
 
   /**
@@ -69,8 +122,11 @@ export class LocalMeta {
    * another field name) reads as having no lists.
    */
   private async readGroups<G extends ListGroup>(): Promise<G[]> {
-    const stored = await this.read<G[]>('groups', []);
-    return stored.map(g => (Array.isArray(g.listIds) ? g : { ...g, listIds: [] }));
+    const stored = this.parse<G[]>(await this.store.get('groups'), []);
+    const groups = stored.map(g => (Array.isArray(g.listIds) ? g : { ...g, listIds: [] }));
+    // Group reads and writes run in order (`serial`): the read is current.
+    this.cache.set('groups', groups);
+    return groups;
   }
 
   /** Groups are written by Home and by the workspace (a deleted list): reads and writes run in order. */
@@ -152,7 +208,7 @@ export class LocalMeta {
 
   getIcon(url: string) { return this.read<string | null>(`icon:${url}`, null); }
   setIcon(url: string, icon: string | null) {
-    return icon === null ? this.store.remove(`icon:${url}`) : this.write(`icon:${url}`, icon);
+    return icon === null ? this.remove(`icon:${url}`) : this.write(`icon:${url}`, icon);
   }
 
   /**
@@ -161,7 +217,7 @@ export class LocalMeta {
    */
   async forgetList(url: string) {
     await Promise.all(['sections', 'membership', 'list', 'icon'].map(
-      prefix => this.store.remove(`${prefix}:${url}`),
+      prefix => this.remove(`${prefix}:${url}`),
     ));
   }
 
@@ -186,7 +242,7 @@ export class LocalMeta {
     await this.forgetList(from);
   }
 
-  forgetBoard(id: string) { return this.store.remove(`board:${id}`); }
+  forgetBoard(id: string) { return this.remove(`board:${id}`); }
 
   /** A board created here got its server id: its preferences follow it (unless it has its own). */
   async moveBoardPrefs(from: string, to: string) {

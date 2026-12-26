@@ -1,6 +1,7 @@
 import { Host, NavigationDestination, NavigationStack, ZStack } from '@expo/ui/swift-ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { errorText } from './data/errorText';
 import type { LocalMeta } from './data/local';
 import { selectBoards } from './data/store/selectors';
 import type { SyncStore } from './data/sync/store';
@@ -16,6 +17,8 @@ import { actOnCard } from './features/smart/card';
 import { SmartScreen } from './features/smart/SmartScreen';
 import { accountSourceOf, boardsSourceOf, type ListSource } from './features/sources';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
+import { onForeground } from './platform/appState';
+import { networkConnectivity } from './platform/connectivity';
 import { removeLegacyData } from './platform/legacyData';
 import { createDeviceMeta } from './platform/localMeta';
 import { openSyncStore } from './platform/syncStore';
@@ -35,7 +38,9 @@ const openDevice = (): DeviceStorage => ({ records: openSyncStore('device'), met
 /**
  * The app: launches straight into Home on the device's own store, no account. At launch the data
  * of earlier versions goes (`removeLegacyData`, nothing is imported), then the workspace loads every
- * saved row before Home's first render. `device` and `clearLegacy` are test seams.
+ * saved row and the device metadata before Home's first render; it never waits for a backend. The
+ * workspace hears the device's network, and the app coming back to the foreground asks it for a
+ * pass. `device` and `clearLegacy` are test seams.
  */
 export function Root({ device = openDevice, clearLegacy = removeLegacyData }: {
   device?: () => DeviceStorage;
@@ -48,11 +53,12 @@ export function Root({ device = openDevice, clearLegacy = removeLegacyData }: {
   useEffect(() => {
     let live = true;
     let opened: Workspace | undefined;
+    const connectivity = networkConnectivity();
     void (async () => {
       // The old files are best effort: a failure to remove them never blocks the launch.
       await clearLegacy().catch(() => undefined);
       if (!live) return;
-      opened = new Workspace(device());
+      opened = new Workspace({ ...device(), connectivity });
       try {
         await opened.start();
         if (live) setWorkspace(opened);
@@ -62,6 +68,7 @@ export function Root({ device = openDevice, clearLegacy = removeLegacyData }: {
     })();
     return () => {
       live = false;
+      connectivity.dispose();
       // What was changed is still stored before the store lets go.
       const closing = opened;
       if (closing) void closing.persisted().then(() => closing.dispose());
@@ -93,23 +100,26 @@ export function Root({ device = openDevice, clearLegacy = removeLegacyData }: {
 function TaskListRoute({ id, session, services, deletion, leave }: {
   id: string; session: ListSource | undefined; services: HomeServices; deletion: ListDeletion; leave: (id: string) => void;
 }) {
-  const { account, meta } = services;
+  const { account, meta, sync } = services;
   const [opened] = useState(() => account.lists().find(l => l.id === id));
   const [source] = useState(session);
   const deleteList = useCallback(() => deletion.remove(id), [deletion, id]);
   const save = useCallback(async (draft: Draft) => { saveList(account, draft, id); }, [account, id]);
   if (!source) return null;
   return (
-    <TaskListScreen source={source} account={account} meta={meta} saveList={save}
+    <TaskListScreen source={source} account={account} meta={meta} saveList={save} sync={sync?.run}
       title={opened?.name ?? ''} color={opened?.color} deleteList={deleteList} onDeleted={() => leave(id)} />
   );
 }
 
 /** Home -> (task list | smart results | board); boards and smart results open a card in one details sheet. */
 function Device({ workspace }: { workspace: Workspace }) {
+  // Pull to refresh on every screen: a full pass (at once with nothing connected).
+  const sync = useCallback(() => workspace.sync({ full: true }), [workspace]);
   const home = useMemo<HomeServices>(() => ({
-    account: accountSourceOf(workspace), meta: workspace.meta, boards: boardsSourceOf(workspace),
-  }), [workspace]);
+    account: accountSourceOf(workspace), meta: workspace.meta, boards: boardsSourceOf(workspace), sync: { run: sync },
+  }), [workspace, sync]);
+  useEffect(() => onForeground(() => workspace.foreground()), [workspace]);
   const { boards } = home;
   const [path, setPath] = useState<string[]>([]);
   const navigate = useCallback((value: string) => setPath([value]), []);
@@ -143,8 +153,13 @@ function Device({ workspace }: { workspace: Workspace }) {
       // A deleted board's route renders nothing while it closes (a session would outlive the board).
       const session = workspace.existingBoardSession(id);
       if (!session) return null;
-      return <DeckBoardScreen session={session} meta={workspace.meta} onOpen={openCardSheet}
-        deleteBoard={() => { boards.delete(id).catch(() => undefined); }} active={path.at(-1) === value && !openCard} />;
+      // A delete that failed shows in the board's alert; once the board is gone (only its preferences
+      // stayed behind) there is nothing to show it on.
+      const deleteBoard = () => {
+        boards.delete(id).catch((error) => workspace.existingBoardSession(id)?.note(errorText(error)));
+      };
+      return <DeckBoardScreen session={session} meta={workspace.meta} onOpen={openCardSheet} sync={sync}
+        deleteBoard={deleteBoard} active={path.at(-1) === value && !openCard} />;
     }
     const openHere = (boardId: string, cardId: string) => {
       if (top.current === value) openCardSheet(boardId, cardId);

@@ -145,7 +145,7 @@ export function HomeScreen({
             <ConfirmDelete kind={deletion?.kind ?? 'List'} visible={!!deletion}
               setVisible={shown => { if (!shown) setDeletion(undefined); }}
               confirm={() => { if (deletion) void remove(deletion).then(setNotice); setDeletion(undefined); }}>
-              <List modifiers={[
+              <List testID="home-list" modifiers={[
                 refreshable(pull), font({ textStyle: 'body' }), environment('editMode', editing && !query.trim() ? 'active' : 'inactive'),
                 textInputAutocapitalization('never'),
                 searchable(search, { placement: 'navigationBarDrawer', prompt: 'Search', onChange: setQuery }),

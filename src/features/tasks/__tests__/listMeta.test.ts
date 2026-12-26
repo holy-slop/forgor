@@ -2,8 +2,9 @@ import { listFixture } from '../../__tests__/helpers/workspaceSource';
 import { useListMeta } from '../useListMeta';
 
 jest.mock('react', () => ({
-  useState: (init: unknown) => [init, jest.fn()],
+  useState: (init: unknown) => [typeof init === 'function' ? init() : init, jest.fn()],
   useEffect: (effect: () => unknown) => effect(),
+  useLayoutEffect: (effect: () => unknown) => effect(),
   useRef: (current: unknown) => ({ current }),
 }));
 
@@ -37,4 +38,16 @@ test('preferences apply at once and are saved on this device', async () => {
   expect(dispatch).toHaveBeenCalledWith({ type: 'setShowCompleted', value: true });
   await local.flush();
   expect(await meta.getListPrefs(listId)).toEqual({ sort: 'due', showCompleted: true });
+});
+
+test('preferences known without a read (loaded at launch or written since) apply at once', async () => {
+  const { meta, source: controller, listId } = await listFixture([]);
+  await meta.setListPrefs(listId, { sort: 'title', showCompleted: true });
+  const read = jest.spyOn(meta, 'getListPrefs');
+  const dispatch = jest.spyOn(controller, 'dispatch');
+  const local = useListMeta(meta, controller);
+  expect(local.ready).toBe(true);
+  expect(local.sort).toBe('title');
+  expect(dispatch).toHaveBeenCalledWith({ type: 'setShowCompleted', value: true });
+  expect(read).not.toHaveBeenCalled();
 });

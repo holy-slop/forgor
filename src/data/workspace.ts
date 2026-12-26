@@ -36,6 +36,18 @@ export interface ConnectedBackend {
   boards: boolean;
 }
 
+/**
+ * The sync state for the UI: the connected backend, and the scheduler's offline and sign-in flags
+ * (never a banner: Sign In Again reads `auth`). Nothing connected: both false.
+ */
+export interface WorkspaceStatus {
+  backend?: { id: string; label: string };
+  offline: boolean;
+  auth: boolean;
+}
+
+const UNCONNECTED: WorkspaceStatus = { offline: false, auth: false };
+
 /** A connected backend: its engine, the scheduler driving it, and the hooks to undo. */
 interface Connection {
   backend: ConnectedBackend;
@@ -74,9 +86,10 @@ interface Watch {
 const LOCAL_ONLY: ReadonlySet<TableName> = new Set(['drafts']);
 
 /**
- * What the screens talk to: the local store, its sessions, the device-only metadata, the
- * conflicts, and at most one connected backend (`connect`), synced by a `SyncEngine` that a
- * `SyncScheduler` drives (passes on launch, on connectivity, after user edits and on `sync`).
+ * What the screens talk to: the local store, its sessions, the device-only metadata (loaded by
+ * `start` for synchronous reads), the conflicts, and at most one connected backend (`connect`),
+ * synced by a `SyncEngine` that a `SyncScheduler` drives (passes on launch, on connectivity, after
+ * user edits, on `foreground` and on `sync`), with its state in `status`.
  */
 export class Workspace {
   readonly store: LocalStore;
@@ -86,6 +99,7 @@ export class Workspace {
   private readonly now: () => string;
   private readonly date = () => new Date(this.now());
   private readonly connectivity?: Connectivity;
+  private readonly timers?: Timers;
   private readonly log?: (message: string) => void;
   private readonly lists = new Map<string, ListSession>();
   private readonly boards = new Map<string, BoardSession>();
@@ -94,6 +108,13 @@ export class Workspace {
   private loaded = false;
   private startFailed = false;
   private connection: Connection | undefined;
+  /** The engine `disconnect` is letting go of (its last pass finishing); `connect` waits for it. */
+  private disconnecting: Promise<void> | undefined;
+  /** Counts `disconnect` calls: a `connect` that waited past one gives up. */
+  private disconnects = 0;
+  private disposed = false;
+  private statusSnapshot: WorkspaceStatus = UNCONNECTED;
+  private readonly statusListeners = new Set<() => void>();
   /** Open `watchComments` watches, each with the connected engine's watch while one is connected. */
   private readonly watches = new Set<Watch>();
 
@@ -101,17 +122,24 @@ export class Workspace {
     this.meta = options.meta;
     this.now = options.now ?? (() => new Date().toISOString());
     this.connectivity = options.connectivity;
+    this.timers = options.timers;
     this.log = options.log;
     this.store = new LocalStore(options.records, { timers: options.timers, newId: options.newId });
     this.conflicts = new WorkspaceConflicts(options.records, this.date, () => void this.connection?.scheduler.run());
   }
 
-  /** Loads the store, then the conflicts. */
+  /**
+   * Loads the store, then the conflicts and the device metadata of its lists and boards. Metadata
+   * that cannot be read fails nothing: its synchronous reads stay unknown (screens read it async).
+   */
   start(): Promise<void> {
     this.started ??= (async () => {
       try {
         await this.store.hydrate();
-        await this.conflicts.hydrate();
+        const { lists, boards } = this.store.getState().tables;
+        const meta = this.meta.load({ lists: [...lists.keys()], boards: [...boards.keys()] })
+          .catch((error) => this.log?.(`meta: loading failed: ${errorCategory(error)}`));
+        await Promise.all([this.conflicts.hydrate(), meta]);
         this.loaded = true;
       } catch (error) {
         this.startFailed = true;
@@ -126,18 +154,50 @@ export class Workspace {
     return this.connection?.backend;
   }
 
+  /** The sync state (the same object while nothing changed). */
+  get status(): WorkspaceStatus {
+    return this.statusSnapshot;
+  }
+
+  /** Calls `listener` whenever `status` changes; returns the undo. */
+  subscribeStatus = (listener: () => void): (() => void) => {
+    this.statusListeners.add(listener);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  };
+
+  private updateStatus(): void {
+    const connection = this.connection;
+    const sync = connection?.scheduler.getSnapshot();
+    const next: WorkspaceStatus = connection && sync
+      ? { backend: { id: connection.backend.id, label: connection.backend.label }, offline: sync.offline, auth: sync.auth }
+      : UNCONNECTED;
+    const prev = this.statusSnapshot;
+    if (prev.backend?.id === next.backend?.id && prev.backend?.label === next.backend?.label &&
+      prev.offline === next.offline && prev.auth === next.auth) return;
+    this.statusSnapshot = next;
+    for (const listener of [...this.statusListeners]) listener();
+  }
+
   /**
    * Syncs the store with `adapter` from now on: its engine's resolvers are registered, user edits
    * (other than drafts) and the device going online start passes, and the launch pass runs (after
-   * `start`). One backend at a time: connecting another while one is connected throws. A store
-   * that failed to load is never synced (a pass would pull every server object again as new rows
-   * over it): connecting after a failed `start` throws, and passes wait for a `start` that loads.
+   * `start`). A `disconnect` still letting go of the previous engine is waited for first, so one
+   * engine runs at a time; a `disconnect` asked meanwhile wins (this rejects). One backend at a
+   * time: connecting another while one is connected rejects. A store that failed to load is never
+   * synced (a pass would pull every server object again as new rows over it): connecting after a
+   * failed `start` rejects, and passes wait for a `start` that loads.
    */
-  connect(adapter: BackendAdapter): void {
-    if (this.connection) throw new Error('A backend is already connected');
+  async connect(adapter: BackendAdapter): Promise<void> {
     const started = this.started;
     if (!started) throw new Error('Start the workspace before connecting a backend');
     if (this.startFailed) throw new Error('The device store could not be loaded');
+    const disconnects = this.disconnects;
+    await this.disconnecting;
+    if (this.disposed) throw new Error('The workspace was disposed');
+    if (this.disconnects !== disconnects) throw new Error('Disconnected before the backend was connected');
+    if (this.connection) throw new Error('A backend is already connected');
     const engine = new SyncEngine({
       store: this.store,
       adapter,
@@ -146,9 +206,11 @@ export class Workspace {
       log: this.log,
       onNotice: (containerId, message) => (this.existingListSession(containerId) ?? this.existingBoardSession(containerId))?.note(message),
       onListRemoved: (listId) => {
+        this.dropListSession(listId);
         this.meta.removeList(listId).catch((error) => this.log?.(`sync: forgetting a list failed: ${errorCategory(error)}`));
       },
       onBoardRemoved: (boardId) => {
+        this.dropBoardSession(boardId);
         this.meta.forgetBoard(boardId).catch((error) => this.log?.(`sync: forgetting a board failed: ${errorCategory(error)}`));
       },
     });
@@ -163,7 +225,9 @@ export class Workspace {
       },
       stalled: () => engine.stalled(),
     };
-    const scheduler = new SyncScheduler(target, this.connectivity, { now: this.date, ready: () => started, log: this.log });
+    const scheduler = new SyncScheduler(target, this.connectivity, {
+      now: this.date, ready: () => started, log: this.log, timers: this.timers,
+    });
     this.connection = {
       backend: { id: adapter.id, label: adapter.label, lists: !!adapter.lists, boards: !!adapter.boards },
       engine,
@@ -174,28 +238,42 @@ export class Workspace {
         this.store.subscribeEdits((tables) => {
           if ([...tables].some((table) => !LOCAL_ONLY.has(table))) scheduler.noteEdit();
         }),
+        scheduler.subscribe(() => this.updateStatus()),
       ],
     };
     for (const watch of this.watches) watch.off = engine.watch(watch.cardId);
+    this.updateStatus();
     scheduler.start();
   }
 
   /**
-   * Stops syncing: no pass starts from now on, the running one finishes, then the engine lets go.
-   * Rows keep their sync metadata (part 5 asks whether to remove or keep them).
+   * Stops syncing: no pass starts from now on, the running one finishes, then the engine lets go
+   * (resolves then; a second call meanwhile gets the same promise). Rows keep their sync metadata.
    */
-  async disconnect(): Promise<void> {
+  disconnect(): Promise<void> {
+    this.disconnects++;
     const connection = this.connection;
-    if (!connection) return;
+    if (!connection) return this.disconnecting ?? Promise.resolve();
     this.connection = undefined;
     this.close(connection);
-    await connection.settled();
-    connection.engine.dispose();
+    this.updateStatus();
+    const disconnecting: Promise<void> = connection.settled()
+      .then(() => connection.engine.dispose())
+      .finally(() => {
+        if (this.disconnecting === disconnecting) this.disconnecting = undefined;
+      });
+    this.disconnecting = disconnecting;
+    return disconnecting;
   }
 
   /** A pass now (or the follow-up after the running one); resolves at once when nothing is connected. */
   sync(options: { full?: boolean } = {}): Promise<void> {
     return this.connection?.scheduler.run({ full: options.full }) ?? Promise.resolve();
+  }
+
+  /** The app came back to the foreground: a pass, full when the last full one is 5 minutes old. */
+  foreground(): void {
+    this.connection?.scheduler.foreground();
   }
 
   /**
@@ -267,9 +345,19 @@ export class Workspace {
 
   async deleteList(id: string): Promise<void> {
     this.store.transact((tx) => deleteList(tx, id));
+    this.dropListSession(id);
+    await this.meta.removeList(id);
+  }
+
+  /** A list gone from the device: its cached session lets go (a route that holds it keeps its last state). */
+  private dropListSession(id: string): void {
     this.lists.get(id)?.dispose();
     this.lists.delete(id);
-    await this.meta.removeList(id);
+  }
+
+  private dropBoardSession(id: string): void {
+    this.boards.get(id)?.dispose();
+    this.boards.delete(id);
   }
 
   /** On the connected backend when it has boards, else on the device. */
@@ -280,8 +368,7 @@ export class Workspace {
 
   async deleteBoard(id: string): Promise<void> {
     this.store.transact((tx) => deleteBoard(tx, id));
-    this.boards.get(id)?.dispose();
-    this.boards.delete(id);
+    this.dropBoardSession(id);
     await this.meta.forgetBoard(id);
   }
 
@@ -329,12 +416,15 @@ export class Workspace {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.disconnects++;
     const connection = this.connection;
     this.connection = undefined;
     if (connection) {
       this.close(connection);
       connection.engine.dispose();
     }
+    this.statusListeners.clear();
     for (const s of this.lists.values()) s.dispose();
     for (const s of this.boards.values()) s.dispose();
     this.lists.clear();

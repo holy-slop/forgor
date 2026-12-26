@@ -307,6 +307,18 @@ async function renderBoard(view: 'list' | 'columns', { doneColumn = false, empty
   return { root, session, all, find, cards, columns };
 }
 
+test('a board whose view the device already knows opens in it on the first render, with no read', async () => {
+  jest.requireMock<Record<string, unknown>>('react-native').AppState ??= { addEventListener: () => ({ remove() {} }) };
+  const { session, meta } = await launchPlan({});
+  await meta.setBoardPrefs(session.boardId, { view: 'columns' });
+  const read = jest.spyOn(meta, 'getBoardPrefs');
+  const root = createRoot();
+  mounted.add(root);
+  await act(async () => root.render(<DeckBoardScreen session={session} meta={meta} onOpen={jest.fn()} active />));
+  expect(root.container.queryAll(i => i.props.testID === 'view-switch')[0]?.props.selection).toBe('columns');
+  expect(read).not.toHaveBeenCalled();
+});
+
 test.each(['list', 'columns'] as const)('column header has no count (%s view)', async view => {
   const { root, session, all } = await renderBoard(view);
   const { columns } = session.getSnapshot();

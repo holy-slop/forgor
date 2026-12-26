@@ -154,7 +154,7 @@ async function main() {
   let listUrl = '';
   try {
     await step('1. connect: only "Spike Test…" lists are pulled', async () => {
-      workspace.connect(adapter);
+      await workspace.connect(adapter);
       await workspace.sync();
       const rows = listRows();
       need(rows.length > 0, 'no list was pulled');

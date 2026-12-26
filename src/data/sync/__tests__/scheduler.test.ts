@@ -1,4 +1,4 @@
-import { HttpError, OfflineError } from '../../errors';
+import { AuthError, HttpError, OfflineError } from '../../errors';
 import { ManualConnectivity } from '../connectivity';
 import { SyncScheduler, type SyncTarget } from '../scheduler';
 
@@ -182,6 +182,54 @@ it('other failures are no offline state and schedule nothing', async () => {
   expect(s.scheduler.getSnapshot().offline).toBe(false);
   await s.clock.advance(600_000);
   expect(s.calls).toHaveLength(PASS.length);
+});
+
+it('a sign-in failure sets auth (no offline state, no backoff) until a pass meets none', async () => {
+  const s = setup({ online: true });
+  await s.started();
+  expect(s.scheduler.getSnapshot().auth).toBe(false);
+  s.failures.set('lists', new AuthError());
+  await s.scheduler.run();
+  expect(s.scheduler.getSnapshot()).toMatchObject({ auth: true, offline: false });
+  await s.clock.advance(600_000);
+  expect(s.calls).toEqual(PASS);
+  // A pass that ends offline proves nothing about the sign-in.
+  s.failures.set('lists', new OfflineError());
+  await s.scheduler.run();
+  expect(s.scheduler.getSnapshot()).toMatchObject({ auth: true, offline: true });
+  await s.scheduler.run();
+  expect(s.scheduler.getSnapshot()).toMatchObject({ auth: false, offline: false });
+  // A worker's 401 outside a pass.
+  s.scheduler.noteFailure(new AuthError());
+  expect(s.scheduler.getSnapshot().auth).toBe(true);
+});
+
+it('uses the timers it is given for the edit debounce and the backoff', async () => {
+  const set: { fn: () => void; ms: number; cancelled: boolean }[] = [];
+  const timers = {
+    set(fn: () => void, ms: number) {
+      const timer = { fn, ms, cancelled: false };
+      set.push(timer);
+      return () => { timer.cancelled = true; };
+    },
+  };
+  const s = setup({ online: true });
+  const scheduler = new SyncScheduler(s.target, s.connectivity, { timers });
+  scheduler.start();
+  await s.clock.advance(0);
+  s.calls.length = 0;
+  scheduler.noteEdit();
+  scheduler.noteEdit();
+  expect(set.map((t) => [t.ms, t.cancelled])).toEqual([[300, true], [300, false]]);
+  set[1].fn();
+  await s.clock.advance(0);
+  expect(s.calls).toEqual(EDIT_PASS);
+  s.failures.set('lists', new OfflineError());
+  await scheduler.run();
+  expect(set.at(-1)).toMatchObject({ ms: 5_000, cancelled: false });
+  scheduler.dispose();
+  expect(set.at(-1)!.cancelled).toBe(true);
+  expect(jest.getTimerCount()).toBe(0);
 });
 
 it('an offline failure reported outside a pass (a worker) sets offline and schedules the backoff', async () => {

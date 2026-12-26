@@ -105,6 +105,14 @@ export async function loadSelection(meta: LocalMeta, session: BoardSession) {
   return pending.get(session) ?? meta.getBoardPrefs(session.boardId);
 }
 
+const LIST_VIEW: BoardPrefs = { view: 'list' };
+
+/** The board's view known without waiting (the device metadata loaded at launch); undefined while unknown. */
+export function knownSelection(meta: LocalMeta, session: BoardSession): BoardPrefs | undefined {
+  const known = pending.get(session) ?? meta.boardPrefs(session.boardId);
+  return known === undefined ? undefined : known ?? LIST_VIEW;
+}
+
 /** Remembers the board's view and selected column (its id) on the device. */
 export async function rememberSelection(meta: LocalMeta, session: BoardSession, view: BoardPrefs['view'],
   currentColumnId?: string) {

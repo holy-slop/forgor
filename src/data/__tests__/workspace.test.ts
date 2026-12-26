@@ -1,6 +1,8 @@
 import { createDemoAdapter } from '../backends/demo';
 import type { BackendAdapter } from '../backends/types';
 import { MemoryDeckServer } from '../deck/memoryServer';
+import { SyncEngine } from '../engine/engine';
+import { AuthError, OfflineError } from '../errors';
 import { MemoryListCollections } from '../demo/collections';
 import { LocalMeta, MemoryKeyValueStore } from '../local';
 import { MemoryTodoStore } from '../memoryStore';
@@ -197,6 +199,49 @@ describe('Workspace', () => {
     workspace.dispose();
   });
 
+  it('start loads LocalMeta so groups are there on the first read', async () => {
+    const records = new MemorySyncStore();
+    const kv = new MemoryKeyValueStore();
+    // An earlier run: a list and a board with their device metadata.
+    const { workspace: first, ids } = await makeWorkspace({ lists: [{ name: 'A' }], boards: [{ title: 'P' }] }, { records, meta: new LocalMeta(kv) });
+    const groups = [{ id: 'g', name: 'G', listIds: [ids.A] }];
+    const smart = [{ id: 's', name: 'S', icon: 'star', color: '#000000', filter: { includeCompleted: false } }];
+    await first.meta.setGroups(groups);
+    await first.meta.setSmartLists(smart);
+    await first.meta.setListPrefs(ids.A, { sort: 'due', showCompleted: true });
+    await first.meta.setBoardPrefs(ids.P, { view: 'columns' });
+    await first.meta.setIcon(ids.A, 'star');
+    await first.persisted();
+    first.dispose();
+
+    const meta = new LocalMeta(kv);
+    const second = new Workspace({ records, meta });
+    expect(meta.groups()).toBeUndefined();
+    await second.start();
+    expect(meta.groups()).toEqual(groups);
+    expect(meta.smartLists()).toEqual(smart);
+    expect(meta.listPrefs(ids.A)).toEqual({ sort: 'due', showCompleted: true });
+    expect(meta.boardPrefs(ids.P)).toEqual({ view: 'columns' });
+    expect(meta.icon(ids.A)).toBe('star');
+    // Loaded: what has nothing stored reads as nothing, with no wait.
+    expect(meta.listPrefs('later')).toBeNull();
+    expect(meta.boardPrefs('later')).toBeNull();
+    expect(meta.icon('later')).toBeNull();
+    second.dispose();
+  });
+
+  it('device metadata that cannot be read never fails start; its reads stay asynchronous', async () => {
+    const kv = new MemoryKeyValueStore();
+    jest.spyOn(kv, 'get').mockRejectedValue(new Error('disk'));
+    const log = jest.fn();
+    const meta = new LocalMeta(kv);
+    const workspace = new Workspace({ records: new MemorySyncStore(), meta, log });
+    await expect(workspace.start()).resolves.toBeUndefined();
+    expect(meta.groups()).toBeUndefined();
+    expect(log).toHaveBeenCalledWith('meta: loading failed: error');
+    workspace.dispose();
+  });
+
   it('existingBoardSession gives the session while the board exists and never makes one for a deleted board', async () => {
     const { workspace, ids } = await makeWorkspace({ boards: [{ title: 'P' }, { title: 'Q' }] });
     const made = jest.spyOn(workspace, 'boardSession');
@@ -256,7 +301,7 @@ describe('Workspace with a backend', () => {
     const { workspace } = await makeWorkspace();
     const server = demo({ m: 'buy milk' });
     expect(workspace.backend).toBeUndefined();
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     expect(workspace.backend).toEqual({ id: 'demo', label: 'Demo Server', lists: true, boards: false });
     await workspace.sync();
     const id = listIdOf(workspace, 'Work');
@@ -278,8 +323,8 @@ describe('Workspace with a backend', () => {
     const { workspace } = await makeWorkspace();
     await expect(workspace.sync()).resolves.toBeUndefined();
     const server = demo();
-    workspace.connect(server.adapter);
-    expect(() => workspace.connect(demo().adapter)).toThrow();
+    await workspace.connect(server.adapter);
+    await expect(workspace.connect(demo().adapter)).rejects.toThrow();
     await workspace.disconnect();
   });
 
@@ -288,7 +333,7 @@ describe('Workspace with a backend', () => {
     const edits = jest.fn();
     workspace.store.subscribeEdits(edits);
     const server = demo({ a: 'A', b: 'B' });
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await workspace.sync({ full: true });
     expect(workspace.task(listIdOf(workspace, 'Work'), 'a')).toBeDefined();
     expect(edits).not.toHaveBeenCalled();
@@ -301,7 +346,7 @@ describe('Workspace with a backend', () => {
   it('draft writes do not wake sync', async () => {
     const { workspace } = await makeWorkspace();
     const server = demo();
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await workspace.sync();
     server.passes.mockClear();
     workspace.store.transact((tx) => tx.put('drafts', 'comment:c1', { key: 'comment:c1', text: 'typing', rev: 1 }));
@@ -313,7 +358,7 @@ describe('Workspace with a backend', () => {
   it('a second pass with no changes reads no list contents (the demo lists carry tokens)', async () => {
     const { workspace } = await makeWorkspace();
     const server = demo({ m: 'buy milk' });
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await workspace.sync();
     const from = server.todos.calls.length;
     await workspace.sync();
@@ -324,7 +369,7 @@ describe('Workspace with a backend', () => {
   it('a new list goes to the connected lists backend', async () => {
     const { workspace } = await makeWorkspace();
     const server = demo();
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await workspace.sync();
     const id = workspace.createList({ name: 'Errands', color: '#FF2D55' });
     expect(workspace.store.getState().tables.lists.get(id)!.sync).toEqual({ backend: 'demo' });
@@ -336,7 +381,7 @@ describe('Workspace with a backend', () => {
   it('with a boards-only adapter a new list stays on the device', async () => {
     const { workspace } = await makeWorkspace();
     const boardsOnly: BackendAdapter = { ...createDemoAdapter({ deck: new MemoryDeckServer() }), id: 'boards-only', label: 'Boards Only' };
-    workspace.connect(boardsOnly);
+    await workspace.connect(boardsOnly);
     expect(workspace.backend).toEqual({ id: 'boards-only', label: 'Boards Only', lists: false, boards: true });
     const id = workspace.createList({ name: 'Errands', color: '#FF2D55' });
     expect(workspace.store.getState().tables.lists.get(id)!.sync).toBeUndefined();
@@ -346,7 +391,7 @@ describe('Workspace with a backend', () => {
   it('notices reach the list session', async () => {
     const { workspace } = await makeWorkspace();
     const server = demo({ p: { SUMMARY: 'Parent', ...DONE } });
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await workspace.sync();
     const id = listIdOf(workspace, 'Work');
     workspace.store.transact((tx) => void deleteTasks(tx, id, ['p'], 'clear'));
@@ -360,7 +405,7 @@ describe('Workspace with a backend', () => {
   it('a list removed by sync forgets its LocalMeta', async () => {
     const { workspace } = await makeWorkspace();
     const server = demo();
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await workspace.sync();
     const id = listIdOf(workspace, 'Work');
     await workspace.meta.setListPrefs(id, { sort: 'due', showCompleted: true });
@@ -374,13 +419,156 @@ describe('Workspace with a backend', () => {
     await workspace.disconnect();
   });
 
+  it('a list removed by sync drops its cached session', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = demo();
+    await workspace.connect(server.adapter);
+    await workspace.sync();
+    const id = listIdOf(workspace, 'Work');
+    const session = workspace.listSession(id);
+    const dispose = jest.spyOn(session, 'dispose');
+    await server.lists.deleteList(WORK.url);
+    await workspace.sync();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(workspace.listSession(id)).not.toBe(session);
+    await workspace.disconnect();
+  });
+
+  it('the scheduler uses the workspace timers', async () => {
+    const delays: number[] = [];
+    const timers = {
+      set(fn: () => void, ms: number) {
+        delays.push(ms);
+        const handle = setTimeout(fn, ms);
+        return () => clearTimeout(handle);
+      },
+    };
+    const { workspace } = await makeWorkspace({}, { timers });
+    const server = demo({ m: 'buy milk' });
+    await workspace.connect(server.adapter);
+    await workspace.sync();
+    const id = listIdOf(workspace, 'Work');
+    await settle(10_000);
+    delays.length = 0;
+    rename(workspace, id, 'm', 'buy oat milk');
+    // The edit's debounce.
+    expect(delays).toContain(300);
+    server.passes.mockClear();
+    await settle(300);
+    expect(server.passes).toHaveBeenCalledTimes(1);
+    await workspace.disconnect();
+  });
+
+  it('connect during an unfinished disconnect waits for it; one engine runs', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = demo({ m: 'buy milk' });
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    server.todos.beforeRequest = (call) => (call === 'REPORT' ? gate : undefined);
+    await workspace.connect(server.adapter);
+    await settle();
+    const attach = jest.spyOn(SyncEngine.prototype, 'attach');
+    const dispose = jest.spyOn(SyncEngine.prototype, 'dispose');
+    const disconnected = workspace.disconnect();
+    let connected = false;
+    const connecting = workspace.connect(server.adapter).then(() => (connected = true));
+    await settle();
+    expect(connected).toBe(false);
+    expect(workspace.backend).toBeUndefined();
+    expect(attach).not.toHaveBeenCalled();
+    server.todos.beforeRequest = undefined;
+    open();
+    await disconnected;
+    await connecting;
+    expect(workspace.backend?.id).toBe('demo');
+    // The old engine let go before the new one attached.
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(attach).toHaveBeenCalledTimes(1);
+    expect(dispose.mock.invocationCallOrder[0]).toBeLessThan(attach.mock.invocationCallOrder[0]);
+    await workspace.sync();
+    expect(workspace.task(listIdOf(workspace, 'Work'), 'm')!.title).toBe('buy milk');
+    attach.mockRestore();
+    dispose.mockRestore();
+    await workspace.disconnect();
+  });
+
+  it('a disconnect asked while a connect waits wins: the connect rejects and nothing is connected', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = demo();
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    server.todos.beforeRequest = (call) => (call === 'REPORT' ? gate : undefined);
+    await workspace.connect(server.adapter);
+    await settle();
+    const first = workspace.disconnect();
+    const connecting = workspace.connect(server.adapter);
+    const second = workspace.disconnect();
+    open();
+    await first;
+    await second;
+    await expect(connecting).rejects.toThrow();
+    expect(workspace.backend).toBeUndefined();
+  });
+
+  it('foreground runs a full pass after five minutes', async () => {
+    let time = Date.parse('2026-12-24T10:00:00Z');
+    const { workspace } = await makeWorkspace({}, { now: () => new Date(time).toISOString() });
+    // Nothing connected: nothing to do.
+    workspace.foreground();
+    const server = demo();
+    await workspace.connect(server.adapter);
+    await settle();
+    const runs = jest.spyOn(SyncEngine.prototype, 'run');
+    time += 60_000;
+    workspace.foreground();
+    await settle();
+    time += 5 * 60_000;
+    workspace.foreground();
+    await settle();
+    expect(runs.mock.calls.map(([options]) => options.full)).toEqual([false, true]);
+    runs.mockRestore();
+    await workspace.disconnect();
+  });
+
+  it('status reports offline and auth from the scheduler', async () => {
+    const { workspace } = await makeWorkspace();
+    expect(workspace.status).toEqual({ offline: false, auth: false });
+    const listener = jest.fn();
+    workspace.subscribeStatus(listener);
+    const server = demo();
+    await workspace.connect(server.adapter);
+    expect(workspace.status).toEqual({ backend: { id: 'demo', label: 'Demo Server' }, offline: false, auth: false });
+    expect(listener).toHaveBeenCalled();
+    await workspace.sync();
+    // The same snapshot while nothing changed (for useSyncExternalStore).
+    expect(workspace.status).toBe(workspace.status);
+
+    listener.mockClear();
+    server.passes.mockRejectedValueOnce(new OfflineError());
+    await workspace.sync();
+    expect(workspace.status).toMatchObject({ offline: true, auth: false });
+    expect(listener).toHaveBeenCalled();
+
+    server.passes.mockRejectedValueOnce(new AuthError());
+    await workspace.sync();
+    expect(workspace.status).toMatchObject({ offline: false, auth: true });
+
+    await workspace.sync();
+    expect(workspace.status).toMatchObject({ offline: false, auth: false });
+
+    listener.mockClear();
+    await workspace.disconnect();
+    expect(workspace.status).toEqual({ offline: false, auth: false });
+    expect(listener).toHaveBeenCalled();
+  });
+
   it('conflicts are hydrated by start and resolved after a restart; a resolution starts a pass', async () => {
     const records = new MemorySyncStore();
     const meta = new LocalMeta(new MemoryKeyValueStore());
     const server = demo({ m: 'buy milk' });
     const first = new Workspace({ records, meta });
     await first.start();
-    first.connect(server.adapter);
+    await first.connect(server.adapter);
     await first.sync();
     const id = listIdOf(first, 'Work');
     // A link set on both sides: one clashing field, so it is asked about (decision 13).
@@ -397,7 +585,7 @@ describe('Workspace with a backend', () => {
     expect(second.conflicts.getSnapshot().loaded).toBe(false);
     await second.start();
     expect(second.conflicts.getSnapshot()).toMatchObject({ loaded: true, conflicts: [expect.objectContaining({ id: cid })] });
-    second.connect(server.adapter);
+    await second.connect(server.adapter);
     await second.sync();
     server.passes.mockClear();
     const before = server.writes().length;
@@ -414,7 +602,7 @@ describe('Workspace with a backend', () => {
   it('disconnect stops passes; rows keep their sync metadata; a later connect syncs again', async () => {
     const { workspace } = await makeWorkspace();
     const server = demo({ m: 'buy milk' });
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await workspace.sync();
     const id = listIdOf(workspace, 'Work');
     const synced = workspace.store.getState().tables.lists.get(id)!.sync;
@@ -431,7 +619,7 @@ describe('Workspace with a backend', () => {
     const task = [...workspace.store.getState().tables.tasks.values()].find((r) => r.data.task.uid === 'm')!;
     expect(task.sync?.backend).toBe('demo');
 
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await workspace.sync();
     expect(server.writes()).toEqual(['PUT m.ics']);
     await workspace.disconnect();
@@ -443,7 +631,7 @@ describe('Workspace with a backend', () => {
     let open!: () => void;
     const gate = new Promise<void>((resolve) => (open = resolve));
     server.todos.beforeRequest = (call) => (call === 'REPORT' ? gate : undefined);
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await settle();
     let done = false;
     const disconnected = workspace.disconnect().then(() => (done = true));
@@ -468,15 +656,16 @@ describe('Workspace with a backend', () => {
     const failed = make();
     await expect(failed.start()).rejects.toThrow();
     const late = demo({ m: 'buy milk' });
-    expect(() => failed.connect(late.adapter)).toThrow();
+    await expect(failed.connect(late.adapter)).rejects.toThrow();
     expect(failed.backend).toBeUndefined();
     failed.dispose();
 
     const early = make();
     const starting = early.start();
     const server = demo({ m: 'buy milk' });
-    early.connect(server.adapter);
+    const connecting = early.connect(server.adapter);
     await expect(starting).rejects.toThrow();
+    await connecting;
     await early.sync({ full: true });
     await settle(600_000);
     expect(server.passes).not.toHaveBeenCalled();
@@ -514,7 +703,7 @@ describe('Workspace with a boards backend', () => {
   it('connect pulls the demo boards into the store', async () => {
     const { workspace } = await makeWorkspace();
     const server = deckDemo();
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     expect(workspace.backend).toEqual({ id: 'demo', label: 'Demo Server', lists: false, boards: true });
     await workspace.sync();
     const { tables, index } = workspace.store.getState();
@@ -530,7 +719,7 @@ describe('Workspace with a boards backend', () => {
   it('a new board goes to the connected boards backend; with a lists-only adapter it stays on the device', async () => {
     const { workspace } = await makeWorkspace();
     const server = deckDemo();
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await workspace.sync();
     const id = workspace.createBoard({ title: 'Trips', color: 'ff2d55' });
     expect(workspace.store.getState().tables.boards.get(id)!.sync).toEqual({ backend: 'demo' });
@@ -540,7 +729,7 @@ describe('Workspace with a boards backend', () => {
     await workspace.disconnect();
 
     const { workspace: other } = await makeWorkspace();
-    other.connect(demo().adapter);
+    await other.connect(demo().adapter);
     const kept = other.createBoard({ title: 'Trips', color: 'ff2d55' });
     expect(other.store.getState().tables.boards.get(kept)!.sync).toBeUndefined();
     await other.disconnect();
@@ -550,7 +739,7 @@ describe('Workspace with a boards backend', () => {
     const { workspace, ids } = await makeWorkspace({ lists: [{ name: 'Home', tasks: [{ title: 'milk' }] }], boards: [{ title: 'Local' }] });
     // Different ids, so a row either one claimed would show it.
     const server = deckDemo();
-    workspace.connect({ ...server.adapter, id: 'boards-only' });
+    await workspace.connect({ ...server.adapter, id: 'boards-only' });
     await workspace.sync({ full: true });
     expect(workspace.store.getState().tables.lists.get(ids.Home)!.sync).toBeUndefined();
     expect([...workspace.store.getState().tables.tasks.values()].every((r) => r.sync === undefined)).toBe(true);
@@ -562,7 +751,7 @@ describe('Workspace with a boards backend', () => {
     };
     const before = boardTables();
     const lists = demo({ m: 'buy milk' });
-    workspace.connect({ ...lists.adapter, id: 'lists-only' });
+    await workspace.connect({ ...lists.adapter, id: 'lists-only' });
     await workspace.sync({ full: true });
     expect(workspace.store.getState().tables.lists.size).toBeGreaterThan(1);
     // The board rows, synced before or local, are as they were: nothing of them goes to the lists-only backend.
@@ -576,7 +765,7 @@ describe('Workspace with a boards backend', () => {
   it('watched cards\' comments are read every pass', async () => {
     const { workspace } = await makeWorkspace();
     const server = deckDemo();
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await workspace.sync();
     const other = idWhere(workspace.store.getState().tables.cards, (c) => c.title === 'Other');
     server.deck.addComment(server.other, { message: 'Hi', actorId: 'alice' });
@@ -592,7 +781,7 @@ describe('Workspace with a boards backend', () => {
 
     // The watch survives a reconnect.
     await workspace.disconnect();
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await settle(); // the launch pass
     from = server.deck.calls.length;
     await workspace.sync();
@@ -609,12 +798,12 @@ describe('Workspace with a boards backend', () => {
   it('a watch made before connecting holds once a backend is connected', async () => {
     const { workspace } = await makeWorkspace();
     const server = deckDemo();
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await workspace.sync();
     const other = idWhere(workspace.store.getState().tables.cards, (c) => c.title === 'Other');
     await workspace.disconnect();
     const stop = workspace.watchComments(other);
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await settle(); // the launch pass
     const from = server.deck.calls.length;
     await workspace.sync();
@@ -626,7 +815,7 @@ describe('Workspace with a boards backend', () => {
   it('a board notice reaches its session', async () => {
     const { workspace } = await makeWorkspace();
     const server = deckDemo();
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await workspace.sync();
     const { tables } = workspace.store.getState();
     const board = idWhere(tables.boards, (b) => b.title === 'Plans');
@@ -639,10 +828,25 @@ describe('Workspace with a boards backend', () => {
     await workspace.disconnect();
   });
 
+  it('a board removed by sync drops its cached session', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = deckDemo();
+    await workspace.connect(server.adapter);
+    await workspace.sync();
+    const board = idWhere(workspace.store.getState().tables.boards, (b) => b.title === 'Plans');
+    const session = workspace.boardSession(board);
+    const dispose = jest.spyOn(session, 'dispose');
+    await server.adapter.boards!.removeBoard({ id: server.board });
+    await workspace.sync();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(workspace.boardSession(board)).not.toBe(session);
+    await workspace.disconnect();
+  });
+
   it('a board removed by sync forgets its LocalMeta', async () => {
     const { workspace } = await makeWorkspace();
     const server = deckDemo();
-    workspace.connect(server.adapter);
+    await workspace.connect(server.adapter);
     await workspace.sync();
     const board = idWhere(workspace.store.getState().tables.boards, (b) => b.title === 'Plans');
     await workspace.meta.setBoardPrefs(board, { view: 'columns' });

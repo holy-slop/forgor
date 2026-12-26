@@ -74,7 +74,9 @@ export function SmartScreen({
   const tasks = useSyncExternalStore(account.subscribe, account.tasks);
   const dueItems = useQuery(selectDueCards);
   const [now, setNow] = useState(() => new Date());
-  const [definition, setDefinition] = useState<SmartListDefinition>();
+  // A custom smart list's definition, at once when the workspace loaded it at launch.
+  const [definition, setDefinition] = useState<SmartListDefinition | undefined>(() => route.startsWith('custom:')
+    ? meta.smartLists()?.find((l) => l.id === route.slice(route.indexOf(':') + 1)) : undefined);
   const [inline, setInline] = useState(false);
   const [show, setShow] = useState(false);
   const [details, setDetails] = useState<DetailsTarget | null>(null);

@@ -49,18 +49,22 @@ function tagQueue() {
 
 /**
  * Home's data and changes. Lists and reminders come from `services.account`, dated cards from the
- * store (`selectDueCards`); both change on the device at once. Groups and smart lists are device
- * metadata, read when Home becomes active.
+ * store (`selectDueCards`); both change on the device at once. Groups, smart lists and icons are
+ * device metadata: shown at once from what the workspace loaded at launch, and read again when
+ * Home becomes active.
  */
 export function useHome(services: HomeServices, active: boolean) {
   const { account, meta, boards, sync } = services;
   const lists = useSyncExternalStore(account.subscribe, account.lists);
   const tasks = useSyncExternalStore(account.subscribe, account.tasks);
   const dueItems = useQuery(selectDueCards);
-  const [groups, setGroups] = useState<Group[]>([]);
-  const [smart, setSmart] = useState<SmartListDefinition[]>([]);
+  const [groups, setGroups] = useState<Group[]>(() => meta.groups<Group>() ?? []);
+  const [smart, setSmart] = useState<SmartListDefinition[]>(() => meta.smartLists() ?? []);
   const [now, setNow] = useState(() => new Date());
-  const [icons, setIcons] = useState(new Map<string, string>());
+  const [icons, setIcons] = useState(() => new Map(lists.flatMap((l) => {
+    const icon = meta.icon(l.id);
+    return icon ? [[l.id, icon] as const] : [];
+  })));
   // Tag edits queued or running.
   const [tagEditCount, setTagEditCount] = useState(0);
   const [queueTag] = useState(tagQueue);

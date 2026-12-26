@@ -133,7 +133,7 @@ async function main() {
   let cardId = '';
   try {
     await step('1. connect: only "Spike Test…" boards are pulled', async () => {
-      workspace.connect(adapter);
+      await workspace.connect(adapter);
       await workspace.sync();
       const rows = boardRows();
       need(rows.every(([, row]) => isTestName(row.data.title)), 'a board outside the test scope was pulled');

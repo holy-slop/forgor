@@ -13,6 +13,17 @@ import { Root, type DeviceStorage } from '../Root';
 jest.mock('../platform/legacyData', () => ({ removeLegacyData: jest.fn() }));
 jest.mock('../platform/syncStore', () => ({ openSyncStore: jest.fn() }));
 jest.mock('../platform/localMeta', () => ({ createDeviceMeta: jest.fn() }));
+// The device's network (never answers here) and the app's returns to the foreground.
+const mockDevice = { foreground: [] as (() => void)[], offForeground: jest.fn(), disposeNetwork: jest.fn() };
+jest.mock('../platform/connectivity', () => ({
+  networkConnectivity: () => ({ online: undefined, subscribe: () => () => {}, dispose: mockDevice.disposeNetwork }),
+}));
+jest.mock('../platform/appState', () => ({
+  onForeground: (listener: () => void) => {
+    mockDevice.foreground.push(listener);
+    return mockDevice.offForeground;
+  },
+}));
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({ default: () => ({ fontScale: 1 }) }));
 jest.mock('@expo/ui/swift-ui', () => {
   const React = jest.requireActual('react');
@@ -24,7 +35,7 @@ jest.mock('@expo/ui/swift-ui', () => {
     Alert: Object.assign(wrapper, { Trigger: 'Trigger', Message: 'Message', Actions: 'Actions' }),
     ConfirmationDialog: Object.assign(wrapper, { Trigger: 'Trigger', Message: 'Message', Actions: 'Actions' }),
     SwipeActions: Object.assign(wrapper, { Actions: 'Actions' }),
-    List: Object.assign(wrapper, { ForEach: ({ data, children }: any) =>
+    List: Object.assign(({ children, ...props }: any) => React.createElement('ListHost', props, children), { ForEach: ({ data, children }: any) =>
       data.map((item: unknown, index: number) => React.createElement(React.Fragment, { key: index }, children({ item, index }))) }),
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
@@ -96,6 +107,8 @@ async function quit() {
 afterEach(async () => {
   if (view) await quit();
   mockHome.props = undefined;
+  mockDevice.foreground.length = 0;
+  jest.clearAllMocks();
 });
 
 /** A board with a column and a card, made as Home and the board screen would. */
@@ -319,6 +332,93 @@ test('a deleted list keeps its route\'s session while it closes and gets no new 
     expect(made).not.toHaveBeenCalledWith(id);
   } finally {
     made.mockRestore();
+  }
+});
+
+test('launch shows Home before the stored account connects', async () => {
+  // A backend that never answers (and a network that never says whether it is there).
+  const connect = jest.spyOn(Workspace.prototype, 'connect').mockReturnValue(new Promise(() => {}));
+  try {
+    await launch();
+    expect(all('new-list')).toHaveLength(1);
+    expect(running().status).toEqual({ offline: false, auth: false });
+  } finally {
+    connect.mockRestore();
+  }
+});
+
+test('Home shows the stored groups on its first render, without waiting for a read', async () => {
+  const { device } = phone();
+  await launch(device);
+  const id = home().services.account.createList({ name: 'Trip', color: '#34C759' });
+  await home().services.meta.setGroups([{ id: 'g', name: 'Travel', listIds: [id] }]);
+  await act(async () => running().persisted());
+  await quit();
+  // Home's own reads never answer: what it shows came from the launch.
+  const reads = jest.spyOn(LocalMeta.prototype, 'getGroups').mockReturnValue(new Promise(() => {}));
+  try {
+    await launch(device);
+    expect(all('group-0')).toHaveLength(1);
+  } finally {
+    reads.mockRestore();
+  }
+});
+
+test('pull to refresh runs a sync pass: on Home, in a list and on a board', async () => {
+  await launch();
+  const sync = jest.spyOn(Workspace.prototype, 'sync');
+  try {
+    const pull = (id: string) => all(id)[0].props.modifiers.find((m: { $type: string }) => m.$type === 'refreshable')
+      .eventListener({ id: 1 }).catch(() => {});
+    await act(async () => pull('home-list'));
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(sync).toHaveBeenLastCalledWith({ full: true });
+    // Device-only data: the pass resolves at once.
+    await expect(sync.mock.results[0].value).resolves.toBeUndefined();
+
+    const list = home().services.account.createList({ name: 'Trip', color: '#34C759' });
+    await act(async () => home().navigate('tasks:' + list));
+    await act(async () => one('TaskList').props.sync());
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(sync).toHaveBeenLastCalledWith({ full: true });
+
+    const { id } = board();
+    await act(async () => home().navigate('deck:' + id));
+    await act(async () => one('Board').props.sync());
+    expect(sync).toHaveBeenCalledTimes(3);
+    expect(sync).toHaveBeenLastCalledWith({ full: true });
+  } finally {
+    sync.mockRestore();
+  }
+});
+
+test('the app returning to the foreground asks the workspace for a pass; quitting lets go of the device hooks', async () => {
+  await launch();
+  const foreground = jest.spyOn(Workspace.prototype, 'foreground');
+  try {
+    expect(mockDevice.foreground).toHaveLength(1);
+    await act(async () => mockDevice.foreground[0]());
+    expect(foreground).toHaveBeenCalledTimes(1);
+    await quit();
+    expect(mockDevice.offForeground).toHaveBeenCalled();
+    expect(mockDevice.disposeNetwork).toHaveBeenCalled();
+  } finally {
+    foreground.mockRestore();
+  }
+});
+
+test('a failed board delete reaches the alert', async () => {
+  await launch();
+  const { id, session } = board();
+  await act(async () => home().navigate('deck:' + id));
+  const failing = jest.spyOn(Workspace.prototype, 'deleteBoard').mockRejectedValueOnce(new Error('disk'));
+  try {
+    await act(async () => one('Board').props.deleteBoard());
+    await settle();
+    expect(session.getSnapshot().notice).toBe('Something went wrong.');
+    expect(one('Board').props.session).toBe(session);
+  } finally {
+    failing.mockRestore();
   }
 });
 

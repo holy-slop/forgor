@@ -158,3 +158,72 @@ it('reads a group stored without a list ids array as having no lists', async () 
   await local.removeList('a');
   expect(await local.getGroups()).toEqual([{ id: 'g', name: 'G', listIds: [] }, { id: 'h', name: 'H', listIds: [] }]);
 });
+
+describe('synchronous reads (what the screens gate on)', () => {
+  it('know nothing before load, then what is stored for the given lists and boards', async () => {
+    const kv = new MemoryKeyValueStore();
+    const writer = new LocalMeta(kv);
+    await writer.setGroups([{ id: 'g', name: 'G', listIds: ['a'] }]);
+    await writer.setListPrefs('a', { sort: 'title', showCompleted: false });
+    await writer.setBoardPrefs('b', { view: 'columns', currentColumnId: 'c' });
+    await writer.setIcon('a', 'star');
+    const local = new LocalMeta(kv);
+    expect(local.groups()).toBeUndefined();
+    expect(local.smartLists()).toBeUndefined();
+    expect(local.listPrefs('a')).toBeUndefined();
+    expect(local.boardPrefs('b')).toBeUndefined();
+    expect(local.icon('a')).toBeUndefined();
+    await local.load({ lists: ['a'], boards: ['b'] });
+    expect(local.groups()).toEqual([{ id: 'g', name: 'G', listIds: ['a'] }]);
+    expect(local.smartLists()).toEqual([]);
+    expect(local.listPrefs('a')).toEqual({ sort: 'title', showCompleted: false });
+    expect(local.boardPrefs('b')).toEqual({ view: 'columns', currentColumnId: 'c' });
+    expect(local.icon('a')).toBe('star');
+    expect(local.listPrefs('new')).toBeNull();
+  });
+
+  it('follow every write of this LocalMeta', async () => {
+    const local = new LocalMeta(new MemoryKeyValueStore());
+    await local.load({ lists: [], boards: [] });
+    await local.setGroups([{ id: 'g', name: 'G', listIds: ['a', 'b'] }]);
+    await local.updateGroups(groups => [...groups, { id: 'h', name: 'H', listIds: [] }]);
+    expect(local.groups()?.map(g => g.id)).toEqual(['g', 'h']);
+    const smart: SmartListDefinition[] = [{ id: 's', name: 'S', icon: 'star', color: '#000000', filter: { includeCompleted: true } }];
+    await local.setSmartLists(smart);
+    expect(local.smartLists()).toEqual(smart);
+    await local.setListPrefs('a', { sort: 'due', showCompleted: true });
+    await local.setIcon('a', 'star');
+    await local.renameList('a', 'c');
+    expect(local.listPrefs('a')).toBeNull();
+    expect(local.icon('a')).toBeNull();
+    expect(local.listPrefs('c')).toEqual({ sort: 'due', showCompleted: true });
+    expect(local.icon('c')).toBe('star');
+    expect(local.groups()?.[0].listIds).toEqual(['c', 'b']);
+    await local.removeList('c');
+    expect(local.listPrefs('c')).toBeNull();
+    expect(local.icon('c')).toBeNull();
+    expect(local.groups()?.[0].listIds).toEqual(['b']);
+    await local.setIcon('b', 'heart');
+    await local.setIcon('b', null);
+    expect(local.icon('b')).toBeNull();
+    await local.setBoardPrefs('x', { view: 'columns' });
+    await local.moveBoardPrefs('x', 'y');
+    expect(local.boardPrefs('x')).toBeNull();
+    expect(local.boardPrefs('y')).toEqual({ view: 'columns' });
+    await local.forgetBoard('y');
+    expect(local.boardPrefs('y')).toBeNull();
+  });
+
+  it('a write that fails leaves the read as it was; an async read fills what was unknown', async () => {
+    const kv = new MemoryKeyValueStore();
+    const local = new LocalMeta(kv);
+    await local.setListPrefs('a', { sort: 'due', showCompleted: true });
+    jest.spyOn(kv, 'set').mockRejectedValueOnce(new Error('disk'));
+    await expect(local.setListPrefs('a', { sort: 'title', showCompleted: false })).rejects.toThrow('disk');
+    expect(local.listPrefs('a')).toEqual({ sort: 'due', showCompleted: true });
+    expect(local.boardPrefs('b')).toBeUndefined();
+    await kv.set('board:b', JSON.stringify({ version: 1, value: { view: 'list' } }));
+    expect(await local.getBoardPrefs('b')).toEqual({ view: 'list' });
+    expect(local.boardPrefs('b')).toEqual({ view: 'list' });
+  });
+});
