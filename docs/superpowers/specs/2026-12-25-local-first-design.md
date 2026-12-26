@@ -301,6 +301,8 @@ Decided by the owner during review: moving to the device always deletes from Nex
 
 ## Carried into later parts (from part 4)
 
+- **Part 5, first (a regression from part 4's final fix):** Keep Column (#44) loses a card that was moved into the column and then deleted along with it. The card's own DELETE goes out in `pushCards` before `pushColumnDeletes` asks #44, so Keep Column brings the column back without that card. The fix was checked against a scratch copy: in `cards.ts` `sendDelete` and `boards.ts` `cardWorkPending`, skip the card while *either* its local column or its base column is deleted here, and keep the new `purgeColumn` rule. The column's delete then goes first and the card's own DELETE follows on the next pass. Update the two `cardMoves.test.ts` expectations (column DELETE before card DELETE; one more pass in the refused-delete test).
+- Part 5: two lost card creates with the same title can swap their adoption after one of them moves (`cards.ts` `adoptable` takes the first match across the stamped and current columns). Try the stamped column and stamped title first.
 - Part 5: Try Again after a refused change sends nothing: `failed` resets the fields to base, so Try Again acts like Discard. This affects lists and boards. A failed content check before a removal never counts an attempt and never refuses (`lists.ts`, `boards.ts`).
 - Part 5: wire the card details sheet to `Workspace.watchComments`, so an open card's comments refresh every pass.
 - Part 5: a `fields` hold made moot by a newer cloud copy (mine equals cloud) stays open, for both tasks and cards. Decide whether Sync Issues releases it.
