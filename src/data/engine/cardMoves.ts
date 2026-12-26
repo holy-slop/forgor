@@ -9,7 +9,7 @@ import type { Conflict, ConflictOption, Resolution } from '../sync/conflicts';
 import { copyNotice } from '../taskConflicts';
 import { contentId, ownerOf, purgeCard, type BoardRun } from './boardHolds';
 import {
-  ACCEPT, addCopy, baseOf, cardObject, cardRow, cloudFields, fieldKey, fieldsOf, holdMissing, idsOf, KEEP_ARCHIVED, liveColumn, moving,
+  ACCEPT, addCopy, baseOf, cardObject, cardRow, cloudFields, fieldKey, fieldsOf, holdMissing, idsOf, KEEP_ARCHIVED, lastKnown, liveColumn, moving,
   ownCards, readFresh, reconcileCards, remoteOf, RESTORE, shown, UNARCHIVE, withFields, type Ids,
 } from './cards';
 import { commonRun } from './columns';
@@ -99,8 +99,18 @@ function layoutOf(ctx: EngineContext, tables: Tables, boardId: string): Layout {
   return layout;
 }
 
-/** The columns a placed card goes into. */
-const targets = (tables: Tables, layout: Layout) => new Set([...layout.placed].map((id) => tables.cards.get(id)!.data.columnId));
+/**
+ * The columns a placed card goes into, and those where a card created here sits before a card the
+ * cloud has: it is posted at the end and then moved (`landed`), so until then a read keeps it
+ * between the same cards and the cards its creation renumbered keep their order.
+ */
+function targets(ctx: EngineContext, tables: Tables, boardId: string, layout: Layout): Set<string> {
+  const into = new Set([...layout.placed].map((id) => tables.cards.get(id)!.data.columnId));
+  for (const [, row] of ownCards(ctx, tables, boardId)) {
+    if (!syncOf(row)?.remote && !row.sync?.deleted && !lastKnown(ctx, tables, row)) into.add(row.data.columnId);
+  }
+  return into;
+}
 
 /**
  * For the read's check (`dueRead`): a card whose only change is its place and whose move waits
@@ -109,7 +119,7 @@ const targets = (tables: Tables, layout: Layout) => new Set([...layout.placed].m
  */
 export function moveWaits(ctx: EngineContext, tables: Tables, boardId: string): (id: string, row: Row<Card>) => boolean {
   const layout = layoutOf(ctx, tables, boardId);
-  const into = targets(tables, layout);
+  const into = targets(ctx, tables, boardId, layout);
   return (id, row) => {
     if (row.sync?.deleted || !moving(row) || fieldsDirty(row)) return false;
     return layout.renumbered.has(id) ? into.has(row.data.columnId) : columnWaits(tables, row.data.columnId);
@@ -137,7 +147,7 @@ export function beforeRead(ctx: EngineContext, tx: Tx, run: BoardRun): Places {
   }
   const tables = tx.state().tables;
   const places: Places = new Map();
-  for (const columnId of targets(tables, layoutOf(ctx, tables, run.boardId))) {
+  for (const columnId of targets(ctx, tables, run.boardId, layoutOf(ctx, tables, run.boardId))) {
     places.set(columnId, columnCards(ctx, tables, run.boardId, columnId).map(([id]) => id));
   }
   return places;
@@ -318,10 +328,7 @@ function settleRenumbered(ctx: EngineContext, run: BoardRun, layout: Layout): vo
     const row = tables.cards.get(id);
     return row && !row.sync?.deleted && moving(row) ? row : undefined;
   };
-  const into = new Set([...layout.placed].flatMap((id) => {
-    const row = live(id);
-    return row ? [row.data.columnId] : [];
-  }));
+  const into = targets(ctx, tables, run.boardId, { placed: new Set([...layout.placed].filter((id) => !!live(id))), renumbered: new Set() });
   const due = [...layout.renumbered].filter((id) => {
     const row = live(id);
     return !!row && sendable(run.waiting, id, row) && !into.has(row.data.columnId);

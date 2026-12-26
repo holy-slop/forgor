@@ -456,6 +456,11 @@ describe('cards', () => {
     expect(h.deck.card(restored.id)).toEqual(expect.objectContaining({ description: 'Text', labelIds: [red] }));
     expect(h.deck.card(draft)?.deletedAt).not.toBe(0);
     expect(syncOf(card)?.remote?.id).toBe(restored.id);
+    // Posted at the end, it goes back to its place (first) with the next pass (#38).
+    const placed = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, placed)).toEqual([`PUT ocs:/apps/deck/api/v1.0/cards/${restored.id}/reorder`]);
+    expect((await h.deckCloud.listStacks(remote)).find((s) => s.id === todo)!.cards.map((c) => c.title)).toEqual(['Edited', 'Other']);
     expect(cardDirty(tables().cards.get(card)!)).toBe(false);
     expect(conflicts(h)).toEqual([]);
 

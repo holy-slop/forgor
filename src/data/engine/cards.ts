@@ -2,7 +2,7 @@ import { copyTitle, needsCopy, type Card, type FieldConflict } from '../../model
 import { failure } from '../backends/outcome';
 import type { BoardsBackend, CardRead, CardRef, CardWriteFields, RemoteCard } from '../backends/types';
 import { mergeCard, sameDue, type CardFields } from '../deck/merge';
-import { nextOrder } from '../deck/order';
+import { byOrder, nextOrder } from '../deck/order';
 import { errorCategory } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { ResolutionRefused, type Conflict, type ConflictOption, type Resolution } from '../sync/conflicts';
@@ -174,7 +174,7 @@ export function reconcileCards(ctx: EngineContext, tx: Tx, run: BoardRun, held: 
       const columnId = found && ids.column.get(found.ref.stackId);
       if (!found || columnId === undefined) continue;
       byRemote.set(found.ref.cardId, id);
-      tx.putRow('cards', id, landed(ctx, row, found, ids, columnId));
+      tx.putRow('cards', id, landed(ctx, tx, row, found, ids, columnId));
     }
   }
   const listed = new Set<number>();
@@ -226,13 +226,23 @@ function addRow(ctx: EngineContext, tx: Tx, boardId: string, cloud: RemoteCard, 
 /**
  * A create that landed as `cloud` (its POST answered, or adopted): the row maps to it and the
  * cloud's card is its base, so its done and tags follow as an update. Posted at the end of
- * `columnId`, it takes the cloud's place there, unless it was moved since (`sentOrder`: its place when posted).
+ * `columnId`, it takes the cloud's place there when that is its place here: still in that column,
+ * after every card of it the cloud has (#38, as a move's index; creates after it go to the end
+ * too). A card placed between others here (the board screen creates it at the end, then moves it)
+ * keeps its order, so it is moving and the cards step sends it there.
  */
-function landed(ctx: EngineContext, row: Row<Card>, cloud: RemoteCard, ids: Ids, columnId: string, sentOrder?: number): Row<Card> {
+function landed(ctx: EngineContext, tx: Tx, row: Row<Card>, cloud: RemoteCard, ids: Ids, columnId: string): Row<Card> {
   const sync = without(row.sync ?? { backend: ctx.backendId }, 'sent', 'attempts', 'refused') as CardSync;
-  const stays = row.data.columnId === columnId && (sentOrder === undefined || row.data.order === sentOrder);
+  const stays = row.data.columnId === columnId && lastKnown(ctx, tx.state().tables, row);
   const data = stays ? { ...row.data, order: cloud.card.order } : row.data;
   return { data, sync: { ...sync, remote: remoteOf(cloud), base: baseOf(cloud, columnId, ids, row.data) }, origin: cloud.origin };
+}
+
+/** No card after `row` in its column here has a server copy. */
+export function lastKnown(ctx: EngineContext, tables: Tables, row: Row<Card>): boolean {
+  const { id, columnId, order } = row.data;
+  return !ownCards(ctx, tables, row.data.boardId).some(([other, r]) => other !== id && !r.sync?.deleted && r.data.columnId === columnId
+    && !!syncOf(r)?.remote && byOrder({ id: other, order: r.data.order }, { id, order }) > 0);
 }
 
 /** The read lists a card held as gone or archived (#39, #40): the cloud brought it back, its hold ends (`held`). */
@@ -540,7 +550,7 @@ async function sendCreate(ctx: EngineContext, backend: BoardsBackend, run: Board
   const created = result.value;
   ctx.write((tx) => {
     const now = tx.raw('cards', id);
-    if (now) tx.putRow('cards', id, landed(ctx, now, created, idsOf(ctx, tx.state().tables, run), sent.data.columnId, sent.data.order));
+    if (now) tx.putRow('cards', id, landed(ctx, tx, now, created, idsOf(ctx, tx.state().tables, run), sent.data.columnId));
   });
   run.contents.cards.push(created);
   const now = cardRow(ctx, id);
