@@ -118,6 +118,38 @@ describe('card moves', () => {
     expect(clean()).toBe(true);
   });
 
+  it('a card created between others keeps its place: posted at the end, then moved there (#38)', async () => {
+    const { h, remote, todo, cardId, columnId, cloudTitles, localTitles, clean } = await synced();
+    const column = columnId('To do');
+    // As the board screen adds a card under Draft: created at the end, then moved, in two transactions.
+    let created = '';
+    h.edit((tx) => { created = createCard(tx, column, 'New', {}, '2026-12-25T10:00:00.000Z'); });
+    h.edit((tx) => moveCard(tx, created, column, 1));
+    expect(localTitles(column)).toEqual(['Draft', 'New', 'Other', 'Third']);
+    const from = h.deck.calls.length;
+    for (let i = 0; i < 3; i++) expect(await h.pass()).toEqual([]);
+    expect(localTitles(column)).toEqual(['Draft', 'New', 'Other', 'Third']);
+    expect(await cloudTitles(todo)).toEqual(['Draft', 'New', 'Other', 'Third']);
+    const posted = (await h.deckCloud.listStacks(remote)).find((s) => s.id === todo)!.cards.find((c) => c.title === 'New')!.id;
+    expect(writes(h, from)).toEqual([`POST /boards/${remote}/stacks/${todo}/cards`, reorder(posted)]);
+    expect(cardId('New')).toBe(created);
+    expect(clean()).toBe(true);
+  });
+
+  it('cards appended at the end take the cloud\'s place, without a move', async () => {
+    const { h, todo, cardId, columnId, cloudTitles, localTitles, clean } = await synced();
+    const column = columnId('To do');
+    h.edit((tx) => { createCard(tx, column, 'First new', {}, '2026-12-25T10:00:00.000Z'); });
+    h.edit((tx) => { createCard(tx, column, 'Second new', {}, '2026-12-25T10:00:00.000Z'); });
+    const from = h.deck.calls.length;
+    for (let i = 0; i < 2; i++) expect(await h.pass()).toEqual([]);
+    expect(writes(h, from).every((call) => call.startsWith('POST'))).toBe(true);
+    expect(await cloudTitles(todo)).toEqual(['Draft', 'Other', 'Third', 'First new', 'Second new']);
+    expect(localTitles(column)).toEqual(['Draft', 'Other', 'Third', 'First new', 'Second new']);
+    expect(cardId('Second new')).toBeDefined();
+    expect(clean()).toBe(true);
+  });
+
   it('moved to different columns on each side: Move to / Keep in (#37)', async () => {
     const { h, todo, doing, later, draft, other, tables, cardId, columnId, syncOf, cloudMove, cloudTitles, placeOf, owner, conflictOf, clean } = await synced();
     const card = cardId('Draft');
