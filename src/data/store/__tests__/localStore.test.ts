@@ -181,6 +181,22 @@ describe('LocalStore sync calls', () => {
     expect(all).toHaveBeenCalledTimes(2);
   });
 
+  it('touch tells the screens\' listeners as a commit would: now, or once the hold ends', () => {
+    const store = makeStore();
+    const all = jest.fn();
+    const edits = jest.fn();
+    store.subscribe(all);
+    store.subscribeEdits(edits);
+    store.touch();
+    expect(all).toHaveBeenCalledTimes(1);
+    const release = store.hold();
+    store.touch();
+    expect(all).toHaveBeenCalledTimes(1);
+    release();
+    expect(all).toHaveBeenCalledTimes(2);
+    expect(edits).not.toHaveBeenCalled();
+  });
+
   it('subscribeEdits listeners get the tables a user commit changed', () => {
     const store = makeStore();
     const edits = jest.fn();

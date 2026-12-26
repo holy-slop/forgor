@@ -473,6 +473,23 @@ describe('Workspace with a backend', () => {
     await workspace.disconnect();
   });
 
+  it('a list session\'s notice made under quietly reaches its screen only once it settles', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = demo({ m: 'buy milk' });
+    await workspace.connect(server.adapter);
+    await workspace.sync();
+    const session = workspace.listSession(listIdOf(workspace, 'Work'));
+    const told = jest.fn();
+    session.subscribe(told);
+    await workspace.quietly(async () => {
+      session.note('Kept as a copy.');
+      expect(told).not.toHaveBeenCalled();
+    });
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(session.getSnapshot().notice).toBe('Kept as a copy.');
+    await workspace.disconnect();
+  });
+
   it('a list removed by sync forgets its LocalMeta', async () => {
     const { workspace } = await makeWorkspace();
     const server = demo();
@@ -905,6 +922,27 @@ describe('Workspace with a boards backend', () => {
     const cloud = [...(stacks.find((s) => s.id === server.todo)!.cards ?? [])].sort((a, b) => a.order - b.order || a.id - b.id).map((c) => c.title);
     expect(cloud).toEqual(['Draft', 'New', 'Other']);
     expect(workspace.store.getState().index.cardsByColumn.get(column)!.map((c) => c.title)).toEqual(['Draft', 'New', 'Other']);
+    await workspace.disconnect();
+  });
+
+  it('a session\'s notice made under quietly reaches its screen only once it settles', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = deckDemo();
+    await workspace.connect(server.adapter);
+    await workspace.sync();
+    const board = idWhere(workspace.store.getState().tables.boards, (b) => b.title === 'Plans');
+    const session = workspace.boardSession(board);
+    const told = jest.fn();
+    session.subscribe(told);
+    await workspace.quietly(async () => {
+      session.note('Kept as a copy.');
+      expect(told).not.toHaveBeenCalled();
+    });
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(session.getSnapshot().notice).toBe('Kept as a copy.');
+    // Outside a hold it is told at once.
+    session.note('Again.');
+    expect(told).toHaveBeenCalledTimes(2);
     await workspace.disconnect();
   });
 

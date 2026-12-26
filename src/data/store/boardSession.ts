@@ -346,9 +346,14 @@ export class BoardSession {
     this.bump();
   }
 
-  /** Shows a notice about the board (e.g. one from sync). */
+  /**
+   * Shows a notice about the board (e.g. one from sync), told through the store (`LocalStore.touch`)
+   * so a hold (`Workspace.quietly`) keeps it back with everything else.
+   */
   note(message: string): void {
-    this.say(message);
+    this.notice = { text: message, id: ++this.noticeCount };
+    this.own++;
+    this.store.touch();
   }
 
   clearNotice(id: number | undefined = this.notice?.id): void {

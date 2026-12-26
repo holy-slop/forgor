@@ -246,6 +246,15 @@ export class LocalStore implements StorageIssues {
     };
   }
 
+  /**
+   * Tells the `subscribe` listeners as a commit would, changing nothing: now, or when the `hold`
+   * ends. A session's own state the sync engine changed (a notice) reaches its screen this way, so
+   * a hold covers it too. The edit listeners don't run.
+   */
+  touch(): void {
+    this.notify(true);
+  }
+
   /** Internal: replaces a row's sync metadata (a sync-source transaction). */
   setSync(table: TableName, id: string, sync: SyncMeta | undefined): void {
     this.transact((tx) => tx.setSync(table, id, sync), { source: 'sync' });

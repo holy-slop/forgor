@@ -321,7 +321,8 @@ export class Workspace implements StorageIssues {
   /**
    * Runs `work` with the store's and the conflicts' listeners held back (`LocalStore.hold`,
    * `ConflictCenter.hold`): the screens see nothing of it until it settles, then everything at
-   * once. The demo server's conflicts are seeded under it, so Home never shows them half made.
+   * once. The sessions' notices are told through the store (`LocalStore.touch`), so they wait too.
+   * The demo server's conflicts are seeded under it, so Home never shows them half made.
    */
   async quietly<T>(work: () => Promise<T>): Promise<T> {
     const releases = [this.store.hold(), this.conflicts.hold()];

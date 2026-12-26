@@ -106,9 +106,13 @@ export class ListSession {
     this.emit();
   }
 
+  /**
+   * Shows a notice about the list (e.g. one from sync), told through the store (`LocalStore.touch`)
+   * so a hold (`Workspace.quietly`) keeps it back with everything else.
+   */
   note(message: string): void {
     this.addNotice(message);
-    this.emit();
+    this.store.touch();
   }
 
   dispatch = (action: Action): boolean => {
