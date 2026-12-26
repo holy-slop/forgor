@@ -12,7 +12,7 @@ import { BACKEND, harness, type Harness } from './harness';
 const NOW = '2026-12-25T10:00:00.000Z';
 const BOARDS = { kind: 'boards' } as const;
 const RETRY = { id: 'retry', label: 'Try Again' };
-const DISCARD = { id: 'discard', label: 'Discard' };
+const DISCARD_MINE = { id: 'discard', label: 'Discard My Change' };
 
 const conflicts = (h: Harness): readonly Conflict[] => h.center.getSnapshot().conflicts;
 const option = (option: string) => ({ kind: 'option' as const, option });
@@ -172,6 +172,34 @@ describe('cards', () => {
     expect(cardDirty(row)).toBe(false);
   });
 
+  it('two lost creates with the same title keep their own cards after a move', async () => {
+    const { h, remote, todo, doing, draft, other, tables, columnId } = await synced();
+    let first = '';
+    let second = '';
+    h.edit((tx) => {
+      first = createCard(tx, columnId('Doing'), 'New', {}, NOW);
+      second = createCard(tx, columnId('To do'), 'New', {}, NOW);
+    });
+    // Both POSTs landed but their answers were lost: each row has its stamp, the server both cards.
+    const inDoing = (await h.deckCloud.createCard(remote, doing, { title: 'New', order: 0 })).id;
+    const inTodo = (await h.deckCloud.createCard(remote, todo, { title: 'New', order: 2 })).id;
+    h.edit((tx) => {
+      tx.setSync('cards', first, { backend: BACKEND, sent: { at: NOW, known: [], title: 'New', column: doing } } as CardSync);
+      tx.setSync('cards', second, { backend: BACKEND, sent: { at: NOW, known: [String(draft), String(other)], title: 'New', column: todo } } as CardSync);
+      // The first is moved to "To do" before the next pass: the card the second sent there must stay the second's.
+      moveCard(tx, first, columnId('To do'), 0);
+    });
+
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from).filter((call) => call.startsWith('POST'))).toEqual([]);
+    expect((tables().cards.get(first)?.sync as CardSync).remote?.id).toBe(inDoing);
+    expect((tables().cards.get(second)?.sync as CardSync).remote?.id).toBe(inTodo);
+    const stacks = await h.deckCloud.listStacks(remote);
+    expect(stacks.flatMap((s) => s.cards).filter((c) => c.title === 'New')).toHaveLength(2);
+    expect(h.deck.card(inDoing)?.stackId).toBe(todo);
+  });
+
   it('an edit made during the PUT is sent next pass', async () => {
     const { h, remote, todo, draft, tables, cardId, syncOf } = await synced();
     const card = cardId('Draft');
@@ -226,6 +254,39 @@ describe('cards', () => {
     expect(await cloudCard(draft)).toEqual(expect.objectContaining({ title: 'Renamed', duedate: '2027-01-02' }));
     expect(conflicts(h)).toEqual([]);
     expect(cardDirty(tables().cards.get(card)!)).toBe(false);
+  });
+
+  it('a fields hold made moot by the cloud is released', async () => {
+    const { h, draft, tables, cardId, syncOf, cloudEdit, cloudCard, conflictOf } = await synced();
+    const card = cardId('Draft');
+    h.edit((tx) => updateCard(tx, card, { due: '2026-12-30' }));
+    await cloudEdit(draft, { duedate: '2026-12-31' });
+    expect(await h.pass()).toEqual([]);
+    expect(syncOf(card)?.held).toBe(conflictOf(card, 'fields')!.id);
+
+    // Another client sets the due date I typed: nothing is left to ask, and the card syncs as merged.
+    await cloudEdit(draft, { duedate: '2026-12-30' });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(conflictOf(card, 'fields')).toBeUndefined();
+    expect(syncOf(card)?.held).toBeUndefined();
+    expect(writes(h, from)).toEqual([]);
+    expect(tables().cards.get(card)?.data.due).toBe('2026-12-30');
+    expect((await cloudCard(draft)).duedate).toBe('2026-12-30');
+    expect(cardDirty(tables().cards.get(card)!)).toBe(false);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('typing the cloud\'s value keeps a card\'s fields hold (decision 12)', async () => {
+    const { h, draft, cardId, syncOf, cloudEdit, conflictOf } = await synced();
+    const card = cardId('Draft');
+    h.edit((tx) => updateCard(tx, card, { due: '2026-12-30' }));
+    await cloudEdit(draft, { duedate: '2026-12-31' });
+    expect(await h.pass()).toEqual([]);
+    h.edit((tx) => updateCard(tx, card, { due: '2026-12-31' }));
+    expect(await h.pass({ full: true })).toEqual([]);
+    expect(conflictOf(card, 'fields')).toBeDefined();
+    expect(syncOf(card)?.held).toBe(conflictOf(card, 'fields')!.id);
   });
 
   it('a description clash keeps both, once across a restart', async () => {
@@ -581,7 +642,7 @@ describe('cards', () => {
     expect(tables().cards.get(card)?.data.title).toBe('Edited');
     expect(h.deck.card(draft)?.title).toBe('Draft');
     expect(conflicts(h).find((c) => c.id === conflictId(BOARDS, id, 'readOnly'))).toEqual(expect.objectContaining({
-      kind: 'readOnly', options: [RETRY, DISCARD], detail: expect.objectContaining({ reason: 'refused' }),
+      kind: 'readOnly', options: [RETRY, DISCARD_MINE], detail: expect.objectContaining({ reason: 'refused' }),
     }));
 
     // It waits for the user: the next pass sends nothing.

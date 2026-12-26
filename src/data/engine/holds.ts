@@ -10,7 +10,7 @@ import {
   type ConflictDraft, type ResolutionPlan, type StructureHold,
 } from '../taskConflicts';
 import { resolveMoveClash, settleFolded, settleMoved } from './moves';
-import { mine, taskDirty, without, withParent, type ConflictRecord, type EngineContext, type ListSync, type TaskSync } from './types';
+import { mine, moot, taskDirty, without, withParent, type ConflictRecord, type EngineContext, type ListSync, type TaskSync } from './types';
 import { allTasks, rowsIn } from './rows';
 
 /**
@@ -248,12 +248,12 @@ function listedChildren(ctx: EngineContext, tables: Tables, listId: string, uid:
  * pass): a `fields` conflict's "mine" side is the row's current value (decision 12) and its
  * "cloud" side the server copy as last read (the row's base: a row waiting on a moveClash folds
  * newer copies in, `fold`), and the children a #18 conflict lists are those still under the task.
- * Never throws.
+ * A `fields` conflict a newer cloud copy made moot goes (`moot`), and its hold with it. Never throws.
  */
 export async function reviewHolds(ctx: EngineContext): Promise<void> {
   await reviewOwners(ctx);
   const tables = ctx.store.getState().tables;
-  for (const [, row] of allTasks(tables)) {
+  for (const [id, row] of allTasks(tables)) {
     const held = row.sync?.held;
     if (!held || row.sync?.backend !== ctx.backendId) continue;
     const conflict = ctx.center.getSnapshot().conflicts.find((c) => c.id === held);
@@ -263,6 +263,10 @@ export async function reviewHolds(ctx: EngineContext): Promise<void> {
       const base = syncOf(row)?.base;
       const live = liveFields(conflict.fields, row.data.task);
       const fields = conflict.kind === 'fields' && base ? cloudFields(live, base) : live;
+      if (conflict.kind === 'fields' && base && moot(conflict.fields, fields)) {
+        await release(ctx, id, held);
+        continue;
+      }
       if (JSON.stringify(fields) !== JSON.stringify(conflict.fields)) patch.fields = fields;
     }
     if (conflict.kind === 'deletedEdited' && conflict.detail?.keys) {
@@ -276,6 +280,20 @@ export async function reviewHolds(ctx: EngineContext): Promise<void> {
       ctx.log(`sync: task conflict not stored: ${errorCategory(error)}`);
     }
   }
+}
+
+/** A held row's conflict went away: dropped, then the hold ends (the merged row syncs normally). Never throws. */
+async function release(ctx: EngineContext, id: string, held: string): Promise<void> {
+  try {
+    await ctx.center.drop(held);
+  } catch (error) {
+    ctx.log(`sync: task conflict not dropped: ${errorCategory(error)}`);
+    return;
+  }
+  ctx.write((tx) => {
+    const sync = tx.raw('tasks', id)?.sync;
+    if (sync?.held === held) tx.setSync('tasks', id, without(sync, 'held'));
+  });
 }
 
 /**

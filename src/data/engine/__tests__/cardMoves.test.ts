@@ -479,8 +479,8 @@ describe('card moves', () => {
     const from = h.deck.calls.length;
     expect(await h.pass()).toEqual([]);
     expect(await h.pass()).toEqual([]);
-    // The card's own delete goes first (its server copy is still in "To do"), then the column's.
-    expect(writes(h, from)).toEqual([`DELETE /boards/${remote}/stacks/${todo}/cards/${draft}`, `DELETE /boards/${remote}/stacks/${doing}`]);
+    // The column's delete goes first (it may ask, #44); the card's own delete follows where the cloud has it, in "To do".
+    expect(writes(h, from)).toEqual([`DELETE /boards/${remote}/stacks/${doing}`, `DELETE /boards/${remote}/stacks/${todo}/cards/${draft}`]);
     expect(h.deck.card(draft)?.deletedAt).not.toBe(0);
     expect((await h.deckCloud.listStacks(remote)).map((s) => s.id)).not.toContain(doing);
     expect(await cloudTitles(todo)).toEqual(['Other', 'Third']);
@@ -499,7 +499,8 @@ describe('card moves', () => {
       deleteColumn(tx, doingRow);
     });
     h.deckFaults.before = (req) => (req.method === 'DELETE' && req.path === `/boards/${remote}/stacks/${todo}/cards/${draft}` ? deckHttpError(400) : undefined);
-    expect(await h.pass()).toEqual([]);
+    expect(await h.pass()).toEqual([]); // the column's delete
+    expect(await h.pass()).toEqual([]); // the card's own delete, refused
     h.deckFaults.before = undefined;
     // The column's delete went; the card's server copy is in "To do", so its row waits for the user.
     expect((await h.deckCloud.listStacks(remote)).map((s) => s.id)).not.toContain(doing);
@@ -512,6 +513,35 @@ describe('card moves', () => {
     expect(tables().cards.get(card)?.data.columnId).toBe(columnId('To do'));
     expect(rowsOf(tables().cards, (c: Card) => c.boardId === id && c.title === 'Draft')).toHaveLength(1);
     expect(h.deck.card(draft)?.deletedAt).toBe(0);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('Keep Column keeps a card moved into the column and deleted with it (#44)', async () => {
+    const { h, remote, todo, doing, draft, tables, cardId, columnId, conflictOf, cloudTitles } = await synced();
+    const card = cardId('Draft');
+    const doingRow = columnId('Doing');
+    h.edit((tx) => {
+      moveCard(tx, card, doingRow, 0);
+      deleteColumn(tx, doingRow);
+    });
+    await h.deckCloud.createCard(remote, doing, { title: 'Added elsewhere', order: 5 });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    // The column's delete asks first; the card's own delete waits for its answer.
+    expect(writes(h, from)).toEqual([]);
+    const conflict = conflictOf(doingRow, 'containerDeleteChanged');
+    expect(conflict).toBeDefined();
+    expect(h.deck.card(draft)?.deletedAt).toBe(0);
+
+    await h.center.resolve(conflict!.id, option('keep'));
+    expect(tables().cards.get(card)?.sync?.deleted).toBeUndefined();
+    expect(await h.pass()).toEqual([]);
+    expect(await h.pass()).toEqual([]);
+    expect(h.deck.card(draft)?.deletedAt).toBe(0);
+    expect(h.deck.card(draft)?.stackId).toBe(doing);
+    expect(await cloudTitles(todo)).toEqual(['Other', 'Third']);
+    expect(await cloudTitles(doing)).toEqual(expect.arrayContaining(['Draft', 'Plan', 'Queue', 'Added elsewhere']));
+    expect(tables().cards.get(card)?.data.columnId).toBe(doingRow);
     expect(conflicts(h)).toEqual([]);
   });
 

@@ -182,6 +182,20 @@ export function depthOf(tasks: TaskMap, uid: string): number {
   return depth;
 }
 
+/**
+ * A `fields` conflict a newer cloud copy made moot: the cloud now has mine on every clashing
+ * field (`now`, as the row and its base have them), and the cloud side changed since it was
+ * recorded (`recorded`). The conflict went away rather than being resolved by an edit, so
+ * decision 12 doesn't apply; typing the cloud's value never ends it. `same` compares two values
+ * of a field (by default as JSON).
+ */
+export function moot(
+  recorded: readonly FieldConflict[], now: readonly FieldConflict[],
+  same: (field: string, a: unknown, b: unknown) => boolean = (_field, a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null),
+): boolean {
+  return now.length > 0 && now.every((f) => same(f.field, f.mine, f.cloud)) && now.some((f, i) => !same(f.field, f.cloud, recorded[i]?.cloud));
+}
+
 /** A transient failure that a row met this often turns into a refusal (decision 10). */
 export const MAX_ATTEMPTS = 5;
 

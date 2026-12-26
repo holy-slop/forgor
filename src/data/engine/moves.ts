@@ -91,10 +91,20 @@ export function movesTouch(ctx: EngineContext, listId: string, href: string): bo
   return rowsFrom(store, tables, href).some(([, row]) => moveTarget(ctx, tables, row) !== undefined);
 }
 
-/** A task moves out of the list (its server copy is there, the row is in another list): its delete waits. */
+/**
+ * A task moves out of the list (its server copy is there, the row is in another list) and its move
+ * can still be sent: the list's delete waits for it. That is a move into another list of this
+ * backend (whose create may still be pending) that isn't held or refused. A held or refused move
+ * is the user's to decide, on its own conflict or its list's `readOnly`, where they see it; a move
+ * to the device or another backend is a create there plus this delete. Neither holds the delete.
+ */
 export function movesOut(ctx: EngineContext, listId: string, href: string): boolean {
   const tables = ctx.store.getState().tables;
-  return rowsFrom(ctx.store, tables, href).some(([, row]) => mine(ctx, row) && !row.sync?.deleted && row.data.listId !== listId);
+  return rowsFrom(ctx.store, tables, href).some(([, row]) => {
+    if (!mine(ctx, row) || row.sync?.deleted || row.sync?.held || row.sync?.refused || row.data.listId === listId) return false;
+    const target = tables.lists.get(row.data.listId)?.sync;
+    return target?.backend === ctx.backendId && !target.deleted;
+  });
 }
 
 /**

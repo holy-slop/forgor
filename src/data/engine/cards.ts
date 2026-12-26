@@ -8,7 +8,7 @@ import type { Row, Tables, Tx } from '../store/types';
 import { ResolutionRefused, type Conflict, type ConflictOption, type Resolution } from '../sync/conflicts';
 import { copyNotice } from '../taskConflicts';
 import { contentId, ownerOf, purgeCard, unsavedDrafts, type BoardRun } from './boardHolds';
-import { cardDirty, commentDirty, contentsOf, dropHeld, editedFields, fieldsDirty, restoreCards, sameSet } from './boards';
+import { cardDirty, columnDeleteFirst, commentDirty, contentsOf, dropHeld, editedFields, fieldsDirty, restoreCards, sameSet } from './boards';
 import { adoptable, failed, sendable } from './contentRows';
 import { without, type BoardSync, type CardBase, type CardSync, type ColumnSync, type EngineContext, type LabelSync } from './types';
 
@@ -158,19 +158,24 @@ export function reconcileCards(ctx: EngineContext, tx: Tx, run: BoardRun, held: 
     const remote = syncOf(row)?.remote;
     if (remote) byRemote.set(remote.id, id);
   }
-  for (const [id, row] of rows) {
-    const sync = syncOf(row);
-    if (!sync || sync.remote || !sync.sent) continue;
-    // The stack and title it was sent with, or its current ones (moved or renamed since; a stamp without them: the current ones only).
-    const stack = ids.stack.get(row.data.columnId);
-    const stacks = new Set([sync.sent.column ?? stack, stack].filter((s) => s !== undefined));
-    const titles = new Set([sync.sent.title ?? row.data.title, row.data.title]);
-    const found = adoptable(run.contents.cards.filter((c) => stacks.has(c.ref.stackId)), sync.sent, byRemote,
-      (c) => ({ id: c.ref.cardId, lastModified: c.lastModified }), (c) => titles.has(c.card.title));
-    const columnId = found && ids.column.get(found.ref.stackId);
-    if (!found || columnId === undefined) continue;
-    byRemote.set(found.ref.cardId, id);
-    tx.putRow('cards', id, landed(ctx, row, found, ids, columnId));
+  // The stack and title each was sent with first, for every stamped create, so a card another
+  // one was sent as is never taken by a create moved or renamed into its place; then its current
+  // ones too (moved or renamed since; a stamp without them: the current ones only).
+  for (const current of [false, true]) {
+    for (const [id] of rows) {
+      const row = tx.raw('cards', id)!;
+      const sync = syncOf(row);
+      if (!sync || sync.remote || !sync.sent) continue;
+      const stack = ids.stack.get(row.data.columnId);
+      const stacks = new Set([sync.sent.column ?? stack, current ? stack : undefined].filter((s) => s !== undefined));
+      const titles = new Set([sync.sent.title ?? row.data.title, ...(current ? [row.data.title] : [])]);
+      const found = adoptable(run.contents.cards.filter((c) => stacks.has(c.ref.stackId)), sync.sent, byRemote,
+        (c) => ({ id: c.ref.cardId, lastModified: c.lastModified }), (c) => titles.has(c.card.title));
+      const columnId = found && ids.column.get(found.ref.stackId);
+      if (!found || columnId === undefined) continue;
+      byRemote.set(found.ref.cardId, id);
+      tx.putRow('cards', id, landed(ctx, row, found, ids, columnId));
+    }
   }
   const listed = new Set<number>();
   for (const cloud of run.contents.cards) {
@@ -187,7 +192,8 @@ export function reconcileCards(ctx: EngineContext, tx: Tx, run: BoardRun, held: 
       addRow(ctx, tx, run.boardId, cloud, columnId!, ids);
       continue;
     }
-    const row = releaseReturned(tx, run.boardId, id, held);
+    releaseReturned(tx, run.boardId, id, held);
+    const row = releaseMoot(ctx, tx, run.boardId, id, cloud, ids, held);
     if (row.sync?.deleted || row.sync?.held || cardDirty(row)) continue; // its push merges it over a fresh read
     const base = baseOf(cloud, columnId!, ids, row.data);
     const next: Row<Card> = { data: { ...withFields(row.data, base), columnId: columnId!, order: base.order }, sync: { ...syncOf(row)!, remote: remoteOf(cloud), base }, origin: cloud.origin };
@@ -236,6 +242,31 @@ function releaseReturned(tx: Tx, boardId: string, id: string, held: Set<string>)
   if (row.sync?.held !== cid) return row;
   held.add(cid);
   tx.setSync('cards', id, without(row.sync, 'held'));
+  return tx.raw('cards', id)!;
+}
+
+/**
+ * A card held on its `fields` conflict whose read now has mine on every clashing field, where the
+ * cloud changed since the hold (its base): the conflict went away rather than being resolved by an
+ * edit (decision 12 doesn't apply; typing the cloud's value never ends it). The hold ends here and
+ * the conflict joins `held` (dropped once the transaction committed); the row then merges as any
+ * other, its push over a fresh read. Returns the row as it is now.
+ */
+function releaseMoot(ctx: EngineContext, tx: Tx, boardId: string, id: string, cloud: RemoteCard, ids: Ids, held: Set<string>): Row<Card> {
+  const row = tx.raw('cards', id)!;
+  const cid = contentId(boardId, id, 'fields');
+  const base = syncOf(row)?.base;
+  const conflict = row.sync?.held === cid ? ctx.center.getSnapshot().conflicts.find((c) => c.id === cid) : undefined;
+  if (!conflict?.fields?.length || !base || row.sync?.deleted) return row;
+  const mine = fieldsOf(row.data, ids);
+  const was = fieldsOf(base, ids);
+  const theirs = cloudFields(cloud);
+  const keys = conflict.fields.map((f) => f.field as keyof CardFields);
+  const same = (key: keyof CardFields, a: CardFields, b: CardFields) =>
+    key === 'duedate' ? sameDue(a.duedate, b.duedate) : key === 'done' ? sameDone(a.done, b.done) : JSON.stringify(a[key]) === JSON.stringify(b[key]);
+  if (!keys.every((key) => same(key, mine, theirs)) || keys.every((key) => same(key, was, theirs))) return row;
+  held.add(cid);
+  tx.setSync('cards', id, without(row.sync!, 'held'));
   return tx.raw('cards', id)!;
 }
 
@@ -527,8 +558,8 @@ function shownChanged(row: Row<Card>, cloud: RemoteCard, ids: Ids): boolean {
 }
 
 /**
- * A card deleted here: read first (unless its server copy's column is deleted here: that delete
- * takes it along). Gone (deleted on both sides): done. Changed in the cloud in
+ * A card deleted here: read first (unless its column, or its server copy's, is deleted here: that
+ * delete goes first, `columnDeleteFirst`). Gone (deleted on both sides): done. Changed in the cloud in
  * what it shows, unless Delete Anyway was chosen (`force`): #40 asks. Else DELETE (Deck deletes
  * its comments with it).
  */
@@ -536,9 +567,10 @@ async function sendDelete(ctx: EngineContext, backend: BoardsBackend, run: Board
   const row = cardRow(ctx, id);
   const sync = syncOf(row);
   if (!row || !sync?.deleted || !sendable(run.waiting, id, row)) return true;
-  // The delete of the column holding its server copy takes it along (or Keep Column brings it back);
-  // a card moved here into a column deleted here still has its server copy elsewhere: its own delete goes.
-  if (sync.base && ctx.store.getState().tables.columns.get(sync.base.columnId)?.sync?.deleted) return true;
+  // The delete of the column holding its server copy takes it along (or Keep Column brings it back).
+  // A card moved here into a column deleted here waits for that delete too, as Keep Column (#44)
+  // brings it back; once the column is gone its own delete goes, where the cloud has it.
+  if (columnDeleteFirst(ctx.store.getState().tables, row)) return true;
   if (!sync.remote) {
     await forget(ctx, id); // never created: a stamped create the read had was adopted
     return true;

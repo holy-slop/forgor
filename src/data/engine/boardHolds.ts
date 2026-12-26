@@ -5,7 +5,7 @@ import { errorCategory } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type ConflictOwner, type Resolution } from '../sync/conflicts';
 import { cardDirty, commentDirty, contentsOf, draftKeys, dropHeld, leaveComments, restoreCards } from './boards';
-import { without, type BoardSync, type CardSync, type ColumnSync, type EngineContext, type LabelSync } from './types';
+import { moot, without, type BoardSync, type CardSync, type ColumnSync, type EngineContext, type LabelSync } from './types';
 
 /**
  * A board's content conflicts (docs/conflicts.md #43–#46, #52, #53): what the cards step holds its column
@@ -192,7 +192,8 @@ export async function holdDeleteChanged(ctx: EngineContext, run: BoardRun, id: s
 
 /**
  * The held column and tag rows' conflicts with mine as it is now (decision 12: a held row stays
- * editable) and the cloud as last read. Never throws.
+ * editable) and the cloud as last read. A `fields` conflict a newer cloud copy made moot (`moot`)
+ * goes, and its hold with it. Never throws.
  */
 export async function reviewContent(ctx: EngineContext, boardId: string): Promise<void> {
   const tables = ctx.store.getState().tables;
@@ -214,6 +215,12 @@ export async function reviewContent(ctx: EngineContext, boardId: string): Promis
           const field = f.field as keyof NamedFields;
           return { ...f, mine: mine[field], cloud: base ? (namedOf(table, base))[field] : f.cloud };
         });
+        // A tag's colour in another spelling is the same colour.
+        const same = (field: string, a: unknown, b: unknown) => (field === 'color' ? sameColor(a as string | undefined, b as string | undefined) : a === b);
+        if (base && moot(current.fields ?? [], fields, same)) {
+          await releaseMoot(ctx, table, id, cid);
+          continue;
+        }
         if (JSON.stringify(fields) !== JSON.stringify(current.fields)) patch.fields = fields;
       }
       if (!patch.object && !patch.fields) continue;
@@ -224,6 +231,20 @@ export async function reviewContent(ctx: EngineContext, boardId: string): Promis
       }
     }
   }
+}
+
+/** A held column or tag's conflict went away: dropped, then the hold ends (the merged row syncs normally). Never throws. */
+async function releaseMoot(ctx: EngineContext, table: NamedTable, id: string, cid: string): Promise<void> {
+  try {
+    await ctx.center.drop(cid);
+  } catch (error) {
+    ctx.log(`sync: board conflict not dropped: ${errorCategory(error)}`);
+    return;
+  }
+  ctx.write((tx) => {
+    const sync = rawNamed(tx, table, id)?.sync;
+    if (sync?.held === cid) tx.setSync(table, id, without(sync, 'held'));
+  });
 }
 
 // -- rows leaving ----------------------------------------------------------------------------------

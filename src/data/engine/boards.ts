@@ -1,5 +1,5 @@
 import { sameColor, type Board, type Card, type Column, type Comment, type FieldConflict, type Label } from '../../model';
-import { outcomeOf } from '../backends/outcome';
+import { failure, outcomeOf } from '../backends/outcome';
 import type { BoardContents, BoardsBackend, Outcome, RemoteBoard } from '../backends/types';
 import { mergeNamed } from '../deck/merge';
 import { nextOrder } from '../deck/order';
@@ -19,6 +19,7 @@ export const BOARDS = { kind: 'boards' } as const;
 const WHERE = 'Boards';
 const DEVICE: ConflictOption = { id: 'device', label: 'Keep on This iPhone' };
 const DISCARD: ConflictOption = { id: 'discard', label: 'Discard' };
+const DISCARD_MINE: ConflictOption = { id: 'discard', label: 'Discard My Change' };
 const RETRY: ConflictOption = { id: 'retry', label: 'Try Again' };
 const KEEP: ConflictOption = { id: 'keep', label: 'Keep Board' };
 const anyway = (archive: boolean): ConflictOption => ({ id: 'delete', label: archive ? 'Archive Anyway' : 'Delete Anyway' });
@@ -130,11 +131,22 @@ export const cardDirty = (row: Row<Card>) => unsent(row.sync as CardSync | undef
   return fieldsDirty(row) || row.data.columnId !== base.columnId || row.data.order !== base.order;
 });
 /**
+ * A card deleted here waits for the delete of its column or of its server copy's column (deleted
+ * here too): that delete goes first, since it may ask (#44) and Keep Column brings the card back.
+ * Once that column is gone the card's own delete goes, where the cloud has it.
+ */
+export function columnDeleteFirst(tables: Tables, card: Row<Card>): boolean {
+  const base = (card.sync as CardSync | undefined)?.base;
+  return !!tables.columns.get(card.data.columnId)?.sync?.deleted || (!!base && !!tables.columns.get(base.columnId)?.sync?.deleted);
+}
+
+/**
  * The board has a card row with something to send to this backend: its archive goes after them,
  * so nothing is left behind it. Every dirty card row counts except those that can't
  * go before the user acts: held or refused (those hold the archive anyway), a delete of a
- * card the cloud never had or that goes with the delete of the column its server copy is in, and a create or move without a title or into a column that won't get a
- * server copy (deleted here, held, refused, or new without a title).
+ * card the cloud never had or that waits for a column delete (`columnDeleteFirst`), and a create or move
+ * without a title or into a column that won't get a server copy (deleted here, held, refused, or
+ * new without a title).
  */
 export function cardWorkPending(tables: Tables, boardId: string, backendId: string): boolean {
   const columnGoes = (columnId: string) => {
@@ -146,7 +158,7 @@ export function cardWorkPending(tables: Tables, boardId: string, backendId: stri
   return contentsOf(tables, boardId).cards.some(([, card]) => {
     const sync = card.sync as CardSync | undefined;
     if ((sync && sync.backend !== backendId) || sync?.held || sync?.refused || !cardDirty(card)) return false;
-    if (sync?.deleted) return !!sync.remote && !(sync.base && tables.columns.get(sync.base.columnId)?.sync?.deleted); // or it goes with the column of its server copy
+    if (sync?.deleted) return !!sync.remote && !columnDeleteFirst(tables, card);
     if (sync?.remote && sync.base && fieldsDirty(card)) return true;
     return !!card.data.title.trim() && columnGoes(card.data.columnId);
   });
@@ -612,7 +624,7 @@ function patchOf(ctx: EngineContext, id: string, row: Row<Board>): Partial<Field
 async function sendUpdate(ctx: EngineContext, backend: BoardsBackend, id: string, patch: Partial<Fields>, current: RemoteBoard, pass: Pass): Promise<boolean> {
   await ctx.stored();
   const result = await backend.updateBoard(current.ref, patch, current);
-  if (!result.ok) return failed(ctx, id, result, 'update', patch);
+  if (!result.ok) return failed(ctx, id, result, 'update');
   const value = result.value;
   ctx.write((tx) => {
     const now = tx.raw('boards', id);
@@ -631,7 +643,8 @@ async function sendUpdate(ctx: EngineContext, backend: BoardsBackend, id: string
 /**
  * #47: before archiving or deleting, a board whose contents were never read, or whose token
  * changed since they were (`contentToken`), is read; cards in the cloud that no row has hold the
- * removal on `containerDeleteChanged`. Archive or Delete Anyway (`force`) skips the check.
+ * removal on `containerDeleteChanged`. Archive or Delete Anyway (`force`) skips the check. A failed
+ * check counts an attempt like a failed removal (`failed`: the fifth refuses it).
  */
 async function sendRemoval(ctx: EngineContext, backend: BoardsBackend, id: string, pass: Pass): Promise<boolean> {
   const sync = syncOf(boardRow(ctx, id)!);
@@ -643,9 +656,10 @@ async function sendRemoval(ctx: EngineContext, backend: BoardsBackend, id: strin
       contents = await backend.readContents(current.ref);
     } catch (error) {
       ctx.log(`sync: board check failed: ${errorCategory(error)}`);
-      if (endsPass(outcomeOf(error))) throw error;
-      ctx.stall();
-      return false;
+      const outcome = outcomeOf(error);
+      if (endsPass(outcome)) throw error;
+      // Counts like the removal it is for (decision 10); gone: the next listing settles it.
+      return failed(ctx, id, failure(error, outcome), sync.deleted ? 'delete' : 'archive');
     }
     if (contents === 'gone') {
       await forgetBoard(ctx, id); // removed in the cloud meanwhile
@@ -686,12 +700,11 @@ function cloudAdded(tables: Tables, boardId: string, contents: BoardContents): B
 /**
  * A failed board write. Offline and sign-in end the pass; a refusal (or the fifth transient
  * failure) marks the board `refused` (its conflict follows in `reviewConflicts`): a refused field
- * change goes back to the base, a refused archive or delete brings the board back. Otherwise the
- * attempt counts and the push stops (false) until the backoff's next pass.
+ * change stays as typed (Try Again sends it, Discard My Change rolls it back), a refused archive
+ * or delete brings the board back. Otherwise the attempt counts and the push stops (false) until
+ * the backoff's next pass.
  */
-function failed(
-  ctx: EngineContext, id: string, result: { outcome: Outcome; message?: string }, op: 'create' | 'update' | 'archive' | 'delete', patch?: Partial<Fields>,
-): boolean {
+function failed(ctx: EngineContext, id: string, result: { outcome: Outcome; message?: string }, op: 'create' | 'update' | 'archive' | 'delete'): boolean {
   const { outcome } = result;
   ctx.log(`sync: board ${op} failed: ${outcome}`);
   if (endsPass(outcome)) throw passError(outcome);
@@ -705,10 +718,6 @@ function failed(
     const next = outcome === 'refused' ? refuse(sync, message) : countAttempt(sync, message);
     refused = next.refused !== undefined;
     const data = { ...row.data };
-    if (refused && patch && sync.base) {
-      if ('title' in patch && data.title === patch.title) data.title = sync.base.title;
-      if ('color' in patch && sameColor(data.color, patch.color)) data.color = sync.base.color;
-    }
     if (refused && (op === 'archive' || op === 'delete')) {
       data.archived = false;
       delete next.deleted;
@@ -752,7 +761,7 @@ function readOnlyConflict(tables: Tables, id: string, row: Row<Board>): Wanted |
     detail: { texts: pendingWork(tables, id, { deletes: false }).texts, reason },
   });
   if (!sync.remote) return sync.refused ? make('createRefused', [DEVICE, RETRY, DISCARD]) : undefined;
-  return sync.refused || refusedContent(tables, id) ? make('refused', [RETRY, DISCARD]) : undefined;
+  return sync.refused || refusedContent(tables, id) ? make('refused', [RETRY, DISCARD_MINE]) : undefined;
 }
 
 const refused = (row: Row<unknown>) => !!row.sync?.refused;

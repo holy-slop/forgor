@@ -894,6 +894,36 @@ describe('moves: carried rules', () => {
     expect(rowOf(h, personal, 'milk')).toBeDefined();
     expect(serverTask(h, PERSONAL.url, 'milk').title).toBe('Milk');
   });
+
+  it('a list delete does not wait for a held move out', async () => {
+    const link = (name: string) => `https://${name}.test`;
+    const { h, work, personal } = await setup([t('milk', 'Milk', { URL: link('milk') })]);
+    move(h, work, 'milk', personal);
+    h.edit((tx) => void updateTask(tx, personal, 'milk', { url: link('oat') }));
+    h.todos.tamper(`${WORK.url}milk.ics`, (ics) => ics.replace(/^URL[;:].*$/m, `URL:${link('soy')}`));
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    const cid = conflictId({ kind: 'list', id: personal }, 'milk', 'fields');
+    expect(syncOf(h, personal, 'milk')?.held).toBe(cid);
+
+    h.edit((tx) => deleteList(tx, work));
+    expect(writes((await passCalls(h)).calls)).toEqual(['DELETE work/']);
+    expect((await h.lists.listTaskLists()).map((info) => info.url)).not.toContain(WORK.url);
+    // The held task stays where the user put it, on its conflict.
+    expect(rowOf(h, personal, 'milk')?.data.task.url).toBe(link('oat'));
+    expect(syncOf(h, personal, 'milk')?.held).toBe(cid);
+    expect(h.center.has(cid)).toBe(true);
+  });
+
+  it('a list delete does not wait for a move out to a list on the device', async () => {
+    const { h, work } = await setup(TRIP);
+    let device = '';
+    h.edit((tx) => void (device = createList(tx, { name: 'On the device', color: '' })));
+    move(h, work, 'milk', device);
+    h.edit((tx) => deleteList(tx, work));
+    expect(writes((await passCalls(h)).calls)).toEqual(['DELETE work/']);
+    expect((await h.lists.listTaskLists()).map((info) => info.url)).not.toContain(WORK.url);
+    expect(rowOf(h, device, 'milk')).toBeDefined();
+  });
 });
 
 describe('moves into a list that leaves the backend', () => {

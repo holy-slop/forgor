@@ -532,7 +532,6 @@ describe('a list that leaves the backend during a pass', () => {
     h.todos.failNext = (call) => (call === 'PUT personal-a-0.ics' ? new HttpError('Forbidden', 403) : false);
     await h.pass();
     const cid = conflicts(h).find((c) => c.kind === 'readOnly')!.id;
-    expect(cid).toBeDefined();
 
     // Keep on This iPhone is chosen while Work's PUT is out, before Personal's changes go.
     rename(h, work, 'work-r-0', 'R2');
@@ -726,6 +725,46 @@ describe('failures', () => {
     expect(syncOf(h, report)?.refused).toEqual({ message: 'The server refused the request (HTTP 403).', attempts: 1 });
     expect(h.engine.stalled()).toBe(false);
     expect(writes((await passCalls(h)).calls)).toEqual([]);
+  });
+
+  it('a refused edit keeps the typed value; Try Again sends it', async () => {
+    const { h, id } = await pulled();
+    const report = idOf(h, id, 'Report');
+    rename(h, id, 'work-report-0', 'Report v2');
+    h.todos.failNext = (call) => (call === 'PUT work-report-0.ics' ? new HttpError('Forbidden', 403) : false);
+    expect(writes((await passCalls(h)).calls)).toEqual(['PUT work-report-0.ics']);
+    expect(rowOf(h, report)?.data.task.title).toBe('Report v2');
+    expect(syncOf(h, report)?.base?.title).toBe('Report');
+    const readOnly = conflicts(h).find((c) => c.kind === 'readOnly');
+    expect(readOnly).toEqual(expect.objectContaining({
+      options: [{ id: 'device', label: 'Keep on This iPhone' }, { id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard My Change' }],
+      detail: expect.objectContaining({ reason: 'refused', texts: ['Work', 'Report v2'] }),
+    }));
+    // A full pass reads the list again: the typed title stays, and nothing is sent on its own.
+    expect(writes((await passCalls(h, { full: true })).calls)).toEqual([]);
+    expect(rowOf(h, report)?.data.task.title).toBe('Report v2');
+
+    await h.center.resolve(readOnly!.id, { kind: 'option', option: 'retry' });
+    expect(writes((await passCalls(h)).calls)).toEqual(['PUT work-report-0.ics']);
+    expect(serverTask(h, REPORT).title).toBe('Report v2');
+    expect(dirty(h, report)).toBe(false);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('Discard My Change rolls a refused edit back', async () => {
+    const { h, id } = await pulled();
+    const report = idOf(h, id, 'Report');
+    rename(h, id, 'work-report-0', 'Report v2');
+    h.todos.failNext = (call) => (call === 'PUT work-report-0.ics' ? new HttpError('Forbidden', 403) : false);
+    await passCalls(h);
+    const readOnly = conflicts(h).find((c) => c.kind === 'readOnly');
+    await h.center.resolve(readOnly!.id, { kind: 'option', option: 'discard' });
+    expect(rowOf(h, report)?.data.task.title).toBe('Report');
+    expect(syncOf(h, report)?.refused).toBeUndefined();
+    expect(dirty(h, report)).toBe(false);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(serverTask(h, REPORT).title).toBe('Report');
+    expect(conflicts(h)).toEqual([]);
   });
 
   it('children of a refused create wait; children of a refused update do not', async () => {

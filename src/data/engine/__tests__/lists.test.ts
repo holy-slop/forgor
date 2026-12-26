@@ -14,6 +14,7 @@ const COLLECTIONS = { kind: 'collections' } as const;
 const DEVICE = { id: 'device', label: 'Keep on This iPhone' };
 const RECREATE = { id: 'recreate', label: 'Recreate List' };
 const DISCARD = { id: 'discard', label: 'Discard' };
+const DISCARD_MINE = { id: 'discard', label: 'Discard My Change' };
 const RETRY = { id: 'retry', label: 'Try Again' };
 const KEEP = { id: 'keep', label: 'Keep List' };
 const DELETE = { id: 'delete', label: 'Delete Anyway' };
@@ -195,26 +196,52 @@ describe('fields', () => {
     expect(conflicts(h)).toEqual([]);
   });
 
-  it('a refused PROPPATCH reverts the field to the base and records a refused readOnly conflict', async () => {
+  it('a refused edit keeps the typed value; Try Again sends it', async () => {
     const h = await harness();
     await h.pass();
     const id = h.listId('Work');
     h.edit((tx) => updateList(tx, id, { name: 'Office' }));
     h.todos.failNext = (call) => (call.startsWith('PROPPATCH') ? new HttpError('Forbidden', 403) : false);
     expect(await h.pass()).toEqual([]);
-    expect(row(h, id)?.data.name).toBe('Work');
+    expect(row(h, id)?.data.name).toBe('Office');
+    expect(listSync(h, id)?.base?.name).toBe('Work');
     expect(listSync(h, id)?.refused).toEqual({ message: 'The server refused the request (HTTP 403).', attempts: 1 });
     expect(conflictOf(h, id, 'readOnly')).toEqual(expect.objectContaining({
       owner: COLLECTIONS,
-      object: { type: 'list', key: id, title: 'Work', where: 'Lists' },
-      options: [DEVICE, RETRY, DISCARD],
-      detail: expect.objectContaining({ reason: 'refused' }),
+      object: { type: 'list', key: id, title: 'Office', where: 'Lists' },
+      options: [DEVICE, RETRY, DISCARD_MINE],
+      detail: expect.objectContaining({ reason: 'refused', texts: ['Office'] }),
     }));
     expect(h.engine.stalled()).toBe(false);
+    // Refused: never sent again on its own.
+    expect((await passCalls(h)).calls).toEqual(['PROPFIND']);
+    expect(row(h, id)?.data.name).toBe('Office');
 
     await h.center.resolve(conflictId(COLLECTIONS, id, 'readOnly'), option('retry'));
     expect(listSync(h, id)?.refused).toBeUndefined();
     expect(listSync(h, id)?.attempts).toBeUndefined();
+    expect((await passCalls(h)).calls).toEqual(['PROPFIND', 'PROPPATCH work displayName']);
+    expect((await h.lists.listTaskLists()).find((l) => l.url === WORK.url)?.displayName).toBe('Office');
+    expect(listDirty(row(h, id)!)).toBe(false);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('Discard My Change rolls a refused edit back', async () => {
+    const h = await harness();
+    await h.pass();
+    const id = h.listId('Work');
+    h.edit((tx) => updateList(tx, id, { name: 'Office' }));
+    h.todos.failNext = (call) => (call.startsWith('PROPPATCH') ? new HttpError('Forbidden', 403) : false);
+    expect(await h.pass()).toEqual([]);
+    expect(row(h, id)?.data.name).toBe('Office');
+
+    await h.center.resolve(conflictId(COLLECTIONS, id, 'readOnly'), option('discard'));
+    expect(row(h, id)?.data.name).toBe('Work');
+    expect(listSync(h, id)?.refused).toBeUndefined();
+    expect(listDirty(row(h, id)!)).toBe(false);
+    expect((await passCalls(h)).calls).toEqual(['PROPFIND']);
+    expect((await h.lists.listTaskLists()).find((l) => l.url === WORK.url)?.displayName).toBe('Work');
+    expect(conflicts(h)).toEqual([]);
   });
 
   it('507 on PROPPATCH is transient', async () => {
@@ -516,6 +543,32 @@ describe('deletes', () => {
     expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'REPORT'], failures: [] });
     expect(conflictOf(h, id, 'containerDeleteChanged')).toBeDefined();
     expect((await h.lists.listTaskLists()).map((l) => l.url)).toContain(WORK.url);
+  });
+
+  it('a failing content check before a list delete refuses after five attempts', async () => {
+    const h = await harness({ tasks: { Work: ['Report'] } });
+    h.todos.failNext = (call) => call === 'REPORT';
+    await h.pass();
+    h.todos.failNext = undefined;
+    const id = h.listId('Work');
+    h.edit((tx) => deleteList(tx, id));
+    // The check before the DELETE (its tasks were never read) fails with server trouble every time.
+    h.todos.failWhen = (call) => (call === 'REPORT' ? new HttpError('Service Unavailable', 503) : false);
+    for (let attempt = 1; attempt < 5; attempt++) {
+      expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'REPORT'], failures: [] });
+      expect(listSync(h, id)?.attempts).toBe(attempt);
+      expect(listSync(h, id)?.refused).toBeUndefined();
+      expect(listSync(h, id)?.deleted).toBeDefined();
+      expect(h.engine.stalled()).toBe(true);
+    }
+    // The fifth refuses: the list is back (the tasks step reads it, and fails too) and waits on its readOnly conflict.
+    expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'REPORT', 'REPORT'], failures: [] });
+    expect(listSync(h, id)?.refused).toEqual({ message: expect.any(String), attempts: 5 });
+    expect(listSync(h, id)?.deleted).toBeUndefined();
+    expect(conflictOf(h, id, 'readOnly')).toEqual(expect.objectContaining({ detail: expect.objectContaining({ reason: 'refused' }) }));
+    expect((await h.lists.listTaskLists()).map((l) => l.url)).toContain(WORK.url);
+    h.todos.failWhen = undefined;
+    expect((await passCalls(h)).calls.filter((call) => call.startsWith('DELETE'))).toEqual([]);
   });
 
   it('a refused delete after Delete Anyway brings the list back without force or hold', async () => {

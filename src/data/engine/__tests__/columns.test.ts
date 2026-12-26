@@ -179,6 +179,23 @@ describe('columns', () => {
     expect(conflicts(h)).toEqual([]);
   });
 
+  it('a fields hold made moot by the cloud is released', async () => {
+    const { h, remote, todo, tables, columnId, conflictOf } = await synced();
+    const column = columnId('To do');
+    h.edit((tx) => renameColumn(tx, column, 'Mine'));
+    await h.deckCloud.updateStack(remote, todo, { title: 'Theirs' });
+    expect(await h.pass()).toEqual([]);
+    expect(conflictOf(column, 'fields')).toBeDefined();
+
+    await h.deckCloud.updateStack(remote, todo, { title: 'Mine' });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(conflictOf(column, 'fields')).toBeUndefined();
+    expect(tables().columns.get(column)?.sync).toEqual({ backend: BACKEND, remote: { id: todo }, base: { title: 'Mine', order: 0 } });
+    expect(writes(h, from)).toEqual([]);
+    expect(conflicts(h)).toEqual([]);
+  });
+
   it('a column renamed here and deleted in the cloud: Recreate Column makes it again', async () => {
     const { h, remote, doing, tables, columnId, owner, conflictOf, serverColumns } = await synced();
     const column = columnId('Doing');
@@ -313,7 +330,7 @@ describe('columns', () => {
     expect(tables().columns.get(column)?.sync?.refused).toEqual({ message: expect.any(String), attempts: 1 });
     const conflict = conflicts(h).find((c) => c.id === conflictId({ kind: 'boards' }, id, 'readOnly'));
     expect(conflict).toEqual(expect.objectContaining({
-      kind: 'readOnly', options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }],
+      kind: 'readOnly', options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard My Change' }],
       detail: expect.objectContaining({ reason: 'refused' }),
     }));
     h.deckFaults.before = undefined;

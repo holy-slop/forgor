@@ -13,6 +13,7 @@ const BOARDS = { kind: 'boards' } as const;
 const DEVICE = { id: 'device', label: 'Keep on This iPhone' };
 const DISCARD = { id: 'discard', label: 'Discard' };
 const RETRY = { id: 'retry', label: 'Try Again' };
+const DISCARD_MINE = { id: 'discard', label: 'Discard My Change' };
 const KEEP = { id: 'keep', label: 'Keep Board' };
 const NOW = '2026-12-25T10:00:00.000Z';
 
@@ -190,6 +191,50 @@ describe('fields', () => {
     const again = h.deck.calls.length;
     expect(await h.pass()).toEqual([]);
     expect(writes(h, again)).toEqual([]);
+  });
+
+  it('a refused board rename keeps the typed title; Try Again sends it', async () => {
+    const { h, id, remote } = await synced();
+    h.edit((tx) => updateBoard(tx, id, { title: 'Mine' }));
+    h.deckFaults.before = (req) => (req.method === 'PUT' && req.path === `/boards/${remote}` ? deckHttpError(400) : undefined);
+    expect(await h.pass()).toEqual([]);
+    h.deckFaults.before = undefined;
+    expect(boardRow(h, id)?.data.title).toBe('Mine');
+    expect(boardRow(h, id)?.sync?.refused).toEqual({ message: expect.any(String), attempts: 1 });
+    const conflict = conflictOf(h, id, 'readOnly');
+    expect(conflict).toEqual(expect.objectContaining({
+      object: { type: 'board', key: id, title: 'Mine', where: 'Boards' }, options: [RETRY, DISCARD_MINE],
+      detail: expect.objectContaining({ reason: 'refused', texts: expect.arrayContaining(['Mine']) }),
+    }));
+    // Refused: never sent again on its own, and the next listing keeps the typed title.
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    expect(boardRow(h, id)?.data.title).toBe('Mine');
+
+    await h.center.resolve(conflict!.id, option('retry'));
+    const again = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, again)).toEqual([`PUT /boards/${remote}`]);
+    expect(h.deck.board(remote)?.title).toBe('Mine');
+    expect(boardRow(h, id)?.sync).toEqual(expect.objectContaining({ base: { title: 'Mine', color: '0082c9' } }));
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('Discard My Change rolls a refused board rename back', async () => {
+    const { h, id, remote } = await synced();
+    h.edit((tx) => updateBoard(tx, id, { title: 'Mine' }));
+    h.deckFaults.before = (req) => (req.method === 'PUT' && req.path === `/boards/${remote}` ? deckHttpError(400) : undefined);
+    expect(await h.pass()).toEqual([]);
+    h.deckFaults.before = undefined;
+    await h.center.resolve(conflictOf(h, id, 'readOnly')!.id, option('discard'));
+    expect(boardRow(h, id)?.data.title).toBe('Plans');
+    expect(boardRow(h, id)?.sync?.refused).toBeUndefined();
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    expect(h.deck.board(remote)?.title).toBe('Plans');
+    expect(conflicts(h)).toEqual([]);
   });
 });
 
@@ -394,7 +439,7 @@ describe('gone and removed', () => {
     expect(h.deck.board(remote)?.archived).toBe(false);
     expect(tables().cards.get(card)?.data.description).toBe('Words to keep');
     const conflict = conflictOf(h, id, 'readOnly');
-    expect(conflict).toEqual(expect.objectContaining({ options: [RETRY, DISCARD], detail: expect.objectContaining({ texts: expect.arrayContaining(['Draft']) }) }));
+    expect(conflict).toEqual(expect.objectContaining({ options: [RETRY, DISCARD_MINE], detail: expect.objectContaining({ texts: expect.arrayContaining(['Draft']) }) }));
 
     await h.center.resolve(conflict!.id, option('discard'));
     expect(await h.pass()).toEqual([]);
@@ -420,6 +465,26 @@ describe('gone and removed', () => {
     expect(h.deck.board(remote)?.archived).toBe(false);
     expect(tables().comments.get(added)?.data.message).toBe('Comment to keep');
     expect(conflictOf(h, id, 'readOnly')).toBeDefined();
+  });
+
+  it('a failing content check before a board archive refuses after five attempts', async () => {
+    const { h, id, remote, todo } = await synced();
+    await h.deckCloud.createCard(remote, todo, { title: 'Added elsewhere', order: 5 });
+    h.edit((tx) => updateBoard(tx, id, { archived: true }));
+    // The board changed since its contents were read: the check before the archive reads it, and fails every time.
+    h.deckFaults.before = (req) => (req.method === 'GET' && req.path.startsWith(`/boards/${remote}/stacks`) ? deckHttpError(503) : undefined);
+    for (let attempt = 1; attempt < 5; attempt++) {
+      expect(await h.pass()).toEqual([]);
+      expect(boardRow(h, id)?.sync?.attempts).toBe(attempt);
+      expect(boardRow(h, id)?.sync?.refused).toBeUndefined();
+      expect(boardRow(h, id)?.data.archived).toBe(true);
+      expect(h.engine.stalled()).toBe(true);
+    }
+    expect(await h.pass()).toEqual([]);
+    expect(boardRow(h, id)?.sync?.refused).toEqual({ message: expect.any(String), attempts: 5 });
+    expect(boardRow(h, id)?.data.archived).toBe(false);
+    expect(conflictOf(h, id, 'readOnly')).toEqual(expect.objectContaining({ detail: expect.objectContaining({ reason: 'refused' }) }));
+    expect(h.deck.board(remote)?.archived).toBe(false);
   });
 
   it('deleting here while the cloud added a card asks first; Keep Board brings it back', async () => {

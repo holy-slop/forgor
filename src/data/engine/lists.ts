@@ -1,5 +1,5 @@
 import { mergeListFields, sameColor, type FieldConflict, type ListFields, type TaskList, type TaskRecord } from '../../model';
-import { outcomeOf } from '../backends/outcome';
+import { failure, outcomeOf } from '../backends/outcome';
 import type { ListRef, ListsBackend, Outcome, RemoteList, RemoteTask } from '../backends/types';
 import { errorCategory } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
@@ -18,6 +18,7 @@ const WHERE = 'Lists';
 const DEVICE: ConflictOption = { id: 'device', label: 'Keep on This iPhone' };
 const RECREATE: ConflictOption = { id: 'recreate', label: 'Recreate List' };
 const DISCARD: ConflictOption = { id: 'discard', label: 'Discard' };
+const DISCARD_MINE: ConflictOption = { id: 'discard', label: 'Discard My Change' };
 const RETRY: ConflictOption = { id: 'retry', label: 'Try Again' };
 const KEEP: ConflictOption = { id: 'keep', label: 'Keep List' };
 const DELETE: ConflictOption = { id: 'delete', label: 'Delete Anyway' };
@@ -375,7 +376,7 @@ async function sendUpdate(ctx: EngineContext, backend: ListsBackend, id: string,
   await ctx.stored();
   const href = syncOf(listRow(ctx, id)!).remote!.href;
   const result = await backend.updateList({ href }, patch);
-  if (!result.ok) return failed(ctx, id, result, 'update', patch);
+  if (!result.ok) return failed(ctx, id, result, 'update');
   const value = result.value;
   ctx.write((tx) => {
     const now = tx.raw('lists', id);
@@ -405,7 +406,8 @@ async function sendUpdate(ctx: EngineContext, backend: ListsBackend, id: string,
 /**
  * #29: before the DELETE, a list whose tasks were never read, or whose token changed since they
  * were (`contentToken`), is read; tasks the device doesn't know (new, or another etag) hold the
- * delete on `containerDeleteChanged`. Delete Anyway (`force`) skips the check.
+ * delete on `containerDeleteChanged`. Delete Anyway (`force`) skips the check. A failed check
+ * counts an attempt like a failed DELETE (`failed`: the fifth refuses it).
  */
 async function sendDelete(ctx: EngineContext, backend: ListsBackend, id: string, pass: Pass): Promise<boolean> {
   const sync = syncOf(listRow(ctx, id)!);
@@ -424,8 +426,7 @@ async function sendDelete(ctx: EngineContext, backend: ListsBackend, id: string,
         await forgetList(ctx, id); // deleted in the cloud meanwhile
         return true;
       }
-      ctx.stall();
-      return false;
+      return failed(ctx, id, failure(error, outcome), 'delete'); // counts like the DELETE it is for (decision 10)
     }
     const row = listRow(ctx, id);
     if (!row?.sync?.deleted) return true; // kept meanwhile
@@ -459,10 +460,11 @@ function cloudChanged(ctx: EngineContext, tables: Tables, listId: string, href: 
 /**
  * A failed list write. Offline and sign-in end the pass; a refusal (or the fifth transient
  * failure) marks the list `refused` (its conflict follows in `reviewConflicts`): a refused field
- * change goes back to the base, a refused delete brings the list back. Otherwise the attempt
- * counts and the push stops (false) until the backoff's next pass.
+ * change stays as typed (Try Again sends it, Discard My Change rolls it back), a refused delete
+ * brings the list back. Otherwise the attempt counts and the push stops (false) until the
+ * backoff's next pass.
  */
-function failed(ctx: EngineContext, id: string, result: { outcome: Outcome; message?: string }, op: 'create' | 'update' | 'delete', patch?: Partial<ListFields>): boolean {
+function failed(ctx: EngineContext, id: string, result: { outcome: Outcome; message?: string }, op: 'create' | 'update' | 'delete'): boolean {
   const { outcome } = result;
   ctx.log(`sync: list ${op} failed: ${outcome}`);
   if (endsPass(outcome)) throw passError(outcome);
@@ -477,12 +479,6 @@ function failed(ctx: EngineContext, id: string, result: { outcome: Outcome; mess
     const sync = syncOf(row);
     const next = outcome === 'refused' ? refuse(sync, message) : countAttempt(sync, message);
     refused = next.refused !== undefined;
-    const data = { ...row.data };
-    if (refused && patch && sync.base) {
-      for (const field of Object.keys(patch) as Field[]) {
-        if (sameField(field, (data as Record<string, unknown>)[field], patch[field])) setField(data, field, sync.base[field]);
-      }
-    }
     if (refused && op === 'delete') {
       // The list is back: a later delete is checked again (no Delete Anyway) and nothing holds it.
       delete next.deleted;
@@ -492,7 +488,7 @@ function failed(ctx: EngineContext, id: string, result: { outcome: Outcome; mess
         if (task.sync?.deleted) tx.setSync('tasks', taskId, without(task.sync, 'deleted'));
       }
     }
-    tx.putRow('lists', id, { data, sync: next, origin: row.origin });
+    tx.putRow('lists', id, { data: row.data, sync: next, origin: row.origin });
   });
   if (refused) return true;
   ctx.stall();
@@ -543,7 +539,7 @@ function readOnlyConflict(ctx: EngineContext, tables: Tables, id: string, row: R
   });
   if (!listConfirmed(sync)) return sync.refused ? make('createRefused', [DEVICE, RETRY, DISCARD]) : undefined;
   if (sync.base?.readOnly && pendingWork(ctx, tables, id, { deletes: true }).count > 0) return make('becameReadOnly', [DEVICE, DISCARD]);
-  if (sync.refused || refusedTasks(ctx, tables, id).length) return make('refused', [DEVICE, RETRY, DISCARD]);
+  if (sync.refused || refusedTasks(ctx, tables, id).length) return make('refused', [DEVICE, RETRY, DISCARD_MINE]);
   return undefined;
 }
 

@@ -163,6 +163,39 @@ describe('merges and holds', () => {
     expect(conflicts(h)).toEqual([]);
   });
 
+  it('a fields hold made moot by the cloud is released', async () => {
+    const { h, id, cid } = await overlap();
+    // Another client sets the URL I typed: nothing is left to ask.
+    relink(h, 'm', 'oat');
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(h.center.has(cid)).toBe(false);
+    expect(syncOf(h, id, 'm')?.held).toBeUndefined();
+    expect(rowOf(h, id, 'm')?.data.task.url).toBe(link('oat'));
+    expect(dirty(h, id, 'm')).toBe(false);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a fields hold made moot by the cloud is released; the merged row then syncs', async () => {
+    const { h, id, cid } = await overlap();
+    rename(h, id, 'm', 'buy oat milk');
+    relink(h, 'm', 'oat');
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(h.center.has(cid)).toBe(false);
+    expect(syncOf(h, id, 'm')?.held).toBeUndefined();
+    expect(writes((await passCalls(h)).calls)).toEqual(['PUT m.ics']);
+    expect(serverTask(h, 'm')).toEqual(expect.objectContaining({ title: 'buy oat milk', url: link('oat') }));
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('typing the cloud\'s value keeps a fields hold (decision 12)', async () => {
+    const { h, id, cid } = await overlap();
+    setUrl(h, id, 'm', 'soy');
+    expect(writes((await passCalls(h, { full: true })).calls)).toEqual([]);
+    expect(h.center.has(cid)).toBe(true);
+    expect(syncOf(h, id, 'm')?.held).toBe(cid);
+  });
+
   it('a restart keeps the task held; the new engine resolves it', async () => {
     const { h, id, cid } = await overlap();
     await h.restart();
@@ -514,7 +547,7 @@ describe('refusals and read-only lists', () => {
         options: [
           { id: 'device', label: 'Keep on This iPhone' },
           { id: 'retry', label: 'Try Again' },
-          { id: 'discard', label: 'Discard' },
+          { id: 'discard', label: 'Discard My Change' },
         ],
         detail: expect.objectContaining({ reason: 'refused' }),
       }),

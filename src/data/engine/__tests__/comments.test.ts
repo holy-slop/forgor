@@ -13,6 +13,7 @@ const NOW = '2026-12-25T10:00:00.000Z';
 const BOARDS = { kind: 'boards' } as const;
 const RETRY = { id: 'retry', label: 'Try Again' };
 const DISCARD = { id: 'discard', label: 'Discard' };
+const DISCARD_MINE = { id: 'discard', label: 'Discard My Change' };
 const POST = { id: 'post', label: 'Post as New Comment' };
 const UNCERTAIN = 'This comment may already be posted.';
 const INTERRUPTED = "Couldn't add a comment. This comment may already be posted. Sending it was interrupted.";
@@ -158,7 +159,7 @@ describe('comments', () => {
     expect(await h.pass()).toEqual([]);
     expect(writes(h, from)).toEqual([]);
     expect(readOnly()).toEqual(expect.objectContaining({
-      owner: BOARDS, kind: 'readOnly', options: [RETRY, DISCARD], detail: expect.objectContaining({ reason: 'refused', texts: expect.arrayContaining(['Note']) }),
+      owner: BOARDS, kind: 'readOnly', options: [RETRY, DISCARD_MINE], detail: expect.objectContaining({ reason: 'refused', texts: expect.arrayContaining(['Note']) }),
     }));
     expect(tables().comments.get(added)?.data.message).toBe('Note');
 
@@ -186,7 +187,7 @@ describe('comments', () => {
     expect(await h.pass()).toEqual([]);
     h.deckFaults.before = undefined;
     expect(syncOf(added)?.refused).toEqual({ message: UNCERTAIN, attempts: 1 });
-    expect(readOnly()?.options).toEqual([RETRY, DISCARD]);
+    expect(readOnly()?.options).toEqual([RETRY, DISCARD_MINE]);
     const from = h.deck.calls.length;
     expect(await h.pass()).toEqual([]);
     expect(writes(h, from)).toEqual([]);
@@ -201,7 +202,7 @@ describe('comments', () => {
     h.deckFaults.before = (req) => (req.method === 'PUT' && req.path.endsWith(`/comments/${mineRemote}`) ? deckHttpError(403) : undefined);
     expect(await h.pass()).toEqual([]);
     h.deckFaults.before = undefined;
-    expect(readOnly()?.options).toEqual([RETRY, DISCARD]);
+    expect(readOnly()?.options).toEqual([RETRY, DISCARD_MINE]);
     // The card is deleted in the cloud; the refused edit keeps it here.
     await h.deckCloud.deleteCard(refOf(draft));
     expect(await h.pass()).toEqual([]);
@@ -276,7 +277,7 @@ describe('comments', () => {
     expect(await h.pass()).toEqual([]);
     expect(writes(h, from)).toEqual([]);
     expect(syncOf(added)?.refused).toEqual({ message: INTERRUPTED, attempts: 1 });
-    expect(readOnly()?.options).toEqual([RETRY, DISCARD]);
+    expect(readOnly()?.options).toEqual([RETRY, DISCARD_MINE]);
     expect(await h.pass()).toEqual([]);
     expect(writes(h, from)).toEqual([]);
     expect(await cloudComments(draft)).toEqual(['Meet at noon', 'Looks good']);
