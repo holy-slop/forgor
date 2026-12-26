@@ -265,9 +265,17 @@ export function purgeCard(tx: Tx, cardId: string, held: Set<string>): void {
   tx.purge('cards', cardId);
 }
 
-/** The column leaves the device with its cards (Deck deletes them with it), their comments and drafts. */
+/**
+ * The column leaves the device with its cards (Deck deletes them with it), their comments and
+ * drafts. A card deleted here whose server copy is in another column (moved here into this one)
+ * stays: its own delete reaches the server copy.
+ */
 export function purgeColumn(tx: Tx, columnId: string, held: Set<string>): void {
-  for (const [id, card] of [...tx.state().tables.cards]) if (card.data.columnId === columnId) purgeCard(tx, id, held);
+  const elsewhere = (card: Row<Card>) => {
+    const sync = card.sync as CardSync | undefined;
+    return !!sync?.deleted && !!sync.remote && !!sync.base && sync.base.columnId !== columnId;
+  };
+  for (const [id, card] of [...tx.state().tables.cards]) if (card.data.columnId === columnId && !elsewhere(card)) purgeCard(tx, id, held);
   const column = tx.raw('columns', columnId);
   if (column?.sync?.held) held.add(column.sync.held);
   tx.purge('columns', columnId);

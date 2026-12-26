@@ -520,7 +520,8 @@ function shownChanged(row: Row<Card>, cloud: RemoteCard, ids: Ids): boolean {
 }
 
 /**
- * A card deleted here: read first. Gone (deleted on both sides): done. Changed in the cloud in
+ * A card deleted here: read first (unless its server copy's column is deleted here: that delete
+ * takes it along). Gone (deleted on both sides): done. Changed in the cloud in
  * what it shows, unless Delete Anyway was chosen (`force`): #40 asks. Else DELETE (Deck deletes
  * its comments with it).
  */
@@ -528,7 +529,9 @@ async function sendDelete(ctx: EngineContext, backend: BoardsBackend, run: Board
   const row = cardRow(ctx, id);
   const sync = syncOf(row);
   if (!row || !sync?.deleted || !sendable(run.waiting, id, row)) return true;
-  if (ctx.store.getState().tables.columns.get(row.data.columnId)?.sync?.deleted) return true; // its column's delete takes it along (or Keep Column brings it back)
+  // The delete of the column holding its server copy takes it along (or Keep Column brings it back);
+  // a card moved here into a column deleted here still has its server copy elsewhere: its own delete goes.
+  if (sync.base && ctx.store.getState().tables.columns.get(sync.base.columnId)?.sync?.deleted) return true;
   if (!sync.remote) {
     await forget(ctx, id); // never created: a stamped create the read had was adopted
     return true;

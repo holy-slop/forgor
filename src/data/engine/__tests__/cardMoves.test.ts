@@ -468,6 +468,53 @@ describe('card moves', () => {
     expect(h.deck.card(third)?.stackId).toBe(todo);
   });
 
+  it('a card moved into a column and deleted with it is deleted where the cloud has it', async () => {
+    const { h, remote, todo, doing, draft, tables, cardId, columnId, cloudTitles, conflictOf } = await synced();
+    const card = cardId('Draft');
+    const doingRow = columnId('Doing');
+    h.edit((tx) => {
+      moveCard(tx, card, doingRow, 0);
+      deleteColumn(tx, doingRow);
+    });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(await h.pass()).toEqual([]);
+    // The card's own delete goes first (its server copy is still in "To do"), then the column's.
+    expect(writes(h, from)).toEqual([`DELETE /boards/${remote}/stacks/${todo}/cards/${draft}`, `DELETE /boards/${remote}/stacks/${doing}`]);
+    expect(h.deck.card(draft)?.deletedAt).not.toBe(0);
+    expect((await h.deckCloud.listStacks(remote)).map((s) => s.id)).not.toContain(doing);
+    expect(await cloudTitles(todo)).toEqual(['Other', 'Third']);
+    expect(cardId('Draft')).toBeUndefined();
+    expect(tables().cards.has(card)).toBe(false);
+    expect(tables().columns.has(doingRow)).toBe(false);
+    expect(conflictOf(card, 'deletedEdited')).toBeUndefined();
+  });
+
+  it('a refused delete of a card moved into a deleted column keeps the card for its readOnly conflict', async () => {
+    const { h, id, remote, todo, doing, draft, tables, cardId, columnId } = await synced();
+    const card = cardId('Draft');
+    const doingRow = columnId('Doing');
+    h.edit((tx) => {
+      moveCard(tx, card, doingRow, 0);
+      deleteColumn(tx, doingRow);
+    });
+    h.deckFaults.before = (req) => (req.method === 'DELETE' && req.path === `/boards/${remote}/stacks/${todo}/cards/${draft}` ? deckHttpError(400) : undefined);
+    expect(await h.pass()).toEqual([]);
+    h.deckFaults.before = undefined;
+    // The column's delete went; the card's server copy is in "To do", so its row waits for the user.
+    expect((await h.deckCloud.listStacks(remote)).map((s) => s.id)).not.toContain(doing);
+    expect(tables().cards.get(card)?.sync?.refused).toBeDefined();
+    const readOnly = conflicts(h).find((c) => c.id === conflictId({ kind: 'boards' }, id, 'readOnly'));
+    expect(readOnly).toBeDefined();
+
+    await h.center.resolve(readOnly!.id, option('discard'));
+    expect(await h.pass()).toEqual([]);
+    expect(tables().cards.get(card)?.data.columnId).toBe(columnId('To do'));
+    expect(rowsOf(tables().cards, (c: Card) => c.boardId === id && c.title === 'Draft')).toHaveLength(1);
+    expect(h.deck.card(draft)?.deletedAt).toBe(0);
+    expect(conflicts(h)).toEqual([]);
+  });
+
   it('archiving a board waits for its pending card edit', async () => {
     const { h, id, remote, todo, draft, cardId } = await synced();
     const card = cardId('Draft');

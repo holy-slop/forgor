@@ -131,8 +131,8 @@ export const cardDirty = (row: Row<Card>) => unsent(row.sync as CardSync | undef
 /**
  * The board has a card row with something to send to this backend: its archive goes after them,
  * so nothing is left behind it. Every dirty card row counts except those that can't
- * go before the user acts: held or refused (a held card holds the archive anyway), a delete of a
- * card the cloud never had or that goes with its column's delete, and a create or move without a title or into a column that won't get a
+ * go before the user acts: held or refused (those hold the archive anyway), a delete of a
+ * card the cloud never had or that goes with the delete of the column its server copy is in, and a create or move without a title or into a column that won't get a
  * server copy (deleted here, held, refused, or new without a title).
  */
 export function cardWorkPending(tables: Tables, boardId: string, backendId: string): boolean {
@@ -145,7 +145,7 @@ export function cardWorkPending(tables: Tables, boardId: string, backendId: stri
   return contentsOf(tables, boardId).cards.some(([, card]) => {
     const sync = card.sync as CardSync | undefined;
     if ((sync && sync.backend !== backendId) || sync?.held || sync?.refused || !cardDirty(card)) return false;
-    if (sync?.deleted) return !!sync.remote && !tables.columns.get(card.data.columnId)?.sync?.deleted; // or it goes with its column
+    if (sync?.deleted) return !!sync.remote && !(sync.base && tables.columns.get(sync.base.columnId)?.sync?.deleted); // or it goes with the column of its server copy
     if (sync?.remote && sync.base && fieldsDirty(card)) return true;
     return !!card.data.title.trim() && columnGoes(card.data.columnId);
   });
