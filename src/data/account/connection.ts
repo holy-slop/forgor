@@ -49,7 +49,7 @@ const NEXTCLOUD = 'nextcloud';
  *   it was connected; nothing at launch waits for it.
  * - `signIn` and `useDemo` connect; the account's lists and boards come in with the passes, and
  *   device items stay on the device. Lists and boards kept at an earlier sign-out from the same
- *   account re-link (#54).
+ *   account re-link (#54). A fresh demo server starts with its conflicts (`seedDemo`).
  * - `signOut` (disconnecting the demo too) stops syncing, then removes the account's lists and
  *   boards from the device or keeps them as device items (`formerRemote`), then revokes the app
  *   password and forgets the stored account (the demo: clears its records). The sheet asks first
@@ -142,7 +142,10 @@ export class AccountConnection {
     });
   }
 
-  /** Connects the demo server as the account (it stays connected across restarts). */
+  /**
+   * Connects the demo server as the account (it stays connected across restarts). A fresh one
+   * (the first time, or after a Disconnect) starts with its conflicts, made before this resolves.
+   */
   useDemo(): Promise<void> {
     return this.serial(async () => {
       if (this.current.kind !== 'none') throw new Error('Sign out first.');
@@ -295,7 +298,31 @@ export class AccountConnection {
     // Its saved state couldn't be read and was seeded again: Sync Issues says so.
     if (server.restoreFailed) this.workspace.noteReset();
     this.server = server;
-    await this.workspace.connect(server.adapter, { account: server.account });
+    if (fresh && server.startsWithConflicts) await this.workspace.quietly(() => this.seedDemo(server));
+    else await this.workspace.connect(server.adapter, { account: server.account });
     this.set(DEMO);
+  }
+
+  /**
+   * A fresh demo server (Use Demo Server, also after a Disconnect) starts with its conflicts
+   * (`DemoServer.seedConflicts`), all made before the screens hear of any of it (`quietly`). A seed
+   * that fails is logged (its category) and leaves a clean demo: what it made is removed, the
+   * server cleared, and a new one connected without conflicts.
+   */
+  private async seedDemo(server: DemoServer): Promise<void> {
+    await this.workspace.connect(server.adapter, { account: server.account });
+    try {
+      await server.seedConflicts(this.workspace);
+    } catch (error) {
+      this.log(`demo: seeding the conflicts failed: ${errorCategory(error)}`);
+      if (this.disposed) return;
+      await this.workspace.disconnect();
+      await this.workspace.leave(server.adapter.id, 'remove');
+      await server.clear();
+      const clean = await this.options.demo();
+      if (this.disposed) return;
+      this.server = clean;
+      await this.workspace.connect(clean.adapter, { account: clean.account });
+    }
   }
 }

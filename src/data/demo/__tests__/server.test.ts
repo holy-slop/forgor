@@ -3,16 +3,15 @@ import type { BackendAdapter } from '../../backends/types';
 import { MemoryDeckServer } from '../../deck/memoryServer';
 import { LocalMeta, MemoryKeyValueStore } from '../../local';
 import { MemoryTodoStore } from '../../memoryStore';
-import { deleteCard, moveCard, updateBoard, updateCard } from '../../store/boards';
-import { deleteTasks, moveTasks, updateList, updateTask } from '../../store/lists';
-import type { Conflict } from '../../sync/conflicts';
+import { updateCard } from '../../store/boards';
+import { updateTask } from '../../store/lists';
 import { MemorySyncStore, type SyncStore } from '../../sync/store';
 import type { Timers } from '../../timers';
 import { Workspace } from '../../workspace';
 import { MemoryListCollections } from '../collections';
 import { createDemoDeckStore, DEMO_DECK } from '../deckBoard';
 import { DEMO_LIST, DEMO_LISTS, DEMO_TASKS } from '../sampleTasks';
-import { createDemoServer, type DemoServer } from '../server';
+import { createDemoServer } from '../server';
 import { createDemoStore } from '../store';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
@@ -60,12 +59,8 @@ async function contentsOf(adapter: BackendAdapter) {
 
 const listIdOf = (workspace: Workspace, name: string) =>
   [...workspace.store.getState().tables.lists].find(([, row]) => row.data.name === name)![0];
-const boardIdOf = (workspace: Workspace, title: string) =>
-  [...workspace.store.getState().tables.boards].find(([, row]) => row.data.title === title)![0];
 const cardIdOf = (workspace: Workspace, title: string) =>
   [...workspace.store.getState().tables.cards].find(([, row]) => row.data.title === title)![0];
-const columnIdOf = (workspace: Workspace, title: string) =>
-  [...workspace.store.getState().tables.columns].find(([, row]) => row.data.title === title)![0];
 
 describe('snapshot and restore', () => {
   it('snapshot and restore round-trip each memory server', async () => {
@@ -327,76 +322,5 @@ describe('the demo server', () => {
     expect(await server.adapter.lists!.moveTask!(task.ref, to.ref)).toMatchObject({ ok: true });
     server.faults.hideList(to.ref.href);
     expect((await server.adapter.lists!.listContainers()).map((l) => l.ref.href)).not.toContain(to.ref.href);
-  });
-});
-
-describe('Simulate Cloud Edits', () => {
-  let device: Workspace;
-  let server: DemoServer;
-  beforeEach(async () => {
-    const records = new MemorySyncStore();
-    const clock = manualTimers();
-    server = await createDemoServer({ now: () => NOW, records, timers: clock.timers });
-    device = await deviceOver(records, clock.timers);
-    await device.connect(server.adapter);
-    await device.sync({ full: true });
-  });
-  afterEach(async () => {
-    await device.disconnect();
-    device.dispose();
-  });
-
-  const conflicts = () => device.conflicts.getSnapshot().conflicts;
-  const kindsOf = (type: Conflict['object']['type'] | Conflict['object']['type'][]) =>
-    conflicts().filter((c) => [type].flat().includes(c.object.type)).map((c) => c.kind).sort();
-  const titles = (table: 'tasks' | 'cards') =>
-    [...device.store.getState().tables[table].values()].map((row) => 'task' in row.data ? row.data.task.title : row.data.title);
-
-  it('Simulate Cloud Edits produces each conflict kind after a pass', async () => {
-    const reminders = listIdOf(device, 'Reminders');
-    const work = listIdOf(device, 'Work');
-    server.faults.setOnline(false);
-    device.store.transact((tx) => {
-      updateTask(tx, reminders, DEMO_TASKS.planTrip, { title: 'Plan the summer trip' }); // text clash: a copy
-      updateTask(tx, reminders, DEMO_TASKS.payRent, { due: '2026-12-31' }); // field clash
-      updateTask(tx, reminders, DEMO_TASKS.oldTask, { completed: false }); // deleted in the cloud
-      deleteTasks(tx, reminders, [DEMO_TASKS.callDentist], 'user'); // edited in the cloud
-      moveTasks(tx, reminders, DEMO_TASKS.groceries, work); // moved elsewhere in the cloud
-      updateList(tx, listIdOf(device, 'Groceries'), { name: 'Shopping' }); // a list gone or read-only
-      updateList(tx, listIdOf(device, 'Home'), { name: 'House' });
-      updateCard(tx, cardIdOf(device, 'Order team T-shirts'), { due: '2026-12-30' });
-      updateCard(tx, cardIdOf(device, 'Book a photographer'), { description: 'Ask **three** studios for a quote.' });
-      updateCard(tx, cardIdOf(device, 'Plan the Q1 roadmap'), { title: 'Plan Q1' });
-      deleteCard(tx, cardIdOf(device, 'Set up analytics'));
-      moveCard(tx, cardIdOf(device, 'Review the pricing page'), columnIdOf(device, 'To do'), 0);
-    });
-    await device.persisted();
-
-    expect(await server.faults.simulateCloudEdits()).toBe(12);
-    server.faults.setOnline(true);
-    await device.sync();
-    await device.sync();
-
-    expect(kindsOf('task')).toEqual(['deletedEdited', 'editedDeleted', 'fields', 'moveClash']);
-    expect(kindsOf('list')).toEqual(['containerGone', 'readOnly']);
-    expect(titles('tasks')).toContain('Plan the summer trip (copy)');
-    expect(kindsOf('card')).toEqual(['deletedEdited', 'editedDeleted', 'fields', 'moveClash']);
-    expect(titles('cards')).toContain('Book a photographer (copy)');
-  });
-
-  it('reaches a board gone', async () => {
-    server.faults.setOnline(false);
-    device.store.transact((tx) => updateBoard(tx, boardIdOf(device, 'Launch Plan'), { title: 'Launch' }));
-    await device.persisted();
-    expect(await server.faults.simulateCloudEdits()).toBe(1);
-    server.faults.setOnline(true);
-    await device.sync();
-    expect(kindsOf('board')).toEqual(['containerGone']);
-  });
-
-  it('without pending changes, edits that merge', async () => {
-    expect(await server.faults.simulateCloudEdits()).toBe(2);
-    await device.sync({ full: true });
-    expect(conflicts()).toEqual([]);
   });
 });

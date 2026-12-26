@@ -80,7 +80,7 @@ export function HomeScreen({
   // A one-off message (the details sheet's list went away).
   const [notice, setNotice] = useState<string>();
   const [accountSheet, setAccountSheet] = useState(false);
-  // A message about the account (Sign In Again refused) or the demo server (Simulate Cloud Edits).
+  // A message about the account (Sign In Again refused).
   const [accountNotice, setAccountNotice] = useState<{ title: string; message: string }>();
   function signInAgain() {
     nextcloud?.connection.renew().catch((error) => {
@@ -148,8 +148,7 @@ export function HomeScreen({
               ) : null}
               {faults ? <Divider /> : null}
               {faults ? (
-                <DemoMenu faults={faults} log={log} onChange={() => void services.sync?.run().catch(() => undefined)}
-                  onNotice={message => setAccountNotice({ title: 'Simulate Cloud Edits', message })} />
+                <DemoMenu faults={faults} onChange={() => void services.sync?.run().catch(() => undefined)} />
               ) : null}
             </Menu>
           )}

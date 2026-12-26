@@ -236,7 +236,7 @@ export class MemoryDeckServer {
 
   /**
    * Serves a request at once, as the transport does: also one made by another client (the Deck
-   * web UI, the demo's cloud edits), which neither the network switch nor `beforeRequest` stop and
+   * web UI, the demo's seeded conflicts), which neither the network switch nor `beforeRequest` stop and
    * `calls` doesn't log. Throws the server's errors.
    */
   serve(req: DeckRequest): unknown {

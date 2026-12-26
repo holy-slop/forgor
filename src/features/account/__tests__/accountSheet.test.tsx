@@ -44,7 +44,8 @@ beforeEach(async () => {
     revoke: async () => undefined,
     // The account's server is the demo's here: the sheet only needs something to connect.
     makeAdapter: async () => ({ ...(await createDemoServer({ now: () => new Date('2026-12-15T12:00:00Z'), records: workspace.store.records, timers: idle })).adapter, id: 'nextcloud', label: 'Nextcloud' }),
-    demo: () => createDemoServer({ now: () => new Date('2026-12-15T12:00:00Z'), records: workspace.store.records, timers: idle }),
+    // A clean demo (its starting conflicts are the connection's tests'): the sheet's counts stay small.
+    demo: () => createDemoServer({ now: () => new Date('2026-12-15T12:00:00Z'), records: workspace.store.records, timers: idle, conflicts: false }),
   });
   root = createRoot();
   await act(async () => root.render(<AccountSheet connection={connection} onClose={onClose} />));

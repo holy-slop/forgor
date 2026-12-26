@@ -162,7 +162,7 @@ function Device({ workspace, account }: { workspace: Workspace; account: Account
     account: accountSourceOf(workspace), meta: workspace.meta, boards: boardsSourceOf(workspace), sync: { run: sync },
   }), [workspace, sync]);
   useEffect(() => onForeground(() => workspace.foreground()), [workspace]);
-  // The account's connection, over the workspace's own records (the demo server's cloud edits read the device's rows there).
+  // The account's connection, over the workspace's own records (the demo server keeps its state there too).
   // State, not a memo: Fast Refresh keeps state but recomputes memos, and a second connection over this workspace would
   // find its backend taken. The effect's cleanup (also Fast Refresh's) disposes it, and its next run restores it again.
   const [connection] = useState(() => new AccountConnection({

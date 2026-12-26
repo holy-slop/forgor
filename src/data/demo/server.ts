@@ -7,8 +7,9 @@ import { defaultNewUid } from '../../model/tree';
 import { MemoryTodoStore, type TodoStoreState } from '../memoryStore';
 import type { SyncStore } from '../sync/store';
 import { realTimers, type Timers } from '../timers';
-import { simulateCloudEdits } from './cloudEdits';
+import type { Workspace } from '../workspace';
 import { MemoryListCollections, type ListCollectionsState } from './collections';
+import { seedConflicts } from './conflictSeed';
 import { createDemoDeckStore } from './deckBoard';
 import { DEMO_LIST, DEMO_LISTS } from './sampleTasks';
 import { createDemoStore } from './store';
@@ -17,15 +18,17 @@ import { createDemoStore } from './store';
 export const DEMO_RECORDS = { todos: 'demo/todos', lists: 'demo/lists', deck: 'demo/deck', instance: 'demo/instance' } as const;
 
 /**
- * A change made outside a request (none today but the cloud edits, which save when they are done)
- * is saved this long after it (later ones join that save). A served request saves before it answers.
+ * A change made outside a request (the seeded conflicts' cloud edits, which also save when they
+ * are done) is saved this long after it (later ones join that save). A served request saves
+ * before it answers.
  */
 export const SAVE_DELAY_MS = 300;
 
 /**
- * The Demo menu's controls over the demo server (docs/development.md, "Demo menu"), so every
- * conflict kind and recovery can be produced on the phone without an account. Faults are not the
- * server's state: a restart comes back online, with no move failing and every list listed.
+ * The Demo menu's controls over the demo server (docs/development.md, "Demo menu"), so offline
+ * edits and recoveries can be tried on the phone without an account (the conflicts come with a
+ * fresh demo server, `seedConflicts`). Faults are not the server's state: a restart comes back
+ * online, with no move failing and every list listed.
  */
 export interface DemoFaults {
   /** The network of all three servers: off, every request fails as `fetch` does offline. */
@@ -34,11 +37,6 @@ export interface DemoFaults {
   setOnline(online: boolean): void;
   /** Calls `listener` after any change made here (the Demo menu redraws); returns the undo. */
   subscribe(listener: () => void): () => void;
-  /**
-   * Edits "another device" makes, aimed at the device's pending changes (one per conflict kind,
-   * `cloudEdits.ts`), not stopped by the network switch. Resolves with how many were made.
-   */
-  simulateCloudEdits(): Promise<number>;
   /** The next move between lists fails once with server trouble (HTTP 503). */
   failNextMove(): void;
   /** The list (by its URL, `lists()`'s id) leaves the listings until the demo server is rebuilt, as if unshared elsewhere. */
@@ -66,16 +64,27 @@ export interface DemoServer {
    * to that same server, never to a fresh seed (docs/conflicts.md #54).
    */
   readonly account: string;
+  /**
+   * Seeded just now under a new instance id (not restored, nor seeded again after a failed
+   * restore) and not asked for a clean start: the device that connects it first makes its
+   * starting conflicts (`seedConflicts`).
+   */
+  readonly startsWithConflicts: boolean;
+  /**
+   * The demo's starting conflicts (`conflictSeed.ts`): passes of `workspace` (connected to this
+   * server's adapter), edits there, edits on these servers as another device makes them. Saves
+   * the servers when done. Rejects when it couldn't make them; the caller starts a clean demo.
+   */
+  seedConflicts(workspace: Workspace): Promise<void>;
 }
 
 export interface DemoServerOptions {
-  /** The sample data's "today", the Deck server's clock and the cloud edits' stamps. */
+  /** The sample data's "today", the Deck server's clock and the seeded cloud edits' stamps. */
   now: () => Date;
-  /**
-   * The device's records: the servers' state goes in `demo/…`, and the cloud edits read the
-   * device's rows from it to find its pending changes.
-   */
+  /** The device's records: the servers' state goes in `demo/…`. */
   records: SyncStore;
+  /** False: a fresh seed starts without its conflicts (`startsWithConflicts`); true by default. */
+  conflicts?: boolean;
   /** The save delay (real timers by default). */
   timers?: Timers;
   /** Categories only: never names, titles, URLs or raw messages. */
@@ -127,7 +136,7 @@ async function restore(records: SyncStore, now: () => Date): Promise<Servers | u
  * can't be read (`restoreFailed`), and saves that seed at once (a later seed would have other dates
  * under the same ETags). After that, a served request that changed something answers only once
  * that change is saved (a failed save is logged and never fails the request), so the device never
- * stores a result the server could lose to a crash; the cloud edits save when they are done.
+ * stores a result the server could lose to a crash; the seeded cloud edits save when they are done.
  */
 export async function createDemoServer(options: DemoServerOptions): Promise<DemoServer> {
   const { now, records } = options;
@@ -202,13 +211,6 @@ export async function createDemoServer(options: DemoServerOptions): Promise<Demo
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    simulateCloudEdits: async () => {
-      try {
-        return await simulateCloudEdits({ records, backend: adapter.id, todos, lists, deck, now });
-      } finally {
-        await saved();
-      }
-    },
     failNextMove() {
       todos.failNextMove = new HttpError('Moving the task failed (HTTP 503)', 503);
       tell();
@@ -225,6 +227,14 @@ export async function createDemoServer(options: DemoServerOptions): Promise<Demo
     faults,
     account: `demo:${instance}`,
     restoreFailed,
+    startsWithConflicts: !restored && !restoreFailed && options.conflicts !== false,
+    async seedConflicts(workspace) {
+      try {
+        await seedConflicts({ workspace, backend: adapter.id, todos, lists, deck, now: now() });
+      } finally {
+        await saved();
+      }
+    },
     save,
     clear() {
       cleared = true;

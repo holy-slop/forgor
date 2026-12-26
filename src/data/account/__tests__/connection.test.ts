@@ -4,7 +4,7 @@ import type { BackendAdapter } from '../../backends/types';
 import { withDeckProbed } from '../../backends/nextcloud';
 import { MemoryDeckServer } from '../../deck/memoryServer';
 import { MemoryListCollections } from '../../demo/collections';
-import { createDemoServer, DEMO_RECORDS } from '../../demo/server';
+import { createDemoServer, DEMO_RECORDS, type DemoServer } from '../../demo/server';
 import { AuthError, HttpError, OfflineError } from '../../errors';
 import { LocalMeta, MemoryKeyValueStore } from '../../local';
 import { MemoryTodoStore } from '../../memoryStore';
@@ -72,13 +72,15 @@ async function device(records = new MemorySyncStore()) {
 /** A connection over `workspace`; `login` answers `as` (alice by default), `makeAdapter` the server's adapter. */
 function connect(workspace: Workspace, server: ReturnType<typeof cloud>, options: {
   storage?: ReturnType<typeof memoryStorage>; as?: () => NextcloudAccount; adapter?: (account: NextcloudAccount) => Promise<BackendAdapter>;
+  /** The demo server as the app makes it: a fresh one starts with its conflicts (the other tests use a clean demo). */
+  demo?: () => Promise<DemoServer>;
 } = {}) {
   const storage = options.storage ?? memoryStorage();
   const login = jest.fn(async (_server: string) => (options.as ?? (() => ALICE))());
   const revoke = jest.fn(async (_account: NextcloudAccount) => undefined);
   const makeAdapter = jest.fn(options.adapter ?? (async () => server.adapter()));
   const log = jest.fn();
-  const demo = jest.fn(() => createDemoServer({ now: () => NOW, records: workspace.store.records, timers: idle }));
+  const demo = jest.fn(options.demo ?? (() => createDemoServer({ now: () => NOW, records: workspace.store.records, timers: idle, conflicts: false })));
   const connection = new AccountConnection({ workspace, storage, login, revoke, makeAdapter, demo, log });
   return { connection, storage, login, revoke, makeAdapter, demo, log };
 }
@@ -1403,5 +1405,85 @@ describe('part 6 final review', () => {
     expect(makeAdapter).toHaveBeenLastCalledWith(as);
     expect(connection.state).toEqual({ kind: 'nextcloud', loginName: 'alice', server: SERVER });
     expect(workspace.backend?.id).toBe('nextcloud');
+  });
+});
+
+describe('the demo\'s starting conflicts', () => {
+  const seeding = (workspace: Workspace) => () => createDemoServer({ now: () => NOW, records: workspace.store.records, timers: idle });
+  const conflicts = (workspace: Workspace) => workspace.conflicts.getSnapshot().conflicts;
+  const copies = (workspace: Workspace) => [...tables(workspace).tasks.values()].filter((row) => row.data.task.title.endsWith(' (copy)'));
+
+  test('Use Demo Server on a fresh demo starts with its conflicts; the screens hear of nothing until they are all there', async () => {
+    const workspace = await open();
+    const { connection } = connect(workspace, cloud(), { demo: seeding(workspace) });
+    // What the screens would see each time they are told: the conflicts and the demo's lists then.
+    const seen: [number, number][] = [];
+    const tell = () => seen.push([conflicts(workspace).length, synced(workspace, 'demo').length]);
+    workspace.store.subscribe(tell);
+    workspace.conflicts.subscribe(tell);
+    const states: string[] = [];
+    connection.subscribe(() => states.push(connection.state.kind));
+
+    await connection.useDemo();
+    const all = conflicts(workspace).length;
+    expect(all).toBeGreaterThanOrEqual(20);
+    expect(copies(workspace)).toHaveLength(1);
+    // Told once each, with everything there; the demo counts as connected only afterwards.
+    expect(seen).toHaveLength(2);
+    expect(seen.every(([count, rows]) => count === all && rows === synced(workspace, 'demo').length)).toBe(true);
+    expect(states).toEqual(['demo']);
+
+    // Disconnect, then Use Demo Server again: a new demo server, with its own conflicts.
+    await connection.signOut('remove');
+    expect(conflicts(workspace)).toEqual([]);
+    await connection.useDemo();
+    expect(conflicts(workspace)).toHaveLength(all);
+    expect(copies(workspace)).toHaveLength(1);
+  });
+
+  test('a demo restored at launch keeps its state and is not seeded again', async () => {
+    const records = new MemorySyncStore();
+    const workspace = await open(records);
+    const first = connect(workspace, cloud(), { demo: seeding(workspace) });
+    await first.connection.useDemo();
+    const ids = conflicts(workspace).map((c) => c.id).sort();
+    first.connection.dispose();
+
+    const second = connect(workspace, cloud(), { demo: seeding(workspace) });
+    await second.connection.restore();
+    await workspace.sync({ full: true });
+    expect(second.connection.state).toEqual({ kind: 'demo' });
+    expect(conflicts(workspace).map((c) => c.id).sort()).toEqual(ids);
+    expect(copies(workspace)).toHaveLength(1);
+    expect(second.log).not.toHaveBeenCalled();
+  });
+
+  test('a seed that fails is logged by its category and leaves a clean demo', async () => {
+    const workspace = await open();
+    const failing = async () => {
+      const server = await createDemoServer({ now: () => NOW, records: workspace.store.records, timers: idle });
+      return {
+        ...server,
+        async seedConflicts(w: Workspace) {
+          await server.seedConflicts(w);
+          throw new TypeError('Network request failed: secret text');
+        },
+      };
+    };
+    const { connection, log, demo } = connect(workspace, cloud(), { demo: failing });
+    await connection.useDemo();
+    expect(log).toHaveBeenCalledWith('demo: seeding the conflicts failed: offline');
+    expect(JSON.stringify(log.mock.calls)).not.toContain('secret');
+    expect(connection.state).toEqual({ kind: 'demo' });
+    expect(demo).toHaveBeenCalledTimes(2);
+    // Nothing of the half-made demo stays: a clean demo server, synced, with nothing to ask.
+    await workspace.sync({ full: true });
+    expect(conflicts(workspace)).toEqual([]);
+    expect(copies(workspace)).toEqual([]);
+    expect(listsNamed(workspace, 'Reminders')).toHaveLength(1);
+    expect(listsNamed(workspace, 'Book Club')).toEqual([]);
+    expect(connection.pending().unsent).toBe(0);
+    // The clean demo is the one kept: a restart restores it, and doesn't seed it.
+    expect(await workspace.store.records.get(DEMO_CONNECTED)).toBe(true);
   });
 });

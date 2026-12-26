@@ -2,8 +2,7 @@ import type { TableName } from './types';
 
 /**
  * Where the `LocalStore` keeps a row in the device's records: one record per row, keyed
- * `<table>/<id>`. Simulate Cloud Edits reads the rows through these too, so the layout is written
- * down once. Persisted: the format never changes.
+ * `<table>/<id>`, written down once. Persisted: the format never changes.
  */
 
 /** The record key of a row: `<table>/<id>` (with an empty id: the table's prefix). */

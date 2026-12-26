@@ -133,7 +133,7 @@ describe('MemoryTodoStore fault injection', () => {
   });
 });
 
-/** The demo's hooks (data/demo/faults.ts): product code, unlike the test instrumentation above. */
+/** The demo's hooks (the Demo menu's Fail Next Move, data/demo/server.ts): product code, unlike the test instrumentation above. */
 describe('MemoryTodoStore demo hooks', () => {
   it('failNextMove fails the next MOVE once, leaving the object where it was', async () => {
     const store = new MemoryTodoStore(A, [B]);
