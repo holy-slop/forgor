@@ -10,7 +10,7 @@ import {
   type SmartListFilter,
 } from '../queries';
 import { fixedOffsetTimeZone, ianaTimeZone, type QueryContext } from '../queryDates';
-import { taskItem, taskKey, type ListTask } from '../queryItems';
+import { taskKey, type ListTask } from '../queryItems';
 import type { Task } from '../types';
 import { mk } from './helpers';
 
@@ -148,25 +148,6 @@ describe('All', () => {
   it('keeps tasks with the same uid in different lists apart', () => {
     const result = allList([at(L1, mk('same', { title: 'one' })), at(L2, mk('same', { title: 'two' }))]);
     expect(result.groups.map((g) => g.items.map((i) => i.task.title))).toEqual([['one'], ['two']]);
-  });
-  it('keeps the moving mark of a subtree a queued move brings to the list', () => {
-    const result = allList([
-      at(L1, mk('a', { title: 'Here' })),
-      { listId: L1, task: mk('m', { title: 'Arriving', sortOrder: Number.MAX_SAFE_INTEGER }), moving: true },
-      { listId: L1, task: mk('k', { title: 'Its child', parentUid: 'm' }), moving: true },
-    ]);
-    expect(result.groups[0].items.map((i) => [i.task.title, i.depth, i.moving])).toEqual([
-      ['Here', 0, undefined],
-      ['Arriving', 0, true],
-      ['Its child', 1, true],
-    ]);
-  });
-});
-
-describe('taskItem', () => {
-  it('carries the moving mark', () => {
-    expect(taskItem({ listId: L1, task: mk('m'), moving: true })).toMatchObject({ moving: true });
-    expect(taskItem(at(L1, mk('a')))).not.toHaveProperty('moving');
   });
 });
 

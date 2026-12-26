@@ -229,7 +229,7 @@ test('a demo server reset has its own copy, and Discard dismisses it', async () 
   await render(fakeCenter([]), jest.fn(), storage);
   expect(sections()).toEqual([['sync-issues-storage', undefined, ['storage-issue-unreadable', 'storage-issue-reset']]]);
   const detail = (kind: string) => nodeOf(`storage-issue-${kind}`)!.queryAll((i: Node) => i.type === 'Text').map((t: Node) => t.props.children);
-  expect(detail('reset')).toEqual(['The demo server couldn’t be restored and was reset.', 'Its sample lists and boards were set up again.']);
+  expect(detail('reset')).toEqual(['The demo server couldn’t be restored and was reset.', 'Its sample lists and boards were set up again']);
   expect(detail('unreadable')).toEqual(['1 saved item couldn\'t be read on this iPhone.', 'Kept as they are until you discard them']);
   expect(nodeOf('storage-option-reset')!.queryAll((i: Node) => i.type === 'Section')[0].props.title).toBe('Discarding dismisses this note.');
   expect(items('reset', 'storage')).toEqual([['storage-option-reset-discard', 'Discard']]);

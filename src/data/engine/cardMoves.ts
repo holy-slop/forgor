@@ -600,6 +600,9 @@ async function chooseMove(ctx: EngineContext, boardId: string, id: string, clash
         const title = fields.find((f) => f.field === 'title')?.base as string | undefined;
         notice = copyNotice(title || base.title || 'A card', copy.title);
       } else if (base && fields.length && ask) {
+        // Held without `center.has(fieldsId)` (as `reown` checks for tasks, holds.ts): safe only while
+        // no board sweep drops card conflicts between the record above and this write. Revisit
+        // (check `center.has` here) if one is added.
         next = { ...next, held: fieldsId };
         asked = true;
       }

@@ -9,7 +9,7 @@ import { GREEN, ORANGE, small } from './ConflictRow';
 const DETAIL: Record<StorageIssue['kind'], string> = {
   saving: 'Forgor keeps trying until they’re saved',
   unreadable: 'Kept as they are until you discard them',
-  reset: 'Its sample lists and boards were set up again.',
+  reset: 'Its sample lists and boards were set up again',
 };
 
 /** The header line of a Discard menu. */

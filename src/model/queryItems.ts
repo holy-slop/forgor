@@ -5,8 +5,6 @@ import type { Task } from './types';
 export interface ListTask {
   listId: string;
   task: Task;
-  /** A queued move is bringing the task to this list (it is still in its source): shown dimmed, not editable. */
-  moving?: boolean;
 }
 
 export interface TaskItem {
@@ -21,8 +19,6 @@ export interface TaskItem {
   hasChildren?: boolean;
   /** Today and Scheduled only. */
   due?: DueInfo;
-  /** See `ListTask.moving`. */
-  moving?: boolean;
 }
 
 /** Stable key of a task across lists (list ids never contain a space). */
@@ -31,6 +27,5 @@ export function taskKey(listId: string, uid: string): string {
 }
 
 export function taskItem(t: ListTask, extra: Partial<TaskItem> = {}): TaskItem {
-  const item: TaskItem = { kind: 'task', key: taskKey(t.listId, t.task.uid), listId: t.listId, task: t.task, depth: 0, ...extra };
-  return t.moving ? { ...item, moving: true } : item;
+  return { kind: 'task', key: taskKey(t.listId, t.task.uid), listId: t.listId, task: t.task, depth: 0, ...extra };
 }
