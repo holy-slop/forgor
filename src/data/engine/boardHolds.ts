@@ -8,7 +8,7 @@ import { cardDirty, commentDirty, contentsOf, draftKeys, dropHeld, leaveComments
 import { without, type BoardSync, type CardSync, type ColumnSync, type EngineContext, type LabelSync } from './types';
 
 /**
- * A board's content conflicts (docs/conflicts.md #43–#46): what the cards step holds its column
+ * A board's content conflicts (docs/conflicts.md #43–#46, #52, #53): what the cards step holds its column
  * and tag rows on, how those conflicts follow the rows, and the `board:<id>` resolver that applies
  * a choice. Owner `{ kind: 'board', id: <local board id> }`, keyed by the row's local id. Columns
  * and tags are never copied (decision 13): a clash is a `fields` conflict or one of the named options.
