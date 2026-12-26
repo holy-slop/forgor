@@ -54,10 +54,10 @@ const originOf = (row: Row<TaskRecord>) => row.origin as { ics: string } | undef
 const withSlash = (href: string) => (href.endsWith('/') ? href : `${href}/`);
 const refOf = (remote: NonNullable<TaskSync['remote']>): TaskRef => ({ list: remote.list, href: remote.href, etag: remote.etag ?? '' });
 
-/** The href of a confirmed list of this backend. */
+/** The href of a confirmed list of this backend that takes moves in (not moving to the device). */
 function confirmedHref(ctx: EngineContext, tables: Tables, listId: string): string | undefined {
   const sync = tables.lists.get(listId)?.sync as ListSync | undefined;
-  if (!sync || sync.backend !== ctx.backendId || sync.deleted || !listConfirmed(sync)) return undefined;
+  if (!sync || sync.backend !== ctx.backendId || sync.deleted || sync.relocating || !listConfirmed(sync)) return undefined;
   return sync.remote!.href;
 }
 
@@ -98,14 +98,15 @@ export function movesTouch(ctx: EngineContext, listId: string, href: string): bo
  * be pending), held or refused included: the user sees those on the task's own conflict (held) or
  * on the target list's `readOnly` (refused), and resolving it lets the move, then the delete, go.
  * A subtask waiting on such a parent (`parentWaits`) waits with it, on the same conflict. A move
- * to the device or another backend is a create there plus this delete: it never holds the delete.
+ * to the device, to another backend or into a list moving to the device is a create there plus
+ * this delete (`leaveBackend`): it never holds the delete.
  */
 export function movesOut(ctx: EngineContext, listId: string, href: string): boolean {
   const tables = ctx.store.getState().tables;
   return rowsFrom(ctx.store, tables, href).some(([, row]) => {
     if (!mine(ctx, row) || row.sync?.deleted || row.data.listId === listId) return false;
     const target = tables.lists.get(row.data.listId)?.sync;
-    return target?.backend === ctx.backendId && !target.deleted;
+    return target?.backend === ctx.backendId && !target.deleted && !target.relocating;
   });
 }
 
@@ -137,6 +138,39 @@ export function leaveSource(ctx: EngineContext, tx: Tx, before: Row<TaskRecord>)
     sync: { backend: ctx.backendId, remote: { list: remote.list, href: remote.href }, uncertain: sync.uncertain, deleted: { reason: 'user' } },
     origin: before.origin,
   } as Row<TaskRecord>);
+}
+
+/**
+ * Rows of this backend that leave it, before the tasks step reads (Location: a move across
+ * locations is a create on the target and a delete at the source, without asking):
+ * - moved into a list on the device or of another backend, or into a list of this backend that is
+ *   moving to the device (`relocating`): `moveTarget` has none for them;
+ * - restored into a list whose server copy's list is gone from the device (deleted, or no longer
+ *   synced here: Keep List #29, Discard of a refused delete): that list's objects went with it, so
+ *   a MOVE would find nothing and #23 would purge an unchanged subtask that came along.
+ * Each leaves its server copy behind as a delete (`leaveSource`; none when its list is gone) and
+ * loses its sync: a device row, or a create in its list (its `origin` kept). Held, folded and
+ * moving rows wait for their conflict or MOVE.
+ */
+export function leaveBackend(ctx: EngineContext): void {
+  const leaves = (tables: Tables, row: Row<TaskRecord>): boolean => {
+    const sync = syncOf(row);
+    if (!sync || sync.backend !== ctx.backendId || sync.deleted || sync.held || sync.folded || sync.remote?.moving) return false;
+    const list = tables.lists.get(row.data.listId)?.sync as ListSync | undefined;
+    if (list?.backend !== ctx.backendId) return true; // on the device, or another backend's
+    if (!sync.remote || sync.remote.list === list.remote?.href) return false; // in its own list (or a create)
+    if (list.relocating) return true;
+    return !!sync.remote.etag && listAt(ctx, tables, sync.remote.list) === undefined;
+  };
+  const tables = ctx.store.getState().tables;
+  if (!allTasks(tables).some(([, row]) => leaves(tables, row))) return;
+  ctx.write((tx) => {
+    for (const [id, row] of allTasks(tx.state().tables)) {
+      if (!leaves(tx.state().tables, row)) continue;
+      leaveSource(ctx, tx, row);
+      tx.putRow('tasks', id, row.origin === undefined ? { data: row.data } : { data: row.data, origin: row.origin });
+    }
+  });
 }
 
 /**

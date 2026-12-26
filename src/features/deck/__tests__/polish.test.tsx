@@ -10,6 +10,7 @@ import { CardDetailsSheet } from '../CardDetailsSheet';
 import { NewLabelSheet } from '../CardLabels';
 import { shortPreview } from '../preview';
 import { launchPlan } from './helpers/launch';
+import { setBoardLocation } from '../../../data/store/boards';
 
 jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
 jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle', InfoButton: 'InfoButton' }));
@@ -655,6 +656,14 @@ test('board settings rename and recolour on Done, and archive and delete ask fir
 
 test('a board kept only on the device offers Delete Board but no Archive Board', async () => {
   const { find } = await renderSettings();
+  expect(find('archive-board')).toBeUndefined();
+  expect(find('delete-board')).toBeDefined();
+});
+
+test('moving a synced board to the device hides Archive Board', async () => {
+  const { workspace, session, find } = await renderSettings({}, { synced: true });
+  expect(find('archive-board')).toBeDefined();
+  await act(async () => workspace.store.transact(tx => setBoardLocation(tx, session.getSnapshot().board.id, null)));
   expect(find('archive-board')).toBeUndefined();
   expect(find('delete-board')).toBeDefined();
 });

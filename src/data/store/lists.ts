@@ -2,6 +2,7 @@ import type { Task, TaskList, TaskMap } from '../../model';
 import { SORT_ORDER_STEP } from '../../model/types';
 import { retagTasks } from '../../model/tags';
 import { childrenOf, descendantsOf, updateTask as updateTaskMap } from '../../model/tree';
+import { setLocation } from './location';
 import type { Tx } from './types';
 
 const EMPTY_MAP: TaskMap = {};
@@ -24,6 +25,11 @@ export function createList(tx: Tx, input: { name: string; color: string; icon?: 
   if (backend === undefined) tx.put('lists', id, list);
   else tx.putRow('lists', id, { data: list, sync: { backend } });
   return id;
+}
+
+/** The list's Location: a backend's id, or `null` for this device (`setLocation`). */
+export function setListLocation(tx: Tx, id: string, backend: string | null): void {
+  setLocation(tx, 'lists', id, backend);
 }
 
 export function updateList(

@@ -7,6 +7,7 @@ import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { BoardSession, ColumnView } from '../../data/store/boardSession';
 import type { Label } from '../../model';
 import { Badge } from '../../ui/components/Badge';
+import { ContainerLocation } from '../../ui/details/LocationRow';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
 import { sameColor } from '../../model/color';
 import { rowChrome, rowHitShape } from '../../ui/theme';
@@ -27,8 +28,9 @@ type Confirm =
 /**
  * Everything about a board on one page, like Reminders' list info: the name and colour
  * (saved on Done), then the columns (rename, delete, drag to reorder, Add Column), the tags (the UI
- * name of Deck labels: edit on the New Tag page, delete, Add Tag), then Archive Board (only while
- * the board is `archivable`) and Delete Board. Column, tag and board commands change the board at
+ * name of Deck labels: edit on the New Tag page, delete, Add Tag), the Location (while a boards
+ * backend is connected; it applies at once), then Archive Board (only while the board is
+ * `archivable`) and Delete Board. Column, tag and board commands change the board at
  * once; deleting and archiving ask first. Put it in a `BottomSheet`; `onClose` ends it.
  */
 export function BoardSettings({ session, onClose, start, alert, deleteBoard }: {
@@ -138,6 +140,7 @@ export function BoardSettings({ session, onClose, start, alert, deleteBoard }: {
         ))}
         <AddRow testID="add-label" title="Add Tag" color={accent} onPress={() => setPage({ kind: 'Add Label' })} />
       </Section>
+      <ContainerLocation kind="board" id={board.id} name={board.title} />
       <Section>
         {archivable ? (
           <Button testID="archive-board" onPress={() => setConfirm({ kind: 'Archive Board' })}

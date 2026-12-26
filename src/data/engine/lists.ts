@@ -217,7 +217,9 @@ async function applyListing(ctx: EngineContext, listing: RemoteList[], pass: Pas
   for (const id of missing) {
     const row = listRow(ctx, id);
     if (!row) continue;
-    if (!syncOf(row).deleted && pendingWork(ctx, ctx.store.getState().tables, id, { deletes: false }).count > 0) pass.gone.add(id);
+    // Moving to the device and gone from the server: it stays here (`relocate.ts`).
+    if (syncOf(row).relocating && !syncOf(row).deleted) await keepOnDevice(ctx, id);
+    else if (!syncOf(row).deleted && pendingWork(ctx, ctx.store.getState().tables, id, { deletes: false }).count > 0) pass.gone.add(id);
     else await forgetList(ctx, id); // deleted on both sides, or nothing to lose
   }
   for (const { id, cloud } of holds) await holdFields(ctx, id, cloud, pass);
@@ -292,8 +294,9 @@ async function holdFields(ctx: EngineContext, id: string, cloud: RemoteList, pas
 // -- pushing ---------------------------------------------------------------------------------------
 
 /**
- * The lists' own changes, after a listing: creates, then field changes, then deletes. A transient
- * failure stops the rest until the next pass; refusals wait for the user.
+ * The lists' own changes, after a listing: creates, then field changes, then deletes. A list moving
+ * to the device sends none (`relocate.ts`). A transient failure stops the rest until the next pass;
+ * refusals wait for the user.
  */
 async function pushLists(ctx: EngineContext, backend: ListsBackend, pass: Pass): Promise<void> {
   for (const [id] of ownLists(ctx)) {
@@ -304,14 +307,14 @@ async function pushLists(ctx: EngineContext, backend: ListsBackend, pass: Pass):
       await forgetList(ctx, id); // never made: the listing shows it isn't there
       continue;
     }
-    if (sync.refused) continue;
+    if (sync.refused || sync.relocating) continue; // moving to the device: never created (`relocate.ts`)
     if (!(await sendCreate(ctx, backend, id, pass))) return;
   }
   for (const [id] of ownLists(ctx)) {
     const row = listRow(ctx, id);
     if (!row || !listConfirmed(row.sync)) continue;
     const sync = syncOf(row);
-    if (sync.deleted || sync.refused || sync.base?.readOnly || !pass.listed?.has(id) || pass.gone.has(id) || pass.unheld.has(id)) continue;
+    if (sync.deleted || sync.refused || sync.relocating || sync.base?.readOnly || !pass.listed?.has(id) || pass.gone.has(id) || pass.unheld.has(id)) continue;
     const patch = patchOf(ctx, id, row);
     if (patch && !(await sendUpdate(ctx, backend, id, patch))) return;
   }
@@ -528,7 +531,7 @@ async function reviewConflicts(ctx: EngineContext, pass: Pass): Promise<void> {
     await reconcile(ctx, idOf(id, 'containerGone'), goneConflict);
     await reconcile(ctx, idOf(id, 'readOnly'), gone ? undefined : readOnlyConflict(ctx, tables, id, row));
     if (sync.held === idOf(id, 'fields')) await reviewFields(ctx, id, row, gone);
-    if (!sync.deleted) await reviewUndeleted(ctx, id, sync);
+    if (!sync.deleted && !sync.relocating) await reviewUndeleted(ctx, id, sync); // a move to the device owns its #55
   }
 }
 
@@ -742,9 +745,10 @@ function restore(ctx: EngineContext, id: string): void {
  * Keep on This iPhone: the list and its tasks become device rows. Every local edit stays, each
  * row keeps its origin (moving it back later loses nothing), unsent deletes are done. A task
  * moved in whose server copy is still in its source list leaves it (`leaveSource`): the user
- * moved it here, so the source's next read doesn't bring it back as a second copy.
+ * moved it here, so the source's next read doesn't bring it back as a second copy. Also the end of
+ * a move to the device (`relocate.ts`).
  */
-async function keepOnDevice(ctx: EngineContext, id: string): Promise<void> {
+export async function keepOnDevice(ctx: EngineContext, id: string): Promise<void> {
   ctx.write((tx) => {
     const row = tx.raw('lists', id);
     if (!row) return;

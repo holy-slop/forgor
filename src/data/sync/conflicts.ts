@@ -16,7 +16,7 @@ export type ConflictOwner =
  * Why a `readOnly` conflict exists (the editor's copy): the server refused to create the list or
  * board, the list became read-only, the server refused its writes, or its records can't be read.
  */
-export type ConflictReason = 'createRefused' | 'becameReadOnly' | 'refused' | 'unreadable';
+export type ConflictReason = 'createRefused' | 'becameReadOnly' | 'refused' | 'unreadable' | 'relocating';
 
 export interface ConflictOption {
   id: string;

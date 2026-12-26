@@ -13,6 +13,7 @@ import { refuseInterrupted, resolveComment } from './comments';
 import { syncCards } from './contents';
 import { resolveTask, reviewHolds } from './holds';
 import { COLLECTIONS, resolveList, syncLists } from './lists';
+import { isRelocation, relocateBoards, relocateLists, resolveRelocation, settleRelocations } from './relocate';
 import { syncTasks } from './tasks';
 import { StorageFailure, without, type ConflictRecord, type EngineContext, type HoldCheck, type Pass } from './types';
 
@@ -45,12 +46,13 @@ const HELD_TABLES: TableName[] = ['lists', 'tasks', 'boards', 'columns', 'cards'
 /**
  * Syncs the `LocalStore` with one backend (docs/superpowers/specs/2026-12-25-local-first-design.md,
  * "SyncEngine"). A pass runs one step per part the adapter has, in order: `lists` (the listing,
- * then the lists' own creates, field changes and deletes; `lists.ts`) and `tasks` (the listed
- * lists' tasks read and reconciled, then the moves between them (`moves.ts`), then their creates,
- * updates and deletes; `tasks.ts`) for a lists part; `boards` (the board listing, then the boards'
- * own creates, field changes, archives and deletes; `boards.ts`) and `cards` (the listed boards'
- * contents: each board read when its token moved or it has rows to send, its columns, tags and
- * cards reconciled and pushed, then its cards' comments; `contents.ts`, `cards.ts`, `comments.ts`)
+ * then the lists' own creates, field changes and deletes; `lists.ts`), `tasks` (the listed lists'
+ * tasks read and reconciled, then the moves between them (`moves.ts`), then their creates, updates
+ * and deletes; `tasks.ts`) and `relocate` (lists moving to the device; `relocate.ts`) for a lists
+ * part; `boards` (the board listing, then the boards' own creates, field changes, archives and
+ * deletes; `boards.ts`), `cards` (the listed boards' contents: each board read when its token moved
+ * or it has rows to send, its columns, tags and cards reconciled and pushed, then its cards'
+ * comments; `contents.ts`, `cards.ts`, `comments.ts`) and `relocate` (boards moving to the device)
  * for a boards part. The first pass after start refuses comments whose POST a previous run left
  * out (it may have landed). The store is the source of truth:
  * every write here is a sync-source transaction, and a request goes out only once what describes
@@ -81,6 +83,7 @@ export class SyncEngine implements SyncTarget {
     this.ctx = {
       store,
       backendId: adapter.id,
+      backendLabel: adapter.label,
       account: options.account,
       center,
       now: options.now ?? (() => new Date()),
@@ -107,11 +110,13 @@ export class SyncEngine implements SyncTarget {
     if (lists) {
       steps.push({ name: 'lists', run: (pass) => syncLists(this.ctx, lists, pass) });
       steps.push({ name: 'tasks', run: (pass) => syncTasks(this.ctx, lists, pass) });
+      steps.push({ name: 'relocate', run: (pass) => relocateLists(this.ctx, lists, pass) });
     }
     const boards = this.options.adapter.boards;
     if (boards) {
       steps.push({ name: 'boards', run: (pass) => syncBoards(this.ctx, boards, pass) });
       steps.push({ name: 'cards', run: (pass) => syncCards(this.ctx, boards, pass) });
+      steps.push({ name: 'relocate', run: (pass) => relocateBoards(this.ctx, boards, pass) });
     }
     return steps;
   }
@@ -125,6 +130,11 @@ export class SyncEngine implements SyncTarget {
       this.releaseOrphanHolds();
     } catch (error) {
       this.ctx.log(`sync: releasing holds failed: ${errorCategory(error)}`);
+    }
+    try {
+      pass.relocations = await settleRelocations(this.ctx); // a list or board deleted while it was moving to the device
+    } catch (error) {
+      this.ctx.log(`sync: settling relocations failed: ${errorCategory(error)}`);
     }
     if (!this.started) {
       this.started = true;
@@ -240,12 +250,14 @@ export class SyncEngine implements SyncTarget {
   }
 
   private async resolveCollections(conflict: Conflict, resolution: Resolution): Promise<void> {
-    await resolveList(this.ctx, conflict, resolution);
+    if (isRelocation(conflict)) resolveRelocation(this.ctx, 'lists', conflict, resolution);
+    else await resolveList(this.ctx, conflict, resolution);
     if (this.attached) this.syncResolvers();
   }
 
   private async resolveBoards(conflict: Conflict, resolution: Resolution): Promise<void> {
-    await resolveBoard(this.ctx, conflict, resolution);
+    if (isRelocation(conflict)) resolveRelocation(this.ctx, 'boards', conflict, resolution);
+    else await resolveBoard(this.ctx, conflict, resolution);
     if (this.attached) this.syncResolvers();
   }
 

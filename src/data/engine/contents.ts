@@ -32,7 +32,8 @@ export async function syncCards(ctx: EngineContext, backend: BoardsBackend, pass
         let pushed = false;
         if (dueRead(ctx, backend, boardId, listed)) {
           run = await readBoard(ctx, backend, boardId, listed);
-          if (run) pushed = await pushContents(ctx, backend, run);
+          // A board moving to the device is pulled, never pushed (`relocate.ts`): its changes stay here.
+          if (run && !relocating(ctx, boardId)) pushed = await pushContents(ctx, backend, run);
         }
         await syncComments(ctx, backend, boardId, listed.ref, run, pass, pushed);
       } catch (error) {
@@ -52,6 +53,8 @@ export async function syncCards(ctx: EngineContext, backend: BoardsBackend, pass
     await reviewReadOnly(ctx, pass);
   }
 }
+
+const relocating = (ctx: EngineContext, boardId: string) => !!ctx.store.getState().tables.boards.get(boardId)?.sync?.relocating;
 
 /**
  * The board's contents sync with this backend: confirmed, not deleted, not gone, and not archived

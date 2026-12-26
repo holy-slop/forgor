@@ -861,3 +861,73 @@ describe('Workspace with a boards backend', () => {
     await workspace.disconnect();
   });
 });
+
+describe('Workspace locations', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  const DEVICE = { id: null, label: 'On This Device' };
+
+  it('offer the device, and the connected backend for the parts it has', async () => {
+    const { workspace } = await makeWorkspace();
+    expect(workspace.locations('list')).toEqual([DEVICE]);
+    expect(workspace.locations('board')).toEqual([DEVICE]);
+    const server = demo();
+    await workspace.connect(server.adapter);
+    expect(workspace.locations('list')).toEqual([DEVICE, { id: 'demo', label: 'Demo Server' }]);
+    expect(workspace.locations('board')).toEqual([DEVICE]);
+    await workspace.disconnect();
+    expect(workspace.locations('list')).toEqual([DEVICE]);
+
+    const boards = deckDemo();
+    await workspace.connect(boards.adapter);
+    expect(workspace.locations('list')).toEqual([DEVICE]);
+    expect(workspace.locations('board')).toEqual([DEVICE, { id: 'demo', label: 'Demo Server' }]);
+    await workspace.disconnect();
+  });
+
+  it('a device list moved to the backend is sent with its tasks; moved back it leaves the server', async () => {
+    const { workspace, ids } = await makeWorkspace({ lists: [{ name: 'Errands', tasks: [{ title: 'stamps' }] }] });
+    const server = demo();
+    await workspace.connect(server.adapter);
+    await workspace.sync();
+    workspace.setLocation('list', ids.Errands, 'demo');
+    // Recorded at once.
+    expect(workspace.store.getState().tables.lists.get(ids.Errands)!.sync).toEqual({ backend: 'demo' });
+    await workspace.sync();
+    const names = async () => (await server.lists.listTaskLists()).map((l) => l.displayName);
+    expect(await names()).toContain('Errands');
+    expect(server.todos.calls.filter((c) => c.startsWith('PUT-new'))).toHaveLength(1);
+
+    workspace.setLocation('list', ids.Errands, null);
+    expect(workspace.store.getState().tables.lists.get(ids.Errands)!.sync?.relocating).toEqual({ from: 'demo', to: null });
+    await workspace.sync();
+    expect(await names()).not.toContain('Errands');
+    const row = workspace.store.getState().tables.lists.get(ids.Errands)!;
+    expect(row.sync).toBeUndefined();
+    expect(Object.values(workspace.store.getState().index.tasksByList.get(ids.Errands)!).map((t) => t.title)).toEqual(['stamps']);
+    await workspace.disconnect();
+  });
+
+  it('a device board moved to the backend is sent', async () => {
+    const { workspace, ids } = await makeWorkspace({ boards: [{ title: 'Trips', columns: [{ title: 'Ideas', cards: [{ title: 'Rome' }] }] }] });
+    const server = deckDemo();
+    await workspace.connect(server.adapter);
+    await workspace.sync();
+    workspace.setLocation('board', ids.Trips, 'demo');
+    expect(workspace.store.getState().tables.boards.get(ids.Trips)!.sync).toEqual({ backend: 'demo' });
+    await workspace.sync();
+    expect(server.deck.calls.filter((c) => c.startsWith('POST'))).toHaveLength(3);
+    await workspace.disconnect();
+  });
+
+  it('refuse a backend that is not connected or lacks the part', async () => {
+    const { workspace, ids } = await makeWorkspace({ lists: [{ name: 'Errands' }], boards: [{ title: 'Trips' }] });
+    expect(() => workspace.setLocation('list', ids.Errands, 'demo')).toThrow();
+    await workspace.connect(demo().adapter);
+    expect(() => workspace.setLocation('board', ids.Trips, 'demo')).toThrow();
+    expect(() => workspace.setLocation('list', ids.Errands, 'other')).toThrow();
+    expect(workspace.store.getState().tables.lists.get(ids.Errands)!.sync).toBeUndefined();
+    await workspace.disconnect();
+  });
+});

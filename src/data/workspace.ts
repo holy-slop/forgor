@@ -6,8 +6,8 @@ import { SyncEngine } from './engine/engine';
 import { errorCategory } from './errorText';
 import type { LocalMeta } from './local';
 import { BoardSession } from './store/boardSession';
-import { createBoard, deleteBoard, deleteLabel, mergeLabel, updateLabel } from './store/boards';
-import { createList, deleteList, moveTasks, reorderLists, retagAllTasks, updateList } from './store/lists';
+import { createBoard, deleteBoard, deleteLabel, mergeLabel, setBoardLocation, updateLabel } from './store/boards';
+import { createList, deleteList, moveTasks, reorderLists, retagAllTasks, setListLocation, updateList } from './store/lists';
 import { ListSession } from './store/listSession';
 import { LocalStore } from './store/localStore';
 import type { TableName } from './store/types';
@@ -48,6 +48,14 @@ export interface WorkspaceStatus {
 }
 
 const UNCONNECTED: WorkspaceStatus = { offline: false, auth: false };
+
+/** Where a list or board lives: a backend's id, or null for On This Device. */
+export interface Location {
+  id: string | null;
+  label: string;
+}
+
+const DEVICE: Location = { id: null, label: 'On This Device' };
 
 /** A connected backend: its engine, the scheduler driving it, and the hooks to undo. */
 interface Connection {
@@ -403,6 +411,26 @@ export class Workspace {
     this.store.transact((tx) => deleteBoard(tx, id));
     this.dropBoardSession(id);
     await this.meta.forgetBoard(id);
+  }
+
+  /** Where a list or board may live: On This Device, and the connected backend when it has that part. */
+  locations(kind: 'list' | 'board'): Location[] {
+    const backend = this.connection?.backend;
+    const has = kind === 'list' ? backend?.lists : backend?.boards;
+    return backend && has ? [DEVICE, { id: backend.id, label: backend.label }] : [DEVICE];
+  }
+
+  /**
+   * Moves a list or board, recorded at once (docs/conflicts.md #55): to the connected backend
+   * (`backend`, which the engine then creates it on with everything in it) or to the device
+   * (null: the engine pulls it once, then deletes it on the server and keeps it here). Throws for
+   * a backend not in `locations(kind)`.
+   */
+  setLocation(kind: 'list' | 'board', id: string, backend: string | null): void {
+    if (backend !== null && !this.locations(kind).some((l) => l.id === backend)) {
+      throw new Error('That location is not connected');
+    }
+    this.store.transact((tx) => (kind === 'list' ? setListLocation : setBoardLocation)(tx, id, backend));
   }
 
   task(listId: string, uid: string): Task | undefined {

@@ -1,6 +1,7 @@
 import type { Card, Comment } from '../../model';
 import { tagKey } from '../../model/tags';
 import { nextOrder, reorderValues } from '../deck/order';
+import { setLocation } from './location';
 import type { Draft, Tx } from './types';
 
 const draftKeys = (cardId: string) => [`comment:${cardId}`, `description:${cardId}`];
@@ -17,6 +18,11 @@ export function createBoard(tx: Tx, input: { title: string; color: string }, bac
   if (backend === undefined) tx.put('boards', id, board);
   else tx.putRow('boards', id, { data: board, sync: { backend } });
   return id;
+}
+
+/** The board's Location: a backend's id, or `null` for this device (`setLocation`). */
+export function setBoardLocation(tx: Tx, id: string, backend: string | null): void {
+  setLocation(tx, 'boards', id, backend);
 }
 
 export function updateBoard(tx: Tx, id: string, edit: { title?: string; color?: string; archived?: boolean }): void {

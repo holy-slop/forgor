@@ -11,6 +11,22 @@ export interface SyncMeta {
   sent?: { at: string; known: string[] };
   acceptedParent?: string;
   attempts?: number;
+  /** On a list or board: the user moved it to this device; the engine deletes it on `backend` first (`engine/relocate.ts`, #55). */
+  relocating?: Relocating;
+}
+
+/**
+ * A list or board on its way from a backend to this device (Location: On This Device). `pulled`:
+ * the change token and fields it had when its first pull was made (a later change asks, #55);
+ * `force`: Delete Anyway was chosen, so the delete goes out unchecked; `attempts`: transient
+ * failures of the delete (decision 10).
+ */
+export interface Relocating {
+  from: string;
+  to: null;
+  pulled?: { token?: string; fields: Record<string, string> };
+  force?: true;
+  attempts?: number;
 }
 
 /**

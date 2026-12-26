@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 
 import type { TaskList } from '../../model';
 import { Badge } from '../../ui/components/Badge';
+import { ContainerLocation } from '../../ui/details/LocationRow';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
 import { sameColor } from '../../model/color';
 import { DEFAULT_LIST_COLOR, rowChrome, rowHitShape } from '../../ui/theme';
@@ -36,7 +37,8 @@ export function ConfirmDelete({ kind, visible, setVisible, confirm, children }: 
 /**
  * The settings of a list, group, board or smart list (and the New … pages) on the shared
  * `SettingsSheet`: name and colour, the icon for lists and smart lists, a group's member lists,
- * a smart list's filters, and Delete List or Delete Group as the destructive row.
+ * a smart list's filters, a list's Location (while a lists backend is connected), and Delete List
+ * or Delete Group as the destructive row.
  */
 export function HomeEditor({ editor, lists, close, save, remove, blocked, error, smart }: {
   smart?: { name?: string; icon?: string; color?: string; filters: ReactNode };
@@ -89,6 +91,7 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, error,
           })}
         </Section>
       ) : null}
+      {kind === 'List' && item && !smart ? <ContainerLocation kind="list" id={item.id} name={item.name} /> : null}
       {remove && item && kind !== 'Board' ? (
         <Section>
           <ConfirmDelete kind={kind} visible={confirm} setVisible={setConfirm} confirm={remove}>

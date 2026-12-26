@@ -129,10 +129,13 @@ export class BoardSession {
     return live;
   }
 
-  /** The board's row syncs with a backend (set by sync); see `BoardSnapshot.archivable`. */
+  /**
+   * The board's row syncs with a backend (set by sync) and isn't moving to the device; see
+   * `BoardSnapshot.archivable`.
+   */
   private archivable(): boolean {
     const row = this.store.getState().tables.boards.get(this.boardId);
-    return !!row && !row.sync?.deleted && !!row.sync?.backend;
+    return !!row && !row.sync?.deleted && !!row.sync?.backend && !row.sync.relocating;
   }
 
   /** The board when cards may be edited; otherwise undefined (with a notice if read-only). */

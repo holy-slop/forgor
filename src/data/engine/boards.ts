@@ -493,7 +493,8 @@ async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pa
   for (const id of missing) {
     const row = boardRow(ctx, id);
     if (!row) continue;
-    if (!removing(row) && pendingWork(ctx.store.getState().tables, id, { deletes: false }).count > 0) pass.gone.add(id);
+    if (syncOf(row).relocating && !removing(row)) await keepOnDevice(ctx, id); // moving to the device: it stays here (`relocate.ts`)
+    else if (!removing(row) && pendingWork(ctx.store.getState().tables, id, { deletes: false }).count > 0) pass.gone.add(id);
     else await forgetBoard(ctx, id); // removed on both sides, or nothing to lose
   }
   for (const { id, cloud } of holds) await holdFields(ctx, id, cloud, pass);
@@ -576,7 +577,8 @@ async function holdFields(ctx: EngineContext, id: string, cloud: RemoteBoard, pa
 /**
  * The boards' own changes, after a listing: creates, then field changes, then archives and
  * deletes (a board with a held card waits; an archive also waits for a refused card or comment).
- * A transient failure stops the rest until the next pass; refusals wait for the user.
+ * A board moving to the device sends none (`relocate.ts`). A transient failure stops the rest until
+ * the next pass; refusals wait for the user.
  */
 async function pushBoards(ctx: EngineContext, backend: BoardsBackend, pass: Pass): Promise<void> {
   for (const [id] of ownBoards(ctx)) {
@@ -586,14 +588,14 @@ async function pushBoards(ctx: EngineContext, backend: BoardsBackend, pass: Pass
       await forgetBoard(ctx, id); // never made: a stamped create the listing had would be adopted
       continue;
     }
-    if (syncOf(row).refused) continue;
+    if (syncOf(row).refused || syncOf(row).relocating) continue; // moving to the device: never created (`relocate.ts`)
     if (!(await sendCreate(ctx, backend, id, pass))) return;
   }
   for (const [id] of ownBoards(ctx)) {
     const row = boardRow(ctx, id);
     const sync = row?.sync as BoardSync | undefined;
     const current = pass.boards?.get(id);
-    if (!row || !sync?.remote || sync.deleted || sync.refused || !current || pass.gone.has(id) || pass.unheld.has(id)) continue;
+    if (!row || !sync?.remote || sync.deleted || sync.refused || sync.relocating || !current || pass.gone.has(id) || pass.unheld.has(id)) continue;
     const patch = patchOf(ctx, id, row);
     if (patch && !(await sendUpdate(ctx, backend, id, patch, current, pass))) return;
   }
@@ -782,7 +784,7 @@ async function reviewConflicts(ctx: EngineContext, pass: Pass): Promise<void> {
     await reconcile(ctx, idOf(id, 'containerGone'), goneConflict);
     await reconcile(ctx, idOf(id, 'readOnly'), gone ? undefined : readOnlyConflict(tables, id, row));
     if (sync.held === idOf(id, 'fields')) await reviewFields(ctx, id, row, gone);
-    if (!removing(row)) await reviewKept(ctx, id, sync);
+    if (!removing(row) && !sync.relocating) await reviewKept(ctx, id, sync); // a move to the device owns its #55
   }
 }
 
@@ -1010,9 +1012,10 @@ function keepBoard(ctx: EngineContext, id: string): void {
 /**
  * Keep on This iPhone: the board and its rows become device rows. Every local edit stays, each row
  * keeps its origin (moving it back later loses nothing), unsent deletes are done. A comment whose
- * card is gone has nowhere to show and goes.
+ * card is gone has nowhere to show and goes; other people's comments stay read-only (`mine` false).
+ * Also the end of a move to the device (`relocate.ts`).
  */
-async function keepOnDevice(ctx: EngineContext, id: string): Promise<void> {
+export async function keepOnDevice(ctx: EngineContext, id: string): Promise<void> {
   ctx.write((tx) => {
     const row = tx.raw('boards', id);
     if (!row) return;

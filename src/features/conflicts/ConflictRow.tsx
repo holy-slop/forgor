@@ -39,7 +39,7 @@ function readOnlyCause(conflict: Conflict): ReadOnlyCause {
   const reason = conflict.detail?.reason;
   if (reason === 'unreadable') return 'unreadable';
   if (conflict.object.type === 'task') return 'move';
-  return reason ?? 'other';
+  return reason === undefined || reason === 'relocating' ? 'other' : reason;
 }
 
 const READ_ONLY_TEXT: Record<ReadOnlyCause, (noun: string) => string> = {
@@ -78,7 +78,9 @@ function conflictText(conflict: Conflict): string {
         ? `This ${noun} was deleted in the cloud, but it has changes that weren’t sent.`
         : `Where this ${noun} was is gone from the cloud, so its changes can’t be sent.`;
     case 'containerDeleteChanged':
-      return `You deleted this ${noun} here, but things in it were added or changed in the cloud.`;
+      return conflict.detail?.reason === 'relocating'
+        ? `You moved this ${noun} to This iPhone, but things in it were added or changed in the cloud.`
+        : `You deleted this ${noun} here, but things in it were added or changed in the cloud.`;
     case 'readOnly':
       return READ_ONLY_TEXT[readOnlyCause(conflict)](noun);
   }
@@ -93,8 +95,9 @@ function whatHappened(conflict: Conflict): string {
     case 'editedDeleted':
       return conflict.options?.some((o) => o.id === 'keepArchived') ? 'Archived in the cloud' : 'Deleted in the cloud';
     case 'deletedEdited':
-    case 'containerDeleteChanged':
       return 'Deleted here, changed in the cloud';
+    case 'containerDeleteChanged':
+      return conflict.detail?.reason === 'relocating' ? 'Moved to This iPhone, changed in the cloud' : 'Deleted here, changed in the cloud';
     case 'moveClash':
       return 'Moved here and in the cloud';
     case 'containerGone':

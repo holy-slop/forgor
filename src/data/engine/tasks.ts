@@ -8,7 +8,7 @@ import { MERGE_ROUNDS, planMerge, serverAncestors, skippedNotice, type MergePlan
 import { addCopy } from './copies';
 import { checkStructure, holdStructure, liftBeforeSend, listBefore, sameConflict, taskConflict } from './holds';
 import { reviewReadOnly } from './lists';
-import { awaitsClash, fold, landed, movesTouch, settleFolded, syncMoves } from './moves';
+import { awaitsClash, fold, landed, leaveBackend, movesTouch, settleFolded, syncMoves } from './moves';
 import {
   countAttempt, depthOf, endsPass, mine, passError, refuse, sameTask, StorageFailure, syncsAt, taskDirty, without,
   type EngineContext, type ListSync, type Pass, type StoredTaskSync, type TaskSync,
@@ -236,13 +236,15 @@ function applyPlan(
 // -- the step --------------------------------------------------------------------------------------
 
 /**
- * The tasks step of a pass, after the lists step: every listed list due a read is read and its
- * rows reconciled (`reconcileTask`), then each list's changes are pushed (`pushList`). Lists the
- * listing didn't confirm, gone or deleted lists (Task 4 deletes those) are left alone.
+ * The tasks step of a pass, after the lists step: rows moved across locations leave this backend
+ * (`leaveBackend`), then every listed list due a read is read and its rows reconciled
+ * (`reconcileTask`), then each list's changes are pushed (`pushList`). Lists the listing didn't
+ * confirm, gone or deleted lists (Task 4 deletes those) are left alone.
  */
 export async function syncTasks(ctx: EngineContext, backend: ListsBackend, pass: Pass): Promise<void> {
   if (!pass.listed) return; // no listing this pass: nothing is known about the lists
   const run: TaskRun = { read: new Map(), unread: new Set(), waiting: new Set(), elsewhere: new Map(), atSource: new Set(), copies: [] };
+  leaveBackend(ctx); // rows moved across locations: a create there, a delete here
   const lists = syncedLists(ctx, pass);
   try {
     await settleFolded(ctx, lists.map((list) => list.id)); // a moveClash's fields still undecided (decision 13)
@@ -437,14 +439,16 @@ function pushable(ctx: EngineContext, row: Row<TaskRecord>, list: SyncedList, ru
 
 /**
  * The list's changes: creates and updates by tree depth (parents first), then deletes by their
- * number of server ancestors (parents first). Read-only lists, lists whose read failed and lists
- * whose fields conflict couldn't be stored send nothing. A transient failure (or the device store
- * failing) stops the list until the next pass; a refusal lets the other rows go.
+ * number of server ancestors (parents first). Read-only lists, lists whose read failed, lists
+ * whose fields conflict couldn't be stored and lists moving to the device send nothing. A
+ * transient failure (or the device store failing) stops the list until the next pass; a refusal
+ * lets the other rows go.
  */
 async function pushList(ctx: EngineContext, backend: ListsBackend, pass: Pass, run: TaskRun, list: SyncedList): Promise<void> {
   const row = ctx.store.getState().tables.lists.get(list.id);
   if (!row || row.data.readOnly || list.listed.readOnly || run.unread.has(list.id) || pass.unheld.has(list.id)) return;
   if (!syncsAt(ctx, list.id, list.href)) return; // kept on this iPhone (or recreated) since the pass began
+  if (row.sync?.relocating) return; // moving to the device: pulled, never pushed (`relocate.ts`)
   try {
     for (const id of writeOrder(ctx, run, list)) {
       if ((await pushWrite(ctx, backend, run, list, id)) === 'stop') return;

@@ -259,6 +259,12 @@ export interface Pass {
   unheld: Set<string>;
   /** Cards (local ids) whose comments are read every pass while watched (an open card; `SyncEngine.watch`). */
   readonly watched: ReadonlySet<string>;
+  /**
+   * Lists and boards moving to the device that may move this pass (`relocate.ts`): set when the pass
+   * begins, without a list that a task still moves out of then (its MOVE moves the list's token
+   * after the pull, so the list moves in a later pass, pulled again).
+   */
+  relocations?: ReadonlySet<string>;
 }
 
 /** A conflict as its owner records it (the center stamps `detectedAt`). */
@@ -275,6 +281,8 @@ export interface EngineContext {
   readonly store: LocalStore;
   /** The adapter's id: rows with this `sync.backend` are this engine's. */
   readonly backendId: string;
+  /** The adapter's label ('Nextcloud', 'Demo Server'), for choices that name the backend (#55). */
+  readonly backendLabel: string;
   /**
    * The account the adapter connects to (`'<server>|<loginName>'`, or `'demo'`): device rows kept
    * from it at sign-out (`formerRemote`) re-link to the listed containers they came from (#54).
