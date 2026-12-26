@@ -1,8 +1,8 @@
 import type { Card, Column, Comment, Label } from '../../../model';
 import { deckHttpError } from '../../deck/transport';
 import {
-  addComment, createBoard, createCard, createColumn, deleteBoard, deleteComment, editComment, renameColumn, setDraft, updateBoard, updateCard,
-  updateLabel,
+  addComment, archiveCard, createBoard, createCard, createColumn, deleteBoard, deleteComment, editComment, moveCard, renameColumn, setDraft, updateBoard,
+  updateCard, updateLabel,
 } from '../../store/boards';
 import type { Row } from '../../store/types';
 import { conflictId, type Conflict } from '../../sync/conflicts';
@@ -605,6 +605,32 @@ describe('gone and removed', () => {
     expect(await h.pass()).toEqual([]);
     expect(conflictOf(h, id, 'containerDeleteChanged')?.detail).toEqual({ affected: ['Draft'], keys: [String(remoteCard)] });
     expect(h.deck.board(remote)?.archived).toBe(false);
+  });
+
+  it('deleting a board right after my own tag, archive or move of a card sends the delete, without a question (#47)', async () => {
+    for (const change of ['assign', 'remove', 'archive', 'move'] as const) {
+      const { h, id, remote, label, card, tables } = await synced();
+      if (change === 'remove') {
+        h.edit((tx) => updateCard(tx, card, { labelIds: [label] }));
+        expect(await h.pass()).toEqual([]);
+      }
+      if (change === 'move') {
+        h.edit((tx) => { createCard(tx, tables().cards.get(card)!.data.columnId, 'Second', {}, NOW); });
+        expect(await h.pass()).toEqual([]);
+      }
+      h.edit((tx) => {
+        if (change === 'assign') updateCard(tx, card, { labelIds: [label] });
+        else if (change === 'remove') updateCard(tx, card, { labelIds: [] });
+        else if (change === 'archive') archiveCard(tx, card);
+        else moveCard(tx, card, tables().cards.get(card)!.data.columnId, 1);
+      });
+      expect(await h.pass()).toEqual([]);
+      h.edit((tx) => deleteBoard(tx, id));
+      const from = h.deck.calls.length;
+      expect(await h.pass()).toEqual([]);
+      expect([change, writes(h, from)]).toEqual([change, [`DELETE /boards/${remote}`]]);
+      expect(conflicts(h)).toEqual([]);
+    }
   });
 
   it('without a card\'s last change time the check compares its fields with the base (#47)', async () => {

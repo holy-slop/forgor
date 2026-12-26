@@ -496,7 +496,10 @@ async function writeMerged(ctx: EngineContext, backend: BoardsBackend, run: Boar
     if (sameSet(now.data.labelIds, sent.labelIds)) data.labelIds = server.labelIds;
     if (now.data.archived === sent.archived) data.archived = archived;
     data.labelIds = data.labelIds.filter((l) => !gone.has(l));
-    const written: RemoteCard = { ...fresh.card, lastModified: answer?.lastModified ?? fresh.card.lastModified };
+    // The card's last change time as the server has it now: the PUT's answer when nothing went after
+    // it, else unknown (tag and archive calls answer without it), so #47 compares fields instead.
+    const stamp = archived !== fresh.card.card.archived ? undefined : answer ? answer.lastModified : add.length || remove.length ? undefined : fresh.card.lastModified;
+    const written: RemoteCard = { ...fresh.card, lastModified: stamp };
     const placed = rebased(tx, tagIds, now, written, data);
     const base: CardBase = { ...placed.base, ...server };
     tx.putRow('cards', id, { data: placed.data, sync: { ...without(nowSync, 'attempts'), remote: remoteOf(written), base }, origin: fresh.card.origin });
