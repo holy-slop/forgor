@@ -59,9 +59,6 @@ export function leaveComments(tx: Tx, cardId: string, held: Set<string>): void {
   }
 }
 
-/** The card's drafts: only its comment composer keeps one. */
-export const draftKeys = (cardId: string) => [`comment:${cardId}`];
-
 /** A row without a confirmed server copy, a tombstone, or one whose synced fields differ from its base. */
 function unsent(sync: (SyncMeta & { remote?: unknown; base?: unknown }) | undefined, changed: () => boolean): boolean {
   return !sync?.remote || !sync.base || !!sync.deleted || changed();

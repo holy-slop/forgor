@@ -1,7 +1,7 @@
 import { sameColor, type Board, type Card, type Column, type Comment, type Label } from '../../model';
 import type { RemoteBoard } from '../backends/types';
 import { nextOrder } from '../deck/order';
-import { setDraft } from '../store/boards';
+import { draftKeys, setDraft } from '../store/boards';
 import type { DataOf, Row, SyncMeta, Tables, Tx } from '../store/types';
 import type { Conflict, ConflictOption, ConflictReason, Resolution } from '../sync/conflicts';
 import {
@@ -9,7 +9,7 @@ import {
   reconcile, removeAnyway, RETRY, reviewFields, reviewKept as reviewKeptContainer, type ContainerKind,
 } from './containers';
 import {
-  cardDirty, columnDirty, commentDirty, contentTables, contentsOf, draftKeys, dropHeld, labelDirty, leaveComments, leavesOnKeep, readBoardAgain,
+  cardDirty, columnDirty, commentDirty, contentTables, contentsOf, dropHeld, labelDirty, leaveComments, leavesOnKeep, readBoardAgain,
   restoreCards, type ContentTable,
 } from './contentRows';
 import {

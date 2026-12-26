@@ -262,24 +262,6 @@ describe('comments (OCS, E.8)', () => {
   });
 });
 
-describe('overview/upcoming (A.7)', () => {
-  it('buckets open, unarchived cards of live boards; done and archived are left out', async () => {
-    const { send, server, s1 } = setup();
-    server.addCard(s1, { title: 'overdue', duedate: '2026-12-10T09:00:00+00:00' });
-    server.addCard(s1, { title: 'today', duedate: '2026-12-15T18:00:00+00:00' });
-    server.addCard(s1, { title: 'tomorrow', duedate: '2026-12-16T09:00:00+00:00' });
-    server.addCard(s1, { title: 'week', duedate: '2026-12-20T09:00:00+00:00' });
-    server.addCard(s1, { title: 'later', duedate: '2027-02-01T09:00:00+00:00' });
-    server.addCard(s1, { title: 'none' });
-    server.addCard(s1, { title: 'done', duedate: '2026-12-15T09:00:00+00:00', done: '2026-12-15T10:00:00+00:00' });
-    server.addCard(s1, { title: 'archived', duedate: '2026-12-15T09:00:00+00:00', archived: true });
-    const data = (await send({ api: 'ocs', method: 'GET', path: '/apps/deck/api/v1.0/overview/upcoming' })) as Record<string, RawCard[]>;
-    const titles = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.map((c) => c.title)]));
-    expect(titles).toEqual({ overdue: ['overdue'], today: ['today'], tomorrow: ['tomorrow'], nextSevenDays: ['week'], later: ['later'], nodue: ['none'] });
-    expect(data.today[0].board).toEqual({ id: server.card(data.today[0].id)!.boardId, title: 'Board' });
-  });
-});
-
 describe('test hooks', () => {
   it('failNext fails the next matching request once; calls are logged', async () => {
     const { send, server, boardId } = setup();

@@ -40,17 +40,6 @@ describe('SqliteKeyValueStore', () => {
     expect(await b.get('groups')).toBe('2');
   });
 
-  it('clears only its own namespace, also when another namespace shares its prefix', async () => {
-    const db = new SQLiteStorage('test.db');
-    const a = new SqliteKeyValueStore('a', db as never);
-    const ab = new SqliteKeyValueStore('ab', db as never);
-    await a.set('x', '1');
-    await a.set('sections:https://h/l/', '2');
-    await ab.set('x', '3');
-    await a.clear();
-    expect([...db.rows.keys()]).toEqual(['ab/x']);
-  });
-
   it('rejects a namespace that could overlap with another one', () => {
     expect(() => new SqliteKeyValueStore('a/b', new SQLiteStorage('t.db') as never)).toThrow();
     expect(() => new SqliteKeyValueStore('', new SQLiteStorage('t.db') as never)).toThrow();

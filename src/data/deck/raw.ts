@@ -35,9 +35,6 @@ export interface RawCard {
   lastModified: number;
   commentsCount?: number;
   ETag?: string;
-  /** Only on overview/upcoming items, which only the memory server's route still answers (the app no longer asks). */
-  boardId?: number;
-  board?: { id: number; title: string };
 }
 
 export interface RawStack {

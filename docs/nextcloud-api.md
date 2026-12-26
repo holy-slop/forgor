@@ -407,7 +407,7 @@ comment leaves the card, stack and board ETags unchanged **[src]**. Detect new c
 
 ### A.7 Cards with a due date across all boards (Today / Scheduled)
 
-**How Forgor uses this** — Not called: every board's cards are in the local store (decision 11), so Today and Scheduled select dated cards there (`selectDueCards`) by local day. Only the memory server still answers the overview route. Kept as reference.
+**How Forgor uses this** — Not called: every board's cards are in the local store (decision 11), so Today and Scheduled select dated cards there (`selectDueCards`) by local day. Neither the app nor the memory server implements the overview route; what follows only describes the server's API.
 
 **Use the overview endpoint (1 request):**
 

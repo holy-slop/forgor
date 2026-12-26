@@ -5,7 +5,8 @@ import { errorCategory } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type ConflictOwner, type Resolution } from '../sync/conflicts';
 import { heldFields as heldOn, holdFields as holdContainerFields, releaseHold } from './containers';
-import { cardDirty, commentDirty, contentsOf, draftKeys, dropHeld, leaveComments, restoreCards } from './contentRows';
+import { draftKeys } from '../store/boards';
+import { cardDirty, commentDirty, contentsOf, dropHeld, leaveComments, restoreCards } from './contentRows';
 import { moot, without, type BoardSync, type CardSync, type ColumnSync, type ConflictRecord, type EngineContext, type LabelSync } from './types';
 
 /**

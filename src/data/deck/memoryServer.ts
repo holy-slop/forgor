@@ -215,7 +215,6 @@ export class MemoryDeckServer {
       ['ocs', 'POST', new RegExp(`${ocs}/cards/${n}/comments$`), ([c], body) => this.createComment(c, body)],
       ['ocs', 'PUT', new RegExp(`${ocs}/cards/${n}/comments/${n}$`), ([c, id], body) => this.updateComment(c, id, body)],
       ['ocs', 'DELETE', new RegExp(`${ocs}/cards/${n}/comments/${n}$`), ([c, id]) => this.deleteComment(c, id)],
-      ['ocs', 'GET', new RegExp(`${ocs}/overview/upcoming$`), () => this.upcoming()],
       ['ocs', 'GET', /^\/cloud\/user$/, () => ({ id: this.user.uid, displayname: this.user.displayName })],
     ];
   }
@@ -775,26 +774,5 @@ export class MemoryDeckServer {
     this.authoredComment(cardId, commentId);
     this.comments.delete(commentId);
     return [];
-  }
-
-  // -- overview --------------------------------------------------------------------------------
-
-  /** Open cards of live boards in buckets relative to the server's (UTC) day (A.7). */
-  private upcoming() {
-    const day = (iso: string) => Math.floor(Date.parse(iso.slice(0, 10)) / 86_400_000);
-    const today = day(this.now().toISOString());
-    const buckets: Record<string, RawCard[]> = {};
-    for (const card of this.cards.values()) {
-      const stack = this.stacks.get(card.stackId)!;
-      const board = this.boards.get(stack.boardId)!;
-      if (card.archived || card.deletedAt || card.done || stack.deletedAt || board.deletedAt || board.archived) continue;
-      let key = 'nodue';
-      if (card.duedate) {
-        const d = day(card.duedate) - today;
-        key = d < 0 ? 'overdue' : d === 0 ? 'today' : d === 1 ? 'tomorrow' : d <= 7 ? 'nextSevenDays' : 'later';
-      }
-      (buckets[key] ??= []).push({ ...this.cardJson(card), boardId: board.id, board: { id: board.id, title: board.title } });
-    }
-    return buckets;
   }
 }

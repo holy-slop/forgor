@@ -103,7 +103,6 @@ describe('snapshot and restore', () => {
       boards: server.serve({ api: 'rest', method: 'GET', path: '/boards?details=true' }),
       stacks: server.serve({ api: 'rest', method: 'GET', path: '/boards/1/stacks' }),
       comments: server.serve({ api: 'ocs', method: 'GET', path: `/apps/deck/api/v1.0/cards/${DEMO_DECK.cards.announcement}/comments` }),
-      upcoming: server.serve({ api: 'ocs', method: 'GET', path: '/apps/deck/api/v1.0/overview/upcoming' }),
     });
     expect(read(deckAgain)).toEqual(read(deck));
     // The id counter and the clock carry on.

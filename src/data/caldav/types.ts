@@ -17,7 +17,7 @@ export interface TaskListInfo {
   ctag?: string;
 }
 
-/** Collection mutations return the resulting list metadata, except deletion. */
+/** The task-list operations the lists adapter sends; mutations return the resulting list metadata, except deletion. */
 export interface ListCollections {
   listTaskLists(): Promise<TaskListInfo[]>;
   /**
@@ -28,6 +28,3 @@ export interface ListCollections {
   updateList(url: string, patch: Partial<Pick<TaskListInfo, 'displayName' | 'color' | 'icon' | 'order'>>): Promise<TaskListInfo>;
   deleteList(url: string): Promise<void>;
 }
-
-/** The task-list operations the lists adapter sends. */
-export type TaskListsApi = ListCollections;

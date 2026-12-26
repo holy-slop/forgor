@@ -5,7 +5,7 @@ import { removeContainer, setLocation } from './location';
 import type { Draft, Tx } from './types';
 
 /** The card's drafts: only its comment composer keeps one. */
-const draftKeys = (cardId: string) => [`comment:${cardId}`];
+export const draftKeys = (cardId: string) => [`comment:${cardId}`];
 
 function need<T>(value: T | undefined, what: string): T {
   if (value === undefined) throw new Error(`${what} not found`);

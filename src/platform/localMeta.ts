@@ -54,12 +54,6 @@ export class SqliteKeyValueStore implements KeyValueStore {
   async remove(key: string): Promise<void> {
     await this.storage.removeItemAsync(this.prefix + key);
   }
-
-  /** Remove every key of this namespace. */
-  async clear(): Promise<void> {
-    const keys = (await this.storage.getAllKeysAsync()).filter((key) => key.startsWith(this.prefix));
-    if (keys.length > 0) await this.storage.multiRemove(keys);
-  }
 }
 
 /** The device's `LocalMeta`: one for the app, whatever account is connected (`DEVICE_NAMESPACE`). */

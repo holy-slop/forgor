@@ -52,8 +52,6 @@ export interface StorageIssues {
   dismissReset?(): void;
 }
 
-export { parseRowKey, rowKey } from './rowKeys';
-
 /** Told the tables a user commit changed. */
 export type EditListener = (tables: ReadonlySet<TableName>) => void;
 

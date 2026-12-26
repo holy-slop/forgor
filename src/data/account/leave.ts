@@ -1,6 +1,7 @@
 import { sameColor, type Board, type Card, type Column, type Comment, type Label, type TaskList } from '../../model';
 import { deviceBoard, deviceList } from '../engine/containers';
-import { cardDirty, columnDirty, commentDirty, contentsOf, contentTables, draftKeys, labelDirty, leavesOnKeep } from '../engine/contentRows';
+import { cardDirty, columnDirty, commentDirty, contentsOf, contentTables, labelDirty, leavesOnKeep } from '../engine/contentRows';
+import { draftKeys } from '../store/boards';
 import { rowsIn } from '../engine/rows';
 import { listChanged, taskDirty, type BoardSync, type ListSync } from '../engine/types';
 import type { LocalStore } from '../store/localStore';

@@ -7,7 +7,7 @@ import { runInSession } from '../session';
 import type { CalDavClient } from './client';
 
 import type { TaskListInfo, ListCollections } from './types';
-export type { TaskListInfo, ListCollections, TaskListsApi } from './types';
+export type { TaskListInfo, ListCollections } from './types';
 export { compareLists, nextOrder } from '../listOrder';
 
 /** The displayname property as text (tsdav gives a string, or `{ _cdata }` for CDATA). */
