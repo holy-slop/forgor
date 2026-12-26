@@ -6,7 +6,7 @@
  * `MarkdownDescriptionField`.
  */
 import { RNHostView } from '@expo/ui/swift-ui';
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type LayoutChangeEvent, PlatformColor, StyleSheet, Text, View } from 'react-native';
 
 import { shortPreview } from '../preview';
@@ -28,6 +28,8 @@ const LINE_HEIGHT = 22;
 const MIN_HEIGHT = 44;
 /** Estimate up to 12 lines for the card details before the editor has measured itself. */
 const PREVIEW_LINES = 12;
+/** The WebView mounts after this long without a layout with a width (a hosting quirk), so a tap still edits. */
+const PLACE_FALLBACK_MS = 500;
 
 /** Height of the inline row before the WebView reports its real content height. */
 function estimateHeight(markdown: string): number {
@@ -84,6 +86,13 @@ function DocumentEditor({ markdown, docKey, placeholder, onPress, testID }: Desc
   const onLayout = useCallback((event: LayoutChangeEvent) => {
     if (event.nativeEvent.layout.width > 0) setPlaced(true);
   }, []);
+  // No such layout came (`RNHostView` may never report one): mount anyway, or the preview stays
+  // and a tap never reaches `onPress` (only the WebView passes taps on).
+  useEffect(() => {
+    if (placed) return;
+    const timer = setTimeout(() => setPlaced(true), PLACE_FALLBACK_MS);
+    return () => clearTimeout(timer);
+  }, [placed]);
   // The latest `onPress` for the WebView's tap, without rendering it again for a new function.
   const press = useRef(onPress);
   useLayoutEffect(() => {

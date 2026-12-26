@@ -111,3 +111,27 @@ it('mounts the WebView only once its container is laid out, and keeps it through
     window.close();
   }
 });
+
+it('mounts the WebView after a short wait when no layout with a width comes, so a tap still edits', async () => {
+  jest.useFakeTimers();
+  const { window } = new JSDOM();
+  Object.assign(globalThis, { document: window.document });
+  const host = window.document.createElement('div');
+  const root = createRoot(host);
+  const press = jest.fn();
+  try {
+    await act(async () => root.render(<DescriptionEditor docKey="A" markdown="**Plan**" onPress={press} testID="doc" />));
+    await laidOut(0);
+    await act(async () => jest.advanceTimersByTime(499));
+    expect(mockDom).toBeUndefined();
+    await act(async () => jest.advanceTimersByTime(1));
+    expect(dom()).toMatchObject({ docKey: 'A', markdown: '**Plan**' });
+    await act(async () => dom().onReady('A'));
+    await act(async () => dom().onPressText());
+    expect(press).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => root.unmount());
+    window.close();
+    jest.useRealTimers();
+  }
+});
