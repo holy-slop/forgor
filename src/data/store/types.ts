@@ -21,8 +21,13 @@ export interface SyncMeta {
 export interface FormerRemote {
   backend: string;
   account: string;
-  remote: unknown;
+  /** Absent: a create not confirmed yet whose request may have landed (`sent` or `uncertain`). */
+  remote?: unknown;
   base?: unknown;
+  /** The row's stamp of a create that may have landed (decision 8), so re-linking adopts it instead of creating it again. */
+  sent?: SyncMeta['sent'];
+  /** A task's payloads that may have landed at its claimed address, adopted the same way. */
+  uncertain?: unknown[];
 }
 
 export interface Row<T> {

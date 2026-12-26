@@ -4,7 +4,7 @@ import type { BoardContents, BoardsBackend, Outcome, RemoteBoard } from '../back
 import { mergeNamed } from '../deck/merge';
 import { nextOrder } from '../deck/order';
 import { setDraft } from '../store/boards';
-import { keptBoard, relinkBoard } from '../account/formerRemote';
+import { keptBoard, relinkBoard, relinked, unlinkBoard } from '../account/formerRemote';
 import { adoptable, contentTables, FALLBACK_MESSAGE, hasComments, readBoardAgain, type ContentTable } from './contentRows';
 import { errorCategory } from '../errorText';
 import type { DataOf, Row, SyncMeta, Tables, Tx } from '../store/types';
@@ -296,6 +296,27 @@ function discardLostRights(tx: Tx, boardId: string, cloud: RemoteBoard, held: Se
   return discardContent(tx, boardId, { columns: columnDirty, labels: labelDirty }, held);
 }
 
+/**
+ * #54: whether the kept board can re-link to its server copy as listed. Its local changes (a row
+ * that differs from its remembered base, or has none: made while signed out) must be ones the
+ * listed rights allow, since #48 would discard the rest silently: without edit rights none at all,
+ * without manage rights none to the board, its columns or tags.
+ */
+function boardRelinks(tables: Tables, id: string, backend: string, account: string, cloud: RemoteBoard): boolean {
+  if (cloud.canEdit && cloud.canManage) return true;
+  const board = tables.boards.get(id);
+  if (!board) return false;
+  const view = <T>(row: Row<T>) => relinked(row, backend, account);
+  const contents = contentsOf(tables, id);
+  const viewBoard = view(board);
+  const manage = !syncOf(viewBoard)?.base || boardFieldsChanged(viewBoard)
+    || contents.columns.some(([, row]) => columnDirty(view(row))) || contents.labels.some(([, row]) => labelDirty(view(row)));
+  if (manage) return false;
+  if (cloud.canEdit) return true;
+  return !contents.cards.some(([, row]) => cardDirty(view(row)))
+    && !contents.comments.some(([, row]) => row.data.mine !== false && commentDirty(view(row)));
+}
+
 /** What the board says of a new card that went with its discarded new column (no other column was left for it). */
 export function noColumnNotice(title: string): string {
   return `"${title.trim() || 'A card'}" was removed with its new column: the board has no other column for it.`;
@@ -432,7 +453,12 @@ async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pa
     }
     for (const cloud of listing) {
       let id = byRemote.get(cloud.ref.id);
-      const kept = id ? undefined : keptBoard(tx.state().tables, ctx.backendId, ctx.account, cloud.ref.id);
+      let kept = id ? undefined : keptBoard(tx.state().tables, ctx.backendId, ctx.account, cloud.ref.id);
+      // A kept board whose changes the listed rights would discard (#48) stays on the device beside its server copy (#54).
+      if (kept && !boardRelinks(tx.state().tables, kept, ctx.backendId, ctx.account!, cloud)) {
+        unlinkBoard(tx, kept);
+        kept = undefined;
+      }
       if (kept) {
         relinkBoard(tx, kept, ctx.backendId, ctx.account!); // #54: kept at sign-out from this account
         byRemote.set(cloud.ref.id, kept);

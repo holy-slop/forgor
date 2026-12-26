@@ -1,4 +1,4 @@
-import { normalizeServer, type NextcloudAccount } from '../account';
+import type { NextcloudAccount } from '../account';
 import type { BackendAdapter } from '../backends/types';
 import type { DemoFaults, DemoServer } from '../demo/server';
 import { errorCategory } from '../errorText';
@@ -153,7 +153,7 @@ export class AccountConnection {
       const current = this.account;
       if (this.current.kind !== 'nextcloud' || !current) throw new Error('Not signed in.');
       const next = await this.options.login(current.server);
-      if (normalizeServer(next.server) !== current.server || next.loginName !== current.loginName) {
+      if (accountKey(next) !== accountKey(current)) {
         this.options.revoke(next).catch((error) => this.log(`account: revoking failed: ${errorCategory(error)}`));
         throw new Error(`Sign in as ${current.loginName} to keep syncing, or sign out first.`);
       }

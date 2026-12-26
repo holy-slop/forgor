@@ -1,6 +1,7 @@
-import type { TaskRecord } from '../../model';
+import type { TaskList, TaskRecord } from '../../model';
+import { normalizeServer } from '../account';
 import { rowsIn } from '../engine/rows';
-import type { BoardSync, ListSync, TaskSync } from '../engine/types';
+import { listDirty, taskDirty, type BoardSync, type ListSync, type TaskSync } from '../engine/types';
 import type { LocalStore } from '../store/localStore';
 import type { FormerRemote, Row, SyncMeta, TableName, Tables, Tx } from '../store/types';
 
@@ -10,8 +11,14 @@ import type { FormerRemote, Row, SyncMeta, TableName, Tables, Tx } from '../stor
  * (docs/conflicts.md #54). A different account never re-links.
  */
 
-/** A Nextcloud account's key: its server and login name. Never logged. */
-export const accountKey = (account: { server: string; loginName: string }): string => `${account.server}|${account.loginName}`;
+/**
+ * A Nextcloud account's key: its server (scheme and host lowercased, no trailing slash, so the same
+ * server spelled differently matches) and its login name as it is. Never logged.
+ */
+export const accountKey = (account: { server: string; loginName: string }): string => {
+  const server = normalizeServer(account.server).replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, (origin) => origin.toLowerCase());
+  return `${server}|${account.loginName}`;
+};
 
 /** The demo server's account key. */
 export const DEMO_ACCOUNT = 'demo';
@@ -20,15 +27,20 @@ type Synced = SyncMeta & { remote?: unknown; base?: unknown };
 
 /**
  * The row as a device row (Keep on This iPhone at sign-out): its sync goes; with `account`, a
- * row the server had (`remote`) keeps its remote ref and base as `formerRemote`. Data and origin stay.
+ * row the server had (`remote`), or may have (a create's `sent` stamp or `uncertain` payloads),
+ * keeps its remote ref, base and those markers as `formerRemote`. Data and origin stay.
  */
 export function keptRow<T>(row: Row<T>, account: string | undefined, data: T = row.data): Row<T> {
   const next: Row<T> = { data };
   if (row.origin !== undefined) next.origin = row.origin;
   const sync = row.sync as Synced | undefined;
-  if (account !== undefined && sync?.remote !== undefined) {
-    next.formerRemote = { backend: sync.backend, account, remote: sync.remote };
-    if (sync.base !== undefined) next.formerRemote.base = sync.base;
+  if (account !== undefined && sync && (sync.remote !== undefined || sync.sent || sync.uncertain?.length)) {
+    const former: FormerRemote = { backend: sync.backend, account };
+    if (sync.remote !== undefined) former.remote = sync.remote;
+    if (sync.base !== undefined) former.base = sync.base;
+    if (sync.sent) former.sent = sync.sent;
+    if (sync.uncertain?.length) former.uncertain = sync.uncertain;
+    next.formerRemote = former;
   }
   return next;
 }
@@ -59,19 +71,28 @@ export function keptBoard(tables: Tables, backend: string, account: string | und
 
 /**
  * A device row of a re-linked container: its `formerRemote` from this backend and account becomes
- * its sync again (the remembered remote ref and base, so it reconciles three ways); without one
+ * its sync again (the remembered remote ref and base, so it reconciles three ways, and a create's
+ * `sent` stamp or `uncertain` payloads, so one that may have landed is adopted); without one
  * (added since, or kept from another account) it is a create. `formerRemote` goes either way.
  */
-function relinked<T>(row: Row<T>, backend: string, account: string): Row<T> {
+export function relinked<T>(row: Row<T>, backend: string, account: string): Row<T> {
   const former = formerOf(row, backend, account);
   const next: Row<T> = { data: row.data };
   if (row.origin !== undefined) next.origin = row.origin;
   if (former) {
-    const sync: Synced = { backend, remote: former.remote };
+    const sync: Synced = { backend };
+    if (former.remote !== undefined) sync.remote = former.remote;
     if (former.base !== undefined) sync.base = former.base;
+    if (former.sent) sync.sent = former.sent;
+    if (former.uncertain) sync.uncertain = former.uncertain;
     next.sync = sync;
   }
   return next;
+}
+
+/** The rows as plain device rows: their `formerRemote` goes, so they never re-link. */
+function unlinkRows(tx: Tx, table: TableName, rows: Iterable<[string, Row<unknown>]>): void {
+  for (const [id, row] of rows) if (!row.sync && row.formerRemote) tx.putRow(table, id, keptRow(row, undefined) as never);
 }
 
 /** The container itself re-linked: like `relinked`, without the token its contents were read at (they are read again now). */
@@ -105,6 +126,30 @@ export function relinkList(tx: Tx, store: LocalStore, id: string, backend: strin
 }
 
 /**
+ * Whether the kept list can re-link to its server copy as listed: always, unless the listing says
+ * read-only and the list has local changes (a field or reminder that differs from its remembered
+ * base, or has none: made while signed out). Those would be refused, so it stays on the device.
+ */
+export function listRelinks(store: LocalStore, tables: Tables, id: string, backend: string, account: string, readOnly: boolean): boolean {
+  if (!readOnly) return true;
+  const list = tables.lists.get(id);
+  if (!list) return false;
+  const view = relinked(list, backend, account) as Row<TaskList>;
+  if (listDirty(view)) return false;
+  const href = (view.sync as ListSync | undefined)?.remote?.href;
+  for (const [, task] of rowsIn(store, tables, id)) if (taskDirty(relinked(task, backend, account), href)) return false;
+  return true;
+}
+
+/** The kept list stays a device list for good: it and its reminders forget their server copies. */
+export function unlinkList(tx: Tx, store: LocalStore, id: string): void {
+  const row = tx.raw('lists', id);
+  if (!row || row.sync) return;
+  unlinkRows(tx, 'tasks', rowsIn(store, tx.state().tables, id));
+  unlinkRows(tx, 'lists', [[id, row]]);
+}
+
+/**
  * After a listing re-linked lists (`relinkedLists`: list href -> local id):
  * - a kept reminder of one of them that the user moved to a list not synced with this backend
  *   leaves its old list on the server: a tombstone of its server copy goes in the re-linked list,
@@ -124,10 +169,18 @@ export function settleRelinked(
     if (!former || !remote || !home || tables.lists.get(row.data.listId)?.sync?.backend === backend) continue;
     tx.putRow('tasks', id, keptRow(row, undefined));
     const base = former.base as TaskSync['base'];
-    if (!remote.etag || !base) continue;
+    const uncertain = former.uncertain as TaskSync['uncertain'];
+    let sync: TaskSync;
+    if (remote.etag && base) {
+      sync = { backend, remote: { list: remote.list, href: remote.href, etag: remote.etag }, base, deleted: { reason: 'user' } };
+    } else if (!remote.etag && uncertain?.length) {
+      // A create that may have landed at its claimed address: the delete adopts it there first.
+      sync = { backend, remote: { list: remote.list, href: remote.href }, uncertain, deleted: { reason: 'user' } };
+      if (base) sync.base = base;
+    } else continue; // never on the server
     const tombstone = tx.newId();
-    const sync: TaskSync = { backend, remote: { list: remote.list, href: remote.href, etag: remote.etag }, base, deleted: { reason: 'user' } };
-    tx.putRow('tasks', tombstone, { data: { id: tombstone, listId: home, task: base }, sync, origin: row.origin } as Row<TaskRecord>);
+    const task = base ?? row.data.task;
+    tx.putRow('tasks', tombstone, { data: { id: tombstone, listId: home, task }, sync, origin: row.origin } as Row<TaskRecord>);
   }
   for (const listId of relinkedLists.values()) {
     for (const [id, row] of rowsIn(store, tx.state().tables, listId)) {
@@ -142,6 +195,20 @@ export function settleRelinked(
  * sync, and its columns', tags', cards' and comments' theirs (each reconciles three ways when the
  * board is read). Rows added since are creates.
  */
+/** The kept board stays a device board for good: it and its contents forget their server copies. */
+export function unlinkBoard(tx: Tx, id: string): void {
+  const row = tx.raw('boards', id);
+  if (!row || row.sync) return;
+  const tables = tx.state().tables;
+  const cards = [...tables.cards].filter(([, card]) => card.data.boardId === id);
+  const cardIds = new Set(cards.map(([cardId]) => cardId));
+  unlinkRows(tx, 'comments', [...tables.comments].filter(([, comment]) => cardIds.has(comment.data.cardId)));
+  unlinkRows(tx, 'cards', cards);
+  unlinkRows(tx, 'columns', [...tables.columns].filter(([, column]) => column.data.boardId === id));
+  unlinkRows(tx, 'labels', [...tables.labels].filter(([, label]) => label.data.boardId === id));
+  unlinkRows(tx, 'boards', [[id, row]]);
+}
+
 export function relinkBoard(tx: Tx, id: string, backend: string, account: string): void {
   const row = tx.raw('boards', id);
   if (!row || row.sync) return;

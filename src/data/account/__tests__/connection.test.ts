@@ -8,7 +8,7 @@ import { createDemoServer, DEMO_RECORDS } from '../../demo/server';
 import { AuthError, HttpError, OfflineError } from '../../errors';
 import { LocalMeta, MemoryKeyValueStore } from '../../local';
 import { MemoryTodoStore } from '../../memoryStore';
-import { updateCard } from '../../store/boards';
+import { createCard, updateCard } from '../../store/boards';
 import { deleteTasks, updateList, updateTask } from '../../store/lists';
 import type { Row } from '../../store/types';
 import { MemorySyncStore } from '../../sync/store';
@@ -16,6 +16,8 @@ import type { Timers } from '../../sync/writeBehind';
 import { Workspace } from '../../workspace';
 import { listEntry, todoIcs } from '../../__tests__/helpers/caldav';
 import { AccountConnection, DEMO_CONNECTED, type AccountStorage } from '../connection';
+import { accountKey } from '../formerRemote';
+import type { CardSync, TaskSync } from '../../engine/types';
 
 /** Sign-in, sign-out (Remove or Keep), re-linking (#54) and Sign In Again, over the memory servers. */
 
@@ -47,7 +49,7 @@ function cloud() {
   const draft = deck.addCard(stack, { title: 'Draft', description: 'first line' });
   const adapter = (): BackendAdapter => ({ ...createDemoAdapter({ lists, todos, deck }), id: 'nextcloud', label: 'Nextcloud' });
   const writes = () => todos.calls.filter((c) => /^(PUT|DELETE|MOVE|MKCALENDAR)/.test(c));
-  return { todos, lists, deck, board, draft, adapter, writes, url: (uid: string) => `${WORK.url}${uid}.ics` };
+  return { todos, lists, deck, board, stack, draft, adapter, writes, url: (uid: string) => `${WORK.url}${uid}.ics` };
 }
 
 /** A stored account, in memory like SecureStore. */
@@ -510,4 +512,158 @@ test('signing out drops the account\'s conflicts', async () => {
   const milk = taskRow(workspace, 'buy milk')![1];
   expect(milk.data.task.url).toBe('https://oat.test');
   expect(milk.sync).toBeUndefined();
+});
+
+test('a board read-only at sign-out, edited while signed out: sign back in keeps the edited copy on the device and pulls the server\'s board', async () => {
+  const server = cloud();
+  server.deck.setRights(server.board, { canEdit: false, canManage: false });
+  const workspace = await open();
+  const { connection } = connect(workspace, server);
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  const [plans] = boardsTitled(workspace, 'Plans')[0];
+  const [draft] = cardRow(workspace, 'Draft')!;
+  await connection.signOut('keep');
+  // Keep made it editable here: the edit is the user's work.
+  workspace.store.transact((tx) => void updateCard(tx, draft, { description: 'my notes' }));
+
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  await workspace.sync();
+  // Not re-linked: the edited copy stays a device board, the server's board comes in beside it.
+  const both = boardsTitled(workspace, 'Plans');
+  expect(both).toHaveLength(2);
+  const kept = tables(workspace).boards.get(plans)!;
+  expect(kept.sync).toBeUndefined();
+  expect(kept.formerRemote).toBeUndefined();
+  expect(tables(workspace).cards.get(draft)!).toMatchObject({ data: { description: 'my notes' } });
+  expect(tables(workspace).cards.get(draft)!.sync).toBeUndefined();
+  const [, pulled] = both.find(([id]) => id !== plans)!;
+  expect(pulled.sync?.backend).toBe('nextcloud');
+  expect(pulled.data).toMatchObject({ canEdit: false, canManage: false });
+  expect([...tables(workspace).cards.values()].map((row) => row.data.description).sort()).toEqual(['first line', 'my notes']);
+  expect(server.deck.card(server.draft)).toMatchObject({ description: 'first line' });
+  expect(workspace.conflicts.getSnapshot().conflicts).toEqual([]);
+});
+
+test('a read-only board or list with no local changes re-links as before', async () => {
+  const server = cloud();
+  server.deck.setRights(server.board, { canEdit: false, canManage: false });
+  server.lists.setReadOnly(HOME.url, true);
+  const workspace = await open();
+  const { connection } = connect(workspace, server);
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  const [plans] = boardsTitled(workspace, 'Plans')[0];
+  const home = listId(workspace, 'Home');
+  await connection.signOut('keep');
+
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  expect(boardsTitled(workspace, 'Plans').map(([id]) => id)).toEqual([plans]);
+  expect(tables(workspace).boards.get(plans)!.sync?.backend).toBe('nextcloud');
+  expect(tables(workspace).boards.get(plans)!.data).toMatchObject({ canEdit: false, canManage: false });
+  expect(listsNamed(workspace, 'Home').map(([id]) => id)).toEqual([home]);
+  expect(tables(workspace).lists.get(home)!.data.readOnly).toBe(true);
+});
+
+test('a list read-only at sign-out, edited while signed out: sign back in keeps the edited copy on the device and pulls the server\'s list', async () => {
+  const server = cloud();
+  server.lists.setReadOnly(HOME.url, true);
+  const workspace = await open();
+  const { connection } = connect(workspace, server);
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  const home = listId(workspace, 'Home');
+  await connection.signOut('keep');
+  workspace.store.transact((tx) => void updateTask(tx, home, 'paint', { title: 'paint the fence' }));
+
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  await workspace.sync();
+  const both = listsNamed(workspace, 'Home');
+  expect(both).toHaveLength(2);
+  expect(tables(workspace).lists.get(home)!.sync).toBeUndefined();
+  expect(tables(workspace).lists.get(home)!.formerRemote).toBeUndefined();
+  expect(taskRow(workspace, 'paint the fence')![1]).toMatchObject({ data: { listId: home } });
+  expect(taskRow(workspace, 'paint the fence')![1].sync).toBeUndefined();
+  const [pulled] = both.find(([id]) => id !== home)!;
+  expect(taskRow(workspace, 'paint')![1].data.listId).toBe(pulled);
+  expect(server.writes()).toEqual([]);
+  expect(workspace.conflicts.getSnapshot().conflicts).toEqual([]);
+});
+
+test('a card create sent but unconfirmed before Keep is adopted, not duplicated, after re-link', async () => {
+  const server = cloud();
+  const workspace = await open();
+  const { connection } = connect(workspace, server);
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  const [todo] = rowWhere(tables(workspace).columns, (c) => c.title === 'To do')!;
+  // Its POST landed but the answer was lost: the row has its stamp, the server the card.
+  server.deck.addCard(server.stack, { title: 'Fresh' });
+  workspace.store.transact((tx) => {
+    const id = createCard(tx, todo, 'Fresh', {}, NOW.toISOString());
+    tx.setSync('cards', id, { backend: 'nextcloud', sent: { at: NOW.toISOString(), known: [String(server.draft)], title: 'Fresh', column: server.stack } } as CardSync);
+  });
+  const [fresh] = cardRow(workspace, 'Fresh')!;
+  await connection.signOut('keep');
+  expect(tables(workspace).cards.get(fresh)!.formerRemote).toMatchObject({ sent: { title: 'Fresh' } });
+
+  await connection.signIn('cloud.example');
+  const from = server.deck.calls.length;
+  await workspace.sync();
+  await workspace.sync();
+  expect(server.deck.calls.slice(from).filter((call) => call.startsWith('POST'))).toEqual([]);
+  expect(server.deck.snapshot().cards.filter((c) => c.title === 'Fresh' && !c.deletedAt)).toHaveLength(1);
+  expect([...tables(workspace).cards.values()].filter((row) => row.data.title === 'Fresh')).toHaveLength(1);
+  expect((tables(workspace).cards.get(fresh)!.sync as CardSync).remote?.id).toEqual(expect.any(Number));
+});
+
+test('a reminder create sent but unconfirmed, moved to a device list while signed out: its server copy goes on re-link', async () => {
+  const server = cloud();
+  const workspace = await open();
+  const { connection } = connect(workspace, server);
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  const work = listId(workspace, 'Work');
+  // Its PUT landed but the answer was lost: the row has its claimed address and payload.
+  server.todos.seed('fresh', todoIcs({ UID: 'fresh', DTSTAMP: '20261201T090000Z', SUMMARY: 'fresh' }), WORK.url);
+  workspace.store.transact((tx) => {
+    const id = tx.newId();
+    const task = { uid: 'fresh', title: 'fresh', completed: false, tags: [], sortOrder: 9 * 1024 };
+    const sync: TaskSync = { backend: 'nextcloud', remote: { list: WORK.url, href: server.url('fresh') }, uncertain: [task] };
+    tx.putRow('tasks', id, { data: { id, listId: work, task }, sync });
+  });
+  await connection.signOut('keep');
+  const mine = workspace.createList({ name: 'Mine', color: '#FF9500' });
+  workspace.moveTask(work, 'fresh', mine);
+
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  await workspace.sync();
+  const fresh = [...tables(workspace).tasks.values()].filter((row) => row.data.task.uid === 'fresh');
+  expect(fresh).toHaveLength(1);
+  expect(fresh[0].data.listId).toBe(mine);
+  expect(server.todos.objects.has(server.url('fresh'))).toBe(false);
+});
+
+test('the same server spelled differently re-links; the login name is kept as it is', async () => {
+  expect(accountKey({ server: 'HTTPS://Cloud.Example/', loginName: 'Alice' })).toBe('https://cloud.example|Alice');
+  expect(accountKey({ server: 'https://cloud.example/Nextcloud/', loginName: 'alice' })).toBe('https://cloud.example/Nextcloud|alice');
+  expect(accountKey({ server: 'https://cloud.example', loginName: 'Alice' })).not.toBe(accountKey(ALICE));
+  const server = cloud();
+  const workspace = await open();
+  let as = ALICE;
+  const { connection } = connect(workspace, server, { as: () => as });
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  const work = listId(workspace, 'Work');
+  await connection.signOut('keep');
+
+  as = { ...ALICE, server: 'https://Cloud.Example/' };
+  await connection.signIn('Cloud.Example');
+  await workspace.sync();
+  expect(listsNamed(workspace, 'Work').map(([id]) => id)).toEqual([work]);
+  expect(tables(workspace).lists.get(work)!.sync?.backend).toBe('nextcloud');
 });

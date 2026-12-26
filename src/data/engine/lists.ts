@@ -1,7 +1,7 @@
 import { mergeListFields, sameColor, type FieldConflict, type ListFields, type TaskList, type TaskRecord } from '../../model';
 import { failure, outcomeOf } from '../backends/outcome';
 import type { ListRef, ListsBackend, Outcome, RemoteList, RemoteTask } from '../backends/types';
-import { keptList, relinkList, settleRelinked } from '../account/formerRemote';
+import { keptList, listRelinks, relinkList, settleRelinked, unlinkList } from '../account/formerRemote';
 import { errorCategory } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type ConflictReason, type Resolution } from '../sync/conflicts';
@@ -177,7 +177,12 @@ async function applyListing(ctx: EngineContext, listing: RemoteList[], pass: Pas
     const ordered = [...listing.filter((c) => c.fields.order !== undefined), ...listing.filter((c) => c.fields.order === undefined)];
     for (const cloud of ordered) {
       let id = byHref.get(cloud.ref.href);
-      const kept = id ? undefined : keptList(tx.state().tables, ctx.backendId, ctx.account, cloud.ref.href);
+      let kept = id ? undefined : keptList(tx.state().tables, ctx.backendId, ctx.account, cloud.ref.href);
+      // A kept list whose changes the server would refuse stays on the device beside its server copy (#54).
+      if (kept && !listRelinks(ctx.store, tx.state().tables, kept, ctx.backendId, ctx.account!, cloud.readOnly)) {
+        unlinkList(tx, ctx.store, kept);
+        kept = undefined;
+      }
       if (kept) {
         relinkList(tx, ctx.store, kept, ctx.backendId, ctx.account!);
         relinked.set(cloud.ref.href, kept);
