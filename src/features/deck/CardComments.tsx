@@ -15,20 +15,29 @@ import { commentAge } from './details';
 /** Who wrote a comment: its author, or "You" for one written on this device. */
 export const authorName = (comment: Pick<Comment, 'author'>) => comment.author || 'You';
 
+const NO_COMMENTS: readonly Comment[] = [];
+
+/** What the Comments section reads and changes. `editable` false: the board is read-only, the composer takes no text. */
+export interface Discussion {
+  comments: readonly Comment[];
+  send(change: CommentChange): boolean;
+  draft: { read(): string; write(value: string): void; subscribe(changed: () => void): () => void };
+  editable?: boolean;
+}
+
 /**
  * The card's comments (oldest first) and the composer's draft, both on the device. A change is
  * written at once (`writeComment`); on a board that cannot be edited nothing is written and the
- * board says why.
+ * board says why, and the composer is disabled (a draft from before stays).
  */
-const NO_COMMENTS: readonly Comment[] = [];
-
-export function useDiscussion(session: BoardSession, id: string) {
+export function useDiscussion(session: BoardSession, id: string): Discussion {
   // A card without comments reads a fresh empty list each time: keep one, so the read is stable.
   const read = useCallback(() => {
     const comments = session.comments(id);
     return comments.length ? comments : NO_COMMENTS;
   }, [session, id]);
   const comments = useSyncExternalStore(session.subscribe, read);
+  const editable = useSyncExternalStore(session.subscribe, () => session.getSnapshot().board.canEdit);
   const draft = useMemo(() => ({
     read: () => session.commentDraft(id),
     write: (value: string) => session.setCommentDraft(id, value),
@@ -41,10 +50,8 @@ export function useDiscussion(session: BoardSession, id: string) {
     if (change.kind === 'add') session.setCommentDraft(id, '');
     return true;
   }, [session, id]);
-  return { comments, send, draft };
+  return { comments, send, draft, editable };
 }
-
-type Discussion = ReturnType<typeof useDiscussion>;
 
 type FieldProps = {
   discussion: Discussion; large?: boolean; editing?: Comment; close?: () => void; initial?: string; onDraft?: (value: string) => void;
@@ -122,7 +129,9 @@ function NativeCommentField({ discussion, large, editing, close, initial = '', o
   // it at large sizes.
   const stacked = large && !!editing;
   const blank = empty;
-  const fieldModifiers = [...(large ? [lineLimit(4)] : []), textFieldStyle('plain'),
+  // A read-only board's composer takes no text it could never send.
+  const locked = !editing && discussion.editable === false;
+  const fieldModifiers = [...(large ? [lineLimit(4)] : []), ...(locked ? [disabled(true)] : []), textFieldStyle('plain'),
     padding({ horizontal: 12, vertical: 8 }), fieldFill(18), textInputAutocapitalization('never'),
     accessibilityLabel(editing ? 'Edit comment' : 'Add Comment')];
   const onTextChange = (value: string) => {
@@ -143,7 +152,7 @@ function NativeCommentField({ discussion, large, editing, close, initial = '', o
     <HStack spacing={8} modifiers={[buttonStyle('borderless'), ...rowChrome(10)]}>
       {input}
       <Button testID="send-comment" onPress={submit}
-        modifiers={[...(accent ? [tint(accent)] : []), disabled(blank), accessibilityLabel('Send')]}>
+        modifiers={[...(accent ? [tint(accent)] : []), disabled(blank || locked), accessibilityLabel('Send')]}>
         <Image systemName="arrow.up.circle.fill" size={30} />
       </Button>
     </HStack>

@@ -14,7 +14,6 @@ import { without, type CardSync, type ColumnSync, type EngineContext } from './t
  * its fresh read, then their creates, renames and order, and (after the cards) their deletes.
  */
 
-
 type Entry = [string, Row<Column>];
 const syncOf = (row: Row<Column> | undefined) => row?.sync as ColumnSync | undefined;
 
@@ -195,7 +194,6 @@ function adoptableColumn(columns: readonly RemoteColumn[], sent: NonNullable<Syn
 }
 
 // -- pushing ---------------------------------------------------------------------------------------
-
 
 /**
  * The board's column creates, then renames and order changes (one write per column, over the read

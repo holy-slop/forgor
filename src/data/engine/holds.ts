@@ -27,7 +27,6 @@ type Entry = [string, Row<TaskRecord>];
 const ownerOf = (listId: string) => ({ kind: 'list', id: listId }) as const;
 const syncOf = (row: Row<TaskRecord>) => row.sync as TaskSync | undefined;
 
-
 /** The list's task rows of this backend, tombstones included. */
 function listRows(ctx: EngineContext, tables: Tables, listId: string): Entry[] {
   return rowsIn(ctx.store, tables, listId).filter(([, row]) => mine(ctx, row, tables));

@@ -262,9 +262,9 @@ export class LocalStore {
       const records = await this.records.scan<string>(prefix, options);
       const ids = new Set<string>();
       for (const { key, value } of records) {
-        // A row missing what its table needs, or whose list or board is gone, is skipped and kept.
+        // A row missing what its table needs, or whose list, board or card is gone, is skipped and kept.
         const data = (value as { data?: unknown } | null)?.data;
-        const parent = hasShape(table, data) ? parentOf(table, data) : undefined;
+        const parent = hasShape(table, data) ? parentOf(table, data, (value as { sync?: unknown }).sync) : undefined;
         if (!hasShape(table, data) || (parent && !tables[parent.table].has(parent.id))) {
           this.corrupt.add(key);
           continue;

@@ -113,10 +113,11 @@ export class SyncEngine implements SyncTarget {
     return steps;
   }
 
+  /** One pass. `options.edit` (a pass after user edits) is the scheduler's: a pass runs the same either way. */
   async run(options: { full: boolean; edit: boolean }, report: (step: string, error: unknown) => void): Promise<void> {
     if (this.disposed) return;
     this.stuck = false;
-    const pass: Pass = { full: options.full, edit: options.edit, gone: new Set(), unheld: new Set(), watched: new Set(this.watching.keys()) };
+    const pass: Pass = { full: options.full, gone: new Set(), unheld: new Set(), watched: new Set(this.watching.keys()) };
     try {
       this.releaseOrphanHolds();
     } catch (error) {

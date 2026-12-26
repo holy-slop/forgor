@@ -246,6 +246,27 @@ describe('LocalStore hardening', () => {
     expect(await inner.get('tasks/t')).toBeDefined();
   });
 
+  it('leaves out comments whose card is missing, unless they wait on their board for #50', async () => {
+    const inner = new MemorySyncStore();
+    const comment = (id: string, cardId: string) => ({ id, cardId, message: id, author: '', createdAt: '2026-01-01T00:00:00Z', mine: true });
+    await inner.batch([
+      { key: 'boards/B', value: { data: board } },
+      { key: 'columns/C', value: { data: { id: 'C', boardId: 'B', title: 'C', order: 0 } } },
+      { key: 'cards/k', value: { data: card('k') } },
+      { key: 'comments/kept', value: { data: comment('kept', 'k') } },
+      { key: 'comments/orphan', value: { data: comment('orphan', 'gone') } },
+      // Its card left before it was created: it waits on the board (#50).
+      { key: 'comments/waiting', value: { data: comment('waiting', 'gone'), sync: { backend: 'demo', board: 'B' } } },
+      { key: 'comments/lost', value: { data: comment('lost', 'gone'), sync: { backend: 'demo', board: 'other' } } },
+    ]);
+    const store = make(inner);
+    await store.hydrate();
+    const { tables, storage } = store.getState();
+    expect(storage).toBe(CORRUPT);
+    expect([...tables.comments.keys()].sort()).toEqual(['kept', 'waiting']);
+    expect(await inner.get('comments/orphan')).toBeDefined();
+  });
+
   it('a throwing subscriber does not break the write retry', async () => {
     const inner = new MemorySyncStore();
     let fail = true;

@@ -303,6 +303,28 @@ test('Home board gear opens the full Board Settings', async () => {
   await act(async () => root.unmount());
 });
 
+test('Home\'s Board Settings says why a change was refused, like the board screen', async () => {
+  const root = createRoot();
+  const all = (id: string) => root.container.queryAll(i => i.props.testID === id);
+  const get = (id: string) => all(id)[0].props;
+  const notices = () => root.container.queryAll(i => i.type === 'Notice' && i.props.title === 'Deck');
+  const { workspace, ids, element } = await home(PLANS);
+  workspace.store.transact((tx) => {
+    tx.put('boards', ids.Board, { ...tx.get('boards', ids.Board)!.data, canManage: false });
+  });
+  await act(async () => root.render(element()));
+  await act(async () => get('home-edit-start').onPress());
+  await act(async () => get('settings-deck-' + ids.Board).onPress());
+  expect(notices().map(n => n.props.message)).toEqual([undefined]);
+  await act(async () => get('settings-add-column').onPress());
+  await act(async () => get('settings-name').onTextChange('Later'));
+  await act(async () => get('settings-save').onPress());
+  expect(notices().map(n => n.props.message)).toEqual(['This board is read-only.']);
+  await act(async () => notices()[0].props.onDismiss(notices()[0].props.eventKey));
+  expect(notices().map(n => n.props.message)).toEqual([undefined]);
+  await act(async () => root.unmount());
+});
+
 test('edit mode shows Done instead of the menu', async () => {
   const { root, all, get, render } = renderHome();
   await render();

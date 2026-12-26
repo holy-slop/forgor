@@ -101,6 +101,70 @@ describe('Workspace', () => {
     await workspace.persisted();
   });
 
+  it('editTag renames every label of a board that shares the tag\'s key, merging them into one', async () => {
+    const { workspace, ids } = await makeWorkspace({
+      boards: [{
+        title: 'B',
+        columns: [{ title: 'C', cards: [{ title: 'first' }, { title: 'second' }, { title: 'both' }] }],
+        labels: [{ title: 'Urgent', color: '111111' }, { title: 'urgent', color: '222222' }],
+      }],
+    });
+    workspace.store.transact((tx) => {
+      for (const [card, labelIds] of [['first', [ids.Urgent]], ['second', [ids.urgent]], ['both', [ids.Urgent, ids.urgent]]] as const) {
+        const row = tx.get('cards', ids[card])!;
+        tx.put('cards', ids[card], { ...row.data, labelIds: [...labelIds] });
+      }
+    });
+    // (Counted: the cards whose tags changed; a renamed label keeps its id on "first".)
+    expect(workspace.editTag('urgent', 'Soon')).toEqual({ changed: 2 });
+    const s = workspace.store.getState();
+    const labels = s.index.labelsByBoard.get(ids.B)!;
+    expect(labels.map((l) => l.title)).toEqual(['Soon']);
+    for (const card of ['first', 'second', 'both']) expect(s.tables.cards.get(ids[card])!.data.labelIds).toEqual([labels[0].id]);
+  });
+
+  it('editTag with null removes every label of a board that shares the tag\'s key', async () => {
+    const { workspace, ids } = await makeWorkspace({
+      boards: [{
+        title: 'B',
+        columns: [{ title: 'C', cards: [{ title: 'k' }] }],
+        labels: [{ title: 'Urgent', color: '111111' }, { title: 'urgent', color: '222222' }, { title: 'Other', color: '333333' }],
+      }],
+    });
+    workspace.store.transact((tx) => {
+      const row = tx.get('cards', ids.k)!;
+      tx.put('cards', ids.k, { ...row.data, labelIds: [ids.Urgent, ids.urgent, ids.Other] });
+    });
+    expect(workspace.editTag('URGENT', null)).toEqual({ changed: 1 });
+    const s = workspace.store.getState();
+    expect(s.index.labelsByBoard.get(ids.B)!.map((l) => l.title)).toEqual(['Other']);
+    expect(s.tables.cards.get(ids.k)!.data.labelIds).toEqual([ids.Other]);
+  });
+
+  it('renaming a tag everywhere skips boards without manage rights', async () => {
+    const { workspace, ids } = await makeWorkspace({
+      boards: [
+        { title: 'Mine', columns: [{ title: 'C1', cards: [{ title: 'a' }] }], labels: [{ title: 'Urgent', color: '111111' }] },
+        { title: 'Shared', columns: [{ title: 'C2', cards: [{ title: 'b' }] }], labels: [{ title: 'urgent', color: '222222' }] },
+      ],
+    });
+    workspace.store.transact((tx) => {
+      const shared = tx.get('boards', ids.Shared)!;
+      tx.put('boards', ids.Shared, { ...shared.data, canManage: false });
+      for (const [card, label] of [['a', ids.Urgent], ['b', ids.urgent]] as const) {
+        const row = tx.get('cards', ids[card])!;
+        tx.put('cards', ids[card], { ...row.data, labelIds: [label] });
+      }
+    });
+    workspace.editTag('Urgent', 'Soon');
+    const s = workspace.store.getState();
+    expect(s.tables.labels.get(ids.Urgent)!.data.title).toBe('Soon');
+    expect(s.tables.labels.get(ids.urgent)!.data.title).toBe('urgent');
+    expect(s.tables.cards.get(ids.b)!.data.labelIds).toEqual([ids.urgent]);
+    workspace.editTag('Soon', null);
+    expect(workspace.store.getState().tables.labels.has(ids.urgent)).toBe(true);
+  });
+
   it('moveTask returns the new uid when it collides', async () => {
     const { workspace, ids } = await makeWorkspace({
       lists: [{ name: 'A', tasks: [{ title: 'same', uid: 'u' }] }, { name: 'B', tasks: [{ title: 'other', uid: 'u' }] }],
@@ -418,5 +482,167 @@ describe('Workspace with a backend', () => {
     expect(server.passes).not.toHaveBeenCalled();
     expect(early.store.getState().tables.tasks.size).toBe(0);
     early.dispose();
+  });
+});
+
+/** The demo adapter over a memory Deck server holding "Plans" (To do: Draft, Other); `lists` adds the demo lists part. */
+function deckDemo(options: { lists?: boolean } = {}) {
+  const deck = new MemoryDeckServer();
+  const board = deck.addBoard({ title: 'Plans', color: '0082c9' });
+  const todo = deck.addStack(board, { title: 'To do', order: 0 });
+  const draft = deck.addCard(todo, { title: 'Draft' });
+  const other = deck.addCard(todo, { title: 'Other' });
+  const listsPart = options.lists ? demo() : undefined;
+  const adapter = listsPart ? createDemoAdapter({ lists: listsPart.lists, todos: listsPart.todos, deck }) : createDemoAdapter({ deck });
+  /** The comment listings the device asked for since `from`, by server card id. */
+  const listings = (from: number) =>
+    deck.calls.slice(from).flatMap((call) => /^GET ocs:.*\/cards\/(\d+)\/comments/.exec(call)?.slice(1).map(Number) ?? []);
+  return { deck, board, todo, draft, other, adapter, listings };
+}
+
+/** The local id of the row whose data matches. */
+function idWhere<T>(rows: ReadonlyMap<string, { data: T }>, test: (data: T) => boolean): string {
+  const found = [...rows].find(([, row]) => test(row.data));
+  if (!found) throw new Error('No such row');
+  return found[0];
+}
+
+describe('Workspace with a boards backend', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('connect pulls the demo boards into the store', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = deckDemo();
+    workspace.connect(server.adapter);
+    expect(workspace.backend).toEqual({ id: 'demo', label: 'Demo Server', lists: false, boards: true });
+    await workspace.sync();
+    const { tables, index } = workspace.store.getState();
+    const board = idWhere(tables.boards, (b) => b.title === 'Plans');
+    expect(tables.boards.get(board)!.sync?.backend).toBe('demo');
+    const column = idWhere(tables.columns, (c) => c.title === 'To do');
+    expect(tables.columns.get(column)!.data.boardId).toBe(board);
+    expect(index.cardsByColumn.get(column)!.map((c) => c.title)).toEqual(['Draft', 'Other']);
+    expect(tables.lists.size).toBe(0);
+    await workspace.disconnect();
+  });
+
+  it('a new board goes to the connected boards backend; with a lists-only adapter it stays on the device', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = deckDemo();
+    workspace.connect(server.adapter);
+    await workspace.sync();
+    const id = workspace.createBoard({ title: 'Trips', color: 'ff2d55' });
+    expect(workspace.store.getState().tables.boards.get(id)!.sync).toEqual({ backend: 'demo' });
+    await workspace.sync();
+    expect([...server.deck.calls].filter((c) => c.startsWith('POST') && c.endsWith('/boards'))).toHaveLength(1);
+    expect((workspace.store.getState().tables.boards.get(id)!.sync as { remote?: unknown }).remote).toBeDefined();
+    await workspace.disconnect();
+
+    const { workspace: other } = await makeWorkspace();
+    other.connect(demo().adapter);
+    const kept = other.createBoard({ title: 'Trips', color: 'ff2d55' });
+    expect(other.store.getState().tables.boards.get(kept)!.sync).toBeUndefined();
+    await other.disconnect();
+  });
+
+  it('a boards-only adapter never touches lists, and a lists-only one never touches boards', async () => {
+    const { workspace, ids } = await makeWorkspace({ lists: [{ name: 'Home', tasks: [{ title: 'milk' }] }], boards: [{ title: 'Local' }] });
+    const server = deckDemo();
+    workspace.connect(server.adapter);
+    await workspace.sync({ full: true });
+    expect(workspace.store.getState().tables.lists.get(ids.Home)!.sync).toBeUndefined();
+    expect([...workspace.store.getState().tables.tasks.values()].every((r) => r.sync === undefined)).toBe(true);
+    await workspace.disconnect();
+
+    const lists = demo({ m: 'buy milk' });
+    workspace.connect(lists.adapter);
+    await workspace.sync({ full: true });
+    const boards = [...workspace.store.getState().tables.boards.values()];
+    expect(boards.find((b) => b.data.id === ids.Local)!.sync).toBeUndefined();
+    // The boards synced before keep their metadata; nothing of them goes to the lists-only backend.
+    expect(boards.filter((b) => b.sync).every((b) => b.sync!.backend === 'demo')).toBe(true);
+    await workspace.disconnect();
+  });
+
+  it('watched cards\' comments are read every pass', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = deckDemo();
+    workspace.connect(server.adapter);
+    await workspace.sync();
+    const other = idWhere(workspace.store.getState().tables.cards, (c) => c.title === 'Other');
+    server.deck.addComment(server.other, { message: 'Hi', actorId: 'alice' });
+    let from = server.deck.calls.length;
+    await workspace.sync();
+    expect(server.listings(from)).toEqual([]);
+
+    const stop = workspace.watchComments(other);
+    from = server.deck.calls.length;
+    await workspace.sync();
+    expect(server.listings(from)).toEqual([server.other]);
+    expect(workspace.store.getState().index.commentsByCard.get(other)!.map((c) => c.message)).toEqual(['Hi']);
+
+    // The watch survives a reconnect.
+    await workspace.disconnect();
+    workspace.connect(server.adapter);
+    await settle(); // the launch pass
+    from = server.deck.calls.length;
+    await workspace.sync();
+    expect(server.listings(from)).toEqual([server.other]);
+
+    stop();
+    stop(); // a second call is harmless
+    from = server.deck.calls.length;
+    await workspace.sync();
+    expect(server.listings(from)).toEqual([]);
+    await workspace.disconnect();
+  });
+
+  it('a watch made before connecting holds once a backend is connected', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = deckDemo();
+    workspace.connect(server.adapter);
+    await workspace.sync();
+    const other = idWhere(workspace.store.getState().tables.cards, (c) => c.title === 'Other');
+    await workspace.disconnect();
+    const stop = workspace.watchComments(other);
+    workspace.connect(server.adapter);
+    await settle(); // the launch pass
+    const from = server.deck.calls.length;
+    await workspace.sync();
+    expect(server.listings(from)).toEqual([server.other]);
+    stop();
+    await workspace.disconnect();
+  });
+
+  it('a board notice reaches its session', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = deckDemo();
+    workspace.connect(server.adapter);
+    await workspace.sync();
+    const { tables } = workspace.store.getState();
+    const board = idWhere(tables.boards, (b) => b.title === 'Plans');
+    const draft = idWhere(tables.cards, (c) => c.title === 'Draft');
+    workspace.boardSession(board).updateCard(draft, { description: 'Mine text' });
+    server.deck.tamper(server.draft, { description: 'Cloud text' });
+    await workspace.sync();
+    expect(workspace.boardSession(board).getSnapshot().notice)
+      .toBe('"Draft" changed here and in the cloud in ways that can’t be merged. Yours is now "Draft (copy)".');
+    await workspace.disconnect();
+  });
+
+  it('a board removed by sync forgets its LocalMeta', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = deckDemo();
+    workspace.connect(server.adapter);
+    await workspace.sync();
+    const board = idWhere(workspace.store.getState().tables.boards, (b) => b.title === 'Plans');
+    await workspace.meta.setBoardPrefs(board, { view: 'columns' });
+    await server.adapter.boards!.removeBoard({ id: server.board });
+    await workspace.sync();
+    expect(workspace.store.getState().tables.boards.has(board)).toBe(false);
+    await settle();
+    expect(await workspace.meta.getBoardPrefs(board)).toBeNull();
+    await workspace.disconnect();
   });
 });

@@ -234,6 +234,48 @@ describe('moves', () => {
     expect(writes((await passCalls(h)).calls)).toEqual([]);
   });
 
+  it('a reminted copy whose create landed but answered 502 is adopted in the target and its source deleted, once', async () => {
+    const { h, work, personal } = await setup([t('milk', 'Milk')], [t('milk', 'Other milk')]);
+    const uid = move(h, work, 'milk', personal);
+    h.todos.failAfter = (call) => (call === `PUT-new ${uid}` ? new HttpError('Bad Gateway', 502) : false);
+    expect(await h.pass()).toEqual([]);
+    expect(syncOf(h, personal, uid)?.remote?.moving).toEqual(expect.objectContaining({ list: PERSONAL.url, copy: true }));
+
+    expect(await h.pass()).toEqual([]);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['milk', uid].sort());
+    expect(serverUids(h, WORK.url)).toEqual([]);
+    expect(rowsWithUid(h, uid)).toHaveLength(1);
+    expect(dirty(h, personal, uid)).toBe(false);
+    expect(conflicts(h)).toEqual([]);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+  });
+
+  it('a reminted copy whose source list was deleted here checks its source first: the cloud moved it to a third list, so it asks (#22)', async () => {
+    const { h, work, personal } = await setup([t('milk', 'Milk')], [t('milk', 'Other milk')], []);
+    const uid = move(h, work, 'milk', personal);
+    h.edit((tx) => deleteList(tx, work));
+    cloudMove(h, WORK.url, 'milk', ERRANDS.url);
+
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['milk']);
+    expect(serverUids(h, ERRANDS.url)).toEqual(['milk']);
+    expect(conflicts(h).map((c) => c.kind)).toEqual(['moveClash']);
+    expect(syncOf(h, personal, uid)?.held).toBe(conflictId({ kind: 'list', id: personal }, uid, 'moveClash'));
+  });
+
+  it('a reminted copy whose source list was deleted here goes out once its source is still there', async () => {
+    const { h, work, personal } = await setup([t('milk', 'Milk')], [t('milk', 'Other milk')]);
+    const uid = move(h, work, 'milk', personal);
+    h.edit((tx) => deleteList(tx, work));
+
+    expect(writes((await passCalls(h)).calls)).toEqual([`PUT-new ${uid}`]);
+    expect(writes((await passCalls(h)).calls)).toEqual(['DELETE work/']); // the source goes with its list
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['milk', uid].sort());
+    expect(rowsWithUid(h, uid)).toHaveLength(1);
+    expect(conflicts(h)).toEqual([]);
+  });
+
   it('a refused copy stays where its server copy is: refused on the row, nothing claimed; Try Again sends it', async () => {
     const { h, work, personal } = await setup([t('milk', 'Milk')], [t('milk', 'Other milk')]);
     const uid = move(h, work, 'milk', personal);

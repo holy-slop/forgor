@@ -5,7 +5,7 @@ import { SyncEngine } from './engine/engine';
 import { errorCategory } from './errorText';
 import type { LocalMeta } from './local';
 import { BoardSession } from './store/boardSession';
-import { createBoard, deleteBoard, deleteLabel, updateLabel } from './store/boards';
+import { createBoard, deleteBoard, deleteLabel, mergeLabel, updateLabel } from './store/boards';
 import { createList, deleteList, moveTasks, reorderLists, retagAllTasks, updateList } from './store/lists';
 import { ListSession } from './store/listSession';
 import { LocalStore } from './store/localStore';
@@ -64,6 +64,12 @@ class WorkspaceConflicts extends ConflictCenter {
   }
 }
 
+/** A `watchComments` watch: the card, and the connected engine's watch of it (none while nothing is connected). */
+interface Watch {
+  cardId: string;
+  off?: () => void;
+}
+
 /** A commit that touches only these tables changes nothing a backend holds: it wakes no pass. */
 const LOCAL_ONLY: ReadonlySet<TableName> = new Set(['drafts']);
 
@@ -88,6 +94,8 @@ export class Workspace {
   private loaded = false;
   private startFailed = false;
   private connection: Connection | undefined;
+  /** Open `watchComments` watches, each with the connected engine's watch while one is connected. */
+  private readonly watches = new Set<Watch>();
 
   constructor(options: WorkspaceOptions) {
     this.meta = options.meta;
@@ -136,9 +144,12 @@ export class Workspace {
       center: this.conflicts,
       now: this.date,
       log: this.log,
-      onNotice: (listId, message) => this.existingListSession(listId)?.note(message),
+      onNotice: (containerId, message) => (this.existingListSession(containerId) ?? this.existingBoardSession(containerId))?.note(message),
       onListRemoved: (listId) => {
         this.meta.removeList(listId).catch((error) => this.log?.(`sync: forgetting a list failed: ${errorCategory(error)}`));
+      },
+      onBoardRemoved: (boardId) => {
+        this.meta.forgetBoard(boardId).catch((error) => this.log?.(`sync: forgetting a board failed: ${errorCategory(error)}`));
       },
     });
     let running: Promise<void> = Promise.resolve();
@@ -165,6 +176,7 @@ export class Workspace {
         }),
       ],
     };
+    for (const watch of this.watches) watch.off = engine.watch(watch.cardId);
     scheduler.start();
   }
 
@@ -186,8 +198,27 @@ export class Workspace {
     return this.connection?.scheduler.run({ full: options.full }) ?? Promise.resolve();
   }
 
+  /**
+   * Keeps the card's comments read every pass while watched (an open card: comments don't move
+   * its board's token), on the backend connected now and on any connected later. Call the
+   * returned function once the card closes.
+   */
+  watchComments(cardId: string): () => void {
+    const watch: Watch = { cardId, off: this.connection?.engine.watch(cardId) };
+    this.watches.add(watch);
+    return () => {
+      if (!this.watches.delete(watch)) return;
+      watch.off?.();
+      watch.off = undefined;
+    };
+  }
+
   private close(connection: Connection): void {
     for (const off of connection.close.splice(0)) off();
+    for (const watch of this.watches) {
+      watch.off?.();
+      watch.off = undefined;
+    }
     connection.scheduler.dispose();
   }
 
@@ -241,8 +272,10 @@ export class Workspace {
     await this.meta.removeList(id);
   }
 
+  /** On the connected backend when it has boards, else on the device. */
   createBoard(input: { title: string; color: string }): string {
-    return this.store.transact((tx) => createBoard(tx, input));
+    const backend = this.connection?.backend;
+    return this.store.transact((tx) => createBoard(tx, input, backend?.boards ? backend.id : undefined));
   }
 
   async deleteBoard(id: string): Promise<void> {
@@ -269,10 +302,15 @@ export class Workspace {
       const { tables, index } = tx.state();
       for (const [boardId, row] of tables.boards) {
         if (row.sync?.deleted || !row.data.canManage) continue;
-        const label = (index.labelsByBoard.get(boardId) ?? []).find((l) => tagKey(l.title) === key);
+        // Every label with the tag's key (a board may have "Urgent" and "urgent"): deleted, or merged into one renamed.
+        const [label, ...same] = (index.labelsByBoard.get(boardId) ?? []).filter((l) => tagKey(l.title) === key);
         if (!label) continue;
-        if (to === null) deleteLabel(tx, label.id);
-        else updateLabel(tx, label.id, { title: to });
+        if (to === null) {
+          for (const l of [label, ...same]) deleteLabel(tx, l.id);
+          continue;
+        }
+        for (const l of same) mergeLabel(tx, l.id, label.id);
+        updateLabel(tx, label.id, { title: to });
       }
       for (const [id, row] of tx.state().tables.cards) {
         if (row.sync?.deleted) continue;

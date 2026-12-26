@@ -550,6 +550,7 @@ async function pushWrite(ctx: EngineContext, backend: ListsBackend, run: TaskRun
     const { outcome } = result;
     ctx.log(`sync: task ${create ? 'create' : 'update'} failed: ${outcome}`);
     if (endsPass(outcome)) throw passError(outcome); // the candidate stays: the write may have landed
+    if (outcome === 'transient') return failed(ctx, id, outcome, result.message); // so may a 5xx's (a 502 or 504): it stays too
     dropCandidate(ctx, id, next);
     if (outcome === 'stale' || outcome === 'gone') {
       if (rounds++ >= MERGE_ROUNDS) return 'next'; // the server keeps changing it: the edit waits

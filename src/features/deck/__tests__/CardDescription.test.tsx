@@ -72,10 +72,12 @@ beforeEach(() => {
   mockMarkdown.mockClear();
 });
 
-async function setup(description = 'original', { readOnly = false } = {}) {
+/** `draft`: the composer's text, written before the board becomes read-only (`readOnly`). */
+async function setup(description = 'original', { readOnly = false, draft = '' } = {}) {
   const { workspace, ids } = await makeWorkspace({
     boards: [{ title: 'Board', columns: [{ title: 'Todo', cards: [{ title: 'Card', description }] }] }],
   });
+  if (draft) workspace.boardSession(ids.Board).setCommentDraft(ids.Card, draft);
   if (readOnly) workspace.store.transact((tx) => {
     tx.put('boards', ids.Board, { ...tx.get('boards', ids.Board)!.data, canEdit: false, canManage: false });
   });
@@ -319,8 +321,8 @@ test.each([true, false])('after Send a fresh composer takes new typing; a late e
   await act(async () => root.unmount());
 });
 
-test.each([true, false])('a rejected blur leaves the draft to the write (board editable %s)', async editable => {
-  const { root, session, id } = await setup('original', { readOnly: !editable });
+test('a rejected blur leaves the draft to the write', async () => {
+  const { root, session, id } = await setup();
   session.setCommentDraft(id, 'hello');
   function Composer() {
     return <CommentField initial={session.commentDraft(id)} discussion={useDiscussion(session, id)} />;
@@ -331,12 +333,9 @@ test.each([true, false])('a rejected blur leaves the draft to the write (board e
   try {
     await act(async () => root.render(<Composer />));
     await press('send-comment');
-    // An editable board takes the comment; a read-only one keeps the draft and says why.
-    const kept = editable ? '' : 'hello';
-    expect(mockField.mock.calls.at(-1)![0].text.value).toBe(kept);
-    expect(session.commentDraft(id)).toBe(kept);
-    expect(messages(session, id)).toEqual(editable ? ['hello'] : []);
-    if (!editable) expect(session.getSnapshot().notice).toBe('This board is read-only.');
+    expect(mockField.mock.calls.at(-1)![0].text.value).toBe('');
+    expect(session.commentDraft(id)).toBe('');
+    expect(messages(session, id)).toEqual(['hello']);
     expect(warning).not.toHaveBeenCalled();
     expect(error).not.toHaveBeenCalled();
   } finally {
@@ -344,4 +343,19 @@ test.each([true, false])('a rejected blur leaves the draft to the write (board e
     error.mockRestore();
     await act(async () => root.unmount());
   }
+});
+
+test('on a read-only board the composer takes no text: its field and Send are disabled, a draft from before stays', async () => {
+  const { root, session, id } = await setup('original', { readOnly: true, draft: 'hello' });
+  function Composer() {
+    return <Comments discussion={useDiscussion(session, id)} />;
+  }
+  await act(async () => root.render(<Composer />));
+  const field = mockField.mock.calls.findLast(([props]) => props.testID === 'add-comment-field')![0];
+  expect(field.text.value).toBe('hello');
+  expect(field.modifiers).toContain(true); // disabled
+  expect(mockActions.has('send-comment')).toBe(false);
+  expect(session.commentDraft(id)).toBe('hello');
+  expect(messages(session, id)).toEqual([]);
+  await act(async () => root.unmount());
 });

@@ -221,7 +221,6 @@ export class StorageFailure extends Error {
 /** One pass of one backend, as its steps fill it in. */
 export interface Pass {
   readonly full: boolean;
-  readonly edit: boolean;
   /**
    * The lists this pass listed (local id -> its listing entry), lists created in this pass
    * included. Set once the listing succeeded; later steps read and push only these lists.

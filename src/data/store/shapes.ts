@@ -37,8 +37,16 @@ export function hasShape(table: TableName, data: unknown): boolean {
   return typeof data === 'object' && data !== null && !Array.isArray(data) && SHAPES[table](data as Data);
 }
 
-/** The table and id of the row this one belongs to, if its table has an owner. */
-export function parentOf(table: TableName, data: unknown): { table: TableName; id: string } | undefined {
+/**
+ * The table and id of the row this one belongs to, if its table has an owner. A comment belongs to
+ * its card, or (its card left the device before it was created, `sync.board`) to the board it
+ * waits on for #50.
+ */
+export function parentOf(table: TableName, data: unknown, sync?: unknown): { table: TableName; id: string } | undefined {
+  if (table === 'comments') {
+    const board = (sync as { board?: unknown } | undefined)?.board;
+    return isString(board) ? { table: 'boards', id: board } : { table: 'cards', id: (data as Data).cardId as string };
+  }
   const parent = PARENTS[table];
   return parent && { table: parent.table, id: (data as Data)[parent.field] as string };
 }

@@ -312,8 +312,13 @@ export class BoardSession {
     return this.store.getState().tables.drafts.get(`comment:${cardId}`)?.data.text ?? '';
   }
 
+  /**
+   * The composer's text. A board that can't be edited takes none (it could never be sent); a draft
+   * kept from before it became read-only stays until cleared ('').
+   */
   setCommentDraft(cardId: string, text: string): void {
     if (!this.ownCard(cardId)) return;
+    if (text !== '' && !this.board()?.canEdit) return;
     this.store.transact((tx) => ops.setDraft(tx, `comment:${cardId}`, text === '' ? null : { text }));
   }
 
@@ -352,6 +357,11 @@ export class BoardSession {
     if (this.recovered === undefined) return;
     this.recovered = undefined;
     this.bump();
+  }
+
+  /** Shows a notice about the board (e.g. one from sync). */
+  note(message: string): void {
+    this.say(message);
   }
 
   clearNotice(id: number | undefined = this.notice?.id): void {

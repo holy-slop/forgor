@@ -288,9 +288,14 @@ async function moveOne(
   if (base && base.uid !== row.data.task.uid) {
     // Reminted (the target has the uid): the object can't keep its UID there. The copy goes only
     // while the source still has the object; one its read lacked (moved or deleted in the cloud)
-    // is looked for first, as a MOVE answered "gone" is (#22).
+    // is looked for first, as a MOVE answered "gone" is (#22). A source list not synced this pass
+    // (deleted here, its delete waiting for this move) wasn't read: the object is read at its address.
     const source = lists.find((list) => list.href === remote.list);
     if (source && run.read.has(source.id) && !run.atSource.has(id)) return gone(ctx, run, lists, ops, target, id);
+    if (!source) {
+      const there = await atSource(ctx, backend, ops, id, remote, base.uid);
+      if (there !== true) return there === false ? gone(ctx, run, lists, ops, target, id) : there;
+    }
     return copy(ctx, backend, ops, target, id, backend.claimTask({ href: target.href }, row.data.task.uid));
   }
   const moving = { list: target.href, href: `${withSlash(target.href)}${remote.href.slice(remote.href.lastIndexOf('/') + 1)}` };
@@ -310,6 +315,26 @@ async function moveOne(
   if (outcome === 'taken' || outcome === 'gone') return missed(ctx, backend, run, lists, ops, target, id, moving, outcome);
   if (outcome === 'refused') setMoving(ctx, id, undefined);
   return ops.failed(id, outcome, result.message);
+}
+
+/**
+ * The row's server copy (`uid`) is still at its address (`remote`), read now: true, or false when
+ * it's gone (moved or deleted in the cloud). A failed read is `ops.failed`'s answer (offline and
+ * sign-in end the pass).
+ */
+async function atSource(
+  ctx: EngineContext, backend: ListsBackend, ops: MoveOps, id: string, remote: TaskAddress, uid: string,
+): Promise<boolean | Next> {
+  let there: RemoteTask | 'gone';
+  try {
+    there = await backend.readTask({ list: remote.list, href: remote.href });
+  } catch (error) {
+    const outcome = outcomeOf(error);
+    ctx.log(`sync: task read failed: ${errorCategory(error)}`);
+    if (endsPass(outcome)) throw error;
+    return ops.failed(id, 'transient', errorText(error));
+  }
+  return there !== 'gone' && there.task.uid === uid;
 }
 
 /**
@@ -369,6 +394,7 @@ async function copy(ctx: EngineContext, backend: ListsBackend, ops: MoveOps, tar
     ctx.log(`sync: task copy failed: ${outcome}`);
     if (endsPass(outcome)) throw passError(outcome);
     if (outcome === 'stale') return 'next'; // the same task is there (an earlier try): the target's next read adopts it
+    if (outcome === 'transient') return ops.failed(id, outcome, result.message); // it may have landed: claim and candidate stay
     dropCopy(ctx, id, next);
     if (outcome !== 'taken') return ops.failed(id, outcome, result.message);
     if (renamed) return 'next';

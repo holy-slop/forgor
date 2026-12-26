@@ -10,9 +10,12 @@ function need<T>(value: T | undefined, what: string): T {
   return value;
 }
 
-export function createBoard(tx: Tx, input: { title: string; color: string }): string {
+/** A new board (its user may manage and edit it); with `backend`, a create for that backend's engine. */
+export function createBoard(tx: Tx, input: { title: string; color: string }, backend?: string): string {
   const id = tx.newId();
-  tx.put('boards', id, { id, title: input.title, color: input.color, archived: false, canManage: true, canEdit: true });
+  const board = { id, title: input.title, color: input.color, archived: false, canManage: true, canEdit: true };
+  if (backend === undefined) tx.put('boards', id, board);
+  else tx.putRow('boards', id, { data: board, sync: { backend } });
   return id;
 }
 
@@ -165,6 +168,13 @@ export function updateLabel(tx: Tx, id: string, edit: { title?: string; color?: 
     return;
   }
   tx.put('labels', id, { ...label, ...edit });
+}
+
+/** The label `from` goes, its cards carrying `into` instead (both of one board). */
+export function mergeLabel(tx: Tx, from: string, into: string): void {
+  const label = need(tx.get('labels', from), 'label').data;
+  replaceLabel(tx, label.boardId, from, into);
+  tx.remove('labels', from);
 }
 
 export function deleteLabel(tx: Tx, id: string): void {

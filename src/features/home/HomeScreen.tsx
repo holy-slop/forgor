@@ -15,6 +15,7 @@ import { useWindowDimensions } from 'react-native';
 import type { BoardSession } from '../../data/store/boardSession';
 import { selectBoards } from '../../data/store/selectors';
 import { BoardSettings } from '../deck/BoardSettings';
+import { useDeckNotices } from '../deck/useDeckNotices';
 import { useBoardLabels } from '../deck/useBoardLabels';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { EmptyState, ErrorBanner } from '../../ui/components/States';
@@ -231,7 +232,7 @@ export function HomeScreen({
           }>
           {creating ? <SmartEditor services={services} close={() => setCreating(false)}
             saved={() => { setCreating(false); void reload().catch(() => {}); }} /> : boardSettings ? (
-            <BoardSettings session={boardSettings} onClose={() => setBoardSettings(undefined)}
+            <HomeBoardSettings session={boardSettings} onClose={() => setBoardSettings(undefined)}
               deleteBoard={() => { services.boards.delete(boardSettings.boardId).catch(() => undefined); }} />
           ) : tagSettings ? (
             <TagSettings key={tagSettings.tag} tag={tagSettings.tag} color={tagSettings.color} disabled={tagging}
@@ -266,4 +267,10 @@ export function HomeScreen({
       </ZStack>
     </Toolbar>
   );
+}
+
+/** Board Settings over Home, saying why a change was refused (the board's notices) as the board screen does. */
+function HomeBoardSettings({ session, onClose, deleteBoard }: { session: BoardSession; onClose(): void; deleteBoard(): void }) {
+  const { alert } = useDeckNotices(session);
+  return <BoardSettings session={session} onClose={onClose} deleteBoard={deleteBoard} alert={alert} />;
 }

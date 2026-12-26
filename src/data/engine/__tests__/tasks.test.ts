@@ -367,6 +367,26 @@ describe('lost answers', () => {
     expect(writes((await passCalls(h)).calls)).toEqual([]);
   });
 
+  it('a 502 whose update landed keeps its candidate: the next edit of the field is sent, no conflict with my own edit', async () => {
+    const { h, id } = await pulled();
+    const report = idOf(h, id, 'Report');
+    rename(h, id, 'work-report-0', 'First');
+    h.todos.failAfter = (call) => (call === 'PUT work-report-0.ics' ? new HttpError('Bad Gateway', 502) : false);
+    expect(await h.pass()).toEqual([]);
+    expect(object(h, REPORT)?.ics).toContain('SUMMARY:First');
+    expect(syncOf(h, report)?.uncertain).toEqual([expect.objectContaining({ title: 'First' })]);
+    rename(h, id, 'work-report-0', 'Second');
+
+    expect(await h.pass()).toEqual([]);
+    const obj = object(h, REPORT)!;
+    expect(obj.ics).toContain('SUMMARY:Second');
+    expect(rowOf(h, report)?.data.task.title).toBe('Second');
+    expect(dirty(h, report)).toBe(false);
+    expect(rowsOf(h, id).map((r) => r.data.task.title).sort()).toEqual(['Second', 'Slides']);
+    expect(conflicts(h)).toEqual([]);
+    expect(h.notices).toEqual([]);
+  });
+
   it('a delete after a lost update answer matches the candidate and deletes, no conflict', async () => {
     const { h, id } = await pulled();
     const report = idOf(h, id, 'Report');
@@ -646,7 +666,8 @@ describe('failures', () => {
       expect(await h.pass()).toEqual([]);
       expect(syncOf(h, report)?.attempts).toBe(attempt);
       expect(syncOf(h, report)?.refused).toBeUndefined();
-      expect(syncOf(h, report)?.uncertain).toBeUndefined();
+      // A 5xx may have landed: each try's payload stays a candidate a later read can adopt.
+      expect(syncOf(h, report)?.uncertain).toHaveLength(attempt);
       expect(h.engine.stalled()).toBe(true);
     }
     expect(await h.pass()).toEqual([]);

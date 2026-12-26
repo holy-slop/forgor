@@ -134,6 +134,21 @@ describe('BoardSession', () => {
     expect(session.getSnapshot().columns[0].title).toBe('One');
   });
 
+  it('a read-only board takes no comment draft text; a draft kept from before can still be cleared', () => {
+    const { store, session, board, k1 } = setup();
+    session.setCommentDraft(k1, 'written before');
+    store.transact((tx) => {
+      const row = tx.get('boards', board)!.data;
+      tx.put('boards', board, { ...row, canEdit: false });
+    });
+    session.setCommentDraft(k1, 'written before, and more');
+    expect(session.commentDraft(k1)).toBe('written before');
+    session.setCommentDraft(k1, '');
+    expect(session.commentDraft(k1)).toBe('');
+    session.setCommentDraft(k1, 'new');
+    expect(session.commentDraft(k1)).toBe('');
+  });
+
   it('snapshot identity is stable when another board changes', () => {
     const { store, session } = setup();
     const before = session.getSnapshot();
