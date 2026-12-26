@@ -289,8 +289,9 @@ export async function reviewHolds(ctx: EngineContext): Promise<void> {
  * (e.g. a held delete the cloud deleted too), or it is still in the list but not held on it. A
  * conflict is recorded before its hold, and the two are stored apart: one whose hold never came
  * (the app stopped in between, or a merge released the row, decision 13) asks about nothing. A
- * resolution recording one while this runs may lose it before its hold: that row is released at
- * the next pass and asks again (`settleFolded`, or its next read). Never throws.
+ * resolution recording one while this runs may lose it before its hold: holds are set only on a
+ * conflict still stored (`applyFolded`, `EngineContext.hold`), so that row is never held on it; it
+ * keeps its pending merge and asks again later (`settleFolded`, or its next read). Never throws.
  */
 async function reviewOwners(ctx: EngineContext): Promise<void> {
   for (const conflict of ctx.center.getSnapshot().conflicts) {

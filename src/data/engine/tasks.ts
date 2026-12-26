@@ -11,7 +11,7 @@ import { checkStructure, holdStructure, liftBeforeSend, listBefore, sameConflict
 import { reviewReadOnly } from './lists';
 import { awaitsClash, fold, landed, leaveBackend, movesTouch, settleFolded, syncMoves } from './moves';
 import {
-  countAttempt, depthOf, endsPass, mine, passError, refuse, sameTask, StorageFailure, syncsAt, taskDirty, without,
+  countAttempt, depthOf, endsPass, mine, passError, refuse, sameTask, StorageFailure, syncsAt, taskDirty, without, withParent,
   type EngineContext, type ListSync, type Pass, type StoredTaskSync, type TaskSync,
 } from './types';
 import { inTableOrder, rowsFrom, rowsIn, rowsMovingTo, strays } from './rows';
@@ -223,8 +223,14 @@ function applyPlan(
       // Decision 13 on a row held on its own `fields` conflict: the held fields clash too, so the
       // original takes the cloud's value for them as well (mine is in the copy) and the hold ends.
       // The conflict, held by no row now, goes at the end of the pass (`reviewHolds`).
-      const fields = cloudFields(context.heldFields(held), base.task);
-      data = { ...data, task: applyTaskChoices(data.task, fields, Object.fromEntries(fields.map((f) => [f.field, 'cloud' as const]))) };
+      // Which fields it holds is unknown when its conflict is gone: then the original takes the
+      // cloud's copy whole (its place and parent stay), so mine is never sent over the cloud's value.
+      const recorded = context.heldFields(held);
+      const fields = cloudFields(recorded, base.task);
+      const task = recorded.length
+        ? applyTaskChoices(data.task, fields, Object.fromEntries(fields.map((f) => [f.field, 'cloud' as const])))
+        : withParent({ ...base.task, uid: data.task.uid, sortOrder: data.task.sortOrder }, data.task.parentUid);
+      data = { ...data, task };
       next = without(next, 'held');
     }
     tx.putRow('tasks', id, { data, sync: next, origin: { ics: base.ics } });

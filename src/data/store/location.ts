@@ -1,4 +1,4 @@
-import type { SyncMeta, TableName, Tx } from './types';
+import type { FormerRemote, SyncMeta, TableName, Tx } from './types';
 
 /**
  * Records where the user wants a list or board (Location), at once: `backend` for that backend,
@@ -50,8 +50,20 @@ export function placeOn(tx: Tx, table: TableName, id: string, backend: string, f
   tx.putRow(table, id, {
     data: row.data, sync: { backend },
     ...(row.origin !== undefined ? { origin: row.origin } : {}),
-    ...(former && row.formerRemote ? { formerRemote: row.formerRemote } : {}),
+    ...(former && row.formerRemote ? { formerRemote: movedBack(row.formerRemote) } : {}),
   } as never);
+}
+
+/**
+ * A kept item's `formerRemote` once the user chose its backend again: a move to this device it
+ * remembers ends as `moveEnded` ends one (gone, or the `back` marker once its delete was sent), so
+ * re-linking never resumes a move the user took back.
+ */
+function movedBack(former: FormerRemote): FormerRemote {
+  if (!former.relocating) return former;
+  const { relocating: _relocating, ...rest } = former;
+  const ended = moveEnded({ backend: former.backend, relocating: former.relocating });
+  return ended.relocating ? { ...rest, relocating: ended.relocating } : rest;
 }
 
 /**

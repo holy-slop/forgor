@@ -175,7 +175,8 @@ export class SyncEngine implements SyncTarget {
     let before: string | undefined;
     this.ctx.write((tx) => {
       before = tx.raw(table, id)?.sync?.held;
-      found = check(tx);
+      // Never a hold on a conflict dropped since it was recorded (a pass's sweep, `reviewOwners`).
+      found = center.has(conflict.id) ? check(tx) : false;
       const row = tx.raw(table, id);
       if (!row) return;
       if (found === false) {

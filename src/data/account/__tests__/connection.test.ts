@@ -1068,6 +1068,59 @@ describe('part 6 residuals', () => {
   });
 });
 
+describe('part 6 fix round 1', () => {
+  test('a kept item that was moving to This iPhone, moved back to the account, stays on the account', async () => {
+    const server = cloud();
+    const workspace = await open();
+    const { connection } = connect(workspace, server);
+    await connection.signIn('cloud.example');
+    await workspace.sync();
+    const work = listId(workspace, 'Work');
+    const [plans] = boardsTitled(workspace, 'Plans')[0];
+    workspace.setLocation('list', work, null);
+    workspace.setLocation('board', plans, null);
+    await connection.signOut('keep');
+
+    await connection.signIn('cloud.example');
+    workspace.setLocation('list', work, 'nextcloud');
+    workspace.setLocation('board', plans, 'nextcloud');
+    for (let i = 0; i < 3; i++) await workspace.sync();
+    expect((await server.lists.listTaskLists()).map((l) => l.displayName).sort()).toEqual(['Home', 'Work']);
+    expect(server.deck.board(server.board)?.deletedAt).toBeFalsy();
+    expect(listsNamed(workspace, 'Work').map(([id]) => id)).toEqual([work]);
+    expect(tables(workspace).lists.get(work)!.sync).toMatchObject({ backend: 'nextcloud', remote: { href: WORK.url } });
+    expect(tables(workspace).lists.get(work)!.sync?.relocating).toBeUndefined();
+    expect(boardsTitled(workspace, 'Plans').map(([id]) => id)).toEqual([plans]);
+    expect(tables(workspace).boards.get(plans)!.sync).toMatchObject({ backend: 'nextcloud', remote: { id: server.board } });
+    expect(tables(workspace).boards.get(plans)!.sync?.relocating).toBeUndefined();
+    expect(workspace.conflicts.getSnapshot().conflicts).toEqual([]);
+  });
+
+  test('a kept item whose move\'s delete landed with the answer lost, moved back to the account, is created there again', async () => {
+    const server = cloud();
+    const workspace = await open();
+    const { connection } = connect(workspace, server, { adapter: losingDeletes(server, { lists: true, boards: false }) });
+    await connection.signIn('cloud.example');
+    await workspace.sync();
+    const work = listId(workspace, 'Work');
+    workspace.setLocation('list', work, null);
+    await workspace.sync();
+    expect((await server.lists.listTaskLists()).map((l) => l.displayName)).toEqual(['Home']);
+    await connection.signOut('keep');
+    expect(tables(workspace).lists.get(work)!.formerRemote).toMatchObject({ relocating: { sent: true } });
+
+    await connection.signIn('cloud.example');
+    workspace.setLocation('list', work, 'nextcloud');
+    expect(tables(workspace).lists.get(work)!.formerRemote?.relocating).toMatchObject({ sent: true, back: true });
+    for (let i = 0; i < 3; i++) await workspace.sync();
+    expect(listsNamed(workspace, 'Work').map(([id]) => id)).toEqual([work]);
+    expect(tables(workspace).lists.get(work)!.sync).toMatchObject({ backend: 'nextcloud', remote: { href: expect.any(String) } });
+    expect(tables(workspace).lists.get(work)!.sync?.relocating).toBeUndefined();
+    expect((await server.lists.listTaskLists()).map((l) => l.displayName).sort()).toEqual(['Home', 'Work']);
+    expect([...server.todos.objects.values()].filter((o) => /SUMMARY:buy milk/.test(o.ics))).toHaveLength(1);
+  });
+});
+
 describe('part 6 coverage', () => {
   test('sign out during a pass waits for it, then keeps what it synced', async () => {
     const server = cloud();

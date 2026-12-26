@@ -683,10 +683,11 @@ interface Settled {
  * A folded row's choice applied in `tx`, where the row ends (its location settled first). A
  * complex clash: the row takes the cloud's value for each clashing field, and mine whole becomes a
  * new reminder right after it, in this transaction (`addCopy`). One scalar field: the row is held
- * on its `fields` conflict (`recorded` by now). `folded` goes then. A row that waits, or whose
- * conflict wasn't recorded (it changed meanwhile), keeps `folded`: it isn't sent, and asks later.
+ * on its `fields` conflict (`recorded` by now, and still in the center). `folded` goes then. A row
+ * that waits, or whose conflict wasn't recorded (it changed meanwhile) or was dropped since, keeps
+ * `folded`: it isn't sent, and asks later (`settleFolded`).
  */
-function applyFolded(tx: Tx, id: string, recorded: ReadonlySet<string>, out: Settled): void {
+function applyFolded(ctx: EngineContext, tx: Tx, id: string, recorded: ReadonlySet<string>, out: Settled): void {
   const row = tx.raw('tasks', id);
   const sync = row && syncOf(row);
   if (!row || !sync?.folded) return;
@@ -698,7 +699,9 @@ function applyFolded(tx: Tx, id: string, recorded: ReadonlySet<string>, out: Set
   }
   if (choice.kind === 'ask') {
     const cid = conflictId({ kind: 'list', id: row.data.listId }, row.data.task.uid, 'fields');
-    if (!recorded.has(cid)) return;
+    // Recorded by this call and still there: a pass may have dropped it meanwhile (`reviewOwners`), and
+    // a hold on a missing conflict would be released and send mine over the cloud's value.
+    if (!recorded.has(cid) || !ctx.center.has(cid)) return;
     tx.setSync('tasks', id, { ...without(sync, 'folded'), held: cid });
     out.held.add(cid);
     return;
@@ -800,7 +803,7 @@ export async function resolveMoveClash(ctx: EngineContext, conflict: Conflict, r
         const task = withParent({ ...row.data.task, uid: plan.uid, sortOrder: sync.base?.sortOrder ?? row.data.task.sortOrder }, sync.base?.parentUid);
         tx.putRow('tasks', plan.id, { data: { ...row.data, listId: plan.home, task }, sync: settle(sync), origin: row.origin });
       }
-      for (const rid of plan.rows) applyFolded(tx, rid, recorded, out);
+      for (const rid of plan.rows) applyFolded(ctx, tx, rid, recorded, out);
       liftOrphans(ctx, tx, plan.listId); // released: a parent gone meanwhile lifts it as a read would (#17)
     });
   } catch (error) {
@@ -870,7 +873,7 @@ async function settleNow(ctx: EngineContext, listIds: readonly string[]): Promis
   try {
     ctx.write((tx) => {
       const { tables, index } = tx.state();
-      for (const id of due(tables, index)) applyFolded(tx, id, recorded, out);
+      for (const id of due(tables, index)) applyFolded(ctx, tx, id, recorded, out);
     });
   } catch (error) {
     await dropUnheld(ctx, recorded);

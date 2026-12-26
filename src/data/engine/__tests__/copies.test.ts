@@ -464,4 +464,25 @@ describe('part 6 residuals', () => {
     expect(writes((await passCalls(h)).calls)).toEqual([]);
     expect(copies(h, id)).toHaveLength(1);
   });
+
+  it('a held row whose conflict is gone meeting a complex clash never sends mine over the cloud value', async () => {
+    const { h, id } = await setup([t('m', 'Trip', { URL: 'https://a.test', DESCRIPTION: 'Pack', ...order(1000) })]);
+    h.todos.tamper(url('m'), (ics) => ics.replace('URL:https://a.test', 'URL:https://cloud.test'));
+    edit(h, id, 'm', { url: 'https://mine.test' });
+    expect(await h.pass()).toEqual([]);
+    const cid = conflictId(owner(id), 'm', 'fields');
+    expect(syncOf(h, id, 'm')?.held).toBe(cid);
+    // The conflict is lost while the row stays held on it (nothing released it yet).
+    await h.center.drop(cid);
+    const has = h.center.has.bind(h.center);
+    jest.spyOn(h.center, 'has').mockImplementation((key) => key === cid || has(key));
+
+    cloudNotes(h, 'm', 'Pack shoes');
+    edit(h, id, 'm', { notes: 'Pack socks' });
+    expect(await h.pass()).toEqual([]);
+    expect(syncOf(h, id, 'm')?.held).toBeUndefined();
+    expect(rowOf(h, id, 'm')?.data.task).toMatchObject({ url: 'https://cloud.test', notes: 'Pack shoes' });
+    expect(serverTask(h, 'm')).toMatchObject({ url: 'https://cloud.test', notes: 'Pack shoes' });
+    expect(serverCopy(h)).toMatchObject({ url: 'https://mine.test', notes: 'Pack socks' });
+  });
 });

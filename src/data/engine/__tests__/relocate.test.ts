@@ -887,7 +887,7 @@ describe('relocation: part 6 residuals', () => {
     h.deckFaults.before = (req) => (req.api === 'ocs' && req.method === 'GET' ? new HttpError('Server error (HTTP 503)', 503) : undefined);
     for (let i = 0; i < 4; i++) {
       await h.pass();
-      expect((boardRow(h, id)?.sync as BoardSync).relocating).toMatchObject({ attempts: i + 1 });
+      expect((boardRow(h, id)?.sync as BoardSync).relocating).toMatchObject({ failedReads: i + 1 });
     }
     await h.pass();
     const cid = conflictId(BOARDS, id, 'readOnly');
@@ -989,5 +989,41 @@ describe('relocation: part 6 residuals', () => {
     expect([...h.store.getState().tables.cards.values()].filter((r) => r.data.boardId === id).map((r) => r.data.title)).toEqual(['Draft']);
     expect(conflicts(h)).toEqual([]);
     expect(h.removedBoards).toEqual([]);
+  });
+
+  it('a good comment listing starts the failed-listing count over, apart from the delete\'s attempts', async () => {
+    const h = await harness({ deck: true });
+    const remote = h.deck.addBoard({ title: 'Plans', color: '0082c9' });
+    const todo = h.deck.addStack(remote, { title: 'To do', order: 0 });
+    h.deck.addCard(todo, { title: 'Draft' });
+    expect(await h.pass()).toEqual([]);
+    const id = h.boardId('Plans');
+    h.edit((tx) => setBoardLocation(tx, id, null));
+    let failComments = true;
+    let failDelete = false;
+    h.deckFaults.before = (req) => {
+      if (failComments && req.api === 'ocs' && req.method === 'GET') return new HttpError('Server error (HTTP 503)', 503);
+      if (failDelete && req.method === 'DELETE' && req.path === `/boards/${remote}`) return new HttpError('Server error (HTTP 503)', 503);
+      return undefined;
+    };
+    const relocating = () => (boardRow(h, id)?.sync as BoardSync).relocating!;
+    for (let i = 0; i < 4; i++) await h.pass();
+    expect(relocating()).toMatchObject({ failedReads: 4 });
+    expect(relocating().attempts).toBeUndefined();
+    expect(h.engine.stalled()).toBe(true);
+    // A pass whose listing goes through starts the count over; its delete fails once (its own attempt).
+    failComments = false;
+    failDelete = true;
+    await h.pass();
+    expect(relocating()).toMatchObject({ attempts: 1 });
+    expect(relocating().failedReads).toBeUndefined();
+    expect(relocating().refused).toBeUndefined();
+    // Pulled now, the comments aren't listed in full again: only the delete's own attempts count on.
+    failComments = true;
+    await h.pass();
+    expect(relocating()).toMatchObject({ attempts: 2 });
+    expect(relocating().failedReads).toBeUndefined();
+    expect(relocating().refused).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
   });
 });

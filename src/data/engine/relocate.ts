@@ -41,8 +41,8 @@ import {
  *
  * An item the server doesn't have (never created, or deleted in the cloud meanwhile) just becomes a
  * device item. An item deleted here while its delete was out goes; one moved back to the backend
- * meanwhile is created there again. A refused delete (or the fifth transient failure, a failed
- * listing of a board's comments counting as one) waits on the item's `readOnly` conflict (reason
+ * meanwhile is created there again. A refused delete (or the fifth transient failure, or the fifth
+ * failed listing of a board's comments in a row) waits on the item's `readOnly` conflict (reason
  * `relocating`): Keep on This iPhone (a device copy; the server's stays) / Try Again / Discard My
  * Change (the move ends; what waited is sent). Offline, the pass
  * ends before this step: the move waits like any change. A comment added in the cloud after the
@@ -321,16 +321,27 @@ async function failed(ctx: EngineContext, pass: Pass, kind: Kind, id: string, re
 
 /**
  * A read the move waits for failed: a board's comments, listed in full before its first pull
- * (`contents.ts`). It counts as an attempt of the move, so a listing that keeps failing ends, on
- * the fifth, on the item's refused-move conflict like a delete that keeps failing (decision 10).
+ * (`contents.ts`). Failed reads in a row (`failedReads`, apart from the delete's attempts) refuse
+ * the move on the fifth, on the item's refused-move conflict like a delete that keeps failing
+ * (decision 10); until then the step waits for the backoff's next pass.
  */
 export function failedRead(ctx: EngineContext, kind: Kind, id: string): void {
   const relocating = movingOf(ctx, rowOf(ctx, kind, id));
   if (!relocating || relocating.refused) return;
-  const attempts = (relocating.attempts ?? 0) + 1;
-  setRelocating(ctx, kind, id, (r, s) => ({
-    ...s, relocating: attempts < MAX_ATTEMPTS ? { ...r, attempts } : { ...without(r, 'attempts', 'force'), refused: true },
-  }));
+  const failedReads = (relocating.failedReads ?? 0) + 1;
+  if (failedReads < MAX_ATTEMPTS) {
+    setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: { ...r, failedReads } }));
+    ctx.stall();
+    return;
+  }
+  setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: { ...without(r, 'failedReads', 'attempts', 'force'), refused: true } }));
+}
+
+/** The reads the move waits for went through: the count of failed ones starts over. */
+export function readWent(ctx: EngineContext, kind: Kind, id: string): void {
+  if (movingOf(ctx, rowOf(ctx, kind, id))?.failedReads !== undefined) {
+    setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: without(r, 'failedReads') }));
+  }
 }
 
 // -- resolving -------------------------------------------------------------------------------------
@@ -351,7 +362,7 @@ export async function resolveRelocation(ctx: EngineContext, kind: Kind, conflict
   const chosen = resolution.kind === 'option' ? resolution.option : undefined;
   if (conflict.kind === 'readOnly') {
     if (chosen === 'device') return KEEP[kind](ctx, id);
-    if (chosen === 'retry') return setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: without(r, 'refused', 'attempts') }));
+    if (chosen === 'retry') return setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: without(r, 'refused', 'attempts', 'failedReads') }));
     if (chosen === 'discard') return setRelocating(ctx, kind, id, (_r, s) => moveEnded(s));
     throw new Error(`Unsupported resolution for a ${conflict.kind} conflict.`);
   }

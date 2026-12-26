@@ -1354,7 +1354,30 @@ describe('moves: a moveClash decides its folded subtasks like any merge (decisio
     expect(conflicts(h).map((c) => c.id)).toEqual([conflictId({ kind: 'list', id: personal }, 'hotel', 'fields')]);
   });
 
-  it('a crash between recording folded asks and the choice write leaves every ask held', async () => {
+  it('a pass between recording a folded ask and its hold keeps the cloud value: the ask survives or is asked again', async () => {
+    const { h, personal, clash } = await clashed(moveHotelDue, hotelDue);
+    const ask = conflictId({ kind: 'list', id: personal }, 'hotel', 'fields');
+    const record = h.center.record.bind(h.center);
+    let injected = false;
+    jest.spyOn(h.center, 'record').mockImplementation(async (conflict) => {
+      await record(conflict);
+      if (!injected && conflict.id === ask) {
+        injected = true;
+        expect(await h.pass()).toEqual([]); // ends right between the ask and its hold
+      }
+    });
+    await h.center.resolve(clash, { kind: 'option', option: 'mine' });
+    expect(injected).toBe(true);
+    const heldBy = (cid: string) => [...h.store.getState().tables.tasks.values()].some((row) => row.sync?.held === cid);
+    for (const conflict of conflicts(h)) expect([conflict.id, heldBy(conflict.id)]).toEqual([conflict.id, true]);
+
+    for (let i = 0; i < 3; i++) expect(await h.pass()).toEqual([]);
+    expect(conflicts(h).map((c) => c.id)).toEqual([ask]);
+    expect(syncOf(h, personal, 'hotel')?.held).toBe(ask);
+    expect(serverTask(h, ERRANDS.url, 'hotel').due).toBe('2026-12-28');
+  });
+
+  it('a crash between recording folded asks and the choice write leaves every remaining conflict held', async () => {
     const { h, personal, clash } = await clashed(moveHotelDue, hotelDue);
     const ask = conflictId({ kind: 'list', id: personal }, 'hotel', 'fields');
     // The app stops right after the asks were stored: neither the choice write nor its cleanup runs.
