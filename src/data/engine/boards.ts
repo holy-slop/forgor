@@ -4,6 +4,7 @@ import type { BoardContents, BoardsBackend, Outcome, RemoteBoard } from '../back
 import { mergeNamed } from '../deck/merge';
 import { nextOrder } from '../deck/order';
 import { setDraft } from '../store/boards';
+import { placeOn } from '../store/location';
 import { keptBoard, relinkBoard, relinked, unlinkBoard } from '../account/formerRemote';
 import { adoptable, contentTables, FALLBACK_MESSAGE, hasComments, readBoardAgain, type ContentTable } from './contentRows';
 import { errorCategory } from '../errorText';
@@ -473,6 +474,9 @@ async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pa
         continue;
       }
       listed.set(id, cloud);
+      const moved = syncOf(tx.raw('boards', id)!);
+      // Moved back to this backend after its move's delete was sent, and still here: the move just ends.
+      if (moved.relocating?.back) tx.setSync('boards', id, without(moved, 'relocating'));
       const before = tx.raw('boards', id)!;
       if (before.data.canEdit !== cloud.canEdit || before.data.canManage !== cloud.canManage) {
         tx.putRow('boards', id, { data: { ...before.data, canEdit: cloud.canEdit, canManage: cloud.canManage }, sync: before.sync, origin: before.origin });
@@ -493,7 +497,11 @@ async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pa
   for (const id of missing) {
     const row = boardRow(ctx, id);
     if (!row) continue;
-    if (syncOf(row).relocating && !removing(row)) await keepOnDevice(ctx, id); // moving to the device: it stays here (`relocate.ts`)
+    // Moving to the device and gone from the server (its delete may have landed): it stays here,
+    // or is created again when it was moved back meanwhile (`relocate.ts`).
+    const relocating = removing(row) ? undefined : syncOf(row).relocating;
+    if (relocating?.back) await createAgain(ctx, id);
+    else if (relocating) await keepOnDevice(ctx, id);
     else if (!removing(row) && pendingWork(ctx.store.getState().tables, id, { deletes: false }).count > 0) pass.gone.add(id);
     else await forgetBoard(ctx, id); // removed on both sides, or nothing to lose
   }
@@ -1007,6 +1015,17 @@ function keepBoard(ctx: EngineContext, id: string): void {
     const sync = syncOf(row);
     tx.putRow('boards', id, { data: { ...row.data, archived: false }, sync: without(sync, 'deleted', 'held', 'force'), origin: row.origin });
     if (sync.deleted) restoreContents(tx, id);
+  });
+}
+
+/**
+ * A board moved back to this backend after its server copy went (its move's delete landed): kept on
+ * the device as the move would end, then created on this backend again with its contents (`relocate.ts`).
+ */
+export async function createAgain(ctx: EngineContext, id: string): Promise<void> {
+  await keepOnDevice(ctx, id);
+  ctx.write((tx) => {
+    if (tx.raw('boards', id) && !tx.raw('boards', id)!.sync) placeOn(tx, 'boards', id, ctx.backendId);
   });
 }
 

@@ -146,7 +146,9 @@ export class AccountConnection {
   /**
    * Sign In Again for the signed-in account (its sign-in was refused): a new app password, and the
    * backend connected anew (sync resumes). Another account is refused: its new app password is let
-   * go, and nothing changes.
+   * go, and nothing changes. The new adapter is made before anything changes: if that fails, the
+   * new app password is let go too and the account stays as it was (sync paused, Sign In Again
+   * still offered).
    */
   renew(): Promise<void> {
     return this.serial(async () => {
@@ -154,14 +156,28 @@ export class AccountConnection {
       if (this.current.kind !== 'nextcloud' || !current) throw new Error('Not signed in.');
       const next = await this.options.login(current.server);
       if (accountKey(next) !== accountKey(current)) {
-        this.options.revoke(next).catch((error) => this.log(`account: revoking failed: ${errorCategory(error)}`));
+        this.letGo(next);
         throw new Error(`Sign in as ${current.loginName} to keep syncing, or sign out first.`);
+      }
+      let adapter: BackendAdapter;
+      try {
+        adapter = await this.options.makeAdapter(next);
+      } catch (error) {
+        this.log(`account: connecting failed: ${errorCategory(error)}`);
+        this.letGo(next);
+        throw error;
       }
       await this.options.storage.store(next);
       this.account = next;
       await this.workspace.disconnect();
-      await this.attach(next);
+      if (this.disposed) return;
+      await this.workspace.connect(adapter, { account: accountKey(next) });
     });
+  }
+
+  /** Revokes an app password this connection won't use (a failure is logged). */
+  private letGo(account: NextcloudAccount): void {
+    this.options.revoke(account).catch((error) => this.log(`account: revoking failed: ${errorCategory(error)}`));
   }
 
   /** What signing out would affect: the account's lists and boards on the device, and their unsent changes. */

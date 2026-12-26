@@ -392,6 +392,101 @@ describe('a list moved to the device', () => {
     expect(tasksIn(h, work).map((r) => r.data.task.title)).toEqual(['Milk']);
     expect(conflicts(h)).toEqual([]);
   });
+
+  it('a list moved back after its server delete landed with the answer lost is created there again with its reminders', async () => {
+    const { h, work } = await setup([t('milk', 'Milk'), t('eggs', 'Eggs')]);
+    h.edit((tx) => setListLocation(tx, work, null));
+    h.todos.failAfter = (call) => (call === 'DELETE work/' ? new TypeError('Network request failed') : false);
+    expect(await h.pass()).toEqual(['offline']);
+    expect(await listed(h)).not.toContain(WORK.url);
+    // The delete was stamped before it went out.
+    expect(listRow(h, work)?.sync?.relocating).toMatchObject({ sent: true });
+
+    h.edit((tx) => setListLocation(tx, work, BACKEND));
+    const { calls, failures } = await passCalls(h);
+    expect(failures).toEqual([]);
+    expect(writes(calls).filter((c) => c.startsWith('MKCALENDAR'))).toHaveLength(1);
+    const sync = listRow(h, work)?.sync as ListSync;
+    expect(sync.relocating).toBeUndefined();
+    expect(await listed(h)).toContain(sync.remote!.href);
+    expect(serverUids(h, sync.remote!.href)).toEqual(['eggs', 'milk']);
+    expect(tasksIn(h, work).map((r) => r.data.task.title).sort()).toEqual(['Eggs', 'Milk']);
+    expect(conflicts(h)).toEqual([]);
+    expect(h.removed).toEqual([]);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+  });
+
+  it('a list moved back and then to the device again after a lost delete stays on the device', async () => {
+    const { h, work } = await setup([t('milk', 'Milk')]);
+    h.edit((tx) => setListLocation(tx, work, null));
+    h.todos.failAfter = (call) => (call === 'DELETE work/' ? new TypeError('Network request failed') : false);
+    expect(await h.pass()).toEqual(['offline']);
+    h.edit((tx) => setListLocation(tx, work, BACKEND));
+    expect(listRow(h, work)?.sync?.relocating).toEqual({ from: BACKEND, to: null, sent: true, back: true });
+    h.edit((tx) => setListLocation(tx, work, null));
+    expect(listRow(h, work)?.sync?.relocating).toEqual({ from: BACKEND, to: null, sent: true });
+    const { calls, failures } = await passCalls(h);
+    expect(failures).toEqual([]);
+    expect(writes(calls)).toEqual([]);
+    expect(listRow(h, work)?.sync).toBeUndefined();
+    expect(tasksIn(h, work).map((r) => r.data.task.title)).toEqual(['Milk']);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('Discard My Change on a move refused after a fifth failure that landed creates the list there again', async () => {
+    const { h, work } = await setup([t('milk', 'Milk')]);
+    h.edit((tx) => setListLocation(tx, work, null));
+    // Four server errors before the delete is served, then a fifth whose delete went through.
+    let tries = 0;
+    const unavailable = () => new HttpError('Server error (HTTP 503)', 503);
+    h.todos.failWhen = (call) => (call === 'DELETE work/' && ++tries < 5 ? unavailable() : false);
+    h.todos.failAfter = (call) => (call === 'DELETE work/' ? unavailable() : false);
+    for (let i = 0; i < 5; i++) await h.pass();
+    expect(tries).toBe(5);
+    expect(await listed(h)).not.toContain(WORK.url);
+    const cid = conflictId(COLLECTIONS, work, 'readOnly');
+    expect(conflicts(h).map((c) => c.id)).toContain(cid);
+    await h.center.resolve(cid, option('discard'));
+    expect(listRow(h, work)?.sync?.relocating).toEqual({ from: BACKEND, to: null, sent: true, back: true });
+
+    const { calls, failures } = await passCalls(h);
+    expect(failures).toEqual([]);
+    expect(writes(calls).filter((c) => c.startsWith('MKCALENDAR'))).toHaveLength(1);
+    const sync = listRow(h, work)?.sync as ListSync;
+    expect(sync.relocating).toBeUndefined();
+    expect(serverUids(h, sync.remote!.href)).toEqual(['milk']);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a list whose lost delete landed stays on the device when it was not moved back', async () => {
+    const { h, work } = await setup([t('milk', 'Milk')]);
+    h.edit((tx) => setListLocation(tx, work, null));
+    h.todos.failAfter = (call) => (call === 'DELETE work/' ? new TypeError('Network request failed') : false);
+    expect(await h.pass()).toEqual(['offline']);
+    expect(await h.pass()).toEqual([]);
+    expect(listRow(h, work)?.sync).toBeUndefined();
+    expect(tasksIn(h, work).map((r) => r.data.task.title)).toEqual(['Milk']);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a list moved back after a server delete that never landed keeps syncing: no second copy', async () => {
+    const { h, work } = await setup([t('milk', 'Milk')]);
+    h.edit((tx) => setListLocation(tx, work, null));
+    h.todos.failNext = (call) => (call === 'DELETE work/' ? new TypeError('Network request failed') : false);
+    expect(await h.pass()).toEqual(['offline']);
+    expect(await listed(h)).toContain(WORK.url);
+
+    h.edit((tx) => setListLocation(tx, work, BACKEND));
+    h.edit((tx) => void updateTask(tx, work, 'milk', { title: 'Oat milk' }));
+    const { calls, failures } = await passCalls(h);
+    expect(failures).toEqual([]);
+    expect(writes(calls)).toEqual(['PUT milk.ics']);
+    expect(listRow(h, work)?.sync).toMatchObject({ backend: BACKEND, remote: { href: WORK.url } });
+    expect(listRow(h, work)?.sync?.relocating).toBeUndefined();
+    expect(await listed(h)).toEqual([WORK.url, PERSONAL.url]);
+    expect([...h.store.getState().tables.lists.values()].filter((r) => r.data.name === 'Work')).toHaveLength(1);
+    expect(conflicts(h)).toEqual([]);
+  });
 });
 
 describe('tasks moved across locations', () => {
@@ -638,6 +733,70 @@ describe('boards changing location', () => {
     expect((boardRow(h, id)?.sync as BoardSync).relocating).toBeUndefined();
     expect(await h.pass()).toEqual([]);
     expect(h.deck.board(remote)?.deletedAt).toBeFalsy();
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  /** The board Plans (To do: Draft) pulled, then moved to the device; `fault` fails its DELETE. */
+  async function movingBoard(fault: 'before' | 'after') {
+    const h = await harness({ deck: true });
+    const remote = h.deck.addBoard({ title: 'Plans', color: '0082c9' });
+    const todo = h.deck.addStack(remote, { title: 'To do', order: 0 });
+    h.deck.addCard(todo, { title: 'Draft' });
+    expect(await h.pass()).toEqual([]);
+    const id = h.boardId('Plans');
+    h.edit((tx) => setBoardLocation(tx, id, null));
+    let once = true;
+    h.deckFaults[fault] = (req) => {
+      if (once && req.method === 'DELETE' && req.path === `/boards/${remote}`) {
+        once = false;
+        return new TypeError('Network request failed');
+      }
+      return undefined;
+    };
+    expect(await h.pass()).toEqual(['offline']);
+    return { h, remote, id };
+  }
+
+  it('a board moved back after its server delete landed with the answer lost is created there again with its cards', async () => {
+    const { h, remote, id } = await movingBoard('after');
+    expect(h.deck.board(remote)?.deletedAt).toBeTruthy();
+    expect((boardRow(h, id)?.sync as BoardSync).relocating).toMatchObject({ sent: true });
+
+    h.edit((tx) => setBoardLocation(tx, id, BACKEND));
+    expect(await h.pass()).toEqual([]);
+    expect(await h.pass()).toEqual([]);
+    const sync = boardRow(h, id)?.sync as BoardSync;
+    expect(sync.relocating).toBeUndefined();
+    expect(sync.remote?.id).toEqual(expect.any(Number));
+    expect(sync.remote!.id).not.toBe(remote);
+    const stacks = await h.deckCloud.listStacks(sync.remote!.id);
+    expect(stacks.map((s) => s.title)).toEqual(['To do']);
+    expect(stacks[0].cards.map((c) => c.title)).toEqual(['Draft']);
+    expect(rows(h.store.getState().tables.cards, (c: Card) => c.boardId === id).map((r) => r.data.title)).toEqual(['Draft']);
+    expect(conflicts(h)).toEqual([]);
+    expect(h.removedBoards).toEqual([]);
+  });
+
+  it('a board whose lost delete landed stays on the device when it was not moved back', async () => {
+    const { h, id } = await movingBoard('after');
+    expect(await h.pass()).toEqual([]);
+    expect(boardRow(h, id)?.sync).toBeUndefined();
+    expect(rows(h.store.getState().tables.cards, (c: Card) => c.boardId === id).map((r) => r.data.title)).toEqual(['Draft']);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a board moved back after a server delete that never landed keeps syncing: no second copy', async () => {
+    const { h, remote, id } = await movingBoard('before');
+    expect(h.deck.board(remote)?.deletedAt).toBeFalsy();
+
+    h.edit((tx) => setBoardLocation(tx, id, BACKEND));
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(deckWrites(h, from)).toEqual([]);
+    expect(boardRow(h, id)?.sync).toMatchObject({ backend: BACKEND, remote: { id: remote } });
+    expect((boardRow(h, id)?.sync as BoardSync).relocating).toBeUndefined();
+    expect(h.deck.board(remote)?.deletedAt).toBeFalsy();
+    expect([...h.store.getState().tables.boards.values()].filter((r) => r.data.title === 'Plans')).toHaveLength(1);
     expect(conflicts(h)).toEqual([]);
   });
 });

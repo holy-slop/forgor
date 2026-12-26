@@ -33,6 +33,13 @@ function boardContents(tables: Tables, boardId: string): [TableName, [string, Ro
 
 const ofBackend = <T>(rows: ReadonlyMap<string, Row<T>>, backend: string) => [...rows].filter(([, row]) => row.sync?.backend === backend);
 
+/**
+ * A list or board on its way to this device (`relocating`; moved back after its delete was sent
+ * too): the user chose This iPhone for it, or its server copy may be gone, so signing out never
+ * removes it. It stays on the device whatever the choice, and isn't counted.
+ */
+const moving = (row: Row<unknown>) => !!row.sync?.relocating && !row.sync.deleted;
+
 /** The board's title or colour differs from its base, or the server doesn't have it as it is here yet. */
 function boardDirty(row: Row<Board>): boolean {
   const sync = row.sync as BoardSync | undefined;
@@ -43,12 +50,14 @@ function boardDirty(row: Row<Board>): boolean {
 /**
  * The backend's lists and boards on the device (deleted ones aside) and every change of theirs not
  * sent yet: the lists' and boards' own, their reminders', columns', tags', cards' and comments',
- * and card drafts with text not saved. A list or board deleted here counts as one change.
+ * and card drafts with text not saved. A list or board deleted here counts as one change. Lists
+ * and boards on their way to this device don't count: signing out keeps them (`moving`).
  */
 export function pendingOf(store: LocalStore, backend: string): Pending {
   const tables = store.getState().tables;
   const pending: Pending = { lists: 0, boards: 0, unsent: 0 };
   for (const [id, row] of ofBackend(tables.lists, backend)) {
+    if (moving(row)) continue;
     if (row.sync!.deleted) {
       pending.unsent++;
       continue;
@@ -59,6 +68,7 @@ export function pendingOf(store: LocalStore, backend: string): Pending {
     for (const [, task] of rowsIn(store, tables, id)) if (taskDirty(task, href)) pending.unsent++;
   }
   for (const [id, row] of ofBackend(tables.boards, backend)) {
+    if (moving(row)) continue;
     if (row.sync!.deleted) {
       pending.unsent++;
       continue;
@@ -100,8 +110,9 @@ export function containersOf(tables: Tables, backend: string): { lists: string[]
  * makes them), and each row the server had moves its sync to `formerRemote` (for `account`), so
  * signing back in to the same account re-links it (#54). Unsent deletes are done: tombstones go,
  * and a list or board deleted here goes with its contents. Rows of the backend in device lists or
- * boards (on their way there) become device rows the same way. Returns the list and board ids
- * that went (deleted here).
+ * boards (on their way there) become device rows the same way. A list or board on its way to
+ * this device keeps its move in `formerRemote`, so re-linking resumes it. Returns the list and
+ * board ids that went (deleted here).
  */
 export function keepAll(tx: Tx, store: LocalStore, backend: string, account: string): { lists: string[]; boards: string[] } {
   return leaveAll(tx, store, backend, account);
@@ -110,7 +121,9 @@ export function keepAll(tx: Tx, store: LocalStore, backend: string, account: str
 /**
  * Remove from This iPhone, for every list and board of the backend: they go with their contents
  * and their cards' drafts. Rows of the backend in device lists or boards stay there as device
- * rows. Returns the removed list and board ids.
+ * rows. A list or board on its way to this device stays too, as a device item (as its move would
+ * end, without the server delete): the user chose This iPhone for it. Returns the removed list
+ * and board ids.
  */
 export function removeAll(tx: Tx, store: LocalStore, backend: string): { lists: string[]; boards: string[] } {
   return leaveAll(tx, store, backend, undefined, true);
@@ -127,13 +140,13 @@ function leaveAll(tx: Tx, store: LocalStore, backend: string, account: string | 
     else tx.putRow(table, id, keptRow(row, account, data) as never);
   };
   for (const [id, row] of ofBackend(tables.lists, backend)) {
-    const goes = remove || !!row.sync!.deleted;
+    const goes = (remove && !moving(row)) || !!row.sync!.deleted;
     if (goes) gone.lists.push(id);
     for (const [taskId, task] of rowsIn(store, tables, id)) settle('tasks', taskId, task, goes);
     settle('lists', id, row, goes, { ...row.data, readOnly: false });
   }
   for (const [id, row] of ofBackend(tables.boards, backend)) {
-    const goes = remove || !!row.sync!.deleted;
+    const goes = (remove && !moving(row)) || !!row.sync!.deleted;
     if (goes) gone.boards.push(id);
     // Cards before comments: a comment whose card went has nowhere to show, and goes too.
     for (const [table, rows] of boardContents(tables, id)) {

@@ -2,10 +2,15 @@ import { sameColor } from '../../model';
 import { outcomeOf } from '../backends/outcome';
 import type { BoardsBackend, ListsBackend, Outcome } from '../backends/types';
 import { errorCategory } from '../errorText';
+import { moveEnded } from '../store/location';
 import type { Relocating, Row, SyncMeta } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type Resolution } from '../sync/conflicts';
-import { BOARDS, contentsOf, forgetBoard, keepOnDevice as keepBoardOnDevice, reviewReadOnly as reviewBoardsReadOnly } from './boards';
-import { COLLECTIONS, forgetList, keepOnDevice as keepListOnDevice, reviewReadOnly as reviewListsReadOnly } from './lists';
+import {
+  BOARDS, contentsOf, createAgain as createBoardAgain, forgetBoard, keepOnDevice as keepBoardOnDevice, reviewReadOnly as reviewBoardsReadOnly,
+} from './boards';
+import {
+  COLLECTIONS, createAgain as createListAgain, forgetList, keepOnDevice as keepListOnDevice, reviewReadOnly as reviewListsReadOnly,
+} from './lists';
 import { movesOut } from './moves';
 import { rowsIn } from './rows';
 import {
@@ -27,6 +32,10 @@ import {
  * It on <backend>) and the item stays synced until it is answered. Otherwise it is deleted on the
  * server, then kept on the device as Keep on This iPhone keeps it (`keepListOnDevice`,
  * `keepBoardOnDevice`: its sync goes, `origin` stays, other people's comments stay read-only).
+ * The delete is stamped (`relocating.sent`) and stored before it goes out (decision 8): after a
+ * lost answer the item may be gone on the server, so it is never forgotten as deleted on both
+ * sides, and moving it back keeps a marker (`relocating.back`, `store/location.ts`) until a
+ * listing shows whether it must be created there again (the lists and boards steps).
  *
  * An item the server doesn't have (never created, or deleted in the cloud meanwhile) just becomes a
  * device item. An item deleted here while its delete was out goes; one moved back to the backend
@@ -57,9 +66,10 @@ export function isRelocation(ctx: EngineContext, kind: Kind, conflict: Conflict)
   return conflict.kind === 'readOnly' && !!movingOf(ctx, rowOf(ctx, kind, conflict.object.key))?.refused;
 }
 
-/** The row's move to the device, while it is a live row of this backend. */
+/** The row's move to the device, while it is a live row of this backend (not moved back). */
 function movingOf(ctx: EngineContext, row: Row<unknown> | undefined): Relocating | undefined {
-  return row?.sync && row.sync.backend === ctx.backendId && !row.sync.deleted ? row.sync.relocating : undefined;
+  const relocating = row?.sync && row.sync.backend === ctx.backendId && !row.sync.deleted ? row.sync.relocating : undefined;
+  return relocating?.back ? undefined : relocating;
 }
 
 const rowOf = (ctx: EngineContext, kind: Kind, id: string): Row<unknown> | undefined => ctx.store.getState().tables[kind].get(id);
@@ -126,7 +136,11 @@ export async function relocateBoards(ctx: EngineContext, backend: BoardsBackend,
   if (!pass.boards) return;
   for (const [id, row] of [...ctx.store.getState().tables.boards]) {
     const moving = movingOf(ctx, row);
-    if (!moving || moving.refused || !pass.relocations?.has(id)) continue;
+    if (!moving || moving.refused) continue;
+    if (!pass.relocations?.has(id)) {
+      ctx.stall(); // moving since the pass started (re-linked by its listing, #54): the next pass moves it
+      continue;
+    }
     if ((await relocateBoard(ctx, backend, pass, id)) === 'stop') return;
   }
 }
@@ -168,6 +182,7 @@ async function relocateList(ctx: EngineContext, backend: ListsBackend, pass: Pas
       return 'next';
     }
   }
+  stampSent(ctx, 'lists', id);
   await ctx.stored();
   if (!movingOf(ctx, rowOf(ctx, 'lists', id)) || rowOf(ctx, 'lists', id)?.sync?.held) return 'next'; // answered or changed meanwhile
   const result = await backend.removeList({ href });
@@ -214,6 +229,7 @@ async function relocateBoard(ctx: EngineContext, backend: BoardsBackend, pass: P
       return 'next';
     }
   }
+  stampSent(ctx, 'boards', id);
   await ctx.stored();
   if (!movingOf(ctx, rowOf(ctx, 'boards', id)) || rowOf(ctx, 'boards', id)?.sync?.held) return 'next';
   const result = await backend.removeBoard(listed.ref);
@@ -222,7 +238,13 @@ async function relocateBoard(ctx: EngineContext, backend: BoardsBackend, pass: P
   return 'next';
 }
 
+/** Decision 8: the delete is marked sent, stored with `ctx.stored()` before the request. */
+function stampSent(ctx: EngineContext, kind: Kind, id: string): void {
+  if (!rowOf(ctx, kind, id)?.sync?.relocating?.sent) setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: { ...r, sent: true } }));
+}
+
 const KEEP = { lists: keepListOnDevice, boards: keepBoardOnDevice } as const;
+const AGAIN = { lists: createListAgain, boards: createBoardAgain } as const;
 const FORGET = { lists: (ctx: EngineContext, id: string) => forgetList(ctx, id), boards: forgetBoard } as const;
 
 /**
@@ -234,13 +256,8 @@ async function settle(ctx: EngineContext, kind: Kind, id: string): Promise<void>
   const now = rowOf(ctx, kind, id);
   if (!now) return;
   if (now.sync?.deleted) return FORGET[kind](ctx, id);
-  const back = !!now.sync && now.sync.backend === ctx.backendId && !now.sync.relocating;
-  await KEEP[kind](ctx, id);
-  if (!back) return;
-  ctx.write((tx) => {
-    const row = tx.raw(kind, id);
-    if (row && !row.sync) tx.putRow(kind, id, { data: row.data, sync: { backend: ctx.backendId }, ...(row.origin !== undefined ? { origin: row.origin } : {}) } as never);
-  });
+  const back = !!now.sync && now.sync.backend === ctx.backendId && (!now.sync.relocating || !!now.sync.relocating.back);
+  await (back ? AGAIN[kind](ctx, id) : KEEP[kind](ctx, id));
 }
 
 /** #55: the cloud changed the item after its pull. Recorded first, then the item is held on it. */
@@ -279,7 +296,9 @@ async function failed(ctx: EngineContext, pass: Pass, kind: Kind, id: string, re
     ctx.stall();
     return 'stop';
   }
-  setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: { ...without(r, 'attempts', 'force'), refused: true } }));
+  // A refusal answers that the delete didn't happen; a fifth transient failure may have landed (`sent` stays).
+  const done = outcome === 'refused' ? (['attempts', 'force', 'sent'] as const) : (['attempts', 'force'] as const);
+  setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: { ...without(r, ...done), refused: true } }));
   await (kind === 'lists' ? reviewListsReadOnly : reviewBoardsReadOnly)(ctx, pass);
   return 'next';
 }
@@ -298,11 +317,12 @@ export async function resolveRelocation(ctx: EngineContext, kind: Kind, conflict
   const id = conflict.object.key;
   const row = rowOf(ctx, kind, id);
   if (!row?.sync || row.sync.backend !== ctx.backendId) return; // gone, or on the device already: nothing left to decide
+  if (row.sync.relocating?.back) return; // moved back: its listing settles it
   const chosen = resolution.kind === 'option' ? resolution.option : undefined;
   if (conflict.kind === 'readOnly') {
     if (chosen === 'device') return KEEP[kind](ctx, id);
     if (chosen === 'retry') return setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: without(r, 'refused', 'attempts') }));
-    if (chosen === 'discard') return setRelocating(ctx, kind, id, (_r, s) => without(s, 'relocating'));
+    if (chosen === 'discard') return setRelocating(ctx, kind, id, (_r, s) => moveEnded(s));
     throw new Error(`Unsupported resolution for a ${conflict.kind} conflict.`);
   }
   if (chosen !== 'delete' && chosen !== 'keep') throw new Error(`Unsupported resolution for a ${conflict.kind} conflict.`);
@@ -311,7 +331,7 @@ export async function resolveRelocation(ctx: EngineContext, kind: Kind, conflict
     if (!sync) return;
     const rest = sync.held === conflict.id ? without(sync, 'held') : sync;
     if (!rest.relocating) tx.setSync(kind, id, rest); // moved back meanwhile
-    else if (chosen === 'keep') tx.setSync(kind, id, without(rest, 'relocating'));
+    else if (chosen === 'keep') tx.setSync(kind, id, moveEnded(rest));
     else tx.setSync(kind, id, { ...rest, relocating: { ...rest.relocating, force: true } });
   });
 }

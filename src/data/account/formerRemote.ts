@@ -20,13 +20,13 @@ export const accountKey = (account: { server: string; loginName: string }): stri
   return `${server}|${account.loginName}`;
 };
 
-
 type Synced = SyncMeta & { remote?: unknown; base?: unknown };
 
 /**
  * The row as a device row (Keep on This iPhone at sign-out): its sync goes; with `account`, a
  * row the server had (`remote`), or may have (a create's `sent` stamp or `uncertain` payloads),
- * keeps its remote ref, base and those markers as `formerRemote`. Data and origin stay.
+ * keeps its remote ref, base and those markers as `formerRemote`, and a list or board its move to
+ * this device (`relocating`). Data and origin stay.
  */
 export function keptRow<T>(row: Row<T>, account: string | undefined, data: T = row.data): Row<T> {
   const next: Row<T> = { data };
@@ -38,6 +38,7 @@ export function keptRow<T>(row: Row<T>, account: string | undefined, data: T = r
     if (sync.base !== undefined) former.base = sync.base;
     if (sync.sent) former.sent = sync.sent;
     if (sync.uncertain?.length) former.uncertain = sync.uncertain;
+    if (sync.relocating) former.relocating = sync.relocating;
     next.formerRemote = former;
   }
   return next;
@@ -69,9 +70,10 @@ export function keptBoard(tables: Tables, backend: string, account: string | und
 
 /**
  * A device row of a re-linked container: its `formerRemote` from this backend and account becomes
- * its sync again (the remembered remote ref and base, so it reconciles three ways, and a create's
- * `sent` stamp or `uncertain` payloads, so one that may have landed is adopted); without one
- * (added since, or kept from another account) it is a create. `formerRemote` goes either way.
+ * its sync again (the remembered remote ref and base, so it reconciles three ways, a create's
+ * `sent` stamp or `uncertain` payloads, so one that may have landed is adopted, and a list's or
+ * board's move to this device, so it resumes); without one (added since, or kept from another
+ * account) it is a create. `formerRemote` goes either way.
  */
 export function relinked<T>(row: Row<T>, backend: string, account: string): Row<T> {
   const former = formerOf(row, backend, account);
@@ -83,6 +85,7 @@ export function relinked<T>(row: Row<T>, backend: string, account: string): Row<
     if (former.base !== undefined) sync.base = former.base;
     if (former.sent) sync.sent = former.sent;
     if (former.uncertain) sync.uncertain = former.uncertain;
+    if (former.relocating) sync.relocating = former.relocating;
     next.sync = sync;
   }
   return next;
@@ -127,13 +130,15 @@ export function relinkList(tx: Tx, store: LocalStore, id: string, backend: strin
  * Whether the kept list can re-link to its server copy as listed: always, unless the listing says
  * read-only and the list has local changes (a field or reminder that differs from its remembered
  * base, or has none: made while signed out). Those would be refused, so it stays on the device.
+ * Its order is no such change: a read-only list never sends it (#27, local wins).
  */
 export function listRelinks(store: LocalStore, tables: Tables, id: string, backend: string, account: string, readOnly: boolean): boolean {
   if (!readOnly) return true;
   const list = tables.lists.get(id);
   if (!list) return false;
   const view = relinked(list, backend, account) as Row<TaskList>;
-  if (listDirty(view)) return false;
+  const base = (view.sync as ListSync | undefined)?.base;
+  if (listDirty(base?.order === undefined ? view : { ...view, data: { ...view.data, order: base.order } })) return false;
   const href = (view.sync as ListSync | undefined)?.remote?.href;
   for (const [, task] of rowsIn(store, tables, id)) if (taskDirty(relinked(task, backend, account), href)) return false;
   return true;
@@ -188,11 +193,6 @@ export function settleRelinked(
   }
 }
 
-/**
- * #54: the kept board syncs with `backend` again as its old board: its `formerRemote` becomes its
- * sync, and its columns', tags', cards' and comments' theirs (each reconciles three ways when the
- * board is read). Rows added since are creates.
- */
 /** The kept board stays a device board for good: it and its contents forget their server copies. */
 export function unlinkBoard(tx: Tx, id: string): void {
   const row = tx.raw('boards', id);
@@ -207,6 +207,11 @@ export function unlinkBoard(tx: Tx, id: string): void {
   unlinkRows(tx, 'boards', [[id, row]]);
 }
 
+/**
+ * #54: the kept board syncs with `backend` again as its old board: its `formerRemote` becomes its
+ * sync, and its columns', tags', cards' and comments' theirs (each reconciles three ways when the
+ * board is read). Rows added since are creates.
+ */
 export function relinkBoard(tx: Tx, id: string, backend: string, account: string): void {
   const row = tx.raw('boards', id);
   if (!row || row.sync) return;

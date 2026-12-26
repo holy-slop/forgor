@@ -3,6 +3,7 @@ import { failure, outcomeOf } from '../backends/outcome';
 import type { ListRef, ListsBackend, Outcome, RemoteList, RemoteTask } from '../backends/types';
 import { keptList, listRelinks, relinkList, settleRelinked, unlinkList } from '../account/formerRemote';
 import { errorCategory } from '../errorText';
+import { placeOn } from '../store/location';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type ConflictReason, type Resolution } from '../sync/conflicts';
 import { leaveSource, movesOut } from './moves';
@@ -97,13 +98,16 @@ function setField(list: TaskList, field: Field, value: unknown): void {
 /**
  * Unsent work of a list: its own fields, and its tasks with something to send (`taskDirty`).
  * `deletes`: unsent task deletes count (not for a list gone in the cloud: they are done there).
+ * `order`: a changed order counts (not for a read-only list: it never sends it).
  * `texts`: what the conflict offers to Copy (the list's name, the tasks' titles).
  */
-function pendingWork(ctx: EngineContext, tables: Tables, listId: string, options: { deletes: boolean }): { count: number; texts: string[] } {
+function pendingWork(
+  ctx: EngineContext, tables: Tables, listId: string, options: { deletes: boolean; order?: boolean },
+): { count: number; texts: string[] } {
   const row = tables.lists.get(listId);
   if (!row) return { count: 0, texts: [] };
   const sync = syncOf(row);
-  let count = sync.base && listFieldsChanged(row) ? 1 : 0;
+  let count = sync.base && listFieldsChanged(row, options.order ?? true) ? 1 : 0;
   const texts = row.data.name.trim() ? [row.data.name] : [];
   for (const [, task] of taskRows(ctx, tables, listId)) {
     if (!taskDirty(task, sync.remote?.href) || (task.sync?.deleted && !options.deletes)) continue;
@@ -113,12 +117,13 @@ function pendingWork(ctx: EngineContext, tables: Tables, listId: string, options
   return { count, texts };
 }
 
-/** A synced field of the list differs from its base. */
-function listFieldsChanged(row: Row<TaskList>): boolean {
+/** A synced field of the list differs from its base (its order only with `order`). */
+function listFieldsChanged(row: Row<TaskList>, order = true): boolean {
   const base = syncOf(row).base;
   if (!base) return false;
   const mine = listFields(row.data);
-  return (['name', 'color', 'icon', 'order'] as const).some((field) => !sameField(field, mine[field], base[field]));
+  const fields: readonly Field[] = order ? ['name', 'color', 'icon', 'order'] : ['name', 'color', 'icon'];
+  return fields.some((field) => !sameField(field, mine[field], base[field]));
 }
 
 /** The fields held on the list's `fields` conflict (its conflict decides them). */
@@ -199,6 +204,9 @@ async function applyListing(ctx: EngineContext, listing: RemoteList[], pass: Pas
         continue;
       }
       listed.set(id, cloud);
+      const before = syncOf(tx.raw('lists', id)!);
+      // Moved back to this backend after its move's delete was sent, and still here: the move just ends.
+      if (before.relocating?.back) tx.setSync('lists', id, without(before, 'relocating'));
       const row = tx.raw('lists', id)!;
       const sync = syncOf(row);
       if (!listConfirmed(sync)) {
@@ -217,8 +225,11 @@ async function applyListing(ctx: EngineContext, listing: RemoteList[], pass: Pas
   for (const id of missing) {
     const row = listRow(ctx, id);
     if (!row) continue;
-    // Moving to the device and gone from the server: it stays here (`relocate.ts`).
-    if (syncOf(row).relocating && !syncOf(row).deleted) await keepOnDevice(ctx, id);
+    // Moving to the device and gone from the server (its delete may have landed): it stays here,
+    // or is created again when it was moved back meanwhile (`relocate.ts`).
+    const relocating = syncOf(row).deleted ? undefined : syncOf(row).relocating;
+    if (relocating?.back) await createAgain(ctx, id);
+    else if (relocating) await keepOnDevice(ctx, id);
     else if (!syncOf(row).deleted && pendingWork(ctx, ctx.store.getState().tables, id, { deletes: false }).count > 0) pass.gone.add(id);
     else await forgetList(ctx, id); // deleted on both sides, or nothing to lose
   }
@@ -558,7 +569,8 @@ function readOnlyConflict(ctx: EngineContext, tables: Tables, id: string, row: R
   // A refused move to the device (`relocate.ts`): Discard My Change ends the move.
   if (sync.relocating?.refused) return make('refused', [DEVICE, RETRY, DISCARD_MINE]);
   if (!listConfirmed(sync)) return sync.refused ? make('createRefused', [DEVICE, RETRY, DISCARD]) : undefined;
-  if (sync.base?.readOnly && pendingWork(ctx, tables, id, { deletes: true }).count > 0) return make('becameReadOnly', [DEVICE, DISCARD]);
+  // A read-only list never sends its order (#27): a reorder alone asks nothing.
+  if (sync.base?.readOnly && pendingWork(ctx, tables, id, { deletes: true, order: false }).count > 0) return make('becameReadOnly', [DEVICE, DISCARD]);
   if (sync.refused || refusedTasks(ctx, tables, id).length) return make('refused', [DEVICE, RETRY, DISCARD_MINE]);
   return undefined;
 }
@@ -763,6 +775,17 @@ export async function keepOnDevice(ctx: EngineContext, id: string): Promise<void
     }
   });
   await dropConflicts(ctx, id);
+}
+
+/**
+ * A list moved back to this backend after its server copy went (its move's delete landed): kept on
+ * the device as the move would end, then created on this backend again with its tasks (`relocate.ts`).
+ */
+export async function createAgain(ctx: EngineContext, id: string): Promise<void> {
+  await keepOnDevice(ctx, id);
+  ctx.write((tx) => {
+    if (tx.raw('lists', id) && !tx.raw('lists', id)!.sync) placeOn(tx, 'lists', id, ctx.backendId);
+  });
 }
 
 /**

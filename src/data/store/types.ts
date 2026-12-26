@@ -20,7 +20,10 @@ export interface SyncMeta {
  * the change token and fields it had when its first pull was made (a later change asks, #55);
  * `force`: Delete Anyway was chosen, so the delete goes out unchecked; `attempts`: transient
  * failures of the delete (decision 10); `refused`: the delete was refused (or failed five times),
- * so the move waits on the item's `readOnly` conflict.
+ * so the move waits on the item's `readOnly` conflict. `sent`: the delete was stored as sent before
+ * it went out (decision 8), so it may have landed even when its answer was lost. `back`: the user
+ * chose the backend again after the delete was sent; the next listing settles it (still listed:
+ * the move just ends; missing: the item is created there again), and until then it stays here.
  */
 export interface Relocating {
   from: string;
@@ -29,6 +32,8 @@ export interface Relocating {
   force?: true;
   attempts?: number;
   refused?: true;
+  sent?: true;
+  back?: true;
 }
 
 /**
@@ -47,6 +52,8 @@ export interface FormerRemote {
   sent?: SyncMeta['sent'];
   /** A task's payloads that may have landed at its claimed address, adopted the same way. */
   uncertain?: unknown[];
+  /** A list or board on its way to this device at sign-out: re-linking resumes the move (#55). */
+  relocating?: Relocating;
 }
 
 export interface Row<T> {

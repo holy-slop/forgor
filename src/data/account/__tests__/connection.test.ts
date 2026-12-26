@@ -9,7 +9,7 @@ import { AuthError, HttpError, OfflineError } from '../../errors';
 import { LocalMeta, MemoryKeyValueStore } from '../../local';
 import { MemoryTodoStore } from '../../memoryStore';
 import { createCard, updateCard } from '../../store/boards';
-import { deleteTasks, updateList, updateTask } from '../../store/lists';
+import { deleteTasks, reorderLists, updateList, updateTask } from '../../store/lists';
 import type { Row } from '../../store/types';
 import { MemorySyncStore } from '../../sync/store';
 import type { Timers } from '../../sync/writeBehind';
@@ -690,4 +690,252 @@ test('the same server spelled differently re-links; the login name is kept as it
   await workspace.sync();
   expect(listsNamed(workspace, 'Work').map(([id]) => id)).toEqual([work]);
   expect(tables(workspace).lists.get(work)!.sync?.backend).toBe('nextcloud');
+});
+
+/**
+ * The account's adapter whose list and board deletes land on the server but lose their answer
+ * (an offline outcome) while `lose` says so.
+ */
+function losingDeletes(server: ReturnType<typeof cloud>, lose: { lists: boolean; boards: boolean }) {
+  return async (): Promise<BackendAdapter> => {
+    const adapter = server.adapter();
+    const lists = adapter.lists!;
+    const boards = adapter.boards!;
+    const removeList = lists.removeList.bind(lists);
+    const removeBoard = boards.removeBoard.bind(boards);
+    lists.removeList = async (ref) => {
+      const result = await removeList(ref);
+      return lose.lists ? { ok: false, outcome: 'offline' } : result;
+    };
+    boards.removeBoard = async (ref) => {
+      const result = await removeBoard(ref);
+      return lose.boards ? { ok: false, outcome: 'offline' } : result;
+    };
+    return adapter;
+  };
+}
+
+test('sign out Remove keeps a list and a board on their way to This iPhone as device items, also after a lost delete', async () => {
+  const server = cloud();
+  const workspace = await open();
+  const lose = { lists: true, boards: false };
+  const { connection } = connect(workspace, server, { adapter: losingDeletes(server, lose) });
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  const work = listId(workspace, 'Work');
+  const home = listId(workspace, 'Home');
+  const [plans] = boardsTitled(workspace, 'Plans')[0];
+  // Work's delete lands but its answer is lost; Plans' move waits (the pass ended offline first).
+  workspace.setLocation('list', work, null);
+  workspace.setLocation('board', plans, null);
+  workspace.store.transact((tx) => void updateTask(tx, work, 'milk', { title: 'buy oat milk' }));
+  await workspace.sync();
+  expect((await server.lists.listTaskLists()).map((l) => l.displayName)).toEqual(['Home']);
+  expect(server.deck.board(server.board)?.deletedAt).toBeFalsy();
+  // Neither counts: they already show On This iPhone and stay either way.
+  expect(connection.pending()).toEqual({ lists: 1, boards: 0, unsent: 0 });
+
+  await connection.signOut('remove');
+  expect(synced(workspace, 'nextcloud')).toEqual([]);
+  expect(tables(workspace).lists.has(home)).toBe(false);
+  const list = tables(workspace).lists.get(work)!;
+  expect(list.sync).toBeUndefined();
+  expect(list.formerRemote).toBeUndefined();
+  expect(taskRow(workspace, 'buy oat milk')![1]).toMatchObject({ data: { listId: work } });
+  expect(taskRow(workspace, 'buy oat milk')![1].sync).toBeUndefined();
+  expect(taskRow(workspace, 'bread')![1].formerRemote).toBeUndefined();
+  const board = tables(workspace).boards.get(plans)!;
+  expect(board.sync).toBeUndefined();
+  expect(board.formerRemote).toBeUndefined();
+  expect(board.data).toMatchObject({ archived: false, canEdit: true, canManage: true });
+  expect(cardRow(workspace, 'Draft')![1].sync).toBeUndefined();
+});
+
+test('sign out Keep with a list and a board on their way to This iPhone: signing back in resumes the moves and deletes them on the server', async () => {
+  const server = cloud();
+  const workspace = await open();
+  const { connection } = connect(workspace, server);
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  const work = listId(workspace, 'Work');
+  const home = listId(workspace, 'Home');
+  const [plans] = boardsTitled(workspace, 'Plans')[0];
+  workspace.setLocation('list', work, null);
+  workspace.setLocation('board', plans, null);
+  expect(connection.pending()).toEqual({ lists: 1, boards: 0, unsent: 0 });
+
+  await connection.signOut('keep');
+  expect(tables(workspace).lists.get(work)!.formerRemote).toMatchObject({ account: KEY, relocating: { from: 'nextcloud', to: null } });
+  expect(tables(workspace).boards.get(plans)!.formerRemote).toMatchObject({ account: KEY, relocating: { from: 'nextcloud', to: null } });
+
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  await workspace.sync();
+  await workspace.sync();
+  // The moves went on: deleted on the server, device items here, no second copy.
+  expect((await server.lists.listTaskLists()).map((l) => l.displayName)).toEqual(['Home']);
+  expect(server.deck.board(server.board)?.deletedAt).toBeTruthy();
+  expect(listsNamed(workspace, 'Work').map(([id]) => id)).toEqual([work]);
+  expect(tables(workspace).lists.get(work)!.sync).toBeUndefined();
+  expect(tables(workspace).lists.get(work)!.formerRemote).toBeUndefined();
+  expect(taskRow(workspace, 'buy milk')![1].sync).toBeUndefined();
+  expect(boardsTitled(workspace, 'Plans').map(([id]) => id)).toEqual([plans]);
+  expect(tables(workspace).boards.get(plans)!.sync).toBeUndefined();
+  expect(cardRow(workspace, 'Draft')![1].data.boardId).toBe(plans);
+  expect(tables(workspace).lists.get(home)!.sync?.backend).toBe('nextcloud');
+  expect(workspace.conflicts.getSnapshot().conflicts).toEqual([]);
+});
+
+test('#55 open at sign-out: Keep asks it again after signing back in; Remove keeps the list on the device and the server copy', async () => {
+  for (const choice of ['keep', 'remove'] as const) {
+    const server = cloud();
+    const workspace = await open();
+    const adapters: BackendAdapter[] = [];
+    const { connection } = connect(workspace, server, {
+      adapter: async () => {
+        const adapter = server.adapter();
+        adapters.push(adapter);
+        return adapter;
+      },
+    });
+    await connection.signIn('cloud.example');
+    await workspace.sync();
+    const work = listId(workspace, 'Work');
+    workspace.setLocation('list', work, null);
+    // The cloud changes Work between the pass's pull and the check before the delete.
+    const listContainers = adapters[0].lists!.listContainers.bind(adapters[0].lists!);
+    let listings = 0;
+    adapters[0].lists!.listContainers = async () => {
+      if (++listings === 2) server.todos.tamper(server.url('milk'), (ics) => ics.replace('SUMMARY:buy milk', 'SUMMARY:buy soy milk'));
+      return listContainers();
+    };
+    await workspace.sync();
+    expect(workspace.conflicts.getSnapshot().conflicts.map((c) => c.kind)).toEqual(['containerDeleteChanged']);
+
+    await connection.signOut(choice);
+    expect(workspace.conflicts.getSnapshot().conflicts).toEqual([]);
+    expect(listsNamed(workspace, 'Work').map(([id]) => id)).toEqual([work]);
+    expect(tables(workspace).lists.get(work)!.sync).toBeUndefined();
+    expect(taskRow(workspace, 'buy milk')![1].data.listId).toBe(work);
+    if (choice === 'remove') {
+      expect(tables(workspace).lists.get(work)!.formerRemote).toBeUndefined();
+      expect((await server.lists.listTaskLists()).map((l) => l.displayName).sort()).toEqual(['Home', 'Work']);
+      continue;
+    }
+    await connection.signIn('cloud.example');
+    await workspace.sync();
+    await workspace.sync();
+    expect(workspace.conflicts.getSnapshot().conflicts.map((c) => [c.kind, c.object.key])).toEqual([['containerDeleteChanged', work]]);
+    expect(tables(workspace).lists.get(work)!.sync?.relocating).toBeDefined();
+    expect(taskRow(workspace, 'buy soy milk')![1].data.listId).toBe(work);
+    expect(listsNamed(workspace, 'Work')).toHaveLength(1);
+    expect((await server.lists.listTaskLists()).map((l) => l.displayName).sort()).toEqual(['Home', 'Work']);
+  }
+});
+
+test('sign out Remove after a lost delete then moved back keeps the list on the device', async () => {
+  const server = cloud();
+  const workspace = await open();
+  const lose = { lists: true, boards: true };
+  const { connection } = connect(workspace, server, { adapter: losingDeletes(server, lose) });
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  const work = listId(workspace, 'Work');
+  workspace.setLocation('list', work, null);
+  await workspace.sync();
+  expect((await server.lists.listTaskLists()).map((l) => l.displayName)).toEqual(['Home']);
+  // Moved back to the account before the next pass: the server may not have it any more.
+  workspace.setLocation('list', work, 'nextcloud');
+  expect(connection.pending()).toEqual({ lists: 1, boards: 1, unsent: 0 });
+
+  await connection.signOut('remove');
+  expect(listsNamed(workspace, 'Work').map(([id]) => id)).toEqual([work]);
+  expect(tables(workspace).lists.get(work)!.sync).toBeUndefined();
+  expect(taskRow(workspace, 'buy milk')![1].data.listId).toBe(work);
+});
+
+test('sign out Keep, reorder a read-only list, sign back in: re-linked, no second copy, no conflict', async () => {
+  const server = cloud();
+  server.lists.setReadOnly(HOME.url, true);
+  const workspace = await open();
+  const { connection } = connect(workspace, server);
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  const work = listId(workspace, 'Work');
+  const home = listId(workspace, 'Home');
+  await connection.signOut('keep');
+  // Home's read-only flag went with Keep, so it can be dragged: one reorder while signed out.
+  workspace.store.transact((tx) => reorderLists(tx, [home, work]));
+  expect(tables(workspace).lists.get(home)!.data.order).toBe(0);
+
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  await workspace.sync();
+  expect(listsNamed(workspace, 'Home').map(([id]) => id)).toEqual([home]);
+  expect(tables(workspace).lists.get(home)!.sync?.backend).toBe('nextcloud');
+  expect(tables(workspace).lists.get(home)!.data.readOnly).toBe(true);
+  expect(listsNamed(workspace, 'Work').map(([id]) => id)).toEqual([work]);
+  expect(server.writes()).toEqual([]);
+  expect(workspace.conflicts.getSnapshot().conflicts).toEqual([]);
+});
+
+test('Sign In Again whose adapter fails changes nothing: still signed in, Sign In Again still offered', async () => {
+  const server = cloud();
+  const workspace = await open();
+  let as = ALICE;
+  let fail = false;
+  const adapters: BackendAdapter[] = [];
+  const { connection, storage, revoke } = connect(workspace, server, {
+    as: () => as,
+    adapter: async () => {
+      if (fail) throw new OfflineError();
+      const adapter = server.adapter();
+      adapters.push(adapter);
+      return adapter;
+    },
+  });
+  await connection.signIn('cloud.example');
+  await workspace.sync();
+  jest.spyOn(adapters[0].lists!, 'listContainers').mockRejectedValueOnce(new AuthError());
+  await workspace.sync();
+  expect(workspace.status.auth).toBe(true);
+
+  as = { ...ALICE, appPassword: 'app-3' };
+  fail = true;
+  await expect(connection.renew()).rejects.toThrow();
+  expect(connection.state).toEqual({ kind: 'nextcloud', loginName: 'alice', server: SERVER });
+  expect(workspace.backend?.id).toBe('nextcloud');
+  expect(workspace.status.auth).toBe(true);
+  expect(storage.account).toEqual(ALICE);
+  // The unused new app password is let go.
+  expect(revoke).toHaveBeenCalledWith(as);
+
+  fail = false;
+  as = { ...ALICE, appPassword: 'app-4' };
+  await connection.renew();
+  await workspace.sync();
+  expect(workspace.status.auth).toBe(false);
+  expect(storage.account).toEqual(as);
+});
+
+test('sign out Remove after a board\'s lost delete keeps the board on the device, moved back or not', async () => {
+  for (const back of [false, true]) {
+    const server = cloud();
+    const workspace = await open();
+    const { connection } = connect(workspace, server, { adapter: losingDeletes(server, { lists: false, boards: true }) });
+    await connection.signIn('cloud.example');
+    await workspace.sync();
+    const [plans] = boardsTitled(workspace, 'Plans')[0];
+    workspace.setLocation('board', plans, null);
+    await workspace.sync();
+    expect(server.deck.board(server.board)?.deletedAt).toBeTruthy();
+    if (back) workspace.setLocation('board', plans, 'nextcloud');
+    expect(connection.pending()).toEqual({ lists: 2, boards: 0, unsent: 0 });
+
+    await connection.signOut('remove');
+    expect(boardsTitled(workspace, 'Plans').map(([id]) => id)).toEqual([plans]);
+    expect(tables(workspace).boards.get(plans)!.sync).toBeUndefined();
+    expect(cardRow(workspace, 'Draft')![1]).toMatchObject({ data: { boardId: plans, description: 'first line' } });
+    expect(listsNamed(workspace, 'Work')).toEqual([]);
+  }
 });

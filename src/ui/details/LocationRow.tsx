@@ -73,7 +73,8 @@ export function ContainerLocation({ kind, id, name }: { kind: 'list' | 'board'; 
   const options = workspace?.locations(kind) ?? [];
   const value = useSyncExternalStore(workspace?.store.subscribe ?? NO_STATUS, () => {
     const row = workspace?.store.getState().tables[kind === 'list' ? 'lists' : 'boards'].get(id);
-    return !row?.sync || row.sync.deleted || row.sync.relocating ? null : row.sync.backend;
+    // Moved back after its move's delete was sent (`relocating.back`): it shows the backend again.
+    return !row?.sync || row.sync.deleted || (row.sync.relocating && !row.sync.relocating.back) ? null : row.sync.backend;
   });
   if (!workspace || options.length < 2) return null;
   return (
