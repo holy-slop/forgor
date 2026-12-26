@@ -90,6 +90,11 @@ it('starts with one conflict of every kind, each held by its owner', async () =>
   expect(workspace.status.offline).toBe(false);
 });
 
+it('asks before deleting the board whose cards the cloud added to and changed (#47)', async () => {
+  await seeded();
+  expect(find('board containerDeleteChanged')?.detail?.affected?.slice().sort()).toEqual(['Book a DJ', SEEDED.cloud.partyCardTitle].sort());
+});
+
 it('keeps both versions of the reminder whose title clashed, and of the card whose description clashed', async () => {
   await seeded();
   const titles = rows(tables().tasks).map((row) => row.data.task.title);

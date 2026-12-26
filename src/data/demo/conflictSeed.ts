@@ -63,7 +63,7 @@ export const SEEDED = {
     offsite: 303,
     offsiteStack: 361,
     offsiteCard: 371,
-    /** Deleted here while the cloud added a card (#47): board containerDeleteChanged. */
+    /** Deleted here while the cloud added a card and retitled another (#47): board containerDeleteChanged. */
     party: 304,
     partyStack: 362,
     partyCard: 372,
@@ -93,6 +93,7 @@ export const SEEDED = {
     thisWeekTitle: 'In progress',
     copyTitle: 'Content',
     addedCard: 'Keep the 2019 logo files',
+    partyCardTitle: 'Find a venue by the lake',
   },
 } as const;
 
@@ -260,7 +261,8 @@ function editHere({ workspace, now }: ConflictSeedTarget, device: Device) {
     updateLabel(tx, ids.copyLabel, { title: s.mine.copyTitle });
     updateLabel(tx, ids.bugLabel, { title: 'Fix' });
     addComment(tx, ids.faq, s.mine.faqComment, now.toISOString());
-    // Team Offsite: a card edit waits while the cloud deletes the board; Summer Party: deleted here while the cloud added a card.
+    // Team Offsite: a card edit waits while the cloud deletes the board; Summer Party: deleted here
+    // while the cloud added a card and retitled another.
     updateCard(tx, ids.offsiteCard, { title: 'Book the lakeside cabin' });
     deleteBoard(tx, ids.party);
   });
@@ -324,4 +326,5 @@ async function editInCloud({ todos, lists, deck, now }: ConflictSeedTarget) {
 
   serve('rest', 'DELETE', `/boards/${d.offsite}`);
   serve('rest', 'POST', `/boards/${d.party}/stacks/${d.partyStack}/cards`, { title: 'Book a DJ', type: 'plain', order: 1 });
+  putCard(d.partyCard, { title: s.cloud.partyCardTitle });
 }

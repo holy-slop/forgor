@@ -573,6 +573,64 @@ describe('gone and removed', () => {
     expect(h.removedBoards).toEqual([id]);
   });
 
+  it('deleting here while the cloud retitled a card the device has asks first, deleting nothing (#47)', async () => {
+    const { h, id, remote, todo, remoteCard, card, tables } = await synced();
+    h.edit((tx) => deleteBoard(tx, id));
+    const read = await h.deckCloud.readCard({ boardId: remote, stackId: todo, cardId: remoteCard });
+    await h.deckCloud.updateCard(read, { title: 'Retitled', description: read.card.description, duedate: read.card.duedate, done: read.card.done });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    const conflict = conflictOf(h, id, 'containerDeleteChanged');
+    expect(conflict).toEqual(expect.objectContaining({
+      options: [{ id: 'delete', label: 'Delete Anyway' }, KEEP], detail: { affected: ['Retitled'], keys: [String(remoteCard)] },
+    }));
+    expect(h.deck.board(remote)?.deletedAt).toBe(0);
+    expect(h.deck.card(remoteCard)?.deletedAt).toBe(0);
+    expect(tables().cards.get(card)).toBeDefined();
+
+    await h.center.resolve(conflict!.id, option('delete'));
+    expect(await h.pass()).toEqual([]);
+    expect(h.deck.board(remote)?.deletedAt).toBeTruthy();
+    expect(boardRow(h, id)).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('archiving here while the cloud moved a card the device has to another column asks first (#47)', async () => {
+    const { h, id, remote, remoteCard } = await synced();
+    const doing = h.deck.addStack(remote, { title: 'Doing', order: 1 });
+    expect(await h.pass()).toEqual([]);
+    h.edit((tx) => updateBoard(tx, id, { archived: true }));
+    h.deck.serve({ api: 'ocs', method: 'PUT', path: `/apps/deck/api/v1.0/cards/${remoteCard}/reorder`, body: { stackId: doing, order: 0 } });
+    expect(await h.pass()).toEqual([]);
+    expect(conflictOf(h, id, 'containerDeleteChanged')?.detail).toEqual({ affected: ['Draft'], keys: [String(remoteCard)] });
+    expect(h.deck.board(remote)?.archived).toBe(false);
+  });
+
+  it('without a card\'s last change time the check compares its fields with the base (#47)', async () => {
+    for (const changed of [false, true]) {
+      const { h, id, remote, remoteCard, card, tables } = await synced();
+      // An older row without the card's last change time, and a board whose contents must be read again.
+      h.edit((tx) => {
+        const sync = tables().cards.get(card)!.sync as CardSync;
+        tx.setSync('cards', card, { ...sync, remote: { id: sync.remote!.id, column: sync.remote!.column } } as CardSync);
+        const board = boardRow(h, id)!.sync!;
+        tx.setSync('boards', id, { ...board, remote: { id: board.remote!.id, token: board.remote!.token } });
+      });
+      h.edit((tx) => deleteBoard(tx, id));
+      h.deck.tamper(remoteCard, changed ? { description: 'Cloud text' } : {});
+      const from = h.deck.calls.length;
+      expect(await h.pass()).toEqual([]);
+      if (changed) {
+        expect(writes(h, from)).toEqual([]);
+        expect(conflictOf(h, id, 'containerDeleteChanged')?.detail).toEqual({ affected: ['Draft'], keys: [String(remoteCard)] });
+      } else {
+        expect(writes(h, from)).toEqual([`DELETE /boards/${remote}`]);
+        expect(conflicts(h)).toEqual([]);
+      }
+    }
+  });
+
   it('a clean board gone in the cloud leaves the device', async () => {
     const { h, id, remote, card, tables } = await synced();
     h.edit((tx) => setDraft(tx, `comment:${card}`, { text: 'Text', original: 'Text' }));

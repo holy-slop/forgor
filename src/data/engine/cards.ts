@@ -566,8 +566,8 @@ async function sendCreate(ctx: EngineContext, backend: BoardsBackend, run: Board
   return now && !now.sync?.deleted && fieldsDirty(now) ? sendUpdate(ctx, backend, run, id) : true;
 }
 
-/** The fields the user sees differ between the base and the cloud's card (not its column or place): #40 asks before a delete. */
-function shownChanged(row: Row<Card>, cloud: RemoteCard, ids: Ids): boolean {
+/** The fields the user sees differ between the base and the cloud's card (not its column or place): #40 asks before a delete, #47 before a board's. */
+export function shownChanged(row: Row<Card>, cloud: RemoteCard, ids: Ids): boolean {
   const base = syncOf(row)!.base!;
   const card = cloud.card;
   return base.title !== card.title || base.description !== card.description || !sameDue(base.due, card.duedate) || !!base.done !== !!card.done

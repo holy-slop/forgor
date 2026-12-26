@@ -1,4 +1,4 @@
-import { sameColor, type Board, type FieldConflict } from '../../model';
+import { sameColor, type Board, type Card, type FieldConflict } from '../../model';
 import { failure, outcomeOf } from '../backends/outcome';
 import type { BoardContents, BoardsBackend, RemoteBoard } from '../backends/types';
 import { mergeNamed } from '../deck/merge';
@@ -10,6 +10,7 @@ import {
   boardFieldsChanged, boardRow, createAgain, discardLostRights, forgetBoard, idOf, keepOnDevice, noColumnNotice, objectOf, ownBoards,
   pendingWork, removing, reviewConflicts, syncOf,
 } from './boardConflicts';
+import { idsOf, shownChanged } from './cards';
 import { BOARDS, failed, heldFields, holdFields as holdContainerFields, KEEP } from './containers';
 import {
   adoptable, cardDirty, cardWorkPending, columnDirty, commentDirty, commentWorkPending, contentsOf, dropHeld, hasComments, labelDirty,
@@ -384,8 +385,8 @@ async function sendUpdate(ctx: EngineContext, backend: BoardsBackend, id: string
 
 /**
  * #47: before archiving or deleting, a board whose contents were never read, or whose token
- * changed since they were (`contentToken`), is read; cards in the cloud that no row has hold the
- * removal on `containerDeleteChanged`. Archive or Delete Anyway (`force`) skips the check. A failed
+ * changed since they were (`contentToken`), is read; cards the cloud added or changed since the
+ * device had them (`cloudChanged`) hold the removal on `containerDeleteChanged`. Archive or Delete Anyway (`force`) skips the check. A failed
  * check counts an attempt like a failed removal (`failed`: the fifth refuses it).
  */
 async function sendRemoval(ctx: EngineContext, backend: BoardsBackend, id: string, pass: Pass): Promise<boolean> {
@@ -409,12 +410,12 @@ async function sendRemoval(ctx: EngineContext, backend: BoardsBackend, id: strin
     }
     const row = boardRow(ctx, id);
     if (!row || !removing(row)) return true; // kept meanwhile
-    const added = cloudAdded(ctx.store.getState().tables, id, contents);
-    if (added.length) {
+    const changed = cloudChanged(ctx, id, current, contents);
+    if (changed.length) {
       const conflict: ConflictRecord = {
         id: idOf(id, 'containerDeleteChanged'), owner: BOARDS, object: objectOf(id, row.data.title), kind: 'containerDeleteChanged',
         options: [anyway(!row.sync?.deleted), KEEP.boards],
-        detail: { affected: added.map((card) => card.card.title), keys: added.map((card) => String(card.ref.cardId)) },
+        detail: { affected: changed.map((card) => card.card.title), keys: changed.map((card) => String(card.ref.cardId)) },
       };
       await ctx.hold('boards', id, conflict, (tx) => {
         const now = tx.raw('boards', id);
@@ -433,8 +434,26 @@ async function sendRemoval(ctx: EngineContext, backend: BoardsBackend, id: strin
   return true;
 }
 
-/** The cloud's cards that no card row of the board has (tombstones included): the device never had them. */
-function cloudAdded(tables: Tables, boardId: string, contents: BoardContents): BoardContents['cards'] {
-  const known = new Set(contentsOf(tables, boardId).cards.map(([, card]) => (card.sync as CardSync | undefined)?.remote?.id));
-  return contents.cards.filter((card) => !known.has(card.ref.cardId));
+/**
+ * The cloud's cards added or changed since the device last had them, as #29 counts a list's tasks:
+ * one no card row of the board has (tombstones included), one in another stack than its row's
+ * server copy, and one whose last change time differs from its row's (without a time on either
+ * side: whose shown fields differ from its row's base).
+ */
+function cloudChanged(ctx: EngineContext, boardId: string, current: RemoteBoard, contents: BoardContents): BoardContents['cards'] {
+  const tables = ctx.store.getState().tables;
+  const rows = new Map<number, Row<Card>>();
+  for (const [, card] of contentsOf(tables, boardId).cards) {
+    const remote = (card.sync as CardSync | undefined)?.remote;
+    if (remote) rows.set(remote.id, card);
+  }
+  const ids = idsOf(ctx, tables, { boardId, ref: current.ref, contents, waiting: new Set(), landed: new Set() });
+  return contents.cards.filter((cloud) => {
+    const row = rows.get(cloud.ref.cardId);
+    const sync = row?.sync as CardSync | undefined;
+    if (!row || !sync?.remote) return true;
+    if (sync.remote.column !== cloud.ref.stackId) return true;
+    if (sync.remote.lastModified !== undefined && cloud.lastModified !== undefined) return sync.remote.lastModified !== cloud.lastModified;
+    return !!sync.base && shownChanged(row, cloud, ids);
+  });
 }

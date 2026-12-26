@@ -111,7 +111,7 @@ A fresh demo server (the first Use Demo Server, or the next one after a Disconne
 | Website Refresh › Bug tag | Renamed "Fix" | Deleted | Tag `editedDeleted` (#53) |
 | Website Refresh › Write the FAQ | A comment added | Card deleted | Comment `containerGone` (#50) |
 | Team Offsite | A card retitled | Board deleted | Board `containerGone` (#47) |
-| Summer Party | Board deleted | A card added | Board `containerDeleteChanged` (#47) |
+| Summer Party | Board deleted | A card added, another retitled | Board `containerDeleteChanged` (#47) |
 
 Not seeded, because edits on two sides can't make them: the `readOnly` rows of a refused change, create or move (they need the server to refuse a write, decision 10), unreadable saved changes, a re-link after signing back in (#54), and a list or board moved to this iPhone while the cloud changed it (#55: the cloud has to change it between the move's first pull and its delete).
 
