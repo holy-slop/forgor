@@ -1,6 +1,7 @@
 import { mergeListFields, sameColor, type FieldConflict, type ListFields, type TaskList, type TaskRecord } from '../../model';
 import { failure, outcomeOf } from '../backends/outcome';
 import type { ListRef, ListsBackend, Outcome, RemoteList, RemoteTask } from '../backends/types';
+import { keptList, relinkList, settleRelinked } from '../account/formerRemote';
 import { errorCategory } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type ConflictOption, type ConflictReason, type Resolution } from '../sync/conflicts';
@@ -145,7 +146,9 @@ export async function syncLists(ctx: EngineContext, backend: ListsBackend, pass:
 }
 
 /**
- * Matches the listed containers to rows by `remote.href`: new ones become rows, a create whose
+ * Matches the listed containers to rows by `remote.href`: a list kept on this iPhone at sign-out
+ * from this account re-links (#54: its remembered sync is back, so it merges like any list), new
+ * ones become rows, a create whose
  * MKCALENDAR may have landed is adopted at its claimed address, the others merge their fields
  * three ways (#26, #27; read-only always taken). Lists of this backend missing from the listing
  * are gone: removed without pending work (#28), kept for it (`pass.gone`).
@@ -167,11 +170,19 @@ async function applyListing(ctx: EngineContext, listing: RemoteList[], pass: Pas
       const sync = syncOf(row);
       if (sync.remote && listConfirmed(sync)) byHref.set(sync.remote.href, id);
     }
+    // Kept lists of this account (#54) re-link instead of coming in again.
+    const relinked = new Map<string, string>();
     let maxOrder = Math.max(-1, ...[...tables.lists.values()].map((row) => row.data.order));
     // Lists without an order go after every other, at the next local order.
     const ordered = [...listing.filter((c) => c.fields.order !== undefined), ...listing.filter((c) => c.fields.order === undefined)];
     for (const cloud of ordered) {
-      const id = byHref.get(cloud.ref.href);
+      let id = byHref.get(cloud.ref.href);
+      const kept = id ? undefined : keptList(tx.state().tables, ctx.backendId, ctx.account, cloud.ref.href);
+      if (kept) {
+        relinkList(tx, ctx.store, kept, ctx.backendId, ctx.account!);
+        relinked.set(cloud.ref.href, kept);
+        id = kept;
+      }
       if (!id) {
         const newId = tx.newId();
         const order = cloud.fields.order ?? maxOrder + 1;
@@ -195,6 +206,7 @@ async function applyListing(ctx: EngineContext, listing: RemoteList[], pass: Pas
       else applyMerge(tx, id, row, cloud, plan);
     }
     for (const [id, row] of own) if (listConfirmed(row.sync) && !listed.has(id)) missing.push(id);
+    if (relinked.size) settleRelinked(tx, ctx.store, ctx.backendId, ctx.account!, relinked, new Set(listing.map((c) => c.ref.href)));
   });
   pass.listed = listed;
   for (const id of missing) {

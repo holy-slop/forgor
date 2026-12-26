@@ -275,6 +275,12 @@ export interface EngineContext {
   readonly store: LocalStore;
   /** The adapter's id: rows with this `sync.backend` are this engine's. */
   readonly backendId: string;
+  /**
+   * The account the adapter connects to (`'<server>|<loginName>'`, or `'demo'`): device rows kept
+   * from it at sign-out (`formerRemote`) re-link to the listed containers they came from (#54).
+   * Unknown: nothing re-links.
+   */
+  readonly account?: string;
   readonly center: ConflictCenter;
   readonly now: () => Date;
   /** Categories only: never names, titles, URLs or raw messages. */

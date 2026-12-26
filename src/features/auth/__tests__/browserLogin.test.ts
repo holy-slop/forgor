@@ -1,9 +1,7 @@
 import * as browser from 'expo-web-browser';
 import { pollLoginFlow } from '../../../data/loginFlow';
-import { browserLogin } from '../LoginScreen';
+import { browserLogin } from '../browserLogin';
 
-jest.mock('@expo/ui/swift-ui', () => ({}));
-jest.mock('@expo/ui/swift-ui/modifiers', () => ({}));
 jest.mock('expo-web-browser', () => ({
   openBrowserAsync: jest.fn(() => new Promise(() => {})),
   dismissBrowser: jest.fn(async () => ({})),

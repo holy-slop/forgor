@@ -30,6 +30,7 @@ jest.mock('../useHome', () => ({
 jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}), SearchResults: 'SearchResults' }));
 jest.mock('../../smart/SmartEditor', () => ({}));
 jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sheet' }));
+jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'NoticeAlert', NEXT_NOTICE_DELAY_MS: 400 }));
 
 const ITEMS = ['demo-offline', 'demo-cloud-edits', 'demo-fail-move', 'demo-hide-list'];
 
@@ -55,12 +56,20 @@ function fakeFaults(): DemoFaults & { hidden: string[] } {
   };
 }
 
+let log: jest.Mock;
 async function render(faults?: DemoFaults) {
+  log = jest.fn();
   const root = createRoot();
   await act(async () => root.render(withWorkspace(workspace,
-    <HomeScreen services={{ sync: { run } } as any} navigate={jest.fn()} active faults={faults} />)));
+    <HomeScreen services={{ sync: { run } } as any} navigate={jest.fn()} active faults={faults} log={log} />)));
   return root;
 }
+
+/** The text of the notice alert with that title (none: undefined). */
+const notice = (root: Awaited<ReturnType<typeof render>>, title: string) => {
+  const alert = root.container.queryAll((i) => i.type === 'NoticeAlert' && i.props.title === title)[0];
+  return alert?.props.message as string | undefined;
+};
 
 const find = (root: Awaited<ReturnType<typeof render>>, testID: string) =>
   root.container.queryAll((i) => i.props.testID === testID);
@@ -93,16 +102,27 @@ test('each Demo item makes its change, then runs a sync pass', async () => {
   await press('demo-cloud-edits');
   expect(faults.simulateCloudEdits).toHaveBeenCalledTimes(1);
   expect(run).toHaveBeenCalledTimes(3);
+  // It says how many edits it made.
+  expect(notice(root, 'Simulate Cloud Edits')).toBe('3 cloud edits were made.');
+  await act(async () => root.container.queryAll((i) => i.type === 'NoticeAlert' && i.props.title === 'Simulate Cloud Edits')[0].props.onDismiss());
+  expect(notice(root, 'Simulate Cloud Edits')).toBeUndefined();
+  // A failure says so, and is logged by its category only.
+  jest.mocked(faults.simulateCloudEdits).mockRejectedValueOnce(new Error('memory://demo/secret-list/ broke'));
+  await press('demo-cloud-edits');
+  expect(notice(root, 'Simulate Cloud Edits')).toBe('The cloud edits could not be made.');
+  expect(log).toHaveBeenCalledWith('demo: simulating cloud edits failed: error');
+  expect(JSON.stringify(log.mock.calls)).not.toContain('secret');
+  expect(run).toHaveBeenCalledTimes(4);
 
   await press('demo-fail-move');
   expect(faults.failNextMove).toHaveBeenCalledTimes(1);
-  expect(run).toHaveBeenCalledTimes(4);
+  expect(run).toHaveBeenCalledTimes(5);
 
   const lists = () => find(root, 'demo-hide-list')[0].queryAll((i) => /^demo-hide-list-/.test(i.props.testID ?? ''));
   expect(lists().map((i) => i.props.label)).toEqual(['Reminders', 'Work']);
   await act(async () => lists()[1].props.onPress());
   expect(faults.hidden).toEqual(['b']);
-  expect(run).toHaveBeenCalledTimes(5);
+  expect(run).toHaveBeenCalledTimes(6);
   expect(lists().map((i) => i.props.label)).toEqual(['Reminders']);
   await act(async () => root.unmount());
 });

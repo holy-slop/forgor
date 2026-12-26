@@ -184,24 +184,57 @@ it('other failures are no offline state and schedule nothing', async () => {
   expect(s.calls).toHaveLength(PASS.length);
 });
 
-it('a sign-in failure sets auth (no offline state, no backoff) until a pass meets none', async () => {
+it('a sign-in failure sets auth (no offline state, no backoff); a pass that ends offline proves nothing', async () => {
   const s = setup({ online: true });
   await s.started();
   expect(s.scheduler.getSnapshot().auth).toBe(false);
+  // A pass that ends offline proves nothing about the sign-in: auth set in it stays.
+  s.failures.set('lists', new AuthError());
+  s.failures.set('tasks', new OfflineError());
+  await s.scheduler.run();
+  expect(s.scheduler.getSnapshot()).toMatchObject({ auth: true, offline: true });
+});
+
+it('while auth is set no pass starts, whatever asks (Sign In Again connects a new scheduler)', async () => {
+  const s = setup({ online: true });
+  await s.started();
   s.failures.set('lists', new AuthError());
   await s.scheduler.run();
   expect(s.scheduler.getSnapshot()).toMatchObject({ auth: true, offline: false });
-  await s.clock.advance(600_000);
   expect(s.calls).toEqual(PASS);
-  // A pass that ends offline proves nothing about the sign-in.
-  s.failures.set('lists', new OfflineError());
-  await s.scheduler.run();
-  expect(s.scheduler.getSnapshot()).toMatchObject({ auth: true, offline: true });
-  await s.scheduler.run();
-  expect(s.scheduler.getSnapshot()).toMatchObject({ auth: false, offline: false });
-  // A worker's 401 outside a pass.
-  s.scheduler.noteFailure(new AuthError());
-  expect(s.scheduler.getSnapshot().auth).toBe(true);
+  s.calls.length = 0;
+  // Explicit runs, edits, the foreground, going online again and time: nothing runs, quietly.
+  await expect(s.scheduler.run({ full: true })).resolves.toBeUndefined();
+  s.scheduler.noteEdit();
+  s.scheduler.foreground();
+  s.connectivity.set(false);
+  s.connectivity.set(true);
+  await s.clock.advance(600_000);
+  expect(s.calls).toEqual([]);
+  expect(s.scheduler.getSnapshot()).toMatchObject({ auth: true, running: false });
+
+  // A follow-up asked for during the pass that met the 401 does not run either.
+  const t = setup({ online: true });
+  await t.started();
+  const held = gate();
+  t.gates.set('run', held.promise);
+  t.failures.set('lists', new AuthError());
+  const first = t.scheduler.run();
+  await t.clock.advance(0);
+  const followUp = t.scheduler.run({ full: true });
+  t.gates.delete('run');
+  held.open();
+  await first;
+  await followUp;
+  expect(t.calls).toEqual(PASS);
+
+  // A worker's 401 outside a pass sets it too.
+  const u = setup({ online: true });
+  await u.started();
+  u.scheduler.noteFailure(new AuthError());
+  expect(u.scheduler.getSnapshot().auth).toBe(true);
+  await u.scheduler.run();
+  expect(u.calls).toEqual([]);
 });
 
 it('uses the timers it is given for the edit debounce and the backoff', async () => {

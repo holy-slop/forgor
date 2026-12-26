@@ -19,6 +19,8 @@ import { StorageFailure, without, type ConflictRecord, type EngineContext, type 
 export interface EngineOptions {
   store: LocalStore;
   adapter: BackendAdapter;
+  /** The account the adapter connects to, for re-linking rows kept at sign-out (#54). */
+  account?: string;
   center: ConflictCenter;
   now?: () => Date;
   /** Categories only: never names, titles, URLs or raw messages. */
@@ -79,6 +81,7 @@ export class SyncEngine implements SyncTarget {
     this.ctx = {
       store,
       backendId: adapter.id,
+      account: options.account,
       center,
       now: options.now ?? (() => new Date()),
       log: (message) => options.log?.(message),

@@ -4,6 +4,7 @@ import type { BoardContents, BoardsBackend, Outcome, RemoteBoard } from '../back
 import { mergeNamed } from '../deck/merge';
 import { nextOrder } from '../deck/order';
 import { setDraft } from '../store/boards';
+import { keptBoard, relinkBoard } from '../account/formerRemote';
 import { adoptable, contentTables, FALLBACK_MESSAGE, hasComments, readBoardAgain, type ContentTable } from './contentRows';
 import { errorCategory } from '../errorText';
 import type { DataOf, Row, SyncMeta, Tables, Tx } from '../store/types';
@@ -399,7 +400,8 @@ export async function syncBoards(ctx: EngineContext, backend: BoardsBackend, pas
 
 /**
  * Matches the listed boards to rows by remote id: stamped creates whose POST may have landed are
- * adopted first (decision 8), new boards become rows, listed rights are taken as server data and
+ * adopted first (decision 8), a board kept on this iPhone at sign-out from this account re-links
+ * (#54: its remembered sync is back, so it merges like any board), new boards become rows, listed rights are taken as server data and
  * discard what they no longer allow (#48), and the others merge their fields three ways (#47).
  * Boards of this backend missing from the listing are gone: removed without pending work, kept
  * for it (`pass.gone`).
@@ -429,7 +431,13 @@ async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pa
       });
     }
     for (const cloud of listing) {
-      const id = byRemote.get(cloud.ref.id);
+      let id = byRemote.get(cloud.ref.id);
+      const kept = id ? undefined : keptBoard(tx.state().tables, ctx.backendId, ctx.account, cloud.ref.id);
+      if (kept) {
+        relinkBoard(tx, kept, ctx.backendId, ctx.account!); // #54: kept at sign-out from this account
+        byRemote.set(cloud.ref.id, kept);
+        id = kept;
+      }
       if (!id) {
         const newId = tx.newId();
         const data: Board = { id: newId, title: cloud.fields.title, color: cloud.fields.color, archived: false, canEdit: cloud.canEdit, canManage: cloud.canManage };

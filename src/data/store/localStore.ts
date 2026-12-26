@@ -65,6 +65,7 @@ class Transaction implements Tx {
     const next: Row<unknown> = { data: row.data };
     if (row.sync) next.sync = row.sync;
     if (row.origin !== undefined) next.origin = row.origin;
+    if (row.formerRemote) next.formerRemote = row.formerRemote;
     rows.set(id, next);
   }
 
@@ -83,6 +84,7 @@ class Transaction implements Tx {
       row.sync = sync;
     }
     if (prev?.origin !== undefined) row.origin = prev.origin;
+    if (prev?.formerRemote) row.formerRemote = prev.formerRemote;
     rows.set(id, row);
   }
 
@@ -103,6 +105,7 @@ class Transaction implements Tx {
     const row: Row<unknown> = { data: prev.data };
     if (sync) row.sync = sync;
     if (prev.origin !== undefined) row.origin = prev.origin;
+    if (prev.formerRemote) row.formerRemote = prev.formerRemote;
     rows.set(id, row);
   }
 
@@ -240,6 +243,7 @@ export class LocalStore {
       const value: Row<unknown> = { data: row.data };
       if (row.sync) value.sync = row.sync;
       if (row.origin !== undefined) value.origin = row.origin;
+      if (row.formerRemote) value.formerRemote = row.formerRemote;
       puts.push({ key: token, value });
     }
     return { puts, deletes };

@@ -553,8 +553,11 @@ describe('Workspace with a backend', () => {
     await workspace.sync();
     expect(workspace.status).toMatchObject({ offline: false, auth: true });
 
+    // Sync pauses quietly until Sign In Again connects anew.
+    server.passes.mockClear();
     await workspace.sync();
-    expect(workspace.status).toMatchObject({ offline: false, auth: false });
+    expect(server.passes).not.toHaveBeenCalled();
+    expect(workspace.status).toMatchObject({ offline: false, auth: true });
 
     listener.mockClear();
     await workspace.disconnect();

@@ -16,3 +16,11 @@ export function onForeground(listener: () => void): () => void {
   });
   return () => subscription.remove();
 }
+
+/** Calls `listener` each time the app goes to the background (state to save before iOS may end it). Returns the undo. */
+export function onBackground(listener: () => void): () => void {
+  const subscription = AppState.addEventListener('change', (state) => {
+    if (state === 'background') listener();
+  });
+  return () => subscription.remove();
+}

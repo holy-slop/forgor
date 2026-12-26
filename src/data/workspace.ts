@@ -1,5 +1,6 @@
 import type { Task, TaskList } from '../model';
 import { tagKey } from '../model/tags';
+import { conflictsOf, containersOf, keepAll, pendingOf, removeAll, type Pending } from './account/leave';
 import type { BackendAdapter } from './backends/types';
 import { SyncEngine } from './engine/engine';
 import { errorCategory } from './errorText';
@@ -187,9 +188,11 @@ export class Workspace {
    * engine runs at a time; a `disconnect` asked meanwhile wins (this rejects). One backend at a
    * time: connecting another while one is connected rejects. A store that failed to load is never
    * synced (a pass would pull every server object again as new rows over it): connecting after a
-   * failed `start` rejects, and passes wait for a `start` that loads.
+   * failed `start` rejects, and passes wait for a `start` that loads. `account` is the account the
+   * adapter connects to (`'<server>|<loginName>'`, or `'demo'`): lists and boards kept on this
+   * iPhone when it signed out re-link (#54).
    */
-  async connect(adapter: BackendAdapter): Promise<void> {
+  async connect(adapter: BackendAdapter, options: { account?: string } = {}): Promise<void> {
     const started = this.started;
     if (!started) throw new Error('Start the workspace before connecting a backend');
     if (this.startFailed) throw new Error('The device store could not be loaded');
@@ -201,6 +204,7 @@ export class Workspace {
     const engine = new SyncEngine({
       store: this.store,
       adapter,
+      account: options.account,
       center: this.conflicts,
       now: this.date,
       log: this.log,
@@ -264,6 +268,35 @@ export class Workspace {
       });
     this.disconnecting = disconnecting;
     return disconnecting;
+  }
+
+  /** What leaving `backend` (signing out) affects: its lists and boards on the device, and their unsent changes. */
+  pending(backend: string): Pending {
+    return pendingOf(this.store, backend);
+  }
+
+  /**
+   * Sign-out, once `backend` is disconnected: its lists and boards are kept on this iPhone as device
+   * items that remember `keep.account` (Keep on This iPhone; signing back in re-links them, #54), or
+   * removed with their contents, their device metadata and their cached sessions (`'remove'`).
+   * Their conflicts go either way.
+   */
+  async leave(backend: string, choice: { keep: string } | 'remove'): Promise<void> {
+    if (this.connection?.backend.id === backend) throw new Error('Disconnect the backend before leaving it');
+    const containers = containersOf(this.store.getState().tables, backend);
+    const gone = this.store.transact((tx) =>
+      (choice === 'remove' ? removeAll(tx, this.store, backend) : keepAll(tx, this.store, backend, choice.keep)), { source: 'sync' });
+    for (const id of conflictsOf(this.conflicts.getSnapshot().conflicts, containers)) {
+      await this.conflicts.drop(id).catch((error) => this.log?.(`account: dropping a conflict failed: ${errorCategory(error)}`));
+    }
+    for (const id of gone.lists) {
+      this.dropListSession(id);
+      await this.meta.removeList(id).catch((error) => this.log?.(`account: forgetting a list failed: ${errorCategory(error)}`));
+    }
+    for (const id of gone.boards) {
+      this.dropBoardSession(id);
+      await this.meta.forgetBoard(id).catch((error) => this.log?.(`account: forgetting a board failed: ${errorCategory(error)}`));
+    }
   }
 
   /** A pass now (or the follow-up after the running one); resolves at once when nothing is connected. */

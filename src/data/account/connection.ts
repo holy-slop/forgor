@@ -1,0 +1,236 @@
+import { normalizeServer, type NextcloudAccount } from '../account';
+import type { BackendAdapter } from '../backends/types';
+import type { DemoFaults, DemoServer } from '../demo/server';
+import { errorCategory } from '../errorText';
+import type { Workspace } from '../workspace';
+import { accountKey, DEMO_ACCOUNT } from './formerRemote';
+import type { Pending } from './leave';
+
+/** The record that says the demo server is connected (in the device's records, beside `demo/…`). */
+export const DEMO_CONNECTED = 'demo/connected';
+
+/** What the app is connected to: nothing, a Nextcloud account (never its app password), or the demo server. */
+export type AccountState =
+  | { kind: 'none' }
+  | { kind: 'nextcloud'; loginName: string; server: string }
+  | { kind: 'demo' };
+
+/** Where the signed-in account is kept (SecureStore on the phone, `nextcloud.account.v1`). */
+export interface AccountStorage {
+  load(): Promise<NextcloudAccount | null>;
+  store(account: NextcloudAccount): Promise<void>;
+  forget(): Promise<void>;
+}
+
+export interface AccountConnectionOptions {
+  workspace: Workspace;
+  storage: AccountStorage;
+  /** Login Flow v2 at the server the user typed (the browser login on the phone). */
+  login: (server: string) => Promise<NextcloudAccount>;
+  /** Deletes the account's app password on the server. */
+  revoke: (account: NextcloudAccount) => Promise<void>;
+  /** The adapter for the account (on the phone: Nextcloud with Deck probed). */
+  makeAdapter: (account: NextcloudAccount) => Promise<BackendAdapter>;
+  /** The demo server, over the workspace's own records. */
+  demo: () => Promise<DemoServer>;
+  /** Categories only: never server URLs, login names, passwords or raw messages. */
+  log?: (message: string) => void;
+}
+
+const NONE: AccountState = { kind: 'none' };
+const DEMO: AccountState = { kind: 'demo' };
+const NEXTCLOUD = 'nextcloud';
+
+/**
+ * The app's one account (docs/superpowers/specs/2026-12-25-local-first-design.md, "Account,
+ * sign-in and sign-out"): a Nextcloud account signed in through Login Flow v2, or the demo server
+ * used as if it were one. It connects the workspace's backend and lets it go again:
+ *
+ * - `restore` (at launch, after Home rendered) connects the stored account, or the demo server if
+ *   it was connected; nothing at launch waits for it.
+ * - `signIn` and `useDemo` connect; the account's lists and boards come in with the passes, and
+ *   device items stay on the device. Lists and boards kept at an earlier sign-out from the same
+ *   account re-link (#54).
+ * - `signOut` (disconnecting the demo too) stops syncing, then removes the account's lists and
+ *   boards from the device or keeps them as device items (`formerRemote`), then revokes the app
+ *   password and forgets the stored account (the demo: clears its records). The sheet asks first
+ *   (`pending` says what would go).
+ * - `renew` is Sign In Again after the server refused the sign-in (sync pauses meanwhile; editing
+ *   never does): the same account only.
+ *
+ * One operation at a time: each waits for the one before.
+ */
+export class AccountConnection {
+  private current: AccountState = NONE;
+  private account: NextcloudAccount | undefined;
+  private server: DemoServer | undefined;
+  private readonly listeners = new Set<() => void>();
+  private queue: Promise<unknown> = Promise.resolve();
+  private disposed = false;
+  private readonly log: (message: string) => void;
+
+  constructor(private readonly options: AccountConnectionOptions) {
+    this.log = options.log ?? (() => undefined);
+  }
+
+  get state(): AccountState {
+    return this.current;
+  }
+
+  /** Calls `listener` when `state` changes; returns the undo. */
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** The demo server's faults while the demo is connected (Home's Demo submenu). */
+  get faults(): DemoFaults | undefined {
+    return this.current.kind === 'demo' ? this.server?.faults : undefined;
+  }
+
+  private set(state: AccountState): void {
+    this.current = state;
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  private serial<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(task);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private get workspace(): Workspace {
+    return this.options.workspace;
+  }
+
+  /** At launch: the stored account connects, else the demo server if it was connected. Failures are logged. */
+  restore(): Promise<void> {
+    return this.serial(async () => {
+      if (this.disposed || this.current.kind !== 'none') return;
+      try {
+        const stored = await this.options.storage.load();
+        if (this.disposed) return;
+        if (stored) {
+          this.signedIn(stored);
+          await this.attach(stored);
+          return;
+        }
+        if (await this.workspace.store.records.get<boolean>(DEMO_CONNECTED)) await this.connectDemo();
+      } catch (error) {
+        this.log(`account: restoring failed: ${errorCategory(error)}`);
+      }
+    });
+  }
+
+  /** Login Flow v2 at `server`; the account is stored, then connected. */
+  signIn(server: string): Promise<void> {
+    return this.serial(async () => {
+      if (this.current.kind !== 'none') throw new Error('Sign out first.');
+      const account = await this.options.login(server);
+      await this.options.storage.store(account);
+      this.signedIn(account);
+      await this.attach(account);
+    });
+  }
+
+  /** Connects the demo server as the account (it stays connected across restarts). */
+  useDemo(): Promise<void> {
+    return this.serial(async () => {
+      if (this.current.kind !== 'none') throw new Error('Sign out first.');
+      await this.connectDemo(true);
+    });
+  }
+
+  /**
+   * Sign In Again for the signed-in account (its sign-in was refused): a new app password, and the
+   * backend connected anew (sync resumes). Another account is refused: its new app password is let
+   * go, and nothing changes.
+   */
+  renew(): Promise<void> {
+    return this.serial(async () => {
+      const current = this.account;
+      if (this.current.kind !== 'nextcloud' || !current) throw new Error('Not signed in.');
+      const next = await this.options.login(current.server);
+      if (normalizeServer(next.server) !== current.server || next.loginName !== current.loginName) {
+        this.options.revoke(next).catch((error) => this.log(`account: revoking failed: ${errorCategory(error)}`));
+        throw new Error(`Sign in as ${current.loginName} to keep syncing, or sign out first.`);
+      }
+      await this.options.storage.store(next);
+      this.account = next;
+      await this.workspace.disconnect();
+      await this.attach(next);
+    });
+  }
+
+  /** What signing out would affect: the account's lists and boards on the device, and their unsent changes. */
+  pending(): Pending {
+    const backend = this.backend();
+    return backend ? this.workspace.pending(backend) : { lists: 0, boards: 0, unsent: 0 };
+  }
+
+  /**
+   * Signs out (or disconnects the demo server): syncing stops (a running pass finishes first), the
+   * account's lists and boards are removed or kept (`choice`) and stored, then the app password is
+   * revoked (a failure is logged: signing out works offline too) and the stored account forgotten,
+   * or the demo's records cleared. A failure leaves the state as it was, so Sign Out can be tried
+   * again (every step repeats harmlessly).
+   */
+  signOut(choice: 'remove' | 'keep'): Promise<void> {
+    return this.serial(async () => {
+      const backend = this.backend();
+      if (!backend) return;
+      const account = this.account;
+      await this.workspace.disconnect();
+      await this.workspace.leave(backend, choice === 'remove' ? 'remove' : { keep: account ? accountKey(account) : DEMO_ACCOUNT });
+      await this.workspace.persisted();
+      if (account) {
+        await this.options.revoke(account).catch((error) => this.log(`account: revoking failed: ${errorCategory(error)}`));
+        await this.options.storage.forget();
+      } else {
+        await this.server?.clear();
+        await this.workspace.store.records.batch([], [DEMO_CONNECTED]);
+      }
+      this.account = undefined;
+      this.server = undefined;
+      this.set(NONE);
+    });
+  }
+
+  /** Saves the demo server's state now (the app goes to the background). Never rejects. */
+  flush(): Promise<void> {
+    return this.server?.save() ?? Promise.resolve();
+  }
+
+  /** The app quits: the demo server's state is saved; nothing connects after this. */
+  dispose(): void {
+    this.disposed = true;
+    void this.flush();
+    this.listeners.clear();
+  }
+
+  private backend(): string | undefined {
+    return this.current.kind === 'nextcloud' ? NEXTCLOUD : this.current.kind === 'demo' ? 'demo' : undefined;
+  }
+
+  private signedIn(account: NextcloudAccount): void {
+    this.account = account;
+    this.set({ kind: 'nextcloud', loginName: account.loginName, server: account.server });
+  }
+
+  private async attach(account: NextcloudAccount): Promise<void> {
+    const adapter = await this.options.makeAdapter(account);
+    if (this.disposed) return;
+    await this.workspace.connect(adapter, { account: accountKey(account) });
+  }
+
+  private async connectDemo(fresh = false): Promise<void> {
+    const server = await this.options.demo();
+    if (this.disposed) return;
+    if (fresh) await this.workspace.store.records.batch([{ key: DEMO_CONNECTED, value: true }]);
+    this.server = server;
+    await this.workspace.connect(server.adapter, { account: DEMO_ACCOUNT });
+    this.set(DEMO);
+  }
+}

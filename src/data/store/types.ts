@@ -13,10 +13,24 @@ export interface SyncMeta {
   attempts?: number;
 }
 
+/**
+ * Where a row kept on this device at sign-out (Keep on This iPhone) was synced: the backend, the
+ * account (`'<server>|<loginName>'`, or `'demo'`), and the row's remote ref and base as they were.
+ * Signing back in to the same account re-links the row through it (docs/conflicts.md #54).
+ */
+export interface FormerRemote {
+  backend: string;
+  account: string;
+  remote: unknown;
+  base?: unknown;
+}
+
 export interface Row<T> {
   data: T;
   sync?: SyncMeta;
   origin?: unknown;
+  /** A device row that was synced before sign-out (never alongside `sync`). */
+  formerRemote?: FormerRemote;
 }
 
 /** Key is `comment:<cardId>` or `description:<cardId>`. */
@@ -68,13 +82,13 @@ export interface Tx {
   get<K extends TableName>(table: K, id: string): Row<DataOf<K>> | undefined;
   /** Includes tombstones. */
   raw<K extends TableName>(table: K, id: string): Row<DataOf<K>> | undefined;
-  /** Keeps the row's sync and origin. */
+  /** Keeps the row's sync, origin and formerRemote. */
   put<K extends TableName>(table: K, id: string, data: DataOf<K>): void;
   /** Tombstones a row that has `sync`, deletes any other. */
   remove(table: TableName, id: string, reason?: 'user' | 'clear'): void;
-  /** Writes data, sync and origin exactly as given (replacing a tombstone). */
+  /** Writes data, sync, origin and formerRemote exactly as given (replacing a tombstone). */
   putRow<K extends TableName>(table: K, id: string, row: Row<DataOf<K>>): void;
-  /** Replaces a row's sync metadata; the row's data and origin stay. */
+  /** Replaces a row's sync metadata; the row's data, origin and formerRemote stay. */
   setSync(table: TableName, id: string, sync: SyncMeta | undefined): void;
   /** Deletes the row outright, tombstone or not. */
   purge(table: TableName, id: string): void;

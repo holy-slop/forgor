@@ -34,6 +34,30 @@ describe('LocalStore persistence', () => {
     expect(b.getState().index).toEqual(a.getState().index);
   });
 
+  it('keeps a row\'s formerRemote through edits and sync changes, and stores it', async () => {
+    const records = new MemorySyncStore();
+    const a = make(records);
+    const formerRemote = { backend: 'nextcloud', account: 'https://cloud.example|alice', remote: { href: '/l/' }, base: { name: 'L' } };
+    a.transact((tx) => {
+      tx.putRow('lists', 'L', { data: list, formerRemote });
+      tx.putRow('tasks', 'r1', { data: { id: 'r1', listId: 'L', task: task('u1') }, origin: { ics: 'x' }, formerRemote });
+    });
+    a.transact((tx) => {
+      tx.put('lists', 'L', { ...list, name: 'Renamed' });
+      tx.setSync('tasks', 'r1', undefined);
+    });
+    expect(a.getState().tables.lists.get('L')).toEqual({ data: { ...list, name: 'Renamed' }, formerRemote });
+    expect(a.getState().tables.tasks.get('r1')).toEqual({ data: { id: 'r1', listId: 'L', task: task('u1') }, origin: { ics: 'x' }, formerRemote });
+    await a.persisted();
+    const b = make(records);
+    await b.hydrate();
+    expect(b.getState().tables.lists.get('L')!.formerRemote).toEqual(formerRemote);
+    expect(b.getState().tables.tasks.get('r1')!.formerRemote).toEqual(formerRemote);
+    // putRow writes exactly what it is given: without it, it goes.
+    a.transact((tx) => tx.putRow('lists', 'L', { data: list }));
+    expect(a.getState().tables.lists.get('L')!.formerRemote).toBeUndefined();
+  });
+
   it('writes one batch per transaction burst', async () => {
     const records = new MemorySyncStore();
     const spy = jest.spyOn(records, 'batch');

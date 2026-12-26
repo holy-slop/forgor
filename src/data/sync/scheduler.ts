@@ -13,7 +13,7 @@ export interface SyncTarget {
 export interface SyncSnapshot {
   /** The device is known offline, or the last offline failure has not been followed by a clean pass. */
   offline: boolean;
-  /** The server refused the sign-in (401) and no pass has got past it since. */
+  /** The server refused the sign-in (401): sync is paused until Sign In Again connects anew. */
   auth: boolean;
   running: boolean;
   /** When the last full pass without an offline failure started (ISO). */
@@ -75,7 +75,9 @@ interface FollowUp {
  *   device being known offline; cleared by a pass that meets no offline failure. Other failures
  *   are their owners' banners and refusals.
  * - `auth`: a sign-in failure (401, `errorCategory(err) === 'auth'`) reported in a pass or noted by a
- *   worker; cleared by a pass that meets neither an offline nor a sign-in failure. It arms no backoff.
+ *   worker. It pauses sync quietly: from then on no pass starts, whatever asks (a follow-up queued
+ *   meanwhile is dropped), and it arms no backoff. Sign In Again connects anew with a new scheduler.
+ *   A pass that met it and also an offline failure leaves it set.
  * - Run order: the target's pass (`SyncEngine.run`). A failing step doesn't stop the others.
  */
 export class SyncScheduler {
@@ -88,9 +90,8 @@ export class SyncScheduler {
   private passStart = 0;
   /** An offline failure was not yet followed by a clean pass. */
   private failing = false;
-  /** A sign-in failure was not yet followed by a clean pass; `passAuth`: the running pass met one. */
+  /** The server refused the sign-in: sync is paused (no pass starts) for this scheduler's life. */
   private auth = false;
-  private passAuth = false;
   private delay = BACKOFF_MIN_MS;
   private backoff: Timer | undefined;
   private edit: Timer | undefined;
@@ -185,6 +186,7 @@ export class SyncScheduler {
   /** `edit`: only a local edit asks (the pass may skip the boards and due items). */
   private request(full: boolean, edit: boolean, join = false): Promise<void> {
     if (this.disposed) return Promise.resolve();
+    if (this.auth) return this.current && join ? this.current : Promise.resolve(); // paused until Sign In Again
     if (!this.current) return this.begin(full, edit);
     if (join) return this.followUp?.promise ?? this.current;
     if (this.followUp) {
@@ -203,7 +205,7 @@ export class SyncScheduler {
     if (this.disposed || !this.started) return;
     this.edit?.();
     this.edit = undefined;
-    if (this.online === false) return; // going online runs
+    if (this.online === false || this.auth) return; // going online runs; signed out: paused
     this.edit = this.timers.set(() => {
       this.edit = undefined;
       void this.request(false, true);
@@ -221,7 +223,6 @@ export class SyncScheduler {
     if (this.disposed) return;
     const category = errorCategory(err);
     if (category === 'auth') {
-      this.passAuth = true;
       this.auth = true;
       this.publish();
       return;
@@ -232,7 +233,7 @@ export class SyncScheduler {
     this.fresh = false;
     this.publish();
     // A running pass schedules the backoff when it ends.
-    if (!this.current && this.backoff === undefined) this.scheduleBackoff();
+    if (!this.current && this.backoff === undefined && !this.auth) this.scheduleBackoff();
   }
 
   /** Stops every timer and trigger; no pass starts after it. */
@@ -256,7 +257,7 @@ export class SyncScheduler {
       const next = this.followUp;
       this.followUp = null;
       // Started here, so no other caller can start a pass in between.
-      if (next) next.resolve(this.disposed ? Promise.resolve() : this.begin(next.full, next.edit));
+      if (next) next.resolve(this.disposed || this.auth ? Promise.resolve() : this.begin(next.full, next.edit));
       this.publish();
     });
     this.current = pass;
@@ -267,7 +268,6 @@ export class SyncScheduler {
   private async pass(full: boolean, edit: boolean): Promise<void> {
     const started = this.now();
     this.passStart = this.failures;
-    this.passAuth = false;
     try {
       await this.options.ready?.();
     } catch {
@@ -293,7 +293,12 @@ export class SyncScheduler {
     if (this.disposed) return;
     const offline = this.failures !== this.passStart;
     const stalled = this.target.stalled?.() ?? false;
-    if (!offline && !this.passAuth) this.auth = false;
+    if (this.auth) {
+      // Paused until Sign In Again: no backoff (an offline failure still says offline).
+      this.failing = offline;
+      this.cancelBackoff();
+      return;
+    }
     if (!offline) {
       this.failing = false;
       this.fresh = this.online !== false;

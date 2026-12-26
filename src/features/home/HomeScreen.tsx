@@ -12,7 +12,9 @@ import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetai
 import { useMemo, useState } from 'react';
 import { useWindowDimensions } from 'react-native';
 
+import type { AccountConnection } from '../../data/account/connection';
 import type { DemoFaults } from '../../data/demo';
+import { AccountSheet, failureText } from '../account/AccountSheet';
 import type { BoardSession } from '../../data/store/boardSession';
 import { selectBoards } from '../../data/store/selectors';
 import { BoardSettings } from '../deck/BoardSettings';
@@ -39,7 +41,7 @@ export type { HomeServices } from './useHome';
  * (`useQuery`), so Home needs a `WorkspaceContext` provider.
  */
 export function HomeScreen({
-  services, navigate, active, conflicts, faults,
+  services, navigate, active, conflicts, faults, nextcloud, log,
 }: {
   services: HomeServices;
   navigate: (value: string) => void;
@@ -48,6 +50,13 @@ export function HomeScreen({
   conflicts?: { count: number; open(): void };
   /** The connected demo server's faults: the ••• menu shows the Demo submenu while given. */
   faults?: DemoFaults;
+  /**
+   * The account: the ••• menu's Nextcloud… opens its sheet, and Sign In Again… shows while the
+   * server refused the sign-in (`expired`; sync waits meanwhile, editing doesn't).
+   */
+  nextcloud?: { connection: AccountConnection; expired: boolean };
+  /** Categories only. */
+  log?: (message: string) => void;
 }) {
   const {
     home, rows, lists, tasks, tagging, refresh, reload, save, remove, move, editTag: queueTagEdit,
@@ -66,6 +75,15 @@ export function HomeScreen({
   const [sheetError, setSheetError] = useState('');
   // A one-off message (the details sheet's list went away).
   const [notice, setNotice] = useState<string>();
+  const [accountSheet, setAccountSheet] = useState(false);
+  // A message about the account (Sign In Again refused) or the demo server (Simulate Cloud Edits).
+  const [accountNotice, setAccountNotice] = useState<{ title: string; message: string }>();
+  function signInAgain() {
+    nextcloud?.connection.renew().catch((error) => {
+      const message = failureText(error);
+      if (message) setAccountNotice({ title: 'Nextcloud', message });
+    });
+  }
   const search = useNativeState('');
   const [query, setQuery] = useState('');
   // `searchable` doesn't report focus: a typed search counts as editing (the conflict editor waits).
@@ -133,10 +151,21 @@ export function HomeScreen({
                   modifiers={[accessibilityLabel(`Resolve ${conflicts.count} conflict${conflicts.count === 1 ? '' : 's'}`)]}
                   onPress={conflicts.open} />
               ) : null}
+              {nextcloud?.expired ? (
+                <Button label="Sign In Again…" testID="home-sign-in-again" systemImage="person.crop.circle.badge.exclamationmark"
+                  modifiers={[accessibilityLabel('Sign In Again')]} onPress={signInAgain} />
+              ) : null}
               <Button label="Edit" testID="home-edit-start" onPress={() => setEditing(true)}
                 modifiers={[accessibilityLabel('Edit lists and boards')]} />
+              {nextcloud ? (
+                <Button label="Nextcloud…" testID="home-account" systemImage="person.crop.circle"
+                  modifiers={[accessibilityLabel('Nextcloud')]} onPress={() => setAccountSheet(true)} />
+              ) : null}
               {faults ? <Divider /> : null}
-              {faults ? <DemoMenu faults={faults} onChange={() => void services.sync?.run().catch(() => undefined)} /> : null}
+              {faults ? (
+                <DemoMenu faults={faults} log={log} onChange={() => void services.sync?.run().catch(() => undefined)}
+                  onNotice={message => setAccountNotice({ title: 'Simulate Cloud Edits', message })} />
+              ) : null}
             </Menu>
           )}
         </ToolbarItem>
@@ -144,8 +173,8 @@ export function HomeScreen({
       {/* Exactly one view beside Toolbar.Content: @expo/ui's ToolbarView adds every item to each
           such view, so a second one (a sheet beside it) showed "Edit Edit" and "+ +". */}
       <ZStack>
-        <BottomSheet isPresented={!!editor || creating || !!boardSettings || !!tagSettings} onIsPresentedChange={shown => {
-          if (!shown) { setEditor(undefined); setCreating(false); setBoardSettings(undefined); setTagSettings(undefined); }
+        <BottomSheet isPresented={!!editor || creating || !!boardSettings || !!tagSettings || accountSheet} onIsPresentedChange={shown => {
+          if (!shown) { setEditor(undefined); setCreating(false); setBoardSettings(undefined); setTagSettings(undefined); setAccountSheet(false); }
         }}
           anchor={
             <ConfirmDelete kind={deletion?.kind ?? 'List'} visible={!!deletion}
@@ -236,7 +265,9 @@ export function HomeScreen({
               </List>
             </ConfirmDelete>
           }>
-          {creating ? <SmartEditor services={services} close={() => setCreating(false)}
+          {accountSheet && nextcloud ? (
+            <AccountSheet connection={nextcloud.connection} onClose={() => setAccountSheet(false)} />
+          ) : creating ? <SmartEditor services={services} close={() => setCreating(false)}
             saved={() => { setCreating(false); void reload().catch(() => {}); }} /> : boardSettings ? (
             <HomeBoardSettings session={boardSettings} onClose={() => setBoardSettings(undefined)}
               deleteBoard={() => { services.boards.delete(boardSettings.boardId).catch(() => undefined); }} />
@@ -270,6 +301,7 @@ export function HomeScreen({
         ) : null}
         <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} onUnavailable={setNotice} />
         <NoticeAlert title="Reminders" message={notice} onDismiss={() => setNotice(undefined)} />
+        <NoticeAlert title={accountNotice?.title ?? ''} message={accountNotice?.message} onDismiss={() => setAccountNotice(undefined)} />
       </ZStack>
     </Toolbar>
   );

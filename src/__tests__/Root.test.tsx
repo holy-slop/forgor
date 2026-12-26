@@ -1,11 +1,13 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
+import type { NextcloudAccount } from '../data/account';
+import { AccountConnection, DEMO_CONNECTED } from '../data/account/connection';
 import { LocalMeta, MemoryKeyValueStore } from '../data/local';
 import { MemorySyncStore } from '../data/sync/store';
 import { Workspace } from '../data/workspace';
 import type { HomeServices } from '../features/home/useHome';
-import { Root, type DeviceStorage } from '../Root';
+import { Root, type AccountPlatform, type DeviceStorage } from '../Root';
 
 /** Root launches into Home on the device store (no account) and routes Home's lists, boards and smart results. */
 
@@ -14,7 +16,10 @@ jest.mock('../platform/legacyData', () => ({ removeLegacyData: jest.fn() }));
 jest.mock('../platform/syncStore', () => ({ openSyncStore: jest.fn() }));
 jest.mock('../platform/localMeta', () => ({ createDeviceMeta: jest.fn() }));
 // The device's network (never answers here) and the app's returns to the foreground.
-const mockDevice = { foreground: [] as (() => void)[], offForeground: jest.fn(), disposeNetwork: jest.fn() };
+const mockDevice = {
+  foreground: [] as (() => void)[], offForeground: jest.fn(), disposeNetwork: jest.fn(),
+  background: [] as (() => void)[], offBackground: jest.fn(),
+};
 jest.mock('../platform/connectivity', () => ({
   networkConnectivity: () => ({ online: undefined, subscribe: () => () => {}, dispose: mockDevice.disposeNetwork }),
 }));
@@ -23,7 +28,14 @@ jest.mock('../platform/appState', () => ({
     mockDevice.foreground.push(listener);
     return mockDevice.offForeground;
   },
+  onBackground: (listener: () => void) => {
+    mockDevice.background.push(listener);
+    return mockDevice.offBackground;
+  },
 }));
+// The phone's account platform (Keychain, browser login) never runs here: each test passes its own (the `account` seam).
+jest.mock('../platform/accountStorage', () => ({ loadStoredAccount: jest.fn(), storeAccount: jest.fn(), forgetAccount: jest.fn() }));
+jest.mock('../features/auth/browserLogin', () => ({ browserLogin: jest.fn() }));
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({ default: () => ({ fontScale: 1 }) }));
 jest.mock('@expo/ui/swift-ui', () => {
   const React = jest.requireActual('react');
@@ -40,7 +52,10 @@ jest.mock('@expo/ui/swift-ui', () => {
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
 // The real Home, with its props kept so a test can navigate as a row press would.
-const mockHome: { props?: { services: HomeServices; navigate(value: string): void; active: boolean } } = {};
+const mockHome: { props?: {
+  services: HomeServices; navigate(value: string): void; active: boolean;
+  nextcloud?: { connection: AccountConnection; expired: boolean }; faults?: unknown;
+} } = {};
 jest.mock('../features/home/HomeScreen', () => {
   const { HomeScreen } = jest.requireActual('../features/home/HomeScreen');
   return { HomeScreen: (props: NonNullable<typeof mockHome.props>) => {
@@ -73,11 +88,21 @@ function phone() {
 let opened: Workspace | undefined;
 const running = () => opened!;
 
-async function launch(device = phone().device, clearLegacy = jest.fn(async () => {})) {
+/** No account stored, and nothing that could reach a server. */
+function signedOut(stored: NextcloudAccount | null = null): AccountPlatform {
+  return {
+    storage: { load: jest.fn(async () => stored), store: jest.fn(async () => {}), forget: jest.fn(async () => {}) },
+    login: jest.fn(async () => { throw new Error('no login in tests'); }),
+    revoke: jest.fn(async () => {}),
+    makeAdapter: jest.fn(async () => { throw new Error('no server in tests'); }),
+  };
+}
+
+async function launch(device = phone().device, clearLegacy = jest.fn(async () => {}), account = signedOut()) {
   const start = jest.spyOn(Workspace.prototype, 'start');
   try {
     view = createRoot();
-    await act(async () => view!.render(<Root device={device} clearLegacy={clearLegacy} />));
+    await act(async () => view!.render(<Root device={device} clearLegacy={clearLegacy} account={account} />));
     await settle();
     opened = start.mock.contexts.at(-1) as Workspace | undefined;
   } finally {
@@ -108,6 +133,7 @@ afterEach(async () => {
   if (view) await quit();
   mockHome.props = undefined;
   mockDevice.foreground.length = 0;
+  mockDevice.background.length = 0;
   jest.clearAllMocks();
 });
 
@@ -336,15 +362,54 @@ test('a deleted list keeps its route\'s session while it closes and gets no new 
 });
 
 test('launch shows Home before the stored account connects', async () => {
-  // A backend that never answers (and a network that never says whether it is there).
-  const connect = jest.spyOn(Workspace.prototype, 'connect').mockReturnValue(new Promise(() => {}));
+  // A stored account whose server never answers (and a network that never says whether it is there).
+  const account = signedOut({ server: 'https://cloud.example', loginName: 'alice', appPassword: 'placeholder' });
+  account.makeAdapter = jest.fn(() => new Promise<never>(() => {}));
+  const original = AccountConnection.prototype.restore;
+  const seen: number[] = [];
+  const restore = jest.spyOn(AccountConnection.prototype, 'restore').mockImplementation(function (this: AccountConnection) {
+    seen.push(all('new-list').length);
+    return original.call(this);
+  });
+  const connect = jest.spyOn(Workspace.prototype, 'connect');
   try {
-    await launch();
+    await launch(undefined, undefined, account);
+    // Home had rendered when the account started to connect, and still shows while it hangs.
+    expect(seen).toEqual([1]);
     expect(all('new-list')).toHaveLength(1);
+    expect(account.makeAdapter).toHaveBeenCalledTimes(1);
+    expect(connect).not.toHaveBeenCalled();
     expect(running().status).toEqual({ offline: false, auth: false });
+    expect(home().nextcloud!.connection.state).toEqual({ kind: 'nextcloud', loginName: 'alice', server: 'https://cloud.example' });
   } finally {
+    restore.mockRestore();
     connect.mockRestore();
   }
+});
+
+test('a demo server connected before reconnects at launch, saves when the app goes to the background, and hands Home its faults', async () => {
+  const { device, records } = phone();
+  await launch(device);
+  expect(home().faults).toBeUndefined();
+  expect(mockDevice.background).toHaveLength(1);
+  await act(async () => home().nextcloud!.connection.useDemo());
+  await settle();
+  expect(home().faults).toBeDefined();
+  await quit();
+
+  await launch(device);
+  expect(home().nextcloud!.connection.state).toEqual({ kind: 'demo' });
+  expect(home().faults).toBeDefined();
+  const flush = jest.spyOn(AccountConnection.prototype, 'flush');
+  try {
+    await act(async () => mockDevice.background[0]());
+    expect(flush).toHaveBeenCalledTimes(1);
+  } finally {
+    flush.mockRestore();
+  }
+  expect(await records.get(DEMO_CONNECTED)).toBe(true);
+  await quit();
+  expect(mockDevice.offBackground).toHaveBeenCalled();
 });
 
 test('Home shows the stored groups on its first render, without waiting for a read', async () => {

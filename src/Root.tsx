@@ -1,7 +1,13 @@
 import { Host, NavigationDestination, NavigationStack, ZStack } from '@expo/ui/swift-ui';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
+import { authHeader, type NextcloudAccount } from './data/account';
+import { AccountConnection, type AccountStorage } from './data/account/connection';
+import { connectNextcloud } from './data/backends/nextcloud';
+import type { BackendAdapter } from './data/backends/types';
+import { createDemoServer } from './data/demo/server';
 import { errorText } from './data/errorText';
+import { revokeAppPassword } from './data/loginFlow';
 import type { LocalMeta } from './data/local';
 import { selectBoards } from './data/store/selectors';
 import type { SyncStore } from './data/sync/store';
@@ -16,8 +22,10 @@ import type { Draft, HomeServices } from './features/home/useHome';
 import { actOnCard } from './features/smart/card';
 import { SmartScreen } from './features/smart/SmartScreen';
 import { accountSourceOf, boardsSourceOf, type ListSource } from './features/sources';
+import { browserLogin } from './features/auth/browserLogin';
 import { TaskListScreen } from './features/tasks/TaskListScreen';
-import { onForeground } from './platform/appState';
+import { forgetAccount, loadStoredAccount, storeAccount } from './platform/accountStorage';
+import { onBackground, onForeground } from './platform/appState';
 import { networkConnectivity } from './platform/connectivity';
 import { removeLegacyData } from './platform/legacyData';
 import { createDeviceMeta } from './platform/localMeta';
@@ -35,16 +43,39 @@ export interface DeviceStorage {
 
 const openDevice = (): DeviceStorage => ({ records: openSyncStore('device'), meta: createDeviceMeta() });
 
+/** The account's platform pieces: where the account is kept, Login Flow v2, revoking, and the adapter. */
+export interface AccountPlatform {
+  storage: AccountStorage;
+  login: (server: string) => Promise<NextcloudAccount>;
+  revoke: (account: NextcloudAccount) => Promise<void>;
+  makeAdapter: (account: NextcloudAccount) => Promise<BackendAdapter>;
+}
+
+/** On the phone: SecureStore (`nextcloud.account.v1`), the browser login, and Nextcloud with Deck probed. */
+const PHONE_ACCOUNT: AccountPlatform = {
+  storage: { load: loadStoredAccount, store: storeAccount, forget: forgetAccount },
+  login: (server) => browserLogin(server),
+  revoke: (account) => revokeAppPassword(account, authHeader(account)),
+  makeAdapter: connectNextcloud,
+};
+
+/** The app's log, in development builds only: categories, never names, URLs, passwords or messages. */
+function log(message: string): void {
+  if (__DEV__) console.info(message);
+}
+
 /**
- * The app: launches straight into Home on the device's own store, no account. At launch the data
+ * The app: launches straight into Home on the device's own store, no account needed. At launch the data
  * of earlier versions goes (`removeLegacyData`, nothing is imported), then the workspace loads every
  * saved row and the device metadata before Home's first render; it never waits for a backend. The
  * workspace hears the device's network, and the app coming back to the foreground asks it for a
- * pass. `device` and `clearLegacy` are test seams.
+ * pass. Once Home has rendered, the stored account (or the demo server, if it was connected)
+ * connects (`AccountConnection.restore`). `device`, `clearLegacy` and `account` are test seams.
  */
-export function Root({ device = openDevice, clearLegacy = removeLegacyData }: {
+export function Root({ device = openDevice, clearLegacy = removeLegacyData, account = PHONE_ACCOUNT }: {
   device?: () => DeviceStorage;
   clearLegacy?: () => Promise<void>;
+  account?: AccountPlatform;
 }) {
   const [workspace, setWorkspace] = useState<Workspace>();
   const [failed, setFailed] = useState(false);
@@ -79,7 +110,7 @@ export function Root({ device = openDevice, clearLegacy = removeLegacyData }: {
     <Host style={{ flex: 1 }}>
       {workspace ? (
         <WorkspaceContext.Provider value={workspace}>
-          <Device workspace={workspace} />
+          <Device workspace={workspace} account={account} />
         </WorkspaceContext.Provider>
       ) : failed ? (
         <EmptyState symbol="exclamationmark.triangle" title="Couldn’t Open Your Lists"
@@ -112,14 +143,32 @@ function TaskListRoute({ id, session, services, deletion, leave }: {
   );
 }
 
-/** Home -> (task list | smart results | board); boards and smart results open a card in one details sheet. */
-function Device({ workspace }: { workspace: Workspace }) {
+/**
+ * Home -> (task list | smart results | board); boards and smart results open a card in one details
+ * sheet. The account connects after Home's first render; the demo server is saved whenever the app
+ * goes to the background, so an edit made just before survives the app being ended.
+ */
+function Device({ workspace, account }: { workspace: Workspace; account: AccountPlatform }) {
   // Pull to refresh on every screen: a full pass (at once with nothing connected).
   const sync = useCallback(() => workspace.sync({ full: true }), [workspace]);
   const home = useMemo<HomeServices>(() => ({
     account: accountSourceOf(workspace), meta: workspace.meta, boards: boardsSourceOf(workspace), sync: { run: sync },
   }), [workspace, sync]);
   useEffect(() => onForeground(() => workspace.foreground()), [workspace]);
+  // The account's connection, over the workspace's own records (the demo server's cloud edits read the device's rows there).
+  const connection = useMemo(() => new AccountConnection({
+    workspace, ...account, log,
+    demo: () => createDemoServer({ now: () => new Date(), records: workspace.store.records, log }),
+  }), [workspace, account]);
+  useEffect(() => {
+    void connection.restore();
+    return () => connection.dispose();
+  }, [connection]);
+  useEffect(() => onBackground(() => void connection.flush()), [connection]);
+  const state = useSyncExternalStore(connection.subscribe, () => connection.state);
+  const status = useSyncExternalStore(workspace.subscribeStatus, () => workspace.status);
+  const nextcloud = useMemo(() => ({ connection, expired: state.kind === 'nextcloud' && status.auth }), [connection, state, status]);
+  const faults = state.kind === 'demo' ? connection.faults : undefined;
   const { boards } = home;
   const [path, setPath] = useState<string[]>([]);
   const navigate = useCallback((value: string) => setPath([value]), []);
@@ -175,7 +224,7 @@ function Device({ workspace }: { workspace: Workspace }) {
     <ListDeletionContext.Provider value={deletion}>
     <ZStack>
       <NavigationStack path={path} onPathChange={setPath}>
-        <HomeScreen services={home} navigate={navigate} active={!path.length} />
+        <HomeScreen services={home} navigate={navigate} active={!path.length} nextcloud={nextcloud} faults={faults} log={log} />
         {path.map((value) => (
           <NavigationDestination key={value} value={value}>
             {destination(value)}
