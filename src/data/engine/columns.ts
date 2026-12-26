@@ -1,7 +1,7 @@
 import type { Column } from '../../model';
 import type { BoardsBackend, RemoteColumn } from '../backends/types';
 import { nextOrder } from '../deck/order';
-import type { Row, SyncMeta, Tables, Tx } from '../store/types';
+import type { Row, Tables, Tx } from '../store/types';
 import { contentsOf, dropHeld } from './boards';
 import {
   applyNamed, contentId, dropGoneColumn, heldCard, holdDeleteChanged, planNamed, purgeColumn, releaseRestored, renamed, type BoardRun, type ContentHold,
@@ -187,10 +187,12 @@ export function reconcileColumns(ctx: EngineContext, tx: Tx, run: BoardRun, held
 
 /**
  * Decision 8: the first column in the read not known when the create was stamped, not another
- * row's, with the same title, and made no earlier than the stamp less 15 minutes.
+ * row's, with the title it was sent with or its current `title` (renamed since; a stamp without
+ * one: the current title only), and made no earlier than the stamp less 15 minutes.
  */
-function adoptableColumn(columns: readonly RemoteColumn[], sent: NonNullable<SyncMeta['sent']>, title: string, taken: Map<number, string>): RemoteColumn | undefined {
-  return adoptable(columns, sent, taken, (cloud) => ({ id: cloud.id, lastModified: cloud.lastModified }), (cloud) => cloud.title === title);
+function adoptableColumn(columns: readonly RemoteColumn[], sent: NonNullable<ColumnSync['sent']>, title: string, taken: Map<number, string>): RemoteColumn | undefined {
+  const titles = new Set([sent.title ?? title, title]);
+  return adoptable(columns, sent, taken, (cloud) => ({ id: cloud.id, lastModified: cloud.lastModified }), (cloud) => titles.has(cloud.title));
 }
 
 // -- pushing ---------------------------------------------------------------------------------------
@@ -221,10 +223,12 @@ export async function pushColumns(ctx: EngineContext, backend: BoardsBackend, ru
 }
 
 /**
- * Decision 8: the create is stamped with the time and the columns the board had (stored before
- * the POST), so after a lost answer or a crash the next read adopts it instead of creating it again.
+ * Decision 8: the create is stamped with the time, the columns the board had and the title it is
+ * sent with (stored before the POST), so after a lost answer or a crash the next read adopts it
+ * instead of creating it again, even once it is renamed.
  */
 async function sendCreate(ctx: EngineContext, backend: BoardsBackend, run: BoardRun, id: string): Promise<boolean> {
+  let title: string | undefined;
   ctx.write((tx) => {
     const row = tx.raw('columns', id);
     if (!row) return;
@@ -232,12 +236,13 @@ async function sendCreate(ctx: EngineContext, backend: BoardsBackend, run: Board
       const remote = syncOf(other)?.remote;
       return remote ? [String(remote.id)] : [];
     });
-    tx.setSync('columns', id, { ...(row.sync ?? { backend: ctx.backendId }), sent: { at: ctx.now().toISOString(), known } });
+    title = row.data.title;
+    tx.setSync('columns', id, { ...(row.sync ?? { backend: ctx.backendId }), sent: { at: ctx.now().toISOString(), known, title } } as ColumnSync);
   });
   await ctx.stored();
   const row = ctx.store.getState().tables.columns.get(id);
-  if (!row || syncOf(row)?.remote || row.sync?.held) return true;
-  const result = await backend.createColumn(run.ref, { title: row.data.title, order: row.data.order });
+  if (!row || title === undefined || syncOf(row)?.remote || row.sync?.held) return true;
+  const result = await backend.createColumn(run.ref, { title, order: row.data.order });
   if (!result.ok) return failed(ctx, 'columns', id, result, 'create');
   const created = result.value;
   ctx.write((tx) => {

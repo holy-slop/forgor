@@ -160,13 +160,17 @@ export function reconcileCards(ctx: EngineContext, tx: Tx, run: BoardRun, held: 
   }
   for (const [id, row] of rows) {
     const sync = syncOf(row);
+    if (!sync || sync.remote || !sync.sent) continue;
+    // The stack and title it was sent with, or its current ones (moved or renamed since; a stamp without them: the current ones only).
     const stack = ids.stack.get(row.data.columnId);
-    if (!sync || sync.remote || !sync.sent || stack === undefined) continue;
-    const found = adoptable(run.contents.cards.filter((c) => c.ref.stackId === stack), sync.sent, byRemote,
-      (c) => ({ id: c.ref.cardId, lastModified: c.lastModified }), (c) => c.card.title === row.data.title);
-    if (!found) continue;
+    const stacks = new Set([sync.sent.column ?? stack, stack].filter((s) => s !== undefined));
+    const titles = new Set([sync.sent.title ?? row.data.title, row.data.title]);
+    const found = adoptable(run.contents.cards.filter((c) => stacks.has(c.ref.stackId)), sync.sent, byRemote,
+      (c) => ({ id: c.ref.cardId, lastModified: c.lastModified }), (c) => titles.has(c.card.title));
+    const columnId = found && ids.column.get(found.ref.stackId);
+    if (!found || columnId === undefined) continue;
     byRemote.set(found.ref.cardId, id);
-    tx.putRow('cards', id, landed(ctx, row, found, ids, row.data.columnId));
+    tx.putRow('cards', id, landed(ctx, row, found, ids, columnId));
   }
   const listed = new Set<number>();
   for (const cloud of run.contents.cards) {
@@ -476,8 +480,9 @@ export function addCopy(ctx: EngineContext, tx: Tx, mine: Card, columnId: string
 }
 
 /**
- * Decision 8: the create is stamped with the time and the cards its column had (stored before the
- * POST), so after a lost answer or a crash the next read adopts it instead of creating it again.
+ * Decision 8: the create is stamped with the time, the cards its column had, and the title and
+ * stack it is sent with (stored before the POST), so after a lost answer or a crash the next read
+ * adopts it instead of creating it again, even once it is renamed or moved.
  * It goes to the end of its column as the cloud has it; its done and tags follow as an update. A
  * card waits for its column's create; one whose column the cloud deleted asks first (#41, `cardMoves.ts`).
  */
@@ -486,6 +491,7 @@ async function sendCreate(ctx: EngineContext, backend: BoardsBackend, run: Board
   if (!row || syncOf(row)?.remote || row.sync?.deleted || !sendable(run.waiting, id, row) || !row.data.title.trim()) return true;
   const stack = idsOf(ctx, ctx.store.getState().tables, run).stack.get(row.data.columnId);
   if (stack === undefined || !run.contents.columns.some((c) => c.id === stack)) return true;
+  let title: string | undefined;
   ctx.write((tx) => {
     const now = tx.raw('cards', id);
     if (!now) return;
@@ -493,13 +499,14 @@ async function sendCreate(ctx: EngineContext, backend: BoardsBackend, run: Board
       const remote = syncOf(other)?.remote;
       return remote && remote.column === stack ? [String(remote.id)] : [];
     });
-    tx.setSync('cards', id, { ...(now.sync ?? { backend: ctx.backendId }), sent: { at: ctx.now().toISOString(), known } });
+    title = now.data.title;
+    tx.setSync('cards', id, { ...(now.sync ?? { backend: ctx.backendId }), sent: { at: ctx.now().toISOString(), known, title, column: stack } } as CardSync);
   });
   await ctx.stored();
   const sent = cardRow(ctx, id);
-  if (!sent || syncOf(sent)?.remote || sent.sync?.deleted || sent.sync?.held || sent.data.columnId !== row.data.columnId) return true;
+  if (!sent || title === undefined || syncOf(sent)?.remote || sent.sync?.deleted || sent.sync?.held || sent.data.columnId !== row.data.columnId) return true;
   const order = nextOrder(run.contents.cards.filter((c) => c.ref.stackId === stack).map((c) => ({ id: c.ref.cardId, order: c.card.order })));
-  const result = await backend.createCard(run.ref, stack, { title: sent.data.title, order, description: sent.data.description, due: sent.data.due });
+  const result = await backend.createCard(run.ref, stack, { title, order, description: sent.data.description, due: sent.data.due });
   if (!result.ok) return failed(ctx, 'cards', id, result, 'create');
   const created = result.value;
   ctx.write((tx) => {

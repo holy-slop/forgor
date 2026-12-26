@@ -63,7 +63,7 @@ describe('columns', () => {
     });
     h.deckFaults.after = (req) => (req.method === 'POST' && req.path === `/boards/${remote}/stacks` ? new TypeError('Network request failed') : undefined);
     expect(await h.pass()).toEqual(['offline']);
-    expect(tables().columns.get(created)?.sync).toEqual({ backend: BACKEND, sent: { at: NOW, known: [String(todo), String(doing)] } });
+    expect(tables().columns.get(created)?.sync).toEqual({ backend: BACKEND, sent: { at: NOW, known: [String(todo), String(doing)], title: 'Done' } });
     await h.restart();
     h.deckFaults.after = undefined;
 
@@ -81,6 +81,44 @@ describe('columns', () => {
     const again = h.deck.calls.length;
     expect(await h.pass()).toEqual([]);
     expect(writes(h, again)).toEqual([]);
+  });
+
+  it('a column renamed after a lost POST is adopted by the title it was sent with', async () => {
+    const { h, id, remote, tables, serverColumns } = await synced();
+    let created = '';
+    h.edit((tx) => {
+      created = createColumn(tx, id, 'Done');
+    });
+    h.deckFaults.after = (req) => (req.method === 'POST' && req.path === `/boards/${remote}/stacks` ? new TypeError('Network request failed') : undefined);
+    expect(await h.pass()).toEqual(['offline']);
+    h.deckFaults.after = undefined;
+    h.edit((tx) => renameColumn(tx, created, 'Finished'));
+
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    const done = (await h.deckCloud.listStacks(remote)).find((s) => s.title === 'Finished')!;
+    expect(writes(h, from)).toEqual([`PUT /boards/${remote}/stacks/${done.id}`]);
+    expect(await serverColumns()).toEqual(['To do', 'Doing', 'Finished']);
+    expect((tables().columns.get(created)?.sync as ColumnSync).remote).toEqual({ id: done.id });
+  });
+
+  it('a stamp stored without the sent title adopts by the current title', async () => {
+    const { h, id, remote, todo, doing, tables, serverColumns } = await synced();
+    let created = '';
+    h.edit((tx) => {
+      created = createColumn(tx, id, 'Done');
+    });
+    h.deckFaults.after = (req) => (req.method === 'POST' && req.path === `/boards/${remote}/stacks` ? new TypeError('Network request failed') : undefined);
+    expect(await h.pass()).toEqual(['offline']);
+    h.deckFaults.after = undefined;
+    // As an earlier version stored it.
+    h.store.transact((tx) => tx.setSync('columns', created, { backend: BACKEND, sent: { at: NOW, known: [String(todo), String(doing)] } }), { source: 'sync' });
+
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    expect(await serverColumns()).toEqual(['To do', 'Doing', 'Done']);
+    expect((tables().columns.get(created)?.sync as ColumnSync).remote).toBeDefined();
   });
 
   it('column order merges without asking (#43)', async () => {

@@ -2,7 +2,7 @@ import type { Card, Column, Label } from '../../../model';
 import { writeCardFields } from '../../deck/client';
 import { deckHttpError } from '../../deck/transport';
 import type { CardRef, CardWriteFields } from '../../deck/types';
-import { archiveCard, createCard, deleteCard, deleteColumn, deleteLabel, setCardDone, setDraft, updateBoard, updateCard } from '../../store/boards';
+import { archiveCard, createCard, deleteCard, deleteColumn, deleteLabel, moveCard, setCardDone, setDraft, updateBoard, updateCard } from '../../store/boards';
 import type { Row } from '../../store/types';
 import { conflictId, type Conflict } from '../../sync/conflicts';
 import { cardDirty } from '../boards';
@@ -124,7 +124,7 @@ describe('cards', () => {
     });
     h.deckFaults.after = (req) => (req.method === 'POST' && req.path === `/boards/${remote}/stacks/${todo}/cards` ? new TypeError('Network request failed') : undefined);
     expect(await h.pass()).toEqual(['offline']);
-    expect(tables().cards.get(created)?.sync).toEqual({ backend: BACKEND, sent: { at: NOW, known: [String(draft), String(other)] } });
+    expect(tables().cards.get(created)?.sync).toEqual({ backend: BACKEND, sent: { at: NOW, known: [String(draft), String(other)], title: 'New', column: todo } });
     await h.restart();
     h.deckFaults.after = undefined;
 
@@ -145,6 +145,31 @@ describe('cards', () => {
     const again = h.deck.calls.length;
     expect(await h.pass()).toEqual([]);
     expect(writes(h, again)).toEqual([]);
+  });
+
+  it('a card renamed and moved after a lost POST is adopted by the title and column it was sent with', async () => {
+    const { h, remote, todo, doing, tables, columnId } = await synced();
+    let created = '';
+    h.edit((tx) => {
+      created = createCard(tx, columnId('To do'), 'New', { description: 'Body' }, NOW);
+    });
+    h.deckFaults.after = (req) => (req.method === 'POST' && req.path === `/boards/${remote}/stacks/${todo}/cards` ? new TypeError('Network request failed') : undefined);
+    expect(await h.pass()).toEqual(['offline']);
+    h.deckFaults.after = undefined;
+    h.edit((tx) => {
+      updateCard(tx, created, { title: 'Renamed' });
+      moveCard(tx, created, columnId('Doing'), 0);
+    });
+
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from).filter((call) => call.startsWith('POST'))).toEqual([]);
+    const stacks = await h.deckCloud.listStacks(remote);
+    const all = stacks.flatMap((s) => s.cards.map((c) => ({ title: c.title, stack: s.id, id: c.id })));
+    expect(all.filter((c) => c.title === 'New' || c.title === 'Renamed')).toEqual([{ title: 'Renamed', stack: doing, id: expect.any(Number) }]);
+    const row = tables().cards.get(created)!;
+    expect((row.sync as CardSync).remote).toEqual(expect.objectContaining({ column: doing }));
+    expect(cardDirty(row)).toBe(false);
   });
 
   it('an edit made during the PUT is sent next pass', async () => {

@@ -1,7 +1,8 @@
 import type { TaskList } from '../../../model';
+import { createDemoAdapter } from '../../backends/demo';
 import { slugOf, type TaskListInfo } from '../../caldav/collections';
 import { HttpError } from '../../errors';
-import { createBoard } from '../../store/boards';
+import { addComment, createBoard, createCard, createColumn } from '../../store/boards';
 import { createList, deleteList, deleteTasks, updateList, updateTask } from '../../store/lists';
 import type { Row, Tx } from '../../store/types';
 import { conflictId, ownerKey, type Conflict } from '../../sync/conflicts';
@@ -759,6 +760,28 @@ describe('engine', () => {
     expect(h.store.getState().tables.lists.size).toBe(2);
     expect(h.store.getState().tables.boards.get(boardId)).toBe(board);
     expect(h.store.getState().tables.boards.size).toBe(1);
+  });
+
+  it('a lists-only adapter with the same id leaves board rows alone at launch', async () => {
+    const h = await harness();
+    h.engine.dispose();
+    // Board rows a boards-capable run of the same backend left: a comment stamped before its POST, and a card held on a conflict not recorded.
+    h.store.transact((tx) => {
+      const board = createBoard(tx, { title: 'Plans', color: '#0082c9' }, BACKEND);
+      const column = createColumn(tx, board, 'To do');
+      const card = createCard(tx, column, 'Draft', {}, '2026-12-25T10:00:00.000Z');
+      tx.setSync('cards', card, { backend: BACKEND, held: 'board:x|card|fields' });
+      const comment = addComment(tx, card, 'Hi', '2026-12-25T10:00:00.000Z');
+      tx.setSync('comments', comment, { backend: BACKEND, sent: { at: '2026-12-25T10:00:00.000Z', known: [] } });
+    }, { source: 'sync' });
+    const boardTables = () => {
+      const { boards, columns, cards, labels, comments } = h.store.getState().tables;
+      return JSON.stringify([boards, columns, cards, labels, comments].map((table) => [...table]));
+    };
+    const before = boardTables();
+    const listsOnly = engineFor(h, createDemoAdapter({ lists: h.lists, todos: h.todos }));
+    await listsOnly.run({ full: true, edit: false }, () => undefined);
+    expect(boardTables()).toBe(before);
   });
 });
 

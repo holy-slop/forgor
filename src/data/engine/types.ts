@@ -51,10 +51,12 @@ export interface BoardSync extends SyncMeta {
 
 /**
  * A column row's sync metadata: its stack id, and the column as last synced. No `remote`: a create
- * not confirmed yet (`sent` once its POST may have gone out, decision 8). `force`: Delete Anyway
- * was chosen (#44), so the delete goes out unchecked.
+ * not confirmed yet (`sent` once its POST may have gone out, decision 8, with the `title` it was
+ * sent with; a stamp stored before that field has none). `force`: Delete Anyway was chosen (#44),
+ * so the delete goes out unchecked.
  */
 export interface ColumnSync extends SyncMeta {
+  sent?: NonNullable<SyncMeta['sent']> & { title?: string };
   remote?: { id: number };
   base?: { title: string; order: number };
   force?: true;
@@ -72,13 +74,15 @@ export type CardBase = Pick<Card, 'title' | 'description' | 'due' | 'done' | 'la
 /**
  * A card row's sync metadata: its card id and the stack it was last seen in, and the card as last
  * synced (tags as local ids). No `remote`: a create not confirmed yet (`sent` once its POST may
- * have gone out, decision 8). `force`: Delete Anyway was chosen (#40), so the delete goes out
+ * have gone out, decision 8, with the `title` and the stack, `column`, it was sent with; a stamp
+ * stored before those fields has neither). `force`: Delete Anyway was chosen (#40), so the delete goes out
  * unchecked. Unarchive and Apply (#39) is a base that says archived under a row that doesn't.
  * `folded`: fields the merge of a `moveClash` (#37) found changed on both sides, decided as a
  * merge once the move is chosen (a copy, or a `fields` conflict; `cardMoves.ts`).
  * `comments`: the card's comment count its comments were last listed at (absent: never listed).
  */
 export interface CardSync extends SyncMeta {
+  sent?: NonNullable<SyncMeta['sent']> & { title?: string; column?: number };
   remote?: { id: number; column: number; lastModified?: number };
   base?: CardBase;
   force?: true;
@@ -233,7 +237,11 @@ export interface Pass {
   boards?: Map<string, RemoteBoard>;
   /** Lists and boards missing from this pass's listings that are kept for their pending work (#28, #47). */
   gone: Set<string>;
-  /** Lists and boards whose fields conflict could not be recorded: nothing of theirs is sent this pass. */
+  /**
+   * Lists and boards whose fields conflict could not be recorded. A list sends nothing this pass
+   * (neither its fields nor its tasks); a board skips only its field update (its contents, archive
+   * and delete still go).
+   */
   unheld: Set<string>;
   /** Cards (local ids) whose comments are read every pass while watched (an open card; `SyncEngine.watch`). */
   readonly watched: ReadonlySet<string>;

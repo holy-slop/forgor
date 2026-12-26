@@ -126,7 +126,7 @@ export class SyncEngine implements SyncTarget {
     if (!this.started) {
       this.started = true;
       try {
-        refuseInterrupted(this.ctx); // a comment stamped by an earlier run may have been posted
+        if (this.options.adapter.boards) refuseInterrupted(this.ctx); // a comment stamped by an earlier run may have been posted
       } catch (error) {
         this.ctx.log(`sync: interrupted comments not refused: ${errorCategory(error)}`);
       }
@@ -270,12 +270,17 @@ export class SyncEngine implements SyncTarget {
     for (const id of ids) if (!resolvers.has(id)) resolvers.set(id, register(id));
   }
 
-  /** Holds of this backend's rows whose conflict is not recorded (a crash between the two, or a drop) end. */
+  /**
+   * Holds of this backend's rows whose conflict is not recorded (a crash between the two, or a
+   * drop) end: in the tables of the parts the adapter has (lists and tasks, boards and their contents).
+   */
   private releaseOrphanHolds(): void {
     const { center, store, backendId } = this.ctx;
     if (!center.getSnapshot().loaded) return; // the conflicts aren't known yet
     const tables = store.getState().tables;
-    const orphans = HELD_TABLES.flatMap((table) =>
+    const { lists, boards } = this.options.adapter;
+    const parts = HELD_TABLES.filter((table) => (table === 'lists' || table === 'tasks' ? !!lists : !!boards));
+    const orphans = parts.flatMap((table) =>
       [...tables[table]].filter(([, row]) => row.sync?.backend === backendId && row.sync.held && !center.has(row.sync.held)).map(([id]) => ({ table, id })),
     );
     if (!orphans.length) return;

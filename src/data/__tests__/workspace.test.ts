@@ -548,20 +548,28 @@ describe('Workspace with a boards backend', () => {
 
   it('a boards-only adapter never touches lists, and a lists-only one never touches boards', async () => {
     const { workspace, ids } = await makeWorkspace({ lists: [{ name: 'Home', tasks: [{ title: 'milk' }] }], boards: [{ title: 'Local' }] });
+    // Different ids, so a row either one claimed would show it.
     const server = deckDemo();
-    workspace.connect(server.adapter);
+    workspace.connect({ ...server.adapter, id: 'boards-only' });
     await workspace.sync({ full: true });
     expect(workspace.store.getState().tables.lists.get(ids.Home)!.sync).toBeUndefined();
     expect([...workspace.store.getState().tables.tasks.values()].every((r) => r.sync === undefined)).toBe(true);
     await workspace.disconnect();
 
+    const boardTables = () => {
+      const { boards, columns, cards, labels, comments } = workspace.store.getState().tables;
+      return JSON.stringify([boards, columns, cards, labels, comments].map((table) => [...table]));
+    };
+    const before = boardTables();
     const lists = demo({ m: 'buy milk' });
-    workspace.connect(lists.adapter);
+    workspace.connect({ ...lists.adapter, id: 'lists-only' });
     await workspace.sync({ full: true });
+    expect(workspace.store.getState().tables.lists.size).toBeGreaterThan(1);
+    // The board rows, synced before or local, are as they were: nothing of them goes to the lists-only backend.
+    expect(boardTables()).toBe(before);
     const boards = [...workspace.store.getState().tables.boards.values()];
     expect(boards.find((b) => b.data.id === ids.Local)!.sync).toBeUndefined();
-    // The boards synced before keep their metadata; nothing of them goes to the lists-only backend.
-    expect(boards.filter((b) => b.sync).every((b) => b.sync!.backend === 'demo')).toBe(true);
+    expect(boards.filter((b) => b.sync).every((b) => b.sync!.backend === 'boards-only')).toBe(true);
     await workspace.disconnect();
   });
 

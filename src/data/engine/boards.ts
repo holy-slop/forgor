@@ -499,7 +499,8 @@ function applyMerge(tx: Tx, id: string, row: Row<Board>, plan: MergePlan, held?:
 /**
  * #47: a field changed on both sides to different values. The conflict is recorded first, then
  * the row is held on it (merged fields applied, conflicted ones mine, the listing as base). If it
- * can't be recorded, nothing of the board is sent this pass and the next pass meets it again.
+ * can't be recorded, the board's field update waits this pass (`pass.unheld`) and the next pass
+ * meets it again.
  */
 async function holdFields(ctx: EngineContext, id: string, cloud: RemoteBoard, pass: Pass): Promise<void> {
   const row = boardRow(ctx, id);
