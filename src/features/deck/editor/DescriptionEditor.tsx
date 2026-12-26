@@ -6,8 +6,8 @@
  * `MarkdownDescriptionField`.
  */
 import { RNHostView } from '@expo/ui/swift-ui';
-import { useState } from 'react';
-import { PlatformColor, StyleSheet, Text, View } from 'react-native';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type LayoutChangeEvent, PlatformColor, StyleSheet, Text, View } from 'react-native';
 
 import { shortPreview } from '../preview';
 import DescriptionEditorDom from './DescriptionEditorDom';
@@ -40,11 +40,26 @@ export function DescriptionEditor(props: DescriptionEditorProps) {
   return <DocumentEditor key={props.docKey} {...props} />;
 }
 
-function DocumentEditor({ markdown, docKey, placeholder, onPress, testID }: DescriptionEditorProps) {
-  const [ready, setReady] = useState(false);
-  const [height, setHeight] = useState(() => estimateHeight(markdown));
+interface WebViewProps {
+  markdown: string;
+  docKey: string;
+  placeholder?: string;
+  height: number;
+  setReady: (ready: boolean) => void;
+  setHeight: (height: number) => void;
+  onPressText: () => Promise<void>;
+}
 
-  const editor = (
+/**
+ * The WebView, rendered again only when what it shows changes. Expo's DOM wrapper sends a
+ * WebView its props (`injectJavaScript`) after every render, and the call fails ("Unable to find
+ * the 'DomWebView' view with tag N", an unhandled rejection) while the native view isn't there.
+ */
+const DocumentWebView = memo(function DocumentWebView({
+  markdown, docKey, placeholder, height, setReady, setHeight, onPressText,
+}: WebViewProps) {
+  const dom = useMemo(() => ({ scrollEnabled: false, style: { height }, containerStyle: { width: '100%' as const, height } }), [height]);
+  return (
     <DescriptionEditorDom
       markdown={markdown}
       docKey={docKey}
@@ -54,10 +69,27 @@ function DocumentEditor({ markdown, docKey, placeholder, onPress, testID }: Desc
       onReady={async (key) => { if (key === docKey) setReady(true); }}
       onContentHeight={async (h) => setHeight(Math.max(MIN_HEIGHT, h))}
       onOpenLink={openLinkNatively}
-      onPressText={async () => onPress?.()}
-      dom={{ scrollEnabled: false, style: { height }, containerStyle: { width: '100%', height } }}
+      onPressText={onPressText}
+      dom={dom}
     />
   );
+});
+
+function DocumentEditor({ markdown, docKey, placeholder, onPress, testID }: DescriptionEditorProps) {
+  const [ready, setReady] = useState(false);
+  const [height, setHeight] = useState(() => estimateHeight(markdown));
+  // The WebView mounts once SwiftUI has placed its container (a layout with a width): before that,
+  // `RNHostView`'s content has no native view yet for Expo's prop messages to reach.
+  const [placed, setPlaced] = useState(false);
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    if (event.nativeEvent.layout.width > 0) setPlaced(true);
+  }, []);
+  // The latest `onPress` for the WebView's tap, without rendering it again for a new function.
+  const press = useRef(onPress);
+  useLayoutEffect(() => {
+    press.current = onPress;
+  });
+  const onPressText = useCallback(async () => press.current?.(), []);
 
   // Until the WebView reports ready (~1 s on first load), show the text natively instead of a blank.
   const preview = ready ? null : (
@@ -71,8 +103,13 @@ function DocumentEditor({ markdown, docKey, placeholder, onPress, testID }: Desc
 
   return (
     <RNHostView matchContents={{ vertical: true }}>
-      <View testID={testID} style={{ width: '100%', minHeight: MIN_HEIGHT }}>
-        <View pointerEvents={ready ? 'auto' : 'none'} style={[{ width: '100%', height }, !ready && styles.pending]}>{editor}</View>
+      <View testID={testID} onLayout={placed ? undefined : onLayout} style={{ width: '100%', minHeight: MIN_HEIGHT }}>
+        <View pointerEvents={ready ? 'auto' : 'none'} style={[{ width: '100%', height }, !ready && styles.pending]}>
+          {placed ? (
+            <DocumentWebView markdown={markdown} docKey={docKey} placeholder={placeholder} height={height}
+              setReady={setReady} setHeight={setHeight} onPressText={onPressText} />
+          ) : null}
+        </View>
         {preview}
       </View>
     </RNHostView>
