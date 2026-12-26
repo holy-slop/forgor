@@ -32,7 +32,7 @@ export async function makeWorkspace(
   await workspace.start();
   const ids: Record<string, string> = {};
   const seen = (name: string, id: string) => {
-    if (name in ids) throw new Error(`makeWorkspace: duplicate seed name "${name}"`);
+    if (Object.hasOwn(ids, name)) throw new Error(`makeWorkspace: duplicate seed name "${name}"`);
     ids[name] = id;
   };
   workspace.store.transact((tx) => {

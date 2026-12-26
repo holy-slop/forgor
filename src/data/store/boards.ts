@@ -4,7 +4,8 @@ import { nextOrder, reorderValues } from '../deck/order';
 import { setLocation } from './location';
 import type { Draft, Tx } from './types';
 
-const draftKeys = (cardId: string) => [`comment:${cardId}`, `description:${cardId}`];
+/** The card's drafts: only its comment composer keeps one. */
+const draftKeys = (cardId: string) => [`comment:${cardId}`];
 
 function need<T>(value: T | undefined, what: string): T {
   if (value === undefined) throw new Error(`${what} not found`);

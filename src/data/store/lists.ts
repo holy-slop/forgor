@@ -57,21 +57,6 @@ function writeTask(tx: Tx, listId: string, uid: string, task: Task, before: Task
   tx.put('tasks', rid, { id: rid, listId, task });
 }
 
-/** Writes what differs from the stored tasks of the list. `skipUid` is an unsaved draft: never stored. */
-export function applyTaskMap(tx: Tx, listId: string, next: TaskMap, skipUid?: string): void {
-  const prev = tasksOf(tx, listId);
-  const ids = tx.state().index.taskIdByUid.get(listId);
-  for (const uid of Object.keys(next)) {
-    if (uid === skipUid) continue;
-    writeTask(tx, listId, uid, next[uid], prev[uid], ids?.get(uid));
-  }
-  for (const uid of Object.keys(prev)) {
-    if (uid === skipUid || uid in next) continue;
-    const id = ids?.get(uid);
-    if (id) tx.remove('tasks', id, 'user');
-  }
-}
-
 /**
  * Writes only the uids that differ between `from` (the map a screen last saw) and `next`, and
  * deletes only uids in `from` that `next` lacks, so a task that arrived after `from` is left alone.

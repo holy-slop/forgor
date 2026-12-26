@@ -1,11 +1,9 @@
-import { AuthError } from '../../errors';
 import { DeckClient, createDeckClient, writeCardFields } from '../client';
 import { toDeckDate } from '../dates';
 import { gatedDeckServer } from './helpers/gates';
 import { MemoryDeckStore } from '../memoryStore';
 import type { CardRef } from '../types';
 import card from './fixtures/card.json';
-import upcoming from './fixtures/upcoming.json';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
 
@@ -312,45 +310,6 @@ describe('comments', () => {
   });
 });
 
-describe('listUpcomingCards', () => {
-  it('flattens the overview buckets without "nodue" and maps board id and title', async () => {
-    const { client, calls } = recorded(upcoming);
-    const cards = await client.listUpcomingCards();
-    expect(calls[0].url).toBe('https://cloud.test/ocs/v2.php/apps/deck/api/v1.0/overview/upcoming');
-    expect(cards.map((c) => [c.id, c.boardId, c.boardTitle, c.duedate, c.stackId])).toEqual([
-      [601, 45, 'Board A', '2026-12-10T09:00:00.000Z', 81],
-      [602, 46, 'Board B', '2026-12-15T16:00:00.000Z', 82],
-      [603, 45, 'Board A', '2027-02-01T09:00:00.000Z', 81],
-    ]);
-  });
-
-  it('falls back to boards + stacks (N+1) when the overview fails, with the same selection', async () => {
-    const { deck, server, boardId, todo, doing } = setup();
-    server.addCard(todo, { title: 'due', duedate: '2026-12-16T09:00:00+00:00' });
-    server.addCard(doing, { title: 'overdue', duedate: '2026-12-01T09:00:00+00:00' });
-    server.addCard(todo, { title: 'none' });
-    server.addCard(todo, { title: 'done', duedate: '2026-12-16T09:00:00+00:00', done: '2026-12-15T09:00:00+00:00' });
-    const archivedBoard = server.addBoard({ title: 'Old', color: '000000', archived: true });
-    server.addCard(server.addStack(archivedBoard, { title: 's', order: 0 }), { title: 'old', duedate: '2026-12-16T09:00:00+00:00' });
-    const viaOverview = (await deck.listUpcomingCards()).map((c) => c.title).sort();
-    server.gate.fail({ path: /overview\/upcoming$/ }, 500);
-    const viaFallback = await deck.listUpcomingCards();
-    expect(viaFallback.map((c) => c.title).sort()).toEqual(viaOverview);
-    expect(viaOverview).toEqual(['due', 'overdue']);
-    expect(viaFallback[0]).toMatchObject({ boardId, boardTitle: 'Board' });
-    expect(server.calls.slice(-3)).toEqual(['GET ocs:/apps/deck/api/v1.0/overview/upcoming', 'GET /boards?details=true', `GET /boards/${boardId}/stacks`]);
-  });
-
-  it('does not fall back when signed out or offline', async () => {
-    const { deck, server } = setup();
-    server.gate.fail({ path: /overview/ }, 401);
-    await expect(deck.listUpcomingCards()).rejects.toBeInstanceOf(AuthError);
-    server.gate.fail({ path: /overview/ }, 'offline');
-    await expect(deck.listUpcomingCards()).rejects.toThrow(/reach/);
-    expect(server.calls.filter((c) => c.startsWith('GET /boards'))).toEqual([]);
-  });
-});
-
 it('MemoryDeckStore is a DeckClient over the memory server', () => {
   expect(new MemoryDeckStore()).toBeInstanceOf(DeckClient);
 });
@@ -366,19 +325,4 @@ it('serializes competing label writes including intervening removals', async () 
   await Promise.all([remove(), add(), remove()]);
   expect(server.calls.filter(call => call.endsWith('/assignLabel'))).toHaveLength(2);
   expect(server.card(id)!.labelIds).toEqual([]);
-});
-
-it('filters personal assignments on fallback and reports missing identity', async () => {
-  const client = (id?: string) => new DeckClient(async ({ path }) => {
-    if (path.endsWith('/upcoming')) throw new Error('unavailable');
-    if (path === '/cloud/user') return { id };
-    if (path === '/boards?details=true') return [{ id: 1, labels: [], title: 'shared' }];
-    return [{ id: 2, cards: [[], ['me'], ['me', 'other'], ['other']].map((users, i) => ({
-      ...card, id: i + 1, done: null, duedate: NOW.toISOString(),
-      assignedUsers: users.map(uid => ({ participant: { uid } })),
-    })) }];
-  });
-  expect((await client('me').listUpcomingCards()).map(c => c.id)).toEqual([1, 2, 3]);
-  await expect(client().listUpcomingCards()).rejects.toThrow(/user/i);
-  await expect(client('me').listOverviewCards()).rejects.toThrow('unavailable');
 });

@@ -107,9 +107,6 @@ function Presentation({ session, id, onClose, meta }: {
   // A backend that cannot store comments hides the section; the comments stay on the device.
   const comments = useSyncExternalStore(workspace.subscribeStatus, () => workspace.boardSupports(session.boardId).comments);
   const recentLabels = useRecentLabels(meta);
-  // A description kept from an earlier edit that was not saved: Resume or Discard. Drafts are not
-  // part of the board snapshot, so the sheet reads them as their own subscription.
-  const kept = useSyncExternalStore(session.subscribe, () => session.descriptionDraft(id)?.markdown);
   const unsent = useSyncExternalStore(session.subscribe, () => session.commentDraft(id));
 
   const patch = (change: Partial<CardDraft>) => setDraft((current) => current && { ...current, ...change });
@@ -139,9 +136,7 @@ function Presentation({ session, id, onClose, meta }: {
     for (const write of writes) {
       switch (write.kind) {
         case 'fields': session.updateCard(id, write.patch); break;
-        case 'description':
-          session.saveDescription(id, { original: base.description, markdown: write.markdown, plain: true });
-          break;
+        case 'description': session.updateCard(id, { description: write.markdown }); break;
         case 'label':
           if (write.on) session.assignLabel(id, write.labelId);
           else session.unassignLabel(id, write.labelId);
@@ -216,12 +211,7 @@ function Presentation({ session, id, onClose, meta }: {
             </HStack>
             <CardDescriptionField markdown={card.description} draft={draft.description}
               docKey={session.boardId + ':' + id}
-              onChange={(description) => patch({ description })}
-              // A kept draft's Resume/Discard is offered until the description is edited here (Resume
-              // is such an edit); Done then saves the new text in its place.
-              recovery={kept !== undefined && draft.description === base.description ? {
-                markdown: kept, onDiscard: () => session.discardDescription(id),
-              } : undefined} />
+              onChange={(description) => patch({ description })} />
           </Section>
           <DueDatePicker value={cardDueToPicker(draft.due)} accent={accent}
             onChange={(due) => patch({ due: pickerToCardDue(due) })} />

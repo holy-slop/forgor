@@ -42,7 +42,7 @@ jest.mock('../../../ui/components/AddBubble', () => ({
 }));
 jest.mock('../../../ui/components/ListHeading', () => ({ ListHeading: 'Heading', useTitleInBar: () => ({}) }));
 jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
-jest.mock('../../../ui/components/States', () => ({ EmptyState: 'Empty', LoadingState: 'Loading', ErrorBanner: 'Banner', StatusLine: 'Status' }));
+jest.mock('../../../ui/components/States', () => ({ EmptyState: 'Empty', LoadingState: 'Loading', ErrorBanner: 'Banner' }));
 jest.mock('../../tasks/EditableTitle', () => ({ EditableTitle: 'Field' }));
 jest.mock('../../tasks/TaskRowDetails', () => ({ TaskRowDetails: 'Details' }));
 jest.mock('../../../ui/dateFormat', () => ({ ...jest.requireActual('../../../ui/dateFormat'), formatDue: String }));

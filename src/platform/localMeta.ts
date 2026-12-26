@@ -1,7 +1,6 @@
 import { SQLiteStorage } from 'expo-sqlite/kv-store';
 
-import type { NextcloudAccount } from '../data/account';
-import { type KeyValueStore, LocalMeta, MemoryKeyValueStore } from '../data/local';
+import { type KeyValueStore, LocalMeta } from '../data/local';
 
 /**
  * On-device storage for `LocalMeta` (list groups, smart lists, list/board preferences,
@@ -10,7 +9,7 @@ import { type KeyValueStore, LocalMeta, MemoryKeyValueStore } from '../data/loca
  * App-only: the Node scripts never import this file (they use `MemoryKeyValueStore`).
  */
 
-/** One SQLite file holds every account's metadata; each account has its own key namespace. */
+/** One SQLite file holds the metadata, under key namespaces (the device's is `DEVICE_NAMESPACE`). */
 const DATABASE_NAME = 'forgor-local-meta.db';
 
 /** Separates the namespace from `LocalMeta`'s own keys (`groups`, `list:<url>`, …). */
@@ -34,8 +33,7 @@ export class SqliteKeyValueStore implements KeyValueStore {
   private readonly prefix: string;
 
   /**
-   * @param namespace non-empty and without `/`, so no namespace's keys can overlap another's
-   *   (use `accountNamespace`).
+   * @param namespace non-empty and without `/`, so no namespace's keys can overlap another's.
    * @param storage the expo-sqlite store; defaults to the app's shared database.
    */
   constructor(namespace: string, private readonly storage: Storage = metaStorage()) {
@@ -64,39 +62,7 @@ export class SqliteKeyValueStore implements KeyValueStore {
   }
 }
 
-/**
- * The namespace for an account's metadata: the same server and login name always give the same
- * namespace (signing in again finds the metadata again); the app password is not part of it.
- * Both parts are URI-encoded, so the result never contains the `/` separator.
- */
-export function accountNamespace(account: Pick<NextcloudAccount, 'server' | 'loginName'>): string {
-  return `account:${encodeURIComponent(account.server)}:${encodeURIComponent(account.loginName)}`;
-}
-
 /** The device's `LocalMeta`: one for the app, whatever account is connected (`DEVICE_NAMESPACE`). */
 export function createDeviceMeta(storage?: Storage): LocalMeta {
   return new LocalMeta(new SqliteKeyValueStore(DEVICE_NAMESPACE, storage));
-}
-
-/**
- * The app's wiring point for `LocalMeta`: create one per session and hand it to the screens.
- * - a Nextcloud account: persisted in SQLite under the account's namespace;
- * - `null` (demo mode): in memory, so leaving the demo forgets it like the demo's tasks.
- */
-export function createLocalMeta(account: Pick<NextcloudAccount, 'server' | 'loginName'> | null): LocalMeta {
-  return new LocalMeta(account ? new SqliteKeyValueStore(accountNamespace(account)) : new MemoryKeyValueStore());
-}
-
-/**
- * Everything the signed-in tree keeps on the device for one account, in one SQLite namespace:
- * `local` backs the account's larger records (too large for SecureStore) and `meta` is
- * the `LocalMeta` over the same store (their key names never overlap). `null` (demo mode) gives
- * memory stores, so leaving the demo forgets them.
- */
-export function createAccountStorage(
-  account: Pick<NextcloudAccount, 'server' | 'loginName'> | null,
-  storage?: Storage
-): { local: KeyValueStore; meta: LocalMeta } {
-  const local = account ? new SqliteKeyValueStore(accountNamespace(account), storage) : new MemoryKeyValueStore();
-  return { local, meta: new LocalMeta(local) };
 }

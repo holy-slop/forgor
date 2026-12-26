@@ -36,21 +36,7 @@ export function reorderValues<I extends string | number>(
   return values;
 }
 
-/** The index that puts a card after every other card of the target stack. */
-export function endIndex<I extends string | number>(items: readonly Ordered<I>[], movedId: I): number {
-  return items.filter((it) => it.id !== movedId).length;
-}
-
 /** The order for a new card at the bottom: one past the largest value (0 when empty). */
 export function nextOrder(items: readonly Ordered[]): number {
   return items.length === 0 ? 0 : Math.max(...items.map((it) => it.order)) + 1;
-}
-
-/** The list with `id` moved to final index `toIndex` (clamped); the same list if `id` is absent. */
-export function moveInList<T extends { id: string | number }>(items: readonly T[], id: T['id'], toIndex: number): T[] {
-  const from = items.findIndex((it) => it.id === id);
-  if (from < 0) return items as T[];
-  const rest = items.filter((it) => it.id !== id);
-  const at = Math.max(0, Math.min(rest.length, toIndex));
-  return [...rest.slice(0, at), items[from], ...rest.slice(at)];
 }

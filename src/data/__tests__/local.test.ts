@@ -3,6 +3,9 @@ import { LocalMeta, MemoryKeyValueStore, type SmartListDefinition } from '../loc
 const store = new MemoryKeyValueStore();
 const meta = new LocalMeta(store);
 
+/** A list icon kept on the device (nothing in the app writes one now; `getIcon` reads it as a fallback). */
+const keepIcon = (kv: MemoryKeyValueStore, url: string, icon: string) => kv.set(`icon:${url}`, JSON.stringify({ version: 1, value: icon }));
+
 it('persists groups and filters as independent snapshots', async () => {
   const groups = [{ id: 'g', name: 'Group', listIds: ['b', 'a'] }];
   const smart: SmartListDefinition[] = [{
@@ -22,15 +25,13 @@ it('persists groups and filters as independent snapshots', async () => {
 it('isolates prefs and icons by list and board', async () => {
   await meta.setListPrefs('a', { sort: 'due', showCompleted: true });
   await meta.setBoardPrefs('b1', { view: 'columns', currentColumnId: 'c2' });
-  await meta.setIcon('a', 'star');
+  await keepIcon(store, 'a', 'star');
   expect(await meta.getListPrefs('a')).toEqual({ sort: 'due', showCompleted: true });
   expect(await meta.getBoardPrefs('b1')).toEqual({ view: 'columns', currentColumnId: 'c2' });
   expect(await meta.getIcon('a')).toBe('star');
   expect(await meta.getListPrefs('b')).toBeNull();
   expect(await meta.getBoardPrefs('b2')).toBeNull();
   expect(await meta.getIcon('b')).toBeNull();
-  await meta.setIcon('a', null);
-  expect(await store.get('icon:a')).toBeNull();
 });
 
 it('versions each entry and ignores broken or unknown envelopes', async () => {
@@ -44,42 +45,27 @@ it('versions each entry and ignores broken or unknown envelopes', async () => {
   }
 });
 
-it('removes only the deleted list and board keys, including stored legacy sections', async () => {
+it('removes only the deleted list and board keys', async () => {
   const kv = new MemoryKeyValueStore();
   const local = new LocalMeta(kv);
-  await kv.set('sections:a', JSON.stringify({ version: 1, value: { sections: [], membership: {} } }));
-  await kv.set('membership:a', JSON.stringify({ version: 1, value: {} }));
   await local.setListPrefs('a', { sort: 'due', showCompleted: true });
-  await local.setIcon('a', 'star');
-  await local.setIcon('b', 'heart');
+  await keepIcon(kv, 'a', 'star');
+  await keepIcon(kv, 'b', 'heart');
   await local.setBoardPrefs('b1', { view: 'columns' });
   await local.setBoardPrefs('b2', { view: 'list' });
   await local.forgetList('a');
   await local.forgetBoard('b1');
-  for (const key of ['sections:a', 'membership:a', 'list:a', 'icon:a', 'board:b1']) {
+  for (const key of ['list:a', 'icon:a', 'board:b1']) {
     expect(await kv.get(key)).toBeNull();
   }
   expect(await local.getIcon('b')).toBe('heart');
   expect(await local.getBoardPrefs('b2')).toEqual({ view: 'list' });
 });
 
-it('renameList moves the icon, the list preferences and group membership to the new URL', async () => {
+it('removeList forgets the icon and the preferences and leaves its group (positions kept)', async () => {
   const kv = new MemoryKeyValueStore();
   const local = new LocalMeta(kv);
-  await local.setIcon('a', 'star');
-  await local.setListPrefs('a', { sort: 'due', showCompleted: true });
-  await local.setGroups([{ id: 'g', name: 'G', listIds: ['x', 'a'] }, { id: 'h', name: 'H', listIds: ['y'] }]);
-  await local.renameList('a', 'b');
-  expect(await local.getIcon('a')).toBeNull();
-  expect(await local.getIcon('b')).toBe('star');
-  expect(await local.getListPrefs('a')).toBeNull();
-  expect(await local.getListPrefs('b')).toEqual({ sort: 'due', showCompleted: true });
-  expect(await local.getGroups()).toEqual([{ id: 'g', name: 'G', listIds: ['x', 'b'] }, { id: 'h', name: 'H', listIds: ['y'] }]);
-});
-
-it('removeList forgets the icon and the preferences and leaves its group (positions kept)', async () => {
-  const local = new LocalMeta(new MemoryKeyValueStore());
-  await local.setIcon('a', 'star');
+  await keepIcon(kv, 'a', 'star');
   await local.setListPrefs('a', { sort: 'due', showCompleted: true });
   const groups = [{ id: 'g', name: 'G', listIds: ['x', 'a'], position: 2 }, { id: 'h', name: 'H', listIds: ['y'] }];
   await local.setGroups(groups);
@@ -166,7 +152,7 @@ describe('synchronous reads (what the screens gate on)', () => {
     await writer.setGroups([{ id: 'g', name: 'G', listIds: ['a'] }]);
     await writer.setListPrefs('a', { sort: 'title', showCompleted: false });
     await writer.setBoardPrefs('b', { view: 'columns', currentColumnId: 'c' });
-    await writer.setIcon('a', 'star');
+    await keepIcon(kv, 'a', 'star');
     const local = new LocalMeta(kv);
     expect(local.groups()).toBeUndefined();
     expect(local.smartLists()).toBeUndefined();
@@ -183,32 +169,25 @@ describe('synchronous reads (what the screens gate on)', () => {
   });
 
   it('follow every write of this LocalMeta', async () => {
-    const local = new LocalMeta(new MemoryKeyValueStore());
-    await local.load({ lists: [], boards: [] });
-    await local.setGroups([{ id: 'g', name: 'G', listIds: ['a', 'b'] }]);
+    const kv = new MemoryKeyValueStore();
+    await keepIcon(kv, 'a', 'star');
+    const local = new LocalMeta(kv);
+    await local.load({ lists: ['a'], boards: [] });
+    await local.setGroups([{ id: 'g', name: 'G', listIds: ['c', 'b'] }]);
     await local.updateGroups(groups => [...groups, { id: 'h', name: 'H', listIds: [] }]);
     expect(local.groups()?.map(g => g.id)).toEqual(['g', 'h']);
     const smart: SmartListDefinition[] = [{ id: 's', name: 'S', icon: 'star', color: '#000000', filter: { includeCompleted: true } }];
     await local.setSmartLists(smart);
     expect(local.smartLists()).toEqual(smart);
-    await local.setListPrefs('a', { sort: 'due', showCompleted: true });
-    await local.setIcon('a', 'star');
-    await local.renameList('a', 'c');
-    expect(local.listPrefs('a')).toBeNull();
-    expect(local.icon('a')).toBeNull();
+    await local.setListPrefs('c', { sort: 'due', showCompleted: true });
     expect(local.listPrefs('c')).toEqual({ sort: 'due', showCompleted: true });
-    expect(local.icon('c')).toBe('star');
-    expect(local.groups()?.[0].listIds).toEqual(['c', 'b']);
+    expect(local.icon('a')).toBe('star');
+    await local.removeList('a');
+    expect(local.icon('a')).toBeNull();
     await local.removeList('c');
     expect(local.listPrefs('c')).toBeNull();
-    expect(local.icon('c')).toBeNull();
     expect(local.groups()?.[0].listIds).toEqual(['b']);
-    await local.setIcon('b', 'heart');
-    await local.setIcon('b', null);
-    expect(local.icon('b')).toBeNull();
-    await local.setBoardPrefs('x', { view: 'columns' });
-    await local.moveBoardPrefs('x', 'y');
-    expect(local.boardPrefs('x')).toBeNull();
+    await local.setBoardPrefs('y', { view: 'columns' });
     expect(local.boardPrefs('y')).toEqual({ view: 'columns' });
     await local.forgetBoard('y');
     expect(local.boardPrefs('y')).toBeNull();

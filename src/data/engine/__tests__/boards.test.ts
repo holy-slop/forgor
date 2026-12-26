@@ -575,7 +575,7 @@ describe('gone and removed', () => {
 
   it('a clean board gone in the cloud leaves the device', async () => {
     const { h, id, remote, card, tables } = await synced();
-    h.edit((tx) => setDraft(tx, `description:${card}`, { text: 'Text', original: 'Text' }));
+    h.edit((tx) => setDraft(tx, `comment:${card}`, { text: 'Text', original: 'Text' }));
     await h.deckCloud.updateBoard(remote, { archived: true });
     expect(await h.pass()).toEqual([]);
     expect(boardRow(h, id)).toBeUndefined();

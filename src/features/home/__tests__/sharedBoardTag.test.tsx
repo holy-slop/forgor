@@ -32,9 +32,7 @@ it('a tag edit skips a board the user cannot manage and reports no failure', asy
   const labels = (board: string) => workspace.boardSession(board).getSnapshot().labels.map(l => l.title);
   try {
     await act(async () => { root.render(withWorkspace(workspace, <Home />)); });
-    let message: string | undefined;
-    await act(async () => { message = await box.view.editTag('work', 'Office'); });
-    expect(message).toBe('');
+    await act(async () => { await box.view.editTag('work', 'Office'); });
     expect(workspace.task(ids.A, 'one')?.tags).toEqual(['Office']);
     expect(labels(ids.Own)).toEqual(['Office']);
     expect(labels(ids.Shared)).toEqual(['Work']);

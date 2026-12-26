@@ -230,12 +230,11 @@ test('Deck queues batched board and local notices without clearing a later event
     await act(async () => root.render(<Screen />));
     await act(async () => session.recoverTitle('draft'));
     const first = session.getSnapshot().notice;
-    const gone = { original: '', markdown: 'x', plain: true };
     await act(async () => {
       notify('local');
-      // Two writes to a card that is not on the board: the board says so twice.
-      session.saveDescription('gone', gone);
-      session.saveDescription('gone', gone);
+      // The board says the same thing twice: it shows twice.
+      session.note('Couldn’t save the card.');
+      session.note('Couldn’t save the card.');
       notify('local');
     });
     const last = session.getSnapshot().notice;

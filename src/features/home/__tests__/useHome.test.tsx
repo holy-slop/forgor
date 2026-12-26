@@ -11,11 +11,6 @@ import { useHome, type HomeServices } from '../useHome';
 /** Home on the local store: lists, groups and tags everywhere change on the device at once. */
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
-const deferred = () => {
-  let resolve!: () => void;
-  const promise = new Promise<void>(res => { resolve = res; });
-  return { promise, resolve };
-};
 
 const seed: WorkspaceSeed = {
   lists: [
@@ -163,46 +158,15 @@ test('a tag renamed or deleted everywhere changes every writable reminder and th
     tx.put('tasks', 'rt', { id: 'rt', listId: 'r', task: { uid: 'ro', title: 'ro', tags: ['WORK'], completed: false, sortOrder: 1 } });
   }));
   await services.meta.noteTagsUsed(['work', 'home']);
-  let failure = 'pending';
-  await act(async () => { failure = await box.view.editTag('Work', ' #Job, '); });
-  expect(failure).toBe('');
+  await act(async () => { await box.view.editTag('Work', ' #Job, '); });
   expect(workspace.task(ids.A, 'one')?.tags).toEqual(['Job']);
   expect(workspace.task(ids.A, 'two')?.tags).toEqual(['Job', 'home']);
   expect(workspace.task('r', 'ro')?.tags).toEqual(['WORK']);
   expect(await services.meta.getRecentTags()).toEqual(['home', 'Job']);
-  await act(async () => { failure = await box.view.editTag('home', null); });
-  expect(failure).toBe('');
+  await act(async () => { await box.view.editTag('home', null); });
   expect(workspace.task(ids.A, 'two')?.tags).toEqual(['Job']);
   expect(workspace.task(ids.B, 'three')?.tags).toEqual([]);
   expect(box.view.home.tags.map(t => t.tag)).toEqual(['Job', 'WORK']);
-  await act(async () => root.unmount());
-});
-
-test('tag edits run one after the other and say they are running', async () => {
-  const { services, box, root } = await mount();
-  const first = deferred();
-  const log: string[] = [];
-  const edit = services.account.editTag;
-  jest.spyOn(services.account, 'editTag').mockImplementation(async (from, to) => {
-    log.push('start ' + from);
-    if (from === 'work') await first.promise;
-    log.push('end ' + from);
-    return edit(from, to);
-  });
-  let a: Promise<string> | undefined;
-  let b: Promise<string> | undefined;
-  await act(async () => {
-    a = box.view.editTag('work', 'Job');
-    b = box.view.editTag('home', null);
-    await tick();
-  });
-  expect(box.view.tagging).toBe(true);
-  expect(log).toEqual(['start work']);
-  await act(async () => { first.resolve(); await tick(); });
-  expect(await a).toBe('');
-  expect(await b).toBe('');
-  expect(log).toEqual(['start work', 'end work', 'start home', 'end home']);
-  expect(box.view.tagging).toBe(false);
   await act(async () => root.unmount());
 });
 

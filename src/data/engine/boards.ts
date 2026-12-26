@@ -93,7 +93,8 @@ export function leaveComments(tx: Tx, cardId: string, held: Set<string>): void {
   }
 }
 
-export const draftKeys = (cardId: string) => [`comment:${cardId}`, `description:${cardId}`];
+/** The card's drafts: only its comment composer keeps one. */
+export const draftKeys = (cardId: string) => [`comment:${cardId}`];
 
 /** The board's title or colour differs from its base. */
 function boardFieldsChanged(row: Row<Board>): boolean {

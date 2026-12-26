@@ -51,13 +51,6 @@ describe('demo Deck board', () => {
     expect(comments[1].authorDisplayName).toBe('Alex Example');
   });
 
-  it('lists the open due cards for Today/Scheduled', async () => {
-    const titles = (await setup().listUpcomingCards()).map((c) => c.id).sort();
-    expect(titles).toEqual([
-      DEMO_DECK.cards.announcement, DEMO_DECK.cards.tshirts, DEMO_DECK.cards.roadmap, DEMO_DECK.cards.pricing,
-    ].sort());
-  });
-
   it('is editable through the real client (full PUT, nothing wiped)', async () => {
     const deck = setup();
     const card = { boardId: DEMO_DECK.board, stackId: DEMO_DECK.stacks.todo, cardId: DEMO_DECK.cards.announcement };

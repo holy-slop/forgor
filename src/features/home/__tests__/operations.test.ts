@@ -27,9 +27,10 @@ test('surviving group stays between B and C through removal and membership edits
 });
 
 test('the list\'s own icon wins, then the one kept on the device, then the default', async () => {
-  const meta = new LocalMeta(new MemoryKeyValueStore());
-  await meta.setIcon('A', 'star');
-  await meta.setIcon('B', 'heart');
+  const kv = new MemoryKeyValueStore();
+  await kv.set('icon:A', JSON.stringify({ version: 1, value: 'star' }));
+  await kv.set('icon:B', JSON.stringify({ version: 1, value: 'heart' }));
+  const meta = new LocalMeta(kv);
   const resolved = await resolveIcons(meta, [{ ...calendars[0], icon: 'sun.max' }, ...calendars.slice(1)]);
   expect(resolved.map(l => l.icon)).toEqual(['sun.max', 'heart', 'list.bullet']);
 });

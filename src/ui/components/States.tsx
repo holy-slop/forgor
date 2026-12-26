@@ -1,8 +1,8 @@
 import { Button, ContentUnavailableView, HStack, ProgressView, Text } from '@expo/ui/swift-ui';
-import { accessibilityLabel, buttonStyle, font, foregroundStyle, tint } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, buttonStyle, tint } from '@expo/ui/swift-ui/modifiers';
 import type { ComponentProps } from 'react';
 
-import { DEFAULT_LIST_COLOR, rowChrome, SECONDARY } from '../theme';
+import { DEFAULT_LIST_COLOR, rowChrome } from '../theme';
 
 type Accent = { color?: string };
 
@@ -57,23 +57,6 @@ function Banner({ message, kind, testID = kind, onRetry, onDismiss, action, colo
 /** A failure shown as state. Without `onDismiss` it stays until the failure is resolved. */
 export function ErrorBanner(props: RetryProps & { message: string; onDismiss?: () => void; action?: BannerAction }) {
   return <Banner kind="error" {...props} />;
-}
-
-/**
- * The quiet status line: the device store's trouble (sending waits until it is resolved), one
- * secondary footnote row per line, no buttons (pull to refresh tries again). Render it only when
- * there are lines. Being offline is never shown.
- */
-export function StatusLine({ lines }: { lines: readonly string[] }) {
-  return (
-    <>
-      {lines.map((line) => (
-        <Text key={line} modifiers={[...rowChrome(6), font({ textStyle: 'footnote' }), foregroundStyle(SECONDARY)]}>
-          {line}
-        </Text>
-      ))}
-    </>
-  );
 }
 
 export function LoadingState({ color = DEFAULT_LIST_COLOR }: Accent) {

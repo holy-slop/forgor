@@ -18,14 +18,13 @@ type Confirm = { kind: 'rename'; to: string } | { kind: 'delete' };
  * left, and just closes when the name is unchanged once cleaned. A name another tag has merges the
  * two, which the note says. Put it in a `BottomSheet`.
  */
-export function TagSettings({ tag, scope, color, others = [], disabled = false, onRename, onDelete, onClose }: {
+export function TagSettings({ tag, scope, color, others = [], onRename, onDelete, onClose }: {
   tag: string;
   scope: TagScope;
   /** The tag's colour (badge and name). */
   color?: string;
   /** The other tags' names, to tell a merge. */
   others?: readonly string[];
-  disabled?: boolean;
   onRename(to: string): void;
   onDelete(): void;
   onClose(): void;
@@ -57,7 +56,7 @@ export function TagSettings({ tag, scope, color, others = [], disabled = false, 
   );
   return (
     <SettingsSheet title="Tag Settings" name={tag} badge="tag.fill" badgeColor={color} placeholder="Tag Name"
-      disabled={disabled} saveDisabled={target === ''} footer={footer} onCancel={onClose}
+      saveDisabled={target === ''} footer={footer} onCancel={onClose}
       note={merge ? `‘${merge}’ already exists. The two tags will be merged.` : undefined}
       onChange={draft => setName(draft.name)}
       testIDs={{ name: 'tag-name', save: 'tag-rename', cancel: 'tag-cancel' }}

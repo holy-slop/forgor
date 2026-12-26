@@ -123,12 +123,16 @@ async function launch(device = phone().device, clearLegacy = jest.fn(async () =>
 /**
  * The app killed right after an edit (call it once `running().persisted()` resolved): a second Root
  * launches over the same files while the first is still mounted, so the first never flushed on
- * unmount. `mounted()` unmounts the first afterwards, as cleanup.
+ * unmount. `checks` run against the second; the first is unmounted afterwards, also when they fail.
  */
-async function killAndRelaunch(device: () => DeviceStorage) {
+async function killAndRelaunch(device: () => DeviceStorage, checks: () => void | Promise<void>) {
   const first = view!;
-  await launch(device);
-  return { mounted: () => act(async () => first.unmount()) };
+  try {
+    await launch(device);
+    await checks();
+  } finally {
+    await act(async () => first.unmount());
+  }
 }
 
 /** Quits the app: Root stores what changed, then lets the store go. */
@@ -171,12 +175,21 @@ test('launches into Home with no account and shows a list created before a relau
   expect(all('list-0')).toHaveLength(1);
   await act(async () => running().persisted());
 
-  const { mounted } = await killAndRelaunch(device);
-  expect(all('sign-in')).toHaveLength(0);
-  expect(all('try-demo')).toHaveLength(0);
-  expect(all('list-0')).toHaveLength(1);
-  expect(home().services.account.lists().map((l) => l.name)).toEqual(['Groceries']);
-  await mounted();
+  await killAndRelaunch(device, () => {
+    expect(all('sign-in')).toHaveLength(0);
+    expect(all('try-demo')).toHaveLength(0);
+    expect(all('list-0')).toHaveLength(1);
+    expect(home().services.account.lists().map((l) => l.name)).toEqual(['Groceries']);
+  });
+});
+
+test('killAndRelaunch unmounts the first tree when an assertion fails', async () => {
+  const { device } = phone();
+  await launch(device);
+  const first = view!;
+  const unmount = jest.spyOn(first, 'unmount');
+  await expect(killAndRelaunch(device, () => { throw new Error('failed check'); })).rejects.toThrow('failed check');
+  expect(unmount).toHaveBeenCalledTimes(1);
 });
 
 test('a relaunch clears the old data again (a no-op once cleared) before Home', async () => {
@@ -195,10 +208,10 @@ test('a board and its cards are still there after a relaunch', async () => {
   await settle();
   expect(all('deck-' + id)).toHaveLength(1);
   await act(async () => running().persisted());
-  const { mounted } = await killAndRelaunch(device);
-  expect(all('deck-' + id)).toHaveLength(1);
-  expect(home().services.boards.session(id).card(card)?.title).toBe('Draft');
-  await mounted();
+  await killAndRelaunch(device, () => {
+    expect(all('deck-' + id)).toHaveLength(1);
+    expect(home().services.boards.session(id).card(card)?.title).toBe('Draft');
+  });
 });
 
 test('a failure to remove the old data never blocks the launch', async () => {

@@ -1,17 +1,8 @@
-import { mergeCard, mergeComment, mergeNamed, cardFields, type CardFields } from '../merge';
-import type { DeckCard } from '../types';
+import { mergeCard, mergeComment, mergeNamed, type CardFields } from '../merge';
 
 const base: CardFields = { title: 'Buy milk', description: 'a\nb\nc', duedate: null, done: null, labels: [1, 2] };
 
 describe('mergeCard', () => {
-  it('cardFields picks the editable fields and label ids', () => {
-    const card = {
-      id: 1, title: 'T', description: 'D', stackId: 2, order: 0, duedate: '2026-03-01', done: null,
-      archived: false, labels: [{ id: 5, title: 'x', color: 'FFFFFF' }], commentsCount: 0, lastModified: 1, ownerUid: 'u',
-    } satisfies DeckCard;
-    expect(cardFields(card)).toEqual({ title: 'T', description: 'D', duedate: '2026-03-01', done: null, labels: [5] });
-  });
-
   it('#32 merges title words and description lines changed on both sides', () => {
     const b = { ...base, title: 'Buy milk today please' };
     const r = mergeCard(

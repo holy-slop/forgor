@@ -1,6 +1,6 @@
 import {
-  Alert, BottomSheet, Button, Divider, List, Menu, Section, SwipeActions,
-  Text, Toolbar, ToolbarItem, ZStack, useNativeState,
+  BottomSheet, Button, Divider, List, Menu, Section, SwipeActions,
+  Toolbar, ToolbarItem, ZStack, useNativeState,
 } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel, environment, font, navigationTitle, refreshable, searchable,
@@ -14,6 +14,7 @@ import { useWindowDimensions } from 'react-native';
 
 import type { AccountConnection } from '../../data/account/connection';
 import type { DemoFaults } from '../../data/demo';
+import { errorCategory } from '../../data/errorText';
 import { AccountSheet, failureText } from '../account/AccountSheet';
 import type { BoardSession } from '../../data/store/boardSession';
 import { selectBoards } from '../../data/store/selectors';
@@ -21,14 +22,14 @@ import { BoardSettings } from '../deck/BoardSettings';
 import { useDeckNotices } from '../deck/useDeckNotices';
 import { useBoardLabels } from '../deck/useBoardLabels';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
-import { EmptyState, ErrorBanner } from '../../ui/components/States';
+import { EmptyState } from '../../ui/components/States';
 import { useEditingActivity } from '../../ui/editingActivity';
 import { useQuery } from '../../ui/useQuery';
 import { rowChrome } from '../../ui/theme';
 import { Heading, Row, Tiles } from './HomeRows';
 import { DemoMenu } from './DemoMenu';
 import { ConfirmDelete, HomeEditor } from './Editor';
-import { tagConfirmText, tagScope } from './tagEdit';
+import { tagScope } from './tagEdit';
 import { TagSettings } from './TagSettings';
 import { myTags } from './home';
 import { useHome, type Editor, type HomeServices } from './useHome';
@@ -59,7 +60,7 @@ export function HomeScreen({
   log?: (message: string) => void;
 }) {
   const {
-    home, rows, lists, tasks, tagging, refresh, reload, save, remove, move, editTag: queueTagEdit,
+    home, rows, lists, tasks, refresh, reload, save, remove, move, editTag: applyTagEdit,
   } = useHome(services, active);
   const boards = useQuery(selectBoards);
   const labels = useBoardLabels();
@@ -92,30 +93,11 @@ export function HomeScreen({
   const resultDelete = useResultDelete(services.account);
   const [details, setDetails] = useState<DetailsTarget | null>(null);
   const [tagSettings, setTagSettings] = useState<{ tag: string; color: string }>();
-  // The last tag rename or deletion that did not reach every list and board. Its banner's Retry,
-  // and pull-to-refresh while it shows, ask again (`tagRetry`) before repeating it (R15).
-  const [tagEdit, setTagEdit] = useState<{ from: string; to: string | null; message: string }>();
-  const [tagRetry, setTagRetry] = useState(false);
   const account = { tasks, lists };
-  // One at a time (`useHome.editTag`).
-  async function editTag(from: string, to: string | null) {
+  // A local edit: nothing to retry. It fails only on a bug, which the log names.
+  function editTag(from: string, to: string | null) {
     setTagSettings(undefined);
-    setTagEdit(undefined);
-    const failure = await queueTagEdit(from, to);
-    setTagEdit(failure ? { from, to, message: failure } : undefined);
-  }
-  const pull = async () => {
-    if (tagEdit) setTagRetry(true);
-    else await refresh();
-  };
-  function cancelTagRetry() {
-    setTagRetry(false);
-    setTagEdit(undefined);
-    void refresh();
-  }
-  function confirmTagRetry() {
-    setTagRetry(false);
-    if (tagEdit) void editTag(tagEdit.from, tagEdit.to);
+    applyTagEdit(from, to).catch((error) => log?.(`tags: edit failed: ${errorCategory(error)}`));
   }
   function open(target: Editor) {
     setSheetError('');
@@ -181,14 +163,10 @@ export function HomeScreen({
               setVisible={shown => { if (!shown) setDeletion(undefined); }}
               confirm={() => { if (deletion) void remove(deletion).then(setNotice); setDeletion(undefined); }}>
               <List testID="home-list" modifiers={[
-                refreshable(pull), font({ textStyle: 'body' }), environment('editMode', editing && !query.trim() ? 'active' : 'inactive'),
+                refreshable(refresh), font({ textStyle: 'body' }), environment('editMode', editing && !query.trim() ? 'active' : 'inactive'),
                 textInputAutocapitalization('never'),
                 searchable(search, { placement: 'navigationBarDrawer', prompt: 'Search', onChange: setQuery }),
               ]}>
-                {tagEdit ? (
-                  <ErrorBanner testID="tag-edit-failure" message={tagEdit.message} onRetry={() => setTagRetry(true)}
-                    onDismiss={() => setTagEdit(undefined)} />
-                ) : null}
                 {query.trim() ? <SearchResults remove={resultDelete.remove} key={query} query={query} services={services} details={setDetails} /> : <>
                 <Tiles counts={home.counts} navigate={navigate} />
                 <Section header={<Heading>My Lists</Heading>}>
@@ -253,7 +231,7 @@ export function HomeScreen({
                   <Section header={<Heading>My Tags</Heading>}>
                     {tags.map(({ key, tag, color }, i) => (
                       <Row {...rowLayout} key={key} id={'tag-' + i} title={tag} icon="tag.fill" color={color} glyphSize={18}
-                        edit={editing} inactive={editing && tagging}
+                        edit={editing}
                         action={() => {
                           if (!editing) navigate('tag:' + tag);
                           else setTagSettings({ tag, color });
@@ -272,10 +250,10 @@ export function HomeScreen({
             <HomeBoardSettings session={boardSettings} onClose={() => setBoardSettings(undefined)}
               deleteBoard={() => { services.boards.delete(boardSettings.boardId).catch(() => undefined); }} />
           ) : tagSettings ? (
-            <TagSettings key={tagSettings.tag} tag={tagSettings.tag} color={tagSettings.color} disabled={tagging}
+            <TagSettings key={tagSettings.tag} tag={tagSettings.tag} color={tagSettings.color}
               scope={tagScope(tagSettings.tag, account, boards, labels)}
               others={tags.map(t => t.tag).filter(t => t !== tagSettings.tag)}
-              onRename={to => void editTag(tagSettings.tag, to)} onDelete={() => void editTag(tagSettings.tag, null)}
+              onRename={to => editTag(tagSettings.tag, to)} onDelete={() => editTag(tagSettings.tag, null)}
               onClose={() => setTagSettings(undefined)} />
           ) : editor ? (
             <HomeEditor editor={editor} lists={lists} blocked={false} error={sheetError}
@@ -284,21 +262,6 @@ export function HomeScreen({
           ) : null}
         </BottomSheet>
         {resultDelete.alert}
-        {tagEdit && tagRetry ? (
-          // The same question as Tag Settings asks, counted again from the current lists and boards.
-          <Alert isPresented onIsPresentedChange={shown => { if (!shown) setTagRetry(false); }}
-            title={tagConfirmText(tagEdit.to === null ? 'delete' : 'rename', tagEdit.from, tagScope(tagEdit.from, account, boards, labels),
-              tagEdit.to ?? undefined)}>
-            <Alert.Trigger><Text>{''}</Text></Alert.Trigger>
-            <Alert.Actions>
-              <Button label="Cancel" role="cancel" testID="tag-retry-cancel" onPress={cancelTagRetry}
-                modifiers={[accessibilityLabel('Cancel')]} />
-              <Button label={tagEdit.to === null ? 'Delete' : 'Rename'} role={tagEdit.to === null ? 'destructive' : undefined}
-                testID="tag-retry-confirm" onPress={confirmTagRetry}
-                modifiers={[accessibilityLabel((tagEdit.to === null ? 'Delete' : 'Rename') + ' Tag')]} />
-            </Alert.Actions>
-          </Alert>
-        ) : null}
         <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} onUnavailable={setNotice} />
         <NoticeAlert title="Reminders" message={notice} onDismiss={() => setNotice(undefined)} />
         <NoticeAlert title={accountNotice?.title ?? ''} message={accountNotice?.message} onDismiss={() => setAccountNotice(undefined)} />

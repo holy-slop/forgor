@@ -68,7 +68,7 @@ describe('boards', () => {
       addComment(tx, k1, 'hi', '2026-01-01T00:00:00Z');
       addComment(tx, k2, 'yo', '2026-01-01T00:00:00Z');
       setDraft(tx, `comment:${k1}`, { text: 'x' });
-      setDraft(tx, `description:${k2}`, { text: 'y' });
+      setDraft(tx, `comment:${k2}`, { text: 'y' });
       return { l, k1, k2, k3 };
     });
     store.transact((tx) => deleteColumn(tx, c1));
@@ -76,7 +76,7 @@ describe('boards', () => {
     expect([...t.cards.keys()]).toEqual([r.k2]);
     expect(t.columns.has(c1)).toBe(false);
     expect(t.comments.size).toBe(1);
-    expect([...t.drafts.keys()]).toEqual([`description:${r.k2}`]);
+    expect([...t.drafts.keys()]).toEqual([`comment:${r.k2}`]);
     expect(t.labels.size).toBe(1);
     await store.persisted();
     store.transact((tx) => deleteBoard(tx, board));

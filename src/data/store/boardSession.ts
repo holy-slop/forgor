@@ -32,16 +32,9 @@ export type CommentChange =
   | { kind: 'edit'; id: string; message: string }
   | { kind: 'delete'; id: string };
 
-export interface DescriptionDraft {
-  original: string;
-  markdown: string;
-  plain: boolean;
-}
-
 const EMPTY_COLUMNS: readonly Column[] = [];
 const EMPTY_LABELS: readonly Label[] = [];
 const READ_ONLY = 'This board is read-only.';
-const NO_CARD = 'Couldn’t save description. Card unavailable.';
 const RECOVER = 'This card is no longer available. Tap Add to resume your title in a new card.';
 
 /**
@@ -323,30 +316,6 @@ export class BoardSession {
     if (!this.ownCard(cardId)) return;
     if (text !== '' && !this.board()?.canEdit) return;
     this.store.transact((tx) => ops.setDraft(tx, `comment:${cardId}`, text === '' ? null : { text }));
-  }
-
-  descriptionDraft(cardId: string): DescriptionDraft | undefined {
-    const row = this.store.getState().tables.drafts.get(`description:${cardId}`);
-    if (!row || row.sync?.deleted) return undefined;
-    const { text, original, plain } = row.data;
-    return { markdown: text, original: original ?? '', plain: plain ?? false };
-  }
-
-  /** Writes the description into the card and drops the draft. */
-  saveDescription(cardId: string, draft: DescriptionDraft): void {
-    if (!this.editable()) return;
-    if (!this.ownCard(cardId)) {
-      this.say(NO_CARD);
-      return;
-    }
-    this.store.transact((tx) => {
-      ops.updateCard(tx, cardId, { description: draft.markdown });
-      ops.setDraft(tx, `description:${cardId}`, null);
-    });
-  }
-
-  discardDescription(cardId: string): void {
-    this.store.transact((tx) => ops.setDraft(tx, `description:${cardId}`, null));
   }
 
   // -- session state -------------------------------------------------------------------------

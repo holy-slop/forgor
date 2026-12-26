@@ -94,7 +94,6 @@ export function testScopedDeck(api: DeckApi): DeckApi {
     getCard: (ref) => api.getCard(ref),
     readCard: (ref) => api.readCard(ref),
     listComments: (ref) => api.listComments(ref),
-    listUpcomingCards: () => api.listUpcomingCards(),
 
     async createBoard(input) {
       assertThrowawayTitle(input.title);

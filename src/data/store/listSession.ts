@@ -39,7 +39,7 @@ export class ListSession {
   private seen: TaskMap = EMPTY;
   private readonly unsubscribe: () => void;
 
-  constructor(private readonly store: LocalStore, readonly listId: string, private readonly now: () => string = () => new Date().toISOString()) {
+  constructor(private readonly store: LocalStore, readonly listId: string) {
     this.unsubscribe = store.subscribe(() => this.emit());
   }
 

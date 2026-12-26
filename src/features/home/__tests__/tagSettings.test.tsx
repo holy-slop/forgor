@@ -21,13 +21,12 @@ jest.mock('@expo/ui/swift-ui', () => {
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
 jest.mock('../../../ui/components/States', () => ({
-  ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading', StatusLine: 'Status',
+  ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading',
 }));
 const mockRefresh = jest.fn(async () => {});
 const mockTasks: any[] = [];
-// useHome's queued tag edit: resolves with the failure to show ('' when it all went through).
-const mockEdit = jest.fn(async (..._args: unknown[]) => '');
-let mockTagging = false;
+// useHome's tag edit (a local transaction): what it resolves with means nothing to the screen.
+const mockEdit = jest.fn(async (..._args: unknown[]): Promise<unknown> => undefined);
 jest.mock('../useHome', () => ({
   useHome: () => ({
     rows: [],
@@ -35,7 +34,7 @@ jest.mock('../useHome', () => ({
     lists: [{ id: 'a', name: 'A', readOnly: false }, { id: 'r', name: 'R', readOnly: true }],
     tasks: mockTasks,
     refresh: mockRefresh,
-    tagging: mockTagging, editTag: (...args: unknown[]) => mockEdit(...args),
+    editTag: (...args: unknown[]) => mockEdit(...args),
   }),
 }));
 jest.mock('../../smart/Results', () => ({ useResultDelete: () => ({}) }));
@@ -64,28 +63,12 @@ async function open() {
 }
 
 beforeEach(() => {
-  mockTagging = false;
   mockEdit.mockClear();
   mockRefresh.mockClear();
   mockTasks.splice(0, mockTasks.length,
     { listId: 'a', task: { tags: ['work'] } }, { listId: 'a', task: { tags: ['Work', 'x'] } },
     { listId: 'r', task: { tags: ['WORK'] } });
 });
-
-/** Deletes `work`, which fails on two lists or boards: the tag-edit banner shows. */
-async function failedDelete() {
-  const opened = await open();
-  mockEdit.mockResolvedValueOnce('2 lists or boards couldn’t be updated. Pull to refresh to retry.');
-  await act(async () => opened.get('tag-delete').onPress());
-  await act(async () => opened.get('tag-confirm').onPress());
-  expect(mockEdit).toHaveBeenCalledTimes(1);
-  expect(opened.get('tag-edit-failure').message).toBe('2 lists or boards couldn’t be updated. Pull to refresh to retry.');
-  const pull = () => opened.root.container.queryAll(i => i.type === ('ListHost' as any))[0].props.modifiers
-    .find((m: any) => m.$type === 'refreshable').eventListener({ id: 1 }).catch(() => {});
-  const retryAlert = () => opened.root.container.queryAll(i => i.type === ('AlertHost' as any)
-    && typeof i.props.title === 'string' && i.props.title.startsWith('Delete ‘work’'))[0]?.props;
-  return { ...opened, pull, retryAlert };
-}
 
 test('rename: Done with a new name asks, then renames everywhere', async () => {
   const { root, get, alert } = await open();
@@ -103,9 +86,8 @@ test('rename: Done with a new name asks, then renames everywhere', async () => {
   expect(mockEdit).not.toHaveBeenCalled();
   await act(async () => get('tag-confirm').onPress());
   expect(mockEdit).toHaveBeenCalledWith('work', 'Office');
-  // The queued edit reloads Home after its writes; joining another refresh could read stale labels.
+  // The edit is local: Home reads it at once, with no refresh.
   expect(mockRefresh).not.toHaveBeenCalled();
-  expect(root.container.queryAll(i => i.props.testID === 'tag-edit-failure')).toHaveLength(0);
   await act(async () => root.unmount());
 });
 
@@ -176,82 +158,34 @@ test('a comma is dropped as in the tag field: one tag, not two', async () => {
   await act(async () => root.unmount());
 });
 
-test('delete asks, deletes everywhere, and a partial failure shows the banner', async () => {
+test('delete asks, then deletes everywhere', async () => {
   const { root, get, alert } = await open();
   await act(async () => get('tag-delete').onPress());
   expect(alert().title).toBe('Delete ‘work’ from 2 reminders and 1 boards? 2 read-only lists or boards are skipped.');
   await act(async () => get('tag-confirm-cancel').onPress());
   expect(mockEdit).not.toHaveBeenCalled();
+  await act(async () => get('tag-delete').onPress());
+  await act(async () => get('tag-confirm').onPress());
+  expect(mockEdit).toHaveBeenCalledWith('work', null);
+  expect(root.container.queryAll(i => i.props.testID === 'tag-name')).toHaveLength(0);
+  await act(async () => root.unmount());
+});
+
+test('a tag edit has no retry state', async () => {
+  // The edit is a local transaction: whatever the edit answers, Home keeps no failed edit to retry.
+  const { root, get, all } = await open();
   mockEdit.mockResolvedValueOnce('2 lists or boards couldn’t be updated. Pull to refresh to retry.');
   await act(async () => get('tag-delete').onPress());
   await act(async () => get('tag-confirm').onPress());
   expect(mockEdit).toHaveBeenCalledWith('work', null);
-  expect(get('tag-edit-failure').message).toBe('2 lists or boards couldn’t be updated. Pull to refresh to retry.');
-  await act(async () => root.unmount());
-});
-
-test('R15: pull while the tag banner shows asks again with fresh counts, and confirming repeats the edit', async () => {
-  const { root, get, all, pull, retryAlert } = await failedDelete();
-  expect(retryAlert()).toBeUndefined();
-  // A reminder gained the tag since the first confirmation: the alert counts it.
-  mockTasks.push({ listId: 'a', task: { tags: ['work'] } });
-  mockRefresh.mockClear();
-  await act(async () => pull());
-  expect(mockEdit).toHaveBeenCalledTimes(1);
-  expect(retryAlert()).toMatchObject({
-    isPresented: true, title: 'Delete ‘work’ from 3 reminders and 1 boards? 2 read-only lists or boards are skipped.',
-  });
-  await act(async () => get('tag-retry-confirm').onPress());
-  expect(mockEdit).toHaveBeenCalledTimes(2);
-  expect(mockEdit).toHaveBeenLastCalledWith('work', null);
-  expect(retryAlert()).toBeUndefined();
-  expect(all('tag-edit-failure')).toHaveLength(0);
-  expect(mockRefresh).not.toHaveBeenCalled();
-  await act(async () => root.unmount());
-});
-
-test('R15: the tag banner\'s Retry asks too; Cancel refreshes and clears the pending edit and the banner', async () => {
-  const { root, get, all, retryAlert } = await failedDelete();
-  await act(async () => get('tag-edit-failure').onRetry());
-  expect(retryAlert()).toMatchObject({ isPresented: true });
-  expect(mockEdit).toHaveBeenCalledTimes(1);
-  mockRefresh.mockClear();
-  await act(async () => get('tag-retry-cancel').onPress());
-  expect(mockEdit).toHaveBeenCalledTimes(1);
-  expect(mockRefresh).toHaveBeenCalledTimes(1);
-  expect(retryAlert()).toBeUndefined();
-  expect(all('tag-edit-failure')).toHaveLength(0);
-  await act(async () => root.unmount());
-});
-
-test('R15: a failed rename asks again with the rename copy', async () => {
-  const { root, get } = await open();
-  mockEdit.mockResolvedValueOnce('1 lists or boards couldn’t be updated. Pull to refresh to retry.');
+  const retryRows = () => ['tag-edit-failure', 'tag-retry-confirm', 'tag-retry-cancel'].flatMap(all);
+  expect(retryRows()).toHaveLength(0);
+  await act(async () => get('settings-tag-1').onPress());
+  mockEdit.mockRejectedValueOnce(new Error('disk'));
   await act(async () => get('tag-name').onTextChange('Office'));
   await act(async () => get('tag-rename').onPress());
   await act(async () => get('tag-confirm').onPress());
-  await act(async () => get('tag-edit-failure').onRetry());
-  expect(root.container.queryAll(i => i.type === ('AlertHost' as any)
-    && i.props.title === 'Rename ‘work’ to ‘Office’ on 2 reminders and 1 boards? 2 read-only lists or boards are skipped.')).toHaveLength(1);
-  await act(async () => get('tag-retry-confirm').onPress());
   expect(mockEdit).toHaveBeenLastCalledWith('work', 'Office');
-  await act(async () => root.unmount());
-});
-
-test('while a tag edit is queued or running, the tag gears and Tag Settings are disabled', async () => {
-  const { root, get } = await open();
-  const off = (props: any) => props.modifiers.some((m: any) => m.$type === 'disabled' && m.disabled);
-  expect(off(get('settings-tag-1'))).toBe(false);
-  expect(get('tag-name')).toBeDefined();
-  mockTagging = true;
-  await act(async () => get('tag-cancel').onPress());
-  expect(off(get('settings-tag-0'))).toBe(true);
-  expect(off(get('settings-tag-1'))).toBe(true);
-  expect(off(get('tag-1'))).toBe(true);
-  await act(async () => get('settings-tag-1').onPress());
-  // The sheet's List (name field and Delete Tag) is disabled.
-  const sheet = root.container.queryAll(i => i.type === ('ListHost' as any)
-    && i.queryAll(c => c.props.testID === 'tag-delete').length > 0).at(-1)!;
-  expect(off(sheet.props)).toBe(true);
+  expect(retryRows()).toHaveLength(0);
   await act(async () => root.unmount());
 });

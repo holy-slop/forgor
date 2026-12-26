@@ -154,7 +154,7 @@ describe('testScopedDeck', () => {
 
   it('is a DeckApi', () => {
     const api: DeckApi = setup().deck;
-    expect(typeof api.listUpcomingCards).toBe('function');
+    expect(typeof api.listBoards).toBe('function');
   });
 });
 

@@ -350,7 +350,7 @@ export class Workspace {
 
   listSession(listId: string): ListSession {
     let s = this.lists.get(listId);
-    if (!s) this.lists.set(listId, (s = new ListSession(this.store, listId, this.now)));
+    if (!s) this.lists.set(listId, (s = new ListSession(this.store, listId)));
     return s;
   }
 

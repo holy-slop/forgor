@@ -2,16 +2,7 @@ import {
   applyTaskChoices, copyTitle, mergeTask, needsCopy, sameFields, withMine,
   type FieldConflict, type NewUid, type Task, type TaskMap,
 } from '../model';
-import { errorCategory } from './errorText';
-import {
-  conflictId,
-  ownerKey,
-  type Conflict,
-  type ConflictCenter,
-  type ConflictOwner,
-  type ConflictResolver,
-  type Resolution,
-} from './sync/conflicts';
+import type { Conflict, Resolution } from './sync/conflicts';
 import { structuralConflicts } from './structure';
 
 /** A task as the server last sent it: its object URL, ETag and ICS. */
@@ -24,9 +15,8 @@ export interface ServerEntry {
 
 /**
  * Merging a task list's writes with the server's changes (docs/behaviour-rules.md, "Sync and
- * conflicts"): the pure decisions (`planMerge`, the structural drafts, `planResolution`) and the
- * held tasks with their conflict records (`TaskHolds`). Kept for the sync engine: the controller
- * that applied them to a list's state went with the account layer (commit 51e68d8 has it).
+ * conflicts"): the pure decisions (`planMerge`, the structural drafts, `planResolution`), kept for
+ * the sync engine.
  */
 
 /** At most this many merges per write (the server keeps changing the task): then the write fails. */
@@ -42,8 +32,7 @@ const DELETED_EDITED = [
 ];
 
 /** The conflict kinds a task list records. */
-const TASK_KINDS = ['fields', 'editedDeleted', 'deletedEdited'] as const;
-type TaskConflictKind = (typeof TASK_KINDS)[number];
+type TaskConflictKind = 'fields' | 'editedDeleted' | 'deletedEdited';
 
 /** What a held task's conflict records besides its id, owner and object key. */
 export interface ConflictDraft {
@@ -95,19 +84,6 @@ export function planStructure(
     if (accepted(uid) !== parentUid) holds.push({ uid, draft: cycleDraft(base[uid], next[uid], cloud[uid]) });
   }
   return { topLevel: found.orphans, holds };
-}
-
-/** `detail` with `added`'s items appended (by key) when both list keys; else `added` replaces it. */
-function mergeDetail(detail: Conflict['detail'], added: NonNullable<Conflict['detail']>): Conflict['detail'] {
-  if (!detail?.keys || !added.keys) return added;
-  const keys = [...detail.keys];
-  const affected = [...(detail.affected ?? [])];
-  added.keys.forEach((key, i) => {
-    if (keys.includes(key)) return;
-    keys.push(key);
-    affected.push(added.affected?.[i] ?? '');
-  });
-  return { ...detail, affected, keys };
 }
 
 /** #20: the parent set here closes a cycle with the cloud's parents: a conflict on the parent. */
@@ -317,256 +293,4 @@ export function planResolution(
     if (option === 'keep' && onServer) return { kind: 'takeServer', also: heldDeletes };
   }
   return undefined;
-}
-
-export interface TaskHoldsHost {
-  center?: ConflictCenter;
-  listName?: () => string;
-  /** The task's current local copy. */
-  local(uid: string): Task | undefined;
-  /** The task's hold changed (it is part of the task's record). */
-  changed(uid: string): void;
-  log(message: string): void;
-  resolve: ConflictResolver;
-}
-
-/**
- * The tasks of one list held on a conflict, and their records in the `ConflictCenter`. A conflict
- * is stored before its hold, so a crash leaves at most a conflict without a hold (resolving it
- * applies the choices); `releaseOrphans` ends holds whose conflict is missing.
- */
-export class TaskHolds {
-  private readonly held = new Set<string>();
-  /** Parent links kept as "mine" on a cycle conflict (#20), until sent: not asked about again. */
-  private readonly accepted = new Map<string, string>();
-  /** Tasks whose structural conflict couldn't be stored: not sent until a later check. */
-  private readonly unstored = new Set<string>();
-  /** Records waiting until a conflict is stored (uid -> holds waited for, changed meanwhile). */
-  private readonly deferred = new Map<string, { count: number; marked: boolean }>();
-  /** Held tasks edited since their conflict was last written: its "mine" side is updated. */
-  private readonly edited = new Set<string>();
-  /** Conflict writes, in order; failures are logged, never thrown. */
-  private writes: Promise<void> = Promise.resolve();
-  private readonly owner: ConflictOwner;
-
-  constructor(listId: string, private readonly host: TaskHoldsHost) {
-    this.owner = { kind: 'list', id: listId };
-    host.center?.register(ownerKey(this.owner), host.resolve);
-  }
-
-  /** Conflicts can be recorded (a `ConflictCenter` is set). */
-  get recordable(): boolean {
-    return this.host.center !== undefined;
-  }
-
-  get size(): number {
-    return this.held.size;
-  }
-
-  has(uid: string): boolean {
-    return this.held.has(uid);
-  }
-
-  /** A hold restored from the task's record. */
-  restore(uid: string) {
-    this.held.add(uid);
-  }
-
-  /** Resolves when every conflict write made so far has finished. */
-  settled(): Promise<void> {
-    return this.writes;
-  }
-
-  /**
-   * Holds the task and stores its conflict. The hold applies in memory at once (the task is not
-   * sent, and edits meanwhile update the conflict's "mine" side once it is stored). False when the
-   * conflict couldn't be stored: then the hold is undone.
-   */
-  async hold(uid: string, draft: ConflictDraft): Promise<boolean> {
-    const center = this.host.center;
-    if (!center) return false;
-    const { kind, title, ...extra } = draft;
-    const object = { type: 'task' as const, key: uid, title, where: this.host.listName?.() ?? '' };
-    this.held.add(uid);
-    this.host.changed(uid);
-    let stored = true;
-    this.queue(async () => {
-      try {
-        await center.record({ id: conflictId(this.owner, uid, kind), owner: this.owner, object, kind, ...extra });
-      } catch (err) {
-        stored = false;
-        this.host.log(`conflict record failed: ${errorCategory(err)}`);
-      }
-    });
-    await this.writes;
-    if (!stored) {
-      this.release(uid);
-      return false;
-    }
-    this.host.log(`conflict: held (${kind})`);
-    return true;
-  }
-
-  /** The parent link kept for the task on a cycle conflict, if any (part of its record). */
-  acceptedParent(uid: string): string | undefined {
-    return this.accepted.get(uid);
-  }
-
-  /** Keeps `parentUid` as the task's parent despite a cycle (`restoring`: from its record). */
-  accept(uid: string, parentUid: string, restoring = false) {
-    this.accepted.set(uid, parentUid);
-    if (!restoring) this.host.changed(uid);
-  }
-
-  /** The task was sent, or left the list: what was kept for it ends. */
-  done(uid: string) {
-    this.unstored.delete(uid);
-    if (this.accepted.delete(uid)) this.host.changed(uid);
-  }
-
-  /** The task's structural conflict couldn't be stored: it waits for the next check. */
-  unstoredHold(uid: string) {
-    this.unstored.add(uid);
-  }
-
-  /** Waits for its conflict to be stored by a later check. */
-  isUnstored(uid: string): boolean {
-    return this.unstored.has(uid);
-  }
-
-  /** A check runs again: every task it can't store is marked anew. */
-  recheck() {
-    this.unstored.clear();
-  }
-
-  /** The task's record waits for a conflict to be stored: true, and it is written afterwards. */
-  deferring(uid: string): boolean {
-    const deferred = this.deferred.get(uid);
-    if (deferred) deferred.marked = true;
-    return deferred !== undefined;
-  }
-
-  /**
-   * `hold`, with the records of `uid` and `related` (changed by `apply` and the hold) written only
-   * once the conflict is stored, so a hold is never stored before its conflict. When it can't be
-   * stored the hold is undone and `undo` runs first. The hold applies in memory before the first await.
-   */
-  async holdDeferred(
-    uid: string, draft: ConflictDraft, related: readonly string[], apply: () => void, undo: () => void,
-  ): Promise<boolean> {
-    const uids = [uid, ...related];
-    for (const key of uids) {
-      const deferred = this.deferred.get(key);
-      if (deferred) deferred.count++;
-      else this.deferred.set(key, { count: 1, marked: false });
-    }
-    let held = false;
-    try {
-      apply();
-      held = await this.hold(uid, draft);
-      if (!held) undo();
-    } finally {
-      for (const key of uids) {
-        const deferred = this.deferred.get(key)!;
-        if (--deferred.count) continue;
-        this.deferred.delete(key);
-        if (deferred.marked) this.host.changed(key);
-      }
-    }
-    return held;
-  }
-
-  /** Ends the hold (resolved, or discarded). */
-  release(uid: string) {
-    this.edited.delete(uid);
-    if (this.held.delete(uid)) this.host.changed(uid);
-  }
-
-  /**
-   * The held task's conflict of `draft.kind` was found again (a structural check after a refresh):
-   * stores what is new, i.e. fields it doesn't list yet and items `detail` doesn't list yet. A task
-   * held on another kind of conflict is left alone.
-   */
-  update(uid: string, draft: ConflictDraft) {
-    const center = this.host.center;
-    if (!center) return;
-    this.queue(async () => {
-      const id = conflictId(this.owner, uid, draft.kind);
-      const conflict = center.getSnapshot().conflicts.find((c) => c.id === id);
-      if (!conflict || !this.held.has(uid)) return;
-      const known = new Set((conflict.fields ?? []).map((f) => f.field));
-      const added = (draft.fields ?? []).filter((f) => !known.has(f.field));
-      const patch: Partial<Pick<Conflict, 'fields' | 'detail'>> = {};
-      if (added.length) patch.fields = [...(conflict.fields ?? []), ...added];
-      const detail = draft.detail && mergeDetail(conflict.detail, draft.detail);
-      if (detail && JSON.stringify(detail) !== JSON.stringify(conflict.detail)) patch.detail = detail;
-      if (patch.fields || patch.detail) await center.update(id, patch);
-    });
-  }
-
-  /** The held task was edited locally. */
-  noteEdit(uid: string) {
-    if (this.held.has(uid)) this.edited.add(uid);
-  }
-
-  /**
-   * Writes the new "mine" side of the edited held tasks' `fields` conflicts. Each reads the stored
-   * conflict and the local copy when it runs (after the conflict's first record). It updates the
-   * conflict in place, so a resolution in progress still removes it.
-   */
-  flushEdits() {
-    const center = this.host.center;
-    const uids = [...this.edited];
-    this.edited.clear();
-    if (!center) return;
-    for (const uid of uids) {
-      this.queue(async () => {
-        const id = conflictId(this.owner, uid, 'fields');
-        const conflict = center.getSnapshot().conflicts.find((c) => c.id === id);
-        const local = this.host.local(uid);
-        if (!conflict?.fields || !local || !this.held.has(uid)) return;
-        const fields = liveFields(conflict.fields, local);
-        if (JSON.stringify(fields) === JSON.stringify(conflict.fields)) return;
-        await center.update(id, { fields, object: { ...conflict.object, title: local.title || conflict.object.title } });
-      });
-    }
-  }
-
-  /** Has pending "mine" updates (the controller flushes them when it publishes). */
-  get hasEdits(): boolean {
-    return this.edited.size > 0;
-  }
-
-  /** Every hold ends and the list's conflicts are dropped (its pending changes were discarded). */
-  dropAll() {
-    this.edited.clear();
-    this.unstored.clear();
-    const accepted = [...this.accepted.keys()];
-    this.accepted.clear();
-    accepted.forEach((uid) => this.host.changed(uid));
-    if (!this.held.size) return;
-    const uids = [...this.held];
-    this.held.clear();
-    uids.forEach((uid) => this.host.changed(uid));
-    const center = this.host.center;
-    if (center) this.queue(() => center.dropOwner(this.owner));
-  }
-
-  /**
-   * Ends the holds whose conflict the center doesn't have (all of them without a center). Call
-   * after both the center and the list have hydrated. Returns the released uids.
-   */
-  releaseOrphans(): string[] {
-    const center = this.host.center;
-    const orphans = [...this.held].filter(
-      (uid) => !center || !TASK_KINDS.some((kind) => center.has(conflictId(this.owner, uid, kind))),
-    );
-    orphans.forEach((uid) => this.release(uid));
-    if (orphans.length) this.host.log(`conflict: released ${orphans.length} holds without a conflict`);
-    return orphans;
-  }
-
-  private queue(write: () => Promise<void>) {
-    this.writes = this.writes.then(write).catch((err) => this.host.log(`conflict write failed: ${errorCategory(err)}`));
-  }
 }

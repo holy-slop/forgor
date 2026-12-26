@@ -7,7 +7,6 @@ import {
   type FieldConflict,
   type MergeResult,
 } from '../../model';
-import type { DeckCard } from './types';
 
 /** The card fields Forgor edits (and merges); everything else comes from the cloud version (#42). */
 export type CardFields = {
@@ -17,16 +16,6 @@ export type CardFields = {
   done: string | null;
   labels: number[];
 };
-
-export function cardFields(card: DeckCard): CardFields {
-  return {
-    title: card.title,
-    description: card.description,
-    duedate: card.duedate,
-    done: card.done,
-    labels: card.labels.map((l) => l.id),
-  };
-}
 
 /** Same due: both none, or the same instant (a date-only due is that day's local 23:59 instant). */
 export function sameDue(a: string | null, b: string | null): boolean {

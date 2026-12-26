@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync, statSync } from 'fs';
+import { join } from 'path';
+
 import { MemorySyncStore } from '../../sync/store';
 import { BoardSession } from '../boardSession';
 import { createBoard, createCard, createColumn, updateBoard } from '../boards';
@@ -107,16 +110,6 @@ describe('BoardSession', () => {
     expect(session.commentDraft(k1)).toBe('');
   });
 
-  it('description drafts save into the card and clear', () => {
-    const { session, k1 } = setup();
-    expect(session.descriptionDraft(k1)).toBeUndefined();
-    session.saveDescription(k1, { original: '', markdown: 'text', plain: true });
-    expect(session.card(k1)?.description).toBe('text');
-    expect(session.descriptionDraft(k1)).toBeUndefined();
-    session.saveDescription('missing', { original: '', markdown: 'x', plain: false });
-    expect(session.getSnapshot().notice).toBeDefined();
-  });
-
   it('a read-only board refuses card edits with a notice', () => {
     const { store, session, board, c1, k1 } = setup();
     store.transact((tx) => {
@@ -197,4 +190,25 @@ describe('BoardSession', () => {
     session.deleteColumn(c2);
     expect(session.card(k1)).toBeUndefined();
   });
+});
+
+/** Every app and script source file (tests left out). */
+function sources(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return name === '__tests__' || name === 'node_modules' ? [] : sources(path);
+    return /\.tsx?$/.test(path) ? [path] : [];
+  });
+}
+
+it('no code path writes a description draft', () => {
+  // Only comment drafts are written: a `description:<cardId>` draft key appears nowhere, and the
+  // board session has no description-draft methods (the card sheet writes the description on Done).
+  const root = join(__dirname, '../../../..');
+  const named = [...sources(join(root, 'src')), ...sources(join(root, 'scripts'))]
+    .filter((path) => /description:\$\{|['"`]description:['"`]/.test(readFileSync(path, 'utf8')));
+  expect(named.map((path) => path.slice(root.length + 1))).toEqual([]);
+  for (const method of ['descriptionDraft', 'saveDescription', 'discardDescription']) {
+    expect(method in BoardSession.prototype).toBe(false);
+  }
 });

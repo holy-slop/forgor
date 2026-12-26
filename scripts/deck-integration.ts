@@ -2,10 +2,9 @@
  * Manual integration run of the Deck data layer against the real Deck board titled exactly
  * "Spike Test" (never any other board; this script never creates, renames or deletes boards):
  * columns, cards, every editable field (checking that description, due, start and done survive
- * edits of other fields), labels, moves and reorders, comments, the upcoming-cards overview (and
- * its fallback), archive and delete. Everything it creates is named
- * "Spike Test <run id> ..." and is deleted again at the end, also on failure (Deck keeps deleted
- * columns and cards as soft-deleted rows until its cron job purges them).
+ * edits of other fields), labels, moves and reorders, comments, archive and delete. Everything it
+ * creates is named "Spike Test <run id> ..." and is deleted again at the end, also on failure (Deck
+ * keeps deleted columns and cards as soft-deleted rows until its cron job purges them).
  * All writes go through scripts/lib/deckScope.ts, which refuses anything outside that board.
  *
  *   npm run nc:deck-integration
@@ -38,12 +37,6 @@ function check(step: string, ok: boolean, detail = '') {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const pad = (n: number) => String(n).padStart(2, '0');
-const localDay = (offset: number) => {
-  const d = new Date();
-  d.setDate(d.getDate() + offset);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
 
 async function main() {
   const board = findTestBoard(await client.listBoards());
@@ -174,22 +167,14 @@ async function main() {
     comments = await deck.listComments(rc2);
     check('comments: deleted', comments.length === 0 && (await deck.getCard(rc2)).commentsCount === 0);
 
-    // 7. Today / Scheduled
-    await writeCardFields(deck, rc2, { duedate: localDay(1) });
-    const upcoming = await client.listOverviewCards();
-    const hit = upcoming.find((c) => c.id === c2.id);
-    check('upcoming: overview lists the card with board and day', !!hit && hit.boardId === B && hit.duedate === localDay(1));
-    const fallback = await client.listUpcomingCardsViaBoards();
-    check('upcoming: the N+1 fallback lists it too', fallback.some((c) => c.id === c2.id && c.duedate === localDay(1)));
-
-    // 8. archive
+    // 7. archive
     await deck.setArchived(rc2, true);
     check('archive: gone from the column', !(await stackById(sA.id))?.cards.some((c) => c.id === c2.id));
     check('archive: card reads back archived', (await deck.getCard(rc2)).archived);
     await deck.setArchived(rc2, false);
     check('unarchive: back in the column', !!(await stackById(sA.id))?.cards.some((c) => c.id === c2.id));
 
-    // 9. delete
+    // 8. delete
     const rc3 = await refOf(c3.id);
     await deck.deleteCard(rc3);
     check('delete: card gone', !(await client.listStacks(B)).some((s) => s.cards.some((c) => c.id === c3.id)));

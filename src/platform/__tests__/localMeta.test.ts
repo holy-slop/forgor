@@ -1,5 +1,4 @@
-import { LocalMeta } from '../../data/local';
-import { accountNamespace, createAccountStorage, createLocalMeta, SqliteKeyValueStore } from '../localMeta';
+import { createDeviceMeta, SqliteKeyValueStore } from '../localMeta';
 
 /** In-memory stand-in for expo-sqlite's SQLiteStorage (one instance = one database file). */
 jest.mock('expo-sqlite/kv-store', () => {
@@ -24,9 +23,6 @@ type Fake = { rows: Map<string, string>; databaseName: string };
 const { SQLiteStorage } = jest.requireMock('expo-sqlite/kv-store') as {
   SQLiteStorage: { new (name: string): Fake; opened: string[] };
 };
-
-const alice = { server: 'https://cloud.example.com/nc', loginName: 'alice', appPassword: 'secret' };
-const bob = { ...alice, loginName: 'bob/x' };
 
 describe('SqliteKeyValueStore', () => {
   it('reads, writes and removes values under its namespace only', async () => {
@@ -67,57 +63,11 @@ describe('SqliteKeyValueStore', () => {
   });
 });
 
-describe('accountNamespace', () => {
-  it('is stable per account and differs between accounts', () => {
-    const rotated = { ...alice, appPassword: 'rotated' };
-    expect(accountNamespace(alice)).toBe(accountNamespace(rotated));
-    expect(accountNamespace(alice)).not.toBe(accountNamespace(bob));
-    expect(accountNamespace(alice)).not.toBe(accountNamespace({ ...alice, server: 'https://other.example.com' }));
-  });
-
-  it('never contains the key separator', () => {
-    expect(accountNamespace(bob)).not.toContain('/');
-    expect(accountNamespace(alice)).not.toContain('/');
-  });
-});
-
-describe('createLocalMeta', () => {
-  it('persists an account’s metadata in one shared SQLite database, isolated per account', async () => {
-    const first = createLocalMeta(alice);
-    await first.setGroups([{ id: 'g', name: 'Home', listIds: ['/l/'] }]);
-    expect(await createLocalMeta(alice).getGroups()).toEqual([{ id: 'g', name: 'Home', listIds: ['/l/'] }]);
-    expect(await createLocalMeta(bob).getGroups()).toEqual([]);
-    expect(new Set(SQLiteStorage.opened.filter((name) => name !== 'test.db' && name !== 't.db')).size).toBe(1);
-  });
-
-  it('keeps demo metadata in memory, so leaving the demo forgets it', async () => {
-    const demo = createLocalMeta(null);
-    expect(demo).toBeInstanceOf(LocalMeta);
-    await demo.setGroups([{ id: 'g', name: 'Demo', listIds: [] }]);
-    expect(await demo.getGroups()).toHaveLength(1);
-    expect(await createLocalMeta(null).getGroups()).toEqual([]);
-  });
-});
-
-describe('createAccountStorage', () => {
-  const record = 'transfer.v1.' + JSON.stringify(['/l1/', 'uid', '/l2/']);
-
-  it('keeps move records and metadata in the same account namespace, isolated per account', async () => {
+describe('createDeviceMeta', () => {
+  it('keeps the device’s metadata under the device namespace', async () => {
     const db = new SQLiteStorage('shared.db');
-    const first = createAccountStorage(alice, db as never);
-    await first.local.set(record, '{"uids":["uid"]}');
-    await first.meta.setGroups([{ id: 'g', name: 'Home', listIds: [] }]);
-    const again = createAccountStorage(alice, db as never);
-    expect(await again.local.get(record)).toBe('{"uids":["uid"]}');
-    expect(await again.meta.getGroups()).toHaveLength(1);
-    expect(await createAccountStorage(bob, db as never).local.get(record)).toBeNull();
-    expect([...db.rows.keys()].every((key) => key.startsWith(accountNamespace(alice) + '/'))).toBe(true);
-  });
-
-  it('uses memory in demo mode', async () => {
-    const demo = createAccountStorage(null);
-    await demo.local.set(record, 'x');
-    expect(await demo.local.get(record)).toBe('x');
-    expect(await createAccountStorage(null).local.get(record)).toBeNull();
+    await createDeviceMeta(db as never).setGroups([{ id: 'g', name: 'Home', listIds: [] }]);
+    expect(await createDeviceMeta(db as never).getGroups()).toHaveLength(1);
+    expect([...db.rows.keys()]).toEqual(['device/groups']);
   });
 });

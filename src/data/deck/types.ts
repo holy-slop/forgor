@@ -146,7 +146,4 @@ export interface DeckApi {
   createComment(card: CardRef, message: string): Promise<DeckComment>;
   updateComment(card: CardRef, commentId: number, message: string): Promise<DeckComment>;
   deleteComment(card: CardRef, commentId: number): Promise<void>;
-
-  /** Flatten overview buckets, including overdue cards. Consumers determine the local day. */
-  listUpcomingCards(): Promise<(DeckCard & { boardId: number; boardTitle: string; duedate: string })[]>;
 }

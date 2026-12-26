@@ -17,13 +17,6 @@ export function errorCategory(err: unknown): string {
   return 'error';
 }
 
-/** Offline, sign-in, server trouble, timeouts and throttling (and unknown failures): worth trying again later. */
-export function isTransient(err: unknown): boolean {
-  const e = toAppError(err);
-  return e instanceof OfflineError || e instanceof AuthError || !(e instanceof HttpError) || e.status >= 500 ||
-    e.status === 408 || e.status === 429;
-}
-
 /** What `errorText` says for an offline failure (screens never show it: offline is silent). */
 export const OFFLINE_TEXT = 'Could not reach the server.';
 

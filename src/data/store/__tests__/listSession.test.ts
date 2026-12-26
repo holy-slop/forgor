@@ -24,7 +24,7 @@ describe('ListSession', () => {
   it('addAtEnd keeps the blank draft out of the store until it gets a title', () => {
     const store = makeStore();
     seed(store, [t('a')]);
-    const s = new ListSession(store, 'L', NOW);
+    const s = new ListSession(store, 'L');
     expect(s.dispatch({ type: 'addAtEnd' })).toBe(true);
     const { ui } = s.getSnapshot();
     expect(ui.draftUid).toBeDefined();
@@ -38,23 +38,23 @@ describe('ListSession', () => {
   it('setCompleted, indent and flatMove persist through the store', () => {
     const store = makeStore();
     seed(store, [t('a', { sortOrder: 1024 }), t('b', { sortOrder: 2048 }), t('c', { sortOrder: 3072 })]);
-    const s = new ListSession(store, 'L', NOW);
+    const s = new ListSession(store, 'L');
     s.dispatch({ type: 'setCompleted', uid: 'a', completed: true, nowIso: NOW() });
     s.dispatch({ type: 'indent', uid: 'b' });
-    const other = new ListSession(store, 'L', NOW);
+    const other = new ListSession(store, 'L');
     expect(other.getSnapshot().ui.tasks.a.completed).toBe(true);
     expect(other.getSnapshot().ui.tasks.b.parentUid).toBe('a');
     s.dispatch({ type: 'setShowCompleted', value: true });
     const before = stored(store).c.sortOrder;
     s.dispatch({ type: 'flatMove', sourceIndex: 2, destination: 0, mode: 'sibling' } as never);
     expect(stored(store).c.sortOrder).not.toBe(before);
-    expect(new ListSession(store, 'L', NOW).getSnapshot().ui.tasks.c.sortOrder).toBe(stored(store).c.sortOrder);
+    expect(new ListSession(store, 'L').getSnapshot().ui.tasks.c.sortOrder).toBe(stored(store).c.sortOrder);
   });
 
   it('a read-only list refuses edits with a notice', () => {
     const store = makeStore();
     seed(store, [t('a')], true);
-    const s = new ListSession(store, 'L', NOW);
+    const s = new ListSession(store, 'L');
     const before = store.getState();
     expect(s.dispatch({ type: 'rename', uid: 'a', title: 'typed' })).toBe(false);
     const snap = s.getSnapshot();
@@ -72,7 +72,7 @@ describe('ListSession', () => {
     const store = makeStore();
     seed(store, [t('a')]);
     store.transact((tx) => tx.put('lists', 'M', L('M')));
-    const s = new ListSession(store, 'L', NOW);
+    const s = new ListSession(store, 'L');
     const first = s.getSnapshot();
     store.transact((tx) => tx.put('tasks', 'x', { id: 'x', listId: 'M', task: t('z') }));
     expect(s.getSnapshot()).toBe(first);
@@ -83,8 +83,8 @@ describe('ListSession', () => {
   it('collapse and showCompleted stay per session and never reach the records', () => {
     const store = makeStore();
     seed(store, [t('a')]);
-    const s = new ListSession(store, 'L', NOW);
-    const other = new ListSession(store, 'L', NOW);
+    const s = new ListSession(store, 'L');
+    const other = new ListSession(store, 'L');
     const before = store.getState();
     s.dispatch({ type: 'toggleCollapsed', uid: 'a' });
     s.dispatch({ type: 'setShowCompleted', value: true });
@@ -97,7 +97,7 @@ describe('ListSession', () => {
   it('refuses a deleted list without a notice, ignores load, deletes subtrees', () => {
     const store = makeStore();
     seed(store, [t('a'), t('b', { parentUid: 'a' })]);
-    const s = new ListSession(store, 'L', NOW);
+    const s = new ListSession(store, 'L');
     expect(s.dispatch({ type: 'load', tasks: {} })).toBe(false);
     expect(s.deleteTasks(['a'], 'user')).toBe(true);
     expect(Object.keys(stored(store))).toEqual([]);
@@ -109,7 +109,7 @@ describe('ListSession', () => {
   it('discardRefusedEdit drops a refused in-place edit: the row stops editing and shows the stored title', () => {
     const store = makeStore();
     seed(store, [t('a')]);
-    const s = new ListSession(store, 'L', NOW);
+    const s = new ListSession(store, 'L');
     s.dispatch({ type: 'startEditing', uid: 'a' });
     store.transact((tx) => tx.put('lists', 'L', L('L', true)));
     expect(s.dispatch({ type: 'blurEdit', uid: 'a', title: 'typed' })).toBe(false);
@@ -137,7 +137,7 @@ describe('ListSession', () => {
   it('discardRefusedEdit drops a refused blank draft, which was never stored', () => {
     const store = makeStore();
     seed(store, [t('a')]);
-    const s = new ListSession(store, 'L', NOW);
+    const s = new ListSession(store, 'L');
     s.dispatch({ type: 'addAtEnd' });
     const draft = s.getSnapshot().ui.draftUid!;
     store.transact((tx) => tx.put('lists', 'L', L('L', true)));
@@ -153,7 +153,7 @@ describe('ListSession', () => {
   it('refuses startEditing on a read-only list with the notice', () => {
     const store = makeStore();
     seed(store, [t('a')], true);
-    const s = new ListSession(store, 'L', NOW);
+    const s = new ListSession(store, 'L');
     expect(s.dispatch({ type: 'startEditing', uid: 'a' })).toBe(false);
     expect(s.getSnapshot().notice).toBe(READ_ONLY_NOTICE);
     expect(s.getSnapshot().ui.editingUid).toBeUndefined();
@@ -162,8 +162,8 @@ describe('ListSession', () => {
   it('keeps a blank draft across another session write; submitEdit chains leave one unstored blank', () => {
     const store = makeStore();
     seed(store, [t('a')]);
-    const s = new ListSession(store, 'L', NOW);
-    const other = new ListSession(store, 'L', NOW);
+    const s = new ListSession(store, 'L');
+    const other = new ListSession(store, 'L');
     s.dispatch({ type: 'addAtEnd' });
     const d1 = s.getSnapshot().ui.draftUid!;
     other.dispatch({ type: 'rename', uid: 'a', title: 'A2' });
@@ -184,7 +184,7 @@ describe('ListSession', () => {
   it('setTasks is a user edit: it writes what changed, keeps the blank draft unstored and is refused when read-only', () => {
     const store = makeStore();
     seed(store, [t('a'), t('b', { sortOrder: 2048 }), t('c', { sortOrder: 3072 })]);
-    const s = new ListSession(store, 'L', NOW);
+    const s = new ListSession(store, 'L');
     s.dispatch({ type: 'addAtEnd' });
     const d = s.getSnapshot().ui.draftUid!;
     const { tasks } = s.getSnapshot().ui;
@@ -203,7 +203,7 @@ describe('ListSession', () => {
 
     const ro = makeStore();
     seed(ro, [t('a')], true);
-    const r = new ListSession(ro, 'L', NOW);
+    const r = new ListSession(ro, 'L');
     const before = ro.getState();
     expect(r.dispatch({ type: 'setTasks', tasks: {} })).toBe(false);
     expect(r.getSnapshot().notice).toBe(READ_ONLY_NOTICE);
@@ -213,7 +213,7 @@ describe('ListSession', () => {
   it('deleteTasks of the draft uid discards the draft; unrelated deletes keep the identity', () => {
     const store = makeStore();
     seed(store, [t('a')]);
-    const s = new ListSession(store, 'L', NOW);
+    const s = new ListSession(store, 'L');
     s.dispatch({ type: 'addAtEnd' });
     const d = s.getSnapshot().ui.draftUid!;
     expect(s.deleteTasks([d], 'user')).toBe(true);
@@ -228,7 +228,7 @@ describe('ListSession', () => {
   it('setTasks leaves a task alone that arrived after the screen\'s snapshot', () => {
     const store = makeStore();
     seed(store, [t('a'), t('b')]);
-    const s = new ListSession(store, 'L', NOW);
+    const s = new ListSession(store, 'L');
     const old = s.getSnapshot().ui.tasks;
     store.transact((tx) => tx.put('tasks', 'rx', { id: 'rx', listId: 'L', task: t('x') }), { source: 'sync' });
     const puts = jest.spyOn(store, 'transact');
@@ -242,7 +242,7 @@ describe('ListSession', () => {
   it('a blank draft that gains a child is stored', () => {
     const store = makeStore();
     seed(store, [t('a', { sortOrder: 1024 }), t('b', { sortOrder: 2048 })]);
-    const s = new ListSession(store, 'L', NOW);
+    const s = new ListSession(store, 'L');
     s.dispatch({ type: 'addAtEnd' });
     const draft = s.getSnapshot().ui.draftUid!;
     s.dispatch({ type: 'flatMove', sourceIndex: 2, destination: 1, mode: 'sibling' } as never);

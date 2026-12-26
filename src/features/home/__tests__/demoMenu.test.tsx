@@ -20,7 +20,7 @@ jest.mock('@expo/ui/swift-ui', () => {
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
 jest.mock('../../../ui/components/States', () => ({
-  ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading', StatusLine: 'Status',
+  ErrorBanner: 'Banner', EmptyState: 'Empty', LoadingState: 'Loading',
 }));
 jest.mock('../useHome', () => ({
   useHome: () => ({

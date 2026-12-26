@@ -1,4 +1,4 @@
-import { byOrder, endIndex, moveInList, nextOrder, reorderValues } from '../order';
+import { byOrder, nextOrder, reorderValues } from '../order';
 
 const items = (spec: string) =>
   spec.split(' ').map((s) => ({ id: s.charCodeAt(0), name: s[0], order: Number(s.slice(1)) }));
@@ -41,30 +41,11 @@ describe('reorderValues (Deck CardService::reorder)', () => {
   });
 });
 
-describe('endIndex and nextOrder', () => {
-  it('endIndex counts the other cards of the target (the index after the last one)', () => {
-    const list = items('A0 B5 C9');
-    expect(endIndex(list, 'B'.charCodeAt(0))).toBe(2);
-    expect(endIndex(list, 999)).toBe(3);
-    expect(endIndex([], 1)).toBe(0);
-  });
-
+describe('nextOrder', () => {
   it('nextOrder is one past the largest order (a new card lands at the bottom despite gaps)', () => {
     expect(nextOrder(items('A0 B5 C2'))).toBe(6);
     expect(nextOrder(items('A-3 B-2'))).toBe(-1);
     expect(nextOrder([])).toBe(0);
-  });
-});
-
-describe('moveInList', () => {
-  it('moves an item to its final index, clamped', () => {
-    const list = items('A0 B1 C2 D3');
-    const names = (l: typeof list) => l.map((i) => i.name).join('');
-    expect(names(moveInList(list, 'D'.charCodeAt(0), 0))).toBe('DABC');
-    expect(names(moveInList(list, 'A'.charCodeAt(0), 2))).toBe('BCAD');
-    expect(names(moveInList(list, 'A'.charCodeAt(0), 99))).toBe('BCDA');
-    expect(names(moveInList(list, 'A'.charCodeAt(0), -5))).toBe('ABCD');
-    expect(moveInList(list, 12345, 0)).toBe(list);
   });
 });
 

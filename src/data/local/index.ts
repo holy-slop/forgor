@@ -206,19 +206,12 @@ export class LocalMeta {
     await this.write(RECENT_LABELS, rename(await this.getRecentLabels(), (a, b) => a === b));
   }
 
+  /** A list icon kept on the device: the fallback for a list without its own icon. */
   getIcon(url: string) { return this.read<string | null>(`icon:${url}`, null); }
-  setIcon(url: string, icon: string | null) {
-    return icon === null ? this.remove(`icon:${url}`) : this.write(`icon:${url}`, icon);
-  }
 
-  /**
-   * Remove list-scoped keys, leaving shared groups and smart filters intact. `sections:` and
-   * `membership:` hold sections from earlier versions: no longer read, but still removed here.
-   */
+  /** Remove list-scoped keys, leaving shared groups and smart filters intact. */
   async forgetList(url: string) {
-    await Promise.all(['sections', 'membership', 'list', 'icon'].map(
-      prefix => this.remove(`${prefix}:${url}`),
-    ));
+    await Promise.all(['list', 'icon'].map(prefix => this.remove(`${prefix}:${url}`)));
   }
 
   /**
@@ -231,23 +224,5 @@ export class LocalMeta {
     await this.forgetList(url);
   }
 
-  /** A list got another URL (created offline at a slug that was taken): its local data follows it. */
-  async renameList(from: string, to: string) {
-    const icon = await this.getIcon(from);
-    if (icon !== null) await this.setIcon(to, icon);
-    const prefs = await this.getListPrefs(from);
-    if (prefs) await this.setListPrefs(to, prefs);
-    await this.updateGroups(groups => groups.map(g => g.listIds.includes(from)
-      ? { ...g, listIds: g.listIds.map(u => u === from ? to : u) } : g));
-    await this.forgetList(from);
-  }
-
   forgetBoard(id: string) { return this.remove(`board:${id}`); }
-
-  /** A board created here got its server id: its preferences follow it (unless it has its own). */
-  async moveBoardPrefs(from: string, to: string) {
-    const prefs = await this.getBoardPrefs(from);
-    if (prefs && !(await this.getBoardPrefs(to))) await this.setBoardPrefs(to, prefs);
-    await this.forgetBoard(from);
-  }
 }

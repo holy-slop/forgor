@@ -472,7 +472,7 @@ describe('cards', () => {
   it('a clean card gone from the cloud keeps an unsaved draft and asks (#40, #39)', async () => {
     const { h, remote, todo, draft, other, tables, cardId, syncOf, refOf, conflictOf } = await synced();
     const card = cardId('Draft');
-    const key = `description:${card}`;
+    const key = `comment:${card}`;
     h.edit((tx) => setDraft(tx, key, { text: 'Unsaved text', original: 'Text' }));
     await h.deckCloud.deleteCard(refOf(draft));
     const from = h.deck.calls.length;
@@ -498,7 +498,7 @@ describe('cards', () => {
 
     // Archived in the cloud: Unarchive and Apply / Keep Archived; Keep Archived takes the draft along.
     const otherRow = cardId('Other');
-    const otherKey = `description:${otherRow}`;
+    const otherKey = `comment:${otherRow}`;
     h.edit((tx) => setDraft(tx, otherKey, { text: 'Typing', original: '' }));
     await h.deckCloud.setArchived(refOf(other), true);
     expect(await h.pass()).toEqual([]);
@@ -517,7 +517,7 @@ describe('cards', () => {
     const key = `comment:${card}`;
     h.edit((tx) => setDraft(tx, key, { text: 'Unsent thought' }));
     const otherRow = cardId('Other');
-    const otherKey = `description:${otherRow}`;
+    const otherKey = `comment:${otherRow}`;
     h.edit((tx) => setDraft(tx, otherKey, { text: 'Typing', original: '' }));
     await h.deckCloud.deleteCard(refOf(draft));
     await h.deckCloud.setArchived(refOf(other), true);

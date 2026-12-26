@@ -1,6 +1,6 @@
 import type { NextcloudAccount } from '../account';
 import { runInSession } from '../session';
-import { AuthError, OfflineError, HttpError } from '../errors';
+import { HttpError } from '../errors';
 import { normalizeColor, toDeckDate } from './dates';
 import {
   buildCardPutBody,
@@ -45,8 +45,7 @@ export type * from './types';
  * - Moves use the OCS reorder (body stackId decides, E.4) and fall back to the REST reorder with
  *   the destination in the URL when the server has no OCS route.
  * - Labels are assigned only when the fresh card does not have them yet (Deck would duplicate).
- * - Comments are OCS, paged 50 at a time. `listUpcomingCards` uses overview/upcoming and falls back
- *   to boards + stacks (N+1).
+ * - Comments are OCS, paged 50 at a time.
  */
 export interface DeckClientOptions {
   session?: NextcloudAccount['session'];
@@ -331,64 +330,7 @@ export class DeckClient implements DeckApi {
   async deleteComment(card: CardRef, commentId: number): Promise<void> {
     await this.ocs('DELETE', `/cards/${card.cardId}/comments/${commentId}`);
   }
-
-  // -- due cards across boards -----------------------------------------------------------------
-
-  /**
-   * Open cards with a due date on every active board (overview/upcoming: not done, not archived,
-   * assigned to the user or to nobody). Falls back to boards + stacks when the overview fails for
-   * another reason than sign-in or connectivity.
-   */
-  async listUpcomingCards(): Promise<UpcomingCard[]> {
-    try {
-      return await this.listOverviewCards();
-    } catch (err) {
-      if (err instanceof AuthError || err instanceof OfflineError || (err instanceof Error && err.name === 'AbortError')) throw err;
-      return this.listUpcomingCardsViaBoards();
-    }
-  }
-
-  /** Strict overview read for the integration check. */
-  async listOverviewCards(): Promise<UpcomingCard[]> {
-    const buckets = await this.ocs<Record<string, RawCard[]> | null>('GET', '/overview/upcoming');
-    const out: UpcomingCard[] = [];
-    for (const key of ['overdue', 'today', 'tomorrow', 'nextSevenDays', 'later']) {
-      for (const raw of buckets?.[key] ?? []) {
-        const card = mapCard(raw);
-        if (!card.duedate || card.done || card.archived || raw.deletedAt) continue;
-        const boardId = raw.boardId ?? raw.board?.id ?? 0;
-        out.push({ ...card, duedate: card.duedate, boardId, boardTitle: raw.board?.title ?? '' });
-      }
-    }
-    return out;
-  }
-
-  /** Preserve assignments until personal membership has been determined. */
-  async listUpcomingCardsViaBoards(): Promise<UpcomingCard[]> {
-    const boards = await this.listBoards();
-    const perBoard = await Promise.all(boards.map(async (board) => {
-      const raw = await this.rest<RawStack[]>('GET', `/boards/${board.id}/stacks`);
-      const assignments = new Map(raw.flatMap(stack =>
-        (stack.cards ?? []).map(card => [card.id, card.assignedUsers] as const)));
-      const stacks = mapStacks(raw);
-      const assigned = stacks.some(s => s.cards.some(c => c.duedate && !c.done && assignments.get(c.id)?.length));
-      const uid = assigned ? await this.currentUserId() : undefined;
-      if (assigned && !uid) throw new Error('Cannot determine the current user for Deck assignments.');
-      return stacks.flatMap((s) => s.cards)
-        .filter((c): c is DeckCard & { duedate: string } => !!c.duedate && !c.done)
-        .filter(c => {
-          const users = assignments.get(c.id);
-          return !users?.length || users.some(({ participant, type }) =>
-            (type === undefined || type === 0) &&
-            (typeof participant === 'string' ? participant : participant?.uid) === uid);
-        })
-        .map((c) => ({ ...c, boardId: board.id, boardTitle: board.title }));
-    }));
-    return perBoard.flat();
-  }
 }
-
-export type UpcomingCard = DeckCard & { boardId: number; boardTitle: string; duedate: string };
 
 /**
  * Reads the card and writes `fields` over it, the others as read: one edit made by hand (the scripts,

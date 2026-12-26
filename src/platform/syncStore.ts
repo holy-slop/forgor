@@ -1,8 +1,6 @@
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 
-import type { NextcloudAccount } from '../data/account';
 import { decodeRecord, decodeScanned, encodeRecord, type ScanOptions, type SyncStore } from '../data/sync/store';
-import { accountNamespace } from './localMeta';
 
 /**
  * On-device `SyncStore`: one SQLite file for the app (the local store's records live in the
@@ -112,9 +110,4 @@ export class SqliteSyncStore implements SyncStore {
 /** A `SyncStore` namespace of the app's shared database (`device` for the local store); the database opens on first use. */
 export function openSyncStore(namespace: string): SyncStore {
   return new SqliteSyncStore(namespace);
-}
-
-/** The account's sync records: its own namespace (`accountNamespace`, as its local metadata). */
-export function openAccountRecords(account: Pick<NextcloudAccount, 'server' | 'loginName'>): SyncStore {
-  return openSyncStore(accountNamespace(account));
 }

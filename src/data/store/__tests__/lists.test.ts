@@ -4,7 +4,7 @@ import { LocalStore } from '../localStore';
 import { __regroupScans } from '../indexes';
 import { updateTask as modelUpdateTask } from '../../../model/tree';
 import {
-  applyTaskDiff, applyTaskMap, createList, deleteList, deleteTasks, moveTasks, reorderLists, retagAllTasks, updateList, updateTask,
+  applyTaskDiff, createList, deleteList, deleteTasks, moveTasks, reorderLists, retagAllTasks, updateList, updateTask,
 } from '../lists';
 
 function makeStore() {
@@ -32,25 +32,6 @@ describe('list and task mutations', () => {
     store.transact((tx) => reorderLists(tx, [id, 'A']));
     expect(store.getState().tables.lists.get(id)?.data.order).toBe(0);
     expect(store.getState().tables.lists.get('A')?.data.order).toBe(1);
-  });
-
-  it('applyTaskMap writes only changed tasks and skips the draft', () => {
-    const store = makeStore();
-    store.transact((tx) => {
-      tx.put('lists', 'L', L('L'));
-      tx.put('tasks', 'r1', row('r1', 'L', t('a')));
-      tx.put('tasks', 'r2', row('r2', 'L', t('b')));
-      tx.put('tasks', 'r3', row('r3', 'L', t('c')));
-    });
-    const prev = store.getState().index.tasksByList.get('L')!;
-    store.transact((tx) => {
-      applyTaskMap(tx, 'L', { a: { ...prev.a, title: 'A!' }, b: prev.b, n: t('n'), d: t('d') }, 'd');
-    });
-    const tasks = store.getState().tables.tasks;
-    expect(tasks.get('r1')?.data.task.title).toBe('A!');
-    expect(tasks.has('r3')).toBe(false);
-    expect(tasks.get('r2')?.data.task).toBe(prev.b);
-    expect([...tasks.values()].map((r) => r.data.task.uid).sort()).toEqual(['a', 'b', 'n']);
   });
 
   it('updateTask patches or reports missing', () => {

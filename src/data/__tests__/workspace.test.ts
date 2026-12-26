@@ -225,7 +225,7 @@ describe('Workspace', () => {
     await first.meta.setSmartLists(smart);
     await first.meta.setListPrefs(ids.A, { sort: 'due', showCompleted: true });
     await first.meta.setBoardPrefs(ids.P, { view: 'columns' });
-    await first.meta.setIcon(ids.A, 'star');
+    await kv.set(`icon:${ids.A}`, JSON.stringify({ version: 1, value: 'star' }));
     await first.persisted();
     first.dispose();
 

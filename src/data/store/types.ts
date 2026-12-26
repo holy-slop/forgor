@@ -64,7 +64,7 @@ export interface Row<T> {
   formerRemote?: FormerRemote;
 }
 
-/** Key is `comment:<cardId>` or `description:<cardId>`. */
+/** Key is `comment:<cardId>`. */
 export interface Draft {
   key: string;
   text: string;

@@ -37,16 +37,6 @@ export interface Draft {
 
 const READ_ONLY_MOVE = 'This move would change a read-only list.';
 
-/** Runs tag edits one after the other. */
-function tagQueue() {
-  let tail = Promise.resolve();
-  return <T>(work: () => Promise<T>) => {
-    const job = tail.then(work);
-    tail = job.then(() => {}, () => {});
-    return job;
-  };
-}
-
 /**
  * Home's data and changes. Lists and reminders come from `services.account`, dated cards from the
  * store (`selectDueCards`); both change on the device at once. Groups, smart lists and icons are
@@ -65,9 +55,6 @@ export function useHome(services: HomeServices, active: boolean) {
     const icon = meta.icon(l.id);
     return icon ? [[l.id, icon] as const] : [];
   })));
-  // Tag edits queued or running.
-  const [tagEditCount, setTagEditCount] = useState(0);
-  const [queueTag] = useState(tagQueue);
 
   const reload = useCallback(async () => {
     const [stored, definitions] = await Promise.all([meta.getGroups(), meta.getSmartLists()]);
@@ -197,20 +184,13 @@ export function useHome(services: HomeServices, active: boolean) {
   }
 
   /**
-   * Renames (`to`) or deletes (`to === null`) a tag everywhere (`editTagEverywhere`), one edit at a
-   * time. Resolves with the failure to show ('' when it went through).
+   * Renames (`to`) or deletes (`to === null`) a tag everywhere (`editTagEverywhere`): one local
+   * transaction, so there is no failed edit to retry (saving it is the device store's, whose
+   * trouble Sync Issues lists).
    */
-  function editTag(from: string, to: string | null): Promise<string> {
-    setTagEditCount(n => n + 1);
-    return queueTag(async () => {
-      try {
-        await editTagEverywhere(account, from, to);
-        return '';
-      } catch (e) {
-        return errorText(e);
-      }
-    }).finally(() => setTagEditCount(n => n - 1));
+  function editTag(from: string, to: string | null): Promise<void> {
+    return editTagEverywhere(account, from, to);
   }
 
-  return { home, rows, lists: calendars, tasks, tagging: tagEditCount > 0, refresh, reload, save, remove, move, editTag };
+  return { home, rows, lists: calendars, tasks, refresh, reload, save, remove, move, editTag };
 }

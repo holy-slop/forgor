@@ -84,7 +84,6 @@ async function setup({ doneColumn = false, description = 'original', labels = LA
   const onClose = jest.fn();
   const writes = {
     updateCard: jest.spyOn(session, 'updateCard'),
-    saveDescription: jest.spyOn(session, 'saveDescription'),
     assignLabel: jest.spyOn(session, 'assignLabel'),
     unassignLabel: jest.spyOn(session, 'unassignLabel'),
     setDone: jest.spyOn(session, 'setDone'),
@@ -294,36 +293,13 @@ test('the description is written only on Done, against the text captured at open
   await act(async () => field.onChange('  *mine*\r\n'));
   expect(byType('Description').draft).toBe('  *mine*\r\n');
   expect(dismissDisabled()).toBe(true);
-  expect(writes.saveDescription).not.toHaveBeenCalled();
+  expect(writes.updateCard).not.toHaveBeenCalled();
   await act(async () => byType('Description').onBlur?.());
-  expect(writes.saveDescription).not.toHaveBeenCalled();
+  expect(writes.updateCard).not.toHaveBeenCalled();
   await press('card-done');
-  expect(writes.saveDescription).toHaveBeenCalledWith(id, { original: 'original', markdown: '  *mine*\r\n', plain: true });
-  expect(writesMade(writes)).toEqual(['saveDescription']);
+  expect(writes.updateCard).toHaveBeenCalledWith(id, { description: '  *mine*\r\n' });
+  expect(writesMade(writes)).toEqual(['updateCard']);
   expect(workspace.store.getState().tables.cards.get(id)!.data.description).toBe('  *mine*\r\n');
-});
-
-test('a kept description draft offers Resume and Discard on the sheet', async () => {
-  const { workspace, session, id, writes, open } = await setup();
-  const keep = (text: string) => workspace.store.transact((tx) => tx.put('drafts', 'description:' + id,
-    { key: 'description:' + id, text, rev: 1, original: 'original', plain: true }));
-  keep('draft');
-  await open();
-  const recovery = byType('Description').recovery;
-  expect(recovery).toMatchObject({ markdown: 'draft' });
-  // Resume puts the kept text into the draft; Done saves it.
-  await act(async () => byType('Description').onChange(recovery.markdown));
-  expect(byType('Description').recovery).toBeUndefined();
-  await press('card-done');
-  expect(writes.saveDescription).toHaveBeenCalledWith(id, { original: 'original', markdown: 'draft', plain: true });
-  expect(session.card(id)!.description).toBe('draft');
-  expect(session.descriptionDraft(id)).toBeUndefined();
-
-  keep('second');
-  await open();
-  await act(async () => byType('Description').recovery.onDiscard());
-  expect(session.descriptionDraft(id)).toBeUndefined();
-  expect(byType('Description').recovery).toBeUndefined();
 });
 
 test.each(['archive', 'delete'] as const)('%s acts after its alert and closes without applying the draft', async (action) => {

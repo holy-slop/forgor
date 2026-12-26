@@ -9,20 +9,14 @@
  *
  * The field holds no save logic: the caller owns the draft and decides when to write it.
  */
-import { Button, Text, VStack } from '@expo/ui/swift-ui';
-import { accessibilityLabel, buttonStyle } from '@expo/ui/swift-ui/modifiers';
+import { VStack } from '@expo/ui/swift-ui';
+import { buttonStyle } from '@expo/ui/swift-ui/modifiers';
 import { useState } from 'react';
 
 import { rowChrome } from '../../ui/theme';
 import { DescriptionEditor, MarkdownDescriptionField } from './editor';
 
-/** A description draft the card kept (`BoardSession.descriptionDraft`), offered until it is resumed or discarded. */
-export interface DescriptionRecovery {
-  markdown: string;
-  onDiscard(): void;
-}
-
-export function CardDescriptionField({ markdown, draft, onChange, docKey, onBlur, recovery }: {
+export function CardDescriptionField({ markdown, draft, onChange, docKey, onBlur }: {
   /** The card's server text. */
   markdown: string;
   /** The current value (the sheet's draft). */
@@ -31,38 +25,17 @@ export function CardDescriptionField({ markdown, draft, onChange, docKey, onBlur
   docKey: string;
   /** The field lost focus. */
   onBlur?(): void;
-  /** Shows "Resume Draft" / "Discard Draft" for a kept draft. */
-  recovery?: DescriptionRecovery;
 }) {
   const [editing, setEditing] = useState(false);
-  // A native field takes its text only when it mounts: Resume mounts a new one with the draft.
-  const [resumed, setResumed] = useState(0);
 
   function edit() {
     setEditing(true);
   }
 
-  function resume() {
-    if (!recovery) return;
-    onChange(recovery.markdown);
-    setResumed(count => count + 1);
-    setEditing(true);
-  }
-
-  const notice = editing || !recovery ? null : (
-    <VStack alignment="leading" spacing={10} modifiers={[buttonStyle('borderless')]}>
-      <Text>Couldn’t save description. Your draft is available.</Text>
-      <Button label="Resume Draft" testID="resume-description" onPress={resume}
-        modifiers={[accessibilityLabel('Resume description draft')]} />
-      <Button label="Discard Draft" role="destructive" testID="discard-description-draft"
-        onPress={recovery.onDiscard} modifiers={[accessibilityLabel('Discard description draft')]} />
-    </VStack>
-  );
-
   // The empty placeholder field and the editing field are one element, so focusing the
   // placeholder keeps the same native field (and the keyboard).
   const content = editing || !draft ? (
-    <MarkdownDescriptionField key={resumed} markdown={markdown} draft={draft} docKey={docKey} autoFocus={editing}
+    <MarkdownDescriptionField markdown={markdown} draft={draft} docKey={docKey} autoFocus={editing}
       placeholder="Description" onChange={onChange}
       onFocusChange={focused => {
         if (focused) return setEditing(true);
@@ -76,7 +49,6 @@ export function CardDescriptionField({ markdown, draft, onChange, docKey, onBlur
 
   return (
     <VStack alignment="leading" spacing={10} modifiers={[...rowChrome(10), buttonStyle('borderless')]}>
-      {notice}
       {content}
     </VStack>
   );
