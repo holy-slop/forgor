@@ -1,6 +1,7 @@
 import type { NextcloudAccount } from '../../account';
 import { CalDavClient, CalDavCollections, CalDavTodoStore, type TaskListInfo } from '../../caldav';
 import { createDeckClient } from '../../deck/client';
+import type { DeckBoard } from '../../deck/types';
 import type { BackendAdapter } from '../types';
 import { createBoardsBackend } from './boards';
 import { createListsBackend } from './lists';
@@ -15,7 +16,7 @@ export { createListsBackend, type ListsTransport } from './lists';
  */
 export function createNextcloudAdapter(
   account: NextcloudAccount,
-  options: { includeList?: (info: TaskListInfo) => boolean } = {},
+  options: { includeList?: (info: TaskListInfo) => boolean; includeBoard?: (board: DeckBoard) => boolean } = {},
 ): BackendAdapter {
   const client = new CalDavClient(account);
   return {
@@ -27,6 +28,6 @@ export function createNextcloudAdapter(
       includeList: options.includeList,
       home: () => client.homeUrl(),
     }),
-    boards: createBoardsBackend(createDeckClient(account)),
+    boards: createBoardsBackend(createDeckClient(account), { includeBoard: options.includeBoard }),
   };
 }

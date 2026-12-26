@@ -1,17 +1,19 @@
 /**
- * The agents' safety guard for Deck writes from the Node scripts. The user approved writes to one
- * Deck board only: the existing board titled exactly "Spike Test" (looked up by title on every
- * write; never created, renamed or deleted by a script). Inside it, columns a script creates or
- * changes must be named "Spike Test…" (see testScope.ts).
+ * The agents' safety guard for Deck writes from the Node scripts. The user approved writes to the
+ * existing board titled exactly "Spike Test" (never created, renamed, archived or deleted by a
+ * script) and to throwaway boards whose title starts with "Spike Test" (a script creates one and
+ * deletes it again). Every write looks its board up again by id in a fresh listing and checks its
+ * title there. Inside a board, columns a script creates or changes must be named "Spike Test…"
+ * (see testScope.ts).
  *
  * Cards are checked where they really are: the card is read and its stack must be a stack of the
  * test board (Deck's card routes act on the card id, whatever board and stack the URL names).
  * Every check throws before a write request is sent; messages never repeat names or URLs.
  */
 import type { CardRef, DeckApi, DeckBoard } from '../../src/data/deck/types';
-import { assertTestName, OutsideTestScopeError } from './testScope';
+import { assertTestName, isTestName, OutsideTestScopeError } from './testScope';
 
-/** The only Deck board scripts may write to. */
+/** The standing Deck board scripts may write in (but never create, change or delete). */
 export const TEST_BOARD_TITLE = 'Spike Test';
 
 /** The one active board titled exactly "Spike Test"; throws if there are several. */
@@ -21,12 +23,32 @@ export function findTestBoard(boards: DeckBoard[]): DeckBoard | undefined {
   return matches[0];
 }
 
+/** A throwaway board's title: "Spike Test…", but not the standing board's exact title. */
+export function isThrowawayBoardTitle(title: string): boolean {
+  return isTestName(title) && title !== TEST_BOARD_TITLE;
+}
+
 type Reads = Pick<DeckApi, 'listBoards' | 'listStacks' | 'getCard'>;
 
+/** The board, from a fresh listing: the one standing test board or a throwaway "Spike Test…" board. */
 async function assertTestBoard(api: Reads, boardId: number): Promise<DeckBoard> {
-  const board = findTestBoard(await api.listBoards());
-  if (!board || board.id !== boardId) throw new OutsideTestScopeError('the board is not the test board');
+  const boards = await api.listBoards();
+  const board = boards.find((b) => b.id === boardId);
+  if (!board || !isTestName(board.title)) throw new OutsideTestScopeError('the board is not a test board');
+  if (board.title === TEST_BOARD_TITLE && findTestBoard(boards)?.id !== boardId) {
+    throw new OutsideTestScopeError('the board is not the test board');
+  }
   return board;
+}
+
+/** The board, from a fresh listing, is a throwaway "Spike Test…" board (not the standing one). */
+async function assertThrowawayBoard(api: Reads, boardId: number): Promise<void> {
+  const board = (await api.listBoards()).find((b) => b.id === boardId);
+  if (!board || !isThrowawayBoardTitle(board.title)) throw new OutsideTestScopeError('the board is not a throwaway test board');
+}
+
+function assertThrowawayTitle(title: string): void {
+  if (!isThrowawayBoardTitle(title)) throw new OutsideTestScopeError('the board title is not a throwaway test title');
 }
 
 async function testStackIds(api: Reads, boardId: number): Promise<Map<number, string>> {
@@ -62,10 +84,6 @@ async function assertTestLabel(api: Reads, boardId: number, labelId: number): Pr
   if (!board.labels.some((l) => l.id === labelId)) throw new OutsideTestScopeError('the label is not in the test board');
 }
 
-const refuseBoardWrite = async (): Promise<never> => {
-  throw new OutsideTestScopeError('scripts never create, change or delete boards');
-};
-
 /** Wraps a DeckApi: reads pass through, every write is checked first (see above). */
 export function testScopedDeck(api: DeckApi): DeckApi {
   return {
@@ -77,9 +95,19 @@ export function testScopedDeck(api: DeckApi): DeckApi {
     listComments: (ref) => api.listComments(ref),
     listUpcomingCards: () => api.listUpcomingCards(),
 
-    createBoard: refuseBoardWrite,
-    updateBoard: refuseBoardWrite,
-    deleteBoard: refuseBoardWrite,
+    async createBoard(input) {
+      assertThrowawayTitle(input.title);
+      return api.createBoard(input);
+    },
+    async updateBoard(boardId, patch, current) {
+      if (patch.title !== undefined) assertThrowawayTitle(patch.title);
+      await assertThrowawayBoard(api, boardId);
+      return api.updateBoard(boardId, patch, current);
+    },
+    async deleteBoard(boardId) {
+      await assertThrowawayBoard(api, boardId);
+      return api.deleteBoard(boardId);
+    },
 
     async createLabel(boardId, input) {
       await assertTestBoard(api, boardId);

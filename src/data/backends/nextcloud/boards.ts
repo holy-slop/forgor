@@ -69,9 +69,14 @@ async function removal(action: () => Promise<unknown>, gone: () => Promise<boole
 /**
  * The boards part of a Deck backend (Nextcloud, and the demo server through the memory server),
  * over `DeckApi`. It tells a missing item from a forbidden one by reading its container again
- * (docs/nextcloud-api.md). Merging and storing are the engine's.
+ * (docs/nextcloud-api.md). Merging and storing are the engine's. `includeBoard` limits which
+ * boards are listed (the live check keeps "Spike Test…" boards only).
  */
-export function createBoardsBackend(api: DeckApi): BoardsBackend {
+export function createBoardsBackend(
+  api: DeckApi,
+  options: { includeBoard?: (board: DeckBoard) => boolean } = {},
+): BoardsBackend {
+  const { includeBoard } = options;
   /** The board, also archived; `gone` when deleted or unshared. */
   async function findBoard(boardId: number): Promise<DeckBoard | 'gone'> {
     try {
@@ -146,7 +151,7 @@ export function createBoardsBackend(api: DeckApi): BoardsBackend {
     supports: { comments: true, labels: true, doneColumns: true },
 
     async listContainers() {
-      return (await api.listBoards()).map(remoteBoard);
+      return (await api.listBoards()).filter((b) => !includeBoard || includeBoard(b)).map(remoteBoard);
     },
 
     async readContents({ id }): Promise<BoardContents | 'gone'> {

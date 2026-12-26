@@ -1,6 +1,8 @@
+import { DeckClient } from '../../deck/client';
 import { MemoryDeckServer } from '../../deck/memoryServer';
 import { deckHttpError, type DeckRequest } from '../../deck/transport';
 import { createDemoAdapter } from '../demo';
+import { createBoardsBackend } from '../nextcloud/boards';
 import type { CardRef, WriteResult } from '../types';
 
 const NOW = new Date('2026-12-25T10:00:00Z');
@@ -53,6 +55,15 @@ describe('Deck boards backend: reading', () => {
       token: String(h.server.board(h.boardId)!.lastModified),
     }));
     expect(listed[1]).toEqual(expect.objectContaining({ canEdit: false, canManage: false }));
+  });
+
+  it('lists only the boards includeBoard keeps', async () => {
+    const h = setup();
+    const kept = h.server.addBoard({ title: 'Kept', color: '00FF00' });
+    const backend = createBoardsBackend(new DeckClient(h.server.transport, { now: h.server.now }), {
+      includeBoard: (board) => board.title.startsWith('Kept'),
+    });
+    expect((await backend.listContainers()).map((b) => b.ref.id)).toEqual([kept]);
   });
 
   it('reads the columns, cards and tags of a board', async () => {

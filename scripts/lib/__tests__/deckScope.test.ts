@@ -10,7 +10,8 @@ function setup() {
   const server = new MemoryDeckServer({ user: { uid: 'me', displayName: 'Me' } });
   const test = server.addBoard({ title: TEST_BOARD_TITLE, color: '000000' });
   const personal = server.addBoard({ title: 'Personal', color: 'FF0000' });
-  const lookalike = server.addBoard({ title: 'Spike Test 2', color: '00FF00' });
+  const lookalike = server.addBoard({ title: 'My Spike Test', color: '00FF00' });
+  const throwaway = server.addBoard({ title: 'Spike Test 2', color: '0000FF' });
   const testStack = server.addStack(test, { title: 'Spike Test run', order: 0 });
   const otherTestStack = server.addStack(test, { title: 'Spike Test other', order: 1 });
   const legacyStack = server.addStack(test, { title: 'Ideas', order: 2 });
@@ -21,7 +22,7 @@ function setup() {
   const deck = testScopedDeck(inner);
   const writes = () => server.calls.filter((c) => !c.startsWith('GET'));
   const ref = (cardId: number): CardRef => ({ boardId: server.card(cardId)!.boardId, stackId: server.card(cardId)!.stackId, cardId });
-  return { server, inner, deck, writes, test, personal, lookalike, testStack, otherTestStack, legacyStack, personalStack, testCard, personalCard, ref };
+  return { server, inner, deck, writes, test, personal, lookalike, throwaway, testStack, otherTestStack, legacyStack, personalStack, testCard, personalCard, ref };
 }
 
 async function refused(p: Promise<unknown>) {
@@ -46,17 +47,39 @@ describe('findTestBoard', () => {
 describe('testScopedDeck', () => {
   it('passes reads through', async () => {
     const { deck, personal, personalCard, ref } = setup();
-    expect((await deck.listBoards()).length).toBe(3);
+    expect((await deck.listBoards()).length).toBe(4);
     expect((await deck.listStacks(personal))[0].cards[0].id).toBe(personalCard);
     expect((await deck.getCard(ref(personalCard))).title).toBe('private card');
   });
 
-  it('never creates, changes or deletes a board', async () => {
-    const { deck, writes, test } = setup();
-    await refused(deck.createBoard({ title: 'Spike Test', color: '000000' }));
-    await refused(deck.updateBoard(test, { title: 'Spike Test' }));
+  it('never creates, changes or deletes the standing board or a board outside the test scope', async () => {
+    const { deck, writes, test, personal, lookalike, throwaway } = setup();
+    await refused(deck.createBoard({ title: TEST_BOARD_TITLE, color: '000000' }));
+    await refused(deck.createBoard({ title: 'Personal 2', color: '000000' }));
+    await refused(deck.updateBoard(test, { title: 'Spike Test x' }));
+    await refused(deck.updateBoard(test, { archived: true }));
     await refused(deck.deleteBoard(test));
+    await refused(deck.updateBoard(personal, { title: 'Spike Test x' }));
+    await refused(deck.deleteBoard(personal));
+    await refused(deck.deleteBoard(lookalike));
+    await refused(deck.updateBoard(throwaway, { title: 'Renamed' }));
+    await refused(deck.updateBoard(throwaway, { title: TEST_BOARD_TITLE }));
+    await refused(deck.deleteBoard(9999));
     expect(writes()).toEqual([]);
+  });
+
+  it('creates, changes and deletes a throwaway "Spike Test…" board, and writes inside it', async () => {
+    const { deck, writes, throwaway } = setup();
+    const made = await deck.createBoard({ title: 'Spike Test run', color: '000000' });
+    await deck.updateBoard(made.id, { title: 'Spike Test run 2', color: 'FF0000' });
+    const stack = await deck.createStack(throwaway, 'Spike Test column', 0);
+    const label = await deck.createLabel(throwaway, { title: 'Spike Test tag', color: '00FF00' });
+    const card = await deck.createCard(throwaway, stack.id, { title: 'x', order: 0 });
+    await deck.assignLabel({ boardId: throwaway, stackId: stack.id, cardId: card.id }, label.id);
+    await deck.deleteBoard(made.id);
+    await deck.deleteBoard(throwaway);
+    expect(writes().length).toBe(8);
+    await refused(deck.createStack(throwaway, 'Spike Test column', 1));
   });
 
   it('writes cards, comments and labels only in the "Spike Test" board', async () => {
