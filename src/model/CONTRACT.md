@@ -215,7 +215,8 @@ more conflicts), so both versions are kept (docs/conflicts.md decision 13). `cop
 names the copy: `(title.trim() || 'Untitled') + ' (copy)'`.
 
 `sameFields(a, b)`: equal for every field the codec writes (`completedAt` at second precision);
-the sync engine uses it to match server versions and uncertain candidates.
+the sync engine uses it to match server versions and uncertain candidates, and the lists adapter
+to confirm a write read back after an answer without an ETag.
 
 ## `listMerge.ts`
 
