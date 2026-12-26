@@ -154,6 +154,27 @@ describe('card moves', () => {
     expect(clean()).toBe(true);
   });
 
+  it('two cards appended here keep their order when the first lands on the second\'s order and their ids sort the other way', async () => {
+    const { h, id, todo, columnId, cloudTitles, localTitles, clean } = await synced();
+    const column = columnId('To do');
+    // A delete waits (deletes go after creates), so the cloud numbers the first create past the
+    // order the second has here. Base36 ids can sort against creation order (a counter gaining a digit).
+    h.edit((tx) => deleteCard(tx, rowsOf(tx.state().tables.cards, (c: Card) => c.boardId === id && c.title === 'Third')[0][0]));
+    const card = (cardId: string, title: string, order: number): Card => ({
+      id: cardId, boardId: id, columnId: column, title, description: '', order, due: null, done: null, archived: false, labelIds: [],
+      createdAt: '2026-12-25T10:00:00.000Z',
+    });
+    h.edit((tx) => tx.put('cards', 'mk2-z-a', card('mk2-z-a', 'First new', 2)));
+    h.edit((tx) => tx.put('cards', 'mk2-10-b', card('mk2-10-b', 'Second new', 3)));
+    expect(localTitles(column)).toEqual(['Draft', 'Other', 'First new', 'Second new']);
+    const from = h.deck.calls.length;
+    for (let i = 0; i < 2; i++) expect(await h.pass()).toEqual([]);
+    expect(writes(h, from).filter((call) => call.includes('reorder'))).toEqual([]);
+    expect(await cloudTitles(todo)).toEqual(['Draft', 'Other', 'First new', 'Second new']);
+    expect(localTitles(column)).toEqual(['Draft', 'Other', 'First new', 'Second new']);
+    expect(clean()).toBe(true);
+  });
+
   it('moved to different columns on each side: Move to / Keep in (#37)', async () => {
     const { h, todo, doing, later, draft, other, tables, cardId, columnId, syncOf, cloudMove, cloudTitles, placeOf, owner, conflictOf, clean } = await synced();
     const card = cardId('Draft');

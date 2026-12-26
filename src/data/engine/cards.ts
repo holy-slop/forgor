@@ -234,8 +234,31 @@ function addRow(ctx: EngineContext, tx: Tx, boardId: string, cloud: RemoteCard, 
 function landed(ctx: EngineContext, tx: Tx, row: Row<Card>, cloud: RemoteCard, ids: Ids, columnId: string): Row<Card> {
   const sync = without(row.sync ?? { backend: ctx.backendId }, 'sent', 'attempts', 'refused') as CardSync;
   const stays = row.data.columnId === columnId && lastKnown(ctx, tx.state().tables, row);
+  if (stays) keepAfter(ctx, tx, row, cloud.card.order);
   const data = stays ? { ...row.data, order: cloud.card.order } : row.data;
   return { data, sync: { ...sync, remote: remoteOf(cloud), base: baseOf(cloud, columnId, ids, row.data) }, origin: cloud.origin };
+}
+
+/**
+ * The cards after `row` in its column here (creates not sent yet: it is `lastKnown`) stay after it
+ * as it takes the cloud's `order`: one that order would reach goes past it, the next past that.
+ * Local orders of creates are never sent, so only their place here counts; without this an order
+ * tie would leave it to the ids, which don't always sort by creation.
+ */
+function keepAfter(ctx: EngineContext, tx: Tx, row: Row<Card>, order: number): void {
+  const { id, columnId } = row.data;
+  const after = ownCards(ctx, tx.state().tables, row.data.boardId)
+    .filter(([other, r]) => other !== id && !r.sync?.deleted && r.data.columnId === columnId && byOrder({ id: other, order: r.data.order }, { id, order: row.data.order }) > 0)
+    .sort((a, b) => byOrder({ id: a[0], order: a[1].data.order }, { id: b[0], order: b[1].data.order }));
+  let last = order;
+  for (const [other, r] of after) {
+    if (r.data.order > last) {
+      last = r.data.order;
+      continue;
+    }
+    last += 1;
+    tx.putRow('cards', other, { data: { ...r.data, order: last }, sync: r.sync, origin: r.origin });
+  }
 }
 
 /** A create that landed this pass (`BoardRun.landed`) still has a move to send: it was placed between others. */
