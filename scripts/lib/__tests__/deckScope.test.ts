@@ -68,6 +68,14 @@ describe('testScopedDeck', () => {
     expect(writes()).toEqual([]);
   });
 
+  it('writes a board update over the fresh listing, never over the caller\'s current board', async () => {
+    const { deck, inner, server, personal, throwaway } = setup();
+    const outside = (await inner.listBoards()).find((b) => b.id === personal)!;
+    await deck.updateBoard(throwaway, { color: 'FF0000' }, outside);
+    expect(server.board(throwaway)!.title).toBe('Spike Test 2');
+    expect(server.board(personal)!.title).toBe('Personal');
+  });
+
   it('creates, changes and deletes a throwaway "Spike Test…" board, and writes inside it', async () => {
     const { deck, writes, throwaway } = setup();
     const made = await deck.createBoard({ title: 'Spike Test run', color: '000000' });

@@ -42,9 +42,10 @@ async function assertTestBoard(api: Reads, boardId: number): Promise<DeckBoard> 
 }
 
 /** The board, from a fresh listing, is a throwaway "Spike Test…" board (not the standing one). */
-async function assertThrowawayBoard(api: Reads, boardId: number): Promise<void> {
+async function assertThrowawayBoard(api: Reads, boardId: number): Promise<DeckBoard> {
   const board = (await api.listBoards()).find((b) => b.id === boardId);
   if (!board || !isThrowawayBoardTitle(board.title)) throw new OutsideTestScopeError('the board is not a throwaway test board');
+  return board;
 }
 
 function assertThrowawayTitle(title: string): void {
@@ -99,10 +100,11 @@ export function testScopedDeck(api: DeckApi): DeckApi {
       assertThrowawayTitle(input.title);
       return api.createBoard(input);
     },
-    async updateBoard(boardId, patch, current) {
+    // The fields not in the patch go out as the checked board has them, never as the caller's `current`.
+    async updateBoard(boardId, patch) {
       if (patch.title !== undefined) assertThrowawayTitle(patch.title);
-      await assertThrowawayBoard(api, boardId);
-      return api.updateBoard(boardId, patch, current);
+      const board = await assertThrowawayBoard(api, boardId);
+      return api.updateBoard(boardId, patch, board);
     },
     async deleteBoard(boardId) {
       await assertThrowawayBoard(api, boardId);

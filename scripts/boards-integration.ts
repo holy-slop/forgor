@@ -241,9 +241,12 @@ async function main() {
       need(!tables().boards.has(boardId), 'the board is still on the device');
     });
   } finally {
-    await workspace.disconnect();
-    workspace.dispose();
-    await cleanup();
+    try {
+      await workspace.disconnect();
+      workspace.dispose();
+    } finally {
+      await cleanup();
+    }
   }
 }
 
