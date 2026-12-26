@@ -258,6 +258,52 @@ describe('lost rights (#48)', () => {
     expect(tables().comments.get(added)?.data.message).toBe('New');
     expect(conflicts(h)).toEqual([]);
   });
+
+  it('lost manage rights move new cards of a discarded new column to the end of the first cloud column', async () => {
+    const { h, id, remote, todo, column, tables } = await synced();
+    let freshColumn = '';
+    let note = '';
+    let second = '';
+    h.edit((tx) => {
+      freshColumn = createColumn(tx, id, 'Fresh');
+      note = createCard(tx, freshColumn, 'Important note', { description: 'Do not lose this' }, NOW);
+      second = createCard(tx, freshColumn, 'Second note', {}, NOW);
+    });
+    h.deck.setRights(remote, { canManage: false });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([`POST /boards/${remote}/stacks/${todo}/cards`, `POST /boards/${remote}/stacks/${todo}/cards`]);
+
+    expect(tables().columns.has(freshColumn)).toBe(false);
+    expect(tables().cards.get(note)?.data).toEqual(expect.objectContaining({ columnId: column, title: 'Important note', description: 'Do not lose this' }));
+    expect(tables().cards.get(second)?.data.columnId).toBe(column);
+    const cloud = (await h.deckCloud.listStacks(remote)).find((s) => s.id === todo)!.cards;
+    expect(cloud.map((c) => c.title)).toEqual(['Draft', 'Important note', 'Second note']);
+    expect(cloud[1].description).toBe('Do not lose this');
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('lost manage rights on a board without a column in the cloud: a new column’s card goes, with a notice', async () => {
+    const h = await harness({ deck: true });
+    const remote = h.deck.addBoard({ title: 'Empty', color: '0082c9' });
+    expect(await h.pass()).toEqual([]);
+    const id = h.boardId('Empty');
+    let freshColumn = '';
+    let note = '';
+    h.edit((tx) => {
+      freshColumn = createColumn(tx, id, 'Fresh');
+      note = createCard(tx, freshColumn, 'Important note', { description: 'Do not lose this' }, NOW);
+    });
+    h.deck.setRights(remote, { canManage: false });
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([]);
+    const tables = h.store.getState().tables;
+    expect(tables.columns.has(freshColumn)).toBe(false);
+    expect(tables.cards.has(note)).toBe(false);
+    expect(h.notices).toEqual([{ listId: id, message: '"Important note" was removed with its new column: the board has no other column for it.' }]);
+    expect(conflicts(h)).toEqual([]);
+  });
 });
 
 describe('gone and removed', () => {

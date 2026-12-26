@@ -2,6 +2,7 @@ import { sameColor, type Board, type Card, type Column, type Comment, type Field
 import { outcomeOf } from '../backends/outcome';
 import type { BoardContents, BoardsBackend, Outcome, RemoteBoard } from '../backends/types';
 import { mergeNamed } from '../deck/merge';
+import { nextOrder } from '../deck/order';
 import { setDraft } from '../store/boards';
 import { adoptable, contentTables, FALLBACK_MESSAGE, hasComments, readBoardAgain, type ContentTable } from './contentRows';
 import { errorCategory } from '../errorText';
@@ -269,15 +270,22 @@ function rollBackBoard(tx: Tx, boardId: string, held: Set<string>): void {
  * #48: the board as listed no longer allows some of its unsent changes; they are discarded like
  * Discard, with no conflict. Cards need edit rights, columns, tags and the board itself manage
  * rights too; a board no longer editable takes its unsent comments along (adds, edits, deletes),
- * one that only lost manage rights keeps them and its card edits. Drafts stay.
+ * one that only lost manage rights keeps them and its card edits (a new card of a discarded new
+ * column moves to the first column the cloud has, `discardContent`). Drafts stay. Returns the
+ * titles of new cards that had no column left (`discardContent`).
  */
-function discardLostRights(tx: Tx, boardId: string, cloud: RemoteBoard, held: Set<string>): void {
-  if (cloud.canEdit && cloud.canManage) return;
+function discardLostRights(tx: Tx, boardId: string, cloud: RemoteBoard, held: Set<string>): string[] {
+  if (cloud.canEdit && cloud.canManage) return [];
   if (!cloud.canEdit) {
     discardContent(tx, boardId, { comments: commentDirty, cards: cardDirty }, held);
   }
   rollBackBoard(tx, boardId, held);
-  discardContent(tx, boardId, { columns: columnDirty, labels: labelDirty }, held);
+  return discardContent(tx, boardId, { columns: columnDirty, labels: labelDirty }, held);
+}
+
+/** What the board says of a new card that went with its discarded new column (no other column was left for it). */
+export function noColumnNotice(title: string): string {
+  return `"${title.trim() || 'A card'}" was removed with its new column: the board has no other column for it.`;
 }
 
 /** Which content rows `discardContent` rolls back, per table. */
@@ -291,10 +299,11 @@ interface ContentPick {
 /**
  * The board's content rows `pick` chooses back to their base (`rollBack`): comments, cards, then
  * columns and tags. Undoing a column delete brings its cards back (the cascade); a card kept
- * pointing at a column or tag that went (never created) goes back to its column, or goes if it
- * was new there, and loses the tag.
+ * pointing at a column or tag that went (never created) goes back to its column and loses the
+ * tag. A card new in such a column stays a create: it moves to the end of the first column the
+ * cloud has, or goes when the board has none (its title is returned, for a notice).
  */
-function discardContent(tx: Tx, boardId: string, pick: ContentPick, held: Set<string>): void {
+function discardContent(tx: Tx, boardId: string, pick: ContentPick, held: Set<string>): string[] {
   let contents = contentsOf(tx.state().tables, boardId);
   if (pick.comments) for (const [id, comment] of contents.comments) if (pick.comments(comment)) rollBack(tx, 'comments', id, held);
   if (pick.cards) for (const [id, card] of contents.cards) if (pick.cards(card)) rollBack(tx, 'cards', id, held);
@@ -311,24 +320,33 @@ function discardContent(tx: Tx, boardId: string, pick: ContentPick, held: Set<st
     if (!(label.sync as LabelSync | undefined)?.remote) gone.labels.add(id);
     rollBack(tx, 'labels', id, held);
   }
-  if (!gone.columns.size && !gone.labels.size) return;
-  // Kept card edits can't point at a column or tag that went: a card back to its column, or gone if new there.
-  for (const [id] of contents.cards) {
+  if (!gone.columns.size && !gone.labels.size) return [];
+  // Kept card edits can't point at a column or tag that went: a card back to its column; a new one
+  // to the end of the first column the cloud has (in its order there), or gone when there is none.
+  const target = contentsOf(tx.state().tables, boardId).columns
+    .filter(([, column]) => !!(column.sync as ColumnSync | undefined)?.remote && !column.sync?.deleted)
+    .sort(([, a], [, b]) => a.data.order - b.data.order)[0]?.[0];
+  const removed: string[] = [];
+  const byOrder = [...contents.cards].sort(([, a], [, b]) => a.data.order - b.data.order);
+  for (const [id] of byOrder) {
     const card = tx.raw('cards', id);
     if (!card) continue;
     const base = (card.sync as CardSync | undefined)?.base;
     let data = card.data;
     if (gone.columns.has(data.columnId)) {
-      if (!base) {
+      if (base) data = { ...data, columnId: base.columnId, order: base.order };
+      else if (target) data = { ...data, columnId: target, order: nextOrder(tx.state().index.cardsByColumn.get(target) ?? []) };
+      else {
+        if (!card.sync?.deleted) removed.push(card.data.title);
         leaveComments(tx, id, held);
         tx.purge('cards', id);
         continue;
       }
-      data = { ...data, columnId: base.columnId, order: base.order };
     }
     if (data.labelIds.some((l) => gone.labels.has(l))) data = { ...data, labelIds: data.labelIds.filter((l) => !gone.labels.has(l)) };
     if (data !== card.data) tx.putRow('cards', id, { data, sync: card.sync, origin: card.origin });
   }
+  return removed;
 }
 
 /** Conflicts of rows that were rolled back or removed: dropped. Never throws. */
@@ -379,6 +397,7 @@ async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pa
   const holds: { id: string; cloud: RemoteBoard }[] = [];
   const missing: string[] = [];
   const held = new Set<string>();
+  const notices: [string, string][] = [];
   ctx.write((tx) => {
     const own = [...tx.state().tables.boards].filter(([, row]) => row.sync?.backend === ctx.backendId);
     const byRemote = new Map<number, string>();
@@ -413,7 +432,7 @@ async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pa
         tx.putRow('boards', id, { data: { ...before.data, canEdit: cloud.canEdit, canManage: cloud.canManage }, sync: before.sync, origin: before.origin });
       }
       refreshToken(tx, id, cloud);
-      discardLostRights(tx, id, cloud, held);
+      for (const title of discardLostRights(tx, id, cloud, held)) notices.push([id, noColumnNotice(title)]);
       const row = tx.raw('boards', id)!;
       if (syncOf(row).deleted) continue; // a queued delete keeps the base it was made against
       const plan = mergePlan(ctx, id, row, cloud);
@@ -424,6 +443,7 @@ async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pa
   });
   pass.boards = listed;
   await dropHeld(ctx, held);
+  for (const [id, message] of notices) ctx.notice(id, message);
   for (const id of missing) {
     const row = boardRow(ctx, id);
     if (!row) continue;
@@ -879,15 +899,17 @@ export async function resolveBoard(ctx: EngineContext, conflict: Conflict, resol
       if (chosen === 'discard') {
         if (conflict.detail?.reason === 'createRefused') return forgetBoard(ctx, id);
         const held = new Set<string>();
+        const removed: string[] = [];
         ctx.write((tx) => {
           const comments = contentsOf(tx.state().tables, id).comments.filter(([, row]) => refused(row));
           rollBackBoard(tx, id, held);
-          discardContent(tx, id, REFUSED, held);
+          removed.push(...discardContent(tx, id, REFUSED, held));
           if (!comments.length) return;
           backToComposers(tx, comments);
           readBoardAgain(tx, id); // a card the cloud deleted, kept only by a discarded comment, leaves
         });
         await dropHeld(ctx, held);
+        for (const title of removed) ctx.notice(id, noColumnNotice(title));
         return;
       }
       throw unsupported();

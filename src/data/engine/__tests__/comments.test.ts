@@ -3,7 +3,7 @@ import { createBoardsBackend } from '../../backends/nextcloud/boards';
 import { DeckClient, writeCardFields } from '../../deck/client';
 import { deckHttpError, type DeckRequest } from '../../deck/transport';
 import type { CardRef, CardWriteFields } from '../../deck/types';
-import { addComment, createCard, createColumn, deleteComment, editComment, updateBoard, updateCard } from '../../store/boards';
+import { addComment, createCard, deleteComment, editComment, updateBoard, updateCard } from '../../store/boards';
 import type { Row } from '../../store/types';
 import { conflictId, type Conflict } from '../../sync/conflicts';
 import type { CardSync, CommentSync } from '../types';
@@ -517,17 +517,18 @@ describe('comments', () => {
   });
 
   it("comments of a card whose create was discarded ask #50 and leave with the board", async () => {
-    const { h, id, remote, tables, commentOf, conflictOf } = await synced();
-    let column = '';
+    const { h, id, remote, todo, tables, columnId, commentOf, conflictOf, readOnly } = await synced();
     let card = '';
     let added = '';
     h.edit((tx) => {
-      column = createColumn(tx, id, 'Fresh');
-      card = createCard(tx, column, 'New card', {}, NOW);
+      card = createCard(tx, columnId('To do'), 'New card', {}, NOW);
       added = addComment(tx, card, 'Orphan words', NOW);
     });
-    // Lost manage rights discard the column, and the card new in it (#48): the comment asks.
-    h.deck.setRights(remote, { canManage: false });
+    // The card's create is refused, and Discard takes the card: the comment asks.
+    h.deckFaults.before = (req) => (req.method === 'POST' && req.path === `/boards/${remote}/stacks/${todo}/cards` ? deckHttpError(400) : undefined);
+    expect(await h.pass()).toEqual([]);
+    h.deckFaults.before = undefined;
+    await h.center.resolve(readOnly()!.id, option('discard'));
     let from = h.deck.calls.length;
     expect(await h.pass()).toEqual([]);
     expect(writes(h, from)).toEqual([]);
@@ -537,8 +538,7 @@ describe('comments', () => {
       kind: 'containerGone', object: { type: 'comment', key: added, title: 'Comment', where: 'Plans' }, options: [DISCARD], detail: { texts: ['Orphan words'] },
     }));
 
-    // The board deleted in the cloud (by its owner): its pending work counts the comment, and Discard takes it along.
-    h.deck.setRights(remote, { canManage: true });
+    // The board deleted in the cloud: its pending work counts the comment, and Discard takes it along.
     await h.deckCloud.deleteBoard(remote);
     from = h.deck.calls.length;
     expect(await h.pass()).toEqual([]);
