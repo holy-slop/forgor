@@ -11,7 +11,8 @@ import { countAttempt, endsPass, passError, refuse, without, type ConflictRecord
  * about their containers: the owners and options of their conflicts, how a container conflict is
  * brought in line or dropped, how a `fields` conflict holds a row, and how a failed write counts
  * (decision 10). Each helper takes the container table (`lists` or `boards`) and, where the two
- * differ, the difference as a named parameter.
+ * differ, the difference as a named parameter. Task and board content rows use some of it too:
+ * the plain options (`DISCARD`), `releaseHold` (any held row) and the device forms of a container.
  */
 
 /** The owner of every list-level conflict (docs/conflicts.md #26–#30). */

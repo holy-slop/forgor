@@ -3,12 +3,12 @@ import { createDemoAdapter } from '../../backends/demo';
 import { slugOf, type TaskListInfo } from '../../caldav/collections';
 import { HttpError } from '../../errors';
 import { addComment, createBoard, createCard, createColumn } from '../../store/boards';
-import { createList, deleteList, deleteTasks, updateList, updateTask } from '../../store/lists';
+import { createList, deleteList, deleteTasks, moveTasks, updateList, updateTask } from '../../store/lists';
 import type { Row, Tx } from '../../store/types';
 import { conflictId, ownerKey, type Conflict } from '../../sync/conflicts';
 import { todoIcs } from '../../__tests__/helpers/caldav';
 import { listDirty, taskDirty, type ListSync, type TaskSync } from '../types';
-import { BACKEND, boardsOnlyAdapter, engineFor, harness, pullTasks, WORK, type Harness } from './harness';
+import { BACKEND, boardsOnlyAdapter, engineFor, harness, PERSONAL, pullTasks, WORK, type Harness } from './harness';
 
 const COLLECTIONS = { kind: 'collections' } as const;
 const DEVICE = { id: 'device', label: 'Keep on This iPhone' };
@@ -888,5 +888,76 @@ describe('dirty', () => {
     expect(listDirty({ data: list, sync: { backend: BACKEND, remote: { href: WORK.url, token: 't' }, base } as ListSync })).toBe(false);
     expect(listDirty({ data: { ...list, icon: 'star' }, sync: { backend: BACKEND, remote: { href: WORK.url }, base } as ListSync })).toBe(true);
     expect(listDirty({ data: list, sync: { backend: BACKEND, remote: { href: WORK.url, attempted: true } } as ListSync })).toBe(true);
+  });
+});
+
+describe('part 6 residuals', () => {
+  const writes = (calls: string[]) => calls.filter((c) => /^(PUT|DELETE|MOVE|MKCALENDAR|PROPPATCH)/.test(c));
+
+  it('Keep List and Keep Board reset attempts', async () => {
+    const { h, id } = await pulled();
+    h.todos.seed('added-1', todoIcs({ UID: 'added-1', SUMMARY: 'Added elsewhere' }), WORK.url);
+    h.edit((tx) => deleteList(tx, id));
+    // The check before the delete fails once with server trouble: an attempt counts.
+    h.todos.failNext = (call) => (call === 'REPORT' ? new HttpError('Service Unavailable', 503) : false);
+    await h.pass();
+    expect(listSync(h, id)?.attempts).toBe(1);
+    // The next check finds the task the cloud added: #29 asks; Keep List starts the list over.
+    await h.pass();
+    expect(listSync(h, id)?.held).toBe(conflictId(COLLECTIONS, id, 'containerDeleteChanged'));
+    await h.center.resolve(conflictId(COLLECTIONS, id, 'containerDeleteChanged'), option('keep'));
+    expect(listSync(h, id)?.deleted).toBeUndefined();
+    expect(listSync(h, id)?.attempts).toBeUndefined();
+  });
+
+  it('deleting a list whose rename was refused sends the delete', async () => {
+    const { h, id } = await pulled();
+    h.edit((tx) => updateList(tx, id, { name: 'Office' }));
+    h.todos.failNext = (call) => (call.startsWith('PROPPATCH') ? new HttpError('Forbidden', 403) : false);
+    await h.pass();
+    expect(listSync(h, id)?.refused).toBeDefined();
+
+    h.edit((tx) => deleteList(tx, id));
+    expect(listSync(h, id)?.refused).toBeUndefined();
+    const { calls } = await passCalls(h);
+    expect(calls.filter((call) => call.startsWith('DELETE'))).toEqual(['DELETE work/']);
+    expect((await h.lists.listTaskLists()).map((l) => l.url)).not.toContain(WORK.url);
+    expect(row(h, id)).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
+
+    // A delete the server refuses gets its own refusal.
+    const second = await pulled();
+    second.h.edit((tx) => updateList(tx, second.id, { name: 'Office' }));
+    second.h.todos.failNext = (call) => (call.startsWith('PROPPATCH') ? new HttpError('Forbidden', 403) : false);
+    await second.h.pass();
+    second.h.edit((tx) => deleteList(tx, second.id));
+    second.h.todos.failNext = (call) => (call === 'DELETE work/' ? new HttpError('Forbidden', 403) : false);
+    await second.h.pass();
+    expect(listSync(second.h, second.id)?.refused).toEqual({ message: 'The server refused the request (HTTP 403).', attempts: 1 });
+    expect(conflictOf(second.h, second.id, 'readOnly')?.options).toEqual([RETRY, DISCARD_MINE]);
+  });
+
+  it('Discard on a becameReadOnly task whose home list is gone purges it in one tap', async () => {
+    const h = await harness({ lists: [WORK, PERSONAL], tasks: { Work: ['Milk'] } });
+    expect(await h.pass()).toEqual([]);
+    pullTasks(h, 'Work');
+    const work = h.listId('Work');
+    const personal = h.listId('Personal');
+    const milk = h.task(work, 'Milk').data.task.uid;
+    // Moved to Personal, which turns read-only before the move goes out; then Work is deleted here.
+    h.edit((tx) => void moveTasks(tx, work, milk, personal));
+    h.lists.setReadOnly(PERSONAL.url, true);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    const cid = conflictId(COLLECTIONS, personal, 'readOnly');
+    expect(conflictOf(h, personal, 'readOnly')?.detail?.reason).toBe('becameReadOnly');
+    h.edit((tx) => deleteList(tx, work));
+    expect(writes((await passCalls(h)).calls)).toEqual([]); // the delete waits for the move out
+
+    await h.center.resolve(cid, option('discard'));
+    expect(tasksOf(h, personal)).toEqual([]);
+    expect(writes((await passCalls(h)).calls)).toEqual(['DELETE work/']);
+    expect((await h.lists.listTaskLists()).map((l) => l.url)).toEqual([PERSONAL.url]);
+    expect(tasksOf(h, personal)).toEqual([]);
+    expect(conflicts(h)).toEqual([]);
   });
 });

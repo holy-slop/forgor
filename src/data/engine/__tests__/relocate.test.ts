@@ -280,7 +280,7 @@ describe('a list moved to the device', () => {
     expect(await listed(h)).toContain(WORK.url);
     const cid = conflictId(COLLECTIONS, work, 'readOnly');
     expect(conflicts(h).find((c) => c.id === cid)).toEqual(expect.objectContaining({
-      kind: 'readOnly', options: REFUSED_OPTIONS, detail: expect.objectContaining({ reason: 'refused' }),
+      kind: 'readOnly', options: REFUSED_OPTIONS, detail: expect.objectContaining({ reason: 'relocating' }),
       object: expect.objectContaining({ type: 'list', key: work, title: 'Work' }),
     }));
     expect(h.notices).toEqual([]);
@@ -723,7 +723,7 @@ describe('boards changing location', () => {
     expect(h.deck.board(remote)?.deletedAt).toBeFalsy();
     const cid = conflictId(BOARDS, id, 'readOnly');
     expect(conflicts(h).find((c) => c.id === cid)).toEqual(expect.objectContaining({
-      kind: 'readOnly', options: REFUSED_OPTIONS, detail: expect.objectContaining({ reason: 'refused' }),
+      kind: 'readOnly', options: REFUSED_OPTIONS, detail: expect.objectContaining({ reason: 'relocating' }),
     }));
     const from = h.deck.calls.length;
     expect(await h.pass()).toEqual([]);
@@ -772,7 +772,7 @@ describe('boards changing location', () => {
     const stacks = await h.deckCloud.listStacks(sync.remote!.id);
     expect(stacks.map((s) => s.title)).toEqual(['To do']);
     expect(stacks[0].cards.map((c) => c.title)).toEqual(['Draft']);
-    expect(rows(h.store.getState().tables.cards, (c: Card) => c.boardId === id).map((r) => r.data.title)).toEqual(['Draft']);
+    expect([...h.store.getState().tables.cards.values()].filter((r) => r.data.boardId === id).map((r) => r.data.title)).toEqual(['Draft']);
     expect(conflicts(h)).toEqual([]);
     expect(h.removedBoards).toEqual([]);
   });
@@ -821,5 +821,173 @@ describe('a deleted list or task while moving', () => {
     expect(writes((await passCalls(h)).calls)).toEqual(['DELETE work/']);
     expect(tasksIn(h, work).map((r) => r.data.task.title)).toEqual(['Milk']);
     expect([...h.store.getState().tables.tasks.values()].filter((r) => r.data.listId === work)).toHaveLength(1);
+  });
+});
+
+describe('relocation: part 6 residuals', () => {
+  it('a 403 on a delete already sent for a moved-back item records no refusal', async () => {
+    const { h, work } = await setup([t('milk', 'Milk')]);
+    h.edit((tx) => setListLocation(tx, work, null));
+    let done = false;
+    h.todos.failNext = (call) => {
+      if (call === 'DELETE work/' && !done) {
+        done = true;
+        h.edit((tx) => setListLocation(tx, work, BACKEND));
+        return new HttpError('Forbidden (HTTP 403)', 403);
+      }
+      return false;
+    };
+    expect(await h.pass()).toEqual([]);
+    expect(listRow(h, work)?.sync?.relocating?.refused).toBeUndefined();
+    expect(listRow(h, work)?.sync?.relocating?.attempts).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
+    // The listing shows the list is still there: it keeps syncing, no second copy.
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect((listRow(h, work)?.sync as ListSync).remote?.href).toBe(WORK.url);
+    expect(listRow(h, work)?.sync?.relocating).toBeUndefined();
+    expect(await listed(h)).toEqual([WORK.url, PERSONAL.url]);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a relocation conflict resolves by its payload, not the row\'s current state', async () => {
+    const { h, work } = await setup([t('milk', 'Milk')]);
+    // A refused task edit waits on the list's readOnly conflict.
+    h.edit((tx) => void updateTask(tx, work, 'milk', { title: 'Oat milk' }));
+    h.todos.failNext = (call) => (call === 'PUT milk.ics' ? new HttpError('Forbidden (HTTP 403)', 403) : false);
+    expect(await h.pass()).toEqual([]);
+    expect(rowOf(h, work, 'milk')?.sync?.refused).toBeDefined();
+    // The list then moves to the device and its delete is refused: the conflict asks about the move.
+    h.edit((tx) => setListLocation(tx, work, null));
+    h.todos.failNext = (call) => (call === 'DELETE work/' ? new HttpError('Forbidden (HTTP 403)', 403) : false);
+    expect(await h.pass()).toEqual([]);
+    const cid = conflictId(COLLECTIONS, work, 'readOnly');
+    expect(conflicts(h).find((c) => c.id === cid)).toEqual(expect.objectContaining({
+      options: REFUSED_OPTIONS, detail: expect.objectContaining({ reason: 'relocating' }),
+    }));
+    // Moved back before the answer: Discard My Change still answers the move it asked about, so the
+    // refused task edit it never mentioned stays.
+    h.edit((tx) => setListLocation(tx, work, BACKEND));
+    await h.center.resolve(cid, option('discard'));
+    expect(rowOf(h, work, 'milk')?.data.task.title).toBe('Oat milk');
+    expect(rowOf(h, work, 'milk')?.sync?.refused).toBeDefined();
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(conflicts(h).find((c) => c.id === cid)).toEqual(expect.objectContaining({
+      options: REFUSED_OPTIONS, detail: expect.objectContaining({ reason: 'refused' }),
+    }));
+  });
+
+  it('a board move to This iPhone ends on the refused conflict after MAX_ATTEMPTS failed comment listings', async () => {
+    const h = await harness({ deck: true });
+    const remote = h.deck.addBoard({ title: 'Plans', color: '0082c9' });
+    const todo = h.deck.addStack(remote, { title: 'To do', order: 0 });
+    h.deck.addCard(todo, { title: 'Draft' });
+    expect(await h.pass()).toEqual([]);
+    const id = h.boardId('Plans');
+    h.edit((tx) => setBoardLocation(tx, id, null));
+    h.deckFaults.before = (req) => (req.api === 'ocs' && req.method === 'GET' ? new HttpError('Server error (HTTP 503)', 503) : undefined);
+    for (let i = 0; i < 4; i++) {
+      await h.pass();
+      expect((boardRow(h, id)?.sync as BoardSync).relocating).toMatchObject({ attempts: i + 1 });
+    }
+    await h.pass();
+    const cid = conflictId(BOARDS, id, 'readOnly');
+    expect(conflicts(h).find((c) => c.id === cid)).toEqual(expect.objectContaining({ kind: 'readOnly', options: REFUSED_OPTIONS }));
+    expect((boardRow(h, id)?.sync as BoardSync).relocating).toMatchObject({ refused: true });
+    expect(h.deck.board(remote)?.deletedAt).toBeFalsy();
+  });
+
+  it('a device board moved to the account that fails partway is finished on retry without duplicates (coverage)', async () => {
+    const h = await harness({ deck: true });
+    expect(await h.pass()).toEqual([]);
+    let board = '';
+    h.edit((tx) => {
+      board = createBoard(tx, { title: 'Trip', color: '#FF9500' });
+      const todo = createColumn(tx, board, 'To do');
+      const doing = createColumn(tx, board, 'Doing');
+      createLabel(tx, board, 'Urgent', '#FF0000');
+      createCard(tx, todo, 'Book hotel', {}, NOW);
+      createCard(tx, doing, 'Pack', {}, NOW);
+    });
+    h.edit((tx) => setBoardLocation(tx, board, BACKEND));
+    // The board's POST lands with its answer lost, then a card's POST lands with its answer lost.
+    let boardLost = true;
+    let cardLost = true;
+    h.deckFaults.after = (req) => {
+      if (req.method !== 'POST') return undefined;
+      if (boardLost && req.path === '/boards') {
+        boardLost = false;
+        return new TypeError('Network request failed');
+      }
+      if (cardLost && /\/cards$/.test(req.path)) {
+        cardLost = false;
+        return new TypeError('Network request failed');
+      }
+      return undefined;
+    };
+    for (let i = 0; i < 4; i++) await h.pass();
+    const live = h.deck.snapshot();
+    expect(live.boards.filter((b) => b.title === 'Trip' && !b.deletedAt)).toHaveLength(1);
+    const remote = boardRow(h, board)!.sync!.remote!.id;
+    const stacks = await h.deckCloud.listStacks(remote);
+    expect(stacks.map((s) => s.title).sort()).toEqual(['Doing', 'To do']);
+    expect(stacks.flatMap((s) => s.cards.map((c) => c.title)).sort()).toEqual(['Book hotel', 'Pack']);
+    expect(h.deck.board(remote)!.labels.filter((l) => l.title === 'Urgent')).toHaveLength(1); // beside Deck's default tags
+    expect([...h.store.getState().tables.cards.values()]).toHaveLength(2);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a refused board move: Keep on This iPhone keeps a device copy and the server\'s board comes back as its own (coverage)', async () => {
+    const h = await harness({ deck: true });
+    const remote = h.deck.addBoard({ title: 'Plans', color: '0082c9' });
+    const todo = h.deck.addStack(remote, { title: 'To do', order: 0 });
+    h.deck.addCard(todo, { title: 'Draft' });
+    expect(await h.pass()).toEqual([]);
+    const id = h.boardId('Plans');
+    h.edit((tx) => setBoardLocation(tx, id, null));
+    let refuse = true;
+    h.deckFaults.before = (req) => {
+      if (refuse && req.method === 'DELETE' && req.path === `/boards/${remote}`) {
+        refuse = false;
+        return new HttpError('Forbidden (HTTP 403)', 403);
+      }
+      return undefined;
+    };
+    expect(await h.pass()).toEqual([]);
+    await h.center.resolve(conflictId(BOARDS, id, 'readOnly'), option('device'));
+    expect(boardRow(h, id)?.sync).toBeUndefined();
+    expect(await h.pass()).toEqual([]);
+    expect(h.deck.board(remote)?.deletedAt).toBeFalsy();
+    const plans = [...h.store.getState().tables.boards.entries()].filter(([, r]) => r.data.title === 'Plans');
+    expect(plans).toHaveLength(2);
+    expect(plans.filter(([, r]) => !r.sync).map(([key]) => key)).toEqual([id]);
+    expect(plans.find(([, r]) => !!r.sync)![1].sync).toMatchObject({ remote: { id: remote } });
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a board deleted on the server while its move to the device was refused stays here (coverage)', async () => {
+    const h = await harness({ deck: true });
+    const remote = h.deck.addBoard({ title: 'Plans', color: '0082c9' });
+    const todo = h.deck.addStack(remote, { title: 'To do', order: 0 });
+    h.deck.addCard(todo, { title: 'Draft' });
+    expect(await h.pass()).toEqual([]);
+    const id = h.boardId('Plans');
+    h.edit((tx) => setBoardLocation(tx, id, null));
+    let refuse = true;
+    h.deckFaults.before = (req) => {
+      if (refuse && req.method === 'DELETE' && req.path === `/boards/${remote}`) {
+        refuse = false;
+        return new HttpError('Forbidden (HTTP 403)', 403);
+      }
+      return undefined;
+    };
+    expect(await h.pass()).toEqual([]);
+    expect(conflicts(h).map((c) => c.id)).toEqual([conflictId(BOARDS, id, 'readOnly')]);
+    // Someone deletes it on the server before the answer.
+    await h.deckCloud.deleteBoard(remote);
+    expect(await h.pass()).toEqual([]);
+    expect(boardRow(h, id)?.sync).toBeUndefined();
+    expect([...h.store.getState().tables.cards.values()].filter((r) => r.data.boardId === id).map((r) => r.data.title)).toEqual(['Draft']);
+    expect(conflicts(h)).toEqual([]);
+    expect(h.removedBoards).toEqual([]);
   });
 });

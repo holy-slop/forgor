@@ -8,7 +8,7 @@ import type { Row, StoreState, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type Resolution } from '../sync/conflicts';
 import { copyNotice, copyOf } from '../taskConflicts';
 import { addCopy } from './copies';
-import { liftBeforeSend } from './holds';
+import { liftBeforeSend, liftOrphans } from './holds';
 import type { SyncedList, TaskRun } from './tasks';
 import {
   depthOf, endsPass, listConfirmed, mine, passError, sameTask, StorageFailure, syncsAt, without, withParent,
@@ -737,7 +737,7 @@ async function recordAsks(ctx: EngineContext, records: readonly ConflictRecord[]
  * may have recorded the same id and held a row on it (a resolution and a pass meeting the same
  * released row), and that row must not be left held on a missing conflict.
  */
-async function dropUnheld(ctx: EngineContext, ids: Iterable<string>): Promise<void> {
+export async function dropUnheld(ctx: EngineContext, ids: Iterable<string>): Promise<void> {
   for (const id of ids) {
     const held = [...ctx.store.getState().tables.tasks.values()].some((row) => row.sync?.held === id);
     if (!held) await ctx.center.drop(id).catch(() => undefined);
@@ -757,7 +757,8 @@ async function finish(ctx: EngineContext, recorded: ReadonlySet<string>, out: Se
  * the cloud has it. `cloud`: it goes to the list the cloud has it in, with the subtasks that are
  * there too; its edits are sent there. In the same transaction every folded row of the subtree,
  * where it ends, is decided as a merge (`applyFolded`): a copy, or a `fields` conflict recorded
- * first. A subtask held on another conflict keeps that hold; its folded fields wait for it.
+ * first. A subtask held on another conflict keeps that hold; its folded fields wait for it. Rows
+ * whose parent went meanwhile go to the top level in the same write (#17, `liftOrphans`).
  */
 export async function resolveMoveClash(ctx: EngineContext, conflict: Conflict, resolution: Resolution): Promise<void> {
   const option = resolution.kind === 'option' ? resolution.option : undefined;
@@ -800,6 +801,7 @@ export async function resolveMoveClash(ctx: EngineContext, conflict: Conflict, r
         tx.putRow('tasks', plan.id, { data: { ...row.data, listId: plan.home, task }, sync: settle(sync), origin: row.origin });
       }
       for (const rid of plan.rows) applyFolded(tx, rid, recorded, out);
+      liftOrphans(ctx, tx, plan.listId); // released: a parent gone meanwhile lifts it as a read would (#17)
     });
   } catch (error) {
     await dropUnheld(ctx, recorded); // the choice wasn't applied: nothing of it stays

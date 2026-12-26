@@ -3,7 +3,8 @@ import type { SyncMeta, TableName, Tx } from './types';
 /**
  * Records where the user wants a list or board (Location), at once: `backend` for that backend,
  * `null` for this device. A device item gets `sync: { backend }` without a remote, so that
- * backend's engine creates it with its contents. A synced item moving to the device keeps its
+ * backend's engine creates it with its contents (or, kept at sign-out from it, re-links it, #54).
+ * A synced item moving to the device keeps its
  * sync and gets `relocating` until its engine has deleted it there (`engine/relocate.ts`); choosing
  * its backend again before then cancels the move. Once its delete was sent (`relocating.sent`) the
  * server may not have it any more, so cancelling keeps a marker (`relocating.back`) until the next
@@ -20,8 +21,10 @@ export function setLocation(tx: Tx, table: 'lists' | 'boards', id: string, backe
     return;
   }
   if (!sync) {
-    // Created there anew: a `formerRemote` (kept at sign-out) goes, as the item no longer re-links.
-    placeOn(tx, table, id, backend);
+    // Created there anew. A `formerRemote` (kept at sign-out) of that backend stays with the
+    // create: its next listing re-links the item when its server copy is still there (#54);
+    // another backend's goes, as the item no longer re-links.
+    placeOn(tx, table, id, backend, row.formerRemote?.backend === backend);
     return;
   }
   if (sync.relocating && sync.backend === backend) tx.setSync(table, id, moveEnded(sync));
@@ -37,8 +40,30 @@ export function moveEnded(sync: SyncMeta): SyncMeta {
   return relocating?.sent ? { ...rest, relocating: { from: relocating.from, to: null, sent: true, back: true } } : rest;
 }
 
-/** The device row becomes a create on `backend` (its contents too, once that engine sees it): data and origin stay. */
-export function placeOn(tx: Tx, table: TableName, id: string, backend: string): void {
+/**
+ * The device row becomes a create on `backend` (its contents too, once that engine sees it): data
+ * and origin stay, and with `former` its `formerRemote` (a kept item moved back, `setLocation`).
+ */
+export function placeOn(tx: Tx, table: TableName, id: string, backend: string, former = false): void {
   const row = tx.raw(table, id);
-  if (row) tx.putRow(table, id, { data: row.data, sync: { backend }, ...(row.origin !== undefined ? { origin: row.origin } : {}) } as never);
+  if (!row) return;
+  tx.putRow(table, id, {
+    data: row.data, sync: { backend },
+    ...(row.origin !== undefined ? { origin: row.origin } : {}),
+    ...(former && row.formerRemote ? { formerRemote: row.formerRemote } : {}),
+  } as never);
+}
+
+/**
+ * The list or board deleted here (a tombstone while synced). A refusal of an earlier change of it
+ * (a rename, say) no longer applies, nor its failed attempts: the delete is a new change, sent and
+ * refused on its own.
+ */
+export function removeContainer(tx: Tx, table: 'lists' | 'boards', id: string): void {
+  const sync = tx.raw(table, id)?.sync;
+  if (sync && !sync.deleted && (sync.refused || sync.attempts !== undefined)) {
+    const { refused: _refused, attempts: _attempts, ...rest } = sync;
+    tx.setSync(table, id, rest);
+  }
+  tx.remove(table, id);
 }

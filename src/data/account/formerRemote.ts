@@ -2,7 +2,7 @@ import type { TaskList, TaskRecord } from '../../model';
 import { normalizeServer } from '../account';
 import { contentsOf } from '../engine/contentRows';
 import { rowsIn } from '../engine/rows';
-import { listDirty, taskDirty, type BoardSync, type ListSync, type TaskSync } from '../engine/types';
+import { listChanged, taskDirty, type BoardSync, type ListSync, type TaskSync } from '../engine/types';
 import type { LocalStore } from '../store/localStore';
 import type { FormerRemote, Row, SyncMeta, TableName, Tables, Tx } from '../store/types';
 
@@ -41,8 +41,36 @@ export function keptRow<T>(row: Row<T>, account: string | undefined, data: T = r
     if (sync.uncertain?.length) former.uncertain = sync.uncertain;
     if (sync.relocating) former.relocating = sync.relocating;
     next.formerRemote = former;
+  } else if (account !== undefined && row.formerRemote) {
+    next.formerRemote = row.formerRemote; // moved back to its backend, not re-linked yet (`placedKept`): still kept
   }
   return next;
+}
+
+/**
+ * A list or board kept at sign-out that the user moved back to `backend` before a listing re-linked
+ * it: a bare create there still carrying that backend's `formerRemote` (`store/location.ts`).
+ */
+export function placedKept(row: Row<unknown> | undefined, backend: string): boolean {
+  const sync = row?.sync as Synced | undefined;
+  if (!sync || sync.backend !== backend || sync.remote !== undefined || sync.sent || sync.deleted || sync.relocating) return false;
+  return row!.formerRemote?.backend === backend;
+}
+
+/**
+ * The placed list or board (`placedKept`) back as the kept device row it was, `formerRemote` and
+ * all: the listing re-links it as any kept item (#54). Without `relinks` it stays a create on
+ * `backend` instead, forgetting its server copy, its contents too (`unlink`): the server no
+ * longer lists that copy, or it is another account's, or the copy can't take its changes.
+ */
+export function settlePlaced(tx: Tx, table: 'lists' | 'boards', id: string, backend: string, relinks: () => boolean, unlink: () => void): void {
+  const row = tx.raw(table, id);
+  if (!row) return;
+  tx.putRow(table, id, { data: row.data, ...(row.origin !== undefined ? { origin: row.origin } : {}), formerRemote: row.formerRemote } as never);
+  if (relinks()) return;
+  unlink();
+  const kept = tx.raw(table, id)!;
+  tx.putRow(table, id, { data: kept.data, sync: { backend }, ...(kept.origin !== undefined ? { origin: kept.origin } : {}) } as never);
 }
 
 /** The device row's `formerRemote` when it was synced with this backend and account. */
@@ -138,8 +166,7 @@ export function listRelinks(store: LocalStore, tables: Tables, id: string, backe
   const list = tables.lists.get(id);
   if (!list) return false;
   const view = relinked(list, backend, account) as Row<TaskList>;
-  const base = (view.sync as ListSync | undefined)?.base;
-  if (listDirty(base?.order === undefined ? view : { ...view, data: { ...view.data, order: base.order } })) return false;
+  if (listChanged(view, true)) return false;
   const href = (view.sync as ListSync | undefined)?.remote?.href;
   for (const [, task] of rowsIn(store, tables, id)) if (taskDirty(relinked(task, backend, account), href)) return false;
   return true;

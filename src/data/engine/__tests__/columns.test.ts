@@ -346,3 +346,41 @@ describe('columns', () => {
     expect(conflicts(h)).toEqual([]);
   });
 });
+
+describe('columns: part 6 coverage', () => {
+  it('typing the cloud\'s title keeps a column\'s fields hold (decision 12)', async () => {
+    const { h, remote, todo, doing, tables, columnId, conflictOf, localColumns } = await synced();
+    const column = columnId('To do');
+    h.edit((tx) => renameColumn(tx, column, 'Mine'));
+    await h.deckCloud.updateStack(remote, todo, { title: 'Theirs' });
+    expect(await h.pass()).toEqual([]);
+    const cid = conflictOf(column, 'fields')!.id;
+
+    h.edit((tx) => renameColumn(tx, column, 'Theirs'));
+    await h.deckCloud.updateStack(remote, doing, { title: 'Doing now' }); // the board is read again
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(localColumns()).toContain('Doing now');
+    expect(tables().columns.get(column)?.sync?.held).toBe(cid);
+    expect(conflictOf(column, 'fields')).toBeDefined();
+    expect(writes(h, from)).toEqual([]);
+  });
+
+  it('Try Again on a refused column title sends it again', async () => {
+    const { h, id, remote, todo, tables, columnId } = await synced();
+    const column = columnId('To do');
+    h.edit((tx) => renameColumn(tx, column, 'Mine'));
+    h.deckFaults.before = (req) => (req.method === 'PUT' ? deckHttpError(400) : undefined);
+    expect(await h.pass()).toEqual([]);
+    const cid = conflictId({ kind: 'boards' }, id, 'readOnly');
+    expect(conflicts(h).find((c) => c.id === cid)).toBeDefined();
+    h.deckFaults.before = undefined;
+
+    await h.center.resolve(cid, option('retry'));
+    expect(tables().columns.get(column)?.sync?.refused).toBeUndefined();
+    expect(await h.pass()).toEqual([]);
+    expect((await h.deckCloud.listStacks(remote)).find((s) => s.id === todo)?.title).toBe('Mine');
+    expect(tables().columns.get(column)?.sync).toEqual({ backend: BACKEND, remote: { id: todo }, base: { title: 'Mine', order: 0 } });
+    expect(conflicts(h)).toEqual([]);
+  });
+});

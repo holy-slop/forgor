@@ -284,9 +284,13 @@ export async function reviewHolds(ctx: EngineContext): Promise<void> {
 }
 
 /**
- * Task conflicts of this backend's lists whose task has no row left in the list: one whose row
- * was moved to another list (still held on it) goes along to that list; any other is dropped (the
- * row left the device, e.g. a held delete the cloud deleted too). Never throws.
+ * Task conflicts of this backend's lists that no row is held on. One whose row was moved to another
+ * list (still held on it) goes along to that list; any other is dropped: its row left the device
+ * (e.g. a held delete the cloud deleted too), or it is still in the list but not held on it. A
+ * conflict is recorded before its hold, and the two are stored apart: one whose hold never came
+ * (the app stopped in between, or a merge released the row, decision 13) asks about nothing. A
+ * resolution recording one while this runs may lose it before its hold: that row is released at
+ * the next pass and asks again (`settleFolded`, or its next read). Never throws.
  */
 async function reviewOwners(ctx: EngineContext): Promise<void> {
   for (const conflict of ctx.center.getSnapshot().conflicts) {
@@ -294,8 +298,9 @@ async function reviewOwners(ctx: EngineContext): Promise<void> {
     const tables = ctx.store.getState().tables;
     const listId = conflict.owner.id;
     if (tables.lists.get(listId)?.sync?.backend !== ctx.backendId) continue;
-    if (rowByUid(listRows(ctx, tables, listId), conflict.object.key)) continue;
     const moved = [...tables.tasks].find(([, row]) => row.sync?.backend === ctx.backendId && row.sync.held === conflict.id);
+    const here = rowByUid(listRows(ctx, tables, listId), conflict.object.key);
+    if (moved && (here || moved[1].data.listId === listId)) continue; // held (its row in the list keeps it there)
     try {
       if (moved) await reown(ctx, conflict, moved[0], moved[1]);
       else await ctx.center.drop(conflict.id);

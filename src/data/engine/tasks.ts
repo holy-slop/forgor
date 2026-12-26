@@ -1,10 +1,10 @@
-import { defaultNewUid, sameFields, type Task, type TaskRecord } from '../../model';
+import { applyTaskChoices, defaultNewUid, sameFields, type FieldConflict, type Task, type TaskRecord } from '../../model';
 import { outcomeOf } from '../backends/outcome';
 import type { ListsBackend, Outcome, RemoteList, RemoteTask, TaskAddress, TaskRef } from '../backends/types';
 import { errorCategory, errorText } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import { conflictId } from '../sync/conflicts';
-import { MERGE_ROUNDS, planMerge, serverAncestors, skippedNotice, type MergePlan, type StructureHold } from '../taskConflicts';
+import { cloudFields, MERGE_ROUNDS, planMerge, serverAncestors, skippedNotice, type MergePlan, type StructureHold } from '../taskConflicts';
 import { FALLBACK_MESSAGE } from './containers';
 import { addCopy } from './copies';
 import { checkStructure, holdStructure, liftBeforeSend, listBefore, sameConflict, taskConflict } from './holds';
@@ -55,6 +55,8 @@ export interface ReconcileContext {
   readonly listId: string;
   /** Called inside the transaction: shown only once it committed (`reconcileContext`). */
   notice(listId: string, message: string): void;
+  /** The fields a recorded `fields` conflict asks about (none: not recorded). */
+  heldFields(conflictId: string): readonly FieldConflict[];
 }
 
 /**
@@ -214,8 +216,18 @@ function applyPlan(
   if (plan.next === 'write') {
     // The merge becomes the row (still dirty, sent by the push), the fresh copy its base.
     const base = plan.base!;
-    const data = plan.local ? { ...row.data, task: plan.local } : row.data;
-    tx.putRow('tasks', id, { data, sync: { ...without(sync, 'uncertain'), remote, base: base.task }, origin: { ics: base.ics } });
+    let data = plan.local ? { ...row.data, task: plan.local } : row.data;
+    let next: TaskSync = { ...without(sync, 'uncertain'), remote, base: base.task };
+    const held = conflictId({ kind: 'list', id: row.data.listId }, row.data.task.uid, 'fields');
+    if (plan.copy && sync.held === held) {
+      // Decision 13 on a row held on its own `fields` conflict: the held fields clash too, so the
+      // original takes the cloud's value for them as well (mine is in the copy) and the hold ends.
+      // The conflict, held by no row now, goes at the end of the pass (`reviewHolds`).
+      const fields = cloudFields(context.heldFields(held), base.task);
+      data = { ...data, task: applyTaskChoices(data.task, fields, Object.fromEntries(fields.map((f) => [f.field, 'cloud' as const]))) };
+      next = without(next, 'held');
+    }
+    tx.putRow('tasks', id, { data, sync: next, origin: { ics: base.ics } });
     if (!plan.copy) return { kind: 'merged' };
     const copy = addCopy(tx, row.data.listId, data.task.uid, plan.copy);
     if (plan.notice) context.notice(row.data.listId, plan.notice);
@@ -415,6 +427,7 @@ function reconcileContext(ctx: EngineContext, listId: string): ReconcileContext 
     backendId: ctx.backendId,
     listId,
     notice: (id, message) => void pending.push({ listId: id, message }),
+    heldFields: (id) => ctx.center.getSnapshot().conflicts.find((c) => c.id === id && c.kind === 'fields')?.fields ?? [],
     flush: () => {
       for (const { listId: id, message } of pending.splice(0)) ctx.notice(id, message);
     },

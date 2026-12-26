@@ -486,6 +486,11 @@ test.each<[string, Partial<Conflict>, string[], RegExp, string]>([
     owner: { kind: 'boards' }, kind: 'readOnly', object: { type: 'board', key: '7', title: 'Plans', where: 'Boards' },
     options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard' }], detail: { reason: 'refused' },
   }, ['Try Again', 'Discard'], /didn’t accept some changes in this board/, 'Some changes not accepted'],
+  ['a list whose move to This iPhone the server refused (#55)', {
+    owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' },
+    options: [{ id: 'device', label: 'Keep on This iPhone' }, { id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard My Change' }],
+    detail: { reason: 'relocating' },
+  }, ['Keep on This iPhone', 'Try Again', 'Discard My Change'], /didn’t accept this move/, 'Move not accepted'],
   ['a move the server refused', {
     owner: { kind: 'transfer', id: 't' }, kind: 'readOnly', object: { type: 'task', key: 'u', title: 'Report', where: 'Work' },
     options: [{ id: 'retry', label: 'Try Again' }, { id: 'cancel', label: 'Cancel Move' }],

@@ -125,6 +125,15 @@ export function listDirty(row: Row<TaskList>): boolean {
   return !sameListFields(listFields(row.data), sync.base);
 }
 
+/**
+ * `listDirty`, except that a read-only list's order is no change: it is never sent (#27, local
+ * wins). `readOnly` defaults to the list's base.
+ */
+export function listChanged(row: Row<TaskList>, readOnly = !!(row.sync as ListSync | undefined)?.base?.readOnly): boolean {
+  const order = (row.sync as ListSync | undefined)?.base?.order;
+  return listDirty(readOnly && order !== undefined ? { ...row, data: { ...row.data, order } } : row);
+}
+
 /** The server stamps creation and modification times on every write: they are no local edit. */
 const unstamped = (task: Task): Task => ({ ...task, createdAt: undefined, modifiedAt: undefined });
 

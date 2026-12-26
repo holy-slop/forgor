@@ -2,7 +2,7 @@ import type { Task, TaskList, TaskMap } from '../../model';
 import { SORT_ORDER_STEP } from '../../model/types';
 import { retagTasks } from '../../model/tags';
 import { childrenOf, descendantsOf, updateTask as updateTaskMap } from '../../model/tree';
-import { setLocation } from './location';
+import { removeContainer, setLocation } from './location';
 import type { Tx } from './types';
 
 const EMPTY_MAP: TaskMap = {};
@@ -47,7 +47,7 @@ export function reorderLists(tx: Tx, ids: readonly string[]): void {
 
 export function deleteList(tx: Tx, id: string): void {
   for (const rid of tx.state().index.taskIdByUid.get(id)?.values() ?? []) tx.remove('tasks', rid);
-  tx.remove('lists', id);
+  removeContainer(tx, 'lists', id);
 }
 
 function writeTask(tx: Tx, listId: string, uid: string, task: Task, before: Task | undefined, id: string | undefined): void {

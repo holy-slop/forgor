@@ -2,7 +2,7 @@ import { sameColor, type Board, type FieldConflict } from '../../model';
 import { failure, outcomeOf } from '../backends/outcome';
 import type { BoardContents, BoardsBackend, RemoteBoard } from '../backends/types';
 import { mergeNamed } from '../deck/merge';
-import { keptBoard, relinkBoard, relinked, unlinkBoard } from '../account/formerRemote';
+import { formerOf, keptBoard, placedKept, relinkBoard, relinked, settlePlaced, unlinkBoard } from '../account/formerRemote';
 import { errorCategory } from '../errorText';
 import type { Row, SyncMeta, Tables, Tx } from '../store/types';
 import type { ConflictOption } from '../sync/conflicts';
@@ -78,9 +78,11 @@ export async function syncBoards(ctx: EngineContext, backend: BoardsBackend, pas
 
 /**
  * Matches the listed boards to rows by remote id: stamped creates whose POST may have landed are
- * adopted first (decision 8), a board kept on this iPhone at sign-out from this account re-links
- * (#54: its remembered sync is back, so it merges like any board), new boards become rows, listed rights are taken as server data and
- * discard what they no longer allow (#48), and the others merge their fields three ways (#47).
+ * adopted first (decision 8; also one kept at sign-out with only its stamp, `relinkSentBoards`),
+ * a board kept on this iPhone at sign-out from this account re-links (#54: its remembered sync is
+ * back, so it merges like any board; also one moved back here since, `settlePlacedBoards`), new
+ * boards become rows, listed rights are taken as server data and discard what they no longer
+ * allow (#48), and the others merge their fields three ways (#47).
  * Boards of this backend missing from the listing are gone: removed without pending work, kept
  * for it (`pass.gone`).
  */
@@ -91,6 +93,8 @@ async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pa
   const held = new Set<string>();
   const notices: [string, string][] = [];
   ctx.write((tx) => {
+    settlePlacedBoards(ctx, tx, listing);
+    relinkSentBoards(ctx, tx, listing);
     const own = [...tx.state().tables.boards].filter(([, row]) => row.sync?.backend === ctx.backendId);
     const byRemote = new Map<number, string>();
     for (const [id, row] of own) {
@@ -162,6 +166,54 @@ async function applyListing(ctx: EngineContext, listing: RemoteBoard[], pass: Pa
     else await forgetBoard(ctx, id); // removed on both sides, or nothing to lose
   }
   for (const { id, cloud } of holds) await holdFields(ctx, id, cloud, pass);
+}
+
+/**
+ * Kept boards moved back here before a listing re-linked them (`placedKept`): back as kept boards,
+ * so the listing re-links them, when their server copy is listed (or, for one whose create was
+ * only stamped, a board it may have made); otherwise creates here that forget their server copies.
+ */
+function settlePlacedBoards(ctx: EngineContext, tx: Tx, listing: RemoteBoard[]): void {
+  for (const [id, row] of [...tx.state().tables.boards]) {
+    if (!placedKept(row, ctx.backendId)) continue;
+    const former = formerOf({ data: row.data, formerRemote: row.formerRemote }, ctx.backendId, ctx.account);
+    const remote = former?.remote as BoardSync['remote'];
+    const cloud = remote ? listing.find((c) => c.ref.id === remote.id)
+      : former?.sent ? adoptableBoard(listing, former.sent, row.data, knownBoards(ctx, tx.state().tables)) : undefined;
+    settlePlaced(tx, 'boards', id, ctx.backendId,
+      () => !!cloud && boardRelinks(tx.state().tables, id, ctx.backendId, ctx.account!, cloud),
+      () => unlinkBoard(tx, id));
+  }
+}
+
+/**
+ * #54 with decision 8: a board kept at sign-out from this account whose create was stamped but never
+ * confirmed (`formerRemote.sent`, no remote) re-links when the listing has a board its POST may
+ * have made, so the adoption that follows maps it there instead of pulling that board as a second
+ * one. Boards that synced, or that kept boards will re-link to, are never taken.
+ */
+function relinkSentBoards(ctx: EngineContext, tx: Tx, listing: RemoteBoard[]): void {
+  if (ctx.account === undefined) return;
+  const tables = tx.state().tables;
+  const taken = knownBoards(ctx, tables);
+  for (const [id, row] of tables.boards) {
+    const former = formerOf(row, ctx.backendId, ctx.account);
+    if (!former?.sent || former.remote !== undefined) continue;
+    const found = adoptableBoard(listing, former.sent, row.data, taken);
+    if (!found || !boardRelinks(tx.state().tables, id, ctx.backendId, ctx.account, found)) continue;
+    relinkBoard(tx, id, ctx.backendId, ctx.account);
+    taken.set(found.ref.id, id);
+  }
+}
+
+/** The server boards rows have (synced, or kept at sign-out from this account), by remote id. */
+function knownBoards(ctx: EngineContext, tables: Tables): Map<number, string> {
+  const known = new Map<number, string>();
+  for (const [id, row] of tables.boards) {
+    const remote = row.sync?.backend === ctx.backendId ? syncOf(row).remote : (formerOf(row, ctx.backendId, ctx.account)?.remote as BoardSync['remote']);
+    if (remote) known.set(remote.id, id);
+  }
+  return known;
 }
 
 /** The listed token (lastModified) is server data: the row takes it as listed (its `contentToken` stays). */

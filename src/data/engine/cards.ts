@@ -11,7 +11,7 @@ import { contentId, ownerOf, purgeCard, unsavedDrafts, type BoardRun } from './b
 import {
   adoptable, cardDirty, columnDeleteFirst, commentDirty, contentsOf, dropHeld, editedFields, failed, fieldsDirty, restoreCards, sameSet, sendable,
 } from './contentRows';
-import { without, type BoardSync, type CardBase, type CardSync, type ColumnSync, type ConflictRecord, type EngineContext, type LabelSync } from './types';
+import { moot, without, type BoardSync, type CardBase, type CardSync, type ColumnSync, type ConflictRecord, type EngineContext, type LabelSync } from './types';
 
 /**
  * Cards in the cards step (docs/conflicts.md #32–#36, #39, #40, decision 13): a board's card rows
@@ -247,24 +247,22 @@ function releaseReturned(tx: Tx, boardId: string, id: string, held: Set<string>)
 
 /**
  * A card held on its `fields` conflict whose read now has mine on every clashing field, where the
- * cloud changed since the hold (its base): the conflict went away rather than being resolved by an
- * edit (decision 12 doesn't apply; typing the cloud's value never ends it). The hold ends here and
- * the conflict joins `held` (dropped once the transaction committed); the row then merges as any
- * other, its push over a fresh read. Returns the row as it is now.
+ * cloud changed since the conflict recorded it (`moot`): the conflict went away rather than being
+ * resolved by an edit (decision 12 doesn't apply; typing the cloud's value never ends it). The hold
+ * ends here and the conflict joins `held` (dropped once the transaction committed); the row then
+ * merges as any other, its push over a fresh read. Returns the row as it is now.
  */
 function releaseMoot(ctx: EngineContext, tx: Tx, boardId: string, id: string, cloud: RemoteCard, ids: Ids, held: Set<string>): Row<Card> {
   const row = tx.raw('cards', id)!;
   const cid = contentId(boardId, id, 'fields');
-  const base = syncOf(row)?.base;
   const conflict = row.sync?.held === cid ? ctx.center.getSnapshot().conflicts.find((c) => c.id === cid) : undefined;
-  if (!conflict?.fields?.length || !base || row.sync?.deleted) return row;
+  if (!conflict?.fields?.length || !syncOf(row)?.base || row.sync?.deleted) return row;
   const mine = fieldsOf(row.data, ids);
-  const was = fieldsOf(base, ids);
   const theirs = cloudFields(cloud);
-  const keys = conflict.fields.map((f) => f.field as keyof CardFields);
-  const same = (key: keyof CardFields, a: CardFields, b: CardFields) =>
-    key === 'duedate' ? sameDue(a.duedate, b.duedate) : key === 'done' ? sameDone(a.done, b.done) : JSON.stringify(a[key]) === JSON.stringify(b[key]);
-  if (!keys.every((key) => same(key, mine, theirs)) || keys.every((key) => same(key, was, theirs))) return row;
+  const now = conflict.fields.map((f) => ({ ...f, mine: mine[f.field as keyof CardFields], cloud: theirs[f.field as keyof CardFields] }));
+  const same = (field: string, a: unknown, b: unknown) => field === 'duedate' ? sameDue(a as CardFields['duedate'], b as CardFields['duedate'])
+    : field === 'done' ? sameDone(a as CardFields['done'], b as CardFields['done']) : JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  if (!moot(conflict.fields, now, same)) return row;
   held.add(cid);
   tx.setSync('cards', id, without(row.sync!, 'held'));
   return tx.raw('cards', id)!;

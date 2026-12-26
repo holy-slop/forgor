@@ -148,7 +148,7 @@ export class AccountConnection {
    * backend connected anew (sync resumes). Another account is refused: its new app password is let
    * go, and nothing changes. The new adapter is made before anything changes: if that fails, the
    * new app password is let go too and the account stays as it was (sync paused, Sign In Again
-   * still offered).
+   * still offered); so it is when storing it fails, or when the app quits meanwhile.
    */
   renew(): Promise<void> {
     return this.serial(async () => {
@@ -167,7 +167,17 @@ export class AccountConnection {
         this.letGo(next);
         throw error;
       }
-      await this.options.storage.store(next);
+      if (this.disposed) {
+        this.letGo(next); // the app quits: nothing changes, the new app password goes unused
+        return;
+      }
+      try {
+        await this.options.storage.store(next);
+      } catch (error) {
+        this.log(`account: storing failed: ${errorCategory(error)}`);
+        this.letGo(next);
+        throw error;
+      }
       this.account = next;
       await this.workspace.disconnect();
       if (this.disposed) return;

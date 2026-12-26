@@ -19,7 +19,9 @@ import {
 /**
  * The review, resolve and roll-back half of the boards step (docs/conflicts.md #47, #48): the board
  * conflicts brought in line with the rows, the `boards` resolver, Keep on This iPhone, and the
- * roll-backs a resolution or lost rights make. The listing, merge and push are `boards.ts`'.
+ * roll-backs a resolution or lost rights make. The listing, merge and push are `boards.ts`', which
+ * also reads the board row helpers exported here (`ownBoards`, `boardRow`, `syncOf`, `removing`,
+ * `pendingWork`, `boardFieldsChanged`, `discardLostRights`).
  */
 
 type Fields = NonNullable<BoardSync['base']>;
@@ -228,7 +230,7 @@ function readOnlyConflict(tables: Tables, id: string, row: Row<Board>): Conflict
     id: idOf(id, 'readOnly'), owner: BOARDS, object: objectOf(id, row.data.title), kind: 'readOnly', options,
     detail: { texts: pendingWork(tables, id, { deletes: false }).texts, reason },
   });
-  if (sync.relocating?.refused) return make('refused', [DEVICE, RETRY, DISCARD_MINE]); // a refused move to the device (`relocate.ts`)
+  if (sync.relocating?.refused) return make('relocating', [DEVICE, RETRY, DISCARD_MINE]); // a refused move to the device (`relocate.ts`)
   if (!sync.remote) return sync.refused ? make('createRefused', [DEVICE, RETRY, DISCARD]) : undefined;
   return sync.refused || refusedContent(tables, id) ? make('refused', [RETRY, DISCARD_MINE]) : undefined;
 }
@@ -355,13 +357,13 @@ function backToComposers(tx: Tx, comments: readonly [string, Row<Comment>][]): v
   }
 }
 
-/** Keep Board (#47): the board and its rows are back, nothing is archived or deleted; its other edits stay. */
+/** Keep Board (#47): the board and its rows are back, nothing is archived or deleted (its failed attempts are forgotten); its other edits stay. */
 function keepBoard(ctx: EngineContext, id: string): void {
   ctx.write((tx) => {
     const row = tx.raw('boards', id);
     if (!row?.sync) return;
     const sync = syncOf(row);
-    tx.putRow('boards', id, { data: { ...row.data, archived: false }, sync: without(sync, 'deleted', 'held', 'force'), origin: row.origin });
+    tx.putRow('boards', id, { data: { ...row.data, archived: false }, sync: without(sync, 'deleted', 'held', 'force', 'attempts'), origin: row.origin });
     if (sync.deleted) restoreContents(tx, id);
   });
 }

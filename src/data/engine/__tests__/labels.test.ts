@@ -189,3 +189,23 @@ describe('tags', () => {
     expect(conflicts(h)).toEqual([]);
   });
 });
+
+describe('tags: part 6 coverage', () => {
+  it('typing the cloud\'s name keeps a tag\'s fields hold (decision 12)', async () => {
+    const { h, remote, red, blue, tables, labelId, conflictOf } = await synced();
+    const redRow = labelId('Red');
+    await h.deckCloud.updateLabel(remote, red, { title: 'Theirs', color: 'FF0000' });
+    h.edit((tx) => updateLabel(tx, redRow, { title: 'Mine' }));
+    expect(await h.pass()).toEqual([]);
+    const cid = conflictOf(redRow, 'fields')!.id;
+
+    h.edit((tx) => updateLabel(tx, redRow, { title: 'Theirs' }));
+    await h.deckCloud.updateLabel(remote, blue, { title: 'Navy', color: '0000FF' }); // the board is read again
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(labelId('Navy')).toBeDefined();
+    expect(tables().labels.get(redRow)?.sync?.held).toBe(cid);
+    expect(conflictOf(redRow, 'fields')).toBeDefined();
+    expect(writes(h, from)).toEqual([]);
+  });
+});

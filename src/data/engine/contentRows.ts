@@ -174,7 +174,6 @@ export async function dropHeld(ctx: EngineContext, held: Set<string>): Promise<v
   }
 }
 
-
 /** The board is read again next pass (its `contentToken` goes), whatever its token says. */
 export function readBoardAgain(tx: Tx, boardId: string): void {
   const sync = tx.raw('boards', boardId)?.sync as BoardSync | undefined;

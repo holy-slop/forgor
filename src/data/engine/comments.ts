@@ -7,6 +7,7 @@ import type { Row, Tables, Tx } from '../store/types';
 import type { Conflict, ConflictOption, Resolution } from '../sync/conflicts';
 import { contentId, ownerOf, type BoardRun } from './boardHolds';
 import { cardObject } from './cards';
+import { DISCARD } from './containers';
 import { commentDirty, commentToSend, contentsOf, dropHeld, failed, hasComments, readBoardAgain, type CommentApi } from './contentRows';
 import {
   endsPass, passError, refuse, without, type BoardSync, type CardSync, type CommentSync, type ConflictRecord, type EngineContext, type Pass,
@@ -30,7 +31,6 @@ const MATCHED = ' A matching comment appeared.';
 const INTERRUPTED = "Couldn't add a comment. This comment may already be posted. Sending it was interrupted.";
 const COPIED = 'Your edit of a comment was also changed elsewhere, so it was posted as a new comment.';
 const POST: ConflictOption = { id: 'post', label: 'Post as New Comment' };
-const DISCARD: ConflictOption = { id: 'discard', label: 'Discard' };
 
 const syncOf = (row: Row<Comment> | undefined) => row?.sync as CommentSync | undefined;
 const commentRow = (ctx: EngineContext, id: string) => ctx.store.getState().tables.comments.get(id);

@@ -13,6 +13,7 @@ import {
   ownCards, readFresh, reconcileCards, remoteOf, RESTORE, shown, UNARCHIVE, withFields, type Ids,
 } from './cards';
 import { commonRun } from './columns';
+import { DISCARD } from './containers';
 import { contentsOf, dropHeld, failed, fieldsDirty, readBoardAgain, sendable } from './contentRows';
 import { endsPass, without, type BoardSync, type CardBase, type CardSync, type ColumnSync, type ConflictRecord, type EngineContext } from './types';
 
@@ -35,7 +36,6 @@ import { endsPass, without, type BoardSync, type CardBase, type CardSync, type C
 type Entry = [string, Row<Card>];
 
 const RECREATE: ConflictOption = { id: 'recreate', label: 'Recreate Column' };
-const DISCARD: ConflictOption = { id: 'discard', label: 'Discard' };
 const clashOptions = (mine: string, cloud: string): ConflictOption[] => [{ id: 'mine', label: `Move to ${mine}` }, { id: 'cloud', label: `Keep in ${cloud}` }];
 
 const syncOf = (row: Row<Card> | undefined) => row?.sync as CardSync | undefined;

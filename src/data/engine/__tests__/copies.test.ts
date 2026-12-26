@@ -440,3 +440,28 @@ describe('a complex reminder conflict keeps both versions (no conflict recorded)
     expect(anyDirty(h, id)).toBe(false);
   });
 });
+
+describe('part 6 residuals', () => {
+  it('a held row meeting a complex clash makes a copy and is released', async () => {
+    const { h, id } = await setup([t('m', 'Trip', { URL: 'https://a.test', DESCRIPTION: 'Pack', ...order(1000) })]);
+    h.todos.tamper(url('m'), (ics) => ics.replace('URL:https://a.test', 'URL:https://cloud.test'));
+    edit(h, id, 'm', { url: 'https://mine.test' });
+    expect(await h.pass()).toEqual([]);
+    const cid = conflictId(owner(id), 'm', 'fields');
+    expect(syncOf(h, id, 'm')?.held).toBe(cid);
+
+    // The notes clash too: decision 13 keeps both versions, the held URL with them.
+    cloudNotes(h, 'm', 'Pack shoes');
+    edit(h, id, 'm', { notes: 'Pack socks' });
+    expect(await h.pass()).toEqual([]);
+    expect(syncOf(h, id, 'm')?.held).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
+    expect(rowOf(h, id, 'm')?.data.task).toMatchObject({ url: 'https://cloud.test', notes: 'Pack shoes' });
+    expect(serverTask(h, 'm')).toMatchObject({ url: 'https://cloud.test', notes: 'Pack shoes' });
+    expect(serverCopy(h)).toMatchObject({ url: 'https://mine.test', notes: 'Pack socks' });
+    expect(h.notices.map((n) => n.message)).toEqual([notice]);
+    expect(anyDirty(h, id)).toBe(false);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(copies(h, id)).toHaveLength(1);
+  });
+});

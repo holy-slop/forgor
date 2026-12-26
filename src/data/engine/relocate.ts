@@ -41,9 +41,10 @@ import {
  *
  * An item the server doesn't have (never created, or deleted in the cloud meanwhile) just becomes a
  * device item. An item deleted here while its delete was out goes; one moved back to the backend
- * meanwhile is created there again. A refused delete (or the fifth transient failure) waits on the
- * item's `readOnly` conflict (reason `refused`): Keep on This iPhone (a device copy; the server's
- * stays) / Try Again / Discard My Change (the move ends; what waited is sent). Offline, the pass
+ * meanwhile is created there again. A refused delete (or the fifth transient failure, a failed
+ * listing of a board's comments counting as one) waits on the item's `readOnly` conflict (reason
+ * `relocating`): Keep on This iPhone (a device copy; the server's stays) / Try Again / Discard My
+ * Change (the move ends; what waited is sent). Offline, the pass
  * ends before this step: the move waits like any change. A comment added in the cloud after the
  * first pull isn't asked about (comments don't move a board's token).
  */
@@ -59,11 +60,11 @@ export const relocateConflictId = (kind: Kind, id: string): string => containerI
 
 /**
  * A conflict this step owns: the #55 `containerDeleteChanged` it recorded (not a delete's, #29,
- * #47), or the `readOnly` of an item whose move was refused.
+ * #47), or the `readOnly` of an item whose move was refused. Both say so in their reason, so a
+ * choice answers what the conflict asked even when the row changed since (moved back, say).
  */
-export function isRelocation(ctx: EngineContext, kind: Kind, conflict: Conflict): boolean {
-  if (conflict.kind === 'containerDeleteChanged') return conflict.detail?.reason === 'relocating';
-  return conflict.kind === 'readOnly' && !!movingOf(ctx, rowOf(ctx, kind, conflict.object.key))?.refused;
+export function isRelocation(conflict: Conflict): boolean {
+  return (conflict.kind === 'containerDeleteChanged' || conflict.kind === 'readOnly') && conflict.detail?.reason === 'relocating';
 }
 
 /** The row's move to the device, while it is a live row of this backend (not moved back). */
@@ -78,7 +79,8 @@ const nameOf = (row: Row<unknown>) => ((row.data as { name?: string; title?: str
 function setRelocating(ctx: EngineContext, kind: Kind, id: string, next: (relocating: Relocating, sync: SyncMeta) => SyncMeta): void {
   ctx.write((tx) => {
     const sync = tx.raw(kind, id)?.sync;
-    if (sync?.relocating && !sync.deleted) tx.setSync(kind, id, next(sync.relocating, sync));
+    // Moved back meanwhile (`back`): nothing of the move is recorded any more; its listing settles it.
+    if (sync?.relocating && !sync.deleted && !sync.relocating.back) tx.setSync(kind, id, next(sync.relocating, sync));
   });
 }
 
@@ -292,7 +294,8 @@ function failedCheck(ctx: EngineContext, pass: Pass, kind: Kind, id: string, err
 }
 
 /**
- * A failed delete. Offline and sign-in end the pass. A refusal (or the fifth transient failure)
+ * A failed delete. Offline and sign-in end the pass. An item moved back meanwhile records nothing
+ * (the next listing shows whether the server still has it). A refusal (or the fifth transient failure)
  * marks the move `refused`: it waits on the item's `readOnly` conflict, recorded now (Keep on This
  * iPhone / Try Again / Discard My Change). Otherwise the attempt counts and the step stops until
  * the backoff's next pass.
@@ -302,6 +305,7 @@ async function failed(ctx: EngineContext, pass: Pass, kind: Kind, id: string, re
   ctx.log(`sync: relocation delete failed: ${outcome}`);
   if (endsPass(outcome)) throw passError(outcome);
   const relocating = rowOf(ctx, kind, id)?.sync?.relocating;
+  if (relocating?.back) return 'next'; // moved back while it was out: no refusal to ask about, its listing settles it
   const attempts = (relocating?.attempts ?? 0) + 1;
   if (outcome !== 'refused' && attempts < MAX_ATTEMPTS) {
     setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: { ...r, attempts } }));
@@ -313,6 +317,20 @@ async function failed(ctx: EngineContext, pass: Pass, kind: Kind, id: string, re
   setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: { ...without(r, ...done), refused: true } }));
   await (kind === 'lists' ? reviewListsReadOnly : reviewBoardsReadOnly)(ctx, pass);
   return 'next';
+}
+
+/**
+ * A read the move waits for failed: a board's comments, listed in full before its first pull
+ * (`contents.ts`). It counts as an attempt of the move, so a listing that keeps failing ends, on
+ * the fifth, on the item's refused-move conflict like a delete that keeps failing (decision 10).
+ */
+export function failedRead(ctx: EngineContext, kind: Kind, id: string): void {
+  const relocating = movingOf(ctx, rowOf(ctx, kind, id));
+  if (!relocating || relocating.refused) return;
+  const attempts = (relocating.attempts ?? 0) + 1;
+  setRelocating(ctx, kind, id, (r, s) => ({
+    ...s, relocating: attempts < MAX_ATTEMPTS ? { ...r, attempts } : { ...without(r, 'attempts', 'force'), refused: true },
+  }));
 }
 
 // -- resolving -------------------------------------------------------------------------------------

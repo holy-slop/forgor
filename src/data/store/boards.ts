@@ -1,7 +1,7 @@
 import type { Card, Comment } from '../../model';
 import { tagKey } from '../../model/tags';
 import { nextOrder, reorderValues } from '../deck/order';
-import { setLocation } from './location';
+import { removeContainer, setLocation } from './location';
 import type { Draft, Tx } from './types';
 
 /** The card's drafts: only its comment composer keeps one. */
@@ -49,7 +49,7 @@ export function deleteBoard(tx: Tx, id: string): void {
   for (const [cardId, row] of tables.cards) if (row.data.boardId === id) removeCardCascade(tx, cardId);
   for (const [columnId, row] of tables.columns) if (row.data.boardId === id) tx.remove('columns', columnId);
   for (const [labelId, row] of tables.labels) if (row.data.boardId === id) tx.remove('labels', labelId);
-  tx.remove('boards', id);
+  removeContainer(tx, 'boards', id);
 }
 
 export function createColumn(tx: Tx, boardId: string, title: string): string {

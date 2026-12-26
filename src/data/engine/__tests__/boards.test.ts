@@ -588,3 +588,44 @@ describe('gone and removed', () => {
     expect(conflicts(h)).toEqual([]);
   });
 });
+
+describe('part 6 residuals', () => {
+  it('Keep List and Keep Board reset attempts', async () => {
+    const { h, id, remote, todo } = await synced();
+    await h.deckCloud.createCard(remote, todo, { title: 'Added elsewhere', order: 5 });
+    h.edit((tx) => updateBoard(tx, id, { archived: true }));
+    // The check before the archive fails once with server trouble: an attempt counts.
+    let fail = true;
+    h.deckFaults.before = (req) => {
+      if (!fail || req.method !== 'GET' || !req.path.startsWith(`/boards/${remote}/stacks`)) return undefined;
+      fail = false;
+      return deckHttpError(503);
+    };
+    expect(await h.pass()).toEqual([]);
+    expect(boardRow(h, id)?.sync?.attempts).toBe(1);
+    // The next check finds the card the cloud added: #47 asks; Keep Board starts the board over.
+    expect(await h.pass()).toEqual([]);
+    const conflict = conflictOf(h, id, 'containerDeleteChanged');
+    expect(conflict).toBeDefined();
+    await h.center.resolve(conflict!.id, option('keep'));
+    expect(boardRow(h, id)?.data.archived).toBe(false);
+    expect(boardRow(h, id)?.sync?.attempts).toBeUndefined();
+  });
+
+  it('deleting a board whose rename was refused sends the delete', async () => {
+    const { h, id, remote } = await synced();
+    h.edit((tx) => updateBoard(tx, id, { title: 'Mine' }));
+    h.deckFaults.before = (req) => (req.method === 'PUT' && req.path === `/boards/${remote}` ? deckHttpError(400) : undefined);
+    expect(await h.pass()).toEqual([]);
+    h.deckFaults.before = undefined;
+    expect(boardRow(h, id)?.sync?.refused).toBeDefined();
+
+    h.edit((tx) => deleteBoard(tx, id));
+    expect(boardRow(h, id)?.sync?.refused).toBeUndefined();
+    const from = h.deck.calls.length;
+    expect(await h.pass()).toEqual([]);
+    expect(writes(h, from)).toEqual([`DELETE /boards/${remote}`]);
+    expect(boardRow(h, id)).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
+  });
+});

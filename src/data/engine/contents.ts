@@ -10,6 +10,7 @@ import { pushColumnDeletes, pushColumns, reconcileColumns } from './columns';
 import { reviewComments, syncComments } from './comments';
 import { cardDirty, cardWorkPending, columnDirty, commentWorkPending, contentsOf, dropHeld, hasComments, labelDirty } from './contentRows';
 import { pushLabelDeletes, pushLabels, reconcileLabels } from './labels';
+import { failedRead } from './relocate';
 import { endsPass, StorageFailure, type BoardSync, type EngineContext, type Pass } from './types';
 
 /**
@@ -41,6 +42,7 @@ export async function syncCards(ctx: EngineContext, backend: BoardsBackend, pass
         const all = !!moving && (!moving.pulled || !!moving.force);
         const complete = await syncComments(ctx, backend, boardId, listed.ref, run, pass, pushed, all);
         if (moving && run && complete) pass.pulled?.add(boardId);
+        else if (moving && run) failedRead(ctx, 'boards', boardId); // its comments: the fifth failure refuses the move
       } catch (error) {
         if (!(error instanceof StorageFailure)) throw error;
         ctx.log('sync: board changes not stored');

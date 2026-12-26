@@ -4,7 +4,8 @@ import { createList, deleteList, deleteTasks, moveTasks, updateTask } from '../.
 import type { Row } from '../../store/types';
 import { conflictId, type Conflict } from '../../sync/conflicts';
 import { listEntry, todoIcs } from '../../__tests__/helpers/caldav';
-import { taskDirty, type ListSync, type TaskSync } from '../types';
+import { dropUnheld } from '../moves';
+import { taskDirty, type EngineContext, type ListSync, type TaskSync } from '../types';
 import { BACKEND, harness, HOME, PERSONAL, WORK, type Harness } from './harness';
 
 /**
@@ -1352,6 +1353,45 @@ describe('moves: a moveClash decides its folded subtasks like any merge (decisio
     await h.center.resolve(clash, { kind: 'option', option: 'mine' });
     expect(conflicts(h).map((c) => c.id)).toEqual([conflictId({ kind: 'list', id: personal }, 'hotel', 'fields')]);
   });
+
+  it('a crash between recording folded asks and the choice write leaves every ask held', async () => {
+    const { h, personal, clash } = await clashed(moveHotelDue, hotelDue);
+    const ask = conflictId({ kind: 'list', id: personal }, 'hotel', 'fields');
+    // The app stops right after the asks were stored: neither the choice write nor its cleanup runs.
+    jest.spyOn(h.store, 'transact').mockImplementationOnce(() => {
+      throw new Error('crash');
+    });
+    const drop = jest.spyOn(h.center, 'drop').mockRejectedValue(new Error('crash'));
+    await expect(h.center.resolve(clash, { kind: 'option', option: 'mine' })).rejects.toThrow('crash');
+    drop.mockRestore();
+    expect(conflicts(h).map((c) => c.id).sort()).toEqual([clash, ask].sort());
+
+    await h.restart();
+    const heldBy = (cid: string) => [...h.store.getState().tables.tasks.values()].some((row) => row.sync?.held === cid);
+    expect(await h.pass()).toEqual([]);
+    expect(conflicts(h).length).toBeGreaterThan(0);
+    for (const conflict of conflicts(h)) expect([conflict.id, heldBy(conflict.id)]).toEqual([conflict.id, true]);
+    expect(syncOf(h, personal, 'hotel')?.folded).toEqual([expect.objectContaining({ field: 'schedule' })]);
+
+    // The choice asks again, held.
+    await h.center.resolve(clash, { kind: 'option', option: 'mine' });
+    expect(conflicts(h).map((c) => c.id)).toEqual([ask]);
+    expect(syncOf(h, personal, 'hotel')?.held).toBe(ask);
+    expect(await h.pass()).toEqual([]);
+    expect(serverTask(h, ERRANDS.url, 'hotel').due).toBe('2026-12-28');
+  });
+
+  it('dropUnheld drops only unheld conflicts', async () => {
+    const { h, personal, clash } = await clashed(moveHotelDue, hotelDue);
+    const owner = { kind: 'list', id: personal } as const;
+    const loose = conflictId(owner, 'loose', 'fields');
+    await h.center.record({ id: loose, owner, object: { type: 'task', key: 'loose', title: 'Loose', where: 'Personal' }, kind: 'fields', fields: [] });
+    const ctx = { store: h.store, center: h.center } as unknown as EngineContext;
+
+    await dropUnheld(ctx, [clash, loose, conflictId(owner, 'unknown', 'fields')]);
+    expect(conflicts(h).map((c) => c.id)).toEqual([clash]);
+    expect(syncOf(h, personal, 'trip')?.held).toBe(clash);
+  });
 });
 
 describe('moves: a held or refused move out holds its list\'s delete', () => {
@@ -1459,6 +1499,55 @@ describe('moves: a held or refused move out holds its list\'s delete', () => {
     expect(serverTask(h, PERSONAL.url, 'c').parentUid).toBe('p');
     expect(rowsWithUid(h, 'p')).toHaveLength(1);
     expect(rowsWithUid(h, 'c')).toHaveLength(1);
+    expect(conflicts(h)).toEqual([]);
+  });
+});
+
+describe('moves: part 6 residuals', () => {
+  const place = (h: Harness, listId: string, uid: string, parentUid: string) => h.edit((tx) => {
+    const rid = tx.state().index.taskIdByUid.get(listId)!.get(uid)!;
+    const row = tx.get('tasks', rid)!;
+    tx.put('tasks', rid, { ...row.data, task: { ...row.data.task, parentUid } });
+  });
+
+  it('a moveClash resolution lifts orphans in its own transaction', async () => {
+    const { h, work, personal } = await setup([t('trip', 'Plan trip'), t('hotel', 'Book hotel', under('trip'))], [t('p', 'Parent')], []);
+    // Moved alone to Personal, under its Parent there; the cloud moved it to Errands.
+    move(h, work, 'hotel', personal);
+    place(h, personal, 'hotel', 'p');
+    cloudMove(h, WORK.url, 'hotel', ERRANDS.url);
+    await h.pass();
+    const clash = conflictId({ kind: 'list', id: personal }, 'hotel', 'moveClash');
+    expect(syncOf(h, personal, 'hotel')?.held).toBe(clash);
+    // The cloud deletes the Parent: the held task stays under it until its hold ends.
+    h.todos.tamperDelete(`${PERSONAL.url}p.ics`);
+    expect(await h.pass()).toEqual([]);
+    expect(rowOf(h, personal, 'p')).toBeUndefined();
+    expect(rowOf(h, personal, 'hotel')?.data.task.parentUid).toBe('p');
+
+    await h.center.resolve(clash, { kind: 'option', option: 'mine' });
+    expect(rowOf(h, personal, 'hotel')?.data.task.parentUid).toBeUndefined();
+    expect(await h.pass()).toEqual([]);
+    expect(serverTask(h, PERSONAL.url, 'hotel').parentUid).toBeUndefined();
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('Try Again lifts orphans in its own transaction', async () => {
+    const { h, work } = await setup([t('p', 'Parent'), t('c', 'Child')]);
+    place(h, work, 'c', 'p');
+    h.todos.failNext = (call) => (call === 'PUT c.ics' ? new HttpError('Forbidden', 403) : false);
+    await h.pass();
+    expect(syncOf(h, work, 'c')?.refused).toBeDefined();
+    // The cloud deletes the Parent: the refused task stays under it until Try Again.
+    h.todos.tamperDelete(`${WORK.url}p.ics`);
+    expect(await h.pass()).toEqual([]);
+    expect(rowOf(h, work, 'p')).toBeUndefined();
+    expect(rowOf(h, work, 'c')?.data.task.parentUid).toBe('p');
+
+    await h.center.resolve(conflictId({ kind: 'collections' }, work, 'readOnly'), { kind: 'option', option: 'retry' });
+    expect(rowOf(h, work, 'c')?.data.task.parentUid).toBeUndefined();
+    expect(await h.pass()).toEqual([]);
+    expect(serverTask(h, WORK.url, 'c').parentUid).toBeUndefined();
     expect(conflicts(h)).toEqual([]);
   });
 });

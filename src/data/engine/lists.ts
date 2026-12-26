@@ -1,7 +1,7 @@
 import { mergeListFields, sameColor, type FieldConflict, type ListFields, type TaskList, type TaskRecord } from '../../model';
 import { failure, outcomeOf } from '../backends/outcome';
 import type { ListRef, ListsBackend, RemoteList, RemoteTask } from '../backends/types';
-import { keptList, listRelinks, relinkList, settleRelinked, unlinkList } from '../account/formerRemote';
+import { formerOf, keptList, listRelinks, placedKept, relinkList, settleRelinked, settlePlaced, unlinkList } from '../account/formerRemote';
 import { errorCategory } from '../errorText';
 import type { Row, Tables, Tx } from '../store/types';
 import type { Conflict, ConflictOption, ConflictReason, Resolution } from '../sync/conflicts';
@@ -10,6 +10,7 @@ import {
   failed, heldFields, holdFields as holdContainerFields, KEEP, reconcile, removeAnyway, RETRY, reviewFields, reviewKept,
   type ContainerKind,
 } from './containers';
+import { liftOrphans } from './holds';
 import { leaveSource, movesOut } from './moves';
 import {
   endsPass, listConfirmed, listFields, taskDirty, without, withParent,
@@ -136,7 +137,8 @@ export async function syncLists(ctx: EngineContext, backend: ListsBackend, pass:
 
 /**
  * Matches the listed containers to rows by `remote.href`: a list kept on this iPhone at sign-out
- * from this account re-links (#54: its remembered sync is back, so it merges like any list), new
+ * from this account re-links (#54: its remembered sync is back, so it merges like any list; also
+ * one the user moved back here since, `settlePlaced`, while its server copy is listed), new
  * ones become rows, a create whose
  * MKCALENDAR may have landed is adopted at its claimed address, the others merge their fields
  * three ways (#26, #27; read-only always taken). Lists of this backend missing from the listing
@@ -147,6 +149,15 @@ async function applyListing(ctx: EngineContext, listing: RemoteList[], pass: Pas
   const holds: { id: string; cloud: RemoteList }[] = [];
   const missing: string[] = [];
   ctx.write((tx) => {
+    // Kept lists moved back here before a listing re-linked them: re-linked below when their server copy is listed.
+    for (const [id, row] of [...tx.state().tables.lists]) {
+      if (!placedKept(row, ctx.backendId)) continue;
+      const former = formerOf({ data: row.data, formerRemote: row.formerRemote }, ctx.backendId, ctx.account);
+      const cloud = listing.find((c) => c.ref.href === (former?.remote as ListSync['remote'])?.href);
+      settlePlaced(tx, 'lists', id, ctx.backendId,
+        () => !!cloud && listRelinks(ctx.store, tx.state().tables, id, ctx.backendId, ctx.account!, cloud.readOnly),
+        () => unlinkList(tx, ctx.store, id));
+    }
     const tables = tx.state().tables;
     const own = [...tables.lists].filter(([, row]) => row.sync?.backend === ctx.backendId);
     const byHref = new Map<string, string>();
@@ -494,8 +505,8 @@ function readOnlyConflict(ctx: EngineContext, tables: Tables, id: string, row: R
   });
   // A refused delete: keeping a list the user deleted on this iPhone answers nothing, so no device.
   if (sync.deleted) return sync.refused && listConfirmed(sync) ? make('refused', [RETRY, DISCARD_MINE]) : undefined;
-  // A refused move to the device (`relocate.ts`): Discard My Change ends the move.
-  if (sync.relocating?.refused) return make('refused', [DEVICE, RETRY, DISCARD_MINE]);
+  // A refused move to the device (`relocate.ts`, which its reason routes the answer to): Discard My Change ends the move.
+  if (sync.relocating?.refused) return make('relocating', [DEVICE, RETRY, DISCARD_MINE]);
   if (!listConfirmed(sync)) return sync.refused ? make('createRefused', [DEVICE, RETRY, DISCARD]) : undefined;
   // A read-only list never sends its order (#27): a reorder alone asks nothing.
   if (sync.base?.readOnly && pendingWork(ctx, tables, id, { deletes: true, order: false }).count > 0) return make('becameReadOnly', [DEVICE, DISCARD]);
@@ -597,12 +608,12 @@ export async function resolveList(ctx: EngineContext, conflict: Conflict, resolu
   }
 }
 
-/** Keep List (#29): the list and its tasks are back, nothing is deleted. */
+/** Keep List (#29): the list and its tasks are back, nothing is deleted; the delete's failed attempts are forgotten. */
 function restore(ctx: EngineContext, id: string): void {
   ctx.write((tx) => {
     const row = tx.raw('lists', id);
     if (!row?.sync) return;
-    tx.putRow('lists', id, { data: row.data, sync: without(syncOf(row), 'deleted', 'held', 'force'), origin: row.origin });
+    tx.putRow('lists', id, { data: row.data, sync: without(syncOf(row), 'deleted', 'held', 'force', 'attempts'), origin: row.origin });
     for (const [taskId, task] of taskRows(ctx, tx.state().tables, id)) {
       if (task.sync?.deleted) tx.setSync('tasks', taskId, without(task.sync, 'deleted'));
     }
@@ -658,12 +669,17 @@ async function recreate(ctx: EngineContext, id: string): Promise<void> {
   await dropConflicts(ctx, 'lists', id);
 }
 
-/** Try Again: the refused changes of the list and its tasks go out with the next pass. */
+/**
+ * Try Again: the refused changes of the list and its tasks go out with the next pass. A retried
+ * task whose parent went meanwhile goes to the top level in the same write (#17).
+ */
 function retry(ctx: EngineContext, id: string): void {
   ctx.write((tx) => {
     const row = tx.raw('lists', id);
     if (row?.sync) tx.setSync('lists', id, without(row.sync, 'refused', 'attempts'));
-    for (const [taskId, task] of refusedTasks(ctx, tx.state().tables, id)) tx.setSync('tasks', taskId, without(task.sync!, 'refused', 'attempts'));
+    const retried = refusedTasks(ctx, tx.state().tables, id);
+    for (const [taskId, task] of retried) tx.setSync('tasks', taskId, without(task.sync!, 'refused', 'attempts'));
+    if (retried.length) liftOrphans(ctx, tx, id, retried.map(([taskId]) => taskId));
   });
 }
 
@@ -671,7 +687,9 @@ function retry(ctx: EngineContext, id: string): void {
  * Discard: the list's fields go back to the base (on a refusal, only a refused change of the list
  * itself). The tasks' unsent work goes too (#30), all of it on a list turned read-only, the
  * refused rows otherwise: each goes back to its base (a delete comes back, a move returns to its
- * list), and unsent creates go; a refused create's subtasks move up to its parent.
+ * list), and unsent creates go; a refused create's subtasks move up to its parent. A row whose
+ * list is being deleted can't go back: refused, it stays here as a create; on a read-only list,
+ * where nothing can be created, it goes.
  */
 function discardWork(ctx: EngineContext, id: string, reason: ConflictReason | undefined): void {
   ctx.write((tx) => {
@@ -699,6 +717,13 @@ function discardWork(ctx: EngineContext, id: string, reason: ConflictReason | un
         continue;
       }
       const [home, homeRow] = [...tables.lists].find(([, list]) => (list.sync as ListSync | undefined)?.remote?.href === taskSync.remote!.list) ?? [id];
+      if (home !== id && homeRow?.sync?.deleted && readOnly) {
+        // Moved into a list turned read-only out of a list being deleted: it can't go back, nor be
+        // created here, so it goes; its server copy goes with its list.
+        leaveSource(ctx, tx, task);
+        tx.purge('tasks', taskId);
+        continue;
+      }
       if (home !== id && homeRow?.sync?.deleted) {
         // A refused move out of a list being deleted can't go back: the task stays here, its edits
         // rolled back, and is created here; its server copy goes with its list.

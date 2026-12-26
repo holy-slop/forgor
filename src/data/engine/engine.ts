@@ -252,13 +252,13 @@ export class SyncEngine implements SyncTarget {
   }
 
   private async resolveCollections(conflict: Conflict, resolution: Resolution): Promise<void> {
-    if (isRelocation(this.ctx, 'lists', conflict)) await resolveRelocation(this.ctx, 'lists', conflict, resolution);
+    if (isRelocation(conflict)) await resolveRelocation(this.ctx, 'lists', conflict, resolution);
     else await resolveList(this.ctx, conflict, resolution);
     if (this.attached) this.syncResolvers();
   }
 
   private async resolveBoards(conflict: Conflict, resolution: Resolution): Promise<void> {
-    if (isRelocation(this.ctx, 'boards', conflict)) await resolveRelocation(this.ctx, 'boards', conflict, resolution);
+    if (isRelocation(conflict)) await resolveRelocation(this.ctx, 'boards', conflict, resolution);
     else await resolveBoard(this.ctx, conflict, resolution);
     if (this.attached) this.syncResolvers();
   }

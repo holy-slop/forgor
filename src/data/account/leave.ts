@@ -2,7 +2,7 @@ import { sameColor, type Board, type Card, type Column, type Comment, type Label
 import { deviceBoard, deviceList } from '../engine/containers';
 import { cardDirty, columnDirty, commentDirty, contentsOf, contentTables, draftKeys, labelDirty, leavesOnKeep } from '../engine/contentRows';
 import { rowsIn } from '../engine/rows';
-import { listDirty, taskDirty, type BoardSync, type ListSync } from '../engine/types';
+import { listChanged, taskDirty, type BoardSync, type ListSync } from '../engine/types';
 import type { LocalStore } from '../store/localStore';
 import type { Row, TableName, Tables, Tx } from '../store/types';
 import { ownerKey, type Conflict } from '../sync/conflicts';
@@ -42,8 +42,9 @@ function boardDirty(row: Row<Board>): boolean {
 /**
  * The backend's lists and boards on the device (deleted ones aside) and every change of theirs not
  * sent yet: the lists' and boards' own, their reminders', columns', tags', cards' and comments',
- * and card drafts with text not saved. A list or board deleted here counts as one change. Lists
- * and boards on their way to this device don't count: signing out keeps them (`moving`).
+ * and card drafts with text not saved. A list or board deleted here counts as one change; a
+ * read-only list's order doesn't (it is never sent). Lists and boards on their way to this device
+ * don't count: signing out keeps them (`moving`).
  */
 export function pendingOf(store: LocalStore, backend: string): Pending {
   const tables = store.getState().tables;
@@ -55,7 +56,7 @@ export function pendingOf(store: LocalStore, backend: string): Pending {
       continue;
     }
     pending.lists++;
-    if (listDirty(row as Row<TaskList>)) pending.unsent++;
+    if (listChanged(row as Row<TaskList>)) pending.unsent++;
     const href = (row.sync as ListSync).remote?.href;
     for (const [, task] of rowsIn(store, tables, id)) if (taskDirty(task, href)) pending.unsent++;
   }

@@ -32,15 +32,16 @@ const DESTRUCTIVE: ReadonlySet<string> = new Set(['accept', 'delete', 'discard',
 
 /**
  * readOnly has several causes: the producer says which (`detail.reason`: a board's refused create
- * or refused change too); a task's is a refused move.
+ * or refused change too); a task's is a refused move, and so is a list's or board's whose reason
+ * is `relocating` (its move to This iPhone).
  */
 export type ReadOnlyCause = 'unreadable' | 'createRefused' | 'move' | 'becameReadOnly' | 'refused' | 'other';
 
 export function readOnlyCause(conflict: Conflict): ReadOnlyCause {
   const reason = conflict.detail?.reason;
   if (reason === 'unreadable') return 'unreadable';
-  if (conflict.object.type === 'task') return 'move';
-  return reason === undefined || reason === 'relocating' ? 'other' : reason;
+  if (conflict.object.type === 'task' || reason === 'relocating') return 'move';
+  return reason === undefined ? 'other' : reason;
 }
 
 const READ_ONLY_TEXT: Record<ReadOnlyCause, (noun: string) => string> = {

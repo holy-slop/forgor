@@ -668,3 +668,52 @@ describe('cards', () => {
     expect(h.deck.card(draft)?.title).toBe('Draft');
   });
 });
+
+describe('part 6 residuals', () => {
+  it('a moot card hold compares mine to the conflict\'s cloud value, not the base', async () => {
+    const { h, draft, other, cardId, syncOf, cloudEdit, conflictOf } = await synced();
+    const card = cardId('Draft');
+    h.edit((tx) => updateCard(tx, card, { due: '2026-12-30' }));
+    await cloudEdit(draft, { duedate: '2026-12-31' });
+    expect(await h.pass()).toEqual([]);
+    const cid = conflictOf(card, 'fields')!.id;
+    expect(syncOf(card)?.held).toBe(cid);
+
+    // The row's base no longer says what the conflict recorded (it moved on since the hold). Typing
+    // the conflict's cloud value still ends nothing (decision 12): the cloud didn't change it.
+    h.store.transact((tx) => {
+      const row = tx.raw('cards', card)!;
+      const sync = row.sync as CardSync;
+      tx.setSync('cards', card, { ...sync, base: { ...sync.base!, due: '2026-12-29' } } as CardSync);
+    }, { source: 'sync' });
+    h.edit((tx) => updateCard(tx, card, { due: '2026-12-31' }));
+    await cloudEdit(other, { title: 'Other, renamed' }); // the board is read again
+    expect(await h.pass()).toEqual([]);
+    expect(syncOf(card)?.held).toBe(cid);
+    expect(conflictOf(card, 'fields')).toBeDefined();
+  });
+
+  it('a fields hold made moot while the cloud also changed the tags merges the tags (coverage)', async () => {
+    const { h, draft, red, blue, tables, cardId, labelId, syncOf, refOf, cloudEdit, conflictOf } = await synced();
+    const card = cardId('Draft');
+    h.edit((tx) => updateCard(tx, card, { due: '2026-12-30' }));
+    await cloudEdit(draft, { duedate: '2026-12-31' });
+    expect(await h.pass()).toEqual([]);
+    expect(syncOf(card)?.held).toBe(conflictOf(card, 'fields')!.id);
+    // Held, the tags stay editable: one added here.
+    h.edit((tx) => updateCard(tx, card, { labelIds: [labelId('Red'), labelId('Blue')] }));
+
+    // Another client sets my due date and drops Red: the hold is moot, the tags merge as sets.
+    await cloudEdit(draft, { duedate: '2026-12-30' });
+    await h.deckCloud.removeLabel(refOf(draft), red);
+    expect(await h.pass()).toEqual([]);
+    expect(conflictOf(card, 'fields')).toBeUndefined();
+    expect(syncOf(card)?.held).toBeUndefined();
+    expect(await h.pass()).toEqual([]);
+    expect(tables().cards.get(card)?.data.labelIds).toEqual([labelId('Blue')]);
+    expect(h.deck.card(draft)?.labelIds).toEqual([blue]);
+    expect(h.deck.card(draft)?.labelIds).not.toContain(red);
+    expect(cardDirty(tables().cards.get(card)!)).toBe(false);
+    expect(conflicts(h)).toEqual([]);
+  });
+});

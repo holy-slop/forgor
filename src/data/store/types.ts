@@ -60,7 +60,11 @@ export interface Row<T> {
   data: T;
   sync?: SyncMeta;
   origin?: unknown;
-  /** A device row that was synced before sign-out (never alongside `sync`). */
+  /**
+   * A device row that was synced before sign-out. Never alongside `sync`, except on a list or board
+   * the user moved back to that backend before a listing re-linked it (a bare create there,
+   * `store/location.ts`): that backend's next listing re-links it or lets it go (#54).
+   */
   formerRemote?: FormerRemote;
 }
 
