@@ -7,8 +7,8 @@ import type { ListSource } from '../sources';
  * workspace loaded at launch apply before the first paint; otherwise the screen waits for the read.
  */
 export function useListMeta(meta: LocalMeta, controller: ListSource) {
-  const url = controller.listId;
-  const [sort, setSort] = useState<ListPrefs['sort']>(() => meta.listPrefs(url)?.sort ?? 'manual');
+  const listId = controller.listId;
+  const [sort, setSort] = useState<ListPrefs['sort']>(() => meta.listPrefs(listId)?.sort ?? 'manual');
   /** Blocks the screen until list settings load (Retry). */
   const [error, setError] = useState<string>();
   /** One-off messages, oldest first; each is acknowledged by id. */
@@ -18,7 +18,7 @@ export function useListMeta(meta: LocalMeta, controller: ListSource) {
     const id = ++noticeSeq.current;
     setNotices((queue) => [...queue, { id, message }]);
   };
-  const [ready, setReady] = useState(() => meta.listPrefs(url) !== undefined);
+  const [ready, setReady] = useState(() => meta.listPrefs(listId) !== undefined);
   const [attempt, retryLoad] = useState(0);
   const pending = useRef(Promise.resolve());
   const enqueue = (write: () => Promise<void>) => {
@@ -36,13 +36,13 @@ export function useListMeta(meta: LocalMeta, controller: ListSource) {
       }
       setReady(true);
     };
-    const known = meta.listPrefs(url);
+    const known = meta.listPrefs(listId);
     if (known !== undefined) {
       apply(known);
       return;
     }
     meta
-      .getListPrefs(url)
+      .getListPrefs(listId)
       .then((prefs) => {
         if (active) apply(prefs);
       })
@@ -52,7 +52,7 @@ export function useListMeta(meta: LocalMeta, controller: ListSource) {
     return () => {
       active = false;
     };
-  }, [meta, url, controller, attempt]);
+  }, [meta, listId, controller, attempt]);
   return {
     sort,
     error,
@@ -71,7 +71,7 @@ export function useListMeta(meta: LocalMeta, controller: ListSource) {
     preferences(prefs: ListPrefs) {
       setSort(prefs.sort);
       controller.dispatch({ type: 'setShowCompleted', value: prefs.showCompleted });
-      enqueue(() => meta.setListPrefs(url, prefs));
+      enqueue(() => meta.setListPrefs(listId, prefs));
     },
   };
 }

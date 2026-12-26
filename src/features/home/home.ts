@@ -20,7 +20,7 @@ export function buildHome({ lists, tasks, dueItems }: {
     if (!task.completed && task.title.trim()) open.set(listId, (open.get(listId) ?? 0) + 1);
   }
   const children = new Map(groups.map(g => [g.id, [] as Row[]]));
-  const parents = new Map(groups.flatMap(g => g.listIds.map(url => [url, g.id] as const)));
+  const parents = new Map(groups.flatMap(g => g.listIds.map(listId => [listId, g.id] as const)));
   const roots: Row[] = [];
   for (const [accountIndex, list] of lists.entries()) {
     const parent = parents.get(list.id);
@@ -43,7 +43,7 @@ export function replaceGroup(groups: Group[], group: Group, remove = false): Gro
   if (remove) return groups.filter(g => g.id !== group.id);
   const next = groups.some(g => g.id === group.id) ? groups : [...groups, group];
   return next.map(g => g.id === group.id ? group : {
-    ...g, listIds: g.listIds.filter(url => !group.listIds.includes(url)),
+    ...g, listIds: g.listIds.filter(listId => !group.listIds.includes(listId)),
   });
 }
 

@@ -18,41 +18,41 @@ async function setup() {
     return <>{rows.bindings}</>;
   }
   await act(async () => root.render(<Screen />));
-  const url = ids.Groceries;
+  const listId = ids.Groceries;
   // A stored reminder, or the blank draft (kept in the list's own state until it has a title).
-  const task = (uid: string) => account.listSource(url).getSnapshot().ui.tasks[uid];
+  const task = (uid: string) => account.listSource(listId).getSnapshot().ui.tasks[uid];
   const day = '2026-12-19';
-  await act(async () => rows.add(url, { id: day, day, items: [] }));
+  await act(async () => rows.add(listId, { id: day, day, items: [] }));
   function editor() {
     const group = rows.groups.find((g) => g.id === day)!;
     const item = group.items.find(
-      (i) => i.kind === 'task' && i.listId === url && rows.props(i, group)?.isEditing && i.task.title === '',
+      (i) => i.kind === 'task' && i.listId === listId && rows.props(i, group)?.isEditing && i.task.title === '',
     );
     if (item?.kind !== 'task') throw Error('Missing active editor');
     return { uid: item.task.uid, actions: rows.props(item, group)!.actions };
   }
-  return { editor, root, account, task, url, day, add: (target = day) => rows.add(url, { id: target, day: target, items: [] }) };
+  return { editor, root, account, task, listId, day, add: (target = day) => rows.add(listId, { id: target, day: target, items: [] }) };
 }
 
 test('Scheduled commits to the target calendar on Return and when leaving, retaining the chosen date', async () => {
-  const { editor, root, account, url, day } = await setup();
+  const { editor, root, account, listId, day } = await setup();
   const first = editor();
   await act(async () => first.actions.submitTitle(first.uid, 'first'));
   const second = editor();
   await act(async () => second.actions.focusTitle(second.uid));
   second.actions.drafts.set(second.uid, 'second');
   await act(async () => root.unmount());
-  expect(account.task(url, first.uid)).toMatchObject({ title: 'first', due: day });
-  expect(account.task(url, second.uid)).toMatchObject({ title: 'second', due: day });
+  expect(account.task(listId, first.uid)).toMatchObject({ title: 'first', due: day });
+  expect(account.task(listId, second.uid)).toMatchObject({ title: 'second', due: day });
 });
 
 test.each(['timeout', 'unmount'])('Scheduled drops an unfocused draft on %s', async reason => {
   jest.useFakeTimers();
   try {
-    const { editor, root, account, task, url, add } = await setup();
+    const { editor, root, account, task, listId, add } = await setup();
     const { uid } = editor();
     await act(async () => add());
-    expect(account.listSource(url).getSnapshot().ui.editingUid).toBe(uid);
+    expect(account.listSource(listId).getSnapshot().ui.editingUid).toBe(uid);
     if (reason === 'timeout') {
       // FX6 I2: kept while its row hasn't mounted (an off-screen section)...
       await act(async () => { jest.advanceTimersByTime(801); });
@@ -131,14 +131,14 @@ test('Scheduled gives a reused draft a fresh deadline in another date section', 
 test('Scheduled retains the Backspaced editor through + until the handoff expires', async () => {
   jest.useFakeTimers();
   try {
-    const { editor, root, account, task, url, add } = await setup();
+    const { editor, root, account, task, listId, add } = await setup();
     const first = editor();
     await act(async () => first.actions.submitTitle(first.uid, 'First'));
     const outgoing = editor();
     await act(async () => outgoing.actions.focusTitle(outgoing.uid));
     await act(async () => outgoing.actions.backspaceEmpty(outgoing.uid));
     await act(async () => add('2026-12-20'));
-    const next = account.listSource(url).getSnapshot().ui.draftUid!;
+    const next = account.listSource(listId).getSnapshot().ui.draftUid!;
     expect(next).toBeDefined();
     expect(next).not.toBe(outgoing.uid);
     expect(task(outgoing.uid)).toBeUndefined();

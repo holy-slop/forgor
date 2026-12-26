@@ -63,8 +63,8 @@ export function TaskListScreen({
   onDeleted?: () => void;
 }) {
   const lists = useSyncExternalStore(account.subscribe, () => account.lists());
-  const url = source.listId;
-  const info = lists.find((l) => l.id === url);
+  const listId = source.listId;
+  const info = lists.find((l) => l.id === listId);
   const name = info?.name ?? title;
   const accent = info?.color || color || DEFAULT_LIST_COLOR;
   const snap = useSyncExternalStore(source.subscribe, source.getSnapshot);
@@ -120,14 +120,14 @@ export function TaskListScreen({
     )
       return;
     await local.flush();
-    if (next.kind === 'info') setIcon((await meta.getIcon(url).catch(() => undefined)) ?? undefined);
+    if (next.kind === 'info') setIcon((await meta.getIcon(listId).catch(() => undefined)) ?? undefined);
     setPanel(next);
   }
   async function openDetails(uid: string) {
     const typed = drafts.get(uid) ?? latest.current.state.tasks[uid]?.title ?? '';
     if (locked || (!readOnly && !typed.trim()) || !(await editing.suspend())) return;
     await local.flush();
-    setDetails({ listId: url, uid });
+    setDetails({ listId, uid });
   }
   function finish() {
     editing.resume();

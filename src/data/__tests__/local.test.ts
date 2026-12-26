@@ -4,7 +4,7 @@ const store = new MemoryKeyValueStore();
 const meta = new LocalMeta(store);
 
 /** A list icon kept on the device (nothing in the app writes one now; `getIcon` reads it as a fallback). */
-const keepIcon = (kv: MemoryKeyValueStore, url: string, icon: string) => kv.set(`icon:${url}`, JSON.stringify({ version: 1, value: icon }));
+const keepIcon = (kv: MemoryKeyValueStore, listId: string, icon: string) => kv.set(`icon:${listId}`, JSON.stringify({ version: 1, value: icon }));
 
 it('persists groups and filters as independent snapshots', async () => {
   const groups = [{ id: 'g', name: 'Group', listIds: ['b', 'a'] }];
@@ -87,7 +87,7 @@ it('group writes of every LocalMeta on one store run in order (no lost read-modi
   expect(await home.getGroups()).toEqual([{ id: 'g', name: 'G', listIds: ['b'], position: 1 }]);
   // A read-modify-write sees every write queued before it.
   const later = home.setGroups([{ id: 'h', name: 'H', listIds: ['a', 'c'] }]);
-  const updated = account.updateGroups(groups => groups.map(g => ({ ...g, listIds: g.listIds.filter(u => u !== 'a') })));
+  const updated = account.updateGroups(groups => groups.map(g => ({ ...g, listIds: g.listIds.filter(id => id !== 'a') })));
   await Promise.all([later, updated]);
   expect(await home.getGroups()).toEqual([{ id: 'h', name: 'H', listIds: ['c'] }]);
 });
@@ -210,4 +210,18 @@ describe('synchronous reads (what the screens gate on)', () => {
 it('only the keys the synchronous reads answer are kept in memory (the CACHED pattern is anchored)', () => {
   for (const key of ['groups', 'smartLists', 'list:a', 'board:b', 'icon:c']) expect(cachedKey(key)).toBe(true);
   for (const key of ['groupsBackup', 'smartListsOld', 'recentTags', 'recentLabels', 'xlist:a', 'my-board:b']) expect(cachedKey(key)).toBe(false);
+});
+
+it('LocalMeta keys are unchanged by the rename', async () => {
+  const kv = new MemoryKeyValueStore();
+  const calls = [jest.spyOn(kv, 'get'), jest.spyOn(kv, 'set'), jest.spyOn(kv, 'remove')];
+  const local = new LocalMeta(kv);
+  await local.setListPrefs('a', { sort: 'due', showCompleted: true });
+  await local.setBoardPrefs('b', { view: 'list' });
+  await local.getIcon('a'); // nothing writes an icon now: its key is the one read
+  await local.setGroups([{ id: 'g', name: 'G', listIds: ['a'] }]);
+  expect(calls[1].mock.calls.map(([key]) => key)).toEqual(['list:a', 'board:b', 'groups']);
+  expect(calls[0].mock.calls.map(([key]) => key)).toEqual(['icon:a']);
+  await local.removeList('a');
+  expect(calls[2].mock.calls.map(([key]) => key)).toEqual(['list:a', 'icon:a']);
 });

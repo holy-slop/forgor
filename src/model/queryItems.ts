@@ -1,7 +1,7 @@
 import type { DueInfo } from './queryDates';
 import type { Task } from './types';
 
-/** A task and the list (CalDAV collection URL) that owns it. UIDs are unique only per list. */
+/** A task and the list (its local id) that owns it. UIDs are unique only per list. */
 export interface ListTask {
   listId: string;
   task: Task;
@@ -25,7 +25,7 @@ export interface TaskItem {
   moving?: boolean;
 }
 
-/** Stable key of a task across lists (list URLs never contain a space). */
+/** Stable key of a task across lists (list ids never contain a space). */
 export function taskKey(listId: string, uid: string): string {
   return `${listId} ${uid}`;
 }

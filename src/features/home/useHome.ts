@@ -136,14 +136,14 @@ export function useHome(services: HomeServices, active: boolean) {
     }
   }
 
-  async function removeList(url: string): Promise<string | undefined> {
-    const item = calendars.find(l => l.id === url);
+  async function removeList(listId: string): Promise<string | undefined> {
+    const item = calendars.find(l => l.id === listId);
     if (!item) return undefined;
     if (item.readOnly) return 'This list is read-only.';
     // The groups keep their places among the lists that stay.
-    const positions = new Map(placeGroups(rows, shownGroups(), url).map(g => [g.id, g.position]));
+    const positions = new Map(placeGroups(rows, shownGroups(), listId).map(g => [g.id, g.position]));
     try {
-      await account.deleteList(url);
+      await account.deleteList(listId);
     } catch (e) {
       return errorText(e) || 'Could not delete the list. Try again.';
     }

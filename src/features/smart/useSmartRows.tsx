@@ -9,7 +9,7 @@ import { pinRows } from './sections';
 import { useLingeringCompletion } from '../tasks/useLingeringCompletion';
 
 type Binding = { editingUid?: string; editing: TitleEditing; actions: RowActions; retiring?: string; snapshot?: Task };
-type Register = (url: string, binding?: Binding) => void;
+type Register = (listId: string, binding?: Binding) => void;
 type ListSnapshot = ReturnType<ListSource['getSnapshot']>;
 
 /** One external store over the account's list sources; the snapshot array changes only with them. */
@@ -89,14 +89,14 @@ function noop() {}
 
 export function useSmartRows(account: AccountSource, source: Section[] | { tree: (keys: ReadonlySet<string>) => Section[] }) {
   const lists = useListSources(account);
-  const ui = (url: string) => account.listSource(url).getSnapshot().ui;
+  const ui = (listId: string) => account.listSource(listId).getSnapshot().ui;
   const [sessions, setSessions] = useState(() => new Map<string, Binding>());
   const register = useCallback<Register>(
-    (url, binding) =>
+    (listId, binding) =>
       setSessions((prev) => {
         const next = new Map(prev);
-        if (binding) next.set(url, binding);
-        else next.delete(url);
+        if (binding) next.set(listId, binding);
+        else next.delete(listId);
         return next;
       }),
     [],
@@ -107,23 +107,23 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
   const hierarchical = !Array.isArray(source);
   const sections = hierarchical ? source.tree(lingering) : source;
   const active = pins.filter(({ item }) => {
-    const url = item.listId;
+    const listId = item.listId;
     // A deleted list never comes back through a pin.
-    if (!lists.some((l) => l.id === url)) return false;
+    if (!lists.some((l) => l.id === listId)) return false;
     if (hierarchical && lingering.has(item.key)) return false;
     return (
       lingering.has(item.key) ||
       // Bridge the render before Session publishes the retiring UID in layout.
-      sessions.get(url)?.editingUid === item.task.uid ||
-      sessions.get(url)?.retiring === item.task.uid ||
-      ui(url).editingUid === item.task.uid
+      sessions.get(listId)?.editingUid === item.task.uid ||
+      sessions.get(listId)?.retiring === item.task.uid ||
+      ui(listId).editingUid === item.task.uid
     );
   });
 
   // A pinned draft is not stored until it has a title: the list's own state has it.
-  const groups = pinRows(sections, active, (url, uid) => {
-    const task = ui(url).tasks[uid];
-    const snapshot = sessions.get(url)?.snapshot;
+  const groups = pinRows(sections, active, (listId, uid) => {
+    const task = ui(listId).tasks[uid];
+    const snapshot = sessions.get(listId)?.snapshot;
     return task ?? (snapshot?.uid === uid ? snapshot : undefined);
   }).map((g) => ({ ...g }));
   const rows = new Map<string, VisibleRow[]>();
@@ -164,30 +164,30 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
     setPins([...active.filter(p => p.item.key !== item.key), makePin(section, item, after)]);
   }
   /** Pins the new draft after `after` (Return), or first in its section (`after` = '', +). */
-  function position(url: string, section: Section, after: TaskItem | '') {
-    const { tasks, editingUid: uid } = ui(url);
+  function position(listId: string, section: Section, after: TaskItem | '') {
+    const { tasks, editingUid: uid } = ui(listId);
     if (!uid || (after && uid === after.task.uid) || tasks[uid]?.title !== '') return;
     if (section.day)
-      account.dispatch(url, { type: 'setTasks', tasks: updateTask(tasks, uid, { due: section.day }) });
+      account.dispatch(listId, { type: 'setTasks', tasks: updateTask(tasks, uid, { due: section.day }) });
     pin(
       section,
-      { kind: 'task', key: taskKey(url, uid), task: tasks[uid], listId: url, depth: after ? after.depth : 0 },
+      { kind: 'task', key: taskKey(listId, uid), task: tasks[uid], listId, depth: after ? after.depth : 0 },
       after ? after.key : '',
     );
   }
-  function add(url: string, section: Section) {
-    const session = sessions.get(url);
+  function add(listId: string, section: Section) {
+    const session = sessions.get(listId);
     const snapshot = session?.editing.handOffToNewRow();
     // Keep the removed editor in this render, before Session's layout effect.
-    if (session && snapshot) register(url, { ...session, snapshot });
+    if (session && snapshot) register(listId, { ...session, snapshot });
     // QA2 #1: the native List only builds rows near the screen, and a draft whose field never
     // appears is dropped after the hand-off deadline. At the end of a long section the + seemed
     // to do nothing, so the draft goes first, right under the section's header.
-    if (account.dispatch(url, { type: 'addAtEnd' })) position(url, section, '');
+    if (account.dispatch(listId, { type: 'addAtEnd' })) position(listId, section, '');
   }
   function props(item: TaskItem, g: Section) {
-    const url = item.listId;
-    const session = sessions.get(url);
+    const listId = item.listId;
+    const session = sessions.get(listId);
     if (!session) return;
     const { actions } = session;
     const uid = item.task.uid;
@@ -198,16 +198,16 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
     }
     return {
       row: visible.get(item.key)!,
-      isEditing: uid === ui(url).editingUid || uid === session.retiring,
+      isEditing: uid === ui(listId).editingUid || uid === session.retiring,
       actions: {
         ...actions,
         submitTitle(id: string, title: string) {
           actions.submitTitle(id, title);
-          if (title.trim()) position(url, g, item);
+          if (title.trim()) position(listId, g, item);
         },
         toggleCompleted(id: string, completed: boolean) {
           actions.toggleCompleted(id, completed);
-          if (completed && account.task(url, id)?.completed) {
+          if (completed && account.task(listId, id)?.completed) {
             pinCurrentPosition();
             linger(item.key);
           }
@@ -217,8 +217,8 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
   }
   /** Ends every edit in progress (saving typed titles); false if one could not be ended. */
   async function finish() {
-    for (const [url, { editing }] of sessions) {
-      if (!ui(url).editingUid) continue;
+    for (const [listId, { editing }] of sessions) {
+      if (!ui(listId).editingUid) continue;
       if (!(await editing.suspend())) return false;
       editing.resume();
     }

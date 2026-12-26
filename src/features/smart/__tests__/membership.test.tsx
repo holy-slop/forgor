@@ -61,9 +61,9 @@ const press = (id: string) => act(async () => { await find(id).props.onPress(); 
 const notice = () => view.container.queryAll((i) => i.type === 'Notice')[0].props;
 const data = () => ({ tasks: account.tasks(), lists: account.lists(), dueItems: [] });
 /** Rendered reminder rows (their title buttons) of a list. */
-const rowsOf = (url: string) =>
+const rowsOf = (listId: string) =>
   view.container.queryAll((i) => typeof i.props.testID === 'string' && i.props.testID.startsWith('title-'))
-    .filter((i) => account.task(url, i.props.testID.slice('title-'.length)));
+    .filter((i) => account.task(listId, i.props.testID.slice('title-'.length)));
 
 async function setup(sync?: { run(): Promise<void> }) {
   view = createRoot();

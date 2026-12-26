@@ -469,12 +469,12 @@ async function editDatedRow(route: string, day: string) {
   jest.setSystemTime(new Date(2026, 11, 16, 12));
   const { screen } = await setup();
   const uid = 'demo-basil';
-  for (const url of [a, b]) {
-    const tasks = { ...account.listSource(url).getSnapshot().ui.tasks };
+  for (const listId of [a, b]) {
+    const tasks = { ...account.listSource(listId).getSnapshot().ui.tasks };
     for (const task of Object.values(tasks)) {
       tasks[task.uid] = { ...task, due: task.uid === uid ? day : '2026-12-16' };
     }
-    account.dispatch(url, { type: 'setTasks', tasks });
+    account.dispatch(listId, { type: 'setTasks', tasks });
   }
   await screen(route);
   await press('smart-edit-titles');

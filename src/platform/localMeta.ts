@@ -12,7 +12,7 @@ import { type KeyValueStore, LocalMeta } from '../data/local';
 /** One SQLite file holds the metadata, under key namespaces (the device's is `DEVICE_NAMESPACE`). */
 const DATABASE_NAME = 'forgor-local-meta.db';
 
-/** Separates the namespace from `LocalMeta`'s own keys (`groups`, `list:<url>`, …). */
+/** Separates the namespace from `LocalMeta`'s own keys (`groups`, `list:<listId>`, …). */
 const SEPARATOR = '/';
 
 type Storage = Pick<SQLiteStorage, 'getItemAsync' | 'setItemAsync' | 'removeItemAsync' | 'getAllKeysAsync' | 'multiRemove'>;

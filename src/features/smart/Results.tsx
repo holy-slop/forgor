@@ -194,8 +194,8 @@ export function Results({
   const { account } = services;
   const { groups, rows } = results;
   const held = useHeld();
-  const listInfo = (url: string) => account.lists().find((l) => l.id === url);
-  const targets = new Map([...rows].map(([url, list]) => [url, indentTargets(list)]));
+  const listInfo = (listId: string) => account.lists().find((l) => l.id === listId);
+  const targets = new Map([...rows].map(([listId, list]) => [listId, indentTargets(list)]));
   return (
     <>
       {!more && !groups.some((group) => group.items.length > 0) ? (

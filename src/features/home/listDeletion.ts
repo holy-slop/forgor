@@ -1,6 +1,6 @@
 import { createContext } from 'react';
 
-type Remove = (url: string) => Promise<string | undefined>;
+type Remove = (listId: string) => Promise<string | undefined>;
 
 /**
  * Home's list removal, for List Settings opened inside a list: the same path as the Home gear
@@ -17,7 +17,7 @@ export interface ListDeletion {
 export function createListDeletion(): ListDeletion {
   let current: Remove | undefined;
   return {
-    remove: url => current ? current(url) : Promise.resolve('Could not delete the list. Try again.'),
+    remove: listId => current ? current(listId) : Promise.resolve('Could not delete the list. Try again.'),
     register(remove) {
       current = remove;
       return () => { if (current === remove) current = undefined; };

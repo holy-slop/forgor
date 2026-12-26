@@ -71,10 +71,10 @@ export function ListPanel({
   const allTasks = useSyncExternalStore(account.subscribe, () => account.tasks());
   const knownTags = panel.kind === 'tag' ? tagIndex(allTasks) : [];
   const snap = useSyncExternalStore(source.subscribe, source.getSnapshot);
-  const url = source.listId;
+  const listId = source.listId;
   // Keep showing the list's settings while the sheet closes after Delete List removed it.
-  const [kept, setKept] = useState(lists.find((l) => l.id === url));
-  const found = lists.find((l) => l.id === url);
+  const [kept, setKept] = useState(lists.find((l) => l.id === listId));
+  const found = lists.find((l) => l.id === listId);
   if (found && found !== kept) setKept(found);
   const item = found ?? kept;
   const [presented, setPresented] = useState(true);
@@ -88,8 +88,8 @@ export function ListPanel({
   const [due, setDue] = useState<string | null>();
   const patch = datePatch(due);
   const [tags, setTags] = useState<string[]>([]);
-  const [list, setList] = useState(url);
-  const plan = panel.kind === 'move' ? (batch ?? planMove(snap.ui.tasks, ids, url, list)) : undefined;
+  const [list, setList] = useState(listId);
+  const plan = panel.kind === 'move' ? (batch ?? planMove(snap.ui.tasks, ids, listId, list)) : undefined;
   const refused = plan && blocksMove(plan, snap.ui.tasks, snap.refusedEdit?.uid);
   const [now] = useState(() => new Date());
   const locked = moving || busy;
@@ -107,7 +107,7 @@ export function ListPanel({
             : deleteTitle(targets.length);
   const invalid =
     panel.kind === 'move'
-      ? !plan?.items.length || plan.to === url || !!refused
+      ? !plan?.items.length || plan.to === listId || !!refused
       : panel.kind === 'date'
         ? !patch
         : panel.kind === 'tag'

@@ -7,7 +7,7 @@ import { DEFAULT_LIST_COLOR } from '../../../ui/theme';
 
 /**
  * The list a task belongs to, as the Reminders-style List row at the bottom of the sheet: every
- * list with its icon and colour. `onChange` gets the list URL; choosing another list moves the
+ * list with its icon and colour. `onChange` gets the list id; choosing another list moves the
  * task (and its subtasks) after Done. Read-only lists cannot be a destination and are left out
  * (except the task's current list).
  */

@@ -69,7 +69,7 @@ export function SmartEditor({
   const saving = useRef(false);
   const [error, setError] = useState('');
   const invalid = f.date === 'next' && !/^[1-9]\d{0,3}$/.test(f.days);
-  const missing = f.listIds.filter((url) => !lists.some((l) => l.id === url));
+  const missing = f.listIds.filter((listId) => !lists.some((l) => l.id === listId));
   const tags = new Map([...f.tags, ...tagIndex(tasks).map((t) => t.tag)].map((t) => [t.toLowerCase(), t]));
   function check(key: 'tags' | 'listIds', value: string, label: string, index: number) {
     const selected = f[key].find((v) =>
@@ -179,8 +179,8 @@ export function SmartEditor({
               {[...tags.values()].map((tag, i) => check('tags', tag, '#' + tag, i))}
               <Text modifiers={rowChrome(10)}>Lists · {f.listIds.length ? 'Selected' : 'All'}</Text>
               {lists.map((l, i) => check('listIds', l.id, l.name, i))}
-              {missing.map((url, i) =>
-                check('listIds', url, 'Unavailable list ' + (i + 1), lists.length + i),
+              {missing.map((listId, i) =>
+                check('listIds', listId, 'Unavailable list ' + (i + 1), lists.length + i),
               )}
             </>
           ),

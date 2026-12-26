@@ -100,7 +100,7 @@ export function SmartScreen({
   const scheduled = route === 'smart:Scheduled';
   const title =
     definition?.name ?? (custom ? 'Smart List' : tag ? [key, ...tags].map((t) => '#' + t).join(' ') : key);
-  const url = defaultList(lists);
+  const listId = defaultList(lists);
   const accent =
     definition?.color ??
     (scheduled ? '#FF3B30' : completed ? '#8E8E93' : all ? '#48484A' : DEFAULT_LIST_COLOR);
@@ -182,10 +182,10 @@ export function SmartScreen({
     });
   }
   function add(section: Section) {
-    const target = section.listId ?? url;
+    const target = section.listId ?? listId;
     if (!locked && target) results.add(target, section);
   }
-  const showBubble = !locked && url && (today || scheduled || all);
+  const showBubble = !locked && listId && (today || scheduled || all);
   return (
     <Toolbar modifiers={[navigationTitle(titleInBar ? title : ''), toolbarTitleDisplayMode('inline')]}>
       {active ? (
@@ -230,7 +230,7 @@ export function SmartScreen({
             services={services}
             details={setDetails}
             card={(item, done) => void run(async () => card(item, done))}
-            add={(all || scheduled) && url ? add : undefined}
+            add={(all || scheduled) && listId ? add : undefined}
             more={deck && tagged.cards.length ? (
               <TaggedCards cards={tagged.cards} boards={tagged.boards} sessions={tagged.sessions}
                 open={deck.open}
@@ -250,7 +250,7 @@ export function SmartScreen({
               const day = localDayOf(instant);
               add(
                 all
-                  ? { id: url, listId: url, items: [] }
+                  ? { id: listId, listId, items: [] }
                   : today
                     ? { id: 'allDay', day, title: 'All-Day', items: [] }
                     : { id: day, day, title: 'Today', items: [] },

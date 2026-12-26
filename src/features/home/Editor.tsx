@@ -12,7 +12,7 @@ import type { Draft, Editor } from './useHome';
 
 function unchanged(opened: NonNullable<Draft['initial']>, draft: Draft, members: readonly string[]) {
   return draft.name === opened.name && sameColor(draft.color, opened.color) && (draft.icon || '') === (opened.icon || '')
-    && draft.listIds.length === members.length && draft.listIds.every(url => members.includes(url));
+    && draft.listIds.length === members.length && draft.listIds.every(listId => members.includes(listId));
 }
 
 export function ConfirmDelete({ kind, visible, setVisible, confirm, children }: {
@@ -52,7 +52,7 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, error,
   const initialColor = smart ? smart.color : kind === 'Group' ? undefined : item?.color;
   const color = kind === 'Group' && !smart ? undefined
     : initialColor ? '#' + initialColor.replace(/^#/, '') : DEFAULT_LIST_COLOR;
-  const [listIds, setUrls] = useState(kind === 'Group' ? item?.listIds ?? [] : []);
+  const [listIds, setListIds] = useState(kind === 'Group' ? item?.listIds ?? [] : []);
   const [confirm, setConfirm] = useState(false);
   const noun = smart ? 'Smart List' : kind;
   const creating = !item && smart?.name === undefined;
@@ -79,7 +79,7 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, error,
             return (
               <Button key={list.id} testID={'include-' + i}
                 modifiers={[...rowChrome(10), buttonStyle('plain'), accessibilityLabel((checked ? 'Exclude ' : 'Include ') + list.name)]}
-                onPress={() => setUrls(checked ? listIds.filter(u => u !== list.id) : [...listIds, list.id])}>
+                onPress={() => setListIds(checked ? listIds.filter(id => id !== list.id) : [...listIds, list.id])}>
                 <HStack modifiers={[rowHitShape()]}>
                   <Badge icon={list.icon || 'list.bullet'} color={list.color} />
                   <Text>{list.name}</Text>

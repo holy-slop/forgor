@@ -80,9 +80,9 @@ export class LocalMeta {
   /** The stored groups, or undefined while unknown. */
   groups<G extends ListGroup = ListGroup>(): G[] | undefined { return this.peek<G[]>('groups', []); }
   smartLists(): SmartListDefinition[] | undefined { return this.peek<SmartListDefinition[]>('smartLists', []); }
-  listPrefs(url: string): ListPrefs | null | undefined { return this.peek<ListPrefs | null>(`list:${url}`, null); }
+  listPrefs(listId: string): ListPrefs | null | undefined { return this.peek<ListPrefs | null>(`list:${listId}`, null); }
   boardPrefs(id: string): BoardPrefs | null | undefined { return this.peek<BoardPrefs | null>(`board:${id}`, null); }
-  icon(url: string): string | null | undefined { return this.peek<string | null>(`icon:${url}`, null); }
+  icon(listId: string): string | null | undefined { return this.peek<string | null>(`icon:${listId}`, null); }
 
   /** Runs after every earlier serialised task on this store's key (of any `LocalMeta` instance). */
   private serial<T>(key: string, task: () => Promise<T>): Promise<T> {
@@ -149,8 +149,8 @@ export class LocalMeta {
   getSmartLists() { return this.read<SmartListDefinition[]>('smartLists', []); }
   setSmartLists(lists: SmartListDefinition[]) { return this.write('smartLists', lists); }
 
-  getListPrefs(url: string) { return this.read<ListPrefs | null>(`list:${url}`, null); }
-  setListPrefs(url: string, prefs: ListPrefs) { return this.write(`list:${url}`, prefs); }
+  getListPrefs(listId: string) { return this.read<ListPrefs | null>(`list:${listId}`, null); }
+  setListPrefs(listId: string, prefs: ListPrefs) { return this.write(`list:${listId}`, prefs); }
 
   getBoardPrefs(id: string) { return this.read<BoardPrefs | null>(`board:${id}`, null); }
   setBoardPrefs(id: string, prefs: BoardPrefs) { return this.write(`board:${id}`, prefs); }
@@ -210,21 +210,21 @@ export class LocalMeta {
   }
 
   /** A list icon kept on the device: the fallback for a list without its own icon. */
-  getIcon(url: string) { return this.read<string | null>(`icon:${url}`, null); }
+  getIcon(listId: string) { return this.read<string | null>(`icon:${listId}`, null); }
 
   /** Remove list-scoped keys, leaving shared groups and smart filters intact. */
-  async forgetList(url: string) {
-    await Promise.all(['list', 'icon'].map(prefix => this.remove(`${prefix}:${url}`)));
+  async forgetList(listId: string) {
+    await Promise.all(['list', 'icon'].map(prefix => this.remove(`${prefix}:${listId}`)));
   }
 
   /**
    * The list is gone for good (deleted, or discarded after the cloud deleted it): its local data
    * goes and it leaves its group. Other group fields (e.g. Home's positions) stay as they are.
    */
-  async removeList(url: string) {
-    await this.updateGroups(groups => groups.map(g => g.listIds.includes(url)
-      ? { ...g, listIds: g.listIds.filter(u => u !== url) } : g));
-    await this.forgetList(url);
+  async removeList(listId: string) {
+    await this.updateGroups(groups => groups.map(g => g.listIds.includes(listId)
+      ? { ...g, listIds: g.listIds.filter(id => id !== listId) } : g));
+    await this.forgetList(listId);
   }
 
   forgetBoard(id: string) { return this.remove(`board:${id}`); }
