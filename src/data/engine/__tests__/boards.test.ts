@@ -482,9 +482,66 @@ describe('gone and removed', () => {
     }
     expect(await h.pass()).toEqual([]);
     expect(boardRow(h, id)?.sync?.refused).toEqual({ message: expect.any(String), attempts: 5 });
-    expect(boardRow(h, id)?.data.archived).toBe(false);
+    expect(boardRow(h, id)?.data.archived).toBe(true);
     expect(conflictOf(h, id, 'readOnly')).toEqual(expect.objectContaining({ detail: expect.objectContaining({ reason: 'refused' }) }));
     expect(h.deck.board(remote)?.archived).toBe(false);
+  });
+
+  it('a refused board archive: Try Again archives it; Discard keeps it', async () => {
+    for (const choice of ['retry', 'discard'] as const) {
+      const { h, id, remote, card, tables } = await synced();
+      h.edit((tx) => updateBoard(tx, id, { archived: true }));
+      h.deckFaults.before = (req) => (req.method === 'PUT' && req.path === `/boards/${remote}` ? deckHttpError(403) : undefined);
+      expect(await h.pass()).toEqual([]);
+      h.deckFaults.before = undefined;
+      expect(boardRow(h, id)?.data.archived).toBe(true);
+      expect(boardRow(h, id)?.sync?.refused).toBeDefined();
+      const conflict = conflictOf(h, id, 'readOnly');
+      expect(conflict?.options).toEqual([RETRY, DISCARD_MINE]);
+      const from = h.deck.calls.length;
+      expect(await h.pass()).toEqual([]);
+      expect(writes(h, from)).toEqual([]);
+
+      await h.center.resolve(conflict!.id, option(choice));
+      expect(await h.pass()).toEqual([]);
+      if (choice === 'retry') {
+        expect(h.deck.board(remote)?.archived).toBe(true);
+        expect(boardRow(h, id)).toBeUndefined();
+      } else {
+        expect(h.deck.board(remote)?.archived).toBe(false);
+        expect(boardRow(h, id)?.data.archived).toBe(false);
+        expect(boardRow(h, id)?.sync?.refused).toBeUndefined();
+        expect(tables().cards.get(card)?.sync?.deleted).toBeUndefined();
+      }
+      expect(conflicts(h)).toEqual([]);
+    }
+  });
+
+  it('a refused board delete: Try Again deletes it; Discard brings it back with its cards', async () => {
+    for (const choice of ['retry', 'discard'] as const) {
+      const { h, id, remote, card, tables } = await synced();
+      h.edit((tx) => deleteBoard(tx, id));
+      h.deckFaults.before = (req) => (req.method === 'DELETE' && req.path === `/boards/${remote}` ? deckHttpError(403) : undefined);
+      expect(await h.pass()).toEqual([]);
+      h.deckFaults.before = undefined;
+      expect(boardRow(h, id)?.sync?.deleted).toBeDefined();
+      expect(boardRow(h, id)?.sync?.refused).toBeDefined();
+      const conflict = conflictOf(h, id, 'readOnly');
+      expect(conflict?.options).toEqual([RETRY, DISCARD_MINE]);
+
+      await h.center.resolve(conflict!.id, option(choice));
+      expect(await h.pass()).toEqual([]);
+      if (choice === 'retry') {
+        expect(h.deck.board(remote)?.deletedAt).toBeTruthy();
+        expect(boardRow(h, id)).toBeUndefined();
+      } else {
+        expect(h.deck.board(remote)?.deletedAt).toBeFalsy();
+        expect(boardRow(h, id)?.sync?.deleted).toBeUndefined();
+        expect(boardRow(h, id)?.sync?.refused).toBeUndefined();
+        expect(tables().cards.get(card)?.sync?.deleted).toBeUndefined();
+      }
+      expect(conflicts(h)).toEqual([]);
+    }
   });
 
   it('deleting here while the cloud added a card asks first; Keep Board brings it back', async () => {

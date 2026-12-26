@@ -302,7 +302,7 @@ async function pushLists(ctx: EngineContext, backend: ListsBackend, pass: Pass):
     const row = listRow(ctx, id);
     if (!row || !listConfirmed(row.sync)) continue;
     const sync = syncOf(row);
-    if (!sync.deleted || sync.held === idOf(id, 'containerDeleteChanged') || !pass.listed?.has(id)) continue;
+    if (!sync.deleted || sync.refused || sync.held === idOf(id, 'containerDeleteChanged') || !pass.listed?.has(id)) continue;
     if (movesOut(ctx, id, sync.remote!.href)) continue; // the tasks moved out of it go first (moves.ts)
     if (!(await sendDelete(ctx, backend, id, pass))) return;
   }
@@ -480,13 +480,10 @@ function failed(ctx: EngineContext, id: string, result: { outcome: Outcome; mess
     const next = outcome === 'refused' ? refuse(sync, message) : countAttempt(sync, message);
     refused = next.refused !== undefined;
     if (refused && op === 'delete') {
-      // The list is back: a later delete is checked again (no Delete Anyway) and nothing holds it.
-      delete next.deleted;
+      // The delete stays, on the list's readOnly conflict: Try Again sends it again (checked again:
+      // no Delete Anyway, nothing holds it), Discard My Change brings the list back.
       delete next.force;
       delete next.held;
-      for (const [taskId, task] of taskRows(ctx, tx.state().tables, id)) {
-        if (task.sync?.deleted) tx.setSync('tasks', taskId, without(task.sync, 'deleted'));
-      }
     }
     tx.putRow('lists', id, { data: row.data, sync: next, origin: row.origin });
   });
@@ -532,11 +529,12 @@ async function reviewUndeleted(ctx: EngineContext, id: string, sync: ListSync): 
 
 function readOnlyConflict(ctx: EngineContext, tables: Tables, id: string, row: Row<TaskList>): Wanted | undefined {
   const sync = syncOf(row);
-  if (sync.deleted) return undefined;
   const make = (reason: ConflictReason, options: ConflictOption[]): Wanted => ({
     id: idOf(id, 'readOnly'), owner: COLLECTIONS, object: objectOf(id, row.data.name), kind: 'readOnly', options,
     detail: { texts: pendingWork(ctx, tables, id, { deletes: false }).texts, reason },
   });
+  // A refused delete: keeping a list the user deleted on this iPhone answers nothing, so no device.
+  if (sync.deleted) return sync.refused && listConfirmed(sync) ? make('refused', [RETRY, DISCARD_MINE]) : undefined;
   if (!listConfirmed(sync)) return sync.refused ? make('createRefused', [DEVICE, RETRY, DISCARD]) : undefined;
   if (sync.base?.readOnly && pendingWork(ctx, tables, id, { deletes: true }).count > 0) return make('becameReadOnly', [DEVICE, DISCARD]);
   if (sync.refused || refusedTasks(ctx, tables, id).length) return make('refused', [DEVICE, RETRY, DISCARD_MINE]);
@@ -786,6 +784,13 @@ function discardWork(ctx: EngineContext, id: string, reason: ConflictReason | un
     const readOnly = reason === 'becameReadOnly';
     const data = sync.base && (readOnly || sync.refused) ? { ...withFields(row.data, sync.base), readOnly: row.data.readOnly } : row.data;
     tx.putRow('lists', id, { data, sync: without(sync, 'refused', 'attempts'), origin: row.origin });
+    if (sync.deleted && sync.refused) {
+      // A refused delete: the list and its tasks come back.
+      tx.setSync('lists', id, without(syncOf(tx.raw('lists', id)!), 'deleted', 'held', 'force'));
+      for (const [taskId, task] of taskRows(ctx, tx.state().tables, id)) {
+        if (task.sync?.deleted) tx.setSync('tasks', taskId, without(task.sync, 'deleted'));
+      }
+    }
     const tables = tx.state().tables;
     const href = sync.remote?.href;
     const rows = readOnly ? taskRows(ctx, tables, id).filter(([, task]) => taskDirty(task, href)) : refusedTasks(ctx, tables, id);
@@ -796,7 +801,19 @@ function discardWork(ctx: EngineContext, id: string, reason: ConflictReason | un
         tx.purge('tasks', taskId);
         continue;
       }
-      const home = [...tables.lists].find(([, list]) => (list.sync as ListSync | undefined)?.remote?.href === taskSync.remote!.list)?.[0] ?? id;
+      const [home, homeRow] = [...tables.lists].find(([, list]) => (list.sync as ListSync | undefined)?.remote?.href === taskSync.remote!.list) ?? [id];
+      if (home !== id && homeRow?.sync?.deleted) {
+        // A refused move out of a list being deleted can't go back: the task stays here, its edits
+        // rolled back, and is created here; its server copy goes with its list.
+        leaveSource(ctx, tx, task);
+        const { uid, sortOrder, parentUid } = task.data.task;
+        tx.putRow('tasks', taskId, {
+          data: { ...task.data, task: withParent({ ...taskSync.base, uid, sortOrder }, parentUid) },
+          sync: { backend: ctx.backendId },
+          origin: task.origin,
+        } as Row<TaskRecord>);
+        continue;
+      }
       tx.putRow('tasks', taskId, {
         data: { ...task.data, listId: home, task: taskSync.base },
         sync: without(taskSync, 'deleted', 'refused', 'attempts', 'uncertain'),

@@ -4,7 +4,7 @@ import { createDemoAdapter } from '../demo';
 describe('createDemoAdapter', () => {
   it('demo adapter round-trips a list and a task through the memory servers', async () => {
     const todos = createDemoStore();
-    const lists = new MemoryListCollections(DEMO_LISTS, (url) => todos.addList(url));
+    const lists = new MemoryListCollections(DEMO_LISTS, (url) => todos.addList(url), (url) => todos.removeList(url));
     const adapter = createDemoAdapter({ lists, todos });
     expect(adapter).toEqual(expect.objectContaining({ id: 'demo', label: 'Demo Server' }));
     expect(adapter.boards).toBeUndefined();
@@ -39,7 +39,7 @@ describe('createDemoAdapter', () => {
 
   it('lists carry the memory store ctag as their token, which a task write changes', async () => {
     const todos = createDemoStore();
-    const lists = new MemoryListCollections(DEMO_LISTS, (url) => todos.addList(url));
+    const lists = new MemoryListCollections(DEMO_LISTS, (url) => todos.addList(url), (url) => todos.removeList(url));
     const backend = createDemoAdapter({ lists, todos }).lists!;
     const listed = await backend.listContainers();
     for (const list of listed) expect(list.token).toBe(todos.ctag(list.ref.href));

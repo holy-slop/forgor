@@ -90,6 +90,12 @@ export class MemoryTodoStore implements TodoStore {
     this.touch(url);
   }
 
+  /** The list was deleted: its objects go with it, as a real server deletes a collection's objects. */
+  removeList(collectionUrl: string) {
+    for (const url of [...this.objects.keys()]) if (collectionOf(url) === collectionUrl) this.objects.delete(url);
+    this.touch(collectionUrl);
+  }
+
   /** Simulates a delete made elsewhere. */
   tamperDelete(url: string) {
     if (!this.objects.delete(url)) throw new Error(`No object at ${url}`);

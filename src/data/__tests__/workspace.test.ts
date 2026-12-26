@@ -219,7 +219,7 @@ const DONE = { STATUS: 'COMPLETED', COMPLETED: '20261214T100000Z' };
 /** The demo adapter over its own memory servers, with Work holding the given tasks (uid -> title). */
 function demo(tasks: Record<string, string | Record<string, string>> = {}) {
   const todos = new MemoryTodoStore(WORK.url);
-  const lists = new MemoryListCollections([WORK], (url) => todos.addList(url));
+  const lists = new MemoryListCollections([WORK], (url) => todos.addList(url), (url) => todos.removeList(url));
   for (const [uid, task] of Object.entries(tasks)) {
     const fields = typeof task === 'string' ? { SUMMARY: task } : task;
     todos.seed(uid, todoIcs({ UID: uid, DTSTAMP: '20261201T090000Z', ...fields }), WORK.url);

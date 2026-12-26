@@ -895,7 +895,7 @@ describe('moves: carried rules', () => {
     expect(serverTask(h, PERSONAL.url, 'milk').title).toBe('Milk');
   });
 
-  it('a list delete does not wait for a held move out', async () => {
+  it('a list delete waits for a held move out; choosing a side lets both go out', async () => {
     const link = (name: string) => `https://${name}.test`;
     const { h, work, personal } = await setup([t('milk', 'Milk', { URL: link('milk') })]);
     move(h, work, 'milk', personal);
@@ -905,13 +905,22 @@ describe('moves: carried rules', () => {
     const cid = conflictId({ kind: 'list', id: personal }, 'milk', 'fields');
     expect(syncOf(h, personal, 'milk')?.held).toBe(cid);
 
+    // The held move keeps the delete waiting (a real server deletes a list's tasks with it); the
+    // task's own conflict is the way out.
     h.edit((tx) => deleteList(tx, work));
-    expect(writes((await passCalls(h)).calls)).toEqual(['DELETE work/']);
-    expect((await h.lists.listTaskLists()).map((info) => info.url)).not.toContain(WORK.url);
-    // The held task stays where the user put it, on its conflict.
-    expect(rowOf(h, personal, 'milk')?.data.task.url).toBe(link('oat'));
-    expect(syncOf(h, personal, 'milk')?.held).toBe(cid);
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect((await h.lists.listTaskLists()).map((info) => info.url)).toContain(WORK.url);
     expect(h.center.has(cid)).toBe(true);
+
+    await h.center.resolve(cid, { kind: 'fields', choices: { url: 'mine' } });
+    await h.pass();
+    await h.pass();
+    expect((await h.lists.listTaskLists()).map((info) => info.url)).not.toContain(WORK.url);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['milk']);
+    expect(serverTask(h, PERSONAL.url, 'milk').url).toBe(link('oat'));
+    expect(rowOf(h, personal, 'milk')?.data.task.url).toBe(link('oat'));
+    expect(dirty(h, personal, 'milk')).toBe(false);
+    expect(conflicts(h)).toEqual([]);
   });
 
   it('a list delete does not wait for a move out to a list on the device', async () => {
@@ -1342,5 +1351,114 @@ describe('moves: a moveClash decides its folded subtasks like any merge (decisio
 
     await h.center.resolve(clash, { kind: 'option', option: 'mine' });
     expect(conflicts(h).map((c) => c.id)).toEqual([conflictId({ kind: 'list', id: personal }, 'hotel', 'fields')]);
+  });
+});
+
+describe('moves: a held or refused move out holds its list\'s delete', () => {
+  const listed = async (h: Harness) => (await h.lists.listTaskLists()).map((info) => info.url);
+  const readOnly = (h: Harness, listId: string) => conflicts(h).find((c) => c.id === conflictId({ kind: 'collections' }, listId, 'readOnly'));
+
+  it('a refused subtask move holds the list delete; Try Again sends the move, then the delete', async () => {
+    const { h, work, personal } = await setup([t('p', 'Parent'), t('c', 'Child', under('p'))]);
+    move(h, work, 'p', personal);
+    h.todos.failNext = (call) => (call === 'MOVE c.ics' ? new HttpError('Moving the task failed (HTTP 409)', 409) : false);
+    await h.pass();
+    expect(syncOf(h, personal, 'c')?.refused).toBeDefined();
+    expect(serverUids(h, PERSONAL.url)).toEqual(['p']);
+
+    h.edit((tx) => deleteList(tx, work));
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(await listed(h)).toContain(WORK.url);
+    const conflict = readOnly(h, personal);
+    expect(conflict?.detail).toEqual(expect.objectContaining({ reason: 'refused' }));
+
+    await h.center.resolve(conflict!.id, { kind: 'option', option: 'retry' });
+    await h.pass();
+    await h.pass();
+    expect(await listed(h)).not.toContain(WORK.url);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['c', 'p']);
+    expect(serverTask(h, PERSONAL.url, 'c').parentUid).toBe('p');
+    expect(rowsWithUid(h, 'c')).toHaveLength(1);
+    expect(rowOf(h, personal, 'c')?.data.task.parentUid).toBe('p');
+    expect(dirty(h, personal, 'c')).toBe(false);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a held subtask move holds the list delete; choosing the cloud sends the move, then the delete', async () => {
+    const link = (name: string) => `https://${name}.test`;
+    const { h, work, personal } = await setup([t('p', 'Parent'), t('c', 'Child', { ...under('p'), URL: link('milk') })]);
+    move(h, work, 'p', personal);
+    h.edit((tx) => void updateTask(tx, personal, 'c', { url: link('oat') }));
+    h.todos.tamper(`${WORK.url}c.ics`, (ics) => ics.replace(/^URL[;:].*$/m, `URL:${link('soy')}`));
+    await h.pass();
+    const cid = conflictId({ kind: 'list', id: personal }, 'c', 'fields');
+    expect(syncOf(h, personal, 'c')?.held).toBe(cid);
+
+    h.edit((tx) => deleteList(tx, work));
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    expect(await listed(h)).toContain(WORK.url);
+
+    await h.center.resolve(cid, { kind: 'fields', choices: { url: 'cloud' } });
+    await h.pass();
+    await h.pass();
+    expect(await listed(h)).not.toContain(WORK.url);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['c', 'p']);
+    expect(serverTask(h, PERSONAL.url, 'c').url).toBe(link('soy'));
+    expect(rowsWithUid(h, 'c')).toHaveLength(1);
+    expect(rowOf(h, personal, 'c')?.data.task.url).toBe(link('soy'));
+    expect(dirty(h, personal, 'c')).toBe(false);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a refused move whose list is deleted: Discard My Change keeps the task where it is, as a create', async () => {
+    const { h, work, personal } = await setup([t('milk', 'Milk'), t('bread', 'Bread')]);
+    move(h, work, 'milk', personal);
+    rename(h, personal, 'milk', 'Oat milk');
+    h.todos.failNext = (call) => (call === 'MOVE milk.ics' ? new HttpError('Moving the task failed (HTTP 409)', 409) : false);
+    await h.pass();
+    expect(syncOf(h, personal, 'milk')?.refused).toBeDefined();
+
+    h.edit((tx) => deleteList(tx, work));
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    const conflict = readOnly(h, personal);
+    expect(conflict).toBeDefined();
+
+    // Its home list is going: the task stays in Personal (the edit rolled back) and is created there.
+    await h.center.resolve(conflict!.id, { kind: 'option', option: 'discard' });
+    expect(rowOf(h, personal, 'milk')?.data.task.title).toBe('Milk');
+    await h.pass();
+    await h.pass();
+    expect(await listed(h)).not.toContain(WORK.url);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['milk']);
+    expect(serverTask(h, PERSONAL.url, 'milk').title).toBe('Milk');
+    expect(rowsWithUid(h, 'milk')).toHaveLength(1);
+    expect(rowsWithUid(h, 'bread')).toHaveLength(0);
+    expect(dirty(h, personal, 'milk')).toBe(false);
+    expect(conflicts(h)).toEqual([]);
+  });
+
+  it('a subtask waiting on its parent\'s refused move counts with it: Discard My Change lets the delete go', async () => {
+    const { h, work, personal } = await setup([t('p', 'Parent'), t('c', 'Child', under('p'))]);
+    move(h, work, 'p', personal);
+    h.todos.failNext = (call) => (call === 'MOVE p.ics' ? new HttpError('Moving the task failed (HTTP 409)', 409) : false);
+    await h.pass();
+    expect(syncOf(h, personal, 'p')?.refused).toBeDefined();
+
+    h.edit((tx) => deleteList(tx, work));
+    expect(writes((await passCalls(h)).calls)).toEqual([]);
+    const conflict = readOnly(h, personal);
+    expect(conflict).toBeDefined();
+
+    await h.center.resolve(conflict!.id, { kind: 'option', option: 'discard' });
+    // The parent is created here, then the subtask moves under it, then the delete goes.
+    expect(writes((await passCalls(h)).calls)).toEqual(['PUT-new p']);
+    expect(writes((await passCalls(h)).calls)).toEqual(['MOVE c.ics']);
+    expect(writes((await passCalls(h)).calls)).toEqual(['DELETE work/']);
+    expect(await listed(h)).not.toContain(WORK.url);
+    expect(serverUids(h, PERSONAL.url)).toEqual(['c', 'p']);
+    expect(serverTask(h, PERSONAL.url, 'c').parentUid).toBe('p');
+    expect(rowsWithUid(h, 'p')).toHaveLength(1);
+    expect(rowsWithUid(h, 'c')).toHaveLength(1);
+    expect(conflicts(h)).toEqual([]);
   });
 });

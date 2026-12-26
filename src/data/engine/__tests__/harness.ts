@@ -104,7 +104,7 @@ export async function harness(seed: { lists?: TaskListInfo[]; tasks?: Record<str
   const infos = seed.lists ?? [WORK, PERSONAL];
   const names = new Map(infos.map((info) => [info.url, info.displayName]));
   const todos = instrument(new MemoryTodoStore(infos[0]?.url ?? WORK.url, infos.slice(1).map((info) => info.url)));
-  const lists = new MemoryListCollections(infos, (url) => todos.addList(url));
+  const lists = new MemoryListCollections(infos, (url) => todos.addList(url), (url) => todos.removeList(url));
   const network = { online: true };
   todos.network = network;
   lists.network = network;

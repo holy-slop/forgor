@@ -29,9 +29,9 @@ type DemoServers =
 
 /**
  * The demo server as a backend: the same lists and boards parts as Nextcloud, over the memory fakes
- * (the caller wires `MemoryListCollections`' `onCreate` to the todo store's `addList`; the engine
- * tests put a call log in between). Listings carry the todo store's ctags as tokens. Each part is
- * there when its servers are given.
+ * (the caller wires `MemoryListCollections`' `onCreate` to the todo store's `addList` and its
+ * `onDelete` to `removeList`; the engine tests put a call log in between). Listings carry the todo
+ * store's ctags as tokens. Each part is there when its servers are given.
  */
 export function createDemoAdapter(servers: DemoServers): BackendAdapter {
   const { deck } = servers;

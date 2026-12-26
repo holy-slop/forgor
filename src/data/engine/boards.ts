@@ -717,15 +717,13 @@ function failed(ctx: EngineContext, id: string, result: { outcome: Outcome; mess
     const sync = syncOf(row);
     const next = outcome === 'refused' ? refuse(sync, message) : countAttempt(sync, message);
     refused = next.refused !== undefined;
-    const data = { ...row.data };
     if (refused && (op === 'archive' || op === 'delete')) {
-      data.archived = false;
-      delete next.deleted;
+      // The archive or delete stays, on the board's readOnly conflict: Try Again sends it again
+      // (checked again: no Delete Anyway, nothing holds it), Discard My Change brings the board back.
       delete next.force;
       delete next.held;
     }
-    tx.putRow('boards', id, { data, sync: next, origin: row.origin });
-    if (refused && op === 'delete') restoreContents(tx, id);
+    tx.putRow('boards', id, { data: row.data, sync: next, origin: row.origin });
   });
   if (refused) return true;
   ctx.stall();

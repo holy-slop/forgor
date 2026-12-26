@@ -16,8 +16,12 @@ export class MemoryListCollections implements ListCollections {
   /**
    * The demo server's task lists, behind `createDemoAdapter` and the adapter and engine tests.
    * `onCreate`: a list was created (wire it to the task store's `addList`, so it learns the URL).
+   * `onDelete`: a list was deleted (wire it to the task store's `removeList`: as on a real server,
+   * its tasks go with it).
    */
-  constructor(seed: readonly TaskListInfo[] = [DEMO_LIST], private readonly onCreate?: (url: string) => void) {
+  constructor(
+    seed: readonly TaskListInfo[] = [DEMO_LIST], private readonly onCreate?: (url: string) => void, private readonly onDelete?: (url: string) => void,
+  ) {
     for (const item of seed) this.lists.set(item.url, { ...item, order: item.order ?? 0 });
   }
 
@@ -66,5 +70,6 @@ export class MemoryListCollections implements ListCollections {
     this.reach();
     this.writable(url);
     this.lists.delete(url);
+    this.onDelete?.(url);
   }
 }
