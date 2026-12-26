@@ -353,9 +353,12 @@ async function main() {
       need(noConflicts(), 'a conflict was recorded');
     });
   } finally {
-    await workspace.disconnect();
-    workspace.dispose();
-    await cleanup();
+    try {
+      await workspace.disconnect();
+      workspace.dispose();
+    } finally {
+      await cleanup();
+    }
   }
 }
 
@@ -374,13 +377,18 @@ async function cleanup(): Promise<void> {
     }
   };
   try {
+    // Each name's listing and deletes on their own: a failed read of one doesn't skip the other.
     for (const runName of [LIST_NAME, RELOCATE_NAME]) {
-      for (const leftover of await serverLists(runName)) await attempt(() => guardedLists.deleteList(leftover.url));
+      await attempt(async () => {
+        for (const leftover of await serverLists(runName)) await attempt(() => guardedLists.deleteList(leftover.url));
+      });
     }
     const standing = findTestList(await otherLists.listTaskLists());
     if (standing) {
       for (const uid of [PARENT, CHILD]) {
-        for (const { obj } of await serverObjects(standing.url, uid)) await attempt(() => other.deleteTodo(obj));
+        await attempt(async () => {
+          for (const { obj } of await serverObjects(standing.url, uid)) await attempt(() => other.deleteTodo(obj));
+        });
       }
     }
     const listsLeft = (await serverLists(LIST_NAME)).length + (await serverLists(RELOCATE_NAME)).length;
