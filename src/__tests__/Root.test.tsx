@@ -6,6 +6,7 @@ import { AccountConnection, DEMO_CONNECTED } from '../data/account/connection';
 import { LocalMeta, MemoryKeyValueStore } from '../data/local';
 import { MemorySyncStore } from '../data/sync/store';
 import { Workspace } from '../data/workspace';
+import { editingActivity } from '../ui/editingActivity';
 import type { HomeServices } from '../features/home/useHome';
 import { Root, type AccountPlatform, type DeviceStorage } from '../Root';
 
@@ -69,6 +70,14 @@ jest.mock('../features/smart/SmartScreen', () => ({ SmartScreen: 'Smart' }));
 jest.mock('../features/tasks/TaskListScreen', () => ({ TaskListScreen: 'TaskList' }));
 jest.mock('../features/deck/DeckBoardScreen', () => ({ DeckBoardScreen: 'Board' }));
 jest.mock('../features/deck/CardDetailsSheet', () => ({ CardDetailsSheet: 'CardSheet' }));
+// The Sync Issues sheet, with its props kept (its own tests render it).
+const mockIssues: { props?: { isPresented: boolean; onClose(): void; center: unknown; storage?: unknown } } = {};
+jest.mock('../features/conflicts/SyncIssuesSheet', () => ({
+  SyncIssuesSheet: (props: NonNullable<typeof mockIssues.props>) => {
+    mockIssues.props = props;
+    return null;
+  },
+}));
 
 let view: ReturnType<typeof createRoot> | undefined;
 const all = (id: string) => view!.container.queryAll((i) => i.props.testID === id && typeof i.type === 'string');
@@ -132,6 +141,7 @@ async function quit() {
 afterEach(async () => {
   if (view) await quit();
   mockHome.props = undefined;
+  mockIssues.props = undefined;
   mockDevice.foreground.length = 0;
   mockDevice.background.length = 0;
   jest.clearAllMocks();
@@ -201,7 +211,7 @@ test('a saved reminder of the wrong shape never stops the launch', async () => {
   await records.batch([{ key: 'tasks/bad', value: { data: { id: 'bad', listId: 'L' } } }]);
   await launch(device);
   expect(all('new-list')).toHaveLength(1);
-  expect(running().store.getState().storage).toBe("Some saved items couldn't be read.");
+  expect(running().storageIssues()).toEqual([expect.objectContaining({ kind: 'unreadable', count: 1 })]);
 });
 
 test('a device store that cannot be read offers Try Again', async () => {
@@ -492,4 +502,49 @@ test('Root renders its stack inside one Host, with Home first', async () => {
   expect(view!.container.queryAll((i) => i.type === 'Host')).toHaveLength(1);
   const stack = one('NavigationStack');
   expect(stack.props.path).toEqual([]);
+});
+
+/** A list gone in the cloud with unsent work, as the engine records it. */
+const goneList = (key: string) => ({
+  id: 'collections|' + key + '|containerGone', owner: { kind: 'collections' } as const, kind: 'containerGone' as const,
+  object: { type: 'list' as const, key, title: key, where: 'Lists' },
+  options: [{ id: 'device', label: 'Keep on This iPhone' }, { id: 'discard', label: 'Discard' }],
+});
+
+test('the Sync Issues sheet opens on a new conflict while nothing is being edited', async () => {
+  await launch();
+  expect(mockIssues.props!.isPresented).toBe(false);
+  expect(mockIssues.props!.center).toBe(running().conflicts);
+  expect(mockIssues.props!.storage).toBe(running());
+  await act(async () => running().conflicts.record(goneList('l1')));
+  expect(mockIssues.props!.isPresented).toBe(true);
+  // Later closes it; the same conflict doesn't bring it back.
+  await act(async () => mockIssues.props!.onClose());
+  expect(mockIssues.props!.isPresented).toBe(false);
+  await act(async () => running().conflicts.record({ ...goneList('l1'), options: [{ id: 'discard', label: 'Discard' }] }));
+  expect(mockIssues.props!.isPresented).toBe(false);
+});
+
+test('it waits while a row is being edited', async () => {
+  await launch();
+  let leave!: () => void;
+  act(() => { leave = editingActivity.enter(); });
+  await act(async () => running().conflicts.record(goneList('l1')));
+  expect(mockIssues.props!.isPresented).toBe(false);
+  act(() => leave());
+  expect(mockIssues.props!.isPresented).toBe(true);
+});
+
+test('Resolve Issues (N) opens it, counting conflicts and storage issues', async () => {
+  const { records, device } = phone();
+  await records.batch([{ key: 'tasks/bad', value: { data: { id: 'bad', listId: 'L' } } }]);
+  await launch(device);
+  // An unreadable record from before opens nothing by itself.
+  expect(mockIssues.props!.isPresented).toBe(false);
+  expect(all('home-resolve-conflicts')[0].props.label).toBe('Resolve Issues (1)');
+  await act(async () => running().conflicts.record(goneList('l1')));
+  await act(async () => mockIssues.props!.onClose());
+  expect(all('home-resolve-conflicts')[0].props.label).toBe('Resolve Issues (2)');
+  await press('home-resolve-conflicts');
+  expect(mockIssues.props!.isPresented).toBe(true);
 });

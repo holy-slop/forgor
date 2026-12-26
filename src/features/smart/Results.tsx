@@ -4,10 +4,12 @@ import { Fragment, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useDue } from '../deck/useDue';
 import { descendantsOf, indentTargets } from '../../model';
 import type { DueCard } from '../../data/store/selectors';
+import { HeldMark } from '../../ui/components/HeldMark';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { EmptyState } from '../../ui/components/States';
 import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, secondaryText, DEFAULT_LIST_COLOR } from '../../ui/theme';
+import { useHeld } from '../conflicts/useHeldItems';
 import type { HomeServices } from '../home/useHome';
 import type { AccountSource } from '../sources';
 import { TaskRow } from '../tasks/TaskRow';
@@ -92,7 +94,7 @@ export function useResultDelete(account: AccountSource) {
 
 export type CardAction = (card: DueCard, done: boolean) => void;
 
-function CardRow({ card, action }: { card: DueCard; action: CardAction }) {
+function CardRow({ card, action, held }: { card: DueCard; action: CardAction; held: boolean }) {
   const overdue = useDue(card.due, !!card.done)?.overdue;
   const caption = 'Deck · ' + card.boardTitle + ' · ' + formatDue(card.due);
   return (
@@ -123,6 +125,7 @@ function CardRow({ card, action }: { card: DueCard; action: CardAction }) {
           </HStack>
         </VStack>
       </Button>
+      {held ? <HeldMark kind="card" id={card.cardId} /> : null}
     </HStack>
   );
 }
@@ -188,6 +191,7 @@ export function Results({
 }) {
   const { account } = services;
   const { groups, rows } = results;
+  const held = useHeld();
   const listInfo = (url: string) => account.lists().find((l) => l.id === url);
   const targets = new Map([...rows].map(([url, list]) => [url, indentTargets(list)]));
   return (
@@ -229,7 +233,7 @@ export function Results({
             {group.items.map((item) => {
               if (item.kind === 'deck')
                 return card ? (
-                  <CardRow key={item.key} card={item.card} action={card} />
+                  <CardRow key={item.key} card={item.card} action={card} held={held.card(item.card.boardId, item.card.cardId)} />
                 ) : null;
               const props = results.props(item, group);
               if (!props) return null;
@@ -253,7 +257,7 @@ export function Results({
                   listName={listInfo(listId)?.name}
                   canIndent={item.hasChildren !== undefined && !!targets.get(listId)?.has(uid)}
                   onInfo={info}
-                  held={false}
+                  held={held.task(listId, uid)}
                 />
               );
             })}

@@ -1,6 +1,7 @@
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
 
 import type { Conflict, ConflictCenter } from '../../data/sync/conflicts';
+import { WorkspaceContext } from '../../ui/WorkspaceContext';
 
 type Center = Pick<ConflictCenter, 'subscribe' | 'getSnapshot'>;
 
@@ -8,15 +9,15 @@ const NONE: { conflicts: readonly Conflict[] } = { conflicts: [] };
 const idle = () => () => {};
 
 export interface HeldItems {
-  /** A task whose queued move waits on a conflict (owner `transfer`, keyed by the task's UID). */
-  moving(uid: string): boolean;
-  /** A Deck card with a conflict of its own (owner `board`, keyed by the card's id). */
-  card(boardId: number, cardId: number): boolean;
+  /** A reminder with a conflict of its own (owner `list`, keyed by the task's UID in that list). */
+  task(listId: string, uid: string): boolean;
+  /** A Deck card with a conflict of its own (owner `board`, keyed by the card's local id). */
+  card(boardId: string, cardId: string): boolean;
 }
 
 /**
- * The items waiting on a conflict that their screen's controller can't tell: moving tasks (the
- * transfer queue holds them) and cards shown outside their board (smart results). Read from the
+ * The rows waiting on a conflict, for their warning mark (`HeldMark`) in lists, on boards and in
+ * smart views: tasks by list and UID, cards by board and card (local string ids). Read from the
  * account's `ConflictCenter`; without one nothing is held.
  */
 export function useHeldItems(center: Center | undefined): HeldItems {
@@ -27,9 +28,17 @@ export function useHeldItems(center: Center | undefined): HeldItems {
     const tasks = new Set<string>();
     const cards = new Set<string>();
     for (const c of conflicts) {
-      if (c.owner.kind === 'transfer' && c.object.type === 'task') tasks.add(c.object.key);
-      if (c.owner.kind === 'board' && c.object.type === 'card') cards.add(`${c.owner.id}:${c.object.key}`);
+      if (c.owner.kind === 'list' && c.object.type === 'task') tasks.add(`${c.owner.id}\u0000${c.object.key}`);
+      if (c.owner.kind === 'board' && c.object.type === 'card') cards.add(`${c.owner.id}\u0000${c.object.key}`);
     }
-    return { moving: (uid) => tasks.has(uid), card: (boardId, cardId) => cards.has(`${boardId}:${cardId}`) };
+    return {
+      task: (listId, uid) => tasks.has(`${listId}\u0000${uid}`),
+      card: (boardId, cardId) => cards.has(`${boardId}\u0000${cardId}`),
+    };
   }, [conflicts]);
+}
+
+/** `useHeldItems` over the provided workspace's conflicts (nothing held outside a `WorkspaceContext`). */
+export function useHeld(): HeldItems {
+  return useHeldItems(useContext(WorkspaceContext)?.conflicts);
 }

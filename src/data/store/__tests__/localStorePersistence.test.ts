@@ -14,7 +14,8 @@ const make = (records: SyncStore, extra = {}) => {
   let n = 0;
   return new LocalStore(records, { newId: () => `id${++n}`, ...extra });
 };
-const CORRUPT = "Some saved items couldn't be read.";
+/** The kinds of the store's storage issues. */
+const kinds = (store: LocalStore) => store.storageIssues().map((issue) => issue.kind);
 
 describe('LocalStore persistence', () => {
   it('restores every change once persisted() resolves', async () => {
@@ -108,7 +109,7 @@ describe('LocalStore persistence', () => {
     };
     const store = make(records);
     await store.hydrate();
-    expect(store.getState().storage).toBe(CORRUPT);
+    expect(kinds(store)).toEqual(['unreadable']);
     expect(store.getState().tables.cards.has('x')).toBe(false);
     expect(store.getState().tables.cards.has('ok')).toBe(true);
     store.transact((tx) => {
@@ -148,10 +149,10 @@ describe('LocalStore persistence', () => {
     const store = make(records, { timers });
     store.transact((tx) => tx.put('cards', 'a', card('a')));
     await new Promise((r) => setTimeout(r, 0));
-    expect(store.getState().storage).toBe("Couldn't save changes on this iPhone. Retrying…");
+    expect(kinds(store)).toEqual(['saving']);
     queue.shift()!();
     await store.persisted();
-    expect(store.getState().storage).toBeUndefined();
+    expect(kinds(store)).toEqual([]);
     expect(await inner.get('cards/a')).toBeDefined();
   });
 });
@@ -171,7 +172,7 @@ describe('LocalStore hardening', () => {
     await store.hydrate();
     const cards = store.getState().tables.cards;
     expect([...cards.keys()]).toEqual(['ok']);
-    expect(store.getState().storage).toBe(CORRUPT);
+    expect(kinds(store)).toEqual(['unreadable']);
     batch.mockClear();
     store.transact((tx) => tx.put('cards', 'z', card('z')));
     store.transact((tx) => tx.remove('cards', 'z'));
@@ -189,7 +190,7 @@ describe('LocalStore hardening', () => {
     const store = make(inner);
     await store.hydrate();
     expect(store.getState().tables.cards.size).toBe(0);
-    expect(store.getState().storage).toBe(CORRUPT);
+    expect(kinds(store)).toEqual(['unreadable']);
     store.transact((tx) => tx.put('cards', 'v', card('v', 3)));
     store.transact((tx) => tx.remove('cards', 'v'));
     await store.persisted();
@@ -206,7 +207,7 @@ describe('LocalStore hardening', () => {
     const before = await inner.get('tasks/bad');
     const store = make(inner);
     await expect(store.hydrate()).resolves.toBeUndefined();
-    expect(store.getState().storage).toBe(CORRUPT);
+    expect(kinds(store)).toEqual(['unreadable']);
     expect(store.getState().tables.tasks.has('bad')).toBe(false);
     expect(Object.keys(store.getState().index.tasksByList.get('L')!)).toEqual(['u1']);
     store.transact((tx) => tx.put('tasks', 'bad', { id: 'bad', listId: 'L', task: task('u2') }));
@@ -244,8 +245,8 @@ describe('LocalStore hardening', () => {
     await inner.batch([...good, ...bad]);
     const store = make(inner);
     await store.hydrate();
-    const { tables, storage } = store.getState();
-    expect(storage).toBe(CORRUPT);
+    const { tables } = store.getState();
+    expect(kinds(store)).toEqual(['unreadable']);
     const loaded = Object.entries(tables).flatMap(([table, rows]) => [...rows.keys()].map((id) => `${table}/${id}`));
     expect(loaded.sort()).toEqual(good.map((r) => r.key).sort());
   });
@@ -260,8 +261,8 @@ describe('LocalStore hardening', () => {
     ]);
     const store = make(inner);
     await store.hydrate();
-    const { tables, index, storage } = store.getState();
-    expect(storage).toBe(CORRUPT);
+    const { tables, index } = store.getState();
+    expect(kinds(store)).toEqual(['unreadable']);
     expect(index.tasksByList.size).toBe(0);
     expect(index.columnsByBoard.size).toBe(0);
     expect(index.cardsByColumn.size).toBe(0);
@@ -285,8 +286,8 @@ describe('LocalStore hardening', () => {
     ]);
     const store = make(inner);
     await store.hydrate();
-    const { tables, storage } = store.getState();
-    expect(storage).toBe(CORRUPT);
+    const { tables } = store.getState();
+    expect(kinds(store)).toEqual(['unreadable']);
     expect([...tables.comments.keys()].sort()).toEqual(['kept', 'waiting']);
     expect(await inner.get('comments/orphan')).toBeDefined();
   });
@@ -304,16 +305,16 @@ describe('LocalStore hardening', () => {
     const timers: Timers = { set: (fn) => (queue.push(fn), () => undefined) };
     const store = make(records, { timers });
     store.transact((tx) => tx.put('cards', 'a', card('a')));
-    store.subscribe(() => { throw new Error('boom'); });
+    store.subscribeStorage(() => { throw new Error('boom'); });
     const second = jest.fn();
-    store.subscribe(second);
+    store.subscribeStorage(second);
     await new Promise((r) => setTimeout(r, 0));
-    expect(store.getState().storage).toBe("Couldn't save changes on this iPhone. Retrying…");
+    expect(kinds(store)).toEqual(['saving']);
     expect(second).toHaveBeenCalled();
     queue.shift()!();
     await store.persisted();
     expect(await inner.get('cards/a')).toBeDefined();
-    expect(store.getState().storage).toBeUndefined();
+    expect(kinds(store)).toEqual([]);
   });
 });
 

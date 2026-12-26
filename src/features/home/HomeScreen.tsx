@@ -41,13 +41,13 @@ export type { HomeServices } from './useHome';
  * (`useQuery`), so Home needs a `WorkspaceContext` provider.
  */
 export function HomeScreen({
-  services, navigate, active, conflicts, faults, nextcloud, log,
+  services, navigate, active, issues, faults, nextcloud, log,
 }: {
   services: HomeServices;
   navigate: (value: string) => void;
   active: boolean;
-  /** The account's unresolved conflicts: while any exist the ••• menu opens the conflict editor. */
-  conflicts?: { count: number; open(): void };
+  /** The open sync issues (conflicts and storage issues): while any exist the ••• menu opens Sync Issues. */
+  issues?: { count: number; open(): void };
   /** The connected demo server's faults: the ••• menu shows the Demo submenu while given. */
   faults?: DemoFaults;
   /**
@@ -145,11 +145,11 @@ export function HomeScreen({
               <Button label="New Smart List" testID="new-smart" modifiers={[accessibilityLabel('New Smart List')]}
                 onPress={() => setCreating(true)} />
               <Divider />
-              {conflicts?.count ? (
-                <Button label={`Resolve Conflicts (${conflicts.count})`} testID="home-resolve-conflicts"
+              {issues?.count ? (
+                <Button label={`Resolve Issues (${issues.count})`} testID="home-resolve-conflicts"
                   systemImage="exclamationmark.triangle"
-                  modifiers={[accessibilityLabel(`Resolve ${conflicts.count} conflict${conflicts.count === 1 ? '' : 's'}`)]}
-                  onPress={conflicts.open} />
+                  modifiers={[accessibilityLabel(`Resolve ${issues.count} issue${issues.count === 1 ? '' : 's'}`)]}
+                  onPress={issues.open} />
               ) : null}
               {nextcloud?.expired ? (
                 <Button label="Sign In Again…" testID="home-sign-in-again" systemImage="person.crop.circle.badge.exclamationmark"

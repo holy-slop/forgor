@@ -1,5 +1,6 @@
 import type { Card, Task } from '../../../model';
-import { MemorySyncStore, type SyncStore } from '../../sync/store';
+import { MemorySyncStore, type ScanOptions, type SyncStore } from '../../sync/store';
+import type { Timers } from '../../sync/writeBehind';
 import { LocalStore } from '../localStore';
 
 function makeStore() {
@@ -184,5 +185,143 @@ describe('LocalStore sync calls', () => {
     store.transact((tx) => tx.put('lists', 'M', { ...list, id: 'M' }));
     expect(await store.stored()).toBe(false);
     expect(await store.stored()).toBe(false);
+  });
+});
+
+/** A store over `inner` whose writes fail while `failing()` holds; retries wait for `queue`. */
+function flaky(inner: MemorySyncStore, failing: () => boolean) {
+  const records: SyncStore = {
+    get: (k) => inner.get(k),
+    scan: (p, o) => inner.scan(p, o),
+    batch: (puts, deletes) => (failing() ? Promise.reject(new Error('disk')) : inner.batch(puts, deletes)),
+    clear: () => inner.clear(),
+  };
+  const queue: (() => void)[] = [];
+  const timers: Timers = { set: (fn) => (queue.push(fn), () => undefined) };
+  return { store: new LocalStore(records, { timers }), queue };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe('LocalStore storage issues', () => {
+  it('has none while everything reads and saves', async () => {
+    const store = makeStore();
+    await store.hydrate();
+    store.transact((tx) => tx.put('lists', 'L', list));
+    await store.persisted();
+    expect(store.storageIssues()).toEqual([]);
+  });
+
+  it('counts the corrupt, other-version and orphaned records kept at launch as unreadable, in plain words', async () => {
+    const inner = new MemorySyncStore();
+    await inner.batch([
+      { key: 'lists/L', value: { data: list } },
+      { key: 'tasks/ok', value: { data: { id: 'ok', listId: 'L', task: task('u1') } } },
+      // Orphaned: its list is gone.
+      { key: 'tasks/orphan', value: { data: { id: 'orphan', listId: 'gone', task: task('Secret title') } } },
+      // The wrong shape.
+      { key: 'cards/bad', value: { data: { id: 'bad' } } },
+    ]);
+    // Another version.
+    (inner as unknown as { rows: Map<string, string> }).rows.set('cards/v', JSON.stringify({ v: 2, value: { data: card('v', 1) } }));
+    // Unreadable bytes.
+    const records: SyncStore = {
+      get: (k) => inner.get(k),
+      scan: <T,>(prefix: string, options?: ScanOptions) => {
+        if (prefix === 'cards/') options?.onCorrupt?.('cards/x');
+        return inner.scan<T>(prefix, options);
+      },
+      batch: (puts, deletes) => inner.batch(puts, deletes),
+      clear: () => inner.clear(),
+    };
+    const store = new LocalStore(records);
+    await store.hydrate();
+    expect(store.storageIssues()).toEqual([
+      { kind: 'unreadable', count: 4, message: "4 saved items couldn't be read on this iPhone." },
+    ]);
+    expect(JSON.stringify(store.storageIssues())).not.toContain('Secret');
+  });
+
+  it('discardUnreadable deletes the kept records, clears the issue and tells its subscribers', async () => {
+    const inner = new MemorySyncStore();
+    await inner.batch([
+      { key: 'lists/L', value: { data: list } },
+      { key: 'tasks/orphan', value: { data: { id: 'orphan', listId: 'gone', task: task('u') } } },
+      { key: 'cards/bad', value: { data: { id: 'bad' } } },
+    ]);
+    (inner as unknown as { rows: Map<string, string> }).rows.set('cards/v', JSON.stringify({ v: 2, value: { data: card('v', 1) } }));
+    const store = new LocalStore(inner);
+    await store.hydrate();
+    expect(store.storageIssues()).toEqual([expect.objectContaining({ kind: 'unreadable', count: 3 })]);
+    const told = jest.fn();
+    store.subscribeStorage(told);
+    await store.discardUnreadable();
+    expect(store.storageIssues()).toEqual([]);
+    expect(told).toHaveBeenCalled();
+    const rows = (inner as unknown as { rows: Map<string, string> }).rows;
+    for (const key of ['tasks/orphan', 'cards/bad', 'cards/v']) expect(rows.has(key)).toBe(false);
+    expect(await inner.get('lists/L')).toBeDefined();
+    // A relaunch finds nothing unreadable.
+    const again = new LocalStore(inner);
+    await again.hydrate();
+    expect(again.storageIssues()).toEqual([]);
+  });
+
+  it('after discarding, a row made here under a discarded key is saved', async () => {
+    const inner = new MemorySyncStore();
+    await inner.batch([{ key: 'lists/L', value: { data: list } }, { key: 'tasks/t', value: { data: { id: 't', listId: 'gone', task: task('u') } } }]);
+    const store = new LocalStore(inner);
+    await store.hydrate();
+    store.transact((tx) => tx.put('tasks', 't', { id: 't', listId: 'L', task: task('mine') }));
+    await store.persisted();
+    // Never overwritten while it was unreadable.
+    expect(await inner.get('tasks/t')).toMatchObject({ data: { listId: 'gone' } });
+    await store.discardUnreadable();
+    await store.persisted();
+    expect(await inner.get('tasks/t')).toMatchObject({ data: { listId: 'L' } });
+  });
+
+  it('the snapshot is the same array until the issues change', async () => {
+    const { store, queue } = flaky(new MemorySyncStore(), () => false);
+    const first = store.storageIssues();
+    store.transact((tx) => tx.put('lists', 'L', list));
+    await store.persisted();
+    expect(store.storageIssues()).toBe(first);
+    expect(queue).toEqual([]);
+  });
+
+  it('a save failure shows as saving, with how many records wait, until a retry saves them', async () => {
+    let failing = true;
+    const inner = new MemorySyncStore();
+    const { store, queue } = flaky(inner, () => failing);
+    const told = jest.fn();
+    store.subscribeStorage(told);
+    store.transact((tx) => { tx.put('lists', 'L', list); tx.put('lists', 'M', { ...list, id: 'M' }); });
+    await tick();
+    expect(store.storageIssues()).toEqual([
+      { kind: 'saving', count: 2, message: "Couldn't save 2 changes on this iPhone. Retrying…" },
+    ]);
+    expect(told).toHaveBeenCalledTimes(1);
+    // Still failing: the retry keeps the issue.
+    queue.shift()!();
+    await tick();
+    expect(store.storageIssues()).toEqual([expect.objectContaining({ kind: 'saving', count: 2 })]);
+    failing = false;
+    queue.shift()!();
+    await store.persisted();
+    expect(store.storageIssues()).toEqual([]);
+    expect(told).toHaveBeenCalledTimes(2);
+    expect(await inner.get('lists/M')).toBeDefined();
+  });
+
+  it('a failing discard keeps the unreadable issue and rejects', async () => {
+    const inner = new MemorySyncStore();
+    await inner.batch([{ key: 'cards/bad', value: { data: { id: 'bad' } } }]);
+    let failing = false;
+    const { store } = flaky(inner, () => failing);
+    await store.hydrate();
+    failing = true;
+    await expect(store.discardUnreadable()).rejects.toThrow('disk');
+    expect(store.storageIssues()).toEqual([expect.objectContaining({ kind: 'unreadable', count: 1 })]);
   });
 });

@@ -12,6 +12,8 @@ import type { LocalMeta } from './data/local';
 import { selectBoards } from './data/store/selectors';
 import type { SyncStore } from './data/sync/store';
 import { Workspace } from './data/workspace';
+import { SyncIssuesSheet } from './features/conflicts/SyncIssuesSheet';
+import { useConflictPrompt } from './features/conflicts/useConflictPrompt';
 import { CardDetailsSheet } from './features/deck/CardDetailsSheet';
 import { DeckBoardScreen } from './features/deck/DeckBoardScreen';
 import { useBoardLabels } from './features/deck/useBoardLabels';
@@ -145,8 +147,11 @@ function TaskListRoute({ id, session, services, deletion, leave }: {
 
 /**
  * Home -> (task list | smart results | board); boards and smart results open a card in one details
- * sheet. The account connects after Home's first render; the demo server is saved whenever the app
- * goes to the background, so an edit made just before survives the app being ended.
+ * sheet, and Sync Issues (the workspace's conflicts and storage issues) shows over every screen,
+ * by itself when a new issue arrives while nothing is being edited (`useConflictPrompt`) or from
+ * Home's Resolve Issues (N). The account connects after Home's first render; the demo server is
+ * saved whenever the app goes to the background, so an edit made just before survives the app
+ * being ended.
  */
 function Device({ workspace, account }: { workspace: Workspace; account: AccountPlatform }) {
   // Pull to refresh on every screen: a full pass (at once with nothing connected).
@@ -169,6 +174,9 @@ function Device({ workspace, account }: { workspace: Workspace; account: Account
   const status = useSyncExternalStore(workspace.subscribeStatus, () => workspace.status);
   const nextcloud = useMemo(() => ({ connection, expired: state.kind === 'nextcloud' && status.auth }), [connection, state, status]);
   const faults = state.kind === 'demo' ? connection.faults : undefined;
+  const prompt = useConflictPrompt(workspace.conflicts, undefined, workspace);
+  const issues = useMemo(() => (prompt.count ? { count: prompt.count, open: prompt.open } : undefined), [prompt.count, prompt.open]);
+  const taskTitle = useCallback((listId: string, uid: string) => workspace.task(listId, uid)?.title, [workspace]);
   const { boards } = home;
   const [path, setPath] = useState<string[]>([]);
   const navigate = useCallback((value: string) => setPath([value]), []);
@@ -224,7 +232,8 @@ function Device({ workspace, account }: { workspace: Workspace; account: Account
     <ListDeletionContext.Provider value={deletion}>
     <ZStack>
       <NavigationStack path={path} onPathChange={setPath}>
-        <HomeScreen services={home} navigate={navigate} active={!path.length} nextcloud={nextcloud} faults={faults} log={log} />
+        <HomeScreen services={home} navigate={navigate} active={!path.length} issues={issues} nextcloud={nextcloud} faults={faults}
+          log={log} />
         {path.map((value) => (
           <NavigationDestination key={value} value={value}>
             {destination(value)}
@@ -235,6 +244,8 @@ function Device({ workspace, account }: { workspace: Workspace; account: Account
         <CardDetailsSheet session={cardSession} cardId={openCard.cardId}
           onClose={() => setOpenCard(null)} meta={workspace.meta} />
       ) : null}
+      <SyncIssuesSheet center={workspace.conflicts} storage={workspace} isPresented={prompt.shown} onClose={prompt.close}
+        taskTitle={taskTitle} />
     </ZStack>
     </ListDeletionContext.Provider>
     </TagColorContext.Provider>

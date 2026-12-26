@@ -97,7 +97,6 @@ export interface Indexes {
 export interface StoreState {
   tables: Tables;
   index: Indexes;
-  storage?: string;
 }
 
 export interface Tx {

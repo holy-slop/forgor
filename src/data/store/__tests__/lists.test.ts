@@ -120,7 +120,7 @@ describe('list and task mutations', () => {
     const relaunched = new LocalStore(store.records);
     await relaunched.hydrate();
     const r = relaunched.getState();
-    expect(r.storage).toBeUndefined();
+    expect(relaunched.storageIssues()).toEqual([]);
     expect(r.tables).toEqual(s.tables);
     expect([...r.index.tasksByList.keys()]).toEqual(['K']);
   });

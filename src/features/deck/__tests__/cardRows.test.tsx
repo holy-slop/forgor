@@ -2,6 +2,8 @@ import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
 import type { EditableTitleProps } from '../../tasks/EditableTitle';
+import { contentId } from '../../../data/engine/boardHolds';
+import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
 import { DeckBoardScreen } from '../DeckBoardScreen';
 import { launchPlan } from './helpers/launch';
 
@@ -421,4 +423,23 @@ test.each(['list', 'columns'] as const)('dragging the %s view list dismisses the
   const lists = root.container.queryAll(i => i.type === 'List');
   expect(lists.length).toBeGreaterThan(0);
   for (const list of lists) expect(list.props.modifiers).toContainEqual({ scrollDismissesKeyboard: 'interactively' });
+});
+
+test('held rows show the warning mark on a board', async () => {
+  const { workspace, session, meta, cards, board } = await launchPlan();
+  const root = createRoot();
+  mounted.add(root);
+  await act(async () => root.render(withWorkspace(workspace,
+    <DeckBoardScreen session={session} meta={meta} onOpen={jest.fn()} active />)));
+  await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+  const marks = () => root.container.queryAll(i => typeof i.type === 'string' && /^held-card-/.test(i.props.testID ?? ''))
+    .map(i => i.props.testID);
+  expect(marks()).toEqual([]);
+  await act(async () => workspace.conflicts.record({
+    id: contentId(board, cards.roadmap, 'fields'), owner: { kind: 'board', id: board }, kind: 'fields',
+    object: { type: 'card', key: cards.roadmap, title: 'Plan the Q1 roadmap', where: 'Launch Plan › To do' }, fields: [],
+  }));
+  expect(marks()).toEqual(['held-card-' + cards.roadmap]);
+  const mark = root.container.queryAll(i => i.props.testID === 'held-card-' + cards.roadmap)[0];
+  expect(mark.props.systemName).toBe('exclamationmark.triangle');
 });

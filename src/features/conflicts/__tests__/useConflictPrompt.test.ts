@@ -2,23 +2,24 @@ import { act, createElement } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { ConflictCenter, type Conflict } from '../../../data/sync/conflicts';
+import type { StorageIssue } from '../../../data/store/localStore';
 import { MemorySyncStore } from '../../../data/sync/store';
 import { createEditingActivity } from '../../../ui/editingActivity';
 import { useConflictPrompt } from '../useConflictPrompt';
 
-/** Spec "Conflict editor", auto-open: the count grew and nothing is being edited. */
+/** Spec "Conflict editor" / Sync Issues, auto-open: an issue not seen before, and nothing is being edited. */
 
 function fakeCenter() {
   const listeners = new Set<() => void>();
   let snapshot: { conflicts: readonly Conflict[]; loaded: boolean } = { conflicts: [], loaded: true };
-  const set = (n: number) => {
-    snapshot = {
-      loaded: true,
-      conflicts: Array.from({ length: n }, (_, i) => ({
-        id: 'c' + i, owner: { kind: 'collections' }, kind: 'containerGone',
-        object: { type: 'list', key: 'l' + i, title: 'L' + i, where: 'Lists' }, detectedAt: String(i),
-      }) as Conflict),
-    };
+  const conflict = (id: string) => ({
+    id, owner: { kind: 'collections' }, kind: 'containerGone',
+    object: { type: 'list', key: id, title: id, where: 'Lists' }, detectedAt: id,
+  }) as Conflict;
+  /** `n` conflicts c0…c(n-1), or the conflicts with these ids. */
+  const set = (n: number | string[]) => {
+    const ids = typeof n === 'number' ? Array.from({ length: n }, (_, i) => 'c' + i) : n;
+    snapshot = { loaded: true, conflicts: ids.map(conflict) };
     for (const l of [...listeners]) l();
   };
   return {
@@ -28,19 +29,34 @@ function fakeCenter() {
   };
 }
 
+/** The device store's storage issues, as the workspace routes them. */
+function fakeStorage() {
+  const listeners = new Set<() => void>();
+  let issues: readonly StorageIssue[] = [];
+  return {
+    subscribeStorage: (l: () => void) => (listeners.add(l), () => void listeners.delete(l)),
+    storageIssues: () => issues,
+    set(kinds: StorageIssue['kind'][]) {
+      issues = kinds.map((kind) => ({ kind, count: 1, message: kind }));
+      for (const l of [...listeners]) l();
+    },
+  };
+}
+
 let prompt: ReturnType<typeof useConflictPrompt>;
 let view: ReturnType<typeof createRoot>;
 
 async function setup() {
   const center = fakeCenter();
+  const storage = fakeStorage();
   const activity = createEditingActivity();
   function Probe() {
-    prompt = useConflictPrompt(center, activity);
+    prompt = useConflictPrompt(center, activity, storage);
     return null;
   }
   view = createRoot();
   await act(async () => view.render(createElement(Probe)));
-  return { center, activity };
+  return { center, activity, storage };
 }
 
 afterEach(async () => {
@@ -154,4 +170,56 @@ test('conflicts restored by the cold start after it mounted do not open it; one 
   expect(prompt.shown).toBe(false);
   await act(async () => center.record(conflict('l2')));
   expect(prompt.shown).toBe(true);
+});
+
+test('a conflict replaced by another at the same count is new: it opens again after Later', async () => {
+  const { center } = await setup();
+  act(() => center.set(['a', 'b']));
+  act(() => prompt.close());
+  act(() => center.set(['a', 'c']));
+  expect(prompt.count).toBe(2);
+  expect(prompt.shown).toBe(true);
+});
+
+test('a conflict that went and came back is new again', async () => {
+  const { center } = await setup();
+  act(() => center.set(['a']));
+  act(() => prompt.close());
+  act(() => center.set([]));
+  act(() => center.set(['a']));
+  expect(prompt.shown).toBe(true);
+});
+
+test('storage issues count beside the conflicts, and a new one opens it like a new conflict', async () => {
+  const { center, storage, activity } = await setup();
+  act(() => center.set(1));
+  act(() => prompt.close());
+  let leave!: () => void;
+  act(() => { leave = activity.enter(); });
+  act(() => storage.set(['saving']));
+  expect(prompt.count).toBe(2);
+  expect(prompt.shown).toBe(false);
+  act(() => leave());
+  expect(prompt.shown).toBe(true);
+  act(() => prompt.close());
+  // The same issues again: closed; a new kind: open.
+  act(() => storage.set(['saving']));
+  expect(prompt.shown).toBe(false);
+  act(() => storage.set(['saving', 'unreadable']));
+  expect(prompt.count).toBe(3);
+  expect(prompt.shown).toBe(true);
+});
+
+test('storage issues there when it mounted do not open it by themselves', async () => {
+  const center = fakeCenter();
+  const storage = fakeStorage();
+  storage.set(['unreadable']);
+  function Probe() {
+    prompt = useConflictPrompt(center, createEditingActivity(), storage);
+    return null;
+  }
+  view = createRoot();
+  await act(async () => view.render(createElement(Probe)));
+  expect(prompt.count).toBe(1);
+  expect(prompt.shown).toBe(false);
 });

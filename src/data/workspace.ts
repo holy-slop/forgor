@@ -9,7 +9,7 @@ import { BoardSession } from './store/boardSession';
 import { createBoard, deleteBoard, deleteLabel, mergeLabel, setBoardLocation, updateLabel } from './store/boards';
 import { createList, deleteList, moveTasks, reorderLists, retagAllTasks, setListLocation, updateList } from './store/lists';
 import { ListSession } from './store/listSession';
-import { LocalStore } from './store/localStore';
+import { LocalStore, type StorageIssue } from './store/localStore';
 import type { TableName } from './store/types';
 import { ConflictCenter, type Resolution } from './sync/conflicts';
 import type { Connectivity } from './sync/connectivity';
@@ -474,6 +474,17 @@ export class Workspace {
 
   persisted(): Promise<void> {
     return this.store.persisted();
+  }
+
+  /** What is wrong with the device's storage (Sync Issues lists and counts it beside the conflicts). */
+  storageIssues = (): readonly StorageIssue[] => this.store.storageIssues();
+
+  /** Runs whenever `storageIssues()` changes; returns the undo. */
+  subscribeStorage = (listener: () => void): (() => void) => this.store.subscribeStorage(listener);
+
+  /** Deletes the records kept at launch because they couldn't be read (Sync Issues' Discard). */
+  discardUnreadable(): Promise<void> {
+    return this.store.discardUnreadable();
   }
 
   dispose(): void {

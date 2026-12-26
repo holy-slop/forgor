@@ -2,11 +2,13 @@ import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { ConflictCenter, conflictId, ResolutionRefused, type Conflict, type Resolution } from '../../../data/sync/conflicts';
-import { MemorySyncStore } from '../../../data/sync/store';
+import { LocalStore } from '../../../data/store/localStore';
+import { MemorySyncStore, type SyncStore } from '../../../data/sync/store';
+import type { Timers } from '../../../data/sync/writeBehind';
 import { copyText } from '../../../platform/clipboard';
-import { ConflictSheet } from '../ConflictSheet';
+import { SyncIssuesSheet } from '../SyncIssuesSheet';
 
-/** Spec "Conflict editor": one row per conflict with a menu; Done applies what has its choice. */
+/** Spec "Conflict editor" / Sync Issues: one row per issue with a menu; Done applies what has its choice. */
 
 jest.mock('@expo/ui/swift-ui', () => {
   const React = jest.requireActual('react');
@@ -53,9 +55,11 @@ function fakeCenter(initial: Conflict[], failing: string[] = [], failure: () => 
   };
 }
 
-async function render(center: ReturnType<typeof fakeCenter> | ConflictCenter, onClose = jest.fn()) {
+type Storage = Pick<LocalStore, 'storageIssues' | 'subscribeStorage' | 'discardUnreadable'>;
+
+async function render(center: ReturnType<typeof fakeCenter> | ConflictCenter, onClose = jest.fn(), storage?: Storage) {
   view = createRoot();
-  await act(async () => view.render(<ConflictSheet center={center} isPresented onClose={onClose} />));
+  await act(async () => view.render(<SyncIssuesSheet center={center} storage={storage} isPresented onClose={onClose} />));
   return onClose;
 }
 const press = (id: string) => act(async () => byId(id).onPress());
@@ -74,7 +78,7 @@ const menuLabel = (id: string) => strings(byId(`conflict-option-${id}`)?.label);
 /** The menu's header line: the title of its first group. */
 const menuHeader = (id: string) => nodeOf(`conflict-option-${id}`)?.queryAll((i: Node) => i.type === 'Section')[0]?.props.title;
 /** The menu's items, in order: [testID, label]. */
-const items = (id: string) => nodeOf(`conflict-option-${id}`)!.queryAll((i: Node) => i.type === 'Button')
+const items = (id: string, prefix = 'conflict') => nodeOf(`${prefix}-option-${id}`)!.queryAll((i: Node) => i.type === 'Button')
   .map((b: Node) => [b.props.testID, b.props.label]);
 const statusIcons = () => view.container.queryAll((i: Node) => i.type === 'Image' && i.props.systemName !== 'chevron.up.chevron.down')
   .map((i: Node) => [i.props.systemName, i.props.color]);
@@ -90,33 +94,131 @@ const KEEP = [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Ke
 const scalar = (field: string, label: string, mine: unknown, cloud: unknown) =>
   ({ field, label, type: 'scalar' as const, base: undefined, mine, cloud });
 
-test('every kind is one row with a menu, in kind order (oldest first), with no group headers', async () => {
+/** The sheet's sections (outside the rows' menus), in order: [testID, title, the row ids in it]. */
+function sections() {
+  const inMenus: unknown[] = view.container.queryAll((i: Node) => i.type === 'Menu')
+    .flatMap((m: Node & { queryAll: typeof view.container.queryAll }) => m.queryAll((i: Node) => i.type === 'Section'));
+  return view.container.queryAll((i: Node) => i.type === 'Section' && !inMenus.includes(i))
+    .map((section: Node & { queryAll: typeof view.container.queryAll }) => [
+      section.props.testID, section.props.title,
+      section.queryAll((i: Node) => /^(conflict-section-|storage-issue-)/.test(String(i.props.testID))).map((i: Node) => i.props.testID),
+    ]);
+}
+
+test('every kind is one row with a menu: conflicts, then refused changes, containers gone in the cloud and read-only ones', async () => {
   const center = fakeCenter([
     base('d', { kind: 'deletedEdited', options: KEEP }),
     base('f1', { fields: [scalar('url', 'URL', 'a', 'b')] }),
     base('e', { kind: 'editedDeleted', options: RESTORE }),
     base('r', { kind: 'readOnly', options: [{ id: 'discard', label: 'Discard' }], detail: { reason: 'refused' } }),
     base('g', { kind: 'containerGone', options: [{ id: 'discard', label: 'Discard' }] }),
+    base('b', { kind: 'readOnly', object: { type: 'list', key: 'b', title: 'Shared', where: 'Lists' },
+      options: [{ id: 'discard', label: 'Discard' }], detail: { reason: 'becameReadOnly' } }),
     base('m', { kind: 'moveClash', options: [{ id: 'mine', label: 'Move to Home' }, { id: 'cloud', label: 'Keep in Work' }] }),
     base('c', { kind: 'containerDeleteChanged', options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep List' }] }),
     base('f2', { fields: [scalar('url', 'URL', 'a', 'b')] }),
   ]);
   await render(center);
-  const rows = view.container.queryAll((i: Node) => typeof i.props.testID === 'string' && /^conflict-section-/.test(i.props.testID))
-    .map((i: Node) => i.props.testID);
-  expect(rows).toEqual(['f1', 'f2', 'e', 'd', 'm', 'g', 'c', 'r'].map((id) => 'conflict-section-' + id));
-  for (const id of ['f1', 'f2', 'e', 'd', 'm', 'g', 'c', 'r']) {
+  expect(sheet().children).toBeDefined();
+  expect(sections()).toEqual([
+    ['sync-issues-conflicts', 'Conflicts', ['f1', 'f2', 'e', 'd', 'm', 'c'].map((id) => 'conflict-section-' + id)],
+    ['sync-issues-refused', 'Not Accepted by the Server', ['conflict-section-r']],
+    ['sync-issues-gone', 'Deleted in the Cloud', ['conflict-section-g']],
+    ['sync-issues-read-only', 'Can’t Be Sent', ['conflict-section-b']],
+  ]);
+  for (const id of ['f1', 'f2', 'e', 'd', 'm', 'g', 'c', 'r', 'b']) {
     expect(nodeOf(`conflict-option-${id}`)?.type).toBe('Menu');
     expect(menuLabel(id)).toContain('Choose');
     expect(JSON.stringify(byId(`conflict-option-${id}`).modifiers)).toContain('borderless');
   }
-  // One section of rows; no headers, no pickers.
-  const inMenus: unknown[] = view.container.queryAll((i: Node) => i.type === 'Menu')
-    .flatMap((m: Node & { queryAll: typeof view.container.queryAll }) => m.queryAll((i: Node) => i.type === 'Section'));
-  expect(view.container.queryAll((i: Node) => i.type === 'Section' && !inMenus.includes(i))).toHaveLength(1);
-  expect(view.container.queryAll((i: Node) => /^conflict-group-/.test(String(i.props.testID)))).toEqual([]);
   expect(view.container.queryAll((i: Node) => i.type === 'Picker')).toEqual([]);
   expect(texts()).toEqual(expect.arrayContaining(['Task e', 'Work · Deleted in the cloud']));
+});
+
+test('the sheet is titled Sync Issues, with Later and Done', async () => {
+  await render(fakeCenter([base('a', { kind: 'containerGone', options: [{ id: 'discard', label: 'Discard' }] })]));
+  expect(texts()).toContain('Sync Issues');
+  expect(byId('conflict-later')).toBeDefined();
+  expect(byId('conflict-done')).toBeDefined();
+});
+
+test('a refused change offers Try Again and Discard My Change, Keep on This iPhone first for a list', async () => {
+  const center = fakeCenter([
+    base('l', { owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'l', title: 'Work', where: 'Lists' },
+      options: [{ id: 'device', label: 'Keep on This iPhone' }, { id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard My Change' }],
+      detail: { reason: 'refused' } }),
+    base('b', { owner: { kind: 'boards' }, kind: 'readOnly', object: { type: 'board', key: 'b', title: 'Plans', where: 'Boards' },
+      options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard My Change' }], detail: { reason: 'refused' } }),
+  ]);
+  await render(center);
+  expect(sections()).toEqual([['sync-issues-refused', 'Not Accepted by the Server', ['conflict-section-l', 'conflict-section-b']]]);
+  expect(items('l').map(([, label]) => label)).toEqual(['Keep on This iPhone', 'Try Again', 'Discard My Change']);
+  expect(items('b').map(([, label]) => label)).toEqual(['Try Again', 'Discard My Change']);
+  expect(byId('conflict-option-l-device').role).toBeUndefined();
+  expect(byId('conflict-option-l-retry').role).toBeUndefined();
+  expect(byId('conflict-option-l-discard').role).toBe('destructive');
+  expect(menuHeader('l')).toBe('The server didn’t accept some changes in this list.');
+  await choose('l', 'retry');
+  await choose('b', 'discard');
+  await press('conflict-done');
+  expect(center.resolve).toHaveBeenCalledWith('l', { kind: 'option', option: 'retry' });
+  expect(center.resolve).toHaveBeenCalledWith('b', { kind: 'option', option: 'discard' });
+});
+
+/** The device store over `inner`, with writes failing while `failing()` holds and retries waiting for `queue`. */
+function deviceStore(inner: MemorySyncStore, failing: () => boolean = () => false) {
+  const records: SyncStore = {
+    get: (k) => inner.get(k),
+    scan: (p, o) => inner.scan(p, o),
+    batch: (puts, deletes) => (failing() ? Promise.reject(new Error('disk')) : inner.batch(puts, deletes)),
+    clear: () => inner.clear(),
+  };
+  const queue: (() => void)[] = [];
+  const timers: Timers = { set: (fn) => (queue.push(fn), () => undefined) };
+  return { store: new LocalStore(records, { timers }), queue };
+}
+
+test('an unreadable saved item shows with Discard, and Discard removes it', async () => {
+  const inner = new MemorySyncStore();
+  await inner.batch([{ key: 'tasks/t', value: { data: { id: 't', listId: 'gone', task: { uid: 'u', title: 'Private' } } } }]);
+  const { store } = deviceStore(inner);
+  await store.hydrate();
+  const onClose = await render(fakeCenter([]), jest.fn(), store);
+  expect(sections()).toEqual([['sync-issues-storage', 'On This iPhone', ['storage-issue-unreadable']]]);
+  expect(texts()).toContain('1 saved item couldn\'t be read on this iPhone.');
+  expect(texts().some((t: unknown) => typeof t === 'string' && t.includes('Private'))).toBe(false);
+  expect(items('unreadable', 'storage')).toEqual([['storage-option-unreadable-discard', 'Discard']]);
+  expect(byId('storage-option-unreadable-discard').role).toBe('destructive');
+  expect(doneDisabled()).toBe(true);
+  await press('storage-option-unreadable-discard');
+  expect(statusIcons()).toEqual([['checkmark', '#34C759']]);
+  expect(doneDisabled()).toBe(false);
+  await press('conflict-done');
+  expect((inner as unknown as { rows: Map<string, string> }).rows.has('tasks/t')).toBe(false);
+  expect(byId('storage-issue-unreadable')).toBeUndefined();
+  expect(onClose).toHaveBeenCalled();
+});
+
+test('a save failure shows until saving recovers', async () => {
+  let failing = true;
+  const { store, queue } = deviceStore(new MemorySyncStore(), () => failing);
+  const onClose = await render(fakeCenter([base('a', { kind: 'containerGone', options: [{ id: 'discard', label: 'Discard' }] })]), jest.fn(), store);
+  await act(async () => {
+    store.transact((tx) => tx.put('lists', 'L', { id: 'L', name: 'L', color: '#fff', order: 0, readOnly: false }));
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  expect(sections().at(-1)).toEqual(['sync-issues-storage', 'On This iPhone', ['storage-issue-saving']]);
+  expect(texts()).toContain('Couldn\'t save 1 change on this iPhone. Retrying…');
+  // Nothing to choose: it goes by itself.
+  expect(byId('storage-option-saving')).toBeUndefined();
+  failing = false;
+  await act(async () => {
+    queue.shift()!();
+    await store.persisted();
+  });
+  expect(byId('storage-issue-saving')).toBeUndefined();
+  expect(byId('conflict-section-a')).toBeDefined();
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 test.each<[string, Partial<Conflict>, string]>([

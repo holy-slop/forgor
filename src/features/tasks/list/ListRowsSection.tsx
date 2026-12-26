@@ -1,5 +1,6 @@
 import { List } from '@expo/ui/swift-ui';
 import { applyFlatMove, type VisibleRow } from '../../../model';
+import { useHeld } from '../../conflicts/useHeldItems';
 import type { ListSource } from '../../sources';
 import type { ListRow } from '../listLogic';
 import { TaskRow } from '../TaskRow';
@@ -38,6 +39,7 @@ export function ListRowsSection({
   selection?: ReadonlySet<string>;
   onSelect: (uid: string) => void;
 }) {
+  const held = useHeld();
   return (
     <List.ForEach
       data={shown}
@@ -68,8 +70,7 @@ export function ListRowsSection({
           actions={actions}
           onInfo={onInfo}
           collapsedCount={item.collapsedCount}
-          // The held mark comes back with the sync engine's conflicts and refused changes.
-          held={false}
+          held={held.task(controller.listId, item.uid)}
           selected={selection?.has(item.uid)}
           onSelect={selection ? onSelect : undefined}
         />

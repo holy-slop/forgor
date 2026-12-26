@@ -7,8 +7,24 @@ import type { DataOf, Row, StoreState, SyncMeta, TableName, Tables, Tx } from '.
 
 /** Loading order: a row's owner (`parentOf`) loads before it. */
 const TABLES: TableName[] = ['lists', 'tasks', 'boards', 'columns', 'cards', 'labels', 'comments', 'drafts'];
-const CORRUPT_TEXT = "Some saved items couldn't be read.";
-const FAILED_TEXT = "Couldn't save changes on this iPhone. Retrying…";
+
+/**
+ * Something wrong with what the device keeps (Sync Issues): changes that couldn't be saved yet
+ * (`saving`: the write-behind retries them; it goes once a save succeeds), or records kept at
+ * launch that couldn't be read (`unreadable`: corrupt, of another version, or whose list, board or
+ * card is gone; `discardUnreadable` deletes them). `message` is plain copy: no titles, keys or
+ * error text.
+ */
+export interface StorageIssue {
+  kind: 'saving' | 'unreadable';
+  count: number;
+  message: string;
+}
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+const savingText = (count: number) => `Couldn't save ${plural(count, 'change', 'changes')} on this iPhone. Retrying…`;
+const unreadableText = (count: number) => `${plural(count, 'saved item', 'saved items')} couldn't be read on this iPhone.`;
+const NO_ISSUES: readonly StorageIssue[] = [];
 
 /** Told the tables a user commit changed. */
 export type EditListener = (tables: ReadonlySet<TableName>) => void;
@@ -122,7 +138,6 @@ class Transaction implements Tx {
       tables,
       index: updateIndexes(this.base.index, tables, this.changed, this.base.tables),
     };
-    if (this.base.storage !== undefined) state.storage = this.base.storage;
     return state;
   }
 
@@ -138,8 +153,12 @@ export class LocalStore {
   private editListeners = new Set<EditListener>();
   private readonly makeId: () => string;
   private readonly writes: WriteBehind;
-  /** Keys of records that could not be read: never written or deleted. */
+  /** Keys of records that could not be read: never written or deleted (until `discardUnreadable`). */
   private readonly corrupt = new Set<string>();
+  /** Records waiting to be saved after the last failed write (0 while saving works). */
+  private unsaved = 0;
+  private issues: readonly StorageIssue[] = NO_ISSUES;
+  private storageListeners = new Set<() => void>();
   readonly timers?: Timers;
 
   constructor(readonly records: SyncStore, options: LocalStoreOptions = {}) {
@@ -147,7 +166,10 @@ export class LocalStore {
     this.timers = options.timers;
     this.writes = new WriteBehind(records, {
       build: (tokens) => this.buildBatch(tokens),
-      onFailure: (error) => this.setStorage(error === undefined ? this.baseStorage() : FAILED_TEXT),
+      onFailure: (error) => {
+        this.unsaved = error === undefined ? 0 : Math.max(1, this.writes.waiting);
+        this.updateIssues();
+      },
       timers: options.timers,
     });
   }
@@ -217,15 +239,50 @@ export class LocalStore {
     if (!swallow && errors.length > 0) throw errors[0];
   }
 
-  private baseStorage(): string | undefined {
-    return this.corrupt.size > 0 ? CORRUPT_TEXT : undefined;
+  /** What is wrong with the device's storage now (the same array until that changes). */
+  storageIssues = (): readonly StorageIssue[] => this.issues;
+
+  /** Runs whenever `storageIssues()` changes. */
+  subscribeStorage = (listener: () => void): (() => void) => {
+    this.storageListeners.add(listener);
+    return () => {
+      this.storageListeners.delete(listener);
+    };
+  };
+
+  /**
+   * Deletes the records kept at launch because they couldn't be read (the Sync Issues sheet's
+   * Discard). A row made here since under one of their keys is saved afterwards. Rejects, keeping
+   * them, when the device store fails.
+   */
+  async discardUnreadable(): Promise<void> {
+    const keys = [...this.corrupt];
+    if (!keys.length) return;
+    await this.records.batch([], keys);
+    for (const key of keys) {
+      this.corrupt.delete(key);
+      const slash = key.indexOf('/');
+      const rows = this.state.tables[key.slice(0, slash) as TableName] as ReadonlyMap<string, Row<unknown>> | undefined;
+      if (rows?.has(key.slice(slash + 1))) this.writes.mark(key);
+    }
+    this.updateIssues();
   }
 
-  private setStorage(storage: string | undefined): void {
-    if (this.state.storage === storage) return;
-    const { storage: _old, ...rest } = this.state;
-    this.state = storage === undefined ? rest : { ...rest, storage };
-    this.notify(true);
+  private updateIssues(): void {
+    const next: StorageIssue[] = [];
+    if (this.unsaved > 0) next.push({ kind: 'saving', count: this.unsaved, message: savingText(this.unsaved) });
+    if (this.corrupt.size > 0) next.push({ kind: 'unreadable', count: this.corrupt.size, message: unreadableText(this.corrupt.size) });
+    const prev = this.issues;
+    if (next.length === prev.length && next.every((issue, i) => issue.kind === prev[i].kind && issue.count === prev[i].count)) return;
+    this.issues = next.length ? next : NO_ISSUES;
+    // Background callers (a write's outcome): one listener's error doesn't stop the others.
+    for (const listener of [...this.storageListeners]) {
+      try {
+        listener();
+      } catch {
+        // ignored
+      }
+    }
   }
 
   private buildBatch(tokens: readonly string[]): WriteBatch {
@@ -284,9 +341,8 @@ export class LocalStore {
       tables: loaded,
       index: updateIndexes(emptyIndexes(), loaded, changed, emptyTables()),
     };
-    const storage = this.writes.failing ? FAILED_TEXT : this.baseStorage();
-    if (storage !== undefined) next.storage = storage;
     this.state = next;
+    this.updateIssues();
     this.notify();
   }
 
@@ -306,6 +362,7 @@ export class LocalStore {
   dispose(): void {
     this.listeners.clear();
     this.editListeners.clear();
+    this.storageListeners.clear();
     this.writes.dispose();
   }
 }

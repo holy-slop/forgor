@@ -89,7 +89,7 @@ describe('boards', () => {
     const relaunched = new LocalStore(store.records);
     await relaunched.hydrate();
     const after = relaunched.getState();
-    expect(after.storage).toBeUndefined();
+    expect(relaunched.storageIssues()).toEqual([]);
     for (const name of ['boards', 'columns', 'cards', 'labels', 'comments', 'drafts'] as const) {
       expect(after.tables[name].size).toBe(0);
     }

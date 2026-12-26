@@ -6,7 +6,7 @@ import type { Workspace } from '../../../data/workspace';
 import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
 import { HomeScreen } from '../HomeScreen';
 
-/** F1: while conflicts exist, Home's ••• menu has "Resolve Conflicts (N)", which opens the editor. */
+/** F1: while sync issues exist, Home's ••• menu has "Resolve Issues (N)", which opens the Sync Issues sheet. */
 
 jest.mock('@expo/ui/swift-ui', () => {
   const wrapper = ({ children }: any) => children;
@@ -42,20 +42,20 @@ jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sh
 
 let workspace: Workspace;
 beforeEach(async () => { ({ workspace } = await makeWorkspace()); });
-const home = (conflicts?: { count: number; open(): void }) => withWorkspace(workspace,
-  <HomeScreen services={{} as any} navigate={jest.fn()} active conflicts={conflicts} />);
+const home = (issues?: { count: number; open(): void }) => withWorkspace(workspace,
+  <HomeScreen services={{} as any} navigate={jest.fn()} active issues={issues} />);
 
-async function render(conflicts?: { count: number; open(): void }) {
+async function render(issues?: { count: number; open(): void }) {
   const root = createRoot();
-  await act(async () => root.render(home(conflicts)));
+  await act(async () => root.render(home(issues)));
   return root;
 }
 
-test('Resolve Conflicts (N) shows while there are conflicts and opens the editor', async () => {
+test('Resolve Issues (N) opens it, and shows only while there are issues', async () => {
   const open = jest.fn();
   const root = await render({ count: 2, open });
   const item = root.container.queryAll((i) => i.props.testID === 'home-resolve-conflicts')[0];
-  expect(item.props.label).toBe('Resolve Conflicts (2)');
+  expect(item.props.label).toBe('Resolve Issues (2)');
   await act(async () => item.props.onPress());
   expect(open).toHaveBeenCalledTimes(1);
   await act(async () => root.render(home({ count: 0, open })));

@@ -5,10 +5,12 @@ import { Fragment, useMemo, useSyncExternalStore } from 'react';
 import type { BoardSession, BoardSnapshot, ColumnView } from '../../data/store/boardSession';
 import { selectBoards } from '../../data/store/selectors';
 import { tagKey, type Card, type Label } from '../../model';
+import { HeldMark } from '../../ui/components/HeldMark';
 import { TagPill } from '../../ui/components/TagPill';
 import { formatDue } from '../../ui/dateFormat';
 import { useQuery } from '../../ui/useQuery';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
+import { useHeld } from '../conflicts/useHeldItems';
 import { cardLabels, displayColor, rowLeading, type LeadingAction } from '../deck/board';
 import { LeadingControl } from '../deck/RowLeading';
 import { useDue } from '../deck/useDue';
@@ -63,12 +65,14 @@ export function useTaggedCards(deck: TagDeck | undefined, tags: readonly string[
  * A card in the tag view, which is a list view: the board's List-view circle (`rowLeading`), so on a
  * board with a done column it moves the card into that column or back out.
  */
-function TaggedCardRow({ card, accent, columns, labels, onLead, onOpen }: {
+function TaggedCardRow({ card, accent, columns, labels, held, onLead, onOpen }: {
   card: Card;
   accent: string;
   columns: readonly ColumnView[];
   /** The board's labels. */
   labels: readonly Label[];
+  /** The card waits on a conflict: the warning mark at the row's end. */
+  held: boolean;
   onLead: (action: LeadingAction) => void;
   onOpen: () => void;
 }) {
@@ -94,6 +98,7 @@ function TaggedCardRow({ card, accent, columns, labels, onLead, onOpen }: {
           ) : null}
         </VStack>
       </Button>
+      {held ? <HeldMark kind="card" id={card.id} /> : null}
     </HStack>
   );
 }
@@ -107,6 +112,7 @@ export function TaggedCards({ cards, boards, sessions, open, onLead }: {
   /** A card's circle was tapped: run `action` (`runLeading`). */
   onLead: (session: BoardSession, card: Card, action: LeadingAction) => void;
 }) {
+  const held = useHeld();
   return (
     <>
       {boards.map(({ board, columns, labels }) => {
@@ -121,6 +127,7 @@ export function TaggedCards({ cards, boards, sessions, open, onLead }: {
             </HStack>
             {shown.map((card) => (
               <TaggedCardRow key={card.id} card={card} accent={accent} columns={columns} labels={labels}
+                held={held.card(board.id, card.id)}
                 onLead={(action) => onLead(session, card, action)} onOpen={() => open(board.id, card.id)} />
             ))}
           </Fragment>

@@ -7,9 +7,11 @@ import { memo, useMemo, type ReactNode } from 'react';
 
 import type { BoardSession, ColumnView } from '../../data/store/boardSession';
 import type { Card, Label } from '../../model';
+import { HeldMark } from '../../ui/components/HeldMark';
 import { TagPill } from '../../ui/components/TagPill';
 import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
+import { useHeld } from '../conflicts/useHeldItems';
 import { cardLabels, dropIndex, rowLeading, type LeadingAction } from './board';
 import { rowKey, type CardEntry } from './CardEntry';
 import { CardLines, useCommentCount } from './CardLines';
@@ -52,6 +54,8 @@ interface RowProps {
   card: Card;
   actions: Actions;
   columns: boolean;
+  /** The card waits on a conflict (`useHeldItems`): the warning mark at the row's end. */
+  held: boolean;
 }
 
 /**
@@ -63,7 +67,7 @@ interface RowProps {
  * - Columns view: no row commands, like a reminder (a horizontal swipe pages columns). The card
  *   sheet holds them: its Column row, completion circle, Archive and Delete.
  */
-const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
+const CardRow = memo(function CardRow({ card, actions, columns, held }: RowProps) {
   const { session, accent, doneColumn, layout } = actions;
   const { id, title } = card;
   const done = !!card.done;
@@ -87,6 +91,7 @@ const CardRow = memo(function CardRow({ card, actions, columns }: RowProps) {
           <CardLines card={card} labels={actions.labels} session={session} />
         </VStack>
       </Button>
+      {held ? <HeldMark kind="card" id={id} /> : null}
     </HStack>
   );
   if (columns) return row;
@@ -137,6 +142,7 @@ export const Cards = memo(function Cards({ column, actions, entry, filtering = f
   const rows = entry.rows(column);
   // No reordering while editing: the indices would count editor rows.
   const reorder = !filtering && !entry.active && rows === column.cards;
+  const held = useHeld();
   return (
     <>
       {rows.length ? null : (
@@ -147,7 +153,8 @@ export const Cards = memo(function Cards({ column, actions, entry, filtering = f
           const to = dropIndex(from, gap);
           if (to !== undefined) actions.session.moveCard(column.cards[from].id, column.id, to);
         } : undefined}>
-        {({ item }) => 'id' in item ? <CardRow card={item} columns={columns} actions={actions} />
+        {({ item }) => 'id' in item ? <CardRow card={item} columns={columns} actions={actions}
+          held={held.card(actions.session.boardId, item.id)} />
           : entry.editor(item, column, columns ? 'columns' : 'list')}
       </List.ForEach>
     </>

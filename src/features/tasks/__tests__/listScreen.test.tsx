@@ -1,6 +1,10 @@
 import { act } from 'react';
+import { createRoot } from 'test-renderer';
 import { LocalMeta } from '../../../data/local';
+import { conflictId } from '../../../data/sync/conflicts';
+import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
 import { listFixture } from '../../__tests__/helpers/workspaceSource';
+import { TaskListScreen } from '../TaskListScreen';
 import { renderList } from './helpers/listScreen';
 
 /** The list screen on the local store: one-off notices, List Settings' Delete List, Refresh, Clear and Move. */
@@ -171,5 +175,21 @@ test('Move to List moves the selection with its subtasks and closes the sheet', 
   await act(async () => get('BottomSheet').onDismiss());
   expect(get('BottomSheet')).toBeUndefined();
   expect(get('Bar').selected).toBeUndefined();
+  await act(async () => root.unmount());
+});
+
+test('held rows show the warning mark in a list', async () => {
+  const fx = await listFixture([{ uid: 'a', title: 'A' }, { uid: 'b', title: 'B' }]);
+  const root = createRoot();
+  await act(async () => root.render(withWorkspace(fx.workspace,
+    <TaskListScreen title="Test" source={fx.source} account={fx.account} meta={fx.meta} saveList={jest.fn()} />)));
+  const held = () => root.container.queryAll((i) => i.type === 'Row').map((r) => [r.props.row.uid, r.props.held]);
+  expect(held()).toEqual([['a', false], ['b', false]]);
+  const owner = { kind: 'list', id: fx.listId } as const;
+  await act(async () => fx.workspace.conflicts.record({
+    id: conflictId(owner, 'b', 'fields'), owner, kind: 'fields',
+    object: { type: 'task', key: 'b', title: 'B', where: 'Test' }, fields: [],
+  }));
+  expect(held()).toEqual([['a', false], ['b', true]]);
   await act(async () => root.unmount());
 });

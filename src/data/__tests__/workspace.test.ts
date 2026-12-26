@@ -33,6 +33,21 @@ describe('Workspace', () => {
     expect(ids.Home).toBe('id1');
   });
 
+  it('routes the device store\'s storage issues: read, told and discarded through the workspace', async () => {
+    const records = new MemorySyncStore();
+    await records.batch([{ key: 'cards/bad', value: { data: { id: 'bad' } } }]);
+    const workspace = new Workspace({ records, meta: new LocalMeta(new MemoryKeyValueStore()) });
+    await workspace.start();
+    expect(workspace.storageIssues()).toEqual([expect.objectContaining({ kind: 'unreadable', count: 1 })]);
+    const told = jest.fn();
+    const off = workspace.subscribeStorage(told);
+    await workspace.discardUnreadable();
+    expect(workspace.storageIssues()).toEqual([]);
+    expect(told).toHaveBeenCalledTimes(1);
+    off();
+    workspace.dispose();
+  });
+
   it('deleteList cascades to groups and preferences', async () => {
     const { workspace, ids } = await makeWorkspace({ lists: [{ name: 'A', tasks: [{ title: 'x' }] }, { name: 'B' }] });
     const { meta } = workspace;
