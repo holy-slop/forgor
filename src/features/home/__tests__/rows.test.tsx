@@ -307,7 +307,7 @@ test('Home\'s Board Settings says why a change was refused, like the board scree
   const root = createRoot();
   const all = (id: string) => root.container.queryAll(i => i.props.testID === id);
   const get = (id: string) => all(id)[0].props;
-  const notices = () => root.container.queryAll(i => i.type === 'Notice' && i.props.title === 'Deck');
+  const notices = () => root.container.queryAll(i => i.type === 'Notice' && i.props.title === 'Board');
   const { workspace, ids, element } = await home(PLANS);
   workspace.store.transact((tx) => {
     tx.put('boards', ids.Board, { ...tx.get('boards', ids.Board)!.data, canManage: false });

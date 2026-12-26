@@ -23,7 +23,7 @@ The owner tests every round on the phone. Keep these unless the owner changes th
 
 ## Menus and settings
 
-- **One ••• menu per screen**, no separate Edit or + buttons. Home's holds New List/Group/Board/Smart List, **Resolve Issues (N)** while any exist, **Sign In Again…** while the server refuses the sign-in, Edit, **Nextcloud…** (the account sheet: Sign In, Use Demo Server, Sign Out or Disconnect) and, while the demo server is connected, the **Demo** submenu; while editing, Done takes its place. A list's ••• holds List Settings (and the rest); a board's holds only **Board Settings** and **Refresh**.
+- **One ••• menu per screen**, no separate Edit or + buttons. Home's holds, each with an icon, New List/Group/Board/Smart List, **Resolve Issues (N)** while any exist, **Sign In Again…** while the server refuses the sign-in, Edit, **Nextcloud…** (the account sheet: Sign In, Use Demo Server, Sign Out or Disconnect) and, while the demo server is connected, the **Demo** submenu; while editing, Done takes its place. A list's ••• holds List Settings (and the rest); a board's holds only **Board Settings** and **Refresh**.
 - **Settings sheets**, not editors scattered over menus: one per list, board or group (name, colour, icon), opened from the **gear** in Home's Edit mode. The gear is its own element beside the row, not inside the row's button. List Settings is also in the list's ••• and ends with Delete List. List and Board Settings show a **Location** row (On This iPhone or the account) only while an account is connected; it applies at once, and moving to this iPhone asks first. Board Settings holds rename and recolour, columns (rename, delete, reorder, add), tags, and Archive/Delete Board. Columns and tags apply at once; name and colour apply on Done.
 
 ## Sync Issues
@@ -33,7 +33,7 @@ The owner tests every round on the phone. Keep these unless the owner changes th
 
 ## Home and tags
 
-- Section headings "My Lists", "My Decks" and "My Tags" (title2 bold, primary colour); list icons 25 pt, rows grow with the icon.
+- Section headings "My Lists", "My Boards" and "My Tags" (title2 bold, primary colour); list icons 25 pt, rows grow with the icon. The UI says "board" everywhere, never "deck".
 - **Date and Time rows** (tasks and cards): the value as a blue subtitle; tapping the row collapses or expands the calendar or wheel; the quick pills (Today, Tomorrow, This Weekend, Next Week) show only while the calendar is open, in one row that scrolls sideways rather than wrapping.
 - **Repeat and End Repeat rows** have icons like the Date and Time rows (`repeat`, `calendar.badge.checkmark`); their labels are primary (white in dark mode), never tinted blue.
 - **Tag combobox:** focused and empty it lists up to 5 recently used tags (a per-account list of 10 in local metadata, falling back to the most used); typing filters all tags case-insensitively; Return on a new name creates it (for a Deck label it opens the New Tag page with the name filled in, since a label needs a colour).

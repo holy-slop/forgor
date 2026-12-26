@@ -347,7 +347,7 @@ test('Scheduled bubble and Return keep Today above future dates through reload',
 test.each(['Today', 'Scheduled'])('%s marks overdue Deck captions red', async route => {
   const { screen } = await setup(false, { boards: dueBoard('2001-01-01', '2099-01-01') });
   await screen(route);
-  const caption = (due: string) => view.container.queryAll(i => i.props.children === 'Deck · Launch · ' + due)[0];
+  const caption = (due: string) => view.container.queryAll(i => i.props.children === 'Board · Launch · ' + due)[0];
   expect(caption('2001-01-01').props.modifiers).toContain('red');
   // QA2 #9: a secondary line like a reminder's due date, not body text.
   expect(caption('2001-01-01').props.modifiers).toContainEqual({ textStyle: 'footnote' });
@@ -362,7 +362,7 @@ test('mounted Scheduled caption turns red at the due second', async () => {
   const due = new Date(Date.now() + 10000).toISOString();
   const { screen } = await setup(false, { boards: dueBoard(due) });
   await screen('Scheduled');
-  const color = () => view.container.queryAll(i => i.props.children === 'Deck · Launch · ' + due)[0].props.modifiers;
+  const color = () => view.container.queryAll(i => i.props.children === 'Board · Launch · ' + due)[0].props.modifiers;
   await act(async () => { jest.advanceTimersByTime(9999); });
   expect(color()).toContain('secondary');
   await act(async () => { jest.advanceTimersByTime(1); });

@@ -34,7 +34,7 @@ const REFUSALS: [RegExp, string][] = [
   [/board is archived/i, 'This board is archived.'],
   [/card is archived/i, 'This card is archived.'],
   [/label does not exist/i, 'This tag no longer exists.'],
-  [/not allowed/i, 'Deck does not allow this.'],
+  [/not allowed/i, 'This board does not allow this.'],
 ];
 
 /**
@@ -48,7 +48,7 @@ export function deckHttpError(status: number, serverMessage?: string): Error {
   if (status === 404) return new HttpError('Not found (HTTP 404)', 404);
   const refusal = status === 500 && serverMessage ? REFUSALS.find(([pattern]) => pattern.test(serverMessage)) : undefined;
   if (refusal) return new DeckRefusal(refusal[1]);
-  return new HttpError(`Deck request failed (HTTP ${status})`, status);
+  return new HttpError(`Board request failed (HTTP ${status})`, status);
 }
 
 /** The `message` of an error body (REST `{ status, message }`), if it has one. */
@@ -95,13 +95,13 @@ export function httpTransport(account: NextcloudAccount, fetchImpl?: typeof fetc
       try {
         json = JSON.parse(text);
       } catch {
-        throw new HttpError(`Unexpected response from Deck (HTTP ${res.status})`, res.status);
+        throw new HttpError(`Unexpected response from the board server (HTTP ${res.status})`, res.status);
       }
     }
     if (method === 'GET' && generation !== account.session?.generation) throw new AuthError();
     if (api === 'rest') return json;
     const ocs = (json as OcsEnvelope | null)?.ocs;
-    if (!ocs) throw new HttpError(`Unexpected response from Deck (HTTP ${res.status})`, res.status);
+    if (!ocs) throw new HttpError(`Unexpected response from the board server (HTTP ${res.status})`, res.status);
     if (ocs.meta?.status === 'failure') {
       const code = ocs.meta.statuscode ?? 0;
       if (code === 401 || code === 997) {

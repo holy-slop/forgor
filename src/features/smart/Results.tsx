@@ -98,7 +98,7 @@ export type CardAction = (card: DueCard, done: boolean) => void;
 
 function CardRow({ card, action, held }: { card: DueCard; action: CardAction; held: boolean }) {
   const overdue = useDue(card.due, !!card.done)?.overdue;
-  const caption = 'Deck · ' + card.boardTitle + ' · ' + formatDue(card.due);
+  const caption = 'Board · ' + card.boardTitle + ' · ' + formatDue(card.due);
   return (
     <HStack alignment="firstTextBaseline" spacing={12} modifiers={rowChrome(10)}>
       <CompletionCircle

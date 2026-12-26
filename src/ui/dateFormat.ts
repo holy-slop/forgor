@@ -3,7 +3,7 @@ import { dueDate, isAllDay, localDayOf, shiftDay } from '../model';
 /**
  * Local date and time formatting shared by the screens (`Intl`, device locale unless given). Pure:
  * nothing reads the clock (callers pass `now` or `today`). The wording of a screen ("Overdue",
- * "Deck · ...") stays with the screen; the day names and the Intl shapes live here.
+ * "Board · ...") stays with the screen; the day names and the Intl shapes live here.
  */
 
 export type DayStyle = 'weekday' | 'short' | 'shortYear' | 'full';

@@ -36,8 +36,11 @@ import { useHome, type Editor, type HomeServices } from './useHome';
 
 export type { HomeServices } from './useHome';
 
+/** The ••• menu's icons for New List, New Group and New Board. */
+const NEW_ICONS = { List: 'list.bullet', Group: 'folder', Board: 'rectangle.stack' } as const;
+
 /**
- * Home: the smart tiles, My Lists (with groups and custom smart lists), My Decks and My Tags, and
+ * Home: the smart tiles, My Lists (with groups and custom smart lists), My Boards and My Tags, and
  * search. Lists and reminders come from `services.account`; boards and their labels from the store
  * (`useQuery`), so Home needs a `WorkspaceContext` provider.
  */
@@ -121,11 +124,11 @@ export function HomeScreen({
           ) : (
             <Menu label="More" systemImage="ellipsis" testID="home-menu" modifiers={[accessibilityLabel('More')]}>
               {(['List', 'Group', 'Board'] as const).map(kind => (
-                <Button key={kind} label={'New ' + kind} testID={'new-' + kind.toLowerCase()}
+                <Button key={kind} label={'New ' + kind} testID={'new-' + kind.toLowerCase()} systemImage={NEW_ICONS[kind]}
                   modifiers={[accessibilityLabel('New ' + kind)]} onPress={() => open({ kind })} />
               ))}
-              <Button label="New Smart List" testID="new-smart" modifiers={[accessibilityLabel('New Smart List')]}
-                onPress={() => setCreating(true)} />
+              <Button label="New Smart List" testID="new-smart" systemImage="line.3.horizontal.decrease.circle"
+                modifiers={[accessibilityLabel('New Smart List')]} onPress={() => setCreating(true)} />
               <Divider />
               {issues?.count ? (
                 <Button label={`Resolve Issues (${issues.count})`} testID="home-resolve-conflicts"
@@ -137,7 +140,7 @@ export function HomeScreen({
                 <Button label="Sign In Again…" testID="home-sign-in-again" systemImage="person.crop.circle.badge.exclamationmark"
                   modifiers={[accessibilityLabel('Sign In Again')]} onPress={signInAgain} />
               ) : null}
-              <Button label="Edit" testID="home-edit-start" onPress={() => setEditing(true)}
+              <Button label="Edit" testID="home-edit-start" systemImage="pencil" onPress={() => setEditing(true)}
                 modifiers={[accessibilityLabel('Edit lists and boards')]} />
               {nextcloud ? (
                 <Button label="Nextcloud…" testID="home-account" systemImage="person.crop.circle"
@@ -214,7 +217,7 @@ export function HomeScreen({
                       action={() => navigate('custom:' + s.id)} />
                   ))}
                 </Section>
-                <Section header={<Heading>My Decks</Heading>}>
+                <Section header={<Heading>My Boards</Heading>}>
                   {!boards.length ? (
                     <EmptyState title="No boards" symbol="rectangle.stack" message="Use the ••• menu to create a board." />
                   ) : null}

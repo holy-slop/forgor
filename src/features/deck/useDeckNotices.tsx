@@ -63,6 +63,6 @@ export function useDeckNotices(session: BoardSession) {
     queues.set(session, queue);
   }
   const event = useSyncExternalStore(queue.subscribe, queue.first);
-  const alert = <NoticeAlert title="Deck" eventKey={event?.key} message={event?.message} onDismiss={queue.dismiss} />;
+  const alert = <NoticeAlert title="Board" eventKey={event?.key} message={event?.message} onDismiss={queue.dismiss} />;
   return { alert, notify: queue.notify };
 }
