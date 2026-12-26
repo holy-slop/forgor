@@ -155,6 +155,32 @@ describe('LocalStore sync calls', () => {
     expect(edits).toHaveBeenCalledTimes(1);
   });
 
+  it('hold defers the screens\' listeners until the last release, which tells them once; edit listeners still run', () => {
+    const store = makeStore();
+    const all = jest.fn();
+    const edits = jest.fn();
+    store.subscribe(all);
+    store.subscribeEdits(edits);
+    const release = store.hold();
+    const inner = store.hold();
+    store.transact((tx) => tx.put('lists', 'L', list));
+    store.transact((tx) => tx.put('lists', 'M', { ...list, id: 'M' }), { source: 'sync' });
+    // The state moves on (the engine reads it); only the telling waits.
+    expect(store.getState().tables.lists.size).toBe(2);
+    expect(all).not.toHaveBeenCalled();
+    expect(edits).toHaveBeenCalledTimes(1);
+    inner();
+    expect(all).not.toHaveBeenCalled();
+    release();
+    expect(all).toHaveBeenCalledTimes(1);
+    release(); // a second call of the same release changes nothing
+    store.transact((tx) => tx.put('lists', 'N', { ...list, id: 'N' }));
+    expect(all).toHaveBeenCalledTimes(2);
+    // A hold with nothing changed tells no one.
+    store.hold()();
+    expect(all).toHaveBeenCalledTimes(2);
+  });
+
   it('subscribeEdits listeners get the tables a user commit changed', () => {
     const store = makeStore();
     const edits = jest.fn();

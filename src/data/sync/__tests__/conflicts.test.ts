@@ -43,6 +43,24 @@ describe('ConflictCenter', () => {
     expect(other.has(conflictId(listOwner, 'a', 'editedDeleted'))).toBe(true);
   });
 
+  it('hold defers the listeners until the last release, which tells them once; the snapshot moves on', async () => {
+    const { center } = setup();
+    const told = jest.fn();
+    center.subscribe(told);
+    const release = center.hold();
+    await center.record(make(listOwner, 'a'));
+    await center.record(make(listOwner, 'b'));
+    expect(center.getSnapshot().conflicts).toHaveLength(2);
+    expect(told).not.toHaveBeenCalled();
+    release();
+    expect(told).toHaveBeenCalledTimes(1);
+    release();
+    center.hold()();
+    expect(told).toHaveBeenCalledTimes(1);
+    await center.drop(conflictId(listOwner, 'a', 'editedDeleted'));
+    expect(told).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps detectedAt on re-record and replaces the content', async () => {
     const { center } = setup();
     await center.record(make(listOwner, 'a'));

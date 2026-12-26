@@ -362,6 +362,34 @@ describe('Workspace with a backend', () => {
     await workspace.disconnect();
   });
 
+  it('quietly holds the store\'s and the conflicts\' listeners until it settles, also when it rejects', async () => {
+    const { workspace } = await makeWorkspace();
+    const rows = jest.fn();
+    const conflicts = jest.fn();
+    workspace.store.subscribe(rows);
+    workspace.conflicts.subscribe(conflicts);
+    const server = demo({ m: 'buy milk' });
+    await workspace.quietly(async () => {
+      await workspace.connect(server.adapter);
+      await workspace.sync({ full: true });
+      await workspace.conflicts.record({
+        id: 'collections|x|readOnly', owner: { kind: 'collections' }, kind: 'readOnly',
+        object: { type: 'list', key: 'x', title: 'X', where: '' }, options: [],
+      });
+      expect(workspace.task(listIdOf(workspace, 'Work'), 'm')?.title).toBe('buy milk');
+      expect(rows).not.toHaveBeenCalled();
+      expect(conflicts).not.toHaveBeenCalled();
+    });
+    expect(rows).toHaveBeenCalledTimes(1);
+    expect(conflicts).toHaveBeenCalledTimes(1);
+    await expect(workspace.quietly(async () => {
+      rename(workspace, listIdOf(workspace, 'Work'), 'm', 'buy oat milk');
+      throw new Error('failed');
+    })).rejects.toThrow('failed');
+    expect(rows).toHaveBeenCalledTimes(2);
+    await workspace.disconnect();
+  });
+
   it('a second connect throws; sync resolves at once with nothing connected', async () => {
     const { workspace } = await makeWorkspace();
     await expect(workspace.sync()).resolves.toBeUndefined();

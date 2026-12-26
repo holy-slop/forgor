@@ -185,6 +185,9 @@ export class LocalStore implements StorageIssues {
   private unsaved = 0;
   private issues: readonly StorageIssue[] = NO_STORAGE_ISSUES;
   private storageListeners = new Set<() => void>();
+  /** Open `hold`s, and whether a commit was left untold meanwhile. */
+  private holds = 0;
+  private untold = false;
   readonly timers?: Timers;
 
   constructor(readonly records: SyncStore, options: LocalStoreOptions = {}) {
@@ -225,6 +228,24 @@ export class LocalStore implements StorageIssues {
     };
   };
 
+  /**
+   * Holds back the `subscribe` listeners (the screens, through the sessions) until the returned
+   * release runs: commits still change the state and run the edit listeners, and the last release
+   * tells the listeners once if anything changed meanwhile. The demo's seeding runs under it, so
+   * the screens never show a half-made state. Calling a release again does nothing.
+   */
+  hold(): () => void {
+    this.holds++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (--this.holds > 0 || !this.untold) return;
+      this.untold = false;
+      this.notify(true);
+    };
+  }
+
   /** Internal: replaces a row's sync metadata (a sync-source transaction). */
   setSync(table: TableName, id: string, sync: SyncMeta | undefined): void {
     this.transact((tx) => tx.setSync(table, id, sync), { source: 'sync' });
@@ -255,7 +276,9 @@ export class LocalStore implements StorageIssues {
    */
   private notify(swallow = false, edited?: ReadonlySet<TableName>): void {
     const errors: unknown[] = [];
-    const all: (() => void)[] = [...this.listeners];
+    const held = this.holds > 0;
+    if (held) this.untold = true;
+    const all: (() => void)[] = held ? [] : [...this.listeners];
     if (edited) for (const listener of this.editListeners) all.push(() => listener(edited));
     for (const listener of all) {
       try {

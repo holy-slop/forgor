@@ -170,6 +170,9 @@ export class ConflictCenter {
   private snapshot: ConflictSnapshot = { conflicts: [], loaded: false };
   private loaded = false;
   private writes: Promise<unknown> = Promise.resolve();
+  /** Open `hold`s, and whether a change was left untold meanwhile. */
+  private holds = 0;
+  private untold = false;
 
   constructor(
     private readonly store: SyncStore,
@@ -208,6 +211,23 @@ export class ConflictCenter {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
+    };
+  }
+
+  /**
+   * Holds back the listeners until the returned release runs: the snapshot still moves on (its
+   * owners read it), and the last release tells the listeners once if it changed meanwhile.
+   * Calling a release again does nothing.
+   */
+  hold(): () => void {
+    this.holds++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (--this.holds > 0 || !this.untold) return;
+      this.untold = false;
+      this.tell();
     };
   }
 
@@ -378,6 +398,11 @@ export class ConflictCenter {
 
   private publish(): void {
     this.snapshot = { conflicts: [...this.records.values()].sort(compare), loaded: this.loaded };
+    if (this.holds > 0) this.untold = true;
+    else this.tell();
+  }
+
+  private tell(): void {
     for (const listener of [...this.listeners]) listener();
   }
 }
