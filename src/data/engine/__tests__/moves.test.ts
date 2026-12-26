@@ -1377,6 +1377,44 @@ describe('moves: a moveClash decides its folded subtasks like any merge (decisio
     expect(serverTask(h, ERRANDS.url, 'hotel').due).toBe('2026-12-28');
   });
 
+  it('a choice written while a pass\'s drop of its ask is still being stored keeps the cloud value', async () => {
+    const { h, personal, clash } = await clashed(moveHotelDue, hotelDue);
+    const ask = conflictId({ kind: 'list', id: personal }, 'hotel', 'fields');
+    // The sweep's delete of the ask waits on storage until the choice has written.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let reached!: () => void;
+    const dropping = new Promise<void>((resolve) => (reached = resolve));
+    const batch = h.records.batch.bind(h.records);
+    jest.spyOn(h.records, 'batch').mockImplementation(async (puts, deletes = []) => {
+      if (deletes.includes(`conflict/${ask}`)) {
+        reached();
+        await gate;
+      }
+      return batch(puts, deletes);
+    });
+    const record = h.center.record.bind(h.center);
+    let pass: Promise<string[]> | undefined;
+    jest.spyOn(h.center, 'record').mockImplementation(async (conflict) => {
+      await record(conflict);
+      if (!pass && conflict.id === ask) {
+        pass = h.pass(); // its sweep starts dropping the ask, unheld so far
+        await dropping;
+        setTimeout(release, 0); // stored only after the choice has written (its write runs in microtasks)
+      }
+    });
+    await h.center.resolve(clash, { kind: 'option', option: 'mine' });
+    expect(await pass).toEqual([]);
+    const heldBy = (cid: string) => [...h.store.getState().tables.tasks.values()].some((row) => row.sync?.held === cid);
+    for (const conflict of conflicts(h)) expect([conflict.id, heldBy(conflict.id)]).toEqual([conflict.id, true]);
+    expect(syncOf(h, personal, 'hotel')?.held === undefined || conflicts(h).some((c) => c.id === syncOf(h, personal, 'hotel')?.held)).toBe(true);
+
+    for (let i = 0; i < 3; i++) expect(await h.pass()).toEqual([]);
+    expect(conflicts(h).map((c) => c.id)).toEqual([ask]);
+    expect(syncOf(h, personal, 'hotel')?.held).toBe(ask);
+    expect(serverTask(h, ERRANDS.url, 'hotel').due).toBe('2026-12-28');
+  });
+
   it('a crash between recording folded asks and the choice write leaves every remaining conflict held', async () => {
     const { h, personal, clash } = await clashed(moveHotelDue, hotelDue);
     const ask = conflictId({ kind: 'list', id: personal }, 'hotel', 'fields');
@@ -1384,7 +1422,7 @@ describe('moves: a moveClash decides its folded subtasks like any merge (decisio
     jest.spyOn(h.store, 'transact').mockImplementationOnce(() => {
       throw new Error('crash');
     });
-    const drop = jest.spyOn(h.center, 'drop').mockRejectedValue(new Error('crash'));
+    const drop = jest.spyOn(h.center, 'dropIf').mockRejectedValue(new Error('crash'));
     await expect(h.center.resolve(clash, { kind: 'option', option: 'mine' })).rejects.toThrow('crash');
     drop.mockRestore();
     expect(conflicts(h).map((c) => c.id).sort()).toEqual([clash, ask].sort());
@@ -1402,6 +1440,50 @@ describe('moves: a moveClash decides its folded subtasks like any merge (decisio
     expect(syncOf(h, personal, 'hotel')?.held).toBe(ask);
     expect(await h.pass()).toEqual([]);
     expect(serverTask(h, ERRANDS.url, 'hotel').due).toBe('2026-12-28');
+  });
+
+  it('dropUnheld and a hold racing it never leave a row held on a missing conflict', async () => {
+    const { h, personal } = await clashed(moveHotelDue, hotelDue);
+    const owner = { kind: 'list', id: personal } as const;
+    const ask = conflictId(owner, 'hotel', 'fields');
+    const ctx = { store: h.store, center: h.center } as unknown as EngineContext;
+    const record = () => h.center.record({ id: ask, owner, object: { type: 'task', key: 'hotel', title: 'Book hotel', where: 'Personal' }, kind: 'fields', fields: [] });
+    const hotel = () => [...h.store.getState().tables.tasks].find(([, row]) => row.data.listId === personal && row.data.task.uid === 'hotel')!;
+    const holdIfThere = () => h.store.transact((tx) => {
+      const [id, row] = hotel();
+      if (h.center.has(ask)) tx.setSync('tasks', id, { ...row.sync!, held: ask });
+    }, { source: 'sync' });
+    const gated = () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const batch = h.records.batch.bind(h.records);
+      jest.spyOn(h.records, 'batch').mockImplementationOnce(async (puts, deletes) => {
+        await gate;
+        return batch(puts, deletes);
+      });
+      return release;
+    };
+
+    // The drop's turn comes first: the record is gone at once, so the hold doesn't happen.
+    await record();
+    let release = gated();
+    let dropping = dropUnheld(ctx, [ask]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    holdIfThere();
+    release();
+    await dropping;
+    expect(h.center.has(ask)).toBe(false);
+    expect(hotel()[1].sync?.held).toBeUndefined();
+
+    // The hold lands first: the drop sees it at its turn and the conflict stays.
+    await record();
+    release = gated();
+    holdIfThere();
+    dropping = dropUnheld(ctx, [ask]);
+    release();
+    await dropping;
+    expect(h.center.has(ask)).toBe(true);
+    expect(hotel()[1].sync?.held).toBe(ask);
   });
 
   it('dropUnheld drops only unheld conflicts', async () => {

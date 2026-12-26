@@ -285,6 +285,37 @@ export class ConflictCenter {
     });
   }
 
+  /**
+   * Removes the records of `ids` that `unheld` still says may go, checked when its turn comes and
+   * removed at once, before they are stored as removed: a hold that checks `has` in a synchronous
+   * transaction then either landed first (so `unheld` sees it and the record stays) or finds the
+   * record gone (so it holds nothing). If storing fails, the records come back and the error
+   * goes to the caller, as with `drop`. Unknown ids are ignored.
+   */
+  async dropIf(ids: Iterable<string>, unheld: (id: string) => boolean): Promise<void> {
+    await this.serial(async () => {
+      const gone = [...new Set(ids)].flatMap((id) => {
+        const conflict = this.records.get(id);
+        return conflict && unheld(id) ? [{ id, conflict, revision: this.revisions.get(id) }] : [];
+      });
+      if (!gone.length) return;
+      for (const { id } of gone) {
+        this.records.delete(id);
+        this.revisions.delete(id);
+      }
+      try {
+        await this.store.batch([], gone.map(({ id }) => PREFIX + id));
+      } catch (error) {
+        for (const { id, conflict, revision } of gone) {
+          this.records.set(id, conflict);
+          if (revision !== undefined) this.revisions.set(id, revision);
+        }
+        throw error;
+      }
+      this.publish();
+    });
+  }
+
   /** Removes every record of the owner, in one batch with `extra` (the owner's own records going along). */
   async dropOwner(owner: ConflictOwner, extra: { puts: { key: string; value: unknown }[]; deletes: string[] } = { puts: [], deletes: [] }): Promise<void> {
     await this.serial(async () => {

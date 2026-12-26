@@ -8,7 +8,7 @@ import type { Row, StoreState, Tables, Tx } from '../store/types';
 import { conflictId, type Conflict, type Resolution } from '../sync/conflicts';
 import { copyNotice, copyOf } from '../taskConflicts';
 import { addCopy } from './copies';
-import { liftBeforeSend, liftOrphans } from './holds';
+import { liftBeforeSend, liftOrphans, unheldTask } from './holds';
 import type { SyncedList, TaskRun } from './tasks';
 import {
   depthOf, endsPass, listConfirmed, mine, passError, sameTask, StorageFailure, syncsAt, without, withParent,
@@ -736,15 +736,13 @@ async function recordAsks(ctx: EngineContext, records: readonly ConflictRecord[]
 }
 
 /**
- * Drops recorded conflicts no row is held on, each checked right before its drop: another call
- * may have recorded the same id and held a row on it (a resolution and a pass meeting the same
- * released row), and that row must not be left held on a missing conflict.
+ * Drops recorded conflicts no row is held on, each checked when the drop's turn comes and removed
+ * in the same step (`ConflictCenter.dropIf`): another call may have recorded the same id and held a
+ * row on it (a resolution and a pass meeting the same released row), and that row must not be left
+ * held on a missing conflict.
  */
 export async function dropUnheld(ctx: EngineContext, ids: Iterable<string>): Promise<void> {
-  for (const id of ids) {
-    const held = [...ctx.store.getState().tables.tasks.values()].some((row) => row.sync?.held === id);
-    if (!held) await ctx.center.drop(id).catch(() => undefined);
-  }
+  await ctx.center.dropIf(ids, unheldTask(ctx)).catch(() => undefined);
 }
 
 /** The notices of the copies made, and the recorded conflicts no row was held on dropped. */

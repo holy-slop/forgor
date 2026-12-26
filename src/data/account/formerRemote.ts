@@ -2,7 +2,7 @@ import type { TaskList, TaskRecord } from '../../model';
 import { normalizeServer } from '../account';
 import { contentsOf } from '../engine/contentRows';
 import { rowsIn } from '../engine/rows';
-import { listChanged, taskDirty, type BoardSync, type ListSync, type TaskSync } from '../engine/types';
+import { listChanged, taskDirty, without, type BoardSync, type ListSync, type TaskSync } from '../engine/types';
 import type { LocalStore } from '../store/localStore';
 import type { FormerRemote, Row, SyncMeta, TableName, Tables, Tx } from '../store/types';
 
@@ -39,7 +39,7 @@ export function keptRow<T>(row: Row<T>, account: string | undefined, data: T = r
     if (sync.base !== undefined) former.base = sync.base;
     if (sync.sent) former.sent = sync.sent;
     if (sync.uncertain?.length) former.uncertain = sync.uncertain;
-    if (sync.relocating) former.relocating = sync.relocating;
+    if (sync.relocating) former.relocating = without(sync.relocating, 'failedReads'); // a count of this session's reads only
     next.formerRemote = former;
   } else if (account !== undefined && row.formerRemote) {
     next.formerRemote = row.formerRemote; // moved back to its backend, not re-linked yet (`placedKept`): still kept

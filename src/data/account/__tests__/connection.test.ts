@@ -16,7 +16,7 @@ import type { Timers } from '../../timers';
 import { Workspace } from '../../workspace';
 import { listEntry, todoIcs } from '../../__tests__/helpers/caldav';
 import { AccountConnection, DEMO_CONNECTED, type AccountStorage } from '../connection';
-import { accountKey } from '../formerRemote';
+import { accountKey, keptRow } from '../formerRemote';
 import type { CardSync, TaskSync } from '../../engine/types';
 
 /** Sign-in, sign-out (Remove or Keep), re-linking (#54) and Sign In Again, over the memory servers. */
@@ -1119,6 +1119,11 @@ describe('part 6 fix round 1', () => {
     expect((await server.lists.listTaskLists()).map((l) => l.displayName).sort()).toEqual(['Home', 'Work']);
     expect([...server.todos.objects.values()].filter((o) => /SUMMARY:buy milk/.test(o.ics))).toHaveLength(1);
   });
+});
+
+test('Keep on This iPhone at sign-out keeps a move\'s state but not its failed reads', () => {
+  const row = { data: { title: 'Plans' }, sync: { backend: 'nextcloud', remote: { id: 7 }, relocating: { from: 'nextcloud', to: null, failedReads: 3, sent: true } } } as const;
+  expect(keptRow(row as never, KEY).formerRemote?.relocating).toEqual({ from: 'nextcloud', to: null, sent: true });
 });
 
 describe('part 6 coverage', () => {

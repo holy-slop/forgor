@@ -289,9 +289,10 @@ export async function reviewHolds(ctx: EngineContext): Promise<void> {
  * (e.g. a held delete the cloud deleted too), or it is still in the list but not held on it. A
  * conflict is recorded before its hold, and the two are stored apart: one whose hold never came
  * (the app stopped in between, or a merge released the row, decision 13) asks about nothing. A
- * resolution recording one while this runs may lose it before its hold: holds are set only on a
- * conflict still stored (`applyFolded`, `EngineContext.hold`), so that row is never held on it; it
- * keeps its pending merge and asks again later (`settleFolded`, or its next read). Never throws.
+ * resolution recording one while this runs never ends held on a missing one: the drop checks for a
+ * hold and removes the record in one step (`ConflictCenter.dropIf`), and holds are set only on a
+ * conflict still there (`applyFolded`, `EngineContext.hold`). A row whose conflict went first keeps
+ * its pending merge and asks again later (`settleFolded`, or its next read). Never throws.
  */
 async function reviewOwners(ctx: EngineContext): Promise<void> {
   for (const conflict of ctx.center.getSnapshot().conflicts) {
@@ -304,7 +305,7 @@ async function reviewOwners(ctx: EngineContext): Promise<void> {
     if (moved && (here || moved[1].data.listId === listId)) continue; // held (its row in the list keeps it there)
     try {
       if (moved) await reown(ctx, conflict, moved[0], moved[1]);
-      else await ctx.center.drop(conflict.id);
+      else await ctx.center.dropIf([conflict.id], unheldTask(ctx)); // checked again at its turn: a hold may land first
     } catch (error) {
       ctx.log(`sync: task conflict not stored: ${errorCategory(error)}`);
     }
@@ -324,10 +325,17 @@ async function reown(ctx: EngineContext, conflict: Conflict, id: string, row: Ro
   await ctx.record(next);
   ctx.write((tx) => {
     const sync = tx.raw('tasks', id)?.sync;
-    if (sync?.held === conflict.id) tx.setSync('tasks', id, { ...sync, held: next.id });
+    if (sync?.held === conflict.id && ctx.center.has(next.id)) tx.setSync('tasks', id, { ...sync, held: next.id });
   });
-  await ctx.center.drop(conflict.id);
+  await ctx.center.dropIf([conflict.id], unheldTask(ctx));
 }
+
+/**
+ * Whether no task row is held on a conflict, read live: `ConflictCenter.dropIf` asks it when the
+ * drop's turn comes, so a hold set meanwhile keeps its conflict.
+ */
+export const unheldTask = (ctx: EngineContext) => (cid: string): boolean =>
+  ![...ctx.store.getState().tables.tasks.values()].some((row) => row.sync?.held === cid);
 
 // -- resolutions ---------------------------------------------------------------------------------
 

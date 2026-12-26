@@ -205,6 +205,42 @@ describe('ConflictCenter', () => {
     expect((await store.scan('conflict/')).map((r) => r.key)).toEqual([`conflict/${conflictId(listOwner, 'b', 'editedDeleted')}`]);
   });
 
+  it('dropIf removes, before storing, only the records its check lets go when their turn comes', async () => {
+    const { store, center } = setup();
+    const a = conflictId(listOwner, 'a', 'editedDeleted');
+    const b = conflictId(listOwner, 'b', 'editedDeleted');
+    await center.record(make(listOwner, 'a'));
+    await center.record(make(listOwner, 'b'));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const batch = store.batch.bind(store);
+    jest.spyOn(store, 'batch').mockImplementationOnce(async (puts, deletes) => {
+      await gate;
+      return batch(puts, deletes);
+    });
+    const held = new Set([b]);
+    const dropping = center.dropIf([a, b, 'nope'], (id) => !held.has(id));
+    await Promise.resolve();
+    await Promise.resolve();
+    // While the removal is being stored, the record is already gone: a hold checking now holds nothing.
+    expect(center.has(a)).toBe(false);
+    expect(center.has(b)).toBe(true);
+    release();
+    await dropping;
+    expect(center.getSnapshot().conflicts.map((c) => c.id)).toEqual([b]);
+    expect((await store.scan('conflict/')).map((r) => r.key)).toEqual([`conflict/${b}`]);
+  });
+
+  it('dropIf puts the records back when storing fails', async () => {
+    const { store, center } = setup();
+    const a = conflictId(listOwner, 'a', 'editedDeleted');
+    await center.record(make(listOwner, 'a'));
+    jest.spyOn(store, 'batch').mockRejectedValueOnce(new Error('disk full'));
+    await expect(center.dropIf([a], () => true)).rejects.toThrow('disk full');
+    expect(center.has(a)).toBe(true);
+    expect(center.getSnapshot().conflicts.map((c) => c.id)).toEqual([a]);
+  });
+
   it('fires listeners once per change, persisting first', async () => {
     const { store, center } = setup();
     center.register(ownerKey(listOwner), async () => {});
