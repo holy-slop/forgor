@@ -8,6 +8,8 @@ import type { Pending } from './leave';
 
 /** The record that says the demo server is connected (in the device's records, beside `demo/…`). */
 export const DEMO_CONNECTED = 'demo/connected';
+/** The record that says the demo's conflicts are being made: one still there at launch is a seed the app quit during. */
+export const DEMO_SEEDING = 'demo/seeding';
 
 /** What the app is connected to: nothing, a Nextcloud account (never its app password), or the demo server. */
 export type AccountState =
@@ -46,7 +48,8 @@ const NEXTCLOUD = 'nextcloud';
  * account signed in through Login Flow v2, or the demo server used as if it were one. It connects the workspace's backend and lets it go again:
  *
  * - `restore` (at launch, after Home rendered) connects the stored account, or the demo server if
- *   it was connected; nothing at launch waits for it.
+ *   it was connected (a seed the app quit during is cleared first, `cleanDemo`); nothing at launch
+ *   waits for it.
  * - `signIn` and `useDemo` connect; the account's lists and boards come in with the passes, and
  *   device items stay on the device. Lists and boards kept at an earlier sign-out from the same
  *   account re-link (#54). A fresh demo server starts with its conflicts (`seedDemo`).
@@ -124,7 +127,10 @@ export class AccountConnection {
           await this.attach(stored);
           return;
         }
-        if (await this.workspace.store.records.get<boolean>(DEMO_CONNECTED)) await this.connectDemo();
+        const records = this.workspace.store.records;
+        if (!(await records.get<boolean>(DEMO_CONNECTED)) || this.disposed) return;
+        if (await records.get<boolean>(DEMO_SEEDING)) await this.cleanDemo();
+        else await this.connectDemo();
       } catch (error) {
         this.log(`account: restoring failed: ${errorCategory(error)}`);
       }
@@ -300,6 +306,11 @@ export class AccountConnection {
     this.server = server;
     if (fresh && server.startsWithConflicts) await this.workspace.quietly(() => this.seedDemo(server));
     else await this.workspace.connect(server.adapter, { account: server.account });
+    if (this.disposed) {
+      // Quit while it connected: its dispose found nothing connected yet, so the backend goes here.
+      await this.workspace.disconnect();
+      return;
+    }
     this.set(DEMO);
   }
 
@@ -307,22 +318,52 @@ export class AccountConnection {
    * A fresh demo server (Use Demo Server, also after a Disconnect) starts with its conflicts
    * (`DemoServer.seedConflicts`), all made before the screens hear of any of it (`quietly`). A seed
    * that fails is logged (its category) and leaves a clean demo: what it made is removed, the
-   * server cleared, and a new one connected without conflicts.
+   * server cleared, and a new one connected without conflicts. While it runs the `DEMO_SEEDING`
+   * record stays, so a launch after the app quit during it clears it the same way (`cleanDemo`).
    */
   private async seedDemo(server: DemoServer): Promise<void> {
+    const records = this.workspace.store.records;
+    await records.batch([{ key: DEMO_SEEDING, value: true }]);
     await this.workspace.connect(server.adapter, { account: server.account });
     try {
       await server.seedConflicts(this.workspace);
     } catch (error) {
       this.log(`demo: seeding the conflicts failed: ${errorCategory(error)}`);
-      if (this.disposed) return;
+      if (this.disposed) return; // the record stays: the next launch clears it
       await this.workspace.disconnect();
-      await this.workspace.leave(server.adapter.id, 'remove');
-      await server.clear();
-      const clean = await this.options.demo();
-      if (this.disposed) return;
-      this.server = clean;
-      await this.workspace.connect(clean.adapter, { account: clean.account });
+      await this.startClean(server);
+      return;
     }
+    await records.batch([], [DEMO_SEEDING]);
+  }
+
+  /**
+   * At launch, the demo the app quit during the seed of (`DEMO_SEEDING`): as when the seed fails,
+   * what it made is removed, the server cleared, and a new one connected without conflicts.
+   */
+  private async cleanDemo(): Promise<void> {
+    const half = await this.options.demo();
+    if (this.disposed) return;
+    this.log('demo: clearing an unfinished seed');
+    await this.startClean(half);
+    if (this.disposed) {
+      await this.workspace.disconnect();
+      return;
+    }
+    this.set(DEMO);
+  }
+
+  /**
+   * The demo's rows leave the device and `server` is cleared; a new demo server, without
+   * conflicts, is connected (the workspace not connected before). Then the seed's record goes.
+   */
+  private async startClean(server: DemoServer): Promise<void> {
+    await this.workspace.leave(server.adapter.id, 'remove');
+    await server.clear();
+    const clean = await this.options.demo();
+    if (this.disposed) return;
+    this.server = clean;
+    await this.workspace.connect(clean.adapter, { account: clean.account });
+    await this.workspace.store.records.batch([], [DEMO_SEEDING]);
   }
 }

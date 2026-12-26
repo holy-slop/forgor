@@ -15,7 +15,7 @@ import { MemorySyncStore } from '../../sync/store';
 import type { Timers } from '../../timers';
 import { Workspace } from '../../workspace';
 import { listEntry, todoIcs } from '../../__tests__/helpers/caldav';
-import { AccountConnection, DEMO_CONNECTED, type AccountStorage } from '../connection';
+import { AccountConnection, DEMO_CONNECTED, DEMO_SEEDING, type AccountStorage } from '../connection';
 import { accountKey, keptRow } from '../formerRemote';
 import type { CardSync, TaskSync } from '../../engine/types';
 
@@ -1432,6 +1432,7 @@ describe('the demo\'s starting conflicts', () => {
     expect(seen).toHaveLength(2);
     expect(seen.every(([count, rows]) => count === all && rows === synced(workspace, 'demo').length)).toBe(true);
     expect(states).toEqual(['demo']);
+    expect(await workspace.store.records.get(DEMO_SEEDING)).toBeUndefined();
 
     // Disconnect, then Use Demo Server again: a new demo server, with its own conflicts.
     await connection.signOut('remove');
@@ -1485,5 +1486,78 @@ describe('the demo\'s starting conflicts', () => {
     expect(connection.pending().unsent).toBe(0);
     // The clean demo is the one kept: a restart restores it, and doesn't seed it.
     expect(await workspace.store.records.get(DEMO_CONNECTED)).toBe(true);
+    expect(await workspace.store.records.get(DEMO_SEEDING)).toBeUndefined();
+  });
+
+  test('quitting while the seed runs never counts the demo as connected, and lets the workspace go', async () => {
+    const workspace = await open();
+    let reached!: () => void;
+    const waiting = new Promise<void>((resolve) => (reached = resolve));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const gated = async () => {
+      const server = await createDemoServer({ now: () => NOW, records: workspace.store.records, timers: idle });
+      return {
+        ...server,
+        async seedConflicts(w: Workspace) {
+          reached();
+          await gate;
+          await server.seedConflicts(w);
+        },
+      };
+    };
+    const { connection } = connect(workspace, cloud(), { demo: gated });
+    const states: string[] = [];
+    connection.subscribe(() => states.push(connection.state.kind));
+    const using = connection.useDemo();
+    await waiting;
+    connection.dispose();
+    release();
+    await using;
+    expect(connection.state).toEqual({ kind: 'none' });
+    expect(states).toEqual([]);
+    expect(workspace.backend).toBeUndefined();
+  });
+
+  test('a seed the app quit during is cleared at the next launch, which starts a clean demo', async () => {
+    const records = new MemorySyncStore();
+    const workspace = await open(records);
+    let reached!: () => void;
+    const made = new Promise<void>((resolve) => (reached = resolve));
+    // The seed makes everything, then the app quits before the connection hears it finished.
+    const quitting = async () => {
+      const server = await createDemoServer({ now: () => NOW, records, timers: idle });
+      return {
+        ...server,
+        async seedConflicts(w: Workspace) {
+          await server.seedConflicts(w);
+          reached();
+          await new Promise(() => undefined);
+        },
+      };
+    };
+    const first = connect(workspace, cloud(), { demo: quitting });
+    void first.connection.useDemo();
+    await made;
+    expect(conflicts(workspace).length).toBeGreaterThan(0);
+    expect(await records.get(DEMO_SEEDING)).toBe(true);
+    first.connection.dispose();
+    await workspace.persisted();
+
+    // The next launch, over the same records.
+    const relaunched = await open(records);
+    expect(conflicts(relaunched).length).toBeGreaterThan(0);
+    const second = connect(relaunched, cloud(), { demo: seeding(relaunched) });
+    await second.connection.restore();
+    expect(second.connection.state).toEqual({ kind: 'demo' });
+    expect(second.demo).toHaveBeenCalledTimes(2);
+    await relaunched.sync({ full: true });
+    expect(conflicts(relaunched)).toEqual([]);
+    expect(copies(relaunched)).toEqual([]);
+    expect(listsNamed(relaunched, 'Reminders')).toHaveLength(1);
+    expect(listsNamed(relaunched, 'Book Club')).toEqual([]);
+    expect(second.connection.pending().unsent).toBe(0);
+    expect(await records.get(DEMO_SEEDING)).toBeUndefined();
+    expect(await records.get(DEMO_CONNECTED)).toBe(true);
   });
 });
