@@ -206,6 +206,43 @@ test('an unreadable saved item shows with Discard, and Discard removes it', asyn
   expect(onClose).toHaveBeenCalled();
 });
 
+test('a demo server reset has its own copy, and Discard dismisses it', async () => {
+  const inner = new MemorySyncStore();
+  await inner.batch([{ key: 'tasks/t', value: { data: { id: 't', listId: 'gone', task: { uid: 'u', title: 'Private' } } } }]);
+  const { store } = flakyStore(inner);
+  await store.hydrate();
+  const listeners = new Set<() => void>();
+  let reset = true;
+  const resetIssue = { kind: 'reset' as const, count: 1, message: 'The demo server couldn’t be restored and was reset.' };
+  let snapshot = [...store.storageIssues(), resetIssue];
+  const dismissReset = jest.fn(() => {
+    reset = false;
+    snapshot = [...store.storageIssues()];
+    listeners.forEach((l) => l());
+  });
+  const storage: Storage = {
+    storageIssues: () => (reset ? snapshot : store.storageIssues()),
+    subscribeStorage: (l) => (listeners.add(l), () => void listeners.delete(l)),
+    discardUnreadable: jest.fn(async () => undefined),
+    dismissReset,
+  };
+  await render(fakeCenter([]), jest.fn(), storage);
+  expect(sections()).toEqual([['sync-issues-storage', undefined, ['storage-issue-unreadable', 'storage-issue-reset']]]);
+  const detail = (kind: string) => nodeOf(`storage-issue-${kind}`)!.queryAll((i: Node) => i.type === 'Text').map((t: Node) => t.props.children);
+  expect(detail('reset')).toEqual(['The demo server couldn’t be restored and was reset.', 'Its sample lists and boards were set up again.']);
+  expect(detail('unreadable')).toEqual(['1 saved item couldn\'t be read on this iPhone.', 'Kept as they are until you discard them']);
+  expect(nodeOf('storage-option-reset')!.queryAll((i: Node) => i.type === 'Section')[0].props.title).toBe('Discarding dismisses this note.');
+  expect(items('reset', 'storage')).toEqual([['storage-option-reset-discard', 'Discard']]);
+  // Choosing Discard on the reset leaves the unreadable row unchosen.
+  await press('storage-option-reset-discard');
+  expect(statusIcons()).toEqual([['exclamationmark.triangle', '#FF9500'], ['checkmark', '#34C759']]);
+  await press('conflict-done');
+  expect(dismissReset).toHaveBeenCalledTimes(1);
+  expect(storage.discardUnreadable).not.toHaveBeenCalled();
+  expect(byId('storage-issue-reset')).toBeUndefined();
+  expect(byId('storage-issue-unreadable')).toBeDefined();
+});
+
 test('a save failure shows until saving recovers', async () => {
   let failing = true;
   const { store, queue } = flakyStore(new MemorySyncStore(), () => failing);

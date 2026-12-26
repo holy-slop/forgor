@@ -79,7 +79,8 @@ export function Root({ device = openDevice, clearLegacy = removeLegacyData, acco
   clearLegacy?: () => Promise<void>;
   account?: AccountPlatform;
 }) {
-  const [workspace, setWorkspace] = useState<Workspace>();
+  // Each opened workspace gets its own `Device` (keyed by `launch`), so its account connection is never another workspace's.
+  const [{ workspace, launch }, setOpened] = useState<{ workspace?: Workspace; launch: number }>({ launch: 0 });
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
@@ -94,7 +95,8 @@ export function Root({ device = openDevice, clearLegacy = removeLegacyData, acco
       opened = new Workspace({ ...device(), connectivity });
       try {
         await opened.start();
-        if (live) setWorkspace(opened);
+        const ready = opened;
+        if (live) setOpened(({ launch }) => ({ workspace: ready, launch: launch + 1 }));
       } catch {
         if (live) setFailed(true);
       }
@@ -112,7 +114,7 @@ export function Root({ device = openDevice, clearLegacy = removeLegacyData, acco
     <Host style={{ flex: 1 }}>
       {workspace ? (
         <WorkspaceContext.Provider value={workspace}>
-          <Device workspace={workspace} account={account} />
+          <Device key={launch} workspace={workspace} account={account} />
         </WorkspaceContext.Provider>
       ) : failed ? (
         <EmptyState symbol="exclamationmark.triangle" title="Couldn’t Open Your Lists"
@@ -161,10 +163,12 @@ function Device({ workspace, account }: { workspace: Workspace; account: Account
   }), [workspace, sync]);
   useEffect(() => onForeground(() => workspace.foreground()), [workspace]);
   // The account's connection, over the workspace's own records (the demo server's cloud edits read the device's rows there).
-  const connection = useMemo(() => new AccountConnection({
+  // State, not a memo: Fast Refresh keeps state but recomputes memos, and a second connection over this workspace would
+  // find its backend taken. The effect's cleanup (also Fast Refresh's) disposes it, and its next run restores it again.
+  const [connection] = useState(() => new AccountConnection({
     workspace, ...account, log,
     demo: () => createDemoServer({ now: () => new Date(), records: workspace.store.records, log }),
-  }), [workspace, account]);
+  }));
   useEffect(() => {
     void connection.restore();
     return () => connection.dispose();

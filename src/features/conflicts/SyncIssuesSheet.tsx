@@ -2,7 +2,7 @@ import { Section, Text } from '@expo/ui/swift-ui';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { errorText } from '../../data/errorText';
-import { NO_STORAGE_ISSUES, type StorageIssues } from '../../data/store/localStore';
+import { NO_STORAGE_ISSUES, type StorageIssue, type StorageIssues } from '../../data/store/localStore';
 import { ResolutionRefused, type Conflict, type ConflictCenter } from '../../data/sync/conflicts';
 import { DetailsSheetFrame } from '../../ui/details/DetailsSheetFrame';
 import { ConflictRow, readOnlyCause } from './ConflictRow';
@@ -43,13 +43,18 @@ function formatFor(conflict: Conflict, taskTitle: TaskTitle | undefined): Format
 
 const idle = () => () => {};
 
+/** The storage issues with a Discard: unreadable saved items (deleted), a demo server reset (dismissed). */
+type Discardable = Exclude<StorageIssue['kind'], 'saving'>;
+const NONE: ReadonlySet<Discardable> = new Set();
+
 /**
  * Sync Issues (docs/behaviour-rules.md, "The editor gate"), mounted once over the navigation
  * stack: the conflicts of the account's `ConflictCenter` as rows (`ConflictRow`) in untitled
  * sections (`GROUPS`: conflicts, refused changes, containers gone in the cloud, the rest of
- * read-only), then the device store's storage issues (`StorageIssueRow`: a failed save shows until saving
- * recovers; unreadable saved items offer Discard). Each row has a menu of its choices. Done
- * applies every row that has a choice; the others stay. Later closes the sheet and keeps the
+ * read-only), then the storage issues (`StorageIssueRow`: a failed save shows until saving
+ * recovers; unreadable saved items offer Discard, which deletes them; a demo server reset offers
+ * Discard, which dismisses it). Each row has a menu of its choices. Done applies every row that
+ * has a choice; the others stay. Later closes the sheet and keeps the
  * choices made so far (a choice goes when its conflict changes).
  */
 export function SyncIssuesSheet({ center, storage, isPresented, onClose, taskTitle }: {
@@ -69,19 +74,20 @@ export function SyncIssuesSheet({ center, storage, isPresented, onClose, taskTit
   const issues = useSyncExternalStore(subscribeStorage, () => storage?.storageIssues() ?? NO_STORAGE_ISSUES);
   const [drafts, setDrafts] = useState<Record<string, ConflictDraft>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
-  // Discard chosen for the unreadable saved items.
-  const [discard, setDiscard] = useState(false);
-  const [discardError, setDiscardError] = useState<string>();
+  // Discard chosen, per storage issue kind (unreadable saved items, a demo server reset).
+  const [discards, setDiscards] = useState<ReadonlySet<Discardable>>(NONE);
+  const [discardErrors, setDiscardErrors] = useState<Partial<Record<Discardable, string>>>({});
   const [busy, setBusy] = useState(false);
   const draftOf = (key: string) => drafts[key] ?? EMPTY_DRAFT;
   const ready = conflicts.flatMap((c) => {
     const resolution = resolutionOf(c, draftOf(draftKey(c)));
     return resolution ? [{ id: c.id, resolution }] : [];
   });
-  const unreadable = issues.some((issue) => issue.kind === 'unreadable');
-  const discarding = discard && unreadable;
+  const chosen = issues.flatMap((issue) => (issue.kind !== 'saving' && discards.has(issue.kind) ? [issue.kind] : []));
+  const discarding = chosen.length > 0;
 
   const setDraft = (key: string, next: ConflictDraft) => setDrafts((all) => ({ ...all, [key]: next }));
+  const choose = (kind: Discardable) => () => setDiscards((all) => new Set([...all, kind]));
   const sorted = [...conflicts].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]); // a stable sort
   const groups = GROUPS.map((id) => ({ id, rows: sorted.filter((c) => groupOf(c) === id) }))
     .filter((group) => group.rows.length);
@@ -102,17 +108,21 @@ export function SyncIssuesSheet({ center, storage, isPresented, onClose, taskTit
         failed[id] = 'Couldn’t apply this: ' + (err instanceof ResolutionRefused ? err.message : errorText(err));
       }
     }
-    let discardFailed: string | undefined;
-    if (discarding && storage) {
+    const discardFailed: Partial<Record<Discardable, string>> = {};
+    const discarded = new Set<Discardable>();
+    for (const kind of chosen) {
+      if (!storage) break;
       try {
-        await storage.discardUnreadable();
-        setDiscard(false);
+        if (kind === 'unreadable') await storage.discardUnreadable();
+        else storage.dismissReset?.();
+        discarded.add(kind);
       } catch (err) {
-        discardFailed = 'Couldn’t apply this: ' + errorText(err);
+        discardFailed[kind] = 'Couldn’t apply this: ' + errorText(err);
       }
     }
+    setDiscards((all) => new Set([...all].filter((kind) => !discarded.has(kind))));
     setErrors(failed);
-    setDiscardError(discardFailed);
+    setDiscardErrors(discardFailed);
     setBusy(false);
     const left = center.getSnapshot().conflicts;
     // Choices for conflicts that are gone or changed go with them.
@@ -139,9 +149,9 @@ export function SyncIssuesSheet({ center, storage, isPresented, onClose, taskTit
       {issues.length ? (
         <Section testID="sync-issues-storage">
           {issues.map((issue) => (
-            <StorageIssueRow key={issue.kind} issue={issue} discard={issue.kind === 'unreadable' && discard}
-              error={issue.kind === 'unreadable' ? discardError : undefined}
-              onDiscard={issue.kind === 'unreadable' ? () => setDiscard(true) : undefined} />
+            <StorageIssueRow key={issue.kind} issue={issue} discard={issue.kind !== 'saving' && discards.has(issue.kind)}
+              error={issue.kind !== 'saving' ? discardErrors[issue.kind] : undefined}
+              onDiscard={issue.kind !== 'saving' ? choose(issue.kind) : undefined} />
           ))}
         </Section>
       ) : null}

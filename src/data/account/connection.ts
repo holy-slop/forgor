@@ -67,6 +67,8 @@ export class AccountConnection {
   private readonly listeners = new Set<() => void>();
   private queue: Promise<unknown> = Promise.resolve();
   private disposed = false;
+  /** The last `dispose`'s save and disconnect: a `restore` after it waits for them. */
+  private closing: Promise<void> = Promise.resolve();
   private readonly log: (message: string) => void;
 
   constructor(private readonly options: AccountConnectionOptions) {
@@ -113,6 +115,7 @@ export class AccountConnection {
   restore(): Promise<void> {
     this.disposed = false;
     return this.serial(async () => {
+      await this.closing;
       if (this.disposed || this.current.kind !== 'none') return;
       try {
         const stored = await this.options.storage.load();
@@ -242,12 +245,21 @@ export class AccountConnection {
   }
 
   /**
-   * The app quits (or the effect that made it is cleaned up): the demo server's state is saved, and
-   * nothing connects after this until `restore` runs again. Listeners leave by their own undo.
+   * The app quits (or the effect that holds it is cleaned up, as Fast Refresh does): the demo
+   * server's state is saved and the workspace's backend let go (the stored account and the demo's
+   * connected record stay), so `restore` on this connection, or a new connection over the same
+   * workspace, connects again. Nothing connects after this until `restore` runs. Listeners leave by
+   * their own undo.
    */
   dispose(): void {
     this.disposed = true;
-    void this.flush();
+    const saved = this.flush();
+    const connected = this.current.kind !== 'none';
+    const letGo = connected ? this.workspace.disconnect() : Promise.resolve();
+    this.closing = Promise.all([saved, letGo]).then(() => undefined, () => undefined);
+    this.account = undefined;
+    this.server = undefined;
+    if (connected) this.set(NONE);
   }
 
   private backend(): string | undefined {
@@ -270,7 +282,7 @@ export class AccountConnection {
     if (this.disposed) return;
     if (fresh) await this.workspace.store.records.batch([{ key: DEMO_CONNECTED, value: true }]);
     // Its saved state couldn't be read and was seeded again: Sync Issues says so.
-    if (server.restoreFailed) this.workspace.noteUnreadable();
+    if (server.restoreFailed) this.workspace.noteReset();
     this.server = server;
     await this.workspace.connect(server.adapter, { account: server.account });
     this.set(DEMO);

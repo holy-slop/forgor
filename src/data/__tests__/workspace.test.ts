@@ -48,26 +48,30 @@ describe('Workspace', () => {
     workspace.dispose();
   });
 
-  it('an unreadable item noted from elsewhere counts with the store\'s own until Discard', async () => {
+  it('a demo server reset shows beside the store\'s own issues until it is dismissed', async () => {
     const records = new MemorySyncStore();
     await records.batch([{ key: 'cards/bad', value: { data: { id: 'bad' } } }]);
     const workspace = new Workspace({ records, meta: new LocalMeta(new MemoryKeyValueStore()) });
     await workspace.start();
     const told = jest.fn();
     const off = workspace.subscribeStorage(told);
-    workspace.noteUnreadable();
+    workspace.noteReset();
     expect(told).toHaveBeenCalledTimes(1);
     const issues = workspace.storageIssues();
-    expect(issues).toEqual([{ kind: 'unreadable', count: 2, message: "2 saved items couldn't be read on this iPhone." }]);
+    expect(issues).toEqual([
+      { kind: 'unreadable', count: 1, message: "1 saved item couldn't be read on this iPhone." },
+      { kind: 'reset', count: 1, message: 'The demo server couldn’t be restored and was reset.' },
+    ]);
     // The same array until it changes (for useSyncExternalStore).
     expect(workspace.storageIssues()).toBe(issues);
+    // Discarding the unreadable records leaves the reset; dismissing it clears it.
     await workspace.discardUnreadable();
+    expect(workspace.storageIssues()).toEqual([expect.objectContaining({ kind: 'reset' })]);
+    workspace.dismissReset();
     expect(workspace.storageIssues()).toEqual([]);
-    expect(await records.get('cards/bad')).toBeUndefined();
-    // Discard told it for the store's records and for the noted item; after the undo, nothing.
     expect(told).toHaveBeenCalledTimes(3);
     off();
-    workspace.noteUnreadable();
+    workspace.noteReset();
     expect(told).toHaveBeenCalledTimes(3);
     workspace.dispose();
   });

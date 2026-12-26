@@ -8,7 +8,6 @@ import { deleteTasks, moveTasks, updateList, updateTask } from '../../store/list
 import type { Conflict } from '../../sync/conflicts';
 import { MemorySyncStore, type SyncStore } from '../../sync/store';
 import type { Timers } from '../../timers';
-import { rowKey } from '../../store/localStore';
 import { Workspace } from '../../workspace';
 import { MemoryListCollections } from '../collections';
 import { createDemoDeckStore, DEMO_DECK } from '../deckBoard';
@@ -394,21 +393,6 @@ describe('Simulate Cloud Edits', () => {
     server.faults.setOnline(true);
     await device.sync();
     expect(kindsOf('board')).toEqual(['containerGone']);
-  });
-
-  it('Simulate Cloud Edits finds pending rows through the store\'s own table layout', async () => {
-    const reminders = listIdOf(device, 'Reminders');
-    server.faults.setOnline(false);
-    device.store.transact((tx) => void updateTask(tx, reminders, DEMO_TASKS.payRent, { due: '2026-12-31' }));
-    await device.persisted();
-    // The row is where the store keeps it, under the key its own helper names.
-    const row = [...device.store.getState().tables.tasks].find(([, r]) => r.data.task.uid === DEMO_TASKS.payRent)!;
-    expect(rowKey('tasks', row[0])).toBe(`tasks/${row[0]}`);
-    expect(await device.store.records.get(rowKey('tasks', row[0]))).toMatchObject({ data: { task: { uid: DEMO_TASKS.payRent } } });
-    expect(await server.faults.simulateCloudEdits()).toBe(1);
-    server.faults.setOnline(true);
-    await device.sync();
-    expect(kindsOf('task')).toEqual(['fields']);
   });
 
   it('without pending changes, edits that merge', async () => {

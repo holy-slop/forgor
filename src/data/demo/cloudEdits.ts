@@ -6,7 +6,7 @@ import type { MemoryDeckServer } from '../deck/memoryServer';
 import type { DeckRequest } from '../deck/transport';
 import { listDirty, sameTask, taskDirty, type BoardSync, type CardBase, type CardSync, type ColumnSync, type ListSync, type TaskSync } from '../engine/types';
 import type { MemoryTodoStore } from '../memoryStore';
-import { parseRowKey, rowKey } from '../store/localStore';
+import { parseRowKey, rowKey } from '../store/rowKeys';
 import type { Row, TableName } from '../store/types';
 import { isObject } from '../sync/guards';
 import type { SyncStore } from '../sync/store';

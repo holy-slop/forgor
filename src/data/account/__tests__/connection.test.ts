@@ -1027,7 +1027,7 @@ describe('part 6 residuals', () => {
     expect(workspace.backend?.id).toBe('nextcloud');
   });
 
-  test('renew after the connection is disposed lets the new app password go and leaves the workspace connected', async () => {
+  test('renew after the connection is disposed lets the new app password go and connects nothing', async () => {
     const server = cloud();
     const workspace = await open();
     let as = ALICE;
@@ -1048,7 +1048,9 @@ describe('part 6 residuals', () => {
     await connection.renew();
     expect(revoke).toHaveBeenCalledWith(as);
     expect(storage.store).not.toHaveBeenCalled();
-    expect(workspace.backend?.id).toBe('nextcloud');
+    expect(storage.account).toEqual(ALICE);
+    // The dispose let the workspace's backend go (a restore connects it again); the renew connects nothing.
+    expect(workspace.backend).toBeUndefined();
   });
 
   test('the sign-out warning doesn\'t count a reorder of a read-only list', async () => {
@@ -1263,10 +1265,62 @@ describe('part 6 app residuals', () => {
     await workspace.sync();
     expect(listsNamed(workspace, 'Reminders')).toHaveLength(1);
     expect(workspace.storageIssues()).toEqual([
-      { kind: 'unreadable', count: 1, message: "1 saved item couldn't be read on this iPhone." },
+      { kind: 'reset', count: 1, message: 'The demo server couldn’t be restored and was reset.' },
     ]);
-    // Discard clears it.
-    await workspace.discardUnreadable();
+    // Discard dismisses it.
+    workspace.dismissReset();
     expect(workspace.storageIssues()).toEqual([]);
+  });
+});
+
+describe('part 6 app fix round 1', () => {
+  test('a new connection over the same workspace, after the old one\'s dispose, reaches the demo server', async () => {
+    const records = new MemorySyncStore();
+    const workspace = await open(records);
+    const first = connect(workspace, cloud());
+    await first.connection.useDemo();
+    await workspace.sync();
+    expect(workspace.backend?.id).toBe('demo');
+    // Fast Refresh: the old connection goes, a new one over the same workspace restores.
+    first.connection.dispose();
+    const second = connect(workspace, cloud());
+    await second.connection.restore();
+    expect(second.log).not.toHaveBeenCalled();
+    expect(second.connection.state).toEqual({ kind: 'demo' });
+    expect(workspace.backend?.id).toBe('demo');
+    await workspace.sync();
+    expect(listsNamed(workspace, 'Reminders')).toHaveLength(1);
+    expect(workspace.conflicts.getSnapshot().conflicts).toEqual([]);
+  });
+
+  test('a new connection over the same workspace, after the old one\'s dispose, reaches the Nextcloud account', async () => {
+    const server = cloud();
+    const workspace = await open();
+    const storage = memoryStorage();
+    const first = connect(workspace, server, { storage });
+    await first.connection.signIn('cloud.example');
+    await workspace.sync();
+    first.connection.dispose();
+    const second = connect(workspace, server, { storage });
+    await second.connection.restore();
+    expect(second.log).not.toHaveBeenCalled();
+    expect(second.connection.state).toEqual({ kind: 'nextcloud', loginName: 'alice', server: SERVER });
+    expect(second.makeAdapter).toHaveBeenCalledWith(ALICE);
+    // The workspace's engine is the new connection's: Sign In Again goes through it.
+    const adapters = second.makeAdapter.mock.results.length;
+    await second.connection.renew();
+    expect(second.makeAdapter.mock.results.length).toBe(adapters + 1);
+    expect(workspace.backend?.id).toBe('nextcloud');
+  });
+
+  test('the same connection disposed and restored (an effect re-run) is connected again', async () => {
+    const workspace = await open();
+    const { connection, demo } = connect(workspace, cloud());
+    await connection.useDemo();
+    connection.dispose();
+    await connection.restore();
+    expect(connection.state).toEqual({ kind: 'demo' });
+    expect(workspace.backend?.id).toBe('demo');
+    expect(demo).toHaveBeenCalledTimes(2);
   });
 });

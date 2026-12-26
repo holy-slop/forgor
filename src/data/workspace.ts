@@ -130,9 +130,9 @@ export class Workspace implements StorageIssues {
   private disposed = false;
   private statusSnapshot: WorkspaceStatus = UNCONNECTED;
   private readonly statusListeners = new Set<() => void>();
-  /** Saved items read elsewhere that couldn't be read (`noteUnreadable`), until Discard. */
-  private unreadableElsewhere = 0;
-  private mergedIssues?: { from: readonly StorageIssue[]; extra: number; issues: readonly StorageIssue[] };
+  /** The demo server was reset (`noteReset`), until dismissed. */
+  private reset = false;
+  private withReset?: { from: readonly StorageIssue[]; issues: readonly StorageIssue[] };
   private readonly storageListeners = new Set<() => void>();
   /** Open `watchComments` watches, each with the connected engine's watch while one is connected. */
   private readonly watches = new Set<Watch>();
@@ -500,18 +500,14 @@ export class Workspace implements StorageIssues {
 
   /**
    * What is wrong with the device's storage (Sync Issues lists and counts it beside the conflicts):
-   * the device store's issues, with the saved items read elsewhere that couldn't be read
-   * (`noteUnreadable`) counted in its unreadable ones. The same array until that changes.
+   * the device store's issues, then the demo server's reset (`noteReset`) until it is dismissed.
+   * The same array until that changes.
    */
   storageIssues = (): readonly StorageIssue[] => {
     const own = this.store.storageIssues();
-    if (!this.unreadableElsewhere) return own;
-    if (this.mergedIssues?.from !== own || this.mergedIssues.extra !== this.unreadableElsewhere) {
-      const unreadable = own.find((issue) => issue.kind === 'unreadable')?.count ?? 0;
-      const issues = [...own.filter((issue) => issue.kind !== 'unreadable'), storageIssue('unreadable', unreadable + this.unreadableElsewhere)];
-      this.mergedIssues = { from: own, extra: this.unreadableElsewhere, issues };
-    }
-    return this.mergedIssues.issues;
+    if (!this.reset) return own;
+    if (this.withReset?.from !== own) this.withReset = { from: own, issues: [...own, storageIssue('reset', 1)] };
+    return this.withReset.issues;
   };
 
   /** Runs whenever `storageIssues()` changes; returns the undo. */
@@ -525,21 +521,25 @@ export class Workspace implements StorageIssues {
   };
 
   /**
-   * Saved state outside the device store that couldn't be read and was set up again (the demo
-   * server's): one more unreadable saved item in Sync Issues, so it isn't replaced silently.
-   * Discard clears it (nothing is left to delete).
+   * The demo server's saved state couldn't be read and was seeded again: Sync Issues says so
+   * (`reset`), so it isn't replaced silently, until `dismissReset`.
    */
-  noteUnreadable(): void {
-    this.unreadableElsewhere++;
+  noteReset(): void {
+    if (this.reset) return;
+    this.reset = true;
+    this.tellStorage();
+  }
+
+  /** Dismisses the demo server's reset (its Discard in Sync Issues: nothing is left to delete). */
+  dismissReset(): void {
+    if (!this.reset) return;
+    this.reset = false;
     this.tellStorage();
   }
 
   /** Deletes the records kept at launch because they couldn't be read (Sync Issues' Discard). */
-  async discardUnreadable(): Promise<void> {
-    await this.store.discardUnreadable();
-    if (!this.unreadableElsewhere) return;
-    this.unreadableElsewhere = 0;
-    this.tellStorage();
+  discardUnreadable(): Promise<void> {
+    return this.store.discardUnreadable();
   }
 
   private tellStorage(): void {

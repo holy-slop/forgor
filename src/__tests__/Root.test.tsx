@@ -449,6 +449,39 @@ test('AccountConnection survives an effect re-run (Strict Mode runs every effect
   expect(home().nextcloud!.connection.state).toEqual({ kind: 'nextcloud', loginName: 'alice', server: 'https://cloud.example' });
 });
 
+test('one account connection per workspace: kept across renders, a new one for a new workspace', async () => {
+  const { records, kv } = phone();
+  const account = signedOut();
+  const device = (): DeviceStorage => ({ records, meta: new LocalMeta(kv) });
+  const clearLegacy = jest.fn(async () => {});
+  await launch(device, clearLegacy, account);
+  const first = home().nextcloud!.connection;
+  await act(async () => first.useDemo());
+  await settle();
+  const workspace = running();
+  await act(async () => view!.render(<Root device={device} clearLegacy={clearLegacy} account={account} />));
+  expect(home().nextcloud!.connection).toBe(first);
+  expect(workspace.backend?.id).toBe('demo');
+
+  // The device storage opens again (a new workspace over the same records): its own connection restores the demo.
+  const start = jest.spyOn(Workspace.prototype, 'start');
+  const again = (): DeviceStorage => ({ records, meta: new LocalMeta(kv) });
+  try {
+    await act(async () => view!.render(<Root device={again} clearLegacy={clearLegacy} account={account} />));
+    await settle();
+    await settle();
+  } finally {
+    opened = start.mock.contexts.at(-1) as Workspace | undefined;
+    start.mockRestore();
+  }
+  const second = home().nextcloud!.connection;
+  expect(second).not.toBe(first);
+  expect(running()).not.toBe(workspace);
+  expect(second.state).toEqual({ kind: 'demo' });
+  expect(running().backend?.id).toBe('demo');
+  expect(workspace.backend).toBeUndefined();
+});
+
 test('a demo server connected before reconnects at launch, saves when the app goes to the background, and hands Home its faults', async () => {
   const { device, records } = phone();
   await launch(device);

@@ -3,6 +3,7 @@ import type { SyncStore } from '../sync/store';
 import type { Timers } from '../timers';
 import { WriteBehind, type WriteBatch } from '../sync/writeBehind';
 import { emptyIndexes, emptyTables, live, updateIndexes } from './indexes';
+import { parseRowKey, rowKey } from './rowKeys';
 import { hasShape, parentOf } from './shapes';
 import type { DataOf, Row, StoreState, SyncMeta, TableName, Tables, Tx } from './types';
 
@@ -11,13 +12,14 @@ const TABLES: TableName[] = ['lists', 'tasks', 'boards', 'columns', 'cards', 'la
 
 /**
  * Something wrong with what the device keeps (Sync Issues): changes that couldn't be saved yet
- * (`saving`: the write-behind retries them; it goes once a save succeeds), or records kept at
- * launch that couldn't be read (`unreadable`: corrupt, of another version, or whose list, board or
- * card is gone; `discardUnreadable` deletes them). `message` is plain copy: no titles, keys or
- * error text.
+ * (`saving`: the write-behind retries them; it goes once a save succeeds), records kept at launch
+ * that couldn't be read (`unreadable`: corrupt, of another version, or whose list, board or card is
+ * gone; `discardUnreadable` deletes them), or the demo server's saved state that couldn't be read
+ * and was seeded again (`reset`, the workspace's: `dismissReset` dismisses it). `message` is plain
+ * copy: no titles, keys or error text.
  */
 export interface StorageIssue {
-  kind: 'saving' | 'unreadable';
+  kind: 'saving' | 'unreadable' | 'reset';
   count: number;
   message: string;
 }
@@ -26,6 +28,7 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
 const TEXT: Record<StorageIssue['kind'], (count: number) => string> = {
   saving: (count) => `Couldn't save ${plural(count, 'change', 'changes')} on this iPhone. Retrying…`,
   unreadable: (count) => `${plural(count, 'saved item', 'saved items')} couldn't be read on this iPhone.`,
+  reset: () => 'The demo server couldn’t be restored and was reset.',
 };
 
 /** The issue of that kind with `count` records, in plain words. */
@@ -36,7 +39,7 @@ export const NO_STORAGE_ISSUES: readonly StorageIssue[] = [];
 
 /**
  * Where the Sync Issues sheet and Home's count read the storage issues (the workspace routes the
- * device store's and the demo server's), and the Discard of the unreadable ones.
+ * device store's and the demo server's reset), and their Discard.
  */
 export interface StorageIssues {
   /** What is wrong now (the same array until that changes). */
@@ -45,16 +48,11 @@ export interface StorageIssues {
   subscribeStorage(listener: () => void): () => void;
   /** Deletes what couldn't be read; rejects, keeping it, when the device store fails. */
   discardUnreadable(): Promise<void>;
+  /** Dismisses the note that the demo server was reset (`reset`; only the workspace has one). */
+  dismissReset?(): void;
 }
 
-/** The record key of a row: `<table>/<id>` (also what Simulate Cloud Edits scans for). */
-export const rowKey = (table: TableName, id: string): string => `${table}/${id}`;
-
-/** A row's table and id from its record key (`rowKey`'s inverse). */
-export function parseRowKey(key: string): { table: TableName; id: string } {
-  const slash = key.indexOf('/');
-  return { table: key.slice(0, slash) as TableName, id: key.slice(slash + 1) };
-}
+export { parseRowKey, rowKey } from './rowKeys';
 
 /** Told the tables a user commit changed. */
 export type EditListener = (tables: ReadonlySet<TableName>) => void;
