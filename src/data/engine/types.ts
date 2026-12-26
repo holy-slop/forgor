@@ -289,8 +289,9 @@ export interface EngineContext {
   /** The adapter's label ('Nextcloud', 'Demo Server'), for choices that name the backend (#55). */
   readonly backendLabel: string;
   /**
-   * The account the adapter connects to (`'<server>|<loginName>'`, or `'demo'`): device rows kept
-   * from it at sign-out (`formerRemote`) re-link to the listed containers they came from (#54).
+   * The account the adapter connects to (`'<server>|<loginName>'`, or the demo server's
+   * `'demo:<instance>'`): device rows kept from it at sign-out (`formerRemote`) re-link to the
+   * listed containers they came from (#54).
    * Unknown: nothing re-links.
    */
   readonly account?: string;

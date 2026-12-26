@@ -24,13 +24,13 @@ export class MemoryTodoStore implements TodoStore {
   /** Called after a write took effect, before its response returns; a throw loses the response. */
   afterRequest?: (call: string) => void | Promise<void>;
   /**
-   * The device's network as the demo server switches it (the Demo menu's network switch, back with
-   * part 5): while `online` is false every call fails with what `fetch` throws offline, before it
+   * The device's network as the demo server switches it (Home's Demo submenu, Go Offline /
+   * Go Online): while `online` is false every call fails with what `fetch` throws offline, before it
    * is served.
    */
   network?: { online: boolean };
   /**
-   * The demo server's Fail Next Move (the Demo menu, back with part 5): the next MOVE fails with
+   * The demo server's Fail Next Move (Home's Demo submenu): the next MOVE fails with
    * this error, before it is served, then the hook clears. Independent of the test seams.
    */
   failNextMove?: Error;

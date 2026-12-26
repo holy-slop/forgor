@@ -113,7 +113,7 @@ test('Use Demo Server connects the demo; Disconnect asks Remove or Keep', async 
   await press('sign-out-keep');
   expect(connection.state).toEqual({ kind: 'none' });
   expect(workspace.backend).toBeUndefined();
-  expect(kept.every((id) => workspace.store.getState().tables.lists.get(id)?.formerRemote?.account === 'demo')).toBe(true);
+  expect(kept.every((id) => workspace.store.getState().tables.lists.get(id)?.formerRemote?.account.startsWith('demo:'))).toBe(true);
   expect(await workspace.store.records.get(DEMO_CONNECTED)).toBeUndefined();
   expect(all('account-demo')).toHaveLength(1);
 });

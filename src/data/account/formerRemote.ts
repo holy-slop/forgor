@@ -20,8 +20,6 @@ export const accountKey = (account: { server: string; loginName: string }): stri
   return `${server}|${account.loginName}`;
 };
 
-/** The demo server's account key. */
-export const DEMO_ACCOUNT = 'demo';
 
 type Synced = SyncMeta & { remote?: unknown; base?: unknown };
 

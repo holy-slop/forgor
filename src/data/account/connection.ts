@@ -3,7 +3,7 @@ import type { BackendAdapter } from '../backends/types';
 import type { DemoFaults, DemoServer } from '../demo/server';
 import { errorCategory } from '../errorText';
 import type { Workspace } from '../workspace';
-import { accountKey, DEMO_ACCOUNT } from './formerRemote';
+import { accountKey } from './formerRemote';
 import type { Pending } from './leave';
 
 /** The record that says the demo server is connected (in the device's records, beside `demo/…`). */
@@ -183,7 +183,7 @@ export class AccountConnection {
       if (!backend) return;
       const account = this.account;
       await this.workspace.disconnect();
-      await this.workspace.leave(backend, choice === 'remove' ? 'remove' : { keep: account ? accountKey(account) : DEMO_ACCOUNT });
+      await this.workspace.leave(backend, choice === 'remove' ? 'remove' : { keep: account ? accountKey(account) : this.server!.account });
       await this.workspace.persisted();
       if (account) {
         await this.options.revoke(account).catch((error) => this.log(`account: revoking failed: ${errorCategory(error)}`));
@@ -230,7 +230,7 @@ export class AccountConnection {
     if (this.disposed) return;
     if (fresh) await this.workspace.store.records.batch([{ key: DEMO_CONNECTED, value: true }]);
     this.server = server;
-    await this.workspace.connect(server.adapter, { account: DEMO_ACCOUNT });
+    await this.workspace.connect(server.adapter, { account: server.account });
     this.set(DEMO);
   }
 }

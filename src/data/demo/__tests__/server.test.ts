@@ -165,6 +165,19 @@ describe('the demo server', () => {
     expect(device.conflicts.getSnapshot().conflicts).toEqual([]);
   });
 
+  it('a restored demo server keeps its account key; a fresh seed after clear gets a new one', async () => {
+    const records = new MemorySyncStore();
+    const clock = manualTimers();
+    const first = await createDemoServer({ now: () => NOW, records, timers: clock.timers });
+    expect(first.account).toMatch(/^demo:./);
+    const restored = await createDemoServer({ now: () => LATER, records, timers: clock.timers });
+    expect(restored.account).toBe(first.account);
+    await restored.clear();
+    const fresh = await createDemoServer({ now: () => LATER, records, timers: clock.timers });
+    expect(fresh.account).toMatch(/^demo:./);
+    expect(fresh.account).not.toBe(first.account);
+  });
+
   it('saves a changed state after a served write, debounced', async () => {
     const records = new MemorySyncStore();
     const clock = manualTimers();

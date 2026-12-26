@@ -283,7 +283,7 @@ Decided by the owner during review: moving to the device always deletes from Nex
 - ~~Part 5: restore Archive (now offered only for boards with a sync backend, `BoardSnapshot.archivable`) when archive browsing or sync exists.~~ Done in part 5: sync exists, so Archive shows for boards on a connected account (moving one to the device hides it); device boards still have none until archive browsing exists.
 - Part 6: online-first leftovers: Home's tag-edit retry queue, description-draft recovery, `createLocalMeta`/`createAccountStorage`/`openAccountRecords`.
 - Part 6: `killAndRelaunch` leaks on early failure; the deck-integration "upcoming: done cards left out" live check; the `listUrls` fallback in saved smart lists; leftover `url` variable names.
-- Part 6: the AGENTS.md Purity line, the `Tx` type export, fixtures' `name in ids`, and `ListSession`'s unused `now`; `docs/development.md`'s Demo menu section and sample-data mention, and the archive line in `docs/features.md`.
+- Part 6: the AGENTS.md Purity line, the `Tx` type export, fixtures' `name in ids`, and `ListSession`'s unused `now`; ~~`docs/development.md`'s Demo menu section~~ (done in part 5, Task 8) and sample-data mention, and the archive line in `docs/features.md`.
 
 ## Carried into later parts (from the part 3 final review)
 

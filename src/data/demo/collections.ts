@@ -12,8 +12,8 @@ export interface ListCollectionsState {
 export class MemoryListCollections implements ListCollections {
   private readonly lists = new Map<string, TaskListInfo>();
   /**
-   * The device's network as the demo server switches it (the Demo menu's network switch, back with
-   * part 5): offline, every call fails as `fetch` does.
+   * The device's network as the demo server switches it (Home's Demo submenu, Go Offline /
+   * Go Online): offline, every call fails as `fetch` does.
    */
   network?: { online: boolean };
   /** Lists the listing leaves out (the demo's Hide a List: as if unshared elsewhere); they stay writable. */

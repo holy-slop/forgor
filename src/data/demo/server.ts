@@ -3,6 +3,7 @@ import type { BackendAdapter } from '../backends/types';
 import { MemoryDeckServer, type DeckServerState } from '../deck/memoryServer';
 import { HttpError } from '../errors';
 import { errorCategory } from '../errorText';
+import { defaultNewUid } from '../../model/tree';
 import { MemoryTodoStore, type TodoStoreState } from '../memoryStore';
 import type { SyncStore } from '../sync/store';
 import { realTimers, type Timers } from '../sync/writeBehind';
@@ -13,7 +14,7 @@ import { DEMO_LIST, DEMO_LISTS } from './sampleTasks';
 import { createDemoStore } from './store';
 
 /** The records the demo server's state lives in: the task store, the list collections, the Deck server. */
-export const DEMO_RECORDS = { todos: 'demo/todos', lists: 'demo/lists', deck: 'demo/deck' } as const;
+export const DEMO_RECORDS = { todos: 'demo/todos', lists: 'demo/lists', deck: 'demo/deck', instance: 'demo/instance' } as const;
 
 /** A change is saved this long after the first served write that made it (later ones join that save). */
 export const SAVE_DELAY_MS = 300;
@@ -47,6 +48,12 @@ export interface DemoServer {
   save(): Promise<void>;
   /** Deletes the demo records: the next `createDemoServer` seeds again. Nothing is saved after it. */
   clear(): Promise<void>;
+  /**
+   * The account key the workspace connects with (`'demo:<instance>'`): each seeded server has its
+   * own instance id, kept through restores, so lists and boards kept at a Disconnect re-link only
+   * to that same server, never to a fresh seed (docs/conflicts.md #54).
+   */
+  readonly account: string;
 }
 
 export interface DemoServerOptions {
@@ -61,12 +68,16 @@ export interface DemoServerOptions {
   timers?: Timers;
   /** Categories only: never names, titles, URLs or raw messages. */
   log?: (message: string) => void;
+  /** A new seed's instance id (`defaultNewUid` by default). */
+  newId?: () => string;
 }
 
 interface Servers {
   todos: MemoryTodoStore;
   lists: MemoryListCollections;
   deck: MemoryDeckServer;
+  /** The seeded server's instance id (missing in records saved before it existed). */
+  instance?: string;
 }
 
 /** The list collections wired to the task store as a real server is: a new list is known, a deleted one takes its tasks. */
@@ -80,10 +91,11 @@ function seed(now: () => Date): Servers {
 
 /** The servers as last saved; undefined without saved records. Throws on records it can't read. */
 async function restore(records: SyncStore, now: () => Date): Promise<Servers | undefined> {
-  const [todosState, listsState, deckState] = await Promise.all([
+  const [todosState, listsState, deckState, instance] = await Promise.all([
     records.get<TodoStoreState>(DEMO_RECORDS.todos),
     records.get<ListCollectionsState>(DEMO_RECORDS.lists),
     records.get<DeckServerState>(DEMO_RECORDS.deck),
+    records.get<unknown>(DEMO_RECORDS.instance),
   ]);
   if (todosState === undefined && listsState === undefined && deckState === undefined) return undefined;
   const todos = new MemoryTodoStore(DEMO_LIST.url);
@@ -92,7 +104,7 @@ async function restore(records: SyncStore, now: () => Date): Promise<Servers | u
   lists.restore(listsState!);
   const deck = new MemoryDeckServer({ user: { uid: 'demo', displayName: 'You' }, now });
   deck.restore(deckState!);
-  return { todos, lists, deck };
+  return { todos, lists, deck, instance: typeof instance === 'string' && instance ? instance : undefined };
 }
 
 /**
@@ -113,7 +125,9 @@ export async function createDemoServer(options: DemoServerOptions): Promise<Demo
   } catch (error) {
     log(`demo: restoring failed: ${errorCategory(error)}`);
   }
-  const { todos, lists, deck } = restored ?? seed(now);
+  const { todos, lists, deck, instance: kept } = restored ?? seed(now);
+  // A seed (or saved state without one) gets a new instance id, saved with the state at once.
+  const instance = kept ?? (options.newId ?? defaultNewUid)();
   const network = { online: true };
   todos.network = network;
   lists.network = network;
@@ -130,6 +144,7 @@ export async function createDemoServer(options: DemoServerOptions): Promise<Demo
         { key: DEMO_RECORDS.todos, value: todos.snapshot() },
         { key: DEMO_RECORDS.lists, value: lists.snapshot() },
         { key: DEMO_RECORDS.deck, value: deck.snapshot() },
+        { key: DEMO_RECORDS.instance, value: instance },
       ]);
     } catch (error) {
       log(`demo: saving failed: ${errorCategory(error)}`);
@@ -147,7 +162,7 @@ export async function createDemoServer(options: DemoServerOptions): Promise<Demo
       void save();
     }, SAVE_DELAY_MS);
   };
-  if (!restored) await save();
+  if (!restored || !kept) await save();
   todos.changed = changed;
   lists.changed = changed;
   deck.changed = changed;
@@ -173,6 +188,7 @@ export async function createDemoServer(options: DemoServerOptions): Promise<Demo
   return {
     adapter,
     faults,
+    account: `demo:${instance}`,
     save,
     clear() {
       cleared = true;

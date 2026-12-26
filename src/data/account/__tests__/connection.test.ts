@@ -455,18 +455,42 @@ test('disconnecting the demo asks Remove or Keep', async () => {
   expect(connection.faults).toBeUndefined();
   expect(workspace.backend).toBeUndefined();
   expect(tables(workspace).lists.get(demoLists[0])!.data.name).toBe('Renamed here');
-  expect(tables(workspace).lists.get(demoLists[0])!.formerRemote).toMatchObject({ backend: 'demo', account: 'demo' });
+  expect(tables(workspace).lists.get(demoLists[0])!.formerRemote).toMatchObject({ backend: 'demo', account: expect.stringMatching(/^demo:./) });
   for (const key of [DEMO_CONNECTED, ...Object.values(DEMO_RECORDS)]) expect(await workspace.store.records.get(key)).toBeUndefined();
 
-  // Using it again re-links the kept lists (no second copy); Remove then takes them off the device.
+  // Using it again is a fresh demo server: the kept lists stay device lists, its sample lists come in
+  // beside them; Remove then takes only the new demo's lists off the device.
   await connection.useDemo();
   await workspace.sync();
   expect(listsNamed(workspace, 'Renamed here').map(([id]) => id)).toEqual([demoLists[0]]);
+  expect(tables(workspace).lists.get(demoLists[0])!.sync).toBeUndefined();
   expect([...tables(workspace).lists].filter(([, row]) => row.sync?.backend === 'demo')).toHaveLength(demoLists.length);
   await connection.signOut('remove');
   expect(synced(workspace, 'demo')).toEqual([]);
-  expect(tables(workspace).lists.size).toBe(0);
+  expect([...tables(workspace).lists.keys()].sort()).toEqual([...demoLists].sort());
   expect(await workspace.store.records.get(DEMO_CONNECTED)).toBeUndefined();
+});
+
+test('after Disconnect Keep, Use Demo Server again does not re-link: the kept rename stays on the device beside the fresh sample list', async () => {
+  const workspace = await open();
+  const { connection } = connect(workspace, cloud());
+  await connection.useDemo();
+  await workspace.sync();
+  const [first] = [...tables(workspace).lists].filter(([, row]) => row.sync?.backend === 'demo');
+  const [id, { data: { name: sample } }] = first;
+  // Renamed online: the rename is sent and becomes the base.
+  workspace.store.transact((tx) => void updateList(tx, id, { name: 'Renamed here' }));
+  await workspace.sync();
+  expect(tables(workspace).lists.get(id)!.sync).toMatchObject({ base: { name: 'Renamed here' } });
+
+  await connection.signOut('keep');
+  // A fresh demo server (its records were cleared) is a new server: nothing re-links to it.
+  await connection.useDemo();
+  await workspace.sync();
+  const kept = tables(workspace).lists.get(id)!;
+  expect(kept.data.name).toBe('Renamed here');
+  expect(kept.sync).toBeUndefined();
+  expect(listsNamed(workspace, sample).map(([, row]) => row.sync?.backend)).toEqual(['demo']);
 });
 
 test('a kept reminder moved to a device list leaves its old list on re-link: no second copy', async () => {

@@ -203,8 +203,8 @@ export class Workspace {
    * time: connecting another while one is connected rejects. A store that failed to load is never
    * synced (a pass would pull every server object again as new rows over it): connecting after a
    * failed `start` rejects, and passes wait for a `start` that loads. `account` is the account the
-   * adapter connects to (`'<server>|<loginName>'`, or `'demo'`): lists and boards kept on this
-   * iPhone when it signed out re-link (#54).
+   * adapter connects to (`'<server>|<loginName>'`, or the demo server's `'demo:<instance>'`):
+   * lists and boards kept on this iPhone when it signed out re-link (#54).
    */
   async connect(adapter: BackendAdapter, options: { account?: string } = {}): Promise<void> {
     const started = this.started;

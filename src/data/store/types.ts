@@ -33,7 +33,8 @@ export interface Relocating {
 
 /**
  * Where a row kept on this device at sign-out (Keep on This iPhone) was synced: the backend, the
- * account (`'<server>|<loginName>'`, or `'demo'`), and the row's remote ref and base as they were.
+ * account (`'<server>|<loginName>'`, or the demo server's `'demo:<instance>'`), and the row's
+ * remote ref and base as they were.
  * Signing back in to the same account re-links the row through it (docs/conflicts.md #54).
  */
 export interface FormerRemote {
