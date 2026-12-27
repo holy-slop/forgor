@@ -67,7 +67,7 @@ Device checks happen on the owner's iPhone: open Forgor in Expo Go on iOS 26+; i
 - Native VoiceOver speech, Dynamic Type at the largest size, light and dark mode, 12/24-hour time, caret continuity and keyboard timing.
 - Taps on multi-button rows (see [SwiftUI List rows](expo-ui.md#swiftui-list-rows)).
 - Comment edit and delete, board and tag recolour, Move to column and the 401 flow were never covered by an automated or QA run.
-- Card descriptions: open several cards, one after another, and edit and close a description; no DomWebView "Unable to find the view" error toast appears (the WebView mounts only once SwiftUI has placed its container, `DescriptionEditor.tsx`, or after 500 ms without that layout); tapping a description still starts editing.
+- Card descriptions: open several cards, one after another, and edit and close a description; tapping a description starts editing.
 - Typing cards on a large board (a long column in the Columns view): Return on the last card opens the next row as promptly as Return on a card in the middle. A change renders only the columns it touched (`sameEntryFor`, `BoardSession`'s column views).
 - Accounts, locations and Sync Issues: see the checklists below.
 - Interop with tasks *created in the Nextcloud Tasks web app* is still proven only by fixtures modelled on the web's source. Pending on a real account: recurrence end dates ("ends on" day near midnight), whether the web still shows a repeat badge after the final occurrence, and tags containing an escaped comma.
@@ -131,6 +131,7 @@ The demo server keeps its data across restarts until it is disconnected. In demo
 
 ### Known gaps
 
+- Expo Go shows a dev-only "Unable to find the 'DomWebView' view with tag N" error when a card description opens: Expo's DOM wrapper sends the WebView its props before the native view under the SwiftUI host exists, and nothing catches the rejected promise. Mounting the WebView only after its container is placed (`DescriptionEditor.tsx`) did not stop it on the phone. Release builds show no error screen. Dismiss it.
 - The + bubble can half-cover the (i) of the last row while typing (fixing it cost keyboard focus). Scroll to reach it.
 - Smart lists do not scroll to an off-screen draft automatically. Scroll past long Overdue sections to focus it.
 - Expo Go does not forward the calendar tint. Opening a menu with no field focused raised the keyboard on the simulator (also in Photos); confirm on the device.
