@@ -60,6 +60,12 @@ EAS Workflows run `.eas/workflows/checks.yml` (Jest, tsc, lint on a Linux worker
 
 **Link EAS Workflows once.** In the Expo dashboard, open the project → GitHub, install the Expo GitHub app, connect the repository and set the base directory if needed. Verify a `checks.yml` run appears on the next push.
 
+### iPhone releases
+
+Pushing a version tag such as `v0.1.0` runs the [iOS release workflow](../.github/workflows/release-ios.yml). It builds Forgor for an iPhone on a GitHub-hosted Mac and publishes `Forgor.ipa` to the matching GitHub Release. The workflow needs no Apple signing credentials.
+
+Download the IPA from the release and import it into SideStore to sign and install it on iOS 26 or later. With a free Apple Account, refresh the signing every seven days. The build bundles the app code and assets, so it launches without Metro. [SideStore documentation](https://docs.sidestore.io/docs/faq)
+
 ## Checking on a phone
 
 Device checks happen on the owner's iPhone: open Forgor in Expo Go on iOS 26+; it opens on the iPhone's own store and needs no account. Agents never sign it in to the real server (the app has no write guard); sync is checked with **Use Demo Server**. Record the screen, taps and actual result for any failure, and take screenshots only of the device's own data or the demo server. Things worth checking by hand because nothing else covers them:
