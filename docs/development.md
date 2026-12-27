@@ -64,6 +64,8 @@ EAS Workflows run `.eas/workflows/checks.yml` (Jest, tsc, lint on a Linux worker
 
 Pushing a version tag such as `v0.1.0` runs the [iOS release workflow](../.github/workflows/release-ios.yml). It builds Forgor for an iPhone on a GitHub-hosted Mac and publishes `Forgor.ipa` to the matching GitHub Release. The workflow needs no Apple signing credentials.
 
+To retry a failed release with the latest workflow, select **Run workflow** from `main` and enter the existing version tag. The workflow checks out the tagged source.
+
 Download the IPA from the release and import it into SideStore to sign and install it on iOS 26 or later. With a free Apple Account, refresh the signing every seven days. The build bundles the app code and assets, so it launches without Metro. [SideStore documentation](https://docs.sidestore.io/docs/faq)
 
 ## Checking on a phone
