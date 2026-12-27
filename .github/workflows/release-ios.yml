@@ -58,11 +58,67 @@ jobs:
           ditto "$app" "$payload/Forgor.app"
           ditto -c -k --norsrc --keepParent "$payload" "$RUNNER_TEMP/Forgor.ipa"
 
+      - name: Generate the AltStore source
+        run: |
+          python3 - "$RUNNER_TEMP/Forgor.ipa" "$GITHUB_REPOSITORY" "$RELEASE_TAG" > "$RUNNER_TEMP/altstore.json" <<'PY'
+          import json
+          import os
+          import plistlib
+          import sys
+          import zipfile
+          from datetime import datetime, timezone
+          from hashlib import sha256
+          from pathlib import Path
+          from urllib.parse import quote
+
+          ipa_path = Path(sys.argv[1])
+          repository, tag = sys.argv[2:]
+          website = f"https://github.com/{repository}"
+          download_url = f"{website}/releases/download/{quote(tag, safe='')}/Forgor.ipa"
+          release_date = os.environ.get("RELEASE_DATE") or datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+          with zipfile.ZipFile(ipa_path) as ipa:
+              info = plistlib.loads(ipa.read("Payload/Forgor.app/Info.plist"))
+
+          source = {
+              "name": "Forgor",
+              "identifier": f"com.github.{repository.replace('/', '.')}",
+              "sourceURL": f"{website}/releases/latest/download/altstore.json",
+              "website": website,
+              "apps": [{
+                  "name": info["CFBundleDisplayName"],
+                  "bundleIdentifier": info["CFBundleIdentifier"],
+                  "developerName": "Forgor contributors",
+                  "subtitle": "Nextcloud Tasks and Deck on iPhone",
+                  "localizedDescription": "Manage Nextcloud task lists and Deck boards in an Apple Reminders-style app. Work offline and sync changes when you reconnect.",
+                  "iconURL": f"https://raw.githubusercontent.com/{repository}/main/assets/icon.png",
+                  "downloadURL": download_url,
+                  "versions": [{
+                      "version": info["CFBundleShortVersionString"],
+                      "buildVersion": info["CFBundleVersion"],
+                      "marketingVersion": tag.removeprefix("v"),
+                      "date": release_date,
+                      "downloadURL": download_url,
+                      "size": ipa_path.stat().st_size,
+                      "sha256": sha256(ipa_path.read_bytes()).hexdigest(),
+                      "minOSVersion": info["MinimumOSVersion"],
+                  }],
+                  "appPermissions": {
+                      "entitlements": [],
+                      "privacy": {key: value for key, value in info.items() if key.endswith("UsageDescription")},
+                  },
+              }],
+              "news": [],
+          }
+          json.dump(source, sys.stdout, indent=2)
+          print()
+          PY
+
       - name: Publish to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$RELEASE_TAG" "$RUNNER_TEMP/Forgor.ipa" \
+          gh release create "$RELEASE_TAG" "$RUNNER_TEMP/Forgor.ipa" "$RUNNER_TEMP/altstore.json" \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Forgor $RELEASE_TAG" \
             --notes 'Unsigned build for iOS 26 or later. Import Forgor.ipa into SideStore to sign and install it.'
