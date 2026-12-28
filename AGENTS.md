@@ -49,7 +49,7 @@ Run lint and typecheck before declaring any task done.
 
 ## Expo Go and CI
 
-Keep native configuration in `app.json` and config plugins. Never hand-edit generated native projects. Stay within Expo Go's bundled native capabilities. See [CI](docs/development.md#ci) for EAS Workflows. Use `npx eas-cli@latest <command>` for EAS CLI.
+Keep native configuration in `app.json` and config plugins. Never hand-edit generated native projects. Stay within Expo Go's bundled native capabilities. See [CI](docs/development.md#ci) for the release builds. Use `npx eas-cli@latest <command>` for EAS CLI.
 Start Metro from a checkout containing the dependencies (see [Run in Expo Go](docs/development.md#run-in-expo-go)).
 
 ## Project rules (Forgor)

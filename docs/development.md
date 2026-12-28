@@ -56,9 +56,7 @@ Run the leak check before pushing. It scans committed changes against local `ori
 
 ## CI
 
-EAS Workflows run `.eas/workflows/checks.yml` (Jest, tsc, lint on a Linux worker) on every push and on pull requests targeting main. CI never sees Nextcloud credentials.
-
-**Link EAS Workflows once.** In the Expo dashboard, open the project → GitHub, install the Expo GitHub app, connect the repository and set the base directory if needed. Verify a `checks.yml` run appears on the next push.
+GitHub Actions only builds releases. Nothing runs Jest, tsc or lint on a push, so run the [checks](#checks) locally. CI never sees Nextcloud credentials.
 
 ### iPhone releases
 
