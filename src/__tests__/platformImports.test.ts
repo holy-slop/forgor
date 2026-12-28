@@ -95,8 +95,15 @@ test('an import that cannot be resolved fails the walk', () => {
   expect(() => resolveRelative(join(ROOT, 'App.tsx'), './src/nowhere', 'ios')).toThrow('can\'t resolve');
 });
 
-test('Android never reaches SwiftUI', () =>
-  expect(reached('android').filter(i => i.module.startsWith('@expo/ui/swift-ui'))).toEqual([]));
+// Each also expects its own toolkit, so a walk that stops short cannot pass with an empty list.
+test('Android reaches Compose and never SwiftUI', () => {
+  const modules = reached('android').map(i => i.module);
+  expect(modules).toContain('@expo/ui/jetpack-compose');
+  expect(modules.filter(m => m.startsWith('@expo/ui/swift-ui'))).toEqual([]);
+});
 
-test('iOS never reaches Compose or the Kotlin module', () =>
-  expect(reached('ios').filter(i => /jetpack-compose|forgor-compose|material-symbols/.test(i.module))).toEqual([]));
+test('iOS reaches SwiftUI and never Compose or the Kotlin module', () => {
+  const modules = reached('ios').map(i => i.module);
+  expect(modules).toContain('@expo/ui/swift-ui');
+  expect(modules.filter(m => /jetpack-compose|forgor-compose|material-symbols/.test(m))).toEqual([]);
+});

@@ -45,7 +45,7 @@ Start it with `systemctl --user start forgor-expo`, stop it with `systemctl --us
 
 ```sh
 npx jest
-npx tsc --noEmit
+npm run typecheck
 npx expo lint
 scripts/leak-check.sh
 ```

@@ -1,0 +1,27 @@
+// What both platforms' projects transform.
+const shared = {
+  transformIgnorePatterns: [
+    '/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|standard-navigation|marked/|node-diff3/))',
+    '/node_modules/react-native-reanimated/plugin/',
+    '/node_modules/@react-native/babel-preset/',
+  ],
+  transform: { '\\.mjs$': ['babel-jest', { presets: ['babel-preset-expo'] }] },
+};
+
+module.exports = {
+  projects: [
+    {
+      ...shared,
+      displayName: 'ios',
+      preset: 'jest-expo/ios',
+      testMatch: ['<rootDir>/src/**/*.test.ts?(x)', '<rootDir>/scripts/**/*.test.ts'],
+      testPathIgnorePatterns: ['/node_modules/', '\\.android\\.test\\.'],
+    },
+    {
+      ...shared,
+      displayName: 'android',
+      preset: 'jest-expo/android',
+      testMatch: ['<rootDir>/src/**/*.android.test.ts?(x)'],
+    },
+  ],
+};

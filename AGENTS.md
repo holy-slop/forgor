@@ -34,7 +34,7 @@ Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
 npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
 npx expo start --go              # start the dev server
 npx expo lint               # lint
-npx tsc --noEmit            # typecheck
+npm run typecheck           # typecheck (iOS and Android)
 npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
 ```
@@ -62,6 +62,6 @@ Start Metro from a checkout containing the dependencies (see [Run in Expo Go](do
 - **Sign-in** is only via Nextcloud Login Flow v2; never ask for or handle a main password.
 - **Server writes** only from `scripts/` and only through `scripts/lib/testScope.ts` for CalDAV and `scripts/lib/deckScope.ts` for Deck. Allowed targets include only the list "Spike Test", a Deck board "Spike Test", and throwaway lists/boards/columns whose name starts with "Spike Test" (deleted again by the script). Everything else on the server is read-only for agents. The app itself has no write guard, so never sign the app in to the real server. See [Live scripts](docs/live-scripts.md).
 - **Testing the app:** test on the device's own store or with Use Demo Server, and never sign the app in to the real server. **Never start EAS cloud simulator sessions** (`eas simulator:*`): the plan's simulator minutes are used up. There are no automated device tests; unit tests cover the UI through the testIDs in `src/`, and the owner tests on the phone through Expo Go.
-- **Checks before you report done:** `npx jest`, `npx tsc --noEmit`, `npx expo lint`.
+- **Checks before you report done:** `npx jest`, `npm run typecheck`, `npx expo lint`.
 - **Before UI work** read [UI preferences](docs/ui-preferences.md) and [SwiftUI and `@expo/ui`](docs/expo-ui.md).
 - **Before changing editing, dates, sync or recovery** read [Behaviour rules](docs/behaviour-rules.md).
