@@ -40,6 +40,9 @@ yarn-error.*
 /ios
 /android
 
+# what Gradle builds of our own modules
+/modules/*/android/build
+
 # APKs built by scripts/android/build.sh
 /build
 

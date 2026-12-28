@@ -21,7 +21,7 @@ module.exports = {
       ...shared,
       displayName: 'android',
       preset: 'jest-expo/android',
-      testMatch: ['<rootDir>/src/**/*.android.test.ts?(x)'],
+      testMatch: ['<rootDir>/{src,modules}/**/*.android.test.ts?(x)'],
     },
   ],
 };

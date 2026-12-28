@@ -1,0 +1,161 @@
+import { createViewModifierEventListener, type ModifierConfig } from '@expo/ui/jetpack-compose/modifiers';
+import { requireNativeView } from 'expo';
+import {
+  memo, useImperativeHandle, useRef, useState, type ComponentType, type ReactElement, type ReactNode, type Ref,
+} from 'react';
+import { Dimensions } from 'react-native';
+
+export interface ReorderableListHandle {
+  /** Scrolls until the row is in view and mounted, and does nothing if it already is. */
+  scrollToKey(key: string): Promise<void>;
+}
+
+export interface ReorderableListProps<T> {
+  data: readonly T[];
+  keyExtractor(item: T): string;
+  renderItem(item: T): ReactElement;
+  /** Rows of one section are neighbours and move only within it. `undefined`: the row never moves. */
+  sectionOf?(item: T): string | undefined;
+  isDraggable?(item: T): boolean;
+  /**
+   * Flat indexes into `data`; `to` is the gap before removal, as in SwiftUI. Absent: no dragging.
+   * Update `data` before returning: otherwise the move counts as refused and the row snaps back.
+   */
+  onMove?(from: number, to: number): void;
+  /** Mounted wherever they are: the row being edited. */
+  keepMounted?: readonly string[];
+  /** The height in dp a row is assumed to have until it has been measured. */
+  estimatedItemSize: number;
+  onFirstRowVisibleChange?(visible: boolean): void;
+  contentPadding?: { top?: number; bottom?: number };
+  modifiers?: ModifierConfig[];
+  ref?: Ref<ReorderableListHandle>;
+}
+
+/** Rows mounted beyond each end of the visible ones. */
+const OVERSCAN = 10;
+
+type NativeEvent<T> = (event: { nativeEvent: T }) => void;
+
+interface NativeListProps {
+  itemKeys: readonly string[];
+  /** One per row; null: the row never moves. */
+  sections: (string | null)[];
+  draggable: boolean[];
+  /** Raised after every move the native view reported: it shows the dropped order until then. */
+  revision: number;
+  /** Rows that stay composed when they scroll out of view. */
+  keepMounted: readonly string[];
+  estimatedItemSize: number;
+  contentPadding: { top: number; bottom: number };
+  modifiers?: ModifierConfig[];
+  /** The visible rows, and the row being dragged, which stays mounted. */
+  onWindowChange: NativeEvent<{ first: number; last: number; dragged: string | null }>;
+  onMoveRow: NativeEvent<{ key: string; from: number; to: number }>;
+  onFirstRowVisibleChange: NativeEvent<{ visible: boolean }>;
+  ref: Ref<ReorderableListHandle>;
+  children: ReactNode;
+}
+
+const NativeList: ComponentType<NativeListProps> = requireNativeView('ForgorCompose', 'ReorderableListView');
+const NativeRow: ComponentType<{ itemKey: string; children: ReactElement }> =
+  requireNativeView('ForgorCompose', 'ReorderableRowView');
+
+// Scrolling renders the list again for every row that comes into view; the others skip it here.
+const Row = memo(function Row<T>({ itemKey, item, renderItem }: {
+  itemKey: string; item: T; renderItem: (item: T) => ReactElement;
+}) {
+  return <NativeRow itemKey={itemKey}>{renderItem(item)}</NativeRow>;
+}) as <T>(props: { itemKey: string; item: T; renderItem: (item: T) => ReactElement }) => ReactElement;
+
+interface Shown { keys: readonly string[]; first: number; last: number; dragged: string | null }
+
+/** The same rows after the data changed, so that the ones on screen stay mounted until native reports. */
+function follow(shown: Shown, keys: readonly string[]): Shown {
+  const indexes = new Map(keys.map((key, index) => [key, index]));
+  if (indexes.size !== keys.length) throw new Error('ReorderableList: every row needs a unique key');
+  let shift = 0;
+  for (let index = shown.first; index <= shown.last && index < shown.keys.length; index++) {
+    const now = indexes.get(shown.keys[index]);
+    if (now === undefined) continue;
+    shift = now - index;
+    break;
+  }
+  return { ...shown, keys, first: shown.first + shift, last: shown.last + shift };
+}
+
+const sameKeys = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((key, index) => key === b[index]);
+
+/**
+ * A lazy column whose rows can be dragged within their section and scrolled to. Only the rows near the
+ * visible ones are mounted; the others keep their last height. Must be inside a Compose `Host`.
+ */
+export function ReorderableList<T>({
+  data, keyExtractor, renderItem, sectionOf, isDraggable, onMove, keepMounted = [], estimatedItemSize,
+  onFirstRowVisibleChange, contentPadding, modifiers, ref,
+}: ReorderableListProps<T>) {
+  const native = useRef<ReorderableListHandle>(null);
+  useImperativeHandle(ref, () => ({
+    scrollToKey: async key => { await native.current?.scrollToKey(key); },
+  }), []);
+  const [revision, setRevision] = useState(0);
+  const [shown, setShown] = useState<Shown>(() => ({
+    keys: [], dragged: null, first: 0, last: Math.ceil(Dimensions.get('window').height / estimatedItemSize),
+  }));
+
+  const latestKeys = data.map(keyExtractor);
+  let current = shown;
+  if (!sameKeys(shown.keys, latestKeys)) {
+    current = follow(shown, latestKeys);
+    setShown(current);
+  }
+  const { keys, first, last, dragged } = current;
+
+  const sections = data.map(item => sectionOf ? sectionOf(item) ?? null : '');
+  const canMove = data.map((item, index) =>
+    onMove !== undefined && sections[index] !== null && (isDraggable?.(item) ?? true));
+
+  const always = new Set(keepMounted);
+  if (dragged) always.add(dragged);
+  const rows = data.flatMap((item, index) => {
+    const key = keys[index];
+    const mounted = (index >= first - OVERSCAN && index <= last + OVERSCAN) || always.has(key);
+    return mounted ? [<Row key={key} itemKey={key} item={item} renderItem={renderItem} />] : [];
+  });
+
+  /** The native view may still show older data: the row, and every row it passes, must be where it says. */
+  const isValid = (key: string, from: number, to: number) => {
+    if (keys[from] !== key || sections[from] === null) return false;
+    if (to < 0 || to > data.length) return false;
+    return sections.slice(Math.min(from, to), Math.max(from + 1, to)).every(section => section === sections[from]);
+  };
+
+  return (
+    <NativeList
+      ref={native}
+      itemKeys={keys}
+      sections={sections}
+      draggable={canMove}
+      revision={revision}
+      keepMounted={keepMounted}
+      estimatedItemSize={estimatedItemSize}
+      contentPadding={{ top: contentPadding?.top ?? 0, bottom: contentPadding?.bottom ?? 0 }}
+      modifiers={modifiers}
+      {...(modifiers && createViewModifierEventListener(modifiers))}
+      onWindowChange={({ nativeEvent: { first, last, dragged } }) => {
+        setShown(previous => previous.first === first && previous.last === last && previous.dragged === dragged
+          ? previous : { ...previous, first, last, dragged });
+      }}
+      onMoveRow={({ nativeEvent: { key, from, to } }) => {
+        try {
+          if (isValid(key, from, to)) onMove?.(from, to);
+        } finally {
+          setRevision(previous => previous + 1);
+        }
+      }}
+      onFirstRowVisibleChange={({ nativeEvent: { visible } }) => onFirstRowVisibleChange?.(visible)}>
+      {rows}
+    </NativeList>
+  );
+}
