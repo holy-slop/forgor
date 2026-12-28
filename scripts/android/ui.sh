@@ -61,11 +61,14 @@ print(*found[0])
 
 # Sets LEFT, TOP, RIGHT, BOTTOM, X and Y (its centre), waiting up to $2 seconds for the element.
 find_id() {
-  local id=$1 deadline=$((SECONDS + $2)) out status
+  local id=$1 deadline=$((SECONDS + $2)) out status limit
   while :; do
+    # A dump takes about 2 s, and up to 10 s when Android waits for the screen to stand still.
+    limit=$((deadline - SECONDS))
+    limit=$((limit < 5 ? 5 : limit > 12 ? 12 : limit))
     # Android refuses to dump a screen that keeps moving; the next round tries again.
     status=0
-    out="$(adb exec-out 'f=/data/local/tmp/ui.xml; rm -f $f; uiautomator dump $f >/dev/null 2>&1; cat $f 2>/dev/null' |
+    out="$(ADB_TIMEOUT=$limit adb exec-out 'f=/data/local/tmp/ui.xml; rm -f $f; uiautomator dump $f >/dev/null 2>&1; cat $f 2>/dev/null' 2>/dev/null |
       python3 -I -c "$FIND" "$id")" || status=$?
     [ $status -ne 0 ] || break
     if [ $SECONDS -ge $deadline ]; then
@@ -78,25 +81,34 @@ find_id() {
   X=$(((LEFT + RIGHT) / 2)) Y=$(((TOP + BOTTOM) / 2))
 }
 
+# All three system animation scales: 1 is normal, 0 (as emulator.sh leaves them) is off.
+animations() {
+  adb shell "settings put global window_animation_scale $1
+    settings put global transition_animation_scale $1
+    settings put global animator_duration_scale $1"
+}
+
 command=${1-}
 [ -n "$command" ] || usage
 shift
 need_sdk
-emulator_pids >/dev/null || die 'no emulator is running; start it with: scripts/android/emulator.sh start'
+need_emulator
 UI_TIMEOUT=${UI_TIMEOUT:-5}
 
 case "$command" in
   launch)
     adb shell pm path "$APP" >/dev/null || die 'the app is not installed: emulator.sh install <apk>'
     # Only a debug build, which run-as accepts, needs Metro. Without it the app stays on an error screen.
-    if adb shell run-as "$APP" true >/dev/null 2>&1; then
+    debug="$(adb shell "run-as $APP true >/dev/null 2>&1 && echo yes || echo no")"
+    if [ "$debug" = yes ]; then
       port=${FORGOR_METRO_PORT:-8200} deadline=$((SECONDS + 30))
       until curl -fsm 2 "http://localhost:$port/status" >/dev/null 2>&1; do
         [ $SECONDS -lt $deadline ] || die "Metro is not running; start it with: npx expo start --port $port"
         sleep 0.5
       done
+      connect_metro # the connection is lost whenever adb's server restarts
     fi
-    adb shell "am force-stop $APP; am start -W -n $APP/.MainActivity" >/dev/null
+    ADB_TIMEOUT=60 adb shell "am force-stop $APP; am start -W -n $APP/.MainActivity" >/dev/null
     ;;
   wait)
     [ $# -ge 1 ] || usage
@@ -147,11 +159,16 @@ case "$command" in
     ;;
   record)
     [ $# -ge 1 ] || usage
-    adb shell settings put global animator_duration_scale 1
-    trap 'adb shell settings put global animator_duration_scale 0' EXIT
-    adb shell screenrecord --time-limit "${2:-10}" /data/local/tmp/ui.mp4
-    adb pull /data/local/tmp/ui.mp4 "$1" >/dev/null
-    adb shell rm /data/local/tmp/ui.mp4
+    [[ "${2:-10}" =~ ^[1-9][0-9]*$ ]] && [ "${2:-10}" -le 180 ] || die 'record: 1 to 180 seconds'
+    trap 'adb shell "pkill -INT screenrecord; rm -f /data/local/tmp/ui.mp4"; animations 0' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    animations 1
+    # In the background, because bash runs a trap only between commands and during `wait`.
+    ADB_TIMEOUT=$((${2:-10} + 15)) adb shell screenrecord --time-limit "${2:-10}" /data/local/tmp/ui.mp4 &
+    wait $!
+    ADB_TIMEOUT=60 adb pull /data/local/tmp/ui.mp4 "$1" >/dev/null
     ;;
   font)
     [ $# -eq 1 ] || usage
