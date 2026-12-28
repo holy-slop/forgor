@@ -1,6 +1,6 @@
 # Android support: design
 
-Status: draft, waiting for the owner's approval.
+Status: approved by the owner on 2026-12-28.
 "(owner)" marks what the owner decided; everything else is a proposal to correct.
 
 ## Intent
@@ -101,7 +101,7 @@ Where Delete asks first (cards, Home rows), the row springs back and the questio
 - **Descriptions.** The existing TipTap view in Expo's own WebView, hosted in Compose. Plain text shows until it has loaded.
 - **Icons.** Material Symbols from `@expo/material-symbols`. The 30 list icons are stored on the server as SF Symbol names, so the stored value never changes; Android maps each name to a Material Symbol for display. An unknown name shows the default icon and is kept.
 - **Sign-in.** Login Flow v2 in a Chrome Custom Tab, with its own Android version of `browserLogin`. Android can't tell the app that the tab was closed, and `expo-web-browser` can't close it, so the current code would fail there right after access is granted. On Android the account sheet shows "Waiting for your browser" with Cancel. Coming back to the app keeps waiting (for example after fetching a 2FA code); Cancel or 20 minutes ends it. After granting access the user closes the tab, and the sheet has already finished. The app password goes to SecureStore (Android Keystore) and is named "Forgor (Android)" on the server. Android blocks plain `http://`, so such an address is refused with a clear message.
-- **Backup.** The lists and boards are included in Android's own backup and phone-to-phone transfer, as iCloud backup does on the iPhone, because they may exist nowhere else. Expo's default rules leave the databases out without saying so. The app password is never included; after a restore the user signs in again. **Owner to confirm:** this puts task data into the user's Google backup.
+- **Backup.** None (owner). `allowBackup` is off, and the lists, boards and app password are left out of Google backup and phone-to-phone transfer. What isn't on an account is lost with the phone; `docs/features.md` says so under limits.
 - **Wording.** "This iPhone" becomes "This Device" on Android everywhere, including messages from `src/data/`. The word comes from one constant with an Android variant, which keeps `src/data/` free of platform imports. iOS text doesn't change.
 - **App icon.** An adaptive icon made from `assets/icon.png`. The package name stays as already set in `app.json`.
 
@@ -128,9 +128,9 @@ Users can install the APK by hand, or follow the GitHub repository in Obtainium 
 - **Kotlin.** Unit tests for drop position, edge scrolling and swipe thresholds, kept as plain functions.
 - **Emulator.** API 35 in Docker on this machine, on the demo server and the device's own store. A debug APK is built once per Kotlin change; everything else loads from Metro. If memory or disk isn't enough, a temporary workflow on the `android` branch does the same runs, and is deleted before the merge. Each part ends with a pass over its screens, with screenshots, in light and dark and at large text.
 - **Sign-in.** Tested against a small local stand-in for Nextcloud's login endpoints. The real sign-in is checked by the owner, as on iOS.
-- **Release build.** The APK the workflow builds is installed and checked on the emulator before the first tag, including an update over an older build and a backup and restore.
-- **Real phone.** Haptics, keyboard timing and scrolling speed need a phone. Part 1 ends with a trial APK for one. **Owner to confirm:** whether an Android phone is available. Without one, these stay unchecked in the first release, and I say so.
-- **iPhone.** Sharing the screen logic changes iOS files, and Jest can't show how the result looks or feels. The owner checks the `android` branch in Expo Go once after part 2 and once before the merge.
+- **Release build.** The APK the workflow builds is installed and checked on the emulator before the first tag, including an update over an older build that keeps its data.
+- **Real phone.** The owner has no Android phone at hand and wants the first APK as close to final as possible (owner). So nothing waits for a phone, and the emulator covers what it can: typing with the on-screen keyboard (screen recordings checked frame by frame for the keyboard closing between rows), frame times while scrolling and dragging 500 rows, TalkBack labels and actions, large text, dark mode, rotation lock, process death and restart, and Android 7 besides API 35. Haptics, touch feel and speed on a real phone stay unchecked, and the release notes for the owner say so.
+- **iPhone.** Sharing the screen logic changes iOS files, and Jest can't show how the result looks or feels. The owner checks the `android` branch in Expo Go before the merge.
 
 No emulator tests stay in CI, in line with the owner's earlier removal of simulator CI.
 
@@ -138,13 +138,13 @@ No emulator tests stay in CI, in line with the owner's earlier removal of simula
 
 All work stays on the `android` branch and merges into `main` once, after part 7 and the owner's iPhone check, so iPhone releases from `main` are unaffected meanwhile. Each part ends with a working app and passing checks.
 
-1. Build setup, the Kotlin module, the shared parts and the import guard. A trial of the riskiest pieces on the emulator: Return between rows, dragging with 500 rows, swiping, and the WebView inside a sheet. The signing key and the test build of the workflow come here too, so the trial APK is real. If one fails, I stop and report before building on it.
+1. Build setup, the Kotlin module, the shared parts and the import guard. A trial of the riskiest pieces on the emulator: Return between rows, dragging with 500 rows, swiping, and the WebView inside a sheet. The signing key and the test build of the workflow come here too. If a piece fails and has no equally good replacement, I stop and report before building on it.
 2. Home and task lists.
 3. Task details, search, multi-select and list settings.
 4. Smart lists and tags.
 5. Boards and cards.
 6. Account, sign-in and Sync Issues.
-7. Publishing to GitHub Releases, docs, and removal of this document and its plan.
+7. A full pass over every feature on the release APK with fixes, publishing to GitHub Releases, docs, and removal of this document and its plan.
 
 ## Documentation
 
