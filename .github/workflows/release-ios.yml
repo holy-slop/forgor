@@ -31,6 +31,19 @@ jobs:
           node-version: '24'
           cache: npm
 
+      - name: Set the app version from the release tag
+        run: |
+          node <<'JS'
+          const fs = require('node:fs');
+          const tag = process.env.RELEASE_TAG;
+          if (!/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag)) {
+            throw new Error('Expected a release tag in vMAJOR.MINOR.PATCH format');
+          }
+          const config = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+          config.expo.version = tag.slice(1);
+          fs.writeFileSync('app.json', `${JSON.stringify(config, null, 2)}\n`);
+          JS
+
       - name: Generate the iOS workspace
         run: |
           npm ci
@@ -74,11 +87,16 @@ jobs:
           ipa_path = Path(sys.argv[1])
           repository, tag = sys.argv[2:]
           website = f"https://github.com/{repository}"
-          download_url = f"{website}/releases/download/{quote(tag, safe='')}/Forgor.ipa"
+          tag_path = quote(tag, safe='')
+          download_url = f"{website}/releases/download/{tag_path}/Forgor.ipa"
           release_date = os.environ.get("RELEASE_DATE") or datetime.now(timezone.utc).isoformat(timespec="seconds")
 
           with zipfile.ZipFile(ipa_path) as ipa:
               info = plistlib.loads(ipa.read("Payload/Forgor.app/Info.plist"))
+
+          version = info["CFBundleShortVersionString"]
+          if version != tag.removeprefix("v"):
+              sys.exit(f"IPA version {version} does not match release tag {tag}")
 
           source = {
               "name": "Forgor",
@@ -91,12 +109,11 @@ jobs:
                   "developerName": "Forgor contributors",
                   "subtitle": "Nextcloud Tasks and Deck on iPhone",
                   "localizedDescription": "Manage Nextcloud task lists and Deck boards in an Apple Reminders-style app. Work offline and sync changes when you reconnect.",
-                  "iconURL": f"https://raw.githubusercontent.com/{repository}/main/assets/icon.png",
+                  "iconURL": f"https://raw.githubusercontent.com/{repository}/{tag_path}/assets/icon.png",
                   "downloadURL": download_url,
                   "versions": [{
-                      "version": info["CFBundleShortVersionString"],
+                      "version": version,
                       "buildVersion": info["CFBundleVersion"],
-                      "marketingVersion": tag.removeprefix("v"),
                       "date": release_date,
                       "downloadURL": download_url,
                       "size": ipa_path.stat().st_size,

@@ -68,7 +68,7 @@ To retry a failed release with the latest workflow, select **Run workflow** from
 
 In AltStore Classic or SideStore, open **Sources**, tap **+**, and paste the Forgor source URL. Install Forgor from the source on iOS 26 or later. You can also import the IPA directly into SideStore. With a free Apple Account, refresh the signing every seven days. The build bundles the app code and assets, so it launches without Metro. [Forgor source URL](https://github.com/holy-slop/forgor/releases/latest/download/altstore.json)
 
-The release workflow generates `altstore.json` from the unsigned IPA and publishes both files together. The source URL follows the latest GitHub Release. Before tagging a new release, change `expo.version` or `expo.ios.buildNumber` in `app.json` so the stores detect the update. AltStore can display the GitHub tag as the marketing version. [AltStore update instructions](https://faq.altstore.io/developers/updating-apps)
+The release workflow sets the app version from the `vMAJOR.MINOR.PATCH` tag before Expo prebuild. It generates `altstore.json` from the unsigned IPA, checks that the IPA version matches the tag, and publishes both files together. The source URL follows the latest GitHub Release, and each manifest points to the icon from its own tag. [AltStore update instructions](https://faq.altstore.io/developers/updating-apps)
 
 ## Checking on a phone
 

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Forgor",
     "slug": "reminders",
-    "version": "1.0.0",
+    "version": "0.1.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
