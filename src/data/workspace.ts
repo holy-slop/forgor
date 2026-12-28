@@ -2,6 +2,7 @@ import type { Task, TaskList } from '../model';
 import { tagKey } from '../model/tags';
 import { conflictsOf, containersOf, keepAll, pendingOf, removeAll, type Pending } from './account/leave';
 import type { BackendAdapter, BoardsBackend } from './backends/types';
+import { DEVICE_NAME } from './deviceName';
 import { hasComments } from './engine/contentRows';
 import { SyncEngine } from './engine/engine';
 import { errorCategory } from './errorText';
@@ -56,7 +57,7 @@ export interface Location {
   label: string;
 }
 
-const DEVICE: Location = { id: null, label: 'On This iPhone' };
+const DEVICE: Location = { id: null, label: `On This ${DEVICE_NAME}` };
 
 /** A board on the device keeps everything. */
 const ALL_BOARD_FEATURES: BoardsBackend['supports'] = { comments: true, labels: true, doneColumns: true };

@@ -7,5 +7,14 @@
       "react-native",
       "node"
     ]
-  }
+  },
+  "exclude": [
+    "node_modules",
+    "android",
+    "ios",
+    "**/*.android.ts",
+    "**/*.android.tsx",
+    "**/*.android.test.ts",
+    "**/*.android.test.tsx"
+  ]
 }

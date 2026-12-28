@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "moduleSuffixes": [".android", ""]
+  },
+  // The app (from its entry, plus every Android file) and the local modules. Listing the Android tests
+  // as the only tests keeps the iOS ones out: an exclude pattern cannot say "every test but these".
+  "include": [
+    "index.ts",
+    "App.tsx",
+    "modules",
+    "src/**/*.android.ts",
+    "src/**/*.android.tsx",
+    "src/**/*.android.test.ts",
+    "src/**/*.android.test.tsx"
+  ],
+  "exclude": ["node_modules", "modules/**/node_modules", "modules/**/android", "modules/**/ios"]
+}

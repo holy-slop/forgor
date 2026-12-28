@@ -53,7 +53,7 @@
     "start": "expo start",
     "ios": "expo run:ios",
     "test": "jest",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.android.json",
     "lint": "expo lint",
     "nc:login": "tsx scripts/nc-login.ts",
     "nc:setup": "tsx scripts/nc-setup.ts",
@@ -64,25 +64,56 @@
   },
   "private": true,
   "jest": {
-    "preset": "jest-expo",
-    "testMatch": [
-      "<rootDir>/src/**/*.test.ts?(x)",
-      "<rootDir>/scripts/**/*.test.ts"
-    ],
-    "transformIgnorePatterns": [
-      "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|standard-navigation|marked/|node-diff3/))",
-      "/node_modules/react-native-reanimated/plugin/",
-      "/node_modules/@react-native/babel-preset/"
-    ],
-    "transform": {
-      "\\.mjs$": [
-        "babel-jest",
-        {
-          "presets": [
-            "babel-preset-expo"
+    "projects": [
+      {
+        "displayName": "ios",
+        "preset": "jest-expo/ios",
+        "testMatch": [
+          "<rootDir>/src/**/*.test.ts?(x)",
+          "<rootDir>/scripts/**/*.test.ts"
+        ],
+        "testPathIgnorePatterns": [
+          "/node_modules/",
+          "\\.android\\.test\\."
+        ],
+        "transformIgnorePatterns": [
+          "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|standard-navigation|marked/|node-diff3/))",
+          "/node_modules/react-native-reanimated/plugin/",
+          "/node_modules/@react-native/babel-preset/"
+        ],
+        "transform": {
+          "\\.mjs$": [
+            "babel-jest",
+            {
+              "presets": [
+                "babel-preset-expo"
+              ]
+            }
           ]
         }
-      ]
-    }
+      },
+      {
+        "displayName": "android",
+        "preset": "jest-expo/android",
+        "testMatch": [
+          "<rootDir>/src/**/*.android.test.ts?(x)"
+        ],
+        "transformIgnorePatterns": [
+          "/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|standard-navigation|marked/|node-diff3/))",
+          "/node_modules/react-native-reanimated/plugin/",
+          "/node_modules/@react-native/babel-preset/"
+        ],
+        "transform": {
+          "\\.mjs$": [
+            "babel-jest",
+            {
+              "presets": [
+                "babel-preset-expo"
+              ]
+            }
+          ]
+        }
+      }
+    ]
   }
 }

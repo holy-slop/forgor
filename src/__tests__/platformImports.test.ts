@@ -1,0 +1,102 @@
+/**
+ * Each platform's bundle must not reach the other's UI toolkit: this walks the imports from `App.tsx`,
+ * resolving platform files as Metro does, and lists what each platform would load. Type-only imports
+ * are erased from the bundle, so they don't count.
+ */
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import ts from 'typescript';
+
+const ROOT = resolve(__dirname, '../..');
+const EXTENSIONS = {
+  android: ['.android.tsx', '.android.ts', '.tsx', '.ts'],
+  ios: ['.tsx', '.ts'],
+};
+type Platform = keyof typeof EXTENSIONS;
+
+/** The literal module paths `source` loads at run time: imports, re-exports, `require()` and `import()`. */
+function importsOf(source: string, fileName = 'module.tsx'): string[] {
+  const found: string[] = [];
+  const add = (node: ts.Node | undefined) => {
+    if (node && ts.isStringLiteralLike(node)) found.push(node.text);
+  };
+  const allTypes = (elements: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifier>) =>
+    elements.length > 0 && elements.every(e => e.isTypeOnly);
+  const visit = (node: ts.Node) => {
+    if (ts.isImportDeclaration(node)) {
+      const clause = node.importClause;
+      const bindings = clause?.namedBindings;
+      const typeOnly = clause !== undefined && (clause.phaseModifier === ts.SyntaxKind.TypeKeyword
+        || (!clause.name && bindings !== undefined && ts.isNamedImports(bindings) && allTypes(bindings.elements)));
+      if (!typeOnly) add(node.moduleSpecifier);
+    } else if (ts.isExportDeclaration(node)) {
+      const clause = node.exportClause;
+      const typeOnly = node.isTypeOnly || (clause !== undefined && ts.isNamedExports(clause) && allTypes(clause.elements));
+      if (!typeOnly) add(node.moduleSpecifier);
+    } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword
+        || (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
+      add(node.arguments[0]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest));
+  return found;
+}
+
+const isFile = (path: string) => existsSync(path) && statSync(path).isFile();
+
+/** The file a relative import loads on `platform`; throws rather than losing track of a branch. */
+function resolveRelative(from: string, specifier: string, platform: Platform): string {
+  const base = join(dirname(from), specifier);
+  const candidates = [
+    ...EXTENSIONS[platform].map(extension => base + extension),
+    base,
+    ...EXTENSIONS[platform].map(extension => join(base, 'index' + extension)),
+  ];
+  const file = candidates.find(isFile);
+  if (!file) throw new Error(`${relative(ROOT, from)}: can't resolve '${specifier}' for ${platform}`);
+  return file;
+}
+
+/** Every import `platform` makes, starting at `App.tsx` and following the relative ones. */
+function reached(platform: Platform): { from: string; module: string }[] {
+  const imports: { from: string; module: string }[] = [];
+  const seen = new Set<string>();
+  const queue = [join(ROOT, 'App.tsx')];
+  for (let file = queue.pop(); file; file = queue.pop()) {
+    if (seen.has(file) || !/\.[jt]sx?$/.test(file)) continue;
+    seen.add(file);
+    for (const module of importsOf(readFileSync(file, 'utf8'), file)) {
+      imports.push({ from: relative(ROOT, file), module });
+      if (module.startsWith('.')) queue.push(resolveRelative(file, module, platform));
+    }
+  }
+  return imports;
+}
+
+test('the walk sees every way of loading a module, and no type-only one', () => {
+  expect(importsOf(`
+    import a from 'default';
+    import { b, type C } from 'named';
+    import 'effect';
+    export { d } from 're-export';
+    export * from 're-export-all';
+    const e = require('required');
+    const f = () => import('dynamic');
+    import type { G } from 'type-import';
+    import { type H } from 'type-specifiers';
+    export type { I } from 'type-re-export';
+    export { type J } from 'type-export-specifiers';
+    type K = typeof import('type-query');
+  `)).toEqual(['default', 'named', 'effect', 're-export', 're-export-all', 'required', 'dynamic']);
+});
+
+test('an import that cannot be resolved fails the walk', () => {
+  expect(() => resolveRelative(join(ROOT, 'App.tsx'), './src/nowhere', 'ios')).toThrow('can\'t resolve');
+});
+
+test('Android never reaches SwiftUI', () =>
+  expect(reached('android').filter(i => i.module.startsWith('@expo/ui/swift-ui'))).toEqual([]));
+
+test('iOS never reaches Compose or the Kotlin module', () =>
+  expect(reached('ios').filter(i => /jetpack-compose|forgor-compose|material-symbols/.test(i.module))).toEqual([]));

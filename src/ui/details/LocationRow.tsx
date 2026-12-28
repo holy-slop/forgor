@@ -2,6 +2,7 @@ import { Alert, Button, Section, Text } from '@expo/ui/swift-ui';
 import { accessibilityLabel } from '@expo/ui/swift-ui/modifiers';
 import { useContext, useState, useSyncExternalStore } from 'react';
 
+import { DEVICE_NAME } from '../../data/deviceName';
 import type { Location } from '../../data/workspace';
 import { WorkspaceContext } from '../WorkspaceContext';
 import { PickerRow } from './PickerRow';
@@ -37,7 +38,7 @@ export function LocationRow({ value, options, onChange, testID, name }: {
     onChange(null);
   };
   return (
-    <Alert title="Move to This iPhone?" isPresented={asking} onIsPresentedChange={setAsking}>
+    <Alert title={`Move to This ${DEVICE_NAME}?`} isPresented={asking} onIsPresentedChange={setAsking}>
       <Alert.Trigger>
         <PickerRow label="Location" value={current?.label ?? ''} icon={onDevice ? 'iphone' : 'icloud.fill'}
           color={onDevice ? '#8E8E93' : '#007AFF'} testID={testID}>
@@ -54,8 +55,8 @@ export function LocationRow({ value, options, onChange, testID, name }: {
       <Alert.Actions>
         <Button label="Cancel" role="cancel" testID="location-cancel" onPress={() => setAsking(false)}
           modifiers={[accessibilityLabel('Cancel')]} />
-        <Button label="Move to This iPhone" role="destructive" testID="location-confirm" onPress={confirm}
-          modifiers={[accessibilityLabel('Move to This iPhone')]} />
+        <Button label={`Move to This ${DEVICE_NAME}`} role="destructive" testID="location-confirm" onPress={confirm}
+          modifiers={[accessibilityLabel(`Move to This ${DEVICE_NAME}`)]} />
       </Alert.Actions>
     </Alert>
   );

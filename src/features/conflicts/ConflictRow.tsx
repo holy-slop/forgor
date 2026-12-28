@@ -1,6 +1,7 @@
 import { Button, HStack, Image, Menu, Section, Spacer, Text, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, font, foregroundStyle, lineLimit } from '@expo/ui/swift-ui/modifiers';
 
+import { DEVICE_NAME } from '../../data/deviceName';
 import type { Conflict } from '../../data/sync/conflicts';
 import { copyText } from '../../platform/clipboard';
 import { rowChrome, secondaryText } from '../../ui/theme';
@@ -80,7 +81,7 @@ function conflictText(conflict: Conflict): string {
         : `Where this ${noun} was is gone from the cloud, so its changes can’t be sent.`;
     case 'containerDeleteChanged':
       return conflict.detail?.reason === 'relocating'
-        ? `You moved this ${noun} to This iPhone, but things in it were added or changed in the cloud.`
+        ? `You moved this ${noun} to This ${DEVICE_NAME}, but things in it were added or changed in the cloud.`
         : `You deleted this ${noun} here, but things in it were added or changed in the cloud.`;
     case 'readOnly':
       return READ_ONLY_TEXT[readOnlyCause(conflict)](noun);
@@ -98,7 +99,7 @@ function whatHappened(conflict: Conflict): string {
     case 'deletedEdited':
       return 'Deleted here, changed in the cloud';
     case 'containerDeleteChanged':
-      return conflict.detail?.reason === 'relocating' ? 'Moved to This iPhone, changed in the cloud' : 'Deleted here, changed in the cloud';
+      return conflict.detail?.reason === 'relocating' ? `Moved to This ${DEVICE_NAME}, changed in the cloud` : 'Deleted here, changed in the cloud';
     case 'moveClash':
       return 'Moved here and in the cloud';
     case 'containerGone':

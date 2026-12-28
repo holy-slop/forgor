@@ -8,6 +8,7 @@ import {
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import type { AccountConnection, AccountState } from '../../data/account/connection';
+import { DEVICE_NAME, DEVICE_NOUN } from '../../data/deviceName';
 import { NEXT_NOTICE_DELAY_MS } from '../../ui/components/NoticeAlert';
 import { useEditingActivity } from '../../ui/editingActivity';
 import { secondaryText } from '../../ui/theme';
@@ -24,8 +25,8 @@ const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? o
 function choiceText(state: AccountState, pending: { lists: number; boards: number }): string {
   const whose = state.kind === 'demo' ? 'the demo server' : 'this account';
   const what = [pending.lists ? plural(pending.lists, 'list') : '', pending.boards ? plural(pending.boards, 'board') : ''].filter(Boolean);
-  if (!what.length) return `Nothing of ${whose} is on this iPhone.`;
-  return `Keep the ${what.join(' and ')} of ${whose} on this iPhone, or remove ${pending.lists + pending.boards > 1 ? 'them' : 'it'}?`;
+  if (!what.length) return `Nothing of ${whose} is on this ${DEVICE_NOUN}.`;
+  return `Keep the ${what.join(' and ')} of ${whose} on this ${DEVICE_NOUN}, or remove ${pending.lists + pending.boards > 1 ? 'them' : 'it'}?`;
 }
 
 /**
@@ -122,13 +123,13 @@ export function AccountSheet({ connection, onClose }: { connection: AccountConne
                 modifiers={[accessibilityLabel('Sign In')]} />
               {busy ? <ProgressView /> : null}
             </Section>
-            <Section footer={<Text>Sample lists and boards on a server kept on this iPhone, to try Forgor without an account.</Text>}>
+            <Section footer={<Text>{`Sample lists and boards on a server kept on this ${DEVICE_NOUN}, to try Forgor without an account.`}</Text>}>
               <Button label="Use Demo Server" testID="account-demo" onPress={() => void run(() => connection.useDemo())}
                 modifiers={[accessibilityLabel('Use Demo Server')]} />
             </Section>
           </>
         ) : (
-          <Section footer={state.kind === 'demo' ? <Text>Sample lists and boards on a server kept on this iPhone.</Text> : undefined}>
+          <Section footer={state.kind === 'demo' ? <Text>{`Sample lists and boards on a server kept on this ${DEVICE_NOUN}.`}</Text> : undefined}>
             {state.kind === 'nextcloud' ? (
               <LabeledContent label="Account">
                 <Text testID="account-name" modifiers={[secondaryText]}>{state.loginName}</Text>
@@ -152,10 +153,10 @@ export function AccountSheet({ connection, onClose }: { connection: AccountConne
           <Alert.Trigger><Text>{''}</Text></Alert.Trigger>
           <Alert.Message><Text>{choiceText(state, connection.pending())}</Text></Alert.Message>
           <Alert.Actions>
-            <Button label="Remove from This iPhone" role="destructive" testID="sign-out-remove" onPress={remove}
-              modifiers={[accessibilityLabel('Remove from This iPhone')]} />
-            <Button label="Keep on This iPhone" testID="sign-out-keep" onPress={keep}
-              modifiers={[accessibilityLabel('Keep on This iPhone')]} />
+            <Button label={`Remove from This ${DEVICE_NAME}`} role="destructive" testID="sign-out-remove" onPress={remove}
+              modifiers={[accessibilityLabel(`Remove from This ${DEVICE_NAME}`)]} />
+            <Button label={`Keep on This ${DEVICE_NAME}`} testID="sign-out-keep" onPress={keep}
+              modifiers={[accessibilityLabel(`Keep on This ${DEVICE_NAME}`)]} />
             <Button label="Cancel" role="cancel" testID="sign-out-cancel" onPress={cancel}
               modifiers={[accessibilityLabel('Cancel')]} />
           </Alert.Actions>
@@ -165,7 +166,7 @@ export function AccountSheet({ connection, onClose }: { connection: AccountConne
         <Alert isPresented onIsPresentedChange={shown => { if (!shown) cancel(); }} title="Remove Unsent Changes?">
           <Alert.Trigger><Text>{''}</Text></Alert.Trigger>
           <Alert.Message>
-            <Text>{`${plural(unsent, 'change')} ${unsent === 1 ? 'hasn’t' : 'haven’t'} been sent yet. Removing deletes ${unsent === 1 ? 'it' : 'them'} from this iPhone.`}</Text>
+            <Text>{`${plural(unsent, 'change')} ${unsent === 1 ? 'hasn’t' : 'haven’t'} been sent yet. Removing deletes ${unsent === 1 ? 'it' : 'them'} from this ${DEVICE_NOUN}.`}</Text>
           </Alert.Message>
           <Alert.Actions>
             <Button label="Remove Anyway" role="destructive" testID="sign-out-remove-anyway" onPress={removeAnyway}

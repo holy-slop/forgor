@@ -1,5 +1,6 @@
 import type { Board, FieldConflict, TaskList } from '../../model';
 import type { Outcome } from '../backends/types';
+import { DEVICE_NAME } from '../deviceName';
 import { errorCategory } from '../errorText';
 import { placeOn } from '../store/location';
 import type { Row, SyncMeta, TableName, Tx } from '../store/types';
@@ -30,7 +31,7 @@ const NOUNS = { lists: 'list', boards: 'board' } as const;
 /** What a refusal says when the server gave no safe message. */
 export const FALLBACK_MESSAGE = 'Something went wrong.';
 
-export const DEVICE: ConflictOption = { id: 'device', label: 'Keep on This iPhone' };
+export const DEVICE: ConflictOption = { id: 'device', label: `Keep on This ${DEVICE_NAME}` };
 export const DISCARD: ConflictOption = { id: 'discard', label: 'Discard' };
 export const DISCARD_MINE: ConflictOption = { id: 'discard', label: 'Discard My Change' };
 export const RETRY: ConflictOption = { id: 'retry', label: 'Try Again' };

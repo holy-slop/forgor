@@ -1,16 +1,14 @@
 import { Host, NavigationDestination, NavigationStack, ZStack } from '@expo/ui/swift-ui';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { authHeader, type NextcloudAccount } from './data/account';
-import { AccountConnection, type AccountStorage } from './data/account/connection';
+import { authHeader } from './data/account';
+import { AccountConnection } from './data/account/connection';
 import { connectNextcloud } from './data/backends/nextcloud';
-import type { BackendAdapter } from './data/backends/types';
 import { createDemoServer } from './data/demo/server';
+import { DEVICE_NOUN } from './data/deviceName';
 import { errorCategory, errorText } from './data/errorText';
 import { revokeAppPassword } from './data/loginFlow';
-import type { LocalMeta } from './data/local';
 import { selectBoards } from './data/store/selectors';
-import type { SyncStore } from './data/sync/store';
 import { Workspace } from './data/workspace';
 import { SyncIssuesSheet } from './features/conflicts/SyncIssuesSheet';
 import { useConflictPrompt } from './features/conflicts/useConflictPrompt';
@@ -32,26 +30,15 @@ import { networkConnectivity } from './platform/connectivity';
 import { removeLegacyData } from './platform/legacyData';
 import { createDeviceMeta } from './platform/localMeta';
 import { openSyncStore } from './platform/syncStore';
+import type { AccountPlatform, DeviceStorage, RootProps } from './rootProps';
 import { TagColorContext } from './ui/TagColorContext';
 import { EmptyState, LoadingState } from './ui/components/States';
 import { useQuery } from './ui/useQuery';
 import { WorkspaceContext } from './ui/WorkspaceContext';
 
-/** Where the device keeps everything: the records (`forgor.db`, namespace `device`) and the device metadata. */
-export interface DeviceStorage {
-  records: SyncStore;
-  meta: LocalMeta;
-}
+export type { AccountPlatform, DeviceStorage };
 
 const openDevice = (): DeviceStorage => ({ records: openSyncStore('device'), meta: createDeviceMeta() });
-
-/** The account's platform pieces: where the account is kept, Login Flow v2, revoking, and the adapter. */
-export interface AccountPlatform {
-  storage: AccountStorage;
-  login: (server: string) => Promise<NextcloudAccount>;
-  revoke: (account: NextcloudAccount) => Promise<void>;
-  makeAdapter: (account: NextcloudAccount) => Promise<BackendAdapter>;
-}
 
 /** On the phone: SecureStore (`nextcloud.account.v1`), the browser login, and Nextcloud with Deck probed. */
 const PHONE_ACCOUNT: AccountPlatform = {
@@ -74,11 +61,7 @@ function log(message: string): void {
  * pass. Once Home has rendered, the stored account (or the demo server, if it was connected)
  * connects (`AccountConnection.restore`). `device`, `clearLegacy` and `account` are test seams.
  */
-export function Root({ device = openDevice, clearLegacy = removeLegacyData, account = PHONE_ACCOUNT }: {
-  device?: () => DeviceStorage;
-  clearLegacy?: () => Promise<void>;
-  account?: AccountPlatform;
-}) {
+export function Root({ device = openDevice, clearLegacy = removeLegacyData, account = PHONE_ACCOUNT }: RootProps) {
   // Each opened workspace gets its own `Device` (keyed by `launch`), so its account connection is never another workspace's.
   const [{ workspace, launch }, setOpened] = useState<{ workspace?: Workspace; launch: number }>({ launch: 0 });
   const [failed, setFailed] = useState(false);
@@ -118,7 +101,7 @@ export function Root({ device = openDevice, clearLegacy = removeLegacyData, acco
         </WorkspaceContext.Provider>
       ) : failed ? (
         <EmptyState symbol="exclamationmark.triangle" title="Couldn’t Open Your Lists"
-          message="Forgor couldn’t read what it keeps on this iPhone."
+          message={`Forgor couldn’t read what it keeps on this ${DEVICE_NOUN}.`}
           action={{ label: 'Try Again', testID: 'retry-launch', onPress: () => { setFailed(false); setAttempt(n => n + 1); } }} />
       ) : (
         <LoadingState />

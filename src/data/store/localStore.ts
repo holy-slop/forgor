@@ -1,4 +1,5 @@
 import { defaultNewUid } from '../../model/tree';
+import { DEVICE_NOUN } from '../deviceName';
 import type { SyncStore } from '../sync/store';
 import type { Timers } from '../timers';
 import { WriteBehind, type WriteBatch } from '../sync/writeBehind';
@@ -26,8 +27,8 @@ export interface StorageIssue {
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 const TEXT: Record<StorageIssue['kind'], (count: number) => string> = {
-  saving: (count) => `Couldn't save ${plural(count, 'change', 'changes')} on this iPhone. Retrying…`,
-  unreadable: (count) => `${plural(count, 'saved item', 'saved items')} couldn't be read on this iPhone.`,
+  saving: (count) => `Couldn't save ${plural(count, 'change', 'changes')} on this ${DEVICE_NOUN}. Retrying…`,
+  unreadable: (count) => `${plural(count, 'saved item', 'saved items')} couldn't be read on this ${DEVICE_NOUN}.`,
   reset: () => 'The demo server couldn’t be restored and was reset.',
 };
 
