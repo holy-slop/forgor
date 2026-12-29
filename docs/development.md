@@ -93,6 +93,14 @@ In AltStore Classic or SideStore, open **Sources**, tap **+**, and paste the For
 
 The release workflow sets the app version from the `vMAJOR.MINOR.PATCH` tag before Expo prebuild. It generates `altstore.json` from the unsigned IPA, checks that the IPA version matches the tag, and publishes both files together. The source URL follows the latest GitHub Release, and each manifest points to the icon from its own tag. [AltStore update instructions](https://faq.altstore.io/developers/updating-apps)
 
+### Android builds and signing
+
+The [Android workflow](../.github/workflows/release-android.yml) runs the Kotlin tests, builds `Forgor.apk` for the three ABIs, signs it with the release key and keeps it as a workflow artifact. For now it runs on every push to `android`; from `main` it can be run by hand, for an existing tag or without one. It doesn't publish anything yet. Before the upload it checks the APK's package, version, `versionCode`, ABIs and signing certificate.
+
+- **The key** is in `~/.config/forgor-android/` on the development machine; the README there says what each file is. It must be backed up: Android refuses an update signed with another key, so users would have to uninstall and lose what isn't synced. The workflow reads it from the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`, and fails if one is missing. The certificate's SHA-256 in the workflow is public.
+- **How it signs.** With `FORGOR_KEYSTORE` set during prebuild, `plugins/withReleaseSigning.js` makes Gradle's release build use that key, and Gradle takes the file and passwords from the environment. Without it, as in local builds, release builds use the debug key. Android won't install one over the other; uninstall first.
+- **`versionCode`** is `major * 1,000,000 + minor * 1,000 + patch`, set from the tag by `scripts/lib/releaseVersion.ts`. A build without a tag takes the version in `app.json` instead. Keep that at the last release or the next one, never beyond, so that every later release can update such a build.
+
 ## Checking on a phone
 
 Device checks happen on the owner's iPhone: open Forgor in Expo Go on iOS 26+; it opens on the iPhone's own store and needs no account. Agents never sign it in to the real server (the app has no write guard); sync is checked with **Use Demo Server**. Record the screen, taps and actual result for any failure, and take screenshots only of the device's own data or the demo server. Things worth checking by hand because nothing else covers them:

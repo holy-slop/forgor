@@ -35,12 +35,13 @@ free_mb=$(df -m --output=avail "$ROOT" | tail -n 1)
 cd "$ROOT"
 [ -d node_modules ] || die 'node_modules is missing; run npm ci'
 
-# What prebuild reads: the config, the config plugins (ours and those of the installed packages) and
-# the images named in app.json. By name and content, so that a renamed file counts too.
+# What prebuild reads: the config, the config plugins (ours and those of the installed packages), the
+# images named in app.json, and whether to sign with our own key (plugins/withReleaseSigning.js). By
+# name and content, so that a renamed file counts too.
 STAMP=android/.forgor-prebuild
 sources=(app.json package-lock.json assets)
 [ ! -d plugins ] || sources+=(plugins)
-inputs="$(find "${sources[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum)"
+inputs="$(find "${sources[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum)${FORGOR_KEYSTORE:+ signed}"
 if [ "$(cat "$STAMP" 2>/dev/null)" != "$inputs" ]; then
   echo '== expo prebuild'
   CI=1 EXPO_NO_GIT_STATUS=1 npx expo prebuild --platform android --no-install --clean 9>&-

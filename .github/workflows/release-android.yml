@@ -1,0 +1,120 @@
+name: Build Android APK
+run-name: Build Android ${{ inputs.tag || github.ref_name }}
+
+on:
+  # Temporary: GitHub offers manual runs only for workflows on main. Goes before the merge.
+  push:
+    branches: [android]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to build; empty builds the selected branch
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # The release key's certificate. It must never change: Android refuses an update signed with another key.
+      CERTIFICATE_SHA256: d14c910339ec4d3f4bdcdced7fb3c3fb10c32f348ba83e9a48f94edf1d11d075
+    steps:
+      - name: Check that the signing secrets are set
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            [ "${!name}" = true ] || { echo "::error::The secret $name is missing"; missing=1; }
+          done
+          exit $missing
+
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - run: npm ci
+
+      # Without a tag, the version in app.json counts. It is that of the last release, or at most the
+      # next one, so any later release can update such a build.
+      - name: Set the app version
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: npx tsx scripts/lib/releaseVersion.ts "${RELEASE_TAG:-v$(node -p "require('./app.json').expo.version")}"
+
+      # FORGOR_KEYSTORE makes plugins/withReleaseSigning.js sign with our key. The file comes later.
+      - name: Generate the Android project
+        run: |
+          export FORGOR_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          echo "FORGOR_KEYSTORE=$FORGOR_KEYSTORE" >> "$GITHUB_ENV"
+          npx expo prebuild --platform android --no-install
+          mkdir -p ~/.gradle
+          echo 'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' >> ~/.gradle/gradle.properties
+
+      - name: Run the Kotlin unit tests
+        working-directory: android
+        run: ./gradlew :forgor-compose:testDebugUnitTest --console=plain --warning-mode=none
+
+      - name: Build and sign the APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          FORGOR_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FORGOR_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FORGOR_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          (umask 077; base64 --decode <<< "$ANDROID_KEYSTORE_BASE64" > "$FORGOR_KEYSTORE")
+          unset ANDROID_KEYSTORE_BASE64
+          ./gradlew :app:assembleRelease --console=plain --warning-mode=none \
+            -PreactNativeArchitectures=armeabi-v7a,arm64-v8a,x86_64
+          mv app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/Forgor.apk"
+
+      - name: Remove the keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+
+      - name: Check the APK
+        run: |
+          apk="$RUNNER_TEMP/Forgor.apk"
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -name '[0-9]*' | sort -V | tail -n 1)"
+          check() {
+            [ "$2" = "$3" ] || { echo "::error::Wrong $1: expected '$2', got '$3'"; exit 1; }
+            echo "$1: $3"
+          }
+          config() { node -p "require('./app.json').expo.$1"; }
+
+          badging="$("$tools/aapt2" dump badging "$apk")"
+          field() { sed -n "s/^package:.* $1='\([^']*\)'.*/\1/p" <<< "$badging"; }
+          check package "$(config android.package)" "$(field name)"
+          check version "$(config version)" "$(field versionName)"
+          check versionCode "$(config android.versionCode)" "$(field versionCode)"
+          check ABIs "'arm64-v8a' 'armeabi-v7a' 'x86_64'" "$(sed -n 's/^native-code: //p' <<< "$badging")"
+
+          signature="$("$tools/apksigner" verify --verbose --print-certs "$apk")"
+          check certificate "$CERTIFICATE_SHA256" \
+            "$(sed -n 's/.*certificate SHA-256 digest: //p' <<< "$signature" | sort -u)"
+          ls -l "$apk"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/Forgor.apk
+          archive: false
+          if-no-files-found: error
