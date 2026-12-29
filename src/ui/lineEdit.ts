@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 /**
  * Return in a single-line text field without the keyboard dipping or the caret jumping. The part both
- * systems share: import it from `./returnKey`, which adds each system's text state.
+ * systems share: import it from `./returnKey`, which adds iOS's text state.
  *
  * - A horizontal SwiftUI `TextField` resigns first responder on Return (`onSubmit`), so the
  *   keyboard starts to hide. A vertical-axis field inserts "\n" instead, which keeps focus.

@@ -5,7 +5,18 @@ import type { State, Task, VisibleRow } from '../../model';
 export type LatestList = RefObject<{ state: State; rows: readonly VisibleRow[] }>;
 
 /** What a row's title editor calls (see EditableTitle). */
-export type NativeField = { blur(): Promise<void>; current?(): string | undefined };
+export type NativeField = {
+  blur(): Promise<void>;
+  current?(): string | undefined;
+  /** Hands over what was typed and hasn't been reported yet. Android's field can be rows ahead. */
+  settle?(): void;
+};
+
+/** The row being edited now, and its title. Android's field, which is there already, waits for this. */
+export interface EditedRow {
+  uid: string;
+  title: string;
+}
 
 export interface TitleEditing {
   registerField: (uid: string, field: NativeField | null, detached?: NativeField) => void;
@@ -13,11 +24,11 @@ export interface TitleEditing {
   suspend: () => Promise<boolean>;
   resume: () => void;
   startEditing: (uid: string) => void;
-  submitTitle: (uid: string, title: string) => void;
+  submitTitle: (uid: string, title: string) => EditedRow | undefined;
   blurTitle: (uid: string, title: string, field?: NativeField) => void;
   focusTitle: (uid: string, field?: NativeField) => void;
   /** Backspace in an empty title: discard a new draft, continue editing the previous one. */
-  backspaceEmpty: (uid: string) => void;
+  backspaceEmpty: (uid: string) => EditedRow | undefined;
   /** Call before the + button adds a row, so the keyboard moves straight to the new row. */
   handOffToNewRow: () => Task | undefined;
 }

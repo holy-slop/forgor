@@ -264,4 +264,31 @@ class SwipeStateTest {
     row.swipe(-140f)
     row.assertAtRest(-76.3f)
   }
+
+  @Test
+  fun `a view that goes on to another row starts closed there, and can be swiped`() = swiping { row, runs ->
+    row.swipe(-140f)
+    assertTrue(row.isOpen)
+    row.startAnew()
+    assertFalse(row.isOpen)
+    row.assertAtRest(0f)
+    row.swipe(-140f)
+    row.act("end", ACTIONS[0])
+    frames()
+    row.assertAtRest(0f)
+    assertEquals(listOf("end delete"), runs)
+  }
+
+  @Test
+  fun `also while it was closing`() = swiping { row, _ ->
+    row.swipe(-140f)
+    row.close()
+    withFrameNanos {}
+    row.startAnew()
+    row.assertAtRest(0f)
+    frames()
+    row.assertAtRest(0f)
+    row.swipe(-140f)
+    assertTrue(row.isOpen)
+  }
 }

@@ -60,12 +60,14 @@ data class TitleTextStyle(
 
 @OptimizedComposeProps
 data class TitleFieldProps(
-  /** The line of [TitleLines] this row's title is; the row's [title] starts it. */
+  /** Which row this is, as [TitleLines.name] wants it. */
+  val move: MutableState<Int> = mutableStateOf(0),
   val line: MutableState<Int> = mutableStateOf(0),
+  val used: MutableState<Int> = mutableStateOf(0),
   val title: MutableState<String> = mutableStateOf(""),
   val above: MutableState<String?> = mutableStateOf(null),
   val autoFocus: MutableState<Boolean> = mutableStateOf(false),
-  /** Where JavaScript reads the text without waiting for an event: `line`, `base` and `text`. */
+  /** Where JavaScript reads [TitleLines.pending], without waiting for the events. */
   val typed: MutableState<ObservableState?> = mutableStateOf(null),
   val textStyle: MutableState<TitleTextStyle> = mutableStateOf(TitleTextStyle()),
   val modifiers: MutableState<ModifierList> = mutableStateOf(emptyList())
@@ -92,11 +94,10 @@ class TitleFieldView(context: Context, appContext: AppContext) :
   /** The row's own title while the user is already typing the next one. */
   private var shown by mutableStateOf<String?>(null)
 
-  private var isFocused = false
   private var focusManager: FocusManager? = null
 
-  /** The last line that asked for the focus. A field composed again must not take it from another. */
-  private var focusedLine = -1
+  /** The last row that asked for the focus. A field composed again must not take it from another. */
+  private var asked: Pair<Int, Int>? = null
 
   /** How often JavaScript moved the field: the user tapped another row, and expects the keyboard. */
   private val moves = mutableIntStateOf(0)
@@ -106,7 +107,7 @@ class TitleFieldView(context: Context, appContext: AppContext) :
     if (changes.changeCount > 0) {
       lines.edited(asCharSequence().toString())?.let { hold(it) }
       publish()
-    } else if (length == ZWSP.length && lines.text.isEmpty()) {
+    } else if (length == ZWSP.length && lines.isBlank) {
       // In front of the placeholder Backspace would find nothing to delete.
       placeCursorAtEnd()
     }
@@ -119,15 +120,17 @@ class TitleFieldView(context: Context, appContext: AppContext) :
 
   private fun publish() {
     shown = lines.shown
-    props.typed.value?.value = mapOf("line" to lines.line, "base" to lines.base, "text" to lines.text)
+    props.typed.value?.value = lines.pending().map {
+      mapOf("n" to it.n, "move" to it.move, "line" to it.line, "kind" to it.kind, "deleted" to it.deleted, "added" to it.added)
+    }
   }
 
   @OptIn(ExperimentalFoundationApi::class)
   internal fun propsDidUpdate() {
-    val line = props.line.value
-    val isMoved = line > lines.line
-    if (isMoved && lines.line >= 0) moves.intValue++
-    lines.assign(line, props.title.value, props.above.value)?.let { text ->
+    val move = props.move.value
+    val isMoved = move > lines.move
+    if (isMoved && lines.move >= 0) moves.intValue++
+    lines.name(move, props.line.value, props.used.value, props.title.value, props.above.value)?.let { text ->
       field.edit { hold(text, if (isMoved) 0 else length - selection.max) }
       // Otherwise a hardware keyboard could bring back the title of another row.
       field.undoState.clearHistory()
@@ -136,12 +139,13 @@ class TitleFieldView(context: Context, appContext: AppContext) :
   }
 
   private fun go() {
-    lines.go()?.let { field.edit { hold(it) } }
+    val text = lines.go()
+    field.edit { hold(text) }
     publish()
   }
 
-  internal fun setTitle(line: Int, title: String) {
-    lines.write(line, title)?.let { field.edit { hold(it) } }
+  internal fun setTitle(move: Int, line: Int, used: Int, title: String) {
+    lines.write(move, line, used, title)?.let { field.edit { hold(it) } }
     publish()
   }
 
@@ -149,23 +153,16 @@ class TitleFieldView(context: Context, appContext: AppContext) :
     focusManager?.clearFocus()
   }
 
-  private fun focusChanged(focused: Boolean) {
-    // Compose reports "unfocused" before the field first has the focus. That is no blur.
-    if (focused == isFocused) return
-    isFocused = focused
-    onTitle(TitleEvent(lines.line, if (focused) "focus" else "blur", lines.base, lines.text))
-  }
-
   @Composable
   override fun ComposableScope.Content() {
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
     SideEffect { focusManager = manager }
-    val line = props.line.value
+    val line = props.move.value to props.line.value
     val autoFocus = props.autoFocus.value
     LaunchedEffect(line, autoFocus) {
-      if (autoFocus && line > focusedLine) {
-        focusedLine = line
+      if (autoFocus && line != asked) {
+        asked = line
         focus.requestFocus()
       }
     }
@@ -184,7 +181,7 @@ class TitleFieldView(context: Context, appContext: AppContext) :
       state = field,
       modifier = ModifierRegistry.applyModifiers(props.modifiers.value, appContext, this@Content, globalEventDispatcher)
         .focusRequester(focus)
-        .onFocusChanged { focusChanged(it.isFocused) },
+        .onFocusChanged { lines.focused(it.isFocused) },
       inputTransformation = input,
       textStyle = style,
       // "Go" is the only action Compose leaves to us: Next and Done move or drop the focus. It is also the

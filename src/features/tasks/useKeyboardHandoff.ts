@@ -1,12 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import type { Task } from '../../model';
+import type { Task, VisibleRow } from '../../model';
 import type { ListSource } from '../sources';
-import type { LatestList, TitleEditing } from './handoffTypes';
+import type { EditedRow, LatestList, TitleEditing } from './handoffTypes';
 import { useCommitOnLeave, useTypedTitles } from './useTypedTitles';
 import { createRetirement, RETIRE_FALLBACK_MS } from '../../ui/fieldRetirement';
 
 export type { LatestList, NativeField, TitleEditing } from './handoffTypes';
+
+/** The rows with a new one below `uid` and its subtasks, where Return puts it. */
+function withRowAfter(rows: readonly VisibleRow[], uid: string, task: Task) {
+  const at = rows.findIndex(row => row.uid === uid);
+  if (at < 0) return rows;
+  const { depth } = rows[at];
+  let end = at + 1;
+  while (end < rows.length && rows[end].depth > depth) end++;
+  return rows.toSpliced(end, 0, { uid: task.uid, task, depth, hasChildren: false, isCollapsed: false });
+}
 
 /**
  * Reminders' keyboard flow without the keyboard dipping between rows.
@@ -20,7 +30,7 @@ export type { LatestList, NativeField, TitleEditing } from './handoffTypes';
  * Leaving the list ends editing: the typed text is kept (a blank row goes), and the list does not
  * reopen with a row in edit mode (the list's session outlives the screen).
  */
-export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
+export function useKeyboardHandoff(controller: ListSource, latestRef: LatestList) {
   const suspended = useRef(false);
   const { fields, drafts, focusedRef, removingRef, knownTitle } = useTypedTitles(controller);
   const [deadlines] = useState(() => createRetirement({ fallbackMs: RETIRE_FALLBACK_MS }));
@@ -96,6 +106,11 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
     if (controller.dispatch({ type: 'blurEdit', uid, title })) drafts.delete(uid);
   }, [controller, drafts, knownTitle, removingRef]);
 
+  const edited = useMemo(() => (): EditedRow | undefined => {
+    const { editingUid: uid, tasks } = controller.getSnapshot().ui;
+    return uid && tasks[uid] ? { uid, title: drafts.get(uid) ?? tasks[uid].title } : undefined;
+  }, [controller, drafts]);
+
   const editing: TitleEditing = useMemo(
     () => ({
       registerField(uid, field, detached) {
@@ -157,12 +172,20 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
         controller.dispatch({ type: 'startEditing', uid });
       },
       submitTitle(uid, title) {
-        if (blocked()) return;
+        if (blocked()) return undefined;
+        const isKnown = uid in controller.getSnapshot().ui.tasks;
         if (controller.getSnapshot().ui.draftUid === uid) title = knownTitle(uid, title);
         else commitDraft();
         drafts.delete(uid);
         if (title.trim() !== '') setRetiring({ uid });
         controller.dispatch({ type: 'submitEdit', uid, title });
+        const next = isKnown ? edited() : undefined;
+        // A Backspace in the new row can come before the screen has rendered it.
+        if (next && next.uid !== uid) {
+          const { rows } = latestRef.current;
+          latestRef.current = { ...latestRef.current, rows: withRowAfter(rows, uid, controller.getSnapshot().ui.tasks[next.uid]) };
+        }
+        return next;
       },
       blurTitle(uid, title, field) {
         if (blocked()) return;
@@ -206,25 +229,26 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
         finishRemoval();
       },
       backspaceEmpty(uid) {
-        if (blocked()) return;
+        if (blocked()) return undefined;
         // Like Reminders: an empty draft goes, the cursor moves to the end of the row above.
         // Same hand-off as Return: this (empty) field stays mounted and focused until the row
         // above takes focus, so first responder moves directly and the keyboard does not dip.
         commitDraft();
         // A retiring editor can still be visible after its draft has gone.
         const { tasks } = controller.getSnapshot().ui;
-        const rows = latest.current.rows.filter(row => tasks[row.uid]);
+        const rows = latestRef.current.rows.filter(row => tasks[row.uid]);
         const i = rows.findIndex((r) => r.uid === uid);
         const previous = i > 0 ? rows[i - 1].uid : undefined;
         if (!previous) {
           drafts.delete(uid);
           controller.dispatch({ type: 'blurEdit', uid, title: '' });
-          return;
+          return edited();
         }
         removingRef.current = uid;
         drafts.set(uid, '');
         setRetiring({ uid });
         controller.dispatch({ type: 'startEditing', uid: previous });
+        return edited();
       },
       handOffToNewRow() {
         if (blocked()) return;
@@ -245,7 +269,7 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
         if (editingUid && !draftUid) setRetiring({ uid: editingUid });
       },
     }),
-    [blocked, controller, drafts, fields, latest, finishRemoval, knownTitle, commitDraft, reconcile, focusedRef, removingRef]
+    [blocked, controller, drafts, fields, latestRef, finishRemoval, knownTitle, commitDraft, reconcile, edited, focusedRef, removingRef]
   );
 
   return { drafts, retiringUid, retiring: retiring?.snapshot, editing };

@@ -1,0 +1,1350 @@
+case	P|x instant
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+name	0	1	0		Sub
+=	.	-
+key	x
+=	.x	-
+>	3	0	1	text	0	x
+case	P|x stalled
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+key	x
+=	.x	Parent
+>	3	0	1	text	0	x
+name	0	1	0		Sub
+=	.x	-
+case	Bz|egg|ham instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	z
+=	Betaz	-
+>	2	0	0	text	0	z
+key	|
+=	.	Betaz
+>	3	0	0	return	0	z
+name	0	1	0		Betaz
+=	.	-
+key	e
+=	.e	-
+>	4	0	1	text	0	e
+key	g
+=	.eg	-
+>	5	0	1	text	0	eg
+key	g
+=	.egg	-
+>	6	0	1	text	0	egg
+key	|
+=	.	egg
+>	7	0	1	return	0	egg
+name	0	2	0		egg
+=	.	-
+key	h
+=	.h	-
+>	8	0	2	text	0	h
+key	a
+=	.ha	-
+>	9	0	2	text	0	ha
+key	m
+=	.ham	-
+>	10	0	2	text	0	ham
+case	Bz|egg|ham stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	z
+=	Betaz	-
+>	2	0	0	text	0	z
+key	|
+=	.	Betaz
+>	3	0	0	return	0	z
+key	e
+=	.e	Betaz
+>	4	0	1	text	0	e
+key	g
+=	.eg	Betaz
+>	5	0	1	text	0	eg
+key	g
+=	.egg	Betaz
+>	6	0	1	text	0	egg
+key	|
+=	.	Betaz
+>	7	0	1	return	0	egg
+key	h
+=	.h	Betaz
+>	8	0	2	text	0	h
+key	a
+=	.ha	Betaz
+>	9	0	2	text	0	ha
+key	m
+=	.ham	Betaz
+>	10	0	2	text	0	ham
+name	0	2	0		egg
+=	.ham	-
+case	P|< instant
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+name	0	1	0		Sub
+=	.	-
+key	<
+=	Sub	
+>	3	0	1	text	1	
+name	0	1	1	Sub	Parent
+=	Sub	-
+case	P|< stalled
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+key	<
+=	Parent	Parent
+>	3	0	1	text	1	
+name	0	1	1	Sub	Parent
+=	Sub	-
+case	P|<x instant
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+name	0	1	0		Sub
+=	.	-
+key	<
+=	Sub	
+>	3	0	1	text	1	
+name	0	1	1	Sub	Parent
+=	Sub	-
+key	x
+=	Subx	-
+>	4	0	1	text	1	x
+case	P|<x stalled
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+key	<
+=	Parent	Parent
+>	3	0	1	text	1	
+key	x
+=	Parentx	Parent
+>	4	0	1	text	1	x
+name	0	1	1	Sub	Parent
+=	Subx	-
+case	P|<< instant
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+name	0	1	0		Sub
+=	.	-
+key	<
+=	Sub	
+>	3	0	1	text	1	
+name	0	1	1	Sub	Parent
+=	Sub	-
+key	<
+=	Su	-
+>	4	0	1	text	2	
+case	P|<< stalled
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+key	<
+=	Parent	Parent
+>	3	0	1	text	1	
+key	<
+=	Paren	Parent
+>	4	0	1	text	2	
+name	0	1	1	Sub	Parent
+=	Su	-
+case	P|<<< instant
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+name	0	1	0		Sub
+=	.	-
+key	<
+=	Sub	
+>	3	0	1	text	1	
+name	0	1	1	Sub	Parent
+=	Sub	-
+key	<
+=	Su	-
+>	4	0	1	text	2	
+key	<
+=	S	-
+>	5	0	1	text	3	
+case	P|<<< stalled
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+key	<
+=	Parent	Parent
+>	3	0	1	text	1	
+key	<
+=	Paren	Parent
+>	4	0	1	text	2	
+key	<
+=	Pare	Parent
+>	5	0	1	text	3	
+name	0	1	1	Sub	Parent
+=	S	-
+case	P|<<x instant
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+name	0	1	0		Sub
+=	.	-
+key	<
+=	Sub	
+>	3	0	1	text	1	
+name	0	1	1	Sub	Parent
+=	Sub	-
+key	<
+=	Su	-
+>	4	0	1	text	2	
+key	x
+=	Sux	-
+>	5	0	1	text	2	x
+case	P|<<x stalled
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+key	<
+=	Parent	Parent
+>	3	0	1	text	1	
+key	<
+=	Paren	Parent
+>	4	0	1	text	2	
+key	x
+=	Parenx	Parent
+>	5	0	1	text	2	x
+name	0	1	1	Sub	Parent
+=	Sux	-
+case	P|<<t instant
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+name	0	1	0		Sub
+=	.	-
+key	<
+=	Sub	
+>	3	0	1	text	1	
+name	0	1	1	Sub	Parent
+=	Sub	-
+key	<
+=	Su	-
+>	4	0	1	text	2	
+key	t
+=	Sut	-
+>	5	0	1	text	2	t
+case	P|<<t stalled
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+key	<
+=	Parent	Parent
+>	3	0	1	text	1	
+key	<
+=	Paren	Parent
+>	4	0	1	text	2	
+key	t
+=	Parent	Parent
+>	5	0	1	text	2	t
+name	0	1	1	Sub	Parent
+=	Sut	-
+case	P|<<<<<<y instant
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+name	0	1	0		Sub
+=	.	-
+key	<
+=	Sub	
+>	3	0	1	text	1	
+name	0	1	1	Sub	Parent
+=	Sub	-
+key	<
+=	Su	-
+>	4	0	1	text	2	
+key	<
+=	S	-
+>	5	0	1	text	3	
+key	<
+=	.	-
+>	6	0	1	text	4	
+key	<
+=	Parent	
+>	7	0	1	text	5	
+name	0	1	5	Parent	-
+=	Parent	-
+key	<
+=	Paren	-
+>	8	0	1	text	6	
+key	y
+=	Pareny	-
+>	9	0	1	text	6	y
+case	P|<<<<<<y stalled
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+key	<
+=	Parent	Parent
+>	3	0	1	text	1	
+key	<
+=	Paren	Parent
+>	4	0	1	text	2	
+key	<
+=	Pare	Parent
+>	5	0	1	text	3	
+key	<
+=	Par	Parent
+>	6	0	1	text	4	
+key	<
+=	Pa	Parent
+>	7	0	1	text	5	
+key	<
+=	P	Parent
+>	8	0	1	text	6	
+key	y
+=	Py	Parent
+>	9	0	1	text	6	y
+name	0	1	5	Parent	-
+=	Pareny	-
+case	P|<<|m instant
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+name	0	1	0		Sub
+=	.	-
+key	<
+=	Sub	
+>	3	0	1	text	1	
+name	0	1	1	Sub	Parent
+=	Sub	-
+key	<
+=	Su	-
+>	4	0	1	text	2	
+key	|
+=	.	Su
+>	5	0	1	return	2	
+name	0	2	0		Su
+=	.	-
+key	m
+=	.m	-
+>	6	0	2	text	0	m
+case	P|<<|m stalled
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+key	<
+=	Parent	Parent
+>	3	0	1	text	1	
+key	<
+=	Paren	Parent
+>	4	0	1	text	2	
+key	|
+=	.	Parent
+>	5	0	1	return	2	
+key	m
+=	.m	Parent
+>	6	0	2	text	0	m
+name	0	2	0		Su
+=	.m	-
+case	B|x|<<<y instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+name	0	1	0		Beta
+=	.	-
+key	x
+=	.x	-
+>	3	0	1	text	0	x
+key	|
+=	.	x
+>	4	0	1	return	0	x
+name	0	2	0		x
+=	.	-
+key	<
+=	x	
+>	5	0	2	text	1	
+name	0	2	1	x	Beta
+=	x	-
+key	<
+=	.	-
+>	6	0	2	text	2	
+key	<
+=	Beta	
+>	7	0	2	text	3	
+name	0	2	3	Beta	Sub
+=	Beta	-
+key	y
+=	Betay	-
+>	8	0	2	text	3	y
+case	B|x|<<<y stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+key	x
+=	.x	Beta
+>	3	0	1	text	0	x
+key	|
+=	.	Beta
+>	4	0	1	return	0	x
+key	<
+=	x	Beta
+>	5	0	2	text	1	
+key	<
+=	.	Beta
+>	6	0	2	text	2	
+key	<
+=	Beta	Beta
+>	7	0	2	text	3	
+key	y
+=	Betay	Beta
+>	8	0	2	text	3	y
+name	0	2	3	Beta	Sub
+=	Betay	-
+case	C|<< instant
+field
+name	0	0	0	Gamma	Beta
+=	Gamma	-
+focus
+=	Gamma	-
+>	1	0	0	focus	0	
+name	0	0	0	Gamma	Beta
+=	Gamma	-
+key	|
+=	.	Gamma
+>	2	0	0	return	0	
+name	0	1	0		Gamma
+=	.	-
+key	<
+=	Gamma	
+>	3	0	1	text	1	
+name	0	1	1	Gamma	Beta
+=	Gamma	-
+key	<
+=	Gamm	-
+>	4	0	1	text	2	
+case	C|<< stalled
+field
+name	0	0	0	Gamma	Beta
+=	Gamma	-
+focus
+=	Gamma	-
+>	1	0	0	focus	0	
+name	0	0	0	Gamma	Beta
+=	Gamma	-
+key	|
+=	.	Gamma
+>	2	0	0	return	0	
+key	<
+=	Gamma	Gamma
+>	3	0	1	text	1	
+key	<
+=	Gamm	Gamma
+>	4	0	1	text	2	
+name	0	1	1	Gamma	Beta
+=	Gamm	-
+case	Bq|<<<|m instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	q
+=	Betaq	-
+>	2	0	0	text	0	q
+key	|
+=	.	Betaq
+>	3	0	0	return	0	q
+name	0	1	0		Betaq
+=	.	-
+key	<
+=	Betaq	
+>	4	0	1	text	1	
+name	0	1	1	Betaq	Sub
+=	Betaq	-
+key	<
+=	Beta	-
+>	5	0	1	text	2	
+key	<
+=	Bet	-
+>	6	0	1	text	3	
+key	|
+=	.	Bet
+>	7	0	1	return	3	
+name	0	2	0		Bet
+=	.	-
+key	m
+=	.m	-
+>	8	0	2	text	0	m
+case	Bq|<<<|m stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	q
+=	Betaq	-
+>	2	0	0	text	0	q
+key	|
+=	.	Betaq
+>	3	0	0	return	0	q
+key	<
+=	Betaq	Betaq
+>	4	0	1	text	1	
+key	<
+=	Beta	Betaq
+>	5	0	1	text	2	
+key	<
+=	Bet	Betaq
+>	6	0	1	text	3	
+key	|
+=	.	Betaq
+>	7	0	1	return	3	
+key	m
+=	.m	Betaq
+>	8	0	2	text	0	m
+name	0	2	0		Bet
+=	.m	-
+case	B|xC instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+name	0	1	0		Beta
+=	.	-
+key	x
+=	.x	-
+>	3	0	1	text	0	x
+name	1	0	0	Gamma	x
+=	Gamma	-
+>	4	0	1	moved	0	x
+case	B|xC stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+key	x
+=	.x	Beta
+>	3	0	1	text	0	x
+name	1	0	0	Gamma	x
+=	Gamma	-
+>	4	0	1	moved	0	x
+case	Bz|egg|hamC instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	z
+=	Betaz	-
+>	2	0	0	text	0	z
+key	|
+=	.	Betaz
+>	3	0	0	return	0	z
+name	0	1	0		Betaz
+=	.	-
+key	e
+=	.e	-
+>	4	0	1	text	0	e
+key	g
+=	.eg	-
+>	5	0	1	text	0	eg
+key	g
+=	.egg	-
+>	6	0	1	text	0	egg
+key	|
+=	.	egg
+>	7	0	1	return	0	egg
+name	0	2	0		egg
+=	.	-
+key	h
+=	.h	-
+>	8	0	2	text	0	h
+key	a
+=	.ha	-
+>	9	0	2	text	0	ha
+key	m
+=	.ham	-
+>	10	0	2	text	0	ham
+name	1	0	0	Gamma	ham
+=	Gamma	-
+>	11	0	2	moved	0	ham
+case	Bz|egg|hamC stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	z
+=	Betaz	-
+>	2	0	0	text	0	z
+key	|
+=	.	Betaz
+>	3	0	0	return	0	z
+key	e
+=	.e	Betaz
+>	4	0	1	text	0	e
+key	g
+=	.eg	Betaz
+>	5	0	1	text	0	eg
+key	g
+=	.egg	Betaz
+>	6	0	1	text	0	egg
+key	|
+=	.	Betaz
+>	7	0	1	return	0	egg
+key	h
+=	.h	Betaz
+>	8	0	2	text	0	h
+key	a
+=	.ha	Betaz
+>	9	0	2	text	0	ha
+key	m
+=	.ham	Betaz
+>	10	0	2	text	0	ham
+name	1	0	0	Gamma	ham
+=	Gamma	-
+>	11	0	2	moved	0	ham
+case	P|<<yC instant
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+name	0	1	0		Sub
+=	.	-
+key	<
+=	Sub	
+>	3	0	1	text	1	
+name	0	1	1	Sub	Parent
+=	Sub	-
+key	<
+=	Su	-
+>	4	0	1	text	2	
+key	y
+=	Suy	-
+>	5	0	1	text	2	y
+name	1	0	0	Gamma	Beta
+=	Gamma	-
+>	6	0	1	moved	2	y
+case	P|<<yC stalled
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+key	<
+=	Parent	Parent
+>	3	0	1	text	1	
+key	<
+=	Paren	Parent
+>	4	0	1	text	2	
+key	y
+=	Pareny	Parent
+>	5	0	1	text	2	y
+name	1	0	0	Gamma	Beta
+=	Gamma	-
+>	6	0	1	moved	2	y
+case	B|xB instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+name	0	1	0		Beta
+=	.	-
+key	x
+=	.x	-
+>	3	0	1	text	0	x
+name	1	0	0	Beta	Sub
+=	Beta	-
+>	4	0	1	moved	0	x
+case	B|xB stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+key	x
+=	.x	Beta
+>	3	0	1	text	0	x
+name	1	0	0	Beta	Sub
+=	Beta	-
+>	4	0	1	moved	0	x
+case	B|xCy instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+name	0	1	0		Beta
+=	.	-
+key	x
+=	.x	-
+>	3	0	1	text	0	x
+name	1	0	0	Gamma	x
+=	Gamma	-
+>	4	0	1	moved	0	x
+key	y
+=	Gammay	-
+>	5	1	0	text	0	y
+case	B|xCy stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+key	x
+=	.x	Beta
+>	3	0	1	text	0	x
+name	1	0	0	Gamma	x
+=	Gamma	-
+>	4	0	1	moved	0	x
+key	y
+=	Gammay	-
+>	5	1	0	text	0	y
+case	BqC instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	q
+=	Betaq	-
+>	2	0	0	text	0	q
+name	1	0	0	Gamma	Beta
+=	Gamma	-
+>	3	0	0	moved	0	q
+name	1	0	0	Gamma	Betaq
+=	Gamma	-
+case	BqC stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	q
+=	Betaq	-
+>	2	0	0	text	0	q
+name	1	0	0	Gamma	Beta
+=	Gamma	-
+>	3	0	0	moved	0	q
+name	1	0	0	Gamma	Betaq
+=	Gamma	-
+case	B|x+ instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+name	0	1	0		Beta
+=	.	-
+key	x
+=	.x	-
+>	3	0	1	text	0	x
+name	1	0	0		Gamma
+=	.	-
+>	4	0	1	moved	0	x
+case	B|x+ stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+key	x
+=	.x	Beta
+>	3	0	1	text	0	x
+name	1	0	0		Gamma
+=	.	-
+>	4	0	1	moved	0	x
+case	B||xS instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+name	0	1	0		Beta
+=	.	-
+key	|
+=	.	
+>	3	0	1	return	0	
+field
+name	0	0	0	Sub	Parent
+=	Sub	-
+focus
+=	Sub	-
+>	1	0	0	focus	0	
+name	0	0	0	Sub	Parent
+=	Sub	-
+case	B||xS stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+key	|
+=	.	Beta
+>	3	0	1	return	0	
+key	x
+=	.x	Beta
+>	4	0	2	text	0	x
+name	1	0	0	Sub	Parent
+=	Sub	-
+>	5	0	2	moved	0	x
+case	B||x instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+name	0	1	0		Beta
+=	.	-
+key	|
+=	.	
+>	3	0	1	return	0	
+case	B||x stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+key	|
+=	.	Beta
+>	3	0	1	return	0	
+key	x
+=	.x	Beta
+>	4	0	2	text	0	x
+case	Bz|egg|ham! instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	z
+=	Betaz	-
+>	2	0	0	text	0	z
+key	|
+=	.	Betaz
+>	3	0	0	return	0	z
+name	0	1	0		Betaz
+=	.	-
+key	e
+=	.e	-
+>	4	0	1	text	0	e
+key	g
+=	.eg	-
+>	5	0	1	text	0	eg
+key	g
+=	.egg	-
+>	6	0	1	text	0	egg
+key	|
+=	.	egg
+>	7	0	1	return	0	egg
+name	0	2	0		egg
+=	.	-
+key	h
+=	.h	-
+>	8	0	2	text	0	h
+key	a
+=	.ha	-
+>	9	0	2	text	0	ha
+key	m
+=	.ham	-
+>	10	0	2	text	0	ham
+case	Bz|egg|ham! stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	z
+=	Betaz	-
+>	2	0	0	text	0	z
+key	|
+=	.	Betaz
+>	3	0	0	return	0	z
+key	e
+=	.e	Betaz
+>	4	0	1	text	0	e
+key	g
+=	.eg	Betaz
+>	5	0	1	text	0	eg
+key	g
+=	.egg	Betaz
+>	6	0	1	text	0	egg
+key	|
+=	.	Betaz
+>	7	0	1	return	0	egg
+key	h
+=	.h	Betaz
+>	8	0	2	text	0	h
+key	a
+=	.ha	Betaz
+>	9	0	2	text	0	ha
+key	m
+=	.ham	Betaz
+>	10	0	2	text	0	ham
+case	Bz|egg|ham# instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	z
+=	Betaz	-
+>	2	0	0	text	0	z
+key	|
+=	.	Betaz
+>	3	0	0	return	0	z
+name	0	1	0		Betaz
+=	.	-
+key	e
+=	.e	-
+>	4	0	1	text	0	e
+key	g
+=	.eg	-
+>	5	0	1	text	0	eg
+key	g
+=	.egg	-
+>	6	0	1	text	0	egg
+key	|
+=	.	egg
+>	7	0	1	return	0	egg
+name	0	2	0		egg
+=	.	-
+key	h
+=	.h	-
+>	8	0	2	text	0	h
+key	a
+=	.ha	-
+>	9	0	2	text	0	ha
+key	m
+=	.ham	-
+>	10	0	2	text	0	ham
+case	Bz|egg|ham# stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	z
+=	Betaz	-
+>	2	0	0	text	0	z
+key	|
+=	.	Betaz
+>	3	0	0	return	0	z
+key	e
+=	.e	Betaz
+>	4	0	1	text	0	e
+key	g
+=	.eg	Betaz
+>	5	0	1	text	0	eg
+key	g
+=	.egg	Betaz
+>	6	0	1	text	0	egg
+key	|
+=	.	Betaz
+>	7	0	1	return	0	egg
+key	h
+=	.h	Betaz
+>	8	0	2	text	0	h
+key	a
+=	.ha	Betaz
+>	9	0	2	text	0	ha
+key	m
+=	.ham	Betaz
+>	10	0	2	text	0	ham
+case	Bz# instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	z
+=	Betaz	-
+>	2	0	0	text	0	z
+case	Bz# stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	z
+=	Betaz	-
+>	2	0	0	text	0	z
+case	P|<<y! instant
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+name	0	1	0		Sub
+=	.	-
+key	<
+=	Sub	
+>	3	0	1	text	1	
+name	0	1	1	Sub	Parent
+=	Sub	-
+key	<
+=	Su	-
+>	4	0	1	text	2	
+key	y
+=	Suy	-
+>	5	0	1	text	2	y
+case	P|<<y! stalled
+field
+name	0	0	0	Parent	-
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	0	
+name	0	0	0	Parent	-
+=	Parent	-
+key	|
+=	.	Parent
+>	2	0	0	return	0	
+key	<
+=	Parent	Parent
+>	3	0	1	text	1	
+key	<
+=	Paren	Parent
+>	4	0	1	text	2	
+key	y
+=	Pareny	Parent
+>	5	0	1	text	2	y
+case	B|xB! instant
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+name	0	1	0		Beta
+=	.	-
+key	x
+=	.x	-
+>	3	0	1	text	0	x
+name	1	0	0	Beta	Sub
+=	Beta	-
+>	4	0	1	moved	0	x
+case	B|xB! stalled
+field
+name	0	0	0	Beta	Sub
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	0	
+name	0	0	0	Beta	Sub
+=	Beta	-
+key	|
+=	.	Beta
+>	2	0	0	return	0	
+key	x
+=	.x	Beta
+>	3	0	1	text	0	x

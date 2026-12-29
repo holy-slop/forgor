@@ -45,6 +45,7 @@ export function useCommitOnLeave({
 }) {
   useEffect(() => {
     const finish = () => {
+      for (const field of [...fields.values()]) field.settle?.();
       const ui = controller.getSnapshot().ui;
       const pending = new Set([...drafts.keys(), ui.editingUid, ui.draftUid]);
       removingRef.current = undefined;

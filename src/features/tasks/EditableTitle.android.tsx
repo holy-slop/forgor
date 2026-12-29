@@ -1,12 +1,11 @@
 import { SuggestionChip, Text, useNativeState } from '@expo/ui/jetpack-compose';
 import { fillMaxWidth, semantics, testID } from '@expo/ui/jetpack-compose/modifiers';
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useReducer, useRef, useState } from 'react';
 
-import { TitleField, type TitleFieldHandle, type TypedTitle } from '../../../modules/forgor-compose';
-import { RETIRE_FALLBACK_MS } from '../../ui/fieldRetirement';
+import { TitleField, type TitleEvent, type TitleFieldHandle } from '../../../modules/forgor-compose';
 import { ZWSP } from '../../ui/returnKey';
 import { TITLE_TEXT } from '../../ui/theme';
-import { TitleLines, type LineEditor } from './titleLines';
+import { TitleLines, type TitleRow } from './titleLines';
 import { type EditableTitleProps, useEditableTitle } from './useEditableTitle';
 
 export type { EditableTitleProps } from './useEditableTitle';
@@ -18,24 +17,48 @@ export type { EditableTitleProps } from './useEditableTitle';
  * letters typed before JavaScript has made the next row are in it when the row comes.
  */
 export const EditableTitle = memo(function EditableTitle(props: EditableTitleProps) {
-  const { blocked, initialTitle, label, titleAbove, uid } = props;
-  // Every row gets a line of its own. The field starts one by itself at Return, and counts the same way.
-  const [row, setRow] = useState({ uid, line: 0, title: initialTitle });
-  const current = row.uid === uid ? row : { uid, line: row.line + 1, title: initialTitle };
-  if (current !== row) setRow(current);
-  const { line, title } = current;
-  const [hasFocus, setHasFocus] = useState(false);
-  const [lines] = useState(() => new TitleLines(setHasFocus));
+  const { blocked, drafts, initialTitle, label, onBackspaceEmpty, onBlurTitle, onFocusTitle, onSubmitTitle, titleAbove, uid } = props;
+  // `lines` knows the row at once, but it must not be rendered before the app's own `uid` for it. So no
+  // `useSyncExternalStore` here, which would be the first to render.
+  const [, update] = useReducer((count: number) => count + 1, 0);
+  const [lines] = useState(() => new TitleLines(update));
+  const { hasFocus } = lines;
+  const row = lines.rowOf(uid, initialTitle);
   // Asks once: a blocked editor must not take the focus later.
   const [autoFocus] = useState(() => !blocked?.());
   const field = useRef<TitleFieldHandle>(null);
-  const typed = useNativeState<TypedTitle | null>(null);
+  const typed = useNativeState<TitleEvent[] | null>(null);
+  const write = (to: TitleRow, title: string) => {
+    field.current?.setTitle(to.move, to.line, to.used, title).catch(() => {});
+  };
+  useLayoutEffect(() => {
+    lines.connect({
+      change: (id, title) => { if (!blocked?.()) drafts.set(id, title); },
+      submit: (id, title) => {
+        if (blocked?.()) return { uid: id, title };
+        drafts.set(id, title);
+        return onSubmitTitle(id, title);
+      },
+      backspace: id => {
+        if (blocked?.()) return { uid: id, title: '' };
+        drafts.set(id, '');
+        return onBackspaceEmpty(id);
+      },
+      focus: id => onFocusTitle(id),
+      leave: (id, title) => onBlurTitle(id, title),
+      write,
+    });
+    lines.enter(row);
+  });
+  useLayoutEffect(() => () => lines.settle(typed.value), [lines, typed]);
   return (
     <>
       <TitleField
         ref={field}
-        line={line}
-        title={title}
+        move={row.move}
+        line={row.line}
+        used={row.used}
+        title={row.title}
         above={titleAbove}
         autoFocus={autoFocus}
         typed={typed}
@@ -44,94 +67,65 @@ export const EditableTitle = memo(function EditableTitle(props: EditableTitlePro
         modifiers={[testID('title-input-' + uid), fillMaxWidth(), ...(label ? [semantics({ contentDescription: label })] : [])]}
       />
       <Row
-        key={line}
+        key={row.id}
         {...props}
-        initialTitle={title}
-        line={line}
+        initialTitle={row.title}
+        row={row}
         lines={lines}
         field={field}
         typed={typed}
+        write={write}
         hasFocus={hasFocus}
-        // The field has gone on to a next line, but the app stayed with this row: that one is this row's, too.
-        onStay={last => setRow(now => now.line === line ? { uid, line: line + 1, title: last } : now)}
       />
     </>
   );
 });
 
 interface RowProps extends EditableTitleProps {
-  line: number;
+  row: TitleRow;
   lines: TitleLines;
   field: { current: TitleFieldHandle | null };
-  typed: { value: TypedTitle | null };
+  typed: { value: TitleEvent[] | null };
+  write(row: TitleRow, title: string): void;
   hasFocus: boolean;
-  onStay(title: string): void;
 }
 
 /** What the native field holds for one row, as `useEditableTitle` wants it. */
-const rowText = (field: RowProps['field'], typed: RowProps['typed'], lines: TitleLines, line: number, title: string) => ({
+const rowText = ({ row, lines, typed, write }: RowProps) => ({
   get value() {
-    return lines.read(line, typed.value) ?? title;
+    return lines.read(row, typed.value);
   },
-  set value(next: string) {
-    lines.wrote(line, next);
-    field.current?.setTitle(line, next).catch(() => {});
+  set value(title: string) {
+    row.last = title;
+    write(row, title);
   },
 });
 
 /** The rules for one row, and its date suggestion. */
-function Row({ line, lines, field, typed, hasFocus, onStay, ...props }: RowProps) {
-  const { uid, initialTitle } = props;
-  const [text] = useState(() => rowText(field, typed, lines, line, initialTitle));
-  const { attach, onLine, onBackspace, onFocusChange, onLateText, suggestion } = useEditableTitle(props, text, hasFocus);
+function Row(props: RowProps) {
+  const { uid, row, lines, field, typed, hasFocus } = props;
+  const [text] = useState(() => rowText(props));
+  const { attach, onLine, onFocusChange, suggestion } = useEditableTitle(props, text, hasFocus);
 
-  const [stays, setStays] = useState(false);
-  const stay = useRef(onStay);
-  useEffect(() => {
-    if (!stays) return;
-    const timer = setTimeout(() => stay.current(text.value), RETIRE_FALLBACK_MS);
-    return () => clearTimeout(timer);
-  }, [stays, text]);
-
-  const editor: LineEditor = {
-    change: title => onLine(title || ZWSP, false),
-    submit: title => {
-      onLine(title, true);
-      setStays(true);
-    },
-    backspace: () => {
-      onBackspace();
-      setStays(true);
-    },
+  const editor = {
+    change: (title: string) => onLine(title || ZWSP, false),
     focus: onFocusChange,
-    late: onLateText,
   };
-  const latest = useRef(editor);
-  useLayoutEffect(() => {
-    latest.current = editor;
-    stay.current = onStay;
-  });
-  // Both once per line, which is this row's key.
+  const latest = useRef({ ...editor, attach });
+  useLayoutEffect(() => { latest.current = { ...editor, attach }; });
+  // Once per row, which is this component's key.
   const start = useRef(() => {
-    attach({ blur: async () => { await field.current?.blur(); } });
+    attach({ blur: async () => { await field.current?.blur(); }, settle: () => lines.settle(typed.value) });
     if (hasFocus) onFocusChange(true);
+    lines.attach(row, {
+      change: title => latest.current.change(title),
+      focus: focused => latest.current.focus(focused),
+    });
   });
-  const open = useRef(() => lines.open(line, initialTitle, {
-    change: title => latest.current.change(title),
-    submit: title => latest.current.submit(title),
-    backspace: () => latest.current.backspace(),
-    focus: focused => latest.current.focus(focused),
-    late: title => latest.current.late(title),
-  }));
-  const detach = useRef(attach);
-  useLayoutEffect(() => { detach.current = attach; });
   useLayoutEffect(() => {
     start.current();
-    return () => detach.current(null);
+    return () => latest.current.attach(null);
   }, []);
-  // Not in a layout effect: the events that waited for this row act on the screen's list of rows, which
-  // its own layout effect brings up to date, and that runs after this component's.
-  useEffect(() => open.current(), []);
 
   if (!suggestion) return null;
   return (

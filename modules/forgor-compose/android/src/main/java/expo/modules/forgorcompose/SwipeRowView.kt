@@ -161,6 +161,9 @@ internal class OpenSwipe {
 
 internal val LocalOpenSwipe = staticCompositionLocalOf<OpenSwipe?> { null }
 
+/** The key of the row a view is in. The views of the row being edited go on to the next one, which starts closed. */
+internal val LocalRowKey = compositionLocalOf<String?> { null }
+
 /**
  * Where a row in a list puts its TalkBack actions. The list adds its own and sets them on one element,
  * because TalkBack offers those of the nearest one only.
@@ -178,7 +181,8 @@ internal class Tray(val side: String, val actions: List<SwipeActionRecord>, full
 /** How far a row is moved aside: positive shows [left], negative [right]. */
 internal class SwipeState(private val scope: CoroutineScope, private val run: (side: String, id: String) -> Unit) {
   internal var coordinates: LayoutCoordinates? = null
-  internal val drag = AnchoredDraggableState(Rest.Closed)
+  internal var drag by mutableStateOf(AnchoredDraggableState(Rest.Closed))
+    private set
   private var width by mutableIntStateOf(0)
   private var left by mutableStateOf(Tray("start", emptyList(), false, 0f))
   private var right by mutableStateOf(Tray("end", emptyList(), false, 0f))
@@ -241,6 +245,16 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
         }
       }
     }
+  }
+
+  /** This is another row now, and closed, whatever was happening to the one before. */
+  fun startAnew() {
+    val anchors = drag.anchors
+    drag = AnchoredDraggableState(Rest.Closed)
+    if (anchors.size > 0) drag.updateAnchors(anchors, Rest.Closed)
+    isHeld = false
+    isClosing = false
+    isMoving = false
   }
 
   fun act(tray: String, action: SwipeActionRecord) {
@@ -455,6 +469,13 @@ class SwipeRowView(context: Context, appContext: AppContext) :
   override fun ComposableScope.Content() {
     val scope = rememberCoroutineScope()
     val state = remember { SwipeState(scope) { side, id -> onAction(SwipeActionEvent(side, id)) } }
+    val key = LocalRowKey.current
+    var shownKey by remember { mutableStateOf(key) }
+    if (key != shownKey) {
+      // Not in an effect: the new row would be drawn open once.
+      shownKey = key
+      state.startAnew()
+    }
     val enabled = props.enabled.value
     val start = if (enabled) props.start.value else emptyList()
     val end = if (enabled) props.end.value else emptyList()

@@ -3,7 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 import { formatDue } from '../../ui/dateFormat';
 import { useEditingActivity } from '../../ui/editingActivity';
 import { writeText, type TextState } from '../../ui/lineEdit';
-import type { NativeField, TitleEditing } from './handoffTypes';
+import type { EditedRow, NativeField, TitleEditing } from './handoffTypes';
 import { parseDatePhrase } from './parseDatePhrase';
 
 export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked' | 'registerField'>> {
@@ -15,12 +15,13 @@ export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked'
   titleAbove?: string;
   /** Latest typed text per uid, kept in JS so a commit never depends on view lifetime. */
   drafts: Map<string, string>;
-  onSubmitTitle: (uid: string, title: string) => void;
+  /** Return. Android needs the answer: without it, letters typed before the next row is there are lost. */
+  onSubmitTitle: ((uid: string, title: string) => EditedRow | undefined) | ((uid: string, title: string) => void);
   onBlurTitle: TitleEditing['blurTitle'];
   /** Called when this field actually became first responder. */
   onFocusTitle: TitleEditing['focusTitle'];
-  /** Backspace in an empty field (discards a new draft and edits the previous one). */
-  onBackspaceEmpty: (uid: string) => void;
+  /** Backspace in an empty field (discards a new draft and edits the previous one). The answer is as for Return. */
+  onBackspaceEmpty: ((uid: string) => EditedRow | undefined) | ((uid: string) => void);
 }
 
 /** What a text field offers through its `ref`. */
@@ -28,6 +29,7 @@ interface FieldRef {
   /** Absent where the field takes the focus itself. */
   focus?(): Promise<void>;
   blur(): Promise<void>;
+  settle?(): void;
   /** Absent where focusing leaves the caret alone. */
   setSelection?(start: number, end: number): Promise<void>;
 }
@@ -119,7 +121,7 @@ export function useEditableTitle({
         // Keep the handle for a final blur delivered after detach.
         return;
       }
-      handle.current = { blur: () => native.blur(), current: readNative };
+      handle.current = { blur: () => native.blur(), current: readNative, ...(native.settle && { settle: native.settle }) };
       registerField?.(uid, handle.current);
     },
     [registerField, uid, readNative],
@@ -176,11 +178,7 @@ export function useEditableTitle({
     attach,
     /** The field's new raw text, and whether it was a Return. */
     onLine,
-    /** Backspace in an empty title. */
-    onBackspace,
     onFocusChange,
-    /** The last letters typed here, which arrived when the field was already in another row (Android). */
-    onLateText: (title: string) => onBlurTitle(uid, title, handle.current),
     focusAtEnd,
     /** The date phrase found in the typed title, offered as a chip. */
     suggestion: onDue && suggestion?.title

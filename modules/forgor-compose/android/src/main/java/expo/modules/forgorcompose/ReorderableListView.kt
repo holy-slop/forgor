@@ -548,7 +548,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
         .onSizeChanged { if (row != null) rows.measured(key, it.height) }
     ) {
       if (row != null) {
-        CompositionLocalProvider(LocalRowActions provides swipeActions) {
+        CompositionLocalProvider(LocalRowActions provides swipeActions, LocalRowKey provides key) {
           with(UIComposableScope()) {
             with(row) { Content() }
           }

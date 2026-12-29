@@ -140,10 +140,11 @@ export function TaskListScreen({
     ...actions,
     submitTitle(uid: string, title: string) {
       const order = sort === 'manual' ? undefined : latest.current.rows.map(keyExtractor);
-      actions.submitTitle(uid, title);
+      const next = actions.submitTitle(uid, title);
       const { tasks, editingUid } = source.getSnapshot().ui;
       if (title.trim() && editingUid && editingUid !== uid && tasks[editingUid]?.title === '')
         setPosition({ uid: editingUid, after: uid, order });
+      return next;
     },
   };
   return (

@@ -161,7 +161,8 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
     };
   }
   function pin(section: Section, item: TaskItem, after?: string) {
-    setPins([...active.filter(p => p.item.key !== item.key), makePin(section, item, after)]);
+    const next = makePin(section, item, after);
+    setPins(now => [...now.filter(p => p.item.key !== item.key), next]);
   }
   /** Pins the new draft after `after` (Return), or first in its section (`after` = '', +). */
   function position(listId: string, section: Section, after: TaskItem | '') {
@@ -202,8 +203,11 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
       actions: {
         ...actions,
         submitTitle(id: string, title: string) {
-          actions.submitTitle(id, title);
-          if (title.trim()) position(listId, g, item);
+          const next = actions.submitTitle(id, title);
+          // On Android a new row can end with Return before it has been rendered.
+          const ended = id === item.task.uid ? item : { ...item, key: taskKey(listId, id), task: ui(listId).tasks[id] };
+          if (title.trim()) position(listId, g, ended);
+          return next;
         },
         toggleCompleted(id: string, completed: boolean) {
           actions.toggleCompleted(id, completed);
