@@ -67,7 +67,7 @@ jobs:
           echo "FORGOR_KEYSTORE=$FORGOR_KEYSTORE" >> "$GITHUB_ENV"
           npx expo prebuild --platform android --no-install
           mkdir -p ~/.gradle
-          echo 'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' >> ~/.gradle/gradle.properties
+          echo 'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=2g -Dfile.encoding=UTF-8' >> ~/.gradle/gradle.properties
 
       - name: Run the Kotlin unit tests
         working-directory: android
