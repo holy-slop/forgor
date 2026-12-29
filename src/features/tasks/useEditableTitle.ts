@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 
 import { formatDue } from '../../ui/dateFormat';
 import { useEditingActivity } from '../../ui/editingActivity';
-import { useFieldState, useReturnKey, writeText, ZWSP } from '../../ui/returnKey';
+import { writeText, type TextState } from '../../ui/lineEdit';
 import type { NativeField, TitleEditing } from './handoffTypes';
 import { parseDatePhrase } from './parseDatePhrase';
 
@@ -11,6 +11,8 @@ export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked'
   onDue?: (uid: string, title: string, due: string) => boolean;
   uid: string;
   initialTitle: string;
+  /** The title of the row above, which Backspace in an empty title continues. Android's field shows it at once. */
+  titleAbove?: string;
   /** Latest typed text per uid, kept in JS so a commit never depends on view lifetime. */
   drafts: Map<string, string>;
   onSubmitTitle: (uid: string, title: string) => void;
@@ -21,27 +23,32 @@ export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked'
   onBackspaceEmpty: (uid: string) => void;
 }
 
-/** What both systems' text fields offer through their `ref`. */
+/** What a text field offers through its `ref`. */
 interface FieldRef {
-  focus(): Promise<void>;
+  /** Absent where the field takes the focus itself. */
+  focus?(): Promise<void>;
   blur(): Promise<void>;
-  setSelection(start: number, end: number): Promise<void>;
+  /** Absent where focusing leaves the caret alone. */
+  setSelection?(start: number, end: number): Promise<void>;
 }
 
 /**
  * `ZWSP`, a zero-width space, is kept in an otherwise empty field:
  * - an empty vertical-axis field has no first text baseline, so in the baseline-aligned row its
  *   caret sat one line too low until the first keystroke;
- * - Backspace in an empty UITextView (and in an empty Compose field) sends no change event, so "delete
- *   the empty row" could not be detected. With the placeholder character, that Backspace deletes it,
- *   which we can see.
+ * - Backspace in an empty UITextView sends no change event, so "delete the empty row" could not be
+ *   detected. With the placeholder character, that Backspace deletes it, which we can see. The Android
+ *   field does the same itself (TitleLines.kt).
  * It never leaves this hook: every value reported upwards is stripped.
  * Autocapitalisation is off (product decision), so the character before the caret changes nothing.
  * The `title` mode of `useReturnKey` puts it back on the UI thread whenever the field empties.
  */
 const clean = (value: string) => value.replace(/[\n\u200B]/g, '');
 
-/** The rules of the in-place title editor, which both systems' `EditableTitle` draw. */
+/**
+ * The rules of the in-place title editor for one row; both systems' `EditableTitle` draw it. `text` is
+ * what the native field holds. `hasFocus`: the field already has the focus, from the row before.
+ */
 export function useEditableTitle({
   onDue,
   uid,
@@ -53,15 +60,20 @@ export function useEditableTitle({
   onBlurTitle,
   onFocusTitle,
   onBackspaceEmpty,
-}: EditableTitleProps) {
-  const { text, selection } = useFieldState(initialTitle === '' ? ZWSP : initialTitle);
+}: EditableTitleProps, text: TextState, hasFocus = false) {
   const [suggestion, setSuggestion] = useState<{ input: string; title: string; due: string }>();
   // A focused title is being edited: the conflict editor doesn't open over it.
-  const [focused, setFocused] = useState(false);
+  const [focused, setFocused] = useState(hasFocus);
   useEditingActivity(focused);
   const submitted = useRef(false);
   const removed = useRef(false);
   const field = useRef<FieldRef>(null);
+  const onBackspace = () => {
+    if (blocked?.() || removed.current) return;
+    removed.current = true;
+    drafts.set(uid, '');
+    onBackspaceEmpty(uid);
+  };
   // Runs on the UI thread (see `useReturnKey`): the "\n" of Return is stripped and the zero-width
   // space put back in the same native update, so neither is ever drawn. Here we only decide.
   const onLine = (value: string, submit: boolean) => {
@@ -81,9 +93,7 @@ export function useEditableTitle({
       // Only the placeholder character was there: Backspace on an empty row. The worklet already
       // put the character back, so the caret stays on its line while the screen hands focus to
       // the previous row and removes this one.
-      removed.current = true;
-      drafts.set(uid, '');
-      onBackspaceEmpty(uid);
+      onBackspace();
       return;
     }
     drafts.set(uid, title);
@@ -92,7 +102,6 @@ export function useEditableTitle({
       setSuggestion(match ? { ...match, input: title } : undefined);
     }
   };
-  const onTextChange = useReturnKey(text, 'title', onLine, selection);
 
   const readNative = useCallback(() => {
     try {
@@ -130,10 +139,9 @@ export function useEditableTitle({
     if (focused) {
       // Cursor at the end (otherwise CI typing landed after the first character). The native
       // side clamps to the text length (counted in Characters), so this is "the end". Already
-      // set before focus (see `focusAtEnd`); repeated in case UIKit moved it while focusing. Compose
-      // doesn't move it, and there a letter typed meanwhile would end up behind the caret.
+      // set before focus (see `focusAtEnd`); repeated in case UIKit moved it while focusing.
       const end = text.value.length;
-      if (!selection) field.current?.setSelection(end, end).catch(() => {});
+      field.current?.setSelection?.(end, end).catch(() => {});
       onFocusTitle(uid, handle.current);
     } else onBlurTitle(uid, readNative() ?? drafts.get(uid) ?? '', handle.current);
   };
@@ -143,8 +151,8 @@ export function useEditableTitle({
     const native = field.current;
     if (!native || blocked?.() || removed.current) return;
     const end = text.value.length;
-    native.setSelection(end, end).catch(() => {});
-    native.focus().catch(() => {});
+    native.setSelection?.(end, end).catch(() => {});
+    native.focus?.().catch(() => {});
   };
 
   const current = () => readNative() ?? drafts.get(uid) ?? initialTitle;
@@ -160,18 +168,19 @@ export function useEditableTitle({
       return;
     if (!onDue?.(uid, suggestion.title, suggestion.due)) return;
     drafts.set(uid, suggestion.title);
-    writeText(text, selection, suggestion.title);
+    writeText(text, undefined, suggestion.title);
     setSuggestion(undefined);
   };
 
   return {
-    text,
-    selection,
     attach,
-    onTextChange,
-    /** Return as an action of the keyboard, which puts no "\n" into the text (Android). */
-    onReturnAction: (value: string) => onLine(value, true),
+    /** The field's new raw text, and whether it was a Return. */
+    onLine,
+    /** Backspace in an empty title. */
+    onBackspace,
     onFocusChange,
+    /** The last letters typed here, which arrived when the field was already in another row (Android). */
+    onLateText: (title: string) => onBlurTitle(uid, title, handle.current),
     focusAtEnd,
     /** The date phrase found in the typed title, offered as a chip. */
     suggestion: onDue && suggestion?.title

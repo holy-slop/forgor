@@ -3,9 +3,14 @@ package expo.modules.forgorcompose
 import android.annotation.SuppressLint
 import android.content.Context
 import android.view.View
+import androidx.compose.animation.core.AnimationVector
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.TwoWayConverter
+import androidx.compose.animation.core.VectorizedFiniteAnimationSpec
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -77,6 +82,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** How close to the list's ends a drag scrolls it, and how fast at most, per second. */
@@ -88,6 +94,12 @@ private val LIFTED_ELEVATION = 6.dp
 
 /** Longer than a Back gesture usually takes. */
 private const val BACK_MILLIS = 600L
+
+/** What the lazy column calls the row being edited, whichever it is. No key of JavaScript's has a NUL. */
+private const val EDITED = "\u0000edited"
+
+/** LazyColumn finds an item by its key only this near the visible ones. Beyond, the edited row would be composed anew. */
+private const val FINDABLE_ROWS = 90
 
 /** How long `scrollToKey` waits for a row JavaScript is still adding or mounting. */
 private const val ROW_TIMEOUT_MILLIS = 1000L
@@ -105,6 +117,8 @@ data class ReorderableListProps(
   val draggable: MutableState<List<Boolean>> = mutableStateOf(emptyList()),
   val revision: MutableState<Int> = mutableStateOf(0),
   val keepMounted: MutableState<List<String>> = mutableStateOf(emptyList()),
+  /** The row being edited. It keeps its composition, and with it the focus and the keyboard, when this names another row. */
+  val editing: MutableState<String?> = mutableStateOf(null),
   val estimatedItemSize: MutableState<Float> = mutableStateOf(64f),
   val contentPadding: MutableState<ListPadding> = mutableStateOf(ListPadding()),
   val modifiers: MutableState<ModifierList> = mutableStateOf(emptyList())
@@ -133,6 +147,12 @@ class ReorderableRowView(context: Context, appContext: AppContext) :
   override fun ComposableScope.Content() {
     Children(this)
   }
+}
+
+/** Fades a removed row out, but not one that shows on as the edited row. Asked when the row goes, not when it was composed. */
+private class UnlessSwapped(private val isSwapped: () -> Boolean) : FiniteAnimationSpec<Float> {
+  override fun <V : AnimationVector> vectorize(converter: TwoWayConverter<Float, V>): VectorizedFiniteAnimationSpec<V> =
+    (if (isSwapped()) snap() else tween<Float>(MOVE_MILLIS)).vectorize(converter)
 }
 
 /**
@@ -182,6 +202,12 @@ class ReorderableListView(context: Context, appContext: AppContext) :
 
   private val keysVersion = mutableIntStateOf(0)
 
+  private var edited: String? = null
+
+  /** The rows that have just become the edited row or stopped being it. They are new to the lazy column, but not to the user. */
+  private var swapped by mutableStateOf(emptySet<String>())
+  private val fadeOut = UnlessSwapped { swapped.isNotEmpty() }
+
   override fun onComposableChildrenChanged() {
     super.onComposableChildrenChanged()
     childrenVersion.intValue++
@@ -230,7 +256,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
     val info = listState.layoutInfo
     val y = finger.y - info.beforeContentPadding
     val item = info.visibleItemsInfo.find { y >= it.offset && y < it.offset + it.size } ?: return null
-    val motion = motionOf(item.key as String)
+    val motion = motionOf(rows.table.keys.getOrNull(item.index) ?: return null)
     return reorder.start(item.index, grab = y - item.offset - motion.rest, finger = finger.y)?.also { motion.raise() }
   }
 
@@ -313,6 +339,12 @@ class ReorderableListView(context: Context, appContext: AppContext) :
   /** Runs after JavaScript changed any prop, before the next frame. */
   internal fun propsDidUpdate() {
     val change = reorder.update(props.itemKeys.value, props.sections.value, props.draggable.value, props.revision.value)
+    val editing = props.editing.value
+    if (editing != edited) {
+      swapped = setOfNotNull(edited, editing)
+      follow(editing, change.before)
+      edited = editing
+    }
     val ended = change.ended
     if (ended != null && change.isConfirmed) {
       confirm(ended, change.before)
@@ -327,6 +359,22 @@ class ReorderableListView(context: Context, appContext: AppContext) :
       }
     }
     if (change.reordered) keysVersion.intValue++
+  }
+
+  /**
+   * The list follows the key of its first visible row. If that is the edited row, the key goes to another
+   * one, and the list would scroll with it.
+   */
+  private fun follow(editing: String?, before: RowTable) {
+    val after = rows.table
+    val first = listState.firstVisibleItemIndex
+    val target = editing?.let(after.indexes::get)
+    if (edited != null && target != null && abs(target - first) > FINDABLE_ROWS) {
+      listState.requestScrollToItem(target)
+      return
+    }
+    val key = before.keys.getOrNull(first)
+    if (key in swapped) after.indexes[key]?.let { listState.requestScrollToItem(it, listState.firstVisibleItemScrollOffset) }
   }
 
   // endregion
@@ -401,10 +449,19 @@ class ReorderableListView(context: Context, appContext: AppContext) :
       }
     }
 
+    LaunchedEffect(swapped) {
+      if (swapped.isNotEmpty()) {
+        withFrameNanos {}
+        withFrameNanos {}
+        swapped = emptySet()
+      }
+    }
+
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
     val focus = remember { FocusInList() }
     val keys = props.itemKeys.value
+    val editing = props.editing.value
     val padding = props.contentPadding.value
 
     CompositionLocalProvider(LocalOpenSwipe provides openSwipe) {
@@ -422,23 +479,38 @@ class ReorderableListView(context: Context, appContext: AppContext) :
           .onFocusChanged { focus.inside = it.hasFocus }
           .pointerInput(Unit) { detectGestures(view, focus, haptics) }
       ) {
-        items(keys.size, key = { keys[it] }) { index -> Row(keys[index], index) }
+        items(keys.size, key = { index -> keys[index].let { if (it == editing) EDITED else it } }) { index ->
+          Row(keys[index], index, isEdited = keys[index] == editing)
+        }
       }
     }
   }
 
   @Composable
-  private fun LazyItemScope.Row(key: String, index: Int) {
+  private fun LazyItemScope.Row(key: String, index: Int, isEdited: Boolean) {
     val motion = remember(key) { motionOf(key) }
     DisposableEffect(key, motion) {
-      onDispose { motions.remove(key, motion) }
+      // When the edited row changes, the row's old and new composition share it for a moment.
+      motions[key] = motion
+      motion.users++
+      onDispose { if (--motion.users == 0) motions.remove(key, motion) }
     }
     // Only this row's own entry: other rows come and go all the time while the list scrolls.
-    val row = remember(key) { derivedStateOf { mounted[key] } }.value
+    //
+    // When editing moves to another row, this may be composed once more for the old rows, with the new views
+    // already there: a running scroll measures the list before it is composed again. The edited row must keep
+    // its view and its pin then, whatever its key, and no other row may show that view: composed twice, the
+    // field would report that it has lost the focus.
+    val row = remember(key, isEdited) {
+      derivedStateOf {
+        val editing = props.editing.value
+        if (isEdited) mounted[editing] else mounted[key].takeIf { key != editing }
+      }
+    }.value
 
     val isDragged = reorder.drag?.key == key
     // A row that is being edited or dragged stays composed when it scrolls out of view.
-    if (key in props.keepMounted.value || isDragged) {
+    if (isEdited || key in props.keepMounted.value || isDragged) {
       val container = LocalPinnableContainer.current
       DisposableEffect(container) {
         val pin = container?.pin()
@@ -453,11 +525,12 @@ class ReorderableListView(context: Context, appContext: AppContext) :
     val move = tween<IntOffset>(MOVE_MILLIS, easing = LinearOutSlowInEasing)
     // LazyColumn knows the keys of only about 100 rows around the visible ones. It would take a row dragged
     // farther from its place for a new one and start its fade again on every scroll, which hides the row.
-    val fadeIn = if (isDragged || confirming) null else tween<Float>(MOVE_MILLIS)
+    val isSwapped = remember(key) { derivedStateOf { key in swapped } }.value
+    val fadeIn = if (isDragged || confirming || isSwapped) null else tween<Float>(MOVE_MILLIS)
 
     Box(
       modifier = Modifier
-        .animateItem(fadeIn, if (confirming) null else move, tween(MOVE_MILLIS))
+        .animateItem(fadeIn, if (confirming || isSwapped) null else move, fadeOut)
         .zIndex(if (motion.raised) 1f else 0f)
         .onPlaced { motion.placed = it.positionInParent().y }
         .graphicsLayer {

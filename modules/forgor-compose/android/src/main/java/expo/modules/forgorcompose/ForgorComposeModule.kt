@@ -58,5 +58,14 @@ class ForgorComposeModule : Module() {
     View(SwipeRowView::class) {
       Events("onAction")
     }
+
+    View(TitleFieldView::class) {
+      Events("onGlobalEvent", "onTitle")
+
+      OnViewDidUpdateProps { view: TitleFieldView -> view.propsDidUpdate() }
+
+      AsyncFunction("setTitle") { view: TitleFieldView, line: Int, title: String -> view.setTitle(line, title) }
+      AsyncFunction("blur") { view: TitleFieldView -> view.blur() }
+    }
   }
 }

@@ -10,6 +10,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { memo } from 'react';
 
+import { useFieldState, useReturnKey, ZWSP } from '../../ui/returnKey';
 import { type EditableTitleProps, useEditableTitle } from './useEditableTitle';
 
 export type { EditableTitleProps } from './useEditableTitle';
@@ -28,7 +29,9 @@ export type { EditableTitleProps } from './useEditableTitle';
  */
 export const EditableTitle = memo(function EditableTitle(props: EditableTitleProps) {
   const { label, uid } = props;
-  const { text, attach, onTextChange, onFocusChange, focusAtEnd, suggestion } = useEditableTitle(props);
+  const { text } = useFieldState(props.initialTitle === '' ? ZWSP : props.initialTitle);
+  const { attach, onLine, onFocusChange, focusAtEnd, suggestion } = useEditableTitle(props, text);
+  const onTextChange = useReturnKey(text, 'title', onLine);
   return (
     <>
       <TextField

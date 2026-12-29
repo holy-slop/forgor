@@ -1,4 +1,4 @@
-import { act, createElement, createRef, useEffect, useSyncExternalStore } from 'react';
+import { act, createElement, createRef, useEffect, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { ReorderableList, type ReorderableListHandle, type ReorderableListProps } from '../index';
@@ -62,6 +62,7 @@ async function render(initial: Partial<ReorderableListProps<Item>> = {}) {
     move: drop,
     fire,
     mounted: () => root.container.queryAll(i => i.type === 'ReorderableRowView').map(i => i.props.itemKey as string),
+    elements: (type: string) => root.container.queryAll(i => i.type === type).map(i => i.props),
     rows: () => root.container.queryAll(i => i.type === 'Row').map(i => i.props.id as string),
   };
 }
@@ -116,6 +117,41 @@ test('a row keeps its state while rows come and go around it', async () => {
   await list.update({ data: [{ id: 'new', section: 'all' }, ...data.slice(3), data[1]] });
   expect(log.filter(entry => entry.endsWith(' row10'))).toEqual(['mount row10']);
   expect(log.filter(entry => entry.endsWith(' row1'))).toEqual(['mount row1']);
+});
+
+test('the edited row keeps its views when editing moves to another row', async () => {
+  const log: string[] = [];
+  function Row({ id }: { id: string }) {
+    const [born] = useState(id);
+    useEffect(() => {
+      log.push('mount ' + born);
+      return () => { log.push('unmount ' + born); };
+    }, [born]);
+    return createElement('Row', { id, born });
+  }
+  const data = items(20);
+  const list = await render({ data, editing: 'row3', renderItem: item => <Row id={item.id} /> });
+  expect(list.native().editing).toBe('row3');
+  const born = (id: string) => list.elements('Row').find(props => props.id === id)?.born;
+  log.length = 0;
+
+  // Return: a new row below. Its views are the ones that were row3's, and row3 gets others.
+  await list.update({ data: [...data.slice(0, 4), { id: 'new', section: 'all' }, ...data.slice(4)], editing: 'new' });
+  expect(list.mounted().slice(2, 6)).toEqual(['row2', 'row3', 'new', 'row4']);
+  expect([born('new'), born('row3')]).toEqual(['row3', 'row3']);
+  expect(log).toEqual(['mount row3']);
+
+  // Backspace: the new row goes, the one above is edited.
+  await list.update({ data, editing: 'row3' });
+  expect(log).toEqual(['mount row3', 'unmount row3']);
+  await list.update({ editing: undefined });
+  expect(list.mounted()).toEqual(ids(0, 19));
+});
+
+test('the edited row is mounted wherever it is', async () => {
+  const list = await render({ editing: 'row450' });
+  await list.show(0, 15);
+  expect(list.mounted()).toEqual([...ids(0, 25), 'row450']);
 });
 
 test('a drop calls onMove once and then raises the revision to the id of that drop', async () => {

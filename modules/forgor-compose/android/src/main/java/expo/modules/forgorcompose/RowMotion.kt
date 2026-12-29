@@ -28,6 +28,9 @@ internal class RowMotion(target: Float) {
   /** Raised above the others: held by a finger, or still settling after it. */
   var raised by mutableStateOf(false)
 
+  /** How many compositions show the row. */
+  var users = 0
+
   private var gliding: Job? = null
 
   /** A finger takes it; it may still be settling from an earlier drag. */

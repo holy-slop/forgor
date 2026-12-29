@@ -23,8 +23,14 @@ export interface ReorderableListProps<T> {
    * Update `data` before returning: otherwise the move counts as refused and the row snaps back.
    */
   onMove?(from: number, to: number): void;
-  /** Mounted wherever they are: the row being edited. */
+  /** Mounted wherever they are. */
   keepMounted?: readonly string[];
+  /**
+   * The row being edited; mounted wherever it is. When this names another row, that row takes over the
+   * React elements and native views of the one before, so a `TitleField` in it keeps the focus and the
+   * keyboard. Render both rows alike, and key nothing around the field by the row.
+   */
+  editing?: string;
   /** The height in dp a row is assumed to have until it has been measured. */
   estimatedItemSize: number;
   onFirstRowVisibleChange?(visible: boolean): void;
@@ -35,6 +41,9 @@ export interface ReorderableListProps<T> {
 
 /** Rows mounted beyond each end of the visible ones. */
 const OVERSCAN = 10;
+
+/** The React key of the row being edited, whichever it is. */
+const EDITED = '\0edited';
 
 type NativeEvent<T> = (event: { nativeEvent: T }) => void;
 
@@ -58,6 +67,7 @@ interface NativeListProps {
   revision: number;
   /** Rows that stay composed when they scroll out of view. */
   keepMounted: readonly string[];
+  editing: string | null;
   estimatedItemSize: number;
   contentPadding: { top: number; bottom: number };
   modifiers?: ModifierConfig[];
@@ -104,7 +114,7 @@ const sameKeys = (a: readonly string[], b: readonly string[]) =>
  * visible ones are mounted; the others keep their last height. Must be inside a Compose `Host`.
  */
 export function ReorderableList<T>({
-  data, keyExtractor, renderItem, sectionOf, isDraggable, onMove, keepMounted = [], estimatedItemSize,
+  data, keyExtractor, renderItem, sectionOf, isDraggable, onMove, keepMounted = [], editing, estimatedItemSize,
   onFirstRowVisibleChange, contentPadding, modifiers, ref,
 }: ReorderableListProps<T>) {
   const native = useRef<ReorderableListHandle>(null);
@@ -130,10 +140,11 @@ export function ReorderableList<T>({
 
   const always = new Set(keepMounted);
   if (dragged) always.add(dragged);
+  if (editing !== undefined) always.add(editing);
   const rows = data.flatMap((item, index) => {
     const key = keys[index];
     const mounted = (index >= first - OVERSCAN && index <= last + OVERSCAN) || always.has(key);
-    return mounted ? [<Row key={key} itemKey={key} item={item} renderItem={renderItem} />] : [];
+    return mounted ? [<Row key={key === editing ? EDITED : key} itemKey={key} item={item} renderItem={renderItem} />] : [];
   });
 
   /** The native view may have shown older data: the row and its gap must still be where it says. */
@@ -151,6 +162,7 @@ export function ReorderableList<T>({
       draggable={canMove}
       revision={revision}
       keepMounted={keepMounted}
+      editing={editing !== undefined && keys.includes(editing) ? editing : null}
       estimatedItemSize={estimatedItemSize}
       contentPadding={{ top: contentPadding?.top ?? 0, bottom: contentPadding?.bottom ?? 0 }}
       modifiers={modifiers}
