@@ -63,9 +63,11 @@ data class TitleFieldProps(
   /** Which row this is, as [TitleLines.name] wants it. */
   val move: MutableState<Int> = mutableStateOf(0),
   val line: MutableState<Int> = mutableStateOf(0),
-  val used: MutableState<Int> = mutableStateOf(0),
+  val uid: MutableState<String> = mutableStateOf(""),
   val title: MutableState<String> = mutableStateOf(""),
-  val above: MutableState<String?> = mutableStateOf(null),
+  val above: MutableState<List<RowAbove>> = mutableStateOf(emptyList()),
+  val next: MutableState<List<RowAbove>> = mutableStateOf(emptyList()),
+  val kept: MutableState<List<RowAbove>> = mutableStateOf(emptyList()),
   val autoFocus: MutableState<Boolean> = mutableStateOf(false),
   /** Where JavaScript reads [TitleLines.pending], without waiting for the events. */
   val typed: MutableState<ObservableState?> = mutableStateOf(null),
@@ -121,7 +123,7 @@ class TitleFieldView(context: Context, appContext: AppContext) :
   private fun publish() {
     shown = lines.shown
     props.typed.value?.value = lines.pending().map {
-      mapOf("n" to it.n, "move" to it.move, "line" to it.line, "kind" to it.kind, "deleted" to it.deleted, "added" to it.added)
+      mapOf("n" to it.n, "move" to it.move, "line" to it.line, "kind" to it.kind, "row" to it.row, "text" to it.text, "to" to it.to)
     }
   }
 
@@ -130,7 +132,8 @@ class TitleFieldView(context: Context, appContext: AppContext) :
     val move = props.move.value
     val isMoved = move > lines.move
     if (isMoved && lines.move >= 0) moves.intValue++
-    lines.name(move, props.line.value, props.used.value, props.title.value, props.above.value)?.let { text ->
+    val text = props.run { lines.name(move, line.value, uid.value, title.value, above.value, next.value, kept.value) }
+    if (text != null) {
       field.edit { hold(text, if (isMoved) 0 else length - selection.max) }
       // Otherwise a hardware keyboard could bring back the title of another row.
       field.undoState.clearHistory()
@@ -144,8 +147,8 @@ class TitleFieldView(context: Context, appContext: AppContext) :
     publish()
   }
 
-  internal fun setTitle(move: Int, line: Int, used: Int, title: String) {
-    lines.write(move, line, used, title)?.let { field.edit { hold(it) } }
+  internal fun setTitle(move: Int, line: Int, title: String) {
+    lines.write(move, line, title)?.let { field.edit { hold(it) } }
     publish()
   }
 

@@ -138,9 +138,9 @@ export function TaskListScreen({
   const editable = !readOnly && !selection && !locked;
   const rowActions = {
     ...actions,
-    submitTitle(uid: string, title: string) {
+    submitTitle(uid: string, title: string, orAdd?: boolean) {
       const order = sort === 'manual' ? undefined : latest.current.rows.map(keyExtractor);
-      const next = actions.submitTitle(uid, title);
+      const next = actions.submitTitle(uid, title, orAdd);
       const { tasks, editingUid } = source.getSnapshot().ui;
       if (title.trim() && editingUid && editingUid !== uid && tasks[editingUid]?.title === '')
         setPosition({ uid: editingUid, after: uid, order });

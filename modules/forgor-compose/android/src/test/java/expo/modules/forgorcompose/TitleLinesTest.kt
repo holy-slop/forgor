@@ -4,23 +4,36 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
+private val Unknown = RowAbove()
+
+/** "Milk" is the title and, in lower case, the uid. */
+private fun row(title: String, isNextHere: Boolean = true, staysHere: Boolean = true) =
+  RowAbove(title.lowercase(), title, isNextHere, staysHere)
+
 /** A field as the keyboard sees it, with the caret always at the end. */
-private class Field(title: String = "", above: String? = null) {
+private class Field(title: String = "", vararg above: RowAbove) {
   val events = mutableListOf<String>()
   var now = 1000L
-  val lines = TitleLines(now = { now }) { events += "${it.move}.${it.line} ${it.kind} -${it.deleted} +${it.added}" }
+  val lines = TitleLines(now = { now }) { events += show(it) }
   var holds = ""
 
   init {
-    name(0, 0, 0, title, above)
+    name(0, 0, title, *above)
   }
+
+  private fun show(event: TitleEvent) = event.run { "$move.$line $kind $row '$text'" + (to?.let { " to $it" } ?: "") }
+
+  fun pending() = lines.pending().map(::show)
 
   private fun write(text: String?) {
     if (text != null) holds = text
   }
 
-  /** JavaScript names the row that has the field. */
-  fun name(move: Int, line: Int, used: Int, title: String, above: String? = null) = write(lines.name(move, line, used, title, above))
+  /** JavaScript names the row that has the field. A new one made there goes right below it. */
+  fun name(move: Int, line: Int, title: String, vararg above: RowAbove, uid: String = title.lowercase().ifEmpty { "new" }): String? {
+    val kept = above.toList() + RowAbove(uid, title, isNextHere = true, staysHere = true)
+    return lines.name(move, line, uid, title, above.toList(), kept, kept).also(::write)
+  }
 
   fun raw(text: String) {
     holds = text
@@ -41,6 +54,7 @@ private class Field(title: String = "", above: String? = null) {
   fun take() = events.toList().also { events.clear() }
 }
 
+/** The rules one by one. Whole cases of typing, with JavaScript's part, are in [TitleCasesTest]. */
 class TitleLinesTest {
   @Test
   fun `a blank title is held as the placeholder character, which is never reported`() {
@@ -48,48 +62,49 @@ class TitleLinesTest {
     assertEquals(ZWSP, field.holds)
     field.type("ab<<")
     assertEquals(ZWSP, field.holds)
-    assertEquals(listOf("0.0 text -0 +a", "0.0 text -0 +ab", "0.0 text -0 +a", "0.0 text -0 +"), field.take())
+    assertEquals(listOf("0.0 text new 'a'", "0.0 text new 'ab'", "0.0 text new 'a'", "0.0 text new ''"), field.take())
   }
 
   @Test
-  fun `an event tells what was typed since the line began, not the title`() {
+  fun `an event tells the row and its whole title, however it was changed`() {
     val field = Field("Milk")
     field.type("s")
-    field.type("<<")
-    field.type("k")
     // In the middle, as an autocorrection or a moved caret does it.
     field.raw("Mink")
+    // An emoji that the keyboard deletes as a whole.
+    field.raw("Mink \uD83C\uDF89")
+    field.raw("Mink ")
     field.raw("")
     assertEquals(
-      listOf("0.0 text -0 +s", "0.0 text -0 +", "0.0 text -1 +", "0.0 text -1 +k", "0.0 text -2 +nk", "0.0 text -4 +"),
+      listOf("Milks", "Mink", "Mink \uD83C\uDF89", "Mink ", "").map { "0.0 text milk '$it'" },
       field.take()
     )
   }
 
   @Test
-  fun `Return ends the line in the same callback, and what is typed next belongs to the next one`() {
+  fun `Return ends the line in the same callback, and what is typed next belongs to the new row`() {
     val field = Field("Milk")
     field.go()
     assertEquals(ZWSP, field.holds)
     assertEquals("Milk", field.lines.shown)
     field.type("eg")
-    assertEquals(listOf("0.0 return -0 +", "0.1 text -0 +e", "0.1 text -0 +eg"), field.take())
+    assertEquals(listOf("0.0 return milk 'Milk'", "0.1 text +0.1 'e'", "0.1 text +0.1 'eg'"), field.take())
     // JavaScript comes with the new row: nothing to write, so the keyboard notices nothing.
-    val held = field.holds
-    assertNull(field.lines.name(0, 1, 0, "", "Milk"))
-    assertEquals(held, field.holds)
+    assertNull(field.name(0, 1, "", row("Milk")))
     assertNull(field.lines.shown)
     assertEquals(emptyList<String>(), field.take())
+    field.type("g")
+    assertEquals(listOf("0.1 text new 'egg'"), field.take())
   }
 
   @Test
-  fun `a whole word and its Return before JavaScript has answered end a line of their own`() {
+  fun `a whole word and its Return before JavaScript has answered make a row of their own`() {
     val field = Field("Milk")
     field.type("|egg|ham")
     assertEquals("Milk", field.lines.shown)
-    field.name(0, 1, 0, "", "Milk")
+    field.name(0, 1, "", row("Milk"), uid = "e")
     assertEquals("egg", field.lines.shown)
-    field.name(0, 2, 0, "", "egg")
+    field.name(0, 2, "", row("Milk"), row("egg"), uid = "h")
     assertNull(field.lines.shown)
     assertEquals(ZWSP + "ham", field.holds)
   }
@@ -100,16 +115,16 @@ class TitleLinesTest {
     field.type("\n")
     assertEquals(ZWSP, field.holds)
     field.raw("oat\nmeal")
-    assertEquals(listOf("0.0 return -0 +", "0.1 return -0 +oatmeal"), field.take())
+    assertEquals(listOf("0.0 return milk 'Milk'", "0.1 return +0.1 'oatmeal'"), field.take())
   }
 
   @Test
-  fun `the action and the newline of one Return end one line`() {
+  fun `the action and the newline of one Return are one`() {
     val field = Field("Milk")
     field.go()
     field.raw(field.holds + "\n")
     assertEquals(ZWSP, field.holds)
-    assertEquals(listOf("0.0 return -0 +"), field.take())
+    assertEquals(listOf("0.0 return milk 'Milk'"), field.take())
     field.type("egg\n")
     field.take()
     field.go()
@@ -118,102 +133,117 @@ class TitleLinesTest {
 
   @Test
   fun `two presses of Return are two, on whichever keyboard`() {
+    val ends = listOf("0.0 return milk 'Milk'", "0.1 return +0.1 ''")
     val field = Field("Milk")
     field.type("||")
-    assertEquals(listOf("0.0 return -0 +", "0.1 return -0 +"), field.take())
+    assertEquals(ends, field.take())
     val other = Field("Milk")
     other.go()
     other.now += 200
     other.raw(other.holds + "\n")
-    assertEquals(listOf("0.0 return -0 +", "0.1 return -0 +"), other.take())
+    assertEquals(ends, other.take())
   }
 
   @Test
-  fun `Backspace on a blank row goes on in the title above at once, as one more letter deleted`() {
-    val field = Field("", above = "Call")
+  fun `Backspace on a blank row goes to the row above at once, and says so`() {
+    val field = Field("", row("Call"))
     field.type("<")
     assertEquals("Call", field.holds)
     assertEquals("", field.lines.shown)
     field.type("<m")
-    assertEquals(listOf("0.0 text -1 +", "0.0 text -2 +", "0.0 text -2 +m"), field.take())
-    assertNull(field.lines.name(0, 0, 1, "Call", null))
+    assertEquals(listOf("0.0 up new '' to call", "0.1 text call 'Cal'", "0.1 text call 'Calm'"), field.take())
+    assertNull(field.name(0, 1, "Call"))
     assertNull(field.lines.shown)
     assertEquals("Calm", field.holds)
   }
 
   @Test
-  fun `a wrong guess followed by deletions costs the real title as many letters`() {
-    // The new row is below the subtasks of "Parent", so the title above it is "Sub".
-    fun stalled(keys: String) = Field("Parent").apply {
-      type("|<$keys")
-      take()
-      name(0, 1, 1, "Sub", "Parent")
-    }
-    assertEquals("Sub", stalled("").holds)
-    assertEquals("Su", stalled("<").holds)
-    assertEquals("S", stalled("<<").holds)
-    assertEquals("Sux", stalled("<x").holds)
-    assertEquals("Suby", stalled("x<y").holds)
-    // Back on the letter the guess has there.
-    assertEquals("Sut", stalled("<t").holds)
-    assertEquals(ZWSP, stalled("<<<").holds)
-    assertEquals("Parent", stalled("<<<<").holds)
-    assertEquals("Pareny", stalled("<<<<<y").holds)
-    // It has reported what was typed, so there is nothing to put right.
-    assertEquals(emptyList<String>(), stalled("<x").take())
-  }
-
-  @Test
-  fun `a guess shorter than the real title swallows no Backspace`() {
-    val field = Field("a")
-    field.type("|<<<<")
+  fun `on through the rows above, as many as it knows`() {
+    val field = Field("", Unknown, row("A"), row("Bc"))
+    field.type("<<<<<")
     assertEquals(ZWSP, field.holds)
-    assertEquals("0.1 text -4 +", field.take().last())
-    field.name(0, 1, 1, "Water", "a")
-    assertEquals("Wa", field.holds)
-
-    // And without any guess.
-    val unknown = Field("")
-    unknown.type("<<x")
-    unknown.name(0, 0, 1, "Phone")
-    assertEquals("Phonx", unknown.holds)
+    assertEquals("0.2 text a ''", field.take().last())
+    // It doesn't guess what is above "A", so the Backspace does nothing until JavaScript has named that.
+    field.type("<")
+    assertEquals(ZWSP, field.holds)
+    field.type("x")
+    assertEquals(listOf("0.2 text a 'x'"), field.take())
+    field.type("<")
+    field.name(0, 2, "A", row("Z"))
+    field.type("<")
+    assertEquals("Z", field.holds)
   }
 
   @Test
-  fun `the row that was left shows its own title, also one the field had guessed wrong`() {
-    val field = Field("Parent")
-    field.type("|<<y|z")
-    assertEquals("Parent", field.lines.shown)
-    field.name(0, 1, 0, "", "Sub")
-    assertEquals("", field.lines.shown)
-    field.name(0, 1, 1, "Sub", "Parent")
-    assertEquals("Suy", field.lines.shown)
-    field.name(0, 2, 0, "", "Suy")
-    assertNull(field.lines.shown)
-    assertEquals(ZWSP + "z", field.holds)
+  fun `a new row is where the screen shows it`() {
+    // Below the subtasks, as in a list.
+    val list = Field()
+    val parent = row("Parent", isNextHere = false, staysHere = false)
+    val below = listOf(parent, row("Sub"))
+    list.lines.name(1, 0, "parent", "Parent", emptyList(), below, below)
+    list.type("|<")
+    assertEquals("Sub", list.holds)
+
+    // Right below its row, as in "All", but below the subtasks once it has been left.
+    fun all(keys: String) = Field().apply {
+      lines.name(1, 0, "parent", "Parent", emptyList(), listOf(parent), below)
+      type(keys)
+    }
+    assertEquals("Parent", all("|<").holds)
+    assertEquals("x", all("|x|<").holds)
+    assertEquals("Sub", all("|x|<<<").holds)
   }
 
   @Test
-  fun `deleting never splits a pair of surrogates`() {
-    val field = Field("a\uD83D\uDE00")
-    field.raw("a\uD83D\uDE01")
-    assertEquals(listOf("0.0 text -2 +\uD83D\uDE01"), field.take())
-    val guess = Field("ab")
-    guess.type("|<<")
-    guess.name(0, 1, 1, "x\uD83D\uDE00")
-    assertEquals("x", guess.holds)
+  fun `an emptied row keeps its title when Backspace leaves it`() {
+    val field = Field("Ab", row("Call"))
+    field.type("<<<|")
+    assertEquals(listOf("0.0 up ab '' to call", "0.1 return call 'Call'"), field.take().takeLast(2))
+    // Up into the new row, "Call" and no further than that is known.
+    field.type("<")
+    assertEquals("Call", field.holds)
+  }
+
+  @Test
+  fun `Return on a blank title and Backspace at the top end editing, and what is typed then has no row`() {
+    val field = Field("Milk")
+    field.type("||x")
+    assertEquals(ZWSP, field.holds)
+    assertEquals(listOf("0.0 return milk 'Milk'", "0.1 return +0.1 ''"), field.take())
+    val top = Field("")
+    top.type("<x")
+    assertEquals(ZWSP, top.holds)
+    assertEquals(listOf("0.0 up new ''"), top.take())
+    // JavaScript has found it another row.
+    assertEquals("Call", top.name(0, 1, "Call"))
   }
 
   @Test
   fun `Return can be taken back before JavaScript has made the row`() {
-    val field = Field("Milk", above = "Bread")
+    val field = Field("Milk", row("Bread"))
     field.type("|<s")
     assertEquals("Milks", field.holds)
-    field.name(0, 1, 0, "", "Milk")
-    field.name(0, 1, 1, "Milk", "Bread")
+    field.name(0, 1, "", row("Bread"), row("Milk"))
+    field.name(0, 2, "Milk", row("Bread"))
     assertEquals("Milks", field.holds)
     field.type("<<<<<<")
     assertEquals("Bread", field.holds)
+  }
+
+  @Test
+  fun `a refused Return leaves the row, and what was typed goes behind its title`() {
+    val field = Field("Milk")
+    field.type("|s")
+    assertEquals("Milks", field.name(0, 1, "Milk"))
+  }
+
+  @Test
+  fun `a new row that the field has come back to has its whole title in it when JavaScript names it`() {
+    val field = Field("Milk")
+    field.type("|fi|<<")
+    field.name(0, 1, "", row("Milk"))
+    assertNull(field.name(0, 3, "fi", row("Milk"), uid = "new"))
+    assertEquals("f", field.holds)
   }
 
   @Test
@@ -222,13 +252,13 @@ class TitleLinesTest {
     field.type("|x")
     field.take()
     // The user tapped "Call". The number is not the one the field gave to the line of "x".
-    field.name(1, 0, 0, "Call", "Milk")
+    field.name(1, 0, "Call", row("Milk"))
     assertEquals("Call", field.holds)
     assertNull(field.lines.shown)
-    assertEquals(listOf("0.1 moved -0 +x"), field.take())
+    assertEquals(listOf("0.1 moved +0.1 'x'"), field.take())
     field.type("s")
-    assertEquals(listOf("1.0 text -0 +s"), field.take())
-    field.name(2, 0, 0, "")
+    assertEquals(listOf("1.0 text call 'Calls'"), field.take())
+    field.name(2, 0, "")
     assertEquals(ZWSP, field.holds)
   }
 
@@ -237,44 +267,51 @@ class TitleLinesTest {
     val field = Field("Milk")
     field.type("s")
     field.take()
-    assertNull(field.lines.name(0, 0, 0, "Milk", "above"))
+    assertNull(field.name(0, 0, "Milk", row("Above")))
     assertEquals("Milks", field.holds)
     field.type("|")
     field.take()
     // Still the old row, rendered for another reason.
-    assertNull(field.lines.name(0, 0, 0, "Milk", "above"))
+    assertNull(field.name(0, 0, "Milk", row("Above")))
     assertEquals("Milks", field.lines.shown)
     assertEquals(emptyList<String>(), field.take())
   }
 
   @Test
+  fun `rows that a sync adds above are known at once`() {
+    val field = Field("", row("Call"))
+    field.name(0, 0, "", row("Call"), row("Egg"))
+    field.type("<")
+    assertEquals("Egg", field.holds)
+  }
+
+  @Test
   fun `JavaScript can read what it has not been told yet, and what it has asked for no more`() {
-    fun Field.pending() = lines.pending().map { "${it.move}.${it.line} ${it.kind} -${it.deleted} +${it.added}" }
     val field = Field("Milk")
     field.type("s|egg|h")
-    assertEquals(listOf("0.0 return -0 +s", "0.1 return -0 +egg", "0.2 text -0 +h"), field.pending())
-    field.name(0, 1, 0, "", "Milks")
-    assertEquals(listOf("0.1 return -0 +egg", "0.2 text -0 +h"), field.pending())
-    field.name(1, 0, 0, "Call")
+    assertEquals(listOf("0.0 return milk 'Milks'", "0.1 return +0.1 'egg'", "0.2 text +0.2 'h'"), field.pending())
+    field.name(0, 1, "", row("Milks"))
+    assertEquals(listOf("0.1 return +0.1 'egg'", "0.2 text +0.2 'h'"), field.pending())
+    field.name(1, 0, "Call")
     // Until the next move, as JavaScript may not have heard of these.
-    assertEquals(listOf("0.1 return -0 +egg", "0.2 moved -0 +h", "1.0 text -0 +"), field.pending())
-    field.name(2, 0, 0, "Bread")
-    assertEquals(listOf("1.0 moved -0 +", "2.0 text -0 +"), field.pending())
+    assertEquals(listOf("0.1 return +0.1 'egg'", "0.2 moved +0.2 'h'", "1.0 text call 'Call'"), field.pending())
+    field.name(2, 0, "Bread")
+    assertEquals(listOf("1.0 moved call 'Call'", "2.0 text bread 'Bread'"), field.pending())
   }
 
   @Test
   fun `JavaScript writes the title of the row the user is in only`() {
     val field = Field("Call tomorrow")
     field.type("!")
-    assertEquals("Call", field.lines.write(0, 0, 0, "Call"))
+    assertEquals("Call", field.lines.write(0, 0, "Call"))
     field.holds = "Call"
     field.take()
     field.type("s")
-    assertEquals(listOf("0.0 text -9 +s"), field.take())
-    assertEquals(ZWSP, field.lines.write(0, 0, 0, ""))
-    field.type("|x")
-    assertNull(field.lines.write(0, 0, 0, "Late"))
-    assertNull(field.lines.write(1, 1, 0, "Late"))
+    assertEquals(listOf("0.0 text call tomorrow 'Calls'"), field.take())
+    assertEquals(ZWSP, field.lines.write(0, 0, ""))
+    field.type("x|x")
+    assertNull(field.lines.write(0, 0, "Late"))
+    assertNull(field.lines.write(1, 1, "Late"))
   }
 
   @Test
@@ -286,6 +323,6 @@ class TitleLinesTest {
     field.lines.focused(true)
     field.lines.focused(false)
     field.lines.focused(false)
-    assertEquals(listOf("0.0 focus -0 +", "0.0 blur -0 +"), field.take())
+    assertEquals(listOf("0.0 focus milk 'Milk'", "0.0 blur milk 'Milk'"), field.take())
   }
 }

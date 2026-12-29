@@ -1,17 +1,21 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { act, useImperativeHandle, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { act, useImperativeHandle, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { createRoot } from 'test-renderer';
 
-import { ReorderableList, type TitleEvent, type TitleFieldProps } from '../../../../modules/forgor-compose';
+import { ReorderableList, type RowAbove, type TitleEvent, type TitleFieldProps } from '../../../../modules/forgor-compose';
 import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { createList } from '../../../data/store/lists';
 import { MemorySyncStore } from '../../../data/sync/store';
 import { Workspace } from '../../../data/workspace';
 import type { VisibleRow } from '../../../model';
+import { sectionsFor } from '../../smart/sections';
+import { useSmartRows } from '../../smart/useSmartRows';
+import { accountSourceOf, type AccountSource } from '../../sources';
 import { EditableTitle } from '../EditableTitle';
 import type { LatestList } from '../handoffTypes';
 import { useListRows } from '../list/useListRows';
+import { rowsAround } from '../rowsAround';
 import { useKeyboardHandoff } from '../useKeyboardHandoff';
 import { useRowActions } from '../useRowActions';
 
@@ -19,118 +23,155 @@ import { useRowActions } from '../useRowActions';
  * Typing while JavaScript is stalled must store what it stores when JavaScript answers every key at once.
  * The app's JavaScript and store are the real ones, the native field is a port of TitleLines.kt.
  *
- * Every call to the port in the fixed cases is also kept in titleCases.txt, with its answer, and
- * TitleCasesTest.kt replays that file on the Kotlin. So the port can't drift from it unnoticed. After a
- * change to both: `UPDATE_TITLE_CASES=1 npx jest --selectProjects android titleTyping`.
+ * Every call to the port in the fixed cases, and in some random ones, is also kept in titleCases.txt, with
+ * its answer, and TitleCasesTest.kt replays that file on the Kotlin. So the port can't drift from it
+ * unnoticed. After a change to both: `UPDATE_TITLE_CASES=1 npx jest --selectProjects android titleTyping`.
  */
 
 const ZWSP = '\u200B';
 const CASES = 'modules/forgor-compose/android/src/test/resources/titleCases.txt';
 
-interface Place { move: number; line: number; used: number; title: string }
+const characters = (text: string) => [...new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(text)].map(c => c.segment);
 
-const cut = (title: string, deleted: number) => {
-  const end = title.length - deleted;
-  return end > 0 && /[\uD800-\uDBFF]/.test(title[end - 1]) ? end - 1 : end;
+/** What Android's Backspace leaves: an emoji goes as a whole, however it is made up, and else one code point. */
+function backspace(text: string) {
+  const last = characters(text).at(-1) ?? '';
+  return text.slice(0, text.length - (/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(last) ? last : [...last].at(-1) ?? '').length);
+}
+
+/** Written into titleCases.txt instead of a uid, which is another one every time. */
+let mockNames = new Map<string, string>();
+const nameOf = (id: string) => {
+  if (id.startsWith('+') || id.length === 1) return id;
+  if (!mockNames.has(id)) mockNames.set(id, 'new' + mockNames.size);
+  return mockNames.get(id)!;
 };
-const commonPrefix = (a: string, b: string) => {
-  let i = 0;
-  while (i < a.length && a[i] === b[i]) i++;
-  return i > 0 && /[\uD800-\uDBFF]/.test(a[i - 1]) ? i - 1 : i;
-};
+
+interface Row {
+  id: string;
+  title: string;
+  /** The title it has if the one typed is left blank. */
+  saved: string;
+  isNextHere: boolean;
+  staysHere: boolean;
+  /** `null` in a list: rows the field knows nothing about. */
+  above: (Row | null)[];
+  next?: (Row | null)[];
+  kept?: (Row | null)[];
+}
+type Place = { move: number; line: number };
 
 /** TitleLines.kt, line by line, and what TitleFieldView does with it. The caret is always at the end. */
 class NativeField {
   private n = 0;
-  private move = -1;
-  private line = 0;
-  private used = 0;
-  private title = '';
-  private kept = 0;
-  private text = '';
-  private above: string[] = [];
-  private named: Place = { move: -1, line: 0, used: 0, title: '' };
+  private place: Place = { move: -1, line: 0 };
+  private row: Row | null = null;
+  private arrived = '';
+  private named: Place = { move: -1, line: 0 };
   private log: TitleEvent[] = [];
 
   holds = '';
   events: TitleEvent[] = [];
   props!: TitleFieldProps;
+  /** The props JavaScript has sent, which take a moment to arrive. */
+  private waiting?: TitleFieldProps;
+  private isMounted = false;
+  /** Backspaces into a row the field doesn't know. */
+  ignored = 0;
   constructor(private readonly trace: string[]) {
     trace.push('field');
   }
 
-  private event(n: number, kind: TitleEvent['kind']): TitleEvent {
-    const { move, line, used, title, kept, text } = this;
-    return { n, move, line, kind, deleted: used + title.length - kept, added: text.slice(kept) };
+  private get text() { return this.row?.title ?? ''; }
+  private get held() { return this.text || ZWSP; }
+  private get isAnswered() { return this.place.move === this.named.move && this.place.line === this.named.line; }
+  private get shown() {
+    if (this.isAnswered) return undefined;
+    return this.log.find(e => e.move === this.named.move && e.line === this.named.line)?.text ?? '';
   }
-  private tell(kind: TitleEvent['kind']) {
-    const event = this.event(++this.n, kind);
-    if (kind === 'return' || kind === 'moved') this.log.push(event);
+  private event(n: number, kind: TitleEvent['kind'], to: string | null = null): TitleEvent {
+    return { n, ...this.place, kind, row: this.row?.id ?? null, text: this.text, to };
+  }
+  private tell(kind: TitleEvent['kind'], to?: string | null) {
+    const event = this.event(++this.n, kind, to);
+    if (kind === 'return' || kind === 'up' || kind === 'moved') this.log.push(event);
     this.events.push(event);
   }
-  private get held() { return this.text || ZWSP; }
-  private get shown() {
-    const { move, line, used, title } = this.named;
-    if (line === this.line) return used === this.used ? undefined : '';
-    const end = this.log.find(e => e.move === move && e.line === line);
-    if (!end || end.deleted - used > title.length) return '';
-    return title.slice(0, cut(title, end.deleted - used)) + end.added;
+  private goTo(place: Place, row: Row | null) {
+    this.place = place;
+    this.row = row;
+    this.arrived = this.text;
   }
-  private start(used: number, title: string) {
-    this.used = used;
-    this.title = title;
-    this.kept = title.length;
-    this.text = title;
-  }
-  private passBlank() { this.start(this.used + this.title.length + 1, this.above.pop() ?? ''); }
 
-  private name(place: Place, above: string | undefined): string | undefined {
-    const { move, line, used, title } = place;
-    const isNew = move !== this.named.move || line !== this.named.line || used !== this.named.used;
-    const isMove = move > this.move;
-    if (isMove && this.move >= 0) this.tell('moved');
-    if (isNew) this.named = place;
-    this.log = this.log.filter(e => e.move === move ? e.line >= line : e.move === move - 1);
-    if (isMove) {
-      this.move = move;
-      this.line = line;
-    } else if (line !== this.line) return undefined;
-    if (isNew || used === this.used) this.above = above === undefined ? [] : [above];
-    if (!isNew) return undefined;
+  private name(place: Place, uid: string, title: string, around: [RowAbove[], RowAbove[], RowAbove[]]): string | undefined {
+    const isNew = place.move !== this.named.move || place.line !== this.named.line;
+    const isMove = place.move > this.place.move;
+    if (isMove && this.place.move >= 0) this.tell('moved');
+    this.named = place;
+    this.log = this.log.filter(e => e.move === place.move ? e.line >= place.line : e.move === place.move - 1);
+    if (!isMove && place.line !== this.place.line) return undefined;
     const before = this.text;
-    let deleted = isMove ? 0 : this.used + this.title.length - this.kept - used;
-    const added = isMove ? '' : this.text.slice(this.kept);
-    this.start(used, title);
-    while (deleted > this.title.length) {
-      deleted -= this.title.length + 1;
-      this.passBlank();
+    let row = this.row;
+    if (isMove || !row || (row.id !== uid && !row.id.startsWith('+'))) {
+      row = { id: uid, title, saved: title, isNextHere: true, staysHere: true, above: [] };
+      this.goTo(place, row);
+    } else if (isNew) {
+      // Right after Return, what is typed belongs behind the title. Any other row has its whole title here.
+      if (row.id === `+${place.move}.${place.line}`) row.title = title + row.title;
+      else if (row.title === this.arrived) row.title = title;
+      row.id = uid;
+      row.saved = title;
+      this.arrived = title;
     }
-    this.kept = cut(this.title, deleted);
-    this.text = this.title.slice(0, this.kept) + added;
+    const known = new Map<string, Row>([[uid, row]]);
+    const rowsOf = (list: RowAbove[]) => list.map(({ uid: id, title: saved, isNextHere, staysHere }) => {
+      if (id === null) return null;
+      if (!known.has(id)) known.set(id, { id, title: saved, saved, isNextHere, staysHere, above: [] });
+      return known.get(id)!;
+    });
+    [row.above, row.next, row.kept] = around.map(rowsOf);
     return isMove || this.text !== before ? this.held : undefined;
   }
   private edited(raw: string): string | undefined {
     const typed = raw.replaceAll(ZWSP, '');
-    if (raw === '' && this.text === '') {
-      this.passBlank();
-      this.tell('text');
-      return this.held;
-    }
+    if (!this.row) return raw === ZWSP ? undefined : this.held;
+    if (raw === '' && this.text === '') return this.up(this.row);
     if (typed !== this.text) {
-      this.change(typed);
+      this.row.title = typed;
       this.tell('text');
     }
     return raw === '' ? this.held : undefined;
   }
-  private change(text: string) {
-    this.kept = Math.min(this.kept, commonPrefix(this.text, text));
-    this.text = text;
+  private up(from: Row): string {
+    const to = from.above.at(-1);
+    if (to === null && !this.isAnswered) {
+      this.ignored++;
+      return this.held;
+    }
+    this.tell('up', to?.id);
+    from.title = from.saved;
+    if (to) {
+      to.above = from.above.slice(0, -1);
+      to.next ??= to.isNextHere ? [...to.above, to] : [null];
+      to.kept ??= to.staysHere ? [...to.above, to] : [null];
+    }
+    this.goTo({ ...this.place, line: this.place.line + 1 }, to ?? null);
+    return this.held;
   }
   private go(): string {
+    const from = this.row;
+    if (!from) return this.held;
     this.tell('return');
-    this.above.push(this.text);
-    this.line++;
-    this.start(0, '');
+    const { move, line } = this.place;
+    let row: Row | null = null;
+    if (from.title.trim()) {
+      from.saved = from.title;
+      if (from.kept!.at(-1) === from) from.above = from.kept!.slice(0, -1);
+      for (const above of from.above) if (above) above.next = above.kept = undefined;
+      row = { id: `+${move}.${line + 1}`, title: '', saved: '', isNextHere: true, staysHere: true, above: from.next! };
+      row.next = row.kept = [...from.kept!, row];
+    }
+    this.goTo({ move, line: line + 1 }, row);
     return this.held;
   }
 
@@ -140,19 +181,34 @@ class NativeField {
     const text = run();
     if (text !== undefined) this.holds = text;
     this.props.typed!.value = [...this.log, this.event(this.n, 'text')];
+    const name = (id: string | null) => id === null ? '-' : nameOf(id);
     this.trace.push(what.join('\t'), ['=', this.holds.replace(ZWSP, '.'), this.shown ?? '-'].join('\t'),
-      ...this.events.slice(known).map(e => ['>', e.n, e.move, e.line, e.kind, e.deleted, e.added].join('\t')));
+      ...this.events.slice(known).map(e => ['>', e.n, e.move, e.line, e.kind, name(e.row), e.text, name(e.to)].join('\t')));
+  }
+  send(props: TitleFieldProps, lags: boolean) {
+    this.waiting = props;
+    if (!lags || !this.isMounted) this.arrive();
+    this.isMounted = true;
+  }
+  arrive() {
+    const props = this.waiting;
+    this.waiting = undefined;
+    if (props) this.update(props);
   }
   update(props: TitleFieldProps) {
     this.props = props;
-    const { move, line, used, title, above } = props;
-    this.call(['name', move, line, used, title, above ?? '-'], () => this.name({ move, line, used, title }, above));
+    const { move, line, uid, title, above, next, kept } = props;
+    const written = [above, next, kept].map(list =>
+      list.map(r => r.uid === null ? '?' : `${nameOf(r.uid)}~${r.title}~${+r.isNextHere}${+r.staysHere}`).join(';'));
+    this.call(['name', move, line, nameOf(uid), title, ...written], () => this.name({ move, line }, uid, title, [above, next, kept]));
   }
   key(key: string) {
-    this.call(['key', key], () => {
-      if (key === '|') return this.go();
-      this.holds = key === '<' ? this.holds.slice(0, -1) : this.holds + key;
-      return this.edited(this.holds);
+    if (key === '|') return this.call(['go'], () => this.go());
+    // "~": the keyboard corrects the last word.
+    const raw = key === '<' ? backspace(this.holds) : key === '~' ? this.holds.replace(/[^\s\u200B]+$/, 'fix') : this.holds + key;
+    this.call(['raw', raw.replace(ZWSP, '.')], () => {
+      this.holds = raw;
+      return this.edited(raw);
     });
   }
   focus() { this.call(['focus'], () => { this.tell('focus'); return undefined; }); }
@@ -160,13 +216,17 @@ class NativeField {
 
 let mockField: NativeField | undefined;
 let mockTrace: string[] = [];
+/** The props JavaScript renders reach the field only with a later key. */
+let mockLags = false;
 const mockCreate = () => new NativeField(mockTrace);
 jest.mock('../../../../modules/forgor-compose', () => {
   const React = jest.requireActual('react');
   function TitleField({ ref, ...props }: TitleFieldProps) {
     const [field] = React.useState(() => mockCreate());
     React.useImperativeHandle(ref, () => ({ blur: async () => {}, setTitle: async () => {} }));
-    React.useLayoutEffect(() => { field.update(props); });
+    React.useLayoutEffect(() => {
+      field.send(props, mockLags);
+    });
     React.useLayoutEffect(() => {
       mockField = field;
       field.focus();
@@ -185,28 +245,40 @@ jest.mock('@expo/ui/jetpack-compose', () => {
   };
 });
 
+/** Random runs per screen, each typed at four speeds. */
+const RUNS = Number(process.env.TITLE_RUNS ?? 150);
+
 const SHORT = [['P', 'Parent'], ['S', 'Sub', 'P'], ['B', 'Beta'], ['C', 'Gamma']];
 
 async function openList(rows: string[][]) {
   const workspace = new Workspace({ records: new MemorySyncStore(), meta: new LocalMeta(new MemoryKeyValueStore()) });
   await workspace.start();
   let listId = '';
+  const ids = new Map<string, string>();
   workspace.store.transact(tx => {
     listId = createList(tx, { name: 'Test', color: '#007AFF' });
     rows.forEach(([uid, title, parentUid], i) => {
       const id = tx.newId();
+      ids.set(uid, id);
       tx.put('tasks', id, { id, listId, task: { completed: false, tags: [], sortOrder: (i + 1) * 1024, uid, title, ...(parentUid ? { parentUid } : {}) } });
     });
   });
-  return workspace.listSession(listId);
+  return {
+    source: workspace.listSession(listId),
+    account: accountSourceOf(workspace),
+    /** As a sync does it. */
+    remove: (uid: string) => workspace.store.transact(tx => tx.remove('tasks', ids.get(uid)!)),
+  };
 }
-type Source = Awaited<ReturnType<typeof openList>>;
+type Opened = Awaited<ReturnType<typeof openList>>;
+type Source = Opened['source'];
 
 const none: ReadonlySet<string> = new Set();
 type Hands = { tap(uid: string): void; add(): void };
+type ScreenProps = { source: Source; account: AccountSource; hands: { current: Hands } };
 
 /** The parts of a list screen that take part in typing. */
-function Screen({ source, hands }: { source: Source; hands: { current: Hands } }) {
+function List({ source, hands }: ScreenProps) {
   const state = useSyncExternalStore(source.subscribe, source.getSnapshot).ui;
   const latest: LatestList = useRef({ state, rows: [] as VisibleRow[] });
   const { drafts, retiringUid, retiring, editing } = useKeyboardHandoff(source, latest);
@@ -218,28 +290,77 @@ function Screen({ source, hands }: { source: Source; hands: { current: Hands } }
     add: () => { editing.handOffToNewRow(); source.dispatch({ type: 'addAtEnd' }); },
   }), [actions, editing, source]);
   const { editingUid } = state;
-  const above = rows[rows.findIndex(r => r.uid === editingUid) - 1]?.task.title;
+  const around = useMemo(() => rowsAround(rows, state, 'subtasks'), [rows, state]);
   return (
     <ReorderableList data={shown} keyExtractor={r => r.uid} estimatedItemSize={56} editing={editingUid}
       renderItem={({ uid, task }) => uid !== editingUid ? <></> : (
-        <EditableTitle uid={uid} initialTitle={drafts.get(uid) ?? task.title} titleAbove={above} drafts={drafts}
+        <EditableTitle uid={uid} initialTitle={drafts.get(uid) ?? task.title} around={around} drafts={drafts}
           blocked={actions.blocked} registerField={actions.registerField} onSubmitTitle={actions.submitTitle}
           onBlurTitle={actions.blurTitle} onFocusTitle={actions.focusTitle} onBackspaceEmpty={actions.backspaceEmpty} />
       )} />
   );
 }
 
+/** The same of the smart list "All". There a new row is right below, above the subtasks, until it is left. */
+function All({ source, account, hands }: ScreenProps) {
+  const lists = useSyncExternalStore(account.subscribe, account.lists);
+  const tasks = useSyncExternalStore(account.subscribe, account.tasks);
+  const results = useSmartRows(account, {
+    tree: lingering => sectionsFor('smart:All', { tasks, dueItems: [], lists }, new Date(0), false, undefined, [], lingering),
+  });
+  const { ui } = source.getSnapshot();
+  const { editingUid } = ui;
+  const items = results.groups.flatMap(group => group.items.flatMap(item => item.kind === 'task' ? [{ item, group }] : []));
+  useImperativeHandle(hands, () => ({
+    tap: uid => {
+      const { item, group } = items.find(i => i.item.task.uid === uid)!;
+      results.props(item, group)!.actions.startEditing(uid);
+    },
+    add: () => results.add(source.listId, results.groups[0]),
+  }));
+  const rows = results.rows.get(source.listId) ?? [];
+  const around = rowsAround(rows, ui, 'row');
+  return (
+    <>
+      {results.bindings}
+      <ReorderableList data={items} keyExtractor={i => i.item.task.uid} estimatedItemSize={56} editing={editingUid}
+        renderItem={({ item, group }) => {
+          const { uid, title } = item.task;
+          const actions = uid === editingUid && results.props(item, group)?.actions;
+          return !actions ? <></> : (
+            <EditableTitle uid={uid} initialTitle={actions.drafts.get(uid) ?? title} around={around} drafts={actions.drafts}
+              blocked={actions.blocked} registerField={actions.registerField} onSubmitTitle={actions.submitTitle}
+              onBlurTitle={actions.blurTitle} onFocusTitle={actions.focusTitle} onBackspaceEmpty={actions.backspaceEmpty} />
+          );
+        }} />
+    </>
+  );
+}
+
 type Random = (below: number) => number;
 /** JavaScript answers every key at once, none before the last one, or now and then some of them. */
 type Speed = 'instant' | 'stalled' | Random;
+interface Options {
+  rows?: string[][];
+  Screen?: typeof List;
+  /** What JavaScript renders reaches the field later. */
+  lags?: boolean;
+}
+
+/** The Backspaces of the last run into a row the field didn't know. */
+let ignored = 0;
 
 /**
  * Types `keys` and gives the stored titles, a subtask's with a ">". A capital taps that row, `|` is Return,
- * `<` Backspace, `+` the add button. A last `!` leaves the screen, a last `#` the app, before JavaScript
- * hears of the keys it doesn't know yet.
+ * `<` Backspace, `~` a correction by the keyboard, `+` the add button. A last `!` leaves the screen, a last
+ * `#` the app, before JavaScript hears of the keys it doesn't know yet. `-B` deletes that row, as a sync does,
+ * and `,` lets JavaScript hear of the keys so far, and its answer reach the field only at a `;`.
  */
-async function type(keys: string, speed: Speed, rows = SHORT) {
-  const source = await openList(rows);
+async function type(keys: string, speed: Speed, { rows = SHORT, Screen = List, lags = false }: Options = {}) {
+  mockNames = new Map();
+  mockLags = false;
+  ignored = 0;
+  const { source, account, remove } = await openList(rows);
   const hands = { current: {} as Hands };
   let background = () => {};
   const listen = jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
@@ -247,7 +368,7 @@ async function type(keys: string, speed: Speed, rows = SHORT) {
     return { remove() {} } as ReturnType<typeof AppState.addEventListener>;
   });
   const root = createRoot();
-  await act(async () => root.render(<Screen source={source} hands={hands} />));
+  await act(async () => root.render(<Screen source={source} account={account} hands={hands} />));
 
   // React Native hands over what has queued up in one task, in order.
   const queue: (() => void)[] = [];
@@ -262,17 +383,35 @@ async function type(keys: string, speed: Speed, rows = SHORT) {
     return act(async () => events.forEach(event => event()));
   };
   const settle = async () => {
-    do await deliver(); while (mockField?.events.length);
+    do {
+      await deliver();
+      mockField?.arrive();
+    } while (mockField?.events.length);
   };
   let isTapped = false;
-  for (const key of keys) {
+  const typed = characters(keys);
+  for (let i = 0; i < typed.length; i++) {
+    const key = typed[i];
+    mockLags = lags;
     if (key === '!' || key === '#') {
       await act(async () => {
         queue.splice(0).forEach(event => event());
         if (key === '#') background();
         else root.render(<></>);
       });
-    } else if (/[A-Z+]/.test(key)) {
+    } else if (key === '-') {
+      const uid = typed[++i];
+      // Before the keys of the stall, which JavaScript hears of later.
+      await act(async () => remove(uid));
+      continue;
+    } else if (key === ',') {
+      mockLags = true;
+      await deliver();
+      continue;
+    } else if (key === ';') {
+      mockField?.arrive();
+      continue;
+    } else if (/^[A-Z+]$/.test(key)) {
       collect();
       queue.push(() => key === '+' ? hands.current.add() : hands.current.tap(key));
       isTapped = true;
@@ -284,10 +423,16 @@ async function type(keys: string, speed: Speed, rows = SHORT) {
     isTapped = false;
     if (mockField && !/[!#]/.test(key)) {
       mockField.key(key);
+      ignored += mockField.ignored;
+      mockField.ignored = 0;
       if (speed === 'instant') await settle();
-      else if (speed !== 'stalled' && speed(3) === 0) await deliver(1 + speed(4));
+      else if (speed !== 'stalled') {
+        if (speed(3) === 0) await deliver(1 + speed(4));
+        else if (speed(3) === 0) mockField?.arrive();
+      }
     }
   }
+  mockLags = false;
   if (!/[!#]$/.test(keys)) await settle();
   await act(async () => root.unmount());
   listen.mockRestore();
@@ -308,6 +453,8 @@ const FIXED: [what: string, keys: string, stored: string][] = [
   ['the letter that was there in the guess', 'P|<<t', others('Parent', '>Sut', 'Beta', 'Gamma')],
   ['through the subtask into the parent', 'P|<<<<<<y', others('Pareny', '>Sub', 'Beta', 'Gamma')],
   ['back into a subtask, then a Return', 'P|<<|m', others('Parent', '>Su', '>m', 'Beta', 'Gamma')],
+  // The blank row that the tap has left stays for a moment, but Backspace doesn't lead there.
+  ['past a blank row that a tap has left', 'P|B<<<<<x', others('Parent', '>Subx', 'Beta', 'Gamma')],
   ['back through a new row', 'B|x|<<<y', others('Parent', '>Sub', 'Betay', 'Gamma', 'x')],
   ['a letter deleted in the row above', 'C|<<', others('Parent', '>Sub', 'Beta', 'Gamm')],
   ['down, up and down again', 'Bq|<<<|m', others('Parent', '>Sub', 'Bet', 'Gamma', 'm')],
@@ -330,41 +477,138 @@ const FIXED: [what: string, keys: string, stored: string][] = [
   ['leaving right after the tap', 'B|xB!', others('Parent', '>Sub', 'Beta', 'Gamma', 'x')],
 ];
 
+/** Titles whose last character is more than one unit, and "All", where the row above a new one is the parent. */
+const PAY = [['P', 'Pay \u{1F389}'], ['S', 'Renew', 'P'], ['B', 'Beta']];
+const FLAG = [['P', 'Pay \u{1F1E9}\u{1F1EA}'], ['S', 'Bag', 'P'], ['B', 'Beta']];
+const FAMILY = [['P', 'Trip \u{1F468}\u200D\u{1F469}\u200D\u{1F467}'], ['S', 'Pack', 'P'], ['B', 'Beta']];
+const EMOJI_SUB = [['P', 'Plain'], ['S', 'Renew \u{1F389}', 'P'], ['B', 'Cafe\u0301']];
+const MORE: [what: string, keys: string, stored: string, options: Options][] = [
+  ['a parent that ends in an emoji', 'P|<<z', 'Beta, Pay \u{1F389}, >Renez', { rows: PAY }],
+  ['in a flag', 'P|<<z', 'Beta, >Baz, Pay \u{1F1E9}\u{1F1EA}', { rows: FLAG }],
+  ['in a family', 'P|<<z', 'Beta, >Pacz, Trip \u{1F468}\u200D\u{1F469}\u200D\u{1F467}', { rows: FAMILY }],
+  ['a subtask that ends in an emoji', 'P|<<z', 'Cafe\u0301, Plain, >Renew z', { rows: EMOJI_SUB }],
+  ['an accent of its own', 'B|<<z', 'Cafez, Plain, >Renew \u{1F389}', { rows: EMOJI_SUB }],
+  ['an emoji typed and deleted', 'B\u{1F389}|\u{1F1E9}\u{1F1EA}x<<<<y', 'Betay, Pay \u{1F389}, >Renew', { rows: PAY }],
+  ['a correction in the subtask', 'P|<~', others('Parent', '>fix', 'Beta', 'Gamma'), {}],
+  ['a correction in a new row', 'B|teh~|x', others('Parent', '>Sub', 'Beta', 'Gamma', 'fix', 'x'), {}],
+  ['All: back into the parent', 'P|<<', others('Paren', '>Sub', 'Beta', 'Gamma'), { Screen: All }],
+  ['All: and a letter', 'P|<<x', others('Parenx', '>Sub', 'Beta', 'Gamma'), { Screen: All }],
+  ['All: down, up and down again', 'P|<x|y', others('Parentx', '>Sub', 'Beta', 'Gamma', 'y'), { Screen: All }],
+  // Once it is left, the new row is below the subtasks here, too.
+  ['All: back through a new row', 'P|x|<<<y', others('Parent', '>Suby', 'Beta', 'Gamma', 'x'), { Screen: All }],
+  ['All: back through one without subtasks above', 'B|x|<<<y', others('Parent', '>Sub', 'Betay', 'Gamma', 'x'), { Screen: All }],
+  ['All: a tap after a letter', 'P|xC', others('Parent', '>Sub', 'Beta', 'Gamma', 'x'), { Screen: All }],
+  ['All: emoji', 'P|<<z', 'Beta, Pay z, >Renew', { Screen: All, rows: PAY }],
+];
+const optionsOf = ({ Screen, rows }: Options) => `${Screen === All ? 'All ' : ''}${rows ? rows[0][1] + ' ' : ''}`;
+
 beforeEach(() => { mockTrace = []; });
 
 describe('stores the same however late JavaScript is', () => {
   test.each(FIXED)('%s: %s', async (_what, keys, stored) => {
     expect(await type(keys, 'instant')).toBe(stored);
     expect(await type(keys, 'stalled')).toBe(stored);
+    expect(ignored).toBe(0);
   });
 
-  test('with random keys', async () => {
-    const rows = [['P', 'Parent'], ['S', 'Sub one of two', 'P'], ['T', 'Two', 'P'], ['B', 'Beta'], ['C', 'Gamma and more']];
-    let seed = 20261229;
-    const random: Random = below => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 8) % below;
+  test.each(MORE)('%s: %s', async (_what, keys, stored, options) => {
+    const sorted = stored.split(', ').sort().join(', ');
+    expect(await type(keys, 'instant', options)).toBe(sorted);
+    expect(await type(keys, 'stalled', options)).toBe(sorted);
+    expect(ignored).toBe(0);
+  });
+
+  const RANDOM = [
+    ['P', 'Parent'], ['S', 'Sub one \u{1F389}', 'P'], ['T', 'Two', 'P'], ['B', 'Beta \u{1F468}\u200D\u{1F469}\u200D\u{1F467}'], ['C', 'Gamma \u{1F1E9}\u{1F1EA}'],
+  ];
+  // Soon empty, so Backspace goes on into the rows above.
+  const TINY = [['P', 'a'], ['S', '\u{1F389}', 'P'], ['T', 'bc', 'P'], ['B', 'd'], ['C', '\u{1F1E9}\u{1F1EA}']];
+  test.each([['a list', List, RANDOM], ['All', All, RANDOM], ['a list of short titles', List, TINY], ['All with short titles', All, TINY]])('with random keys in %s', async (name, Screen, rows) => {
+    let seed = Number(process.env.TITLE_SEED ?? 20261229);
+    // `Math.imul`: a plain product loses its low bits, and then the same few runs come back again and again.
+    const random: Random = below => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >> 8) % below;
+    const tried = new Set<string>();
     const different: string[] = [];
-    for (let i = 0; i < 300; i++) {
+    let ignoring = 0;
+    for (let i = 0; i < RUNS; i++) {
       let keys = 'PSTBC'[random(5)];
-      for (let j = 3 + random(10); j > 0; j--) keys += random(9) === 0 ? 'PSTBC+'[random(6)] : 'xyto||<<<'[random(9)];
+      const letters = ['x', 'y', 't', '\u{1F389}', '~', '|', '|', '<', '<', '<', '<'];
+      for (let j = 3 + random(12); j > 0; j--) {
+        // Not twice in a row: JavaScript hears of both at once here, and to the field a tap elsewhere and
+        // back is none. So a title that it shows as emptied stays so, instead of coming back.
+        const isTap = random(10) === 0 && !/[A-Z+]$/.test(keys);
+        keys += isTap ? 'PSTBC+'[random(6)] : letters[random(letters.length)];
+      }
       keys += ['', '', '!', '#'][random(4)];
-      const instant = await type(keys, 'instant', rows);
-      for (const speed of ['stalled', random] as const) {
-        const late = await type(keys, speed, rows);
-        if (late !== instant) different.push(`${keys} ${speed === 'stalled' ? speed : 'partly'}\n  instant ${instant}\n  late    ${late}`);
+      tried.add(keys);
+      const instant = await type(keys, 'instant', { rows, Screen });
+      for (const [speed, lags] of [['stalled', false], [random, false], [random, true]] as const) {
+        const late = await type(keys, speed, { rows, Screen, lags });
+        // The field doesn't guess: such a Backspace does nothing.
+        if (ignored) ignoring++;
+        else if (late !== instant) different.push(`${keys} ${speed === 'stalled' ? speed : lags ? 'lagging' : 'partly'}\n  instant ${instant}\n  late    ${late}`);
       }
     }
+    expect(tried.size).toBeGreaterThan(RUNS * 0.9);
+    if (process.env.TITLE_RUNS) process.stdout.write(`${name}: ${tried.size} sequences, ${different.length} different, a Backspace ignored in ${ignoring} of ${3 * RUNS}\n`);
     expect(different.slice(0, 12).join('\n')).toBe('');
-  });
+    expect(ignoring).toBeLessThan(RUNS * 3 / 100);
+  }, 600_000);
+});
+
+const MIDDLE = [
+  // JavaScript names the row the field has gone back to while its title is being changed.
+  ['B|fi,|<<;z', others('Parent', '>Sub', 'Beta', 'Gamma', 'fz')],
+  ['B|fi|<,<;z', others('Parent', '>Sub', 'Beta', 'Gamma', 'fz')],
+  ['B|fi|<<,;z', others('Parent', '>Sub', 'Beta', 'Gamma', 'fz')],
+];
+test.each(MIDDLE)('an answer in the middle: %s', async (keys, stored) => {
+  expect(await type(keys.replace(/[,;]/g, ''), 'instant')).toBe(stored);
+  for (const Screen of [List, All]) expect(await type(keys, 'stalled', { Screen })).toBe(stored);
+});
+
+test.each([
+  ['Bz|egg|ham-B', 'egg, ham'], ['Bz|egg|ham-B!', 'egg, ham'], ['B|x-By', 'xy'],
+])('what is typed after a reminder that a sync deletes stays: %s', async (keys, added) => {
+  for (const Screen of [List, All]) {
+    expect(await type(keys, 'stalled', { Screen })).toBe(others('Parent', '>Sub', 'Gamma', ...added.split(', ')));
+  }
+});
+
+test('Return on an emptied title ends editing, also when a sync has deleted that reminder', async () => {
+  for (const Screen of [List, All]) {
+    expect(await type('B<<<<|-B,;x', 'stalled', { Screen })).toBe(others('Parent', '>Sub', 'Gamma'));
+  }
+});
+
+test('All: Backspace out of a row from the add button waits for JavaScript, and no letter is lost', async () => {
+  expect(await type('+t|<<<x', 'instant', { Screen: All })).toBe(others('Parent', '>Sub', 'Beta', 'Gammax', 't'));
+  // The field stays in the emptied row, and shows that.
+  expect(await type('+t|<<<x', 'stalled', { Screen: All })).toBe(others('Parent', '>Sub', 'Beta', 'Gamma', 'x'));
+  expect(ignored).toBe(1);
+});
+
+test('text for a row that a sync has deleted goes into no other', async () => {
+  // Backspace has gone to "Sub", which JavaScript doesn't have any more.
+  for (const keys of ['P|<<x-S', 'P|<x-S', 'P|<|y-S']) {
+    const stored = await type(keys, 'stalled');
+    expect(stored.replace(', y', '')).toBe(others('Parent', 'Beta', 'Gamma'));
+  }
 });
 
 test('TitleCasesTest.kt has the same cases', async () => {
   const lines: string[] = [];
-  for (const [, keys] of FIXED) {
+  for (const [, keys, , options = {}] of [...FIXED, ...MORE] as typeof MORE) {
     for (const speed of ['instant', 'stalled'] as const) {
       mockTrace = [];
-      await type(keys, speed);
-      lines.push(`case\t${keys} ${speed}`, ...mockTrace);
+      await type(keys, speed, options);
+      lines.push(`case\t${optionsOf(options)}${keys} ${speed}`, ...mockTrace);
     }
+  }
+  for (const [keys] of MIDDLE) {
+    mockTrace = [];
+    await type(keys, 'stalled');
+    lines.push(`case\t${keys} middle`, ...mockTrace);
   }
   const text = lines.join('\n') + '\n';
   if (process.env.UPDATE_TITLE_CASES) writeFileSync(CASES, text);

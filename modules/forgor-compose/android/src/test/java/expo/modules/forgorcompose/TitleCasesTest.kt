@@ -10,6 +10,13 @@ import org.junit.Test
  * the same answers and events. After a change to both, run that test with `UPDATE_TITLE_CASES=1`.
  */
 class TitleCasesTest {
+  /** "uid~title~10": a new row shows right below it, and doesn't stay there. "?": more rows. */
+  private fun rows(written: String) = written.split(';').filter { it.isNotEmpty() }.map { row ->
+    if (row == "?") return@map RowAbove()
+    val (uid, title, flags) = row.split('~')
+    RowAbove(uid, title, flags[0] == '1', flags[1] == '1')
+  }
+
   @Test
   fun `the Kotlin answers as the port in the JavaScript test does`() {
     val recorded = javaClass.getResource("/titleCases.txt")!!.readText().trimEnd('\n').lines()
@@ -25,19 +32,16 @@ class TitleCasesTest {
       played += call
       if (words[0] == "case") continue
       if (words[0] == "field") {
-        lines = TitleLines({ now }) { events += listOf(">", it.n, it.move, it.line, it.kind, it.deleted, it.added).joinToString("\t") }
+        lines = TitleLines({ now }) { events += listOf(">", it.n, it.move, it.line, it.kind, it.row ?: "-", it.text, it.to ?: "-").joinToString("\t") }
         holds = ""
         continue
       }
       now += 60
       when (words[0]) {
-        "name" -> lines.name(words[1].toInt(), words[2].toInt(), words[3].toInt(), words[4], words[5].takeIf { it != "-" })
+        "name" -> lines.name(words[1].toInt(), words[2].toInt(), words[3], words[4], rows(words[5]), rows(words[6]), rows(words[7]))
         "focus" -> null.also { lines.focused(true) }
-        else -> when (words[1]) {
-          "|" -> lines.go()
-          "<" -> holds.dropLast(1).let { holds = it; lines.edited(it) }
-          else -> (holds + words[1]).let { holds = it; lines.edited(it) }
-        }
+        "go" -> lines.go()
+        else -> words[1].replace(".", ZWSP).let { holds = it; lines.edited(it) }
       }?.let { holds = it }
       played += listOf("=", holds.replace(ZWSP, "."), lines.shown ?: "-").joinToString("\t")
       played += events

@@ -1,1350 +1,2396 @@
 case	P|x instant
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-name	0	1	0		Sub
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;new0~~11	P~Parent~00;S~Sub~11;new0~~11
 =	.	-
-key	x
+raw	.x
 =	.x	-
->	3	0	1	text	0	x
+>	3	0	1	text	new0	x	-
 case	P|x stalled
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-key	x
+>	2	0	0	return	P	Parent	-
+raw	.x
 =	.x	Parent
->	3	0	1	text	0	x
-name	0	1	0		Sub
+>	3	0	1	text	+0.1	x	-
+name	0	1	new0		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;new0~~11	P~Parent~00;S~Sub~11;new0~~11
 =	.x	-
 case	Bz|egg|ham instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	z
+raw	Betaz
 =	Betaz	-
->	2	0	0	text	0	z
-key	|
+>	2	0	0	text	B	Betaz	-
+go
 =	.	Betaz
->	3	0	0	return	0	z
-name	0	1	0		Betaz
+>	3	0	0	return	B	Betaz	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Betaz~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~~11
 =	.	-
-key	e
+raw	.e
 =	.e	-
->	4	0	1	text	0	e
-key	g
+>	4	0	1	text	new0	e	-
+raw	.eg
 =	.eg	-
->	5	0	1	text	0	eg
-key	g
+>	5	0	1	text	new0	eg	-
+raw	.egg
 =	.egg	-
->	6	0	1	text	0	egg
-key	|
+>	6	0	1	text	new0	egg	-
+go
 =	.	egg
->	7	0	1	return	0	egg
-name	0	2	0		egg
+>	7	0	1	return	new0	egg	-
+name	0	2	new1		P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~~11
 =	.	-
-key	h
+raw	.h
 =	.h	-
->	8	0	2	text	0	h
-key	a
+>	8	0	2	text	new1	h	-
+raw	.ha
 =	.ha	-
->	9	0	2	text	0	ha
-key	m
+>	9	0	2	text	new1	ha	-
+raw	.ham
 =	.ham	-
->	10	0	2	text	0	ham
+>	10	0	2	text	new1	ham	-
 case	Bz|egg|ham stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	z
+raw	Betaz
 =	Betaz	-
->	2	0	0	text	0	z
-key	|
+>	2	0	0	text	B	Betaz	-
+go
 =	.	Betaz
->	3	0	0	return	0	z
-key	e
+>	3	0	0	return	B	Betaz	-
+raw	.e
 =	.e	Betaz
->	4	0	1	text	0	e
-key	g
+>	4	0	1	text	+0.1	e	-
+raw	.eg
 =	.eg	Betaz
->	5	0	1	text	0	eg
-key	g
+>	5	0	1	text	+0.1	eg	-
+raw	.egg
 =	.egg	Betaz
->	6	0	1	text	0	egg
-key	|
+>	6	0	1	text	+0.1	egg	-
+go
 =	.	Betaz
->	7	0	1	return	0	egg
-key	h
+>	7	0	1	return	+0.1	egg	-
+raw	.h
 =	.h	Betaz
->	8	0	2	text	0	h
-key	a
+>	8	0	2	text	+0.2	h	-
+raw	.ha
 =	.ha	Betaz
->	9	0	2	text	0	ha
-key	m
+>	9	0	2	text	+0.2	ha	-
+raw	.ham
 =	.ham	Betaz
->	10	0	2	text	0	ham
-name	0	2	0		egg
+>	10	0	2	text	+0.2	ham	-
+name	0	2	new1		P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~~11
 =	.ham	-
 case	P|< instant
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-name	0	1	0		Sub
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;new0~~11	P~Parent~00;S~Sub~11;new0~~11
 =	.	-
-key	<
+raw	
 =	Sub	
->	3	0	1	text	1	
-name	0	1	1	Sub	Parent
+>	3	0	1	up	new0		S
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sub	-
 case	P|< stalled
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-key	<
-=	Parent	Parent
->	3	0	1	text	1	
-name	0	1	1	Sub	Parent
+>	2	0	0	return	P	Parent	-
+raw	
+=	Sub	Parent
+>	3	0	1	up	+0.1		S
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sub	-
 case	P|<x instant
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-name	0	1	0		Sub
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;new0~~11	P~Parent~00;S~Sub~11;new0~~11
 =	.	-
-key	<
+raw	
 =	Sub	
->	3	0	1	text	1	
-name	0	1	1	Sub	Parent
+>	3	0	1	up	new0		S
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sub	-
-key	x
+raw	Subx
 =	Subx	-
->	4	0	1	text	1	x
+>	4	0	2	text	S	Subx	-
 case	P|<x stalled
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-key	<
-=	Parent	Parent
->	3	0	1	text	1	
-key	x
-=	Parentx	Parent
->	4	0	1	text	1	x
-name	0	1	1	Sub	Parent
+>	2	0	0	return	P	Parent	-
+raw	
+=	Sub	Parent
+>	3	0	1	up	+0.1		S
+raw	Subx
+=	Subx	Parent
+>	4	0	2	text	S	Subx	-
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Subx	-
 case	P|<< instant
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-name	0	1	0		Sub
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;new0~~11	P~Parent~00;S~Sub~11;new0~~11
 =	.	-
-key	<
+raw	
 =	Sub	
->	3	0	1	text	1	
-name	0	1	1	Sub	Parent
+>	3	0	1	up	new0		S
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sub	-
-key	<
+raw	Su
 =	Su	-
->	4	0	1	text	2	
+>	4	0	2	text	S	Su	-
 case	P|<< stalled
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-key	<
-=	Parent	Parent
->	3	0	1	text	1	
-key	<
-=	Paren	Parent
->	4	0	1	text	2	
-name	0	1	1	Sub	Parent
+>	2	0	0	return	P	Parent	-
+raw	
+=	Sub	Parent
+>	3	0	1	up	+0.1		S
+raw	Su
+=	Su	Parent
+>	4	0	2	text	S	Su	-
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Su	-
 case	P|<<< instant
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-name	0	1	0		Sub
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;new0~~11	P~Parent~00;S~Sub~11;new0~~11
 =	.	-
-key	<
+raw	
 =	Sub	
->	3	0	1	text	1	
-name	0	1	1	Sub	Parent
+>	3	0	1	up	new0		S
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sub	-
-key	<
+raw	Su
 =	Su	-
->	4	0	1	text	2	
-key	<
+>	4	0	2	text	S	Su	-
+raw	S
 =	S	-
->	5	0	1	text	3	
+>	5	0	2	text	S	S	-
 case	P|<<< stalled
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-key	<
-=	Parent	Parent
->	3	0	1	text	1	
-key	<
-=	Paren	Parent
->	4	0	1	text	2	
-key	<
-=	Pare	Parent
->	5	0	1	text	3	
-name	0	1	1	Sub	Parent
+>	2	0	0	return	P	Parent	-
+raw	
+=	Sub	Parent
+>	3	0	1	up	+0.1		S
+raw	Su
+=	Su	Parent
+>	4	0	2	text	S	Su	-
+raw	S
+=	S	Parent
+>	5	0	2	text	S	S	-
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	S	-
 case	P|<<x instant
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-name	0	1	0		Sub
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;new0~~11	P~Parent~00;S~Sub~11;new0~~11
 =	.	-
-key	<
+raw	
 =	Sub	
->	3	0	1	text	1	
-name	0	1	1	Sub	Parent
+>	3	0	1	up	new0		S
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sub	-
-key	<
+raw	Su
 =	Su	-
->	4	0	1	text	2	
-key	x
+>	4	0	2	text	S	Su	-
+raw	Sux
 =	Sux	-
->	5	0	1	text	2	x
+>	5	0	2	text	S	Sux	-
 case	P|<<x stalled
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-key	<
-=	Parent	Parent
->	3	0	1	text	1	
-key	<
-=	Paren	Parent
->	4	0	1	text	2	
-key	x
-=	Parenx	Parent
->	5	0	1	text	2	x
-name	0	1	1	Sub	Parent
+>	2	0	0	return	P	Parent	-
+raw	
+=	Sub	Parent
+>	3	0	1	up	+0.1		S
+raw	Su
+=	Su	Parent
+>	4	0	2	text	S	Su	-
+raw	Sux
+=	Sux	Parent
+>	5	0	2	text	S	Sux	-
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sux	-
 case	P|<<t instant
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-name	0	1	0		Sub
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;new0~~11	P~Parent~00;S~Sub~11;new0~~11
 =	.	-
-key	<
+raw	
 =	Sub	
->	3	0	1	text	1	
-name	0	1	1	Sub	Parent
+>	3	0	1	up	new0		S
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sub	-
-key	<
+raw	Su
 =	Su	-
->	4	0	1	text	2	
-key	t
+>	4	0	2	text	S	Su	-
+raw	Sut
 =	Sut	-
->	5	0	1	text	2	t
+>	5	0	2	text	S	Sut	-
 case	P|<<t stalled
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-key	<
-=	Parent	Parent
->	3	0	1	text	1	
-key	<
-=	Paren	Parent
->	4	0	1	text	2	
-key	t
-=	Parent	Parent
->	5	0	1	text	2	t
-name	0	1	1	Sub	Parent
+>	2	0	0	return	P	Parent	-
+raw	
+=	Sub	Parent
+>	3	0	1	up	+0.1		S
+raw	Su
+=	Su	Parent
+>	4	0	2	text	S	Su	-
+raw	Sut
+=	Sut	Parent
+>	5	0	2	text	S	Sut	-
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sut	-
 case	P|<<<<<<y instant
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-name	0	1	0		Sub
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;new0~~11	P~Parent~00;S~Sub~11;new0~~11
 =	.	-
-key	<
+raw	
 =	Sub	
->	3	0	1	text	1	
-name	0	1	1	Sub	Parent
+>	3	0	1	up	new0		S
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sub	-
-key	<
+raw	Su
 =	Su	-
->	4	0	1	text	2	
-key	<
+>	4	0	2	text	S	Su	-
+raw	S
 =	S	-
->	5	0	1	text	3	
-key	<
+>	5	0	2	text	S	S	-
+raw	
 =	.	-
->	6	0	1	text	4	
-key	<
+>	6	0	2	text	S		-
+raw	
 =	Parent	
->	7	0	1	text	5	
-name	0	1	5	Parent	-
+>	7	0	2	up	S		P
+name	0	3	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	<
+raw	Paren
 =	Paren	-
->	8	0	1	text	6	
-key	y
+>	8	0	3	text	P	Paren	-
+raw	Pareny
 =	Pareny	-
->	9	0	1	text	6	y
+>	9	0	3	text	P	Pareny	-
 case	P|<<<<<<y stalled
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-key	<
+>	2	0	0	return	P	Parent	-
+raw	
+=	Sub	Parent
+>	3	0	1	up	+0.1		S
+raw	Su
+=	Su	Parent
+>	4	0	2	text	S	Su	-
+raw	S
+=	S	Parent
+>	5	0	2	text	S	S	-
+raw	
+=	.	Parent
+>	6	0	2	text	S		-
+raw	
 =	Parent	Parent
->	3	0	1	text	1	
-key	<
+>	7	0	2	up	S		P
+raw	Paren
 =	Paren	Parent
->	4	0	1	text	2	
-key	<
-=	Pare	Parent
->	5	0	1	text	3	
-key	<
-=	Par	Parent
->	6	0	1	text	4	
-key	<
-=	Pa	Parent
->	7	0	1	text	5	
-key	<
-=	P	Parent
->	8	0	1	text	6	
-key	y
-=	Py	Parent
->	9	0	1	text	6	y
-name	0	1	5	Parent	-
+>	8	0	3	text	P	Paren	-
+raw	Pareny
+=	Pareny	Parent
+>	9	0	3	text	P	Pareny	-
+name	0	3	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Pareny	-
 case	P|<<|m instant
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-name	0	1	0		Sub
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;new0~~11	P~Parent~00;S~Sub~11;new0~~11
 =	.	-
-key	<
+raw	
 =	Sub	
->	3	0	1	text	1	
-name	0	1	1	Sub	Parent
+>	3	0	1	up	new0		S
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sub	-
-key	<
+raw	Su
 =	Su	-
->	4	0	1	text	2	
-key	|
+>	4	0	2	text	S	Su	-
+go
 =	.	Su
->	5	0	1	return	2	
-name	0	2	0		Su
+>	5	0	2	return	S	Su	-
+name	0	3	new1		P~Parent~00;S~Su~11	P~Parent~00;S~Su~11;new1~~11	P~Parent~00;S~Su~11;new1~~11
 =	.	-
-key	m
+raw	.m
 =	.m	-
->	6	0	2	text	0	m
+>	6	0	3	text	new1	m	-
 case	P|<<|m stalled
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-key	<
-=	Parent	Parent
->	3	0	1	text	1	
-key	<
-=	Paren	Parent
->	4	0	1	text	2	
-key	|
+>	2	0	0	return	P	Parent	-
+raw	
+=	Sub	Parent
+>	3	0	1	up	+0.1		S
+raw	Su
+=	Su	Parent
+>	4	0	2	text	S	Su	-
+go
 =	.	Parent
->	5	0	1	return	2	
-key	m
+>	5	0	2	return	S	Su	-
+raw	.m
 =	.m	Parent
->	6	0	2	text	0	m
-name	0	2	0		Su
+>	6	0	3	text	+0.3	m	-
+name	0	3	new0		P~Parent~00;S~Su~11	P~Parent~00;S~Su~11;new0~~11	P~Parent~00;S~Su~11;new0~~11
 =	.m	-
+case	P|B<<<<<x instant
+field
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Parent	-
+go
+=	.	Parent
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;new0~~11	P~Parent~00;S~Sub~11;new0~~11
+=	.	-
+name	1	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+>	3	0	1	moved	new0		-
+raw	Bet
+=	Bet	-
+>	4	1	0	text	B	Bet	-
+raw	Be
+=	Be	-
+>	5	1	0	text	B	Be	-
+raw	B
+=	B	-
+>	6	1	0	text	B	B	-
+raw	
+=	.	-
+>	7	1	0	text	B		-
+raw	
+=	Sub	
+>	8	1	0	up	B		S
+name	1	1	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Sub	-
+raw	Subx
+=	Subx	-
+>	9	1	1	text	S	Subx	-
+case	P|B<<<<<x stalled
+field
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Parent	-
+go
+=	.	Parent
+>	2	0	0	return	P	Parent	-
+name	1	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+>	3	0	1	moved	+0.1		-
+raw	Bet
+=	Bet	-
+>	4	1	0	text	B	Bet	-
+raw	Be
+=	Be	-
+>	5	1	0	text	B	Be	-
+raw	B
+=	B	-
+>	6	1	0	text	B	B	-
+raw	
+=	.	-
+>	7	1	0	text	B		-
+raw	
+=	Sub	
+>	8	1	0	up	B		S
+raw	Subx
+=	Subx	
+>	9	1	1	text	S	Subx	-
+name	1	1	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Subx	-
 case	B|x|<<<y instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-name	0	1	0		Beta
+>	2	0	0	return	B	Beta	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11
 =	.	-
-key	x
+raw	.x
 =	.x	-
->	3	0	1	text	0	x
-key	|
+>	3	0	1	text	new0	x	-
+go
 =	.	x
->	4	0	1	return	0	x
-name	0	2	0		x
+>	4	0	1	return	new0	x	-
+name	0	2	new1		P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;new1~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;new1~~11
 =	.	-
-key	<
+raw	
 =	x	
->	5	0	2	text	1	
-name	0	2	1	x	Beta
+>	5	0	2	up	new1		new0
+name	0	3	new0	x	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11
 =	x	-
-key	<
+raw	
 =	.	-
->	6	0	2	text	2	
-key	<
+>	6	0	3	text	new0		-
+raw	
 =	Beta	
->	7	0	2	text	3	
-name	0	2	3	Beta	Sub
+>	7	0	3	up	new0		B
+name	0	4	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	y
+raw	Betay
 =	Betay	-
->	8	0	2	text	3	y
+>	8	0	4	text	B	Betay	-
 case	B|x|<<<y stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-key	x
+>	2	0	0	return	B	Beta	-
+raw	.x
 =	.x	Beta
->	3	0	1	text	0	x
-key	|
+>	3	0	1	text	+0.1	x	-
+go
 =	.	Beta
->	4	0	1	return	0	x
-key	<
+>	4	0	1	return	+0.1	x	-
+raw	
 =	x	Beta
->	5	0	2	text	1	
-key	<
+>	5	0	2	up	+0.2		+0.1
+raw	
 =	.	Beta
->	6	0	2	text	2	
-key	<
+>	6	0	3	text	+0.1		-
+raw	
 =	Beta	Beta
->	7	0	2	text	3	
-key	y
+>	7	0	3	up	+0.1		B
+raw	Betay
 =	Betay	Beta
->	8	0	2	text	3	y
-name	0	2	3	Beta	Sub
+>	8	0	4	text	B	Betay	-
+name	0	4	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Betay	-
 case	C|<< instant
 field
-name	0	0	0	Gamma	Beta
+name	0	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11
 =	Gamma	-
 focus
 =	Gamma	-
->	1	0	0	focus	0	
-name	0	0	0	Gamma	Beta
+>	1	0	0	focus	C	Gamma	-
+name	0	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11
 =	Gamma	-
-key	|
+go
 =	.	Gamma
->	2	0	0	return	0	
-name	0	1	0		Gamma
+>	2	0	0	return	C	Gamma	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11;new0~~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11;new0~~11
 =	.	-
-key	<
+raw	
 =	Gamma	
->	3	0	1	text	1	
-name	0	1	1	Gamma	Beta
+>	3	0	1	up	new0		C
+name	0	2	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11
 =	Gamma	-
-key	<
+raw	Gamm
 =	Gamm	-
->	4	0	1	text	2	
+>	4	0	2	text	C	Gamm	-
 case	C|<< stalled
 field
-name	0	0	0	Gamma	Beta
+name	0	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11
 =	Gamma	-
 focus
 =	Gamma	-
->	1	0	0	focus	0	
-name	0	0	0	Gamma	Beta
+>	1	0	0	focus	C	Gamma	-
+name	0	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11
 =	Gamma	-
-key	|
+go
 =	.	Gamma
->	2	0	0	return	0	
-key	<
+>	2	0	0	return	C	Gamma	-
+raw	
 =	Gamma	Gamma
->	3	0	1	text	1	
-key	<
+>	3	0	1	up	+0.1		C
+raw	Gamm
 =	Gamm	Gamma
->	4	0	1	text	2	
-name	0	1	1	Gamma	Beta
+>	4	0	2	text	C	Gamm	-
+name	0	2	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11
 =	Gamm	-
 case	Bq|<<<|m instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	q
+raw	Betaq
 =	Betaq	-
->	2	0	0	text	0	q
-key	|
+>	2	0	0	text	B	Betaq	-
+go
 =	.	Betaq
->	3	0	0	return	0	q
-name	0	1	0		Betaq
+>	3	0	0	return	B	Betaq	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Betaq~11	P~Parent~00;S~Sub~11;B~Betaq~11;new0~~11	P~Parent~00;S~Sub~11;B~Betaq~11;new0~~11
 =	.	-
-key	<
+raw	
 =	Betaq	
->	4	0	1	text	1	
-name	0	1	1	Betaq	Sub
+>	4	0	1	up	new0		B
+name	0	2	B	Betaq	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Betaq~11	P~Parent~00;S~Sub~11;B~Betaq~11
 =	Betaq	-
-key	<
+raw	Beta
 =	Beta	-
->	5	0	1	text	2	
-key	<
+>	5	0	2	text	B	Beta	-
+raw	Bet
 =	Bet	-
->	6	0	1	text	3	
-key	|
+>	6	0	2	text	B	Bet	-
+go
 =	.	Bet
->	7	0	1	return	3	
-name	0	2	0		Bet
+>	7	0	2	return	B	Bet	-
+name	0	3	new1		P~Parent~00;S~Sub~11;B~Bet~11	P~Parent~00;S~Sub~11;B~Bet~11;new1~~11	P~Parent~00;S~Sub~11;B~Bet~11;new1~~11
 =	.	-
-key	m
+raw	.m
 =	.m	-
->	8	0	2	text	0	m
+>	8	0	3	text	new1	m	-
 case	Bq|<<<|m stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	q
+raw	Betaq
 =	Betaq	-
->	2	0	0	text	0	q
-key	|
+>	2	0	0	text	B	Betaq	-
+go
 =	.	Betaq
->	3	0	0	return	0	q
-key	<
+>	3	0	0	return	B	Betaq	-
+raw	
 =	Betaq	Betaq
->	4	0	1	text	1	
-key	<
+>	4	0	1	up	+0.1		B
+raw	Beta
 =	Beta	Betaq
->	5	0	1	text	2	
-key	<
+>	5	0	2	text	B	Beta	-
+raw	Bet
 =	Bet	Betaq
->	6	0	1	text	3	
-key	|
+>	6	0	2	text	B	Bet	-
+go
 =	.	Betaq
->	7	0	1	return	3	
-key	m
+>	7	0	2	return	B	Bet	-
+raw	.m
 =	.m	Betaq
->	8	0	2	text	0	m
-name	0	2	0		Bet
+>	8	0	3	text	+0.3	m	-
+name	0	3	new0		P~Parent~00;S~Sub~11;B~Bet~11	P~Parent~00;S~Sub~11;B~Bet~11;new0~~11	P~Parent~00;S~Sub~11;B~Bet~11;new0~~11
 =	.m	-
 case	B|xC instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-name	0	1	0		Beta
+>	2	0	0	return	B	Beta	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11
 =	.	-
-key	x
+raw	.x
 =	.x	-
->	3	0	1	text	0	x
-name	1	0	0	Gamma	x
+>	3	0	1	text	new0	x	-
+name	1	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;C~Gamma~11
 =	Gamma	-
->	4	0	1	moved	0	x
+>	4	0	1	moved	new0	x	-
 case	B|xC stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-key	x
+>	2	0	0	return	B	Beta	-
+raw	.x
 =	.x	Beta
->	3	0	1	text	0	x
-name	1	0	0	Gamma	x
+>	3	0	1	text	+0.1	x	-
+name	1	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;C~Gamma~11
 =	Gamma	-
->	4	0	1	moved	0	x
+>	4	0	1	moved	+0.1	x	-
 case	Bz|egg|hamC instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	z
+raw	Betaz
 =	Betaz	-
->	2	0	0	text	0	z
-key	|
+>	2	0	0	text	B	Betaz	-
+go
 =	.	Betaz
->	3	0	0	return	0	z
-name	0	1	0		Betaz
+>	3	0	0	return	B	Betaz	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Betaz~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~~11
 =	.	-
-key	e
+raw	.e
 =	.e	-
->	4	0	1	text	0	e
-key	g
+>	4	0	1	text	new0	e	-
+raw	.eg
 =	.eg	-
->	5	0	1	text	0	eg
-key	g
+>	5	0	1	text	new0	eg	-
+raw	.egg
 =	.egg	-
->	6	0	1	text	0	egg
-key	|
+>	6	0	1	text	new0	egg	-
+go
 =	.	egg
->	7	0	1	return	0	egg
-name	0	2	0		egg
+>	7	0	1	return	new0	egg	-
+name	0	2	new1		P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~~11
 =	.	-
-key	h
+raw	.h
 =	.h	-
->	8	0	2	text	0	h
-key	a
+>	8	0	2	text	new1	h	-
+raw	.ha
 =	.ha	-
->	9	0	2	text	0	ha
-key	m
+>	9	0	2	text	new1	ha	-
+raw	.ham
 =	.ham	-
->	10	0	2	text	0	ham
-name	1	0	0	Gamma	ham
+>	10	0	2	text	new1	ham	-
+name	1	0	C	Gamma	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~ham~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~ham~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~ham~11;C~Gamma~11
 =	Gamma	-
->	11	0	2	moved	0	ham
+>	11	0	2	moved	new1	ham	-
 case	Bz|egg|hamC stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	z
+raw	Betaz
 =	Betaz	-
->	2	0	0	text	0	z
-key	|
+>	2	0	0	text	B	Betaz	-
+go
 =	.	Betaz
->	3	0	0	return	0	z
-key	e
+>	3	0	0	return	B	Betaz	-
+raw	.e
 =	.e	Betaz
->	4	0	1	text	0	e
-key	g
+>	4	0	1	text	+0.1	e	-
+raw	.eg
 =	.eg	Betaz
->	5	0	1	text	0	eg
-key	g
+>	5	0	1	text	+0.1	eg	-
+raw	.egg
 =	.egg	Betaz
->	6	0	1	text	0	egg
-key	|
+>	6	0	1	text	+0.1	egg	-
+go
 =	.	Betaz
->	7	0	1	return	0	egg
-key	h
+>	7	0	1	return	+0.1	egg	-
+raw	.h
 =	.h	Betaz
->	8	0	2	text	0	h
-key	a
+>	8	0	2	text	+0.2	h	-
+raw	.ha
 =	.ha	Betaz
->	9	0	2	text	0	ha
-key	m
+>	9	0	2	text	+0.2	ha	-
+raw	.ham
 =	.ham	Betaz
->	10	0	2	text	0	ham
-name	1	0	0	Gamma	ham
+>	10	0	2	text	+0.2	ham	-
+name	1	0	C	Gamma	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~ham~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~ham~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~ham~11;C~Gamma~11
 =	Gamma	-
->	11	0	2	moved	0	ham
+>	11	0	2	moved	+0.2	ham	-
 case	P|<<yC instant
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-name	0	1	0		Sub
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;new0~~11	P~Parent~00;S~Sub~11;new0~~11
 =	.	-
-key	<
+raw	
 =	Sub	
->	3	0	1	text	1	
-name	0	1	1	Sub	Parent
+>	3	0	1	up	new0		S
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sub	-
-key	<
+raw	Su
 =	Su	-
->	4	0	1	text	2	
-key	y
+>	4	0	2	text	S	Su	-
+raw	Suy
 =	Suy	-
->	5	0	1	text	2	y
-name	1	0	0	Gamma	Beta
+>	5	0	2	text	S	Suy	-
+name	1	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11
 =	Gamma	-
->	6	0	1	moved	2	y
+>	6	0	2	moved	S	Suy	-
+name	1	0	C	Gamma	P~Parent~00;S~Suy~11;B~Beta~11	P~Parent~00;S~Suy~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Suy~11;B~Beta~11;C~Gamma~11
+=	Gamma	-
 case	P|<<yC stalled
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-key	<
-=	Parent	Parent
->	3	0	1	text	1	
-key	<
-=	Paren	Parent
->	4	0	1	text	2	
-key	y
-=	Pareny	Parent
->	5	0	1	text	2	y
-name	1	0	0	Gamma	Beta
+>	2	0	0	return	P	Parent	-
+raw	
+=	Sub	Parent
+>	3	0	1	up	+0.1		S
+raw	Su
+=	Su	Parent
+>	4	0	2	text	S	Su	-
+raw	Suy
+=	Suy	Parent
+>	5	0	2	text	S	Suy	-
+name	1	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11
 =	Gamma	-
->	6	0	1	moved	2	y
+>	6	0	2	moved	S	Suy	-
+name	1	0	C	Gamma	P~Parent~00;S~Suy~11;B~Beta~11	P~Parent~00;S~Suy~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Suy~11;B~Beta~11;C~Gamma~11
+=	Gamma	-
 case	B|xB instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-name	0	1	0		Beta
+>	2	0	0	return	B	Beta	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11
 =	.	-
-key	x
+raw	.x
 =	.x	-
->	3	0	1	text	0	x
-name	1	0	0	Beta	Sub
+>	3	0	1	text	new0	x	-
+name	1	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
->	4	0	1	moved	0	x
+>	4	0	1	moved	new0	x	-
 case	B|xB stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-key	x
+>	2	0	0	return	B	Beta	-
+raw	.x
 =	.x	Beta
->	3	0	1	text	0	x
-name	1	0	0	Beta	Sub
+>	3	0	1	text	+0.1	x	-
+name	1	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
->	4	0	1	moved	0	x
+>	4	0	1	moved	+0.1	x	-
 case	B|xCy instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-name	0	1	0		Beta
+>	2	0	0	return	B	Beta	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11
 =	.	-
-key	x
+raw	.x
 =	.x	-
->	3	0	1	text	0	x
-name	1	0	0	Gamma	x
+>	3	0	1	text	new0	x	-
+name	1	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;C~Gamma~11
 =	Gamma	-
->	4	0	1	moved	0	x
-key	y
+>	4	0	1	moved	new0	x	-
+raw	Gammay
 =	Gammay	-
->	5	1	0	text	0	y
+>	5	1	0	text	C	Gammay	-
 case	B|xCy stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-key	x
+>	2	0	0	return	B	Beta	-
+raw	.x
 =	.x	Beta
->	3	0	1	text	0	x
-name	1	0	0	Gamma	x
+>	3	0	1	text	+0.1	x	-
+name	1	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;C~Gamma~11
 =	Gamma	-
->	4	0	1	moved	0	x
-key	y
+>	4	0	1	moved	+0.1	x	-
+raw	Gammay
 =	Gammay	-
->	5	1	0	text	0	y
+>	5	1	0	text	C	Gammay	-
 case	BqC instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	q
+raw	Betaq
 =	Betaq	-
->	2	0	0	text	0	q
-name	1	0	0	Gamma	Beta
+>	2	0	0	text	B	Betaq	-
+name	1	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11
 =	Gamma	-
->	3	0	0	moved	0	q
-name	1	0	0	Gamma	Betaq
+>	3	0	0	moved	B	Betaq	-
+name	1	0	C	Gamma	P~Parent~00;S~Sub~11;B~Betaq~11	P~Parent~00;S~Sub~11;B~Betaq~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Betaq~11;C~Gamma~11
 =	Gamma	-
 case	BqC stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	q
+raw	Betaq
 =	Betaq	-
->	2	0	0	text	0	q
-name	1	0	0	Gamma	Beta
+>	2	0	0	text	B	Betaq	-
+name	1	0	C	Gamma	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;C~Gamma~11
 =	Gamma	-
->	3	0	0	moved	0	q
-name	1	0	0	Gamma	Betaq
+>	3	0	0	moved	B	Betaq	-
+name	1	0	C	Gamma	P~Parent~00;S~Sub~11;B~Betaq~11	P~Parent~00;S~Sub~11;B~Betaq~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Betaq~11;C~Gamma~11
 =	Gamma	-
 case	B|x+ instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-name	0	1	0		Beta
+>	2	0	0	return	B	Beta	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11
 =	.	-
-key	x
+raw	.x
 =	.x	-
->	3	0	1	text	0	x
-name	1	0	0		Gamma
+>	3	0	1	text	new0	x	-
+name	1	0	new1		P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;C~Gamma~11;new1~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;C~Gamma~11;new1~~11
 =	.	-
->	4	0	1	moved	0	x
+>	4	0	1	moved	new0	x	-
 case	B|x+ stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-key	x
+>	2	0	0	return	B	Beta	-
+raw	.x
 =	.x	Beta
->	3	0	1	text	0	x
-name	1	0	0		Gamma
+>	3	0	1	text	+0.1	x	-
+name	1	0	new1		P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;C~Gamma~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;C~Gamma~11;new1~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~x~11;C~Gamma~11;new1~~11
 =	.	-
->	4	0	1	moved	0	x
+>	4	0	1	moved	+0.1	x	-
 case	B||xS instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-name	0	1	0		Beta
+>	2	0	0	return	B	Beta	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11
 =	.	-
-key	|
+go
 =	.	
->	3	0	1	return	0	
+>	3	0	1	return	new0		-
 field
-name	0	0	0	Sub	Parent
+name	0	0	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sub	-
 focus
 =	Sub	-
->	1	0	0	focus	0	
-name	0	0	0	Sub	Parent
+>	1	0	0	focus	S	Sub	-
+name	0	0	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sub	-
 case	B||xS stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-key	|
+>	2	0	0	return	B	Beta	-
+go
 =	.	Beta
->	3	0	1	return	0	
-key	x
-=	.x	Beta
->	4	0	2	text	0	x
-name	1	0	0	Sub	Parent
+>	3	0	1	return	+0.1		-
+raw	.x
+=	.	Beta
+name	1	0	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sub	-
->	5	0	2	moved	0	x
+>	4	0	2	moved	-		-
 case	B||x instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-name	0	1	0		Beta
+>	2	0	0	return	B	Beta	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11
 =	.	-
-key	|
+go
 =	.	
->	3	0	1	return	0	
+>	3	0	1	return	new0		-
 case	B||x stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-key	|
+>	2	0	0	return	B	Beta	-
+go
 =	.	Beta
->	3	0	1	return	0	
-key	x
-=	.x	Beta
->	4	0	2	text	0	x
+>	3	0	1	return	+0.1		-
+raw	.x
+=	.	Beta
 case	Bz|egg|ham! instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	z
+raw	Betaz
 =	Betaz	-
->	2	0	0	text	0	z
-key	|
+>	2	0	0	text	B	Betaz	-
+go
 =	.	Betaz
->	3	0	0	return	0	z
-name	0	1	0		Betaz
+>	3	0	0	return	B	Betaz	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Betaz~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~~11
 =	.	-
-key	e
+raw	.e
 =	.e	-
->	4	0	1	text	0	e
-key	g
+>	4	0	1	text	new0	e	-
+raw	.eg
 =	.eg	-
->	5	0	1	text	0	eg
-key	g
+>	5	0	1	text	new0	eg	-
+raw	.egg
 =	.egg	-
->	6	0	1	text	0	egg
-key	|
+>	6	0	1	text	new0	egg	-
+go
 =	.	egg
->	7	0	1	return	0	egg
-name	0	2	0		egg
+>	7	0	1	return	new0	egg	-
+name	0	2	new1		P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~~11
 =	.	-
-key	h
+raw	.h
 =	.h	-
->	8	0	2	text	0	h
-key	a
+>	8	0	2	text	new1	h	-
+raw	.ha
 =	.ha	-
->	9	0	2	text	0	ha
-key	m
+>	9	0	2	text	new1	ha	-
+raw	.ham
 =	.ham	-
->	10	0	2	text	0	ham
+>	10	0	2	text	new1	ham	-
 case	Bz|egg|ham! stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	z
+raw	Betaz
 =	Betaz	-
->	2	0	0	text	0	z
-key	|
+>	2	0	0	text	B	Betaz	-
+go
 =	.	Betaz
->	3	0	0	return	0	z
-key	e
+>	3	0	0	return	B	Betaz	-
+raw	.e
 =	.e	Betaz
->	4	0	1	text	0	e
-key	g
+>	4	0	1	text	+0.1	e	-
+raw	.eg
 =	.eg	Betaz
->	5	0	1	text	0	eg
-key	g
+>	5	0	1	text	+0.1	eg	-
+raw	.egg
 =	.egg	Betaz
->	6	0	1	text	0	egg
-key	|
+>	6	0	1	text	+0.1	egg	-
+go
 =	.	Betaz
->	7	0	1	return	0	egg
-key	h
+>	7	0	1	return	+0.1	egg	-
+raw	.h
 =	.h	Betaz
->	8	0	2	text	0	h
-key	a
+>	8	0	2	text	+0.2	h	-
+raw	.ha
 =	.ha	Betaz
->	9	0	2	text	0	ha
-key	m
+>	9	0	2	text	+0.2	ha	-
+raw	.ham
 =	.ham	Betaz
->	10	0	2	text	0	ham
+>	10	0	2	text	+0.2	ham	-
 case	Bz|egg|ham# instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	z
+raw	Betaz
 =	Betaz	-
->	2	0	0	text	0	z
-key	|
+>	2	0	0	text	B	Betaz	-
+go
 =	.	Betaz
->	3	0	0	return	0	z
-name	0	1	0		Betaz
+>	3	0	0	return	B	Betaz	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Betaz~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~~11
 =	.	-
-key	e
+raw	.e
 =	.e	-
->	4	0	1	text	0	e
-key	g
+>	4	0	1	text	new0	e	-
+raw	.eg
 =	.eg	-
->	5	0	1	text	0	eg
-key	g
+>	5	0	1	text	new0	eg	-
+raw	.egg
 =	.egg	-
->	6	0	1	text	0	egg
-key	|
+>	6	0	1	text	new0	egg	-
+go
 =	.	egg
->	7	0	1	return	0	egg
-name	0	2	0		egg
+>	7	0	1	return	new0	egg	-
+name	0	2	new1		P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~~11	P~Parent~00;S~Sub~11;B~Betaz~11;new0~egg~11;new1~~11
 =	.	-
-key	h
+raw	.h
 =	.h	-
->	8	0	2	text	0	h
-key	a
+>	8	0	2	text	new1	h	-
+raw	.ha
 =	.ha	-
->	9	0	2	text	0	ha
-key	m
+>	9	0	2	text	new1	ha	-
+raw	.ham
 =	.ham	-
->	10	0	2	text	0	ham
+>	10	0	2	text	new1	ham	-
 case	Bz|egg|ham# stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	z
+raw	Betaz
 =	Betaz	-
->	2	0	0	text	0	z
-key	|
+>	2	0	0	text	B	Betaz	-
+go
 =	.	Betaz
->	3	0	0	return	0	z
-key	e
+>	3	0	0	return	B	Betaz	-
+raw	.e
 =	.e	Betaz
->	4	0	1	text	0	e
-key	g
+>	4	0	1	text	+0.1	e	-
+raw	.eg
 =	.eg	Betaz
->	5	0	1	text	0	eg
-key	g
+>	5	0	1	text	+0.1	eg	-
+raw	.egg
 =	.egg	Betaz
->	6	0	1	text	0	egg
-key	|
+>	6	0	1	text	+0.1	egg	-
+go
 =	.	Betaz
->	7	0	1	return	0	egg
-key	h
+>	7	0	1	return	+0.1	egg	-
+raw	.h
 =	.h	Betaz
->	8	0	2	text	0	h
-key	a
+>	8	0	2	text	+0.2	h	-
+raw	.ha
 =	.ha	Betaz
->	9	0	2	text	0	ha
-key	m
+>	9	0	2	text	+0.2	ha	-
+raw	.ham
 =	.ham	Betaz
->	10	0	2	text	0	ham
+>	10	0	2	text	+0.2	ham	-
 case	Bz# instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	z
+raw	Betaz
 =	Betaz	-
->	2	0	0	text	0	z
+>	2	0	0	text	B	Betaz	-
 case	Bz# stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	z
+raw	Betaz
 =	Betaz	-
->	2	0	0	text	0	z
+>	2	0	0	text	B	Betaz	-
 case	P|<<y! instant
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-name	0	1	0		Sub
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;new0~~11	P~Parent~00;S~Sub~11;new0~~11
 =	.	-
-key	<
+raw	
 =	Sub	
->	3	0	1	text	1	
-name	0	1	1	Sub	Parent
+>	3	0	1	up	new0		S
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Sub	-
-key	<
+raw	Su
 =	Su	-
->	4	0	1	text	2	
-key	y
+>	4	0	2	text	S	Su	-
+raw	Suy
 =	Suy	-
->	5	0	1	text	2	y
+>	5	0	2	text	S	Suy	-
 case	P|<<y! stalled
 field
-name	0	0	0	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
 focus
 =	Parent	-
->	1	0	0	focus	0	
-name	0	0	0	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
 =	Parent	-
-key	|
+go
 =	.	Parent
->	2	0	0	return	0	
-key	<
-=	Parent	Parent
->	3	0	1	text	1	
-key	<
-=	Paren	Parent
->	4	0	1	text	2	
-key	y
-=	Pareny	Parent
->	5	0	1	text	2	y
+>	2	0	0	return	P	Parent	-
+raw	
+=	Sub	Parent
+>	3	0	1	up	+0.1		S
+raw	Su
+=	Su	Parent
+>	4	0	2	text	S	Su	-
+raw	Suy
+=	Suy	Parent
+>	5	0	2	text	S	Suy	-
 case	B|xB! instant
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-name	0	1	0		Beta
+>	2	0	0	return	B	Beta	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11
 =	.	-
-key	x
+raw	.x
 =	.x	-
->	3	0	1	text	0	x
-name	1	0	0	Beta	Sub
+>	3	0	1	text	new0	x	-
+name	1	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
->	4	0	1	moved	0	x
+>	4	0	1	moved	new0	x	-
 case	B|xB! stalled
 field
-name	0	0	0	Beta	Sub
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
 focus
 =	Beta	-
->	1	0	0	focus	0	
-name	0	0	0	Beta	Sub
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
 =	Beta	-
-key	|
+go
 =	.	Beta
->	2	0	0	return	0	
-key	x
+>	2	0	0	return	B	Beta	-
+raw	.x
 =	.x	Beta
->	3	0	1	text	0	x
+>	3	0	1	text	+0.1	x	-
+case	Pay 🎉 P|<<z instant
+field
+name	0	0	P	Pay 🎉		P~Pay 🎉~00;S~Renew~11	P~Pay 🎉~00;S~Renew~11
+=	Pay 🎉	-
+focus
+=	Pay 🎉	-
+>	1	0	0	focus	P	Pay 🎉	-
+name	0	0	P	Pay 🎉		P~Pay 🎉~00;S~Renew~11	P~Pay 🎉~00;S~Renew~11
+=	Pay 🎉	-
+go
+=	.	Pay 🎉
+>	2	0	0	return	P	Pay 🎉	-
+name	0	1	new0		P~Pay 🎉~00;S~Renew~11	P~Pay 🎉~00;S~Renew~11;new0~~11	P~Pay 🎉~00;S~Renew~11;new0~~11
+=	.	-
+raw	
+=	Renew	
+>	3	0	1	up	new0		S
+name	0	2	S	Renew	P~Pay 🎉~00	P~Pay 🎉~00;S~Renew~11	P~Pay 🎉~00;S~Renew~11
+=	Renew	-
+raw	Rene
+=	Rene	-
+>	4	0	2	text	S	Rene	-
+raw	Renez
+=	Renez	-
+>	5	0	2	text	S	Renez	-
+case	Pay 🎉 P|<<z stalled
+field
+name	0	0	P	Pay 🎉		P~Pay 🎉~00;S~Renew~11	P~Pay 🎉~00;S~Renew~11
+=	Pay 🎉	-
+focus
+=	Pay 🎉	-
+>	1	0	0	focus	P	Pay 🎉	-
+name	0	0	P	Pay 🎉		P~Pay 🎉~00;S~Renew~11	P~Pay 🎉~00;S~Renew~11
+=	Pay 🎉	-
+go
+=	.	Pay 🎉
+>	2	0	0	return	P	Pay 🎉	-
+raw	
+=	Renew	Pay 🎉
+>	3	0	1	up	+0.1		S
+raw	Rene
+=	Rene	Pay 🎉
+>	4	0	2	text	S	Rene	-
+raw	Renez
+=	Renez	Pay 🎉
+>	5	0	2	text	S	Renez	-
+name	0	2	S	Renew	P~Pay 🎉~00	P~Pay 🎉~00;S~Renew~11	P~Pay 🎉~00;S~Renew~11
+=	Renez	-
+case	Pay 🇩🇪 P|<<z instant
+field
+name	0	0	P	Pay 🇩🇪		P~Pay 🇩🇪~00;S~Bag~11	P~Pay 🇩🇪~00;S~Bag~11
+=	Pay 🇩🇪	-
+focus
+=	Pay 🇩🇪	-
+>	1	0	0	focus	P	Pay 🇩🇪	-
+name	0	0	P	Pay 🇩🇪		P~Pay 🇩🇪~00;S~Bag~11	P~Pay 🇩🇪~00;S~Bag~11
+=	Pay 🇩🇪	-
+go
+=	.	Pay 🇩🇪
+>	2	0	0	return	P	Pay 🇩🇪	-
+name	0	1	new0		P~Pay 🇩🇪~00;S~Bag~11	P~Pay 🇩🇪~00;S~Bag~11;new0~~11	P~Pay 🇩🇪~00;S~Bag~11;new0~~11
+=	.	-
+raw	
+=	Bag	
+>	3	0	1	up	new0		S
+name	0	2	S	Bag	P~Pay 🇩🇪~00	P~Pay 🇩🇪~00;S~Bag~11	P~Pay 🇩🇪~00;S~Bag~11
+=	Bag	-
+raw	Ba
+=	Ba	-
+>	4	0	2	text	S	Ba	-
+raw	Baz
+=	Baz	-
+>	5	0	2	text	S	Baz	-
+case	Pay 🇩🇪 P|<<z stalled
+field
+name	0	0	P	Pay 🇩🇪		P~Pay 🇩🇪~00;S~Bag~11	P~Pay 🇩🇪~00;S~Bag~11
+=	Pay 🇩🇪	-
+focus
+=	Pay 🇩🇪	-
+>	1	0	0	focus	P	Pay 🇩🇪	-
+name	0	0	P	Pay 🇩🇪		P~Pay 🇩🇪~00;S~Bag~11	P~Pay 🇩🇪~00;S~Bag~11
+=	Pay 🇩🇪	-
+go
+=	.	Pay 🇩🇪
+>	2	0	0	return	P	Pay 🇩🇪	-
+raw	
+=	Bag	Pay 🇩🇪
+>	3	0	1	up	+0.1		S
+raw	Ba
+=	Ba	Pay 🇩🇪
+>	4	0	2	text	S	Ba	-
+raw	Baz
+=	Baz	Pay 🇩🇪
+>	5	0	2	text	S	Baz	-
+name	0	2	S	Bag	P~Pay 🇩🇪~00	P~Pay 🇩🇪~00;S~Bag~11	P~Pay 🇩🇪~00;S~Bag~11
+=	Baz	-
+case	Trip 👨‍👩‍👧 P|<<z instant
+field
+name	0	0	P	Trip 👨‍👩‍👧		P~Trip 👨‍👩‍👧~00;S~Pack~11	P~Trip 👨‍👩‍👧~00;S~Pack~11
+=	Trip 👨‍👩‍👧	-
+focus
+=	Trip 👨‍👩‍👧	-
+>	1	0	0	focus	P	Trip 👨‍👩‍👧	-
+name	0	0	P	Trip 👨‍👩‍👧		P~Trip 👨‍👩‍👧~00;S~Pack~11	P~Trip 👨‍👩‍👧~00;S~Pack~11
+=	Trip 👨‍👩‍👧	-
+go
+=	.	Trip 👨‍👩‍👧
+>	2	0	0	return	P	Trip 👨‍👩‍👧	-
+name	0	1	new0		P~Trip 👨‍👩‍👧~00;S~Pack~11	P~Trip 👨‍👩‍👧~00;S~Pack~11;new0~~11	P~Trip 👨‍👩‍👧~00;S~Pack~11;new0~~11
+=	.	-
+raw	
+=	Pack	
+>	3	0	1	up	new0		S
+name	0	2	S	Pack	P~Trip 👨‍👩‍👧~00	P~Trip 👨‍👩‍👧~00;S~Pack~11	P~Trip 👨‍👩‍👧~00;S~Pack~11
+=	Pack	-
+raw	Pac
+=	Pac	-
+>	4	0	2	text	S	Pac	-
+raw	Pacz
+=	Pacz	-
+>	5	0	2	text	S	Pacz	-
+case	Trip 👨‍👩‍👧 P|<<z stalled
+field
+name	0	0	P	Trip 👨‍👩‍👧		P~Trip 👨‍👩‍👧~00;S~Pack~11	P~Trip 👨‍👩‍👧~00;S~Pack~11
+=	Trip 👨‍👩‍👧	-
+focus
+=	Trip 👨‍👩‍👧	-
+>	1	0	0	focus	P	Trip 👨‍👩‍👧	-
+name	0	0	P	Trip 👨‍👩‍👧		P~Trip 👨‍👩‍👧~00;S~Pack~11	P~Trip 👨‍👩‍👧~00;S~Pack~11
+=	Trip 👨‍👩‍👧	-
+go
+=	.	Trip 👨‍👩‍👧
+>	2	0	0	return	P	Trip 👨‍👩‍👧	-
+raw	
+=	Pack	Trip 👨‍👩‍👧
+>	3	0	1	up	+0.1		S
+raw	Pac
+=	Pac	Trip 👨‍👩‍👧
+>	4	0	2	text	S	Pac	-
+raw	Pacz
+=	Pacz	Trip 👨‍👩‍👧
+>	5	0	2	text	S	Pacz	-
+name	0	2	S	Pack	P~Trip 👨‍👩‍👧~00	P~Trip 👨‍👩‍👧~00;S~Pack~11	P~Trip 👨‍👩‍👧~00;S~Pack~11
+=	Pacz	-
+case	Plain P|<<z instant
+field
+name	0	0	P	Plain		P~Plain~00;S~Renew 🎉~11	P~Plain~00;S~Renew 🎉~11
+=	Plain	-
+focus
+=	Plain	-
+>	1	0	0	focus	P	Plain	-
+name	0	0	P	Plain		P~Plain~00;S~Renew 🎉~11	P~Plain~00;S~Renew 🎉~11
+=	Plain	-
+go
+=	.	Plain
+>	2	0	0	return	P	Plain	-
+name	0	1	new0		P~Plain~00;S~Renew 🎉~11	P~Plain~00;S~Renew 🎉~11;new0~~11	P~Plain~00;S~Renew 🎉~11;new0~~11
+=	.	-
+raw	
+=	Renew 🎉	
+>	3	0	1	up	new0		S
+name	0	2	S	Renew 🎉	P~Plain~00	P~Plain~00;S~Renew 🎉~11	P~Plain~00;S~Renew 🎉~11
+=	Renew 🎉	-
+raw	Renew 
+=	Renew 	-
+>	4	0	2	text	S	Renew 	-
+raw	Renew z
+=	Renew z	-
+>	5	0	2	text	S	Renew z	-
+case	Plain P|<<z stalled
+field
+name	0	0	P	Plain		P~Plain~00;S~Renew 🎉~11	P~Plain~00;S~Renew 🎉~11
+=	Plain	-
+focus
+=	Plain	-
+>	1	0	0	focus	P	Plain	-
+name	0	0	P	Plain		P~Plain~00;S~Renew 🎉~11	P~Plain~00;S~Renew 🎉~11
+=	Plain	-
+go
+=	.	Plain
+>	2	0	0	return	P	Plain	-
+raw	
+=	Renew 🎉	Plain
+>	3	0	1	up	+0.1		S
+raw	Renew 
+=	Renew 	Plain
+>	4	0	2	text	S	Renew 	-
+raw	Renew z
+=	Renew z	Plain
+>	5	0	2	text	S	Renew z	-
+name	0	2	S	Renew 🎉	P~Plain~00	P~Plain~00;S~Renew 🎉~11	P~Plain~00;S~Renew 🎉~11
+=	Renew z	-
+case	Plain B|<<z instant
+field
+name	0	0	B	Café	P~Plain~00;S~Renew 🎉~11	P~Plain~00;S~Renew 🎉~11;B~Café~11	P~Plain~00;S~Renew 🎉~11;B~Café~11
+=	Café	-
+focus
+=	Café	-
+>	1	0	0	focus	B	Café	-
+name	0	0	B	Café	P~Plain~00;S~Renew 🎉~11	P~Plain~00;S~Renew 🎉~11;B~Café~11	P~Plain~00;S~Renew 🎉~11;B~Café~11
+=	Café	-
+go
+=	.	Café
+>	2	0	0	return	B	Café	-
+name	0	1	new0		P~Plain~00;S~Renew 🎉~11;B~Café~11	P~Plain~00;S~Renew 🎉~11;B~Café~11;new0~~11	P~Plain~00;S~Renew 🎉~11;B~Café~11;new0~~11
+=	.	-
+raw	
+=	Café	
+>	3	0	1	up	new0		B
+name	0	2	B	Café	P~Plain~00;S~Renew 🎉~11	P~Plain~00;S~Renew 🎉~11;B~Café~11	P~Plain~00;S~Renew 🎉~11;B~Café~11
+=	Café	-
+raw	Cafe
+=	Cafe	-
+>	4	0	2	text	B	Cafe	-
+raw	Cafez
+=	Cafez	-
+>	5	0	2	text	B	Cafez	-
+case	Plain B|<<z stalled
+field
+name	0	0	B	Café	P~Plain~00;S~Renew 🎉~11	P~Plain~00;S~Renew 🎉~11;B~Café~11	P~Plain~00;S~Renew 🎉~11;B~Café~11
+=	Café	-
+focus
+=	Café	-
+>	1	0	0	focus	B	Café	-
+name	0	0	B	Café	P~Plain~00;S~Renew 🎉~11	P~Plain~00;S~Renew 🎉~11;B~Café~11	P~Plain~00;S~Renew 🎉~11;B~Café~11
+=	Café	-
+go
+=	.	Café
+>	2	0	0	return	B	Café	-
+raw	
+=	Café	Café
+>	3	0	1	up	+0.1		B
+raw	Cafe
+=	Cafe	Café
+>	4	0	2	text	B	Cafe	-
+raw	Cafez
+=	Cafez	Café
+>	5	0	2	text	B	Cafez	-
+name	0	2	B	Café	P~Plain~00;S~Renew 🎉~11	P~Plain~00;S~Renew 🎉~11;B~Café~11	P~Plain~00;S~Renew 🎉~11;B~Café~11
+=	Cafez	-
+case	Pay 🎉 B🎉|🇩🇪x<<<<y instant
+field
+name	0	0	B	Beta	P~Pay 🎉~00;S~Renew~11	P~Pay 🎉~00;S~Renew~11;B~Beta~11	P~Pay 🎉~00;S~Renew~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Pay 🎉~00;S~Renew~11	P~Pay 🎉~00;S~Renew~11;B~Beta~11	P~Pay 🎉~00;S~Renew~11;B~Beta~11
+=	Beta	-
+raw	Beta🎉
+=	Beta🎉	-
+>	2	0	0	text	B	Beta🎉	-
+go
+=	.	Beta🎉
+>	3	0	0	return	B	Beta🎉	-
+name	0	1	new0		P~Pay 🎉~00;S~Renew~11;B~Beta🎉~11	P~Pay 🎉~00;S~Renew~11;B~Beta🎉~11;new0~~11	P~Pay 🎉~00;S~Renew~11;B~Beta🎉~11;new0~~11
+=	.	-
+raw	.🇩🇪
+=	.🇩🇪	-
+>	4	0	1	text	new0	🇩🇪	-
+raw	.🇩🇪x
+=	.🇩🇪x	-
+>	5	0	1	text	new0	🇩🇪x	-
+raw	.🇩🇪
+=	.🇩🇪	-
+>	6	0	1	text	new0	🇩🇪	-
+raw	.
+=	.	-
+>	7	0	1	text	new0		-
+raw	
+=	Beta🎉	
+>	8	0	1	up	new0		B
+name	0	2	B	Beta🎉	P~Pay 🎉~00;S~Renew~11	P~Pay 🎉~00;S~Renew~11;B~Beta🎉~11	P~Pay 🎉~00;S~Renew~11;B~Beta🎉~11
+=	Beta🎉	-
+raw	Beta
+=	Beta	-
+>	9	0	2	text	B	Beta	-
+raw	Betay
+=	Betay	-
+>	10	0	2	text	B	Betay	-
+case	Pay 🎉 B🎉|🇩🇪x<<<<y stalled
+field
+name	0	0	B	Beta	P~Pay 🎉~00;S~Renew~11	P~Pay 🎉~00;S~Renew~11;B~Beta~11	P~Pay 🎉~00;S~Renew~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Pay 🎉~00;S~Renew~11	P~Pay 🎉~00;S~Renew~11;B~Beta~11	P~Pay 🎉~00;S~Renew~11;B~Beta~11
+=	Beta	-
+raw	Beta🎉
+=	Beta🎉	-
+>	2	0	0	text	B	Beta🎉	-
+go
+=	.	Beta🎉
+>	3	0	0	return	B	Beta🎉	-
+raw	.🇩🇪
+=	.🇩🇪	Beta🎉
+>	4	0	1	text	+0.1	🇩🇪	-
+raw	.🇩🇪x
+=	.🇩🇪x	Beta🎉
+>	5	0	1	text	+0.1	🇩🇪x	-
+raw	.🇩🇪
+=	.🇩🇪	Beta🎉
+>	6	0	1	text	+0.1	🇩🇪	-
+raw	.
+=	.	Beta🎉
+>	7	0	1	text	+0.1		-
+raw	
+=	Beta🎉	Beta🎉
+>	8	0	1	up	+0.1		B
+raw	Beta
+=	Beta	Beta🎉
+>	9	0	2	text	B	Beta	-
+raw	Betay
+=	Betay	Beta🎉
+>	10	0	2	text	B	Betay	-
+name	0	2	B	Beta🎉	P~Pay 🎉~00;S~Renew~11	P~Pay 🎉~00;S~Renew~11;B~Beta🎉~11	P~Pay 🎉~00;S~Renew~11;B~Beta🎉~11
+=	Betay	-
+case	P|<~ instant
+field
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Parent	-
+go
+=	.	Parent
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;new0~~11	P~Parent~00;S~Sub~11;new0~~11
+=	.	-
+raw	
+=	Sub	
+>	3	0	1	up	new0		S
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Sub	-
+raw	fix
+=	fix	-
+>	4	0	2	text	S	fix	-
+case	P|<~ stalled
+field
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	Parent	-
+go
+=	.	Parent
+>	2	0	0	return	P	Parent	-
+raw	
+=	Sub	Parent
+>	3	0	1	up	+0.1		S
+raw	fix
+=	fix	Parent
+>	4	0	2	text	S	fix	-
+name	0	2	S	Sub	P~Parent~00	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11
+=	fix	-
+case	B|teh~|x instant
+field
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+go
+=	.	Beta
+>	2	0	0	return	B	Beta	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11
+=	.	-
+raw	.t
+=	.t	-
+>	3	0	1	text	new0	t	-
+raw	.te
+=	.te	-
+>	4	0	1	text	new0	te	-
+raw	.teh
+=	.teh	-
+>	5	0	1	text	new0	teh	-
+raw	.fix
+=	.fix	-
+>	6	0	1	text	new0	fix	-
+go
+=	.	fix
+>	7	0	1	return	new0	fix	-
+name	0	2	new1		P~Parent~00;S~Sub~11;B~Beta~11;new0~fix~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~fix~11;new1~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~fix~11;new1~~11
+=	.	-
+raw	.x
+=	.x	-
+>	8	0	2	text	new1	x	-
+case	B|teh~|x stalled
+field
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+go
+=	.	Beta
+>	2	0	0	return	B	Beta	-
+raw	.t
+=	.t	Beta
+>	3	0	1	text	+0.1	t	-
+raw	.te
+=	.te	Beta
+>	4	0	1	text	+0.1	te	-
+raw	.teh
+=	.teh	Beta
+>	5	0	1	text	+0.1	teh	-
+raw	.fix
+=	.fix	Beta
+>	6	0	1	text	+0.1	fix	-
+go
+=	.	Beta
+>	7	0	1	return	+0.1	fix	-
+raw	.x
+=	.x	Beta
+>	8	0	2	text	+0.2	x	-
+name	0	2	new1		P~Parent~00;S~Sub~11;B~Beta~11;new0~fix~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~fix~11;new1~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~fix~11;new1~~11
+=	.x	-
+case	All P|<< instant
+field
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+go
+=	.	Parent
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~10	P~Parent~10;S~Sub~11;new0~~11	P~Parent~10;S~Sub~11;new0~~11
+=	.	-
+name	0	1	new0		P~Parent~10	P~Parent~10;S~Sub~11;new0~~11	P~Parent~10;S~Sub~11;new0~~11
+=	.	-
+raw	
+=	Parent	
+>	3	0	1	up	new0		P
+name	0	2	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+name	0	2	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+raw	Paren
+=	Paren	-
+>	4	0	2	text	P	Paren	-
+case	All P|<< stalled
+field
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+go
+=	.	Parent
+>	2	0	0	return	P	Parent	-
+raw	
+=	Parent	Parent
+>	3	0	1	up	+0.1		P
+raw	Paren
+=	Paren	Parent
+>	4	0	2	text	P	Paren	-
+name	0	2	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Paren	-
+case	All P|<<x instant
+field
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+go
+=	.	Parent
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~10	P~Parent~10;S~Sub~11;new0~~11	P~Parent~10;S~Sub~11;new0~~11
+=	.	-
+name	0	1	new0		P~Parent~10	P~Parent~10;S~Sub~11;new0~~11	P~Parent~10;S~Sub~11;new0~~11
+=	.	-
+raw	
+=	Parent	
+>	3	0	1	up	new0		P
+name	0	2	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+name	0	2	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+raw	Paren
+=	Paren	-
+>	4	0	2	text	P	Paren	-
+raw	Parenx
+=	Parenx	-
+>	5	0	2	text	P	Parenx	-
+case	All P|<<x stalled
+field
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+go
+=	.	Parent
+>	2	0	0	return	P	Parent	-
+raw	
+=	Parent	Parent
+>	3	0	1	up	+0.1		P
+raw	Paren
+=	Paren	Parent
+>	4	0	2	text	P	Paren	-
+raw	Parenx
+=	Parenx	Parent
+>	5	0	2	text	P	Parenx	-
+name	0	2	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parenx	-
+case	All P|<x|y instant
+field
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+go
+=	.	Parent
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~10	P~Parent~10;S~Sub~11;new0~~11	P~Parent~10;S~Sub~11;new0~~11
+=	.	-
+name	0	1	new0		P~Parent~10	P~Parent~10;S~Sub~11;new0~~11	P~Parent~10;S~Sub~11;new0~~11
+=	.	-
+raw	
+=	Parent	
+>	3	0	1	up	new0		P
+name	0	2	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+name	0	2	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+raw	Parentx
+=	Parentx	-
+>	4	0	2	text	P	Parentx	-
+go
+=	.	Parentx
+>	5	0	2	return	P	Parentx	-
+name	0	3	new1		P~Parentx~10	P~Parentx~10;S~Sub~11;new1~~11	P~Parentx~10;S~Sub~11;new1~~11
+=	.	-
+name	0	3	new1		P~Parentx~10	P~Parentx~10;S~Sub~11;new1~~11	P~Parentx~10;S~Sub~11;new1~~11
+=	.	-
+raw	.y
+=	.y	-
+>	6	0	3	text	new1	y	-
+case	All P|<x|y stalled
+field
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+go
+=	.	Parent
+>	2	0	0	return	P	Parent	-
+raw	
+=	Parent	Parent
+>	3	0	1	up	+0.1		P
+raw	Parentx
+=	Parentx	Parent
+>	4	0	2	text	P	Parentx	-
+go
+=	.	Parent
+>	5	0	2	return	P	Parentx	-
+raw	.y
+=	.y	Parent
+>	6	0	3	text	+0.3	y	-
+name	0	3	new0		P~Parentx~10	P~Parentx~10;S~Sub~11;new0~~11	P~Parentx~10;S~Sub~11;new0~~11
+=	.y	-
+name	0	3	new0		P~Parentx~10	P~Parentx~10;S~Sub~11;new0~~11	P~Parentx~10;S~Sub~11;new0~~11
+=	.y	-
+case	All P|x|<<<y instant
+field
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+go
+=	.	Parent
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~10	P~Parent~10;S~Sub~11;new0~~11	P~Parent~10;S~Sub~11;new0~~11
+=	.	-
+name	0	1	new0		P~Parent~10	P~Parent~10;S~Sub~11;new0~~11	P~Parent~10;S~Sub~11;new0~~11
+=	.	-
+raw	.x
+=	.x	-
+>	3	0	1	text	new0	x	-
+go
+=	.	x
+>	4	0	1	return	new0	x	-
+name	0	2	new1		P~Parent~10;new0~x~11	P~Parent~10;new0~x~11;S~Sub~11;new1~~11	P~Parent~10;new0~x~11;S~Sub~11;new1~~11
+=	.	-
+name	0	2	new1		P~Parent~10;S~Sub~11;new0~x~11	P~Parent~10;S~Sub~11;new0~x~11;new1~~11	P~Parent~10;S~Sub~11;new0~x~11;new1~~11
+=	.	-
+raw	
+=	x	
+>	5	0	2	up	new1		new0
+name	0	3	new0	x	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11;new0~x~11	P~Parent~10;S~Sub~11;new0~x~11
+=	x	-
+name	0	3	new0	x	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11;new0~x~11	P~Parent~10;S~Sub~11;new0~x~11
+=	x	-
+raw	
+=	.	-
+>	6	0	3	text	new0		-
+raw	
+=	Sub	
+>	7	0	3	up	new0		S
+name	0	4	S	Sub	P~Parent~10	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11
+=	Sub	-
+name	0	4	S	Sub	P~Parent~10	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11
+=	Sub	-
+raw	Suby
+=	Suby	-
+>	8	0	4	text	S	Suby	-
+case	All P|x|<<<y stalled
+field
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+go
+=	.	Parent
+>	2	0	0	return	P	Parent	-
+raw	.x
+=	.x	Parent
+>	3	0	1	text	+0.1	x	-
+go
+=	.	Parent
+>	4	0	1	return	+0.1	x	-
+raw	
+=	x	Parent
+>	5	0	2	up	+0.2		+0.1
+raw	
+=	.	Parent
+>	6	0	3	text	+0.1		-
+raw	
+=	Sub	Parent
+>	7	0	3	up	+0.1		S
+raw	Suby
+=	Suby	Parent
+>	8	0	4	text	S	Suby	-
+name	0	4	S	Sub	P~Parent~10	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11
+=	Suby	-
+name	0	4	S	Sub	P~Parent~10	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11
+=	Suby	-
+case	All B|x|<<<y instant
+field
+name	0	0	B	Beta	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11;B~Beta~11	P~Parent~10;S~Sub~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11;B~Beta~11	P~Parent~10;S~Sub~11;B~Beta~11
+=	Beta	-
+name	0	0	B	Beta	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11;B~Beta~11	P~Parent~10;S~Sub~11;B~Beta~11
+=	Beta	-
+go
+=	.	Beta
+>	2	0	0	return	B	Beta	-
+name	0	1	new0		P~Parent~10;S~Sub~11;B~Beta~11	P~Parent~10;S~Sub~11;B~Beta~11;new0~~11	P~Parent~10;S~Sub~11;B~Beta~11;new0~~11
+=	.	-
+name	0	1	new0		P~Parent~10;S~Sub~11;B~Beta~11	P~Parent~10;S~Sub~11;B~Beta~11;new0~~11	P~Parent~10;S~Sub~11;B~Beta~11;new0~~11
+=	.	-
+raw	.x
+=	.x	-
+>	3	0	1	text	new0	x	-
+go
+=	.	x
+>	4	0	1	return	new0	x	-
+name	0	2	new1		P~Parent~10;S~Sub~11;B~Beta~11;new0~x~11	P~Parent~10;S~Sub~11;B~Beta~11;new0~x~11;new1~~11	P~Parent~10;S~Sub~11;B~Beta~11;new0~x~11;new1~~11
+=	.	-
+name	0	2	new1		P~Parent~10;S~Sub~11;B~Beta~11;new0~x~11	P~Parent~10;S~Sub~11;B~Beta~11;new0~x~11;new1~~11	P~Parent~10;S~Sub~11;B~Beta~11;new0~x~11;new1~~11
+=	.	-
+raw	
+=	x	
+>	5	0	2	up	new1		new0
+name	0	3	new0	x	P~Parent~10;S~Sub~11;B~Beta~11	P~Parent~10;S~Sub~11;B~Beta~11;new0~x~11	P~Parent~10;S~Sub~11;B~Beta~11;new0~x~11
+=	x	-
+name	0	3	new0	x	P~Parent~10;S~Sub~11;B~Beta~11	P~Parent~10;S~Sub~11;B~Beta~11;new0~x~11	P~Parent~10;S~Sub~11;B~Beta~11;new0~x~11
+=	x	-
+raw	
+=	.	-
+>	6	0	3	text	new0		-
+raw	
+=	Beta	
+>	7	0	3	up	new0		B
+name	0	4	B	Beta	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11;B~Beta~11	P~Parent~10;S~Sub~11;B~Beta~11
+=	Beta	-
+name	0	4	B	Beta	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11;B~Beta~11	P~Parent~10;S~Sub~11;B~Beta~11
+=	Beta	-
+raw	Betay
+=	Betay	-
+>	8	0	4	text	B	Betay	-
+case	All B|x|<<<y stalled
+field
+name	0	0	B	Beta	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11;B~Beta~11	P~Parent~10;S~Sub~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11;B~Beta~11	P~Parent~10;S~Sub~11;B~Beta~11
+=	Beta	-
+name	0	0	B	Beta	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11;B~Beta~11	P~Parent~10;S~Sub~11;B~Beta~11
+=	Beta	-
+go
+=	.	Beta
+>	2	0	0	return	B	Beta	-
+raw	.x
+=	.x	Beta
+>	3	0	1	text	+0.1	x	-
+go
+=	.	Beta
+>	4	0	1	return	+0.1	x	-
+raw	
+=	x	Beta
+>	5	0	2	up	+0.2		+0.1
+raw	
+=	.	Beta
+>	6	0	3	text	+0.1		-
+raw	
+=	Beta	Beta
+>	7	0	3	up	+0.1		B
+raw	Betay
+=	Betay	Beta
+>	8	0	4	text	B	Betay	-
+name	0	4	B	Beta	P~Parent~10;S~Sub~11	P~Parent~10;S~Sub~11;B~Beta~11	P~Parent~10;S~Sub~11;B~Beta~11
+=	Betay	-
+case	All P|xC instant
+field
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+go
+=	.	Parent
+>	2	0	0	return	P	Parent	-
+name	0	1	new0		P~Parent~10	P~Parent~10;S~Sub~11;new0~~11	P~Parent~10;S~Sub~11;new0~~11
+=	.	-
+name	0	1	new0		P~Parent~10	P~Parent~10;S~Sub~11;new0~~11	P~Parent~10;S~Sub~11;new0~~11
+=	.	-
+raw	.x
+=	.x	-
+>	3	0	1	text	new0	x	-
+name	1	0	C	Gamma	P~Parent~10;new0~x~11;S~Sub~11;B~Beta~11	P~Parent~10;new0~x~11;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~10;new0~x~11;S~Sub~11;B~Beta~11;C~Gamma~11
+=	Gamma	-
+>	4	0	1	moved	new0	x	-
+name	1	0	C	Gamma	P~Parent~10;new0~x~11;S~Sub~11;B~Beta~11	P~Parent~10;new0~x~11;S~Sub~11;B~Beta~11;C~Gamma~11	P~Parent~10;new0~x~11;S~Sub~11;B~Beta~11;C~Gamma~11
+=	Gamma	-
+name	1	0	C	Gamma	P~Parent~10;S~Sub~11;new0~x~11;B~Beta~11	P~Parent~10;S~Sub~11;new0~x~11;B~Beta~11;C~Gamma~11	P~Parent~10;S~Sub~11;new0~x~11;B~Beta~11;C~Gamma~11
+=	Gamma	-
+case	All P|xC stalled
+field
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+focus
+=	Parent	-
+>	1	0	0	focus	P	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+name	0	0	P	Parent		P~Parent~10	P~Parent~10;S~Sub~11
+=	Parent	-
+go
+=	.	Parent
+>	2	0	0	return	P	Parent	-
+raw	.x
+=	.x	Parent
+>	3	0	1	text	+0.1	x	-
+name	1	0	C	Gamma	P~Parent~10;S~Sub~11;new0~x~11;B~Beta~11	P~Parent~10;S~Sub~11;new0~x~11;B~Beta~11;C~Gamma~11	P~Parent~10;S~Sub~11;new0~x~11;B~Beta~11;C~Gamma~11
+=	Gamma	-
+>	4	0	1	moved	+0.1	x	-
+name	1	0	C	Gamma	P~Parent~10;S~Sub~11;new0~x~11;B~Beta~11	P~Parent~10;S~Sub~11;new0~x~11;B~Beta~11;C~Gamma~11	P~Parent~10;S~Sub~11;new0~x~11;B~Beta~11;C~Gamma~11
+=	Gamma	-
+name	1	0	C	Gamma	P~Parent~10;S~Sub~11;new0~x~11;B~Beta~11	P~Parent~10;S~Sub~11;new0~x~11;B~Beta~11;C~Gamma~11	P~Parent~10;S~Sub~11;new0~x~11;B~Beta~11;C~Gamma~11
+=	Gamma	-
+case	All Pay 🎉 P|<<z instant
+field
+name	0	0	P	Pay 🎉		P~Pay 🎉~10	P~Pay 🎉~10;S~Renew~11
+=	Pay 🎉	-
+focus
+=	Pay 🎉	-
+>	1	0	0	focus	P	Pay 🎉	-
+name	0	0	P	Pay 🎉		P~Pay 🎉~10	P~Pay 🎉~10;S~Renew~11
+=	Pay 🎉	-
+name	0	0	P	Pay 🎉		P~Pay 🎉~10	P~Pay 🎉~10;S~Renew~11
+=	Pay 🎉	-
+go
+=	.	Pay 🎉
+>	2	0	0	return	P	Pay 🎉	-
+name	0	1	new0		P~Pay 🎉~10	P~Pay 🎉~10;S~Renew~11;new0~~11	P~Pay 🎉~10;S~Renew~11;new0~~11
+=	.	-
+name	0	1	new0		P~Pay 🎉~10	P~Pay 🎉~10;S~Renew~11;new0~~11	P~Pay 🎉~10;S~Renew~11;new0~~11
+=	.	-
+raw	
+=	Pay 🎉	
+>	3	0	1	up	new0		P
+name	0	2	P	Pay 🎉		P~Pay 🎉~10	P~Pay 🎉~10;S~Renew~11
+=	Pay 🎉	-
+name	0	2	P	Pay 🎉		P~Pay 🎉~10	P~Pay 🎉~10;S~Renew~11
+=	Pay 🎉	-
+raw	Pay 
+=	Pay 	-
+>	4	0	2	text	P	Pay 	-
+raw	Pay z
+=	Pay z	-
+>	5	0	2	text	P	Pay z	-
+case	All Pay 🎉 P|<<z stalled
+field
+name	0	0	P	Pay 🎉		P~Pay 🎉~10	P~Pay 🎉~10;S~Renew~11
+=	Pay 🎉	-
+focus
+=	Pay 🎉	-
+>	1	0	0	focus	P	Pay 🎉	-
+name	0	0	P	Pay 🎉		P~Pay 🎉~10	P~Pay 🎉~10;S~Renew~11
+=	Pay 🎉	-
+name	0	0	P	Pay 🎉		P~Pay 🎉~10	P~Pay 🎉~10;S~Renew~11
+=	Pay 🎉	-
+go
+=	.	Pay 🎉
+>	2	0	0	return	P	Pay 🎉	-
+raw	
+=	Pay 🎉	Pay 🎉
+>	3	0	1	up	+0.1		P
+raw	Pay 
+=	Pay 	Pay 🎉
+>	4	0	2	text	P	Pay 	-
+raw	Pay z
+=	Pay z	Pay 🎉
+>	5	0	2	text	P	Pay z	-
+name	0	2	P	Pay 🎉		P~Pay 🎉~10	P~Pay 🎉~10;S~Renew~11
+=	Pay z	-
+case	B|fi,|<<;z middle
+field
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+go
+=	.	Beta
+>	2	0	0	return	B	Beta	-
+raw	.f
+=	.f	Beta
+>	3	0	1	text	+0.1	f	-
+raw	.fi
+=	.fi	Beta
+>	4	0	1	text	+0.1	fi	-
+go
+=	.	Beta
+>	5	0	1	return	+0.1	fi	-
+raw	
+=	fi	Beta
+>	6	0	2	up	+0.2		+0.1
+raw	f
+=	f	Beta
+>	7	0	3	text	+0.1	f	-
+name	0	1	new0		P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~~11
+=	f	fi
+raw	fz
+=	fz	fi
+>	8	0	3	text	+0.1	fz	-
+name	0	3	new0	fi	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~fi~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~fi~11
+=	fz	-
+case	B|fi|<,<;z middle
+field
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+go
+=	.	Beta
+>	2	0	0	return	B	Beta	-
+raw	.f
+=	.f	Beta
+>	3	0	1	text	+0.1	f	-
+raw	.fi
+=	.fi	Beta
+>	4	0	1	text	+0.1	fi	-
+go
+=	.	Beta
+>	5	0	1	return	+0.1	fi	-
+raw	
+=	fi	Beta
+>	6	0	2	up	+0.2		+0.1
+raw	f
+=	f	Beta
+>	7	0	3	text	+0.1	f	-
+name	0	3	new0	fi	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~fi~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~fi~11
+=	f	-
+raw	fz
+=	fz	-
+>	8	0	3	text	new0	fz	-
+case	B|fi|<<,;z middle
+field
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+focus
+=	Beta	-
+>	1	0	0	focus	B	Beta	-
+name	0	0	B	Beta	P~Parent~00;S~Sub~11	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11
+=	Beta	-
+go
+=	.	Beta
+>	2	0	0	return	B	Beta	-
+raw	.f
+=	.f	Beta
+>	3	0	1	text	+0.1	f	-
+raw	.fi
+=	.fi	Beta
+>	4	0	1	text	+0.1	fi	-
+go
+=	.	Beta
+>	5	0	1	return	+0.1	fi	-
+raw	
+=	fi	Beta
+>	6	0	2	up	+0.2		+0.1
+raw	f
+=	f	Beta
+>	7	0	3	text	+0.1	f	-
+name	0	3	new0	fi	P~Parent~00;S~Sub~11;B~Beta~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~fi~11	P~Parent~00;S~Sub~11;B~Beta~11;new0~fi~11
+=	f	-
+raw	fz
+=	fz	-
+>	8	0	3	text	new0	fz	-

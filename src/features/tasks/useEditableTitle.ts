@@ -3,25 +3,26 @@ import { useCallback, useRef, useState } from 'react';
 import { formatDue } from '../../ui/dateFormat';
 import { useEditingActivity } from '../../ui/editingActivity';
 import { writeText, type TextState } from '../../ui/lineEdit';
-import type { EditedRow, NativeField, TitleEditing } from './handoffTypes';
+import type { NativeField, TitleEditing } from './handoffTypes';
 import { parseDatePhrase } from './parseDatePhrase';
+import type { RowsAround } from './rowsAround';
 
 export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked' | 'registerField'>> {
   label?: string;
   onDue?: (uid: string, title: string, due: string) => boolean;
   uid: string;
   initialTitle: string;
-  /** The title of the row above, which Backspace in an empty title continues. Android's field shows it at once. */
-  titleAbove?: string;
+  /** Android: where Backspace leads. Without it, typing right after a Backspace in an empty title is lost. */
+  around?: RowsAround;
   /** Latest typed text per uid, kept in JS so a commit never depends on view lifetime. */
   drafts: Map<string, string>;
   /** Return. Android needs the answer: without it, letters typed before the next row is there are lost. */
-  onSubmitTitle: ((uid: string, title: string) => EditedRow | undefined) | ((uid: string, title: string) => void);
+  onSubmitTitle: TitleEditing['submitTitle'] | ((uid: string, title: string, orAdd?: boolean) => void);
   onBlurTitle: TitleEditing['blurTitle'];
   /** Called when this field actually became first responder. */
   onFocusTitle: TitleEditing['focusTitle'];
   /** Backspace in an empty field (discards a new draft and edits the previous one). The answer is as for Return. */
-  onBackspaceEmpty: ((uid: string) => EditedRow | undefined) | ((uid: string) => void);
+  onBackspaceEmpty: TitleEditing['backspaceEmpty'] | ((uid: string, to?: string) => void);
 }
 
 /** What a text field offers through its `ref`. */

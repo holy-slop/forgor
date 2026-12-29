@@ -24,11 +24,15 @@ export interface TitleEditing {
   suspend: () => Promise<boolean>;
   resume: () => void;
   startEditing: (uid: string) => void;
-  submitTitle: (uid: string, title: string) => EditedRow | undefined;
+  /** `orAdd`: the user is typing in the next row already. It comes last if this one has been deleted meanwhile. */
+  submitTitle: (uid: string, title: string, orAdd?: boolean) => EditedRow | undefined;
   blurTitle: (uid: string, title: string, field?: NativeField) => void;
   focusTitle: (uid: string, field?: NativeField) => void;
-  /** Backspace in an empty title: discard a new draft, continue editing the previous one. */
-  backspaceEmpty: (uid: string) => EditedRow | undefined;
+  /**
+   * Backspace in an empty title: discard a new draft, continue editing the previous one. `to` is the row
+   * the field has gone to already.
+   */
+  backspaceEmpty: (uid: string, to?: string) => EditedRow | undefined;
   /** Call before the + button adds a row, so the keyboard moves straight to the new row. */
   handOffToNewRow: () => Task | undefined;
 }

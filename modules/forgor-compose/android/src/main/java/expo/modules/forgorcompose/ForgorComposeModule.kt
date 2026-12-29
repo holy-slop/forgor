@@ -64,8 +64,8 @@ class ForgorComposeModule : Module() {
 
       OnViewDidUpdateProps { view: TitleFieldView -> view.propsDidUpdate() }
 
-      AsyncFunction("setTitle") { view: TitleFieldView, move: Int, line: Int, used: Int, title: String ->
-        view.setTitle(move, line, used, title)
+      AsyncFunction("setTitle") { view: TitleFieldView, move: Int, line: Int, title: String ->
+        view.setTitle(move, line, title)
       }
       AsyncFunction("blur") { view: TitleFieldView -> view.blur() }
     }

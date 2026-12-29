@@ -5,10 +5,14 @@ import { memo, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { TitleField, type TitleEvent, type TitleFieldHandle } from '../../../modules/forgor-compose';
 import { ZWSP } from '../../ui/returnKey';
 import { TITLE_TEXT } from '../../ui/theme';
+import { rowsAround } from './rowsAround';
 import { TitleLines, type TitleRow } from './titleLines';
 import { type EditableTitleProps, useEditableTitle } from './useEditableTitle';
 
 export type { EditableTitleProps } from './useEditableTitle';
+
+/** Nothing known. */
+const ALONE = rowsAround([], {}, 'row');
 
 /**
  * The in-place editor of the row being edited. Unlike on iOS, where every row has its own, this one stays
@@ -17,7 +21,7 @@ export type { EditableTitleProps } from './useEditableTitle';
  * letters typed before JavaScript has made the next row are in it when the row comes.
  */
 export const EditableTitle = memo(function EditableTitle(props: EditableTitleProps) {
-  const { blocked, drafts, initialTitle, label, onBackspaceEmpty, onBlurTitle, onFocusTitle, onSubmitTitle, titleAbove, uid } = props;
+  const { around = ALONE, blocked, drafts, initialTitle, label, onBackspaceEmpty, onBlurTitle, onFocusTitle, onSubmitTitle, uid } = props;
   // `lines` knows the row at once, but it must not be rendered before the app's own `uid` for it. So no
   // `useSyncExternalStore` here, which would be the first to render.
   const [, update] = useReducer((count: number) => count + 1, 0);
@@ -29,7 +33,7 @@ export const EditableTitle = memo(function EditableTitle(props: EditableTitlePro
   const field = useRef<TitleFieldHandle>(null);
   const typed = useNativeState<TitleEvent[] | null>(null);
   const write = (to: TitleRow, title: string) => {
-    field.current?.setTitle(to.move, to.line, to.used, title).catch(() => {});
+    field.current?.setTitle(to.move, to.line, title).catch(() => {});
   };
   useLayoutEffect(() => {
     lines.connect({
@@ -37,12 +41,12 @@ export const EditableTitle = memo(function EditableTitle(props: EditableTitlePro
       submit: (id, title) => {
         if (blocked?.()) return { uid: id, title };
         drafts.set(id, title);
-        return onSubmitTitle(id, title);
+        return onSubmitTitle(id, title, true);
       },
-      backspace: id => {
+      backspace: (id, to) => {
         if (blocked?.()) return { uid: id, title: '' };
         drafts.set(id, '');
-        return onBackspaceEmpty(id);
+        return onBackspaceEmpty(id, to);
       },
       focus: id => onFocusTitle(id),
       leave: (id, title) => onBlurTitle(id, title),
@@ -57,9 +61,11 @@ export const EditableTitle = memo(function EditableTitle(props: EditableTitlePro
         ref={field}
         move={row.move}
         line={row.line}
-        used={row.used}
+        uid={uid}
         title={row.title}
-        above={titleAbove}
+        above={around.above}
+        next={around.next}
+        kept={around.kept}
         autoFocus={autoFocus}
         typed={typed}
         textStyle={TITLE_TEXT}

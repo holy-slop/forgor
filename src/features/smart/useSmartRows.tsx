@@ -202,10 +202,10 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
       isEditing: uid === ui(listId).editingUid || uid === session.retiring,
       actions: {
         ...actions,
-        submitTitle(id: string, title: string) {
-          const next = actions.submitTitle(id, title);
+        submitTitle(id: string, title: string, orAdd?: boolean) {
+          const next = actions.submitTitle(id, title, orAdd);
           // On Android a new row can end with Return before it has been rendered.
-          const ended = id === item.task.uid ? item : { ...item, key: taskKey(listId, id), task: ui(listId).tasks[id] };
+          const ended = id === item.task.uid ? item : { ...item, key: taskKey(listId, id), task: { ...item.task, uid: id } };
           if (title.trim()) position(listId, g, ended);
           return next;
         },

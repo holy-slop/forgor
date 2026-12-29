@@ -2,6 +2,7 @@ package expo.modules.forgorcompose
 
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
+import expo.modules.kotlin.types.OptimizedRecord
 
 /** Stands in an otherwise empty field, where Backspace deletes it. Without it the keyboard would report nothing. */
 internal const val ZWSP = "\u200B"
@@ -9,59 +10,78 @@ internal const val ZWSP = "\u200B"
 /** One press of Return may arrive as the keyboard's action and as a newline, but not this far apart. */
 private const val ONE_PRESS_MILLIS = 30L
 
+/** A row that Backspace can reach. */
+@OptimizedRecord
+data class RowAbove(
+  /** None: there are more rows, which the field isn't told of. */
+  @Field val uid: String? = null,
+  @Field val title: String = "",
+  /** A new row made with Return here shows right below this one, not below its subtasks. */
+  @Field val isNextHere: Boolean = false,
+  /** And it is still there once it has been left. */
+  @Field val staysHere: Boolean = false
+) : Record
+
 internal data class TitleEvent(
   /** Counts the events. */
   @Field val n: Int,
   @Field val move: Int,
   @Field val line: Int,
-  /** `text`: something was typed. `return` and `moved` (by JavaScript) end the line. Or `focus`, `blur`. */
+  /** `text`: something was typed. `return`, `up` and `moved` (by JavaScript) leave the row. Or `focus`, `blur`. */
   @Field val kind: String,
-  /** What was typed since the line began: so many letters deleted from the end, then these added. */
-  @Field val deleted: Int,
-  @Field val added: String
+  /** The row it was typed in: its uid, or "+move.line" of a new one JavaScript hasn't named yet. */
+  @Field val row: String?,
+  /** Its whole title now. */
+  @Field val text: String,
+  /** The row that `up` went to. */
+  @Field val to: String?
 ) : Record
 
 /**
  * The titles typed into one field that goes from row to row. The user doesn't wait for JavaScript, so the
  * field runs ahead and JavaScript (titleLines.ts) follows. The rules:
  *
- * - The field counts the lines. Return ends one and starts the next in the same callback, so whatever the
- *   keyboard sends next is already the next title.
- * - An event tells what was typed in the line, never the title that makes: the field may only have guessed
- *   what was there. A blank row counts as one more letter to delete. After that the letters of the row
- *   above follow, in the same line.
- * - JavaScript replays the events in order on the real rows, as if each had come at once. Only it says
- *   which row is where: [name] gives the row at a line, after `used` deleted letters, and the title it had
- *   there. The field puts what was typed since on top of that.
- * - Lines can end up without a row: Return on a blank title ends editing. What is typed there is dropped,
+ * - The field guesses nothing. With every row JavaScript tells what the screen has above it ([name]): where
+ *   Backspace leads from there, from a new row made there, and from that one's place once it is left.
+ * - Return goes to a new row, Backspace in a blank one to the row above, in the same callback. So whatever
+ *   the keyboard sends next is already the next title. Each raises `line`.
+ * - An event names its row and gives the whole title. JavaScript stores it in that row or in none.
+ * - Backspace into a row the field wasn't told of does nothing until JavaScript has answered.
+ * - The field can end up in no row: Return on a blank title ends editing. What is typed there is dropped,
  *   as it would be if the field had gone at once.
- * - JavaScript's own moves (a tap, the add button) are no answer to a Return. They raise `move`, and the
+ * - JavaScript's own moves (a tap, the add button) are no answer to an event. They raise `move`, and the
  *   lines start at 0 again. Events of the move before still count for the rows they were typed in.
  *
  * The functions return what the field must hold instead of what it holds, or null.
  */
 internal class TitleLines(private val now: () -> Long, private val report: (TitleEvent) -> Unit) {
-  private data class Place(val move: Int, val line: Int, val used: Int)
+  private data class Place(val move: Int, val line: Int)
+
+  /** `null` in a list: rows the field knows nothing about. */
+  private class Row(var id: String, var title: String, val isNextHere: Boolean = true, val staysHere: Boolean = true) {
+    /** The title it keeps if Backspace leaves it blank. */
+    var saved = title
+
+    /** The rows above, nearest last; those above a new row made here; and the same once that one has been left. */
+    var above: List<Row?> = emptyList()
+    var next: List<Row?>? = null
+    var kept: List<Row?>? = null
+  }
 
   private var count = 0
 
-  /** Where the user is, and the title that was there, as far as the field knows. */
-  private var place = Place(-1, 0, 0)
-  private var title = ""
+  /** Where the user is. */
+  private var place = Place(-1, 0)
+  private var row: Row? = null
 
-  /** So many of its letters nobody has touched. */
-  private var kept = 0
-  private var text = ""
-
-  /** The titles above, the nearest last: JavaScript tells one with the row, and Return adds the title it ends. */
-  private val above = ArrayList<String>()
+  /** The title the row had then. */
+  private var arrived = ""
 
   /** The row that shows the field. */
   private var named = place
-  private var namedTitle = ""
 
-  /** The ends of lines JavaScript may not know of. */
-  private val ends = ArrayList<TitleEvent>()
+  /** The events that left a row and that JavaScript may not know of. */
+  private val left = ArrayList<TitleEvent>()
 
   private var isFocused = false
 
@@ -70,103 +90,100 @@ internal class TitleLines(private val now: () -> Long, private val report: (Titl
 
   private enum class Return { Action, Newline }
 
+  private val text get() = row?.title ?: ""
+
+  private val held get() = text.ifEmpty { ZWSP }
+
   val move get() = place.move
 
   val isBlank get() = text.isEmpty()
 
   /** What the row that has the field shows instead of it: its own title, when the user is already past it. */
   val shown: String?
-    get() {
-      if (place == named) return null
-      val end = ends.find { it.move == named.move && it.line == named.line } ?: return ""
-      val deleted = end.deleted - named.used
-      return if (deleted > namedTitle.length) "" else namedTitle.take(cut(namedTitle, deleted)) + end.added
-    }
+    get() = if (place == named) null else left.find { it.move == named.move && it.line == named.line }?.text ?: ""
 
   /** What JavaScript may not know yet, for reading it without waiting for the events. */
-  fun pending(): List<TitleEvent> = ends + event(count, "text")
+  fun pending(): List<TitleEvent> = left + event(count, "text")
 
-  private val held get() = text.ifEmpty { ZWSP }
+  private fun event(n: Int, kind: String, to: String? = null) =
+    TitleEvent(n, place.move, place.line, kind, row?.id, text, to)
 
-  private fun event(n: Int, kind: String) =
-    TitleEvent(n, place.move, place.line, kind, place.used + title.length - kept, text.substring(kept))
-
-  private fun tell(kind: String) {
-    val event = event(++count, kind)
-    if (kind == "return" || kind == "moved") ends += event
+  private fun tell(kind: String, to: String? = null) {
+    val event = event(++count, kind, to)
+    if (kind == "return" || kind == "up" || kind == "moved") left += event
     report(event)
   }
 
-  private fun start(at: Place, title: String) {
+  private fun goTo(at: Place, row: Row?) {
     place = at
-    this.title = title
-    kept = title.length
-    text = title
-  }
-
-  private fun passBlank() = start(place.copy(used = place.used + title.length + 1), above.removeLastOrNull() ?: "")
-
-  /** How much of a title is left without [deleted] letters. Half a surrogate pair is no letter. */
-  private fun cut(title: String, deleted: Int): Int {
-    val end = title.length - deleted
-    return if (end > 0 && title[end - 1].isHighSurrogate()) end - 1 else end
+    this.row = row
+    arrived = text
   }
 
   /** JavaScript shows the field in this row. */
-  fun name(move: Int, line: Int, used: Int, title: String, above: String?): String? {
-    val row = Place(move, line, used)
-    val isNew = row != named
+  fun name(move: Int, line: Int, uid: String, title: String, above: List<RowAbove>, next: List<RowAbove>, kept: List<RowAbove>): String? {
+    val at = Place(move, line)
+    val isNew = at != named
     val isMove = move > place.move
     if (isMove && place.move >= 0) tell("moved")
-    if (isNew) {
-      named = row
-      namedTitle = title
-    }
-    ends.removeAll { if (it.move == move) it.line < line else it.move != move - 1 }
-    if (!isMove && line != place.line) return null
-    if (isNew || row == place) {
-      this.above.clear()
-      above?.let { this.above += it }
-    }
-    if (!isNew) return null
+    named = at
+    left.removeAll { if (it.move == move) it.line < line else it.move != move - 1 }
+    if (!isMove && at != place) return null
+
     val before = text
-    var deleted = 0
-    var added = ""
-    if (isMove) {
-      returnedBy = null
+    val current = row
+    if (isMove) returnedBy = null
+    val target = if (isMove || current == null || (current.id != uid && !current.id.startsWith("+"))) {
+      Row(uid, title).also { goTo(at, it) }
     } else {
-      deleted = place.used + this.title.length - kept - used
-      added = text.substring(kept)
+      if (isNew) {
+        // Right after Return, what is typed belongs behind the title. Any other row has its whole title here.
+        if (current.id == newId(at)) current.title = title + current.title
+        else if (current.title == arrived) current.title = title
+        current.id = uid
+        current.saved = title
+        arrived = title
+      }
+      current
     }
-    start(row, title)
-    while (deleted > this.title.length) {
-      deleted -= this.title.length + 1
-      passBlank()
+    val known = hashMapOf(uid to target)
+    fun rowsOf(list: List<RowAbove>) = list.map { told ->
+      told.uid?.let { known.getOrPut(it) { Row(it, told.title, told.isNextHere, told.staysHere) } }
     }
-    kept = cut(this.title, deleted)
-    text = this.title.take(kept) + added
+    target.above = rowsOf(above)
+    target.next = rowsOf(next)
+    target.kept = rowsOf(kept)
     return held.takeIf { isMove || text != before }
   }
+
+  private fun newId(at: Place) = "+${at.move}.${at.line}"
 
   /** The user changed the field, which now holds [raw]. */
   fun edited(raw: String): String? {
     val typed = raw.filterNot { it == '\n' || it == ZWSP[0] }
     if (raw.contains('\n')) return returned(Return.Newline, typed)
-    if (raw.isEmpty() && text.isEmpty()) {
-      passBlank()
-      tell("text")
-      return held
-    }
-    if (typed != text) {
-      change(typed)
+    val row = row ?: return held.takeIf { raw != ZWSP }
+    if (raw.isEmpty() && row.title.isEmpty()) return up(row)
+    if (typed != row.title) {
+      row.title = typed
       tell("text")
     }
     return if (raw.isEmpty()) held else null
   }
 
-  private fun change(next: String) {
-    kept = minOf(kept, text.commonPrefixWith(next).length)
-    text = next
+  /** Backspace in a blank row. */
+  private fun up(from: Row): String {
+    val to = from.above.lastOrNull()
+    if (to == null && from.above.isNotEmpty() && place != named) return held
+    tell("up", to?.id)
+    from.title = from.saved
+    if (to != null) {
+      to.above = from.above.dropLast(1)
+      if (to.next == null) to.next = if (to.isNextHere) to.above + to else listOf(null)
+      if (to.kept == null) to.kept = if (to.staysHere) to.above + to else listOf(null)
+    }
+    goTo(place.copy(line = place.line + 1), to)
+    return held
   }
 
   /** The keyboard's Return key, which is an action and puts nothing into the text. */
@@ -177,18 +194,36 @@ internal class TitleLines(private val now: () -> Long, private val report: (Titl
     val isSamePress = typed.isEmpty() && returnedBy != null && returnedBy != by && at - returnedAt < ONE_PRESS_MILLIS
     returnedBy = by
     returnedAt = at
-    if (isSamePress) return held
-    change(typed)
+    val from = row
+    if (isSamePress || from == null) return held
+    from.title = typed
     tell("return")
-    above += text
-    start(Place(place.move, place.line + 1, 0), "")
+    val next = place.copy(line = place.line + 1)
+    goTo(next, if (typed.isBlank()) null else rowBelow(from, newId(next)))
     return held
   }
 
+  private fun rowBelow(from: Row, id: String): Row {
+    from.saved = from.title
+    val kept = from.kept.orEmpty()
+    // The row itself, if it is a new one, goes to its own place now.
+    if (kept.lastOrNull() === from) from.above = kept.dropLast(1)
+    // What these had below them has changed.
+    for (above in from.above) {
+      above?.next = null
+      above?.kept = null
+    }
+    return Row(id, "").also {
+      it.above = from.next.orEmpty()
+      it.next = kept + it
+      it.kept = it.next
+    }
+  }
+
   /** JavaScript changed the title of this row. */
-  fun write(move: Int, line: Int, used: Int, title: String): String? {
-    if (Place(move, line, used) != place) return null
-    change(title)
+  fun write(move: Int, line: Int, title: String): String? {
+    if (Place(move, line) != place) return null
+    row?.title = title
     return held
   }
 
