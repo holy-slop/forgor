@@ -436,8 +436,9 @@ class ReorderableListView(context: Context, appContext: AppContext) :
     // Only this row's own entry: other rows come and go all the time while the list scrolls.
     val row = remember(key) { derivedStateOf { mounted[key] } }.value
 
+    val isDragged = reorder.drag?.key == key
     // A row that is being edited or dragged stays composed when it scrolls out of view.
-    if (key in props.keepMounted.value || reorder.drag?.key == key) {
+    if (key in props.keepMounted.value || isDragged) {
       val container = LocalPinnableContainer.current
       DisposableEffect(container) {
         val pin = container?.pin()
@@ -450,10 +451,13 @@ class ReorderableListView(context: Context, appContext: AppContext) :
     val lift by animateFloatAsState(if (motion.raised) 1f else 0f, tween(MOVE_MILLIS), label = "lift")
     val lifted = MaterialTheme.colorScheme.surfaceContainerHigh
     val move = tween<IntOffset>(MOVE_MILLIS, easing = LinearOutSlowInEasing)
+    // LazyColumn knows the keys of only about 100 rows around the visible ones. It would take a row dragged
+    // farther from its place for a new one and start its fade again on every scroll, which hides the row.
+    val fadeIn = if (isDragged || confirming) null else tween<Float>(MOVE_MILLIS)
 
     Box(
       modifier = Modifier
-        .animateItem(tween(MOVE_MILLIS), if (confirming) null else move, tween(MOVE_MILLIS))
+        .animateItem(fadeIn, if (confirming) null else move, tween(MOVE_MILLIS))
         .zIndex(if (motion.raised) 1f else 0f)
         .onPlaced { motion.placed = it.positionInParent().y }
         .graphicsLayer {

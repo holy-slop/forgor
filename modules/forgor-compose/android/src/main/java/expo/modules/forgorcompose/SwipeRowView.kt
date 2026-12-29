@@ -233,8 +233,12 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
     if (!isHeld) {
       isMoving = true
       scope.launch {
-        drag.animateTo(Rest.Closed, SPRING)
-        cameToRest()
+        try {
+          drag.animateTo(Rest.Closed, SPRING)
+        } finally {
+          // Also when something else holds the row, as `show` does: it would count as closing for ever.
+          cameToRest()
+        }
       }
     }
   }

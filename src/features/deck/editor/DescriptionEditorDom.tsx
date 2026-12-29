@@ -10,7 +10,7 @@
  */
 import { EditorContent, useEditor } from '@tiptap/react';
 import type { DOMProps } from 'expo/dom';
-import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { EditorController, logBridgeFailure, type NativeActions } from './editorController';
 import { createExtensions } from './extensions';
@@ -23,6 +23,8 @@ export interface DescriptionEditorDomProps extends NativeActions {
   /** Identity of the document; a new key loads `markdown`. */
   docKey: string;
   placeholder?: string;
+  /** How much Android's WebView enlarges the text by itself (`--zoom` in `styles.ts`). */
+  textZoom?: number;
   /** Content height in CSS px, so the native side can size the WebView. */
   onContentHeight: (height: number) => Promise<void>;
   /** A link was tapped: its `href` as written in the Markdown. */
@@ -47,7 +49,7 @@ function createBridge(initial: DescriptionEditorDomProps) {
 }
 
 export default function DescriptionEditorDom({ dom: _dom, ...props }: DescriptionEditorDomProps) {
-  const { markdown, docKey, placeholder } = props;
+  const { markdown, docKey, placeholder, textZoom = 1 } = props;
   const [bridge] = useState(() => createBridge(props));
   // Props (including the action proxies) change identity on every native render.
   useLayoutEffect(() => {
@@ -98,7 +100,7 @@ export default function DescriptionEditorDom({ dom: _dom, ...props }: Descriptio
   };
 
   return (
-    <div ref={rootRef} className="de-root de-inline" onClick={onClick}>
+    <div ref={rootRef} className="de-root de-inline" style={{ '--zoom': textZoom } as CSSProperties} onClick={onClick}>
       <style>{CSS}</style>
       <EditorContent editor={editor} className="de-content" />
     </div>

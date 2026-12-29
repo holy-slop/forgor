@@ -228,4 +228,40 @@ class SwipeStateTest {
     }
     row.assertAtRest(0f)
   }
+
+  @Test
+  fun `a row told to close while it is given new actions closes, and moves again afterwards`() {
+    // At every moment of the change, those in which it holds the row included.
+    for (step in 0..20) swiping { row, _ ->
+      row.swipe(-140f)
+      val change = launch { row.show(tray("start", 0), tray("end", 1), width = 411) }
+      repeat(step) { yield() }
+      row.close()
+      change.join()
+      frames()
+      assertEquals("after $step steps", 0f, row.offset, 0f)
+      row.assertAtRest(0f)
+      row.swipe(-140f)
+      row.assertAtRest(-76.3f)
+    }
+  }
+
+  @Test
+  fun `a row that could not be closed at once can still be used and closed`() = swiping { row, runs ->
+    row.swipe(-140f)
+    // As `show` holds it, only longer.
+    val holding = launch { row.drag.anchoredDrag(MutatePriority.PreventUserInput) { frames(3) } }
+    yield()
+    row.close()
+    holding.join()
+    frames()
+    assertFalse(row.isClosing)
+    row.act("end", ACTIONS[0])
+    frames()
+    assertEquals(listOf("end delete"), runs)
+    row.assertAtRest(0f)
+    row.show(tray("start", 0), tray("end", 1), width = 411)
+    row.swipe(-140f)
+    row.assertAtRest(-76.3f)
+  }
 }
