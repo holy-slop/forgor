@@ -83,7 +83,9 @@ jobs:
         run: |
           (umask 077; base64 --decode <<< "$ANDROID_KEYSTORE_BASE64" > "$FORGOR_KEYSTORE")
           unset ANDROID_KEYSTORE_BASE64
-          ./gradlew :app:assembleRelease --console=plain --warning-mode=none \
+          # Without Gradle's and Kotlin's daemons: they would outlive this step, holding the passwords.
+          ./gradlew :app:assembleRelease --no-daemon --console=plain --warning-mode=none \
+            -Pkotlin.compiler.execution.strategy=in-process \
             -PreactNativeArchitectures=armeabi-v7a,arm64-v8a,x86_64
           mv app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/Forgor.apk"
 
