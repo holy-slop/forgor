@@ -91,7 +91,9 @@ internal fun WatchTouches(onTouch: (mayBeBack: Boolean) -> Unit) {
     val root = (window as? ViewGroup)?.takeUnless { it is AbstractComposeView }
     val watcher = TouchWatcher(window.context, onTouch)
     root?.addView(watcher)
-    onDispose { root?.removeView(watcher) }
+    // Later: a dialog that goes away disposes of its content while it walks through its views, and
+    // would run into the gap.
+    onDispose { root?.post { root.removeView(watcher) } }
   }
 }
 

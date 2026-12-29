@@ -1,8 +1,14 @@
 package expo.modules.forgorcompose
 
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -25,25 +31,57 @@ private class Frames(private val millis: List<Long>) : MonotonicFrameClock {
 
 private val ACTIONS = listOf(SwipeActionRecord(id = "delete"), SwipeActionRecord(id = "archive"))
 
+private fun tray(side: String, actions: Int, fullSwipe: Boolean = false) =
+  Tray(side, List(actions) { SwipeActionRecord(id = "$side$it") }, fullSwipe, actionWidth = 76.3f)
+
+/** A row with two actions at its end. */
 private fun swiping(frames: List<Long> = listOf(16), fullSwipe: Boolean = false, test: suspend CoroutineScope.(SwipeState, List<String>) -> Unit) =
   runBlocking(Frames(frames)) {
-    val runs = mutableListOf<String>()
-    val state = SwipeState(this) { side, id -> runs += "$side $id" }
-    state.layOut(Tray("start", emptyList(), false, 76.3f), Tray("end", ACTIONS, fullSwipe, 76.3f), width = 411)
-    test(state, runs)
-  }
-
-/** Lets the row go after a finger moved it by [distance]. */
-private suspend fun SwipeState.swipe(distance: Float) = drag.anchoredDrag {
-  val scroll = object : ScrollScope {
-    override fun scrollBy(pixels: Float): Float {
-      val from = drag.offset
-      dragTo(from + pixels)
-      return drag.offset - from
+    // As in an app: what is written reaches everyone who waits for it, a little later.
+    val writes = Channel<Unit>(Channel.CONFLATED)
+    val applying = launch { for (write in writes) Snapshot.sendApplyNotifications() }
+    val observer = Snapshot.registerGlobalWriteObserver { writes.trySend(Unit) }
+    try {
+      val runs = mutableListOf<String>()
+      val state = SwipeState(this) { side, id -> runs += "$side $id" }
+      state.show(tray("start", 0), Tray("end", ACTIONS, fullSwipe, 76.3f), width = 411)
+      test(state, runs)
+    } finally {
+      observer.dispose()
+      applying.cancel()
     }
   }
-  scroll.scrollBy(distance)
-  with(settling) { scroll.performFling(0f) }
+
+/** A finger moves the row by [distance], [holds][hold] it there and lifts: the steps `anchoredDraggable` goes through. */
+private suspend fun SwipeState.swipe(distance: Float, hold: suspend () -> Unit = {}) {
+  val start = DragInteraction.Start()
+  interactions.emit(start)
+  val to = offset + distance
+  drag.anchoredDrag(MutatePriority.UserInput) {
+    dragTo(to)
+    hold()
+  }
+  interactions.emit(DragInteraction.Stop(start))
+  drag.anchoredDrag {
+    val scroll = object : ScrollScope {
+      override fun scrollBy(pixels: Float): Float {
+        val from = drag.offset
+        dragTo(from + pixels)
+        return drag.offset - from
+      }
+    }
+    with(settling) { scroll.performFling(0f) }
+  }
+}
+
+/** Long enough for anything to settle. */
+private suspend fun frames(count: Int = 100) = repeat(count) { withFrameNanos {} }
+
+private fun SwipeState.assertAtRest(offset: Float) {
+  assertEquals(offset, this.offset, 0.001f)
+  assertFalse(isClosing)
+  // While this is true the row takes every touch for a drag, and no tap or scroll gets through.
+  assertFalse(drag.isAnimationRunning)
 }
 
 class SwipeStateTest {
@@ -87,7 +125,7 @@ class SwipeStateTest {
       repeat(2) {
         row.swipe(-140f)
         row.act("end", ACTIONS[0])
-        while (row.isOpen) yield()
+        frames()
       }
       assertEquals(listOf("end delete", "end delete"), runs)
     }
@@ -106,14 +144,88 @@ class SwipeStateTest {
   }
 
   @Test
-  fun `actions changing while the row springs back run nothing and leave it closed`() = swiping(fullSwipe = true) { row, runs ->
-    val swipe = launch { row.swipe(-300f) }
-    while (!row.isClosing) yield()
-    // What the action did may change the row's actions at once.
-    row.layOut(Tray("start", ACTIONS, true, 76.3f), Tray("end", ACTIONS.take(1), true, 76.3f), width = 411)
-    swipe.join()
-    assertEquals(listOf("end delete"), runs)
-    assertFalse(row.isOpen)
-    assertFalse(row.isClosing)
+  fun `actions changing under a finger wait until the row is closed`() = swiping { row, _ ->
+    var change: Job? = null
+    row.swipe(-60f) {
+      change = launch { row.show(tray("start", 1), tray("end", 3), width = 411) }
+      frames()
+      assertEquals(-60f, row.offset, 0f)
+    }
+    change!!.join()
+    row.assertAtRest(0f)
+    row.swipe(-140f)
+    row.assertAtRest(-3 * 76.3f)
+  }
+
+  @Test
+  fun `actions changing under a finger wait until the row is open`() = swiping { row, _ ->
+    var change: Job? = null
+    row.swipe(-140f) { change = launch { row.show(tray("start", 0), tray("end", 1), width = 411) } }
+    change!!.join()
+    row.assertAtRest(-76.3f)
+  }
+
+  @Test
+  fun `actions changing while the row springs back from a full swipe do not run it again or leave it open`() {
+    // In every frame of the way back, the last ones included.
+    for (frame in 0..40) swiping(fullSwipe = true) { row, runs ->
+      val swipe = launch { row.swipe(-300f) }
+      while (runs.isEmpty()) yield()
+      frames(frame)
+      val change = launch { row.show(tray("start", 2, fullSwipe = true), tray("end", 1, fullSwipe = true), width = 411) }
+      swipe.join()
+      change.join()
+      assertEquals(listOf("end delete"), runs)
+      row.assertAtRest(0f)
+    }
+  }
+
+  @Test
+  fun `actions changing while the row closes`() = swiping { row, _ ->
+    row.swipe(-140f)
+    row.close()
+    frames(3)
+    row.show(tray("start", 0), tray("end", 1), width = 411)
+    row.assertAtRest(0f)
+  }
+
+  @Test
+  fun `a finger taking a row that is about to lie still keeps it moving`() {
+    for (step in 0..20) swiping { row, _ ->
+      row.swipe(-140f)
+      row.close()
+      while (row.isOpen) yield()
+      repeat(step) { yield() }
+      var change: Job? = null
+      row.swipe(-60f) {
+        change = launch { row.show(tray("start", 0), tray("end", 1), width = 411) }
+        frames()
+        assertTrue("after $step steps", change!!.isActive)
+      }
+      change!!.join()
+      row.assertAtRest(0f)
+    }
+  }
+
+  @Test
+  fun `only the last of several changes counts`() = swiping { row, _ ->
+    row.swipe(-140f) {
+      val first = launch { row.show(tray("start", 0), tray("end", 1), width = 411) }
+      frames(2)
+      first.cancel()
+      launch { row.show(tray("start", 0), tray("end", 3), width = 411) }
+    }
+    frames()
+    row.assertAtRest(-3 * 76.3f)
+  }
+
+  @Test
+  fun `a row told to close under a finger closes when it lifts`() = swiping { row, _ ->
+    row.swipe(-140f) {
+      row.close()
+      frames()
+      assertEquals(-140f, row.offset, 0f)
+    }
+    row.assertAtRest(0f)
   }
 }

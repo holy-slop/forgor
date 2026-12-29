@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.AnchoredDraggableState
@@ -19,6 +20,9 @@ import androidx.compose.foundation.gestures.anchoredDraggable
 import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.Interaction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -91,6 +95,8 @@ import expo.modules.ui.compose
 import expo.modules.ui.graphics.ImageLoader
 import expo.modules.ui.graphics.ImageSource
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -193,6 +199,25 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
   var isClosing by mutableStateOf(false)
     private set
 
+  /** From the moment a finger takes the row, or it starts to close, until it lies still. */
+  private var isMoving by mutableStateOf(false)
+  private var isHeld by mutableStateOf(false)
+
+  /** Tells at once when a finger takes the row or lets go; a flow would tell a frame later. */
+  val interactions = object : MutableInteractionSource {
+    override val interactions = emptyFlow<Interaction>()
+
+    override suspend fun emit(interaction: Interaction) {
+      tryEmit(interaction)
+    }
+
+    override fun tryEmit(interaction: Interaction): Boolean {
+      if (interaction is DragInteraction.Start) isMoving = true
+      isHeld = interaction is DragInteraction.Start
+      return true
+    }
+  }
+
   /** Letting go now runs the outermost action. */
   private val isArmed by derivedStateOf {
     val tray = tray(offset)
@@ -204,9 +229,13 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
   fun close() {
     if (isClosing) return
     isClosing = true
-    scope.launch {
-      drag.animateTo(Rest.Closed, SPRING)
-      isClosing = false
+    // Otherwise it closes when the finger lifts.
+    if (!isHeld) {
+      isMoving = true
+      scope.launch {
+        drag.animateTo(Rest.Closed, SPRING)
+        cameToRest()
+      }
     }
   }
 
@@ -216,7 +245,29 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
     close()
   }
 
-  internal fun layOut(left: Tray, right: Tray, width: Int) {
+  private fun cameToRest() {
+    // A finger took it in the last moment.
+    if (isHeld) return
+    isClosing = false
+    isMoving = false
+  }
+
+  /**
+   * Gives the row other actions once it lies still. New anchors during a drag or its settling would
+   * start the settling again, which can run an action twice, and leave the row taking every later touch
+   * for a drag.
+   */
+  suspend fun show(left: Tray, right: Tray, width: Int) {
+    if (width == 0) return
+    do {
+      snapshotFlow { isMoving }.first { !it }
+      // Whatever moved the row last may still be about to let go of it.
+      if (drag.anchors.size > 0) drag.anchoredDrag(MutatePriority.PreventUserInput) {}
+    } while (isMoving)
+    layOut(left, right, width)
+  }
+
+  private fun layOut(left: Tray, right: Tray, width: Int) {
     this.left = left
     this.right = right
     val anchors = DraggableAnchors {
@@ -227,7 +278,7 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
       if (right.fullSwipe) Rest.RightEnd at -width.toFloat()
     }
     val target = drag.targetValue.takeIf(anchors::hasPositionFor) ?: Rest.Closed
-    if (width > 0) drag.updateAnchors(anchors, target)
+    drag.updateAnchors(anchors, target)
   }
 
   internal val settling = object : FlingBehavior {
@@ -235,14 +286,18 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
       val from = offset
       val direction = if (from < 0 || (from == 0f && initialVelocity < 0)) -1 else 1
       val tray = if (direction > 0) left else right
-      val result = settle(abs(from), initialVelocity * direction, tray.width, width.toFloat(), tray.fullSwipe)
+      val result = if (isClosing) {
+        Settle.Closed
+      } else {
+        settle(abs(from), initialVelocity * direction, tray.width, width.toFloat(), tray.fullSwipe)
+      }
       isClosing = result != Settle.Open
       if (result == Settle.Full) run(tray.side, tray.actions.first().id)
       animate(from, if (isClosing) 0f else tray.width * direction, animationSpec = SPRING) { value, _ ->
         // From where it really is, not from the last value: rounding would add up, and it would never be quite closed.
         scrollBy(value - offset)
       }
-      isClosing = false
+      cameToRest()
       return 0f
     }
   }
@@ -256,7 +311,7 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
     LaunchedEffect(start, end, startFull, endFull, actionWidth, ltr, width) {
       val first = Tray("start", start, startFull, actionWidth)
       val last = Tray("end", end, endFull, actionWidth)
-      if (ltr) layOut(first, last, width) else layOut(last, first, width)
+      if (ltr) show(first, last, width) else show(last, first, width)
     }
 
     if (isOpen) {
@@ -278,7 +333,9 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
           state = drag,
           reverseDirection = false,
           orientation = Orientation.Horizontal,
-          enabled = (start.isNotEmpty() || end.isNotEmpty()) && !isClosing,
+          // Never taken from a finger that holds it: the row would stay where it is.
+          enabled = isHeld || (!isClosing && (left.actions.isNotEmpty() || right.actions.isNotEmpty())),
+          interactionSource = interactions,
           flingBehavior = settling
         )
     ) {
