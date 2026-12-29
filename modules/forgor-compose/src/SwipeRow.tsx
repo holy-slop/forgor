@@ -42,8 +42,9 @@ const toNative = (actions: SwipeAction[]) => actions.map(({ onPress, icon, ...ac
   ({ ...action, icon: Image.resolveAssetSource(icon) }));
 
 /**
- * A row that reveals actions when swiped sideways. Inside a `ReorderableList` only one is open at a
- * time, and scrolling, a tap elsewhere in the list or Back closes it. Every action is also a TalkBack action.
+ * A row that reveals actions when swiped sideways. It works only as a row of a `ReorderableList`, which
+ * keeps one open at a time: scrolling, a tap anywhere else on the screen or Back closes it. Every action
+ * is also a TalkBack action.
  */
 export function SwipeRow({
   start = [], end = [], startFullSwipe = false, endFullSwipe = false, enabled = true, children,

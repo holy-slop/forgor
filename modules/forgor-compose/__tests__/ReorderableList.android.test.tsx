@@ -1,16 +1,22 @@
-import { act, createElement, createRef, useEffect } from 'react';
+import { act, createElement, createRef, useEffect, useSyncExternalStore } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { ReorderableList, type ReorderableListHandle, type ReorderableListProps } from '../index';
 
 // The native views as plain elements that carry the wrapper's props.
 const mockScrollToKey = jest.fn(async (_key: string) => {});
+/** Every change that reached the native list, as `keys @ revision`. */
+const mockCommits: string[] = [];
 jest.mock('expo', () => {
   const React = jest.requireActual('react');
   return {
     requireNativeView: (_module: string, view: string) => {
       function NativeView({ ref, ...props }: { ref?: React.Ref<unknown> }) {
         React.useImperativeHandle(ref, () => ({ scrollToKey: mockScrollToKey }));
+        const { itemKeys, revision } = props as { itemKeys?: string[]; revision?: number };
+        React.useLayoutEffect(() => {
+          if (itemKeys) mockCommits.push(`${itemKeys.join('')} @ ${revision}`);
+        }, [itemKeys, revision]);
         return React.createElement(view, props);
       }
       return NativeView;
@@ -45,11 +51,15 @@ async function render(initial: Partial<ReorderableListProps<Item>> = {}) {
   await update();
   const native = () => root.container.queryAll(i => i.type === 'ReorderableListView')[0].props;
   const fire = (event: string, nativeEvent: object) => act(async () => native()[event]({ nativeEvent }));
+  let id = 0;
+  /** What the native view sends for a drop among `keys`, the rows it shows. */
+  const drop = (key: string, from: number, to: number, keys: string[] = native().itemKeys) =>
+    fire('onMoveRow', { id: ++id, key, from, to, before: keys[to - 1] ?? null, after: keys[to] ?? null });
   return {
     update,
     native,
     show: (first: number, last: number, dragged?: string) => fire('onWindowChange', { first, last, dragged: dragged ?? null }),
-    move: (key: string, from: number, to: number) => fire('onMoveRow', { key, from, to }),
+    move: drop,
     fire,
     mounted: () => root.container.queryAll(i => i.type === 'ReorderableRowView').map(i => i.props.itemKey as string),
     rows: () => root.container.queryAll(i => i.type === 'Row').map(i => i.props.id as string),
@@ -108,41 +118,90 @@ test('a row keeps its state while rows come and go around it', async () => {
   expect(log.filter(entry => entry.endsWith(' row1'))).toEqual(['mount row1']);
 });
 
-test('a drop calls onMove once and then raises the revision', async () => {
+test('a drop calls onMove once and then raises the revision to the id of that drop', async () => {
   const onMove = jest.fn();
   const data = items(20);
   const list = await render({ data, onMove });
   const before = list.native().revision;
-  onMove.mockImplementation(() => expect(list.native().revision).toBe(before));
+  onMove.mockImplementationOnce(() => expect(list.native().revision).toBe(before));
   await list.move('row2', 2, 5);
   expect(onMove.mock.calls).toEqual([[2, 5]]);
-  expect(list.native().revision).toBe(before + 1);
+  expect(list.native().revision).toBe(1);
+  await list.fire('onMoveRow', { id: 7, key: 'row3', from: 3, to: 5, before: 'row4', after: 'row5' });
+  expect(list.native().revision).toBe(7);
+});
+
+test('the new order and the answer to the drop reach the native view together', async () => {
+  // Apart, the native view would take the new order for somebody else's change.
+  let data = items(4).map(({ id }) => ({ id: id.at(-1)! }));
+  const listeners = new Set<() => void>();
+  const store = {
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    get: () => data,
+  };
+  function Screen() {
+    return (
+      <ReorderableList data={useSyncExternalStore(store.subscribe, store.get)} keyExtractor={item => item.id}
+        renderItem={() => createElement('Row')} estimatedItemSize={50}
+        onMove={() => {
+          data = [data[1], data[2], data[0], data[3]];
+          listeners.forEach(listener => listener());
+        }} />
+    );
+  }
+  const root = createRoot();
+  roots.push(root);
+  await act(async () => root.render(<Screen />));
+  mockCommits.length = 0;
+  const native = root.container.queryAll(i => i.type === 'ReorderableListView')[0].props;
+  await act(async () => native.onMoveRow({ nativeEvent: { id: 1, key: '0', from: 0, to: 3, before: '2', after: '3' } }));
+  expect(mockCommits).toEqual(['1203 @ 1']);
 });
 
 test('a refused move raises the revision too, so the row snaps back', async () => {
   const data = items(20);
   const list = await render({ data, onMove: () => {} });
-  const { revision, itemKeys } = list.native();
+  const { itemKeys } = list.native();
   await list.move('row2', 2, 5);
   expect(list.native().itemKeys).toBe(itemKeys);
-  expect(list.native().revision).toBe(revision + 1);
+  expect(list.native().revision).toBe(1);
 });
 
 test('the revision is raised even if onMove throws', async () => {
   const list = await render({ data: items(20), onMove: () => { throw new Error('no'); } });
-  const { revision } = list.native();
   await expect(list.move('row2', 2, 5)).rejects.toThrow('no');
   await list.update();
-  expect(list.native().revision).toBe(revision + 1);
+  expect(list.native().revision).toBe(1);
 });
 
 test('a drop of a row that is no longer there does not move another one', async () => {
   const onMove = jest.fn();
   const list = await render({ data: items(20), onMove });
-  const { revision } = list.native();
   await list.move('row3', 2, 5);
   expect(onMove).not.toHaveBeenCalled();
-  expect(list.native().revision).toBe(revision + 1);
+  expect(list.native().revision).toBe(1);
+});
+
+test('a drop into a gap that has moved meanwhile is refused', async () => {
+  const [a, b, c, x] = ['a', 'b', 'c', 'x'].map(id => ({ id }));
+  const onMove = jest.fn();
+  const list = await render({ data: [a, b, c], sectionOf: undefined, onMove });
+  // `a` is dropped after `b`, but before that arrives a sync adds `x`: gap 2 is now before `b`.
+  await list.update({ data: [a, x, b, c] });
+  await list.move('a', 0, 2, ['a', 'b', 'c']);
+  expect(onMove).not.toHaveBeenCalled();
+  expect(list.native().revision).toBe(1);
+
+  // At either end of the list the gap has only one neighbour.
+  await list.move('a', 0, 3, ['a', 'b', 'c']);
+  await list.update({ data: [x, a, b, c] });
+  await list.move('b', 2, 0, ['a', 'c', 'b']);
+  expect(onMove).not.toHaveBeenCalled();
+
+  // A change elsewhere doesn't matter.
+  await list.update({ data: [a, b, c, x] });
+  await list.move('a', 0, 2, ['a', 'b', 'c']);
+  expect(onMove.mock.calls).toEqual([[0, 2]]);
 });
 
 test('a drop outside the section, as the data stands now, is refused', async () => {

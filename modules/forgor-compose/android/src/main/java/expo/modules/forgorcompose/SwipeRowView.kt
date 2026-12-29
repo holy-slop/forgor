@@ -161,10 +161,10 @@ internal val LocalOpenSwipe = staticCompositionLocalOf<OpenSwipe?> { null }
  */
 internal val LocalRowActions = compositionLocalOf<MutableState<List<CustomAccessibilityAction>>?> { null }
 
-private enum class Rest { Closed, Left, Right, LeftEnd, RightEnd }
+internal enum class Rest { Closed, Left, Right, LeftEnd, RightEnd }
 
 /** The actions on one physical side of the row. */
-private class Tray(val side: String, val actions: List<SwipeActionRecord>, fullSwipe: Boolean, actionWidth: Float) {
+internal class Tray(val side: String, val actions: List<SwipeActionRecord>, fullSwipe: Boolean, actionWidth: Float) {
   val fullSwipe = fullSwipe && actions.isNotEmpty()
   val width = actions.size * actionWidth
 }
@@ -172,7 +172,7 @@ private class Tray(val side: String, val actions: List<SwipeActionRecord>, fullS
 /** How far a row is moved aside: positive shows [left], negative [right]. */
 internal class SwipeState(private val scope: CoroutineScope, private val run: (side: String, id: String) -> Unit) {
   internal var coordinates: LayoutCoordinates? = null
-  private val drag = AnchoredDraggableState(Rest.Closed)
+  internal val drag = AnchoredDraggableState(Rest.Closed)
   private var width by mutableIntStateOf(0)
   private var left by mutableStateOf(Tray("start", emptyList(), false, 0f))
   private var right by mutableStateOf(Tray("end", emptyList(), false, 0f))
@@ -189,6 +189,10 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
     return if (side == 0) null else tray(side.toFloat())
   }
 
+  /** On its way back to closed. Until it is there, another tap must not run an action again, nor a finger hold the row open. */
+  var isClosing by mutableStateOf(false)
+    private set
+
   /** Letting go now runs the outermost action. */
   private val isArmed by derivedStateOf {
     val tray = tray(offset)
@@ -198,15 +202,21 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
   fun bounds() = coordinates?.takeIf { it.isAttached }?.boundsInRoot()
 
   fun close() {
-    scope.launch { drag.animateTo(Rest.Closed, SPRING) }
+    if (isClosing) return
+    isClosing = true
+    scope.launch {
+      drag.animateTo(Rest.Closed, SPRING)
+      isClosing = false
+    }
   }
 
   fun act(tray: String, action: SwipeActionRecord) {
+    if (isClosing || !isOpen) return
     run(tray, action.id)
     close()
   }
 
-  private fun update(left: Tray, right: Tray, width: Int) {
+  internal fun layOut(left: Tray, right: Tray, width: Int) {
     this.left = left
     this.right = right
     val anchors = DraggableAnchors {
@@ -220,18 +230,19 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
     if (width > 0) drag.updateAnchors(anchors, target)
   }
 
-  private val settling = object : FlingBehavior {
+  internal val settling = object : FlingBehavior {
     override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
       val from = offset
       val direction = if (from < 0 || (from == 0f && initialVelocity < 0)) -1 else 1
       val tray = if (direction > 0) left else right
       val result = settle(abs(from), initialVelocity * direction, tray.width, width.toFloat(), tray.fullSwipe)
+      isClosing = result != Settle.Open
       if (result == Settle.Full) run(tray.side, tray.actions.first().id)
-      var reached = from
-      animate(from, if (result == Settle.Open) tray.width * direction else 0f, animationSpec = SPRING) { value, _ ->
-        scrollBy(value - reached)
-        reached = value
+      animate(from, if (isClosing) 0f else tray.width * direction, animationSpec = SPRING) { value, _ ->
+        // From where it really is, not from the last value: rounding would add up, and it would never be quite closed.
+        scrollBy(value - offset)
       }
+      isClosing = false
       return 0f
     }
   }
@@ -245,7 +256,7 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
     LaunchedEffect(start, end, startFull, endFull, actionWidth, ltr, width) {
       val first = Tray("start", start, startFull, actionWidth)
       val last = Tray("end", end, endFull, actionWidth)
-      if (ltr) update(first, last, width) else update(last, first, width)
+      if (ltr) layOut(first, last, width) else layOut(last, first, width)
     }
 
     if (isOpen) {
@@ -267,7 +278,7 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
           state = drag,
           reverseDirection = false,
           orientation = Orientation.Horizontal,
-          enabled = start.isNotEmpty() || end.isNotEmpty(),
+          enabled = (start.isNotEmpty() || end.isNotEmpty()) && !isClosing,
           flingBehavior = settling
         )
     ) {

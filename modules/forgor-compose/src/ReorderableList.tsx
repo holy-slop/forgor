@@ -18,7 +18,8 @@ export interface ReorderableListProps<T> {
   sectionOf?(item: T): string | undefined;
   isDraggable?(item: T): boolean;
   /**
-   * Flat indexes into `data`; `to` is the gap before removal, as in SwiftUI. Absent: no dragging.
+   * Flat indexes into `data` as last rendered, so take the rows from there and not from newer state;
+   * `to` is the gap before removal, as in SwiftUI. Absent: no dragging.
    * Update `data` before returning: otherwise the move counts as refused and the row snaps back.
    */
   onMove?(from: number, to: number): void;
@@ -37,12 +38,23 @@ const OVERSCAN = 10;
 
 type NativeEvent<T> = (event: { nativeEvent: T }) => void;
 
+interface Move {
+  /** Higher for every move. */
+  id: number;
+  key: string;
+  from: number;
+  to: number;
+  /** The rows on either side of the gap `to`; null: an end of the list. */
+  before: string | null;
+  after: string | null;
+}
+
 interface NativeListProps {
   itemKeys: readonly string[];
   /** One per row; null: the row never moves. */
   sections: (string | null)[];
   draggable: boolean[];
-  /** Raised after every move the native view reported: it shows the dropped order until then. */
+  /** The id of the last move that was answered: until then the native view shows the dropped order. */
   revision: number;
   /** Rows that stay composed when they scroll out of view. */
   keepMounted: readonly string[];
@@ -51,7 +63,7 @@ interface NativeListProps {
   modifiers?: ModifierConfig[];
   /** The visible rows, and the row being dragged, which stays mounted. */
   onWindowChange: NativeEvent<{ first: number; last: number; dragged: string | null }>;
-  onMoveRow: NativeEvent<{ key: string; from: number; to: number }>;
+  onMoveRow: NativeEvent<Move>;
   onFirstRowVisibleChange: NativeEvent<{ visible: boolean }>;
   ref: Ref<ReorderableListHandle>;
   children: ReactNode;
@@ -124,10 +136,10 @@ export function ReorderableList<T>({
     return mounted ? [<Row key={key} itemKey={key} item={item} renderItem={renderItem} />] : [];
   });
 
-  /** The native view may still show older data: the row, and every row it passes, must be where it says. */
-  const isValid = (key: string, from: number, to: number) => {
+  /** The native view may have shown older data: the row and its gap must still be where it says. */
+  const isValid = ({ key, from, to, before, after }: Move) => {
     if (keys[from] !== key || sections[from] === null) return false;
-    if (to < 0 || to > data.length) return false;
+    if ((keys[to - 1] ?? null) !== before || (keys[to] ?? null) !== after) return false;
     return sections.slice(Math.min(from, to), Math.max(from + 1, to)).every(section => section === sections[from]);
   };
 
@@ -147,11 +159,12 @@ export function ReorderableList<T>({
         setShown(previous => previous.first === first && previous.last === last && previous.dragged === dragged
           ? previous : { ...previous, first, last, dragged });
       }}
-      onMoveRow={({ nativeEvent: { key, from, to } }) => {
+      onMoveRow={({ nativeEvent: move }) => {
         try {
-          if (isValid(key, from, to)) onMove?.(from, to);
+          if (isValid(move)) onMove?.(move.from, move.to);
         } finally {
-          setRevision(previous => previous + 1);
+          // Together with the new order, which would otherwise look like somebody else's change.
+          setRevision(move.id);
         }
       }}
       onFirstRowVisibleChange={({ nativeEvent: { visible } }) => onFirstRowVisibleChange?.(visible)}>

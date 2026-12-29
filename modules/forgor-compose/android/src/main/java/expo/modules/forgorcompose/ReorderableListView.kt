@@ -2,9 +2,7 @@ package expo.modules.forgorcompose
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Rect
 import android.view.View
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
@@ -29,7 +27,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,14 +42,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
-import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
-import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
@@ -80,7 +72,6 @@ import expo.modules.ui.ModifierList
 import expo.modules.ui.ModifierRegistry
 import expo.modules.ui.UIComposableScope
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -88,15 +79,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
-/** Rows making room, settling, and coming or going. */
-private const val MOVE_MILLIS = 200
-
 /** How close to the list's ends a drag scrolls it, and how fast at most, per second. */
 private val SCROLL_EDGE = 72.dp
 private val SCROLL_SPEED = 900.dp
 
 private val LIFTED_CORNER = 12.dp
 private val LIFTED_ELEVATION = 6.dp
+
+/** Longer than a Back gesture usually takes. */
+private const val BACK_MILLIS = 600L
 
 /** How long `scrollToKey` waits for a row JavaScript is still adding or mounting. */
 private const val ROW_TIMEOUT_MILLIS = 1000L
@@ -125,12 +116,6 @@ internal data class WindowChangeEvent(
   @Field val dragged: String?
 ) : Record
 
-internal data class MoveRowEvent(
-  @Field val key: String,
-  @Field val from: Int,
-  @Field val to: Int
-) : Record
-
 internal data class FirstRowVisibleEvent(@Field val visible: Boolean) : Record
 
 @OptimizedComposeProps
@@ -150,77 +135,14 @@ class ReorderableRowView(context: Context, appContext: AppContext) :
   }
 }
 
-/** Where every row lies in the content while nothing moves, in pixels. */
-private class RowTable(val keys: List<String>, val heights: IntArray) {
-  val tops = IntArray(heights.size)
-  val indexes = HashMap<String, Int>(keys.size)
-
-  init {
-    var top = 0
-    for (row in heights.indices) {
-      tops[row] = top
-      top += heights[row]
-      indexes[keys[row]] = row
-    }
-  }
-}
-
-/** The distance between where the list lays a row out and where it shows, while a drag moves rows. */
-private class RowMotion(target: Float) {
-  /** Where it belongs: the room it makes for the dragged row. */
-  var target by mutableFloatStateOf(target)
-
-  /** What is left of the way there. */
-  var rest by mutableFloatStateOf(0f)
-
-  /** Its top in the list as laid out. */
-  var placed by mutableFloatStateOf(0f)
-
-  /** Raised above the others: held by a finger, or still settling after it. */
-  var raised by mutableStateOf(false)
-
-  private var gliding: Job? = null
-
-  /** A finger takes it; it may still be settling from an earlier drag. */
-  fun raise() {
-    gliding?.cancel()
-    rest = 0f
-    raised = true
-  }
-
-  /** Changes [target] without a jump and glides the rest of the way. */
-  fun moveTo(target: Float, scope: CoroutineScope?) {
-    if (target == this.target) return
-    rest += this.target - target
-    this.target = target
-    glide(scope)
-  }
-
-  fun glide(scope: CoroutineScope?) {
-    gliding?.cancel()
-    gliding = scope?.launch {
-      animate(rest, 0f, animationSpec = tween(MOVE_MILLIS, easing = FastOutSlowInEasing)) { value, _ -> rest = value }
-      raised = false
-    }
-    if (scope == null) rest = 0f
-  }
-}
-
-/** A row under a finger, or dropped and waiting for JavaScript to confirm its new place. */
-private class Drag(val key: String, val from: Int, val section: IntRange, val grab: Float, finger: Float) {
-  var finger by mutableFloatStateOf(finger)
-  var gap by mutableIntStateOf(from)
-  var held by mutableStateOf(true)
-}
-
 /**
  * A lazy column over all [ReorderableListProps.itemKeys]. JavaScript mounts only the rows near the
  * visible ones, as [ReorderableRowView] children found by key; the others show an empty space of the
  * height they last had.
  *
  * During a drag the list itself keeps its order. The dragged row follows the finger and the others
- * make room, both by drawing them elsewhere. After the drop this lasts until JavaScript answers with
- * another order, or raises the revision without one, which sends the row back.
+ * make room, both by drawing them elsewhere. After the drop this lasts until JavaScript has answered
+ * that move: with another order, or without one, which sends the row back. [Reorder] holds these rules.
  */
 @SuppressLint("ViewConstructor")
 class ReorderableListView(context: Context, appContext: AppContext) :
@@ -232,13 +154,17 @@ class ReorderableListView(context: Context, appContext: AppContext) :
 
   private val listState = LazyListState()
   private val openSwipe = OpenSwipe()
+
+  /** Whether the touch [WatchTouches] saw last got to the list. */
+  private var isTouched = false
+
   private val density = resources.displayMetrics.density
 
   /** The composition's scope, for its frame clock and the system's animation speed. */
   private val scope = MutableStateFlow<CoroutineScope?>(null)
 
   private val childrenVersion = mutableIntStateOf(0)
-  private val rows by derivedStateOf {
+  private val mounted by derivedStateOf {
     childrenVersion.intValue
     buildMap {
       for (index in 0..<childCount) {
@@ -247,18 +173,13 @@ class ReorderableListView(context: Context, appContext: AppContext) :
     }
   }
 
-  private val measured = HashMap<String, Int>()
-  private var width = 0
-  private var table = RowTable(emptyList(), IntArray(0))
-  private var tableIsStale = false
-
+  private val rows = Rows { (props.estimatedItemSize.value * density).roundToInt().coerceAtLeast(1) }
+  private val reorder = Reorder(rows)
   private val motions = HashMap<String, RowMotion>()
-  private var drag by mutableStateOf<Drag?>(null)
 
   /** While a drop is confirmed the rows are already where they belong, so the list must not animate them there. */
   private var confirming by mutableStateOf(false)
 
-  private var shownRevision = 0
   private val keysVersion = mutableIntStateOf(0)
 
   override fun onComposableChildrenChanged() {
@@ -267,33 +188,6 @@ class ReorderableListView(context: Context, appContext: AppContext) :
   }
 
   // region Geometry
-
-  private fun heightOf(key: String) =
-    measured[key] ?: (props.estimatedItemSize.value * density).roundToInt().coerceAtLeast(1)
-
-  private fun table(): RowTable {
-    if (tableIsStale) {
-      val keys = table.keys
-      table = RowTable(keys, IntArray(keys.size) { heightOf(keys[it]) })
-      tableIsStale = false
-    }
-    return table
-  }
-
-  private fun measured(key: String, height: Int) {
-    // A row whose content is still to come has no height; a placeholder without one would never fill the screen.
-    if (height > 0 && measured.put(key, height) != height) tableIsStale = true
-  }
-
-  /** Text wraps differently in another width. */
-  private fun forgetHeights(width: Int) {
-    if (width == this.width) return
-    if (this.width > 0) {
-      measured.clear()
-      tableIsStale = true
-    }
-    this.width = width
-  }
 
   /** How much content lies above the visible part. */
   private fun scrolled(table: RowTable): Int {
@@ -307,51 +201,37 @@ class ReorderableListView(context: Context, appContext: AppContext) :
   }
 
   /** A position in the content, as a position in the list on screen. */
-  private fun onScreen(content: Int): Float {
-    val scrolled = scrolled(table())
-    return (content - scrolled + listState.layoutInfo.beforeContentPadding).toFloat()
+  private fun onScreen(content: Int, table: RowTable): Float =
+    (content - scrolled(table) + listState.layoutInfo.beforeContentPadding).toFloat()
+
+  /** Where a dropped row belongs on screen. */
+  private fun landing(drag: Drag, table: RowTable) =
+    onScreen(gapTop(table.tops, table.heights, drag.from, drag.gap), table)
+
+  /** How far from its place in the list the row of [drag] is drawn. */
+  private fun offsetOf(drag: Drag, motion: RowMotion, table: RowTable): Float = when {
+    drag.held -> drag.finger - drag.grab - motion.placed
+    else -> landing(drag, table) - motion.placed + motion.rest
+  }
+
+  private fun offsetOf(key: String, motion: RowMotion): Float {
+    val drag = reorder.drag?.takeIf { it.key == key } ?: return motion.target + motion.rest
+    return offsetOf(drag, motion, rows.table)
   }
 
   // endregion
 
   // region Dragging
 
-  private fun motionOf(key: String): RowMotion = motions.getOrPut(key) { RowMotion(roomFor(key)) }
-
-  /** How far [key] makes room for the dragged row. */
-  private fun roomFor(key: String): Float {
-    val drag = drag ?: return 0f
-    val row = table().indexes[key] ?: return 0f
-    return displacement(row, drag.from, drag.gap, table().heights[drag.from]).toFloat()
-  }
-
-  /** How far from its place in the list a row is drawn. */
-  private fun offsetOf(key: String, motion: RowMotion): Float {
-    val drag = drag
-    return when {
-      drag == null || drag.key != key -> motion.target + motion.rest
-      drag.held -> drag.finger - drag.grab - motion.placed
-      else -> landing(drag) - motion.placed + motion.rest
-    }
-  }
-
-  /** Where a dropped row belongs on screen. */
-  private fun landing(drag: Drag) = table().let { onScreen(gapTop(it.tops, it.heights, drag.from, drag.gap)) }
-
-  private fun canDrag(row: Int) = props.draggable.value.getOrNull(row) == true
+  private fun motionOf(key: String): RowMotion =
+    motions.getOrPut(key) { RowMotion(reorder.roomFor(key).toFloat()) }
 
   private fun startDrag(finger: Offset): Drag? {
     val info = listState.layoutInfo
     val y = finger.y - info.beforeContentPadding
     val item = info.visibleItemsInfo.find { y >= it.offset && y < it.offset + it.size } ?: return null
-    val section = sectionAround(props.sections.value, item.index)
-    if (drag != null || !canDrag(item.index) || section == null) return null
-    val key = item.key as String
-    val motion = motionOf(key)
-    val started = Drag(key, item.index, section, grab = y - item.offset - motion.rest, finger = finger.y)
-    motion.raise()
-    drag = started
-    return started
+    val motion = motionOf(item.key as String)
+    return reorder.start(item.index, grab = y - item.offset - motion.rest, finger = finger.y)?.also { motion.raise() }
   }
 
   /** One frame of a drag: scrolls at the edges and moves the gap. */
@@ -361,99 +241,92 @@ class ReorderableListView(context: Context, appContext: AppContext) :
     val bottom = info.viewportSize.height - info.afterContentPadding
     val speed = edgeScroll(drag.finger - top, (bottom - top).toFloat(), SCROLL_EDGE.value * density, SCROLL_SPEED.value * density)
     val section = drag.section
-    val (tops, heights) = table().let { it.tops to it.heights }
+    val table = rows.table
     val moreAhead = if (speed < 0) {
-      onScreen(tops[section.first]) < top
+      onScreen(table.tops[section.first], table) < top
     } else {
-      onScreen(tops[section.last] + heights[section.last]) > bottom
+      onScreen(table.tops[section.last] + table.heights[section.last], table) > bottom
     }
     if (speed != 0f && moreAhead) listState.dispatchRawDelta(speed * seconds)
+    aim(drag)
+  }
 
-    // Scrolling may have measured rows for the first time.
-    val table = table()
-    val rowTop = drag.finger - drag.grab - top + scrolled(table)
-    val centre = (rowTop + table.heights[drag.from] / 2f).roundToInt()
-    drag.gap = dropGap(table.tops, table.heights, centre, drag.from, section)
+  /** Opens the gap below the finger. */
+  private fun aim(drag: Drag) {
+    // Asked for again: scrolling may have measured rows for the first time.
+    val table = rows.table
+    val top = drag.finger - drag.grab - listState.layoutInfo.beforeContentPadding + scrolled(table)
+    reorder.aim((top + table.heights[drag.from] / 2f).roundToInt())
     makeRoom()
   }
 
   private fun makeRoom() {
     for ((key, motion) in motions) {
-      if (key != drag?.key) motion.moveTo(roomFor(key), scope.value)
+      if (key != reorder.drag?.key) motion.moveTo(reorder.roomFor(key).toFloat(), scope.value)
     }
   }
 
   private fun drop(drag: Drag) {
-    if (this.drag !== drag) return
-    if (drag.gap == drag.from) return cancelDrag()
+    if (reorder.drag !== drag) return
+    // The finger may have moved since the last frame.
+    aim(drag)
+    val move = reorder.drop() ?: return sendBack(drag, rows.table)
     motionOf(drag.key).run {
-      rest = drag.finger - drag.grab - landing(drag)
-      drag.held = false
+      rest = drag.finger - drag.grab - landing(drag, rows.table)
       glide(scope.value)
     }
-    onMoveRow(MoveRowEvent(drag.key, drag.from, drag.gap))
+    onMoveRow(move)
   }
 
-  /** Every row back to its own place. */
-  private fun cancelDrag() {
-    val dragged = drag ?: return
-    motions[dragged.key]?.run {
-      val shown = offsetOf(dragged.key, this)
+  private fun cancel(drag: Drag) {
+    if (reorder.drag !== drag) return
+    reorder.cancel()
+    sendBack(drag, rows.table)
+  }
+
+  /** Every row back to its own place after [drag], which is over; [table] holds the rows it was among. */
+  private fun sendBack(drag: Drag, table: RowTable) {
+    motions[drag.key]?.run {
+      val shown = offsetOf(drag, this, table)
       target = 0f
       rest = shown
       glide(scope.value)
     }
-    drag = null
     makeRoom()
   }
 
   /** The dropped row's new order has arrived: every row stays where it shows and glides on from there. */
-  private fun confirmDrop(drag: Drag, before: RowTable, after: RowTable) {
+  private fun confirm(drag: Drag, before: RowTable) {
+    val after = rows.table
     val scrolled = scrolled(before)
     for ((key, motion) in motions) {
       val from = before.indexes[key] ?: continue
       val to = after.indexes[key] ?: continue
-      val top = if (key == drag.key) {
-        gapTop(before.tops, before.heights, drag.from, drag.gap).toFloat()
-      } else {
-        before.tops[from] + motion.target
-      }
-      motion.rest += top - after.tops[to]
+      motion.rest += before.shownTop(from, drag.from, drag.gap) - after.tops[to]
       motion.target = 0f
       motion.glide(scope.value)
     }
-    this.drag = null
     confirming = true
     scrollTo(scrolled, after)
   }
 
   /** Runs after JavaScript changed any prop, before the next frame. */
   internal fun propsDidUpdate() {
-    val keys = props.itemKeys.value
-    val drag = drag
-    if (keys != table.keys) {
-      val before = table()
-      val after = RowTable(keys, IntArray(keys.size) { heightOf(keys[it]) })
-      if (drag != null && !drag.held) {
-        confirmDrop(drag, before, after)
-      } else {
-        // The row under the finger may be gone or elsewhere, and so may the gap.
-        cancelDrag()
+    val change = reorder.update(props.itemKeys.value, props.sections.value, props.draggable.value, props.revision.value)
+    val ended = change.ended
+    if (ended != null && change.isConfirmed) {
+      confirm(ended, change.before)
+    } else {
+      if (ended != null) sendBack(ended, change.before)
+      if (change.reordered) {
+        makeRoom()
         // The list follows its first visible row, which would hide a row added above it.
         if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
           listState.requestScrollToItem(0)
         }
       }
-      table = after
-      tableIsStale = false
-      measured.keys.retainAll(after.indexes.keys)
-      keysVersion.intValue++
-    } else if (drag != null) {
-      val refused = !drag.held && props.revision.value != shownRevision
-      val forbidden = drag.held && (!canDrag(drag.from) || sectionAround(props.sections.value, drag.from) != drag.section)
-      if (refused || forbidden) cancelDrag()
     }
-    shownRevision = props.revision.value
+    if (change.reordered) keysVersion.intValue++
   }
 
   // endregion
@@ -467,7 +340,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
       withTimeoutOrNull(ROW_TIMEOUT_MILLIS) { snapshotFlow { key in props.itemKeys.value }.first { it } } ?: return@launch
       reveal(key)
       // Its real height is known only now.
-      withTimeoutOrNull(ROW_TIMEOUT_MILLIS) { snapshotFlow { key in rows }.first { it } }
+      withTimeoutOrNull(ROW_TIMEOUT_MILLIS) { snapshotFlow { key in mounted }.first { it } }
       withFrameNanos {}
       withFrameNanos {}
       reveal(key)
@@ -475,7 +348,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
   }
 
   private suspend fun reveal(key: String) {
-    val table = table()
+    val table = rows.table
     val row = table.indexes[key] ?: return
     val info = listState.layoutInfo
     val end = info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding
@@ -500,13 +373,21 @@ class ReorderableListView(context: Context, appContext: AppContext) :
       onDispose { scope.value = null }
     }
     Reports()
+    if (openSwipe.isOpen) {
+      WatchTouches { mayBeBack ->
+        isTouched = false
+        // By then the list has had the touch, if it is the list's; a button above it keeps it to itself.
+        // Back closes the row itself, and would leave the screen if it found the row closed.
+        postDelayed({ if (!isTouched) openSwipe.close() }, if (mayBeBack) BACK_MILLIS else 0)
+      }
+    }
 
-    drag?.takeIf { it.held }?.let { drag ->
+    reorder.drag?.takeIf { it.held }?.let { drag ->
       LaunchedEffect(drag) {
         var last = withFrameNanos { it }
-        while (drag.held && this@ReorderableListView.drag === drag) {
+        while (drag.held && reorder.drag === drag) {
           withFrameNanos { now ->
-            if (drag.held && this@ReorderableListView.drag === drag) step(drag, ((now - last) / 1e9f).coerceAtMost(0.1f))
+            if (drag.held && reorder.drag === drag) step(drag, ((now - last) / 1e9f).coerceAtMost(0.1f))
             last = now
           }
         }
@@ -533,7 +414,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
         modifier = ModifierRegistry.applyModifiers(props.modifiers.value, appContext, this@Content, globalEventDispatcher)
           .layout { measurable, constraints ->
             // Before the rows are measured, so that only old heights go.
-            forgetHeights(constraints.maxWidth)
+            rows.forgetHeights(constraints.maxWidth)
             val placeable = measurable.measure(constraints)
             layout(placeable.width, placeable.height) { placeable.place(0, 0) }
           }
@@ -541,8 +422,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
           .onFocusChanged { focus.inside = it.hasFocus }
           .pointerInput(Unit) { detectGestures(view, focus, haptics) }
       ) {
-        // No reuse between rows: each shows its own native views, so there is nothing to gain.
-        items(keys.size, key = { keys[it] }, contentType = { keys[it] }) { index -> Row(keys[index], index) }
+        items(keys.size, key = { keys[it] }) { index -> Row(keys[index], index) }
       }
     }
   }
@@ -553,10 +433,11 @@ class ReorderableListView(context: Context, appContext: AppContext) :
     DisposableEffect(key, motion) {
       onDispose { motions.remove(key, motion) }
     }
-    val row = rows[key]
+    // Only this row's own entry: other rows come and go all the time while the list scrolls.
+    val row = remember(key) { derivedStateOf { mounted[key] } }.value
 
     // A row that is being edited or dragged stays composed when it scrolls out of view.
-    if (key in props.keepMounted.value || drag?.key == key) {
+    if (key in props.keepMounted.value || reorder.drag?.key == key) {
       val container = LocalPinnableContainer.current
       DisposableEffect(container) {
         val pin = container?.pin()
@@ -587,7 +468,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
         .semantics { if (actions.isNotEmpty()) customActions = actions }
         .onFocusChanged { if (it.hasFocus) openSwipe.close() }
         .fillMaxWidth()
-        .onSizeChanged { if (row != null) measured(key, it.height) }
+        .onSizeChanged { if (row != null) rows.measured(key, it.height) }
     ) {
       if (row != null) {
         CompositionLocalProvider(LocalRowActions provides swipeActions) {
@@ -596,7 +477,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
           }
         }
       } else {
-        Spacer(Modifier.fillMaxWidth().height(with(LocalDensity.current) { heightOf(key).toDp() }))
+        Spacer(Modifier.fillMaxWidth().height(with(LocalDensity.current) { rows.heightOf(key).toDp() }))
       }
     }
   }
@@ -604,10 +485,12 @@ class ReorderableListView(context: Context, appContext: AppContext) :
   /** What dragging does, for TalkBack. */
   private fun moveActions(key: String, row: Int): List<CustomAccessibilityAction> {
     val section = sectionAround(props.sections.value, row)
-    if (section == null || !canDrag(row)) return emptyList()
+    if (section == null || props.draggable.value.getOrNull(row) != true) return emptyList()
     fun action(label: String, to: Int) = CustomAccessibilityAction(label) {
-      onMoveRow(MoveRowEvent(key, row, to))
-      true
+      // TalkBack may still offer the actions of a moment ago.
+      val isHere = rows.table.keys.getOrNull(row) == key
+      if (isHere) onMoveRow(reorder.move(row, to))
+      isHere
     }
     return listOfNotNull(
       if (row > section.first) action("Move Up", row - 1) else null,
@@ -622,7 +505,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
       // again even when their indexes are the same.
       snapshotFlow {
         val visible = listState.layoutInfo.visibleItemsInfo
-        if (visible.isEmpty()) null else keysVersion.intValue to WindowChangeEvent(visible.first().index, visible.last().index, drag?.key)
+        if (visible.isEmpty()) null else keysVersion.intValue to WindowChangeEvent(visible.first().index, visible.last().index, reorder.drag?.key)
       }.filterNotNull().collect { (_, event) -> onWindowChange(event) }
     }
     LaunchedEffect(Unit) {
@@ -633,7 +516,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
       }
     }
     LaunchedEffect(Unit) {
-      snapshotFlow { listState.isScrollInProgress || drag != null }.collect { if (it) openSwipe.close() }
+      snapshotFlow { listState.isScrollInProgress || reorder.drag != null }.collect { if (it) openSwipe.close() }
     }
   }
 
@@ -643,12 +526,12 @@ class ReorderableListView(context: Context, appContext: AppContext) :
     awaitEachGesture {
       // Before the rows see it.
       val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+      isTouched = true
       if (openSwipe.isOpen) {
-        // A tap elsewhere only closes the open row, which handles touches on itself.
-        if (focus.list?.localToRoot(down.position)?.let(openSwipe::contains) == false) {
-          openSwipe.close()
-          swallowTap(down)
-        }
+        // A tap elsewhere only closes the open row, which handles touches on itself. Not before the finger
+        // lifts: this may become Android's Back, which would find nothing left to close and leave the screen.
+        val isElsewhere = focus.list?.localToRoot(down.position)?.let(openSwipe::contains) == false
+        if (isElsewhere && swallowTap(down)) openSwipe.close()
         return@awaitEachGesture
       }
       // There a long press selects text.
@@ -660,65 +543,10 @@ class ReorderableListView(context: Context, appContext: AppContext) :
         if (follow(down, drag)) drop(drag)
       } finally {
         // Not dropped: the gesture was taken away, for example by a dialog.
-        if (drag.held && this@ReorderableListView.drag === drag) cancelDrag()
+        if (drag.held) cancel(drag)
       }
-    }
-  }
-
-  /** Follows the finger until it lifts, keeping every event from the rows and the scrolling. False: it was cancelled. */
-  private suspend fun AwaitPointerEventScope.follow(down: PointerInputChange, drag: Drag): Boolean {
-    while (true) {
-      val change = awaitPointerEvent(PointerEventPass.Initial).run {
-        val change = changes.find { it.id == down.id }
-        // Compose reports a cancelled gesture as a finger that lifts, already consumed.
-        if (change == null || (change.changedToUpIgnoreConsumed() && change.isConsumed)) return false
-        changes.forEach { it.consume() }
-        change
-      }
-      drag.finger = change.position.y
-      if (!change.pressed) return true
     }
   }
 
   // endregion
-}
-
-/** Whether a touch is on the text field being edited. */
-private class FocusInList {
-  var list: LayoutCoordinates? = null
-  var inside = false
-
-  fun isInFocusedField(view: View, position: Offset): Boolean {
-    if (!inside) return false
-    val touch = list?.takeIf { it.isAttached }?.localToRoot(position) ?: return false
-    val field = Rect().also(view::getFocusedRect)
-    return field.contains(touch.x.roundToInt(), touch.y.roundToInt())
-  }
-}
-
-/** False when the finger lifts or moves first, or something inside took the gesture. */
-private suspend fun AwaitPointerEventScope.awaitLongPress(down: PointerInputChange): Boolean =
-  withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-    while (true) {
-      val event = awaitPointerEvent(PointerEventPass.Main)
-      val change = event.changes.singleOrNull()?.takeIf { it.id == down.id } ?: break
-      // Buttons and text fields consume the down itself.
-      if (change.changedToDownIgnoreConsumed()) continue
-      val moved = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
-      if (!change.pressed || change.isConsumed || moved) break
-    }
-    false
-  } ?: true
-
-/** Keeps a tap from what is inside, but not a scroll or swipe that starts the same way. True: it was a tap. */
-internal suspend fun AwaitPointerEventScope.swallowTap(down: PointerInputChange): Boolean {
-  down.consume()
-  while (true) {
-    val change = awaitPointerEvent(PointerEventPass.Initial).changes.find { it.id == down.id } ?: return false
-    if (!change.pressed) {
-      change.consume()
-      return true
-    }
-    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) return false
-  }
 }
