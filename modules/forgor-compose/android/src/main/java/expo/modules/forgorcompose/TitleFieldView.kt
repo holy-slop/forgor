@@ -30,6 +30,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
@@ -180,25 +181,27 @@ class TitleFieldView(context: Context, appContext: AppContext) :
         letterSpacing = letterSpacing.sp
       )
     }
-    BasicTextField(
-      state = field,
-      modifier = ModifierRegistry.applyModifiers(props.modifiers.value, appContext, this@Content, globalEventDispatcher)
-        .focusRequester(focus)
-        .onFocusChanged { lines.focused(it.isFocused) },
-      inputTransformation = input,
-      textStyle = style,
-      // "Go" is the only action Compose leaves to us: Next and Done move or drop the focus. It is also the
-      // only kind of Return that puts no "\n" into the text.
-      keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = true, KeyboardType.Text, ImeAction.Go),
-      onKeyboardAction = { go() },
-      cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-      decorator = TextFieldDecorator { innerTextField ->
-        val title = shown
-        Box {
-          Box(if (title == null) Modifier else Modifier.drawWithContent {}) { innerTextField() }
-          if (title != null) BasicText(title.ifEmpty { ZWSP }, style = style)
+    InterceptPlatformTextInput(KeyboardOrder) {
+      BasicTextField(
+        state = field,
+        modifier = ModifierRegistry.applyModifiers(props.modifiers.value, appContext, this@Content, globalEventDispatcher)
+          .focusRequester(focus)
+          .onFocusChanged { lines.focused(it.isFocused) },
+        inputTransformation = input,
+        textStyle = style,
+        // "Go" is the only action Compose leaves to us: Next and Done move or drop the focus. It is also the
+        // only kind of Return that puts no "\n" into the text.
+        keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = true, KeyboardType.Text, ImeAction.Go),
+        onKeyboardAction = { go() },
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        decorator = TextFieldDecorator { innerTextField ->
+          val title = shown
+          Box {
+            Box(if (title == null) Modifier else Modifier.drawWithContent {}) { innerTextField() }
+            if (title != null) BasicText(title.ifEmpty { ZWSP }, style = style)
+          }
         }
-      }
-    )
+      )
+    }
   }
 }
