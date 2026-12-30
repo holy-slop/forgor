@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 
 /**
- * What to start a Material picker with, whose own state begins anew with every other `initialDate`. So it
- * must not get back what was just picked in it: the clock would jump from the minutes back to the hours, and
- * a quick second tap would be undone. `shown` is the value outside, as text; while it is what the picker
+ * What to start a Material calendar with, whose own state begins anew with every other `initialDate`. So it
+ * must not get back what was just picked in it: a quick second tap would be undone. `shown` is the value outside, as text; while it is what the picker
  * reported last, `start` stays. When it changes otherwise (a quick pick), or the change was refused, there is
  * a new `start` and a new `key` for the picker.
  *
  * Call `picked` with what `shown` is going to be, before passing it on. `isShown` tells a report that is no news;
- * a drag reports faster than this is rendered, so comparing with `shown` would drop a way back to it.
+ * quick taps are reported before this is rendered, so comparing with `shown` would drop a way back to it.
  */
 export function useShownPick(shown: string) {
   const [state, setState] = useState({ start: shown, now: shown, key: 0 });

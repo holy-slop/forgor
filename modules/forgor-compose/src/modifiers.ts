@@ -39,8 +39,5 @@ export const keepVisible = (active: boolean, key = 0): ModifierConfig => createM
  */
 export const followTap = (): ModifierConfig => createModifier('followTap');
 
-/**
- * Around the clock of `DateTimePicker`, set to this time, in something that scrolls: only dragging its hand
- * turns it. Material's dial takes every drag, so scrolling past it would set another time.
- */
-export const clockInScroll = (time: { hour: number; minute: number }): ModifierConfig => createModifier('clockInScroll', time);
+/** For what has no `enabled` of its own: while `off` it is faded, silent for TalkBack and takes no taps. It can be scrolled past. */
+export const turnedOff = (off: boolean): ModifierConfig => createModifier('turnedOff', { off });

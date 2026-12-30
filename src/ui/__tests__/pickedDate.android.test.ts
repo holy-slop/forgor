@@ -1,5 +1,5 @@
 import { restoreTimeZone, setTimeZone } from '../../__tests__/helpers/timeZone';
-import { dayOfPicker, pickerDay, pickerTime, timeOfPicker } from '../pickedDate';
+import { dayOfPicker, pickerDay } from '../pickedDate';
 
 afterEach(restoreTimeZone);
 
@@ -16,16 +16,5 @@ describe.each(ZONES)('in %s', (zone) => {
   test.each(DAYS)('%s goes to the calendar and back', (day) => {
     expect(new Date(pickerDay(day)).getTime()).toBe(Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8)));
     expect(dayOfPicker(new Date(pickerDay(day)))).toBe(day);
-  });
-
-  test('every time of day goes to the clock and back', () => {
-    for (let hour = 0; hour < 24; hour++) {
-      for (const minute of [0, 1, 30, 59]) {
-        const date = new Date(pickerTime({ hour, minute }));
-        // The clock works in the device's own time.
-        expect([date.getHours(), date.getMinutes()]).toEqual([hour, minute]);
-        expect(timeOfPicker(date)).toEqual({ hour, minute });
-      }
-    }
   });
 });

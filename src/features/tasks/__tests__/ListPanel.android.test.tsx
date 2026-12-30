@@ -199,6 +199,57 @@ describe('Date', () => {
   });
 });
 
+describe('a choice is not lost by leaving', () => {
+  const chosen: Record<'move' | 'tag' | 'date', () => Promise<void>> = {
+    move: async () => { await screen.press('list-picker'); await screen.press('list-option-1'); },
+    tag: () => screen.type('tag-field', 'soon\n'),
+    date: () => screen.press('clear-due'),
+  };
+  test.each(['move', 'tag', 'date'] as const)('%s', async (kind) => {
+    const { onClose } = await showPanel({ kind });
+    await chosen[kind]();
+    for (const leave of [() => screen.leaveSheet('swipe'), () => screen.leaveSheet('scrim'), screen.back]) {
+      await leave();
+      expect(screen.has('panel-discard')).toBe(true);
+      await screen.press('panel-keep');
+    }
+    expect(onClose).not.toHaveBeenCalled();
+    await screen.press('panel-cancel');
+    expect(onClose).toHaveBeenCalledWith(false);
+  });
+});
+
+describe('says what went wrong and stays open', () => {
+  test('a deletion that is refused', async () => {
+    const { onClose } = await showPanel({ kind: 'delete' }, { apply: () => false });
+    await screen.press('panel-done');
+    expect(screen.all('AlertDialogView')).toHaveLength(1);
+    expect(texts()).toContain('Changes could not be saved.');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test('tags that are refused', async () => {
+    await showPanel({ kind: 'tag' }, { apply: () => false });
+    await screen.type('tag-field', 'soon\n');
+    await screen.press('panel-done');
+    expect(isOpen()).toBe(true);
+    expect(texts()).toContain('Changes could not be saved.');
+  });
+
+  test('a move while a title edit is unsaved', async () => {
+    await showPanel({ kind: 'move' });
+    const message = 'Resolve the unsaved title edit before moving.';
+    expect(texts()).not.toContain(message);
+    const snapshot = fx.source.getSnapshot();
+    const refused = { ...snapshot, refusedEdit: { uid: 'rent' } } as typeof snapshot;
+    jest.spyOn(fx.source, 'getSnapshot').mockReturnValue(refused);
+    await screen.press('list-picker');
+    await screen.press('list-option-1');
+    expect(texts()).toContain(message);
+    expect(screen.isEnabled('panel-done')).toBe(false);
+  });
+});
+
 test('Add Tags adds them to each and remembers them', async () => {
   await show();
   const note = jest.spyOn(fx.meta, 'noteTagsUsed');

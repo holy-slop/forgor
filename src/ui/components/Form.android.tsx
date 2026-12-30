@@ -1,4 +1,4 @@
-import { Box, Column, Row, Shape, Surface, Text } from '@expo/ui/jetpack-compose';
+import { Box, Column, FlowRow, Row, Shape, Surface, Text } from '@expo/ui/jetpack-compose';
 import {
   alpha, clickable, defaultMinSize, fillMaxWidth, padding, semantics, testID, toggleable, weight, type ModifierConfig,
 } from '@expo/ui/jetpack-compose/modifiers';
@@ -47,7 +47,7 @@ export function FormRow({
   leading?: ReactNode;
   subtitle?: string;
   subtitleColor?: string;
-  /** The current value, in secondary text. It gets the room that a short `label` leaves. */
+  /** The current value, in secondary text. Beside the label, or below it when both don't fit in a line. */
   value?: string;
   trailing?: ReactNode;
   role?: 'destructive';
@@ -65,6 +65,12 @@ export function FormRow({
   const press: ModifierConfig[] = !onPress ? []
     : checked !== undefined ? [toggleable(checked, onPress, { role: control, enabled: !off })]
       : [spoken({ button: true, disabled: off }), ...(off ? [] : [clickable(onPress)])];
+  const text = (
+    <>
+      <Text color={role === 'destructive' ? error : labelColor ?? onSurface} style={{ typography: 'bodyLarge' }}>{label}</Text>
+      {subtitle ? <Text color={subtitleColor ?? onSurfaceVariant} style={{ typography: 'bodyMedium' }}>{subtitle}</Text> : null}
+    </>
+  );
   return (
     <Row verticalAlignment="center" horizontalArrangement={{ spacedBy: 12 }}
       modifiers={[
@@ -73,15 +79,13 @@ export function FormRow({
         padding(ROW_SIDE_INSET, 8, ROW_SIDE_INSET, 8),
       ]}>
       {leading}
-      <Column modifiers={value === undefined ? [weight(1)] : []}>
-        <Text color={role === 'destructive' ? error : labelColor ?? onSurface} style={{ typography: 'bodyLarge' }}>{label}</Text>
-        {subtitle ? <Text color={subtitleColor ?? onSurfaceVariant} style={{ typography: 'bodyMedium' }}>{subtitle}</Text> : null}
-      </Column>
-      {value !== undefined ? (
-        <Text color={onSurfaceVariant} maxLines={2} overflow="ellipsis" style={{ typography: 'bodyMedium', textAlign: 'end' }} modifiers={[weight(1)]}>
-          {value}
-        </Text>
-      ) : null}
+      {value === undefined ? <Column modifiers={[weight(1)]}>{text}</Column> : (
+        // Side by side, or the value below the label when a line is too short for both.
+        <FlowRow horizontalArrangement="spaceBetween" modifiers={[weight(1)]}>
+          <Column modifiers={[padding(0, 0, 12, 0)]}>{text}</Column>
+          <Text color={onSurfaceVariant} maxLines={2} overflow="ellipsis" style={{ typography: 'bodyMedium' }} modifiers={[padding(0, 2, 0, 2)]}>{value}</Text>
+        </FlowRow>
+      )}
       {trailing ? <Box>{trailing}</Box> : null}
     </Row>
   );

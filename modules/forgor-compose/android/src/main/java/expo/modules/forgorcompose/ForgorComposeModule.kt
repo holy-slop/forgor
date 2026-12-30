@@ -13,9 +13,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -40,7 +45,8 @@ private const val END_FOCUS_BELOW = "endFocusBelow"
 private const val ON_FIRST_LINE = "onFirstLine"
 private const val KEEP_VISIBLE = "keepVisible"
 private const val FOLLOW_TAP = "followTap"
-private const val CLOCK_IN_SCROLL = "clockInScroll"
+private const val TURNED_OFF = "turnedOff"
+private const val OFF_ALPHA = 0.38f
 
 @OptimizedRecord
 data class SystemBarsPaddingParams(
@@ -65,10 +71,18 @@ data class KeepVisibleParams(
 ) : Record
 
 @OptimizedRecord
-data class ClockInScrollParams(
-  @Field val hour: Int = 0,
-  @Field val minute: Int = 0
+data class TurnedOffParams(
+  @Field val off: Boolean = false
 ) : Record
+
+/** Faded, silent for TalkBack and deaf to taps. A swipe still scrolls what it is in. */
+private fun Modifier.turnedOff() = alpha(OFF_ALPHA)
+  .clearAndSetSemantics {}
+  .pointerInput(Unit) {
+    awaitPointerEventScope {
+      while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (it.changedToUp()) it.consume() }
+    }
+  }
 
 /** Takes the height of one line of a title and puts the content in its middle, whatever its own height. */
 @Composable
@@ -118,9 +132,8 @@ class ForgorComposeModule : Module() {
         Modifier.keepVisible(params.active, params.key)
       }
       ModifierRegistry.register(FOLLOW_TAP) { _, _, _, _ -> Modifier.followTap() }
-      ModifierRegistry.register(CLOCK_IN_SCROLL) { map, _, converterContext, _ ->
-        val params = recordFromMap<ClockInScrollParams>(map, converterContext)
-        Modifier.clockInScroll(params.hour, params.minute)
+      ModifierRegistry.register(TURNED_OFF) { map, _, converterContext, _ ->
+        if (recordFromMap<TurnedOffParams>(map, converterContext).off) Modifier.turnedOff() else Modifier
       }
     }
 
@@ -131,7 +144,7 @@ class ForgorComposeModule : Module() {
       ModifierRegistry.unregister(ON_FIRST_LINE)
       ModifierRegistry.unregister(KEEP_VISIBLE)
       ModifierRegistry.unregister(FOLLOW_TAP)
-      ModifierRegistry.unregister(CLOCK_IN_SCROLL)
+      ModifierRegistry.unregister(TURNED_OFF)
     }
 
     Function("is24HourFormat") {
@@ -165,6 +178,10 @@ class ForgorComposeModule : Module() {
     }
 
     View(ColorFieldView::class) {
+      Events("onPick")
+    }
+
+    View(ClockFieldView::class) {
       Events("onPick")
     }
 

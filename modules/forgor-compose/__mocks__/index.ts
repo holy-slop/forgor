@@ -19,6 +19,7 @@ import type { SwipeAction, SwipeRowProps } from '../src/SwipeRow';
  * - `Sheet` shows its content while presented, inside a `Sheet` element whose `leave('swipe' | 'back' |
  *   'scrim')` does what the user's attempt to close it would.
  * - `is24HourFormat` is a `jest.fn` that says no.
+ * - `ClockField` is the real one, down to a `ClockFieldView` element.
  * - `ColorField` and `RefreshBox` are elements with their props.
  */
 
@@ -66,6 +67,7 @@ export function RefreshBox(props: RefreshBoxProps) {
 
 export const is24HourFormat = jest.fn(() => false);
 
+export { ClockField } from '../src/ClockField';
 export { Held } from '../src/Held';
 export { useSheetBack, useSheetGuard } from '../src/sheetHandlers';
-export { clockInScroll, endFocusBelow, followTap, keepVisible, onFirstLine, spoken, systemBarsPadding } from '../src/modifiers';
+export { endFocusBelow, followTap, keepVisible, onFirstLine, spoken, systemBarsPadding, turnedOff } from '../src/modifiers';

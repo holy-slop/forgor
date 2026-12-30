@@ -1,14 +1,17 @@
 import { act } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 import { createRoot } from 'test-renderer';
 
 import { androidTree } from '../../../../__tests__/helpers/androidTree';
 import { restoreTimeZone, setTimeZone } from '../../../../__tests__/helpers/timeZone';
+import { is24HourFormat } from '../../../../../modules/forgor-compose';
 import type { Recurrence, Task } from '../../../../model';
 import { editingActivity } from '../../../../ui/editingActivity';
 import { listFixture } from '../../../__tests__/helpers/workspaceSource';
 import { LIST_UNAVAILABLE } from '../../listLogic';
 import { dueParts, dueSubtitle, setTime } from '../dueLogic';
 import { recurrenceForPreset, REPEAT_PRESETS } from '../repeatLogic';
+import { FOREIGN_RULE } from '../useRepeatPicker';
 import { TaskDetailsSheet } from '../TaskDetailsSheet';
 
 /** The details sheet in Compose, over the real store. */
@@ -54,12 +57,12 @@ const pickDay = async (day: string) => {
   await report('due-date-picker', pickerProps('due-date-picker').initialDate);
   await report('due-date-picker', Date.parse(day + 'T00:00:00Z'));
 };
-/** What `@expo/ui` sends: the shown day with the new time, in the device's zone. */
-const pickTime = (hour: number, minute: number) => {
-  const date = new Date(pickerProps('due-time-picker').initialDate);
-  date.setHours(hour, minute);
-  return report('due-time-picker', date.getTime());
-};
+/** The native clock counts what it reports, and JavaScript says how far it has heard. */
+const clock = () => screen.all('ClockFieldView')[0].props;
+const pickTime = (hour: number, minute: number) =>
+  act(async () => clock().onPick({ nativeEvent: { hour, minute, count: clock().heard + 1 } }));
+const setReadOnly = () => act(async () => fx.workspace.store.transact(tx =>
+  tx.put('lists', fx.listId, { ...tx.get('lists', fx.listId)!.data, readOnly: true })));
 const isOn = (id: string) => screen.get(id).props.value as boolean;
 const switchTo = (id: string, on: boolean) => act(async () => screen.get(id).props.onCheckedChange({ nativeEvent: { value: on } }));
 /** Return in a field that adds something. */
@@ -96,8 +99,6 @@ describe('the draft', () => {
     await show([{ uid: 'milk', title: 'Milk', due: '2026-05-01T08:15:30Z', notes: 'Two', url: 'x' }]);
     await screen.press('due-date-row');
     await report('due-date-picker', pickerProps('due-date-picker').initialDate);
-    await screen.press('due-time-row');
-    await report('due-time-picker', pickerProps('due-time-picker').initialDate);
     await screen.press('details-done');
     expect(dispatch).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -200,6 +201,10 @@ describe('a date', () => {
       await show([{ uid: 'milk', title: 'Milk', due: setTime(day, 12, 0) }]);
       await screen.press('due-time-row');
       await pickTime(2, 30);
+      // The clock shows it, too, and also when that is no change.
+      expect(clock()).toMatchObject({ hour: 3, minute: 30, heard: 1 });
+      await pickTime(2, 30);
+      expect(clock()).toMatchObject({ hour: 3, minute: 30, heard: 2 });
       await screen.press('details-done');
       expect(dueParts(task().due)).toEqual({ day, timed: true, hour: 3, minute: 30 });
     });
@@ -220,15 +225,45 @@ describe('a date', () => {
     expect(pickerProps('due-date-picker').initialDate).toBe(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()));
   });
 
-  test('a drag back to where it began counts, however fast', async () => {
-    await show([{ uid: 'milk', title: 'Milk', due: setTime('2026-05-01', 12, 0) }]);
-    await screen.press('due-time-row');
-    const { initialDate, onDateSelected } = pickerProps('due-time-picker');
-    const at = (minute: number) => ({ nativeEvent: { date: new Date(initialDate).setMinutes(minute) } });
-    // All before anything is drawn again.
-    await act(async () => { onDateSelected(at(30)); onDateSelected(at(0)); });
+  test('a second tap back to the first day counts, however fast', async () => {
+    await show([{ uid: 'milk', title: 'Milk', due: '2026-05-01' }]);
+    await screen.press('due-date-row');
+    const { onDateSelected } = pickerProps('due-date-picker');
+    // Both before anything is drawn again.
+    await act(async () => {
+      for (const day of [4, 1]) onDateSelected({ nativeEvent: { date: Date.UTC(2026, 4, day) } });
+    });
     await screen.press('details-done');
-    expect(task().due).toBe(setTime('2026-05-01', 12, 0));
+    expect(task().due).toBe('2026-05-01');
+  });
+
+  test('a quick pick begins the calendar anew, also on the day it began with', async () => {
+    await show([{ uid: 'milk', title: 'Milk', due: '2026-05-01' }]);
+    await screen.press('due-date-row');
+    await screen.press('quick-today');
+    const calendar = screen.get('due-date-picker');
+    await pickDay('2026-05-04');
+    expect(screen.get('due-date-picker')).toBe(calendar);
+    await screen.press('quick-today');
+    expect(screen.get('due-date-picker')).not.toBe(calendar);
+  });
+
+  test('the clock is told the 12 or 24-hour setting, also when it changes', async () => {
+    const appStateListeners: ((state: AppStateStatus) => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_, listener) => {
+      appStateListeners.push(listener as (state: AppStateStatus) => void);
+      return { remove() {} } as ReturnType<typeof AppState.addEventListener>;
+    });
+    await show([{ uid: 'milk', title: 'Milk', due: setTime('2026-05-01', 9, 30) }]);
+    await screen.press('due-time-row');
+    expect(clock()).toMatchObject({ hour: 9, minute: 30, is24Hour: false });
+    await pickTime(10, 45);
+    jest.mocked(is24HourFormat).mockReturnValue(true);
+    // The user comes back from the device's settings.
+    await act(async () => appStateListeners.forEach(changed => changed('active')));
+    expect(screen.texts('due-time-row')).toEqual(['Time', '10:45']);
+    expect(clock()).toMatchObject({ hour: 10, minute: 45, is24Hour: true });
+    jest.mocked(is24HourFormat).mockReturnValue(false);
   });
 
   test('the quick picks scroll sideways, and only while the calendar is open', async () => {
@@ -255,7 +290,51 @@ describe('a date', () => {
   });
 });
 
+test('the calendar and the clock are off with the form', async () => {
+  await show([{ uid: 'milk', title: 'Milk', due: setTime('2026-05-01', 9, 30) }]);
+  await screen.press('due-date-row');
+  await screen.press('due-time-row');
+  const off = () => ['due-date-picker', 'due-time-picker'].map(id => screen.modifier(id, 'turnedOff')?.off);
+  expect([...off(), clock().enabled]).toEqual([false, false, true]);
+  await setReadOnly();
+  expect([...off(), clock().enabled]).toEqual([true, true, false]);
+});
+
+test('fields and suggestions stay above the keyboard', async () => {
+  await show([{ uid: 'milk', title: 'Milk' }, { uid: 'bread', title: 'Bread', tags: ['shop'] }]);
+  /** Of the elements around it, the nearest with this modifier. */
+  const around = (id: string, type: string) => {
+    for (let i = screen.get(id).parent; i; i = i.parent) {
+      const found = (i.props.modifiers as { $type: string }[] | undefined)?.find(m => m.$type === type);
+      if (found) return found;
+    }
+  };
+  const focus = (id: string, value: boolean) => act(async () => screen.get(id).props.onFocusChanged({ nativeEvent: { value } }));
+  expect(around('details-notes', 'followTap')).toBeDefined();
+  expect(around('tag-field', 'keepVisible')).toMatchObject({ active: false });
+  await focus('tag-field', true);
+  expect(around('tag-field', 'keepVisible')).toMatchObject({ active: true });
+  expect(around('tag-option-0', 'keepVisible')).toBe(around('tag-field', 'keepVisible'));
+  await focus('tag-field', false);
+  await focus('subtask-input', true);
+  await submit('subtask-input', 'One');
+  expect(around('subtask-input', 'keepVisible')).toMatchObject({ active: true, key: 1 });
+  await submit('subtask-input', 'Two');
+  expect(around('subtask-input', 'keepVisible')).toMatchObject({ active: true, key: 2 });
+  await focus('subtask-input', false);
+  expect(around('subtask-input', 'keepVisible')).toMatchObject({ active: false });
+});
+
 describe('repeating', () => {
+  test('a rule from another app says that it is kept, and is', async () => {
+    const recurrence: Recurrence = { kind: 'custom', raw: 'FREQ=MONTHLY;BYDAY=2TU' };
+    await show([{ uid: 'milk', title: 'Milk', due: '2027-03-01', recurrence }]);
+    expect(screen.texts()).toContain(FOREIGN_RULE);
+    await screen.type('details-title', 'Oat milk');
+    await screen.press('details-done');
+    expect(task()).toMatchObject({ title: 'Oat milk', recurrence });
+  });
+
   const due = '2027-03-01';
   const start: Seed = { uid: 'milk', title: 'Milk', due };
 
@@ -376,8 +455,7 @@ describe('the list', () => {
   test('can turn read-only: the form goes off and the text stays', async () => {
     await show();
     await screen.type('details-title', 'Oat milk');
-    await act(async () => fx.workspace.store.transact(tx =>
-      tx.put('lists', fx.listId, { ...tx.get('lists', fx.listId)!.data, readOnly: true })));
+    await setReadOnly();
     expect(screen.texts()).toContain('This list is read-only.');
     expect(screen.isEnabled('details-done')).toBe(false);
     expect(screen.isEnabled('list-picker')).toBe(false);
