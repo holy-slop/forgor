@@ -153,7 +153,7 @@ export function HomeScreen({ services, navigate, active, issues, faults, nextclo
         <HomeMenu state={state} services={services} issues={issues} faults={faults} nextcloud={nextcloud} />
       )}
       search={searching ? (
-        <BottomSearchField query={query} onChange={setQuery} testIDPrefix="home-search"
+        <BottomSearchField query={query} onChange={setQuery} testIDPrefix="home-search" isEditor={false}
           onCancel={() => { setQuery(''); setSearching(false); }} />
       ) : undefined}>
       {query.trim() ? (

@@ -108,12 +108,12 @@ test('an error in a disabled settings sheet is not dimmed', async () => {
   expect(row.props.modifiers.map((m: { $type: string }) => m.$type)).not.toContain('alpha');
 });
 
-test('a search counts as an editor only while there is text', async () => {
-  const field = (query: string) => <BottomSearchField query={query} onChange={() => {}} onCancel={() => {}} />;
-  await show(field(''));
-  expect(editingActivity.getSnapshot()).toBe(0);
-  await act(async () => root.render(field('milk')));
+test('an open search counts as an editor, also before anything is typed, unless its screen counts it', async () => {
+  const field = (isEditor?: boolean) => <BottomSearchField query="" onChange={() => {}} onCancel={() => {}} isEditor={isEditor} />;
+  await show(field());
   expect(editingActivity.getSnapshot()).toBe(1);
+  await act(async () => root.render(field(false)));
+  expect(editingActivity.getSnapshot()).toBe(0);
 });
 
 test('a field\'s placeholder is not read beside its name', async () => {

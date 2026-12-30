@@ -6,6 +6,7 @@ import type { AccountConnection } from '../../../data/account/connection';
 import type { DemoFaults } from '../../../data/demo';
 import { makeWorkspace, type WorkspaceSeed } from '../../../data/store/__tests__/fixtures';
 import { NEXT_NOTICE_DELAY_MS } from '../../../ui/components/NoticeAlert';
+import { editingActivity } from '../../../ui/editingActivity';
 import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
 import { boardsSourceOf } from '../../sources';
 import { HomeScreen } from '../HomeScreen';
@@ -324,7 +325,10 @@ describe('the settings sheet', () => {
 test('search opens from its pill, shows results while there is text, and Back leaves it', async () => {
   await show();
   await screen.press('home-search');
+  // Sync Issues may still open by itself, until something is typed.
+  expect(editingActivity.getSnapshot()).toBe(0);
   await screen.type('home-search-field', 'milk');
+  expect(editingActivity.getSnapshot()).toBe(1);
   expect(screen.texts()).toContain('Not on Android yet');
   expect(screen.has('tile-today')).toBe(false);
   await screen.press('home-search-clear');

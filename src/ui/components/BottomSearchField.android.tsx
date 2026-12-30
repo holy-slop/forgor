@@ -10,17 +10,21 @@ import { FieldPlaceholder } from './FieldPlaceholder';
 /**
  * A search field with its own way back. On Android it takes the place of the top bar: pass it as `Screen`'s
  * `search`. Mount it to open the search (it takes focus), unmount it on Cancel, which is also what Back
- * does. With text it counts as an editor (`editingActivity`), so the conflict editor doesn't cover it.
+ * does. While open it counts as an editor (`editingActivity`), so the conflict editor doesn't cover it.
  */
-export function BottomSearchField({ query, onChange, onCancel, placeholder = 'Search', testIDPrefix = 'list-search' }: {
+export function BottomSearchField({
+  query, onChange, onCancel, placeholder = 'Search', testIDPrefix = 'list-search', isEditor = true,
+}: {
   query: string;
   onChange: (query: string) => void;
   onCancel: () => void;
   placeholder?: string;
   /** Before `-field`, `-clear` and `-cancel`. */
   testIDPrefix?: string;
+  /** false: the screen itself says when its search counts as an editor (Home, once something is typed). */
+  isEditor?: boolean;
 }) {
-  useEditingActivity(query !== '');
+  useEditingActivity(isEditor);
   useBack(true, onCancel);
   const { onSurface, primary } = useColors();
   // Seeded once: the field owns its text and reports every edit through onChange.
