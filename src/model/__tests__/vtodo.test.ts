@@ -3,7 +3,7 @@ import { existsSync } from 'fs';
 import { join } from 'path';
 
 import type { Task } from '../types';
-import { createTodoIcs, parseTodo, updateTodoIcs, withUid } from '../vtodo';
+import { createTodoIcs, hasOnlyTitleAndPlace, parseTodo, updateTodoIcs, withUid } from '../vtodo';
 import { changedNames, loadFixtures, semanticDiff } from './icsDiff';
 
 const NOW = new Date('2026-12-15T12:00:00Z');
@@ -302,4 +302,18 @@ describe('withUid', () => {
     const ics = createTodoIcs({ uid: 'a', title: 'A', tags: [], completed: false, sortOrder: 1 }, NOW).replace(/\r\n/g, '\n');
     expect(withUid(ics, 'b')).toBe(ics.replace('\nUID:a\n', '\nUID:b\n'));
   });
+});
+
+describe('hasOnlyTitleAndPlace', () => {
+  const made = createTodoIcs({ uid: 'a', title: 'Ca', tags: [], completed: false, sortOrder: 5, parentUid: 'p' });
+  const plus = (line: string) => made.replace('END:VTODO', line + '\r\nEND:VTODO');
+  test('what the app writes for a new row', () => expect(hasOnlyTitleAndPlace(made)).toBe(true));
+  test.each(['STATUS:NEEDS-ACTION', 'PRIORITY:0', 'PERCENT-COMPLETE:0', 'SEQUENCE:2'])('and %s', line => {
+    expect(hasOnlyTitleAndPlace(plus(line))).toBe(true);
+  });
+  test.each([
+    'LOCATION:Office', 'DESCRIPTION:Notes', 'DUE;VALUE=DATE:20260601', 'PRIORITY:1', 'STATUS:IN-PROCESS', 'PERCENT-COMPLETE:50',
+    'X-SOMETHING:1', 'RELATED-TO;RELTYPE=CHILD:b', 'BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nEND:VALARM',
+  ])('not with %s', line => expect(hasOnlyTitleAndPlace(plus(line))).toBe(false));
+  test('not what can\'t be read', () => expect(hasOnlyTitleAndPlace('nonsense')).toBe(false));
 });

@@ -162,10 +162,10 @@ export function useTaskListScreen({ source, account, meta, sync, title, color }:
     name, accent, state, readOnly, local, sort, notices, env, details, openDetails, closeDetails, panel, open, closePanel, icon,
     selection, toggle, select, ids, apply, search, setSearch, searchKey, openSearch, batch, runMove, moving,
     retiringUid, editing, refresh, rows, targets, shown, filtering, locked, showBubble, editable, rowActions, addTask,
-    setPreferences(sort: Sort, showCompleted: boolean) {
-      // Not the order that `onSave` holds, when the menu itself has taken the focus.
-      setPosition(now => now?.order && !now.after ? undefined : now);
-      return local.preferences({ sort, showCompleted });
+    setPreferences(next: Sort, showCompleted: boolean) {
+      // Another sort counts at once. The menu itself has taken the focus, so `onSave` holds the old order.
+      if (next !== sort) setPosition(now => now?.order && !now.after ? undefined : now);
+      return local.preferences({ sort: next, showCompleted });
     },
     selectAll: () => setSelection(new Set(rows.map(keyExtractor))),
     completeSelected: () => {

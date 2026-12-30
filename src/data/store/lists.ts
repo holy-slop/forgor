@@ -1,9 +1,10 @@
 import type { Task, TaskList, TaskMap } from '../../model';
 import { SORT_ORDER_STEP } from '../../model/types';
+import { hasOnlyTitleAndPlace } from '../../model/vtodo';
 import { retagTasks } from '../../model/tags';
 import { childrenOf, descendantsOf, updateTask as updateTaskMap } from '../../model/tree';
 import { removeContainer, setLocation } from './location';
-import type { Tx } from './types';
+import type { StoreState, Tx } from './types';
 
 const EMPTY_MAP: TaskMap = {};
 
@@ -98,6 +99,22 @@ export function deleteTasks(tx: Tx, listId: string, uids: readonly string[], rea
     if (id) tx.remove('tasks', id, reason);
   }
   return [...doomed];
+}
+
+/**
+ * The reminder has nothing but the title and the place it had when it was stored as `saved`: neither the
+ * user nor a sync has added anything, not even what the app doesn't show (a location). False in doubt.
+ */
+export function hasGainedNothing({ tables, index }: StoreState, listId: string, saved: Task): boolean {
+  const id = index.taskIdByUid.get(listId)?.get(saved.uid);
+  const row = id === undefined ? undefined : tables.tasks.get(id);
+  if (!row || row.sync?.deleted || row.sync?.held) return false;
+  const { task } = row.data;
+  if (task.title !== saved.title || task.sortOrder !== saved.sortOrder || (task.parentUid ?? '') !== (saved.parentUid ?? '')) return false;
+  if (task.notes || task.due || task.start || task.url || task.recurrence || task.completed || task.completedAt || task.tags.length) return false;
+  if (Object.values(index.tasksByList.get(listId) ?? EMPTY_MAP).some(t => t.parentUid === saved.uid)) return false;
+  const { origin } = row;
+  return origin === undefined || hasOnlyTitleAndPlace(String((origin as { ics?: string }).ics));
 }
 
 export function moveTasks(tx: Tx, fromListId: string, uid: string, toListId: string): { uid: string } {

@@ -99,6 +99,15 @@ test('Return in a sorted list keeps the blank editor below the sibling subtree',
   expect(rows.map((row) => row.uid)).toEqual(['a', 'c', 'd', 'z', 'b', 'e', 'f']);
 });
 
+test('without the row it was made in, the blank editor of a sorted list goes last, whatever the order knows of it', () => {
+  const map = { ...tasks, z: task('z', { title: '', sortOrder: 5 }) };
+  const last = (draft: Parameters<typeof listRows>[3]) =>
+    listRows(map, { collapsed: new Set(), showCompleted: false }, 'title', draft).at(-1)!.uid;
+  expect(last({ uid: 'z', after: 'gone' })).toBe('z');
+  expect(last({ uid: 'z', after: 'gone', order: ['z', 'a'] })).toBe('z');
+  expect(last({ uid: 'z' })).toBe('z');
+});
+
 const recurrence = { kind: 'structured', frequency: 'daily', interval: 1, end: { kind: 'never' } } as const;
 test('untouched Date has no submit patch, explicit removal affects only dated tasks', () => {
   const map = {

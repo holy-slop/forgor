@@ -1,7 +1,7 @@
 import type { Task, TaskMap } from '../../model';
 import { initialState, reducer, type Action, type State } from '../../model/reducer';
 import type { LocalStore } from './localStore';
-import { applyTaskDiff, deleteTasks } from './lists';
+import { applyTaskDiff, deleteTasks, hasGainedNothing } from './lists';
 
 export interface ListSnapshot {
   ui: State;
@@ -189,6 +189,11 @@ export class ListSession {
     this.set(patch);
     this.emit();
     return true;
+  }
+
+  /** `hasGainedNothing` since `saved` was in a snapshot. */
+  hasGainedNothing(saved: Task): boolean {
+    return hasGainedNothing(this.store.getState(), this.listId, saved);
   }
 
   dispose(): void {

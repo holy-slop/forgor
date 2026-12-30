@@ -207,7 +207,7 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList, {
         // The destination and mounted handle together identify this handoff.
         if (uid !== editingUid || (field && fields.get(uid) !== field)) return;
         focusedRef.current = { uid, field: fields.get(uid) };
-        for (const outgoing of fresh) {
+        for (const outgoing of [...fresh.keys()]) {
           if (outgoing !== uid && outgoing !== removingRef.current && endEdit('blurEdit', outgoing, knownTitle(outgoing))) drafts.delete(outgoing);
         }
         for (const outgoing of fields.keys()) {

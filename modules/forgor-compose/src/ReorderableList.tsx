@@ -34,7 +34,7 @@ export interface ReorderableListProps<T> {
   /** The height in dp a row is assumed to have until it has been measured. */
   estimatedItemSize: number;
   onFirstRowVisibleChange?(visible: boolean): void;
-  /** The user has started to scroll with a finger. */
+  /** The user has started to scroll, with a finger or with TalkBack. */
   onUserScroll?(): void;
   contentPadding?: { top?: number; bottom?: number };
   modifiers?: ModifierConfig[];

@@ -384,14 +384,127 @@ describe('typing', () => {
       expect(tasks()[uid].title).toBe('Call');
     });
 
-    test('leaves its subtasks, as an unsaved one does', async () => {
+    /** As a sync does it. */
+    const synced = (uid: string, patch: Partial<Task>, ics?: string) => act(async () => {
+      const { store } = fx.workspace;
+      const [id, row] = [...store.getState().tables.tasks].find(([, r]) => r.data.task.uid === uid)!;
+      store.transact(tx => tx.putRow('tasks', id, {
+        ...row, data: { ...row.data, task: { ...row.data.task, ...patch } }, ...(ics ? { origin: { ics } } : {}),
+      }), { source: 'sync' });
+    });
+
+    test.each<[string, Partial<Task>]>([
+      ['a title, notes and a date', { title: 'Call Ann', notes: 'Her new number', due: '2026-06-01' }],
+      ['only another title', { title: 'Call Ann' }],
+      ['only notes', { notes: 'Her new number' }],
+      ['only a date', { due: '2026-06-01' }],
+      ['only a start', { start: '2026-06-01' }],
+      ['only a tag', { tags: ['home'] }],
+      ['only a link', { url: 'https://example.invalid/a' }],
+      ['only a repeat', { recurrence: { kind: 'custom', raw: 'FREQ=DAILY' } }],
+      ['only another place', { sortOrder: 1 }],
+      ['only a parent', { parentUid: 'trip' }],
+    ])('stays when a sync has brought %s', async (_, patch) => {
+      for (const leave of ['Backspace', 'Back', 'background']) {
+        const { uid, change } = await start();
+        await synced(uid, patch);
+        await send('text', '');
+        if (leave === 'Backspace') await send('up', '', { to: 'rent' });
+        else if (leave === 'Back') await screen.back();
+        else await change('background');
+        expect(tasks()[uid]).toMatchObject({ title: 'Ca', ...patch });
+        await act(async () => root.unmount());
+        jest.restoreAllMocks();
+        textSize(1);
+      }
+      await show();
+    });
+
+    test('stays when a sync has completed it', async () => {
+      const { uid } = await start();
+      await screen.press('more-menu');
+      await screen.press('show-completed');
+      await synced(uid, { completed: true, completedAt: '2026-06-01T10:00:00Z' });
+      await send('text', '');
+      await send('up', '', { to: 'rent' });
+      expect(tasks()[uid]).toMatchObject({ title: 'Ca', completed: true });
+    });
+
+    test('stays when a sync has brought only a subtask', async () => {
+      const { uid } = await start();
+      await act(async () => fx.workspace.store.transact(tx => {
+        const id = tx.newId();
+        tx.put('tasks', id, { id, listId: fx.listId, task: { uid: 'sub', title: 'Ask', completed: false, tags: [], sortOrder: 1, parentUid: uid } });
+      }, { source: 'sync' }));
+      await send('text', '');
+      await send('up', '', { to: 'rent' });
+      expect(tasks()[uid].title).toBe('Ca');
+      expect(tasks().sub.parentUid).toBe(uid);
+    });
+
+    test('stays when a sync has brought a location, which the app doesn\'t show', async () => {
+      const { uid } = await start();
+      await synced(uid, {}, `BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:${uid}\r\nSUMMARY:Ca\r\nLOCATION:Office\r\nEND:VTODO\r\nEND:VCALENDAR\r\n`);
+      await send('text', '');
+      await send('up', '', { to: 'rent' });
+      expect(tasks()[uid].title).toBe('Ca');
+    });
+
+    test('stays when a sync changed the title and the window lost the focus again', async () => {
+      const { uid, loseFocus } = await start();
+      await synced(uid, { title: 'Call Ann' });
+      await send('text', 'Cal');
+      await loseFocus();
+      await send('text', '');
+      await send('up', '', { to: 'rent' });
+      expect(tasks()[uid]).toBeDefined();
+    });
+
+    test('stays with a date suggestion that was accepted', async () => {
+      const { uid } = await start();
+      await send('text', 'Call tomorrow');
+      await screen.press('suggest-due-' + uid);
+      expect(tasks()[uid].due).toBeDefined();
+      await send('text', '');
+      await send('up', '', { to: 'rent' });
+      expect(tasks()[uid]).toMatchObject({ title: 'Call', due: expect.any(String) });
+    });
+
+    test('stays with a subtask it got here', async () => {
       const { uid } = await start();
       await screen.press('indent-milk');
+      await send('text', '');
+      await send('up', '', { to: 'rent' });
+      expect(tasks()[uid].title).toBe('Ca');
       expect(tasks().milk.parentUid).toBe(uid);
+    });
+
+    test('goes if it was typed on and stored once more', async () => {
+      const { uid, loseFocus } = await start();
+      await send('text', 'Call');
+      await loseFocus();
       await send('text', '');
       await send('up', '', { to: 'rent' });
       expect(tasks()[uid]).toBeUndefined();
-      expect(rows()).toContain('milk');
+    });
+
+    test.each<[string, (uid: string) => Promise<unknown>]>([
+      ['swiped away', uid => screen.press('delete-' + uid)],
+      ['removed by a sync', uid => act(async () => fx.workspace.store.transact(tx => {
+        tx.purge('tasks', tx.state().index.taskIdByUid.get(fx.listId)!.get(uid)!);
+      }, { source: 'sync' }))],
+    ])('causes no notices after it was %s', async (_, remove) => {
+      const { uid } = await start();
+      await remove(uid);
+      expect(tasks()[uid]).toBeUndefined();
+      await edit('milk');
+      await send('return', 'Buy milk');
+      await send('text', 'Bread');
+      await send('return', 'Bread');
+      await edit('rent');
+      await screen.back();
+      expect(fx.source.getSnapshot().notice).toBeUndefined();
+      expect(Object.values(tasks()).map(t => t.title)).toContain('Bread');
     });
 
     test('is deleted on the server, too, if a sync has sent it', async () => {
@@ -463,6 +576,19 @@ describe('typing', () => {
     await sortBy('created');
     expect(ui().editingUid).toBe('rent');
     expect(rows()).toEqual(['trip', '>hotel', '>train', 'rent', 'milk']);
+  });
+
+  test('Show Completed leaves the edited row where it is', async () => {
+    const { loseFocus } = watchApp();
+    await show([...TASKS, { uid: 'done', title: 'Done', completed: true, sortOrder: 4 }]);
+    await sortBy('title');
+    await edit('rent');
+    await send('text', 'Zip');
+    await loseFocus();
+    await screen.press('more-menu');
+    await screen.press('show-completed');
+    expect(rows().filter((uid: string) => uid !== 'done')).toEqual(['milk', 'rent', 'trip', '>hotel', '>train']);
+    expect(rows()).toContain('done');
   });
 
   describe('scrolling to the edited row', () => {

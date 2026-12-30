@@ -39,7 +39,7 @@ const idOf = (element: Instance): string | undefined =>
   modifiersOf(element).find(m => m.$type === 'testID')?.testID ?? element.props.testID;
 
 /** The native event of a tap, per view. */
-const PRESS = ['onButtonPressed', 'onItemPressed', 'onSurfaceClick', 'onPress'];
+const PRESS = ['onButtonPressed', 'onNativeClick', 'onItemPressed', 'onSurfaceClick', 'onPress'];
 
 export function androidTree(root: Root) {
   const all = (type: string) => root.container.queryAll(i => i.type === type);

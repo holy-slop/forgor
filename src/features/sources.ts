@@ -24,6 +24,8 @@ export interface ListSource {
   clearNotice(id?: number): void;
   note(message: string): void;
   deleteTasks(uids: readonly string[], reason: 'user' | 'clear'): boolean;
+  /** The reminder still has only the title and the place of `saved`, whoever could have added something. */
+  hasGainedNothing(saved: Task): boolean;
 }
 
 /** The task's uid in the list it moved to (a colliding uid is reminted there). */

@@ -423,6 +423,28 @@ export function withUid(ics: string, uid: string): string {
   return out.join('');
 }
 
+/** What a new row with only a title can have in its resource, and the values that say nothing. */
+const SAYS_NOTHING = new Map([
+  ['uid', 'any'], ['summary', 'any'], ['dtstamp', 'any'], ['created', 'any'], ['last-modified', 'any'], ['sequence', 'any'],
+  ['x-apple-sort-order', 'any'], ['status', 'NEEDS-ACTION'], ['priority', '0'], ['percent-complete', '0'],
+]);
+
+/** The resource says nothing about its task but the title, the parent and the place. False in doubt, as for any property not known here. */
+export function hasOnlyTitleAndPlace(ics: string): boolean {
+  try {
+    const todos = parseCalendar(ics).getAllSubcomponents('vtodo');
+    if (todos.length !== 1 || todos[0].getAllSubcomponents().length) return false;
+    const parent = parentProperty(todos[0]);
+    return todos[0].getAllProperties().every(prop => {
+      if (prop === parent) return true;
+      const value = SAYS_NOTHING.get(prop.name);
+      return value === 'any' || value === String(prop.getFirstValue()).toUpperCase();
+    });
+  } catch {
+    return false;
+  }
+}
+
 /** A new resource for `task`. Writes X-APPLE-SORT-ORDER, because the model placed it by sortOrder. */
 export function createTodoIcs(task: Task, now: Date = new Date()): string {
   const vcal = new ICAL.Component(['vcalendar', [], []]);

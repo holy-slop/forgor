@@ -59,8 +59,13 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.AccessibilityAction
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsConfiguration
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -147,6 +152,26 @@ class ReorderableRowView(context: Context, appContext: AppContext) :
   @Composable
   override fun ComposableScope.Content() {
     Children(this)
+  }
+}
+
+/**
+ * Calls [onScroll] when an accessibility service scrolls the list, which is no drag. The list has set its own
+ * actions by now, because its semantics are further inside, and these pass everything on to them.
+ */
+private fun SemanticsPropertyReceiver.reportScrolls(onScroll: () -> Unit) {
+  val list = this as? SemanticsConfiguration ?: return
+  list.getOrNull(SemanticsActions.ScrollBy)?.let { own ->
+    this[SemanticsActions.ScrollBy] = AccessibilityAction(own.label) { x: Float, y: Float ->
+      onScroll()
+      own.action?.invoke(x, y) ?: false
+    }
+  }
+  list.getOrNull(SemanticsActions.ScrollToIndex)?.let { own ->
+    this[SemanticsActions.ScrollToIndex] = AccessibilityAction(own.label) { index: Int ->
+      onScroll()
+      own.action?.invoke(index) ?: false
+    }
   }
 }
 
@@ -479,6 +504,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
             val placeable = measurable.measure(constraints)
             layout(placeable.width, placeable.height) { placeable.place(0, 0) }
           }
+          .semantics { reportScrolls { onUserScroll(Unit) } }
           .onPlaced { focus.list = it }
           .onFocusChanged { focus.inside = it.hasFocus }
           .pointerInput(Unit) { detectGestures(view, focus, haptics) }
@@ -597,7 +623,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
       }
     }
     LaunchedEffect(Unit) {
-      // Only a finger drags; `scrollToKey` and keeping the caret in view don't.
+      // Only a finger drags; `scrollToKey` and keeping the caret in view don't. TalkBack: `reportScrolls`.
       listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) onUserScroll(Unit) }
     }
     LaunchedEffect(Unit) {

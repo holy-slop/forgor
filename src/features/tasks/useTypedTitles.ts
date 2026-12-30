@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
-import { isBlank, withoutRow } from '../../model';
+import type { Task } from '../../model';
 import type { ListSource } from '../sources';
 import type { NativeField } from './handoffTypes';
 
@@ -11,12 +11,13 @@ import type { NativeField } from './handoffTypes';
  * known title.
  *
  * `fresh` are the new rows that Android has stored although they are still being typed
- * (`useCommitOnLeave`). For the user they are as new as the draft row: left blank, they go.
+ * (`useCommitOnLeave`), as they were stored. For the user they are as new as the draft row: left
+ * blank, they go, unless they have got anything else since, here or from another device.
  */
 export function useTypedTitles(controller: ListSource) {
   const [fields] = useState(() => new Map<string, NativeField>());
   const [drafts] = useState(() => new Map<string, string>());
-  const [fresh] = useState(() => new Set<string>());
+  const [fresh] = useState(() => new Map<string, Task>());
   const focusedRef = useRef<{ uid: string; field?: NativeField } | undefined>(undefined);
   const removingRef = useRef<string | undefined>(undefined);
 
@@ -31,10 +32,15 @@ export function useTypedTitles(controller: ListSource) {
 
   /** Ends the edit of a row with this title. */
   const endEdit = useMemo(() => (type: 'blurEdit' | 'submitEdit', uid: string, title: string) => {
+    const saved = fresh.get(uid);
+    if (saved && !controller.getSnapshot().ui.tasks[uid]) {
+      // Deleted meanwhile. The list would say that a change was not saved.
+      fresh.delete(uid);
+      return true;
+    }
     if (!controller.dispatch({ type, uid, title })) return false;
-    if (!fresh.delete(uid) || !isBlank(title)) return true;
-    const { tasks } = controller.getSnapshot().ui;
-    return !tasks[uid] || controller.dispatch({ type: 'setTasks', tasks: withoutRow(tasks, uid) });
+    fresh.delete(uid);
+    return !saved || !!title.trim() || !controller.hasGainedNothing(saved) || controller.dispatch({ type: 'delete', uid });
   }, [controller, fresh]);
 
   return { fields, drafts, fresh, focusedRef, removingRef, knownTitle, isNew, endEdit };
@@ -99,8 +105,11 @@ export function useCommitOnLeave({
         const title = fields.get(uid)?.current?.() ?? drafts.get(uid);
         const task = controller.getSnapshot().ui.tasks[uid];
         if (!task || !title?.trim() || title === task.title) continue;
-        const wasNew = isNew(uid);
-        if (controller.dispatch({ type: 'rename', uid, title }) && wasNew) fresh.add(uid);
+        const saved = fresh.get(uid);
+        const isStillNew = saved ? controller.hasGainedNothing(saved) : isNew(uid);
+        if (!controller.dispatch({ type: 'rename', uid, title })) continue;
+        if (isStillNew) fresh.set(uid, controller.getSnapshot().ui.tasks[uid]);
+        else fresh.delete(uid);
       }
     };
     const focus = Platform.OS === 'android' ? AppState.addEventListener('blur', save) : undefined;
