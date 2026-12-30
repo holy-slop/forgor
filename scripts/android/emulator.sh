@@ -13,6 +13,10 @@
 #
 # The app's Metro address (localhost:8081) leads to port 8200 on this machine; FORGOR_METRO_PORT
 # changes that.
+#
+# The emulator runs in a systemd scope of its own, where systemd offers one. Otherwise it would belong
+# to the service this shell runs in, and if the kernel ended it for lack of memory, systemd could
+# restart that service with everything else in it.
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 
@@ -67,6 +71,13 @@ emulator_alive() {
   { [ -n "${!-}" ] && kill -0 "$!" 2>/dev/null; } || emulator_pids >/dev/null
 }
 
+# Sets SCOPE to the command that puts what follows it into a scope of its own; empty if systemd can't.
+# The command becomes what it starts, in the same process, so $! stays the emulator.
+find_scope() {
+  SCOPE=(systemd-run --user --scope --quiet --property=OOMPolicy=continue)
+  "${SCOPE[@]}" true 2>/dev/null || SCOPE=()
+}
+
 wait_for_boot() {
   local deadline=$((SECONDS + $1))
   until [ "$(ADB_TIMEOUT=5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] &&
@@ -118,6 +129,10 @@ start() {
     echo '== first start: booting Android and saving a snapshot'
   fi
 
+  local SCOPE
+  find_scope
+  [ ${#SCOPE[@]} -eq 0 ] || SCOPE+=(--unit="forgor-emulator-$$" --)
+
   # From here on a start that fails or is interrupted takes the emulator down with it.
   rm -f "$READY"
   trap abandon EXIT
@@ -125,7 +140,7 @@ start() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
   # Compressed, the snapshot takes about 1.3 GB of disk instead of 2.5 GB.
-  ANDROID_SNAPSHOT_COMPRESS=1 setsid nohup "$ANDROID_HOME/emulator/emulator" "${args[@]}" >"$LOG" 2>&1 </dev/null 9>&- &
+  ANDROID_SNAPSHOT_COMPRESS=1 setsid nohup "${SCOPE[@]}" "$ANDROID_HOME/emulator/emulator" "${args[@]}" >"$LOG" 2>&1 </dev/null 9>&- &
   wait_for_boot 300
   if [ -n "$first" ]; then
     prepare_device
