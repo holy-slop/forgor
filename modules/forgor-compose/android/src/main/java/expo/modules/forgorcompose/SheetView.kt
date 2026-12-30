@@ -18,12 +18,14 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ComposableScope
@@ -94,6 +96,9 @@ class SheetView(context: Context, appContext: AppContext) : ExpoComposeView<Shee
       shown = Shown(sheet, scope)
       onDispose { shown = null }
     }
+    // Of the window below, whose field would otherwise bring its keyboard back afterwards.
+    val focus = LocalFocusManager.current
+    LaunchedEffect(Unit) { focus.clearFocus() }
     ModalBottomSheet(
       onDismissRequest = {
         // Material calls this once for the gesture and once for the animation.

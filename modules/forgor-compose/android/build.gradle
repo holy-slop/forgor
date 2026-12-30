@@ -24,7 +24,9 @@ android {
     compose true
   }
   lintOptions {
-    abortOnError false
+    // What is missing on the oldest Android the app runs on; the compiler doesn't look.
+    checkOnly 'NewApi', 'InlinedApi'
+    abortOnError true
   }
 }
 

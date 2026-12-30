@@ -16,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -43,15 +42,24 @@ import expo.modules.kotlin.views.ComposableScope
 import expo.modules.kotlin.views.ComposeProps
 import expo.modules.kotlin.views.ExpoComposeView
 import expo.modules.kotlin.views.OptimizedComposeProps
+import expo.modules.ui.composeOrNull
 
 private val HUES = List(7) { Color.hsv((it * 60f) % 360f, 1f, 1f) }
 
 @OptimizedComposeProps
 data class ColorFieldProps(
-  val color: MutableState<android.graphics.Color?> = mutableStateOf(null)
+  val color: MutableState<android.graphics.Color?> = mutableStateOf(null),
+  /** The `count` of the last event that JavaScript has heard. */
+  val heard: MutableState<Int> = mutableStateOf(0)
 ) : ComposeProps
 
-internal data class ColorEvent(@Field val color: String) : Record
+internal data class ColorEvent(@Field val color: String, @Field val count: Int) : Record
+
+/**
+ * Whether the colour from JavaScript is one to show. During a drag it is usually an earlier one of the
+ * field's own, late: only after hearing of all `sent` can JavaScript mean something else.
+ */
+internal fun isNews(given: Int, heard: Int, shown: Int, sent: Int) = heard == sent && given != shown
 
 private data class Hsv(val hue: Float, val saturation: Float, val value: Float) {
   val color: Color get() = Color.hsv(hue, saturation, value)
@@ -73,21 +81,18 @@ class ColorFieldView(context: Context, appContext: AppContext) : ExpoComposeView
 
   /** Kept here, because grey has no hue and black no saturation. */
   private var picked by mutableStateOf(Hsv(210f, 1f, 1f))
+  private var sent = 0
 
   private fun pick(next: Hsv) {
     if (next == picked) return
     picked = next
-    onPick(ColorEvent(next.hex))
+    onPick(ColorEvent(next.hex, ++sent))
   }
 
   @Composable
   override fun ComposableScope.Content() {
-    val given = props.color.value?.toArgb()
-    val shownFor = remember { mutableStateOf<Int?>(null) }
-    if (given != null && given != shownFor.value) {
-      shownFor.value = given
-      if (picked.color.toArgb() != given) picked = Hsv.of(given)
-    }
+    val given = props.color.value.composeOrNull?.toArgb()
+    if (given != null && isNews(given, props.heard.value, picked.color.toArgb(), sent)) picked = Hsv.of(given)
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
       Canvas(
         Modifier

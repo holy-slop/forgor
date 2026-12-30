@@ -1,5 +1,6 @@
 import { createElement, Fragment, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
+import type { RefreshBoxProps } from '../src/RefreshBox';
 import type { ReorderableListProps } from '../src/ReorderableList';
 import type { SheetProps } from '../src/Sheet';
 import { SheetContext, useSheetHandlers } from '../src/sheetHandlers';
@@ -17,7 +18,7 @@ import type { SwipeAction, SwipeRowProps } from '../src/SwipeRow';
  *   action's own fields (`testID`, `onPress`, …) and its `side`.
  * - `Sheet` shows its content while presented, inside a `Sheet` element whose `leave('swipe' | 'back' |
  *   'scrim')` does what the user's attempt to close it would.
- * - `ColorField` is an element with its props.
+ * - `ColorField` and `RefreshBox` are elements with their props.
  */
 
 export function ReorderableList<T>({ ref, ...props }: ReorderableListProps<T>) {
@@ -58,6 +59,10 @@ export function Sheet({ isPresented, onClose, onDismiss, children }: SheetProps)
 
 export const ColorField = 'ColorField';
 
+export function RefreshBox(props: RefreshBoxProps) {
+  return createElement('RefreshBox', props);
+}
+
 export { Held } from '../src/Held';
 export { useSheetBack, useSheetGuard } from '../src/sheetHandlers';
-export { spoken, systemBarsPadding } from '../src/modifiers';
+export { endFocusBelow, onFirstLine, spoken, systemBarsPadding } from '../src/modifiers';

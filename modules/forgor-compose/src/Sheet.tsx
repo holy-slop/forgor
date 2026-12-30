@@ -57,7 +57,16 @@ function Presented({ live, gone, onClose, onDismiss, containerColor, children }:
   const native = useRef<{ hide(): Promise<void> }>(null);
   const { ask, onBack, handlers } = useSheetHandlers();
   const finish = useRef(() => {});
-  useLayoutEffect(() => { finish.current = () => { gone(); onDismiss?.(); }; });
+  const finished = useRef(false);
+  useLayoutEffect(() => {
+    finish.current = () => {
+      // The user and the app can close it at the same moment.
+      if (finished.current) return;
+      finished.current = true;
+      gone();
+      onDismiss?.();
+    };
+  });
   useEffect(() => {
     if (live) return;
     const hidden = () => finish.current();

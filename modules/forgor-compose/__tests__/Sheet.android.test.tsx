@@ -64,6 +64,16 @@ test('the app closes it: it slides out with its last content, then goes', async 
   expect(props().onClose).not.toHaveBeenCalled();
 });
 
+test('closed by the user and the app at once, it goes once', async () => {
+  let hidden = () => {};
+  mockHide.mockReturnValue(new Promise<void>(resolve => { hidden = resolve; }));
+  const { sheet, props, update } = await open();
+  const { onHidden } = sheet();
+  await update({ isPresented: false });
+  await act(async () => { onHidden(); hidden(); });
+  expect(props().onDismiss).toHaveBeenCalledTimes(1);
+});
+
 test('opened again while it still slides out, it is a new one with the new content', async () => {
   let hidden = () => {};
   mockHide.mockReturnValue(new Promise<void>(resolve => { hidden = resolve; }));

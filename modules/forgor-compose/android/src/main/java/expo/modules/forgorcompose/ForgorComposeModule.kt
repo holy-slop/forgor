@@ -7,7 +7,13 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
@@ -16,6 +22,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -27,6 +34,8 @@ import expo.modules.ui.ModifierRegistry
 
 private const val SYSTEM_BARS_PADDING = "systemBarsPadding"
 private const val SPOKEN = "spoken"
+private const val END_FOCUS_BELOW = "endFocusBelow"
+private const val ON_FIRST_LINE = "onFirstLine"
 
 @OptimizedRecord
 data class SystemBarsPaddingParams(
@@ -44,6 +53,19 @@ data class SpokenParams(
   @Field val state: String? = null
 ) : Record
 
+/** Takes the height of one line of a title and puts the content in its middle, whatever its own height. */
+@Composable
+private fun Modifier.onFirstLine(): Modifier {
+  val measurer = rememberTextMeasurer(cacheSize = 1)
+  val style = MaterialTheme.typography.bodyLarge
+  // Measured, because the line height doesn't grow in proportion to the font scale.
+  val line = remember(measurer, style) { measurer.measure("", style).size.height }
+  return layout { measurable, constraints ->
+    val content = measurable.measure(constraints.copy(minHeight = 0))
+    layout(content.width, line) { content.place(0, (line - content.height) / 2) }
+  }
+}
+
 class ForgorComposeModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("ForgorCompose")
@@ -58,7 +80,8 @@ class ForgorComposeModule : Module() {
       }
       ModifierRegistry.register(SPOKEN) { map, _, converterContext, _ ->
         val params = recordFromMap<SpokenParams>(map, converterContext)
-        Modifier.semantics {
+        // What is disabled has no `clickable` that would read its texts as one.
+        Modifier.semantics(mergeDescendants = params.disabled) {
           if (params.heading) heading()
           if (params.button) role = Role.Button
           if (params.hidden) hideFromAccessibility()
@@ -67,11 +90,19 @@ class ForgorComposeModule : Module() {
           params.state?.let { stateDescription = it }
         }
       }
+      ModifierRegistry.register(END_FOCUS_BELOW) { _, _, _, _ ->
+        val focus = LocalFocusManager.current
+        LaunchedEffect(Unit) { focus.clearFocus() }
+        Modifier
+      }
+      ModifierRegistry.register(ON_FIRST_LINE) { _, _, _, _ -> Modifier.onFirstLine() }
     }
 
     OnDestroy {
       ModifierRegistry.unregister(SYSTEM_BARS_PADDING)
       ModifierRegistry.unregister(SPOKEN)
+      ModifierRegistry.unregister(END_FOCUS_BELOW)
+      ModifierRegistry.unregister(ON_FIRST_LINE)
     }
 
     View(ReorderableListView::class) {
@@ -94,6 +125,10 @@ class ForgorComposeModule : Module() {
       Events("onHidden", "onBlocked", "onBack")
 
       AsyncFunction("hide") Coroutine { view: SheetView -> view.hide() }
+    }
+
+    View(RefreshBoxView::class) {
+      Events("onRefresh")
     }
 
     View(ColorFieldView::class) {

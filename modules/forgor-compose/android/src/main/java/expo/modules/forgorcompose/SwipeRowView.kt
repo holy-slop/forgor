@@ -518,8 +518,8 @@ class SwipeRowView(context: Context, appContext: AppContext) :
 }
 
 /**
- * Back before Android 16, where it comes as a key and React Native's activity hands it to the app's own
- * handlers without asking any `BackHandler` first.
+ * Back as a key, which React Native's activity hands to the app's own handlers without asking any
+ * `BackHandler` first. It comes that way on Android 16 too, because app.json turns predictive back off.
  */
 @Composable
 private fun BackKey(onBack: () -> Unit) {
