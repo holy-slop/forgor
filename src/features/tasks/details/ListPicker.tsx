@@ -1,9 +1,9 @@
 import { Button, Label, Section } from '@expo/ui/swift-ui';
 import { accessibilityLabel } from '@expo/ui/swift-ui/modifiers';
 
-import type { TaskList } from '../../../model';
 import { PickerRow } from '../../../ui/details/PickerRow';
 import { DEFAULT_LIST_COLOR } from '../../../ui/theme';
+import type { ListPickerProps } from './fieldProps';
 
 /**
  * The list a task belongs to, as the Reminders-style List row at the bottom of the sheet: every
@@ -15,11 +15,7 @@ export function ListPicker({
   value,
   lists,
   onChange,
-}: {
-  value: string;
-  lists: readonly TaskList[];
-  onChange: (listId: string) => void;
-}) {
+}: ListPickerProps) {
   const choices = lists.filter((l) => !l.readOnly || l.id === value);
   const selected = choices.find(l => l.id === value);
   return (

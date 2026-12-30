@@ -40,13 +40,14 @@ export function FormSection({ title, footer, children }: { title?: string; foote
  * check box, which TalkBack reads as such.
  */
 export function FormRow({
-  label, leading, subtitle, subtitleColor, value, trailing, role, checked, control = 'checkbox', disabled = false, testID: id, accessibilityLabel, onPress,
+  label, labelColor, leading, subtitle, subtitleColor, value, trailing, role, checked, control = 'checkbox', disabled = false, testID: id, accessibilityLabel, onPress,
 }: {
   label: string;
+  labelColor?: string;
   leading?: ReactNode;
   subtitle?: string;
   subtitleColor?: string;
-  /** The current value, in secondary text. */
+  /** The current value, in secondary text. It gets the room that a short `label` leaves. */
   value?: string;
   trailing?: ReactNode;
   role?: 'destructive';
@@ -72,11 +73,15 @@ export function FormRow({
         padding(ROW_SIDE_INSET, 8, ROW_SIDE_INSET, 8),
       ]}>
       {leading}
-      <Column modifiers={[weight(1)]}>
-        <Text color={role === 'destructive' ? error : onSurface} style={{ typography: 'bodyLarge' }}>{label}</Text>
+      <Column modifiers={value === undefined ? [weight(1)] : []}>
+        <Text color={role === 'destructive' ? error : labelColor ?? onSurface} style={{ typography: 'bodyLarge' }}>{label}</Text>
         {subtitle ? <Text color={subtitleColor ?? onSurfaceVariant} style={{ typography: 'bodyMedium' }}>{subtitle}</Text> : null}
       </Column>
-      {value !== undefined ? <Text color={onSurfaceVariant} style={{ typography: 'bodyMedium' }}>{value}</Text> : null}
+      {value !== undefined ? (
+        <Text color={onSurfaceVariant} maxLines={2} overflow="ellipsis" style={{ typography: 'bodyMedium', textAlign: 'end' }} modifiers={[weight(1)]}>
+          {value}
+        </Text>
+      ) : null}
       {trailing ? <Box>{trailing}</Box> : null}
     </Row>
   );

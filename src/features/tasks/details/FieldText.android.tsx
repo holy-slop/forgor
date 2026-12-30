@@ -1,0 +1,60 @@
+import { BasicTextField, Box, type TextFieldRef, useNativeState } from '@expo/ui/jetpack-compose';
+import { alpha, defaultMinSize, fillMaxWidth, padding, semantics, testID as tagged } from '@expo/ui/jetpack-compose/modifiers';
+import { useContext, useEffect, useRef, useState } from 'react';
+
+import { followTap, keepVisible } from '../../../../modules/forgor-compose';
+import { FieldPlaceholder } from '../../../ui/components/FieldPlaceholder';
+import { FormContext } from '../../../ui/components/Form';
+import { useReturnKey } from '../../../ui/returnKey';
+import { ROW_HEIGHT, ROW_SIDE_INSET, TITLE_TEXT, useColors } from '../../../ui/theme';
+import type { FieldTextProps } from './fieldProps';
+
+/**
+ * A plain text field for the details sheet, as a row of a `FormSection`: no autocapitalisation (product
+ * decision), a placeholder, optional multi-line. `onChange` receives every edit; `onSubmitText` (Return) the
+ * current text, after which `clearOnSubmit` empties the field (add-a-tag, add-a-subtask rows).
+ *
+ * Long text wraps in every field. In one that isn't `multiline`, Return ends editing.
+ */
+export function FieldText({
+  testID, label, initial = '', placeholder, multiline, autoFocus, url, clearOnSubmit, resetKey, onChange, onSubmitText,
+}: FieldTextProps) {
+  const { disabled, tint } = useContext(FormContext);
+  const { onSurface, primary } = useColors();
+  const text = useNativeState(initial);
+  const selection = useNativeState({ start: initial.length, end: initial.length });
+  const field = useRef<TextFieldRef>(null);
+  useEffect(() => {
+    if (resetKey) field.current?.clear().catch(() => {});
+  }, [resetKey]);
+  const [focused, setFocused] = useState(false);
+  // What was added stands above the field and pushes it behind the keyboard.
+  const [added, setAdded] = useState(0);
+  // Return comes as "\n", which the worklet takes out again (or empties the field) before it is drawn.
+  const onLine = useReturnKey(text, clearOnSubmit ? 'clear' : 'keep', (value, returned) => {
+    const line = value.replace(/\n/g, '');
+    if (!returned) onChange?.(value);
+    else if (onSubmitText) {
+      setAdded(n => n + 1);
+      onSubmitText(line);
+    } else {
+      onChange?.(line);
+      field.current?.blur().catch(() => {});
+    }
+  }, selection);
+  return (
+    <Box contentAlignment="centerStart" modifiers={[
+      keepVisible(focused && added > 0, added), followTap(), fillMaxWidth(), defaultMinSize({ minHeight: ROW_HEIGHT }), padding(ROW_SIDE_INSET, 12, ROW_SIDE_INSET, 12), ...(disabled ? [alpha(0.38)] : []),
+    ]}>
+      <BasicTextField ref={field} value={text} selection={selection} autoFocus={autoFocus} enabled={!disabled} cursorColor={tint ?? primary}
+        textStyle={{ ...TITLE_TEXT, color: onSurface }}
+        keyboardOptions={{ capitalization: 'none', ...(url && { keyboardType: 'uri', autoCorrectEnabled: false }) }}
+        onFocusChanged={setFocused}
+        // Only a multi-line field keeps its newlines.
+        onValueChange={multiline ? value => onChange?.(value) : onLine}
+        modifiers={[tagged(testID), semantics({ contentDescription: label }), fillMaxWidth()]}>
+        <FieldPlaceholder>{placeholder}</FieldPlaceholder>
+      </BasicTextField>
+    </Box>
+  );
+}

@@ -1,10 +1,10 @@
-import { BasicTextField, Box, FlowRow, Row, type TextFieldRef, useNativeState } from '@expo/ui/jetpack-compose';
+import { BasicTextField, Box, Column, FlowRow, Row, type TextFieldRef, useNativeState } from '@expo/ui/jetpack-compose';
 import {
   alpha, clickable, clip, defaultMinSize, fillMaxWidth, padding, semantics, Shapes, testID as tagged,
 } from '@expo/ui/jetpack-compose/modifiers';
 import { useContext, useRef } from 'react';
 
-import { spoken } from '../../../modules/forgor-compose';
+import { keepVisible, spoken } from '../../../modules/forgor-compose';
 import { FieldPlaceholder } from '../components/FieldPlaceholder';
 import { FormContext } from '../components/Form';
 import { TagPill } from '../components/TagPill';
@@ -40,35 +40,41 @@ export function TagCombobox({ applied, onChange, options, color, placeholder, on
   const dim = disabled ? [alpha(0.38)] : [];
   return (
     <>
-      {applied.length > 0 ? (
-        <FlowRow horizontalArrangement={{ spacedBy: 4 }} modifiers={[fillMaxWidth(), padding(ROW_SIDE_INSET - 4, 4, ROW_SIDE_INSET - 4, 0), ...dim]}>
-          {applied.map(tag => (
-            <Box key={tag} contentAlignment="center" modifiers={[
-              tagged(`${testID}-remove-${tag}`), defaultMinSize({ minWidth: TOUCH, minHeight: TOUCH }), clip(Shapes.RoundedCorner(16)),
-              semantics({ contentDescription: `Remove ${tag}` }), spoken({ button: true, disabled }),
-              ...(disabled ? [] : [clickable(() => onChange(applied.filter(t => t !== tag)))]), padding(4, 0, 4, 0),
-            ]}>
-              <TagPill tag={tag} color={color(tag)} />
-            </Box>
-          ))}
-        </FlowRow>
-      ) : null}
-      <Box contentAlignment="centerStart" modifiers={[fillMaxWidth(), defaultMinSize({ minHeight: 56 }), padding(ROW_SIDE_INSET, 8, ROW_SIDE_INSET, 8), ...dim]}>
-        <BasicTextField ref={field} value={text} selection={selection} enabled={!disabled} cursorColor={primary}
-          textStyle={{ ...TITLE_TEXT, color: onSurface }} keyboardOptions={{ capitalization: 'none', autoCorrectEnabled: false }}
-          onFocusChanged={setFocused} onValueChange={onValueChange}
-          modifiers={[tagged(`${testID}-field`), semantics({ contentDescription: placeholder }), fillMaxWidth()]}>
-          <FieldPlaceholder>{placeholder}</FieldPlaceholder>
-        </BasicTextField>
-      </Box>
-      {shown.map((tag, i) => (
-        <Row key={tag} verticalAlignment="center" modifiers={[
-          tagged(`${testID}-option-${i}`), spoken({ button: true }), clickable(() => apply(tag)), fillMaxWidth(),
-          defaultMinSize({ minHeight: TOUCH }), padding(ROW_SIDE_INSET, 0, ROW_SIDE_INSET, 0),
-        ]}>
-          <TagPill tag={tag} color={color(tag)} />
-        </Row>
-      ))}
+      {/* Always there: a field that changes its place among its siblings loses the focus. */}
+      <Column>
+        {applied.length > 0 ? (
+          <FlowRow horizontalArrangement={{ spacedBy: 4 }} modifiers={[fillMaxWidth(), padding(ROW_SIDE_INSET - 4, 4, ROW_SIDE_INSET - 4, 0), ...dim]}>
+            {applied.map(tag => (
+              <Box key={tag} contentAlignment="center" modifiers={[
+                tagged(`${testID}-remove-${tag}`), defaultMinSize({ minWidth: TOUCH, minHeight: TOUCH }), clip(Shapes.RoundedCorner(16)),
+                semantics({ contentDescription: `Remove ${tag}` }), spoken({ button: true, disabled }),
+                ...(disabled ? [] : [clickable(() => onChange(applied.filter(t => t !== tag)))]), padding(4, 0, 4, 0),
+              ]}>
+                <TagPill tag={tag} color={color(tag)} />
+              </Box>
+            ))}
+          </FlowRow>
+        ) : null}
+      </Column>
+      {/* With the options, which would be behind the keyboard. */}
+      <Column modifiers={[keepVisible(shown.length > 0)]}>
+        <Box contentAlignment="centerStart" modifiers={[fillMaxWidth(), defaultMinSize({ minHeight: 56 }), padding(ROW_SIDE_INSET, 8, ROW_SIDE_INSET, 8), ...dim]}>
+          <BasicTextField ref={field} value={text} selection={selection} enabled={!disabled} cursorColor={primary}
+            textStyle={{ ...TITLE_TEXT, color: onSurface }} keyboardOptions={{ capitalization: 'none', autoCorrectEnabled: false }}
+            onFocusChanged={setFocused} onValueChange={onValueChange}
+            modifiers={[tagged(`${testID}-field`), semantics({ contentDescription: placeholder }), fillMaxWidth()]}>
+            <FieldPlaceholder>{placeholder}</FieldPlaceholder>
+          </BasicTextField>
+        </Box>
+        {shown.map((tag, i) => (
+          <Row key={tag} verticalAlignment="center" modifiers={[
+            tagged(`${testID}-option-${i}`), spoken({ button: true }), clickable(() => apply(tag)), fillMaxWidth(),
+            defaultMinSize({ minHeight: TOUCH }), padding(ROW_SIDE_INSET, 0, ROW_SIDE_INSET, 0),
+          ]}>
+            <TagPill tag={tag} color={color(tag)} />
+          </Row>
+        ))}
+      </Column>
     </>
   );
 }

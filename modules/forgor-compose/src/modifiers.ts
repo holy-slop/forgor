@@ -25,3 +25,22 @@ export const endFocusBelow = (): ModifierConfig => createModifier('endFocusBelow
 
 /** Centres a symbol, of any size, on the first line of the title (`TITLE_TEXT`) beside it, in a row aligned at the top. */
 export const onFirstLine = (): ModifierConfig => createModifier('onFirstLine');
+
+/**
+ * While `active`, scrolls the element into view as a whole when it has grown and when the keyboard has opened;
+ * one that is too tall for that goes to the top. A new `key` does it again, after it was pushed down. A focused
+ * field alone only shows the line with the cursor, and only when that changes.
+ */
+export const keepVisible = (active: boolean, key = 0): ModifierConfig => createModifier('keepVisible', { active, key });
+
+/**
+ * Around a text field in something that scrolls: after a tap it shows the place that was tapped, above the
+ * keyboard. The field alone would scroll to where its cursor was before the tap.
+ */
+export const followTap = (): ModifierConfig => createModifier('followTap');
+
+/**
+ * Around the clock of `DateTimePicker`, set to this time, in something that scrolls: only dragging its hand
+ * turns it. Material's dial takes every drag, so scrolling past it would set another time.
+ */
+export const clockInScroll = (time: { hour: number; minute: number }): ModifierConfig => createModifier('clockInScroll', time);

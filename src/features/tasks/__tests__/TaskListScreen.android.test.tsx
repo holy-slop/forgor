@@ -778,16 +778,15 @@ describe('the ⋮ menu', () => {
     expect(sync).toHaveBeenCalledTimes(1);
   });
 
-  test.each([['list-settings'], ['clear-completed', 'clear-0']])('%s opens its sheet, which gives the list back', async (...path) => {
+  test.each([['settings-cancel', 'list-settings'], ['panel-cancel', 'clear-completed', 'clear-0']])('what closes with %s gives the list back', async (cancel, ...path) => {
     await show();
     await edit('rent');
     await screen.press('more-menu');
     for (const id of path) await screen.press(id);
-    expect(screen.all('Sheet')).toHaveLength(1);
     expect(ui().editingUid).toBeUndefined();
     expect(screen.has('add-task')).toBe(false);
-    await screen.press('not-yet-done');
-    expect(screen.all('Sheet')).toHaveLength(0);
+    await screen.press(cancel);
+    expect(screen.has(cancel)).toBe(false);
     await screen.press('title-rent');
     expect(ui().editingUid).toBe('rent');
   });
@@ -839,12 +838,12 @@ describe('selecting', () => {
     expect(screen.has('add-task')).toBe(true);
   });
 
-  test.each(['move', 'date', 'tag', 'delete'])('%s opens its sheet', async kind => {
+  test.each(['move', 'date', 'tag', 'delete'])('%s opens, and Cancel keeps the selection', async kind => {
     await start();
     await screen.press('select-rent');
     await screen.press('bulk-' + kind);
-    expect(screen.all('Sheet')).toHaveLength(1);
-    await screen.press('not-yet-done');
+    await screen.press('panel-cancel');
+    expect(screen.has('panel-cancel')).toBe(false);
     expect(screen.texts()).toContain('1 Selected');
   });
 

@@ -1,5 +1,6 @@
 package expo.modules.forgorcompose
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
@@ -23,6 +24,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.rememberTextMeasurer
+import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -36,6 +38,9 @@ private const val SYSTEM_BARS_PADDING = "systemBarsPadding"
 private const val SPOKEN = "spoken"
 private const val END_FOCUS_BELOW = "endFocusBelow"
 private const val ON_FIRST_LINE = "onFirstLine"
+private const val KEEP_VISIBLE = "keepVisible"
+private const val FOLLOW_TAP = "followTap"
+private const val CLOCK_IN_SCROLL = "clockInScroll"
 
 @OptimizedRecord
 data class SystemBarsPaddingParams(
@@ -51,6 +56,18 @@ data class SpokenParams(
   @Field val disabled: Boolean = false,
   @Field val selected: Boolean? = null,
   @Field val state: String? = null
+) : Record
+
+@OptimizedRecord
+data class KeepVisibleParams(
+  @Field val active: Boolean = false,
+  @Field val key: Int = 0
+) : Record
+
+@OptimizedRecord
+data class ClockInScrollParams(
+  @Field val hour: Int = 0,
+  @Field val minute: Int = 0
 ) : Record
 
 /** Takes the height of one line of a title and puts the content in its middle, whatever its own height. */
@@ -96,6 +113,15 @@ class ForgorComposeModule : Module() {
         Modifier
       }
       ModifierRegistry.register(ON_FIRST_LINE) { _, _, _, _ -> Modifier.onFirstLine() }
+      ModifierRegistry.register(KEEP_VISIBLE) { map, _, converterContext, _ ->
+        val params = recordFromMap<KeepVisibleParams>(map, converterContext)
+        Modifier.keepVisible(params.active, params.key)
+      }
+      ModifierRegistry.register(FOLLOW_TAP) { _, _, _, _ -> Modifier.followTap() }
+      ModifierRegistry.register(CLOCK_IN_SCROLL) { map, _, converterContext, _ ->
+        val params = recordFromMap<ClockInScrollParams>(map, converterContext)
+        Modifier.clockInScroll(params.hour, params.minute)
+      }
     }
 
     OnDestroy {
@@ -103,6 +129,13 @@ class ForgorComposeModule : Module() {
       ModifierRegistry.unregister(SPOKEN)
       ModifierRegistry.unregister(END_FOCUS_BELOW)
       ModifierRegistry.unregister(ON_FIRST_LINE)
+      ModifierRegistry.unregister(KEEP_VISIBLE)
+      ModifierRegistry.unregister(FOLLOW_TAP)
+      ModifierRegistry.unregister(CLOCK_IN_SCROLL)
+    }
+
+    Function("is24HourFormat") {
+      DateFormat.is24HourFormat(appContext.reactContext ?: throw Exceptions.ReactContextLost())
     }
 
     View(ReorderableListView::class) {

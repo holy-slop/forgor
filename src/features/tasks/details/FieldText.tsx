@@ -10,6 +10,8 @@ import {
   textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
 
+import type { FieldTextProps } from './fieldProps';
+
 /**
  * A plain text field for the details sheet: no autocapitalisation (product decision), a
  * placeholder, optional multi-line. `onChange` receives every edit; `onSubmitText` (Return) the
@@ -27,21 +29,7 @@ export function FieldText({
   resetKey,
   onChange,
   onSubmitText,
-}: {
-  testID: string;
-  /** VoiceOver label. */
-  label: string;
-  initial?: string;
-  placeholder: string;
-  multiline?: boolean;
-  autoFocus?: boolean;
-  url?: boolean;
-  clearOnSubmit?: boolean;
-  /** Changing it empties the field (a suggestion was used instead of typing). */
-  resetKey?: number;
-  onChange?: (text: string) => void;
-  onSubmitText?: (text: string) => void;
-}) {
+}: FieldTextProps) {
   const text = useNativeState(initial);
   const field = useRef<TextFieldRef>(null);
   useEffect(() => {

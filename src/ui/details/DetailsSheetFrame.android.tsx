@@ -18,8 +18,8 @@ export type { HeaderTestIDs } from './frameProps';
  * beside it. `guarded` asks for those only, for a page whose Cancel closes at once.
  */
 export function SheetHeader({
-  title, cancelLabel = 'Cancel', onCancel, onDone, doneDisabled = false, cancelDisabled = false, dirty, guarded = dirty, testIDs,
-}: SheetHeaderProps & { guarded?: boolean }) {
+  title, cancelLabel = 'Cancel', onCancel, onDone, doneDisabled = false, cancelDisabled = false, dirty, guarded = dirty, doneLabel = 'Done', testIDs,
+}: SheetHeaderProps & { guarded?: boolean; doneLabel?: string }) {
   const [confirming, setConfirming] = useState(false);
   const ask = () => { if (!cancelDisabled) setConfirming(true); };
   useSheetGuard(guarded, ask);
@@ -36,7 +36,7 @@ export function SheetHeader({
         </Text>
       </Box>
       <TextButton enabled={!doneDisabled} onClick={onDone} modifiers={[testID(testIDs.done)]}>
-        <Text style={{ typography: 'labelLarge', fontWeight: 'bold' }}>Done</Text>
+        <Text style={{ typography: 'labelLarge', fontWeight: 'bold' }}>{doneLabel}</Text>
       </TextButton>
       <Dialog isPresented={confirming} title="Discard changes?" onDismiss={() => setConfirming(false)}
         confirm={{

@@ -41,10 +41,12 @@ export function Menu({ trigger, modifiers, children }: {
 
 const saying = (label: string | undefined) => label ? [semantics({ contentDescription: label })] : [];
 
-export function MenuItem({ label, icon, testID: id, accessibilityLabel, role, selected, disabled = false, onPress }: {
+export function MenuItem({ label, icon, iconColor, testID: id, accessibilityLabel, role, selected, disabled = false, onPress }: {
   label: string;
   /** An SF Symbol's name. */
   icon?: string;
+  /** The colour of the text unless given. */
+  iconColor?: string;
   testID: string;
   /** What TalkBack says instead of `label`. */
   accessibilityLabel?: string;
@@ -66,7 +68,7 @@ export function MenuItem({ label, icon, testID: id, accessibilityLabel, role, se
         ...(selected === undefined ? [] : [spoken({ selected })]),
       ]}>
       <DropdownMenuItem.Text><Text>{label}</Text></DropdownMenuItem.Text>
-      {icon ? <DropdownMenuItem.LeadingIcon><Glyph name={icon} /></DropdownMenuItem.LeadingIcon> : null}
+      {icon ? <DropdownMenuItem.LeadingIcon><Glyph name={icon} tint={iconColor} /></DropdownMenuItem.LeadingIcon> : null}
       {selected ? <DropdownMenuItem.TrailingIcon><Glyph name="checkmark" /></DropdownMenuItem.TrailingIcon> : null}
     </DropdownMenuItem>
   );

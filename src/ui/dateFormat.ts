@@ -1,4 +1,5 @@
 import { dueDate, isAllDay, localDayOf, shiftDay } from '../model';
+import { hourCycle } from './hourCycle';
 
 /**
  * Local date and time formatting shared by the screens (`Intl`, device locale unless given). Pure:
@@ -37,7 +38,8 @@ export function formatDay(day: string, style: DayStyle, locale?: string): string
 
 /** The local time of day of a due instant. */
 export function formatTime(instant: string, locale?: string): string {
-  return dueDate(instant).toLocaleTimeString(locale, TIME_OPTIONS);
+  const cycle = hourCycle();
+  return dueDate(instant).toLocaleTimeString(locale, cycle ? { ...TIME_OPTIONS, hourCycle: cycle } : TIME_OPTIONS);
 }
 
 /** A due value as Reminders words it: "Today", "Tomorrow", a weekday within a week, or a date; plus the time when timed. */

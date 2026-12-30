@@ -34,6 +34,7 @@ import personAlert from '@expo/material-symbols/person_alert.xml';
 import radioButtonChecked from '@expo/material-symbols/radio_button_checked.xml';
 import radioButtonUnchecked from '@expo/material-symbols/radio_button_unchecked.xml';
 import refresh from '@expo/material-symbols/refresh.xml';
+import remove from '@expo/material-symbols/remove.xml';
 import repeat from '@expo/material-symbols/repeat.xml';
 import schedule from '@expo/material-symbols/schedule.xml';
 import search from '@expo/material-symbols/search.xml';
@@ -163,6 +164,7 @@ const SYMBOLS = new Map<string, ImageSourcePropType>(Object.entries({
   'line.3.horizontal.decrease.circle': filterList,
   magnifyingglass: search,
   number: tag,
+  minus: remove,
   paintpalette: palette,
   'person.crop.circle': accountCircle,
   'person.crop.circle.badge.exclamationmark': personAlert,

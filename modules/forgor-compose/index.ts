@@ -1,3 +1,4 @@
+export { is24HourFormat } from './src/clock';
 export { ColorField } from './src/ColorField';
 export { Held } from './src/Held';
 export { RefreshBox, type RefreshBoxProps } from './src/RefreshBox';
@@ -8,4 +9,4 @@ export { SwipeRow, type SwipeAction, type SwipeRowProps } from './src/SwipeRow';
 export {
   TitleField, type RowAbove, type TitleEvent, type TitleFieldHandle, type TitleFieldProps, type TitlePlace,
 } from './src/TitleField';
-export { endFocusBelow, onFirstLine, spoken, systemBarsPadding } from './src/modifiers';
+export { clockInScroll, endFocusBelow, followTap, keepVisible, onFirstLine, spoken, systemBarsPadding } from './src/modifiers';

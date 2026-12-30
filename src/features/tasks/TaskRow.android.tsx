@@ -7,6 +7,7 @@ import { isOverdue, localDayOf, type Task } from '../../model';
 import { onForeground } from '../../platform/appState';
 import { openLinkNatively } from '../../platform/openLinkNatively';
 import { HeldMark } from '../../ui/components/HeldMark';
+import { hourCycle } from '../../ui/hourCycle';
 import { symbol } from '../../ui/symbols';
 import { DELETE_COLOR, ROW_SIDE_INSET, useColors } from '../../ui/theme';
 import { EditableTitle } from './EditableTitle';
@@ -26,7 +27,7 @@ type Props = TaskRowProps & {
 const clockOf = ({ due, completed }: Task) => {
   if (!due) return '';
   const now = new Date();
-  return localDayOf(now) + (!completed && isOverdue(due, now) ? ' overdue' : '');
+  return [localDayOf(now), hourCycle(), !completed && isOverdue(due, now)].join();
 };
 
 const shallowEqual = (a: object, b: object) => {

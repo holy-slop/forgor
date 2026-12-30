@@ -1,9 +1,9 @@
 import { Button, HStack, Image, Section, Spacer, Text } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, foregroundStyle } from '@expo/ui/swift-ui/modifiers';
 
-import type { Task } from '../../../model';
 import { EMPTY_CIRCLE } from '../../../ui/leading';
 import { SECONDARY, rowChrome, rowHitShape, secondaryText } from '../../../ui/theme';
+import type { SubtaskListProps } from './fieldProps';
 import { FieldText } from './FieldText';
 
 /**
@@ -16,13 +16,7 @@ export function SubtaskList({
   onOpen,
   onAdd,
   accent,
-}: {
-  subtasks: readonly Task[];
-  pending: readonly string[];
-  onOpen: (uid: string) => void;
-  onAdd: (title: string) => void;
-  accent: string;
-}) {
+}: SubtaskListProps) {
   return (
     <Section title="Subtasks">
       {subtasks.map((child) => (
