@@ -9,43 +9,14 @@ import {
   disabled,
   tint,
 } from '@expo/ui/swift-ui/modifiers';
-import { useState } from 'react';
 
-import type { Recurrence, Weekday } from '../../../model';
+import type { Recurrence } from '../../../model';
 import { rowChrome, rowHitShape, secondaryText } from '../../../ui/theme';
-import { dayString, dueParts } from './dueLogic';
+import { dayString } from './dueLogic';
+import { endLabel, REPEAT_PRESETS, type RepeatEnd } from './repeatLogic';
 import {
-  clampInterval,
-  customRecurrence,
-  customRuleOf,
-  endLabel,
-  endOf,
-  presetOf,
-  recurrenceForPreset,
-  REPEAT_PRESETS,
-  withEnd,
-  type RepeatEnd,
-  type RepeatFrequency,
-  type RepeatPreset,
-} from './repeatLogic';
-
-const WEEKDAYS: readonly { day: Weekday; label: string; name: string }[] = [
-  { day: 'MO', label: 'M', name: 'Monday' },
-  { day: 'TU', label: 'T', name: 'Tuesday' },
-  { day: 'WE', label: 'W', name: 'Wednesday' },
-  { day: 'TH', label: 'T', name: 'Thursday' },
-  { day: 'FR', label: 'F', name: 'Friday' },
-  { day: 'SA', label: 'S', name: 'Saturday' },
-  { day: 'SU', label: 'S', name: 'Sunday' },
-];
-
-const UNIT: Record<RepeatFrequency, string> = { daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year' };
-const FREQUENCIES: readonly { value: RepeatFrequency; label: string }[] = [
-  { value: 'daily', label: 'Day' },
-  { value: 'weekly', label: 'Week' },
-  { value: 'monthly', label: 'Month' },
-  { value: 'yearly', label: 'Year' },
-];
+  customEditor, END_KINDS, endRepeat, FOREIGN_RULE, FREQUENCIES, useRepeatPicker, WEEKDAYS, type RepeatPickerProps,
+} from './useRepeatPicker';
 
 /**
  * Repeat (shown only when a date is set): the presets, Custom… (frequency, interval, weekdays for
@@ -53,32 +24,14 @@ const FREQUENCIES: readonly { value: RepeatFrequency; label: string }[] = [
  * shown as "Custom…" and kept until another choice replaces it. `due` anchors "weekly on the
  * due weekday" and the earliest end date.
  */
-export function RepeatPicker({
-  value,
-  due,
-  onChange,
-  accent,
-}: {
-  value: Recurrence | undefined;
-  due: string | undefined;
-  onChange: (recurrence: Recurrence | undefined) => void;
-  accent: string;
-}) {
-  const [forcedCustom, setForcedCustom] = useState(false);
-  const preset = forcedCustom ? 'custom' : presetOf(value, due);
-  const rule = value?.kind === 'structured' ? value : undefined;
-  const end = endOf(value);
-
-  const choose = (next: RepeatPreset) => {
-    setForcedCustom(next === 'custom');
-    onChange(recurrenceForPreset(next, value, due));
-  };
+export function RepeatPicker({ value, due, onChange, accent }: RepeatPickerProps) {
+  const { preset, end, choose, label, foreign, custom } = useRepeatPicker({ value, due, onChange });
 
   return (
     <Section>
       <Menu modifiers={[...rowChrome(10), tint(accent)]} label={
         <HStack modifiers={[rowHitShape()]} testID="repeat-picker"><RowLabel title="Repeat" icon="repeat" /><Spacer />
-          <Text>{REPEAT_PRESETS.find(p => p.preset === preset)?.label}</Text>
+          <Text>{label}</Text>
         </HStack>
       }>
         {REPEAT_PRESETS.map(p => (
@@ -87,12 +40,12 @@ export function RepeatPicker({
             modifiers={[accessibilityLabel(p.label)]} onPress={() => choose(p.preset)} />
         ))}
       </Menu>
-      {preset === 'custom' && value?.kind === 'custom' ? (
+      {foreign ? (
         <Text modifiers={[...rowChrome(10), font({ size: 13 }), secondaryText]}>
-          This repeat rule comes from another app and is kept as it is. Choose a preset to replace it.
+          {FOREIGN_RULE}
         </Text>
       ) : null}
-      {preset === 'custom' && rule ? <CustomEditor rule={rule} due={due} accent={accent} onChange={onChange} /> : null}
+      {custom ? <CustomEditor rule={custom} due={due} accent={accent} onChange={onChange} /> : null}
       {end ? <EndRepeat value={value} end={end} due={due} accent={accent} onChange={onChange} /> : null}
     </Section>
   );
@@ -121,27 +74,25 @@ function CustomEditor({
   accent: string;
   onChange: (recurrence: Recurrence) => void;
 }) {
-  const current = customRuleOf(rule, due);
-  const set = (patch: Partial<typeof current>) => onChange(customRecurrence({ ...current, ...patch }, rule.end));
-  const days = current.weekdays ?? [];
+  const { frequency: current, interval, intervalLabel, days, setFrequency, setInterval, toggleDay } = customEditor({ rule, due, onChange });
   return (
     <>
       <HStack spacing={4} modifiers={rowChrome(10)}>
         {FREQUENCIES.map(({ value: frequency, label }) => (
           <Button key={frequency} testID={`repeat-frequency-${frequency}`} label={label}
-            onPress={() => set({ frequency, weekdays: frequency === 'weekly' ? current.weekdays ?? [] : undefined })}
-            modifiers={[buttonStyle(current.frequency === frequency ? 'borderedProminent' : 'bordered'),
+            onPress={() => setFrequency(frequency)}
+            modifiers={[buttonStyle(current === frequency ? 'borderedProminent' : 'bordered'),
               controlSize('small'), accessibilityLabel(`Frequency: ${label}`)]} />
         ))}
       </HStack>
       <CountButtons
         testID="repeat-interval"
-        label={current.interval === 1 ? `Every ${UNIT[current.frequency]}` : `Every ${current.interval} ${UNIT[current.frequency]}s`}
-        value={current.interval}
+        label={intervalLabel}
+        value={interval}
         max={99}
-        onValueChange={(interval) => set({ interval: clampInterval(interval) })}
+        onValueChange={setInterval}
       />
-      {current.frequency === 'weekly' ? (
+      {current === 'weekly' ? (
         <HStack spacing={4} modifiers={rowChrome(10)}>
           {WEEKDAYS.map(({ day, label, name }) => {
             const on = days.includes(day);
@@ -150,7 +101,7 @@ function CustomEditor({
                 key={day}
                 testID={`repeat-day-${day}`}
                 label={label}
-                onPress={() => set({ weekdays: on ? days.filter((d) => d !== day) : [...days, day] })}
+                onPress={() => toggleDay(day)}
                 modifiers={[
                   buttonStyle(on ? 'borderedProminent' : 'bordered'),
                   controlSize('mini'),
@@ -166,8 +117,6 @@ function CustomEditor({
   );
 }
 
-type EndKind = RepeatEnd['kind'];
-
 function EndRepeat({
   value,
   end,
@@ -182,16 +131,7 @@ function EndRepeat({
   onChange: (recurrence: Recurrence | undefined) => void;
 }) {
   if (!value) return null;
-  const dueDay = dueParts(due)?.day ?? dayString(new Date());
-  const pick = (kind: EndKind) => {
-    if (kind === end.kind) return;
-    onChange(
-      withEnd(
-        value,
-        kind === 'never' ? { kind } : kind === 'after' ? { kind, count: 5 } : { kind, date: nextMonth(dueDay) },
-      ),
-    );
-  };
+  const { dueDay, pick, setDate, setCount } = endRepeat({ value, end, due, onChange });
   return (
     <>
       <Menu modifiers={[...rowChrome(10), tint(accent)]} label={
@@ -199,12 +139,11 @@ function EndRepeat({
           <RowLabel title="End Repeat" icon="calendar.badge.checkmark" /><Spacer /><Text>{endLabel(end)}</Text>
         </HStack>
       }>
-        {(['never', 'onDate', 'after'] as const).map(kind => {
-          const label = kind === 'never' ? 'Never' : kind === 'onDate' ? 'On Date' : 'After';
-          return <Button key={kind} testID={`end-repeat-option-${kind}`} label={label}
+        {END_KINDS.map(({ kind, label }) => (
+          <Button key={kind} testID={`end-repeat-option-${kind}`} label={label}
             systemImage={kind === end.kind ? 'checkmark' : undefined}
-            modifiers={[accessibilityLabel(label)]} onPress={() => pick(kind)} />;
-        })}
+            modifiers={[accessibilityLabel(label)]} onPress={() => pick(kind)} />
+        ))}
       </Menu>
       {end.kind === 'onDate' ? (
         <DatePicker
@@ -213,7 +152,7 @@ function EndRepeat({
           selection={new Date(end.date + 'T00:00:00')}
           range={{ start: new Date(dueDay + 'T00:00:00') }}
           displayedComponents={['date']}
-          onDateChange={(d) => onChange(withEnd(value, { kind: 'onDate', date: dayString(d) }))}
+          onDateChange={(d) => setDate(dayString(d))}
           modifiers={[...rowChrome(10), datePickerStyle('compact'), tint(accent)]}
         />
       ) : null}
@@ -223,19 +162,12 @@ function EndRepeat({
           label={end.count === 1 ? 'After 1 time' : `After ${end.count} times`}
           value={end.count}
           max={999}
-          onValueChange={(count) => onChange(withEnd(value, { kind: 'after', count }))}
+          onValueChange={setCount}
         />
       ) : null}
     </>
   );
 }
-
-/** A day a month after `day` (a sensible default end date). */
-function nextMonth(day: string): string {
-  const [y, m, d] = day.split('-').map(Number);
-  return dayString(new Date(y, m, d));
-}
-
 
 function CountButtons({ testID, label, value, max, onValueChange }: {
   testID: string;

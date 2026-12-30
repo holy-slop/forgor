@@ -13,11 +13,9 @@ import {
   padding,
   tint,
 } from '@expo/ui/swift-ui/modifiers';
-import { useState } from 'react';
 
-import {
-  dayString, dueParts, dueSubtitle, pickerDate, QUICK_PICKS, quickPickDay, setDay, setTime, toggleTime,
-} from './dueLogic';
+import { dayString, pickerDate, setDay, setTime } from './dueLogic';
+import { useDueDatePicker, type DueDatePickerProps } from './useDueDatePicker';
 
 /**
  * Reminders' Date and Time rows. `value` is a `Task.due` (all-day `YYYY-MM-DD`, a UTC instant, or
@@ -29,23 +27,11 @@ import {
  * `onChange`). An existing date opens collapsed, like Reminders. The quick picks show only with the
  * calendar.
  */
-export function DueDatePicker({
-  value,
-  onChange,
-  accent,
-  now,
-}: {
-  value: string | undefined;
-  onChange: (due: string | undefined) => void;
-  accent: string;
-  now?: Date;
-}) {
-  const [calendarOpen, setCalendarOpen] = useState(false);
-  const [timeOpen, setTimeOpen] = useState(false);
-  const clock = () => now ?? new Date();
-  const parts = dueParts(value);
+export function DueDatePicker({ value, onChange, accent, now }: DueDatePickerProps) {
+  const {
+    clock, parts, subtitle, calendarOpen, timeOpen, switchDate, switchTime, toggleCalendar, toggleTimePicker, quickPicks,
+  } = useDueDatePicker({ value, onChange, now });
   const date = pickerDate(value, clock());
-  const subtitle = dueSubtitle(value);
   // One Section, so Date and Time share one rounded group like Reminders.
   return (
     <Section>
@@ -56,11 +42,8 @@ export function DueDatePicker({
         subtitle={subtitle.date}
         systemImage="calendar"
         isOn={!!parts}
-        onIsOnChange={(on) => {
-          setCalendarOpen(on);
-          onChange(on ? quickPickDay('today', clock()) : undefined);
-        }}
-        onPressLabel={() => setCalendarOpen((open) => !open)}
+        onIsOnChange={switchDate}
+        onPressLabel={toggleCalendar}
         tint={accent}
         modifiers={rowChrome(10)}
       />
@@ -71,14 +54,14 @@ export function DueDatePicker({
               {/* One row of pills from the rows' text inset; it scrolls instead of wrapping. */}
               <ScrollView axes="horizontal" showsIndicators={false} modifiers={rowChrome(10, 0)}>
                 <HStack spacing={8} modifiers={[padding({ leading: ROW_SIDE_INSET, trailing: ROW_SIDE_INSET })]}>
-                  {QUICK_PICKS.map((pick) => (
+                  {quickPicks.map((pick) => (
                     <Button
                       key={pick.kind}
                       testID={`quick-${pick.kind}`}
                       label={pick.label}
-                      onPress={() => onChange(setDay(value, quickPickDay(pick.kind, clock())))}
+                      onPress={pick.choose}
                       modifiers={[
-                        buttonStyle(parts.day === quickPickDay(pick.kind, clock()) ? 'borderedProminent' : 'bordered'),
+                        buttonStyle(pick.selected ? 'borderedProminent' : 'bordered'),
                         controlSize('small'),
                         font({ textStyle: 'subheadline' }),
                         lineLimit(1),
@@ -107,11 +90,8 @@ export function DueDatePicker({
             subtitle={subtitle.time}
             systemImage="clock"
             isOn={parts.timed}
-            onIsOnChange={(on) => {
-              setTimeOpen(on);
-              onChange(toggleTime(value, on, clock()));
-            }}
-            onPressLabel={() => setTimeOpen((open) => !open)}
+            onIsOnChange={switchTime}
+            onPressLabel={toggleTimePicker}
             tint={accent}
             modifiers={rowChrome(10)}
           />

@@ -1,96 +1,47 @@
 import { Button, Section, Text, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, disabled, padding } from '@expo/ui/swift-ui/modifiers';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-import { DetailsSession, frameDirty, type DetailsEnv, type DetailsTarget } from './session';
-import { childrenOf, tagIndex } from '../../../model';
 import { NoticeAlert } from '../../../ui/components/NoticeAlert';
 import { DetailsSheetFrame } from '../../../ui/details/DetailsSheetFrame';
 import { TagCombobox } from '../../../ui/details/TagCombobox';
-import { useTagColor } from '../../../ui/TagColorContext';
-import { DEFAULT_LIST_COLOR, rowChrome, secondaryText } from '../../../ui/theme';
-import { LIST_UNAVAILABLE } from '../listLogic';
-import { tagOptions, type TaskDraft } from './draft';
+import { rowChrome, secondaryText } from '../../../ui/theme';
 import { DueDatePicker } from './DueDatePicker';
 import { FieldText } from './FieldText';
 import { ListPicker } from './ListPicker';
 import { RepeatPicker } from './RepeatPicker';
+import type { DetailsTarget } from './session';
 import { SubtaskList } from './SubtaskList';
-import { useRecentTags } from './useRecentTags';
+import { useTaskDetails, type TaskDetailsProps } from './useTaskDetails';
 
 export type { DetailsEnv, DetailsTarget } from './session';
 
-interface SheetProps {
-  env: DetailsEnv;
-  target: DetailsTarget | null;
-  onClose: () => void;
-  /**
-   * The task's list is gone (deleted): the sheet closes itself (its draft can't be saved) and
-   * reports why, for the screen to show.
-   */
-  onUnavailable?: (message: string) => void;
-}
-
-export function TaskDetailsSheet({ env, target, onClose, onUnavailable }: SheetProps) {
+export function TaskDetailsSheet({ env, target, onClose, onUnavailable }: TaskDetailsProps) {
   return target ? (
     <Presentation key={JSON.stringify(target)} env={env} target={target} onClose={onClose} onUnavailable={onUnavailable} />
   ) : null;
 }
 
-function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { target: DetailsTarget }) {
-  const [presented, setPresented] = useState(true);
-  const [session] = useState(() => new DetailsSession(env, target, () => setPresented(false)));
-  const f = useSyncExternalStore(session.subscribe, session.snapshot);
-  const { account, meta } = env;
-  const recentTags = useRecentTags(meta);
-  const tagColor = useTagColor();
-  const lists = useSyncExternalStore(account.subscribe, () => account.lists());
-  const tasks = useSyncExternalStore(account.subscribe, () => account.tasks());
-  const knownTags = tagIndex(tasks);
-  const source = account.listSource(f.owner);
-  const snap = useSyncExternalStore(source.subscribe, source.getSnapshot);
-  const { uid, chosen, draft, retry } = f;
-  const locked = f.busy;
-  const available = lists.some(l => l.id === f.owner);
-  const disabledForm = locked || snap.readOnly || !!retry || !available;
-  const accent = lists.find(l => l.id === chosen)?.color || DEFAULT_LIST_COLOR;
-  // Native events can arrive after a child has replaced the displayed form.
-  const active = () => session.snapshot().uid === uid;
-  const patch = (change: Partial<TaskDraft>) => { if (active()) session.patch(change); };
-  const cancel = () => { if (active()) session.cancel(); };
-
-  // W8g I1: dismiss, once, when the owning list is deleted.
-  const reported = useRef(false);
-  useEffect(() => {
-    if (available || reported.current) return;
-    reported.current = true;
-    setPresented(false);
-    onUnavailable?.(LIST_UNAVAILABLE);
-  }, [available, onUnavailable]);
-
-  const missing = !draft || (!snap.ui.tasks[uid] && !retry);
-  const dirty = !missing && frameDirty(f);
-
+function Presentation({ env, target, onClose, onUnavailable }: TaskDetailsProps & { target: DetailsTarget }) {
+  const {
+    presented, uid, chosen, lists, accent, locked, dirty, cancel, patch, nested, readOnly, draft, done, doneDisabled, formDisabled,
+    notice, tags, subtasks, openSubtask, chooseList,
+  } = useTaskDetails({ env, target, onUnavailable });
   return (
     <DetailsSheetFrame
       testIDPrefix="details"
       isPresented={presented}
       onCancel={cancel}
-      onDone={() => { if (active()) void session.done(); }}
+      onDone={done}
       onDismiss={onClose}
       dirty={dirty}
-      dismissDisabled={locked || f.nested}
+      dismissDisabled={locked || nested}
       cancelDisabled={locked}
-      doneDisabled={missing || locked || snap.readOnly || !available}
-      formDisabled={missing ? locked : disabledForm}
+      doneDisabled={doneDisabled}
+      formDisabled={formDisabled}
       tint={accent}
       contentKey={uid}
-      footer={missing ? null : (
-        <NoticeAlert title="Note" message={f.message}
-          eventKey={String(f.messageId ?? 'none')}
-          onDismiss={key => session.clearMessage(Number(key))} />
-      )}>
-      {missing ? (
+      footer={draft ? <NoticeAlert title="Note" {...notice} /> : null}>
+      {!draft ? (
         <Section>
           <VStack alignment="leading" spacing={12} modifiers={[padding({ vertical: 8 })]}>
             <Text>This task is no longer in the list.</Text>
@@ -139,27 +90,23 @@ function Presentation({ env, target, onClose, onUnavailable }: SheetProps & { ta
               testID="tag"
               applied={draft.tags}
               onChange={(tags) => patch({ tags })}
-              options={(typed) => tagOptions({
-                known: knownTags, recent: recentTags, applied: draft.tags, typed,
-              })}
-              known={[...recentTags, ...knownTags.map((e) => e.tag)]}
-              color={tagColor}
               placeholder="Add Tag"
+              {...tags}
             />
           </Section>
           <SubtaskList
-            subtasks={childrenOf(snap.ui.tasks, uid)}
+            subtasks={subtasks}
             pending={draft.newSubtasks}
             accent={accent}
-            onOpen={child => { if (active()) session.open(child); }}
+            onOpen={openSubtask}
             onAdd={(title) => patch({ newSubtasks: [...draft.newSubtasks, title] })}
           />
           <ListPicker
             value={chosen}
             lists={lists}
-            onChange={url => { if (active()) session.choose(url); }}
+            onChange={chooseList}
           />
-          {snap.readOnly ? (
+          {readOnly ? (
             <Section>
               <Text modifiers={[...rowChrome(10), secondaryText]}>This list is read-only.</Text>
             </Section>
