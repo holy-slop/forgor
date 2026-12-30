@@ -14,6 +14,8 @@ export interface EditableTitleProps extends Partial<Pick<TitleEditing, 'blocked'
   initialTitle: string;
   /** Android: where Backspace leads. Without it, typing right after a Backspace in an empty title is lost. */
   around?: RowsAround;
+  /** Android: the user typed. Its list doesn't scroll back to the field by itself. */
+  onType?: () => void;
   /** Latest typed text per uid, kept in JS so a commit never depends on view lifetime. */
   drafts: Map<string, string>;
   /** Return. Android needs the answer: without it, letters typed before the next row is there are lost. */

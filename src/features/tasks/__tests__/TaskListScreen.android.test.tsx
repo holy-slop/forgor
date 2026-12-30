@@ -65,8 +65,13 @@ const swipes = (uid: string) => screen.all('SwipeAction').filter(a => a.props.te
 /** The title field, and what it reports. */
 const fields = () => screen.all('TitleField');
 const field = () => fields()[0].props;
+const textSize = (fontScale: number) => jest.spyOn(jest.requireActual('react-native/Libraries/Utilities/useWindowDimensions'), 'default')
+  .mockReturnValue({ width: 360, height: 800, scale: 2, fontScale });
 let count = 0;
-beforeEach(() => { count = 0; });
+beforeEach(() => {
+  count = 0;
+  textSize(1);
+});
 const send = (kind: TitleEvent['kind'], text = '', more: Partial<TitleEvent> = {}) => act(async () => {
   const { move, line, uid, onTitle } = field();
   onTitle({ n: ++count, move, line, kind, row: uid, text, to: null, ...more });
@@ -227,6 +232,18 @@ describe('typing', () => {
     expect(list().scrollToKey).toHaveBeenCalledWith(uid);
   });
 
+  test('typing brings the row back into view, with a date suggestion that has come below it', async () => {
+    await show();
+    await edit('rent');
+    jest.useFakeTimers();
+    list().scrollToKey.mockClear();
+    await send('text', 'Pay rent t');
+    await send('text', 'Pay rent today');
+    expect(list().scrollToKey).not.toHaveBeenCalled();
+    await act(async () => jest.advanceTimersByTime(100));
+    expect(list().scrollToKey.mock.calls).toEqual([['rent']]);
+  });
+
   test('a tap on another title keeps what was typed in the first', async () => {
     await show();
     await edit('rent');
@@ -253,6 +270,38 @@ describe('typing', () => {
     expect(tasks().rent.title).toBe('Pay rent');
     await act(async () => listeners.forEach(listener => listener('background')));
     expect(tasks().rent.title).toBe('Pay the rent now');
+  });
+
+  test('opening Recents saves the title and goes on editing, because the app can end there without a word', async () => {
+    const lost: (() => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation(((type: string, listener: () => void) => {
+      if (type === 'blur') lost.push(listener);
+      return { remove() {} };
+    }) as any);
+    const loseFocus = () => act(async () => lost.forEach(listener => listener()));
+    await show();
+    await edit('rent');
+    await send('text', 'Pay the rent');
+    await loseFocus();
+    expect(tasks().rent.title).toBe('Pay the rent');
+    expect(ui().editingUid).toBe('rent');
+
+    // A new row is stored once it has a title, not before.
+    await send('return', 'Pay the rent');
+    const uid = ui().editingUid!;
+    await loseFocus();
+    expect(ui()).toMatchObject({ editingUid: uid, draftUid: uid });
+    await send('text', 'Call');
+    await loseFocus();
+    expect(ui().draftUid).toBeUndefined();
+    expect(tasks()[uid].title).toBe('Call');
+    expect(field().uid).toBe(uid);
+    expect(fields()).toHaveLength(1);
+
+    // An emptied title stays as it was.
+    await send('text', '');
+    await loseFocus();
+    expect(tasks()[uid].title).toBe('Call');
   });
 
   test('leaving the screen saves the title, and drops a blank row', async () => {
@@ -308,7 +357,7 @@ describe('rows', () => {
 
   test('the title goes to the bar once the heading has scrolled away', async () => {
     await show();
-    const isInBar = () => !screen.all('TextView').some(t => t.props.modifiers?.some((m: any) => m.$type === 'spoken' && m.hidden));
+    const isInBar = () => screen.all('AnimatedVisibilityView')[0].props.visible;
     expect(isInBar()).toBe(false);
     await act(async () => list().onFirstRowVisibleChange(false));
     expect(isInBar()).toBe(true);
@@ -388,6 +437,15 @@ describe('selecting', () => {
     await screen.press('more-menu');
     await screen.press('select-reminders');
   };
+
+  test('large text leaves room for the number only', async () => {
+    textSize(2);
+    await show();
+    await screen.press('select-reminders');
+    await screen.press('select-rent');
+    expect(screen.texts()).toContain('1');
+    expect(screen.texts()).not.toContain('1 Selected');
+  });
 
   test('counts, selects all and completes', async () => {
     await start();

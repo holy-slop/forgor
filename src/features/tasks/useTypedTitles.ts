@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import type { ListSource } from '../sources';
 import type { NativeField } from './handoffTypes';
@@ -29,6 +29,10 @@ type Typed = ReturnType<typeof useTypedTitles>;
 /**
  * Commits every row still being typed when the app goes to the background and when the list
  * unmounts. A row can miss both focus and blur, including while another field retires.
+ *
+ * Android keeps the app running while Recents shows, and ends it there without giving JavaScript time for
+ * anything. So on Android titles are also saved when the window loses the focus, as it does then; the
+ * editing goes on, because a menu or the notifications take the focus too.
  */
 export function useCommitOnLeave({
   controller,
@@ -61,6 +65,16 @@ export function useCommitOnLeave({
         }
       }
     };
+    const save = () => {
+      for (const field of [...fields.values()]) field.settle?.();
+      const { editingUid } = controller.getSnapshot().ui;
+      for (const uid of new Set([...drafts.keys(), ...(editingUid ? [editingUid] : [])])) {
+        const title = fields.get(uid)?.current?.() ?? drafts.get(uid);
+        const task = controller.getSnapshot().ui.tasks[uid];
+        if (task && title?.trim() && title !== task.title) controller.dispatch({ type: 'rename', uid, title });
+      }
+    };
+    const focus = Platform.OS === 'android' ? AppState.addEventListener('blur', save) : undefined;
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'background') {
         setRetiring(undefined);
@@ -69,6 +83,7 @@ export function useCommitOnLeave({
     });
     return () => {
       subscription.remove();
+      focus?.remove();
       finish();
     };
   }, [controller, drafts, fields, knownTitle, removingRef, focusedRef, setRetiring]);

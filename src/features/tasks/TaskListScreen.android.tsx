@@ -1,3 +1,5 @@
+import { useWindowDimensions } from 'react-native';
+
 import { AddBubble, BUBBLE } from '../../ui/components/AddBubble';
 import { BottomSearchField } from '../../ui/components/BottomSearchField';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
@@ -21,6 +23,7 @@ export function TaskListScreen(props: TaskListScreenProps) {
     batch, runMove, moving, editing, refresh, rows, targets, shown, filtering, locked, showBubble, editable,
     rowActions, addTask, setPreferences,
   } = useTaskListScreen(props);
+  const { fontScale } = useWindowDimensions();
   const { titleInBar, onFirstRowVisibleChange } = useTitleInBar();
   const goBack = useGoBack();
   /** Saves the title being edited, or drops a blank row. */
@@ -38,7 +41,8 @@ export function TaskListScreen(props: TaskListScreenProps) {
   const selected = selection && ids.length;
   return (
     <Screen
-      title={selected === undefined ? name : selected + ' Selected'}
+      // Beside Select All and Done there is only room for the number then.
+      title={selected === undefined ? name : fontScale > 1.3 ? String(selected) : selected + ' Selected'}
       titleVisible={selected !== undefined || titleInBar}
       onBack={selection ? () => void select(false) : leave}
       actions={

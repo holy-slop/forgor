@@ -114,7 +114,10 @@ function Row(props: RowProps) {
   const { attach, onLine, onFocusChange, suggestion } = useEditableTitle(props, text, hasFocus);
 
   const editor = {
-    change: (title: string) => onLine(title || ZWSP, false),
+    change: (title: string) => {
+      onLine(title || ZWSP, false);
+      props.onType?.();
+    },
     focus: onFocusChange,
   };
   const latest = useRef({ ...editor, attach });

@@ -405,6 +405,8 @@ class ReorderableListView(context: Context, appContext: AppContext) :
     val top = item?.offset ?: (table.tops[row] - scrolled(table))
     when {
       top >= 0 && top + height <= end -> Unit
+      // It doesn't fit, and Compose keeps the caret in view.
+      item != null && height >= end -> Unit
       top < 0 || height >= end -> listState.animateScrollToItem(row)
       item != null -> listState.animateScrollBy((top + height - end).toFloat())
       else -> listState.animateScrollToItem(row, height - end)

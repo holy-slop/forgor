@@ -29,7 +29,8 @@ export function rowChrome(vertical: number, sides = ROW_SIDE_INSET): ModifierCon
 }
 
 /**
- * A row's title, as shown and as edited: Material's `bodyLarge` spelled out, because a Compose text field
- * takes no typography. With any other size the row would jump when editing starts.
+ * A row's title while it is edited: Material's `bodyLarge` spelled out, because a Compose text field takes
+ * no typography. A shown title takes `typography: 'bodyLarge'` itself: without it `Text` leaves out how
+ * Material places a line in its height, and the title would jump when editing starts.
  */
 export const TITLE_TEXT = { fontSize: 16, lineHeight: 24, letterSpacing: 0.5 } satisfies TextFieldTextStyle;

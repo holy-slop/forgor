@@ -83,8 +83,11 @@ async function openList() {
   await wait();
   await screen.press('list-0');
 }
-/** The route is on its way out or gone. */
-const isOpen = () => screen.all('AnimatedVisibilityView').at(-1)?.props.visible === true;
+/** False once the route is on its way out or gone. The fades in top bars are their titles. */
+const isOpen = () => {
+  const titles = screen.all('TopAppBarView').flatMap(bar => bar.queryAll((item: any) => item.type === 'AnimatedVisibilityView'));
+  return screen.all('AnimatedVisibilityView').filter(view => !titles.includes(view)).at(-1)?.props.visible === true;
+};
 /** The time a closed screen takes to slide out. */
 const SLIDE = 400;
 

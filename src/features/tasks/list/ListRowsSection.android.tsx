@@ -20,12 +20,27 @@ const sectionOf = (item: Item) => typeof item === 'string' ? undefined : 'tasks'
 /** The keyboard takes about this long to slide in, and the list gets lower with it. */
 const KEYBOARD_MS = 350;
 
-/** Keeps the whole edited row in view, with its notes and date: by itself the list follows only the caret. */
+/** How soon after a key the list looks. Long enough to have drawn a new line or a date suggestion. */
+const TYPED_MS = 100;
+
+/**
+ * Keeps the whole edited row in view, with its notes and date, when editing starts, when the keyboard is
+ * up and while typing (`onType`): by itself the list follows only the caret, and not from far away.
+ */
 function useRevealed(uid: string | undefined) {
   const list = useRef<ReorderableListHandle>(null);
+  const typed = useRef<() => void>(undefined);
+  const [onType] = useState(() => () => typed.current?.());
   useEffect(() => {
     if (uid === undefined) return;
     const reveal = () => void list.current?.scrollToKey(uid);
+    let looking: ReturnType<typeof setTimeout> | undefined;
+    typed.current = () => {
+      looking ??= setTimeout(() => {
+        looking = undefined;
+        reveal();
+      }, TYPED_MS);
+    };
     reveal();
     let timer = setTimeout(reveal, KEYBOARD_MS);
     const shown = Keyboard.addListener('keyboardDidShow', () => {
@@ -34,10 +49,12 @@ function useRevealed(uid: string | undefined) {
     });
     return () => {
       clearTimeout(timer);
+      clearTimeout(looking);
+      typed.current = undefined;
       shown.remove();
     };
   }, [uid]);
-  return list;
+  return { list, onType };
 }
 
 /**
@@ -69,7 +86,7 @@ export function ListRowsSection({
 }) {
   const held = useHeld();
   const uid = editable ? editingUid : undefined;
-  const list = useRevealed(uid);
+  const { list, onType } = useRevealed(uid);
   const calls = useStableCalls({ ...actions, onInfo, onSelect });
   const { accent, readOnly, drafts } = actions;
   const rowActions = useMemo((): RowActions => ({ ...calls, accent, readOnly, drafts }), [calls, accent, readOnly, drafts]);
@@ -97,6 +114,7 @@ export function ListRowsSection({
           row={item}
           isEditing={item.uid === uid}
           around={item.uid === uid ? around : undefined}
+          onType={onType}
           canIndent={targets.has(item.uid)}
           actions={rowActions}
           onInfo={calls.onInfo}

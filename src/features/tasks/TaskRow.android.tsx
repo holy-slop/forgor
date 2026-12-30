@@ -6,7 +6,7 @@ import { spoken, SwipeRow, type SwipeAction } from '../../../modules/forgor-comp
 import { openLinkNatively } from '../../platform/openLinkNatively';
 import { HeldMark } from '../../ui/components/HeldMark';
 import { symbol } from '../../ui/symbols';
-import { DELETE_COLOR, TITLE_TEXT, useColors } from '../../ui/theme';
+import { DELETE_COLOR, ROW_SIDE_INSET, useColors } from '../../ui/theme';
 import { EditableTitle } from './EditableTitle';
 import { INDENT, spokenDetails, type TaskRowProps } from './rowProps';
 import type { RowsAround } from './rowsAround';
@@ -16,6 +16,8 @@ import { SMALL, TaskRowDetails } from './TaskRowDetails';
 type Props = TaskRowProps & {
   /** Where Backspace leads from the row being edited (`rowsAround`). */
   around?: RowsAround;
+  /** The user typed in the row being edited. */
+  onType?: () => void;
 };
 
 const shallowEqual = (a: object, b: object) => {
@@ -25,6 +27,9 @@ const shallowEqual = (a: object, b: object) => {
 
 /** The list makes new `row` objects for all reminders when one changes. */
 const isSame = ({ row: a, ...before }: Props, { row: b, ...after }: Props) => shallowEqual(a, b) && shallowEqual(before, after);
+
+/** Exactly as the editor shows it (`TITLE_TEXT`). */
+const SHOWN_TITLE = { typography: 'bodyLarge' } as const;
 
 /** Between the circle or the title and what is beside it. */
 const TITLE_GAP = 6;
@@ -52,7 +57,7 @@ function swipeActions({ row: { uid, depth }, canIndent, actions }: Pick<TaskRowP
  * nothing of its own, and the editor always has the same place in it.
  */
 export const TaskRow = memo(function TaskRow({
-  row, isEditing, around, canIndent, actions, onInfo, listName, titleAction, collapsedCount, selected, onSelect, held,
+  row, isEditing, around, onType, canIndent, actions, onInfo, listName, titleAction, collapsedCount, selected, onSelect, held,
 }: Props) {
   const { onSurface, onSurfaceVariant } = useColors();
   const { task, uid, depth, hasChildren, isCollapsed } = row;
@@ -64,6 +69,7 @@ export const TaskRow = memo(function TaskRow({
     : undefined);
   const hasLink = !!url && !onSelect && /^https?:\/\//i.test(url);
   const isLast = !hasLink && !listName;
+  const hasChevron = hasChildren && !onSelect;
   const titleModifiers: ModifierConfig[] = isEditing ? [] : [
     testID('title-' + uid),
     ...(press ? [
@@ -91,6 +97,7 @@ export const TaskRow = memo(function TaskRow({
             <EditableTitle
               label={task.title ? 'Title' : 'New reminder'}
               around={around}
+              onType={onType}
               uid={uid}
               initialTitle={actions.drafts.get(uid) ?? task.title}
               drafts={actions.drafts}
@@ -103,7 +110,7 @@ export const TaskRow = memo(function TaskRow({
               onBackspaceEmpty={actions.backspaceEmpty}
             />
           ) : (
-            <Text color={completed ? onSurfaceVariant : onSurface} style={TITLE_TEXT}>{task.title || ' '}</Text>
+            <Text color={completed ? onSurfaceVariant : onSurface} style={SHOWN_TITLE}>{task.title || ' '}</Text>
           )}
           <TaskRowDetails task={task} count={count} />
         </Column>
@@ -122,7 +129,7 @@ export const TaskRow = memo(function TaskRow({
       {!onSelect && (isEditing || actions.readOnly) && onInfo ? (
         <InfoButton uid={uid} title={task.title} color={actions.accent} onPress={() => onInfo(uid)} />
       ) : null}
-      {held ? <Column modifiers={[padding(TITLE_GAP, ROW_GAP, TITLE_GAP, 0)]}><HeldMark kind="task" id={uid} /></Column> : null}
+      {held ? <Column modifiers={[padding(TITLE_GAP, ROW_GAP, hasChevron ? 0 : ROW_SIDE_INSET - ROW_END, 0)]}><HeldMark kind="task" id={uid} /></Column> : null}
       {onSelect ? null : (
         <DisclosureChevron uid={uid} title={task.title} hasChildren={hasChildren} isCollapsed={isCollapsed}
           onToggle={() => actions.toggleCollapsed(uid)} />

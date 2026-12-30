@@ -1,4 +1,5 @@
 import { act } from 'react';
+import { AppState } from 'react-native';
 import { listFixture } from '../../__tests__/helpers/workspaceSource';
 import { renderList } from './helpers/listScreen';
 
@@ -95,4 +96,17 @@ test.each([
   expect(field(blank)).toBeUndefined();
   expect(controller.getSnapshot().ui.editingUid).toBe('b');
   await act(async () => root.unmount());
+});
+
+test('on iOS typed titles are saved in the background only, not when the app loses the focus', async () => {
+  const listen = jest.spyOn(AppState, 'addEventListener');
+  try {
+    const { root } = await setup('manual');
+    const events = listen.mock.calls.map(([event]) => event);
+    expect(events).toContain('change');
+    expect(events).not.toContain('blur');
+    await act(async () => root.unmount());
+  } finally {
+    listen.mockRestore();
+  }
 });

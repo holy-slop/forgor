@@ -1,12 +1,14 @@
-import { Box, Column, Surface, Text, TopAppBar } from '@expo/ui/jetpack-compose';
-import {
-  align, animated, fillMaxSize, fillMaxWidth, graphicsLayer, imePadding, padding, tween, weight,
-} from '@expo/ui/jetpack-compose/modifiers';
+import { AnimatedVisibility, Box, Column, EnterTransition, ExitTransition, Surface, Text, TopAppBar } from '@expo/ui/jetpack-compose';
+import { align, fillMaxSize, fillMaxWidth, imePadding, padding, tween, weight } from '@expo/ui/jetpack-compose/modifiers';
 import type { ReactNode } from 'react';
 
 import { spoken, systemBarsPadding } from '../../modules/forgor-compose';
 import { BarButton } from './components/BarButton';
 import { useColors } from './theme';
+
+// Not `graphicsLayer` with an `animated` alpha: `@expo/ui` 58 ignores every value of it on Android.
+const FADE_IN = EnterTransition.fadeIn({ animationSpec: tween({ durationMillis: 150 }) });
+const FADE_OUT = ExitTransition.fadeOut({ animationSpec: tween({ durationMillis: 150 }) });
 
 /**
  * A screen: the top bar, the content below it, and the + button above both, clear of the system bars and
@@ -39,12 +41,11 @@ export function Screen({ title, titleVisible = true, onBack, actions, search, ch
             actionIconContentColor: onSurfaceVariant,
           }}>
             <TopAppBar.Title>
-              <Text maxLines={1} overflow="ellipsis" style={{ typography: 'titleLarge' }} modifiers={[
-                spoken({ heading: true, hidden: !titleVisible }),
-                graphicsLayer({ alpha: animated(titleVisible ? 1 : 0, tween({ durationMillis: 150 })) }),
-              ]}>
-                {title}
-              </Text>
+              <AnimatedVisibility visible={titleVisible} enterTransition={FADE_IN} exitTransition={FADE_OUT}>
+                <Text maxLines={1} overflow="ellipsis" style={{ typography: 'titleLarge' }} modifiers={[spoken({ heading: true })]}>
+                  {title}
+                </Text>
+              </AnimatedVisibility>
             </TopAppBar.Title>
             {onBack ? (
               <TopAppBar.NavigationIcon>
