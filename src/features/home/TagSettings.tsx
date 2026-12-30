@@ -1,13 +1,9 @@
 import { Alert, Button, Section, Text } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, foregroundStyle, frame } from '@expo/ui/swift-ui/modifiers';
-import { useState } from 'react';
 
-import { tagKey, tagRenameTarget } from '../../model';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
 import { rowChrome, rowHitShape } from '../../ui/theme';
-import { tagConfirmText, type TagScope } from './tagEdit';
-
-type Confirm = { kind: 'rename'; to: string } | { kind: 'delete' };
+import { useTagSettings, type TagSettingsProps } from './useTagSettings';
 
 /**
  * Tag Settings, on the shared `SettingsSheet` like List Settings: Cancel, "Tag Settings"
@@ -18,32 +14,12 @@ type Confirm = { kind: 'rename'; to: string } | { kind: 'delete' };
  * left, and just closes when the name is unchanged once cleaned. A name another tag has merges the
  * two, which the note says. Put it in a `BottomSheet`.
  */
-export function TagSettings({ tag, scope, color, others = [], onRename, onDelete, onClose }: {
-  tag: string;
-  scope: TagScope;
-  /** The tag's colour (badge and name). */
-  color?: string;
-  /** The other tags' names, to tell a merge. */
-  others?: readonly string[];
-  onRename(to: string): void;
-  onDelete(): void;
-  onClose(): void;
-}) {
-  const [name, setName] = useState(tag);
-  const [confirm, setConfirm] = useState<Confirm>();
-  const target = tagRenameTarget(tag, name);
-  const key = tagKey(target ?? tag);
-  const merge = target && key !== tagKey(tag) ? others.find(o => tagKey(o) === key) : undefined;
-  const confirmed = () => {
-    const current = confirm;
-    setConfirm(undefined);
-    if (current?.kind === 'rename') onRename(current.to);
-    else if (current) onDelete();
-  };
-  const action = confirm?.kind === 'rename' ? 'Rename' : 'Delete';
+export function TagSettings({ tag, scope, color, others, onRename, onDelete, onClose }: TagSettingsProps) {
+  const { setName, confirm, setConfirm, confirmed, action, saveDisabled, question, note, submit } = useTagSettings({
+    tag, scope, others, onRename, onDelete, onClose,
+  });
   const footer = (
-    <Alert title={confirm ? tagConfirmText(confirm.kind, tag, scope, confirm.kind === 'rename' ? confirm.to : undefined) : ''}
-      isPresented={!!confirm}
+    <Alert title={question} isPresented={!!confirm}
       onIsPresentedChange={shown => { if (!shown) setConfirm(undefined); }}>
       <Alert.Trigger><Text>{''}</Text></Alert.Trigger>
       <Alert.Actions>
@@ -56,15 +32,11 @@ export function TagSettings({ tag, scope, color, others = [], onRename, onDelete
   );
   return (
     <SettingsSheet title="Tag Settings" name={tag} badge="tag.fill" badgeColor={color} placeholder="Tag Name"
-      saveDisabled={target === ''} footer={footer} onCancel={onClose}
-      note={merge ? `‘${merge}’ already exists. The two tags will be merged.` : undefined}
+      saveDisabled={saveDisabled} footer={footer} onCancel={onClose}
+      note={note}
       onChange={draft => setName(draft.name)}
       testIDs={{ name: 'tag-name', save: 'tag-rename', cancel: 'tag-cancel' }}
-      onSave={draft => {
-        const to = tagRenameTarget(tag, draft.name);
-        if (to === null) onClose();
-        else if (to) setConfirm({ kind: 'rename', to });
-      }}>
+      onSave={draft => submit(draft.name)}>
       <Section>
         <Button role="destructive" testID="tag-delete" onPress={() => setConfirm({ kind: 'delete' })}
           modifiers={[...rowChrome(10), buttonStyle('plain'), foregroundStyle('red'), accessibilityLabel('Delete Tag')]}>

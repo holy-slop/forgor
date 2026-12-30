@@ -1,0 +1,55 @@
+import { useContext, useState, useSyncExternalStore } from 'react';
+
+import type { Location } from '../../data/workspace';
+import { WorkspaceContext } from '../WorkspaceContext';
+
+export interface LocationRowProps {
+  /** The backend's id, or null for On This iPhone. */
+  value: string | null;
+  options: readonly Location[];
+  onChange(id: string | null): void;
+  testID: string;
+  /** The list's or board's name, for the question. */
+  name: string;
+}
+
+/** The menu item's testID: `location-option-device`, or `location-option-<backend id>`. */
+export const optionId = (id: string | null) => 'location-option-' + (id ?? 'device');
+
+/** What the row shows, and the question before a move to the device. */
+export function useLocationRow({ value, options, onChange, name }: Omit<LocationRowProps, 'testID'>) {
+  const [asking, setAsking] = useState(false);
+  // A value no option offers (its backend isn't connected now) shows the device, not the first option.
+  const current = options.find((o) => o.id === value) ?? options.find((o) => o.id === null);
+  const onDevice = !current || current.id === null;
+  const choose = (id: string | null) => {
+    if (id === value) return;
+    if (id === null) setAsking(true);
+    else onChange(id);
+  };
+  const confirm = () => {
+    setAsking(false);
+    onChange(null);
+  };
+  return {
+    asking, setAsking, onDevice, choose, confirm, label: current?.label ?? '',
+    question: `"${name}" will be deleted from ${onDevice ? 'its server' : current.label}, and your other devices will lose it.`,
+  };
+}
+
+const NO_STATUS = () => () => undefined;
+
+/** Where a list or board lives, and where else it can: undefined unless a backend that has the part is connected. */
+export function useContainerLocation(kind: 'list' | 'board', id: string) {
+  const workspace = useContext(WorkspaceContext);
+  // Connecting and disconnecting change the status: read the locations again then.
+  useSyncExternalStore(workspace?.subscribeStatus ?? NO_STATUS, () => workspace?.status);
+  const options = workspace?.locations(kind) ?? [];
+  const value = useSyncExternalStore(workspace?.store.subscribe ?? NO_STATUS, () => {
+    const row = workspace?.store.getState().tables[kind === 'list' ? 'lists' : 'boards'].get(id);
+    // Moved back after its move's delete was sent (`relocating.back`): it shows the backend again.
+    return !row?.sync || row.sync.deleted || (row.sync.relocating && !row.sync.relocating.back) ? null : row.sync.backend;
+  });
+  if (!workspace || options.length < 2) return undefined;
+  return { value, options, onChange: (to: string | null) => workspace.setLocation(kind, id, to) };
+}

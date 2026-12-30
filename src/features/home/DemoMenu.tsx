@@ -1,7 +1,7 @@
 import { Button, Menu } from '@expo/ui/swift-ui';
 import { accessibilityLabel } from '@expo/ui/swift-ui/modifiers';
-import { useEffect, useReducer } from 'react';
-import type { DemoFaults } from '../../data/demo';
+
+import { useDemoMenu, type DemoMenuProps } from './useDemoMenu';
 
 /**
  * Home's Demo submenu, while the demo server is connected: go offline and back, fail the next
@@ -9,20 +9,8 @@ import type { DemoFaults } from '../../data/demo';
  * recoveries can be tried on the phone without an account (a fresh demo server brings the
  * conflicts). Every item runs `onChange` (a sync pass) after its change.
  */
-export function DemoMenu({ faults, onChange }: {
-  faults: DemoFaults;
-  onChange: () => void;
-}) {
-  // The faults hold the switch and the hidden lists: the menu redraws on any change to them.
-  const [, redraw] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => faults.subscribe(redraw), [faults]);
-  const changed = () => {
-    redraw();
-    onChange();
-  };
-  const online = faults.online;
-  const network = online ? 'Go Offline' : 'Go Online';
-  const hideable = faults.lists();
+export function DemoMenu({ faults, onChange }: DemoMenuProps) {
+  const { online, network, hideable, changed } = useDemoMenu({ faults, onChange });
   return (
     <Menu label="Demo" systemImage="wand.and.stars" testID="demo-menu" modifiers={[accessibilityLabel('Demo')]}>
       <Button label={network} systemImage={online ? 'wifi.slash' : 'wifi'} testID="demo-offline"

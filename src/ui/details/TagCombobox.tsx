@@ -6,12 +6,12 @@ import {
   textFieldStyle,
   textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 
-import { addTag, findTag } from '../../model';
 import { TagPill } from '../components/TagPill';
 import { useReturnKey } from '../returnKey';
 import { rowChrome, rowHitShape } from '../theme';
+import { useTagCombobox, type TagComboboxProps } from './useTagCombobox';
 
 /**
  * Applied tags as pills (tap one to remove it), then an add field. While the field is focused,
@@ -28,46 +28,15 @@ export function TagCombobox({
   color,
   placeholder,
   onCreate,
-  known = [],
+  known,
   testID,
-}: {
-  applied: string[];
-  onChange: (tags: string[]) => void;
-  options: (typed: string) => string[];
-  color: (tag: string) => string;
-  placeholder: string;
-  onCreate?: (name: string) => void;
-  /** Every existing tag, so Return finds one beyond the few `options` shown. */
-  known?: readonly string[];
-  testID: string;
-}) {
+}: TagComboboxProps) {
   const text = useNativeState('');
   const field = useRef<TextFieldRef>(null);
-  const [typed, setTyped] = useState('');
-  const [focused, setFocused] = useState(false);
-  const shown = focused ? options(typed) : [];
-
-  // An option row: the field still holds what was typed, so clear it natively too.
-  const apply = (tag: string) => {
-    onChange(addTag(applied, tag, true));
-    setTyped('');
-    field.current?.clear().catch(() => {});
-  };
-  // Return: the worklet has already emptied the field. A native `clear()` here would land a round
-  // trip later and could wipe the first letter of the next tag, so only the JS state is reset.
-  const submit = (input: string) => {
-    setTyped('');
-    const name = input.trim();
-    if (!name) {
-      field.current?.blur().catch(() => {});
-      return;
-    }
-    const existing = findTag([...applied, ...known, ...options(name)], name);
-    if (existing && applied.includes(existing)) return;
-    if (existing) return onChange(addTag(applied, existing, true));
-    if (onCreate) onCreate(name);
-    else onChange(addTag(applied, name));
-  };
+  const { shown, setTyped, setFocused, apply, submit } = useTagCombobox({ applied, onChange, options, onCreate, known }, {
+    clear: () => { field.current?.clear().catch(() => {}); },
+    blur: () => { field.current?.blur().catch(() => {}); },
+  });
   const onTextChange = useReturnKey(text, 'clear', (value, returned) => {
     if (returned) submit(value.replace(/\n/g, ''));
     else setTyped(value);

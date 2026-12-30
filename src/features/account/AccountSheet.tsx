@@ -12,12 +12,9 @@ import { DEVICE_NAME, DEVICE_NOUN } from '../../data/deviceName';
 import { NEXT_NOTICE_DELAY_MS } from '../../ui/components/NoticeAlert';
 import { useEditingActivity } from '../../ui/editingActivity';
 import { secondaryText } from '../../ui/theme';
+import { failureText } from './failureText';
 
-/** What a failed sign-in or sign-out says (nothing for a sign-in the user cancelled). */
-export function failureText(error: unknown): string | undefined {
-  const message = error instanceof Error ? error.message : String(error);
-  return message === 'Login cancelled' ? undefined : message;
-}
+export { failureText };
 
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 

@@ -3,48 +3,16 @@ import {
   accessibilityLabel, background, buttonStyle, disabled, environment, font, foregroundStyle, frame, listStyle,
   multilineTextAlignment, padding, presentationDetents, shapes, textFieldStyle, textInputAutocapitalization, tint as tintModifier,
 } from '@expo/ui/swift-ui/modifiers';
-import { useState, type ComponentProps, type ReactNode } from 'react';
 import { PlatformColor } from 'react-native';
 
 import { Badge } from '../components/Badge';
-import { useEditingActivity } from '../editingActivity';
-import { DEFAULT_LIST_COLOR, fieldFill, rowChrome, secondaryText } from '../theme';
+import { fieldFill, rowChrome, secondaryText } from '../theme';
 import { SheetHeader } from './DetailsSheetFrame';
+import { LIST_ICONS, LIST_SWATCHES } from './settingsOptions';
+import { useSettingsDraft, type SettingsSheetProps } from './useSettingsDraft';
 
-type Icon = NonNullable<ComponentProps<typeof Image>['systemName']>;
-
-/** The symbols a list can have, in the order of the icon grid. */
-export const LIST_ICONS: readonly Icon[] = [
-  'list.bullet', 'bookmark.fill', 'mappin', 'gift.fill', 'birthday.cake.fill',
-  'graduationcap.fill', 'backpack.fill', 'pencil', 'doc.fill', 'book.fill',
-  'cart.fill', 'basket.fill', 'fork.knife', 'cup.and.saucer.fill', 'wineglass.fill',
-  'house.fill', 'building.2.fill', 'briefcase.fill', 'hammer.fill', 'wrench.fill',
-  'airplane', 'car.fill', 'bicycle', 'figure.walk', 'heart.fill',
-  'pawprint.fill', 'leaf.fill', 'music.note', 'gamecontroller.fill', 'star.fill',
-];
-
-/** The colours of lists and boards, with their spoken names. */
-export const LIST_SWATCHES: readonly (readonly [name: string, hex: string])[] = [
-  ['Red', '#FF3B30'], ['Orange', '#FF9500'], ['Yellow', '#FFCC00'], ['Green', '#34C759'],
-  ['Mint', '#00C7BE'], ['Blue', '#007AFF'], ['Indigo', '#5856D6'], ['Pink', '#FF2D55'],
-  ['Purple', '#AF52DE'], ['Brown', '#A2845E'], ['Gray', '#8E8E93'], ['Rose', '#D6A9A1'],
-];
-
-export interface SettingsDraft {
-  /** As typed; `onSave` gets it trimmed. */
-  name: string;
-  /** `#RRGGBB`, or '' when the sheet has no colour. */
-  color: string;
-  /** The SF Symbol, or '' when the sheet has no icon picker. */
-  icon: string;
-}
-
-/** The ids of the controls. `swatch` is a prefix: the colour's name follows. */
-export interface SettingsTestIDs { name: string; color: string; save: string; cancel: string; swatch: string }
-
-const DEFAULT_IDS: SettingsTestIDs = {
-  name: 'settings-name', color: 'settings-color', save: 'settings-save', cancel: 'settings-cancel', swatch: 'color-',
-};
+export { LIST_ICONS, LIST_SWATCHES };
+export type { SettingsDraft, SettingsTestIDs } from './useSettingsDraft';
 
 /**
  * A settings page like Reminders' list info: Cancel, a bold title and Done over a large colour
@@ -59,55 +27,14 @@ const DEFAULT_IDS: SettingsTestIDs = {
 export function SettingsSheet({
   title, name, color, icon, badge, badgeColor, placeholder, autoFocus = false, swatches = LIST_SWATCHES, saveDisabled = false,
   note, error, disabled: blocked = false, editMode = false, tint, footer, testIDs, onChange, onSave, onCancel, children,
-}: {
-  title: string;
-  name: string;
-  color?: string;
-  icon?: string;
-  badge?: string;
-  /** The badge's and name's colour when the sheet has no colour of its own (a tag's colour). */
-  badgeColor?: string;
-  /** The name field's placeholder, also its spoken label. */
-  placeholder: string;
-  autoFocus?: boolean;
-  swatches?: readonly (readonly [name: string, hex: string])[];
-  /** Another reason Done is off (a taken name); a blank name always turns it off. */
-  saveDisabled?: boolean;
-  /** A line under the name (why Done is off). */
-  note?: string;
-  error?: string;
-  /** Saving or not allowed: the form and Done are off. */
-  disabled?: boolean;
-  /** The list is in edit mode, so `children` with `List.ForEach onMove` show drag handles. */
-  editMode?: boolean;
-  /** Accent of the header buttons and controls. */
-  tint?: string;
-  /** Anchors beside the form (alerts). */
-  footer?: ReactNode;
-  testIDs?: Partial<SettingsTestIDs>;
-  /** Every edit of the draft (a parent that swaps pages keeps it). */
-  onChange?(draft: SettingsDraft): void;
-  onSave(draft: SettingsDraft): void;
-  onCancel(): void;
-  children?: ReactNode;
-}) {
-  const ids = { ...DEFAULT_IDS, ...testIDs };
-  // Mounted only while its sheet shows: the conflict editor waits for it to close.
-  useEditingActivity(true);
+}: SettingsSheetProps) {
   const field = useNativeState(name);
-  const [draft, setDraft] = useState<SettingsDraft>({ name, color: color ?? '', icon: icon ?? '' });
-  const update = (patch: Partial<SettingsDraft>) => {
-    const next = { ...draft, ...patch };
-    setDraft(next);
-    onChange?.(next);
-  };
-  const accent = draft.color || badgeColor || DEFAULT_LIST_COLOR;
-  const preview = icon !== undefined ? draft.icon : badge;
-  const off = !draft.name.trim() || blocked || saveDisabled;
+  const { ids, draft, update, accent, preview, off, save } = useSettingsDraft({
+    name, color, icon, badge, badgeColor, saveDisabled, disabled: blocked, testIDs, onChange, onSave,
+  });
   return (
     <VStack spacing={0} modifiers={[...(tint ? [tintModifier(tint)] : []), presentationDetents(['large'])]}>
-      <SheetHeader title={title} dirty={false} onCancel={onCancel} doneDisabled={off}
-        onDone={() => { if (!off) onSave({ ...draft, name: draft.name.trim() }); }}
+      <SheetHeader title={title} dirty={false} onCancel={onCancel} doneDisabled={off} onDone={save}
         testIDs={{ cancel: ids.cancel, done: ids.save, discard: ids.cancel + '-discard', keep: ids.cancel + '-keep' }} />
       {/* Plain buttons, as on Home: rows keep the primary text colour, and only the control tapped acts. */}
       <List modifiers={[

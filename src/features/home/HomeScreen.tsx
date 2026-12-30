@@ -8,111 +8,43 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { SmartEditor } from '../smart/SmartEditor';
 import { SearchResults, useResultDelete } from '../smart/Results';
-import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
-import { useMemo, useState } from 'react';
+import { TaskDetailsSheet } from '../tasks/details/TaskDetailsSheet';
 import { useWindowDimensions } from 'react-native';
 
-import type { AccountConnection } from '../../data/account/connection';
-import type { DemoFaults } from '../../data/demo';
-import { errorCategory } from '../../data/errorText';
-import { AccountSheet, failureText } from '../account/AccountSheet';
+import { AccountSheet } from '../account/AccountSheet';
 import type { BoardSession } from '../../data/store/boardSession';
-import { selectBoards } from '../../data/store/selectors';
 import { BoardSettings } from '../deck/BoardSettings';
 import { useDeckNotices } from '../deck/useDeckNotices';
-import { useBoardLabels } from '../deck/useBoardLabels';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { EmptyState } from '../../ui/components/States';
-import { useEditingActivity } from '../../ui/editingActivity';
-import { useQuery } from '../../ui/useQuery';
 import { rowChrome } from '../../ui/theme';
 import { Heading, Row, Tiles } from './HomeRows';
 import { DemoMenu } from './DemoMenu';
 import { ConfirmDelete, HomeEditor } from './Editor';
 import { tagScope } from './tagEdit';
 import { TagSettings } from './TagSettings';
-import { myTags } from './home';
-import { useHome, type Editor, type HomeServices } from './useHome';
+import { NEW_ICONS, useHomeScreen, type HomeScreenProps } from './useHomeScreen';
 
 export type { HomeServices } from './useHome';
-
-/** The ••• menu's icons for New List, New Group and New Board. */
-const NEW_ICONS = { List: 'list.bullet', Group: 'folder', Board: 'rectangle.stack' } as const;
 
 /**
  * Home: the smart tiles, My Lists (with groups and custom smart lists), My Boards and My Tags, and
  * search. Lists and reminders come from `services.account`; boards and their labels from the store
  * (`useQuery`), so Home needs a `WorkspaceContext` provider.
  */
-export function HomeScreen({
-  services, navigate, active, issues, faults, nextcloud, log,
-}: {
-  services: HomeServices;
-  navigate: (value: string) => void;
-  active: boolean;
-  /** The open sync issues (conflicts and storage issues): while any exist the ••• menu opens Sync Issues. */
-  issues?: { count: number; open(): void };
-  /** The connected demo server's faults: the ••• menu shows the Demo submenu while given. */
-  faults?: DemoFaults;
-  /**
-   * The account: the ••• menu's Nextcloud… opens its sheet, and Sign In Again… shows while the
-   * server refused the sign-in (`expired`; sync waits meanwhile, editing doesn't).
-   */
-  nextcloud?: { connection: AccountConnection; expired: boolean };
-  /** Categories only. */
-  log?: (message: string) => void;
-}) {
+export function HomeScreen({ services, navigate, active, issues, faults, nextcloud, log }: HomeScreenProps) {
   const {
-    home, rows, lists, tasks, refresh, reload, save, remove, move, editTag: applyTagEdit,
-  } = useHome(services, active);
-  const boards = useQuery(selectBoards);
-  const labels = useBoardLabels();
-  const [editing, setEditing] = useState(false);
+    home, rows, visible, lists, boards, tags, labels, account, refresh, reload, editing, setEditing, collapsed, toggleGroup,
+    editor, setEditor, open, sheetError, deletion, setDeletion, creating, setCreating, boardSettings, setBoardSettings,
+    tagSettings, setTagSettings, editTag, details, setDetails, notice, setNotice, accountSheet, setAccountSheet,
+    accountNotice, setAccountNotice, signInAgain, query, setQuery, sheetShown, closeSheets, confirmDeletion, saveEditor,
+    removeEditor, editorTargetOf, deleteBoard, drop,
+  } = useHomeScreen({ services, active, nextcloud, log });
   // RN iOS font scales jump from 1.353 (XXXL) to 1.786 (Accessibility Medium).
   const { fontScale } = useWindowDimensions();
   const rowLayout = { editing, accessibilitySize: fontScale >= 1.786 };
-  const [collapsed, setCollapsed] = useState<string[]>([]);
-  const [editor, setEditor] = useState<Editor>();
-  const [boardSettings, setBoardSettings] = useState<BoardSession>();
-  const [deletion, setDeletion] = useState<Editor>();
-  // Why the open settings sheet could not save or delete.
-  const [sheetError, setSheetError] = useState('');
-  // A one-off message (the details sheet's list went away).
-  const [notice, setNotice] = useState<string>();
-  const [accountSheet, setAccountSheet] = useState(false);
-  // A message about the account (Sign In Again refused).
-  const [accountNotice, setAccountNotice] = useState<{ title: string; message: string }>();
-  function signInAgain() {
-    nextcloud?.connection.renew().catch((error) => {
-      const message = failureText(error);
-      if (message) setAccountNotice({ title: 'Nextcloud', message });
-    });
-  }
   const search = useNativeState('');
-  const [query, setQuery] = useState('');
-  // `searchable` doesn't report focus: a typed search counts as editing (the conflict editor waits).
-  useEditingActivity(query !== '');
-  const [creating, setCreating] = useState(false);
   const resultDelete = useResultDelete(services.account);
-  const [details, setDetails] = useState<DetailsTarget | null>(null);
-  const [tagSettings, setTagSettings] = useState<{ tag: string; color: string }>();
-  const account = { tasks, lists };
-  // A local edit: nothing to retry. It fails only on a bug, which the log names.
-  function editTag(from: string, to: string | null) {
-    setTagSettings(undefined);
-    applyTagEdit(from, to).catch((error) => log?.(`tags: edit failed: ${errorCategory(error)}`));
-  }
-  function open(target: Editor) {
-    setSheetError('');
-    setEditor(target);
-  }
-  /** Closes the settings sheet, or keeps it open with why it failed. */
-  function finish(failure: string | undefined) {
-    if (failure) setSheetError(failure);
-    else setEditor(undefined);
-  }
-  const tags = useMemo(() => myTags(home.tags, labels), [home.tags, labels]);
-  const visible = rows.filter(r => editing || r.kind === 'group' || !r.parent || !collapsed.includes(r.parent));
 
   return (
     <Toolbar modifiers={[navigationTitle('Lists')]}>
@@ -157,13 +89,11 @@ export function HomeScreen({
       {/* Exactly one view beside Toolbar.Content: @expo/ui's ToolbarView adds every item to each
           such view, so a second one (a sheet beside it) showed "Edit Edit" and "+ +". */}
       <ZStack>
-        <BottomSheet isPresented={!!editor || creating || !!boardSettings || !!tagSettings || accountSheet} onIsPresentedChange={shown => {
-          if (!shown) { setEditor(undefined); setCreating(false); setBoardSettings(undefined); setTagSettings(undefined); setAccountSheet(false); }
-        }}
+        <BottomSheet isPresented={sheetShown} onIsPresentedChange={shown => { if (!shown) closeSheets(); }}
           anchor={
             <ConfirmDelete kind={deletion?.kind ?? 'List'} visible={!!deletion}
               setVisible={shown => { if (!shown) setDeletion(undefined); }}
-              confirm={() => { if (deletion) void remove(deletion).then(setNotice); setDeletion(undefined); }}>
+              confirm={confirmDeletion}>
               <List testID="home-list" modifiers={[
                 refreshable(refresh), font({ textStyle: 'body' }), environment('editMode', editing && !query.trim() ? 'active' : 'inactive'),
                 textInputAutocapitalization('never'),
@@ -176,15 +106,11 @@ export function HomeScreen({
                     <EmptyState title="No lists" symbol="list.bullet" message="Use the ••• menu to create your first list." />
                   ) : null}
                   <List.ForEach data={visible} keyExtractor={row => row.key} recycling={false}
-                    onMove={editing ? (from, to) => {
-                      // A read-only list's order is not ours to change: say so instead of snapping back silently.
-                      const refused = move(from, to);
-                      if (refused) setNotice(refused);
-                    } : undefined}>
+                    onMove={editing ? drop : undefined}>
                     {({ item: row, index: i }) => {
                       const group = row.kind === 'group' ? row.group : undefined;
                       const list = row.kind === 'list' ? row.list : undefined;
-                      const target: Editor = group ? { kind: 'Group', item: group } : { kind: 'List', item: list };
+                      const target = editorTargetOf(row);
                       const expanded = group ? !collapsed.includes(group.id) : undefined;
                       const title = row.kind === 'group' ? row.group.name : row.list.name;
                       const id = (group ? 'group-' : 'list-') + i;
@@ -195,7 +121,7 @@ export function HomeScreen({
                           inactive={editing && list?.readOnly}
                           action={() => {
                             if (editing) open(target);
-                            else if (group) setCollapsed(expanded ? [...collapsed, group.id] : collapsed.filter(v => v !== group.id));
+                            else if (group) toggleGroup(group.id);
                             else if (list) navigate('tasks:' + list.id);
                           }} />
                       );
@@ -250,10 +176,7 @@ export function HomeScreen({
           ) : creating ? <SmartEditor services={services} close={() => setCreating(false)}
             saved={() => { setCreating(false); void reload().catch(() => {}); }} /> : boardSettings ? (
             <HomeBoardSettings session={boardSettings} onClose={() => setBoardSettings(undefined)}
-              deleteBoard={() => {
-                services.boards.delete(boardSettings.boardId)
-                  .catch((error) => log?.(`deck: deleting a board failed: ${errorCategory(error)}`));
-              }} />
+              deleteBoard={() => deleteBoard(boardSettings)} />
           ) : tagSettings ? (
             <TagSettings key={tagSettings.tag} tag={tagSettings.tag} color={tagSettings.color}
               scope={tagScope(tagSettings.tag, account, boards, labels)}
@@ -262,8 +185,8 @@ export function HomeScreen({
               onClose={() => setTagSettings(undefined)} />
           ) : editor ? (
             <HomeEditor editor={editor} lists={lists} blocked={false} error={sheetError}
-              close={() => setEditor(undefined)} save={draft => void save(editor, draft).then(finish)}
-              remove={() => void remove(editor).then(finish)} />
+              close={() => setEditor(undefined)} save={saveEditor}
+              remove={removeEditor} />
           ) : null}
         </BottomSheet>
         {resultDelete.alert}
