@@ -3,7 +3,7 @@ import { background, fillMaxSize, tween } from '@expo/ui/jetpack-compose/modifie
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { StatusBar, useColorScheme } from 'react-native';
 
-import { Held } from '../modules/forgor-compose';
+import { endFocusBelow, Held } from '../modules/forgor-compose';
 import { DEVICE_NOUN } from './data/deviceName';
 import type { Workspace } from './data/workspace';
 import { SyncIssuesSheet } from './features/conflicts/SyncIssuesSheet';
@@ -99,7 +99,9 @@ function OpenRoute({ value, children }: { value: string | undefined; children(va
   }, [open, id]);
   return (
     <AnimatedVisibility visible={open} enterTransition={ENTER} exitTransition={EXIT}>
-      {shown.value !== undefined ? <Held key={id} live={open}>{children(shown.value)}</Held> : null}
+      {shown.value !== undefined ? (
+        <Held key={id} live={open}><Box modifiers={[endFocusBelow(), fillMaxSize()]}>{children(shown.value)}</Box></Held>
+      ) : null}
     </AnimatedVisibility>
   );
 }

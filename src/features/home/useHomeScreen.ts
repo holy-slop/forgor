@@ -84,9 +84,9 @@ export function useHomeScreen({ services, active, nextcloud, log }: Pick<HomeScr
     [rows, editing, collapsed]);
 
   return {
-    home, rows, visible, lists, tasks, boards, tags, labels, account, refresh, reload, save, remove, move,
-    editing, setEditing, collapsed, setCollapsed, query, setQuery,
-    editor, setEditor, open, finish, sheetError, deletion, setDeletion, creating, setCreating,
+    home, rows, visible, lists, boards, tags, labels, account, refresh, reload,
+    editing, setEditing, collapsed, query, setQuery,
+    editor, setEditor, open, sheetError, deletion, setDeletion, creating, setCreating,
     boardSettings, setBoardSettings, tagSettings, setTagSettings, editTag, details, setDetails,
     notice, setNotice, accountSheet, setAccountSheet, accountNotice, setAccountNotice, signInAgain,
     sheetShown: !!editor || creating || !!boardSettings || !!tagSettings || accountSheet,

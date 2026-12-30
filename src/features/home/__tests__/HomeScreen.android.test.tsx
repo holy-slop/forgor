@@ -122,6 +122,7 @@ describe('the ⋮ menu', () => {
     expect(demo.hideList).toHaveBeenCalledWith('a');
     // Chosen: the menu is closed, and opens at its start again.
     expect(screen.all('DropdownMenuView')[0].props.expanded).toBe(false);
+    await screen.press('home-menu');
     expect(menu()).toEqual([...NEW, 'home-edit-start', 'demo-menu']);
   });
 });
@@ -186,6 +187,7 @@ describe('Edit mode', () => {
     await screen.press('cancel-delete');
     expect(mockHome.remove).not.toHaveBeenCalled();
     await screen.press('delete-group-1');
+    expect(screen.texts('confirm-delete')).toEqual(['Delete Group']);
     await screen.press('confirm-delete');
     expect(mockHome.remove).toHaveBeenCalledWith({ kind: 'Group', item: mockGroup });
   });
@@ -336,8 +338,8 @@ test('pulling down refreshes and shows it until that is done', async () => {
   await show();
   let done = () => {};
   mockHome.refresh.mockReturnValueOnce(new Promise(resolve => { done = () => resolve(undefined); }));
-  const box = () => screen.all('PullToRefreshBoxView')[0].props;
-  await act(async () => box().onRefresh({ nativeEvent: {} }));
+  const box = () => screen.all('RefreshBox')[0].props;
+  await act(async () => box().onRefresh());
   expect(box().isRefreshing).toBe(true);
   await act(async () => done());
   // Material's indicator hangs if it goes before it has settled.

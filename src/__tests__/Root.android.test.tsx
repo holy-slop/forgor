@@ -124,6 +124,18 @@ test('an open list keeps Home mounted under it, and Back returns to it', async (
   expect(await screen.back()).toBe(false); // leaves the app
 });
 
+test('an opened screen ends the focus below it, so that Home\'s search doesn\'t keep the keyboard', async () => {
+  await launch();
+  await screen.press('home-search');
+  await screen.press('tile-today');
+  const ending = root!.container.queryAll(i => Array.isArray(i.props.modifiers) && i.props.modifiers.some((m: any) => m.$type === 'endFocusBelow'));
+  expect(ending).toHaveLength(1);
+  expect(ending[0].queryAll(i => i.type === 'TextView').length).toBeGreaterThan(0);
+  // The search is still open, and Back closes the screen over it first.
+  expect(await screen.back()).toBe(true);
+  expect([isOpen(), screen.has('home-search-field')]).toEqual([false, true]);
+});
+
 test('the arrow in the bar goes back too', async () => {
   await openList();
   await screen.press('screen-back');

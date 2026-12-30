@@ -20,6 +20,7 @@ A view has its Compose version in a `.android.tsx` file beside the SwiftUI one, 
 
 - **Screens** are a `Screen` (`src/ui/Screen.android.tsx`: top bar, + button, system bars and keyboard) around one `ReorderableList`, whose last row is a `ScreenEnd`. `Root.android.tsx` slides the open one in over Home, which stays mounted.
 - **Back** goes to an open menu, dialog or swiped row, then to the last enabled `useBack`, then to the open screen, then out of the app. `useGoBack()` is what a screen's arrow does.
+- **Focus** stays with a field that something covers, and the keyboard with it. An opened screen takes it away with `endFocusBelow()`, a `Sheet` by itself.
 - **Sheets** are the module's `Sheet`; Material's own can't refuse to close. `useSheetGuard` (used by `SheetHeader`) asks before a swipe, Back or a tap beside it loses changes.
 - **Icons** are stored and named as SF Symbols. `symbol()` finds the Material Symbol, from `@expo/material-symbols` or, for filled ones, `assets/symbols/`. A new name needs a line in `src/ui/symbols.android.ts`; a test finds the ones that are missing. Show them with `Glyph`.
 - **Font size and dark mode** change without restarting the app (`plugins/withFontSizeChange.js`), so an open sheet keeps its draft. A new display size restarts the screen.

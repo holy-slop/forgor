@@ -15,7 +15,7 @@ export function ConfirmDelete({ kind, visible, setVisible, confirm }: {
 }) {
   return (
     <Dialog isPresented={visible} title={`Delete ${kind}?`} message={deleteMessage(kind)} onDismiss={() => setVisible(false)}
-      confirm={{ label: 'Delete', accessibilityLabel: `Delete ${kind}`, role: 'destructive', testID: 'confirm-delete', onPress: confirm }}
+      confirm={{ label: `Delete ${kind}`, role: 'destructive', testID: 'confirm-delete', onPress: confirm }}
       cancel={{ label: 'Cancel', accessibilityLabel: 'Cancel deletion', testID: 'cancel-delete', onPress: () => setVisible(false) }} />
   );
 }
@@ -35,7 +35,7 @@ export function HomeEditor({ editor, lists, close, save, remove, blocked, error,
       badge={kind === 'Group' ? 'folder.fill' : 'rectangle.stack.fill'} placeholder={noun + ' Name'} autoFocus={creating}
       disabled={blocked} dirty={membersChanged || !!smart?.dirty} error={error || undefined} onCancel={close} onSave={submit}>
       {smart?.filters ?? null}
-      {kind === 'Group' && !smart && lists.length ? (
+      {kind === 'Group' && !smart ? (
         <FormSection title="Lists">
           {lists.map((list, i) => {
             const checked = listIds.includes(list.id);
