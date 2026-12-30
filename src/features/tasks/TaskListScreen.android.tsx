@@ -28,8 +28,10 @@ export function TaskListScreen(props: TaskListScreenProps) {
   const goBack = useGoBack();
   /** Saves the title being edited, or drops a blank row. */
   const endEditing = async () => { if (await editing.suspend()) editing.resume(); };
+  // The list still names a reminder that a sync has deleted or that a folded one hides, but has no field for it.
+  const editingUid = shown.some(({ uid }) => uid === state.editingUid) ? state.editingUid : undefined;
+  const isEditing = editable && editingUid !== undefined;
   // The search field takes Back before either of these.
-  const isEditing = editable && state.editingUid !== undefined;
   useBack(isEditing && search === undefined, () => void endEditing());
   useBack(!!selection, () => void select(false));
   const leave = () => {
@@ -65,7 +67,7 @@ export function TaskListScreen(props: TaskListScreenProps) {
           targets={targets}
           editable={editable}
           reorderable={sort === 'manual' && !filtering}
-          editingUid={state.editingUid}
+          editingUid={editingUid}
           actions={rowActions}
           onInfo={openDetails}
           selection={selection}

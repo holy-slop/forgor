@@ -7,6 +7,7 @@ import { androidTree } from '../../../__tests__/helpers/androidTree';
 import type { DueCard } from '../../../data/store/selectors';
 import { taskKey, type Task } from '../../../model';
 import { NavigationContext } from '../../../ui/navigation';
+import { editingActivity } from '../../../ui/editingActivity';
 import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
 import { workspaceHome } from '../../__tests__/helpers/workspaceSource';
 import type { HomeServices } from '../../home/useHome';
@@ -68,6 +69,11 @@ const change = (name: string, patch: Partial<Task>, uid: string) => act(async ()
   const { tasks } = ui(name);
   services.account.dispatch(fx.ids[name], { type: 'setTasks', tasks: { ...tasks, [uid]: { ...tasks[uid], ...patch } } });
 });
+/** As a sync does it. */
+const syncDeletes = (name: string, uid: string) => act(async () => fx.workspace.store.transact(tx => {
+  const [key] = [...fx.workspace.store.getState().tables.tasks].find(([, row]) => row.data.task.uid === uid && row.data.listId === fx.ids[name])!;
+  tx.remove('tasks', key);
+}));
 const menu = async (...ids: string[]) => {
   await screen.press('more-menu');
   for (const id of ids) await screen.press(id);
@@ -372,6 +378,51 @@ describe('titles', () => {
     expect(goBack).toHaveBeenCalledTimes(1);
     expect(task('Work', 'call')?.title).toBe('ring');
   });
+
+  test.each([
+    ['smart:Today', 'Work', 'call'], ['smart:All', 'Work', 'idea'], ['tag:errand', 'Work', 'call'],
+  ])('%s: Back leaves the screen after a sync deleted the edited row', async (route, name, uid) => {
+    await editIn(route, uid);
+    await send('text', 'typed');
+    await syncDeletes(name, uid);
+    expect(fields()).toHaveLength(0);
+    // Nothing holds Sync Issues back.
+    expect(editingActivity.getSnapshot()).toBe(0);
+    expect(await screen.back()).toBe(false);
+    if (route !== 'smart:Today') return;
+    // The list is edited as before then, and with + too.
+    await edit('slides');
+    expect(await screen.back()).toBe(true);
+    expect(await screen.back()).toBe(false);
+    await screen.press('smart-add');
+    expect(fields()).toHaveLength(1);
+  });
+
+  test('All: folding the parent of the edited row saves what was typed, and Back leaves at once', async () => {
+    await editIn('smart:All', 'hotel');
+    await send('text', 'hotel for two');
+    await screen.press('disclosure-trip');
+    expect(fields()).toHaveLength(0);
+    expect(await screen.back()).toBe(false);
+    await act(async () => root.render(<></>));
+    expect(task('Home', 'hotel')?.title).toBe('hotel for two');
+  });
+
+  test('two taps handled in one go: the field is where the last one was', async () => {
+    await editIn('smart:Today', 'hotel');
+    await send('text', 'suite');
+    const tap = (uid: string) => (screen.modifier('title-' + uid, 'clickable') as { eventListener(): void }).eventListener;
+    // The edited row takes no taps itself. This is the one from just before it was edited.
+    await screen.back();
+    const [there, again] = [tap('call'), tap('hotel')];
+    await edit('hotel');
+    await act(async () => { there(); again(); });
+    expect(field().uid).toBe('hotel');
+    expect([ui('Home').editingUid, ui('Work').editingUid]).toEqual(['hotel', undefined]);
+    expect(await screen.back()).toBe(true);
+    expect(await screen.back()).toBe(false);
+    expect([task('Home', 'hotel')?.title, task('Work', 'call')?.title]).toEqual(['suite', 'call']);
+  });
 });
 
 describe('completing and deleting', () => {
@@ -489,6 +540,20 @@ describe('search', () => {
     await search('party');
     expect(list().scrollToKey).toBe(scrollToKey);
     expect(scrollToKey.mock.calls).toEqual([[list().data[0].key]]);
+  });
+
+  test('one just completed does not stay under another query', async () => {
+    await search('hotel');
+    await screen.press('check-hotel');
+    expect(shown()).toEqual(['# Home', 'hotel']);
+    const { scrollToKey } = list();
+    await search('zebra');
+    expect(shown()).toEqual([]);
+    expect(screen.texts('empty-state')).toContain('No Results');
+    // The same list, so nothing flickers.
+    expect(list().scrollToKey).toBe(scrollToKey);
+    await search('hot');
+    expect(shown()).toEqual(['# Home', 'hotel']);
   });
 
   test('finds nothing', async () => {

@@ -92,7 +92,12 @@ function keysTo(items: Section['items'], after?: string) {
   return items.slice(0, items.findIndex(({ key }) => key === after) + 1).map(({ key }) => key);
 }
 
-export function useSmartRows(account: AccountSource, source: Section[] | { tree: (keys: ReadonlySet<string>) => Section[] }) {
+/** Once `view` is another one, rows that only linger in the last one go. Undefined, as on iOS: always the same. */
+export function useSmartRows(
+  account: AccountSource,
+  source: Section[] | { tree: (keys: ReadonlySet<string>) => Section[] },
+  view?: string,
+) {
   const lists = useListSources(account);
   const ui = (listId: string) => account.listSource(listId).getSnapshot().ui;
   const [sessions, setSessions] = useState(() => new Map<string, Binding>());
@@ -107,11 +112,13 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
     [],
   );
   const [pins, setPins] = useState<Pin[]>([]);
+  const [pinnedView, setPinnedView] = useState(view);
+  if (view !== pinnedView) setPinnedView(view);
   const [lingering, linger] = useLingeringCompletion();
   // All keeps completing rows in their tree. Only flat screens need positional completion pins.
   const hierarchical = !Array.isArray(source);
   const sections = hierarchical ? source.tree(lingering) : source;
-  const active = pins.filter(({ item }) => {
+  const active = (view === pinnedView ? pins : []).filter(({ item }) => {
     const listId = item.listId;
     // A deleted list never comes back through a pin.
     if (!lists.some((l) => l.id === listId)) return false;
@@ -248,7 +255,10 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
     groups, bindings, props, add, finish, rows, hierarchical,
     /** A list's own row actions, the same ones for as long as it doesn't change. `props` has them for one row. */
     actionsOf: (listId: string) => sessions.get(listId)?.actions,
-    /** A title is being edited. */
-    isEditing: lists.some(l => ui(l.id).editingUid !== undefined),
+    /**
+     * The title of a row that is shown is being edited. A list still names a reminder that a sync has
+     * deleted or that a folded one hides, but has no field for it.
+     */
+    isEditing: groups.some(g => g.items.some(i => i.kind === 'task' && ui(i.listId).editingUid === i.task.uid)),
   };
 }

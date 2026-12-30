@@ -152,7 +152,7 @@ export function Results({
     elementItem('end', <ScreenEnd />),
   ];
 
-  const listId = useNewestEdit(account);
+  const { listId, latest: latestList, moveTo } = useNewestEdit(account);
   const ui = listId !== undefined && lists.has(listId) ? account.listSource(listId).getSnapshot().ui : undefined;
   const editedKey = listId !== undefined && ui?.editingUid !== undefined ? taskKey(listId, ui.editingUid) : undefined;
   const edited = found.find(item => item.kind === 'task' && item.key === editedKey);
@@ -181,8 +181,20 @@ export function Results({
     toggle: (id, uid, completed) => actionsOf(latest.current.find(item => item.key === taskKey(id, uid)), id)?.toggleCompleted(uid, completed),
     remove,
     open(id, uid, edit) {
-      if (edit) results.actionsOf(id)?.startEditing(uid);
-      else void results.finish().then(isDone => { if (isDone && account.task(id, uid)) details({ listId: id, uid }); });
+      if (edit) {
+        const { editingUid } = account.listSource(id).getSnapshot().ui;
+        const other = latestList();
+        if (editingUid === uid && other !== undefined && other !== id) {
+          // Two taps before anything was drawn: the field never left this row, and the other one's edit ends unseen.
+          moveTo(id);
+          const { ui: left } = account.listSource(other).getSnapshot();
+          const actions = results.actionsOf(other);
+          if (left.editingUid !== undefined) {
+            actions?.blurTitle(left.editingUid, actions.drafts.get(left.editingUid) ?? left.tasks[left.editingUid]?.title ?? '');
+          }
+        }
+        results.actionsOf(id)?.startEditing(uid);
+      } else void results.finish().then(isDone => { if (isDone && account.task(id, uid)) details({ listId: id, uid }); });
     },
   } satisfies RowCalls);
 
@@ -224,7 +236,7 @@ export function SearchResults({ remove, query, services, details }: SearchResult
   const { account } = services;
   const { error } = useColors();
   const tasks = useSyncExternalStore(account.subscribe, account.tasks);
-  const results = useSmartRows(account, sectionsFor('search:' + query, { tasks, dueItems: [] }, new Date(), true));
+  const results = useSmartRows(account, sectionsFor('search:' + query, { tasks, dueItems: [] }, new Date(), true), query);
   const notice = account.lists().map(l => account.listSource(l.id)).find(source => source.getSnapshot().notice);
   const message = notice?.getSnapshot().notice;
   return (

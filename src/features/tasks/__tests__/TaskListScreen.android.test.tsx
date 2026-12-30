@@ -873,6 +873,37 @@ describe('Back', () => {
     expect(await screen.back()).toBe(false);
   });
 
+  test('leaves the screen after a sync deleted the edited row', async () => {
+    await show();
+    await edit('rent');
+    await send('text', 'typed');
+    await act(async () => fx.workspace.store.transact(tx => {
+      const [key] = [...fx.workspace.store.getState().tables.tasks].find(([, row]) => row.data.task.uid === 'rent')!;
+      tx.remove('tasks', key);
+    }));
+    expect(fields()).toHaveLength(0);
+    expect(list().editing).toBeUndefined();
+    expect(editingActivity.getSnapshot()).toBe(0);
+    expect(await screen.back()).toBe(false);
+    // Search and + work as before.
+    await screen.press('list-search');
+    expect(await screen.back()).toBe(true);
+    expect(await screen.back()).toBe(false);
+    await screen.press('add-task');
+    expect(fields()).toHaveLength(1);
+  });
+
+  test('leaves at once when the parent of the edited row was folded, with the title saved', async () => {
+    await show();
+    await edit('hotel');
+    await send('text', 'Book the hotel');
+    await screen.press('disclosure-trip');
+    expect(fields()).toHaveLength(0);
+    expect(await screen.back()).toBe(false);
+    await act(async () => root.render(<></>));
+    expect(tasks().hotel.title).toBe('Book the hotel');
+  });
+
   test('the arrow saves the title and leaves', async () => {
     await show();
     await edit('rent');

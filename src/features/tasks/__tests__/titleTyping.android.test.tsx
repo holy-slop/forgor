@@ -256,6 +256,14 @@ class NativeField {
       return this.edited(raw);
     });
   }
+  /** JavaScript changed the title of this row. Ignored once the field is on another one. */
+  setTitle(move: number, line: number, title: string) {
+    this.call(['write', move, line, title], () => {
+      if (move !== this.place.move || line !== this.place.line) return undefined;
+      if (this.row) this.row.title = title;
+      return this.held;
+    });
+  }
   focus() { this.call(['focus'], () => { this.tell('focus'); return undefined; }); }
 }
 
@@ -268,7 +276,7 @@ jest.mock('../../../../modules/forgor-compose', () => {
   const React = jest.requireActual('react');
   function TitleField({ ref, ...props }: TitleFieldProps) {
     const [field] = React.useState(() => mockCreate());
-    React.useImperativeHandle(ref, () => ({ blur: async () => {}, setTitle: async () => {} }));
+    React.useImperativeHandle(ref, () => ({ blur: async () => {}, setTitle: async (move: number, line: number, title: string) => field.setTitle(move, line, title) }), [field]);
     React.useLayoutEffect(() => {
       field.send(props, mockLags);
     });
@@ -679,6 +687,10 @@ describe('stores the same however late JavaScript is', () => {
   };
   /** Backspace has led into this deleted reminder. */
   const isBackIn = (uid: string) => [...mockLines['lists'].values()].some(list => list.stays.get(uid)?.isGone);
+  // Known, with TITLE_RUNS=600: `Px<-S|-T<<-C🎉|🎉y` in "a list that a sync deletes from", lagging. The field shows
+  // the new row without its last letter, which is stored. The default runs don't come across it, nor across three
+  // where late JavaScript stores something else than on time: `Bx|T|t|<<<<<T<` and `T~|<<T<<<<t<~x~` in "Today" (the
+  // second in "Scheduled", too), `S<~yy|<<<<t|yS` in "two lists in Today". (All screens at once need too much memory.)
   test.each(SCREENS)('with random keys in %s', async (name, options) => {
     const isSynced = name.includes('sync');
     const canDiffer = isSynced || options.rows === OVERDUE;
@@ -722,8 +734,8 @@ describe('stores the same however late JavaScript is', () => {
     expect(tried.size).toBeGreaterThan(RUNS * 0.9);
     if (process.env.TITLE_RUNS) process.stdout.write(`${name}: ${tried.size} sequences, ${different.length} different, a Backspace ignored in ${ignoring} of ${3 * RUNS}\n`);
     expect(different.slice(0, 12).join('\n')).toBe('');
-    // Of 600 runs it is 3.3 % at most, "Today while a sync deletes". 50 of them can have more.
-    expect(ignoring).toBeLessThanOrEqual(RUNS * 3 / (isSynced ? 15 : 20));
+    // In "Today while a sync deletes" it is 3.3 % of 600 runs. 50 of them can have more.
+    expect(ignoring).toBeLessThanOrEqual(RUNS * 3 / (name === 'Today while a sync deletes' ? 15 : 20));
   }, process.env.TITLE_RUNS ? 3_600_000 : 60_000);
 });
 
