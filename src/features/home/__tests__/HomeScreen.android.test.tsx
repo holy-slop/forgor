@@ -8,7 +8,7 @@ import { makeWorkspace, type WorkspaceSeed } from '../../../data/store/__tests__
 import { NEXT_NOTICE_DELAY_MS } from '../../../ui/components/NoticeAlert';
 import { editingActivity } from '../../../ui/editingActivity';
 import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
-import { boardsSourceOf } from '../../sources';
+import { accountSourceOf, boardsSourceOf } from '../../sources';
 import { HomeScreen } from '../HomeScreen';
 import type { HomeScreenProps } from '../useHomeScreen';
 
@@ -49,12 +49,12 @@ let ids: Record<string, string>;
 const navigate = jest.fn();
 
 async function show(props: Partial<HomeScreenProps> = {}) {
-  const seeded = await makeWorkspace({ boards: BOARDS });
+  const seeded = await makeWorkspace({ boards: BOARDS, lists: [{ name: 'Shop', tasks: [{ uid: 'milk', title: 'Oat milk' }, { uid: 'soap', title: 'Soap' }] }] });
   ids = seeded.ids;
   root = createRoot();
   screen = androidTree(root);
   await act(async () => root.render(withWorkspace(seeded.workspace, (
-    <HomeScreen services={{ boards: boardsSourceOf(seeded.workspace), account: { lists: () => [], tasks: () => [] } } as any}
+    <HomeScreen services={{ boards: boardsSourceOf(seeded.workspace), account: accountSourceOf(seeded.workspace), meta: seeded.workspace.meta }}
       navigate={navigate} active {...props} />
   ))));
 }
@@ -346,8 +346,13 @@ test('search opens from its pill, shows results while there is text, and Back le
   expect(editingActivity.getSnapshot()).toBe(0);
   await screen.type('home-search-field', 'milk');
   expect(editingActivity.getSnapshot()).toBe(1);
-  expect(screen.texts()).toContain('Not on Android yet');
+  expect(screen.texts()).toEqual(expect.arrayContaining(['Shop', 'Oat milk']));
+  expect(screen.texts()).not.toContain('Soap');
   expect(screen.has('tile-today')).toBe(false);
+  const results = screen.get('results');
+  await screen.type('home-search-field', 'zebra');
+  expect(screen.get('results')).toBe(results);
+  expect(screen.texts('empty-state')).toContain('No Results');
   await screen.press('home-search-clear');
   expect(screen.has('tile-today')).toBe(true);
   expect(await screen.back()).toBe(true);
@@ -371,14 +376,12 @@ test('pulling down refreshes and shows it until that is done', async () => {
 
 test('what later tasks bring says so', async () => {
   await show({ nextcloud: { connection: connection(), expired: false } });
-  for (const [open, title] of [['new-smart', 'New Smart List'], ['home-account', 'Nextcloud']]) {
-    await screen.press('home-menu');
-    await screen.press(open);
-    expect(screen.texts('not-yet')).toContain('Not on Android yet');
-    expect(screen.texts()).toContain(title);
-    expect(await screen.back()).toBe(true);
-    expect(screen.all('Sheet')).toEqual([]);
-  }
+  await screen.press('home-menu');
+  await screen.press('home-account');
+  expect(screen.texts('not-yet')).toContain('Not on Android yet');
+  expect(screen.texts()).toContain('Nextcloud');
+  expect(await screen.back()).toBe(true);
+  expect(screen.all('Sheet')).toEqual([]);
   await screen.press('home-menu');
   await screen.press('home-edit-start');
   await screen.press('deck-' + ids.Launch);

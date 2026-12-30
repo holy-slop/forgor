@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Platform } from 'react-native';
 import { taskKey, updateTask, type Task, type VisibleRow, type TaskItem } from '../../model';
 import { DEFAULT_LIST_COLOR } from '../../ui/theme';
 import type { AccountSource, ListSource } from '../sources';
@@ -87,6 +88,10 @@ function Session({
 }
 function noop() {}
 
+function keysTo(items: Section['items'], after?: string) {
+  return items.slice(0, items.findIndex(({ key }) => key === after) + 1).map(({ key }) => key);
+}
+
 export function useSmartRows(account: AccountSource, source: Section[] | { tree: (keys: ReadonlySet<string>) => Section[] }) {
   const lists = useListSources(account);
   const ui = (listId: string) => account.listSource(listId).getSnapshot().ui;
@@ -158,6 +163,8 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
       section: { id: section.id, title: section.title, day: section.day, listId: section.listId },
       item,
       after,
+      // On iOS the row goes to the end of the section then.
+      above: Platform.OS === 'android' ? keysTo(groups[index]?.items ?? section.items, after) : undefined,
     };
   }
   function pin(section: Section, item: TaskItem, after?: string) {
@@ -237,5 +244,11 @@ export function useSmartRows(account: AccountSource, source: Section[] | { tree:
       accent={l.color || DEFAULT_LIST_COLOR}
     />
   ));
-  return { groups, bindings, props, add, finish, rows };
+  return {
+    groups, bindings, props, add, finish, rows, hierarchical,
+    /** A list's own row actions, the same ones for as long as it doesn't change. `props` has them for one row. */
+    actionsOf: (listId: string) => sessions.get(listId)?.actions,
+    /** A title is being edited. */
+    isEditing: lists.some(l => ui(l.id).editingUid !== undefined),
+  };
 }

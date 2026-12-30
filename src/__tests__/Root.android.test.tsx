@@ -193,10 +193,11 @@ test('a list that no longer exists shows Home', async () => {
   expect(await screen.back()).toBe(false);
 });
 
-test('a screen of a later task says so, and Back returns from it', async () => {
+test('a smart list opens over Home, and Back returns from it', async () => {
   await launch();
   await screen.press('tile-today');
-  expect(screen.texts('not-yet')).toContain('Not on Android yet');
+  expect(screen.get('list-heading').props.text).toBe('Today');
+  expect(screen.texts()).toContain('No Reminders');
   expect(await screen.back()).toBe(true);
   expect(isOpen()).toBe(false);
 });

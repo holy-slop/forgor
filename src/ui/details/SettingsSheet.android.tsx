@@ -73,10 +73,11 @@ export function SettingsSheet({
               </TextField.Placeholder>
             </TextField>
             {note ? <Text color={colors.onSurfaceVariant} style={{ typography: 'bodySmall', textAlign: 'center' }}>{note}</Text> : null}
+            {/* In here: as a section of its own it would move those below, and a field in them would lose the keyboard. */}
+            {error ? (
+              <FormContext.Provider value={ENABLED}><FormSection><FormRow label={error} role="destructive" /></FormSection></FormContext.Provider>
+            ) : null}
           </Column>
-          {error ? (
-            <FormContext.Provider value={ENABLED}><FormSection><FormRow label={error} role="destructive" /></FormSection></FormContext.Provider>
-          ) : null}
           {color !== undefined ? (
             <FormSection>
               <Column verticalArrangement={{ spacedBy: 4 }} modifiers={[fillMaxWidth(), padding(8, 12, 8, 4)]}>

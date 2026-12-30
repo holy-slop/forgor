@@ -158,7 +158,8 @@ export function HomeScreen({ services, navigate, active, issues, faults, nextclo
       ) : undefined}>
       {query.trim() ? (
         <Box modifiers={[fillMaxSize()]}>
-          <SearchResults key={query} remove={resultDelete.remove} query={query} services={services} details={setDetails} />
+          {/* Without a key, unlike iOS: a list made anew with every letter would flicker. */}
+          <SearchResults remove={resultDelete.remove} query={query} services={services} details={setDetails} />
         </Box>
       ) : (
         <Refreshable onRefresh={refresh}>

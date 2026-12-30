@@ -19,7 +19,7 @@ export function EmptyState({ symbol, title, message, action, color, fill = false
   const { onSurface, onSurfaceVariant } = useColors();
   return (
     <Column horizontalAlignment="center" verticalArrangement={fill ? 'center' : { spacedBy: 0 }}
-      modifiers={fill ? [fillMaxSize(), padding(32, 32, 32, 32)] : rowChrome(20, 32)}>
+      modifiers={[testID('empty-state'), ...(fill ? [fillMaxSize(), padding(32, 32, 32, 32)] : rowChrome(20, 32))]}>
       <Glyph name={symbol} size={40} tint={onSurfaceVariant} />
       <Text color={onSurface} style={{ typography: 'titleMedium', textAlign: 'center' }} modifiers={[padding(0, 10, 0, 0)]}>{title}</Text>
       <Text color={onSurfaceVariant} style={{ typography: 'bodyMedium', textAlign: 'center' }} modifiers={[padding(0, 4, 0, 0)]}>

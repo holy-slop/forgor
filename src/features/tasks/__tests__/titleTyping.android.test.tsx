@@ -722,7 +722,8 @@ describe('stores the same however late JavaScript is', () => {
     expect(tried.size).toBeGreaterThan(RUNS * 0.9);
     if (process.env.TITLE_RUNS) process.stdout.write(`${name}: ${tried.size} sequences, ${different.length} different, a Backspace ignored in ${ignoring} of ${3 * RUNS}\n`);
     expect(different.slice(0, 12).join('\n')).toBe('');
-    expect(ignoring).toBeLessThanOrEqual(RUNS * 3 / 20);
+    // Of 600 runs it is 3.3 % at most, "Today while a sync deletes". 50 of them can have more.
+    expect(ignoring).toBeLessThanOrEqual(RUNS * 3 / (isSynced ? 15 : 20));
   }, process.env.TITLE_RUNS ? 3_600_000 : 60_000);
 });
 

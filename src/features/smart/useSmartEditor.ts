@@ -50,6 +50,8 @@ export function useSmartEditor({ services, item, close, saved }: SmartEditorProp
     /** The Date menu's choices, with the range that was saved. */
     dates: { ...(f.range ? { range: f.range.start + ' – ' + f.range.end } : {}), ...DATES } as Partial<Record<Filters['date'], string>>,
     dirty: JSON.stringify(filterFrom(f)) !== JSON.stringify(filterFrom(opened)),
+    /** The number of days isn't one. */
+    invalid,
     error: invalid ? 'Enter 1 to 9999 days.' : error,
     toggle(key: 'tags' | 'listIds', value: string) {
       const selected = selectedAs(key, value);

@@ -91,6 +91,8 @@ export type Pin = {
   section: Omit<Section, 'items'>;
   item: Extract<Item, { kind: 'task' }>;
   after?: string;
+  /** The rows of the section down to `after`. Android: if that one has left, the pin follows the next one up. */
+  above?: readonly string[];
 };
 export function pinRows(
   groups: Section[],
@@ -99,7 +101,7 @@ export function pinRows(
 ) {
   if (!pins.length) return groups;
   const result = groups.map((g) => ({ ...g, items: g.items.slice() }));
-  for (const { section, precedingSections, item, after } of pins) {
+  for (const { section, precedingSections, item, after, above } of pins) {
     const task = lookup(item.listId, item.task.uid);
     if (!task) continue;
     for (const g of result) g.items = g.items.filter((i) => i.key !== item.key);
@@ -113,8 +115,14 @@ export function pinRows(
         : result.findIndex(g => section.day && g.day && g.day > section.day);
       result.splice(before < 0 ? result.length : before, 0, target);
     }
-    const index = target.items.findIndex((i) => i.key === after);
-    target.items.splice(after === '' ? 0 : index < 0 ? target.items.length : index + 1, 0, { ...item, task });
+    let index = target.items.findIndex((i) => i.key === after);
+    let isFirst = after === '';
+    if (index < 0 && above) {
+      const { items } = target;
+      index = items.findIndex((i) => i.key === above.findLast((key) => items.some((other) => other.key === key)));
+      isFirst = index < 0;
+    }
+    target.items.splice(isFirst ? 0 : index < 0 ? target.items.length : index + 1, 0, { ...item, task });
   }
   return result.filter(
     (g) => g.items.length || groups.some((source) => source.id === g.id && !source.items.length),
