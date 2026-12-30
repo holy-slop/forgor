@@ -1,10 +1,8 @@
 import { List } from '@expo/ui/swift-ui';
 import { applyFlatMove, type VisibleRow } from '../../../model';
 import { useHeld } from '../../conflicts/useHeldItems';
-import type { ListSource } from '../../sources';
-import type { ListRow } from '../listLogic';
 import { TaskRow } from '../TaskRow';
-import type { RowActions } from '../useRowActions';
+import type { ListRowsProps } from './rowsProps';
 
 const keyExtractor = (row: VisibleRow) => row.uid;
 
@@ -22,23 +20,7 @@ export function ListRowsSection({
   onInfo,
   selection,
   onSelect,
-}: {
-  controller: ListSource;
-  /** The displayed rows (the search result, or all of `rows`). */
-  shown: ListRow[];
-  rows: VisibleRow[];
-  targets: Map<string, string>;
-  /** Rows can be edited and swiped away. */
-  editable: boolean;
-  /** Rows can be dragged: manual sort and no search. A move between filtered rows would land among hidden siblings. */
-  reorderable: boolean;
-  editingUid?: string;
-  retiringUid?: string;
-  actions: RowActions;
-  onInfo: (uid: string) => void;
-  selection?: ReadonlySet<string>;
-  onSelect: (uid: string) => void;
-}) {
+}: ListRowsProps) {
   const held = useHeld();
   return (
     <List.ForEach

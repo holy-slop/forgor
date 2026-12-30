@@ -5,12 +5,10 @@ import { TagPill } from '../../ui/components/TagPill';
 import { useTagColor } from '../../ui/TagColorContext';
 import { formatDue } from '../../ui/dateFormat';
 import { SECONDARY, secondaryText } from '../../ui/theme';
+import { rowMetadata } from './rowProps';
 
 const small = font({ textStyle: 'footnote' });
-/** Text pieces of the metadata line; tags are shown as pills instead. */
-export function rowMetadata(_task: Task, count?: number): string[] {
-  return count ? [count + ' subtask' + (count === 1 ? '' : 's')] : [];
-}
+export { rowMetadata };
 
 /** Tags as coloured pills; a component of its own so the colour context is read where it renders. */
 export function TagPills({ tags }: { tags: string[] }) {

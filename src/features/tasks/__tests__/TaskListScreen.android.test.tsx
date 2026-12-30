@@ -1,0 +1,476 @@
+import { act } from 'react';
+import { AppState } from 'react-native';
+import { createRoot } from 'test-renderer';
+
+import type { TitleEvent } from '../../../../modules/forgor-compose';
+import { androidTree } from '../../../__tests__/helpers/androidTree';
+import { applyFlatMove, type Task } from '../../../model';
+import { editingActivity } from '../../../ui/editingActivity';
+import { NavigationContext } from '../../../ui/navigation';
+import { listFixture } from '../../__tests__/helpers/workspaceSource';
+import { TaskListScreen } from '../TaskListScreen';
+import type { TaskListScreenProps } from '../useTaskListScreen';
+
+/** The list screen in Compose, over the real store: dragging, swiping, typing, the ⋮ menu and Back. */
+
+jest.mock('expo', () => jest.requireActual('../../../__tests__/helpers/androidTree').mockExpo());
+jest.mock('../../../../modules/forgor-compose');
+
+type Seed = Partial<Task> & { title: string };
+/** trip > (hotel, train), rent, milk */
+const TASKS: Seed[] = [
+  { uid: 'trip', title: 'Plan trip', sortOrder: 1 },
+  { uid: 'hotel', title: 'Book hotel', sortOrder: 1, parentUid: 'trip' },
+  { uid: 'train', title: 'Book train', sortOrder: 2, parentUid: 'trip' },
+  { uid: 'rent', title: 'Pay rent', sortOrder: 2 },
+  { uid: 'milk', title: 'Buy milk', sortOrder: 3 },
+];
+
+let root: ReturnType<typeof createRoot>;
+let screen: ReturnType<typeof androidTree>;
+let fx: Awaited<ReturnType<typeof listFixture>>;
+const goBack = jest.fn();
+
+async function show(tasks: Seed[] = TASKS, { readOnly = false, prepare, ...props }: Partial<TaskListScreenProps> & {
+  readOnly?: boolean; prepare?: () => Promise<unknown>;
+} = {}) {
+  fx = await listFixture(tasks);
+  if (readOnly) fx.workspace.store.transact(tx => tx.put('lists', fx.listId, { ...tx.get('lists', fx.listId)!.data, readOnly: true }));
+  await prepare?.();
+  root = createRoot();
+  screen = androidTree(root);
+  await act(async () => root.render(
+    <NavigationContext.Provider value={goBack}>
+      <TaskListScreen title="Test" source={fx.source} account={fx.account} meta={fx.meta} saveList={jest.fn()} {...props} />
+    </NavigationContext.Provider>,
+  ));
+}
+afterEach(async () => {
+  await act(async () => root.unmount());
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+  goBack.mockClear();
+});
+
+const list = () => screen.all('ReorderableList')[0].props;
+const ui = () => fx.source.getSnapshot().ui;
+const tasks = () => ui().tasks;
+/** The reminders from top to bottom, subtasks indented, as `uid`. */
+const rows = () => list().data.flatMap((item: any) => item.uid ? ['>'.repeat(item.depth) + item.uid] : []);
+const at = (uid: string) => list().data.findIndex((item: any) => item.uid === uid);
+const drag = (uid: string, to: number) => act(async () => list().onMove(at(uid), to));
+const swipes = (uid: string) => screen.all('SwipeAction').filter(a => a.props.testID.endsWith('-' + uid))
+  .map(({ props: { side, label } }) => `${side} ${label}`);
+
+/** The title field, and what it reports. */
+const fields = () => screen.all('TitleField');
+const field = () => fields()[0].props;
+let count = 0;
+beforeEach(() => { count = 0; });
+const send = (kind: TitleEvent['kind'], text = '', more: Partial<TitleEvent> = {}) => act(async () => {
+  const { move, line, uid, onTitle } = field();
+  onTitle({ n: ++count, move, line, kind, row: uid, text, to: null, ...more });
+});
+const edit = async (uid: string) => {
+  await screen.press('title-' + uid);
+  await send('focus', tasks()[uid].title);
+};
+
+describe('dragging', () => {
+  test('a drop stores what SwiftUI\'s would, before it returns', async () => {
+    await show();
+    const dispatch = jest.spyOn(fx.source, 'dispatch');
+    await act(async () => root.render(<TaskListScreen title="Test" source={fx.source} account={fx.account} meta={fx.meta} saveList={jest.fn()} />));
+    const before = tasks();
+    const shown = list().data.filter((item: any) => item.uid);
+    // "Pay rent" between "Plan trip" and its first subtask: it becomes the first one.
+    await act(async () => {
+      list().onMove(at('rent'), at('hotel'));
+      expect(tasks().rent.parentUid).toBe('trip');
+    });
+    expect(dispatch).toHaveBeenCalledWith({ type: 'setTasks', tasks: applyFlatMove(before, shown, 3, 1, 'reparent') });
+    expect(rows()).toEqual(['trip', '>rent', '>hotel', '>train', 'milk']);
+  });
+
+  test('a parent takes its subtasks along', async () => {
+    await show();
+    await drag('trip', at('milk') + 1);
+    expect(rows()).toEqual(['rent', 'milk', 'trip', '>hotel', '>train']);
+  });
+
+  test('into its own subtasks it stays where it was', async () => {
+    await show();
+    await drag('trip', at('train'));
+    expect(rows()).toEqual(['trip', '>hotel', '>train', 'rent', 'milk']);
+  });
+
+  test('the heading never moves, and nothing goes above it', async () => {
+    await show();
+    const { data, sectionOf } = list();
+    expect(data.map(sectionOf)).toEqual([undefined, 'tasks', 'tasks', 'tasks', 'tasks', 'tasks', undefined]);
+  });
+
+  test('is off while searching', async () => {
+    await show();
+    expect(list().onMove).toBeDefined();
+    await screen.press('list-search');
+    expect(list().onMove).toBeDefined();
+    await screen.type('list-search-field', 'rent');
+    expect(rows()).toEqual(['rent']);
+    expect(list().onMove).toBeUndefined();
+  });
+
+  test.each(['due', 'created', 'title'])('is off when sorted by %s', async sort => {
+    await show();
+    await screen.press('more-menu');
+    await screen.press('sort-by');
+    await screen.press('sort-' + sort);
+    expect(list().onMove).toBeUndefined();
+  });
+
+  test('is off in a read-only list and while selecting', async () => {
+    await show(TASKS, { readOnly: true });
+    expect(list().onMove).toBeUndefined();
+    await act(async () => root.unmount());
+    await show();
+    await screen.press('more-menu');
+    await screen.press('select-reminders');
+    expect(list().onMove).toBeUndefined();
+  });
+});
+
+describe('swiping', () => {
+  test('a first row, a second one and nested ones', async () => {
+    await show();
+    expect(swipes('trip')).toEqual(['end Delete']);
+    expect(swipes('hotel')).toEqual(['start Outdent', 'end Delete']);
+    expect(swipes('train')).toEqual(['start Indent', 'start Outdent', 'end Delete']);
+    expect(swipes('rent')).toEqual(['start Indent', 'end Delete']);
+    expect(new Set(screen.all('SwipeAction').map(a => a.props.id))).toEqual(new Set(['indent', 'outdent', 'delete']));
+  });
+
+  test('indents, outdents and deletes', async () => {
+    await show();
+    await screen.press('indent-rent');
+    expect(rows()).toEqual(['trip', '>hotel', '>train', '>rent', 'milk']);
+    await screen.press('outdent-hotel');
+    expect(rows()).toEqual(['trip', '>train', '>rent', 'hotel', 'milk']);
+    await screen.press('delete-trip');
+    expect(rows()).toEqual(['hotel', 'milk']);
+  });
+
+  test('a read-only list has no actions, and its titles are text', async () => {
+    await show(TASKS, { readOnly: true });
+    expect(screen.all('SwipeAction')).toEqual([]);
+    expect(screen.isEnabled('title-trip')).toBe(false);
+    expect(screen.has('info-trip')).toBe(true);
+    expect(screen.has('add-task')).toBe(false);
+  });
+});
+
+describe('typing', () => {
+  test('Return on a title opens a row below it and scrolls there, with the same field', async () => {
+    await show();
+    await edit('rent');
+    const before = fields();
+    expect(before).toHaveLength(1);
+    const { handle } = field();
+    list().scrollToKey.mockClear();
+    await send('return', 'Pay the rent');
+    const uid = ui().editingUid!;
+    expect(rows()).toEqual(['trip', '>hotel', '>train', 'rent', uid, 'milk']);
+    expect(tasks().rent.title).toBe('Pay the rent');
+    expect(list().editing).toBe(uid);
+    expect(list().scrollToKey).toHaveBeenCalledWith(uid);
+    // One field, which has moved on: the very same, and nobody took the focus from it.
+    expect(fields()).toEqual(before);
+    expect(field()).toMatchObject({ uid, title: '', line: 1, handle });
+    expect(handle.blur).not.toHaveBeenCalled();
+    expect(editingActivity.getSnapshot()).toBe(1);
+  });
+
+  test('Return on an empty row ends editing', async () => {
+    await show();
+    await screen.press('add-task');
+    await send('focus');
+    expect(rows()).toHaveLength(6);
+    await send('return', '');
+    expect(ui().editingUid).toBeUndefined();
+    expect(fields()).toEqual([]);
+    expect(rows()).toHaveLength(5);
+  });
+
+  test('Backspace on an empty row edits the one above, at its end', async () => {
+    await show();
+    await edit('rent');
+    await send('return', 'Pay rent');
+    const blank = ui().editingUid!;
+    await send('up', '', { to: 'rent' });
+    expect(ui().editingUid).toBe('rent');
+    expect(tasks()[blank]).toBeUndefined();
+    expect(fields()).toHaveLength(1);
+    expect(field()).toMatchObject({ uid: 'rent', title: 'Pay rent' });
+  });
+
+  test('the field knows the rows that Backspace can reach', async () => {
+    await show();
+    await edit('train');
+    expect(field().above.map((row: any) => row.uid)).toEqual(['trip', 'hotel']);
+  });
+
+  test('+ adds a row at the end and scrolls there', async () => {
+    await show();
+    await screen.press('add-task');
+    const uid = ui().editingUid!;
+    expect(rows().at(-1)).toBe(uid);
+    expect(field().uid).toBe(uid);
+    expect(list().scrollToKey).toHaveBeenCalledWith(uid);
+  });
+
+  test('a tap on another title keeps what was typed in the first', async () => {
+    await show();
+    await edit('rent');
+    await send('text', 'Pay the rent');
+    await screen.press('title-milk');
+    await send('focus', 'Buy milk');
+    expect(tasks().rent.title).toBe('Pay the rent');
+    expect(fields()).toHaveLength(1);
+    expect(field()).toMatchObject({ uid: 'milk', title: 'Buy milk', move: 1 });
+  });
+
+  test('going to the background saves the title', async () => {
+    const listeners: ((state: string) => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation(((_: string, listener: (state: string) => void) => {
+      listeners.push(listener);
+      return { remove() {} };
+    }) as any);
+    await show();
+    await edit('rent');
+    await send('text', 'Pay the rent');
+    // Not reported yet: the field has it.
+    const { uid, move, line, typed } = field();
+    typed.value = [{ n: 99, move, line, kind: 'text', row: uid, text: 'Pay the rent now', to: null }];
+    expect(tasks().rent.title).toBe('Pay rent');
+    await act(async () => listeners.forEach(listener => listener('background')));
+    expect(tasks().rent.title).toBe('Pay the rent now');
+  });
+
+  test('leaving the screen saves the title, and drops a blank row', async () => {
+    await show();
+    await edit('rent');
+    await send('text', 'Pay the rent');
+    await act(async () => root.render(<></>));
+    expect(tasks().rent.title).toBe('Pay the rent');
+    expect(ui().editingUid).toBeUndefined();
+  });
+});
+
+describe('rows', () => {
+  test('a completed reminder goes after a moment, unless completed ones show', async () => {
+    await show();
+    jest.useFakeTimers();
+    await screen.press('check-rent');
+    expect(tasks().rent.completed).toBe(true);
+    expect(rows()).toContain('rent');
+    await act(async () => { jest.advanceTimersByTime(1500); });
+    expect(rows()).not.toContain('rent');
+    await screen.press('more-menu');
+    await screen.press('show-completed');
+    expect(rows()).toContain('rent');
+    await screen.press('check-rent');
+    expect(tasks().rent.completed).toBe(false);
+  });
+
+  test('a parent hides its subtasks, and says how many', async () => {
+    await show();
+    await screen.press('disclosure-trip');
+    expect(rows()).toEqual(['trip', 'rent', 'milk']);
+    expect(screen.texts('title-trip')).toEqual(['Plan trip', '2 subtasks']);
+  });
+
+  test('notes, date, tags and a link', async () => {
+    await show([{ uid: 'a', title: 'Call', notes: 'Ask for Ann', due: '2020-01-02', recurrence: { kind: 'custom', raw: 'FREQ=DAILY' }, tags: ['home'], url: 'https://example.invalid/a' }]);
+    expect(screen.texts('title-a')).toEqual(expect.arrayContaining(['Call', 'Ask for Ann', 'home']));
+    expect(screen.spoken('title-a')).toBe('Edit Call');
+    expect(screen.modifier('title-a', 'spoken')?.state).toMatch(/^Ask for Ann, .*, Repeats, #home$/);
+    expect(screen.isEnabled('url-a')).toBe(true);
+  });
+
+  test('two stored copies of one reminder are one row', async () => {
+    await show(TASKS, {
+      prepare: async () => fx.workspace.store.transact(tx => {
+        const id = tx.newId();
+        tx.put('tasks', id, { id, listId: fx.listId, task: { uid: 'rent', title: 'Again', completed: false, tags: [], sortOrder: 9 } });
+      }),
+    });
+    expect(rows().filter((uid: string) => uid === 'rent')).toHaveLength(1);
+  });
+
+  test('the title goes to the bar once the heading has scrolled away', async () => {
+    await show();
+    const isInBar = () => !screen.all('TextView').some(t => t.props.modifiers?.some((m: any) => m.$type === 'spoken' && m.hidden));
+    expect(isInBar()).toBe(false);
+    await act(async () => list().onFirstRowVisibleChange(false));
+    expect(isInBar()).toBe(true);
+  });
+});
+
+describe('the ⋮ menu', () => {
+  const entries = () => screen.all('DropdownMenuItemView').map(item => [
+    item.props.modifiers.find((m: any) => m.$type === 'testID').testID, item.queryAll((t: any) => t.type === 'TextView')[0].props.text,
+  ]);
+
+  test('has every entry of iOS\'s', async () => {
+    await show();
+    await screen.press('more-menu');
+    expect(entries()).toEqual([
+      ['list-settings', 'List Settings'], ['select-reminders', 'Select Reminders'], ['sort-by', 'Sort By'],
+      ['show-completed', 'Show Completed'], ['clear-completed', 'Clear…'], ['refresh-list', 'Refresh'],
+    ]);
+    await screen.press('sort-by');
+    expect(entries().slice(1)).toEqual([
+      ['sort-manual', 'Manual'], ['sort-due', 'Due Date'], ['sort-created', 'Creation Date'], ['sort-title', 'Title'],
+    ]);
+    await screen.back();
+    await screen.press('more-menu');
+    await screen.press('clear-completed');
+    expect(entries().slice(1)).toEqual([
+      ['clear-0', 'All'], ['clear-1', 'Older than a Month'], ['clear-2', 'Older than 6 Months'], ['clear-3', 'Older than a Year'],
+    ]);
+  });
+
+  test('of a read-only list only sorts, shows and refreshes', async () => {
+    await show(TASKS, { readOnly: true });
+    await screen.press('more-menu');
+    expect(entries().map(([id]) => id)).toEqual(['sort-by', 'show-completed', 'refresh-list']);
+  });
+
+  test('sorts, and refreshes', async () => {
+    const sync = jest.fn(async () => {});
+    await show(TASKS, { sync });
+    await screen.press('more-menu');
+    await screen.press('sort-by');
+    await screen.press('sort-title');
+    expect(rows()).toEqual(['milk', 'rent', 'trip', '>hotel', '>train']);
+    await screen.press('more-menu');
+    await screen.press('refresh-list');
+    expect(sync).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([['list-settings'], ['clear-completed', 'clear-0']])('%s opens its sheet, which gives the list back', async (...path) => {
+    await show();
+    await edit('rent');
+    await screen.press('more-menu');
+    for (const id of path) await screen.press(id);
+    expect(screen.all('Sheet')).toHaveLength(1);
+    expect(ui().editingUid).toBeUndefined();
+    expect(screen.has('add-task')).toBe(false);
+    await screen.press('not-yet-done');
+    expect(screen.all('Sheet')).toHaveLength(0);
+    await screen.press('title-rent');
+    expect(ui().editingUid).toBe('rent');
+  });
+});
+
+test('the info button of the edited row opens the details', async () => {
+  await show();
+  expect(screen.has('info-rent')).toBe(false);
+  await edit('rent');
+  await send('text', 'Pay the rent');
+  await screen.press('info-rent');
+  expect(tasks().rent.title).toBe('Pay the rent');
+  expect(screen.all('Sheet')).toHaveLength(1);
+});
+
+describe('selecting', () => {
+  const start = async () => {
+    await show();
+    await screen.press('more-menu');
+    await screen.press('select-reminders');
+  };
+
+  test('counts, selects all and completes', async () => {
+    await start();
+    expect(screen.texts()).toContain('0 Selected');
+    expect(screen.isEnabled('bulk-complete')).toBe(false);
+    await screen.press('select-rent');
+    expect(screen.texts()).toContain('1 Selected');
+    expect(screen.modifier('select-rent', 'spoken')?.selected).toBe(true);
+    await screen.press('select-all');
+    expect(screen.texts()).toContain('5 Selected');
+    await screen.press('select-trip');
+    await screen.press('bulk-complete');
+    expect(tasks().rent.completed).toBe(true);
+    expect(tasks().trip.completed).toBe(false);
+    expect(screen.has('add-task')).toBe(true);
+  });
+
+  test.each(['move', 'date', 'tag', 'delete'])('%s opens its sheet', async kind => {
+    await start();
+    await screen.press('select-rent');
+    await screen.press('bulk-' + kind);
+    expect(screen.all('Sheet')).toHaveLength(1);
+    await screen.press('not-yet-done');
+    expect(screen.texts()).toContain('1 Selected');
+  });
+
+  test.each(['selection-done', 'back', 'screen-back'])('ends with %s', async way => {
+    await start();
+    if (way === 'back') await screen.back();
+    else await screen.press(way);
+    expect(screen.has('add-task')).toBe(true);
+    expect(goBack).not.toHaveBeenCalled();
+  });
+});
+
+describe('Back', () => {
+  test('closes the search, then ends editing with the title saved, then leaves', async () => {
+    await show();
+    await screen.press('list-search');
+    expect(editingActivity.getSnapshot()).toBe(1);
+    await screen.type('list-search-field', 'rent');
+    await edit('rent');
+    await send('text', 'Pay the rent');
+    expect(await screen.back()).toBe(true);
+    expect(screen.has('list-search-field')).toBe(false);
+    expect(ui().editingUid).toBe('rent');
+    expect(await screen.back()).toBe(true);
+    expect(ui().editingUid).toBeUndefined();
+    expect(tasks().rent.title).toBe('Pay the rent');
+    expect(await screen.back()).toBe(false);
+  });
+
+  test('the arrow saves the title and leaves', async () => {
+    await show();
+    await edit('rent');
+    await send('text', 'Pay the rent');
+    await screen.press('screen-back');
+    expect(goBack).toHaveBeenCalledTimes(1);
+    expect(tasks().rent.title).toBe('Pay the rent');
+  });
+});
+
+test('notices of the list show one after another', async () => {
+  await show();
+  await act(async () => fx.source.note('Something happened.'));
+  expect(screen.texts()).toContain('Something happened.');
+  await screen.press('notice-ok');
+  expect(fx.source.getSnapshot().notice).toBeUndefined();
+});
+
+test('settings that could not be read can be tried again, and the screen can be left', async () => {
+  let isBroken = true;
+  await show(TASKS, {
+    prepare: async () => {
+      jest.spyOn(fx.meta, 'listPrefs').mockReturnValue(undefined);
+      const read = fx.meta.getListPrefs.bind(fx.meta);
+      jest.spyOn(fx.meta, 'getListPrefs').mockImplementation(async id => { if (isBroken) throw new Error('disk'); return read(id); });
+    },
+  });
+  expect(screen.all('ReorderableList')).toEqual([]);
+  await screen.press('screen-back');
+  expect(goBack).toHaveBeenCalledTimes(1);
+  isBroken = false;
+  await screen.press('retry-list-settings');
+  expect(rows()).toHaveLength(5);
+});

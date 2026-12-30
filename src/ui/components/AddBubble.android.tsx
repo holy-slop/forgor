@@ -4,8 +4,8 @@ import { height, semantics, testID } from '@expo/ui/jetpack-compose/modifiers';
 import { badgeInk } from '../theme';
 import { Glyph } from './Glyph';
 
-/** The button's size and the room `Screen` keeps around it. */
-const BUBBLE = 56 + 2 * 16;
+/** The button's size and the room `Screen` keeps around it: what a list leaves free at its end. */
+export const BUBBLE = 56 + 2 * 16;
 
 /** As a list's last row: the last real one can scroll clear of the + button. */
 export function AddBubbleInset() {

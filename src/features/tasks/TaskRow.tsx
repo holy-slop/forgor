@@ -14,40 +14,18 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { memo } from 'react';
 
-import type { VisibleRow } from '../../model';
 import { HeldMark } from '../../ui/components/HeldMark';
-import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
 import { openLinkNatively } from '../../platform/openLinkNatively';
 import { EditableTitle } from './EditableTitle';
 import { CompletionCircle, DisclosureChevron, InfoButton, SelectionCircle } from './TaskRowControls';
-import { rowMetadata, TaskRowDetails } from './TaskRowDetails';
+import { INDENT, spokenDetails, type TaskRowProps } from './rowProps';
+import { TaskRowDetails } from './TaskRowDetails';
 import { TaskSwipeActions } from './TaskSwipeActions';
-import type { RowActions } from './useRowActions';
-
-/** Leading indent per nesting level. */
-export const INDENT = 30;
 
 /** No lines, 10 pt top and bottom (the user found the iOS default gap too big). */
 const taskRowChrome = rowChrome(10);
 const small = font({ textStyle: 'footnote' });
-
-interface TaskRowProps {
-  row: VisibleRow;
-  listName?: string;
-  titleAction?: { label: string; onPress: () => void };
-  collapsedCount?: number;
-  selected?: boolean;
-  onSelect?: (uid: string) => void;
-  isEditing: boolean;
-  /** A visible sibling sits above this row, so swipe "Indent" can nest it there. */
-  canIndent: boolean;
-  actions: RowActions;
-  /** Opens the details sheet; the ⓘ shows on the row being edited, like Reminders. */
-  onInfo?: (uid: string) => void;
-  /** The task waits on an unresolved conflict (`isHeld`): a warning symbol in the trailing area. */
-  held?: boolean;
-}
 
 /**
  * One Reminders-style row: completion circle, title (tap to edit), optional notes/due line,
@@ -91,10 +69,7 @@ export const TaskRow = memo(function TaskRow({
   const details = <TaskRowDetails task={task} count={count} />;
   const editColumn = !isEditing && !titleAction && !!titleButton;
   // The explicit edit label replaces SwiftUI's combined child descriptions.
-  const detailValue = editColumn
-    ? [task.notes, task.due && formatDue(task.due), task.recurrence && 'Repeats', ...task.tags.map(t => '#' + t), ...rowMetadata(task, count)]
-        .filter(Boolean).join(', ')
-    : '';
+  const detailValue = editColumn ? spokenDetails(task, count) : '';
   const content = (
     <HStack
       alignment="firstTextBaseline"

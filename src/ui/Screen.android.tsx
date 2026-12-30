@@ -13,7 +13,7 @@ import { useColors } from './theme';
  * the keyboard. The content fills the rest and should end with room for the navigation bar
  * (`ScreenEnd`, or `systemBarsPadding({ bottom: true })`), because it scrolls behind it.
  */
-export function Screen({ title, titleVisible = true, onBack, actions, search, children, floating }: {
+export function Screen({ title, titleVisible = true, onBack, actions, search, children, floating, bottom }: {
   title: string;
   /** Off while the title still shows as the content's first row (`useTitleInBar`). It fades. */
   titleVisible?: boolean;
@@ -26,8 +26,10 @@ export function Screen({ title, titleVisible = true, onBack, actions, search, ch
   children: ReactNode;
   /** The + button: an `AddBubble`. */
   floating?: ReactNode;
+  /** A bar below the content, which keeps clear of the navigation bar itself. */
+  bottom?: ReactNode;
 }) {
-  const { surface, onSurface, onSurfaceVariant } = useColors();
+  const { surface, surfaceContainer, onSurface, onSurfaceVariant } = useColors();
   return (
     <Surface color={surface} contentColor={onSurface} modifiers={[fillMaxSize()]}>
       <Column modifiers={[fillMaxSize()]}>
@@ -58,6 +60,7 @@ export function Screen({ title, titleVisible = true, onBack, actions, search, ch
             <Box modifiers={[align('bottomEnd'), systemBarsPadding({ bottom: true }), padding(16, 16, 16, 16)]}>{floating}</Box>
           ) : null}
         </Box>
+        {bottom ? <Surface color={surfaceContainer} contentColor={onSurface} modifiers={[fillMaxWidth()]}>{bottom}</Surface> : null}
       </Column>
     </Surface>
   );

@@ -1,19 +1,97 @@
-import type { LocalMeta } from '../../data/local';
-import { NotYetScreen } from '../../ui/components/NotYet';
-import type { Draft } from '../home/useHome';
-import type { AccountSource, ListSource } from '../sources';
+import { AddBubble, BUBBLE } from '../../ui/components/AddBubble';
+import { BottomSearchField } from '../../ui/components/BottomSearchField';
+import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
+import { NoticeAlert } from '../../ui/components/NoticeAlert';
+import { Refreshable } from '../../ui/components/Refreshable';
+import { useGoBack } from '../../ui/navigation';
+import { Screen, ScreenEnd } from '../../ui/Screen';
+import { useBack } from '../../ui/useBack';
+import { TaskDetailsSheet } from './details/TaskDetailsSheet';
+import { ListPanel } from './ListPanel';
+import { ListRowsSection } from './list/ListRowsSection';
+import { ListSettingsGate } from './list/ListSettingsGate';
+import { SelectionBar, TaskListToolbar } from './TaskListToolbar';
+import { useTaskListScreen, type TaskListScreenProps } from './useTaskListScreen';
 
-/** Stands in until the list screen has its Android view; the props are iOS's. */
-export function TaskListScreen({ title }: {
-  source: ListSource;
-  account: AccountSource;
-  meta: LocalMeta;
-  sync?: () => Promise<void>;
-  saveList: (draft: Draft) => Promise<void>;
-  title: string;
-  color?: string;
-  deleteList?: () => Promise<string | undefined>;
-  onDeleted?: () => void;
-}) {
-  return <NotYetScreen title={title} />;
+export function TaskListScreen(props: TaskListScreenProps) {
+  const { source, account, meta, saveList, deleteList, onDeleted } = props;
+  const {
+    name, accent, state, readOnly, local, sort, notices, env, details, openDetails, closeDetails, panel, open, closePanel, icon,
+    selection, toggle, select, selectAll, completeSelected, ids, apply, search, setSearch, searchKey, openSearch,
+    batch, runMove, moving, editing, refresh, rows, targets, shown, filtering, locked, showBubble, editable,
+    rowActions, addTask, setPreferences,
+  } = useTaskListScreen(props);
+  const { titleInBar, onFirstRowVisibleChange } = useTitleInBar();
+  const goBack = useGoBack();
+  /** Saves the title being edited, or drops a blank row. */
+  const endEditing = async () => { if (await editing.suspend()) editing.resume(); };
+  // The search field takes Back before either of these.
+  const isEditing = editable && state.editingUid !== undefined;
+  useBack(isEditing && search === undefined, () => void endEditing());
+  useBack(!!selection, () => void select(false));
+  const leave = () => {
+    if (isEditing) void endEditing();
+    goBack();
+  };
+
+  if (!local.ready) return <Screen title={name} onBack={leave}><ListSettingsGate error={local.error} retry={local.retry} /></Screen>;
+  const selected = selection && ids.length;
+  return (
+    <Screen
+      title={selected === undefined ? name : selected + ' Selected'}
+      titleVisible={selected !== undefined || titleInBar}
+      onBack={selection ? () => void select(false) : leave}
+      actions={
+        <TaskListToolbar sort={sort} showCompleted={state.showCompleted} preferences={setPreferences} locked={locked} readOnly={readOnly}
+          onRefresh={() => void refresh()} onSearch={openSearch} open={open} select={select} all={selectAll}
+          complete={completeSelected} selected={selected} />
+      }
+      search={search !== undefined ? (
+        <BottomSearchField key={searchKey} query={search} placeholder={'Search ' + name} onChange={setSearch} onCancel={() => setSearch(undefined)} />
+      ) : undefined}
+      floating={showBubble ? <AddBubble color={accent} label="New Reminder" testID="add-task" onPress={addTask} /> : undefined}
+      bottom={selection ? <SelectionBar selected={selected} locked={locked} readOnly={readOnly} open={open} complete={completeSelected} /> : undefined}
+    >
+      <Refreshable onRefresh={async () => { await refresh(); }}>
+        <ListRowsSection
+          controller={source}
+          shown={shown}
+          rows={rows}
+          targets={targets}
+          editable={editable}
+          reorderable={sort === 'manual' && !filtering}
+          editingUid={state.editingUid}
+          actions={rowActions}
+          onInfo={openDetails}
+          selection={selection}
+          onSelect={toggle}
+          heading={<ListHeading title={name} color={accent} />}
+          end={<ScreenEnd />}
+          bottomInset={readOnly || selection ? 0 : BUBBLE}
+          onFirstRowVisibleChange={onFirstRowVisibleChange}
+        />
+      </Refreshable>
+      <NoticeAlert title="Note" {...notices} />
+      <TaskDetailsSheet env={env} target={details} onClose={closeDetails} />
+      {panel ? (
+        <ListPanel
+          panel={panel}
+          batch={panel.kind === 'move' ? batch : undefined}
+          runMove={runMove}
+          moving={moving}
+          source={source}
+          account={account}
+          meta={meta}
+          saveList={saveList}
+          ids={ids}
+          accent={accent}
+          icon={icon}
+          apply={apply}
+          deleteList={deleteList && (() => deleteList().catch(() => 'Could not delete the list. Try again.'))}
+          onDeleted={onDeleted}
+          onClose={closePanel}
+        />
+      ) : null}
+    </Screen>
+  );
 }

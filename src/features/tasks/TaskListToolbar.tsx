@@ -3,16 +3,7 @@ import { accessibilityLabel, disabled } from '@expo/ui/swift-ui/modifiers';
 
 import { CLEAR_AGES } from '../../ui/components/confirm';
 import type { Sort } from './listLogic';
-import type { Panel } from './ListPanel';
-
-const sorts = { manual: 'Manual', due: 'Due Date', created: 'Creation Date', title: 'Title' } as const;
-const buttons = [
-  ['complete', 'Complete', 'checkmark.circle'],
-  ['move', 'Move to List', 'folder'],
-  ['date', 'Date', 'calendar'],
-  ['tag', 'Tag', 'number'],
-  ['delete', 'Delete', 'trash'],
-] as const;
+import { buttons, sorts, type ListToolbarProps } from './toolbarProps';
 
 export function TaskListToolbar({
   sort,
@@ -27,21 +18,7 @@ export function TaskListToolbar({
   all,
   open,
   complete,
-}: {
-  sort: Sort;
-  showCompleted: boolean;
-  preferences: (sort: Sort, show: boolean) => void;
-  onRefresh: () => void;
-  /** Opens the bottom search field for this list. */
-  onSearch: () => void;
-  locked: boolean;
-  readOnly: boolean;
-  selected?: number;
-  select: (active: boolean) => void;
-  all: () => void;
-  open: (panel: Panel) => void;
-  complete: () => void;
-}) {
+}: ListToolbarProps) {
   if (selected !== undefined)
     return (
       <Toolbar.Content>

@@ -10,11 +10,8 @@ import {
   tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { useRef, useState, useSyncExternalStore } from 'react';
-import type { LocalMeta } from '../../data/local';
 import { isAllDay, tagIndex } from '../../model';
 import { HomeEditor } from '../home/Editor';
-import type { Draft } from '../home/useHome';
-import type { AccountSource, ListSource } from '../sources';
 import { deleteTitle, destructivePrompt } from '../../ui/components/confirm';
 import { useEditingActivity } from '../../ui/editingActivity';
 import { TagCombobox } from '../../ui/details/TagCombobox';
@@ -23,11 +20,9 @@ import { DueDatePicker } from './details/DueDatePicker';
 import { tagOptions } from './details/draft';
 import { ListPicker } from './details/ListPicker';
 import { useRecentTags } from './details/useRecentTags';
-import { planMove, blocksMove, datePatch, type MoveBatch, clearIds, type Bulk } from './listLogic';
+import { planMove, blocksMove, datePatch, clearIds } from './listLogic';
+import type { ListPanelProps } from './panelProps';
 
-export type Panel =
-  | { kind: 'clear'; months: number }
-  | { kind: 'info' | 'delete' | 'tag' | 'date' | 'move' };
 export function ListPanel({
   panel,
   batch,
@@ -44,27 +39,7 @@ export function ListPanel({
   icon,
   deleteList,
   onDeleted,
-}: {
-  panel: Panel;
-  batch?: MoveBatch;
-  /** Resolves with the batch's outcome: a `message` when it stopped (the sheet stays for Retry). */
-  runMove: (plan: MoveBatch) => Promise<MoveBatch>;
-  moving: boolean;
-  source: ListSource;
-  account: AccountSource;
-  meta: LocalMeta;
-  /** List Settings' Save: the list's name, colour and icon. */
-  saveList: (draft: Draft) => Promise<void>;
-  accent: string;
-  ids: string[];
-  apply: (ids: string[], action: Bulk) => boolean;
-  onClose: (success: boolean) => void;
-  icon?: string;
-  /** Delete List: resolves with the message to show, or undefined once deleted. */
-  deleteList?: () => Promise<string | undefined>;
-  /** After a deletion, once the sheet has closed. */
-  onDeleted?: () => void;
-}) {
+}: ListPanelProps) {
   const recentTags = useRecentTags(meta);
   const tagColor = useTagColor();
   const lists = useSyncExternalStore(account.subscribe, () => account.lists());

@@ -39,6 +39,7 @@ import schedule from '@expo/material-symbols/schedule.xml';
 import search from '@expo/material-symbols/search.xml';
 import settings from '@expo/material-symbols/settings.xml';
 import swapVert from '@expo/material-symbols/swap_vert.xml';
+import tag from '@expo/material-symbols/tag.xml';
 import unfoldMore from '@expo/material-symbols/unfold_more.xml';
 import viewKanban from '@expo/material-symbols/view_kanban.xml';
 import visibilityOff from '@expo/material-symbols/visibility_off.xml';
@@ -161,6 +162,7 @@ const SYMBOLS = new Map<string, ImageSourcePropType>(Object.entries({
   'largecircle.fill.circle': radioButtonChecked,
   'line.3.horizontal.decrease.circle': filterList,
   magnifyingglass: search,
+  number: tag,
   paintpalette: palette,
   'person.crop.circle': accountCircle,
   'person.crop.circle.badge.exclamationmark': personAlert,
