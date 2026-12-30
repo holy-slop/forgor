@@ -175,6 +175,36 @@ class TitleLinesTest {
   }
 
   @Test
+  fun `Return after a Backspace that did nothing goes on from the row, with its title again`() {
+    val field = Field("", Unknown, row("A"))
+    field.type("<<<")
+    field.take()
+    field.type("|x")
+    assertEquals(listOf("0.1 return a 'A'", "0.2 text +0.2 'x'"), field.take())
+  }
+
+  @Test
+  fun `also when something was typed and deleted in between, and JavaScript has answered`() {
+    val field = Field("", Unknown, row("A"))
+    field.type("<<<x<")
+    field.name(0, 1, "A", row("Z"))
+    field.take()
+    field.type("|")
+    assertEquals(listOf("0.1 return a 'A'"), field.take())
+  }
+
+  @Test
+  fun `in a new row the first Return does nothing then, and the second ends editing`() {
+    val field = Field("", row("A", isNextHere = false))
+    field.type("<|<")
+    field.take()
+    field.type("|x")
+    assertEquals(listOf("0.2 text +0.2 'x'"), field.take())
+    field.type("<||y")
+    assertEquals(listOf("0.2 text +0.2 ''", "0.2 return +0.2 ''"), field.take())
+  }
+
+  @Test
   fun `a new row is where the screen shows it`() {
     // Below the subtasks, as in a list.
     val list = Field()

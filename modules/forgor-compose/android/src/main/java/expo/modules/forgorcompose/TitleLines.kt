@@ -46,7 +46,9 @@ internal data class TitleEvent(
  * - Return goes to a new row, Backspace in a blank one to the row above, in the same callback. So whatever
  *   the keyboard sends next is already the next title. Each raises `line`.
  * - An event names its row and gives the whole title. JavaScript stores it in that row or in none.
- * - Backspace into a row the field wasn't told of does nothing until JavaScript has answered.
+ * - Backspace into a row the field wasn't told of does nothing until JavaScript has answered. The user
+ *   may not have noticed, so Return doesn't end editing then: an emptied title comes back and is followed
+ *   by a new row, as if Backspace had left it, and a new row stays.
  * - The field can end up in no row: Return on a blank title ends editing. What is typed there is dropped,
  *   as it would be if the field had gone at once.
  * - JavaScript's own moves (a tap, the add button) are no answer to an event. They raise `move`, and the
@@ -76,6 +78,9 @@ internal class TitleLines(private val now: () -> Long, private val report: (Titl
 
   /** The title the row had then. */
   private var arrived = ""
+
+  /** Backspace should have left the row, but the field didn't know where to. */
+  private var isStuck = false
 
   /** The row that shows the field. */
   private var named = place
@@ -118,6 +123,7 @@ internal class TitleLines(private val now: () -> Long, private val report: (Titl
     place = at
     this.row = row
     arrived = text
+    isStuck = false
   }
 
   /** JavaScript shows the field in this row. */
@@ -174,7 +180,10 @@ internal class TitleLines(private val now: () -> Long, private val report: (Titl
   /** Backspace in a blank row. */
   private fun up(from: Row): String {
     val to = from.above.lastOrNull()
-    if (to == null && from.above.isNotEmpty() && place != named) return held
+    if (to == null && from.above.isNotEmpty() && place != named) {
+      isStuck = true
+      return held
+    }
     tell("up", to?.id)
     from.title = from.saved
     if (to != null) {
@@ -197,9 +206,14 @@ internal class TitleLines(private val now: () -> Long, private val report: (Titl
     val from = row
     if (isSamePress || from == null) return held
     from.title = typed
+    if (isStuck && typed.isBlank()) {
+      isStuck = false
+      from.title = from.saved
+      if (from.title.isBlank()) return held
+    }
     tell("return")
     val next = place.copy(line = place.line + 1)
-    goTo(next, if (typed.isBlank()) null else rowBelow(from, newId(next)))
+    goTo(next, if (from.title.isBlank()) null else rowBelow(from, newId(next)))
     return held
   }
 

@@ -91,6 +91,7 @@ class NativeField {
   private place: Place = { move: -1, line: 0 };
   private row: Row | null = null;
   private arrived = '';
+  private isStuck = false;
   private named: Place = { move: -1, line: 0 };
   private log: TitleEvent[] = [];
 
@@ -130,6 +131,7 @@ class NativeField {
     this.place = place;
     this.row = row;
     this.arrived = this.text;
+    this.isStuck = false;
   }
 
   private name(place: Place, uid: string, title: string, around: [RowAbove[], RowAbove[], RowAbove[]]): string | undefined {
@@ -182,6 +184,7 @@ class NativeField {
     const to = from.above.at(-1);
     if (to === null && !this.isAnswered) {
       this.ignored++;
+      this.isStuck = true;
       return this.held;
     }
     this.tell('up', to?.id);
@@ -197,6 +200,11 @@ class NativeField {
   private go(): string {
     const from = this.row;
     if (!from) return this.held;
+    if (this.isStuck && !from.title.trim()) {
+      this.isStuck = false;
+      from.title = from.saved;
+      if (!from.title.trim()) return this.held;
+    }
     this.see();
     this.tell('return');
     const { move, line } = this.place;
@@ -365,12 +373,12 @@ function List({ source, hands }: ScreenProps) {
 const NOW = new Date(2026, 11, 29, 12);
 const TODAY = localDayOf(NOW);
 
-/** The same of a smart list. In "All" a new row is right below, above the subtasks, until it is left. "Today" is flat. */
-function Smart({ account, newest, hands, route }: ScreenProps & { route: 'smart:All' | 'smart:Today' }) {
+/** The same of a smart list. In "All" a new row is right below, above the subtasks, until it is left. The others are flat. */
+function Smart({ account, newest, hands, route }: ScreenProps & { route: 'smart:All' | 'smart:Today' | 'smart:Scheduled' }) {
   const lists = useSyncExternalStore(account.subscribe, account.lists);
   const tasks = useSyncExternalStore(account.subscribe, account.tasks);
   const tree = (lingering?: ReadonlySet<string>) => sectionsFor(route, { tasks, dueItems: [], lists }, NOW, false, undefined, [], lingering);
-  const isFlat = route === 'smart:Today';
+  const isFlat = route !== 'smart:All';
   const results = useSmartRows(account, isFlat ? tree() : { tree });
   const { listId } = newest.current;
   const { ui } = newest.current.getSnapshot();
@@ -403,6 +411,7 @@ function Smart({ account, newest, hands, route }: ScreenProps & { route: 'smart:
 }
 const All = (props: ScreenProps) => <Smart {...props} route="smart:All" />;
 const Today = (props: ScreenProps) => <Smart {...props} route="smart:Today" />;
+const Scheduled = (props: ScreenProps) => <Smart {...props} route="smart:Scheduled" />;
 
 type Random = (below: number) => number;
 /** JavaScript answers every key at once, none before the last one, or now and then some of them. */
@@ -591,7 +600,16 @@ const MORE: [what: string, keys: string, stored: string, options: Options][] = [
   ['All: a tap after a letter', 'P|xC', others('Parent', '>Sub', 'Beta', 'Gamma', 'x'), { Screen: All }],
   ['All: emoji', 'P|<<z', 'Beta, Pay z, >Renew', { Screen: All, rows: PAY }],
 ];
-const optionsOf = ({ Screen, rows }: Options) => `${Screen === All ? 'All ' : ''}${rows ? rows[0][1] + ' ' : ''}`;
+/** In a flat list nobody knows yet what is above a row that has been left. So the last Backspace here does nothing. */
+const FLAT = [['A', 'aa', '', 'Test', TODAY], ['B', 'bb', '', 'Test', TODAY], ['C', 'cc', '', 'Test', TODAY]];
+const REFUSED: [what: string, keys: string, stored: string][] = [
+  // On time "milk" has its title again as soon as Backspace goes on out of it, and here with the Return.
+  ['a Return on the emptied title of a new row', 'B|milk|<<<<<<|egg|ham', 'aa, bb, cc, egg, ham, milk'],
+  ['a Return on the emptied title of an old row', 'C|<<<<|egg|ham', 'aa, bb, cc, egg, ham'],
+  ['a Return in a new row', 'C<<<q|<|egg|ham', 'aa, bbq, cc, egg, ham'],
+  ['a Return on what was typed and deleted again after it', 'B|milk|<<<<<<x<|egg', 'aa, bb, cc, egg, milk'],
+];
+const optionsOf = ({ Screen, rows }: Options) => `${Screen ? Screen.name + ' ' : ''}${rows ? rows[0][1] + ' ' : ''}`;
 
 beforeEach(() => { mockTrace = []; });
 
@@ -611,6 +629,25 @@ describe('stores the same however late JavaScript is', () => {
     expect(ignored).toBe(0);
   });
 
+  for (const Screen of [Today, Scheduled]) {
+    test.each(REFUSED)(`${Screen.name}, after a Backspace that did nothing, %s: %s`, async (_what, keys, stored) => {
+      const options = { Screen, rows: FLAT };
+      expect(await type(keys, 'instant', options)).toBe(stored);
+      expect(await type(keys, 'stalled', options)).toBe(stored);
+      expect(ignored).toBeGreaterThan(0);
+      expect(unlike).toBe('');
+      const different: string[] = [];
+      for (let from = 0; from <= keys.length; from++) {
+        for (let to = from; to <= keys.length; to++) {
+          const late = keys.slice(0, from) + ',' + keys.slice(from, to) + ';' + keys.slice(to);
+          const got = await type(late, 'stalled', options);
+          if (got !== stored || unlike) different.push(`${late}: ${got} ${unlike}`);
+        }
+      }
+      expect(different).toEqual([]);
+    });
+  }
+
   const RANDOM = [
     ['P', 'Parent'], ['S', 'Sub one \u{1F389}', 'P'], ['T', 'Two', 'P'], ['B', 'Beta \u{1F468}\u200D\u{1F469}\u200D\u{1F467}'], ['C', 'Gamma \u{1F1E9}\u{1F1EA}'],
   ];
@@ -624,10 +661,22 @@ describe('stores the same however late JavaScript is', () => {
     ['a list', { rows: RANDOM }], ['All', { Screen: All, rows: RANDOM }],
     ['a list of short titles', { rows: TINY }], ['All with short titles', { Screen: All, rows: TINY }],
     ['Today', { Screen: Today, rows: DUE }], ['Today with Overdue', { Screen: Today, rows: OVERDUE }],
+    ['Scheduled', { Screen: Scheduled, rows: DUE }], ['Scheduled with Overdue', { Screen: Scheduled, rows: OVERDUE }],
     ['two lists in All', { Screen: All, rows: TWO_LISTS }], ['two lists in Today', { Screen: Today, rows: TWO_LISTS }],
     ['a list that a sync deletes from', { rows: TINY }], ['All while a sync deletes', { Screen: All, rows: TINY }],
     ['Today while a sync deletes', { Screen: Today, rows: OVERDUE }],
   ];
+  /** What may store fewer reminders than on time. Known and accepted. */
+  const CAN_LOSE: Record<string, (keys: string, name: string, speed: string) => boolean> = {
+    'a sync deletes a reminder': (_keys, name) => name.includes('sync'),
+    // Its place is not settled yet. If it is shown first, Backspace out of it ends editing.
+    'in a flat list a row is left and tapped again': (keys, name) => /Today|Scheduled/.test(name) && /([A-Z]).+\1/.test(keys),
+    // Backspace can end editing there, too.
+    'in "All" Backspace goes through a new row, answered halfway': (keys, name, speed) =>
+      name.includes('All') && speed !== 'stalled' && /[|+].*\|.*<.*</.test(keys),
+    // The tap is answered, so the user sees another row than on time and types on there.
+    'a tap after a Backspace that did nothing': keys => ignored > 0 && /<.*[A-Z+]/.test(keys),
+  };
   /** Backspace has led into this deleted reminder. */
   const isBackIn = (uid: string) => [...mockLines['lists'].values()].some(list => list.stays.get(uid)?.isGone);
   test.each(SCREENS)('with random keys in %s', async (name, options) => {
@@ -656,9 +705,12 @@ describe('stores the same however late JavaScript is', () => {
         // When a sync comes, and what the field knew of the rows above, can change what is typed where.
         // But it is always stored where the field showed it.
         const isSame = canDiffer || ignored || late === instant;
+        // Nor may it be fewer reminders.
+        const isFewer = late.split(', ').length < instant.split(', ').length &&
+          !Object.values(CAN_LOSE).some(isAccepted => isAccepted(keys, name, speed));
         // Those from before the reminder was deleted stay until the screen is left.
         const left = leftovers.filter(what => isBackIn(what.split(' ')[1]));
-        if (!isSame || unlike || left.length) different.push([`${keys} ${speed}`, ...isSame ? [] : ['instant ' + instant, 'late    ' + late], unlike, ...left].filter(Boolean).join('\n  '));
+        if (!isSame || isFewer || unlike || left.length) different.push([`${keys} ${speed}${isFewer ? ', fewer' : ''}`, ...isSame && !isFewer ? [] : ['instant ' + instant, 'late    ' + late], unlike, ...left].filter(Boolean).join('\n  '));
       };
       check('instant', instant);
       for (const [speed, lags] of [['stalled', false], [random, false], [random, true]] as const) {
@@ -671,7 +723,7 @@ describe('stores the same however late JavaScript is', () => {
     if (process.env.TITLE_RUNS) process.stdout.write(`${name}: ${tried.size} sequences, ${different.length} different, a Backspace ignored in ${ignoring} of ${3 * RUNS}\n`);
     expect(different.slice(0, 12).join('\n')).toBe('');
     expect(ignoring).toBeLessThanOrEqual(RUNS * 3 / 20);
-  }, 3_600_000);
+  }, process.env.TITLE_RUNS ? 3_600_000 : 60_000);
 });
 
 const MIDDLE = [
@@ -785,7 +837,8 @@ test('text for a row that a sync has deleted goes into no other', async () => {
 
 test('TitleCasesTest.kt has the same cases', async () => {
   const lines: string[] = [];
-  for (const [, keys, , options = {}] of [...FIXED, ...MORE] as typeof MORE) {
+  const refused = [Today, Scheduled].flatMap(Screen => REFUSED.map(([what, keys, stored]): typeof MORE[0] => [what, keys, stored, { Screen, rows: FLAT }]));
+  for (const [, keys, , options = {}] of [...FIXED, ...MORE, ...refused] as typeof MORE) {
     for (const speed of ['instant', 'stalled'] as const) {
       mockTrace = [];
       await type(keys, speed, options);
@@ -797,6 +850,9 @@ test('TitleCasesTest.kt has the same cases', async () => {
     await type(keys, 'stalled');
     lines.push(`case\t${keys} middle`, ...mockTrace);
   }
+  mockTrace = [];
+  await type('B|milk|<<<<<<,;|egg', 'stalled', { Screen: Today, rows: FLAT });
+  lines.push('case\tToday, an answer after the Backspace that did nothing', ...mockTrace);
   const text = lines.join('\n') + '\n';
   if (process.env.UPDATE_TITLE_CASES) writeFileSync(CASES, text);
   expect(readFileSync(CASES, 'utf8')).toBe(text);
