@@ -8,7 +8,8 @@ const rowsOf = (text: string) => text.split(' ').map((word): VisibleRow => {
   const task = { uid, title: uid.toUpperCase(), completed: false, tags: [], sortOrder: 0 };
   return { uid, depth: word.lastIndexOf('>') + 1, hasChildren: /[+-]/.test(word), isCollapsed: word.endsWith('-'), task };
 });
-const show = (text: string, uid: string, place: 'subtasks' | 'row') => {
+type Place = Parameters<typeof rowsAround>[2];
+const show = (text: string, uid: string, place: Place) => {
   const around = rowsAround(rowsOf(text), { editingUid: uid }, place);
   return Object.values(around).map((list: RowAbove[]) => list.map(r => r.uid ?? '?').join(' '));
 };
@@ -27,16 +28,23 @@ test('in a smart list it goes right below, and under the subtasks once it is lef
 });
 
 test('a smart list has a row from the add button on top, and nobody knows yet where it goes from there', () => {
-  const around = (place: 'subtasks' | 'row', text: string) => Object.values(rowsAround(rowsOf(text), { editingUid: 'n', draftUid: 'n' }, place))
+  const around = (place: Place, text: string) => Object.values(rowsAround(rowsOf(text), { editingUid: 'n', draftUid: 'n' }, place))
     .map((list: RowAbove[]) => list.map(r => r.uid ?? '?').join(' '));
   expect(around('row', 'n a b')).toEqual(['', '? n', '? n']);
   expect(around('row', 'a n b')).toEqual(['a', 'a n', 'a n']);
   expect(around('subtasks', 'n')).toEqual(['', 'n', 'n']);
 });
 
+test('in a flat smart list a row is sorted once it is left, and nobody knows yet where', () => {
+  expect(show('a b c', 'b', 'flat')).toEqual(['a', '? b', '?']);
+  const { above, next, kept } = rowsAround(rowsOf('a b n c'), { editingUid: 'n', draftUid: 'n' }, 'flat');
+  expect([above, next, kept].map(list => list.map(r => r.uid ?? '?').join(' '))).toEqual(['a b', '? n', '? n']);
+  expect(above.map(r => [r.isNextHere, r.staysHere])).toEqual([[false, false], [false, false]]);
+});
+
 test('it tells which rows keep a new one right below them', () => {
   const rows = rowsOf('p+ >s c- b');
-  const flags = (place: 'subtasks' | 'row') => rowsAround(rows, { editingUid: 'b' }, place).above.map(r => [r.uid, r.title, r.isNextHere, r.staysHere]);
+  const flags = (place: Place) => rowsAround(rows, { editingUid: 'b' }, place).above.map(r => [r.uid, r.title, r.isNextHere, r.staysHere]);
   expect(flags('subtasks')).toEqual([['p', 'P', false, false], ['s', 'S', true, true], ['c', 'C', true, true]]);
   expect(flags('row')).toEqual([['p', 'P', true, false], ['s', 'S', true, true], ['c', 'C', true, true]]);
 });

@@ -27,7 +27,7 @@ export const EditableTitle = memo(function EditableTitle(props: EditableTitlePro
   const [, update] = useReducer((count: number) => count + 1, 0);
   const [lines] = useState(() => new TitleLines(update));
   const { hasFocus } = lines;
-  const row = lines.rowOf(uid, initialTitle);
+  const row = lines.rowOf(drafts, uid, initialTitle);
   // Asks once: a blocked editor must not take the focus later.
   const [autoFocus] = useState(() => !blocked?.());
   const field = useRef<TitleFieldHandle>(null);
@@ -36,7 +36,7 @@ export const EditableTitle = memo(function EditableTitle(props: EditableTitlePro
     field.current?.setTitle(to.move, to.line, title).catch(() => {});
   };
   useLayoutEffect(() => {
-    lines.connect({
+    lines.connect(drafts, {
       change: (id, title) => { if (!blocked?.()) drafts.set(id, title); },
       submit: (id, title) => {
         if (blocked?.()) return { uid: id, title };

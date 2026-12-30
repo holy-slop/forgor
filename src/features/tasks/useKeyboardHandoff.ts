@@ -167,6 +167,8 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
         if (!isKnown && orAdd && title.trim()) {
           commitDraft();
           drafts.delete(uid);
+          // Otherwise a blank row that Backspace has just left would be taken for the new one, and then go.
+          finishRemoval();
           controller.dispatch({ type: 'addAtEnd' });
           return edited();
         }
@@ -234,9 +236,11 @@ export function useKeyboardHandoff(controller: ListSource, latest: LatestList) {
           controller.dispatch({ type: 'blurEdit', uid, title: '' });
           return edited();
         }
-        removingRef.current = uid;
-        drafts.set(uid, '');
-        setRetiring({ uid });
+        if (tasks[uid]) {
+          removingRef.current = uid;
+          drafts.set(uid, '');
+          setRetiring({ uid });
+        } else drafts.delete(uid);
         controller.dispatch({ type: 'startEditing', uid: previous });
         return edited();
       },

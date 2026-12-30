@@ -255,6 +255,24 @@ test('the last letters typed before a tap on another row are saved in the old on
   await act(async () => root.unmount());
 });
 
+test('a tap from one list to another, as in a smart list, ends the edit with the first list', async () => {
+  const { events, root, onBlurTitle } = await setup('a', { a: 'Alpha' });
+  await events([0, 'focus'], [0, 'text', 'Alphab']);
+  const other = {
+    drafts: new Map<string, string>(), onSubmitTitle: jest.fn(), onBlurTitle: jest.fn(), onFocusTitle: jest.fn(), onBackspaceEmpty: jest.fn(),
+  };
+  const { onTitle } = root.container.queryAll(i => i.type === 'TitleField')[0].props as any;
+  // The two reminders have the same uid, which can happen across lists.
+  await act(async () => root.render(<EditableTitle uid="a" initialTitle="Beta" {...other} />));
+  expect(onBlurTitle.mock.calls).toEqual([['a', 'Alphab']]);
+  expect(root.container.queryAll(i => i.type === 'TitleField')[0].props).toMatchObject({ move: 1, line: 0, title: 'Beta' });
+  await act(async () => onTitle({ n: 3, move: 0, line: 0, kind: 'text', row: 'a', text: 'Alphabet', to: null }));
+  expect(onBlurTitle).toHaveBeenLastCalledWith('a', 'Alphabet');
+  expect(other.onBlurTitle).not.toHaveBeenCalled();
+  expect(other.drafts.size).toBe(0);
+  await act(async () => root.unmount());
+});
+
 test('Return and letters that arrive after such a move still make their row', async () => {
   const { events, edit, field, titles, drafts, root } = await setup('a', { a: 'Alpha', b: 'Beta' });
   await act(async () => edit('b'));

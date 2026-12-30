@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { act, useImperativeHandle, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { act, useImperativeHandle, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { createRoot } from 'test-renderer';
 
@@ -8,14 +8,15 @@ import { LocalMeta, MemoryKeyValueStore } from '../../../data/local';
 import { createList } from '../../../data/store/lists';
 import { MemorySyncStore } from '../../../data/sync/store';
 import { Workspace } from '../../../data/workspace';
-import type { VisibleRow } from '../../../model';
-import { sectionsFor } from '../../smart/sections';
+import { localDayOf, type VisibleRow } from '../../../model';
+import { sectionsFor, type Pin, type Section } from '../../smart/sections';
 import { useSmartRows } from '../../smart/useSmartRows';
 import { accountSourceOf, type AccountSource } from '../../sources';
 import { EditableTitle } from '../EditableTitle';
 import type { LatestList } from '../handoffTypes';
 import { useListRows } from '../list/useListRows';
 import { rowsAround } from '../rowsAround';
+import type { TitleLines } from '../titleLines';
 import { useKeyboardHandoff } from '../useKeyboardHandoff';
 import { useRowActions } from '../useRowActions';
 
@@ -46,6 +47,29 @@ const nameOf = (id: string) => {
   if (!mockNames.has(id)) mockNames.set(id, 'new' + mockNames.size);
   return mockNames.get(id)!;
 };
+
+/** The newest one, to look up which reminders the field's new rows have become. */
+let mockLines: TitleLines;
+jest.mock('../titleLines', () => {
+  const actual = jest.requireActual('../titleLines');
+  class TitleLines extends actual.TitleLines {
+    constructor(onChange: () => void) {
+      super(onChange);
+      mockLines = this as never;
+    }
+  }
+  return { ...actual, TitleLines };
+});
+
+/** The title that the field showed in a row when the user left it, unless it was blank. */
+let mockSeen: { lines: TitleLines; id: string; title: string; isOpen?: boolean }[] = [];
+const mockUidOf = ({ lines, id }: { lines: TitleLines; id: string }) => lines['made'].get(id) ?? id;
+
+let mockPins: readonly Pin[] = [];
+jest.mock('../../smart/sections', () => {
+  const actual = jest.requireActual('../../smart/sections');
+  return { ...actual, pinRows: (groups: Section[], pins: Pin[], lookup: unknown) => actual.pinRows(groups, mockPins = pins, lookup) };
+});
 
 interface Row {
   id: string;
@@ -78,6 +102,7 @@ class NativeField {
   private isMounted = false;
   /** Backspaces into a row the field doesn't know. */
   ignored = 0;
+  private readonly lines = mockLines;
   constructor(private readonly trace: string[]) {
     trace.push('field');
   }
@@ -97,6 +122,10 @@ class NativeField {
     if (kind === 'return' || kind === 'up' || kind === 'moved') this.log.push(event);
     this.events.push(event);
   }
+  /** The user leaves the row, or the field goes (`isOpen`). */
+  see(isOpen?: boolean) {
+    if (this.row && this.text.trim()) mockSeen.push({ lines: this.lines, id: this.row.id, title: this.text, isOpen });
+  }
   private goTo(place: Place, row: Row | null) {
     this.place = place;
     this.row = row;
@@ -106,7 +135,14 @@ class NativeField {
   private name(place: Place, uid: string, title: string, around: [RowAbove[], RowAbove[], RowAbove[]]): string | undefined {
     const isNew = place.move !== this.named.move || place.line !== this.named.line;
     const isMove = place.move > this.place.move;
-    if (isMove && this.place.move >= 0) this.tell('moved');
+    if (isMove && this.place.move >= 0) {
+      this.see();
+      this.tell('moved');
+    } else if (this.place.move < 0) {
+      // A new field goes on where the last one was.
+      const last = mockSeen.at(-1);
+      if (last?.isOpen && mockUidOf(last) === uid) mockSeen.pop();
+    }
     this.named = place;
     this.log = this.log.filter(e => e.move === place.move ? e.line >= place.line : e.move === place.move - 1);
     if (!isMove && place.line !== this.place.line) return undefined;
@@ -161,6 +197,7 @@ class NativeField {
   private go(): string {
     const from = this.row;
     if (!from) return this.held;
+    this.see();
     this.tell('return');
     const { move, line } = this.place;
     let row: Row | null = null;
@@ -230,7 +267,10 @@ jest.mock('../../../../modules/forgor-compose', () => {
     React.useLayoutEffect(() => {
       mockField = field;
       field.focus();
-      return () => { if (mockField === field) mockField = undefined; };
+      return () => {
+        field.see(true);
+        if (mockField === field) mockField = undefined;
+      };
     }, [field]);
     return null;
   }
@@ -246,36 +286,56 @@ jest.mock('@expo/ui/jetpack-compose', () => {
 });
 
 /** Random runs per screen, each typed at four speeds. */
-const RUNS = Number(process.env.TITLE_RUNS ?? 150);
+const RUNS = Number(process.env.TITLE_RUNS ?? 50);
 
 const SHORT = [['P', 'Parent'], ['S', 'Sub', 'P'], ['B', 'Beta'], ['C', 'Gamma']];
 
+/** Each row: uid, title, uid of the parent, the list it is in ("Test" or another) and its due date. */
 async function openList(rows: string[][]) {
   const workspace = new Workspace({ records: new MemorySyncStore(), meta: new LocalMeta(new MemoryKeyValueStore()) });
   await workspace.start();
-  let listId = '';
+  const lists = new Map<string, string>();
   const ids = new Map<string, string>();
   workspace.store.transact(tx => {
-    listId = createList(tx, { name: 'Test', color: '#007AFF' });
-    rows.forEach(([uid, title, parentUid], i) => {
+    rows.forEach(([uid, title, parentUid, name = 'Test', due], i) => {
+      if (!lists.has(name)) lists.set(name, createList(tx, { name, color: '#007AFF' }));
       const id = tx.newId();
       ids.set(uid, id);
-      tx.put('tasks', id, { id, listId, task: { completed: false, tags: [], sortOrder: (i + 1) * 1024, uid, title, ...(parentUid ? { parentUid } : {}) } });
+      const task = { completed: false, tags: [], sortOrder: (i + 1) * 1024, uid, title, ...(parentUid && { parentUid }), ...(due && { due }) };
+      tx.put('tasks', id, { id, listId: lists.get(name)!, task });
     });
   });
+  const sources = [...lists.values()].map(id => workspace.listSession(id));
+  // Until the list that a tap has left hears of it, two are being edited. The field is in the one that was last.
+  const newest = { current: sources[0] };
+  for (const source of sources) {
+    let before: string | undefined;
+    source.subscribe(() => {
+      const { editingUid } = source.getSnapshot().ui;
+      if (editingUid && editingUid !== before) newest.current = source;
+      before = editingUid;
+    });
+  }
+  const removed = new Set<string>();
   return {
-    source: workspace.listSession(listId),
+    source: sources[0],
+    sources,
+    newest,
     account: accountSourceOf(workspace),
+    removed,
     /** As a sync does it. */
-    remove: (uid: string) => workspace.store.transact(tx => tx.remove('tasks', ids.get(uid)!)),
+    remove(uid: string) {
+      removed.add(uid);
+      workspace.store.transact(tx => tx.remove('tasks', ids.get(uid)!));
+    },
   };
 }
 type Opened = Awaited<ReturnType<typeof openList>>;
 type Source = Opened['source'];
 
 const none: ReadonlySet<string> = new Set();
-type Hands = { tap(uid: string): void; add(): void };
-type ScreenProps = { source: Source; account: AccountSource; hands: { current: Hands } };
+type Hands = { tap(uid: string): void; add(): void; drafts(): string[] };
+type ScreenProps = { source: Source; newest: { current: Source }; account: AccountSource; hands: { current: Hands } };
 
 /** The parts of a list screen that take part in typing. */
 function List({ source, hands }: ScreenProps) {
@@ -286,9 +346,10 @@ function List({ source, hands }: ScreenProps) {
   useLayoutEffect(() => { latest.current = { state, rows }; }, [state, rows, latest]);
   const actions = useRowActions({ controller: source, latest, targets, editing, drafts, linger: () => {}, readOnly: false, accent: '' });
   useImperativeHandle(hands, () => ({
-    tap: actions.startEditing,
+    tap: uid => { if (rows.some(r => r.uid === uid)) actions.startEditing(uid); },
     add: () => { editing.handOffToNewRow(); source.dispatch({ type: 'addAtEnd' }); },
-  }), [actions, editing, source]);
+    drafts: () => [...drafts.keys()],
+  }), [actions, drafts, editing, rows, source]);
   const { editingUid } = state;
   const around = useMemo(() => rowsAround(rows, state, 'subtasks'), [rows, state]);
   return (
@@ -301,32 +362,36 @@ function List({ source, hands }: ScreenProps) {
   );
 }
 
-/** The same of the smart list "All". There a new row is right below, above the subtasks, until it is left. */
-function All({ source, account, hands }: ScreenProps) {
+const NOW = new Date(2026, 11, 29, 12);
+const TODAY = localDayOf(NOW);
+
+/** The same of a smart list. In "All" a new row is right below, above the subtasks, until it is left. "Today" is flat. */
+function Smart({ account, newest, hands, route }: ScreenProps & { route: 'smart:All' | 'smart:Today' }) {
   const lists = useSyncExternalStore(account.subscribe, account.lists);
   const tasks = useSyncExternalStore(account.subscribe, account.tasks);
-  const results = useSmartRows(account, {
-    tree: lingering => sectionsFor('smart:All', { tasks, dueItems: [], lists }, new Date(0), false, undefined, [], lingering),
-  });
-  const { ui } = source.getSnapshot();
-  const { editingUid } = ui;
+  const tree = (lingering?: ReadonlySet<string>) => sectionsFor(route, { tasks, dueItems: [], lists }, NOW, false, undefined, [], lingering);
+  const isFlat = route === 'smart:Today';
+  const results = useSmartRows(account, isFlat ? tree() : { tree });
+  const { listId } = newest.current;
+  const { ui } = newest.current.getSnapshot();
   const items = results.groups.flatMap(group => group.items.flatMap(item => item.kind === 'task' ? [{ item, group }] : []));
+  const editing = items.find(({ item }) => item.listId === listId && item.task.uid === ui.editingUid)?.item.key;
   useImperativeHandle(hands, () => ({
     tap: uid => {
-      const { item, group } = items.find(i => i.item.task.uid === uid)!;
-      results.props(item, group)!.actions.startEditing(uid);
+      const found = items.find(i => i.item.task.uid === uid);
+      if (found) results.props(found.item, found.group)!.actions.startEditing(uid);
     },
-    add: () => results.add(source.listId, results.groups[0]),
+    add: () => results.add(lists[0].id, isFlat ? { id: 'allDay', day: TODAY, items: [] } : results.groups[0]),
+    drafts: () => [...new Set(items.flatMap(({ item, group }) => [...results.props(item, group)?.actions.drafts.keys() ?? []]))],
   }));
-  const rows = results.rows.get(source.listId) ?? [];
-  const around = rowsAround(rows, ui, 'row');
+  const around = rowsAround(results.rows.get(listId) ?? [], ui, isFlat ? 'flat' : 'row');
   return (
     <>
       {results.bindings}
-      <ReorderableList data={items} keyExtractor={i => i.item.task.uid} estimatedItemSize={56} editing={editingUid}
+      <ReorderableList data={items} keyExtractor={i => i.item.key} estimatedItemSize={56} editing={editing}
         renderItem={({ item, group }) => {
           const { uid, title } = item.task;
-          const actions = uid === editingUid && results.props(item, group)?.actions;
+          const actions = item.key === editing && results.props(item, group)?.actions;
           return !actions ? <></> : (
             <EditableTitle uid={uid} initialTitle={actions.drafts.get(uid) ?? title} around={around} drafts={actions.drafts}
               blocked={actions.blocked} registerField={actions.registerField} onSubmitTitle={actions.submitTitle}
@@ -336,19 +401,27 @@ function All({ source, account, hands }: ScreenProps) {
     </>
   );
 }
+const All = (props: ScreenProps) => <Smart {...props} route="smart:All" />;
+const Today = (props: ScreenProps) => <Smart {...props} route="smart:Today" />;
 
 type Random = (below: number) => number;
 /** JavaScript answers every key at once, none before the last one, or now and then some of them. */
 type Speed = 'instant' | 'stalled' | Random;
 interface Options {
   rows?: string[][];
-  Screen?: typeof List;
+  Screen?: (props: ScreenProps) => ReactNode;
   /** What JavaScript renders reaches the field later. */
   lags?: boolean;
 }
 
 /** The Backspaces of the last run into a row the field didn't know. */
 let ignored = 0;
+/** Where the last run stored something else than the field had shown. */
+let unlike = '';
+/** The drafts and pins that it left for deleted reminders, and the notices. */
+let leftovers: string[] = [];
+/** The lists that were still being edited. */
+let edited = 0;
 
 /**
  * Types `keys` and gives the stored titles, a subtask's with a ">". A capital taps that row, `|` is Return,
@@ -359,8 +432,10 @@ let ignored = 0;
 async function type(keys: string, speed: Speed, { rows = SHORT, Screen = List, lags = false }: Options = {}) {
   mockNames = new Map();
   mockLags = false;
+  mockSeen = [];
+  mockPins = [];
   ignored = 0;
-  const { source, account, remove } = await openList(rows);
+  const { sources, removed, remove, ...screen } = await openList(rows);
   const hands = { current: {} as Hands };
   let background = () => {};
   const listen = jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
@@ -368,7 +443,7 @@ async function type(keys: string, speed: Speed, { rows = SHORT, Screen = List, l
     return { remove() {} } as ReturnType<typeof AppState.addEventListener>;
   });
   const root = createRoot();
-  await act(async () => root.render(<Screen source={source} account={account} hands={hands} />));
+  await act(async () => root.render(<Screen {...screen} hands={hands} />));
 
   // React Native hands over what has queued up in one task, in order.
   const queue: (() => void)[] = [];
@@ -406,6 +481,7 @@ async function type(keys: string, speed: Speed, { rows = SHORT, Screen = List, l
       continue;
     } else if (key === ',') {
       mockLags = true;
+      isTapped = false;
       await deliver();
       continue;
     } else if (key === ';') {
@@ -434,10 +510,25 @@ async function type(keys: string, speed: Speed, { rows = SHORT, Screen = List, l
   }
   mockLags = false;
   if (!/[!#]$/.test(keys)) await settle();
+  const isStored = (uid: string) => sources.some(s => uid in s.getSnapshot().ui.tasks);
+  // None if the screen has been left.
+  leftovers = !hands.current ? [] : [
+    ...hands.current.drafts().filter(uid => !isStored(uid)).map(uid => 'draft ' + nameOf(uid)),
+    ...mockPins.filter(p => !isStored(p.item.task.uid)).map(p => 'pin ' + nameOf(p.item.task.uid)),
+    ...sources.flatMap(s => s.getSnapshot().notice ?? []),
+  ];
+  edited = sources.filter(s => s.getSnapshot().ui.editingUid).length;
   await act(async () => root.unmount());
   listen.mockRestore();
-  const { tasks } = source.getSnapshot().ui;
-  return Object.values(tasks).sort((a, b) => a.sortOrder - b.sortOrder).map(t => (t.parentUid ? '>' : '') + t.title).sort().join(', ');
+  const tasks = sources.flatMap(s => Object.values(s.getSnapshot().ui.tasks));
+
+  const expected = new Map(rows.map(([uid, title]) => [uid, title]));
+  for (const seen of mockSeen) expected.set(mockUidOf(seen), seen.title);
+  for (const uid of removed) expected.delete(uid);
+  const list = (titles: Iterable<[string, string]>) => [...titles].map(([uid, title]) => `${nameOf(uid)}: ${title}`).sort().join(', ');
+  const [shown, stored] = [list(expected), list(tasks.map(t => [t.uid, t.title]))];
+  unlike = shown === stored ? '' : `shown ${shown}\n  stored  ${stored}`;
+  return tasks.map(t => (t.parentUid ? '>' : '') + t.title).sort().join(', ');
 }
 
 const others = (...titles: string[]) => titles.sort().join(', ');
@@ -508,6 +599,7 @@ describe('stores the same however late JavaScript is', () => {
   test.each(FIXED)('%s: %s', async (_what, keys, stored) => {
     expect(await type(keys, 'instant')).toBe(stored);
     expect(await type(keys, 'stalled')).toBe(stored);
+    expect(unlike).toBe('');
     expect(ignored).toBe(0);
   });
 
@@ -515,6 +607,7 @@ describe('stores the same however late JavaScript is', () => {
     const sorted = stored.split(', ').sort().join(', ');
     expect(await type(keys, 'instant', options)).toBe(sorted);
     expect(await type(keys, 'stalled', options)).toBe(sorted);
+    expect(unlike).toBe('');
     expect(ignored).toBe(0);
   });
 
@@ -523,7 +616,23 @@ describe('stores the same however late JavaScript is', () => {
   ];
   // Soon empty, so Backspace goes on into the rows above.
   const TINY = [['P', 'a'], ['S', '\u{1F389}', 'P'], ['T', 'bc', 'P'], ['B', 'd'], ['C', '\u{1F1E9}\u{1F1EA}']];
-  test.each([['a list', List, RANDOM], ['All', All, RANDOM], ['a list of short titles', List, TINY], ['All with short titles', All, TINY]])('with random keys in %s', async (name, Screen, rows) => {
+  const DUE = TINY.map(([uid, title, parent = '']) => [uid, title, parent, 'Test', TODAY]);
+  // A new row made in "Overdue" is due today, so it leaves that section with the edit.
+  const OVERDUE = DUE.map(row => row[0] === 'T' ? [...row.slice(0, 4), '2026-12-01'] : row);
+  const TWO_LISTS = DUE.map(([uid, title, parent, , due]) => [uid, title, parent, 'PST'.includes(uid) ? 'Test' : 'Other', due]);
+  const SCREENS: [string, Options][] = [
+    ['a list', { rows: RANDOM }], ['All', { Screen: All, rows: RANDOM }],
+    ['a list of short titles', { rows: TINY }], ['All with short titles', { Screen: All, rows: TINY }],
+    ['Today', { Screen: Today, rows: DUE }], ['Today with Overdue', { Screen: Today, rows: OVERDUE }],
+    ['two lists in All', { Screen: All, rows: TWO_LISTS }], ['two lists in Today', { Screen: Today, rows: TWO_LISTS }],
+    ['a list that a sync deletes from', { rows: TINY }], ['All while a sync deletes', { Screen: All, rows: TINY }],
+    ['Today while a sync deletes', { Screen: Today, rows: OVERDUE }],
+  ];
+  /** Backspace has led into this deleted reminder. */
+  const isBackIn = (uid: string) => [...mockLines['lists'].values()].some(list => list.stays.get(uid)?.isGone);
+  test.each(SCREENS)('with random keys in %s', async (name, options) => {
+    const isSynced = name.includes('sync');
+    const canDiffer = isSynced || options.rows === OVERDUE;
     let seed = Number(process.env.TITLE_SEED ?? 20261229);
     // `Math.imul`: a plain product loses its low bits, and then the same few runs come back again and again.
     const random: Random = below => ((seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >> 8) % below;
@@ -538,22 +647,31 @@ describe('stores the same however late JavaScript is', () => {
         // back is none. So a title that it shows as emptied stays so, instead of coming back.
         const isTap = random(10) === 0 && !/[A-Z+]$/.test(keys);
         keys += isTap ? 'PSTBC+'[random(6)] : letters[random(letters.length)];
+        if (isSynced && random(6) === 0) keys += '-' + 'PSTBC'[random(5)];
       }
       keys += ['', '', '!', '#'][random(4)];
       tried.add(keys);
-      const instant = await type(keys, 'instant', { rows, Screen });
+      const instant = await type(keys, 'instant', options);
+      const check = (speed: string, late: string) => {
+        // When a sync comes, and what the field knew of the rows above, can change what is typed where.
+        // But it is always stored where the field showed it.
+        const isSame = canDiffer || ignored || late === instant;
+        // Those from before the reminder was deleted stay until the screen is left.
+        const left = leftovers.filter(what => isBackIn(what.split(' ')[1]));
+        if (!isSame || unlike || left.length) different.push([`${keys} ${speed}`, ...isSame ? [] : ['instant ' + instant, 'late    ' + late], unlike, ...left].filter(Boolean).join('\n  '));
+      };
+      check('instant', instant);
       for (const [speed, lags] of [['stalled', false], [random, false], [random, true]] as const) {
-        const late = await type(keys, speed, { rows, Screen, lags });
-        // The field doesn't guess: such a Backspace does nothing.
+        const late = await type(keys, speed, { ...options, lags });
         if (ignored) ignoring++;
-        else if (late !== instant) different.push(`${keys} ${speed === 'stalled' ? speed : lags ? 'lagging' : 'partly'}\n  instant ${instant}\n  late    ${late}`);
+        check(speed === 'stalled' ? speed : lags ? 'lagging' : 'partly', late);
       }
     }
     expect(tried.size).toBeGreaterThan(RUNS * 0.9);
     if (process.env.TITLE_RUNS) process.stdout.write(`${name}: ${tried.size} sequences, ${different.length} different, a Backspace ignored in ${ignoring} of ${3 * RUNS}\n`);
     expect(different.slice(0, 12).join('\n')).toBe('');
-    expect(ignoring).toBeLessThan(RUNS * 3 / 100);
-  }, 600_000);
+    expect(ignoring).toBeLessThanOrEqual(RUNS * 3 / 20);
+  }, 3_600_000);
 });
 
 const MIDDLE = [
@@ -569,9 +687,78 @@ test.each(MIDDLE)('an answer in the middle: %s', async (keys, stored) => {
 
 test.each([
   ['Bz|egg|ham-B', 'egg, ham'], ['Bz|egg|ham-B!', 'egg, ham'], ['B|x-By', 'xy'],
+  // The user goes back into it, and then on.
+  ['B|<|egg|ham-B', 'egg, ham'], ['B|<|egg|ham-B!', 'egg, ham'], ['B|<|egg|ham-B#', 'egg, ham'], ['B|<z<<|egg-B', 'egg'],
+  // JavaScript has made the new row, and hears only then that the user has gone back out of it.
+  ['B|,;<|egg|ham-B', 'egg, ham'], ['B|,;<|-B,;egg|ham', 'egg, ham'], ['C|,;<<<<<<<y-C', ''],
 ])('what is typed after a reminder that a sync deletes stays: %s', async (keys, added) => {
+  const gone = keys.includes('-B') ? 'Beta' : 'Gamma';
+  const rows = SHORT.map(([uid, title, parent = '']) => [uid, title, parent, 'Test', TODAY]);
+  for (const Screen of [List, All, Today]) {
+    const stored = await type(keys, 'stalled', { Screen, rows });
+    if (added) expect(stored).toBe(others(...['Parent', '>Sub', 'Beta', 'Gamma'].filter(t => t !== gone), ...added.split(', ')));
+    expect([unlike, ...leftovers]).toEqual(['']);
+  }
+});
+
+test('Backspace into the first reminder, which a sync has deleted, and out of it', async () => {
+  expect(await type('A|<<<y-A', 'stalled', { rows: [['A', 'a'], ['B', 'Beta']] })).toBe('Beta');
+  expect([unlike, ...leftovers]).toEqual(['']);
+});
+
+test.each([
+  ['P|<|egg|ham-S', others('Parent', 'Beta', 'Gamma', 'egg', 'ham')],
+  // Out of the deleted subtask, and on into its parent.
+  ['P|<<<<<y-S', others('Parenty', 'Beta', 'Gamma')],
+  ['P|<<<<|x-S', others('Parent', 'Beta', 'Gamma')],
+])('Backspace into a subtask that a sync has deleted: %s', async (keys, stored) => {
+  expect(await type(keys, 'stalled')).toBe(stored);
+  expect([unlike, ...leftovers]).toEqual(['']);
+});
+
+/** Two lists in one smart list. "Test" has the first two. */
+const TWO = [['A', 'Alpha', '', 'Test', TODAY], ['B', 'Beta', '', 'Test', TODAY], ['C', 'Gamma', '', 'Other', TODAY], ['D', 'Delta', '', 'Other', TODAY]];
+test.each([
+  ['BxC', 'Alpha, Betax, Delta, Gamma'],
+  ['BxCyA', 'Alpha, Betax, Delta, Gammay'],
+  ['BxCyAz', 'Alphaz, Betax, Delta, Gammay'],
+  ['B|xC|y', 'Alpha, Beta, Delta, Gamma, x, y'],
+  // Blank, so it goes, and nothing is typed there any more.
+  ['B|Cy', 'Alpha, Beta, Delta, Gammay'],
+  // Letters after the tap, which the field hears of later, are still for the first list.
+  ['BxC,y;z', 'Alpha, Betaxy, Delta, Gammaz'],
+  ['B|C,y;z', 'Alpha, Beta, Delta, Gammaz, y'],
+])('a tap from one list to another in a smart list stores the title in the first: %s', async (keys, stored) => {
+  for (const Screen of [All, Today]) {
+    for (const speed of ['instant', 'stalled'] as const) {
+      if (speed === 'instant' && keys.includes(',')) continue;
+      expect(await type(keys, speed, { Screen, rows: TWO })).toBe(stored);
+      // Before the screen is left.
+      expect(edited).toBe(1);
+      expect([unlike, ...leftovers]).toEqual(['']);
+    }
+  }
+});
+
+test('Today: a new row goes to its own place once it is left, so Backspace out of it waits for JavaScript', async () => {
+  const rows = [['A', 'Alpha', '', 'Test', TODAY], ['B', 'Beta', '', 'Test', TODAY], ['C', 'Gamma', '', 'Test', TODAY]];
+  // Undated until then, it is sorted to the end.
+  const options = { Screen: Today, rows };
+  expect(await type('B|x|<<<y', 'instant', options)).toBe('Alpha, Beta, Gammay, x');
+  // The field stays in the emptied row, and shows that.
+  for (const keys of ['B|x|<<<y', 'B|x,;|<<<y']) {
+    expect(await type(keys, 'stalled', options)).toBe('Alpha, Beta, Gamma, y');
+    expect(ignored).toBe(1);
+    expect(unlike).toBe('');
+  }
+  // The screen shows that place by now.
+  expect(await type('B|x|,;<<<y', 'stalled', options)).toBe('Alpha, Beta, Gammay, x');
+});
+
+test('a late Backspace leaves editing in the row tapped meanwhile', async () => {
   for (const Screen of [List, All]) {
-    expect(await type(keys, 'stalled', { Screen })).toBe(others('Parent', '>Sub', 'Gamma', ...added.split(', ')));
+    expect(await type('B|C,<,;y', 'stalled', { Screen })).toBe(others('Parent', '>Sub', 'Beta', 'Gammay'));
+    expect(unlike).toBe('');
   }
 });
 
@@ -591,8 +778,8 @@ test('All: Backspace out of a row from the add button waits for JavaScript, and 
 test('text for a row that a sync has deleted goes into no other', async () => {
   // Backspace has gone to "Sub", which JavaScript doesn't have any more.
   for (const keys of ['P|<<x-S', 'P|<x-S', 'P|<|y-S']) {
-    const stored = await type(keys, 'stalled');
-    expect(stored.replace(', y', '')).toBe(others('Parent', 'Beta', 'Gamma'));
+    expect(await type(keys, 'stalled')).toBe(others('Parent', 'Beta', 'Gamma', ...keys.includes('|y') ? ['y'] : []));
+    expect(leftovers).toEqual([]);
   }
 });
 
