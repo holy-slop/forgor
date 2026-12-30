@@ -10,9 +10,19 @@
 | `src/data` | The local store (`store/`), the `Workspace` the screens use (`workspace.ts`), the account connection, sign-out and re-linking (`account/`), the sync engine (`engine/`) and backend adapters (`backends/`), device metadata interfaces (`local/`), persistence and the scheduler (`sync/`), CalDAV (`caldav/`), the Deck client and memory server (`deck/`), and the persisted demo server with its sample data (`demo/`) |
 | `src/platform` | SecureStore (`accountStorage.ts`), the SQLite stores (`syncStore.ts` for `forgor.db`, `localMeta.ts`), removal of earlier versions' data (`legacyData.ts`), network state (`connectivity.ts`), foreground and background events (`appState.ts`), clipboard and native link opening |
 | `src/features` | Home (with the Demo submenu), lists, smart results, Deck (with the TipTap Expo DOM component in `deck/editor`), the Nextcloud… sheet (`account/`), the browser login (`auth/browserLogin.ts`), the Sync Issues sheet (`conflicts/`), and the narrow sources the screens read through (`sources.ts`) |
-| `src/ui` | Shared SwiftUI components, theme, editing interactions, `WorkspaceContext` and `useQuery` |
+| `src/ui` | Shared SwiftUI and Compose components, theme, editing interactions, `WorkspaceContext` and `useQuery` |
 
 The Node scripts reuse the model and data layers, so both stay free of platform and UI imports. See the [API reference](nextcloud-api.md) for wire formats.
+
+### Android views
+
+A view has its Compose version in a `.android.tsx` file beside the SwiftUI one, with the same names, props and testIDs; what both do is in a hook (`useHomeScreen.ts`, `useDevice.ts`). `src/__tests__/platformImports.test.ts` keeps SwiftUI out of the Android bundle and Compose out of iOS's.
+
+- **Screens** are a `Screen` (`src/ui/Screen.android.tsx`: top bar, + button, system bars and keyboard) around one `ReorderableList`, whose last row is a `ScreenEnd`. `Root.android.tsx` slides the open one in over Home, which stays mounted.
+- **Back** goes to an open menu, dialog or swiped row, then to the last enabled `useBack`, then to the open screen, then out of the app. `useGoBack()` is what a screen's arrow does.
+- **Sheets** are the module's `Sheet`; Material's own can't refuse to close. `useSheetGuard` (used by `SheetHeader`) asks before a swipe, Back or a tap beside it loses changes.
+- **Icons** are stored and named as SF Symbols. `symbol()` finds the Material Symbol, from `@expo/material-symbols` or, for filled ones, `assets/symbols/`. A new name needs a line in `src/ui/symbols.android.ts`; a test finds the ones that are missing. Show them with `Glyph`.
+- **Font size and dark mode** change without restarting the app (`plugins/withFontSizeChange.js`), so an open sheet keeps its draft. A new display size restarts the screen.
 
 ### Data layer modules
 

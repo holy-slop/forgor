@@ -7,7 +7,8 @@ import type { SettingsDraft } from '../../ui/details/useSettingsDraft';
 import type { Draft, Editor } from './useHome';
 
 export interface HomeEditorProps {
-  smart?: { name?: string; icon?: string; color?: string; filters: ReactNode };
+  /** `dirty`: the filters have unsaved changes (Android asks before the sheet closes). */
+  smart?: { name?: string; icon?: string; color?: string; filters: ReactNode; dirty?: boolean };
   editor: Editor; lists: readonly TaskList[]; close: () => void;
   /** `blocked`: a save is running (the smart list editor). */
   save: (draft: Draft) => void; remove?: () => void; blocked: boolean; error: string;

@@ -80,7 +80,8 @@ export function useHomeScreen({ services, active, nextcloud, log }: Pick<HomeScr
     else setEditor(undefined);
   }
   const tags = useMemo(() => myTags(home.tags, labels), [home.tags, labels]);
-  const visible = rows.filter(r => editing || r.kind === 'group' || !r.parent || !collapsed.includes(r.parent));
+  const visible = useMemo(() => rows.filter(r => editing || r.kind === 'group' || !r.parent || !collapsed.includes(r.parent)),
+    [rows, editing, collapsed]);
 
   return {
     home, rows, visible, lists, tasks, boards, tags, labels, account, refresh, reload, save, remove, move,

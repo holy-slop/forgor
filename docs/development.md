@@ -52,7 +52,7 @@ scripts/android/emulator.sh start          # API 35; `start 24` for the oldest A
 scripts/android/emulator.sh install build/android/Forgor-debug.apk
 npx expo start --port 8200                 # Metro, in this checkout, in another shell
 scripts/android/ui.sh launch
-scripts/android/ui.sh wait app-placeholder 60
+scripts/android/ui.sh wait home-menu 60
 scripts/android/ui.sh shot /tmp/forgor.png
 scripts/android/emulator.sh stop
 ```
