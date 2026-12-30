@@ -15,6 +15,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -171,6 +172,7 @@ class ReorderableListView(context: Context, appContext: AppContext) :
   private val onWindowChange by EventDispatcher<WindowChangeEvent>()
   private val onMoveRow by EventDispatcher<MoveRowEvent>()
   private val onFirstRowVisibleChange by EventDispatcher<FirstRowVisibleEvent>()
+  private val onUserScroll by EventDispatcher<Unit>()
 
   private val listState = LazyListState()
   private val openSwipe = OpenSwipe()
@@ -593,6 +595,10 @@ class ReorderableListView(context: Context, appContext: AppContext) :
         if (visible != reported) onFirstRowVisibleChange(FirstRowVisibleEvent(visible))
         reported = visible
       }
+    }
+    LaunchedEffect(Unit) {
+      // Only a finger drags; `scrollToKey` and keeping the caret in view don't.
+      listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) onUserScroll(Unit) }
     }
     LaunchedEffect(Unit) {
       snapshotFlow { listState.isScrollInProgress || reorder.drag != null }.collect { if (it) openSwipe.close() }

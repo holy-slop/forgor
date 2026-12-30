@@ -20,8 +20,8 @@ const textField = (view: string) => function TextField({ ref, ...props }: { ref?
 
 export const mockExpo = () => {
   const expo = jest.requireActual('expo');
-  // The palette of `useColors`: every role is a colour, which tests don't look at.
-  const getMaterialColors = () => new Proxy({}, { get: () => '#808080' });
+  // The palette of `useColors`: only the colour of errors is one of its own.
+  const getMaterialColors = () => new Proxy({}, { get: (_, role) => role === 'error' ? '#B3261E' : '#808080' });
   return {
     ...expo,
     requireNativeModule: (name: string) => name === 'ExpoUI'
@@ -63,7 +63,11 @@ export function androidTree(root: Root) {
     const listener = modifiersOf(element).find(m => (m.$type === 'clickable' || m.$type === 'toggleable') && m.enabled !== false)?.eventListener;
     return listener && (() => listener({}));
   };
+  /** The items of a closed menu are elements here, too, but not on the screen. */
+  const isInClosedMenu = (element: Instance) => all('DropdownMenuView').some(menu => !menu.props.expanded
+    && menu.queryAll(i => i.type === 'SlotView' && i.props.slotName === 'items').some(items => items.queryAll(i => i === element).length > 0));
   const press = async (id: string) => {
+    if (isInClosedMenu(get(id))) throw new Error(id + ' is in a menu that is closed');
     const handler = handlerOf(id);
     if (!handler) throw new Error(id + ' does nothing when tapped');
     await act(async () => handler());
@@ -77,6 +81,8 @@ export function androidTree(root: Root) {
     /** What TalkBack says instead of the texts. */
     spoken: (id: string) => modifiersOf(get(id)).find(m => m.$type === 'semantics')?.contentDescription,
     modifier: (id: string, type: string) => modifiersOf(get(id)).find(m => m.$type === type) as Record<string, unknown> | undefined,
+    /** The very same array until the element is drawn again. */
+    modifiersOf: (id: string) => get(id).props.modifiers as unknown,
     /** Types into a text field, as the native view reports it. */
     type: (id: string, text: string) => act(async () => get(id).props.onValueChange({ nativeEvent: { text } })),
     /** The user swipes the open sheet down or taps beside it. */

@@ -77,6 +77,7 @@ afterEach(async () => {
 /** Home with one list, "Garden", and that list opened. */
 async function openList() {
   await launch();
+  await screen.press('home-menu');
   await screen.press('new-list');
   await screen.type('settings-name', 'Garden');
   await screen.press('settings-save');

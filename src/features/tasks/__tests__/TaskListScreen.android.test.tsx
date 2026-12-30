@@ -1,9 +1,10 @@
 import { act } from 'react';
-import { AppState } from 'react-native';
+import { AppState, DeviceEventEmitter } from 'react-native';
 import { createRoot } from 'test-renderer';
 
 import type { TitleEvent } from '../../../../modules/forgor-compose';
 import { androidTree } from '../../../__tests__/helpers/androidTree';
+import type { SyncMeta } from '../../../data/store/types';
 import { applyFlatMove, type Task } from '../../../model';
 import { editingActivity } from '../../../ui/editingActivity';
 import { NavigationContext } from '../../../ui/navigation';
@@ -79,6 +80,29 @@ const send = (kind: TitleEvent['kind'], text = '', more: Partial<TitleEvent> = {
 const edit = async (uid: string) => {
   await screen.press('title-' + uid);
   await send('focus', tasks()[uid].title);
+};
+
+/** Follows what the app hears of its window and of being in the background. Before `show`. */
+function watchApp() {
+  const listeners: [string, (state?: string) => void][] = [];
+  jest.spyOn(AppState, 'addEventListener').mockImplementation(((type: string, listener: () => void) => {
+    const entry: [string, () => void] = [type, listener];
+    listeners.push(entry);
+    return { remove: () => { listeners.splice(listeners.indexOf(entry), 1); } };
+  }) as any);
+  const tell = (type: string, state?: string) => act(async () => [...listeners].forEach(([t, listener]) => t === type && listener(state)));
+  return {
+    /** A menu, a notice, the notifications or Recents. */
+    loseFocus: () => tell('blur'),
+    change: (state: string) => tell('change', state),
+  };
+}
+const setReadOnly = () => act(async () => fx.workspace.store.transact(tx =>
+  tx.put('lists', fx.listId, { ...tx.get('lists', fx.listId)!.data, readOnly: true })));
+const sortBy = async (sort: string) => {
+  await screen.press('more-menu');
+  await screen.press('sort-by');
+  await screen.press('sort-' + sort);
 };
 
 describe('dragging', () => {
@@ -273,12 +297,7 @@ describe('typing', () => {
   });
 
   test('opening Recents saves the title and goes on editing, because the app can end there without a word', async () => {
-    const lost: (() => void)[] = [];
-    jest.spyOn(AppState, 'addEventListener').mockImplementation(((type: string, listener: () => void) => {
-      if (type === 'blur') lost.push(listener);
-      return { remove() {} };
-    }) as any);
-    const loseFocus = () => act(async () => lost.forEach(listener => listener()));
+    const { loseFocus } = watchApp();
     await show();
     await edit('rent');
     await send('text', 'Pay the rent');
@@ -297,11 +316,190 @@ describe('typing', () => {
     expect(tasks()[uid].title).toBe('Call');
     expect(field().uid).toBe(uid);
     expect(fields()).toHaveLength(1);
+  });
 
-    // An emptied title stays as it was.
+  test('an existing reminder that is left empty keeps its title, also after the window has lost the focus', async () => {
+    const { loseFocus } = watchApp();
+    await show();
+    await edit('rent');
+    await send('text', 'Pay the rent');
+    await loseFocus();
     await send('text', '');
     await loseFocus();
-    expect(tasks()[uid].title).toBe('Call');
+    expect(tasks().rent.title).toBe('Pay the rent');
+    await send('up', '', { to: 'train' });
+    expect(ui().editingUid).toBe('train');
+    expect(tasks().rent.title).toBe('Pay the rent');
+  });
+
+  describe('a new row that the window losing the focus has stored', () => {
+    /** Below "Pay rent": typed, stored and emptied again. */
+    const start = async () => {
+      const { loseFocus, change } = watchApp();
+      await show();
+      await edit('rent');
+      await send('return', 'Pay rent');
+      const uid = ui().editingUid!;
+      await send('text', 'Ca');
+      await loseFocus();
+      expect(tasks()[uid].title).toBe('Ca');
+      return { uid, loseFocus, change };
+    };
+
+    test('goes with Backspace once it is empty', async () => {
+      const { uid } = await start();
+      await send('text', '');
+      await send('up', '', { to: 'rent' });
+      expect(tasks()[uid]).toBeUndefined();
+      expect(rows()).toEqual(['trip', '>hotel', '>train', 'rent', 'milk']);
+      expect(ui().editingUid).toBe('rent');
+      expect(field()).toMatchObject({ uid: 'rent', title: 'Pay rent' });
+    });
+
+    test.each<[string, (background: () => Promise<void>) => Promise<unknown>]>([
+      ['Return', () => send('return', '')],
+      ['a tap on another title', async () => { await screen.press('title-milk'); await send('focus', 'Buy milk'); }],
+      ['the end of editing', () => screen.back()],
+      ['the background', background => background()],
+      ['leaving the screen', () => act(async () => root.render(<></>))],
+    ])('goes with %s once it is empty', async (_, leave) => {
+      const { uid, loseFocus, change } = await start();
+      await send('text', '');
+      await loseFocus();
+      await leave(() => change('background'));
+      expect(tasks()[uid]).toBeUndefined();
+      expect(Object.keys(tasks())).toHaveLength(5);
+    });
+
+    test('stays with a title, and is a reminder like any other from then on', async () => {
+      const { uid } = await start();
+      await send('text', 'Call');
+      await screen.press('title-milk');
+      await send('focus', 'Buy milk');
+      expect(tasks()[uid].title).toBe('Call');
+      await screen.press('title-' + uid);
+      await send('focus', 'Call');
+      await send('text', '');
+      await send('up', '', { to: 'rent' });
+      expect(tasks()[uid].title).toBe('Call');
+    });
+
+    test('leaves its subtasks, as an unsaved one does', async () => {
+      const { uid } = await start();
+      await screen.press('indent-milk');
+      expect(tasks().milk.parentUid).toBe(uid);
+      await send('text', '');
+      await send('up', '', { to: 'rent' });
+      expect(tasks()[uid]).toBeUndefined();
+      expect(rows()).toContain('milk');
+    });
+
+    test('is deleted on the server, too, if a sync has sent it', async () => {
+      const { uid } = await start();
+      const { store } = fx.workspace;
+      const [id] = [...store.getState().tables.tasks].find(([, row]) => row.data.task.uid === uid)!;
+      const sync = { backend: 'b', remote: { list: 'l', href: 'h', etag: 'e' } } as unknown as SyncMeta;
+      await act(async () => store.transact(tx => tx.setSync('tasks', id, sync), { source: 'sync' }));
+      await send('text', '');
+      await send('up', '', { to: 'rent' });
+      expect(tasks()[uid]).toBeUndefined();
+      expect(store.getState().tables.tasks.get(id)?.sync).toEqual({ ...sync, deleted: { reason: 'user' } });
+    });
+  });
+
+  test('a list that turns read-only while typing says so at most once, however often the window loses the focus', async () => {
+    const { loseFocus } = watchApp();
+    await show();
+    await edit('rent');
+    await send('text', 'Pay the rent');
+    await setReadOnly();
+    // Each notice takes the focus from the window.
+    await loseFocus();
+    await loseFocus();
+    expect(fx.source.getSnapshot().notice).toBeUndefined();
+    expect(tasks().rent.title).toBe('Pay rent');
+  });
+
+  test('a reminder that a sync deletes while it is typed causes no notice then', async () => {
+    const { loseFocus } = watchApp();
+    await show();
+    await edit('rent');
+    await send('text', 'Pay the rent');
+    await act(async () => fx.workspace.listSession(fx.listId).deleteTasks(['rent'], 'user'));
+    await loseFocus();
+    await loseFocus();
+    expect(fx.source.getSnapshot().notice).toBeUndefined();
+  });
+
+  test('in a sorted list the edited row stays where it is, until it is left', async () => {
+    const { loseFocus } = watchApp();
+    await show();
+    await sortBy('title');
+    expect(rows()).toEqual(['milk', 'rent', 'trip', '>hotel', '>train']);
+    await edit('rent');
+    await send('text', 'Zip');
+    await loseFocus();
+    expect(tasks().rent.title).toBe('Zip');
+    expect(rows()).toEqual(['milk', 'rent', 'trip', '>hotel', '>train']);
+    await send('text', 'A');
+    await loseFocus();
+    expect(rows()).toEqual(['milk', 'rent', 'trip', '>hotel', '>train']);
+    // So does the row that Return makes below it.
+    await send('return', 'A');
+    const uid = ui().editingUid!;
+    await send('text', 'Zoo');
+    await loseFocus();
+    expect(rows()).toEqual(['milk', 'rent', uid, 'trip', '>hotel', '>train']);
+    await screen.back();
+    expect(rows()).toEqual(['rent', 'milk', 'trip', '>hotel', '>train', uid]);
+  });
+
+  test('another sort counts at once, although its menu took the focus from the window', async () => {
+    const { loseFocus } = watchApp();
+    await show();
+    await sortBy('title');
+    await edit('rent');
+    await loseFocus();
+    await sortBy('created');
+    expect(ui().editingUid).toBe('rent');
+    expect(rows()).toEqual(['trip', '>hotel', '>train', 'rent', 'milk']);
+  });
+
+  describe('scrolling to the edited row', () => {
+    const wait = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
+    const start = async () => {
+      await show();
+      jest.useFakeTimers();
+      await edit('rent');
+      list().scrollToKey.mockClear();
+    };
+
+    test('happens once more when the keyboard is up', async () => {
+      await start();
+      await wait(350);
+      expect(list().scrollToKey.mock.calls).toEqual([['rent']]);
+    });
+
+    test('doesn\'t pull the list back once the user has scrolled it, until they type again', async () => {
+      await start();
+      await act(async () => list().onUserScroll());
+      await wait(100);
+      await act(async () => { DeviceEventEmitter.emit('keyboardDidShow', {}); });
+      await wait(1000);
+      expect(list().scrollToKey).not.toHaveBeenCalled();
+      await send('text', 'Pay rent t');
+      await wait(100);
+      expect(list().scrollToKey).toHaveBeenCalledTimes(1);
+      await send('text', 'Pay rent to');
+      await act(async () => list().onUserScroll());
+      await wait(1000);
+      expect(list().scrollToKey).toHaveBeenCalledTimes(1);
+      // Another row is another matter.
+      await screen.press('title-milk');
+      expect(list().scrollToKey).toHaveBeenLastCalledWith('milk');
+      await wait(350);
+      expect(list().scrollToKey).toHaveBeenCalledTimes(3);
+    });
   });
 
   test('leaving the screen saves the title, and drops a blank row', async () => {
@@ -343,6 +541,46 @@ describe('rows', () => {
     expect(screen.spoken('title-a')).toBe('Edit Call');
     expect(screen.modifier('title-a', 'spoken')?.state).toMatch(/^Ask for Ann, .*, Repeats, #home$/);
     expect(screen.isEnabled('url-a')).toBe(true);
+  });
+
+  describe('as days go by', () => {
+    const DAY = 86_400_000;
+    const start = async () => {
+      jest.useFakeTimers({ now: new Date(2026, 4, 30, 12), doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'setTimeout', 'setInterval'] });
+      await show([{ uid: 'a', title: 'Call', due: '2026-05-31' }, { uid: 'b', title: 'Write' }, { uid: 'c', title: 'Read', due: '2026-06-20' }]);
+      expect(screen.texts('title-a')).toContain('Tomorrow');
+    };
+    const colorOf = (text: string) => screen.all('TextView').find(t => t.props.text === text)!.props.color;
+    const isRed = async () => {
+      expect(screen.texts('title-a')).toEqual(['Call', 'May 31']);
+      expect(screen.modifier('title-a', 'spoken')?.state).toBe('May 31');
+      return colorOf('May 31') !== colorOf('Jun 20');
+    };
+
+    test('a change of another reminder brings the dates up to date', async () => {
+      await start();
+      jest.setSystemTime(Date.now() + 3 * DAY);
+      await screen.press('check-b');
+      expect(await isRed()).toBe(true);
+    });
+
+    test('so does coming back to the app', async () => {
+      const { change } = watchApp();
+      await start();
+      await change('background');
+      jest.setSystemTime(Date.now() + 3 * DAY);
+      await change('active');
+      expect(await isRed()).toBe(true);
+    });
+
+    test('and no row is drawn again for a key or a change elsewhere on the same day', async () => {
+      await start();
+      await edit('b');
+      const before = ['a', 'c'].map(uid => screen.modifiersOf('title-' + uid));
+      await send('text', 'Write it');
+      await act(async () => fx.source.dispatch({ type: 'rename', uid: 'b', title: 'Write it' }));
+      ['a', 'c'].forEach((uid, i) => expect(screen.modifiersOf('title-' + uid)).toBe(before[i]));
+    });
   });
 
   test('two stored copies of one reminder are one row', async () => {
@@ -394,6 +632,14 @@ describe('the ⋮ menu', () => {
     expect(entries().map(([id]) => id)).toEqual(['sort-by', 'show-completed', 'refresh-list']);
   });
 
+  test('says what iOS says', async () => {
+    await show();
+    await screen.press('more-menu');
+    expect(screen.spoken('clear-completed')).toBe('Clear completed reminders');
+    await screen.press('select-reminders');
+    expect(screen.spoken('selection-done')).toBe('Finish selection');
+  });
+
   test('sorts, and refreshes', async () => {
     const sync = jest.fn(async () => {});
     await show(TASKS, { sync });
@@ -441,10 +687,14 @@ describe('selecting', () => {
   test('large text leaves room for the number only', async () => {
     textSize(2);
     await show();
+    await expect(screen.press('select-reminders')).rejects.toThrow('closed');
+    await screen.press('more-menu');
     await screen.press('select-reminders');
     await screen.press('select-rent');
     expect(screen.texts()).toContain('1');
     expect(screen.texts()).not.toContain('1 Selected');
+    const title = screen.all('TextView').find(t => t.props.text === '1')!;
+    expect(title.props.modifiers).toContainEqual(expect.objectContaining({ $type: 'semantics', contentDescription: '1 Selected' }));
   });
 
   test('counts, selects all and completes', async () => {

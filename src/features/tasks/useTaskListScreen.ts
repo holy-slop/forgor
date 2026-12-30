@@ -70,7 +70,13 @@ export function useTaskListScreen({ source, account, meta, sync, title, color }:
   // A batch is kept for Retry only while its sheet is open (a native dismissal can close it mid-move).
   if (batch && !panel && !moving) setBatch(undefined);
   const latest = useRef({ state, rows: [] as VisibleRow[] });
-  const { drafts, retiringUid, retiring, editing } = useKeyboardHandoff(source, latest);
+  const { drafts, retiringUid, retiring, editing } = useKeyboardHandoff(source, latest, {
+    // Sorting never moves the row being typed in, although its title is stored by now.
+    onSave() {
+      const { editingUid: uid } = source.getSnapshot().ui;
+      if (uid && sort !== 'manual') setPosition(now => now?.uid === uid ? now : { uid, order: latest.current.rows.map(keyExtractor) });
+    },
+  });
   const draft = activePosition(position, state.editingUid, retiringUid);
   // A later edit of a saved reminder must use the current sort.
   if (position && !draft) setPosition(undefined);
@@ -156,7 +162,11 @@ export function useTaskListScreen({ source, account, meta, sync, title, color }:
     name, accent, state, readOnly, local, sort, notices, env, details, openDetails, closeDetails, panel, open, closePanel, icon,
     selection, toggle, select, ids, apply, search, setSearch, searchKey, openSearch, batch, runMove, moving,
     retiringUid, editing, refresh, rows, targets, shown, filtering, locked, showBubble, editable, rowActions, addTask,
-    setPreferences: (sort: Sort, showCompleted: boolean) => local.preferences({ sort, showCompleted }),
+    setPreferences(sort: Sort, showCompleted: boolean) {
+      // Not the order that `onSave` holds, when the menu itself has taken the focus.
+      setPosition(now => now?.order && !now.after ? undefined : now);
+      return local.preferences({ sort, showCompleted });
+    },
     selectAll: () => setSelection(new Set(rows.map(keyExtractor))),
     completeSelected: () => {
       if (apply(ids, 'complete')) finish();

@@ -44,6 +44,7 @@ export interface DraftPosition {
   uid: string;
   /** Return inserts after this sibling. The + button appends. */
   after?: string;
+  /** The rows as they were, so that none moves. It can have the draft's own row, which then stays there. */
   order?: string[];
 }
 
@@ -74,7 +75,8 @@ export function listRows(tasks: TaskMap, options: FlattenOptions, sort: Sort, dr
   const ranks = new Map(order.map((uid, i) => [uid, i]));
   if (draft) {
     const index = draft.after ? ranks.get(draft.after) : undefined;
-    ranks.set(draft.uid, index === undefined ? Infinity : index + 0.5);
+    if (index !== undefined) ranks.set(draft.uid, index + 0.5);
+    else if (!ranks.has(draft.uid)) ranks.set(draft.uid, Infinity);
   }
   const rows = flattenVisible(tasks, options, (a, b) => {
     if (sort !== 'manual' && draft) {

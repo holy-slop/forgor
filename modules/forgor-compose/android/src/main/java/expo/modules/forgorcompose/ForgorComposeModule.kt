@@ -107,7 +107,7 @@ class ForgorComposeModule : Module() {
 
     View(ReorderableListView::class) {
       // onGlobalEvent carries the events of `modifiers`.
-      Events("onGlobalEvent", "onWindowChange", "onMoveRow", "onFirstRowVisibleChange")
+      Events("onGlobalEvent", "onWindowChange", "onMoveRow", "onFirstRowVisibleChange", "onUserScroll")
 
       OnViewDidUpdateProps { view: ReorderableListView -> view.propsDidUpdate() }
 

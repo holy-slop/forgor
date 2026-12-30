@@ -1,8 +1,10 @@
 import { Column, Row, Text } from '@expo/ui/jetpack-compose';
 import { clickable, fillMaxWidth, padding, semantics, testID, weight, type ModifierConfig } from '@expo/ui/jetpack-compose/modifiers';
-import { memo } from 'react';
+import { memo, useSyncExternalStore } from 'react';
 
 import { spoken, SwipeRow, type SwipeAction } from '../../../modules/forgor-compose';
+import { isOverdue, localDayOf, type Task } from '../../model';
+import { onForeground } from '../../platform/appState';
 import { openLinkNatively } from '../../platform/openLinkNatively';
 import { HeldMark } from '../../ui/components/HeldMark';
 import { symbol } from '../../ui/symbols';
@@ -20,12 +22,19 @@ type Props = TaskRowProps & {
   onType?: () => void;
 };
 
+/** What the clock says about a row's date. The words for it depend on nothing but the day. */
+const clockOf = ({ due, completed }: Task) => {
+  if (!due) return '';
+  const now = new Date();
+  return localDayOf(now) + (!completed && isOverdue(due, now) ? ' overdue' : '');
+};
+
 const shallowEqual = (a: object, b: object) => {
   const [left, right] = [a, b] as Record<string, unknown>[];
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(key => Object.is(left[key], right[key]));
 };
 
-/** The list makes new `row` objects for all reminders when one changes. */
+/** The list makes new `row` objects for all reminders when one changes, and the row reads the clock (`clock`). */
 const isSame = ({ row: a, ...before }: Props, { row: b, ...after }: Props) => shallowEqual(a, b) && shallowEqual(before, after);
 
 /** Exactly as the editor shows it (`TITLE_TEXT`). */
@@ -56,9 +65,16 @@ function swipeActions({ row: { uid, depth }, canIndent, actions }: Pick<TaskRowP
  * The list can turn it into the row of another reminder (`ReorderableList`'s `editing`), so it keeps
  * nothing of its own, and the editor always has the same place in it.
  */
-export const TaskRow = memo(function TaskRow({
+export function TaskRow(props: Props) {
+  const { task } = props.row;
+  // Asked at each change of the list, and when the app comes back, maybe on another day.
+  const clock = useSyncExternalStore(onForeground, () => clockOf(task));
+  return <DrawnRow {...props} clock={clock} />;
+}
+
+const DrawnRow = memo(function DrawnRow({
   row, isEditing, around, onType, canIndent, actions, onInfo, listName, titleAction, collapsedCount, selected, onSelect, held,
-}: Props) {
+}: Props & { clock: string }) {
   const { onSurface, onSurfaceVariant } = useColors();
   const { task, uid, depth, hasChildren, isCollapsed } = row;
   const { completed, url } = task;

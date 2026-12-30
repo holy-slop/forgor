@@ -34,6 +34,8 @@ export interface ReorderableListProps<T> {
   /** The height in dp a row is assumed to have until it has been measured. */
   estimatedItemSize: number;
   onFirstRowVisibleChange?(visible: boolean): void;
+  /** The user has started to scroll with a finger. */
+  onUserScroll?(): void;
   contentPadding?: { top?: number; bottom?: number };
   modifiers?: ModifierConfig[];
   ref?: Ref<ReorderableListHandle>;
@@ -75,6 +77,7 @@ interface NativeListProps {
   onWindowChange: NativeEvent<{ first: number; last: number; dragged: string | null }>;
   onMoveRow: NativeEvent<Move>;
   onFirstRowVisibleChange: NativeEvent<{ visible: boolean }>;
+  onUserScroll: NativeEvent<object>;
   ref: Ref<ReorderableListHandle>;
   children: ReactNode;
 }
@@ -115,7 +118,7 @@ const sameKeys = (a: readonly string[], b: readonly string[]) =>
  */
 export function ReorderableList<T>({
   data, keyExtractor, renderItem, sectionOf, isDraggable, onMove, keepMounted = [], editing, estimatedItemSize,
-  onFirstRowVisibleChange, contentPadding, modifiers, ref,
+  onFirstRowVisibleChange, onUserScroll, contentPadding, modifiers, ref,
 }: ReorderableListProps<T>) {
   const native = useRef<ReorderableListHandle>(null);
   useImperativeHandle(ref, () => ({
@@ -179,7 +182,8 @@ export function ReorderableList<T>({
           setRevision(move.id);
         }
       }}
-      onFirstRowVisibleChange={({ nativeEvent: { visible } }) => onFirstRowVisibleChange?.(visible)}>
+      onFirstRowVisibleChange={({ nativeEvent: { visible } }) => onFirstRowVisibleChange?.(visible)}
+      onUserScroll={() => onUserScroll?.()}>
       {rows}
     </NativeList>
   );

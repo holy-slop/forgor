@@ -32,10 +32,12 @@ const names = () => list().data.flatMap((item: any) => item.kind !== 'list' ? []
 
 test('a list is dragged past a group with its lists, and back', async () => {
   await show({ lists: [{ name: 'Work' }, { name: 'Garden' }, { name: 'Play' }] });
+  await screen.press('home-menu');
   await screen.press('new-group');
   await screen.type('settings-name', 'Home');
   await screen.press('include-1');
   await screen.press('settings-save');
+  await screen.press('home-menu');
   await screen.press('home-edit-start');
   /** Puts it before the row at `to`, both counted within My Lists. */
   const drag = (name: string, to: number) => act(async () => {
@@ -55,10 +57,12 @@ test('without lists and boards it says how to make them, until there are some', 
   await show({});
   expect(screen.texts()).toEqual(expect.arrayContaining(['No lists', 'No boards']));
   expect(screen.texts()).not.toContain('My Tags');
+  await screen.press('home-menu');
   await screen.press('new-group');
   // The screen's title, and the group's heading, which says what a group is for.
   expect(screen.texts().filter(text => text === 'Lists')).toHaveLength(2);
   await screen.press('settings-cancel');
+  await screen.press('home-menu');
   await screen.press('new-list');
   await screen.type('settings-name', 'Garden');
   await screen.press('settings-save');

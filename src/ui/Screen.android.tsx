@@ -1,5 +1,5 @@
 import { AnimatedVisibility, Box, Column, EnterTransition, ExitTransition, Surface, Text, TopAppBar } from '@expo/ui/jetpack-compose';
-import { align, fillMaxSize, fillMaxWidth, imePadding, padding, tween, weight } from '@expo/ui/jetpack-compose/modifiers';
+import { align, fillMaxSize, fillMaxWidth, imePadding, padding, semantics, tween, weight } from '@expo/ui/jetpack-compose/modifiers';
 import type { ReactNode } from 'react';
 
 import { spoken, systemBarsPadding } from '../../modules/forgor-compose';
@@ -15,8 +15,10 @@ const FADE_OUT = ExitTransition.fadeOut({ animationSpec: tween({ durationMillis:
  * the keyboard. The content fills the rest and should end with room for the navigation bar
  * (`ScreenEnd`, or `systemBarsPadding({ bottom: true })`), because it scrolls behind it.
  */
-export function Screen({ title, titleVisible = true, onBack, actions, search, children, floating, bottom }: {
+export function Screen({ title, spokenTitle, titleVisible = true, onBack, actions, search, children, floating, bottom }: {
   title: string;
+  /** What TalkBack says instead, if `title` is short for something. */
+  spokenTitle?: string;
   /** Off while the title still shows as the content's first row (`useTitleInBar`). It fades. */
   titleVisible?: boolean;
   /** Shows the back arrow (testID `screen-back`). The system's Back is the navigation's own. */
@@ -42,7 +44,9 @@ export function Screen({ title, titleVisible = true, onBack, actions, search, ch
           }}>
             <TopAppBar.Title>
               <AnimatedVisibility visible={titleVisible} enterTransition={FADE_IN} exitTransition={FADE_OUT}>
-                <Text maxLines={1} overflow="ellipsis" style={{ typography: 'titleLarge' }} modifiers={[spoken({ heading: true })]}>
+                <Text maxLines={1} overflow="ellipsis" style={{ typography: 'titleLarge' }} modifiers={[
+                  spoken({ heading: true }), ...(spokenTitle ? [semantics({ contentDescription: spokenTitle })] : []),
+                ]}>
                   {title}
                 </Text>
               </AnimatedVisibility>

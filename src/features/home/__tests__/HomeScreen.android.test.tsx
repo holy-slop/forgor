@@ -98,6 +98,7 @@ describe('the ⋮ menu', () => {
     expect(menu()).toEqual([...NEW, 'home-resolve-conflicts', 'home-edit-start']);
     expect(texts()[4]).toBe('Resolve Issues (2)');
     expect(screen.spoken('home-resolve-conflicts')).toBe('Resolve 2 issues');
+    await screen.press('home-menu');
     await screen.press('home-resolve-conflicts');
     expect(issues.open).toHaveBeenCalledTimes(1);
   });
@@ -106,6 +107,7 @@ describe('the ⋮ menu', () => {
     const account = connection();
     await show({ nextcloud: { connection: account, expired: true } });
     expect(menu()).toEqual([...NEW, 'home-sign-in-again', 'home-edit-start', 'home-account']);
+    await screen.press('home-menu');
     await screen.press('home-sign-in-again');
     expect(account.renew).toHaveBeenCalledTimes(1);
   });
@@ -151,6 +153,7 @@ describe('the rows', () => {
     const { data, keyExtractor } = list();
     expect(new Set(data.map(keyExtractor)).size).toBe(data.length);
     expect(list().onMove).toBeUndefined();
+    await screen.press('home-menu');
     await screen.press('home-edit-start');
     const movable = list().data.filter((row: any) => list().sectionOf(row) !== undefined);
     expect(movable.map(list().keyExtractor)).toEqual(mockRows.map(r => r.key));
@@ -160,6 +163,7 @@ describe('the rows', () => {
 
   test('a drop counts from the first list; a refused one shows why', async () => {
     await show();
+    await screen.press('home-menu');
     await screen.press('home-edit-start');
     const { data, keyExtractor, onMove } = screen.all('ReorderableList')[0].props;
     const first = data.findIndex((row: any) => keyExtractor(row) === 'list:work');
@@ -180,6 +184,7 @@ describe('Edit mode', () => {
   test('only lists and groups that are not read-only have a Delete swipe, which asks first', async () => {
     await show();
     expect(screen.all('SwipeAction')).toEqual([]);
+    await screen.press('home-menu');
     await screen.press('home-edit-start');
     expect(screen.all('SwipeAction').map(a => a.props.testID)).toEqual(['delete-list-0', 'delete-group-1', 'delete-list-3']);
     expect(screen.all('SwipeAction')[0].props.accessibilityLabel).toBe('Delete Work');
@@ -195,6 +200,7 @@ describe('Edit mode', () => {
 
   test('rows and gears open the settings; a read-only list does neither; Done and Back end it', async () => {
     await show();
+    await screen.press('home-menu');
     await screen.press('home-edit-start');
     expect(screen.has('home-menu')).toBe(false);
     expect(screen.isEnabled('list-2')).toBe(false);
@@ -208,6 +214,7 @@ describe('Edit mode', () => {
     await screen.press('tag-cancel');
     await screen.press('home-edit-done');
     expect(screen.has('home-menu')).toBe(true);
+    await screen.press('home-menu');
     await screen.press('home-edit-start');
     expect(await screen.back()).toBe(true); // Edit mode
     expect(screen.has('home-menu')).toBe(true);
@@ -219,6 +226,7 @@ describe('the settings sheet', () => {
   test('without changes every way out closes it', async () => {
     await show();
     for (const leave of [() => screen.leaveSheet('swipe'), () => screen.leaveSheet('scrim'), () => screen.back(), () => screen.press('settings-cancel')]) {
+      await screen.press('home-menu');
       await screen.press('new-list');
       expect(screen.texts()).toContain('New List');
       await leave();
@@ -228,6 +236,7 @@ describe('the settings sheet', () => {
 
   test('with changes swiping, Back and the scrim ask, and Keep Editing keeps them', async () => {
     await show();
+    await screen.press('home-menu');
     await screen.press('new-list');
     await screen.type('settings-name', 'Garden');
     for (const leave of [() => screen.leaveSheet('swipe'), () => screen.leaveSheet('scrim'), () => screen.back()]) {
@@ -240,6 +249,7 @@ describe('the settings sheet', () => {
     expect(mockHome.save).toHaveBeenCalledWith({ kind: 'List' }, expect.objectContaining({ name: 'Garden', icon: 'list.bullet' }));
     expect(screen.all('Sheet')).toEqual([]);
 
+    await screen.press('home-menu');
     await screen.press('new-list');
     await screen.type('settings-name', 'Garden');
     await screen.leaveSheet('swipe');
@@ -250,6 +260,7 @@ describe('the settings sheet', () => {
 
   test('Cancel closes at once, as on iOS', async () => {
     await show();
+    await screen.press('home-menu');
     await screen.press('new-list');
     await screen.type('settings-name', 'Garden');
     await screen.press('settings-cancel');
@@ -258,6 +269,7 @@ describe('the settings sheet', () => {
 
   test('a colour, an icon and a group\'s lists count as changes, and are saved', async () => {
     await show();
+    await screen.press('home-menu');
     await screen.press('new-list');
     await screen.type('settings-name', 'Garden');
     await screen.press('color-Green');
@@ -266,6 +278,7 @@ describe('the settings sheet', () => {
     await screen.press('settings-save');
     expect(mockHome.save).toHaveBeenLastCalledWith({ kind: 'List' }, expect.objectContaining({ color: '#34C759', icon: 'leaf.fill' }));
 
+    await screen.press('home-menu');
     await screen.press('new-group');
     await screen.press('include-0');
     await screen.leaveSheet('swipe');
@@ -278,6 +291,7 @@ describe('the settings sheet', () => {
 
   test('any colour can be typed as a hex code', async () => {
     await show();
+    await screen.press('home-menu');
     await screen.press('new-board');
     await screen.type('settings-name', 'Trip');
     await screen.press('settings-color');
@@ -292,6 +306,7 @@ describe('the settings sheet', () => {
   test('a save that fails keeps the sheet and says why', async () => {
     await show();
     mockHome.save.mockResolvedValueOnce('No room');
+    await screen.press('home-menu');
     await screen.press('new-list');
     await screen.type('settings-name', 'Garden');
     await screen.press('settings-save');
@@ -300,6 +315,7 @@ describe('the settings sheet', () => {
 
   test('Delete List asks first', async () => {
     await show();
+    await screen.press('home-menu');
     await screen.press('home-edit-start');
     await screen.press('list-0');
     await screen.press('settings-delete');
@@ -313,6 +329,7 @@ describe('the settings sheet', () => {
 
   test('renaming a tag asks first, naming what changes', async () => {
     await show();
+    await screen.press('home-menu');
     await screen.press('home-edit-start');
     await screen.press('settings-tag-0');
     await screen.type('tag-name', 'shopping');
@@ -355,12 +372,14 @@ test('pulling down refreshes and shows it until that is done', async () => {
 test('what later tasks bring says so', async () => {
   await show({ nextcloud: { connection: connection(), expired: false } });
   for (const [open, title] of [['new-smart', 'New Smart List'], ['home-account', 'Nextcloud']]) {
+    await screen.press('home-menu');
     await screen.press(open);
     expect(screen.texts('not-yet')).toContain('Not on Android yet');
     expect(screen.texts()).toContain(title);
     expect(await screen.back()).toBe(true);
     expect(screen.all('Sheet')).toEqual([]);
   }
+  await screen.press('home-menu');
   await screen.press('home-edit-start');
   await screen.press('deck-' + ids.Launch);
   expect(screen.texts('not-yet')).toContain('Not on Android yet');

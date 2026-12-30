@@ -43,6 +43,7 @@ export function TaskListScreen(props: TaskListScreenProps) {
     <Screen
       // Beside Select All and Done there is only room for the number then.
       title={selected === undefined ? name : fontScale > 1.3 ? String(selected) : selected + ' Selected'}
+      spokenTitle={selected === undefined ? undefined : selected + ' Selected'}
       titleVisible={selected !== undefined || titleInBar}
       onBack={selection ? () => void select(false) : leave}
       actions={

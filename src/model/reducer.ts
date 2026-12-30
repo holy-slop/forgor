@@ -47,7 +47,7 @@ export function initialState(tasks: TaskMap): State {
   return { tasks, collapsed: new Set(), showCompleted: false, editingUid: undefined };
 }
 
-const isBlank = (title: string) => title.trim() === '';
+export const isBlank = (title: string) => title.trim() === '';
 
 function withoutEditing(state: State, uid: string): State {
   return state.editingUid === uid ? { ...state, editingUid: undefined } : state;
@@ -56,13 +56,17 @@ function withoutEditing(state: State, uid: string): State {
 function discardDraft(state: State): State {
   const uid = state.draftUid;
   if (!uid || !state.tasks[uid]) return state;
-  // A move may have nested existing reminders under the temporary row.
-  const tasks = { ...state.tasks };
+  return { ...withoutEditing(state, uid), tasks: withoutRow(state.tasks, uid), draftUid: undefined };
+}
+
+/** Without a new row that was left blank. A move may have nested existing reminders under it: they take its place. */
+export function withoutRow(before: TaskMap, uid: string): TaskMap {
+  const tasks = { ...before };
   for (const child of Object.values(tasks)) {
     if (child.parentUid === uid) tasks[child.uid] = { ...child, parentUid: tasks[uid].parentUid };
   }
   delete tasks[uid];
-  return { ...withoutEditing(state, uid), tasks, draftUid: undefined };
+  return tasks;
 }
 
 export function reducer(state: State, action: Action): State {

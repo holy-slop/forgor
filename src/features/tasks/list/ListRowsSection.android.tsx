@@ -26,16 +26,21 @@ const TYPED_MS = 100;
 /**
  * Keeps the whole edited row in view, with its notes and date, when editing starts, when the keyboard is
  * up and while typing (`onType`): by itself the list follows only the caret, and not from far away.
+ * Once the user has scrolled (`onUserScroll`), the list stays there until they type or edit another row.
  */
 function useRevealed(uid: string | undefined) {
   const list = useRef<ReorderableListHandle>(null);
   const typed = useRef<() => void>(undefined);
   const [onType] = useState(() => () => typed.current?.());
+  const isScrolled = useRef(false);
+  const [onUserScroll] = useState(() => () => { isScrolled.current = true; });
   useEffect(() => {
     if (uid === undefined) return;
-    const reveal = () => void list.current?.scrollToKey(uid);
+    isScrolled.current = false;
+    const reveal = () => { if (!isScrolled.current) void list.current?.scrollToKey(uid); };
     let looking: ReturnType<typeof setTimeout> | undefined;
     typed.current = () => {
+      isScrolled.current = false;
       looking ??= setTimeout(() => {
         looking = undefined;
         reveal();
@@ -54,7 +59,7 @@ function useRevealed(uid: string | undefined) {
       shown.remove();
     };
   }, [uid]);
-  return { list, onType };
+  return { list, onType, onUserScroll };
 }
 
 /**
@@ -86,7 +91,7 @@ export function ListRowsSection({
 }) {
   const held = useHeld();
   const uid = editable ? editingUid : undefined;
-  const { list, onType } = useRevealed(uid);
+  const { list, onType, onUserScroll } = useRevealed(uid);
   const calls = useStableCalls({ ...actions, onInfo, onSelect });
   const { accent, readOnly, drafts } = actions;
   const rowActions = useMemo((): RowActions => ({ ...calls, accent, readOnly, drafts }), [calls, accent, readOnly, drafts]);
@@ -102,6 +107,7 @@ export function ListRowsSection({
       estimatedItemSize={48}
       contentPadding={{ bottom: bottomInset }}
       onFirstRowVisibleChange={onFirstRowVisibleChange}
+      onUserScroll={onUserScroll}
       modifiers={[testID('task-list'), fillMaxSize()]}
       onMove={editable && reorderable ? (from, to) => {
         const { tasks } = controller.getSnapshot().ui;

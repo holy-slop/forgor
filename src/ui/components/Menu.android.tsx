@@ -39,6 +39,8 @@ export function Menu({ trigger, modifiers, children }: {
   );
 }
 
+const saying = (label: string | undefined) => label ? [semantics({ contentDescription: label })] : [];
+
 export function MenuItem({ label, icon, testID: id, accessibilityLabel, role, selected, disabled = false, onPress }: {
   label: string;
   /** An SF Symbol's name. */
@@ -60,7 +62,7 @@ export function MenuItem({ label, icon, testID: id, accessibilityLabel, role, se
     <DropdownMenuItem enabled={!disabled} onClick={() => { close(); onPress(); }}
       elementColors={role === 'destructive' ? { textColor: error, leadingIconColor: error } : undefined}
       modifiers={[
-        testID(id), ...(accessibilityLabel ? [semantics({ contentDescription: accessibilityLabel })] : []),
+        testID(id), ...saying(accessibilityLabel),
         ...(selected === undefined ? [] : [spoken({ selected })]),
       ]}>
       <DropdownMenuItem.Text><Text>{label}</Text></DropdownMenuItem.Text>
@@ -77,14 +79,16 @@ export function MenuDivider() {
   return <Box modifiers={[padding(0, 8, 0, 8)]}><HorizontalDivider color={outlineVariant} /></Box>;
 }
 
-export function Submenu({ label, icon, testID: id, children }: { label: string; icon?: string; testID: string; children: ReactNode }) {
+export function Submenu({ label, icon, testID: id, accessibilityLabel, children }: Pick<Parameters<typeof MenuItem>[0], 'label' | 'icon' | 'testID' | 'accessibilityLabel'> & {
+  children: ReactNode;
+}) {
   const menu = useContext(MenuContext);
   const key = useId();
   const { path, level, open } = menu;
   const { onSurfaceVariant } = useColors();
   if (path.length === level) {
     return (
-      <DropdownMenuItem onClick={() => open([...path, key])} modifiers={[testID(id)]}>
+      <DropdownMenuItem onClick={() => open([...path, key])} modifiers={[testID(id), ...saying(accessibilityLabel)]}>
         <DropdownMenuItem.Text><Text>{label}</Text></DropdownMenuItem.Text>
         {icon ? <DropdownMenuItem.LeadingIcon><Glyph name={icon} /></DropdownMenuItem.LeadingIcon> : null}
         <DropdownMenuItem.TrailingIcon><Glyph name="chevron.right" /></DropdownMenuItem.TrailingIcon>

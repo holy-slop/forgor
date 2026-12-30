@@ -1,5 +1,5 @@
 import { Row, Text, TextButton } from '@expo/ui/jetpack-compose';
-import { fillMaxWidth, height, testID } from '@expo/ui/jetpack-compose/modifiers';
+import { fillMaxWidth, height, semantics, testID } from '@expo/ui/jetpack-compose/modifiers';
 
 import { systemBarsPadding } from '../../../modules/forgor-compose';
 import { BarButton } from '../../ui/components/BarButton';
@@ -18,7 +18,7 @@ export function TaskListToolbar({
         <TextButton onClick={all} enabled={!locked} modifiers={[testID('select-all')]}>
           <Text style={{ typography: 'labelLarge' }}>Select All</Text>
         </TextButton>
-        <TextButton onClick={() => select(false)} enabled={!locked} modifiers={[testID('selection-done')]}>
+        <TextButton onClick={() => select(false)} enabled={!locked} modifiers={[testID('selection-done'), semantics({ contentDescription: 'Finish selection' })]}>
           <Text style={{ typography: 'labelLarge', fontWeight: 'bold' }}>Done</Text>
         </TextButton>
       </>
@@ -39,7 +39,7 @@ export function TaskListToolbar({
         <MenuItem label="Show Completed" testID="show-completed" icon="checkmark.circle" selected={showCompleted}
           onPress={() => preferences(sort, !showCompleted)} />
         {readOnly ? null : (
-          <Submenu label="Clear…" testID="clear-completed" icon="trash">
+          <Submenu label="Clear…" testID="clear-completed" accessibilityLabel="Clear completed reminders" icon="trash">
             {CLEAR_AGES.map(({ label, months }, i) => (
               <MenuItem key={label} label={label} testID={'clear-' + i} role="destructive" onPress={() => open({ kind: 'clear', months })} />
             ))}
