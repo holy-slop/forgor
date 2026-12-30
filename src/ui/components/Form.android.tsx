@@ -62,8 +62,8 @@ export function FormRow({
   const { onSurface, onSurfaceVariant, error } = useColors();
   const off = disabled || form.disabled;
   const press: ModifierConfig[] = !onPress ? []
-    : off ? [spoken({ disabled: true, button: true })]
-      : checked === undefined ? [spoken({ button: true }), clickable(onPress)] : [toggleable(checked, onPress, { role: control })];
+    : checked !== undefined ? [toggleable(checked, onPress, { role: control, enabled: !off })]
+      : [spoken({ button: true, disabled: off }), ...(off ? [] : [clickable(onPress)])];
   return (
     <Row verticalAlignment="center" horizontalArrangement={{ spacedBy: 12 }}
       modifiers={[

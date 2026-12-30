@@ -79,8 +79,8 @@ function Frame({
   onCancel, onDone, doneDisabled = false, cancelDisabled = false, dirty, dismissDisabled = false, formDisabled = false, tint,
   footer, testIDPrefix, cancelTestID, title = 'Details', cancelLabel, children,
 }: Omit<FrameProps, 'isPresented' | 'onDismiss'>) {
-  // Before the header's own guard, which asks and is the last one when there are changes.
-  useSheetGuard(dismissDisabled, () => {});
+  // With changes the header's own guard asks. This one must not come after it, as the last one is used.
+  useSheetGuard(dismissDisabled && !dirty, () => {});
   const form = useMemo(() => ({ disabled: formDisabled, tint }), [formDisabled, tint]);
   return (
     <Column modifiers={[fillMaxSize()]}>

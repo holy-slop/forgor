@@ -1,7 +1,6 @@
-import { PullToRefreshBox } from '@expo/ui/jetpack-compose';
-import { fillMaxSize } from '@expo/ui/jetpack-compose/modifiers';
 import { useState, type ReactNode } from 'react';
 
+import { RefreshBox } from '../../../modules/forgor-compose';
 import { useColors } from '../theme';
 
 /** Material leaves its indicator hanging if a refresh is over before it has settled. */
@@ -17,9 +16,8 @@ export function Refreshable({ onRefresh, children }: { onRefresh(): Promise<unkn
     void Promise.allSettled([onRefresh(), shown]).then(() => setRefreshing(false));
   };
   return (
-    <PullToRefreshBox isRefreshing={refreshing} onRefresh={refresh} contentAlignment="topCenter"
-      indicator={{ color: primary, containerColor: surfaceContainerHigh }} modifiers={[fillMaxSize()]}>
+    <RefreshBox isRefreshing={refreshing} onRefresh={refresh} color={primary} containerColor={surfaceContainerHigh}>
       {children}
-    </PullToRefreshBox>
+    </RefreshBox>
   );
 }

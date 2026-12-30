@@ -18,6 +18,8 @@ export { LIST_ICONS, LIST_SWATCHES };
 export type { SettingsDraft, SettingsTestIDs } from './useSettingsDraft';
 
 const GREY = '#8E8E93';
+/** For the error, which stays readable when the rest is off. */
+const ENABLED = { disabled: false };
 const FIELD_CORNERS = { topStart: 16, topEnd: 16, bottomStart: 16, bottomEnd: 16 };
 
 /** What TalkBack says for an icon: `cart.fill` is a cart. */
@@ -65,12 +67,16 @@ export function SettingsSheet({
               }}
               modifiers={[testID(ids.name), semantics({ contentDescription: placeholder }), fillMaxWidth()]}>
               <TextField.Placeholder>
-                <Text color={colors.onSurfaceVariant} style={{ fontSize: 22, textAlign: 'center' }} modifiers={[fillMaxWidth()]}>{placeholder}</Text>
+                <Text color={colors.onSurfaceVariant} style={{ fontSize: 22, textAlign: 'center' }} modifiers={[fillMaxWidth(), spoken({ hidden: true })]}>
+                  {placeholder}
+                </Text>
               </TextField.Placeholder>
             </TextField>
             {note ? <Text color={colors.onSurfaceVariant} style={{ typography: 'bodySmall', textAlign: 'center' }}>{note}</Text> : null}
           </Column>
-          {error ? <FormSection><FormRow label={error} role="destructive" /></FormSection> : null}
+          {error ? (
+            <FormContext.Provider value={ENABLED}><FormSection><FormRow label={error} role="destructive" /></FormSection></FormContext.Provider>
+          ) : null}
           {color !== undefined ? (
             <FormSection>
               <Column verticalArrangement={{ spacedBy: 4 }} modifiers={[fillMaxWidth(), padding(8, 12, 8, 4)]}>

@@ -1,6 +1,6 @@
 import { BasicTextField, Box, FlowRow, Row, type TextFieldRef, useNativeState } from '@expo/ui/jetpack-compose';
 import {
-  clickable, clip, defaultMinSize, fillMaxWidth, padding, semantics, Shapes, testID as tagged,
+  alpha, clickable, clip, defaultMinSize, fillMaxWidth, padding, semantics, Shapes, testID as tagged,
 } from '@expo/ui/jetpack-compose/modifiers';
 import { useContext, useRef } from 'react';
 
@@ -37,10 +37,11 @@ export function TagCombobox({ applied, onChange, options, color, placeholder, on
     else setTyped(value);
   }, selection);
 
+  const dim = disabled ? [alpha(0.38)] : [];
   return (
     <>
       {applied.length > 0 ? (
-        <FlowRow horizontalArrangement={{ spacedBy: 4 }} modifiers={[fillMaxWidth(), padding(ROW_SIDE_INSET - 4, 4, ROW_SIDE_INSET - 4, 0)]}>
+        <FlowRow horizontalArrangement={{ spacedBy: 4 }} modifiers={[fillMaxWidth(), padding(ROW_SIDE_INSET - 4, 4, ROW_SIDE_INSET - 4, 0), ...dim]}>
           {applied.map(tag => (
             <Box key={tag} contentAlignment="center" modifiers={[
               tagged(`${testID}-remove-${tag}`), defaultMinSize({ minWidth: TOUCH, minHeight: TOUCH }), clip(Shapes.RoundedCorner(16)),
@@ -52,7 +53,7 @@ export function TagCombobox({ applied, onChange, options, color, placeholder, on
           ))}
         </FlowRow>
       ) : null}
-      <Box contentAlignment="centerStart" modifiers={[fillMaxWidth(), defaultMinSize({ minHeight: 56 }), padding(ROW_SIDE_INSET, 8, ROW_SIDE_INSET, 8)]}>
+      <Box contentAlignment="centerStart" modifiers={[fillMaxWidth(), defaultMinSize({ minHeight: 56 }), padding(ROW_SIDE_INSET, 8, ROW_SIDE_INSET, 8), ...dim]}>
         <BasicTextField ref={field} value={text} selection={selection} enabled={!disabled} cursorColor={primary}
           textStyle={{ ...TITLE_TEXT, color: onSurface }} keyboardOptions={{ capitalization: 'none', autoCorrectEnabled: false }}
           onFocusChanged={setFocused} onValueChange={onValueChange}

@@ -32,7 +32,7 @@ export const mockExpo = () => {
 
 type Root = ReturnType<typeof createRoot>;
 type Instance = ReturnType<Root['container']['queryAll']>[number];
-interface Modifier { $type: string; testID?: string; contentDescription?: string; eventListener?(event: unknown): void }
+interface Modifier { $type: string; testID?: string; contentDescription?: string; enabled?: boolean; eventListener?(event: unknown): void }
 
 const modifiersOf = (element: Instance): Modifier[] => Array.isArray(element.props.modifiers) ? element.props.modifiers : [];
 const idOf = (element: Instance): string | undefined =>
@@ -60,7 +60,7 @@ export function androidTree(root: Root) {
     if (element.props.enabled === false) return undefined;
     const native = PRESS.map(name => element.props[name]).find(Boolean);
     if (native) return () => native({ nativeEvent: {} });
-    const listener = modifiersOf(element).find(m => m.$type === 'clickable' || m.$type === 'toggleable')?.eventListener;
+    const listener = modifiersOf(element).find(m => (m.$type === 'clickable' || m.$type === 'toggleable') && m.enabled !== false)?.eventListener;
     return listener && (() => listener({}));
   };
   const press = async (id: string) => {

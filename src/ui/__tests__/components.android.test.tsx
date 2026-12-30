@@ -2,11 +2,15 @@ import { act, useState, type ReactElement } from 'react';
 import { createRoot } from 'test-renderer';
 
 import { androidTree } from '../../__tests__/helpers/androidTree';
+import { BottomSearchField } from '../components/BottomSearchField';
 import { DetailToggle } from '../components/DetailToggle';
 import { FormContext, FormRow } from '../components/Form';
-import { Menu, MenuItem } from '../components/Menu';
+import { Menu, MenuItem, Submenu } from '../components/Menu';
+import { DetailsSheetFrame } from '../details/DetailsSheetFrame';
 import { PickerRow } from '../details/PickerRow';
+import { SettingsSheet } from '../details/SettingsSheet';
 import { TagCombobox } from '../details/TagCombobox';
+import { editingActivity } from '../editingActivity';
 import { useBack } from '../useBack';
 
 jest.mock('expo', () => jest.requireActual('../../__tests__/helpers/androidTree').mockExpo());
@@ -48,6 +52,93 @@ describe('DetailToggle', () => {
     await show(<FormContext.Provider value={{ disabled: true }}><DetailToggle label="Date" isOn testID="date" /></FormContext.Provider>);
     expect(screen.isEnabled('date')).toBe(false);
   });
+});
+
+describe('a disabled form row', () => {
+  const show2 = (row: ReactElement) => show(<FormContext.Provider value={{ disabled: true }}>{row}</FormContext.Provider>);
+
+  test('that is a switch or check box stays one, with its state', async () => {
+    await show2(<FormRow label="Work" checked control="switch" testID="row" onPress={() => {}} />);
+    expect(screen.modifier('row', 'toggleable')).toMatchObject({ value: true, role: 'switch', enabled: false });
+    expect(screen.isEnabled('row')).toBe(false);
+  });
+
+  test('that is a button is a disabled one', async () => {
+    await show2(<FormRow label="Delete" testID="row" onPress={() => {}} />);
+    expect(screen.modifier('row', 'spoken')).toMatchObject({ button: true, disabled: true });
+    expect(screen.isEnabled('row')).toBe(false);
+  });
+});
+
+describe('the sheet frame while it may not be dismissed', () => {
+  const cancel = jest.fn();
+  const frame = (dirty: boolean, dismissDisabled: boolean) => (
+    <DetailsSheetFrame isPresented dirty={dirty} dismissDisabled={dismissDisabled} testIDPrefix="details" onCancel={cancel} onDone={() => {}}>
+      <FormRow label="Row" />
+    </DetailsSheetFrame>
+  );
+  afterEach(() => cancel.mockClear());
+
+  test.each([
+    ['both from the start', [[true, true]]],
+    ['changes first', [[true, false], [true, true]]],
+    ['changes last', [[false, true], [true, true]]],
+  ])('with changes it asks: %s', async (_, steps) => {
+    await show(frame(steps[0][0], steps[0][1]));
+    for (const [dirty, dismissDisabled] of steps.slice(1)) await act(async () => root.render(frame(dirty, dismissDisabled)));
+    for (const leave of [() => screen.leaveSheet('swipe'), () => screen.back()]) {
+      await leave();
+      expect(screen.texts()).toContain('Discard changes?');
+      await screen.press('details-keep');
+    }
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  test('without changes nothing happens', async () => {
+    await show(frame(false, true));
+    await screen.leaveSheet('swipe');
+    expect(screen.texts()).not.toContain('Discard changes?');
+    expect(cancel).not.toHaveBeenCalled();
+  });
+});
+
+test('an error in a disabled settings sheet is not dimmed', async () => {
+  await show(<SettingsSheet title="List" name="Work" placeholder="List Name" disabled error="No room" onSave={() => {}} onCancel={() => {}} />);
+  const row = screen.all('RowView').find(r => r.queryAll(i => i.props.text === 'No room').length > 0)!;
+  expect(row.props.modifiers.map((m: { $type: string }) => m.$type)).not.toContain('alpha');
+});
+
+test('a search counts as an editor only while there is text', async () => {
+  const field = (query: string) => <BottomSearchField query={query} onChange={() => {}} onCancel={() => {}} />;
+  await show(field(''));
+  expect(editingActivity.getSnapshot()).toBe(0);
+  await act(async () => root.render(field('milk')));
+  expect(editingActivity.getSnapshot()).toBe(1);
+});
+
+test('a field\'s placeholder is not read beside its name', async () => {
+  await show(<BottomSearchField query="" onChange={() => {}} onCancel={() => {}} />);
+  expect(screen.spoken('list-search-field')).toBe('Search');
+  const [placeholder] = screen.get('list-search-field').queryAll(i => i.type === 'TextView');
+  expect(placeholder.props.modifiers).toContainEqual(expect.objectContaining({ $type: 'spoken', hidden: true }));
+});
+
+test('a submenu stays while the menu closes, and the next opening starts at the top', async () => {
+  await show(
+    <Menu trigger={open => <FormRow label="More" testID="more" onPress={open} />}>
+      <MenuItem label="Edit" testID="edit" onPress={() => {}} />
+      <Submenu label="Sort" testID="sort"><MenuItem label="Title" testID="by-title" onPress={() => {}} /></Submenu>
+    </Menu>,
+  );
+  const expanded = () => screen.all('DropdownMenuView')[0].props.expanded;
+  await screen.press('more');
+  await screen.press('sort');
+  await screen.press('by-title');
+  expect(expanded()).toBe(false);
+  expect([screen.has('by-title'), screen.has('edit')]).toEqual([true, false]);
+  await screen.press('more');
+  expect(expanded()).toBe(true);
+  expect([screen.has('by-title'), screen.has('edit')]).toEqual([false, true]);
 });
 
 test('PickerRow opens its menu, and an item closes it', async () => {

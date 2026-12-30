@@ -1,5 +1,5 @@
 import { Box, OutlinedTextField, Row, Text, useNativeState } from '@expo/ui/jetpack-compose';
-import { background, clip, fillMaxWidth, semantics, Shapes, size, testID, weight } from '@expo/ui/jetpack-compose/modifiers';
+import { background, clip, fillMaxWidth, Shapes, size, testID, weight } from '@expo/ui/jetpack-compose/modifiers';
 import { useState } from 'react';
 
 import { ColorField } from '../../../modules/forgor-compose';
@@ -24,7 +24,7 @@ export function ColorDialog({ color, onPick, onClose }: { color: string; onPick(
       }} />
       <Row verticalAlignment="center" horizontalArrangement={{ spacedBy: 16 }} modifiers={[fillMaxWidth()]}>
         <Box modifiers={[size(48, 48), clip(Shapes.Circle), background(picked)]} />
-        <OutlinedTextField value={text} singleLine isError={!valid} maxLength={7} modifiers={[weight(1), testID('color-hex'), semantics({ contentDescription: 'Hex code' })]}
+        <OutlinedTextField value={text} singleLine isError={!valid} maxLength={7} modifiers={[weight(1), testID('color-hex')]}
           keyboardOptions={{ capitalization: 'characters', autoCorrectEnabled: false, keyboardType: 'ascii', imeAction: 'done' }}
           onValueChange={typed => {
             const hex = hexOf(typed);

@@ -25,13 +25,15 @@ export function Menu({ trigger, modifiers, children }: {
   modifiers?: ModifierConfig[];
   children: ReactNode;
 }) {
-  const [path, open] = useState<readonly string[]>();
-  const close = () => open(undefined);
+  const [isOpen, setOpen] = useState(false);
+  // Kept when it closes, because the items show until it has faded out.
+  const [path, open] = useState<readonly string[]>([]);
+  const close = () => setOpen(false);
   return (
-    <DropdownMenu expanded={path !== undefined} onDismissRequest={close} cornerRadius={16} modifiers={modifiers}>
-      <DropdownMenu.Trigger>{trigger(() => open([]))}</DropdownMenu.Trigger>
+    <DropdownMenu expanded={isOpen} onDismissRequest={close} cornerRadius={16} modifiers={modifiers}>
+      <DropdownMenu.Trigger>{trigger(() => { open([]); setOpen(true); })}</DropdownMenu.Trigger>
       <DropdownMenu.Items>
-        <MenuContext.Provider value={{ path: path ?? [], open, close, level: 0 }}>{children}</MenuContext.Provider>
+        <MenuContext.Provider value={{ path, open, close, level: 0 }}>{children}</MenuContext.Provider>
       </DropdownMenu.Items>
     </DropdownMenu>
   );

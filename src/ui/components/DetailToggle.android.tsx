@@ -37,11 +37,16 @@ export function DetailToggle({ label, systemImage, isOn, onIsOnChange, testID, t
   const row = {
     label, subtitle, subtitleColor: accent, leading: systemImage ? <Glyph name={systemImage} /> : undefined,
   };
-  const colors = { checkedTrackColor: accent, checkedBorderColor: accent, checkedThumbColor: '#FFFFFF' };
+  // As faded as `FormRow` makes a disabled row; Material's own would lose the tint.
+  const faded = accent.slice(0, 7) + '61';
+  const colors = {
+    checkedTrackColor: accent, checkedBorderColor: accent, checkedThumbColor: '#FFFFFF',
+    disabledCheckedTrackColor: faded, disabledCheckedBorderColor: 'transparent', disabledCheckedThumbColor: '#FFFFFF',
+  };
   if (!onPressLabel) {
     return (
       <FormRow {...row} testID={testID} checked={isOn} control="switch" onPress={toggle}
-        trailing={<Switch value={isOn} enabled={!form.disabled} colors={colors} />} />
+        trailing={<Switch value={isOn} colors={colors} />} />
     );
   }
   return (
