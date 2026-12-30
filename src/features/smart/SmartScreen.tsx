@@ -13,201 +13,31 @@ import {
   scrollDismissesKeyboard,
   toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { localDayOf, tagIndex } from '../../model';
-import type { SmartListDefinition } from '../../data/local';
-import { selectDueCards, type DueCard } from '../../data/store/selectors';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { LoadingState } from '../../ui/components/States';
-import { DEFAULT_LIST_COLOR } from '../../ui/theme';
-import { useQuery } from '../../ui/useQuery';
-import type { HomeServices } from '../home/useHome';
-import { runLeading } from '../deck/board';
-import { TaskDetailsSheet, type DetailsTarget } from '../tasks/details/TaskDetailsSheet';
-import { DueCardUnavailable } from './card';
-import { defaultList } from './logic';
-import { sectionsFor, type Section } from './sections';
-import { Results, useResultDelete } from './Results';
-import { useSmartNotices } from './useSmartNotices';
-import { clearCompleted } from './clearCompleted';
+import { TaskDetailsSheet } from '../tasks/details/TaskDetailsSheet';
+import { Results } from './Results';
 import { SmartConfirm } from './SmartConfirm';
-import { SmartMenu } from './SmartMenu';
 import { SmartEditor } from './SmartEditor';
-import { TaggedCards, useTaggedCards, type TagDeck } from './TaggedCards';
-import { useSmartRows } from './useSmartRows';
+import { SmartMenu } from './SmartMenu';
+import { TaggedCards } from './TaggedCards';
+import { useSmartScreen, type SmartScreenProps } from './useSmartScreen';
 
-function actionGuard() {
-  let pending = false;
-  return {
-    begin() {
-      if (pending) return false;
-      pending = true;
-      return true;
-    },
-    end() {
-      pending = false;
-    },
-  };
-}
-
-export function SmartScreen({
-  services,
-  route,
-  active,
-  close,
-  card,
-  deck,
-}: {
-  services: HomeServices;
-  route: string;
-  active: boolean;
-  close: () => void;
-  /** A dated card's circle (`done`) or row was tapped (`actOnCard`). */
-  card: (item: DueCard, done: boolean) => void | Promise<void>;
-  /** Deck access for a tag view, which also lists the cards carrying a label of that name. */
-  deck?: TagDeck;
-}) {
-  const { account, meta, sync } = services;
-  const lists = useSyncExternalStore(account.subscribe, account.lists);
-  const tasks = useSyncExternalStore(account.subscribe, account.tasks);
-  const dueItems = useQuery(selectDueCards);
-  const [now, setNow] = useState(() => new Date());
-  // A custom smart list's definition, at once when the workspace loaded it at launch.
-  const [definition, setDefinition] = useState<SmartListDefinition | undefined>(() => route.startsWith('custom:')
-    ? meta.smartLists()?.find((l) => l.id === route.slice(route.indexOf(':') + 1)) : undefined);
-  const [inline, setInline] = useState(false);
-  const [show, setShow] = useState(false);
-  const [details, setDetails] = useState<DetailsTarget | null>(null);
-  const [editor, setEditor] = useState(false);
-  const [confirm, setConfirm] = useState<number | 'delete'>();
-  // This screen's own messages; ids never repeat, so a stale acknowledgement clears nothing.
-  const [local, setLocal] = useState<{ seq: number; queue: { id: number; message: string }[] }>({ seq: 0, queue: [] });
-  const setError = useCallback((message: string) => {
-    setLocal(({ seq, queue }) => ({ seq: seq + 1, queue: [...queue, { id: seq + 1, message }] }));
-  }, []);
-  const [tags, setTags] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [guard] = useState(actionGuard);
+export function SmartScreen(props: SmartScreenProps) {
+  const { services, active, deck } = props;
+  const {
+    title, accent, results, resultDelete, tagged, notices, setError, locked, busy, refresh, showBubble, addFirst,
+    details, setDetails, editor, setEditor, definition, confirm, setConfirm, remove, inline, add, actOnCard, lead, saved, menu,
+  } = useSmartScreen(props);
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
-  const key = route.slice(route.indexOf(':') + 1);
-  const tag = route.startsWith('tag:');
-  const custom = route.startsWith('custom:');
-  const all = route === 'smart:All';
-  const completed = route === 'smart:Completed';
-  const today = route === 'smart:Today';
-  const scheduled = route === 'smart:Scheduled';
-  const title =
-    definition?.name ?? (custom ? 'Smart List' : tag ? [key, ...tags].map((t) => '#' + t).join(' ') : key);
-  const listId = defaultList(lists);
-  const accent =
-    definition?.color ??
-    (scheduled ? '#FF3B30' : completed ? '#8E8E93' : all ? '#48484A' : DEFAULT_LIST_COLOR);
-  const notices = useSmartNotices(
-    local.queue,
-    (id) => setLocal((l) => ({ ...l, queue: l.queue.filter((e) => e.id !== id) })),
-    account,
-    lists,
-    !!details,
-  );
-  const resultDelete = useResultDelete(account);
-  const sections = (lingering?: ReadonlySet<string>) =>
-    sectionsFor(route, { tasks, dueItems, lists }, now, show, definition?.filter, tags, lingering);
-  const results = useSmartRows(account, all ? { tree: sections } : sections());
-  const tagged = useTaggedCards(tag ? deck : undefined, [key, ...tags]);
-  const locked = !!details || editor || busy || !active;
-  useEffect(() => {
-    if (!custom) return;
-    let current = true;
-    meta
-      .getSmartLists()
-      .then((lists) => {
-        if (!current) return;
-        const item = lists.find((l) => l.id === key);
-        if (item) setDefinition(item);
-        else close();
-      })
-      .catch(() => setError('Could not load this Smart List.'));
-    return () => {
-      current = false;
-    };
-  }, [custom, meta, key, close, setError]);
-  useEffect(() => {
-    if (!active) return;
-    const tick = () => setNow(new Date());
-    const immediate = setTimeout(tick, 0);
-    const timer = setInterval(tick, 60000);
-    return () => {
-      clearTimeout(immediate);
-      clearInterval(timer);
-    };
-  }, [active]);
-  // Pull-to-refresh and More → Refresh: like the list screen, the sync pass when there is one
-  // (its trouble is not this screen's to show).
-  async function refresh() {
-    if (!(await results.finish())) return;
-    await sync?.run().catch(() => {});
-    setNow(new Date());
-  }
-  async function run(action: () => Promise<void>) {
-    if (locked || !guard.begin()) return;
-    try {
-      if (!(await results.finish())) return;
-      setBusy(true);
-      await action();
-    } catch (error) {
-      if (error instanceof DueCardUnavailable) {
-        setError('This card was deleted or moved to another board.');
-      } else {
-        setError('Could not finish this action. Refresh and try again.');
-      }
-    } finally {
-      guard.end();
-      setBusy(false);
-    }
-  }
-  async function remove() {
-    const choice = confirm;
-    setConfirm(undefined);
-    if (choice === undefined) return;
-    await run(async () => {
-      if (choice === 'delete') {
-        const lists = await meta.getSmartLists();
-        await meta.setSmartLists(lists.filter((l) => l.id !== key));
-        close();
-        return;
-      }
-      clearCompleted(account, choice);
-    });
-  }
-  function add(section: Section) {
-    const target = section.listId ?? listId;
-    if (!locked && target) results.add(target, section);
-  }
-  const showBubble = !locked && listId && (today || scheduled || all);
   return (
     <Toolbar modifiers={[navigationTitle(titleInBar ? title : ''), toolbarTitleDisplayMode('inline')]}>
       {active ? (
         <Toolbar.Content>
           <ToolbarItem placement="topBarTrailing">
-            <SmartMenu
-              locked={locked}
-              inline={inline}
-              show={show}
-              tags={tags}
-              tagKey={key}
-              kind={{ tag, all, completed }}
-              hasDefinition={!!definition}
-              tagChoices={tagIndex(tasks).map((t) => t.tag)}
-              refresh={() => void refresh()}
-              run={run}
-              setInline={setInline}
-              setShow={setShow}
-              setTags={setTags}
-              setConfirm={setConfirm}
-              edit={() => setEditor(true)}
-            />
+            <SmartMenu {...menu} />
           </ToolbarItem>
         </Toolbar.Content>
       ) : null}
@@ -229,12 +59,11 @@ export function SmartScreen({
             results={results}
             services={services}
             details={setDetails}
-            card={(item, done) => void run(async () => card(item, done))}
-            add={(all || scheduled) && listId ? add : undefined}
+            card={actOnCard}
+            add={add}
             more={deck && tagged.cards.length ? (
               <TaggedCards cards={tagged.cards} boards={tagged.boards} sessions={tagged.sessions}
-                open={deck.open}
-                onLead={(session, item, action) => void run(async () => runLeading(session, item.id, action))} />
+                open={deck.open} onLead={lead} />
             ) : undefined}
           />
           {showBubble ? <AddBubbleInset /> : null}
@@ -244,18 +73,7 @@ export function SmartScreen({
             testID="smart-add"
             color={accent}
             label="New Reminder"
-            onPress={() => {
-              const instant = new Date();
-              setNow(instant);
-              const day = localDayOf(instant);
-              add(
-                all
-                  ? { id: listId, listId, items: [] }
-                  : today
-                    ? { id: 'allDay', day, title: 'All-Day', items: [] }
-                    : { id: day, day, title: 'Today', items: [] },
-              );
-            }}
+            onPress={addFirst}
           />
         ) : null}
         <SmartConfirm
@@ -278,10 +96,7 @@ export function SmartScreen({
               services={services}
               item={definition}
               close={() => setEditor(false)}
-              saved={(next) => {
-                setDefinition(next);
-                setEditor(false);
-              }}
+              saved={saved}
             />
           ) : null}
         </BottomSheet>

@@ -1,31 +1,13 @@
 import { Button, Menu, Toggle } from '@expo/ui/swift-ui';
 import { accessibilityLabel, disabled } from '@expo/ui/swift-ui/modifiers';
 import { CLEAR_AGES } from '../../ui/components/confirm';
+import { alsoTags, type SmartMenuProps } from './smartProps';
 
 /** The More menu of a smart result screen: refresh, edit titles, tag matching, Show Completed, Clear and the Smart List's own commands. */
 export function SmartMenu({
   locked, inline, show, tags, tagKey, kind, hasDefinition, tagChoices,
   refresh, run, setInline, setShow, setTags, setConfirm, edit,
-}: {
-  locked: boolean;
-  inline: boolean;
-  show: boolean;
-  /** The extra tags a tag view also matches. */
-  tags: string[];
-  /** The tag view's own tag. */
-  tagKey: string;
-  kind: { tag: boolean; all: boolean; completed: boolean };
-  hasDefinition: boolean;
-  /** Every tag on the account's tasks, offered as "also match". */
-  tagChoices: string[];
-  refresh: () => void;
-  run: (action: () => Promise<void>) => Promise<void>;
-  setInline: (value: boolean) => void;
-  setShow: (value: boolean) => void;
-  setTags: (value: string[]) => void;
-  setConfirm: (value: number | 'delete') => void;
-  edit: () => void;
-}) {
+}: SmartMenuProps) {
   const { tag, all, completed } = kind;
   return (
     <Menu
@@ -48,9 +30,7 @@ export function SmartMenu({
         onPress={() => void run(async () => setInline(!inline))}
       />
       {tag
-        ? [...new Set([...tags, ...tagChoices])]
-            .filter((t) => t.toLowerCase() !== tagKey.toLowerCase())
-            .map((t, i) => {
+        ? alsoTags({ tags, tagChoices, tagKey }).map((t, i) => {
               const selected = tags.includes(t);
               return (
                 <Button

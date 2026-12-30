@@ -1,14 +1,10 @@
 import { Alert, Button, Text } from '@expo/ui/swift-ui';
 import { accessibilityLabel } from '@expo/ui/swift-ui/modifiers';
-import { clearAgeLabel } from '../../ui/components/confirm';
+import { confirmWords, type SmartConfirmProps } from './smartProps';
 
 /** Confirms deleting the Smart List ('delete') or clearing completed reminders (the months to keep). */
-export function SmartConfirm({ choice, cancel, confirm }: {
-  choice: number | 'delete' | undefined;
-  cancel: () => void;
-  confirm: () => void;
-}) {
-  const destructive = choice === 'delete' ? 'Delete Smart List' : 'Clear Completed';
+export function SmartConfirm({ choice, cancel, confirm }: SmartConfirmProps) {
+  const { destructive, message } = confirmWords(choice);
   return (
     <Alert
       title={destructive + '?'}
@@ -21,11 +17,7 @@ export function SmartConfirm({ choice, cancel, confirm }: {
         <Text>{''}</Text>
       </Alert.Trigger>
       <Alert.Message>
-        <Text>
-          {choice === 'delete'
-            ? 'Your reminders will stay in their lists.'
-            : 'Permanently delete completed reminders in writable lists · ' + clearAgeLabel(Number(choice))}
-        </Text>
+        <Text>{message}</Text>
       </Alert.Message>
       <Alert.Actions>
         <Button

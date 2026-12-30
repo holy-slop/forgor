@@ -1,9 +1,8 @@
 import { Alert, Button, HStack, Image, Spacer, Text, VStack } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, fixedSize, font, foregroundStyle, frame, multilineTextAlignment } from '@expo/ui/swift-ui/modifiers';
-import { Fragment, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Fragment, useSyncExternalStore } from 'react';
 import { useDue } from '../deck/useDue';
-import { descendantsOf, indentTargets } from '../../model';
-import { READ_ONLY_NOTICE } from '../../data/store/listSession';
+import { indentTargets } from '../../model';
 import type { DueCard } from '../../data/store/selectors';
 import { HeldMark } from '../../ui/components/HeldMark';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
@@ -11,67 +10,36 @@ import { EmptyState } from '../../ui/components/States';
 import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, secondaryText, DEFAULT_LIST_COLOR } from '../../ui/theme';
 import { useHeld } from '../conflicts/useHeldItems';
-import type { HomeServices } from '../home/useHome';
 import type { AccountSource } from '../sources';
 import { TaskRow } from '../tasks/TaskRow';
 import { CompletionCircle } from '../tasks/TaskRowControls';
-import type { DetailsTarget } from '../tasks/details/TaskDetailsSheet';
 import { useSmartRows } from './useSmartRows';
-import { sectionsFor, type Section } from './sections';
-
-type Remove = (listId: string, uid: string) => void;
+import { sectionsFor } from './sections';
+import { cardCaption, emptyResults, sectionHeading, subtreeMessage, type CardAction, type ResultsProps, type SearchResultsProps } from './smartProps';
+import { useResultDeletion } from './useResultDeletion';
 
 // Mount the alert outside the lazy List so a swipe far down the list can always present it.
 export function useResultDelete(account: AccountSource) {
-  const [pending, setPending] = useState<{
-    listId: string;
-    uid: string;
-    descendants: ReadonlySet<string>;
-  }>();
-  const [changed, setChanged] = useState(false);
-  function remove(listId: string, uid: string, confirmed?: ReadonlySet<string>) {
-    setPending(undefined);
-    if (!account.lists().some((l) => l.id === listId) || !account.task(listId, uid)) {
-      if (confirmed) setChanged(true);
-      return;
-    }
-    const source = account.listSource(listId);
-    const { ui, readOnly } = source.getSnapshot();
-    // A refresh can replace a child without changing the number disclosed by the alert.
-    const ids = descendantsOf(ui.tasks, uid);
-    if (confirmed && (ids.length !== confirmed.size || ids.some((id) => !confirmed.has(id)))) {
-      setChanged(true);
-      return;
-    }
-    // Like the list screen: say why nothing was deleted (the list became read-only meanwhile).
-    if (readOnly) return source.note(READ_ONLY_NOTICE);
-    if (!confirmed && ids.length) {
-      setPending({ listId, uid, descendants: new Set(ids) });
-      return;
-    }
-    // Not a plain delete: the write skips a task the server reopened meanwhile (#24).
-    source.deleteTasks([uid, ...ids], 'clear');
-  }
-  const count = pending?.descendants.size;
+  const { remove, question, changed, dismissChanged } = useResultDeletion(account);
   const alert = changed ? (
     <NoticeAlert
       title="Deletion Cancelled"
       message="The reminder or its subtasks changed. Review the list before trying again."
-      onDismiss={() => setChanged(false)}
+      onDismiss={dismissChanged}
     />
-  ) : pending ? (
+  ) : question ? (
     <Alert
       title="Delete Reminder?"
       isPresented
       onIsPresentedChange={(shown) => {
-        if (!shown) setPending(undefined);
+        if (!shown) question.cancel();
       }}
     >
       <Alert.Trigger>
         <Text>{''}</Text>
       </Alert.Trigger>
       <Alert.Message>
-        <Text>{`This will also delete ${count} subtask${count === 1 ? '' : 's'}.`}</Text>
+        <Text>{subtreeMessage(question.count)}</Text>
       </Alert.Message>
       <Alert.Actions>
         <Button
@@ -79,14 +47,14 @@ export function useResultDelete(account: AccountSource) {
           role="cancel"
           testID="subtree-cancel"
           modifiers={[accessibilityLabel('Cancel')]}
-          onPress={() => setPending(undefined)}
+          onPress={question.cancel}
         />
         <Button
           label="Delete"
           role="destructive"
           testID="subtree-confirm"
           modifiers={[accessibilityLabel('Delete reminder and subtasks')]}
-          onPress={() => remove(pending.listId, pending.uid, pending.descendants)}
+          onPress={question.confirm}
         />
       </Alert.Actions>
     </Alert>
@@ -94,11 +62,9 @@ export function useResultDelete(account: AccountSource) {
   return { alert, remove };
 }
 
-export type CardAction = (card: DueCard, done: boolean) => void;
-
 function CardRow({ card, action, held }: { card: DueCard; action: CardAction; held: boolean }) {
   const overdue = useDue(card.due, !!card.done)?.overdue;
-  const caption = 'Board · ' + card.boardTitle + ' · ' + formatDue(card.due);
+  const caption = cardCaption(card, formatDue(card.due));
   return (
     <HStack alignment="firstTextBaseline" spacing={12} modifiers={rowChrome(10)}>
       <CompletionCircle
@@ -132,17 +98,7 @@ function CardRow({ card, action, held }: { card: DueCard; action: CardAction; he
   );
 }
 
-export function SearchResults({
-  remove,
-  query,
-  services,
-  details,
-}: {
-  remove: Remove;
-  query: string;
-  services: HomeServices;
-  details: (target: DetailsTarget) => void;
-}) {
+export function SearchResults({ remove, query, services, details }: SearchResultsProps) {
   const { account } = services;
   const tasks = useSyncExternalStore(account.subscribe, account.tasks);
   const results = useSmartRows(account, sectionsFor('search:' + query, { tasks, dueItems: [] }, new Date(), true));
@@ -169,28 +125,7 @@ export function SearchResults({
   );
 }
 
-export function Results({
-  remove,
-  results,
-  services,
-  details,
-  card,
-  add,
-  search,
-  inline,
-  more,
-}: {
-  remove: Remove;
-  results: ReturnType<typeof useSmartRows>;
-  services: HomeServices;
-  details: (target: DetailsTarget) => void;
-  card?: CardAction;
-  add?: (s: Section) => void;
-  search?: boolean;
-  inline?: boolean;
-  /** Rows after the reminders (a tag view's Deck cards); when present, the view is not empty. */
-  more?: ReactNode;
-}) {
+export function Results({ remove, results, services, details, card, add, search, inline, more }: ResultsProps) {
   const { account } = services;
   const { groups, rows } = results;
   const held = useHeld();
@@ -199,17 +134,11 @@ export function Results({
   return (
     <>
       {!more && !groups.some((group) => group.items.length > 0) ? (
-        <EmptyState
-          symbol={search ? 'magnifyingglass' : 'checklist'}
-          title={search ? 'No Results' : 'No Reminders'}
-          message={search ? 'Try another title, note or tag.' : 'There are no reminders here.'}
-        />
+        <EmptyState {...emptyResults(search)} />
       ) : null}
       {groups.map((group, index) => {
         const list = group.listId ? listInfo(group.listId) : undefined;
-        const title = group.title ?? list?.name ?? 'Reminders';
-        const color = list?.color || DEFAULT_LIST_COLOR;
-        const plus = add && !list?.readOnly && (list || group.day);
+        const { title, color, plus } = sectionHeading(group, list, !!add);
         return (
           <Fragment key={group.id}>
             <HStack modifiers={rowChrome(10)}>
@@ -222,7 +151,7 @@ export function Results({
                 {title}
               </Text>
               <Spacer />
-              {plus ? (
+              {add && plus ? (
                 <Button
                   testID={'section-add-' + index}
                   modifiers={[buttonStyle('borderless'), accessibilityLabel('Add reminder to ' + title)]}
