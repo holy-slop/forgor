@@ -38,6 +38,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.records.Field
@@ -178,7 +179,9 @@ class TitleFieldView(context: Context, appContext: AppContext) :
         color = MaterialTheme.colorScheme.onSurface,
         fontSize = fontSize.sp,
         lineHeight = lineHeight.sp,
-        letterSpacing = letterSpacing.sp
+        letterSpacing = letterSpacing.sp,
+        // As Material's own styles have it, so that the title stays where it is when editing starts.
+        lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
       )
     }
     InterceptPlatformTextInput(KeyboardOrder) {
