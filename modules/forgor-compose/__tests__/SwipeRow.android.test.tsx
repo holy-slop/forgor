@@ -3,7 +3,7 @@ import { createRoot } from 'test-renderer';
 
 import { SwipeRow, systemBarsPadding, type SwipeAction, type SwipeRowProps } from '../index';
 
-jest.mock('expo', () => ({ requireNativeView: (_module: string, view: string) => view }));
+jest.mock('expo', () => ({ ...jest.requireActual('expo'), requireNativeView: (_module: string, view: string) => view }));
 
 const action = (id: string, extra: Partial<SwipeAction> = {}): SwipeAction => ({
   id, label: id, icon: { uri: id + '.xml' }, color: '#FF3B30', onPress: jest.fn(), ...extra,

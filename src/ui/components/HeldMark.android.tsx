@@ -1,0 +1,11 @@
+import { testID } from '@expo/ui/jetpack-compose/modifiers';
+
+import { Glyph } from './Glyph';
+
+/**
+ * The trailing mark of a task or card row waiting on an unresolved conflict. Its testID is
+ * `held-task-<uid>` or `held-card-<id>`, on every screen.
+ */
+export function HeldMark({ kind, id }: { kind: 'task' | 'card'; id: string }) {
+  return <Glyph name="exclamationmark.triangle" size={18} tint="#FF9500" label="Conflict" modifiers={[testID(`held-${kind}-${id}`)]} />;
+}

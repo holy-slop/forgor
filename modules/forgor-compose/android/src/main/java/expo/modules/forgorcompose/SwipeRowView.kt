@@ -3,6 +3,7 @@ package expo.modules.forgorcompose
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.drawable.BitmapDrawable
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
@@ -68,6 +69,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -79,6 +81,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
@@ -335,6 +338,7 @@ internal class SwipeState(private val scope: CoroutineScope, private val run: (s
     if (isOpen) {
       // Composed only now, so that it comes before every other Back handler on the screen.
       BackHandler(onBack = ::close)
+      BackKey(::close)
     }
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(isArmed) {
@@ -510,5 +514,23 @@ class SwipeRowView(context: Context, appContext: AppContext) :
         Children(UIComposableScope())
       }
     }
+  }
+}
+
+/**
+ * Back before Android 16, where it comes as a key and React Native's activity hands it to the app's own
+ * handlers without asking any `BackHandler` first.
+ */
+@Composable
+private fun BackKey(onBack: () -> Unit) {
+  val view = LocalView.current
+  DisposableEffect(view, onBack) {
+    val listener = ViewCompat.OnUnhandledKeyEventListenerCompat { _, event ->
+      if (event.keyCode != KeyEvent.KEYCODE_BACK) return@OnUnhandledKeyEventListenerCompat false
+      if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) onBack()
+      true
+    }
+    ViewCompat.addOnUnhandledKeyEventListener(view, listener)
+    onDispose { ViewCompat.removeOnUnhandledKeyEventListener(view, listener) }
   }
 }

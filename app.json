@@ -30,7 +30,8 @@
       ],
       "expo-secure-store",
       "expo-web-browser",
-      "./plugins/withReleaseSigning"
+      "./plugins/withReleaseSigning",
+      "./plugins/withFontSizeChange"
     ],
     "scheme": "forgor",
     "extra": {

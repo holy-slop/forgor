@@ -1,6 +1,8 @@
-import { createElement, Fragment, useImperativeHandle, useState } from 'react';
+import { createElement, Fragment, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
 import type { ReorderableListProps } from '../src/ReorderableList';
+import type { SheetProps } from '../src/Sheet';
+import { SheetContext, useSheetHandlers } from '../src/sheetHandlers';
 import type { TitleFieldHandle, TitleFieldProps } from '../src/TitleField';
 import type { SwipeAction, SwipeRowProps } from '../src/SwipeRow';
 
@@ -13,6 +15,9 @@ import type { SwipeAction, SwipeRowProps } from '../src/SwipeRow';
  * - `TitleField` is an element with its props and, as `handle`, `jest.fn`s for what its `ref` offers.
  * - `SwipeRow` shows its content and, unless disabled, a `SwipeAction` element per action with the
  *   action's own fields (`testID`, `onPress`, …) and its `side`.
+ * - `Sheet` shows its content while presented, inside a `Sheet` element whose `leave('swipe' | 'back' |
+ *   'scrim')` does what the user's attempt to close it would.
+ * - `ColorField` is an element with its props.
  */
 
 export function ReorderableList<T>({ ref, ...props }: ReorderableListProps<T>) {
@@ -36,4 +41,23 @@ export function TitleField({ ref, ...props }: TitleFieldProps) {
   return createElement('TitleField', { ...props, handle });
 }
 
-export { systemBarsPadding } from '../src/modifiers';
+export function Sheet({ isPresented, onClose, onDismiss, children }: SheetProps) {
+  const { ask, onBack, handlers } = useSheetHandlers();
+  const wasPresented = useRef(false);
+  const dismissed = useRef(onDismiss);
+  useEffect(() => { dismissed.current = onDismiss; });
+  useEffect(() => {
+    if (wasPresented.current && !isPresented) dismissed.current?.();
+    wasPresented.current = isPresented;
+  }, [isPresented]);
+  if (!isPresented) return null;
+  const leave = (how: 'swipe' | 'back' | 'scrim') => ((how === 'back' ? onBack : undefined) ?? ask ?? onClose)();
+  return createElement('Sheet', { leave, blocked: ask !== undefined },
+    createElement(SheetContext.Provider, { value: handlers }, children));
+}
+
+export const ColorField = 'ColorField';
+
+export { Held } from '../src/Held';
+export { useSheetBack, useSheetGuard } from '../src/sheetHandlers';
+export { spoken, systemBarsPadding } from '../src/modifiers';

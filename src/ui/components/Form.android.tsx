@@ -1,0 +1,83 @@
+import { Box, Column, Row, Shape, Surface, Text } from '@expo/ui/jetpack-compose';
+import {
+  alpha, clickable, defaultMinSize, fillMaxWidth, padding, semantics, testID, toggleable, weight, type ModifierConfig,
+} from '@expo/ui/jetpack-compose/modifiers';
+import { createContext, useContext, type ReactNode } from 'react';
+
+import { spoken } from '../../../modules/forgor-compose';
+import { ROW_HEIGHT, ROW_SIDE_INSET, useColors } from '../theme';
+
+/** What the rows of a sheet share: `disabled` (saving, not allowed) turns them all off, `tint` is the accent. */
+export const FormContext = createContext<{ disabled: boolean; tint?: string }>({ disabled: false });
+
+/** A group of rows on a card, in a sheet's page. */
+export function FormSection({ title, footer, children }: { title?: string; footer?: string; children: ReactNode }) {
+  const { surfaceBright, onSurface, onSurfaceVariant } = useColors();
+  return (
+    <Column modifiers={[fillMaxWidth()]}>
+      {title ? (
+        <Text color={onSurfaceVariant} style={{ typography: 'titleSmall' }}
+          modifiers={[spoken({ heading: true }), padding(ROW_SIDE_INSET, 0, ROW_SIDE_INSET, 8)]}>
+          {title}
+        </Text>
+      ) : null}
+      <Surface color={surfaceBright} contentColor={onSurface} modifiers={[fillMaxWidth()]}
+        shape={Shape.RoundedCorner({ cornerRadii: { topStart: 20, topEnd: 20, bottomStart: 20, bottomEnd: 20 } })}>
+        <Column modifiers={[fillMaxWidth()]}>{children}</Column>
+      </Surface>
+      {footer ? (
+        <Text color={onSurfaceVariant} style={{ typography: 'bodySmall' }} modifiers={[padding(ROW_SIDE_INSET, 8, ROW_SIDE_INSET, 0)]}>
+          {footer}
+        </Text>
+      ) : null}
+    </Column>
+  );
+}
+
+/**
+ * One row of a `FormSection`: something at the start, a label with an optional second line, and a value or
+ * control at the end. With `onPress` the whole row is one button; with `checked` as well, one switch or
+ * check box, which TalkBack reads as such.
+ */
+export function FormRow({
+  label, leading, subtitle, subtitleColor, value, trailing, role, checked, control = 'checkbox', disabled = false, testID: id, accessibilityLabel, onPress,
+}: {
+  label: string;
+  leading?: ReactNode;
+  subtitle?: string;
+  subtitleColor?: string;
+  /** The current value, in secondary text. */
+  value?: string;
+  trailing?: ReactNode;
+  role?: 'destructive';
+  checked?: boolean;
+  control?: 'checkbox' | 'switch';
+  disabled?: boolean;
+  testID?: string;
+  /** What TalkBack says instead of the row's texts. */
+  accessibilityLabel?: string;
+  onPress?(): void;
+}) {
+  const form = useContext(FormContext);
+  const { onSurface, onSurfaceVariant, error } = useColors();
+  const off = disabled || form.disabled;
+  const press: ModifierConfig[] = !onPress ? []
+    : off ? [spoken({ disabled: true, button: true })]
+      : checked === undefined ? [spoken({ button: true }), clickable(onPress)] : [toggleable(checked, onPress, { role: control })];
+  return (
+    <Row verticalAlignment="center" horizontalArrangement={{ spacedBy: 12 }}
+      modifiers={[
+        ...(id ? [testID(id)] : []), ...(accessibilityLabel ? [semantics({ contentDescription: accessibilityLabel })] : []),
+        ...press, fillMaxWidth(), defaultMinSize({ minHeight: ROW_HEIGHT }), ...(off ? [alpha(0.38)] : []),
+        padding(ROW_SIDE_INSET, 8, ROW_SIDE_INSET, 8),
+      ]}>
+      {leading}
+      <Column modifiers={[weight(1)]}>
+        <Text color={role === 'destructive' ? error : onSurface} style={{ typography: 'bodyLarge' }}>{label}</Text>
+        {subtitle ? <Text color={subtitleColor ?? onSurfaceVariant} style={{ typography: 'bodyMedium' }}>{subtitle}</Text> : null}
+      </Column>
+      {value !== undefined ? <Text color={onSurfaceVariant} style={{ typography: 'bodyMedium' }}>{value}</Text> : null}
+      {trailing ? <Box>{trailing}</Box> : null}
+    </Row>
+  );
+}

@@ -1,0 +1,102 @@
+import { act, createElement, useImperativeHandle, type Ref } from 'react';
+import { DeviceEventEmitter } from 'react-native';
+import type { createRoot } from 'test-renderer';
+
+/*
+ * For tests of Compose views. The real JavaScript of `@expo/ui` runs, down to its native views, which
+ * these mocks turn into elements with the native view's name:
+ *
+ *   jest.mock('expo', () => jest.requireActual('<this folder>/androidTree').mockExpo());
+ *   jest.mock('<path to>/modules/forgor-compose');
+ *
+ * `androidTree(root)` then finds elements by testID (a modifier in Compose), presses them and Back.
+ */
+
+/** A text field's ref has the native view's functions. */
+const textField = (view: string) => function TextField({ ref, ...props }: { ref?: Ref<unknown> }) {
+  useImperativeHandle(ref, () => ({ focus: async () => {}, blur: async () => {}, clear: async () => {} }), []);
+  return createElement(view, props);
+};
+
+export const mockExpo = () => {
+  const expo = jest.requireActual('expo');
+  // The palette of `useColors`: every role is a colour, which tests don't look at.
+  const getMaterialColors = () => new Proxy({}, { get: () => '#808080' });
+  return {
+    ...expo,
+    requireNativeModule: (name: string) => name === 'ExpoUI'
+      ? Object.assign(expo.requireNativeModule(name), { getMaterialColors }) : expo.requireNativeModule(name),
+    requireNativeView: (_module: string, view: string) => view.includes('TextField') ? textField(view) : view,
+  };
+};
+
+type Root = ReturnType<typeof createRoot>;
+type Instance = ReturnType<Root['container']['queryAll']>[number];
+interface Modifier { $type: string; testID?: string; contentDescription?: string; eventListener?(event: unknown): void }
+
+const modifiersOf = (element: Instance): Modifier[] => Array.isArray(element.props.modifiers) ? element.props.modifiers : [];
+const idOf = (element: Instance): string | undefined =>
+  modifiersOf(element).find(m => m.$type === 'testID')?.testID ?? element.props.testID;
+
+/** The native event of a tap, per view. */
+const PRESS = ['onButtonPressed', 'onItemPressed', 'onSurfaceClick', 'onPress'];
+
+export function androidTree(root: Root) {
+  const all = (type: string) => root.container.queryAll(i => i.type === type);
+  const ids = (id: string) => root.container.queryAll(i => typeof i.type === 'string' && idOf(i) === id);
+  const has = (id: string) => ids(id).length > 0;
+  const get = (id: string) => {
+    const found = ids(id);
+    if (found.length !== 1) throw new Error(`${found.length} elements have the testID ${id}. There are: ${testIDs().join(', ')}`);
+    return found[0];
+  };
+  const testIDs = () => root.container.queryAll(i => typeof i.type === 'string' && idOf(i) !== undefined).map(i => idOf(i)!);
+  const textsIn = (instance: Pick<Instance, 'queryAll'>) =>
+    instance.queryAll(i => i.type === 'TextView').map(i => String(i.props.text ?? ''));
+
+  /** What a tap on the element does; undefined: nothing, it is disabled. */
+  const handlerOf = (id: string): (() => void) | undefined => {
+    const element = get(id);
+    if (element.props.enabled === false) return undefined;
+    const native = PRESS.map(name => element.props[name]).find(Boolean);
+    if (native) return () => native({ nativeEvent: {} });
+    const listener = modifiersOf(element).find(m => m.$type === 'clickable' || m.$type === 'toggleable')?.eventListener;
+    return listener && (() => listener({}));
+  };
+  const press = async (id: string) => {
+    const handler = handlerOf(id);
+    if (!handler) throw new Error(id + ' does nothing when tapped');
+    await act(async () => handler());
+  };
+
+  return {
+    all, has, get, testIDs, press,
+    isEnabled: (id: string) => handlerOf(id) !== undefined,
+    /** Every text on the screen, or in the element with this testID. */
+    texts: (id?: string) => textsIn(id === undefined ? root.container : get(id)),
+    /** What TalkBack says instead of the texts. */
+    spoken: (id: string) => modifiersOf(get(id)).find(m => m.$type === 'semantics')?.contentDescription,
+    modifier: (id: string, type: string) => modifiersOf(get(id)).find(m => m.$type === type) as Record<string, unknown> | undefined,
+    /** Types into a text field, as the native view reports it. */
+    type: (id: string, text: string) => act(async () => get(id).props.onValueChange({ nativeEvent: { text } })),
+    /** The user swipes the open sheet down or taps beside it. */
+    leaveSheet: (how: 'swipe' | 'scrim') => act(async () => all('Sheet').at(-1)!.props.leave(how)),
+    /** Back, as Android hands it out: to an open dialog or menu, then the sheet, then the app. False: it would leave the app. */
+    async back(): Promise<boolean> {
+      const popup = [...all('AlertDialogView'), ...all('DropdownMenuView').filter(m => m.props.expanded)].at(-1);
+      const sheet = all('Sheet').at(-1);
+      const { BackHandler } = jest.requireActual('react-native');
+      const exit = jest.spyOn(BackHandler, 'exitApp').mockImplementation(() => {});
+      try {
+        await act(async () => {
+          if (popup) popup.props.onDismissRequest({ nativeEvent: {} });
+          else if (sheet) sheet.props.leave('back');
+          else DeviceEventEmitter.emit('hardwareBackPress');
+        });
+        return exit.mock.calls.length === 0;
+      } finally {
+        exit.mockRestore();
+      }
+    },
+  };
+}

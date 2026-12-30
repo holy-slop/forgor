@@ -1,6 +1,10 @@
+export { ColorField } from './src/ColorField';
+export { Held } from './src/Held';
 export { ReorderableList, type ReorderableListHandle, type ReorderableListProps } from './src/ReorderableList';
+export { Sheet, type SheetProps } from './src/Sheet';
+export { useSheetBack, useSheetGuard } from './src/sheetHandlers';
 export { SwipeRow, type SwipeAction, type SwipeRowProps } from './src/SwipeRow';
 export {
   TitleField, type RowAbove, type TitleEvent, type TitleFieldHandle, type TitleFieldProps, type TitlePlace,
 } from './src/TitleField';
-export { systemBarsPadding } from './src/modifiers';
+export { spoken, systemBarsPadding } from './src/modifiers';

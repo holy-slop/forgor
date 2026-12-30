@@ -10,6 +10,7 @@ const mockCommits: string[] = [];
 jest.mock('expo', () => {
   const React = jest.requireActual('react');
   return {
+    ...jest.requireActual('expo'),
     requireNativeView: (_module: string, view: string) => {
       function NativeView({ ref, ...props }: { ref?: React.Ref<unknown> }) {
         React.useImperativeHandle(ref, () => ({ scrollToKey: mockScrollToKey }));

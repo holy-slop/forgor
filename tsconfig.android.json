@@ -9,6 +9,7 @@
     "index.ts",
     "App.tsx",
     "modules",
+    "src/xml.d.ts",
     "src/**/*.android.ts",
     "src/**/*.android.tsx",
     "src/**/*.android.test.ts",

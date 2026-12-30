@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 
+import { sameColor } from '../../model/color';
 import { DEFAULT_LIST_COLOR } from '../color';
 import { useEditingActivity } from '../editingActivity';
 
@@ -38,6 +39,11 @@ export interface SettingsSheetProps {
   error?: string;
   /** Saving or not allowed: the form and Done are off. */
   disabled?: boolean;
+  /**
+   * Something outside the draft has unsaved changes (a group's lists, a smart list's filters). On Android the
+   * sheet then asks before it closes, as it does for the draft itself; on iOS swiping it away discards both.
+   */
+  dirty?: boolean;
   /** The list is in edit mode, so `children` with `List.ForEach onMove` show drag handles. */
   editMode?: boolean;
   /** Accent of the header buttons and controls. */
@@ -67,6 +73,7 @@ export function useSettingsDraft({
   };
   const accent = draft.color || badgeColor || DEFAULT_LIST_COLOR;
   const preview = icon !== undefined ? draft.icon : badge;
+  const changed = draft.name !== name || !sameColor(draft.color, color ?? '') || draft.icon !== (icon ?? '');
   const off = !draft.name.trim() || blocked || saveDisabled;
-  return { ids, draft, update, accent, preview, off, save: () => { if (!off) onSave({ ...draft, name: draft.name.trim() }); } };
+  return { ids, draft, changed, update, accent, preview, off, save: () => { if (!off) onSave({ ...draft, name: draft.name.trim() }); } };
 }

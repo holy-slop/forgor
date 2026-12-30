@@ -22,6 +22,8 @@ module.exports = {
       displayName: 'android',
       preset: 'jest-expo/android',
       testMatch: ['<rootDir>/{src,modules}/**/*.android.test.ts?(x)'],
+      // Icons as `{ testUri: <path> }`: jest-expo's own transform makes every asset the same.
+      transform: { ...shared.transform, '\\.xml$': '@react-native/jest-preset/jest/assetFileTransformer.js' },
     },
   ],
 };
