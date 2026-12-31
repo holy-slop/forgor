@@ -1,6 +1,6 @@
 # SwiftUI and `@expo/ui`
 
-Read before UI work, together with [UI preferences](ui-preferences.md).
+Read before UI work on iOS, together with [UI preferences](ui-preferences.md). For Android read [Compose and `@expo/ui`](compose-ui.md) instead.
 
 ## SwiftUI List rows
 

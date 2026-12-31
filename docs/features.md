@@ -1,6 +1,8 @@
 # Features and limits
 
-Forgor brings an Apple Reminders-style workflow to Nextcloud Tasks and Deck on iOS 26+. It runs in Expo Go with Expo SDK 58 and SwiftUI through `@expo/ui`.
+Forgor brings an Apple Reminders-style workflow to Nextcloud Tasks and Deck, on iOS 26 or later and Android 7 or later. On iOS it runs in Expo Go or as an installed app, with SwiftUI; on Android it is an APK with Jetpack Compose. Both come through `@expo/ui` with Expo SDK 58.
+
+This page says "iPhone" where Android shows "Device", as in **On This Device**. What else differs is under [Android](#android).
 
 ## What you can do
 
@@ -45,10 +47,22 @@ Forgor opens into Home on the iPhone's own lists and boards; an account is optio
 ## Limits and deferred features
 
 - No location triggers, alerts, notifications, flags, priority controls or attachments. Deck omits assignee management and browsing archived items. Sharing management, reminder images, templates, print, a custom app icon and TestFlight distribution are outside v1.
-- Expo Go supports drag reordering within a group of siblings or a column. Use Indent, Outdent and Move to change parents or columns. Native drop-to-nest and cross-column drag need a development build: a SwiftUI module registered through `@expo/ui`'s `ViewModifierRegistry` that drives the drag itself (do not combine `.draggable` with `List.onMove`). A development build on a physical iPhone needs an Apple Developer Program account; a simulator build does not.
+- Dragging reorders within a group of siblings or a column. Use Indent, Outdent and Move to change parents or columns. On iOS native drop-to-nest and cross-column drag need a development build: a SwiftUI module registered through `@expo/ui`'s `ViewModifierRegistry` that drives the drag itself (do not combine `.draggable` with `List.onMove`). A development build on a physical iPhone needs an Apple Developer Program account; a simulator build does not.
 - Nothing syncs while the app is closed; the next launch or return to the foreground does. After an expired sign-in, Sign In Again with the same account resumes pending work.
 - One account at a time; the demo server counts as that account. Deletes made while signed out of an account are not remembered: a kept item deleted then comes back when you sign in again.
 - Saved items that can't be read on the device are kept as they are, never guessed at, until you discard them in Sync Issues.
 - Deck has no conditional writes. Forgor reads each card, column, tag or board just before writing it and merges with what it read, but a change made in the cloud between that read and the write can still be overwritten. A late delivery can duplicate a comment you chose to send again after "may already be posted". Deck stores instants: a local 23:59 due time means date-only, so that exact time is ambiguous and travel can reveal a time.
 - Sync Issues is functional, not polished, and doesn't say who made a cloud change.
 - Recheck embedded time-zone transitions and the first repeated hour after ical.js upgrades.
+
+### Android
+
+The features are the same. These points differ:
+
+- **No Expo Go.** Forgor is installed as an APK from the GitHub release and updated through Obtainium or by hand ([Installing the APK](development.md#installing-the-apk)).
+- **No backup.** Android neither backs up the app's data nor copies it to a new phone (`allowBackup` is off). Uninstalling Forgor deletes the lists and boards that are only on the device.
+- **Signing in** happens in the browser. Forgor can't close the page or see it being closed, and it goes on when you return to the app.
+- **Descriptions of cards** need Android's WebView for rich text. Without a working one they show as plain text; editing works either way.
+- **An open sheet's changes are lost** when the display size or the language of the phone changes, because the app starts again at Home. A new font size or dark mode doesn't do that.
+- **Text typed in a title is saved** also when the app is swiped away in Recents. Changes in a sheet count only from Done, as on iOS.
+- **Conflicts.** If a sync changes an issue while the Sync Issues sheet is open, Done leaves that one out and it is asked again.

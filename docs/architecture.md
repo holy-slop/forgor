@@ -2,7 +2,7 @@
 
 ## Code map
 
-`App.tsx` enters `src/Root.tsx`, which opens the device's workspace and owns the SwiftUI `NavigationStack`. Home opens task lists, smart results and boards. Smart results and boards open cards in a details sheet like the task details sheet (there is no card route); its edits are a draft until Done, and the description is edited in place as Markdown. Search stays on Home. Everything lives in the device's store first; at most one backend (a Nextcloud account or the demo server) is connected, and the sync engine keeps its lists and boards in step. The app connects it after Home renders (`AccountConnection.restore`), so launch never waits for the network. The online-first account layer this replaced was last present at commit `51e68d8`.
+`App.tsx` enters `src/Root.tsx`, which opens the device's workspace and owns the SwiftUI `NavigationStack`. On Android that is `src/Root.android.tsx`, with the same routes in one Compose `Host`; what both do is in `src/useDevice.ts`. Home opens task lists, smart results and boards. Smart results and boards open cards in a details sheet like the task details sheet (there is no card route); its edits are a draft until Done, and the description is edited in place as Markdown. Search stays on Home. Everything lives in the device's store first; at most one backend (a Nextcloud account or the demo server) is connected, and the sync engine keeps its lists and boards in step. The app connects it after Home renders (`AccountConnection.restore`), so launch never waits for the network. The online-first account layer this replaced was last present at commit `51e68d8`.
 
 | Directory | Responsibility |
 | --- | --- |
@@ -11,12 +11,15 @@
 | `src/platform` | SecureStore (`accountStorage.ts`), the SQLite stores (`syncStore.ts` for `forgor.db`, `localMeta.ts`), removal of earlier versions' data (`legacyData.ts`), network state (`connectivity.ts`), foreground and background events (`appState.ts`), clipboard and native link opening |
 | `src/features` | Home (with the Demo submenu), lists, smart results, Deck (with the TipTap Expo DOM component in `deck/editor`), the Nextcloud… sheet (`account/`), the browser login (`auth/browserLogin.ts`, and its own Android version, because Android reports neither the closing of the browser nor lets the app close it), the Sync Issues sheet (`conflicts/`), and the narrow sources the screens read through (`sources.ts`) |
 | `src/ui` | Shared SwiftUI and Compose components, theme, editing interactions, `WorkspaceContext` and `useQuery` |
+| `modules/forgor-compose` | The Kotlin views and modifiers that `@expo/ui` lacks on Android: `ReorderableList`, `SwipeRow`, `TitleField`, `AddField`, `Sheet`, `ClockField`, `ColorField`, `RefreshBox` and the TalkBack, focus and scrolling modifiers (`index.ts`). Rules that need no screen are in files without Compose, with JVM tests |
+| `plugins` | Expo config plugins for Android: the release key (`withReleaseSigning.js`), and changes of the font size without a restart (`withFontSizeChange.js`) |
+| `scripts/android` | Building the APK, and the emulator ([Development](development.md#android)) |
 
 The Node scripts reuse the model and data layers, so both stay free of platform and UI imports. See the [API reference](nextcloud-api.md) for wire formats.
 
 ### Android views
 
-A view has its Compose version in a `.android.tsx` file beside the SwiftUI one, with the same names, props and testIDs; what both do is in a hook (`useHomeScreen.ts`, `useDevice.ts`). `src/__tests__/platformImports.test.ts` keeps SwiftUI out of the Android bundle and Compose out of iOS's.
+A view has its Compose version in a `.android.tsx` file beside the SwiftUI one, with the same names, props and testIDs; what both do is in a hook (`useHomeScreen.ts`, `useDevice.ts`). `src/__tests__/platformImports.test.ts` keeps SwiftUI out of the Android bundle and Compose out of iOS's. Causes and pitfalls are in [Compose and `@expo/ui`](compose-ui.md).
 
 - **Screens** are a `Screen` (`src/ui/Screen.android.tsx`: top bar, + button, system bars and keyboard) around one `ReorderableList`, whose last row is a `ScreenEnd`. `Root.android.tsx` slides the open one in over Home, which stays mounted.
 - **Back** goes to an open menu, dialog or swiped row, then to the last enabled `useBack`, then to the open screen, then out of the app. `useGoBack()` is what a screen's arrow does.

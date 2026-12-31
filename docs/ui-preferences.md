@@ -2,6 +2,8 @@
 
 The owner tests every round on the phone. Keep these unless the owner changes them.
 
+They describe iOS. Android follows them with Material's components; see [On Android](#on-android) for what differs.
+
 ## Lists and rows
 
 - **+ bubble** bottom right in the list colour; it adds an empty row in edit mode. No "New Reminder" row.
@@ -47,3 +49,15 @@ The owner tests every round on the phone. Keep these unless the owner changes th
 - **Card previews** are plain text, at most two lines, in both views; the full description is in the sheet.
 - **Card sheet details:** comments are not part of the draft (Send posts at once); Archive and Delete act at once after their alert and close the sheet without applying the draft; Done applies changed fields first, then the column move. The sheet's own completion circle (in the title row) shows only on boards without a done column.
 - **Board screen:** List view by default; Columns is a paged view with an icon-only Jump control and page dots at the bottom, hidden while editing; board search works like list search. No column counts and no "add column" page.
+
+## On Android
+
+How the app is now; the owner hasn't confirmed each point.
+
+- **Material's look.** Colours, type, menus, dialogs, date picker and clock are Material's, and list, board and tag colours are the user's. Icons are the Material Symbols that fit the SF Symbols (`src/ui/symbols.android.ts`).
+- **"Device", not "iPhone"**: On This Device, Move to This Device.
+- **Home** marks only groups with a chevron.
+- **A screen** has an arrow at the top left, and comes in from the right over Home. Back closes what opened last.
+- **Dates:** the calendar and the clock open below their rows like on iOS. The clock is a dial, not a wheel, in the phone's 12 or 24-hour format.
+- **Dragging** starts with a long press on a row. TalkBack has actions for it.
+- **Swipe actions, one-field typing, Return and Backspace** behave like iOS, and the keyboard never dips between rows.
