@@ -228,6 +228,18 @@ describe('the same choices as on iOS', () => {
     expect(row.items).toMatchObject([{ label: 'Keep List', red: false }]);
   });
 
+  test('for a board whose move would delete more than was said', async () => {
+    const conflict = base('a', {
+      owner: { kind: 'boards' }, kind: 'containerDeleteChanged', object: { type: 'board', key: 'u', title: 'Plans', where: 'Boards' },
+      options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep It on Nextcloud' }], detail: { reason: 'relocating', losses: ['archived:1', 'archived:2'] },
+    });
+    await show(fakeCenter([conflict]));
+    const row = androidRow('a');
+    expect(row).toEqual(await iosConflict(conflict));
+    expect(row.header).toContain('2 archived cards with any comments would be deleted');
+    expect(row.items).toMatchObject([{ label: 'Delete Anyway', red: true }, { label: 'Keep It on Nextcloud', red: false }]);
+  });
+
   test('for the choice made and the reason it failed', async () => {
     const conflict = deleted('a');
     await show(fakeCenter([conflict], () => { throw new ResolutionRefused('This list is read-only.'); }));

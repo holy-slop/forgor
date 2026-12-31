@@ -3,6 +3,7 @@ import { runInSession } from '../session';
 import { HttpError } from '../errors';
 import { normalizeColor, toDeckDate } from './dates';
 import {
+  boardLosses,
   buildCardPutBody,
   mapBoard,
   mapCard,
@@ -189,6 +190,11 @@ export class DeckClient implements DeckApi {
 
   async listStacks(boardId: number): Promise<DeckStack[]> {
     return mapStacks(await this.rest<RawStack[]>('GET', `/boards/${boardId}/stacks`));
+  }
+
+  async listLosses(boardId: number): Promise<string[]> {
+    const active = await this.rest<unknown>('GET', `/boards/${boardId}/stacks`);
+    return boardLosses(active, await this.rest<unknown>('GET', `/boards/${boardId}/stacks/archived`));
   }
 
   async createStack(boardId: number, title: string, order: number): Promise<DeckStack> {

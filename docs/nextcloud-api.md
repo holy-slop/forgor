@@ -172,6 +172,7 @@ A card in a stack list carries `labels: [{id,title,color,boardId,cardId,...}]`.
 | Op | Request | Body |
 |---|---|---|
 | List with cards | `GET /boards/{boardId}/stacks` | none. Optional `If-Modified-Since` (see A.6). |
+| List with archived cards | `GET /boards/{boardId}/stacks/archived` | none |
 | Create | `POST /boards/{boardId}/stacks` | `{"title":"To do","order":0}` (**both required**) |
 | Update / rename / reorder | `PUT /boards/{boardId}/stacks/{stackId}` | `{"title":"...","order":2}` (**both required**) |
 | Delete | `DELETE /boards/{boardId}/stacks/{stackId}` | none; soft delete (`deletedAt`) |
@@ -189,6 +190,11 @@ A card in a stack list carries `labels: [{id,title,color,boardId,cardId,...}]`.
   the slot** (same algorithm as card reorder in A.4.5). It returns the stacks.
 - The stack list excludes deleted stacks, and (1.19.3) archived and deleted cards
   (`StackMapper::findAll`, `CardMapper::findAllForStacks`). Keep the client-side filter anyway.
+- `GET .../stacks/archived` answers the same stacks with only their archived, not deleted cards
+  (`StackService::findAllArchived`, 1.19.3 **[src]**, not tried live): labels and `attachmentCount` are set,
+  `assignedUsers` and `commentsCount` are not. The active list sets `attachmentCount` (an integer, files of
+  every kind) and `assignedUsers` on each card (`enrichCards`). Forgor reads both lists only before a
+  board's move to the device (`DeckClient.listLosses`), and treats an answer without them as unknown.
 - A stack with no cards has no usable `cards` key (absent/null): use `?? []`.
 - Stack fields **[live]**: `id, title, boardId, deletedAt, lastModified, cards[], order, isDoneColumn,
   ETag` (`isDoneColumn` since Deck 1.18 **[src: tags]**). The **stack list has no `ETag` header and
@@ -950,6 +956,8 @@ A create (`If-None-Match: *` at a file name claimed on the device) that meets a 
 **Lists** — A list is created at an address claimed on the device and stored, marked `attempted`, before its MKCALENDAR. A 405 or 409 means the address is taken: after a try that may have landed the list there is adopted, otherwise another address is claimed and stored before the next try (at most three). Its tasks go out once the list is confirmed (its create answered, or listed). Before a list's DELETE, its tasks are read again when they were never read or the ctag moved since (`contentToken`); a task Forgor didn't know (new, or another ETag) asks first (`containerDeleteChanged`). Directly before the DELETE the calendar is asked for events and journal entries (B.3): with any it isn't deleted, and an answer that fails or can't be read sends no DELETE. A list missing from discovery or turned read-only with unsent work becomes `containerGone` or `readOnly`.
 
 **Deck** — Deck has no conditional writes (A.6), so the sync engine reads before every write and keeps no op queue: what waits to be sent is a row's state against its stored base. Each pass lists the boards (a 404 means the server has no Deck app: no boards, and the boards step skips quietly), then reads every board whose `lastModified` changed or that has changes to send. Every board, column, tag and card write reads the item fresh in the same pass, merges base, local and fresh, and writes only the fields that differ from the fresh read; nothing is written when the cloud already has the result. A card edit is a GET of the card, then the tag assign and remove calls, then one full PUT built from that read plus the merged fields (so owner, start date, type and order survive). A change the cloud makes between that read and the write can still be overwritten: this race window cannot be closed on the client. Within a board the pass sends column and tag creates, renames and order first, then card moves and the cards' other changes, then column and tag deletes, then comments. Deck answers a missing id with 403 or 404; tell gone from forbidden by reading the container again (a card GET that 404s is looked up in the stack listing: still listed, it is read at its place; absent, the edit is `editedDeleted`: Restore with My Edits, as a new card, or Accept Deletion). Deck answers some refusals with a 500 and a readable message ("Operation not allowed. This board is archived.", "Label does not exist"): the transport maps the known ones to fixed wording (`DeckRefusal`, never the body itself) and they refuse the change at once. Offline and sign-in failures end the pass without counting an attempt; other 5xx, 408, 429 and non-HTTP errors count an attempt and refuse the change on the fifth (`MAX_ATTEMPTS`); any other 4xx refuses it at once. A refused change waits in a `readOnly` conflict with Try Again and Discard My Change (which rolls it back).
+
+**A board's move to the device** — Directly before its DELETE both stack lists are read (A.3) for archived cards, attachments, assigned people and start dates. Any the user wasn't told about ask first (#55); offline ends the pass, any other failure or an answer that doesn't say counts as a failed delete and sends no DELETE.
 
 **Uncertain creates** — A card, column or board create is stamped (`sent`: device time and the ids its container already had) and stored before its POST. If the answer was lost, the next run lists the container first and adopts an item that wasn't known, isn't another row's, has the title (and colour, for boards) and was modified no earlier than the stamp less 15 minutes (`ADOPT_WINDOW_S = 900`: the stamp is device time, `lastModified` server time). Without a match the POST did not commit and is sent again. A tag create always reads the board first and adopts a tag with the same name (`tagKey`), so a lost answer can't make a second one.
 

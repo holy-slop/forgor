@@ -1,5 +1,5 @@
 import { DEVICE_NAME } from '../../data/deviceName';
-import { holdsOtherText } from '../../data/losses';
+import { holdsOtherText, lossesText } from '../../data/losses';
 import type { StorageIssue } from '../../data/store/localStore';
 import type { Conflict } from '../../data/sync/conflicts';
 import { formatValue, type FormatContext } from './format';
@@ -79,9 +79,13 @@ function conflictText(conflict: Conflict): string {
         ? `This ${noun} was deleted in the cloud, but it has changes that weren’t sent.`
         : `Where this ${noun} was is gone from the cloud, so its changes can’t be sent.`;
     case 'containerDeleteChanged':
-      return conflict.detail?.reason === 'relocating'
-        ? `You moved this ${noun} to This ${DEVICE_NAME}, but things in it were added or changed in the cloud.`
-        : `You deleted this ${noun} here, but things in it were added or changed in the cloud.`;
+      if (conflict.detail?.reason === 'relocating') {
+        const { losses, changed } = conflict.detail;
+        const going = losses?.length ? `${lossesText(losses)} would be deleted with it in the cloud.` : '';
+        const edits = !going || changed ? 'things in it were added or changed in the cloud' : '';
+        return `You moved this ${noun} to This ${DEVICE_NAME}, but ${edits && going ? `${edits}, and ${going}` : going || edits + '.'}`;
+      }
+      return `You deleted this ${noun} here, but things in it were added or changed in the cloud.`;
     case 'readOnly': {
       const cause = readOnlyCause(conflict);
       return cause === 'holdsOther' ? holdsOtherText(conflict.detail!.holdsOther!) : READ_ONLY_TEXT[cause](noun);
@@ -100,7 +104,8 @@ function whatHappened(conflict: Conflict): string {
     case 'deletedEdited':
       return 'Deleted here, changed in the cloud';
     case 'containerDeleteChanged':
-      return conflict.detail?.reason === 'relocating' ? `Moved to This ${DEVICE_NAME}, changed in the cloud` : 'Deleted here, changed in the cloud';
+      if (conflict.detail?.reason !== 'relocating') return 'Deleted here, changed in the cloud';
+      return `Moved to This ${DEVICE_NAME}, ${conflict.detail.losses?.length ? 'more would be deleted' : 'changed in the cloud'}`;
     case 'moveClash':
       return 'Moved here and in the cloud';
     case 'containerGone':

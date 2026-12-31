@@ -32,6 +32,8 @@ export interface SyncMeta {
  * it went out (decision 8), so it may have landed even when its answer was lost. `back`: the user
  * chose the backend again after the delete was sent; the next listing settles it (still listed:
  * the move just ends; missing: the item is created there again), and until then it stays here.
+ * `told`: on a board, what the user was told is deleted with it (the keys of `BoardsBackend.readLosses`);
+ * anything else found right before the delete asks (#55).
  */
 export interface Relocating {
   from: string;
@@ -43,6 +45,7 @@ export interface Relocating {
   refused?: true;
   sent?: true;
   back?: true;
+  told?: string[];
 }
 
 /**

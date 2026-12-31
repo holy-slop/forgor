@@ -120,6 +120,8 @@ export interface DeckApi {
   removeLabel(card: CardRef, labelId: number): Promise<void>;
 
   listStacks(boardId: number): Promise<DeckStack[]>;
+  /** What deleting the board deletes that Forgor doesn't show, a key for each thing (`boardLosses`). */
+  listLosses(boardId: number): Promise<string[]>;
   createStack(boardId: number, title: string, order: number): Promise<DeckStack>;
   updateStack(boardId: number, stackId: number, patch: Partial<Pick<DeckStack, 'title' | 'order'>>): Promise<DeckStack>;
   deleteStack(boardId: number, stackId: number): Promise<void>;

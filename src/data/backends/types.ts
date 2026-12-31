@@ -110,6 +110,11 @@ export interface BoardsBackend {
   /** `current`: the board as just listed (the fields not in the patch are sent as it has them). */
   updateBoard(ref: BoardRef, patch: { title?: string; color?: string }, current?: RemoteBoard): Promise<WriteResult<RemoteBoard>>;
   archiveBoard(ref: BoardRef, current?: RemoteBoard): Promise<WriteResult<void>>;
+  /**
+   * What deleting the board would delete that the app doesn't keep (`losses.ts`: archived cards,
+   * attachments, assigned people, start dates), a key for each thing. Throws when it can't be told.
+   */
+  readLosses(board: BoardRef): Promise<string[]>;
   removeBoard(ref: BoardRef): Promise<WriteResult<void>>;
   createColumn(board: BoardRef, input: { title: string; order: number }): Promise<WriteResult<RemoteColumn>>;
   updateColumn(board: BoardRef, columnId: number, patch: { title?: string; order?: number }): Promise<WriteResult<RemoteColumn>>;

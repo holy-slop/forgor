@@ -18,7 +18,7 @@ export const EMPTY_DRAFT: ConflictDraft = {};
  */
 export function draftKey(conflict: Conflict): string {
   const { id, detectedAt, fields, options, detail } = conflict;
-  return id + '\u0000' + JSON.stringify([detectedAt, fields, options, detail?.reason, detail?.keys]);
+  return id + '\u0000' + JSON.stringify([detectedAt, fields, options, detail?.reason, detail?.keys, detail?.losses]);
 }
 
 /** What Done applies for the row, or undefined while nothing (known) is chosen. */

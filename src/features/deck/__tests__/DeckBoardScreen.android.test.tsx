@@ -766,6 +766,7 @@ describe('Board Settings', () => {
     await open();
     expect(screen.has('archive-board')).toBe(false);
     await screen.press('delete-board');
+    expect(root.container.queryAll((i) => i.props.text === 'All columns and cards on this board, archived cards too, will be deleted.')).not.toHaveLength(0);
     await screen.press('deck-confirm');
     expect(deleteBoard).toHaveBeenCalled();
     await act(async () => root.unmount());

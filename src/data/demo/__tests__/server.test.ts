@@ -325,6 +325,19 @@ describe('the demo server', () => {
     expect(await work(again)).toBeDefined();
   });
 
+  it('Add Unseen Items: Launch Plan holds what the device wouldn’t keep, and its reading still skips archived cards', async () => {
+    const server = await createDemoServer({ now: () => NOW, records: new MemorySyncStore(), timers: manualTimers().timers });
+    const boards = server.adapter.boards!;
+    const { ref } = (await boards.listContainers()).find((b) => b.fields.title === 'Launch Plan')!;
+    expect(await boards.readLosses(ref)).toEqual([]);
+    server.faults.addUnseen();
+    const kinds = async () => (await boards.readLosses(ref)).map((key) => key.split(':')[0]);
+    expect(await kinds()).toEqual(['archived', 'attachment', 'person', 'start']);
+    expect(JSON.stringify(await boards.readContents(ref))).not.toContain('Old draft');
+    server.faults.addUnseen();
+    expect(await kinds()).toEqual(['archived', 'archived', 'attachment', 'attachment', 'person', 'start']);
+  });
+
   it('Fail Next Move fails one move; Hide a List leaves the list out of the listing', async () => {
     const records = new MemorySyncStore();
     const server = await createDemoServer({ now: () => NOW, records, timers: manualTimers().timers });

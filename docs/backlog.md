@@ -4,12 +4,6 @@ Refactors, and faults we know of. Add an entry with its scope and starting files
 
 ## Faults on both systems
 
-### Data loss: the owner decides
-
-- **Moving a board to the device** deletes it on the server with its archived cards and their comments, which Forgor never reads, and drops start dates, assigned people and attachments. The question before it doesn't say so. (`data/engine/relocate.ts`, `ui/details/useLocation.ts`)
-
-### Others
-
 - **A dropped connection isn't always "offline".** `toAppError` doesn't know the `FetchError` of `expo/fetch`. Five in a row can put a change in Sync Issues, and a full pass that failed can count as done for five minutes. Found by reading, not tried. (`data/errors.ts`)
 - If storing a new account fails at Sign In, its app password isn't revoked; Sign In Again does revoke it. (`data/account/connection.ts` `signIn`)
 - A title that a sync renames while its row is open goes back to the old one on leaving the row, even if nothing was typed. (`model/reducer.ts` `blurEdit`, `features/tasks/useEditableTitle.ts`)

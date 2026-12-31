@@ -96,6 +96,7 @@ export function testScopedDeck(api: DeckApi): DeckApi {
   return {
     listBoards: () => api.listBoards(),
     listStacks: (boardId) => api.listStacks(boardId),
+    listLosses: (boardId) => api.listLosses(boardId),
     getBoard: (boardId) => api.getBoard(boardId),
     getCard: (ref) => api.getCard(ref),
     readCard: (ref) => api.readCard(ref),

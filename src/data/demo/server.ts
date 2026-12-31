@@ -43,7 +43,8 @@ export interface DemoFaults {
   hideList(id: string): void;
   /**
    * Another app adds what Forgor doesn't show: a calendar event to the list Work (else the first
-   * listed one). Each call adds more.
+   * listed one), and to the first board (Launch Plan) an archived card with a comment, and
+   * an attachment, a person and a start date on its first card. Each call adds more.
    */
   addUnseen(): void;
   /** The lists Hide a List can hide: the listed ones, in listing order. */
@@ -229,6 +230,8 @@ export async function createDemoServer(options: DemoServerOptions): Promise<Demo
       const list = listed.find((l) => l.url === WORK.url) ?? listed[0];
       const uid = defaultNewUid();
       if (list) todos.seed(uid, demoEvent(uid, now()), list.url);
+      const board = deck.snapshot().boards.find((b) => !b.deletedAt && !b.archived);
+      if (board) deck.addUnseen(board.id);
       tell();
     },
     lists: () => lists.all().filter((list) => !lists.hidden.has(list.url)).map((list) => ({ id: list.url, name: list.displayName })),

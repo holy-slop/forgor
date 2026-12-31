@@ -536,6 +536,14 @@ test.each<[string, Partial<Conflict>, string[], RegExp, string]>([
     owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' },
     options: [{ id: 'retry', label: 'Keep List' }], detail: { reason: 'refused', holdsOther: 'move' },
   }, ['Keep List'], /Moving it would delete them too/, 'Not moved: it also holds events'],
+  ['a board whose move to This iPhone would delete more (#55)', {
+    owner: { kind: 'boards' }, kind: 'containerDeleteChanged', object: { type: 'board', key: 'u', title: 'Plans', where: 'Boards' },
+    options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep It on Nextcloud' }], detail: { reason: 'relocating', losses: ['archived:1', 'start:2'] },
+  }, ['Delete Anyway', 'Keep It on Nextcloud'], /^You moved this board to This iPhone, but 1 archived card with any comments and the start dates would be deleted with it in the cloud\.$/, 'Moved to This iPhone, more would be deleted'],
+  ['a board that also changed after its pull (#55)', {
+    owner: { kind: 'boards' }, kind: 'containerDeleteChanged', object: { type: 'board', key: 'u', title: 'Plans', where: 'Boards' },
+    options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep It on Nextcloud' }], detail: { reason: 'relocating', losses: ['attachment:1:1'], changed: true },
+  }, ['Delete Anyway', 'Keep It on Nextcloud'], /but things in it were added or changed in the cloud, and 1 attachment would be deleted with it in the cloud\.$/, 'Moved to This iPhone, more would be deleted'],
   ['a move the server refused', {
     owner: { kind: 'transfer', id: 't' }, kind: 'readOnly', object: { type: 'task', key: 'u', title: 'Report', where: 'Work' },
     options: [{ id: 'retry', label: 'Try Again' }, { id: 'cancel', label: 'Cancel Move' }],

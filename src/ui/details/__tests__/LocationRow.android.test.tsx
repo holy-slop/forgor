@@ -40,7 +40,7 @@ test('it says so while it checks, then asks', async () => {
   await act(async () => answer({}));
   expect(texts()).toEqual(expect.arrayContaining(['Demo Server', 'Move to This Device?', '"Work" will be deleted from Demo Server, and your other devices will lose it.']));
   await screen.press('location-confirm');
-  expect(onChange).toHaveBeenCalledWith(null);
+  expect(onChange).toHaveBeenCalledWith(null, undefined);
 });
 
 test('what can’t move says why instead', async () => {
@@ -51,4 +51,21 @@ test('what can’t move says why instead', async () => {
   await screen.press('location-cancel');
   expect(texts()).not.toContain('It holds events.');
   expect(onChange).not.toHaveBeenCalled();
+});
+
+test('a board: the question names what goes with it, and the answer tells the engine so', async () => {
+  const losses = ['archived:1', 'archived:2', 'archived:3', 'attachment:4:1', 'attachment:4:2', 'person:4:alex', 'person:5:alex'];
+  await choose();
+  await act(async () => answer({ losses }));
+  expect(texts()).toContain('"Work" will be deleted from Demo Server, and your other devices will lose it. 3 archived cards with any comments, 2 attachments and the assigned people will be deleted.');
+  await screen.press('location-confirm');
+  expect(onChange).toHaveBeenCalledWith(null, losses);
+});
+
+test('a board that can’t be checked now: the question says so, and what could go', async () => {
+  await choose();
+  await act(async () => answer({ unknown: true }));
+  expect(texts()).toContain('"Work" will be deleted from Demo Server, and your other devices will lose it. Forgor can’t check right now what else is on it: archived cards, attachments, assigned people and start dates would be deleted too. It moves once that is checked, and you’re asked first if there are any.');
+  await screen.press('location-confirm');
+  expect(onChange).toHaveBeenCalledWith(null, undefined);
 });

@@ -1,6 +1,7 @@
 import { useContext, useRef, useState, useSyncExternalStore } from 'react';
 
 import { DEVICE_NAME } from '../../data/deviceName';
+import { LOSSES_UNKNOWN, lossesText } from '../../data/losses';
 import type { Location, MoveCheck } from '../../data/workspace';
 import { WorkspaceContext } from '../WorkspaceContext';
 
@@ -8,8 +9,9 @@ export interface LocationRowProps {
   /** The backend's id, or null for On This iPhone. */
   value: string | null;
   options: readonly Location[];
-  onChange(id: string | null): void;
-  /** Asked before the question of a move to the device: why it can't move. */
+  /** `told`: what the question said is deleted with a board (`MoveCheck.losses`). */
+  onChange(id: string | null, told?: string[]): void;
+  /** Asked before the question of a move to the device: why it can't move, or what else goes. */
   check?(): Promise<MoveCheck>;
   testID: string;
   /** The list's or board's name, for the question. */
@@ -47,14 +49,17 @@ export function useLocationRow({ value, options, onChange, check, name }: Omit<L
   };
   const confirm = () => {
     setAsking(false);
-    onChange(null);
+    onChange(null, found.losses);
   };
+  const losses = lossesText(found.losses ?? []);
+  const more = found.unknown ? ' ' + LOSSES_UNKNOWN
+    : losses && ` ${losses[0].toUpperCase()}${losses.slice(1)} will be deleted.`;
   return {
     asking, setAsking, onDevice, choose, confirm, label: checking ? 'Checking…' : current?.label ?? '',
     /** It can't move: `question` says why, and there is nothing to confirm. */
     refused: !!found.refused,
     title: found.refused ? `“${name}” Can’t Be Moved` : `Move to This ${DEVICE_NAME}?`,
-    question: found.refused ?? `"${name}" will be deleted from ${onDevice ? 'its server' : current.label}, and your other devices will lose it.`,
+    question: found.refused ?? `"${name}" will be deleted from ${onDevice ? 'its server' : current.label}, and your other devices will lose it.${more}`,
   };
 }
 
@@ -72,5 +77,5 @@ export function useContainerLocation(kind: 'list' | 'board', id: string) {
     return !row?.sync || row.sync.deleted || (row.sync.relocating && !row.sync.relocating.back) ? null : row.sync.backend;
   });
   if (!workspace || options.length < 2) return undefined;
-  return { value, options, onChange: (to: string | null) => workspace.setLocation(kind, id, to), check: () => workspace.checkMove(kind, id) };
+  return { value, options, onChange: (to: string | null, told?: string[]) => workspace.setLocation(kind, id, to, told), check: () => workspace.checkMove(kind, id) };
 }

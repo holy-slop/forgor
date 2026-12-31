@@ -88,6 +88,9 @@ interface Card {
   owner: string;
   /** In assignment order; Deck allows duplicates. */
   labelIds: number[];
+  /** How many files hang on it, and who it is assigned to (missing in states saved before they existed). */
+  attachments?: number;
+  assigned?: string[];
 }
 
 interface Comment {
@@ -191,6 +194,7 @@ export class MemoryDeckServer {
       ['rest', 'PUT', new RegExp(`^/boards/${n}$`), ([b], body) => this.updateBoard(b, body)],
       ['rest', 'DELETE', new RegExp(`^/boards/${n}$`), ([b]) => this.deleteBoard(b)],
       ['rest', 'GET', new RegExp(`^/boards/${n}/stacks$`), ([b]) => this.listStacks(b)],
+      ['rest', 'GET', new RegExp(`^/boards/${n}/stacks/archived$`), ([b]) => this.listArchived(b)],
       ['rest', 'POST', new RegExp(`^/boards/${n}/stacks$`), ([b], body) => this.createStack(b, body)],
       ['rest', 'GET', new RegExp(`^/boards/${n}/stacks/${n}$`), ([b, s]) => this.stackJson(this.liveStack(b, s))],
       ['rest', 'PUT', new RegExp(`^/boards/${n}/stacks/${n}$`), ([b, s], body) => this.updateStack(b, s, body)],
@@ -289,7 +293,7 @@ export class MemoryDeckServer {
   /** Dates in Deck's stored form, e.g. "2026-03-01T09:00:00+00:00". `order` defaults to the end. */
   addCard(stackId: number, input: {
     id?: number; title: string; description?: string; order?: number; duedate?: string | null; startdate?: string | null;
-    done?: string | null; archived?: boolean; labelIds?: number[]; owner?: string;
+    done?: string | null; archived?: boolean; labelIds?: number[]; owner?: string; attachments?: number; assigned?: string[];
   }): number {
     const siblings = [...this.cards.values()].filter((c) => c.stackId === stackId);
     const at = this.tick();
@@ -298,7 +302,7 @@ export class MemoryDeckServer {
       order: input.order ?? (siblings.length ? Math.max(...siblings.map((c) => c.order)) + 1 : 0),
       duedate: storeDate(input.duedate), startdate: storeDate(input.startdate), done: storeDate(input.done),
       archived: !!input.archived, deletedAt: 0, lastModified: at, createdAt: at, owner: input.owner ?? this.user.uid,
-      labelIds: [...(input.labelIds ?? [])],
+      labelIds: [...(input.labelIds ?? [])], attachments: input.attachments ?? 0, assigned: [...(input.assigned ?? [])],
     };
     this.cards.set(card.id, card);
     return card.id;
@@ -337,10 +341,30 @@ export class MemoryDeckServer {
   }
 
   /** An edit made by another client (e.g. the Deck web UI). */
-  tamper(cardId: number, patch: Partial<Pick<Card, 'title' | 'description' | 'duedate' | 'done' | 'order' | 'startdate'>>): void {
+  tamper(cardId: number, patch: Partial<Pick<Card, 'title' | 'description' | 'duedate' | 'done' | 'order' | 'startdate' | 'attachments' | 'assigned'>>): void {
     const card = this.cards.get(cardId);
     if (!card) throw new Error(`No card ${cardId}`);
     Object.assign(card, patch, { lastModified: this.tick() });
+    this.changed?.();
+  }
+
+  /**
+   * Another client adds what Forgor doesn't show to the board: an archived card with a comment, and an
+   * attachment, a person and a start date on its first card.
+   */
+  addUnseen(boardId: number): void {
+    const stack = this.listStacks(boardId)[0];
+    if (!stack) return;
+    const archived = this.addCard(stack.id, { title: 'Old draft', archived: true });
+    this.addComment(archived, { message: 'Kept for later.', actorId: 'alex', actorDisplayName: 'Alex Example' });
+    const card = [...this.cards.values()].find((c) => this.stacks.get(c.stackId)?.boardId === boardId && !c.archived && !c.deletedAt);
+    if (card) {
+      Object.assign(card, {
+        attachments: (card.attachments ?? 0) + 1, assigned: [...new Set([...(card.assigned ?? []), 'alex'])],
+        startdate: card.startdate ?? this.nowIso(), lastModified: this.tick(),
+      });
+    }
+    this.touchBoard(boardId);
     this.changed?.();
   }
 
@@ -503,8 +527,9 @@ export class MemoryDeckServer {
     if (enriched) {
       json.labels = card.labelIds.map((id) => this.labels.get(id)).filter((l): l is Label => !!l)
         .map((l) => this.labelJson(l, card.id));
-      json.assignedUsers = [];
-      json.attachments = null;
+      json.assignedUsers = (card.assigned ?? []).map((uid, i) => ({ id: card.id * 100 + i, participant: this.ownerJson(uid), cardId: card.id, type: 0 }));
+      json.attachments = null; // only one card's own GET lists them
+      json.attachmentCount = card.attachments ?? 0;
     }
     return json;
   }
@@ -569,6 +594,15 @@ export class MemoryDeckServer {
       .filter((s) => s.boardId === boardId && !s.deletedAt)
       .sort((a, b) => a.order - b.order || a.id - b.id)
       .map((s) => this.stackJson(s));
+  }
+
+  /** The stacks with their archived cards only, not enriched but for their labels and attachment counts. */
+  private listArchived(boardId: number) {
+    return this.listStacks(boardId).map((stack) => ({
+      ...stack,
+      cards: [...this.cards.values()].filter((c) => c.stackId === stack.id && c.archived && !c.deletedAt)
+        .map((c) => ({ ...this.cardJson(c), assignedUsers: null, commentsCount: null })),
+    }));
   }
 
   private createStack(boardId: number, body: Body) {

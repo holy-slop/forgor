@@ -2,7 +2,7 @@ import { createDemoAdapter } from '../backends/demo';
 import type { BackendAdapter } from '../backends/types';
 import { MemoryDeckServer } from '../deck/memoryServer';
 import { SyncEngine } from '../engine/engine';
-import { AuthError, OfflineError } from '../errors';
+import { AuthError, HttpError, OfflineError } from '../errors';
 import { MemoryListCollections } from '../demo/collections';
 import { LocalMeta, MemoryKeyValueStore } from '../local';
 import { MemoryTodoStore } from '../memoryStore';
@@ -405,6 +405,61 @@ describe('Workspace with a backend', () => {
       await settle();
       expect(server.lists.all()).toEqual([]);
       expect((await workspace.meta.getGroups())[0].listIds).toEqual([]);
+      workspace.dispose();
+    });
+  });
+
+  describe('what a board’s move to the device would delete (#55)', () => {
+    async function withBoard() {
+      const { workspace } = await makeWorkspace();
+      const deck = new MemoryDeckServer();
+      const remote = deck.addBoard({ title: 'Plans', color: '0082c9' });
+      const old = deck.addCard(deck.addStack(remote, { title: 'To do', order: 0 }), { title: 'Old', archived: true });
+      const network = { online: true };
+      deck.network = network;
+      const adapter = createDemoAdapter({ deck });
+      await workspace.connect(adapter);
+      await settle();
+      const id = [...workspace.store.getState().tables.boards.keys()][0];
+      return { workspace, deck, remote, old, network, adapter, id };
+    }
+
+    it('online: names it, and the move told of it goes without another question', async () => {
+      const { workspace, deck, remote, old, id } = await withBoard();
+      const check = await workspace.checkMove('board', id);
+      expect(check).toEqual({ losses: [`archived:${old}`] });
+      workspace.setLocation('board', id, null, check.losses);
+      await workspace.sync();
+      await settle();
+      expect(workspace.conflicts.getSnapshot().conflicts).toEqual([]);
+      expect(deck.board(remote)?.deletedAt).toBeGreaterThan(0);
+      workspace.dispose();
+    });
+
+    it('offline, on an error and without an answer it isn’t known; the move then waits for the question', async () => {
+      const { workspace, deck, remote, network, adapter, id } = await withBoard();
+      const read = jest.spyOn(adapter.boards!, 'readLosses');
+      read.mockRejectedValueOnce(new HttpError('x', 500));
+      expect(await workspace.checkMove('board', id)).toEqual({ unknown: true });
+      read.mockReturnValueOnce(new Promise(() => undefined));
+      const late = workspace.checkMove('board', id);
+      await jest.advanceTimersByTimeAsync(8_000);
+      expect(await late).toEqual({ unknown: true });
+      network.online = false;
+      expect(await workspace.checkMove('board', id)).toEqual({ unknown: true });
+      workspace.setLocation('board', id, null);
+      network.online = true;
+      await workspace.sync();
+      await settle();
+      expect(deck.board(remote)?.deletedAt).toBe(0);
+      expect(workspace.conflicts.getSnapshot().conflicts).toMatchObject([{ kind: 'containerDeleteChanged', detail: { losses: [expect.any(String)] } }]);
+      workspace.dispose();
+    });
+
+    it('a board not on the server yet has nothing to lose there', async () => {
+      const { workspace, network } = await withBoard();
+      network.online = false;
+      expect(await workspace.checkMove('board', workspace.createBoard({ title: 'New', color: '0082c9' }))).toEqual({});
       workspace.dispose();
     });
   });

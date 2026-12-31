@@ -34,6 +34,9 @@ import {
  * It on <backend>) and the item stays synced until it is answered. Otherwise it is deleted on the
  * server, then kept on the device as Keep on This iPhone keeps it (`keepListOnDevice`,
  * `keepBoardOnDevice`: its sync goes, `origin` stays, other people's comments stay read-only).
+ * A board takes along what isn't here: its archived cards, and attachments, assigned people and start
+ * dates. Directly before its delete, Delete Anyway or not, the server is asked for them; any the user
+ * wasn't told about (`relocating.told`) ask #55 too, and a check that fails counts like the delete.
  * The delete is stamped (`relocating.sent`) and stored before it goes out (decision 8): after a
  * lost answer the item may be gone on the server, so it is never forgotten as deleted on both
  * sides, and moving it back keeps a marker (`relocating.back`, `store/location.ts`) until a
@@ -164,6 +167,8 @@ interface Mover<L extends { token?: string }> {
   listAgain(sync: SyncMeta): Promise<L | undefined>;
   /** The fresh listing has its fields as pulled. */
   sameFields(now: L, pulled: Pulled): boolean;
+  /** What the delete would delete that the user doesn't see here (a board's; a list's `remove` checks itself, #56). Throws when it can't be told. */
+  losses?(listed: L): Promise<string[]>;
   remove(sync: SyncMeta, listed: L): Promise<WriteResult<void>>;
 }
 
@@ -200,6 +205,7 @@ const boardMover = (backend: BoardsBackend): Mover<RemoteBoard> => ({
   },
   listAgain: async (sync) => (await backend.listContainers()).find((cloud) => cloud.ref.id === (sync as BoardSync).remote!.id),
   sameFields: (now, pulled) => now.fields.title === pulled.fields.title && sameColor(now.fields.color, pulled.fields.color),
+  losses: (listed) => backend.readLosses(listed.ref),
   remove: (_sync, listed) => backend.removeBoard(listed.ref),
 });
 
@@ -239,13 +245,30 @@ async function relocate<L extends { token?: string }>(ctx: EngineContext, mover:
       return 'next';
     }
     if (!mover.sameFields(now, pulled) || (pulled.token !== undefined && now.token !== pulled.token)) {
-      await ask(ctx, kind, id);
+      // What would go besides, in the same question; not known now, the check before the delete asks about it.
+      let losses: string[] | undefined;
+      try {
+        losses = await untold(ctx, mover, id, listed);
+      } catch (error) {
+        if (endsPass(outcomeOf(error))) throw error;
+      }
+      await ask(ctx, kind, id, losses, true);
       return 'next';
     }
   }
   stampSent(ctx, kind, id);
   await ctx.stored();
+  let losses: string[];
+  try {
+    losses = await untold(ctx, mover, id, listed);
+  } catch (error) {
+    return failedCheck(ctx, pass, kind, id, error);
+  }
   if (!movingOf(ctx, rowOf(ctx, kind, id)) || rowOf(ctx, kind, id)?.sync?.held) return 'next'; // answered or changed meanwhile
+  if (losses.length) {
+    await ask(ctx, kind, id, losses);
+    return 'next';
+  }
   const result = await mover.remove(sync, listed);
   if (!result.ok && result.holdsOther) {
     // It holds more than reminders (#56): the server has it, so the move is over and what waited is sent.
@@ -258,6 +281,13 @@ async function relocate<L extends { token?: string }>(ctx: EngineContext, mover:
   if (!result.ok && result.outcome !== 'gone') return failed(ctx, pass, kind, id, result);
   await settle(ctx, kind, id);
   return 'next';
+}
+
+/** What the delete would delete that the user wasn't told, asked of the server now. */
+async function untold<L extends { token?: string }>(ctx: EngineContext, mover: Mover<L>, id: string, listed: L): Promise<string[]> {
+  const losses = (await mover.losses?.(listed)) ?? [];
+  const told = new Set(rowOf(ctx, mover.kind, id)?.sync?.relocating?.told);
+  return losses.filter((key) => !told.has(key));
 }
 
 /** Decision 8: the delete is marked sent, stored with `ctx.stored()` before the request. */
@@ -282,13 +312,13 @@ async function settle(ctx: EngineContext, kind: Kind, id: string): Promise<void>
   await (back ? AGAIN[kind](ctx, id) : KEEP[kind](ctx, id));
 }
 
-/** #55: the cloud changed the item after its pull. Recorded first, then the item is held on it. */
-async function ask(ctx: EngineContext, kind: Kind, id: string): Promise<void> {
+/** #55: the cloud changed the item after its pull, or `losses` would go with it unsaid. Recorded first, then the item is held on it. */
+async function ask(ctx: EngineContext, kind: Kind, id: string, losses: string[] = [], changed = false): Promise<void> {
   const row = rowOf(ctx, kind, id)!;
   const conflict: ConflictRecord = {
     id: relocateConflictId(kind, id), owner: OWNERS[kind],
     object: containerObject(kind, id, nameOf(row)),
-    kind: 'containerDeleteChanged', options: [DELETE, keepOn(ctx.backendLabel)], detail: { reason: 'relocating' },
+    kind: 'containerDeleteChanged', options: [DELETE, keepOn(ctx.backendLabel)], detail: { reason: 'relocating', ...(losses.length ? { losses, ...(changed ? { changed } : {}) } : {}) },
   };
   await ctx.hold(kind, id, conflict, (tx) => !!movingOf(ctx, tx.raw(kind, id)));
 }
@@ -381,6 +411,10 @@ export async function resolveRelocation(ctx: EngineContext, kind: Kind, conflict
     const rest = sync.held === conflict.id ? without(sync, 'held') : sync;
     if (!rest.relocating) tx.setSync(kind, id, rest); // moved back meanwhile
     else if (chosen === 'keep') tx.setSync(kind, id, moveEnded(rest));
-    else tx.setSync(kind, id, { ...rest, relocating: { ...rest.relocating, force: true } });
+    else {
+      const { told = [] } = rest.relocating;
+      const { losses } = conflict.detail ?? {}; // told now: only these, so what comes since asks again
+      tx.setSync(kind, id, { ...rest, relocating: { ...rest.relocating, force: true, ...(losses ? { told: [...new Set([...told, ...losses])] } : {}) } });
+    }
   });
 }

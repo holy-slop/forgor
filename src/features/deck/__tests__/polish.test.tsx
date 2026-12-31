@@ -617,7 +617,7 @@ test('board settings lists columns with add, rename and delete', async () => {
 test('board settings rename and recolour on Done, and archive and delete ask first', async () => {
   for (const action of ['archive', 'delete'] as const) {
     // Archive Board is there only for a board that syncs (it has an archive to go back to).
-    const { session, close, find, alerts, press, type } = await renderSettings({}, { synced: action === 'archive' });
+    const { session, close, find, texts, alerts, press, type } = await renderSettings({}, { synced: action === 'archive' });
     const { board } = session.getSnapshot();
     const update = jest.spyOn(session, 'updateBoard');
     // Cancel keeps the board as it was.
@@ -645,6 +645,7 @@ test('board settings rename and recolour on Done, and archive and delete ask fir
     const remove = jest.spyOn(session, action === 'archive' ? 'archiveBoard' : 'deleteBoard');
     await press(action + '-board');
     expect(alerts()).toEqual([`${kind} “${session.getSnapshot().board.title}”?`]);
+    if (action !== 'archive') expect(texts()).toContain('All columns and cards on this board, archived cards too, will be deleted.');
     expect(remove).not.toHaveBeenCalled();
     await press('deck-confirm');
     expect(remove).toHaveBeenCalledTimes(1);

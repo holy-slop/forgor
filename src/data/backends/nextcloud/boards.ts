@@ -181,6 +181,8 @@ export function createBoardsBackend(
     archiveBoard: ({ id }, current) =>
       removal(() => api.updateBoard(id, { archived: true }, current?.origin as DeckBoard | undefined), () => boardClosed(id)),
 
+    readLosses: ({ id }) => api.listLosses(id),
+
     removeBoard: ({ id }) => removal(() => api.deleteBoard(id), () => boardClosed(id)),
 
     createColumn: ({ id }, input) =>

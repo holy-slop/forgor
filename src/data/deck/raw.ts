@@ -3,6 +3,7 @@
  * Write responses are not always enriched (owner as a plain uid, no labels), so the mappers take
  * fallbacks from the card that was read before the write.
  */
+import { HttpError } from '../errors';
 import { fromDeckDate, toDeckDate, toUtcInstant } from './dates';
 import { byOrder } from './order';
 import type { CardPutBody, DeckBoard, DeckCard, DeckComment, DeckLabel, DeckStack } from './types';
@@ -18,7 +19,9 @@ export interface RawLabel {
 }
 
 export interface RawCard {
-  assignedUsers?: { participant?: { uid?: string } | string; type?: number }[] | null;
+  assignedUsers?: { id?: number; participant?: { uid?: string; primaryKey?: string } | string; type?: number }[] | null;
+  /** Files on the card, of every kind; the stack listings always count them. */
+  attachmentCount?: number | null;
   id: number;
   title: string;
   description?: string | null;
@@ -131,6 +134,36 @@ export function mapStack(raw: RawStack): DeckStack {
   if (raw.isDoneColumn !== undefined) stack.isDoneColumn = raw.isDoneColumn;
   if (raw.lastModified !== undefined) stack.lastModified = raw.lastModified;
   return stack;
+}
+
+/**
+ * What deleting the board deletes that Forgor doesn't show, one key for each thing (`losses.ts`): its
+ * archived cards, and the attachments, assigned people and start dates of the others. `active` and
+ * `archived` are the two stack listings as answered. Throws when they don't say.
+ */
+export function boardLosses(active: unknown, archived: unknown): string[] {
+  const unknown = () => new HttpError('Unexpected response from the board server', 502);
+  const cardsOf = (stacks: unknown): RawCard[] => {
+    if (!Array.isArray(stacks)) throw unknown();
+    return (stacks as RawStack[]).filter((s) => !s.deletedAt).flatMap((s) => {
+      if (s.cards !== undefined && s.cards !== null && !Array.isArray(s.cards)) throw unknown();
+      return (s.cards ?? []).filter((c) => !c.deletedAt);
+    });
+  };
+  const keys = cardsOf(archived).map((c) => `archived:${c.id}`);
+  for (const card of cardsOf(active)) {
+    if (card.archived) keys.push(`archived:${card.id}`);
+    if (card.archived) continue;
+    const { attachmentCount: files, assignedUsers: people } = card;
+    if (typeof files !== 'number' || !Array.isArray(people)) throw unknown();
+    for (let i = 1; i <= files; i++) keys.push(`attachment:${card.id}:${i}`);
+    people.forEach((p, i) => {
+      const who = typeof p.participant === 'string' ? p.participant : p.participant?.uid ?? p.participant?.primaryKey ?? p.id ?? i;
+      keys.push(`person:${card.id}:${who}`);
+    });
+    if (card.startdate) keys.push(`start:${card.id}`);
+  }
+  return [...new Set(keys)];
 }
 
 /** Live stacks in board order, each with its active cards in card order. */

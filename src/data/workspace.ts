@@ -13,7 +13,7 @@ import { createBoard, deleteBoard, deleteLabel, mergeLabel, setBoardLocation, up
 import { createList, deleteList, moveTasks, reorderLists, retagAllTasks, setListLocation, updateList } from './store/lists';
 import { ListSession } from './store/listSession';
 import { LocalStore, storageIssue, type StorageIssue, type StorageIssues } from './store/localStore';
-import { listConfirmed, type ListSync } from './engine/types';
+import { listConfirmed, type BoardSync, type ListSync } from './engine/types';
 import type { SyncMeta, TableName } from './store/types';
 import { ConflictCenter, type Resolution } from './sync/conflicts';
 import type { Connectivity } from './sync/connectivity';
@@ -68,6 +68,10 @@ const ALL_BOARD_FEATURES: BoardsBackend['supports'] = { comments: true, labels: 
 export interface MoveCheck {
   /** It can't move, and why. */
   refused?: string;
+  /** What a board's server copy has that the device doesn't keep (`losses.ts`), for the question to name. */
+  losses?: string[];
+  /** The server can't say what a board has: the engine finds out, and asks before it deletes any (#55). */
+  unknown?: true;
 }
 
 /** How long a delete or a move waits for its check; then it goes on as if offline (the engine checks again). */
@@ -439,7 +443,12 @@ export class Workspace implements StorageIssues {
 
   /** What there is to say before the list or board moves to this device (nothing: `{}`). */
   async checkMove(kind: 'list' | 'board', id: string): Promise<MoveCheck> {
-    return kind === 'list' && (await this.listHoldsOther(id)) ? { refused: holdsOtherText('move') } : {};
+    if (kind === 'list') return (await this.listHoldsOther(id)) ? { refused: holdsOtherText('move') } : {};
+    const sync = this.store.getState().tables.boards.get(id)?.sync as BoardSync | undefined;
+    if (!sync?.remote) return {}; // not on a server yet
+    const boards = this.reachable(sync)?.boards;
+    const losses = boards && (await this.answerOf(boards.readLosses(sync.remote)));
+    return losses ? { losses } : { unknown: true };
   }
 
   /** The list's server says now that it holds more than reminders (#56). False when that isn't known. */
@@ -517,13 +526,14 @@ export class Workspace implements StorageIssues {
    * Moves a list or board, recorded at once (docs/conflicts.md #55): to the connected backend
    * (`backend`, which the engine then creates it on with everything in it) or to the device
    * (null: the engine pulls it once, then deletes it on the server and keeps it here). Throws for
-   * a backend not in `locations(kind)`.
+   * a backend not in `locations(kind)`. `told`: what the question before a board's move said is
+   * deleted with it (`MoveCheck.losses`); without it the engine asks about anything there is.
    */
-  setLocation(kind: 'list' | 'board', id: string, backend: string | null): void {
+  setLocation(kind: 'list' | 'board', id: string, backend: string | null, told?: readonly string[]): void {
     if (backend !== null && !this.locations(kind).some((l) => l.id === backend)) {
       throw new Error('That location is not connected');
     }
-    this.store.transact((tx) => (kind === 'list' ? setListLocation : setBoardLocation)(tx, id, backend));
+    this.store.transact((tx) => (kind === 'list' ? setListLocation(tx, id, backend) : setBoardLocation(tx, id, backend, told)));
   }
 
   task(listId: string, uid: string): Task | undefined {

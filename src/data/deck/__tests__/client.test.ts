@@ -326,3 +326,26 @@ it('serializes competing label writes including intervening removals', async () 
   expect(server.calls.filter(call => call.endsWith('/assignLabel'))).toHaveLength(2);
   expect(server.card(id)!.labelIds).toEqual([]);
 });
+
+describe('listLosses: what deleting the board would delete that Forgor doesn’t show', () => {
+  // Deck 1.19 (StackService): the active cards carry the count of their files and the people; the archived listing only archived cards.
+  const active = { id: 1, title: 'A', attachmentCount: 0, assignedUsers: [], startdate: null };
+
+  it('counts archived cards, and attachments, people and start dates of the active ones', async () => {
+    const { client, calls } = recorded(
+      [{ id: 1, cards: [active, { ...active, id: 2, attachmentCount: 2, assignedUsers: [{ id: 9, participant: { uid: 'alex' }, type: 0 }], startdate: '2026-03-01T09:00:00+00:00' }] }, { id: 2 }],
+      [{ id: 1, cards: [{ id: 3, title: 'Old', archived: true, attachmentCount: 4 }] }, { id: 2, cards: [] }],
+    );
+    expect(await client.listLosses(5)).toEqual(['archived:3', 'attachment:2:1', 'attachment:2:2', 'person:2:alex', 'start:2']);
+    expect(calls.map((c) => c.url.replace(/^.*\/api\/v1\.\d/, ''))).toEqual(['/boards/5/stacks', '/boards/5/stacks/archived']);
+  });
+
+  it.each([
+    ['no list of columns', [], { message: 'x' }],
+    ['cards that aren’t a list', [{ id: 1, cards: 'x' }], []],
+    ['a card without its count of files', [{ id: 1, cards: [{ ...active, attachmentCount: undefined }] }], []],
+    ['a card without its people', [{ id: 1, cards: [{ ...active, assignedUsers: null }] }], []],
+  ])('an answer that doesn’t say (%s) throws rather than counting nothing', async (_name, stacks, archived) => {
+    await expect(recorded(stacks, archived).client.listLosses(5)).rejects.toThrow('Unexpected response');
+  });
+});

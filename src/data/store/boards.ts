@@ -22,8 +22,8 @@ export function createBoard(tx: Tx, input: { title: string; color: string }, bac
 }
 
 /** The board's Location: a backend's id, or `null` for this device (`setLocation`). */
-export function setBoardLocation(tx: Tx, id: string, backend: string | null): void {
-  setLocation(tx, 'boards', id, backend);
+export function setBoardLocation(tx: Tx, id: string, backend: string | null, told?: readonly string[]): void {
+  setLocation(tx, 'boards', id, backend, told);
 }
 
 export function updateBoard(tx: Tx, id: string, edit: { title?: string; color?: string; archived?: boolean }): void {

@@ -9,18 +9,19 @@ import type { FormerRemote, SyncMeta, TableName, Tx } from './types';
  * its backend again before then cancels the move. Once its delete was sent (`relocating.sent`) the
  * server may not have it any more, so cancelling keeps a marker (`relocating.back`) until the next
  * listing settles it; choosing this device again then resumes the move. A deleted item, or one
- * already there, is left alone.
+ * already there, is left alone. `told`: what the question before a board's move said goes with it (`Relocating.told`).
  */
-export function setLocation(tx: Tx, table: 'lists' | 'boards', id: string, backend: string | null): void {
+export function setLocation(tx: Tx, table: 'lists' | 'boards', id: string, backend: string | null, told?: readonly string[]): void {
   const row = tx.raw(table, id);
   if (!row || row.sync?.deleted) return;
   const sync = row.sync;
+  const said = told ? { told: [...told] } : {};
   if (backend === null) {
     if (sync && !sync.relocating) {
       const { stays: _stays, ...rest } = sync; // a new try: what was said of the last one is over
-      tx.setSync(table, id, { ...rest, relocating: { from: sync.backend, to: null } });
+      tx.setSync(table, id, { ...rest, relocating: { from: sync.backend, to: null, ...said } });
     }
-    else if (sync?.relocating?.back) tx.setSync(table, id, { ...sync, relocating: { from: sync.backend, to: null, sent: true } });
+    else if (sync?.relocating?.back) tx.setSync(table, id, { ...sync, relocating: { from: sync.backend, to: null, sent: true, ...said } });
     return;
   }
   if (!sync) {

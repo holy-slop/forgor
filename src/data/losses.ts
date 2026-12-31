@@ -7,3 +7,26 @@
 export function holdsOtherText(what: 'delete' | 'move'): string {
   return `This list also holds events or journal entries. ${what === 'delete' ? 'Deleting' : 'Moving'} it would delete them too, so it stays where it is.`;
 }
+
+/** Kinds of losses, in the order they are named, with one and several of them. */
+const LOSSES = {
+  archived: (n: number) => (n === 1 ? '1 archived card with any comments' : `${n} archived cards with any comments`),
+  attachment: (n: number) => (n === 1 ? '1 attachment' : `${n} attachments`),
+  person: () => 'the assigned people',
+  start: () => 'the start dates',
+};
+
+/**
+ * What a board's server copy has that this device doesn't keep (the keys of `BoardsBackend.readLosses`,
+ * `<kind>:<card>…`), counted: "3 archived cards with any comments, 2 attachments and the assigned people".
+ */
+export function lossesText(keys: readonly string[]): string {
+  const parts = Object.entries(LOSSES).flatMap(([kind, text]) => {
+    const count = keys.filter((key) => key.startsWith(kind + ':')).length;
+    return count ? [text(count)] : [];
+  });
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts.join('');
+}
+
+/** The question before a board's move, while the server can't say what is on it. */
+export const LOSSES_UNKNOWN = 'Forgor can’t check right now what else is on it: archived cards, attachments, assigned people and start dates would be deleted too. It moves once that is checked, and you’re asked first if there are any.';

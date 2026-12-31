@@ -50,7 +50,7 @@ export function useBoardSettings({ session, onClose, start, deleteBoard }: Board
     message: confirm?.kind === 'Delete Label' ? 'This tag will be removed from all cards.'
       : confirm?.kind === 'Delete Column' ? 'All cards in this column will also be deleted.'
       : confirm?.kind === 'Archive Board' ? 'The board and its cards move to the archive.'
-      : 'All columns and cards on this board will be deleted.',
+      : 'All columns and cards on this board, archived cards too, will be deleted.',
     cancel: () => setConfirm(undefined),
     confirmed() {
       setConfirm(undefined);

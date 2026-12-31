@@ -57,8 +57,9 @@ export interface Conflict {
    * order. `reason`: why a `readOnly` conflict exists, where its owner has several causes.
    * `holdsOther`: a list wasn't deleted or moved as it holds more than reminders (#56; its reason is
    * `refused`, as earlier versions have no text for a new one).
+   * `losses`: what a board's move to the device would delete that the user wasn't told (#55, `losses.ts`); with `changed` the cloud also changed it after its pull.
    */
-  detail?: { affected?: string[]; keys?: string[]; texts?: string[]; reason?: ConflictReason; holdsOther?: 'delete' | 'move' };
+  detail?: { affected?: string[]; keys?: string[]; texts?: string[]; reason?: ConflictReason; holdsOther?: 'delete' | 'move'; losses?: string[]; changed?: true };
   detectedAt: string;
 }
 
