@@ -153,5 +153,9 @@ Jest has no Compose. `src/__tests__/helpers/androidTree.ts` turns `@expo/ui`'s v
 They can't show focus, the keyboard, layout, scrolling, gestures, animations, what TalkBack really says, a WebView, or how long anything takes. The mocked list mounts every row, and its `scrollToKey` does nothing. For that use:
 
 - **Kotlin unit tests** for rules that need no screen. Keep such rules in files without Compose, as in `Reorder.kt`, `SwipeMath.kt`, `TitleLines.kt`, `AddLines.kt` and `SteadyPlace.kt`.
-- **`titleTyping.android.test.tsx`** (`src/features/tasks/__tests__/`) for typing while JavaScript is busy. It runs the real JavaScript against a port of `TitleLines.kt` with random keys. `TITLE_RUNS=600` tries more of them, `TITLE_SEED` others. After changing what titles do, make the shared cases again with `UPDATE_TITLE_CASES=1 npx jest --selectProjects android titleTyping` and run the Kotlin tests on them.
+- **`titleTyping.android.test.tsx`** (`src/features/tasks/__tests__/`) for typing while JavaScript is busy. It runs the real JavaScript against a port of `TitleLines.kt` with random keys. `TITLE_RUNS=600` tries more of them, `TITLE_SEED` others. **Other seeds can fail**, so a failure there needn't be your change: compare with the commit before it. These fail with the usual 50 runs; they look like the accepted faults, but weren't traced:
+  - `TITLE_SEED=5`: `P2S<<<<t<2<<<P#` in "Scheduled"; `123`: `T21<🎉3<<#` in "Scheduled with Overdue"; `999`: `T<1<<<<<<3<~#` in "two lists in Today". They store something else than on time.
+  - With `TITLE_PASTES=0` also `3`: `C<~<-By-S<<-S<<🎉!` in "a list that a sync deletes from" shows less than is stored. `3`, `11` and `4242` ignore a few more Backspaces than the limit allows.
+
+  After changing what titles do, make the shared cases again with `UPDATE_TITLE_CASES=1 npx jest --selectProjects android titleTyping` and run the Kotlin tests on them.
 - **The emulator** for the rest: see [Typing and dragging](development.md#typing-and-dragging).
