@@ -13,6 +13,7 @@ import { TaskDetailsSheet } from '../TaskDetailsSheet';
  * `CardDetailsSheet.android.test.tsx` and `ListPanel.android.test.tsx`.
  */
 
+let mockWrites: (() => void)[] | undefined;
 jest.mock('@expo/ui/swift-ui', () => {
   const React = jest.requireActual('react');
   const wrapper = ({ children }: any) => children ?? null;
@@ -22,7 +23,11 @@ jest.mock('@expo/ui/swift-ui', () => {
       React.useImperativeHandle(ref, () => handle, [handle]);
       return React.createElement('TextField', props);
     },
-    useNativeState: (initial: string) => React.useState(() => ({ value: initial }))[0],
+    // What JavaScript writes is there only a moment later.
+    useNativeState: (initial: string) => React.useState(() => {
+      let value = initial;
+      return { get value() { return value; }, set value(next: string) { if (mockWrites) mockWrites.push(() => { value = next; }); else value = next; } };
+    })[0],
     ConfirmationDialog: Object.assign((props: any) => React.createElement('Dialog', props), { Trigger: wrapper, Actions: wrapper, Message: wrapper }),
     Menu: ({ children }: any) => children ?? null,
     Alert: Object.assign(() => null, { Trigger: () => null, Actions: wrapper, Message: wrapper }),
@@ -95,6 +100,33 @@ describe('text that is left when Done is tapped', () => {
     expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'shop']);
     expect([get('subtask-input')?.text.value ?? '', get('tag-field')?.text.value ?? '']).toEqual(['', '']);
     expect(sheets()).toEqual([]);
+    await act(async () => root.unmount());
+  });
+
+  test.each(['subtask-input', 'tag-field'])('is added when Done is heard before the first letter in %s', async id => {
+    const { root, get, press, source, subtasks } = await open();
+    get(id).text.value = 'left';
+    await press('details-done');
+    if (id === 'tag-field') expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'left']);
+    else expect(subtasks()).toEqual(['Sub', 'left']);
+    await act(async () => root.unmount());
+  });
+
+  test('is added once by two taps, and is not what a suggestion was tapped for', async () => {
+    const { root, get, type, source, subtasks } = await open();
+    await act(async () => get('tag-field').onFocusChange(true));
+    await type('subtask-input', 'left');
+    await type('tag-field', 'wo');
+    mockWrites = [];
+    try {
+      const [option, done] = [get('tag-option-0').onPress, get('details-done').onPress];
+      await act(async () => { option(); done(); done(); });
+    } finally {
+      mockWrites.splice(0).forEach(write => write());
+      mockWrites = undefined;
+    }
+    expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'Work']);
+    expect(subtasks()).toEqual(['Sub', 'left']);
     await act(async () => root.unmount());
   });
 
@@ -204,6 +236,22 @@ describe('a tag that is left in the card sheet', () => {
     await press('card-done');
     expect(sheets()).toEqual([]);
     expect(labels()).toEqual([]);
+    await act(async () => root.unmount());
+  });
+
+  test('that is new is asked for once by two taps on Done', async () => {
+    const { root, get, type, press, labels, sheets } = await openCard();
+    await type('card-labels-field', 'Fresh');
+    mockWrites = [];
+    const done = get('card-done').onPress;
+    await act(async () => { done(); done(); });
+    mockWrites.splice(0).forEach(write => write());
+    mockWrites = undefined;
+    expect(sheets()).toHaveLength(2);
+    await press('create-card-label');
+    await press('card-done');
+    expect(sheets()).toEqual([]);
+    expect(labels()).toEqual(['Fresh']);
     await act(async () => root.unmount());
   });
 
