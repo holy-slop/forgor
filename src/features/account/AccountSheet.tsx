@@ -5,26 +5,14 @@ import {
   accessibilityLabel, autocorrectionDisabled, bold, buttonStyle, disabled, font, foregroundStyle, frame, keyboardType,
   listStyle, padding, presentationDetents, textContentType, textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
-import { useEffect, useState, useSyncExternalStore } from 'react';
 
-import type { AccountConnection, AccountState } from '../../data/account/connection';
+import type { AccountConnection } from '../../data/account/connection';
 import { DEVICE_NAME, DEVICE_NOUN } from '../../data/deviceName';
-import { NEXT_NOTICE_DELAY_MS } from '../../ui/components/NoticeAlert';
-import { useEditingActivity } from '../../ui/editingActivity';
 import { secondaryText } from '../../ui/theme';
 import { failureText } from './failureText';
+import { choiceText, unsentText, useAccountSheet } from './useAccountSheet';
 
 export { failureText };
-
-const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-
-/** The sign-out question's message: what of the account is on this iPhone. */
-function choiceText(state: AccountState, pending: { lists: number; boards: number }): string {
-  const whose = state.kind === 'demo' ? 'the demo server' : 'this account';
-  const what = [pending.lists ? plural(pending.lists, 'list') : '', pending.boards ? plural(pending.boards, 'board') : ''].filter(Boolean);
-  if (!what.length) return `Nothing of ${whose} is on this ${DEVICE_NOUN}.`;
-  return `Keep the ${what.join(' and ')} of ${whose} on this ${DEVICE_NOUN}, or remove ${pending.lists + pending.boards > 1 ? 'them' : 'it'}?`;
-}
 
 /**
  * The Nextcloud… sheet (Home's •••): signed out, a server field with Sign In (Login Flow v2: the
@@ -36,63 +24,10 @@ function choiceText(state: AccountState, pending: { lists: number; boards: numbe
  * Put it in a `BottomSheet`.
  */
 export function AccountSheet({ connection, onClose }: { connection: AccountConnection; onClose(): void }) {
-  // Mounted only while its sheet shows: the conflict editor waits for it to close.
-  useEditingActivity(true);
-  const state = useSyncExternalStore(connection.subscribe, () => connection.state);
   const field = useNativeState('');
-  const [server, setServer] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  // The sign-out question, then (after Remove with unsent changes, once the first alert has gone) the warning.
-  const [asking, setAsking] = useState<'choice' | 'unsent'>();
-  const [unsent, setUnsent] = useState<number>();
-  useEffect(() => {
-    if (unsent === undefined) return;
-    const timer = setTimeout(() => setAsking('unsent'), NEXT_NOTICE_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [unsent]);
-
-  async function run(task: () => Promise<void>) {
-    setBusy(true);
-    setError(undefined);
-    try {
-      await task();
-      onClose();
-    } catch (failure) {
-      setError(failureText(failure));
-    } finally {
-      setBusy(false);
-    }
-  }
-  function signIn() {
-    const input = server.trim();
-    if (!input) {
-      setError('Enter your Nextcloud address first.');
-      return;
-    }
-    void run(() => connection.signIn(input));
-  }
-  function remove() {
-    setAsking(undefined);
-    const count = connection.pending().unsent;
-    if (count > 0) setUnsent(count);
-    else void run(() => connection.signOut('remove'));
-  }
-  function removeAnyway() {
-    setAsking(undefined);
-    setUnsent(undefined);
-    void run(() => connection.signOut('remove'));
-  }
-  function keep() {
-    setAsking(undefined);
-    void run(() => connection.signOut('keep'));
-  }
-  function cancel() {
-    setAsking(undefined);
-    setUnsent(undefined);
-  }
-
-  const leaving = state.kind === 'demo' ? 'Disconnect' : 'Sign Out';
+  const {
+    state, setServer, busy, error, asking, setAsking, unsent, signIn, useDemo, remove, removeAnyway, keep, cancel, leaving,
+  } = useAccountSheet({ connection, onClose });
   return (
     <VStack spacing={0} modifiers={[presentationDetents(['medium', 'large'])]}>
       <ZStack alignment="trailing" modifiers={[padding({ horizontal: 20, top: 18, bottom: 8 })]}>
@@ -121,7 +56,7 @@ export function AccountSheet({ connection, onClose }: { connection: AccountConne
               {busy ? <ProgressView /> : null}
             </Section>
             <Section footer={<Text>{`Sample lists and boards on a server kept on this ${DEVICE_NOUN}, to try Forgor without an account.`}</Text>}>
-              <Button label="Use Demo Server" testID="account-demo" onPress={() => void run(() => connection.useDemo())}
+              <Button label="Use Demo Server" testID="account-demo" onPress={useDemo}
                 modifiers={[accessibilityLabel('Use Demo Server')]} />
             </Section>
           </>
@@ -163,7 +98,7 @@ export function AccountSheet({ connection, onClose }: { connection: AccountConne
         <Alert isPresented onIsPresentedChange={shown => { if (!shown) cancel(); }} title="Remove Unsent Changes?">
           <Alert.Trigger><Text>{''}</Text></Alert.Trigger>
           <Alert.Message>
-            <Text>{`${plural(unsent, 'change')} ${unsent === 1 ? 'hasn’t' : 'haven’t'} been sent yet. Removing deletes ${unsent === 1 ? 'it' : 'them'} from this ${DEVICE_NOUN}.`}</Text>
+            <Text>{unsentText(unsent)}</Text>
           </Alert.Message>
           <Alert.Actions>
             <Button label="Remove Anyway" role="destructive" testID="sign-out-remove-anyway" onPress={removeAnyway}
