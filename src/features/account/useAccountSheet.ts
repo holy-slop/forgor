@@ -67,7 +67,7 @@ export function useAccountSheet({ connection, onClose }: { connection: AccountCo
       if (input) await run(() => connection.signIn(input, lifetime));
       else setError('Enter your Nextcloud address first.');
     },
-    signInAgain: (lifetime: AbortSignal) => run(() => connection.renew(lifetime)),
+    signInAgain: (lifetime: AbortSignal, granted: () => void) => run(() => connection.renew(lifetime, granted)),
     useDemo() { void run(() => connection.useDemo()); },
     remove() {
       setAsking(undefined);

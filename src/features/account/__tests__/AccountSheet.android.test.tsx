@@ -43,13 +43,15 @@ let root: ReturnType<typeof createRoot>;
 let screen: ReturnType<typeof androidTree>;
 const onClose = jest.fn();
 
+/** What connecting waits for. */
+let probe: Promise<void>;
 const connect = (storage: Partial<AccountStorage> = {}) => new AccountConnection({
   workspace,
   storage: { load: async () => stored, store: async account => { stored = account; }, forget: async () => { stored = null; }, ...storage },
   login: (server, lifetime) => browserLogin(server, lifetime),
   revoke,
   // The account's server is the demo's here: the sheet only needs something to connect.
-  makeAdapter: async () => ({ ...(await createDemoServer({ now: NOW, records: workspace.store.records, timers: idle })).adapter, id: 'nextcloud', label: 'Nextcloud' }),
+  makeAdapter: async () => (await probe, { ...(await createDemoServer({ now: NOW, records: workspace.store.records, timers: idle })).adapter, id: 'nextcloud', label: 'Nextcloud' }),
   demo: () => createDemoServer({ now: NOW, records: workspace.store.records, timers: idle, conflicts: false }),
 });
 
@@ -59,6 +61,7 @@ beforeEach(async () => {
   starts = [];
   polled = 0;
   stored = null;
+  probe = Promise.resolve();
   revoke = jest.fn(async () => undefined);
   jest.spyOn(globalThis, 'fetch').mockImplementation(async url => {
     const path = String(url);
@@ -265,6 +268,33 @@ describe('Sign In Again', () => {
     await grant();
     expect(isOpen()).toBe(false);
     expect(connection.state.kind).toBe('nextcloud');
+  });
+
+  test('once access was granted it says it is finishing, without a Cancel; Done lets it finish', async () => {
+    await signedIn();
+    let connected!: () => void;
+    probe = new Promise(resolve => { connected = resolve; });
+    await grant();
+    expect(isWaiting()).toBe(false);
+    expect(screen.texts('account-finishing')).toEqual(['Finishing sign-in']);
+    for (const id of ['account-cancel', 'account-sign-in-again']) expect(screen.has(id)).toBe(false);
+    expect(screen.isEnabled('account-sign-out')).toBe(false);
+    await screen.press('account-done');
+    expect(isOpen()).toBe(false);
+    connected();
+    await wait();
+    expect(revoke).not.toHaveBeenCalled();
+    expect(connection.state.kind).toBe('nextcloud');
+  });
+
+  test('access granted while it asks whether to stop: the question goes', async () => {
+    await signedIn();
+    await screen.back();
+    expect(screen.has('account-stop')).toBe(true);
+    probe = new Promise(() => {});
+    await grant();
+    expect(screen.has('account-stop')).toBe(false);
+    expect(screen.has('account-finishing')).toBe(true);
   });
 
   test('Cancel leaves the account, with a row to try again', async () => {

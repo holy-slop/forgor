@@ -2,7 +2,7 @@ import * as WebBrowser from 'expo-web-browser';
 
 import { authHeader, HttpError, normalizeServer, type NextcloudAccount } from '../../data/account';
 import { APP_USER_AGENT } from '../../data/config';
-import { askLoginFlow, LOGIN_CANCELLED, revokeAppPassword, startLoginFlow, type LoginFlowStart } from '../../data/loginFlow';
+import { askLoginFlow, LOGIN_CANCELLED, LoginFlowError, revokeAppPassword, startLoginFlow, type LoginFlowStart } from '../../data/loginFlow';
 import { onForeground } from '../../platform/appState';
 
 const LIMIT_MS = 20 * 60 * 1000;
@@ -42,8 +42,8 @@ export async function browserLogin(input: string, lifetime?: AbortSignal): Promi
 }
 
 async function signIn(server: string, ended: AbortSignal): Promise<NextcloudAccount> {
-  const start = await startLoginFlow(server, APP_USER_AGENT, ended).catch(explain);
-  checkAnswer(start);
+  const answered = await startLoginFlow(server, APP_USER_AGENT, ended, checkMoved(server)).catch(explain);
+  const start = { ...answered, loginUrl: usable(answered.loginUrl, server), pollEndpoint: usable(answered.pollEndpoint, server) };
   if (ended.aborted) throw new Error(LOGIN_CANCELLED);
   await WebBrowser.openBrowserAsync(start.loginUrl).catch(() => {
     throw new Error('Forgor couldn’t open a browser. Install or turn on one, then try again.');
@@ -71,8 +71,8 @@ function whenGranted(start: LoginFlowStart, ended: AbortSignal): Promise<Nextclo
         else if (ended.aborted) revokeAppPassword(account, authHeader(account)).catch(() => {});
         else resolve(account);
       }, error => {
-        if (isUnreachable(error)) again();
-        else reject(error);
+        if (isUnreachable(error) || isPassing(error)) again();
+        else reject(isNoJson(error) ? new Error('Forgor couldn’t read this server’s answer. Try again.') : error);
       });
     }
     const stopWatching = onForeground(ask);
@@ -104,23 +104,40 @@ function secureServer(input: string): string {
   return server;
 }
 
-/** The server names the page to open and where to ask: both must be its own, and secure. */
-function checkAnswer({ server, loginUrl, pollEndpoint }: LoginFlowStart): void {
-  for (const url of [parse(loginUrl), parse(pollEndpoint)]) {
-    if (!url || !isSecure(url)) {
-      throw new Error('This server answered with an address that isn’t secure (https://). Its administrator can correct that.');
-    }
-    if (url.hostname !== new URL(server).hostname) {
-      throw new Error('This server answered with another server’s address. Enter the address you use in your browser.');
-    }
+/** Host names are the same with and without the root's dot; `URL` has made them lower case. */
+const hostOf = ({ hostname }: URL) => hostname.replace(/\.$/, '');
+
+/**
+ * Lists don't sync through a redirect to another host, so the user has to enter that one. Looked at
+ * before the answer itself, which is often an error: a redirect can turn the POST into a GET.
+ */
+const checkMoved = (server: string) => ({ url }: Response) => {
+  const now = parse(url);
+  if (now && hostOf(now) !== hostOf(new URL(server))) {
+    throw new LoginFlowError(`This server is now at ${now.host.replace(/\.(?=:|$)/, '')}. Enter that address.`);
   }
+};
+
+/**
+ * An address the server answered with (the page to open, where to ask), as the app uses it. Behind a proxy
+ * that ends TLS a server may think it is at http://, perhaps with an internal port: then the typed address
+ * counts. Another host over https:// is one the server chose (`overwritehost`).
+ */
+function usable(answered: string, server: string): string {
+  const url = parse(answered);
+  const typed = new URL(server);
+  if (url?.protocol === 'http:' && hostOf(url) === hostOf(typed)) return typed.origin + url.pathname + url.search;
+  if (url && isSecure(url)) return url.href;
+  throw new Error('This server answered with an address that isn’t secure (https://). Its administrator can correct that.');
 }
 
 const isNoJson = (error: unknown) => (error as { name?: unknown } | undefined)?.name === 'SyntaxError';
 
 /** `fetch` failed without an answer. What it says names the server. */
-const isUnreachable = (error: unknown) => !(error instanceof HttpError) && !isNoJson(error)
-  && !(error instanceof Error && error.message.startsWith('Login flow'));
+const isUnreachable = (error: unknown) => !(error instanceof HttpError || error instanceof LoginFlowError) && !isNoJson(error);
+
+/** The server, or a proxy before it, can't answer just now. */
+const isPassing = (error: unknown) => error instanceof HttpError && (error.status === 408 || error.status === 429 || error.status >= 500);
 
 function explain(error: unknown): never {
   if (isUnreachable(error)) throw new Error('Forgor couldn’t reach this server. Check the address and your connection.');

@@ -203,10 +203,39 @@ test('without a browser it says so and doesn’t wait', async () => {
 
 describe('failures', () => {
   test('a poll the server refuses ends it', async () => {
-    poll = () => answer(500);
+    poll = () => answer(403);
     const seen = login();
     await pass();
-    expect(seen).toEqual({ error: 'Login flow poll failed (HTTP 500)' });
+    expect(seen).toEqual({ error: 'Login flow poll failed (HTTP 403)' });
+  });
+
+  test.each([408, 429, 500, 503])('HTTP %i while waiting is like a lost connection', async status => {
+    poll = () => answer(status);
+    const seen = login();
+    await pass(5000);
+    expect(seen).toEqual({});
+    poll = GRANTED;
+    await pass(2000);
+    expect(seen).toEqual({ account: ACCOUNT });
+  });
+
+  test('an answer while waiting that isn’t JSON ends it in plain words', async () => {
+    poll = () => new Response('<html>', { status: 200 });
+    const seen = login();
+    await pass();
+    expect(seen).toEqual({ error: 'Forgor couldn’t read this server’s answer. Try again.' });
+  });
+
+  test('a server without Login Flow, and one whose answer lacks the credentials, say so', async () => {
+    start = () => answer(200, {});
+    const none = login();
+    await pass();
+    expect(none).toEqual({ error: 'Login flow: unexpected response (is this a Nextcloud server?)' });
+    start = () => answer(200, flow());
+    poll = () => answer(200, { loginName: 'demo' });
+    const half = login();
+    await pass();
+    expect(half).toEqual({ error: 'Login flow: incomplete credentials' });
   });
 
   test('a server that can’t be reached, without its address', async () => {
@@ -261,21 +290,88 @@ describe('addresses', () => {
     }
   });
 
+  /** What the browser opens and where it asks, when the user types `typed` and the server answers with `base`. */
+  const uses = async (typed: string, base: string) => {
+    start = () => answer(200, { login: `${base}/login/v2/flow/1?a=b`, poll: { token: 't', endpoint: `${base}/login/v2/poll` } });
+    const seen = login(typed);
+    await pass();
+    expect(seen).toEqual({});
+    return [jest.mocked(browser.openBrowserAsync).mock.calls.at(-1)![0], requests.at(-1)!.url];
+  };
+  const at = (base: string) => [`${base}/login/v2/flow/1?a=b`, `${base}/login/v2/poll`];
+
   test.each([
-    ['login page', { login: 'http://cloud.example.com/flow' }, 'http'],
-    ['login page', { login: 'https://elsewhere.example/flow' }, 'host'],
-    ['login page', { login: 'intent://cloud.example.com/flow' }, 'http'],
-    ['poll address', { poll: { token: 't', endpoint: 'http://cloud.example.com/poll' } }, 'http'],
-    ['poll address', { poll: { token: 't', endpoint: 'https://elsewhere.example/poll' } }, 'host'],
-    ['poll address', { poll: { token: 't', endpoint: '/poll' } }, 'http'],
-  ])('a %s the server gives as %j is refused', async (_, given, why) => {
-    start = () => answer(200, { ...flow(), ...given });
-    const seen = login();
-    await pass(5000);
-    expect(seen.error).toBe(why === 'http'
-      ? 'This server answered with an address that isn’t secure (https://). Its administrator can correct that.'
-      : 'This server answered with another server’s address. Enter the address you use in your browser.');
-    expect(browser.openBrowserAsync).not.toHaveBeenCalled();
-    expect(polls()).toBe(0);
+    ['cloud.example.com', 'http://cloud.example.com', 'https://cloud.example.com'],
+    ['cloud.example.com', 'http://cloud.example.com:8080', 'https://cloud.example.com'],
+    ['cloud.example.com:8443', 'http://cloud.example.com', 'https://cloud.example.com:8443'],
+    ['example.com/nextcloud', 'http://example.com/nextcloud', 'https://example.com/nextcloud'],
+    ['Cloud.Example.com', 'http://cloud.example.com.', 'https://cloud.example.com'],
+    ['cloud.example.com', 'http://CLOUD.example.com', 'https://cloud.example.com'],
+  ])('%s that answers with %s (a proxy ends TLS) is asked at the typed address', async (typed, base, used) => {
+    expect(await uses(typed, base)).toEqual(at(used));
+  });
+
+  test.each([
+    ['example.com', 'https://www.example.com'],
+    ['nas.home.example', 'https://cloud.example.com'],
+    ['cloud.example.com.', 'https://cloud.example.com'],
+    ['cloud.example.com:8443', 'https://cloud.example.com'],
+  ])('%s that answers with %s is taken at its word', async (typed, base) => {
+    expect(await uses(typed, base)).toEqual(at(base));
+  });
+
+  test.each([
+    ['login page', { login: 'http://elsewhere.example/flow' }],
+    ['login page', { login: 'http://localhost/flow' }],
+    ['login page', { login: 'intent://cloud.example.com/flow' }],
+    ['login page', { login: 'javascript:alert(1)' }],
+    ['poll address', { poll: { token: 't', endpoint: 'http://elsewhere.example/poll' } }],
+    ['poll address', { poll: { token: 't', endpoint: 'ftp://cloud.example.com/poll' } }],
+    ['poll address', { poll: { token: 't', endpoint: '/poll' } }],
+  ])('a %s the server gives as %j is refused', async (_, given) => {
+    const g = globalThis as { __DEV__?: boolean };
+    g.__DEV__ = false;
+    try {
+      start = () => answer(200, { ...flow(), ...given });
+      const seen = login();
+      await pass(5000);
+      expect(seen.error).toBe('This server answered with an address that isn’t secure (https://). Its administrator can correct that.');
+      expect(browser.openBrowserAsync).not.toHaveBeenCalled();
+      expect(polls()).toBe(0);
+    } finally {
+      g.__DEV__ = true;
+    }
+  });
+
+  describe('a first request that was redirected', () => {
+    const from = (url: string, response: Response) => Object.defineProperty(response, 'url', { value: url });
+
+    // A redirect turns the POST into a GET, which Nextcloud refuses.
+    test.each([[405, {}], [200, flow()]])('to another host is refused with that host’s name (HTTP %i)', async (status, body) => {
+      start = () => from('https://www.example.com/index.php/login/v2', answer(status, body));
+      const seen = login('example.com');
+      await pass();
+      expect(seen).toEqual({ error: 'This server is now at www.example.com. Enter that address.' });
+      expect(browser.openBrowserAsync).not.toHaveBeenCalled();
+    });
+
+    test('also to a page that isn’t Nextcloud', async () => {
+      start = () => from('https://www.example.com/', new Response('<html>', { status: 200 }));
+      const seen = login('example.com');
+      await pass();
+      expect(seen).toEqual({ error: 'This server is now at www.example.com. Enter that address.' });
+    });
+
+    test.each([
+      ['Cloud.Example.com.', 'https://cloud.example.com/index.php/login/v2'],
+      ['cloud.example.com', 'https://cloud.example.com/other/login/v2'],
+      ['cloud.example.com', ''],
+    ])('%s answered from "%s" is no other host', async (typed, url) => {
+      start = () => from(url, answer(200, flow()));
+      const seen = login(typed);
+      await pass();
+      expect(seen).toEqual({});
+      expect(polls()).toBe(1);
+    });
   });
 });

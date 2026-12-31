@@ -1098,7 +1098,12 @@ Docs: <https://docs.nextcloud.com/server/latest/developer_manual/client_apis/Log
    (`browserLogin.android.ts`) never aborts one, and revokes an app password that arrives after Cancel.
 
 - **Use the server the user typed**, not the `server` field of the poll answer.
-- Android refuses a `login` or `poll.endpoint` that isn't `https://` or names another host than the one typed.
+- Android checks the `login` and `poll.endpoint` of the answer (`usable` in `browserLogin.android.ts`); iOS takes them as they are:
+  - `http://` with the typed host (a proxy ends TLS and the server doesn't know): the typed address with the answered path and query.
+  - `https://` with another host (`overwritehost`, a second name): taken as it is.
+  - `http://` with another host, or any other scheme: refused.
+- If step 1 itself was redirected to another host, Android names that host and asks the user to enter it: list sync refuses redirects.
+- While polling, Android treats `408`, `429` and `5xx` like a lost connection and asks again.
 - The `User-Agent` of step 1 becomes the app password's name in the user's security settings
   (`Forgor (iOS)` or `Forgor (Android)`, `APP_USER_AGENT` in `src/data/config.ts`).
 - Sign-out deletes the app password: `DELETE https://cloud.example.com/ocs/v2.php/core/apppassword` with

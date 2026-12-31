@@ -30,19 +30,26 @@ export function AccountSheet({ connection, onClose, renew = false }: { connectio
   // The login that waits for the browser. It ends with the sheet.
   const login = useRef<AbortController>(undefined);
   const [isLogin, setIsLogin] = useState(false);
+  const [granted, setGranted] = useState(false);
   const [stopping, setStopping] = useState(false);
   useEffect(() => () => login.current?.abort(), []);
   const logIn = async (start: (lifetime: AbortSignal) => Promise<void>) => {
     if (isBusy()) return;
     login.current = new AbortController();
     setIsLogin(true);
+    setGranted(false);
     await start(login.current.signal);
     setIsLogin(false);
     setStopping(false);
   };
   const connect = (typed: string) => void logIn(lifetime => signIn(typed, lifetime));
-  const connectAgain = () => void logIn(signInAgain);
-  const waiting = busy && isLogin && (renew || state.kind === 'none');
+  const connectAgain = () => void logIn(lifetime => signInAgain(lifetime, () => {
+    // From here on it goes through, also when the sheet is closed.
+    login.current = undefined;
+    setGranted(true);
+  }));
+  const finishing = busy && isLogin && granted;
+  const waiting = busy && isLogin && !granted && (renew || state.kind === 'none');
 
   const started = useRef(false);
   useEffect(() => {
@@ -83,7 +90,7 @@ export function AccountSheet({ connection, onClose, renew = false }: { connectio
             {state.kind === 'nextcloud'
               ? <FormRow label="Account" value={state.loginName} testID="account-name" />
               : <FormRow label="Demo Server" testID="account-name" />}
-            {renew && !waiting ? (
+            {renew && !waiting && !finishing ? (
               <FormRow label="Sign In Again" labelColor={primary} testID="account-sign-in-again" disabled={busy} onPress={connectAgain} />
             ) : null}
             <FormRow label={leaving} role="destructive" testID="account-sign-out" disabled={busy} onPress={() => setAsking('choice')} />
@@ -95,6 +102,11 @@ export function AccountSheet({ connection, onClose, renew = false }: { connectio
             <FormRow label="Waiting for your browser" testID="account-waiting"
               leading={<CircularProgressIndicator strokeWidth={3} modifiers={[size(24, 24)]} />} />
             <FormRow label="Cancel" labelColor={primary} testID="account-cancel" onPress={() => login.current?.abort()} />
+          </FormSection>
+        ) : finishing ? (
+          <FormSection>
+            <FormRow label="Finishing sign-in" testID="account-finishing"
+              leading={<CircularProgressIndicator strokeWidth={3} modifiers={[size(24, 24)]} />} />
           </FormSection>
         ) : state.kind === 'none' ? (
           <>

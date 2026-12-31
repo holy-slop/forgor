@@ -149,8 +149,10 @@ export class AccountConnection {
       const account = await this.login(server, lifetime);
       await this.options.storage.store(account);
       if (lifetime?.aborted) {
-        await this.options.storage.forget();
         this.letGo(account);
+        // Once more if it fails: what stays stored would sign in at the next launch.
+        const forget = () => this.options.storage.forget();
+        await forget().catch(forget).catch((error) => this.log(`account: forgetting failed: ${errorCategory(error)}`));
         throw new Error(LOGIN_CANCELLED);
       }
       this.signedIn(account);
@@ -178,9 +180,9 @@ export class AccountConnection {
    * account stays as it was (sync paused, Sign In Again still offered); so it is when storing it
    * fails, or when the app quits before it is stored. If the app quits once it is stored, the next
    * launch uses it and nothing else changes. `lifetime` (Android's Cancel) ends it until the new one
-   * is about to be stored, and changes nothing.
+   * is about to be stored, and changes nothing. `granted` is called once the account granted access.
    */
-  renew(lifetime?: AbortSignal): Promise<void> {
+  renew(lifetime?: AbortSignal, granted?: () => void): Promise<void> {
     return this.serial(async () => {
       const current = this.account;
       if (this.current.kind !== 'nextcloud' || !current) throw new Error('Not signed in.');
@@ -189,6 +191,7 @@ export class AccountConnection {
         this.letGo(next);
         throw new Error(`Sign in as ${current.loginName} to keep syncing, or sign out first.`);
       }
+      granted?.();
       let adapter: BackendAdapter;
       try {
         adapter = await this.options.makeAdapter(next);

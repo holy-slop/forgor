@@ -15,6 +15,9 @@ import { HttpError, normalizeServer, type NextcloudAccount } from './account';
 /** The message of a login the user gave up; screens say nothing about it (`failureText`). */
 export const LOGIN_CANCELLED = 'Login cancelled';
 
+/** The server's answer isn't one of Login Flow v2. */
+export class LoginFlowError extends Error {}
+
 export interface LoginFlowStart {
   server: string;
   loginUrl: string;
@@ -22,17 +25,21 @@ export interface LoginFlowStart {
   pollToken: string;
 }
 
-export async function startLoginFlow(serverInput: string, userAgent: string, signal?: AbortSignal): Promise<LoginFlowStart> {
+/** `check` sees the server's answer before anything else does; what it throws ends the login. */
+export async function startLoginFlow(
+  serverInput: string, userAgent: string, signal?: AbortSignal, check?: (answer: Response) => void,
+): Promise<LoginFlowStart> {
   const server = normalizeServer(serverInput);
   const res = await fetch(`${server}/index.php/login/v2`, {
     method: 'POST',
     signal,
     headers: { 'User-Agent': userAgent, Accept: 'application/json' },
   });
+  check?.(res);
   if (!res.ok) throw new HttpError(`Login flow could not start (HTTP ${res.status})`, res.status);
   const body = (await res.json()) as { login?: string; poll?: { token?: string; endpoint?: string } };
   if (!body.login || !body.poll?.token || !body.poll.endpoint) {
-    throw new Error('Login flow: unexpected response (is this a Nextcloud server?)');
+    throw new LoginFlowError('Login flow: unexpected response (is this a Nextcloud server?)');
   }
   return { server, loginUrl: body.login, pollEndpoint: body.poll.endpoint, pollToken: body.poll.token };
 }
@@ -65,7 +72,7 @@ export async function askLoginFlow(start: LoginFlowStart, signal?: AbortSignal):
   });
   if (res.status === 200) {
     const body = (await res.json()) as { loginName?: string; appPassword?: string };
-    if (!body.loginName || !body.appPassword) throw new Error('Login flow: incomplete credentials');
+    if (!body.loginName || !body.appPassword) throw new LoginFlowError('Login flow: incomplete credentials');
     return { server: start.server, loginName: body.loginName, appPassword: body.appPassword };
   }
   if (res.status !== 404) throw new HttpError(`Login flow poll failed (HTTP ${res.status})`, res.status);

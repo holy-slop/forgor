@@ -1600,6 +1600,22 @@ describe('a sign-in cancelled at the moment access is granted', () => {
     expect(connection.state.kind).toBe('nextcloud');
   });
 
+  test.each([1, Infinity])('forgetting it fails %d time(s): the app password goes in any case', async (times) => {
+    const { connection, storage, revoke } = connect(await open(), cloud());
+    const controller = new AbortController();
+    storage.store.mockImplementationOnce(async (account: NextcloudAccount) => { storage.account = account; controller.abort(); });
+    let failed = 0;
+    storage.forget.mockImplementation(async () => {
+      if (failed++ < times) throw new Error('keystore');
+      storage.account = null;
+    });
+    await expect(connection.signIn('cloud.example', controller.signal)).rejects.toThrow('Login cancelled');
+    await settle();
+    expect(revoke.mock.calls).toEqual([[ALICE]]);
+    expect(connection.state).toEqual({ kind: 'none' });
+    if (times === 1) expect(storage.account).toBeNull();
+  });
+
   test('once the account shows, Cancel is too late and changes nothing', async () => {
     const { connection, storage, revoke } = connect(await open(), cloud());
     const controller = new AbortController();
@@ -1608,6 +1624,21 @@ describe('a sign-in cancelled at the moment access is granted', () => {
     expect(connection.state.kind).toBe('nextcloud');
     expect(storage.account).toEqual(ALICE);
     expect(revoke).not.toHaveBeenCalled();
+  });
+
+  test('Sign In Again tells when access was granted by the right account', async () => {
+    const { connection, login, makeAdapter } = connect(await open(), cloud());
+    await connection.signIn('cloud.example');
+    const granted = jest.fn();
+    login.mockResolvedValueOnce(BOB);
+    await expect(connection.renew(undefined, granted)).rejects.toThrow('Sign in as alice');
+    expect(granted).not.toHaveBeenCalled();
+    makeAdapter.mockImplementationOnce(async () => {
+      expect(granted).toHaveBeenCalledTimes(1);
+      return cloud().adapter();
+    });
+    await connection.renew(undefined, granted);
+    expect(granted).toHaveBeenCalledTimes(1);
   });
 
   test.each(['login', 'adapter'])('Sign In Again, during the %s: the account stays as it was', async (when) => {
