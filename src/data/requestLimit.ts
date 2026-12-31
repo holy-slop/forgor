@@ -8,6 +8,9 @@ import { NoAnswerError } from './errors';
  */
 export const SILENCE_LIMIT_MS = 60_000;
 
+/** A timer that fires this much later than it was set for was due while the phone slept. */
+const SLEPT_MS = 5_000;
+
 /**
  * `request` with a limit on the server's silence, which expo/fetch doesn't have: without one, a server
  * that takes a request and never answers would hold up sync for ever. When nothing comes for `limitMs`,
@@ -27,10 +30,17 @@ export function withLimit(request: typeof fetch, limitMs = SILENCE_LIMIT_MS): ty
 
     /** The next sign of life, or the limit. Settles by itself: an abort may never reach what it waits for. */
     const inTime = <T>(next: Promise<T>) => new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(new NoAnswerError());
-        own.abort();
-      }, limitMs);
+      let timer: ReturnType<typeof setTimeout>;
+      const wait = (mayHaveSlept: boolean) => {
+        const due = Date.now() + limitMs;
+        timer = setTimeout(() => {
+          // The answer may have come meanwhile and be heard next. So the time starts again, but only once.
+          if (mayHaveSlept && Date.now() - due > SLEPT_MS) return wait(false);
+          reject(new NoAnswerError());
+          own.abort();
+        }, limitMs);
+      };
+      wait(true);
       Promise.resolve(next).then(resolve, reject).finally(() => clearTimeout(timer));
     });
 

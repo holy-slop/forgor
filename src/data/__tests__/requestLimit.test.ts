@@ -122,6 +122,46 @@ it('an answer nobody reads leaves no timer, however long its body takes', async 
   expect(jest.getTimerCount()).toBe(0);
 });
 
+describe('a timer that was due while the phone slept', () => {
+  /** The clock goes on without the app; the timer fires as soon as it wakes. */
+  const sleep = async () => {
+    await jest.advanceTimersByTimeAsync(SILENCE_LIMIT_MS - 1);
+    jest.setSystemTime(Date.now() + 10 * 60_000);
+    await jest.advanceTimersByTimeAsync(1);
+  };
+
+  it('doesn’t give up an answer that is there', async () => {
+    const s = server();
+    const pending = outcome(s.send());
+    await sleep();
+    expect(s.aborted).toBe(false);
+    s.headers();
+    const response = ((await pending) as { value: Response }).value;
+    const result = outcome(response.text());
+    await sleep();
+    s.chunk(utf8('posted'));
+    s.end();
+    expect(await result).toEqual({ value: 'posted' });
+  });
+
+  it('starts again once: a server that stays silent is still given up, also after another sleep', async () => {
+    const silent = server();
+    const result = outcome(silent.send());
+    await sleep();
+    await jest.advanceTimersByTimeAsync(SILENCE_LIMIT_MS - 1);
+    expect(silent.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(await result).toEqual({ error: expect.any(NoAnswerError) });
+    expect(silent.aborted).toBe(true);
+
+    const again = server();
+    const second = outcome(again.send());
+    await sleep();
+    await sleep();
+    expect(await second).toEqual({ error: expect.any(NoAnswerError) });
+  });
+});
+
 it('a request that fails keeps its error', async () => {
   const s = server();
   const result = outcome(s.send());
