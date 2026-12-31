@@ -247,6 +247,11 @@ describe('labels', () => {
     expect((await deck.listBoards())[0].labels.map((l) => l.id)).not.toContain(label.id);
   });
 
+  it.each(['', null])('creates a label that has no colour (%j) as a grey one, which Deck needs', async (color) => {
+    const { deck, boardId } = setup();
+    expect(await deck.createLabel(boardId, { title: 'errand', color: color as string })).toMatchObject({ title: 'errand', color: '8E8E93' });
+  });
+
   it('updateLabel given the label as just read writes without reading again (the rest sent as read)', async () => {
     const { deck, server, boardId } = setup();
     const label = await deck.createLabel(boardId, { title: 'Urgent', color: '#f00' });

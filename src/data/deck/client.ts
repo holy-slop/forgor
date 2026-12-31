@@ -1,7 +1,7 @@
 import type { NextcloudAccount } from '../account';
 import { runInSession } from '../session';
 import { HttpError } from '../errors';
-import { normalizeColor, toDeckDate } from './dates';
+import { NO_LABEL_COLOR, normalizeColor, toDeckDate } from './dates';
 import {
   boardLosses,
   boardShares,
@@ -135,7 +135,8 @@ export class DeckClient implements DeckApi {
   async createLabel(boardId: number, input: { title: string; color: string }): Promise<DeckLabel> {
     return mapLabel(await this.rest<RawLabel>('POST', `/boards/${boardId}/labels`, {
       title: input.title,
-      color: normalizeColor(input.color),
+      // One that came from the server without a colour can be created again: Recreate Tag, or a board that moves back.
+      color: normalizeColor(input.color || NO_LABEL_COLOR),
     }));
   }
 

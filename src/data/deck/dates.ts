@@ -46,6 +46,9 @@ export function toUtcInstant(value: string | null | undefined): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+/** The colour of a label that has none, on the wire: grey. Deck doesn't take one without. */
+export const NO_LABEL_COLOR = '8E8E93';
+
 /** "#rgb", "#rrggbb" or "#rrggbbaa" (with or without #) -> "RRGGBB" (alpha dropped). */
 export function normalizeColor(input: string): string {
   let hex = input.trim().replace(/^#/, '');
