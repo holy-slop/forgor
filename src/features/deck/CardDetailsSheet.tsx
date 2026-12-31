@@ -7,7 +7,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { useWindowDimensions } from 'react-native';
 import { copyText } from '../../platform/clipboard';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useRef } from 'react';
 
 import type { LocalMeta } from '../../data/local';
 import type { BoardSession } from '../../data/store/boardSession';
@@ -16,25 +16,14 @@ import { DetailsSheetFrame } from '../../ui/details/DetailsSheetFrame';
 import { PickerRow } from '../../ui/details/PickerRow';
 import { useReturnKey } from '../../ui/returnKey';
 import { rowChrome, rowHitShape } from '../../ui/theme';
-import { useWorkspace } from '../../ui/WorkspaceContext';
 import { DueDatePicker } from '../tasks/details/DueDatePicker';
 import { CompletionCircle } from '../tasks/TaskRowControls';
-import { displayColor, hasDoneColumn } from './board';
-import { Comments, useDiscussion } from './CardComments';
+import { hasDoneColumn } from './board';
+import { Comments } from './CardComments';
 import { CardDescriptionField } from './CardDescriptionField';
 import { CardLabels, NewLabelSheet } from './CardLabels';
-import { cardDraftOf, cardDueToPicker, cardWrites, labelTitles, pickerToCardDue, type CardDraft } from './details';
-import { type Removal, useCardRemoval } from './useCardRemoval';
-import { useDeckNotices } from './useDeckNotices';
-
-interface SheetProps {
-  session: BoardSession;
-  cardId: string | null;
-  /** The sheet has gone (after Done, Cancel, Archive or Delete). */
-  onClose(): void;
-  /** Where recently used labels are kept; without it the options rank by use only. */
-  meta?: LocalMeta;
-}
+import { cardDueToPicker, pickerToCardDue } from './details';
+import { useCardDetails, type CardDetailsProps } from './useCardDetails';
 
 /**
  * A card's details, in the same sheet as a task's. Edits to the title,
@@ -46,7 +35,7 @@ interface SheetProps {
  * without applying the draft. While open, the card's comments are watched (read every pass); a
  * board whose backend cannot store comments has no Comments section.
  */
-export function CardDetailsSheet({ session, cardId, onClose, meta }: SheetProps) {
+export function CardDetailsSheet({ session, cardId, onClose, meta }: CardDetailsProps) {
   return cardId === null ? null : (
     <Presentation key={session.boardId + ':' + cardId} session={session} id={cardId} onClose={onClose}
       meta={meta} />
@@ -69,50 +58,17 @@ function ActionRow({ label, spoken, icon, color, testID, destructive = false, on
   );
 }
 
-/** The account's recently used labels, loaded once per `meta`; empty until (or if never) loaded. */
-function useRecentLabels(meta: LocalMeta | undefined): string[] {
-  const [recent, setRecent] = useState<string[]>([]);
-  useEffect(() => {
-    let live = true;
-    meta?.getRecentLabels().then((titles) => { if (live) setRecent(titles); }, () => {});
-    return () => { live = false; };
-  }, [meta]);
-  return recent;
-}
-
 function Presentation({ session, id, onClose, meta }: {
   session: BoardSession; id: string; onClose(): void; meta?: LocalMeta;
 }) {
-  const { board, columns, labels, archivable } = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const card = session.card(id);
-  const accent = displayColor(board.color);
+  const {
+    closed, card, columns, labels, archivable, accent, draft, dirty, column, discussion, recentLabels, unsent, patch, close, done,
+    remove, removal, alert, newLabel, setNewLabel, addLabel,
+  } = useCardDetails({ session, id, meta });
   const large = useWindowDimensions().fontScale >= 1.35;
-  const [presented, setPresented] = useState(true);
-  // What the sheet opened with: the dirty baseline, and the text a description edit starts from.
-  const [base] = useState<CardDraft | undefined>(() => card && cardDraftOf(card));
-  const [draft, setDraft] = useState<CardDraft | undefined>(base);
-  const [newLabel, setNewLabel] = useState<string>();
-  // The ref guards repeated presses; the state is for rendering.
-  const closing = useRef(false);
-  const [closed, setClosed] = useState(false);
-  const { alert } = useDeckNotices(session);
-  // Archive and Delete close the sheet without applying the draft: the card is gone (or archived),
-  // so nothing may be written to it afterwards.
-  const removal = useCardRemoval(session, () => close());
-  const discussion = useDiscussion(session, id);
-  const workspace = useWorkspace();
-  // Comments don't move the board's change token: an open card has its own read every pass, until
-  // the sheet closes (Done, Cancel, Archive or Delete) or leaves.
-  useEffect(() => (closed ? undefined : workspace.watchComments(id)), [workspace, id, closed]);
-  // A backend that cannot store comments hides the section; the comments stay on the device.
-  const comments = useSyncExternalStore(workspace.subscribeStatus, () => workspace.boardSupports(session.boardId).comments);
-  const recentLabels = useRecentLabels(meta);
-  const unsent = useSyncExternalStore(session.subscribe, () => session.commentDraft(id));
-
-  const patch = (change: Partial<CardDraft>) => setDraft((current) => current && { ...current, ...change });
 
   const titleField = useRef<TextFieldRef>(null);
-  const title = useNativeState(base?.title ?? '');
+  const title = useNativeState(card?.title ?? '');
   // Large text wraps the title (vertical axis), where Return arrives as "\n". The worklet turns it
   // into a space on the UI thread before it is drawn (`useReturnKey`); then editing ends. The
   // sheet stays open. A horizontal field never reports a newline (Return resigns it).
@@ -122,50 +78,15 @@ function Presentation({ session, id, onClose, meta }: {
     void Promise.resolve().then(() => titleField.current?.blur()).catch(() => {});
   });
 
-  const writes = base && draft ? cardWrites(base, draft) : [];
-  const missing = !card || !draft || !base;
-
-  function close() {
-    closing.current = true;
-    setClosed(true);
-    setPresented(false);
-  }
-
-  function done() {
-    if (closing.current || !base) return;
-    for (const write of writes) {
-      switch (write.kind) {
-        case 'fields': session.updateCard(id, write.patch); break;
-        case 'description': session.updateCard(id, { description: write.markdown }); break;
-        case 'label':
-          if (write.on) session.assignLabel(id, write.labelId);
-          else session.unassignLabel(id, write.labelId);
-          break;
-        case 'done': session.setDone(id, write.done); break;
-        case 'move': session.moveCardToColumnEnd(id, write.columnId); break;
-      }
-    }
-    // Recency, like tags: the labels newly applied in this edit.
-    const added = writes.flatMap((write) => write.kind === 'label' && write.on ? labelTitles(labels, [write.labelId]) : []);
-    if (added.length) meta?.noteLabelsUsed(added).catch(() => {});
-    close();
-  }
-
-  function remove(action: Removal) {
-    if (!closing.current) removal.ask(id, action);
-  }
-
-  const column = draft && columns.find((c) => c.id === draft.columnId);
-
   return (
     <DetailsSheetFrame
       testIDPrefix="card"
-      isPresented={presented}
+      isPresented={!closed}
       onCancel={close}
       onDone={done}
       onDismiss={onClose}
-      dirty={!missing && writes.length > 0}
-      doneDisabled={missing}
+      dirty={dirty}
+      doneDisabled={!draft}
       tint={accent}
       footer={(
         <>
@@ -173,10 +94,10 @@ function Presentation({ session, id, onClose, meta }: {
           {removal.alert}
           <NewLabelSheet name={newLabel} session={session} alert={alert}
             onClose={() => setNewLabel(undefined)}
-            onCreated={(labelId) => setDraft((current) => current && { ...current, labelIds: [...current.labelIds, labelId] })} />
+            onCreated={addLabel} />
         </>
       )}>
-      {missing ? (
+      {!card || !draft ? (
         <Section>
           <VStack alignment="leading" spacing={12} modifiers={[padding({ vertical: 8 })]}>
             {closed ? null : <Text>This card is no longer on the board.</Text>}
@@ -219,7 +140,7 @@ function Presentation({ session, id, onClose, meta }: {
             applied={draft.labelIds} recent={recentLabels}
             onChange={(labelIds) => patch({ labelIds })}
             onCreate={setNewLabel} />
-          {comments ? (
+          {discussion ? (
             <Section>
               <Comments large={large} accent={accent} discussion={discussion} />
             </Section>
