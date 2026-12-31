@@ -448,6 +448,33 @@ describe('typing', () => {
     expect(await screen.back()).toBe(false);
   });
 
+  test.each([['a card', 'Book a studio'], ['a new card', 'a long thought']])('nor does Return take the text of %s from it, however long one waits', async (what, text) => {
+    jest.useFakeTimers();
+    await show();
+    if (what === 'a card') await edit(fx.cards.photographer);
+    else {
+      await screen.press('add-card');
+      await send('focus');
+    }
+    await send('text', text);
+    const { uid } = field();
+    await setReadOnly();
+    await send('return', text);
+    await act(async () => { await jest.advanceTimersByTimeAsync(2000); });
+    expect(list().editing).toBe(uid);
+    expect(field()).toMatchObject({ uid, title: text });
+    if (screen.has('notice-ok')) await screen.press('notice-ok');
+    await act(async () => { await jest.advanceTimersByTimeAsync(2000); });
+    expect(screen.has('notice-ok')).toBe(false);
+    expect(await screen.back()).toBe(true);
+    expect(fields()).toHaveLength(0);
+    await screen.press('notice-ok');
+    await act(async () => { await jest.advanceTimersByTimeAsync(2000); });
+    expect(screen.has('notice-ok')).toBe(false);
+    expect(await screen.back()).toBe(false);
+    expect(titles(fx.columns.todo)).toHaveLength(4);
+  });
+
   test('the arrow leaves a board that has become read-only while typing', async () => {
     await show();
     await edit(fx.cards.photographer);

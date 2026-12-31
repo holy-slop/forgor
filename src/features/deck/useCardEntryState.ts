@@ -31,6 +31,8 @@ export function useCardEntryState(session: BoardSession, { onActiveFocus }: { on
     const close = () => {
       finish();
       titles.stop();
+      // What a read-only board has refused.
+      drafts.clear();
     };
     return {
       close,

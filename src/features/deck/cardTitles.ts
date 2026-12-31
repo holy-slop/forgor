@@ -189,8 +189,25 @@ export class CardTitles {
     this.known.set(uid, title);
   }
 
+  /** A board that has become read-only takes no title. It says so, and the row stays as it is. */
+  private refuses(uid: string, typed: string): boolean {
+    const { board, removed } = this.session.getSnapshot();
+    const title = typed.trim();
+    if (board.canEdit || removed || !title || title === this.known.get(uid)) return false;
+    if (this.draft?.uid === uid) this.session.createCard(this.draft.column, title);
+    else {
+      const card = this.card(uid);
+      if (!card) return false;
+      this.session.updateCard(card.id, { title });
+    }
+    return true;
+  }
+
   /** What the hand-off asks of a list. */
   dispatch = (action: Action): boolean => {
+    if ((action.type === 'rename' || action.type === 'blurEdit' || action.type === 'submitEdit') && this.refuses(action.uid, action.title)) {
+      return false;
+    }
     switch (action.type) {
       case 'startEditing':
         if (!this.getSnapshot().ui.tasks[action.uid]) return false;
