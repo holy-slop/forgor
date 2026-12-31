@@ -23,6 +23,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onSizeChanged
@@ -38,16 +39,12 @@ import androidx.compose.ui.relocation.bringIntoView
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlin.math.abs
 
 /** The keyboard's animation passes many heights; the last one is that which stays this long. */
 private const val SETTLE_MS = 80L
 
 /** How long after a tap the keyboard may take to open. */
 private const val TAP_MS = 1500L
-
-/** How long a text that is replaced may take to get its height. */
-private const val REPLACE_MS = 1500L
 
 /** Half the height that has to be visible around a tap: a line of text and some air. */
 private val TAP_REACH = 28.dp
@@ -90,8 +87,14 @@ internal class LastTap {
   private var at = Offset.Zero
   private var time = -TAP_MS
 
-  /** Where the cursor was when the field last asked for it to be shown. */
+  /** Where the cursor was when the field last asked for it to be shown. None without the focus. */
   var cursor: Rect? = null
+
+  var isFocused = false
+    set(value) {
+      field = value
+      if (!value) cursor = null
+    }
 
   fun set(position: Offset) {
     at = position
@@ -107,7 +110,8 @@ internal class LastTap {
  * Around a text field in something that scrolls. A `BasicTextField` that gets the focus from a tap scrolls to
  * where its cursor was before, which in a long text is far away, and the keyboard then covers the place that was
  * tapped. This shows that place instead, as the cursor is there now. Without a tap, as for a field that starts
- * with the focus, it shows the cursor again when the keyboard has opened.
+ * with the focus, it shows the cursor again when the keyboard has opened. All fields of a sheet see the keyboard
+ * open; only the one with the focus may answer.
  */
 @Composable
 internal fun Modifier.followTap(): Modifier {
@@ -118,6 +122,7 @@ internal fun Modifier.followTap(): Modifier {
   LaunchedEffect(keyboard, density) {
     snapshotFlow { keyboard.getBottom(density) }.collectLatest { height ->
       delay(SETTLE_MS)
+      if (!tap.isFocused) return@collectLatest
       val place = tap.recent(with(density) { TAP_REACH.toPx() }) ?: tap.cursor.takeIf { height > 0 }
       place?.let { requester.bringIntoView(it) }
     }
@@ -142,29 +147,47 @@ private data class FollowTapElement(val tap: LastTap) : ModifierNodeElement<Foll
   }
 }
 
-private class FollowTapNode(var tap: LastTap) : Modifier.Node(), BringIntoViewModifierNode {
+private class FollowTapNode(var tap: LastTap) : Modifier.Node(), BringIntoViewModifierNode, FocusEventModifierNode {
+  override fun onFocusEvent(focusState: FocusState) {
+    tap.isFocused = focusState.hasFocus
+  }
+
   override suspend fun bringIntoView(childCoordinates: LayoutCoordinates, boundsProvider: () -> Rect?) {
     val tapped = tap.recent(with(requireDensity()) { TAP_REACH.toPx() })
     val asked = { boundsProvider()?.translate(requireLayoutCoordinates().localPositionOf(childCoordinates, Offset.Zero)) }
-    tap.cursor = asked()
+    if (tap.isFocused) tap.cursor = asked()
     bringIntoView { tapped ?: asked() }
   }
 }
 
 /**
  * Scrolls a column vertically and keeps the field that is typed in where it is on the screen when something
- * above it changes its height.
+ * above it changes its height. [SteadyPlace] has the rules.
  */
 @Composable
 internal fun Modifier.steadyScroll(): Modifier {
   val state = rememberScrollState()
-  return verticalScroll(state).then(SteadyElement(state))
+  val steady = remember { SteadyPlace() }
+  return verticalScroll(state).then(SteadyElement(state, steady)).pointerInput(steady) {
+    awaitEachGesture {
+      val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position
+      while (true) {
+        val finger = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull() ?: break
+        if ((finger.position - down).getDistance() > viewConfiguration.touchSlop) break
+        if (finger.changedToUpIgnoreConsumed()) {
+          steady.tapped(down.y)
+          break
+        }
+      }
+    }
+  }
 }
 
-private data class SteadyElement(val state: ScrollState) : ModifierNodeElement<SteadyNode>() {
-  override fun create() = SteadyNode(state)
+private data class SteadyElement(val state: ScrollState, val steady: SteadyPlace) : ModifierNodeElement<SteadyNode>() {
+  override fun create() = SteadyNode(state, steady)
   override fun update(node: SteadyNode) {
     node.state = state
+    node.steady = steady
   }
 
   override fun InspectorInfo.inspectableProperties() {
@@ -172,28 +195,23 @@ private data class SteadyElement(val state: ScrollState) : ModifierNodeElement<S
   }
 }
 
-private class SteadyNode(var state: ScrollState) :
+private class SteadyNode(var state: ScrollState, var steady: SteadyPlace) :
   Modifier.Node(), BringIntoViewModifierNode, FocusEventModifierNode, GlobalPositionAwareModifierNode {
   private var content: LayoutCoordinates? = null
 
   /** What last asked to be shown: the focused field, or its cursor. */
   private var field: LayoutCoordinates? = null
-  private var fieldTop = 0f
 
-  /** Where the field is on the screen, from the top of what is visible. */
-  private var place = 0f
-
-  /** Until when to go on putting it there: a text that is replaced is short for a moment, and the end is nearer. */
-  private var until = 0L
+  private val scrolled get() = Scrolled(state.value, state.maxValue, state.viewportSize)
 
   private fun top(of: LayoutCoordinates) = content?.takeIf { it.isAttached }?.localPositionOf(of, Offset.Zero)?.y
 
   override suspend fun bringIntoView(childCoordinates: LayoutCoordinates, boundsProvider: () -> Rect?) {
     if (field !== childCoordinates) {
       field = childCoordinates
-      fieldTop = top(childCoordinates) ?: 0f
-      place = fieldTop - state.value
-      until = 0L
+      steady.begin(top(childCoordinates) ?: 0f, childCoordinates.size.height, scrolled)
+    } else {
+      steady.typed()
     }
     bringIntoView { boundsProvider()?.translate(requireLayoutCoordinates().localPositionOf(childCoordinates, Offset.Zero)) }
   }
@@ -204,16 +222,8 @@ private class SteadyNode(var state: ScrollState) :
 
   override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
     content = coordinates
-    val top = field?.takeIf { it.isAttached }?.let(::top) ?: return
-    val now = SystemClock.uptimeMillis()
-    // A change of height may have moved the scroll position already, so `place` is from before it.
-    if (now > until && (top == fieldTop || until > 0)) {
-      place = fieldTop - state.value
-      until = 0L
-    }
-    if (top == fieldTop) return
-    fieldTop = top
-    val missing = top - place - state.value
-    until = if (abs(missing - state.dispatchRawDelta(missing)) > 1) now + REPLACE_MS else 0L
+    val field = field?.takeIf { it.isAttached } ?: return
+    val by = steady.laidOut(top(field) ?: return, field.size.height, scrolled, SystemClock.uptimeMillis())
+    if (by != 0) state.dispatchRawDelta(by.toFloat())
   }
 }

@@ -117,6 +117,8 @@ export function useCardDetails({ session, id, meta }: { session: BoardSession; i
     /** What the form shows; undefined when the card is gone. */
     draft: missing ? undefined : draft,
     dirty: !missing && cardWrites(base, draft).length > 0,
+    /** As of the last event, which may not have been drawn yet. */
+    isDirty: () => !missing && cardWrites(base, latest.current ?? draft).length > 0,
     column: draft && columns.find((c) => c.id === draft.columnId),
     /** Undefined: the board has no Comments section. */
     discussion: comments ? discussion : undefined,

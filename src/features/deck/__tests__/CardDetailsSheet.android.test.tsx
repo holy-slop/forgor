@@ -152,6 +152,16 @@ describe('the draft', () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
+  test.each(['cancel', 'back'])('%s asks about letters that are not heard of yet', async how => {
+    await show();
+    screen.nativeText('card-title').value = 'Changed';
+    await (how === 'cancel' ? screen.press('card-cancel') : screen.back());
+    expect(isAsking()).toBe(true);
+    await screen.press('card-keep');
+    await screen.press('card-done');
+    expect(card()!.title).toBe('Changed');
+  });
+
   test('Return in the title becomes a space and ends editing', async () => {
     await show();
     await type('card-title', 'One\ntwo ');
@@ -199,6 +209,33 @@ describe('a sync while the sheet is open', () => {
     await screen.press('card-done');
     expect(writes).toEqual(['moveCardToColumnEnd']);
     expect(card()!.title).toBe('From elsewhere');
+  });
+
+  // The two that follow are the same on iOS.
+  test('that deletes the chosen column leaves the card where it is', async () => {
+    await show();
+    await screen.press('card-column');
+    await screen.press('card-column-' + fx.columns.doing);
+    await change(tx => {
+      for (const { id } of fx.session.getSnapshot().columns.find(c => c.id === fx.columns.doing)!.cards) tx.remove('cards', id);
+      tx.remove('columns', fx.columns.doing);
+    });
+    expect(screen.texts('card-column')).toEqual(['Column', 'Choose']);
+    await screen.press('card-done');
+    expect(card()!.columnId).toBe(fx.columns.todo);
+    expect(isOpen()).toBe(false);
+  });
+
+  test('that archives the card keeps the sheet, and Done saves to the archived card', async () => {
+    await show('announcement', { synced: true });
+    await type('card-title', 'Changed');
+    await change(tx => tx.put('cards', fx.cards.announcement, { ...tx.get('cards', fx.cards.announcement).data, archived: true }));
+    // The card is still there, so the sheet stays and Done writes to it, archived or not.
+    expect(textOf('card-title')).toBe('Changed');
+    await screen.press('card-done');
+    expect(writes).toEqual(['updateCard']);
+    expect(card()).toMatchObject({ title: 'Changed', archived: true });
+    expect(isOpen()).toBe(false);
   });
 
   test('that deletes the card leaves a way out, and the unsent comment to copy', async () => {

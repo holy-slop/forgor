@@ -23,7 +23,7 @@ export function CardDetailsSheet({ session, cardId, onClose, meta }: CardDetails
 
 function Presentation({ session, id, onClose, meta }: Omit<CardDetailsProps, 'cardId'> & { id: string }) {
   const {
-    closed, card, columns, labels, archivable, accent, draft, dirty, column, discussion, recentLabels, unsent, patch, close, done,
+    closed, card, columns, labels, archivable, accent, draft, dirty, isDirty, column, discussion, recentLabels, unsent, patch, close, done,
     remove, removal, alert, newLabel, setNewLabel, addLabel,
   } = useCardDetails({ session, id, meta });
   return (
@@ -35,6 +35,7 @@ function Presentation({ session, id, onClose, meta }: Omit<CardDetailsProps, 'ca
         onDone={done}
         onDismiss={onClose}
         dirty={dirty}
+        isDirty={isDirty}
         doneDisabled={!draft}
         tint={accent}
         footer={<NewLabelSheet name={newLabel} session={session} alert={alert} onClose={() => setNewLabel(undefined)} onCreated={addLabel} />}>

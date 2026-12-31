@@ -2,7 +2,6 @@ import { FormRow, FormSection } from '../../../ui/components/Form';
 import { NoticeAlert } from '../../../ui/components/NoticeAlert';
 import { DetailsSheetFrame } from '../../../ui/details/DetailsSheetFrame';
 import { TagCombobox } from '../../../ui/details/TagCombobox';
-import { useBack } from '../../../ui/useBack';
 import { DueDatePicker } from './DueDatePicker';
 import { FieldText } from './FieldText';
 import { ListPicker } from './ListPicker';
@@ -21,7 +20,7 @@ export function TaskDetailsSheet({ env, target, onClose, onUnavailable }: TaskDe
 
 function Presentation({ env, target, onClose, onUnavailable }: TaskDetailsProps & { target: DetailsTarget }) {
   const {
-    presented, uid, chosen, lists, accent, locked, dirty, cancel, patch, nested, readOnly, draft, done, doneDisabled, formDisabled,
+    presented, uid, chosen, lists, accent, locked, dirty, isDirty, cancel, patch, nested, readOnly, draft, done, doneDisabled, formDisabled,
     notice, tags, subtasks, openSubtask, chooseList,
   } = useTaskDetails({ env, target, onUnavailable });
   return (
@@ -32,6 +31,7 @@ function Presentation({ env, target, onClose, onUnavailable }: TaskDetailsProps 
       onDone={done}
       onDismiss={onClose}
       dirty={dirty}
+      isDirty={isDirty}
       dismissDisabled={locked || nested}
       cancelDisabled={locked}
       doneDisabled={doneDisabled}
@@ -39,8 +39,6 @@ function Presentation({ env, target, onClose, onUnavailable }: TaskDetailsProps 
       tint={accent}
       contentKey={uid}
       footer={draft ? <NoticeAlert title="Note" {...notice} /> : null}>
-      {/* With changes the frame asks instead. */}
-      <BackToParent enabled={nested && !dirty && !locked} onBack={cancel} />
       {!draft ? (
         <FormSection>
           <FormRow label="This task is no longer in the list." />
@@ -68,10 +66,4 @@ function Presentation({ env, target, onClose, onUnavailable }: TaskDetailsProps 
       )}
     </DetailsSheetFrame>
   );
-}
-
-/** Back in a subtask's page. It has to be inside the sheet, whose window gets Back. */
-function BackToParent({ enabled, onBack }: { enabled: boolean; onBack(): void }) {
-  useBack(enabled, onBack);
-  return null;
 }

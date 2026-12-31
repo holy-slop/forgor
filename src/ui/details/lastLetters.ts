@@ -4,8 +4,8 @@ import { createContext, useContext, useEffect, useRef } from 'react';
 export const LastLetters = createContext<Set<() => void> | undefined>(undefined);
 
 /**
- * For a text field: `report` is called right before the sheet's Done. The letters come to JavaScript on
- * another way than the tap on Done, which can overtake them when JavaScript was busy.
+ * For a text field: `report` is called right before the sheet's Done, Cancel and Back. The letters come to
+ * JavaScript on another way than a tap, which can overtake them when JavaScript was busy.
  */
 export function useLastLetters(report: () => void) {
   const fields = useContext(LastLetters);
@@ -16,4 +16,10 @@ export function useLastLetters(report: () => void) {
     fields?.add(field);
     return () => { fields?.delete(field); };
   }, [fields]);
+}
+
+/** Has the fields report now, for a control in the form that leaves it. */
+export function useHearLastLetters(): () => void {
+  const fields = useContext(LastLetters);
+  return () => fields?.forEach(report => report());
 }

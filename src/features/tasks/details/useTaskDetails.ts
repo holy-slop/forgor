@@ -53,9 +53,11 @@ export function useTaskDetails({ env, target, onUnavailable }: Omit<TaskDetailsP
 
   const missing = !draft || (!snap.ui.tasks[uid] && !retry);
   const dirty = !missing && frameDirty(f);
+  /** As of the last event, which may not have been drawn yet. */
+  const latest = () => active() ? session.snapshot() : f;
 
   return {
-    presented, uid, chosen, lists, accent, locked, dirty, cancel, patch, nested: f.nested, readOnly: snap.readOnly,
+    presented, uid, chosen, lists, accent, locked, dirty, isDirty: () => !missing && frameDirty(latest()), cancel, patch, nested: f.nested, readOnly: snap.readOnly,
     /** What the form shows; undefined when the reminder is gone. */
     draft: missing ? undefined : draft,
     done: () => { if (active()) void session.done(); },

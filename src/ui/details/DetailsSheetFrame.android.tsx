@@ -2,7 +2,7 @@ import { Box, Column, Row, Text, TextButton } from '@expo/ui/jetpack-compose';
 import { fillMaxSize, fillMaxWidth, padding, testID, weight } from '@expo/ui/jetpack-compose/modifiers';
 import { useMemo, useState, type ReactNode } from 'react';
 
-import { Sheet, spoken, steadyScroll, systemBarsPadding, useSheetGuard } from '../../../modules/forgor-compose';
+import { Sheet, spoken, steadyScroll, systemBarsPadding, useSheetBack, useSheetGuard } from '../../../modules/forgor-compose';
 import { BarButton } from '../components/BarButton';
 import { Dialog } from '../components/Dialog';
 import { FormContext } from '../components/Form';
@@ -16,15 +16,17 @@ export type { HeaderTestIDs } from './frameProps';
 /**
  * The header of a sheet: Cancel (a cross), the title and Done. With unsaved changes (`dirty`) Cancel asks
  * before discarding, and so do Android's other ways to close the sheet: swiping it down, Back and a tap
- * beside it. `guarded` asks for those only, for a page whose Cancel closes at once.
+ * beside it. `guarded` asks for those only, for a page whose Cancel closes at once. With `isDirty` Cancel and
+ * Back ask it instead of `dirty`, which is as old as what is drawn.
  */
 export function SheetHeader({
-  title, cancelLabel = 'Cancel', onCancel, onDone, doneDisabled = false, cancelDisabled = false, dirty, guarded = dirty, doneLabel = 'Done', testIDs,
-}: SheetHeaderProps & { guarded?: boolean; doneLabel?: string }) {
+  title, cancelLabel = 'Cancel', onCancel, onDone, doneDisabled = false, cancelDisabled = false, dirty, isDirty, guarded = dirty, doneLabel = 'Done', testIDs,
+}: SheetHeaderProps & { isDirty?(): boolean; guarded?: boolean; doneLabel?: string }) {
   const [confirming, setConfirming] = useState(false);
   const ask = () => { if (!cancelDisabled) setConfirming(true); };
   useSheetGuard(guarded, ask);
-  const cancel = dirty ? ask : onCancel;
+  const cancel = () => (isDirty?.() ?? dirty ? ask : onCancel)();
+  useSheetBack(isDirty !== undefined && !cancelDisabled, cancel);
   const { onSurface } = useColors();
   return (
     <Row verticalAlignment="center" modifiers={[fillMaxWidth(), padding(4, 0, 8, 8)]}>
@@ -77,21 +79,22 @@ export function DetailsSheetFrame({ isPresented, onCancel, onDismiss, ...props }
 }
 
 function Frame({
-  onCancel, onDone, doneDisabled = false, cancelDisabled = false, dirty, dismissDisabled = false, formDisabled = false, tint,
+  onCancel, onDone, doneDisabled = false, cancelDisabled = false, dirty, isDirty, dismissDisabled = false, formDisabled = false, tint,
   footer, testIDPrefix, cancelTestID, title = 'Details', cancelLabel, children,
 }: Omit<FrameProps, 'isPresented' | 'onDismiss'>) {
   // With changes the header's own guard asks. This one must not come after it, as the last one is used.
   useSheetGuard(dismissDisabled && !dirty, () => {});
   const [fields] = useState(() => new Set<() => void>());
+  const hear = () => fields.forEach(report => report());
   const done = () => {
-    fields.forEach(report => report());
+    hear();
     onDone();
   };
   const form = useMemo(() => ({ disabled: formDisabled, tint }), [formDisabled, tint]);
   return (
     <Column modifiers={[fillMaxSize()]}>
       <SheetHeader title={title} cancelLabel={cancelLabel} onCancel={onCancel} onDone={done} doneDisabled={doneDisabled}
-        cancelDisabled={cancelDisabled} dirty={dirty} testIDs={{
+        cancelDisabled={cancelDisabled} dirty={dirty} isDirty={isDirty && (() => { hear(); return isDirty(); })} testIDs={{
           cancel: cancelTestID ?? `${testIDPrefix}-cancel`, done: `${testIDPrefix}-done`,
           discard: `${testIDPrefix}-discard`, keep: `${testIDPrefix}-keep`,
         }} />

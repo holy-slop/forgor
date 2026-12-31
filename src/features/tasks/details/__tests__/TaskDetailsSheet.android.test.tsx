@@ -142,6 +142,16 @@ describe('the draft', () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
+  test.each(['cancel', 'back'])('%s asks about letters that are not heard of yet', async (how) => {
+    await show();
+    screen.nativeText('details-title').value = 'Oat milk';
+    await (how === 'cancel' ? screen.press('details-cancel') : screen.back());
+    expect(isAsking()).toBe(true);
+    await screen.press('details-keep');
+    await screen.press('details-done');
+    expect(task().title).toBe('Oat milk');
+  });
+
   test('counts as an editor while it is open', async () => {
     const before = editingActivity.getSnapshot();
     await show();
@@ -413,6 +423,19 @@ describe('subtasks', () => {
     await screen.press('details-keep');
     await screen.press('details-done');
     expect(task('trip').title).toBe('Long trip');
+  });
+
+  test('the last letters are in the draft that a subtask is opened from', async () => {
+    await show(family, 'trip');
+    screen.nativeText('details-title').value = 'Long trip';
+    await screen.press('subtask-hotel');
+    screen.nativeText('details-title').value = 'Big hotel';
+    await screen.back();
+    expect(isAsking()).toBe(true);
+    await screen.press('details-discard');
+    expect(screen.nativeText('details-title').value).toBe('Long trip');
+    await screen.press('details-done');
+    expect([task('trip').title, task('hotel').title]).toEqual(['Long trip', 'Hotel']);
   });
 
   test('a clean subtask cannot be swiped away with its parent', async () => {

@@ -2,6 +2,7 @@ import { Column } from '@expo/ui/jetpack-compose';
 
 import { FormRow, FormSection } from '../../../ui/components/Form';
 import { Glyph } from '../../../ui/components/Glyph';
+import { useHearLastLetters } from '../../../ui/details/lastLetters';
 import { useColors } from '../../../ui/theme';
 import type { SubtaskListProps } from './fieldProps';
 import { FieldText } from './FieldText';
@@ -12,13 +13,14 @@ import { FieldText } from './FieldText';
  */
 export function SubtaskList({ subtasks, pending, onOpen, onAdd, accent }: SubtaskListProps) {
   const { onSurfaceVariant, outline } = useColors();
+  const hear = useHearLastLetters();
   return (
     <FormSection title="Subtasks">
       {/* One child however many there are: a field that changes its place among its siblings loses the focus. */}
       <Column>
         {subtasks.map(({ uid, title, completed }) => (
           <FormRow key={uid} testID={`subtask-${uid}`} label={title || ' '} labelColor={completed ? onSurfaceVariant : undefined}
-            accessibilityLabel={`Open details of “${title}”`} onPress={() => onOpen(uid)}
+            accessibilityLabel={`Open details of “${title}”`} onPress={() => { hear(); onOpen(uid); }}
             leading={<Glyph name={completed ? 'largecircle.fill.circle' : 'circle'} tint={completed ? accent : outline} />}
             trailing={<Glyph name="chevron.right" size={18} tint={onSurfaceVariant} />} />
         ))}

@@ -12,6 +12,11 @@ export interface FrameProps {
   cancelDisabled?: boolean;
   /** The draft has unsaved changes: swipe-down is blocked and Cancel asks first. */
   dirty: boolean;
+  /**
+   * The same as of the last event, which may not have been drawn yet. Android asks it when the user leaves,
+   * after the fields have reported their last letters.
+   */
+  isDirty?(): boolean;
   /** Other reasons to block swipe-down (a save in progress, a nested draft). */
   dismissDisabled?: boolean;
   /** Disables everything in the form (read-only, saving). */
