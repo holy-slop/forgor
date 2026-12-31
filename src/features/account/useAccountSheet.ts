@@ -31,6 +31,7 @@ export function useAccountSheet({ connection, onClose }: { connection: AccountCo
   const state = useSyncExternalStore(connection.subscribe, () => connection.state);
   const [server, setServer] = useState('');
   const [busy, setBusy] = useState(false);
+  const running = useRef(false);
   const [error, setError] = useState<string>();
   // The sign-out question, then (after Remove with unsent changes, once the first alert has gone) the warning.
   const [asking, setAsking] = useState<'choice' | 'unsent'>();
@@ -42,6 +43,7 @@ export function useAccountSheet({ connection, onClose }: { connection: AccountCo
   }, [unsent]);
 
   async function run(task: () => Promise<void>) {
+    running.current = true;
     setBusy(true);
     setError(undefined);
     try {
@@ -50,20 +52,22 @@ export function useAccountSheet({ connection, onClose }: { connection: AccountCo
     } catch (failure) {
       setError(failureText(failure));
     } finally {
+      running.current = false;
       setBusy(false);
     }
   }
 
   return {
-    state, server, setServer, busy, error, asking, setAsking, unsent, run,
-    signIn() {
-      const input = server.trim();
-      if (!input) {
-        setError('Enter your Nextcloud address first.');
-        return;
-      }
-      void run(() => connection.signIn(input));
+    state, server, setServer, busy, error, asking, setAsking, unsent,
+    /** `busy` as of the last event, which may not have been drawn yet. */
+    isBusy: () => running.current,
+    /** `lifetime` cancels it when it aborts. */
+    async signIn(typed = server, lifetime?: AbortSignal) {
+      const input = typed.trim();
+      if (input) await run(() => connection.signIn(input, lifetime));
+      else setError('Enter your Nextcloud address first.');
     },
+    signInAgain: (lifetime: AbortSignal) => run(() => connection.renew(lifetime)),
     useDemo() { void run(() => connection.useDemo()); },
     remove() {
       setAsking(undefined);

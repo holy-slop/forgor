@@ -51,7 +51,7 @@ export function AccountSheet({ connection, onClose }: { connection: AccountConne
                 ]} />
             </Section>
             <Section>
-              <Button label={busy ? 'Waiting for you to grant access…' : 'Sign In'} testID="account-sign-in" onPress={signIn}
+              <Button label={busy ? 'Waiting for you to grant access…' : 'Sign In'} testID="account-sign-in" onPress={() => void signIn()}
                 modifiers={[accessibilityLabel('Sign In')]} />
               {busy ? <ProgressView /> : null}
             </Section>

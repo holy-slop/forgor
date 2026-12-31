@@ -69,9 +69,15 @@ export function HomeScreen({ services, navigate, active, issues, faults, nextclo
     lists, boards, tags, labels, account, refresh, reload, editing, setEditing, collapsed, toggleGroup, home,
     editor, setEditor, open, sheetError, deletion, setDeletion, creating, setCreating, boardSettings, setBoardSettings,
     tagSettings, setTagSettings, editTag, details, setDetails, notice, setNotice, accountSheet, setAccountSheet,
-    accountNotice, setAccountNotice, query, setQuery, sheetShown, closeSheets, confirmDeletion, saveEditor,
+    query, setQuery, sheetShown, closeSheets, confirmDeletion, saveEditor,
     removeEditor, editorTargetOf, deleteBoard, drop,
   } = state;
+  // Sign In Again… is in the account sheet, where it can be cancelled: nothing tells that the browser was closed.
+  const [renewing, setRenewing] = useState(false);
+  const openAccount = (renew: boolean) => {
+    setRenewing(renew);
+    setAccountSheet(true);
+  };
   const { surfaceContainer } = useColors();
   const [searching, setSearching] = useState(false);
   const resultDelete = useResultDelete(services.account);
@@ -150,7 +156,7 @@ export function HomeScreen({ services, navigate, active, issues, faults, nextclo
           <Text style={{ typography: 'labelLarge', fontWeight: 'bold' }}>Done</Text>
         </TextButton>
       ) : (
-        <HomeMenu state={state} services={services} issues={issues} faults={faults} nextcloud={nextcloud} />
+        <HomeMenu state={state} openAccount={openAccount} services={services} issues={issues} faults={faults} nextcloud={nextcloud} />
       )}
       search={searching ? (
         <BottomSearchField query={query} onChange={setQuery} testIDPrefix="home-search" isEditor={false}
@@ -172,7 +178,7 @@ export function HomeScreen({ services, navigate, active, issues, faults, nextclo
       )}
       <Sheet isPresented={sheetShown} onClose={closeSheets} containerColor={surfaceContainer}>
         {accountSheet && nextcloud ? (
-          <AccountSheet connection={nextcloud.connection} onClose={() => setAccountSheet(false)} />
+          <AccountSheet connection={nextcloud.connection} renew={renewing} onClose={() => setAccountSheet(false)} />
         ) : creating ? (
           <SmartEditor services={services} close={() => setCreating(false)}
             saved={() => { setCreating(false); void reload().catch(() => {}); }} />
@@ -195,13 +201,12 @@ export function HomeScreen({ services, navigate, active, issues, faults, nextclo
       {resultDelete.alert}
       <TaskDetailsSheet env={services} target={details} onClose={() => setDetails(null)} onUnavailable={setNotice} />
       <NoticeAlert title="Reminders" message={notice} onDismiss={() => setNotice(undefined)} />
-      <NoticeAlert title={accountNotice?.title ?? ''} message={accountNotice?.message} onDismiss={() => setAccountNotice(undefined)} />
     </Screen>
   );
 }
 
-function HomeMenu({ state: { open, setCreating, setEditing, setAccountSheet, signInAgain }, services, issues, faults, nextcloud }:
-Pick<HomeScreenProps, 'services' | 'issues' | 'faults' | 'nextcloud'> & { state: HomeState }) {
+function HomeMenu({ state: { open, setCreating, setEditing }, openAccount, services, issues, faults, nextcloud }:
+Pick<HomeScreenProps, 'services' | 'issues' | 'faults' | 'nextcloud'> & { state: HomeState; openAccount(renew: boolean): void }) {
   return (
     <Menu trigger={show => <BarButton icon="ellipsis" label="More" testID="home-menu" onPress={show} />}>
       {(['List', 'Group', 'Board'] as const).map(kind => (
@@ -215,12 +220,12 @@ Pick<HomeScreenProps, 'services' | 'issues' | 'faults' | 'nextcloud'> & { state:
       ) : null}
       {nextcloud?.expired ? (
         <MenuItem label="Sign In Again…" testID="home-sign-in-again" icon="person.crop.circle.badge.exclamationmark"
-          accessibilityLabel="Sign In Again" onPress={signInAgain} />
+          accessibilityLabel="Sign In Again" onPress={() => openAccount(true)} />
       ) : null}
       <MenuItem label="Edit" testID="home-edit-start" icon="pencil" accessibilityLabel="Edit lists and boards" onPress={() => setEditing(true)} />
       {nextcloud ? (
         <MenuItem label="Nextcloud…" testID="home-account" icon="person.crop.circle" accessibilityLabel="Nextcloud"
-          onPress={() => setAccountSheet(true)} />
+          onPress={() => openAccount(false)} />
       ) : null}
       {faults ? <MenuDivider /> : null}
       {faults ? <DemoMenu faults={faults} onChange={() => void services.sync?.run().catch(() => undefined)} /> : null}

@@ -25,6 +25,9 @@
         {
           "ios": {
             "deploymentTarget": "26.0"
+          },
+          "android": {
+            "usesCleartextTraffic": false
           }
         }
       ],

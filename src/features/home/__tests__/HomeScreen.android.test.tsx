@@ -103,12 +103,23 @@ describe('the ⋮ menu', () => {
     expect(issues.open).toHaveBeenCalledTimes(1);
   });
 
-  test('with the sign-in expired: Sign In Again… runs renew', async () => {
-    const account = connection();
+  test('with the sign-in expired: Sign In Again… runs renew in the account sheet, which can cancel it', async () => {
+    const account = { ...connection(), state: { kind: 'nextcloud', loginName: 'demo', server: 'https://cloud.example' } } as unknown as AccountConnection;
+    jest.mocked(account.renew).mockImplementation(() => new Promise(() => {}));
     await show({ nextcloud: { connection: account, expired: true } });
     expect(menu()).toEqual([...NEW, 'home-sign-in-again', 'home-edit-start', 'home-account']);
     await screen.press('home-menu');
     await screen.press('home-sign-in-again');
+    expect(account.renew).toHaveBeenCalledTimes(1);
+    expect(screen.has('account-waiting')).toBe(true);
+    await screen.press('account-cancel');
+    expect(jest.mocked(account.renew).mock.calls[0][0]!.aborted).toBe(true);
+    // Opened from Nextcloud… it starts nothing.
+    await screen.press('account-done');
+    await screen.press('account-stop');
+    await screen.press('home-menu');
+    await screen.press('home-account');
+    expect(screen.has('account-sign-out')).toBe(true);
     expect(account.renew).toHaveBeenCalledTimes(1);
   });
 
@@ -374,12 +385,11 @@ test('pulling down refreshes and shows it until that is done', async () => {
   expect(box().isRefreshing).toBe(false);
 });
 
-test('what later tasks bring says so', async () => {
+test('Nextcloud… opens the account sheet, and Back closes it', async () => {
   await show({ nextcloud: { connection: connection(), expired: false } });
   await screen.press('home-menu');
   await screen.press('home-account');
-  expect(screen.texts('not-yet')).toContain('Not on Android yet');
-  expect(screen.texts()).toContain('Nextcloud');
+  expect(screen.has('account-sign-in')).toBe(true);
   expect(await screen.back()).toBe(true);
   expect(screen.all('Sheet')).toEqual([]);
 });
