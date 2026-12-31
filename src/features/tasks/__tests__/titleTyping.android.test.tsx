@@ -766,7 +766,7 @@ describe('stores the same however late JavaScript is', () => {
     'a sync deletes a reminder': (_keys, name) => name.includes('sync'),
     // Its place is not settled yet. If it is shown first, Backspace out of it ends editing. (Within one stall.)
     'in a flat list a row is left and tapped again, or gone back into with Backspace': (keys, name) =>
-      /Today|Scheduled/.test(name) && /([A-Z]).+\1|\|<[^|]*<[^|]*</.test(keys),
+      /Today|Scheduled/.test(name) && /([A-Z]).+\1|\|<[^|A-Z+]*<[^|A-Z+]*</.test(keys),
     // Backspace can end editing there, too.
     'in "All" Backspace goes through a new row, answered halfway': (keys, name, speed) =>
       name.includes('All') && speed !== 'stalled' && /[|+].*\|.*<.*</.test(keys),
