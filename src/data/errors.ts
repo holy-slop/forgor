@@ -79,6 +79,10 @@ const NO_ANSWER = new RegExp([
   String.raw`\bokhttp3\.internal\.http2\.ConnectionShutdownException\b`,
   String.raw`\bjavax\.net\.ssl\.SSL(Handshake)?Exception: ((Read|Write) error: .*)?I/O error during system call`,
   String.raw`\bjavax\.net\.ssl\.SSL(Handshake)?Exception: Connection closed by peer`,
+  // A body is read as a stream (`requestLimit.ts`), and there Android gives the text without its class.
+  String.raw`^(Connection (reset|timed out|closed by peer)|Software caused connection abort|Broken pipe|unexpected end of stream|timeout$|Read timed out)`,
+  String.raw`^(recvfrom|sendto) failed: E(CONNRESET|TIMEDOUT|PIPE)\b`,
+  String.raw`^(Read|Write) error: .*I/O error during system call`,
   'The network connection was lost',
   'The request timed out',
 ].join('|'));

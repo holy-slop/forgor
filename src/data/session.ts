@@ -1,5 +1,6 @@
 import type { NextcloudAccount } from './account';
 import { AuthError, toAppError } from './errors';
+import { withLimit } from './requestLimit';
 
 export type SessionAction = 'sign-in' | 'continue';
 
@@ -7,11 +8,15 @@ export function sessionAction(error: unknown): SessionAction {
   return toAppError(error) instanceof AuthError ? 'sign-in' : 'continue';
 }
 
-/** Only signed-in requests use this transport. tsdav may otherwise consume the HTTP status. */
+/**
+ * Only signed-in requests use this transport. tsdav may otherwise consume the HTTP status. Every request
+ * settles: a server that stays silent is given up (`requestLimit.ts`).
+ */
 export function accountFetch(account: NextcloudAccount, request?: typeof fetch): typeof fetch {
+  const send = withLimit((input, init) => (request ?? account.request ?? globalThis.fetch)(input, init));
   return async (input, init) => {
     try {
-      const response = await (request ?? account.request ?? globalThis.fetch)(input, init);
+      const response = await send(input, init);
       if (response.status === 401) throw new AuthError();
       return response;
     } catch (error) {
@@ -21,7 +26,7 @@ export function accountFetch(account: NextcloudAccount, request?: typeof fetch):
   };
 }
 
-/** Workers wait between attempts. Requests themselves always settle. */
+/** Workers wait between attempts. Requests themselves always settle (`accountFetch`). */
 export class WriteSession {
   private paused?: { ready: Promise<void>; wake: () => void };
   private readonly lifetime = new AbortController();

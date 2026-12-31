@@ -1,6 +1,8 @@
 import { AuthError, HttpError } from '../../errors';
+import { withLimit } from '../../requestLimit';
 import { addComment, updateCard } from '../../store/boards';
 import { deleteList, setListLocation, updateList, updateTask } from '../../store/lists';
+import { SyncScheduler } from '../../sync/scheduler';
 import { harness, WORK, type Harness } from './harness';
 
 /**
@@ -163,4 +165,21 @@ it('a comment whose answer never came is refused at once, says when it seems pos
   expect(await h.pass()).toEqual([]);
   const [comment] = [...h.store.getState().tables.comments.values()];
   expect(comment.sync?.refused?.message).toContain('A matching comment appeared.');
+});
+
+it('a server that takes a request and stays silent holds up one pass, not all sync', async () => {
+  const { h, card } = await start();
+  const silent = withLimit(() => new Promise(() => undefined), 20);
+  const list = h.lists.listTaskLists.bind(h.lists);
+  jest.spyOn(h.lists, 'listTaskLists').mockImplementationOnce(async () => (await silent('https://cloud.test/')) as never).mockImplementation(list);
+  const scheduler = new SyncScheduler(h.engine);
+  rename(h, 'Work', 'Call', 'Call Ann');
+  renameCard(h, 'Final');
+  await scheduler.run({ full: true });
+  expect(scheduler.getSnapshot()).toMatchObject({ running: false });
+  await scheduler.run({ full: true });
+  expect(h.cloudTask('Work', 'Call Ann')).toBeDefined();
+  expect(h.deck.card(card)?.title).toBe('Final');
+  expect(conflicts(h)).toEqual([]);
+  scheduler.dispose();
 });

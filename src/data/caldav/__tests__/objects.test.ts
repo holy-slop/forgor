@@ -99,7 +99,7 @@ it('also classifies HTTP failures in tsdav discovery', async () => {
 });
 
 it('a connection lost while a task or a list’s answer is read is offline', async () => {
-  const cut = () => Object.assign(new Response('', { status: 200 }), { text: async () => { throw new Error('The network connection was lost.'); } });
+  const cut = () => new Response(new ReadableStream({ start: (c) => c.error(new Error('The network connection was lost.')) }));
   const spy = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => cut());
   try {
     await expect(store().getTodo('https://cloud.test/tasks/x.ics')).rejects.toBeInstanceOf(OfflineError);

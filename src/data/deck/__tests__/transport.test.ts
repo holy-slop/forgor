@@ -89,7 +89,7 @@ describe('httpTransport', () => {
   });
 
   it.each([200, 500])('a connection lost while the body is read is offline, not an answer (HTTP %i)', async (status) => {
-    const cut = () => Object.assign(new Response('', { status }), { text: async () => { throw new Error('java.net.SocketException: Connection reset'); } });
+    const cut = () => new Response(new ReadableStream({ start: (c) => c.error(new Error('java.net.SocketException: Connection reset')) }), { status });
     const { fn } = fakeFetch(cut());
     await expect(httpTransport(account, fn)({ api: 'rest', method: 'GET', path: '/boards' })).rejects.toThrow(OfflineError);
   });
