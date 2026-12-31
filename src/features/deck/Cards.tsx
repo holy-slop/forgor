@@ -5,45 +5,21 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { memo, useMemo, type ReactNode } from 'react';
 
-import type { BoardSession, ColumnView } from '../../data/store/boardSession';
+import type { ColumnView } from '../../data/store/boardSession';
 import type { Card, Label } from '../../model';
 import { HeldMark } from '../../ui/components/HeldMark';
 import { TagPill } from '../../ui/components/TagPill';
 import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
 import { useHeld } from '../conflicts/useHeldItems';
-import { cardLabels, dropIndex, rowLeading, type LeadingAction } from './board';
+import { cardLabels, dropIndex, rowLeading } from './board';
+import type { Actions } from './boardProps';
 import { rowKey, sameEntryFor, type CardEntry } from './CardEntry';
 import { CardLines, useCommentCount } from './CardLines';
-import { LeadingControl, type BoardColumn } from './RowLeading';
+import { LeadingControl } from './RowLeading';
 import { shortPreview } from './preview';
-import type { Removal } from './useCardRemoval';
 
-export interface Actions {
-  session: BoardSession;
-  /** The board's labels (a card names its own by id). */
-  labels: readonly Label[];
-  /** Opens the card details sheet (the row's (i)). */
-  open: (id: string) => void;
-  move: (id: string) => void;
-  /** A tap on the card's title: edit it in place, like a task row's title. */
-  edit: (card: Card) => void;
-  /** Archive or Delete (a List-view swipe), after an alert. */
-  remove: (id: string, action: Removal) => void;
-  /** The board's cards may be archived (`BoardSnapshot.archivable`): else no Archive swipe. */
-  archivable: boolean;
-  refresh: () => Promise<void>;
-  accent: string;
-  /**
-   * The board has a done column (`hasDoneColumn`): moving a card there completes it, so rows offer
-   * no Mark Done; their circle moves the card instead (`rowLeading`).
-   */
-  doneColumn?: boolean;
-  /** The board's columns in order, without their cards (unchanged while only cards change). */
-  layout: readonly BoardColumn[];
-  /** The row's leading control was tapped (`rowLeading`). */
-  lead: (id: string, action: LeadingAction) => void;
-}
+export type { Actions } from './boardProps';
 
 /** A label as a pill in its own colour (the same pill as a task's tag). */
 export function Badge({ label }: { label: Label }) {

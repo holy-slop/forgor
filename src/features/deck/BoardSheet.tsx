@@ -3,10 +3,9 @@ import { accessibilityLabel, font, listStyle, padding, tint } from '@expo/ui/swi
 
 import { useEditingActivity } from '../../ui/editingActivity';
 import { rowChrome } from '../../ui/theme';
-import type { Actions } from './Cards';
+import type { Actions, Panel } from './boardProps';
 
-/** A card's Move to… sheet. Board, column and tag commands live in Board Settings. */
-export type Panel = { kind: 'Move to'; card: string };
+export type { Panel } from './boardProps';
 
 interface Props {
   alert?: React.ReactNode;

@@ -2,28 +2,17 @@ import { Alert, Button, HStack, Image, List, Section, Spacer, Text } from '@expo
 import {
   accessibilityLabel, buttonStyle, font, foregroundStyle, frame, lineLimit,
 } from '@expo/ui/swift-ui/modifiers';
-import { useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
-import type { BoardSession, ColumnView } from '../../data/store/boardSession';
-import type { Label } from '../../model';
 import { Badge } from '../../ui/components/Badge';
 import { ContainerLocation } from '../../ui/details/LocationRow';
 import { SettingsSheet } from '../../ui/details/SettingsSheet';
-import { sameColor } from '../../model/color';
 import { rowChrome, rowHitShape } from '../../ui/theme';
-import { displayColor, dropIndex } from './board';
-import { LabelForm } from './CardLabels';
+import { displayColor } from './board';
+import { LabelForm } from './LabelForm';
+import { useBoardSettings, type BoardSettingsProps } from './useBoardSettings';
 
-/** The pages of Board Settings, swapped in place (no navigation stack in the sheet). */
-export type BoardSettingsPage =
-  | { kind: 'Board Settings' | 'Add Column' | 'Add Label' }
-  | { kind: 'Rename Column'; column: ColumnView }
-  | { kind: 'Edit Label'; label: Label };
-
-type Confirm =
-  | { kind: 'Archive Board' | 'Delete Board' }
-  | { kind: 'Delete Column'; column: ColumnView }
-  | { kind: 'Delete Label'; label: Label };
+export type { BoardSettingsPage } from './useBoardSettings';
 
 /**
  * Everything about a board on one page, like Reminders' list info: the name and colour
@@ -33,37 +22,17 @@ type Confirm =
  * `archivable`) and Delete Board. Column, tag and board commands change the board at
  * once; deleting and archiving ask first. Put it in a `BottomSheet`; `onClose` ends it.
  */
-export function BoardSettings({ session, onClose, start, alert, deleteBoard }: {
-  session: BoardSession;
-  onClose(): void;
-  /** Deletes the board with what the device keeps about it (`BoardsSource.delete`); defaults to the session's. */
-  deleteBoard?: () => void;
-  /** Open on a page other than the main one (the empty board's Add Column). */
-  start?: 'Add Column';
-  /** The board's notice anchor, shown here while the sheet covers the board. */
-  alert?: ReactNode;
-}) {
-  const { board, columns, labels, archivable } = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const accent = displayColor(board.color);
-  // The name and colour survive a visit to a column or tag page.
-  const [draft, setDraft] = useState(() => ({ name: board.title, color: accent }));
-  // What the sheet opened with: Done writes only what differs from it (byte-for-byte rule), and a
-  // change made elsewhere while the sheet is open is not mistaken for an edit.
-  const [opened] = useState(draft);
-  const [page, setPage] = useState<BoardSettingsPage>({ kind: start ?? 'Board Settings' });
-  const [confirm, setConfirm] = useState<Confirm>();
-  const main = () => setPage({ kind: 'Board Settings' });
+export function BoardSettings(props: BoardSettingsProps) {
+  const { session, onClose, alert } = props;
+  const {
+    board, columns, labels, archivable, accent, draft, setDraft, page, setPage, main, setConfirm, question, saveColumn, dropColumn, save,
+  } = useBoardSettings(props);
 
   if (page.kind === 'Add Column' || page.kind === 'Rename Column') {
     const column = page.kind === 'Rename Column' ? page.column : undefined;
     return (
       <SettingsSheet key={page.kind + (column?.id ?? '')} title={page.kind} name={column?.title ?? ''} placeholder="Column Name"
-        autoFocus tint={accent} footer={alert} onCancel={main} onSave={({ name }) => {
-          // `name` comes trimmed: compare it with the trimmed title, so an untouched Done writes nothing.
-          if (!column) session.createColumn(name);
-          else if (name !== column.title.trim()) session.renameColumn(column.id, name);
-          main();
-        }} />
+        autoFocus tint={accent} footer={alert} onCancel={main} onSave={({ name }) => saveColumn(column, name)} />
     );
   }
   if (page.kind === 'Add Label' || page.kind === 'Edit Label') {
@@ -72,35 +41,17 @@ export function BoardSettings({ session, onClose, start, alert, deleteBoard }: {
       session={session} onDone={main} onClose={main} alert={alert} />;
   }
 
-  const target = confirm?.kind === 'Delete Column' ? confirm.column.title
-    : confirm?.kind === 'Delete Label' ? confirm.label.title : board.title;
-  const message = confirm?.kind === 'Delete Label' ? 'This tag will be removed from all cards.'
-    : confirm?.kind === 'Delete Column' ? 'All cards in this column will also be deleted.'
-    : confirm?.kind === 'Archive Board' ? 'The board and its cards move to the archive.'
-    : 'All columns and cards on this board will be deleted.';
-  const action = confirm?.kind === 'Delete Label' ? 'Delete Tag' : confirm?.kind ?? 'Delete Board';
-  const confirmed = () => {
-    setConfirm(undefined);
-    if (confirm?.kind === 'Delete Column') session.deleteColumn(confirm.column.id);
-    else if (confirm?.kind === 'Delete Label') session.deleteLabel(confirm.label.id);
-    else if (confirm) {
-      onClose();
-      if (confirm.kind === 'Archive Board') session.archiveBoard();
-      else if (deleteBoard) deleteBoard();
-      else session.deleteBoard();
-    }
-  };
   const footer = (
     <>
-      <Alert title={`${action} “${target}”?`} isPresented={!!confirm}
-        onIsPresentedChange={shown => { if (!shown) setConfirm(undefined); }}>
+      <Alert title={question.title} isPresented={question.asking}
+        onIsPresentedChange={shown => { if (!shown) question.cancel(); }}>
         <Alert.Trigger><Text>{''}</Text></Alert.Trigger>
-        <Alert.Message><Text>{message}</Text></Alert.Message>
+        <Alert.Message><Text>{question.message}</Text></Alert.Message>
         <Alert.Actions>
-          <Button label="Cancel" role="cancel" testID="deck-cancel-delete" onPress={() => setConfirm(undefined)}
+          <Button label="Cancel" role="cancel" testID="deck-cancel-delete" onPress={question.cancel}
             modifiers={[accessibilityLabel('Cancel')]} />
-          <Button label={action} role="destructive" testID="deck-confirm" onPress={confirmed}
-            modifiers={[accessibilityLabel(action)]} />
+          <Button label={question.action} role="destructive" testID="deck-confirm" onPress={question.confirmed}
+            modifiers={[accessibilityLabel(question.action)]} />
         </Alert.Actions>
       </Alert>
       {alert}
@@ -111,18 +62,9 @@ export function BoardSettings({ session, onClose, start, alert, deleteBoard }: {
     <SettingsSheet title="Board Settings" name={draft.name} color={draft.color} badge="rectangle.stack.fill"
       placeholder="Board Name" tint={accent} editMode footer={footer} onCancel={onClose}
       onChange={({ name, color }) => setDraft({ name, color })}
-      onSave={({ name, color }) => {
-        const renamed = name !== opened.name.trim();
-        const recoloured = !sameColor(color, opened.color);
-        // Only what changed: an unchanged field keeps the live value, byte for byte.
-        if (renamed || recoloured) session.updateBoard({ ...(renamed ? { title: name } : {}), ...(recoloured ? { color } : {}) });
-        onClose();
-      }}>
+      onSave={save}>
       <Section title="Columns">
-        <List.ForEach data={columns} keyExtractor={c => c.id} onMove={([from], gap) => {
-          const to = dropIndex(from, gap);
-          if (to !== undefined && columns[from]) session.moveColumn(columns[from].id, to);
-        }}>
+        <List.ForEach data={columns} keyExtractor={c => c.id} onMove={([from], gap) => dropColumn(from, gap)}>
           {({ item }) => (
             <Row title={item.title} testID={`column-rename-${item.id}`} label={'Rename ' + item.title}
               onPress={() => setPage({ kind: 'Rename Column', column: item })}

@@ -7,35 +7,20 @@ import {
   tag, tint,
   toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
-import { Fragment, useCallback, useMemo, useState, useSyncExternalStore, type ComponentProps } from 'react';
+import { Fragment, useMemo, type ComponentProps } from 'react';
 
-import type { BoardPrefs, LocalMeta } from '../../data/local';
-import type { BoardSession, ColumnView } from '../../data/store/boardSession';
+import type { ColumnView } from '../../data/store/boardSession';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { BottomSearchField } from '../../ui/components/BottomSearchField';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
-import { useDeckNotices } from './useDeckNotices';
 import { EmptyState, LoadingState } from '../../ui/components/States';
 import { rowChrome, secondaryText } from '../../ui/theme';
-import { displayColor, filterCards, hasDoneColumn, pageDots, runLeading } from './board';
+import { pageDots } from './board';
+import type { BoardProps } from './boardProps';
 import { BoardSettings } from './BoardSettings';
-import { BoardSheet, type Panel } from './BoardSheet';
-import { useCardEntry } from './CardEntry';
-import { Cards, Column, type Actions } from './Cards';
-import { useBoardPrefs } from './useBoardPrefs';
-import { useCardRemoval } from './useCardRemoval';
-import { useColumnPages } from './useColumnPages';
-
-interface BoardProps {
-  active: boolean;
-  session: BoardSession;
-  meta: LocalMeta;
-  onOpen: (board: string, card: string) => void;
-  /** Pull to refresh and Refresh: a sync pass, when there is one; otherwise they do nothing. */
-  sync?: () => Promise<void>;
-  /** Board Settings' Delete Board (`BoardsSource.delete`); defaults to the session's. */
-  deleteBoard?: () => void;
-}
+import { BoardSheet } from './BoardSheet';
+import { Cards, Column } from './Cards';
+import { useBoardScreen } from './useBoardScreen';
 
 /** Lifts the page dots level with the centre of the + bubble, clear of it to the left. */
 const DOTS_BOTTOM = 34;
@@ -77,84 +62,14 @@ function BoardMenu({ settings, refresh }: { settings: () => void; refresh: () =>
   );
 }
 
-export function DeckBoardScreen({ session, meta, onOpen, active, sync, deleteBoard }: BoardProps) {
-  const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const { board, columns, labels, archivable } = snapshot;
-  const accent = displayColor(board.color);
+export function DeckBoardScreen(props: BoardProps) {
+  const { session, active, deleteBoard } = props;
+  const {
+    board, columns, accent, removed, panel, show, settings, setSettings, openSettings, search, setSearch, searchKey, openSearch,
+    filtering, shown, cardCount, alert, removal, entry, editing, view, setView, select, current, target, refresh, actions, ready,
+    showBubble,
+  } = useBoardScreen(props);
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
-  const [panel, setPanel] = useState<Panel | null>(null);
-  // Board Settings: closed, or open on its main page or on Add Column (the empty board's button).
-  const [settings, setSettings] = useState<'main' | 'Add Column'>();
-  // Search this board: undefined while the bottom search field is closed. Bumping the key
-  // refocuses an open field (as on the list screen).
-  const [search, setSearch] = useState<string>();
-  const [searchKey, setSearchKey] = useState(0);
-  const { alert, notify } = useDeckNotices(session);
-  const removal = useCardRemoval(session);
-  // A title tapped during a search: the search field keeps the keyboard until the title's field has
-  // it, then the search closes (the rows it narrowed would misplace a new card).
-  const entry = useCardEntry(session, {
-    accent, labels, onActiveFocus: () => setSearch(undefined), onInfo: id => onOpen(session.boardId, id),
-  });
-  const { prefs, setPrefs, view, selected } = useBoardPrefs(session, meta, columns, notify);
-  const { current, target, layout } = useColumnPages(columns, view, selected);
-  const entryColumn = entry.active?.column;
-  const editing = entryColumn === undefined ? undefined : columns.find(c => c.id === entryColumn);
-  const doneColumn = hasDoneColumn(columns);
-  const filtering = !!search?.trim();
-  const shown = useMemo(() => filtering && search
-    ? columns.map(column => ({ ...column, cards: filterCards(column.cards, search) }))
-    : columns, [filtering, search, columns]);
-  const cardCount = shown.reduce((sum, column) => sum + column.cards.length, 0);
-
-  // Pull to refresh and Refresh: the sync pass, if any (it never rejects); the board itself is already current.
-  const refresh = useCallback(async () => {
-    await sync?.().catch(() => {});
-  }, [sync]);
-
-  function show(next: Panel | null) {
-    entry.close();
-    setPanel(next);
-  }
-  function openSettings(page: 'main' | 'Add Column') {
-    entry.close();
-    // Anchor an implicit first page by ID before a column drag can change its position.
-    if (selected !== undefined) setPrefs({ view, currentColumnId: selected });
-    setSettings(page);
-  }
-  function select(id: string) {
-    entry.close();
-    setPrefs(prev => ({ view: prev?.view ?? 'list', currentColumnId: id }));
-  }
-  function openSearch() {
-    // The search field takes the keyboard; an open card entry ends (and keeps its draft) first.
-    entry.close();
-    if (search === undefined) setSearch('');
-    else setSearchKey(key => key + 1);
-  }
-  const ask = removal.ask;
-  const { edit, close } = entry;
-  const actions = useMemo<Actions>(() => ({
-    session, labels, accent, refresh, doneColumn, layout, archivable,
-    open(id) {
-      close();
-      onOpen(session.boardId, id);
-    },
-    move(card) {
-      close();
-      setPanel({ kind: 'Move to', card });
-    },
-    edit,
-    remove(id, action) {
-      close();
-      ask(id, action);
-    },
-    lead(id, action) {
-      // Like Move to…: an open entry ends (and saves) before a card leaves its column.
-      if (action.kind === 'move') close();
-      runLeading(session, id, action);
-    },
-  }), [session, labels, accent, refresh, onOpen, doneColumn, layout, archivable, ask, edit, close]);
 
   // The empty board's button opens Board Settings on its Add Column page.
   const addColumn = (
@@ -163,9 +78,6 @@ export function DeckBoardScreen({ session, meta, onOpen, active, sync, deleteBoa
   );
   // Dragging the list lowers the keyboard, as on a task list.
   const listModifiers = [listStyle('plain'), scrollDismissesKeyboard('interactively'), refreshable(refresh)];
-  // The view preference is read from the device first (a moment at most).
-  const ready = !!prefs;
-  const showBubble = !!(ready && target && !editing && search === undefined);
   // One element while it stays: a new one would render every Columns page again (`Column`).
   const insetShown = showBubble || search !== undefined;
   const inset = useMemo(() => insetShown ? <AddBubbleInset /> : null, [insetShown]);
@@ -180,7 +92,7 @@ export function DeckBoardScreen({ session, meta, onOpen, active, sync, deleteBoa
   );
   return (
     <Toolbar modifiers={[navigationTitle(view === 'columns' || titleInBar ? board.title : ''), toolbarTitleDisplayMode('inline')]}>
-      <ZStack alignment="bottomTrailing" modifiers={[disabled(!!snapshot.removed)]}>
+      <ZStack alignment="bottomTrailing" modifiers={[disabled(removed)]}>
         <VStack spacing={0} modifiers={[frame({ maxWidth: Infinity, maxHeight: Infinity })]}>
           {!ready ? (
             <LoadingState color={accent} />
@@ -246,10 +158,8 @@ export function DeckBoardScreen({ session, meta, onOpen, active, sync, deleteBoa
       </ZStack>
       <Toolbar.Content>
         <ToolbarItem placement="principal">
-          <Picker testID="view-switch" selection={view} onSelectionChange={(next: BoardPrefs['view']) => {
-            entry.close();
-            setPrefs({ view: next, currentColumnId: selected });
-          }} modifiers={[pickerStyle('segmented'), frame({ width: 178 }), accessibilityLabel('Board view')]}>
+          <Picker testID="view-switch" selection={view} onSelectionChange={setView}
+            modifiers={[pickerStyle('segmented'), frame({ width: 178 }), accessibilityLabel('Board view')]}>
             <Text modifiers={[tag('list')]}>List</Text>
             <Text modifiers={[tag('columns')]}>Columns</Text>
           </Picker>
