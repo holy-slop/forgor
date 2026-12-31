@@ -2,7 +2,7 @@ import { Box, DropdownMenu, DropdownMenuItem, HorizontalDivider, Text } from '@e
 import { padding, semantics, testID, width, type ModifierConfig } from '@expo/ui/jetpack-compose/modifiers';
 import { createContext, useContext, useId, useState, type ReactNode } from 'react';
 
-import { spoken } from '../../../modules/forgor-compose';
+import { spoken, unspoken } from '../../../modules/forgor-compose';
 import { useColors } from '../theme';
 import { Glyph } from './Glyph';
 
@@ -40,6 +40,7 @@ export function Menu({ trigger, modifiers, children }: {
 }
 
 const saying = (label: string | undefined) => label ? [semantics({ contentDescription: label })] : [];
+const said = (label: string | undefined) => label ? [unspoken()] : [];
 
 export function MenuItem({ label, icon, iconColor, testID: id, accessibilityLabel, role, selected, disabled = false, onPress }: {
   label: string;
@@ -67,7 +68,7 @@ export function MenuItem({ label, icon, iconColor, testID: id, accessibilityLabe
         testID(id), ...saying(accessibilityLabel),
         ...(selected === undefined ? [] : [spoken({ selected })]),
       ]}>
-      <DropdownMenuItem.Text><Text>{label}</Text></DropdownMenuItem.Text>
+      <DropdownMenuItem.Text><Text modifiers={said(accessibilityLabel)}>{label}</Text></DropdownMenuItem.Text>
       {icon ? <DropdownMenuItem.LeadingIcon><Glyph name={icon} tint={iconColor} /></DropdownMenuItem.LeadingIcon> : null}
       {selected ? <DropdownMenuItem.TrailingIcon><Glyph name="checkmark" /></DropdownMenuItem.TrailingIcon> : null}
     </DropdownMenuItem>
@@ -106,7 +107,7 @@ export function Submenu({ label, icon, testID: id, accessibilityLabel, children 
   if (path.length === level) {
     return (
       <DropdownMenuItem onClick={() => open([...path, key])} modifiers={[testID(id), ...saying(accessibilityLabel)]}>
-        <DropdownMenuItem.Text><Text>{label}</Text></DropdownMenuItem.Text>
+        <DropdownMenuItem.Text><Text modifiers={said(accessibilityLabel)}>{label}</Text></DropdownMenuItem.Text>
         {icon ? <DropdownMenuItem.LeadingIcon><Glyph name={icon} /></DropdownMenuItem.LeadingIcon> : null}
         <DropdownMenuItem.TrailingIcon><Glyph name="chevron.right" /></DropdownMenuItem.TrailingIcon>
       </DropdownMenuItem>
@@ -119,7 +120,7 @@ export function Submenu({ label, icon, testID: id, accessibilityLabel, children 
         <DropdownMenuItem onClick={() => open(path.slice(0, level))}
           modifiers={[testID(id + '-back'), semantics({ contentDescription: 'Back from ' + label })]}>
           <DropdownMenuItem.Text>
-            <Text color={onSurfaceVariant} style={{ typography: 'titleSmall' }}>{label}</Text>
+            <Text color={onSurfaceVariant} style={{ typography: 'titleSmall' }} modifiers={[unspoken()]}>{label}</Text>
           </DropdownMenuItem.Text>
           <DropdownMenuItem.LeadingIcon><Glyph name="chevron.left" /></DropdownMenuItem.LeadingIcon>
         </DropdownMenuItem>

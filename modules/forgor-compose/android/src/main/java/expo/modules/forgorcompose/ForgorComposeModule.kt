@@ -50,6 +50,7 @@ private const val ON_FIRST_LINE = "onFirstLine"
 private const val KEEP_VISIBLE = "keepVisible"
 private const val FOLLOW_TAP = "followTap"
 private const val TURNED_OFF = "turnedOff"
+private const val UNSPOKEN = "unspoken"
 private const val SPOKEN_ACTIONS = "spokenActions"
 private const val END_FOCUS_WITH_KEYBOARD = "endFocusWithKeyboard"
 private const val STEADY_SCROLL = "steadyScroll"
@@ -161,6 +162,7 @@ class ForgorComposeModule : Module() {
       ModifierRegistry.register(TURNED_OFF) { map, _, converterContext, _ ->
         if (recordFromMap<TurnedOffParams>(map, converterContext).off) Modifier.turnedOff() else Modifier
       }
+      ModifierRegistry.register(UNSPOKEN) { _, _, _, _ -> Modifier.clearAndSetSemantics {} }
       ModifierRegistry.register(SPOKEN_ACTIONS) { map, _, converterContext, dispatch ->
         val actions = recordFromMap<SpokenActionsParams>(map, converterContext).labels.map { label ->
           CustomAccessibilityAction(label) {
@@ -183,6 +185,7 @@ class ForgorComposeModule : Module() {
       ModifierRegistry.unregister(KEEP_VISIBLE)
       ModifierRegistry.unregister(FOLLOW_TAP)
       ModifierRegistry.unregister(TURNED_OFF)
+      ModifierRegistry.unregister(UNSPOKEN)
       ModifierRegistry.unregister(SPOKEN_ACTIONS)
       ModifierRegistry.unregister(END_FOCUS_WITH_KEYBOARD)
       ModifierRegistry.unregister(STEADY_SCROLL)

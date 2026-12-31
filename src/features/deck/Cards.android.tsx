@@ -2,7 +2,7 @@ import { Column as Stack, Row, Text } from '@expo/ui/jetpack-compose';
 import { clickable, fillMaxSize, fillMaxWidth, padding, semantics, testID, weight } from '@expo/ui/jetpack-compose/modifiers';
 import { memo, type ReactElement } from 'react';
 
-import { ReorderableList, spoken, SwipeRow, type SwipeAction } from '../../../modules/forgor-compose';
+import { ReorderableList, spoken, type SwipeAction, SwipeRow, unspoken } from '../../../modules/forgor-compose';
 import type { ColumnView } from '../../data/store/boardSession';
 import type { Card, Label } from '../../model';
 import { HeldMark } from '../../ui/components/HeldMark';
@@ -80,7 +80,7 @@ function ShownTitle({ card, actions, readOnly }: { card: Card; actions: Actions;
       testID('card-title-' + card.id), semantics({ contentDescription: label }),
       ...(readOnly ? [spoken({ state: card.done ? 'Done' : undefined })]
         : [spoken({ button: true }), clickable(() => actions.edit(card), { indication: false })]),
-      fillMaxWidth(), padding(TITLE_GAP, ROW_GAP, TITLE_GAP, ROW_GAP),
+      fillMaxWidth(), padding(TITLE_GAP, ROW_GAP, TITLE_GAP, ROW_GAP), unspoken(),
     ]}>
       <Text color={card.done ? onSurfaceVariant : onSurface} style={SHOWN_TITLE}>{card.title || ' '}</Text>
       <CardLines card={card} labels={actions.labels} session={actions.session} />

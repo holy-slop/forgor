@@ -3,7 +3,7 @@ import {
   alpha, clickable, defaultMinSize, fillMaxWidth, padding, semantics, testID, weight,
 } from '@expo/ui/jetpack-compose/modifiers';
 
-import { spoken } from '../../../modules/forgor-compose';
+import { spoken, unspoken } from '../../../modules/forgor-compose';
 import { Badge } from '../../ui/components/Badge';
 import { BarButton } from '../../ui/components/BarButton';
 import { Glyph } from '../../ui/components/Glyph';
@@ -31,7 +31,7 @@ export function Tiles({ counts, navigate }: {
             <Surface key={key} color={surfaceContainer} contentColor={onSurface} shape={Shape.RoundedCorner({ cornerRadii: TILE })}
               onClick={() => navigate('smart:' + title)}
               modifiers={[testID('tile-' + key), weight(1), semantics({ contentDescription: `${title}, ${counts[key] ?? 0}` }), spoken({ button: true })]}>
-              <Column verticalArrangement={{ spacedBy: 8 }} modifiers={[fillMaxWidth(), padding(12, 12, 16, 12)]}>
+              <Column verticalArrangement={{ spacedBy: 8 }} modifiers={[fillMaxWidth(), padding(12, 12, 16, 12), unspoken()]}>
                 <ComposeRow verticalAlignment="center" modifiers={[fillMaxWidth()]}>
                   <Badge icon={icon} color={color} size={36} glyphSize={20} />
                   <Spacer modifiers={[weight(1)]} />
@@ -88,7 +88,7 @@ export function Row({ title, icon, color, count, id, action, indent, expanded, e
         testID(id), weight(1), ...(opensEditor ? [semantics({ contentDescription: 'Edit ' + title })] : []),
         spoken({ button: true, disabled: !!inactive, ...(folds && { state: expanded ? 'Expanded' : 'Collapsed' }) }),
         ...(inactive ? [] : [clickable(action)]), defaultMinSize({ minHeight: ROW_HEIGHT }),
-        padding(ROW_SIDE_INSET + (indent ? 28 : 0), 6, editing ? 0 : ROW_SIDE_INSET, 6), ...(inactive ? [alpha(0.38)] : []),
+        padding(ROW_SIDE_INSET + (indent ? 28 : 0), 6, editing ? 0 : ROW_SIDE_INSET, 6), ...(inactive ? [alpha(0.38)] : []), ...(opensEditor ? [unspoken()] : []),
       ]}>
         <Badge icon={icon} color={color} glyphSize={glyphSize} />
         <Text color={onSurface} style={{ typography: 'bodyLarge' }} modifiers={[weight(1)]}>{title}</Text>

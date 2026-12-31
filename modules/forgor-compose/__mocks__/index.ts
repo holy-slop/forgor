@@ -177,5 +177,5 @@ export { ClockField } from '../src/ClockField';
 export { Held } from '../src/Held';
 export { useSheetBack, useSheetGuard } from '../src/sheetHandlers';
 export {
-  endFocusBelow, endFocusWithKeyboard, followTap, keepVisible, onFirstLine, spoken, spokenActions, steadyScroll, systemBarsPadding, turnedOff,
+  endFocusBelow, endFocusWithKeyboard, followTap, keepVisible, onFirstLine, spoken, spokenActions, steadyScroll, systemBarsPadding, turnedOff, unspoken,
 } from '../src/modifiers';

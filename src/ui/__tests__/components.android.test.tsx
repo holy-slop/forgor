@@ -24,7 +24,11 @@ async function show(element: ReactElement) {
   screen = androidTree(root);
   await act(async () => root.render(element));
 }
-afterEach(() => act(async () => root.unmount()));
+afterEach(async () => {
+  const twice = screen.saidTwice();
+  await act(async () => root.unmount());
+  expect(twice).toEqual([]);
+});
 
 // Compose throws on a colour it cannot read, and the store keeps '' for a list the server has no colour for.
 test.each([undefined, ''])('a badge without a colour (%p) is blue', async color => {

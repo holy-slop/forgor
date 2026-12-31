@@ -113,6 +113,15 @@ export function androidTree(root: Root) {
     texts: (id?: string) => textsIn(id === undefined ? root.container : get(id)),
     /** What TalkBack says instead of the texts. */
     spoken: (id: string) => modifiersOf(get(id)).find(m => m.$type === 'semantics')?.contentDescription,
+    /** What TalkBack reads twice: texts below an element whose `contentDescription` has them already. */
+    saidTwice: () => root.container.queryAll(i => typeof i.type === 'string').flatMap(element => {
+      const said = modifiersOf(element).find(m => m.$type === 'semantics')?.contentDescription;
+      const isSilent = (i: Instance) => modifiersOf(i).some(m => m.$type === 'unspoken' || (m.$type === 'spoken' && 'hidden' in m && m.hidden));
+      if (!said || isSilent(element)) return [];
+      const silent = element.queryAll(isSilent);
+      return element.queryAll(i => i.type === 'TextView' && !!String(i.props.text ?? '').trim() && said.includes(String(i.props.text))
+        && !silent.some(s => s === i || s.queryAll(inner => inner === i).length > 0)).map(i => `${said}: ${i.props.text}`);
+    }),
     modifier: (id: string, type: string) => modifiersOf(get(id)).find(m => m.$type === type) as Record<string, unknown> | undefined,
     /** The very same array until the element is drawn again. */
     modifiersOf: (id: string) => get(id).props.modifiers as unknown,

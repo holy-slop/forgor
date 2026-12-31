@@ -13,5 +13,5 @@ export {
   TitleField, type RowAbove, type TitleEvent, type TitleFieldHandle, type TitleFieldProps, type TitlePlace,
 } from './src/TitleField';
 export {
-  endFocusBelow, endFocusWithKeyboard, followTap, keepVisible, onFirstLine, spoken, spokenActions, steadyScroll, systemBarsPadding, turnedOff,
+  endFocusBelow, endFocusWithKeyboard, followTap, keepVisible, onFirstLine, spoken, spokenActions, steadyScroll, systemBarsPadding, turnedOff, unspoken,
 } from './src/modifiers';

@@ -105,6 +105,12 @@ const sortBy = async (sort: string) => {
   await screen.press('sort-' + sort);
 };
 
+test('TalkBack reads no title twice', async () => {
+  await show();
+  expect(screen.spoken('title-trip')).toBe('Edit Plan trip');
+  expect(screen.saidTwice()).toEqual([]);
+});
+
 describe('dragging', () => {
   test('a drop stores what SwiftUI\'s would, before it returns', async () => {
     await show();

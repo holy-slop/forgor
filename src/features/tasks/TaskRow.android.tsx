@@ -2,7 +2,7 @@ import { Column, Row, Text } from '@expo/ui/jetpack-compose';
 import { clickable, fillMaxWidth, padding, semantics, testID, weight, type ModifierConfig } from '@expo/ui/jetpack-compose/modifiers';
 import { memo } from 'react';
 
-import { spoken, SwipeRow, type SwipeAction } from '../../../modules/forgor-compose';
+import { spoken, type SwipeAction, SwipeRow, unspoken } from '../../../modules/forgor-compose';
 import { openLinkNatively } from '../../platform/openLinkNatively';
 import { HeldMark } from '../../ui/components/HeldMark';
 import { useDueClock } from '../../ui/dueClock';
@@ -81,7 +81,7 @@ const DrawnRow = memo(function DrawnRow({
     testID('title-' + uid),
     ...(press ? [
       semantics({ contentDescription: press.label }), spoken({ button: true, state: spokenDetails(task, count) }),
-      clickable(press.onPress, { indication: false }),
+      clickable(press.onPress, { indication: false }), unspoken(),
     ] : []),
   ];
 

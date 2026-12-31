@@ -2,6 +2,7 @@ import { AlertDialog, Column, Text, TextButton } from '@expo/ui/jetpack-compose'
 import { semantics, testID, verticalScroll } from '@expo/ui/jetpack-compose/modifiers';
 import type { ReactNode } from 'react';
 
+import { unspoken } from '../../../modules/forgor-compose';
 import { useColors } from '../theme';
 
 interface DialogAction {
@@ -54,7 +55,7 @@ function Answer({ label, testID: id, accessibilityLabel, role, disabled = false,
   return (
     <TextButton enabled={!disabled} onClick={onPress} colors={role === 'destructive' ? { contentColor: error } : undefined}
       modifiers={[testID(id), ...(accessibilityLabel ? [semantics({ contentDescription: accessibilityLabel })] : [])]}>
-      <Text style={{ typography: 'labelLarge' }}>{label}</Text>
+      <Text style={{ typography: 'labelLarge' }} modifiers={accessibilityLabel ? [unspoken()] : []}>{label}</Text>
     </TextButton>
   );
 }

@@ -2,7 +2,7 @@ import { Column, FlowRow, Row, Text } from '@expo/ui/jetpack-compose';
 import { clickable, fillMaxWidth, padding, semantics, testID, weight } from '@expo/ui/jetpack-compose/modifiers';
 import type { ReactNode } from 'react';
 
-import { spoken } from '../../../modules/forgor-compose';
+import { spoken, unspoken } from '../../../modules/forgor-compose';
 import { HeldMark } from '../../ui/components/HeldMark';
 import { ROW_SIDE_INSET, useColors } from '../../ui/theme';
 import { CompletionCircle, ROW_END, ROW_GAP } from '../tasks/TaskRowControls';
@@ -33,7 +33,7 @@ export function CardRow({ id, testID: rowID, title, label, done, color, held, on
       <CompletionCircle uid={'card-' + id} title={title} completed={done} color={color} onToggle={onToggle} />
       <Column modifiers={[
         testID(rowID), weight(1), semantics({ contentDescription: label }), spoken({ button: true }), clickable(onOpen, { indication: false }),
-        padding(TITLE_GAP, ROW_GAP, TITLE_GAP, ROW_GAP),
+        padding(TITLE_GAP, ROW_GAP, TITLE_GAP, ROW_GAP), unspoken(),
       ]}>
         <Text color={done ? onSurfaceVariant : onSurface} style={{ typography: 'bodyLarge' }}>{title}</Text>
         {children}

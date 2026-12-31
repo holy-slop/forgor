@@ -4,7 +4,7 @@ import {
 } from '@expo/ui/jetpack-compose/modifiers';
 import { useCallback, useRef, useState } from 'react';
 
-import { followTap, keepVisible, spokenActions } from '../../../modules/forgor-compose';
+import { followTap, keepVisible, spokenActions, unspoken } from '../../../modules/forgor-compose';
 import type { Comment } from '../../model';
 import { copyText } from '../../platform/clipboard';
 import { BarButton } from '../../ui/components/BarButton';
@@ -61,10 +61,10 @@ function NativeCommentField({ replace, ...props }: CommentFieldProps & { replace
       <Row modifiers={[keepVisible(true), fillMaxWidth()]}>
         <Spacer modifiers={[weight(1)]} />
         <TextButton onClick={() => close?.()} modifiers={[testID('cancel-comment'), semantics({ contentDescription: 'Cancel comment edit' })]}>
-          <Text>Cancel</Text>
+          <Text modifiers={[unspoken()]}>Cancel</Text>
         </TextButton>
         <TextButton enabled={!blank} onClick={submit} modifiers={[testID('save-comment'), semantics({ contentDescription: 'Save comment' })]}>
-          <Text style={{ typography: 'labelLarge', fontWeight: 'bold' }}>Save</Text>
+          <Text style={{ typography: 'labelLarge', fontWeight: 'bold' }} modifiers={[unspoken()]}>Save</Text>
         </TextButton>
       </Row>
     </Column>
@@ -122,10 +122,10 @@ export function Comments({ discussion, accent }: { discussion: Discussion; accen
             <Text color={onSurface} style={{ typography: 'bodyLarge' }} modifiers={[padding(ROW_SIDE_INSET, 4, ROW_SIDE_INSET, 0)]}>{message}</Text>
             <Row modifiers={[padding(4, 0, 4, 0)]}>
               <TextButton onClick={() => void copyText(message)} modifiers={[testID('copy-comment-' + id), semantics({ contentDescription: 'Copy removed comment draft' })]}>
-                <Text>Copy</Text>
+                <Text modifiers={[unspoken()]}>Copy</Text>
               </TextButton>
               <TextButton onClick={() => dismiss(id)} modifiers={[testID('dismiss-comment-' + id), semantics({ contentDescription: 'Dismiss removed comment draft' })]}>
-                <Text>Dismiss</Text>
+                <Text modifiers={[unspoken()]}>Dismiss</Text>
               </TextButton>
             </Row>
           </Column>

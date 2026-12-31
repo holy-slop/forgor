@@ -1,7 +1,7 @@
 import { Row, Text, TextButton } from '@expo/ui/jetpack-compose';
 import { fillMaxWidth, height, semantics, testID } from '@expo/ui/jetpack-compose/modifiers';
 
-import { systemBarsPadding } from '../../../modules/forgor-compose';
+import { systemBarsPadding, unspoken } from '../../../modules/forgor-compose';
 import { BarButton } from '../../ui/components/BarButton';
 import { CLEAR_AGES } from '../../ui/components/confirm';
 import { Menu, MenuDivider, MenuItem, Submenu } from '../../ui/components/Menu';
@@ -19,7 +19,7 @@ export function TaskListToolbar({
           <Text style={{ typography: 'labelLarge' }}>Select All</Text>
         </TextButton>
         <TextButton onClick={() => select(false)} enabled={!locked} modifiers={[testID('selection-done'), semantics({ contentDescription: 'Finish selection' })]}>
-          <Text style={{ typography: 'labelLarge', fontWeight: 'bold' }}>Done</Text>
+          <Text style={{ typography: 'labelLarge', fontWeight: 'bold' }} modifiers={[unspoken()]}>Done</Text>
         </TextButton>
       </>
     );

@@ -2,7 +2,7 @@ import { Box, Column, Row, Text, TextButton } from '@expo/ui/jetpack-compose';
 import { fillMaxWidth, padding, semantics, testID as withTestID, weight, width } from '@expo/ui/jetpack-compose/modifiers';
 import { useContext, type ReactNode } from 'react';
 
-import { onFirstLine, spoken, useFontScale } from '../../../modules/forgor-compose';
+import { onFirstLine, spoken, unspoken, useFontScale } from '../../../modules/forgor-compose';
 import { FormContext } from '../../ui/components/Form';
 import { Glyph } from '../../ui/components/Glyph';
 import { Menu, MenuHeader } from '../../ui/components/Menu';
@@ -45,7 +45,7 @@ export function IssueRow({ status, testID, title, subtitle, error, menu }: {
         <TextButton enabled={!disabled} onClick={open} modifiers={[
           withTestID(menu.testID), semantics({ contentDescription: 'Choose for ' + title }), ...(menu.chosen ? [spoken({ state: menu.chosen })] : []),
         ]}>
-          <Text style={{ typography: 'labelLarge', textAlign: isLarge ? 'start' : 'end' }}>{menu.chosen ?? 'Choose'}</Text>
+          <Text style={{ typography: 'labelLarge', textAlign: isLarge ? 'start' : 'end' }} modifiers={[unspoken()]}>{menu.chosen ?? 'Choose'}</Text>
         </TextButton>
       )}>
         <MenuHeader>{menu.header}</MenuHeader>

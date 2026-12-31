@@ -4,7 +4,7 @@ import {
 } from '@expo/ui/jetpack-compose/modifiers';
 import { createContext, useContext, type ReactNode } from 'react';
 
-import { spoken } from '../../../modules/forgor-compose';
+import { spoken, unspoken } from '../../../modules/forgor-compose';
 import { ROW_HEIGHT, ROW_SIDE_INSET, useColors } from '../theme';
 
 /** What the rows of a sheet share: `disabled` (saving, not allowed) turns them all off, `tint` is the accent. */
@@ -67,7 +67,8 @@ export function FormRow({
       : [spoken({ button: true, disabled: off }), ...(off ? [] : [clickable(onPress)])];
   const text = (
     <>
-      <Text color={role === 'destructive' ? error : labelColor ?? onSurface} style={{ typography: 'bodyLarge' }}>{label}</Text>
+      <Text color={role === 'destructive' ? error : labelColor ?? onSurface} style={{ typography: 'bodyLarge' }}
+        modifiers={accessibilityLabel ? [unspoken()] : []}>{label}</Text>
       {subtitle ? <Text color={subtitleColor ?? onSurfaceVariant} style={{ typography: 'bodyMedium' }}>{subtitle}</Text> : null}
     </>
   );

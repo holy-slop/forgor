@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ComposableScope
@@ -64,7 +65,8 @@ class RefreshBoxView(context: Context, appContext: AppContext) : ExpoComposeView
         PullToRefreshDefaults.LoadingIndicator(
           state = state,
           isRefreshing = isRefreshing,
-          modifier = Modifier.align(Alignment.TopCenter),
+          // Otherwise TalkBack stops at it on every screen, though it isn't to be seen: "0 percent, progress bar".
+          modifier = Modifier.align(Alignment.TopCenter).then(if (isRefreshing) Modifier else Modifier.clearAndSetSemantics {}),
           color = props.color.value.composeOrNull ?: MaterialTheme.colorScheme.primary,
           containerColor = props.containerColor.value.composeOrNull ?: MaterialTheme.colorScheme.surfaceContainerHigh
         )

@@ -4,7 +4,7 @@ import {
 } from '@expo/ui/jetpack-compose/modifiers';
 import { useContext, useRef } from 'react';
 
-import { followTap, keepVisible, spoken } from '../../../modules/forgor-compose';
+import { followTap, keepVisible, spoken, unspoken } from '../../../modules/forgor-compose';
 import { FormContext } from '../components/Form';
 import { TagPill } from '../components/TagPill';
 import { ROW_SIDE_INSET, TOUCH } from '../theme';
@@ -37,7 +37,7 @@ export function TagCombobox({ applied, current = () => applied, onChange, option
               <Box key={tag} contentAlignment="center" modifiers={[
                 tagged(`${testID}-remove-${tag}`), defaultMinSize({ minWidth: TOUCH, minHeight: TOUCH }), clip(Shapes.RoundedCorner(16)),
                 semantics({ contentDescription: `Remove ${tag}` }), spoken({ button: true, disabled }),
-                ...(disabled ? [] : [clickable(() => onChange(current().filter(t => t !== tag)))]), padding(4, 0, 4, 0),
+                ...(disabled ? [] : [clickable(() => onChange(current().filter(t => t !== tag)))]), padding(4, 0, 4, 0), unspoken(),
               ]}>
                 <TagPill tag={tag} color={color(tag)} />
               </Box>

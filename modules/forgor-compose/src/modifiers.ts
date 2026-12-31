@@ -17,6 +17,12 @@ export const spoken = (params: {
   state?: string;
 }): ModifierConfig => createModifier('spoken', params);
 
+/**
+ * For the texts of an element whose `contentDescription` says it all: TalkBack would read them after it. On the
+ * element itself it goes last, as it silences what comes after it, a `clickable` too.
+ */
+export const unspoken = (): ModifierConfig => createModifier('unspoken');
+
 /** What TalkBack offers in its actions menu for an element, in place of a gesture. */
 export const spokenActions = (actions: readonly { label: string; onPress(): void }[]): ModifierConfig =>
   createModifierWithEventListener('spokenActions', ({ label }) => actions.find(action => action.label === label)?.onPress(),

@@ -80,6 +80,14 @@ function faults(): DemoFaults {
 describe('the ⋮ menu', () => {
   const NEW = ['new-list', 'new-group', 'new-board', 'new-smart'];
 
+  test('TalkBack reads nothing twice, also in Edit mode', async () => {
+    await show();
+    expect(screen.saidTwice()).toEqual([]);
+    await screen.press('home-menu');
+    await screen.press('home-edit-start');
+    expect(screen.saidTwice()).toEqual([]);
+  });
+
   test('plain: New List, Group, Board and Smart List, then Edit', async () => {
     await show();
     expect(menu()).toEqual([...NEW, 'home-edit-start']);
