@@ -116,7 +116,7 @@ export interface BoardsBackend {
   archiveBoard(ref: BoardRef, current?: RemoteBoard): Promise<WriteResult<void>>;
   /**
    * What deleting the board would delete that the app doesn't keep (`losses.ts`: archived cards,
-   * attachments, assigned people, start dates), a key for each thing. Throws when it can't be told.
+   * attachments, assigned people, start dates), and who else would lose it as it is shared, a key for each thing. Throws when it can't be told.
    */
   readLosses(board: BoardRef): Promise<string[]>;
   removeBoard(ref: BoardRef): Promise<WriteResult<void>>;

@@ -42,7 +42,7 @@ it('a move that said nothing (queued offline, or from the version before) asks, 
   h.goOnline();
   await h.pass();
   expect(deleted(h, remote)).toBe(false);
-  expect(conflicts(h)).toMatchObject(losing([`archived:${old[0]}`, `archived:${old[1]}`, `attachment:${draft}:1`, `person:${draft}:alex`, `start:${draft}`]));
+  expect(conflicts(h)).toMatchObject(losing([`archived:${old[0]}`, `archived:${old[1]}`, `attachment:${draft}:1`, `person:${draft}:0:alex`, `start:${draft}`]));
   await h.pass();
   expect(deleted(h, remote)).toBe(false); // it waits for the answer
   await choose(h, conflicts(h)[0], 'delete');
@@ -169,4 +169,34 @@ it('a DELETE whose answer was lost is checked again before the next one', async 
   await h.pass();
   expect(deleted(h, remote)).toBe(false);
   expect(conflicts(h)).toMatchObject(losing([`archived:${added}`]));
+});
+
+it('attachments on an archived card are named by themselves: one added after the question asks again', async () => {
+  const { h, remote, todo, old, move } = await start({ archived: 1 });
+  h.deck.tamper(old[0], { attachments: 1 });
+  move([`archived:${old[0]}`]);
+  await h.pass();
+  expect(deleted(h, remote)).toBe(false);
+  expect(conflicts(h)).toMatchObject(losing([`attachment:${old[0]}:1`]));
+  await choose(h, conflicts(h)[0], 'delete');
+  h.deck.tamper(old[0], { attachments: 2 });
+  await h.pass();
+  expect(conflicts(h)).toMatchObject(losing([`attachment:${old[0]}:2`]));
+  void todo;
+});
+
+it('a board shared with others asks before they lose it, also when it is shared since the question', async () => {
+  const { h, remote, move } = await start();
+  h.deck.share(remote, 'alex');
+  move();
+  await h.pass();
+  expect(deleted(h, remote)).toBe(false);
+  expect(conflicts(h)).toMatchObject(losing(['share:0:alex']));
+  h.deck.share(remote, 'design', 1);
+  await choose(h, conflicts(h)[0], 'delete');
+  await h.pass();
+  expect(conflicts(h)).toMatchObject(losing(['share:1:design']));
+  await choose(h, conflicts(h)[0], 'delete');
+  await h.pass();
+  expect(deleted(h, remote)).toBe(true);
 });

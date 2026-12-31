@@ -544,7 +544,19 @@ test.each<[string, Partial<Conflict>, string[], RegExp, string]>([
   ['a board whose move to This iPhone would delete more (#55)', {
     owner: { kind: 'boards' }, kind: 'containerDeleteChanged', object: { type: 'board', key: 'u', title: 'Plans', where: 'Boards' },
     options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep It on Nextcloud' }], detail: { reason: 'relocating', losses: ['archived:1', 'start:2'] },
-  }, ['Delete Anyway', 'Keep It on Nextcloud'], /^You moved this board to This iPhone, but 1 archived card with any comments and the start dates would be deleted with it in the cloud\.$/, 'Moved to This iPhone, more would be deleted'],
+  }, ['Delete Anyway', 'Keep It on Nextcloud'], /^You moved this board to This iPhone, but 1 archived card with any comments and assigned people, and the start dates would be deleted with it in the cloud\.$/, 'Moved to This iPhone, more would be deleted'],
+  ['a shared board whose move to This iPhone would take it from others (#55)', {
+    owner: { kind: 'boards' }, kind: 'containerDeleteChanged', object: { type: 'board', key: 'u', title: 'Plans', where: 'Boards' },
+    options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep It on Nextcloud' }], detail: { reason: 'relocating', losses: ['share:0:alex', 'share:0:sam'] },
+  }, ['Delete Anyway', 'Keep It on Nextcloud'], /^You moved this board to This iPhone, but it’s shared with 2 people, who would lose it too\.$/, 'Moved to This iPhone, others would lose it'],
+  ['a shared board with more on it that also changed (#55)', {
+    owner: { kind: 'boards' }, kind: 'containerDeleteChanged', object: { type: 'board', key: 'u', title: 'Plans', where: 'Boards' },
+    options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep It on Nextcloud' }], detail: { reason: 'relocating', losses: ['share:1:design', 'attachment:1:1'], changed: true },
+  }, ['Delete Anyway', 'Keep It on Nextcloud'], /but things in it were added or changed in the cloud, 1 attachment would be deleted with it in the cloud, and it’s shared with 1 group, who would lose it too\.$/, 'Moved to This iPhone, more would be deleted'],
+  ['a list shared with the user, not deleted as it also holds events (#56)', {
+    owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' },
+    options: [{ id: 'retry', label: 'Keep List' }], detail: { reason: 'refused', holdsOther: 'delete', shared: true },
+  }, ['Keep List'], /^This list is shared with you and also holds events or journal entries\. Deleting it would remove them for you too, so it stays where it is\.$/, 'Not deleted: it also holds events'],
   ['a board that also changed after its pull (#55)', {
     owner: { kind: 'boards' }, kind: 'containerDeleteChanged', object: { type: 'board', key: 'u', title: 'Plans', where: 'Boards' },
     options: [{ id: 'delete', label: 'Delete Anyway' }, { id: 'keep', label: 'Keep It on Nextcloud' }], detail: { reason: 'relocating', losses: ['attachment:1:1'], changed: true },

@@ -4,6 +4,8 @@ import { HttpError } from '../errors';
 import { normalizeColor, toDeckDate } from './dates';
 import {
   boardLosses,
+  boardShares,
+  isShared,
   buildCardPutBody,
   mapBoard,
   mapCard,
@@ -193,8 +195,10 @@ export class DeckClient implements DeckApi {
   }
 
   async listLosses(boardId: number): Promise<string[]> {
+    const board = await this.rest<RawBoard>('GET', `/boards/${boardId}`);
+    const shares = isShared(board) ? boardShares(board, await this.currentUserId()) : [];
     const active = await this.rest<unknown>('GET', `/boards/${boardId}/stacks`);
-    return boardLosses(active, await this.rest<unknown>('GET', `/boards/${boardId}/stacks/archived`));
+    return [...shares, ...boardLosses(active, await this.rest<unknown>('GET', `/boards/${boardId}/stacks/archived`))];
   }
 
   async createStack(boardId: number, title: string, order: number): Promise<DeckStack> {

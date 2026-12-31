@@ -43,8 +43,8 @@ export interface DemoFaults {
   hideList(id: string): void;
   /**
    * Another app adds what Forgor doesn't show: a calendar event to the list Work (else the first
-   * listed one), and to the first board (Launch Plan) an archived card with a comment, and
-   * an attachment, a person and a start date on its first card. Each call adds more.
+   * listed one), and to the first board (Launch Plan) an archived card with a comment and an
+   * attachment, an attachment, a person and a start date on its first card, and someone it is shared with. Each call adds more.
    */
   addUnseen(): void;
   /** The lists Hide a List can hide: the listed ones, in listing order. */

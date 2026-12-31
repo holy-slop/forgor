@@ -236,7 +236,7 @@ describe('the same choices as on iOS', () => {
     await show(fakeCenter([conflict]));
     const row = androidRow('a');
     expect(row).toEqual(await iosConflict(conflict));
-    expect(row.header).toContain('2 archived cards with any comments would be deleted');
+    expect(row.header).toContain('2 archived cards with any comments and assigned people would be deleted');
     expect(row.items).toMatchObject([{ label: 'Delete Anyway', red: true }, { label: 'Keep It on Nextcloud', red: false }]);
   });
 

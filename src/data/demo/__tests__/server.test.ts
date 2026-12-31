@@ -332,10 +332,10 @@ describe('the demo server', () => {
     expect(await boards.readLosses(ref)).toEqual([]);
     server.faults.addUnseen();
     const kinds = async () => (await boards.readLosses(ref)).map((key) => key.split(':')[0]);
-    expect(await kinds()).toEqual(['archived', 'attachment', 'person', 'start']);
+    expect(await kinds()).toEqual(['share', 'archived', 'attachment', 'attachment', 'person', 'start']);
     expect(JSON.stringify(await boards.readContents(ref))).not.toContain('Old draft');
     server.faults.addUnseen();
-    expect(await kinds()).toEqual(['archived', 'archived', 'attachment', 'attachment', 'person', 'start']);
+    expect(await kinds()).toEqual(['share', 'archived', 'attachment', 'archived', 'attachment', 'attachment', 'attachment', 'person', 'start']);
   });
 
   it('Fail Next Move fails one move; Hide a List leaves the list out of the listing', async () => {

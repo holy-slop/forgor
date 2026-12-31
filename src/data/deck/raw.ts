@@ -18,8 +18,15 @@ export interface RawLabel {
   ETag?: string;
 }
 
+/** Someone assigned to a card, or a board is shared with. `type`: 0 a user, 1 a group, 6 a user of another server, 7 a team. */
+export interface RawParticipant {
+  id?: number;
+  participant?: { uid?: string; primaryKey?: string } | string | null;
+  type?: number;
+}
+
 export interface RawCard {
-  assignedUsers?: { id?: number; participant?: { uid?: string; primaryKey?: string } | string; type?: number }[] | null;
+  assignedUsers?: RawParticipant[] | null;
   /** Files on the card, of every kind; the stack listings always count them. */
   attachmentCount?: number | null;
   id: number;
@@ -59,6 +66,9 @@ export interface RawBoard {
   deletedAt?: number;
   labels?: RawLabel[] | null;
   lastModified?: number;
+  owner?: RawParticipant['participant'];
+  /** Who the board is shared with; every board answer lists them. */
+  acl?: RawParticipant[] | null;
   /** The user's rights on the board; PHP sends an empty array (`[]`) when it has none to list. */
   permissions?: Partial<Record<'PERMISSION_READ' | 'PERMISSION_EDIT' | 'PERMISSION_MANAGE' | 'PERMISSION_SHARE', boolean>> | unknown[];
 }
@@ -136,13 +146,37 @@ export function mapStack(raw: RawStack): DeckStack {
   return stack;
 }
 
+const unknown = () => new HttpError('Unexpected response from the board server', 502);
+
+const nameOf = (who: RawParticipant['participant']) => (typeof who === 'string' ? who : who?.uid ?? who?.primaryKey);
+/** `<type>:<who>`: a user and a group can have the same name. One Deck doesn't name goes by its entry. */
+const participantKey = (p: RawParticipant, i: number) => `${p.type ?? 0}:${nameOf(p.participant) ?? `#${p.id ?? i}`}`;
+
+/** Whether the board, as answered, is shared at all. Throws when it doesn't say. */
+export function isShared(board: unknown): boolean {
+  const acl = (board as RawBoard | null)?.acl;
+  if (!Array.isArray(acl)) throw unknown();
+  return acl.length > 0;
+}
+
+/**
+ * Who else loses the board when it is deleted, a key for each (`share:<type>:<who>`): who it is shared
+ * with, and its owner, without the user themself. Throws when that can't be told.
+ */
+export function boardShares(board: RawBoard, uid: string | undefined): string[] {
+  const owner = nameOf(board.owner);
+  if (!uid || !owner) throw unknown();
+  const others = [`0:${owner}`, ...board.acl!.map(participantKey)].filter((key) => key !== `0:${uid}`);
+  return [...new Set(others)].map((key) => `share:${key}`);
+}
+
 /**
  * What deleting the board deletes that Forgor doesn't show, one key for each thing (`losses.ts`): its
- * archived cards, and the attachments, assigned people and start dates of the others. `active` and
- * `archived` are the two stack listings as answered. Throws when they don't say.
+ * archived cards, the attachments of every card, and the assigned people and start dates of the
+ * active ones (the archived listing leaves out the people). `active` and `archived` are the two
+ * stack listings as answered. Throws when they don't say.
  */
 export function boardLosses(active: unknown, archived: unknown): string[] {
-  const unknown = () => new HttpError('Unexpected response from the board server', 502);
   const cardsOf = (stacks: unknown): RawCard[] => {
     if (!Array.isArray(stacks)) throw unknown();
     return (stacks as RawStack[]).filter((s) => !s.deletedAt).flatMap((s) => {
@@ -150,17 +184,24 @@ export function boardLosses(active: unknown, archived: unknown): string[] {
       return (s.cards ?? []).filter((c) => !c.deletedAt);
     });
   };
-  const keys = cardsOf(archived).map((c) => `archived:${c.id}`);
+  const keys: string[] = [];
+  const filesOf = (card: RawCard) => {
+    if (typeof card.attachmentCount !== 'number') throw unknown();
+    for (let i = 1; i <= card.attachmentCount; i++) keys.push(`attachment:${card.id}:${i}`);
+  };
+  const archivedCard = (card: RawCard) => {
+    keys.push(`archived:${card.id}`);
+    filesOf(card);
+  };
+  cardsOf(archived).forEach(archivedCard);
   for (const card of cardsOf(active)) {
-    if (card.archived) keys.push(`archived:${card.id}`);
-    if (card.archived) continue;
-    const { attachmentCount: files, assignedUsers: people } = card;
-    if (typeof files !== 'number' || !Array.isArray(people)) throw unknown();
-    for (let i = 1; i <= files; i++) keys.push(`attachment:${card.id}:${i}`);
-    people.forEach((p, i) => {
-      const who = typeof p.participant === 'string' ? p.participant : p.participant?.uid ?? p.participant?.primaryKey ?? p.id ?? i;
-      keys.push(`person:${card.id}:${who}`);
-    });
+    if (card.archived) {
+      archivedCard(card);
+      continue;
+    }
+    filesOf(card);
+    if (!Array.isArray(card.assignedUsers)) throw unknown();
+    card.assignedUsers.forEach((p, i) => keys.push(`person:${card.id}:${participantKey(p, i)}`));
     if (card.startdate) keys.push(`start:${card.id}`);
   }
   return [...new Set(keys)];

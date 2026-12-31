@@ -1,7 +1,7 @@
 import { useContext, useRef, useState, useSyncExternalStore } from 'react';
 
 import { DEVICE_NAME } from '../../data/deviceName';
-import { LOSSES_UNKNOWN, lossesText } from '../../data/losses';
+import { LOSSES_UNKNOWN, lossesText, sharesText } from '../../data/losses';
 import type { Location, MoveCheck } from '../../data/workspace';
 import { WorkspaceContext } from '../WorkspaceContext';
 
@@ -52,8 +52,9 @@ export function useLocationRow({ value, options, onChange, check, name }: Omit<L
     onChange(null, found.losses);
   };
   const losses = lossesText(found.losses ?? []);
+  const shares = sharesText(found.losses ?? []);
   const more = found.unknown ? ' ' + LOSSES_UNKNOWN
-    : losses && ` ${losses[0].toUpperCase()}${losses.slice(1)} will be deleted.`;
+    : (losses && ` ${losses[0].toUpperCase()}${losses.slice(1)} will be deleted.`) + (shares && ` It’s shared with ${shares}, who will lose it too.`);
   return {
     asking, setAsking, onDevice, choose, confirm, label: checking ? 'Checking…' : current?.label ?? '',
     /** It can't move: `question` says why, and there is nothing to confirm. */

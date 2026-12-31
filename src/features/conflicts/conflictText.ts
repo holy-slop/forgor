@@ -1,5 +1,5 @@
 import { DEVICE_NAME } from '../../data/deviceName';
-import { holdsOtherText, lossesText } from '../../data/losses';
+import { holdsOtherText, lossesText, sharesText } from '../../data/losses';
 import type { StorageIssue } from '../../data/store/localStore';
 import type { Conflict } from '../../data/sync/conflicts';
 import { formatValue, type FormatContext } from './format';
@@ -80,10 +80,15 @@ function conflictText(conflict: Conflict): string {
         : `Where this ${noun} was is gone from the cloud, so its changes can’t be sent.`;
     case 'containerDeleteChanged':
       if (conflict.detail?.reason === 'relocating') {
-        const { losses, changed } = conflict.detail;
-        const going = losses?.length ? `${lossesText(losses)} would be deleted with it in the cloud.` : '';
-        const edits = !going || changed ? 'things in it were added or changed in the cloud' : '';
-        return `You moved this ${noun} to This ${DEVICE_NAME}, but ${edits && going ? `${edits}, and ${going}` : going || edits + '.'}`;
+        const { losses = [], changed } = conflict.detail;
+        const going = lossesText(losses);
+        const shares = sharesText(losses);
+        const parts = [
+          ...(!losses.length || changed ? ['things in it were added or changed in the cloud'] : []),
+          ...(going ? [`${going} would be deleted with it in the cloud`] : []),
+          ...(shares ? [`it’s shared with ${shares}, who would lose it too`] : []),
+        ];
+        return `You moved this ${noun} to This ${DEVICE_NAME}, but ${parts.length > 1 ? `${parts.slice(0, -1).join(', ')}, and ${parts.at(-1)}` : parts[0]}.`;
       }
       return `You deleted this ${noun} here, but things in it were added or changed in the cloud.`;
     case 'readOnly': {
@@ -105,7 +110,7 @@ function whatHappened(conflict: Conflict): string {
       return 'Deleted here, changed in the cloud';
     case 'containerDeleteChanged':
       if (conflict.detail?.reason !== 'relocating') return 'Deleted here, changed in the cloud';
-      return `Moved to This ${DEVICE_NAME}, ${conflict.detail.losses?.length ? 'more would be deleted' : 'changed in the cloud'}`;
+      return `Moved to This ${DEVICE_NAME}, ${lossesText(conflict.detail.losses ?? []) ? 'more would be deleted' : conflict.detail.losses?.length ? 'others would lose it' : 'changed in the cloud'}`;
     case 'moveClash':
       return 'Moved here and in the cloud';
     case 'containerGone':

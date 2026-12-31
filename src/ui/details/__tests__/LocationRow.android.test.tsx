@@ -54,10 +54,10 @@ test('what can’t move says why instead', async () => {
 });
 
 test('a board: the question names what goes with it, and the answer tells the engine so', async () => {
-  const losses = ['archived:1', 'archived:2', 'archived:3', 'attachment:4:1', 'attachment:4:2', 'person:4:alex', 'person:5:alex'];
+  const losses = ['archived:1', 'archived:2', 'archived:3', 'attachment:4:1', 'attachment:4:2', 'person:4:0:alex', 'person:5:0:alex', 'share:0:alex', 'share:0:sam'];
   await choose();
   await act(async () => answer({ losses }));
-  expect(texts()).toContain('"Work" will be deleted from Demo Server, and your other devices will lose it. 3 archived cards with any comments, 2 attachments and the assigned people will be deleted.');
+  expect(texts()).toContain('"Work" will be deleted from Demo Server, and your other devices will lose it. 3 archived cards with any comments and assigned people, 2 attachments, and the assigned people will be deleted. It’s shared with 2 people, who will lose it too.');
   await screen.press('location-confirm');
   expect(onChange).toHaveBeenCalledWith(null, losses);
 });
@@ -65,7 +65,7 @@ test('a board: the question names what goes with it, and the answer tells the en
 test('a board that can’t be checked now: the question says so, and what could go', async () => {
   await choose();
   await act(async () => answer({ unknown: true }));
-  expect(texts()).toContain('"Work" will be deleted from Demo Server, and your other devices will lose it. Forgor can’t check right now what else is on it: archived cards, attachments, assigned people and start dates would be deleted too. It moves once that is checked, and you’re asked first if there are any.');
+  expect(texts()).toContain('"Work" will be deleted from Demo Server, and your other devices will lose it. Forgor can’t check right now what else is on it: archived cards, attachments, assigned people and start dates would be deleted too, and anyone it is shared with would lose it. It moves once that is checked, and you’re asked first if there are any.');
   await screen.press('location-confirm');
   expect(onChange).toHaveBeenCalledWith(null, undefined);
 });

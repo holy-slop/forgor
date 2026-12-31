@@ -331,21 +331,49 @@ describe('listLosses: what deleting the board would delete that Forgor doesn’t
   // Deck 1.19 (StackService): the active cards carry the count of their files and the people; the archived listing only archived cards.
   const active = { id: 1, title: 'A', attachmentCount: 0, assignedUsers: [], startdate: null };
 
-  it('counts archived cards, and attachments, people and start dates of the active ones', async () => {
+  const board = { id: 5, title: 'Plans', owner: { uid: 'me', primaryKey: 'me', type: 0 }, acl: [] as unknown };
+  const path = (c: { url: string }) => c.url.replace(/^.*\/(?:api\/v1\.\d|ocs\/v2\.php)/, '').replace(/\?.*/, '');
+
+  it('counts archived cards, attachments of every card, and people and start dates of the active ones', async () => {
     const { client, calls } = recorded(
+      board,
       [{ id: 1, cards: [active, { ...active, id: 2, attachmentCount: 2, assignedUsers: [{ id: 9, participant: { uid: 'alex' }, type: 0 }], startdate: '2026-03-01T09:00:00+00:00' }] }, { id: 2 }],
-      [{ id: 1, cards: [{ id: 3, title: 'Old', archived: true, attachmentCount: 4 }] }, { id: 2, cards: [] }],
+      [{ id: 1, cards: [{ id: 3, title: 'Old', archived: true, attachmentCount: 2, assignedUsers: null }] }, { id: 2, cards: [] }],
     );
-    expect(await client.listLosses(5)).toEqual(['archived:3', 'attachment:2:1', 'attachment:2:2', 'person:2:alex', 'start:2']);
-    expect(calls.map((c) => c.url.replace(/^.*\/api\/v1\.\d/, ''))).toEqual(['/boards/5/stacks', '/boards/5/stacks/archived']);
+    expect(await client.listLosses(5)).toEqual(['archived:3', 'attachment:3:1', 'attachment:3:2', 'attachment:2:1', 'attachment:2:2', 'person:2:0:alex', 'start:2']);
+    expect(calls.map(path)).toEqual(['/boards/5', '/boards/5/stacks', '/boards/5/stacks/archived']);
+  });
+
+  it('a person and a group of the same name are two', async () => {
+    const both = [{ id: 9, participant: { uid: 'design', primaryKey: 'design' }, type: 0 }, { id: 10, participant: { uid: 'design', primaryKey: 'design' }, type: 1 }];
+    const { client } = recorded(board, [{ id: 1, cards: [{ ...active, assignedUsers: both }] }], []);
+    expect(await client.listLosses(5)).toEqual(['person:1:0:design', 'person:1:1:design']);
+  });
+
+  it('who the board is shared with, without the user, and its owner when that is someone else', async () => {
+    const acl = [
+      { id: 1, type: 0, participant: { uid: 'alex', primaryKey: 'alex' } }, { id: 2, type: 1, participant: 'design' },
+      { id: 3, type: 0, participant: { uid: 'me', primaryKey: 'me' } }, { id: 4, type: 7, participant: null },
+    ];
+    const mine = recorded({ ...board, acl }, { ocs: { data: { id: 'me' } } }, [], []);
+    expect(await mine.client.listLosses(5)).toEqual(['share:0:alex', 'share:1:design', 'share:7:#4']);
+    const theirs = recorded({ ...board, owner: { uid: 'sam', primaryKey: 'sam' }, acl }, { ocs: { data: { id: 'me' } } }, [], []);
+    expect(await theirs.client.listLosses(5)).toEqual(['share:0:sam', 'share:0:alex', 'share:1:design', 'share:7:#4']);
+  });
+
+  it('a shared board while the user’s own name can’t be read throws: who else would lose it isn’t known', async () => {
+    const { client } = recorded({ ...board, acl: [{ id: 1, type: 0, participant: 'alex' }] }, { ocs: { data: null } }, [], []);
+    await expect(client.listLosses(5)).rejects.toThrow('Unexpected response');
   });
 
   it.each([
-    ['no list of columns', [], { message: 'x' }],
-    ['cards that aren’t a list', [{ id: 1, cards: 'x' }], []],
-    ['a card without its count of files', [{ id: 1, cards: [{ ...active, attachmentCount: undefined }] }], []],
-    ['a card without its people', [{ id: 1, cards: [{ ...active, assignedUsers: null }] }], []],
-  ])('an answer that doesn’t say (%s) throws rather than counting nothing', async (_name, stacks, archived) => {
-    await expect(recorded(stacks, archived).client.listLosses(5)).rejects.toThrow('Unexpected response');
+    ['no list of columns', board, [], { message: 'x' }],
+    ['cards that aren’t a list', board, [{ id: 1, cards: 'x' }], []],
+    ['a card without its count of files', board, [{ id: 1, cards: [{ ...active, attachmentCount: undefined }] }], []],
+    ['an archived card without its count of files', board, [], [{ id: 1, cards: [{ id: 3, title: 'Old', archived: true }] }]],
+    ['a card without its people', board, [{ id: 1, cards: [{ ...active, assignedUsers: null }] }], []],
+    ['a board without its shares', { ...board, acl: null }, [], []],
+  ])('an answer that doesn’t say (%s) throws rather than counting nothing', async (_name, shown, stacks, archived) => {
+    await expect(recorded(shown, stacks, archived).client.listLosses(5)).rejects.toThrow('Unexpected response');
   });
 });

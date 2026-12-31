@@ -153,13 +153,13 @@ test('a list on a backend without list icons still offers the icon row (the devi
 test('a board: the question names what else goes; the engine is told so', async () => {
   const root = createRoot();
   const onChange = jest.fn();
-  const losses = ['archived:1', 'archived:2', 'person:4:alex'];
+  const losses = ['archived:1', 'archived:2', 'person:4:0:alex', 'share:0:alex', 'share:1:design'];
   await act(async () => root.render(<LocationRow value="demo" options={[{ id: null, label: 'On This iPhone' }, { id: 'demo', label: 'Demo Server' }]}
     onChange={onChange} testID="location-row" name="Plans" check={async () => ({ losses })} />));
   const find = (id: string) => root.container.queryAll((i) => i.props.testID === id)[0]?.props;
   await act(async () => find('location-option-device').onPress());
   const message = root.container.queryAll((i) => i.type === 'Message')[0].queryAll((i) => typeof i.props.children === 'string');
-  expect(message[0].props.children).toBe('"Plans" will be deleted from Demo Server, and your other devices will lose it. 2 archived cards with any comments and the assigned people will be deleted.');
+  expect(message[0].props.children).toBe('"Plans" will be deleted from Demo Server, and your other devices will lose it. 2 archived cards with any comments and assigned people, and the assigned people will be deleted. It’s shared with 1 person and 1 group, who will lose it too.');
   await act(async () => find('location-confirm').onPress());
   expect(onChange).toHaveBeenCalledWith(null, losses);
   await act(async () => root.unmount());

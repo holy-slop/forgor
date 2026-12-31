@@ -51,6 +51,8 @@ interface Board {
   canManage: boolean;
   /** PERMISSION_EDIT: cards can be changed. */
   canEdit: boolean;
+  /** Who it is shared with (`RawParticipant.type`); missing in states saved before it existed. */
+  shares?: { type: number; participant: string }[];
 }
 
 interface Label {
@@ -335,6 +337,14 @@ export class MemoryDeckServer {
     this.changed?.();
   }
 
+  /** Someone else gets the board shared (`type`: 0 a user, 1 a group, 7 a team). */
+  share(boardId: number, participant: string, type = 0): void {
+    const board = this.boards.get(boardId);
+    if (!board) throw new Error(`No board ${boardId}`);
+    if (!board.shares?.some((s) => s.type === type && s.participant === participant)) board.shares = [...(board.shares ?? []), { type, participant }];
+    this.changed?.();
+  }
+
   card(id: number): (Card & { boardId: number }) | undefined {
     const card = this.cards.get(id);
     return card && clone({ ...card, boardId: this.stacks.get(card.stackId)?.boardId ?? 0 });
@@ -349,14 +359,15 @@ export class MemoryDeckServer {
   }
 
   /**
-   * Another client adds what Forgor doesn't show to the board: an archived card with a comment, and an
-   * attachment, a person and a start date on its first card.
+   * Another client adds what Forgor doesn't show to the board: an archived card with a comment and an
+   * attachment, and an attachment, a person and a start date on its first card. It is shared too.
    */
   addUnseen(boardId: number): void {
     const stack = this.listStacks(boardId)[0];
     if (!stack) return;
-    const archived = this.addCard(stack.id, { title: 'Old draft', archived: true });
+    const archived = this.addCard(stack.id, { title: 'Old draft', archived: true, attachments: 1 });
     this.addComment(archived, { message: 'Kept for later.', actorId: 'alex', actorDisplayName: 'Alex Example' });
+    this.share(boardId, 'alex');
     const card = [...this.cards.values()].find((c) => this.stacks.get(c.stackId)?.boardId === boardId && !c.archived && !c.deletedAt);
     if (card) {
       Object.assign(card, {
@@ -502,10 +513,17 @@ export class MemoryDeckServer {
     return { primaryKey: uid, uid, displayname: this.users.get(uid) ?? uid, type: 0 };
   }
 
+  private aclJson(board: Board) {
+    return (board.shares ?? []).map(({ type, participant }, i) => ({
+      id: board.id * 100 + i, boardId: board.id, type, participant: { ...this.ownerJson(participant), type },
+      permissionEdit: true, permissionShare: false, permissionManage: false, owner: false,
+    }));
+  }
+
   private boardJson(board: Board, details: boolean): RawBoard & Record<string, unknown> {
     const json: RawBoard & Record<string, unknown> = {
       id: board.id, title: board.title, owner: this.ownerJson(board.owner), color: board.color,
-      archived: board.archived, acl: [], permissions: {
+      archived: board.archived, acl: this.aclJson(board), permissions: {
         PERMISSION_READ: true, PERMISSION_EDIT: board.canEdit, PERMISSION_MANAGE: board.canManage, PERMISSION_SHARE: board.canManage,
       }, users: [], shared: board.canManage ? 0 : 1, deletedAt: board.deletedAt, lastModified: board.lastModified,
       ETag: this.etag(board.lastModified),

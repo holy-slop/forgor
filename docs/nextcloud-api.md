@@ -127,6 +127,11 @@ Fields and limits **[src: BoardServiceValidator, BoardService]**:
   ETag`.
 - The list contains archived and (in principle) soft-deleted boards: filter `archived` and
   `deletedAt > 0` on the client.
+- `acl[]` is on every board answer, the single `GET /boards/{boardId}` too, empty when the board isn't
+  shared: `id, type, participant, permissionEdit, permissionShare, permissionManage, owner`. `type` is 0 for
+  a user, 1 a group, 6 a user of another server, 7 a team; `participant` is an object
+  (`primaryKey, uid, displayname, type`), or a plain name when Deck can't resolve it **[src]**. The
+  board's owner isn't in it.
 
 ### A.2 Board labels
 
@@ -192,8 +197,8 @@ A card in a stack list carries `labels: [{id,title,color,boardId,cardId,...}]`.
   (`StackMapper::findAll`, `CardMapper::findAllForStacks`). Keep the client-side filter anyway.
 - `GET .../stacks/archived` answers the same stacks with only their archived, not deleted cards
   (`StackService::findAllArchived`, 1.19.3 **[src]**, not tried live): labels and `attachmentCount` are set,
-  `assignedUsers` and `commentsCount` are not. The active list sets `attachmentCount` (an integer, files of
-  every kind) and `assignedUsers` on each card (`enrichCards`). Forgor reads both lists only before a
+  `assignedUsers` and `commentsCount` are not (so Forgor says "with any comments and assigned people"). The active list sets `attachmentCount` (an integer, files of
+  every kind) and `assignedUsers` on each card (`enrichCards`). Forgor reads both lists and the board itself (its `acl`) only before a
   board's move to the device (`DeckClient.listLosses`), and treats an answer without them as unknown.
 - A stack with no cards has no usable `cards` key (absent/null): use `?? []`.
 - Stack fields **[live]**: `id, title, boardId, deletedAt, lastModified, cards[], order, isDoneColumn,
@@ -959,7 +964,7 @@ A create (`If-None-Match: *` at a file name claimed on the device) that meets a 
 
 **Deck** — Deck has no conditional writes (A.6), so the sync engine reads before every write and keeps no op queue: what waits to be sent is a row's state against its stored base. Each pass lists the boards (a 404 means the server has no Deck app: no boards, and the boards step skips quietly), then reads every board whose `lastModified` changed or that has changes to send. Every board, column, tag and card write reads the item fresh in the same pass, merges base, local and fresh, and writes only the fields that differ from the fresh read; nothing is written when the cloud already has the result. A card edit is a GET of the card, then the tag assign and remove calls, then one full PUT built from that read plus the merged fields (so owner, start date, type and order survive). A change the cloud makes between that read and the write can still be overwritten: this race window cannot be closed on the client. Within a board the pass sends column and tag creates, renames and order first, then card moves and the cards' other changes, then column and tag deletes, then comments. Deck answers a missing id with 403 or 404; tell gone from forbidden by reading the container again (a card GET that 404s is looked up in the stack listing: still listed, it is read at its place; absent, the edit is `editedDeleted`: Restore with My Edits, as a new card, or Accept Deletion). Deck answers some refusals with a 500 and a readable message ("Operation not allowed. This board is archived.", "Label does not exist"): the transport maps the known ones to fixed wording (`DeckRefusal`, never the body itself) and they refuse the change at once. Offline and sign-in failures end the pass without counting an attempt; other 5xx, 408, 429 and non-HTTP errors count an attempt and refuse the change on the fifth (`MAX_ATTEMPTS`); any other 4xx refuses it at once. A refused change waits in a `readOnly` conflict with Try Again and Discard My Change (which rolls it back).
 
-**A board's move to the device** — Directly before its DELETE both stack lists are read (A.3) for archived cards, attachments, assigned people and start dates. Any the user wasn't told about ask first (#55); offline ends the pass, any other failure or an answer that doesn't say counts as a failed delete and sends no DELETE.
+**A board's move to the device** — Directly before its DELETE the board is read (A.1) for whom it is shared with (without the user, and with its owner when that is someone else), then both stack lists (A.3) for archived cards with their attachments, and the attachments, assigned people and start dates of the others. Any the user wasn't told about ask first (#55); offline ends the pass, any other failure or an answer that doesn't say counts as a failed delete and sends no DELETE.
 
 **What counts as offline** — expo/fetch has no error codes: a failed request rejects with an `Error` "fetch failed: <system text>", a body that breaks off with the text alone. Android's text is the exception with its class (`java.net.SocketException: Connection reset`), iOS's a sentence (`The network connection was lost.`, in English as the app has no other language). `data/errors.ts` lists the texts of a lost or missing connection; anything not listed stays a failure that counts: a refused redirect (`Redirect is not allowed…`), a cancelled or aborted request, a certificate or TLS failure, cleartext refused by the system. Recheck the list against `node_modules/expo` (`android/src/main/java/expo/modules/fetch`, `ios/Expo/Fetch`) at an SDK upgrade.
 
