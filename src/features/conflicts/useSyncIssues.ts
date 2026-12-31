@@ -61,12 +61,12 @@ const CHANGED = 'This changed meanwhile. Choose again.';
  * What Sync Issues shows and does, for the views of both systems: the rows in their groups, the choices
  * made so far and Done, which applies them.
  *
- * With `rechecks` (Android) Done looks once more at the moment it applies: it takes the choices as last
+ * Done looks once more at the moment it applies: it takes the choices as last
  * tapped rather than as last drawn, leaves out a conflict that changed or went meanwhile (also while an
  * earlier one was applied; its row then says so and asks again), and does nothing on a second tap or once the sheet is
  * closing.
  */
-export function useSyncIssues({ center, storage, isPresented, onClose, rechecks = false }: Omit<SyncIssuesProps, 'taskTitle'> & { rechecks?: boolean }) {
+export function useSyncIssues({ center, storage, isPresented, onClose }: Omit<SyncIssuesProps, 'taskTitle'>) {
   // The center's methods are not bound (a ConflictCenter is a class).
   const subscribe = useCallback((listener: () => void) => center.subscribe(listener), [center]);
   const { conflicts } = useSyncExternalStore(subscribe, () => center.getSnapshot());
@@ -90,7 +90,7 @@ export function useSyncIssues({ center, storage, isPresented, onClose, rechecks 
   const chosen = issues.flatMap((issue) => (issue.kind !== 'saving' && discards.has(issue.kind) ? [issue.kind] : []));
   const discarding = chosen.length > 0;
 
-  // For `rechecks`: the choices with those not drawn yet, whether Done is at work, and whether the sheet is open.
+  // The choices with those not drawn yet, whether Done is at work, and whether the sheet is open.
   const latest = useRef(drafts);
   const working = useRef(false);
   const open = useRef(isPresented);
@@ -111,14 +111,13 @@ export function useSyncIssues({ center, storage, isPresented, onClose, rechecks 
   }, [empty, onClose]);
 
   async function done() {
-    if (busy || (!ready.length && !discarding)) return;
-    if (rechecks && (working.current || !open.current)) return;
+    if (busy || (!ready.length && !discarding) || working.current || !open.current) return;
     working.current = true;
     setBusy(true);
     const failed: Record<string, string> = {};
     const skipped = new Set<string>();
-    for (const { id, key, resolution } of rechecks ? readyIn(conflicts, latest.current) : ready) {
-      if (rechecks && !center.getSnapshot().conflicts.some((c) => draftKey(c) === key)) {
+    for (const { id, key, resolution } of readyIn(conflicts, latest.current)) {
+      if (!center.getSnapshot().conflicts.some((c) => draftKey(c) === key)) {
         skipped.add(id);
         continue;
       }

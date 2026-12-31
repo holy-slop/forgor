@@ -53,6 +53,11 @@ function fakeCenter(initial: Conflict[], failing: string[] = [], failure: () => 
     subscribe: (l: () => void) => (listeners.add(l), () => void listeners.delete(l)),
     getSnapshot: () => snapshot,
     resolve,
+    /** What a sync does to the conflicts. */
+    set(change: (all: readonly Conflict[]) => readonly Conflict[]) {
+      snapshot = { ...snapshot, conflicts: change(snapshot.conflicts) };
+      for (const l of [...listeners]) l();
+    },
   };
 }
 
@@ -609,3 +614,67 @@ test('a held text conflict stored before copies resolves with Mine', async () =>
   expect(onClose).toHaveBeenCalled();
 });
 
+
+describe('Done looks again at what it applies', () => {
+  const CHANGED = 'This changed meanwhile. Choose again.';
+  const link = (cloud: string) => ({ fields: [scalar('url', 'URL', 'mine', cloud)] });
+  const deleted = (id: string) => base(id, { kind: 'deletedEdited', options: KEEP });
+
+  test('an issue that a sync changed or settled meanwhile is left out; the changed one says so until it is answered again', async () => {
+    const center = fakeCenter([deleted('a'), base('b', link('cloud')), deleted('c'), deleted('d')]);
+    const resolve = center.resolve.getMockImplementation()!;
+    center.resolve.mockImplementation(async (id, resolution) => {
+      await resolve(id, resolution);
+      if (id === 'a') center.set((all) => all.filter((c) => c.id !== 'c').map((c) => (c.id === 'b' ? base('b', link('newer')) : c)));
+    });
+    const onClose = await render(center);
+    for (const [id, option] of [['a', 'keep'], ['b', 'cloud'], ['c', 'delete']]) await choose(id, option);
+    await press('conflict-done');
+    expect(center.resolve.mock.calls.map(([id]) => id)).toEqual(['a']);
+    expect(strings(byId('conflict-section-b').children)).toContain(CHANGED);
+    expect(strings(byId('conflict-section-d').children)).not.toContain(CHANGED);
+    expect(menuLabel('b')).toContain('Choose');
+    expect(doneDisabled()).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+    await choose('b', 'cloud');
+    expect(texts()).not.toContain(CHANGED);
+    await press('conflict-done');
+    expect(center.resolve).toHaveBeenLastCalledWith('b', { kind: 'fields', choices: { url: 'cloud' } });
+  });
+
+  test('a change that arrives with the tap on Done, before the row is drawn again', async () => {
+    const center = fakeCenter([base('a', link('cloud'))]);
+    await render(center);
+    await choose('a', 'cloud');
+    const done = byId('conflict-done').onPress;
+    await act(async () => {
+      center.set(() => [base('a', link('newer'))]);
+      done();
+    });
+    expect(center.resolve).not.toHaveBeenCalled();
+    expect(texts()).toContain(CHANGED);
+  });
+
+  test('a second tap on Done sends nothing twice, and the choice tapped last counts', async () => {
+    const center = fakeCenter([deleted('a')]);
+    let finish = () => {};
+    center.resolve.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+    await render(center);
+    await choose('a', 'delete');
+    const keep = byId('conflict-option-a-keep').onPress;
+    const done = byId('conflict-done').onPress;
+    await act(async () => { keep(); done(); done(); });
+    await act(async () => finish());
+    expect(center.resolve.mock.calls).toEqual([['a', { kind: 'option', option: 'keep' }]]);
+  });
+
+  test('a tap on Done while the sheet closes does nothing', async () => {
+    const center = fakeCenter([deleted('a')]);
+    await render(center);
+    await choose('a', 'delete');
+    const done = byId('conflict-done').onPress;
+    await act(async () => view.render(<SyncIssuesSheet center={center} isPresented={false} onClose={jest.fn()} />));
+    await act(async () => done());
+    expect(center.resolve).not.toHaveBeenCalled();
+  });
+});

@@ -29,7 +29,6 @@ Accepted for now. Those about typing need JavaScript to be busy at that moment.
 
 ## iOS
 
-- In Sync Issues, Done doesn't look again whether a sync changed an issue since it was drawn; Android does. (`rechecks` in `features/conflicts/useSyncIssues.ts`)
 - In a smart list, a new row jumps to the end of its section when the row above leaves. Android keeps it in place. (`above` in `features/smart/sections.ts`, `features/smart/useSmartRows.tsx`)
 
 ## Refactors and follow-ups

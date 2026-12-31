@@ -15,13 +15,14 @@ const small = font({ textStyle: 'footnote' });
  * chosen), the title over `where · what happened`, and on the trailing side a menu labelled
  * "Choose" or the choice (only the label opens it). The menu holds a header line, the choices
  * (destructive ones red, a check on the chosen one) and, when there are texts (`copyTexts`), Copy
- * in its own group (Copy never resolves anything). A failed apply shows under the title.
+ * in its own group (Copy never resolves anything). Why an answer wasn't
+ * applied shows under the title.
  */
 export function ConflictRow({ conflict, draft, onDraft, error, format = {} }: {
   conflict: Conflict;
   draft: ConflictDraft;
   onDraft(next: ConflictDraft): void;
-  /** Why applying it failed last time. */
+  /** Why applying it failed last time, or that it changed meanwhile. */
   error?: string;
   format?: FormatContext;
 }) {

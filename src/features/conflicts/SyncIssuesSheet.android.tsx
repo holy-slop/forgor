@@ -9,7 +9,7 @@ import { formatFor, useSyncIssues, type SyncIssuesProps } from './useSyncIssues'
  * of its choices. Done applies the rows that have one. Later, Back and swiping down keep the choices made.
  */
 export function SyncIssuesSheet({ taskTitle, ...props }: SyncIssuesProps) {
-  const { groups, issues, busy, canApply, done, rowOf, storageRowOf } = useSyncIssues({ ...props, rechecks: true });
+  const { groups, issues, busy, canApply, done, rowOf, storageRowOf } = useSyncIssues(props);
   const { isPresented, onClose } = props;
   return (
     <DetailsSheetFrame isPresented={isPresented} onCancel={onClose} onDone={() => void done()} dirty={false}
