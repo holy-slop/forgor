@@ -73,6 +73,8 @@ class AddFieldView(context: Context, appContext: AppContext) : ExpoComposeView<A
     lines.edited(asCharSequence().toString())?.let {
       replace(0, length, it)
       placeCursorAtEnd()
+      // This edit is not in the history yet.
+      post { field.undoState.clearHistory() }
     }
     publish()
   }
@@ -94,7 +96,7 @@ class AddFieldView(context: Context, appContext: AppContext) : ExpoComposeView<A
       replace(0, length, text)
       placeCursorAtEnd()
     }
-    // Otherwise a hardware keyboard could bring back what was added.
+    // Otherwise Ctrl+Z could bring back what was added.
     field.undoState.clearHistory()
     publish()
   }

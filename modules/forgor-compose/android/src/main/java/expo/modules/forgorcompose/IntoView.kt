@@ -26,6 +26,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.Remeasurement
+import androidx.compose.ui.layout.RemeasurementModifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
@@ -168,7 +170,8 @@ private class FollowTapNode(var tap: LastTap) : Modifier.Node(), BringIntoViewMo
 internal fun Modifier.steadyScroll(): Modifier {
   val state = rememberScrollState()
   val steady = remember { SteadyPlace() }
-  return verticalScroll(state).then(SteadyElement(state, steady)).pointerInput(steady) {
+  val layout = remember { LayoutAgain() }
+  return verticalScroll(state).then(layout).then(SteadyElement(state, steady, layout)).pointerInput(steady) {
     awaitEachGesture {
       val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position
       while (true) {
@@ -183,11 +186,20 @@ internal fun Modifier.steadyScroll(): Modifier {
   }
 }
 
-private data class SteadyElement(val state: ScrollState, val steady: SteadyPlace) : ModifierNodeElement<SteadyNode>() {
-  override fun create() = SteadyNode(state, steady)
+private class LayoutAgain : RemeasurementModifier {
+  var again: Remeasurement? = null
+
+  override fun onRemeasurementAvailable(remeasurement: Remeasurement) {
+    again = remeasurement
+  }
+}
+
+private data class SteadyElement(val state: ScrollState, val steady: SteadyPlace, val layout: LayoutAgain) : ModifierNodeElement<SteadyNode>() {
+  override fun create() = SteadyNode(state, steady, layout)
   override fun update(node: SteadyNode) {
     node.state = state
     node.steady = steady
+    node.layout = layout
   }
 
   override fun InspectorInfo.inspectableProperties() {
@@ -195,7 +207,7 @@ private data class SteadyElement(val state: ScrollState, val steady: SteadyPlace
   }
 }
 
-private class SteadyNode(var state: ScrollState, var steady: SteadyPlace) :
+private class SteadyNode(var state: ScrollState, var steady: SteadyPlace, var layout: LayoutAgain) :
   Modifier.Node(), BringIntoViewModifierNode, FocusEventModifierNode, GlobalPositionAwareModifierNode {
   private var content: LayoutCoordinates? = null
 
@@ -224,6 +236,9 @@ private class SteadyNode(var state: ScrollState, var steady: SteadyPlace) :
     content = coordinates
     val field = field?.takeIf { it.isAttached } ?: return
     val by = steady.laidOut(top(field) ?: return, field.size.height, scrolled, SystemClock.uptimeMillis())
-    if (by != 0) state.dispatchRawDelta(by.toFloat())
+    if (by == 0) return
+    state.dispatchRawDelta(by.toFloat())
+    // Now, because this may already be the frame that is drawn: the field would be seen once where it doesn't belong.
+    layout.again?.forceRemeasure()
   }
 }
