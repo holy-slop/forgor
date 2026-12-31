@@ -12,6 +12,9 @@ import { HttpError, normalizeServer, type NextcloudAccount } from './account';
  * The User-Agent of step 1 becomes the app password's name under Settings -> Security.
  */
 
+/** The message of a login the user gave up; screens say nothing about it (`failureText`). */
+export const LOGIN_CANCELLED = 'Login cancelled';
+
 export interface LoginFlowStart {
   server: string;
   loginUrl: string;
@@ -38,7 +41,7 @@ const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     const cancel = () => {
       clearTimeout(id);
-      reject(new Error('Login cancelled'));
+      reject(new Error(LOGIN_CANCELLED));
     };
     const id = setTimeout(() => {
       signal?.removeEventListener('abort', cancel);
@@ -49,9 +52,26 @@ const sleep = (ms: number, signal?: AbortSignal) =>
   });
 
 /**
- * Polls until the user granted access. Uses the server the user typed (not the one in the poll
- * answer): a misconfigured `overwrite.cli.url` can make Nextcloud report http://localhost there.
+ * Asks once whether access was granted: the account, or undefined while it wasn't. The server gives the
+ * account only once. Uses the server the user typed (not the one in the poll answer): a misconfigured
+ * `overwrite.cli.url` can make Nextcloud report http://localhost there.
  */
+export async function askLoginFlow(start: LoginFlowStart, signal?: AbortSignal): Promise<NextcloudAccount | undefined> {
+  const res = await fetch(start.pollEndpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    signal,
+    body: `token=${encodeURIComponent(start.pollToken)}`,
+  });
+  if (res.status === 200) {
+    const body = (await res.json()) as { loginName?: string; appPassword?: string };
+    if (!body.loginName || !body.appPassword) throw new Error('Login flow: incomplete credentials');
+    return { server: start.server, loginName: body.loginName, appPassword: body.appPassword };
+  }
+  if (res.status !== 404) throw new HttpError(`Login flow poll failed (HTTP ${res.status})`, res.status);
+}
+
+/** Polls (`askLoginFlow`) until the user granted access. */
 export async function pollLoginFlow(
   start: LoginFlowStart,
   options: { intervalMs?: number; timeoutMs?: number; signal?: AbortSignal } = {},
@@ -59,19 +79,9 @@ export async function pollLoginFlow(
   const { intervalMs = 2000, timeoutMs = 20 * 60 * 1000, signal } = options;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (signal?.aborted) throw new Error('Login cancelled');
-    const res = await fetch(start.pollEndpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-      signal,
-      body: `token=${encodeURIComponent(start.pollToken)}`,
-    });
-    if (res.status === 200) {
-      const body = (await res.json()) as { loginName?: string; appPassword?: string };
-      if (!body.loginName || !body.appPassword) throw new Error('Login flow: incomplete credentials');
-      return { server: start.server, loginName: body.loginName, appPassword: body.appPassword };
-    }
-    if (res.status !== 404) throw new HttpError(`Login flow poll failed (HTTP ${res.status})`, res.status);
+    if (signal?.aborted) throw new Error(LOGIN_CANCELLED);
+    const account = await askLoginFlow(start, signal);
+    if (account) return account;
     await sleep(intervalMs, signal);
   }
   throw new Error('Login flow timed out (20 minutes)');

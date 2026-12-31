@@ -14,7 +14,7 @@ export interface DeviceStorage {
 /** The account's platform pieces: where the account is kept, Login Flow v2, revoking, and the adapter. */
 export interface AccountPlatform {
   storage: AccountStorage;
-  login: (server: string) => Promise<NextcloudAccount>;
+  login: (server: string, lifetime?: AbortSignal) => Promise<NextcloudAccount>;
   revoke: (account: NextcloudAccount) => Promise<void>;
   makeAdapter: (account: NextcloudAccount) => Promise<BackendAdapter>;
 }

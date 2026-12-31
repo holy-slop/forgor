@@ -17,7 +17,7 @@ const openDevice = (): DeviceStorage => ({ records: openSyncStore('device'), met
 /** On the phone: SecureStore (`nextcloud.account.v1`), the browser login, and Nextcloud with Deck probed. */
 export const PHONE_ACCOUNT: AccountPlatform = {
   storage: { load: loadStoredAccount, store: storeAccount, forget: forgetAccount },
-  login: (server) => browserLogin(server),
+  login: (server, lifetime) => browserLogin(server, lifetime),
   revoke: (account) => revokeAppPassword(account, authHeader(account)),
   makeAdapter: connectNextcloud,
 };

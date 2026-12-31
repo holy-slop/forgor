@@ -76,7 +76,7 @@ function connect(workspace: Workspace, server: ReturnType<typeof cloud>, options
   demo?: () => Promise<DemoServer>;
 } = {}) {
   const storage = options.storage ?? memoryStorage();
-  const login = jest.fn(async (_server: string) => (options.as ?? (() => ALICE))());
+  const login = jest.fn(async (_server: string, _lifetime?: AbortSignal) => (options.as ?? (() => ALICE))());
   const revoke = jest.fn(async (_account: NextcloudAccount) => undefined);
   const makeAdapter = jest.fn(options.adapter ?? (async () => server.adapter()));
   const log = jest.fn();
@@ -1569,5 +1569,59 @@ describe('the demo\'s starting conflicts', () => {
     expect(second.connection.pending().unsent).toBe(0);
     expect(await records.get(DEMO_SEEDING)).toBeUndefined();
     expect(await records.get(DEMO_CONNECTED)).toBe(true);
+  });
+});
+
+describe('a sign-in cancelled at the moment access is granted', () => {
+  /** Until the app password has been let go. */
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  test('the login gets the lifetime, and one that lives on signs in', async () => {
+    const { connection, login } = connect(await open(), cloud());
+    const { signal } = new AbortController();
+    await connection.signIn('cloud.example', signal);
+    expect(login).toHaveBeenCalledWith('cloud.example', signal);
+    expect(connection.state.kind).toBe('nextcloud');
+  });
+
+  test.each(['login', 'store'])('during the %s: nothing is stored, the new app password goes, and signing in works again', async (when) => {
+    const { connection, login, storage, revoke, makeAdapter } = connect(await open(), cloud());
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    if (when === 'login') login.mockImplementationOnce(async () => { cancel(); return ALICE; });
+    else storage.store.mockImplementationOnce(async (account: NextcloudAccount) => { storage.account = account; cancel(); });
+    await expect(connection.signIn('cloud.example', controller.signal)).rejects.toThrow('Login cancelled');
+    await settle();
+    expect(connection.state).toEqual({ kind: 'none' });
+    expect(storage.account).toBeNull();
+    expect(revoke.mock.calls).toEqual([[ALICE]]);
+    expect(makeAdapter).not.toHaveBeenCalled();
+    await connection.signIn('cloud.example');
+    expect(connection.state.kind).toBe('nextcloud');
+  });
+
+  test('once the account shows, Cancel is too late and changes nothing', async () => {
+    const { connection, storage, revoke } = connect(await open(), cloud());
+    const controller = new AbortController();
+    connection.subscribe(() => controller.abort());
+    await connection.signIn('cloud.example', controller.signal);
+    expect(connection.state.kind).toBe('nextcloud');
+    expect(storage.account).toEqual(ALICE);
+    expect(revoke).not.toHaveBeenCalled();
+  });
+
+  test.each(['login', 'adapter'])('Sign In Again, during the %s: the account stays as it was', async (when) => {
+    const NEW = { ...ALICE, appPassword: 'app-new' };
+    const { connection, login, storage, revoke, makeAdapter } = connect(await open(), cloud());
+    await connection.signIn('cloud.example');
+    const controller = new AbortController();
+    login.mockImplementationOnce(async () => { if (when === 'login') controller.abort(); return NEW; });
+    if (when === 'adapter') makeAdapter.mockImplementationOnce(async () => { controller.abort(); return cloud().adapter(); });
+    await expect(connection.renew(controller.signal)).rejects.toThrow('Login cancelled');
+    await settle();
+    expect(connection.state.kind).toBe('nextcloud');
+    expect(storage.account).toEqual(ALICE);
+    expect(revoke.mock.calls).toEqual([[NEW]]);
+    await connection.renew();
   });
 });

@@ -2,6 +2,7 @@ import type { NextcloudAccount } from '../account';
 import type { BackendAdapter } from '../backends/types';
 import type { DemoFaults, DemoServer } from '../demo/server';
 import { errorCategory } from '../errorText';
+import { LOGIN_CANCELLED } from '../loginFlow';
 import type { Workspace } from '../workspace';
 import { accountKey } from './formerRemote';
 import type { Pending } from './leave';
@@ -27,8 +28,8 @@ export interface AccountStorage {
 export interface AccountConnectionOptions {
   workspace: Workspace;
   storage: AccountStorage;
-  /** Login Flow v2 at the server the user typed (the browser login on the phone). */
-  login: (server: string) => Promise<NextcloudAccount>;
+  /** Login Flow v2 at the server the user typed (the browser login on the phone). `lifetime` aborting cancels it. */
+  login: (server: string, lifetime?: AbortSignal) => Promise<NextcloudAccount>;
   /** Deletes the account's app password on the server. */
   revoke: (account: NextcloudAccount) => Promise<void>;
   /** The adapter for the account (on the phone: Nextcloud with Deck probed). */
@@ -137,12 +138,21 @@ export class AccountConnection {
     });
   }
 
-  /** Login Flow v2 at `server`; the account is stored, then connected. */
-  signIn(server: string): Promise<void> {
+  /**
+   * Login Flow v2 at `server`; the account is stored, then connected. `lifetime` (Android's Cancel)
+   * ends it until then: also when access was granted just before, nothing stays stored and the new
+   * app password is let go.
+   */
+  signIn(server: string, lifetime?: AbortSignal): Promise<void> {
     return this.serial(async () => {
       if (this.current.kind !== 'none') throw new Error('Sign out first.');
-      const account = await this.options.login(server);
+      const account = await this.login(server, lifetime);
       await this.options.storage.store(account);
+      if (lifetime?.aborted) {
+        await this.options.storage.forget();
+        this.letGo(account);
+        throw new Error(LOGIN_CANCELLED);
+      }
       this.signedIn(account);
       await this.attach(account);
     });
@@ -167,13 +177,14 @@ export class AccountConnection {
    * made before anything changes: if that fails, the new app password is let go too and the
    * account stays as it was (sync paused, Sign In Again still offered); so it is when storing it
    * fails, or when the app quits before it is stored. If the app quits once it is stored, the next
-   * launch uses it and nothing else changes.
+   * launch uses it and nothing else changes. `lifetime` (Android's Cancel) ends it until the new one
+   * is about to be stored, and changes nothing.
    */
-  renew(): Promise<void> {
+  renew(lifetime?: AbortSignal): Promise<void> {
     return this.serial(async () => {
       const current = this.account;
       if (this.current.kind !== 'nextcloud' || !current) throw new Error('Not signed in.');
-      const next = await this.options.login(current.server);
+      const next = await this.login(current.server, lifetime);
       if (accountKey(next) !== accountKey(current)) {
         this.letGo(next);
         throw new Error(`Sign in as ${current.loginName} to keep syncing, or sign out first.`);
@@ -189,6 +200,10 @@ export class AccountConnection {
       if (this.disposed) {
         this.letGo(next); // the app quits: nothing changes, the new app password goes unused
         return;
+      }
+      if (lifetime?.aborted) {
+        this.letGo(next);
+        throw new Error(LOGIN_CANCELLED);
       }
       try {
         await this.options.storage.store(next);
@@ -213,6 +228,17 @@ export class AccountConnection {
         if (current.appPassword !== next.appPassword) this.letGo(current);
       }
     });
+  }
+
+  /** The login; one granted at the moment `lifetime` was aborted counts as cancelled. */
+  private async login(server: string, lifetime?: AbortSignal): Promise<NextcloudAccount> {
+    if (!lifetime) return this.options.login(server);
+    const account = await this.options.login(server, lifetime);
+    if (lifetime.aborted) {
+      this.letGo(account);
+      throw new Error(LOGIN_CANCELLED);
+    }
+    return account;
   }
 
   /** Revokes an app password this connection won't use (a failure is logged). */
