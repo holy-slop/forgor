@@ -1,6 +1,7 @@
 package expo.modules.forgorcompose
 
 import android.content.ComponentCallbacks
+import android.content.Context
 import android.content.res.Configuration
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.WindowInsets
@@ -122,13 +123,16 @@ class ForgorComposeModule : Module() {
     override fun onLowMemory() = Unit
   }
 
+  /** What `configuration` is registered with. When the module goes, the React context may be gone already. */
+  private var listenedTo: Context? = null
+
   override fun definition() = ModuleDefinition {
     Name("ForgorCompose")
 
     Events(ON_FONT_SCALE)
 
     OnCreate {
-      context.registerComponentCallbacks(configuration)
+      listenedTo = context.applicationContext.also { it.registerComponentCallbacks(configuration) }
       ModifierRegistry.register(SYSTEM_BARS_PADDING) { map, _, converterContext, _ ->
         val params = recordFromMap<SystemBarsPaddingParams>(map, converterContext)
         val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
@@ -177,7 +181,8 @@ class ForgorComposeModule : Module() {
     }
 
     OnDestroy {
-      appContext.reactContext?.unregisterComponentCallbacks(configuration)
+      listenedTo?.unregisterComponentCallbacks(configuration)
+      listenedTo = null
       ModifierRegistry.unregister(SYSTEM_BARS_PADDING)
       ModifierRegistry.unregister(SPOKEN)
       ModifierRegistry.unregister(END_FOCUS_BELOW)
