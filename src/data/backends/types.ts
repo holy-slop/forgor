@@ -25,8 +25,9 @@ export type Outcome = 'stale' | 'gone' | 'taken' | 'refused' | 'offline' | 'auth
 /**
  * `holdsOther` (`removeList`): refused here, before the DELETE, as the list holds more than reminders
  * (`shared`: it is someone else's). `unwanted`: no DELETE was sent, as the caller no longer wanted it.
+ * `noAnswer`: the request timed out or its connection broke off, so it may have landed.
  */
-export type WriteResult<T> = { ok: true; value: T } | { ok: false; outcome: Outcome; message?: string; holdsOther?: true; shared?: true; unwanted?: true };
+export type WriteResult<T> = { ok: true; value: T } | { ok: false; outcome: Outcome; message?: string; holdsOther?: true; shared?: true; unwanted?: true; noAnswer?: true };
 
 export interface ListsBackend {
   readonly supports: { listIcons: boolean; subtasks: boolean; recurrence: boolean };

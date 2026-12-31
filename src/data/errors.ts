@@ -31,27 +31,56 @@ export class OfflineError extends Error {
 }
 
 /**
- * A lost or missing connection as the app's `fetch` (expo/fetch) puts it: an `Error` with the system's
+ * A request that went out and got no answer: a timeout, or a connection that broke off. On its own it
+ * says nothing about the network: offline when nothing else is answered either, else that request's own
+ * failure (`engine/answers.ts`, docs/conflicts.md decision 10).
+ */
+export class NoAnswerError extends OfflineError {
+  constructor(message = 'The server did not answer') {
+    super(message);
+    this.name = 'NoAnswerError';
+  }
+}
+
+/** A `NoAnswerError` while the server answered other requests: not offline, worth another try. */
+export class UnansweredError extends Error {
+  constructor() {
+    super('The server did not answer this request');
+    this.name = 'UnansweredError';
+  }
+}
+
+/**
+ * A missing or lost connection as the app's `fetch` (expo/fetch) puts it: an `Error` with the system's
  * text, after "fetch failed: " or, when the body breaks off, alone. There is no code to go by. Android
  * gives the exception with its class, iOS a sentence (in English: the app has no other language).
  * Only what is listed counts. Not listed, so that they show instead of passing for offline forever:
  * a refused redirect, a cancelled request ("Socket closed" is our own end), a certificate or TLS
- * failure (but a TLS connection that breaks off is a lost one) and a server that refuses a stream.
+ * failure (but a TLS connection that breaks off, also in its handshake, is a lost one) and a server
+ * that refuses a stream.
  */
-const LOST_CONNECTION = new RegExp([
-  String.raw`\bjava\.net\.(UnknownHost|Connect|SocketTimeout|NoRouteToHost|PortUnreachable)Exception\b`,
-  String.raw`\bjava\.net\.SocketException\b(?!: Socket (is )?closed)`,
-  String.raw`\bjava\.io\.EOFException\b`,
-  String.raw`\bjava\.(io\.IO|net\.Protocol)Exception: unexpected end of stream`,
-  String.raw`\bokhttp3\.internal\.http2\.ConnectionShutdownException\b`,
-  String.raw`\bjavax\.net\.ssl\.SSLException: (Read|Write) error: .*I/O error during system call`,
+const NO_CONNECTION = new RegExp([
+  String.raw`\bjava\.net\.(UnknownHost|Connect|NoRouteToHost|PortUnreachable)Exception\b`,
+  String.raw`\bjava\.net\.SocketException: .*(is unreachable|No route to host)`,
   'The Internet connection appears to be offline',
-  'The network connection was lost',
-  'The request timed out',
   'Could not connect to the server',
   'A server with the specified hostname could not be found',
   'International roaming is currently off',
   'A data connection (is not currently allowed|cannot be established)',
+].join('|'));
+
+/** The same for a `NoAnswerError`. */
+const NO_ANSWER = new RegExp([
+  String.raw`\bjava\.net\.SocketTimeoutException\b`,
+  String.raw`\bjava\.io\.InterruptedIOException: timeout`,
+  String.raw`\bjava\.net\.SocketException\b(?!: Socket (is )?closed)`,
+  String.raw`\bjava\.io\.EOFException\b`,
+  String.raw`\bjava\.(io\.IO|net\.Protocol)Exception: unexpected end of stream`,
+  String.raw`\bokhttp3\.internal\.http2\.ConnectionShutdownException\b`,
+  String.raw`\bjavax\.net\.ssl\.SSL(Handshake)?Exception: ((Read|Write) error: .*)?I/O error during system call`,
+  String.raw`\bjavax\.net\.ssl\.SSL(Handshake)?Exception: Connection closed by peer`,
+  'The network connection was lost',
+  'The request timed out',
 ].join('|'));
 
 /** Classify failed responses and fetch rejections without copying response bodies or URLs. */
@@ -64,13 +93,13 @@ export function toAppError(err: unknown): Error {
   }
   if (err instanceof Error) {
     if (err.name === 'AbortError') return err;
-    const transportCode = 'code' in err && typeof err.code === 'string' &&
-      /^(ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH)$/.test(err.code);
+    const code = 'code' in err && typeof err.code === 'string' ? err.code : '';
     const fetchFailure = err instanceof TypeError &&
       /network|fetch failed|failed to fetch|timed? ?out|ENOTFOUND|EAI_AGAIN|ECONN|DNS/i.test(err.message);
-    if (err.name === 'TimeoutError' || err.name === 'NetworkError' || transportCode || fetchFailure || LOST_CONNECTION.test(err.message)) {
-      return new OfflineError();
-    }
+    if (/^(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH)$/.test(code) || NO_CONNECTION.test(err.message)) return new OfflineError();
+    if (/^(ECONNRESET|ECONNABORTED|ETIMEDOUT)$/.test(code) || err.name === 'TimeoutError' || NO_ANSWER.test(err.message)
+      || (fetchFailure && /timed? ?out|ECONNRESET|ECONNABORTED/i.test(err.message))) return new NoAnswerError();
+    if (err.name === 'NetworkError' || fetchFailure) return new OfflineError();
     return err;
   }
   return new Error('Unknown failure');

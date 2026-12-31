@@ -1,4 +1,4 @@
-import { AuthError, ConflictError, HttpError, OfflineError, toAppError } from './errors';
+import { AuthError, ConflictError, HttpError, OfflineError, toAppError, UnansweredError } from './errors';
 
 /**
  * Safe descriptions of failures for logs and for text shown to the user. Raw exception messages
@@ -6,11 +6,12 @@ import { AuthError, ConflictError, HttpError, OfflineError, toAppError } from '.
  * they never leave through here: only a fixed category and, for HTTP failures, the status code.
  */
 
-/** A log-safe category: auth, offline, conflict, http <status>, cancelled or error. */
+/** A log-safe category: auth, offline, no answer, conflict, http <status>, cancelled or error. */
 export function errorCategory(err: unknown): string {
   const e = toAppError(err);
   if (e instanceof AuthError) return 'auth';
   if (e instanceof OfflineError) return 'offline';
+  if (e instanceof UnansweredError) return 'no answer';
   if (e instanceof ConflictError) return 'conflict';
   if (e instanceof HttpError) return `http ${e.status}`;
   if (e.name === 'AbortError') return 'cancelled';
@@ -25,6 +26,7 @@ export function errorText(err: unknown): string {
   const e = toAppError(err);
   if (e instanceof AuthError) return 'Sign in again.';
   if (e instanceof OfflineError) return OFFLINE_TEXT;
+  if (e instanceof UnansweredError) return 'The server didn’t answer.';
   if (e instanceof ConflictError) return 'The task was changed on the server.';
   if (e instanceof HttpError) return `The server refused the request (HTTP ${e.status}).`;
   if (e.name === 'AbortError') return 'The request was cancelled.';

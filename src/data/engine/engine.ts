@@ -1,10 +1,12 @@
 import type { BackendAdapter } from '../backends/types';
 import { outcomeOf } from '../backends/outcome';
+import { NoAnswerError, toAppError, UnansweredError } from '../errors';
 import { errorCategory } from '../errorText';
 import type { LocalStore } from '../store/localStore';
 import type { Row, TableName, Tx } from '../store/types';
 import { ownerKey, type Conflict, type ConflictCenter, type Resolution } from '../sync/conflicts';
 import type { SyncTarget } from '../sync/scheduler';
+import { watchAnswers, type WatchedAdapter } from './answers';
 import { resolveBoard } from './boardConflicts';
 import { resolveContent } from './boardHolds';
 import { syncBoards } from './boards';
@@ -62,7 +64,8 @@ const HELD_TABLES: TableName[] = ['lists', 'tasks', 'boards', 'columns', 'cards'
  *
  * Outcomes: offline and sign-in failures end the pass (reported to the scheduler); a transient
  * failure counts an attempt on its row and stalls the engine (the backoff retries), the fifth
- * refuses it; a refusal waits for the user through a conflict. Conflicts are recorded before any
+ * refuses it. A request without any answer is offline until the server answered another one of the pass,
+ * then transient (`answers.ts`); a refusal waits for the user through a conflict. Conflicts are recorded before any
  * hold is stored; a hold whose conflict is missing is released at the start of the next pass.
  */
 export class SyncEngine implements SyncTarget {
@@ -107,15 +110,13 @@ export class SyncEngine implements SyncTarget {
   }
 
   /** The steps of a pass, for the parts this adapter has. */
-  private steps(): Step[] {
+  private steps({ lists, boards }: WatchedAdapter): Step[] {
     const steps: Step[] = [];
-    const lists = this.options.adapter.lists;
     if (lists) {
       steps.push({ name: 'lists', run: (pass) => syncLists(this.ctx, lists, pass) });
       steps.push({ name: 'tasks', run: (pass) => syncTasks(this.ctx, lists, pass) });
       steps.push({ name: 'relocateLists', run: (pass) => relocateLists(this.ctx, lists, pass) });
     }
-    const boards = this.options.adapter.boards;
     if (boards) {
       steps.push({ name: 'boards', run: (pass) => syncBoards(this.ctx, boards, pass) });
       steps.push({ name: 'cards', run: (pass) => syncCards(this.ctx, boards, pass) });
@@ -147,16 +148,27 @@ export class SyncEngine implements SyncTarget {
         this.ctx.log(`sync: interrupted comments not refused: ${errorCategory(error)}`);
       }
     }
-    for (const step of this.steps()) {
+    const adapter = watchAnswers(this.options.adapter);
+    /** Steps that ended without an answer, before there was any: what follows shows whether the device is offline. */
+    const unanswered: { name: string; error: unknown }[] = [];
+    for (const step of this.steps(adapter)) {
       if (this.disposed) return;
       try {
         await step.run(pass);
       } catch (error) {
+        if (toAppError(error) instanceof NoAnswerError) {
+          unanswered.push({ name: step.name, error });
+          continue;
+        }
         report(step.name, error);
         const outcome = outcomeOf(error);
         if (outcome === 'offline' || outcome === 'auth') break;
         if (outcome === 'transient') this.stuck = true;
       }
+    }
+    for (const { name, error } of unanswered) {
+      if (adapter.answered()) this.stuck = true;
+      report(name, adapter.answered() ? new UnansweredError() : error);
     }
     if (this.disposed) return;
     await reviewHolds(this.ctx); // held rows' live "mine" (decision 12), also after an offline pass

@@ -362,7 +362,7 @@ async function sendCreate(ctx: EngineContext, backend: CommentApi, ref: CardRef,
     throw passError('auth');
   }
   let warning = UNCERTAIN;
-  if (result.outcome === 'offline') {
+  if (result.outcome === 'offline' || result.noAnswer) {
     const after = await backend.listComments(ref).catch(() => [] as RemoteComment[]);
     if (after.some((c) => c.mine && c.message === message && !known.includes(c.id))) warning += MATCHED;
   }

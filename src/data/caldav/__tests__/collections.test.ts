@@ -1,6 +1,7 @@
 import type { DAVCalendar } from 'tsdav';
 
 import { MemoryListCollections } from '../../demo/collections';
+import { OfflineError } from '../../errors';
 import { CalDavClient } from '../client';
 import { taskListInfoOf, CalDavCollections, listSlug } from '../collections';
 
@@ -185,9 +186,9 @@ it.each([['no multistatus', () => reply('<html/>', 200)], ['an empty body', () =
 
 it('a connection lost while an answer is read is offline, never an empty calendar or listing', async () => {
   send.mockImplementation(async () => Object.assign(reply('', 207), { text: async () => { throw new Error('java.net.SocketException: Connection reset'); } }));
-  await expect(lists.holdsOther(HOME + 'tasks/')).rejects.toMatchObject({ name: 'OfflineError' });
-  await expect(lists.listTaskLists()).rejects.toMatchObject({ name: 'OfflineError' });
-  await expect(lists.deleteList(HOME + 'tasks/')).rejects.toMatchObject({ name: 'OfflineError' });
+  await expect(lists.holdsOther(HOME + 'tasks/')).rejects.toBeInstanceOf(OfflineError);
+  await expect(lists.listTaskLists()).rejects.toBeInstanceOf(OfflineError);
+  await expect(lists.deleteList(HOME + 'tasks/')).rejects.toBeInstanceOf(OfflineError);
 });
 
 it('rejects unsafe targets and maps authentication errors', async () => {
