@@ -110,7 +110,7 @@ class TitleFieldView(context: Context, appContext: AppContext) :
   @OptIn(ExperimentalFoundationApi::class)
   private val input = InputTransformation {
     if (changes.changeCount > 0) {
-      lines.edited(asCharSequence().toString())?.let { hold(it) }
+      lines.edited(asCharSequence().toString(), selectedIn(originalText, originalSelection.min, originalSelection.max))?.let { hold(it) }
       publish()
     } else if (length == ZWSP.length && lines.isBlank) {
       // In front of the placeholder Backspace would find nothing to delete.

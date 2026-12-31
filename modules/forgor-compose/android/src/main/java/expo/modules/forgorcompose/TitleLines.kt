@@ -166,10 +166,10 @@ internal class TitleLines(private val now: () -> Long, private val report: (Titl
 
   private fun newId(at: Place) = "+${at.move}.${at.line}"
 
-  /** The user changed the field, which now holds [raw]. */
-  fun edited(raw: String): String? {
+  /** The user changed the field, which now holds [raw]. Before, [selected] was selected in its text. */
+  fun edited(raw: String, selected: Selected? = null): String? {
     val plain = raw.filterNot { it == ZWSP[0] }
-    val broken = brokenText(text, plain)
+    val broken = brokenText(text, plain, selected)
     if (row != null && broken != null && broken.lines.size > 1) return pasted(broken.lines)
     val typed = (broken?.joined ?: plain).filterNot { it == '\n' }
     if (broken != null || '\n' in raw) return returned(Return.Newline, typed)

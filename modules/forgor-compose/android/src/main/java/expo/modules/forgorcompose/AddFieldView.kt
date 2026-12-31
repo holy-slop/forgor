@@ -70,7 +70,7 @@ class AddFieldView(context: Context, appContext: AppContext) : ExpoComposeView<A
   @OptIn(ExperimentalFoundationApi::class)
   private val input = InputTransformation {
     if (changes.changeCount == 0) return@InputTransformation
-    lines.edited(asCharSequence().toString())?.let {
+    lines.edited(asCharSequence().toString(), selectedIn(originalText, originalSelection.min, originalSelection.max))?.let {
       replace(0, length, it)
       placeCursorAtEnd()
       // This edit is not in the history yet.

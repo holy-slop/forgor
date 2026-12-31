@@ -21,6 +21,30 @@ class BrokenTextTest {
   }
 
   @Test
+  fun `what is behind whole lines stays a line of its own`() {
+    check("Eggs", "Milk\nBread\nEggs", "Milk", "Bread", "Eggs")
+    check("Eggs", "Milk\r\n\r\nBread\r\n\r\nEggs", "Milk", "Bread", "Eggs")
+    check("Alpha", "Alone\ntwo\npha", "Alone", "two", "pha")
+    check("Alpha", "Al\none\npha", "Al", "one", "pha")
+    check("Alpha", "Alpha\none\ntwo\n", "Alpha", "one", "two")
+    check("Beta", "Milk\nBread\n  Beta", "Milk", "Bread", "Beta")
+  }
+
+  @Test
+  fun `a selection says what was put in`() {
+    fun lines(old: String, now: String, from: Int, to: Int) = brokenText(old, now, Selected(from, to))?.lines
+    assertEquals(listOf("Milk", "Eggs"), lines("Eggs", "Milk\nEggs", 0, 4))
+    assertEquals(listOf("Buy milk", "eggs"), lines("Buy eggs", "Buy milk\neggs", 4, 8))
+    assertEquals(listOf("Alone", "twoha"), lines("Alpha", "Alone\ntwoha", 2, 3))
+    // Return and a word with one, over a selection.
+    assertEquals(listOf("Aa"), lines("Alpha", "A\na", 1, 4))
+    assertEquals(listOf("wordEggs"), lines("Buy Eggs", "word\nEggs", 0, 4))
+    // Only the caret, or the keyboard changed something else: as without.
+    assertEquals(listOf("MilkEggs"), lines("Eggs", "Milk\nEggs", 0, 0))
+    assertEquals(listOf("MilkEggs"), lines("Eggs", "Milk\nEggs", 1, 2))
+  }
+
+  @Test
   fun `a Return, and a word with one`() {
     check("Alpha", "Alpha\n", "Alpha")
     check("Alpha", "Al\npha", "Alpha")
@@ -29,6 +53,8 @@ class BrokenTextTest {
     check("Alpha", "Alpha word\n", "Alpha word")
     check("Alpha", "Al word\npha", "Al wordpha")
     check("", "one\r\n", "one")
+    check("Eggs", "Milk\nEggs", "MilkEggs")
+    check("Alpha", "Al\n\npha", "Alpha")
   }
 
   @Test

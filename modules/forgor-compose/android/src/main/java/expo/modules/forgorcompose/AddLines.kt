@@ -51,9 +51,9 @@ internal class AddLines(private val now: () -> Long, private val report: (AddEve
     left.removeAll { it.n <= n }
   }
 
-  /** The user changed the field, which now holds [raw]. */
-  fun edited(raw: String): String? {
-    val broken = brokenText(text, raw)
+  /** The user changed the field, which now holds [raw]. Before, [selected] was selected in its text. */
+  fun edited(raw: String, selected: Selected? = null): String? {
+    val broken = brokenText(text, raw, selected)
     if (broken == null) {
       type(raw)
       return null

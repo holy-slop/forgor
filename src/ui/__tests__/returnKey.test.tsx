@@ -49,6 +49,13 @@ test.each<[what: string, before: string, value: string, lines: string[] | undefi
   ['Unicode line separators', '', 'one\u2028two\u2029three\u0085four\rfive\vsix\fseven', ['one', 'two', 'three', 'four', 'five', 'six', 'seven']],
   ['the same line twice', 'one', 'one\none', ['one', 'one']],
   ['an emoji on both sides', '\u{1F389}', '\u{1F389}\n\u{1F388}', ['\u{1F389}', '\u{1F388}']],
+  // What is behind stays a line of its own: whole lines were pasted in front of it, or over the same text.
+  ['whole lines in front', 'Eggs', 'Milk\nBread\nEggs', ['Milk', 'Bread', 'Eggs']],
+  ['whole lines in front, CRLF and a blank line', 'Eggs', 'Milk\r\n\r\nBread\r\n\r\nEggs', ['Milk', 'Bread', 'Eggs']],
+  ['whole lines in the middle', 'Alpha', 'Alone\ntwo\npha', ['Alone', 'two', 'pha']],
+  ['from the middle on', 'Alpha', 'Al\none\npha', ['Al', 'one', 'pha']],
+  ['whole lines at the end', 'Alpha', 'Alpha\none\ntwo\n', ['Alpha', 'one', 'two']],
+  ['an indented last line that is the old title', 'Beta', 'Milk\nBread\n  Beta', ['Milk', 'Bread', 'Beta']],
   // Not a paste of several lines.
   ['one line', '', 'one', undefined],
   ['Return at the end', 'Alpha', 'Alpha\n', ['Alpha']],
@@ -58,6 +65,8 @@ test.each<[what: string, before: string, value: string, lines: string[] | undefi
   ['a word with its Return', 'Alpha', 'Alpha word\n', ['Alpha word']],
   ['a word with its Return in the middle', 'Alpha', 'Al word\npha', ['Al wordpha']],
   ['a line with a line break', '', 'one\r\n', ['one']],
+  ['a word with its Return in front', 'Eggs', 'Milk\nEggs', ['MilkEggs']],
+  ['Return twice in the middle', 'Alpha', 'Al\n\npha', ['Alpha']],
   ['a letter in a title that has a line break already', 'one\ntwo', 'one\ntwox', undefined],
 ])('brokenText: %s', (_what, before, value, lines) => {
   expect(brokenText(before, value)?.lines).toEqual(lines);

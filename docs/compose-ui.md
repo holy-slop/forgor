@@ -37,7 +37,7 @@ A reorderable list, swipe actions, a navigation stack, a sheet that says when th
 
 ### Pasted lines
 
-Several lines come in one change of the text. `brokenText` (`BrokenText.kt`) compares it with the text before and so tells them from a Return. `TitleLines` then goes from row to row with them as if they had been typed very fast, so there is no event of their own: JavaScript gets one `return` for each line but the last, in one task, and makes all rows before anything is drawn.
+Several lines come in one change of the text. `brokenText` (`BrokenText.kt`) compares it with the text before and so tells them from a Return. If something was selected (`originalSelection`), that says exactly what was put in. `TitleLines` then goes from row to row with them as if they had been typed very fast, so there is no event of their own: JavaScript gets one `return` for each line but the last, in one task, and makes all rows before anything is drawn.
 
 ### Changing a field's text from outside
 

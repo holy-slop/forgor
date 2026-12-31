@@ -56,8 +56,9 @@ interface BrokenText {
 /**
  * What an edit from `before` to `value` broke into lines; undefined if it put no line break in. Only what it
  * put in counts: a title from elsewhere may have a line break of its own. A Return is one line, wherever in the
- * text, and so is a word with one behind it, as dictation and some keyboards send it: the breaks at the end of
- * what was put in part nothing, and the text behind the caret goes to the last line. BrokenText.kt has the same rule.
+ * text, and so is a word with one behind it, as dictation and some keyboards send it: there the breaks at the end
+ * of what was put in part nothing. Behind several lines they do: whole lines were pasted in front of the text
+ * behind the caret, or over a text that ends like them. BrokenText.kt has the same rule, and knows the selection.
  */
 export function brokenText(before: string, value: string): BrokenText | undefined {
   'worklet';
@@ -73,9 +74,11 @@ export function brokenText(before: string, value: string): BrokenText | undefine
   const parts = now.slice(start, now.length - end).split(/\r\n|[\n\v\f\r\u0085\u2028\u2029]/);
   if (parts.length === 1) return undefined;
   const joined = head + parts.join('') + tail;
+  const count = parts.length;
   while (parts.length > 1 && parts[parts.length - 1].trim() === '') parts.pop();
   parts[0] = head + parts[0];
-  parts[parts.length - 1] += tail;
+  if (parts.length < count && parts.filter((part) => part.trim() !== '').length > 1) parts.push(tail);
+  else parts[parts.length - 1] += tail;
   return { joined, lines: parts.map((part) => part.trim()).filter((part) => part !== '') };
 }
 
