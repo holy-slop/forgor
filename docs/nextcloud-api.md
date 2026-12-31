@@ -1130,7 +1130,8 @@ Docs: <https://docs.nextcloud.com/server/latest/developer_manual/client_apis/Log
 3. Poll `POST <endpoint>` with `token=<token>`: **`404` until access is granted**, then `200`
    `{server, loginName, appPassword}`. The token expires after 20 minutes. Stop polling when the sheet is cancelled.
    The `200` comes only once: a request that is aborted at that moment loses the app password, so Android
-   (`browserLogin.android.ts`) never aborts one, and revokes an app password that arrives after Cancel.
+   (`browserLogin.android.ts`) never aborts one, and revokes an app password that arrives after Cancel. iOS aborts it when
+   the user closes the browser, which can leave an unused app password on the server.
 
 - **Use the server the user typed**, not the `server` field of the poll answer.
 - Android checks the `login` and `poll.endpoint` of the answer (`usable` in `browserLogin.android.ts`); iOS takes them as they are:
