@@ -38,13 +38,14 @@ export function CardLabels({ labels, cards, applied, current = () => applied, re
  */
 export function NewLabelSheet({ name, session, onCreated, onClose, onDismiss, alert }: NewLabelProps) {
   const shown = useLabelPage(name);
+  const close = () => onClose(shown.name);
   return (
-    <BottomSheet isPresented={name !== undefined} onIsPresentedChange={(open) => { if (!open) onClose(); }} onDismiss={onDismiss}>
-      <LabelForm key={shown.seq} initial={shown.name} session={session} onClose={onClose}
+    <BottomSheet isPresented={name !== undefined} onIsPresentedChange={(open) => { if (!open) close(); }} onDismiss={onDismiss}>
+      <LabelForm key={shown.seq} initial={shown.name} session={session} onClose={close}
         alert={name !== undefined ? alert : null}
         onDone={(id) => {
           onCreated(id);
-          onClose();
+          close();
         }} />
     </BottomSheet>
   );

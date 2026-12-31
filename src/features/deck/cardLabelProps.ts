@@ -23,7 +23,8 @@ export interface NewLabelProps {
   name: string | undefined;
   session: BoardSession;
   onCreated(labelId: string): void;
-  onClose(): void;
+  /** The page of this tag is done. */
+  onClose(name: string): void;
   /** The page has fully gone. */
   onDismiss?(): void;
   /** The notice anchor, shown here while the page covers the details sheet. */

@@ -154,7 +154,9 @@ export function useCardDetails({ session, id, meta }: { session: BoardSession; i
       newLabels.current.push(name);
       if (newLabels.current.length === 1) setNewLabel(name);
     },
-    closeNewLabel() {
+    /** The page of this tag is done. It can be told more than once: it takes taps until it has slid away. */
+    closeNewLabel(name: string) {
+      if (newLabels.current[0] !== name) return;
       newLabels.current.shift();
       setNewLabel(undefined);
     },

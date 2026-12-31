@@ -307,6 +307,26 @@ test('several new tags at once get their New Tag pages one after another, each o
   expect(session.card(id)!.labelIds.map((label) => labels.find((l) => l.id === label)!.title)).toEqual(['Fresh', 'Later']);
 });
 
+test.each(['cancel-new-label', 'create-card-label'])('a second tap on %s while the page slides away is not for the next new tag', async (id) => {
+  const { session } = await setup();
+  const page = () => view.container.queryAll((i: Node) => i.type === 'Sheet').at(-1)!.props;
+  await act(async () => ['Fresh', 'Soon', 'Later'].forEach((name) => byType('Tags').onCreate(name)));
+  for (const name of ['Fresh', 'Soon', 'Later']) {
+    expect(byId('new-label-title').text.value).toBe(name);
+    const tap = byId(id).onPress;
+    // One before anything is drawn, one after it. iOS also tells that the page is no longer shown.
+    await act(async () => { tap(); tap(); });
+    await press(id);
+    await act(async () => page().onIsPresentedChange(false));
+    await act(async () => page().onDismiss());
+  }
+  expect(page().isPresented).toBe(false);
+  expect(session.getSnapshot().labels.map((l) => l.title).sort())
+    .toEqual(['Bug', 'To review', ...(id === 'create-card-label' ? ['Fresh', 'Later', 'Soon'] : [])].sort());
+  await press('card-done');
+  expect(sheet().isPresented).toBe(false);
+});
+
 test('the description is written only on Done, against the text captured at open', async () => {
   const { workspace, session, id, writes } = await setup();
   const field = byType('Description');

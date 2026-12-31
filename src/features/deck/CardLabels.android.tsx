@@ -34,12 +34,13 @@ export function NewLabelSheet({ name, session, onCreated, onClose, onDismiss, al
   const [shown, setShown] = useState(name);
   if (name !== undefined && name !== shown) setShown(name);
   const { surfaceContainer } = useColors();
+  const close = () => onClose(shown ?? '');
   return (
-    <Sheet isPresented={name !== undefined} onClose={onClose} onDismiss={onDismiss} containerColor={surfaceContainer}>
-      <LabelForm key={shown} initial={shown ?? ''} session={session} onClose={onClose} alert={name !== undefined ? alert : null}
+    <Sheet isPresented={name !== undefined} onClose={close} onDismiss={onDismiss} containerColor={surfaceContainer}>
+      <LabelForm key={shown} initial={shown ?? ''} session={session} onClose={close} alert={name !== undefined ? alert : null}
         onDone={id => {
           onCreated(id);
-          onClose();
+          close();
         }} />
     </Sheet>
   );

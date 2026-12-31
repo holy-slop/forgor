@@ -274,6 +274,20 @@ describe('the draft', () => {
     expect(isOpen()).toBe(true);
   });
 
+  test.each(['cancel-new-label', 'create-card-label'])('a second tap on %s while the page slides away is not for the next new tag', async id => {
+    await show('analytics');
+    await act(async () => screen.keyboard('card-labels-field').type('Urgent\nSoon\nLast\n'));
+    for (const name of ['Urgent', 'Soon', 'Last']) {
+      expect(textOf('new-label-title')).toBe(name);
+      const tap = tapOf(id);
+      await act(async () => { tap(); tap(); });
+    }
+    expect(screen.has('new-label-title')).toBe(false);
+    await screen.press('card-done');
+    expect(isOpen()).toBe(false);
+    expect(card('analytics')!.labelIds).toHaveLength(id === 'create-card-label' ? 3 : 0);
+  });
+
   test('Discard closes the sheet though a new tag was heard of after the question', async () => {
     await show('analytics');
     await type('card-title', 'Changed');
