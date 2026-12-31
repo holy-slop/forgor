@@ -3,21 +3,20 @@ import {
   accessibilityLabel, Animation, animation, buttonStyle, foregroundStyle, frame, listStyle, padding, scrollDismissesKeyboard,
   refreshable, tint,
 } from '@expo/ui/swift-ui/modifiers';
-import { memo, useMemo, type ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 
 import type { ColumnView } from '../../data/store/boardSession';
 import type { Card, Label } from '../../model';
 import { HeldMark } from '../../ui/components/HeldMark';
 import { TagPill } from '../../ui/components/TagPill';
-import { formatDue } from '../../ui/dateFormat';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
 import { useHeld } from '../conflicts/useHeldItems';
-import { cardLabels, dropIndex, rowLeading } from './board';
+import { dropIndex, rowLeading } from './board';
 import type { Actions } from './boardProps';
 import { rowKey, sameEntryFor, type CardEntry } from './CardEntry';
-import { CardLines, useCommentCount } from './CardLines';
+import { CardLines } from './CardLines';
 import { LeadingControl } from './RowLeading';
-import { shortPreview } from './preview';
+import { useSpokenCard } from './useSpokenCard';
 
 export type { Actions } from './boardProps';
 
@@ -47,13 +46,8 @@ const CardRow = memo(function CardRow({ card, actions, columns, held }: RowProps
   const { session, accent, doneColumn, layout } = actions;
   const { id, title } = card;
   const done = !!card.done;
-  const commentsCount = useCommentCount(session, id);
-  const labels = useMemo(() => cardLabels(card, actions.labels), [card, actions.labels]);
-  const description = useMemo(() => shortPreview(card.description), [card.description]);
-  const dueText = card.due ? formatDue(card.due) : undefined;
   const leading = rowLeading(layout, card.columnId, done, columns ? 'columns' : 'list');
-  const spoken = [title, ...labels.map(l => l.title), dueText && 'Due ' + dueText,
-    commentsCount > 0 && commentsCount + (commentsCount === 1 ? ' comment' : ' comments'), description].filter(Boolean).join(', ');
+  const spoken = useSpokenCard(card, actions);
   const row = (
     <HStack alignment="firstTextBaseline" spacing={12} modifiers={[...(columns ? rowChrome(10) : []), padding({ vertical: 2 })]}>
       <LeadingControl id={id} title={title} leading={leading} columns={layout} accent={accent}

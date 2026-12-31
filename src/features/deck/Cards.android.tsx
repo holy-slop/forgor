@@ -1,25 +1,24 @@
 import { Column as Stack, Row, Text } from '@expo/ui/jetpack-compose';
 import { clickable, fillMaxSize, fillMaxWidth, padding, semantics, testID, weight } from '@expo/ui/jetpack-compose/modifiers';
-import { memo, useMemo, type ReactElement } from 'react';
+import { memo, type ReactElement } from 'react';
 
 import { ReorderableList, spoken, SwipeRow, type SwipeAction } from '../../../modules/forgor-compose';
 import type { ColumnView } from '../../data/store/boardSession';
 import type { Card, Label } from '../../model';
 import { HeldMark } from '../../ui/components/HeldMark';
 import { TagPill } from '../../ui/components/TagPill';
-import { formatDue } from '../../ui/dateFormat';
 import { useDueClock } from '../../ui/dueClock';
 import { symbol } from '../../ui/symbols';
 import { DELETE_COLOR, ROW_SIDE_INSET, rowChrome, useColors } from '../../ui/theme';
 import { useHeld } from '../conflicts/useHeldItems';
 import { InfoButton, ROW_END, ROW_GAP } from '../tasks/TaskRowControls';
 import { useRevealed } from '../tasks/list/useRevealed';
-import { cardLabels, dropIndex, rowLeading } from './board';
+import { dropIndex, rowLeading } from './board';
 import type { Actions } from './boardProps';
 import { CardTitle, type CardEntry, type Editing, type EntryRow } from './CardEntry';
-import { CardLines, useCommentCount } from './CardLines';
-import { shortPreview } from './preview';
+import { CardLines } from './CardLines';
 import { LeadingControl, LeadingMark } from './RowLeading';
+import { useSpokenCard } from './useSpokenCard';
 
 export type { Actions } from './boardProps';
 
@@ -43,14 +42,6 @@ interface RowProps {
   readOnly: boolean;
   /** Its title is being edited. */
   editing?: Editing;
-}
-
-/** What TalkBack says for a card. */
-function useSpoken(card: Card, { session, labels }: Actions) {
-  const comments = useCommentCount(session, card.id);
-  const description = useMemo(() => shortPreview(card.description), [card.description]);
-  return [card.title, ...cardLabels(card, labels).map(label => label.title), card.due && 'Due ' + formatDue(card.due),
-    comments > 0 && comments + (comments === 1 ? ' comment' : ' comments'), description].filter(Boolean).join(', ');
 }
 
 /** Mark Done and Move to… to the right, Delete and Archive to the left. A full swipe deletes; both ask first. */
@@ -83,7 +74,7 @@ function swipeActions({ id, title, done }: Card, { session, accent, doneColumn, 
 /** A card's title with its lines below; a tap edits it in its place. */
 function ShownTitle({ card, actions, readOnly }: { card: Card; actions: Actions; readOnly: boolean }) {
   const { onSurface, onSurfaceVariant } = useColors();
-  const label = useSpoken(card, actions);
+  const label = useSpokenCard(card, actions);
   return (
     <Stack modifiers={[
       testID('card-title-' + card.id), semantics({ contentDescription: label }),

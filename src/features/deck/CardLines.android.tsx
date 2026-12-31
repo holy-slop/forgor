@@ -13,8 +13,6 @@ import { shortPreview } from './preview';
 import { useCommentCount } from './useCommentCount';
 import { useDue } from './useDue';
 
-export { useCommentCount } from './useCommentCount';
-
 /** Below a card's title: the description, the date with the number of comments, and the labels as pills. */
 export function CardLines({ card, labels, session }: CardLinesProps) {
   const { onSurfaceVariant, error } = useColors();

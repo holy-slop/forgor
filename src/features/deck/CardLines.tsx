@@ -11,8 +11,6 @@ import { shortPreview } from './preview';
 import { useCommentCount } from './useCommentCount';
 import { useDue } from './useDue';
 
-export { useCommentCount } from './useCommentCount';
-
 const small = font({ textStyle: 'footnote' });
 
 /**
