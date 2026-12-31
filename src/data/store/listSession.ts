@@ -43,14 +43,15 @@ export class ListSession {
   private seen: TaskMap = EMPTY;
   private readonly unsubscribe: () => void;
 
-  constructor(private readonly store: LocalStore, readonly listId: string) {
+  /** `onLeft`: the last screen that showed the list has closed. */
+  constructor(private readonly store: LocalStore, readonly listId: string, private readonly onLeft?: () => void) {
     this.unsubscribe = store.subscribe(() => this.emit());
   }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => {
-      this.listeners.delete(listener);
+      if (this.listeners.delete(listener) && !this.isWatched) this.onLeft?.();
     };
   };
 

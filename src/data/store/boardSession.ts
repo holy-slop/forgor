@@ -62,6 +62,8 @@ export class BoardSession {
     private readonly store: LocalStore,
     readonly boardId: string,
     private readonly now: () => string = () => new Date().toISOString(),
+    /** The last screen that showed the board has closed. */
+    private readonly onLeft?: () => void,
   ) {
     this.board();
   }
@@ -70,7 +72,7 @@ export class BoardSession {
     this.unsubscribe ??= this.store.subscribe(() => this.emit());
     this.listeners.add(listener);
     return () => {
-      this.listeners.delete(listener);
+      if (this.listeners.delete(listener) && !this.isWatched) this.onLeft?.();
     };
   };
 

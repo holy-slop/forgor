@@ -691,6 +691,65 @@ describe('Workspace with a backend', () => {
     await workspace.disconnect();
   });
 
+  it('a list that is gone lets its session go once its screen has closed', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = demo();
+    await workspace.connect(server.adapter);
+    await workspace.sync();
+    const id = listIdOf(workspace, 'Work');
+    const session = workspace.listSession(id);
+    const dispose = jest.spyOn(session, 'dispose');
+    const off = [session.subscribe(() => {}), session.subscribe(() => {})];
+    server.lists.hidden.add(WORK.url);
+    await workspace.sync();
+    off[0]();
+    // The same screen subscribes again, as after a hot reload.
+    off[1]();
+    const last = session.subscribe(() => {});
+    await settle();
+    expect(dispose).not.toHaveBeenCalled();
+    last();
+    await settle();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    server.lists.hidden.delete(WORK.url);
+    await workspace.sync();
+    expect(workspace.existingListSession(id)).not.toBe(session);
+    await workspace.disconnect();
+  });
+
+  it('a list deleted here from its own screen lets its session go, one that is there keeps it', async () => {
+    const { workspace, ids } = await makeWorkspace({ lists: [{ name: 'Mine' }, { name: 'Other' }] });
+    const [mine, other] = [workspace.listSession(ids.Mine), workspace.listSession(ids.Other)];
+    const [dispose, kept] = [jest.spyOn(mine, 'dispose'), jest.spyOn(other, 'dispose')];
+    const off = [mine.subscribe(() => {}), other.subscribe(() => {})];
+    await workspace.deleteList(ids.Mine);
+    expect(dispose).not.toHaveBeenCalled();
+    off.forEach((stop) => stop());
+    await settle();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(kept).not.toHaveBeenCalled();
+    expect(workspace.listSession(ids.Other)).toBe(other);
+  });
+
+  it('a board that is gone lets its session go once its screen has closed', async () => {
+    const { workspace } = await makeWorkspace();
+    const server = deckDemo();
+    await workspace.connect(server.adapter);
+    await workspace.sync();
+    const board = idWhere(workspace.store.getState().tables.boards, (b) => b.title === 'Plans');
+    const session = workspace.boardSession(board);
+    const dispose = jest.spyOn(session, 'dispose');
+    const off = session.subscribe(() => {});
+    await server.adapter.boards!.removeBoard({ id: server.board });
+    await workspace.sync();
+    expect(workspace.goneBoardSession(board)).toBe(session);
+    off();
+    await settle();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(workspace.boardSession(board)).not.toBe(session);
+    await workspace.disconnect();
+  });
+
   it('the scheduler uses the workspace timers', async () => {
     const delays: number[] = [];
     const timers = {

@@ -387,13 +387,13 @@ export class Workspace implements StorageIssues {
 
   listSession(listId: string): ListSession {
     let s = this.lists.get(listId);
-    if (!s) this.lists.set(listId, (s = new ListSession(this.store, listId)));
+    if (!s) this.lists.set(listId, (s = new ListSession(this.store, listId, () => this.left(listId))));
     return s;
   }
 
   boardSession(boardId: string): BoardSession {
     let s = this.boards.get(boardId);
-    if (!s) this.boards.set(boardId, (s = new BoardSession(this.store, boardId, this.now)));
+    if (!s) this.boards.set(boardId, (s = new BoardSession(this.store, boardId, this.now, () => this.left(boardId))));
     return s;
   }
 
@@ -490,6 +490,17 @@ export class Workspace implements StorageIssues {
     } finally {
       cancel();
     }
+  }
+
+  /** The last screen of a list or board has closed: gone meanwhile, its session goes too. A moment later, as a screen can subscribe again at once. */
+  private left(id: string): void {
+    queueMicrotask(() => {
+      const { lists, boards } = this.store.getState().tables;
+      const row = lists.get(id) ?? boards.get(id);
+      if (row && !row.sync?.deleted) return;
+      this.dropListSession(id);
+      this.dropBoardSession(id);
+    });
   }
 
   /** A list gone from the device: its cached session lets go, unless a screen shows it. The list can come back there. */
