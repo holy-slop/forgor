@@ -2,9 +2,9 @@ import type { ReactNode } from 'react';
 
 export interface FrameProps {
   isPresented: boolean;
-  /** Discard the draft and close. With unsaved changes it runs only after the user confirms. */
-  onCancel(): void;
-  /** Save and close. */
+  /** Discard the draft and close. With unsaved changes it runs only after the user confirms, with `isDiscarded`. */
+  onCancel(isDiscarded?: true): void;
+  /** Save and close. What was left in Add Tag and Add Subtask has been added. */
   onDone(): void;
   /** The sheet has fully gone. */
   onDismiss?(): void;
@@ -50,8 +50,8 @@ export interface HeaderTestIDs { cancel: string; done: string; discard: string; 
 export interface SheetHeaderProps {
   title: string;
   cancelLabel?: string;
-  /** Discard and close. With `dirty` it runs only after the user confirms. */
-  onCancel(): void;
+  /** Discard and close. With `dirty` it runs only after the user confirms, with `isDiscarded`. */
+  onCancel(isDiscarded?: true): void;
   onDone(): void;
   doneDisabled?: boolean;
   cancelDisabled?: boolean;

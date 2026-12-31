@@ -169,6 +169,7 @@ describe('the draft', () => {
 });
 
 describe('adding with Return', () => {
+  const textOfTitle = () => screen.nativeText('details-title').value;
   const added = () => Object.values(fx.source.getSnapshot().ui.tasks).map(t => t.title).filter(t => t !== 'Milk');
 
   test('two lines before anything is drawn', async () => {
@@ -191,9 +192,70 @@ describe('adding with Return', () => {
     await screen.press('details-keep');
     await screen.press('details-done');
     await act(async () => { tags.deliver(); subtasks.deliver(); });
-    // What has had no Return is dropped, as on iOS.
-    expect(task().tags).toEqual(['shop', 'home']);
-    expect(added().sort()).toEqual(['One', 'Two']);
+    // Done also adds what has had no Return, once.
+    expect(task().tags).toEqual(['shop', 'home', 'le']);
+    expect(added().sort()).toEqual(['One', 'Two', 'le']);
+  });
+
+  test('Done adds text that is left, but not spaces or a tag that is there', async () => {
+    await show([{ uid: 'milk', title: 'Milk', tags: ['shop'] }]);
+    await screen.type('tag-field', 'Shop');
+    await screen.type('subtask-input', '  ');
+    await screen.press('details-done');
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(isOpen()).toBe(false);
+  });
+
+  test.each(['cancel', 'back', 'swipe', 'scrim'])('%s asks about text that is left, and drops it', async how => {
+    for (const id of ['tag-field', 'subtask-input']) {
+      await show();
+      await screen.type(id, 'Left');
+      const leave = () => how === 'cancel' ? screen.press('details-cancel') : how === 'back' ? screen.back() : screen.leaveSheet(how as 'swipe');
+      await leave();
+      expect(isAsking()).toBe(true);
+      await screen.press('details-keep');
+      expect(screen.keyboard(id).text).toBe('Left');
+      await leave();
+      await screen.press('details-discard');
+      expect(isOpen()).toBe(false);
+      expect(dispatch).not.toHaveBeenCalled();
+      if (id === 'tag-field') { await act(async () => root.unmount()); fx.workspace.dispose(); }
+    }
+  });
+
+  test.each(['cancel', 'back'])('%s asks about text that is not heard of yet', async how => {
+    await show();
+    const field = screen.keyboard('subtask-input');
+    field.isStalled = true;
+    field.type('Left');
+    await (how === 'cancel' ? screen.press('details-cancel') : screen.back());
+    expect(isAsking()).toBe(true);
+    await screen.press('details-discard');
+    await act(async () => field.deliver());
+    expect(isOpen()).toBe(false);
+    expect(added()).toEqual([]);
+  });
+
+  test('only spaces, or text taken out again, are no change', async () => {
+    await show();
+    await screen.type('subtask-input', '  ');
+    await act(async () => { screen.keyboard('tag-field').type('L'); screen.keyboard('tag-field').type('\b'); });
+    await screen.leaveSheet('swipe');
+    expect(isOpen()).toBe(false);
+  });
+
+  test('opening a subtask adds the one that is left', async () => {
+    await show([{ uid: 'milk', title: 'Milk' }, { uid: 'sub', title: 'Sub', parentUid: 'milk' }]);
+    const field = screen.keyboard('subtask-input');
+    field.isStalled = true;
+    field.type('Second');
+    await screen.press('subtask-sub');
+    await act(async () => field.deliver());
+    expect(textOfTitle()).toBe('Sub');
+    await screen.press('details-cancel');
+    expect(screen.texts()).toContain('Second');
+    await screen.press('details-done');
+    expect(added().sort()).toEqual(['Second', 'Sub']);
   });
 
   test('a suggestion and a removed pill build on what was just added', async () => {

@@ -33,7 +33,7 @@ test('lines read before Done count once, when their events come after all', () =
   field.isStalled = true;
   field.type('two\nthree\nfo');
   collect();
-  // Without Return: dropped, as on iOS.
+  // Without Return it is only told: Done adds it by itself.
   expect(added).toEqual(['one', 'two', 'three']);
   collect();
   field.deliver();

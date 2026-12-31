@@ -277,6 +277,31 @@ test('Add Tags: Done takes tags that are not drawn or not heard of yet', async (
   expect(tasks().trip.tags).toEqual(['soon', 'later', 'home']);
 });
 
+test('Add Tags: Done is on for text that is left, and adds it', async () => {
+  await show();
+  await select('trip');
+  await screen.press('bulk-tag');
+  await screen.type('tag-field', '  ');
+  expect(screen.isEnabled('panel-done')).toBe(false);
+  await screen.type('tag-field', 'soon');
+  expect(screen.isEnabled('panel-done')).toBe(true);
+  await screen.press('panel-done');
+  expect(tasks().trip.tags).toEqual(['soon']);
+  expect(isOpen()).toBe(false);
+});
+
+test('Add Tags: closing by a swipe asks about text that is left', async () => {
+  await show();
+  await select('trip');
+  await screen.press('bulk-tag');
+  await screen.type('tag-field', 'soon');
+  await screen.leaveSheet('swipe');
+  expect(screen.has('panel-discard')).toBe(true);
+  await screen.press('panel-discard');
+  expect(isOpen()).toBe(false);
+  expect(tasks().trip.tags).toEqual([]);
+});
+
 describe('List Settings', () => {
   const open = async () => {
     await screen.press('more-menu');

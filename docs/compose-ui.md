@@ -58,7 +58,7 @@ Compose reports "not focused" when a field appears, before it ever had the focus
 
 - **Symptom:** the last letters, or the last tag, are missing after Done.
 - **Cause:** text and taps reach JavaScript by different ways.
-- **Rule:** in a sheet, whatever saves, closes or opens something else first has every field report, with `useHearLastLetters` (`src/ui/details/lastLetters.ts`). An edit that adds to a draft builds on the draft as of the last event, not on the rendered one.
+- **Rule:** in a sheet, whatever saves, closes or opens something else first has every field report, through the sheet's `SheetFields` (`src/ui/details/sheetFields.ts`): `finish()` for Done and opening a subtask, which also adds what is left in an add field, and `hear()` for Cancel and Back. An edit that adds to a draft builds on the draft as of the last event, not on the rendered one.
 
 ## `ReorderableList` and `SwipeRow`
 

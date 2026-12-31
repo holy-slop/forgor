@@ -1,6 +1,6 @@
 import { Column, Text } from '@expo/ui/jetpack-compose';
 import { fillMaxSize, padding } from '@expo/ui/jetpack-compose/modifiers';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 
 import { Sheet, useSheetGuard } from '../../../modules/forgor-compose';
 import { isAllDay } from '../../model';
@@ -8,7 +8,7 @@ import { destructivePrompt } from '../../ui/components/confirm';
 import { Dialog } from '../../ui/components/Dialog';
 import { FormContext, FormRow, FormSection } from '../../ui/components/Form';
 import { SheetBody, SheetHeader } from '../../ui/details/DetailsSheetFrame';
-import { LastLetters } from '../../ui/details/lastLetters';
+import { SheetFieldsContext } from '../../ui/details/sheetFields';
 import { TagCombobox } from '../../ui/details/TagCombobox';
 import { ROW_SIDE_INSET, useColors } from '../../ui/theme';
 import { HomeEditor } from '../home/Editor';
@@ -26,9 +26,8 @@ export function ListPanel(props: ListPanelProps) {
   const state = useListPanel(props);
   const {
     lists, presented, close, title, done, destructive, count, locked, error, readOnly, doneDisabled, submit, dismissed,
-    due, setDue, tags, setTags, latestTags, tagField, list, setList, refused, destination, settings,
+    due, setDue, tags, setTags, latestTags, tagField, list, setList, refused, destination, settings, fields, hasText,
   } = state;
-  const [fields] = useState(() => new Set<() => void>());
   const form = useMemo(() => ({ disabled: locked, tint: accent }), [locked, accent]);
   if (destructive) {
     return (
@@ -45,7 +44,7 @@ export function ListPanel(props: ListPanelProps) {
     );
   }
   // Something was chosen that closing would lose. A move that has begun has nothing more to lose.
-  const changed = due !== undefined || tags.length > 0 || (list !== props.source.listId && !batch);
+  const changed = due !== undefined || tags.length > 0 || hasText || (list !== props.source.listId && !batch);
   return (
     <Sheet isPresented={presented} onClose={close} onDismiss={dismissed} containerColor={surfaceContainer}>
       <Locked locked={locked}>
@@ -55,8 +54,8 @@ export function ListPanel(props: ListPanelProps) {
         ) : (
           <Column modifiers={[fillMaxSize()]}>
             <SheetHeader title={title} dirty={false} guarded={changed && !locked} onCancel={close} cancelDisabled={locked}
-              onDone={() => { fields.forEach(report => report()); submit(); }} doneDisabled={doneDisabled} doneLabel={done} testIDs={IDS} />
-            <LastLetters.Provider value={fields}><FormContext.Provider value={form}>
+              onDone={submit} doneDisabled={doneDisabled} doneLabel={done} testIDs={IDS} />
+            <SheetFieldsContext.Provider value={fields}><FormContext.Provider value={form}>
               <SheetBody>
                 {error ? <ErrorText>{error}</ErrorText> : null}
                 {panel.kind === 'tag' ? (
@@ -87,7 +86,7 @@ export function ListPanel(props: ListPanelProps) {
                 {batch?.message ? <ErrorText>{batch.message}</ErrorText> : null}
                 {refused ? <ErrorText>Resolve the unsaved title edit before moving.</ErrorText> : null}
               </SheetBody>
-            </FormContext.Provider></LastLetters.Provider>
+            </FormContext.Provider></SheetFieldsContext.Provider>
           </Column>
         )}
       </Locked>

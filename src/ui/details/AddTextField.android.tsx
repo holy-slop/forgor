@@ -6,17 +6,17 @@ import { AddField, type AddEvent, type AddFieldHandle } from '../../../modules/f
 import { FormContext } from '../components/Form';
 import { useColors } from '../theme';
 import { AddLines, type AddLinesApp } from './addLines';
-import { useLastLetters } from './lastLetters';
+import { useSheetField } from './sheetFields';
 
 export interface AddTextFieldHandle {
   /** What was typed was for a suggestion. Letters typed since stay. */
-  clear(): void;
+  clear(): unknown;
   blur(): void;
 }
 
 /**
  * The field of "Add Tag" and "Add Subtask": Return hands the line to `onAdd` and leaves the field empty,
- * with the keyboard up. Done collects the lines it overtakes.
+ * with the keyboard up. Done collects the lines it overtakes, and adds what is left without Return.
  */
 export function AddTextField({ ref, testID, label, placeholder, autoCorrect, cursorColor, onAdd, onText, onFocus }: {
   ref?: Ref<AddTextFieldHandle>;
@@ -34,17 +34,36 @@ export function AddTextField({ ref, testID, label, placeholder, autoCorrect, cur
   const field = useRef<AddFieldHandle>(null);
   const typed = useNativeState<AddEvent[] | null>(null);
   const [follower] = useState(createFollower);
-  useEffect(() => follower.handle({ text: text => onText?.(text), add: onAdd, focus: onFocus }));
   const [heard, setHeard] = useState(0);
   const { lines } = follower;
-  useLastLetters(() => {
-    lines.collect(typed.value);
-    setHeard(lines.returned);
+  const clear = () => {
+    const [line, text] = lines.use();
+    tell('');
+    field.current?.use(line, text).catch(() => {});
+    return text;
+  };
+  const tell = useSheetField({
+    report() {
+      lines.collect(typed.value);
+      setHeard(lines.returned);
+    },
+    add() { onAdd(clear()); },
   });
+  useEffect(() => follower.handle({
+    text(text) {
+      tell(text);
+      onText?.(text);
+    },
+    add(line) {
+      tell('');
+      onAdd(line);
+    },
+    focus: onFocus,
+  }));
   useImperativeHandle(ref, () => ({
-    clear: () => { field.current?.use(...lines.use()).catch(() => {}); },
+    clear,
     blur: () => { field.current?.blur().catch(() => {}); },
-  }), [lines]);
+  }));
   return (
     <AddField ref={field} placeholder={placeholder} enabled={!disabled} autoCorrect={autoCorrect} cursorColor={cursorColor ?? primary}
       typed={typed} heard={heard} onAdd={event => { lines.hear(event); setHeard(lines.returned); }}

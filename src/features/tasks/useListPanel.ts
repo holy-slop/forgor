@@ -3,6 +3,7 @@ import { useRef, useState, useSyncExternalStore } from 'react';
 import { tagIndex } from '../../model';
 import { deleteTitle } from '../../ui/components/confirm';
 import { useEditingActivity } from '../../ui/editingActivity';
+import { useSheetFields } from '../../ui/details/sheetFields';
 import { useTagColor } from '../../ui/TagColorContext';
 import type { Draft } from '../home/useHome';
 import { tagOptions } from './details/draft';
@@ -60,13 +61,14 @@ export function useListPanel({
           : panel.kind === 'clear'
             ? 'Clear Completed'
             : deleteTitle(targets.length);
+  const { fields, hasText } = useSheetFields();
   const invalid =
     panel.kind === 'move'
       ? !plan?.items.length || plan.to === listId || !!refused
       : panel.kind === 'date'
         ? !patch
         : panel.kind === 'tag'
-          ? !tags.length
+          ? !tags.length && !hasText
           : destructive && !targets.length;
   function close() {
     if (!working.current) setPresented(false);
@@ -113,10 +115,15 @@ export function useListPanel({
   const done = destructive ? 'Delete' : batch?.message ? 'Retry' : 'Done';
   return {
     lists, presented, close, title, done, destructive, count: targets.length, locked, error, readOnly: snap.readOnly,
+    /** For the sheet to provide. */
+    fields,
+    /** Text is left in Add Tag, which Done adds. */
+    hasText,
     /** Done, Retry or Delete is off. */
     doneDisabled: locked || snap.readOnly || invalid,
     submit: () => {
-      if (!invalid) void run(submit);
+      fields.finish();
+      if (!invalid && (panel.kind !== 'tag' || latestTags.current.length)) void run(submit);
     },
     /** The sheet has gone. */
     dismissed: () => {

@@ -210,6 +210,41 @@ describe('the draft', () => {
     expect(isOpen()).toBe(false);
   });
 
+  test('Done adds a known tag that is left without Return', async () => {
+    await show('analytics');
+    await screen.type('card-labels-field', 'later');
+    await screen.press('card-done');
+    expect(card('analytics')!.labelIds).toHaveLength(1);
+    expect(isOpen()).toBe(false);
+  });
+
+  test.each([false, true])('Done opens the New Tag page for a new one that is left (not heard of yet: %s), then saves all', async isStalled => {
+    await show('analytics');
+    await type('card-title', 'Changed');
+    const field = screen.keyboard('card-labels-field');
+    field.isStalled = isStalled;
+    await act(async () => field.type('Later\nUrgent'));
+    await screen.press('card-done');
+    await act(async () => field.deliver());
+    expect(textOf('new-label-title')).toBe('Urgent');
+    expect(writes).toEqual([]);
+    await screen.press('create-card-label');
+    await screen.press('card-done');
+    expect(isOpen()).toBe(false);
+    expect(card('analytics')!.title).toBe('Changed');
+    expect(fx.session.getSnapshot().labels.filter(l => card('analytics')!.labelIds.includes(l.id)).map(l => l.title).sort()).toEqual(['Later', 'Urgent']);
+  });
+
+  test.each(['cancel', 'back', 'swipe'])('%s asks about a tag that is left, and Discard drops it without a page', async how => {
+    await show('analytics');
+    await screen.type('card-labels-field', 'Urgent');
+    await (how === 'cancel' ? screen.press('card-cancel') : how === 'back' ? screen.back() : screen.leaveSheet('swipe'));
+    expect(isAsking()).toBe(true);
+    await screen.press('card-discard');
+    expect(isOpen()).toBe(false);
+    expect(writes).toEqual([]);
+  });
+
   test.each(['done', 'cancel'])('%s that is heard before Return stays for new tags, one page after another', async how => {
     await show('analytics');
     const field = screen.keyboard('card-labels-field');

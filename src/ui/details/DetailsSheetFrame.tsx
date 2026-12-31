@@ -14,6 +14,7 @@ import { useState } from 'react';
 
 import { useEditingActivity } from '../editingActivity';
 import type { FrameProps, SheetHeaderProps } from './frameProps';
+import { SheetFieldsContext, useSheetFields } from './sheetFields';
 
 export type { HeaderTestIDs } from './frameProps';
 
@@ -38,7 +39,7 @@ export function SheetHeader({
         <ConfirmationDialog.Actions>
           <Button label="Discard Changes" role="destructive" testID={testIDs.discard}
             modifiers={[accessibilityLabel('Discard Changes')]}
-            onPress={() => { setConfirming(false); onCancel(); }} />
+            onPress={() => { setConfirming(false); onCancel(true); }} />
           <Button label="Keep Editing" role="cancel" testID={testIDs.keep}
             modifiers={[accessibilityLabel('Keep Editing')]} onPress={() => setConfirming(false)} />
         </ConfirmationDialog.Actions>
@@ -55,14 +56,17 @@ export function SheetHeader({
 /**
  * The details sheet shared by tasks and cards, like Reminders: Cancel, "Details" and a bold Done
  * over a `Form`. Edits stay a draft until Done. Cancel without changes closes; with changes it
- * asks before discarding, and swipe-down is blocked while there are changes.
+ * asks before discarding, and swipe-down is blocked while there are changes. Text left in Add Tag or Add Subtask
+ * is a change too, and Done adds it.
  */
 export function DetailsSheetFrame({
-  isPresented, onCancel, onDone, onDismiss, doneDisabled = false, cancelDisabled = false, dirty,
+  isPresented, onCancel, onDone, onDismiss, doneDisabled = false, cancelDisabled = false, dirty: isDraftDirty,
   dismissDisabled = false, formDisabled = false, tint, contentKey, footer, testIDPrefix, cancelTestID, title = 'Details',
   cancelLabel, editing = true, children,
 }: FrameProps) {
   useEditingActivity(editing && isPresented);
+  const { fields, hasText } = useSheetFields();
+  const dirty = isDraftDirty || hasText;
   return (
     <BottomSheet
       isPresented={isPresented}
@@ -73,12 +77,14 @@ export function DetailsSheetFrame({
         presentationDetents(['large']),
         interactiveDismissDisabled(dirty || dismissDisabled),
       ]}>
-        <SheetHeader title={title} cancelLabel={cancelLabel} onCancel={onCancel} onDone={onDone} doneDisabled={doneDisabled}
-          cancelDisabled={cancelDisabled} dirty={dirty} testIDs={{
+        <SheetHeader title={title} cancelLabel={cancelLabel} onCancel={onCancel} doneDisabled={doneDisabled}
+          onDone={() => { fields.finish(); onDone(); }} cancelDisabled={cancelDisabled} dirty={dirty} testIDs={{
             cancel: cancelTestID ?? `${testIDPrefix}-cancel`, done: `${testIDPrefix}-done`,
             discard: `${testIDPrefix}-discard`, keep: `${testIDPrefix}-keep`,
           }} />
-        <Form modifiers={[disabled(formDisabled)]}>{children}</Form>
+        <SheetFieldsContext.Provider value={fields}>
+          <Form modifiers={[disabled(formDisabled)]}>{children}</Form>
+        </SheetFieldsContext.Provider>
         {footer}
       </VStack>
     </BottomSheet>

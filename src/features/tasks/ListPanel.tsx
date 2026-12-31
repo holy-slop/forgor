@@ -12,6 +12,7 @@ import {
 import { isAllDay } from '../../model';
 import { HomeEditor } from '../home/Editor';
 import { destructivePrompt } from '../../ui/components/confirm';
+import { SheetFieldsContext } from '../../ui/details/sheetFields';
 import { TagCombobox } from '../../ui/details/TagCombobox';
 import { DueDatePicker } from './details/DueDatePicker';
 import { ListPicker } from './details/ListPicker';
@@ -22,7 +23,7 @@ export function ListPanel(props: ListPanelProps) {
   const { panel, batch, accent } = props;
   const {
     lists, presented, close, title, done, destructive, count, locked, error, readOnly, doneDisabled, submit, dismissed,
-    due, setDue, tags, setTags, latestTags, tagField, list, setList, refused, destination, settings,
+    due, setDue, tags, setTags, latestTags, tagField, list, setList, refused, destination, settings, fields,
   } = useListPanel(props);
   return (
     <BottomSheet
@@ -73,7 +74,7 @@ export function ListPanel(props: ListPanelProps) {
               />
             </HStack>
             {error ? <Text>{error}</Text> : null}
-            <Form modifiers={[disabled(locked)]}>
+            <SheetFieldsContext.Provider value={fields}><Form modifiers={[disabled(locked)]}>
               {destructive ? <Text>{destructivePrompt(panel.kind === 'delete' ? 'delete' : 'clear', count)}</Text> : null}
               {panel.kind === 'tag' ? (
                 <Section title="Tags">
@@ -118,7 +119,7 @@ export function ListPanel(props: ListPanelProps) {
                 <Text key={i.uid}>{i.title + ' — ' + i.status}</Text>
               ))}
               {refused ? <Text>Resolve the unsaved title edit before moving.</Text> : null}
-            </Form>
+            </Form></SheetFieldsContext.Provider>
           </>
         )}
       </VStack>

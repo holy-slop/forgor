@@ -4,7 +4,7 @@ import { useRef } from 'react';
 
 import { endFocusWithKeyboard, followTap } from '../../../../modules/forgor-compose';
 import { FieldPlaceholder } from '../../../ui/components/FieldPlaceholder';
-import { useLastLetters } from '../../../ui/details/lastLetters';
+import { useSheetField } from '../../../ui/details/sheetFields';
 import { useColors } from '../../../ui/theme';
 import type { MarkdownDescriptionFieldProps } from './markdownFieldProps';
 
@@ -29,7 +29,7 @@ function Field({ markdown, draft, placeholder, autoFocus, onChange, onFocusChang
     told.current = value;
     onChange?.(value);
   };
-  useLastLetters(() => { if (text.value !== told.current) tell(text.value); });
+  useSheetField({ report() { if (text.value !== told.current) tell(text.value); } });
   return (
     <Box modifiers={[followTap(), endFocusWithKeyboard(), fillMaxWidth()]}>
       <BasicTextField value={text} selection={selection} autoFocus={autoFocus} cursorColor={primary}

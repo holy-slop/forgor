@@ -1,6 +1,7 @@
 import { Button, HStack, Image, Section, Spacer, Text } from '@expo/ui/swift-ui';
 import { accessibilityLabel, buttonStyle, foregroundStyle } from '@expo/ui/swift-ui/modifiers';
 
+import { useFinishFields } from '../../../ui/details/sheetFields';
 import { EMPTY_CIRCLE } from '../../../ui/leading';
 import { SECONDARY, rowChrome, rowHitShape, secondaryText } from '../../../ui/theme';
 import type { SubtaskListProps } from './fieldProps';
@@ -8,7 +9,7 @@ import { FieldText } from './FieldText';
 
 /**
  * The task's subtasks (tap one to open its details) and an "Add Subtask" row. Subtasks typed here
- * are only listed (`pending`); they are created on Done.
+ * are only listed (`pending`); they are created on Done. Opening a subtask adds what is left in the sheet's add fields.
  */
 export function SubtaskList({
   subtasks,
@@ -17,13 +18,14 @@ export function SubtaskList({
   onAdd,
   accent,
 }: SubtaskListProps) {
+  const finish = useFinishFields();
   return (
     <Section title="Subtasks">
       {subtasks.map((child) => (
         <Button
           key={child.uid}
           testID={`subtask-${child.uid}`}
-          onPress={() => onOpen(child.uid)}
+          onPress={() => { finish(); onOpen(child.uid); }}
           modifiers={[...rowChrome(10), buttonStyle('plain'), accessibilityLabel(`Open details of “${child.title}”`)]}>
           <HStack spacing={10} modifiers={[rowHitShape()]}>
             <Image

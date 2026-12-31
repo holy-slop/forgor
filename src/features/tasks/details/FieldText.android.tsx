@@ -7,7 +7,7 @@ import { FieldPlaceholder } from '../../../ui/components/FieldPlaceholder';
 import { FormContext } from '../../../ui/components/Form';
 import { useReturnKey } from '../../../ui/returnKey';
 import { AddTextField } from '../../../ui/details/AddTextField';
-import { useLastLetters } from '../../../ui/details/lastLetters';
+import { useSheetField } from '../../../ui/details/sheetFields';
 import { ROW_HEIGHT, ROW_SIDE_INSET, TITLE_TEXT, useColors } from '../../../ui/theme';
 import { ROW_GAP } from '../TaskRowControls';
 import type { FieldTextProps } from './fieldProps';
@@ -58,7 +58,7 @@ function EditText({
     told.current = value;
     onChange?.(value);
   };
-  useLastLetters(() => { if (!onSubmitText && text.value !== told.current) tell(text.value); });
+  useSheetField({ report() { if (!onSubmitText && text.value !== told.current) tell(text.value); } });
   useEffect(() => {
     if (resetKey) field.current?.clear().catch(() => {});
   }, [resetKey]);

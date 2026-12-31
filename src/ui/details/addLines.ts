@@ -45,11 +45,11 @@ export class AddLines {
   }
 
   /**
-   * Deals with the lines whose events are still on their way, before Done. Text that is left without Return
-   * is dropped, as on iOS; to add it as well, pass it to `app().add` here.
+   * Deals with what is still on its way, before Done, Cancel and Back. Text that is left without Return is told
+   * as `text`.
    */
   collect(pending: readonly AddEvent[] | null): void {
-    for (const event of pending ?? []) if (event.kind === 'return') this.hear(event);
+    for (const event of pending ?? []) if (event.kind === 'return' || event.kind === 'text') this.hear(event);
   }
 
   /** The text typed so far was for something else, a suggestion: for the field's `use`. */

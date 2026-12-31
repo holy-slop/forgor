@@ -124,9 +124,9 @@ export function useCardDetails({ session, id, meta }: { session: BoardSession; i
   return {
     closed, columns, labels, archivable, unsent, recentLabels, patch, close, alert, removal,
     done() { if (!newLabels.current.length) done(); },
-    /** With changes this is a confirmed Discard, which goes for the new tags too. */
-    cancel() {
-      if (isDirty()) {
+    /** A confirmed Discard goes for the new tags too. */
+    cancel(isDiscarded = false) {
+      if (isDiscarded || isDirty()) {
         newLabels.current = [];
         setNewLabel(undefined);
         close();

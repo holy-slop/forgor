@@ -21,6 +21,10 @@ jest.mock('../../home/Editor', () => ({ HomeEditor: 'HomeEditor' }));
 jest.mock('../details/DueDatePicker', () => ({ DueDatePicker: 'DueDatePicker' }));
 jest.mock('../details/FieldText', () => ({ FieldText: 'FieldText' }));
 jest.mock('../../../ui/details/TagCombobox', () => ({ TagCombobox: 'TagCombobox' }));
+jest.mock('../../../ui/details/sheetFields', () => ({
+  SheetFieldsContext: { Provider: 'Provider' },
+  useSheetFields: () => ({ fields: { finish() {} }, hasText: false }),
+}));
 jest.mock('../details/useRecentTags', () => ({ useRecentTags: () => [] }));
 jest.mock('../../../ui/TagColorContext', () => ({ useTagColor: () => () => '#000000' }));
 

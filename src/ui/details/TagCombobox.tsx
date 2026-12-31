@@ -11,6 +11,7 @@ import { useRef } from 'react';
 import { TagPill } from '../components/TagPill';
 import { useFieldState, useReturnKey } from '../returnKey';
 import { rowChrome, rowHitShape } from '../theme';
+import { useAddField } from './useAddField';
 import { useTagCombobox, type TagComboboxProps } from './useTagCombobox';
 
 /**
@@ -35,10 +36,15 @@ export function TagCombobox({
   const { text, before } = useFieldState('');
   const field = useRef<TextFieldRef>(null);
   const { shown, setTyped, setFocused, apply, submit } = useTagCombobox({ applied, current, onChange, options, onCreate, known }, {
-    clear: () => { field.current?.clear().catch(() => {}); },
+    clear: () => {
+      tell('');
+      field.current?.clear().catch(() => {});
+    },
     blur: () => { field.current?.blur().catch(() => {}); },
   });
+  const tell = useAddField({ text, before }, submit);
   const onTextChange = useReturnKey(text, 'clear', (value, returned, lines) => {
+    tell(returned ? '' : value);
     if (returned) (lines ?? [value.replace(/\n/g, '')]).forEach(submit);
     else setTyped(value);
   }, undefined, before);

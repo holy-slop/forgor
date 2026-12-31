@@ -69,9 +69,9 @@ export class AddKeyboard implements AddFieldHandle {
   private events: AddEvent[] = [];
   private calls: [number, string][] = [];
 
-  /** Letters, and Return for each line break. */
+  /** Letters, Return for each line break, and Backspace for each `\b`. */
   type(keys: string) {
-    for (const part of keys.split(/(\n)/).filter(Boolean)) {
+    for (const part of keys.split(/([\n\b])/).filter(Boolean)) {
       if (part === '\n') {
         const event = this.event(++this.n, 'return');
         this.left.push(event);
@@ -79,7 +79,7 @@ export class AddKeyboard implements AddFieldHandle {
         this.text = '';
         this.tell(event);
       } else {
-        this.text += part;
+        this.text = part === '\b' ? this.text.slice(0, -1) : this.text + part;
         this.tell(this.event(++this.n, 'text'));
       }
     }

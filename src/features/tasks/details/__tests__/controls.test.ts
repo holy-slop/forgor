@@ -12,6 +12,7 @@ jest.mock('react', () => ({
   useState: (value: unknown) => [value, jest.fn()],
   useRef: (current: unknown) => ({ current }),
   useEffect: jest.fn(),
+  useContext: () => undefined,
 }));
 jest.mock('@expo/ui/swift-ui', () => new Proxy({}, {
   get: (_, name) => name === 'useNativeState' ? jest.fn() : name,

@@ -18,7 +18,7 @@ Refactors, and faults we know of. Add an entry with its scope and starting files
 Accepted for now. Those about typing need JavaScript to be busy at that moment.
 
 - **Titles, while JavaScript is busy.** A title passed through with Backspace and Return is written back whole and can undo a rename from sync. After a sync deletes the row that Backspace went into, the field can show less than is stored. In flat lists and All a few rare sequences end in another row or drop the text. `CAN_LOSE` in `features/tasks/__tests__/titleTyping.android.test.tsx` names them. (`TitleLines.kt`)
-- Swiping a sheet closed can skip the question about unsaved changes if the last letters haven't reached JavaScript. (`SheetView.kt`, `ui/details/lastLetters.ts`)
+- Swiping a sheet closed can skip the question about unsaved changes if the last letters haven't reached JavaScript. (`SheetView.kt`, `ui/details/sheetFields.ts`)
 - If two card titles were typed ahead into a column that a sync deletes, only the last is offered again. (`data/store/boardSession.ts` `recovered`)
 - After leaving a long description, the field below shifts for a few frames. (`SteadyPlace.kt`)
 - A dragged column has square top corners in Board Settings. (`features/deck/BoardSettings.android.tsx`)

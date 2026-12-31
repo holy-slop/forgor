@@ -1,4 +1,5 @@
 import { useFieldState, useReturnKey } from '../../../ui/returnKey';
+import { useAddField } from '../../../ui/details/useAddField';
 import { rowChrome } from '../../../ui/theme';
 import { TextField, type TextFieldRef } from '@expo/ui/swift-ui';
 import { useEffect, useRef } from 'react';
@@ -35,8 +36,10 @@ export function FieldText({
   useEffect(() => {
     if (resetKey) field.current?.clear().catch(() => {});
   }, [resetKey]);
+  const tell = useAddField({ text, before }, line => onSubmitText?.(line));
   // The worklet strips the newline (or empties the field) on the UI thread before it is drawn.
   const onReturnText = useReturnKey(text, clearOnSubmit ? 'clear' : 'keep', (value, returned, lines) => {
+    if (clearOnSubmit) tell(returned ? '' : value);
     if (returned) (lines ?? [value.replace(/\n/g, '')]).forEach(line => onSubmitText?.(line));
     else onChange?.(value);
   }, undefined, clearOnSubmit ? before : undefined);

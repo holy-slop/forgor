@@ -1,10 +1,17 @@
 import { act } from 'react';
 import { createRoot } from 'test-renderer';
 
+import { makeWorkspace } from '../../../../data/store/__tests__/fixtures';
+import { withWorkspace } from '../../../__tests__/helpers/withWorkspace';
 import { listFixture } from '../../../__tests__/helpers/workspaceSource';
+import { CardDetailsSheet } from '../../../deck/CardDetailsSheet';
+import { ListPanel } from '../../ListPanel';
 import { TaskDetailsSheet } from '../TaskDetailsSheet';
 
-/** Add Tag and Add Subtask in the iOS details sheet, with the real fields. Android: `TaskDetailsSheet.android.test.tsx`. */
+/**
+ * Add Tag and Add Subtask in the iOS sheets, with the real fields. Android: `TaskDetailsSheet.android.test.tsx`,
+ * `CardDetailsSheet.android.test.tsx` and `ListPanel.android.test.tsx`.
+ */
 
 jest.mock('@expo/ui/swift-ui', () => {
   const React = jest.requireActual('react');
@@ -16,14 +23,43 @@ jest.mock('@expo/ui/swift-ui', () => {
       return React.createElement('TextField', props);
     },
     useNativeState: (initial: string) => React.useState(() => ({ value: initial }))[0],
-    ConfirmationDialog: Object.assign((props: any) => React.createElement('Dialog', props), { Trigger: wrapper, Actions: wrapper }),
+    ConfirmationDialog: Object.assign((props: any) => React.createElement('Dialog', props), { Trigger: wrapper, Actions: wrapper, Message: wrapper }),
+    Menu: ({ children }: any) => children ?? null,
+    Alert: Object.assign(() => null, { Trigger: () => null, Actions: wrapper, Message: wrapper }),
   }, { get: (obj, key: string) => Reflect.get(obj, key) ?? key });
 });
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
-  get: (_, name: string) => name === 'shapes' ? { rectangle: () => {}, circle: () => {} } : (...args: unknown[]) => ({ name, args }),
+  get: (_, name: string) => name === 'shapes' ? { rectangle: () => {}, circle: () => {}, roundedRectangle: () => {} } : (...args: unknown[]) => ({ name, args }),
 }));
 jest.mock('../../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'Notice' }));
 jest.mock('../DueDatePicker', () => ({ DueDatePicker: 'Due' }));
+jest.mock('react-native', () => ({ useWindowDimensions: () => ({ fontScale: 1 }), PlatformColor: String }));
+jest.mock('../../../../platform/clipboard', () => ({ copyText: jest.fn() }));
+jest.mock('../../TaskRowControls', () => ({ CompletionCircle: 'Circle' }));
+jest.mock('../../../home/Editor', () => ({ HomeEditor: 'HomeEditor' }));
+jest.mock('../../../deck/CardDescriptionField', () => ({ CardDescriptionField: 'Description' }));
+jest.mock('../../../deck/CardComments', () => ({
+  Comments: 'Comments',
+  useDiscussion: () => ({ comments: [], send: () => true, draft: { read: () => '', write() {}, subscribe: () => () => {} } }),
+}));
+
+/** What the tests do with a rendered sheet. */
+function handles(root: ReturnType<typeof createRoot>) {
+  const get = (id: string): any => root.container.queryAll(i => i.props.testID === id)[0]?.props;
+  return {
+    root, get,
+    type: (id: string, value: string) => act(async () => {
+      get(id).text.value = value;
+      get(id).onTextChange(value);
+    }),
+    press: (id: string) => act(async () => get(id).onPress()),
+    /** The sheets, the last opened last. */
+    sheets: () => root.container.queryAll(i => i.type === 'BottomSheet' && i.props.isPresented).map(i => i.props),
+    isAsking: () => root.container.queryAll(i => i.type === 'Dialog').some(i => i.props.isPresented),
+    canSwipe: () => !root.container.queryAll(i => (i.props.modifiers ?? []).some((m: any) => m?.name === 'interactiveDismissDisabled' && m.args[0])).length,
+    isOff: (id: string) => get(id).modifiers.some((m: any) => m?.name === 'disabled' && m.args[0]),
+  };
+}
 
 async function open() {
   const fx = await listFixture([
@@ -33,15 +69,8 @@ async function open() {
   await act(async () => root.render(
     <TaskDetailsSheet env={{ account: fx.account, meta: fx.meta }} target={{ listId: fx.listId, uid: 'a' }} onClose={() => {}} />,
   ));
-  const get = (id: string): any => root.container.queryAll(i => i.props.testID === id)[0]?.props;
-  const type = (id: string, value: string) => act(async () => {
-    get(id).text.value = value;
-    get(id).onTextChange(value);
-  });
-  const press = (id: string) => act(async () => get(id).onPress());
   const tasks = () => Object.values(fx.source.getSnapshot().ui.tasks);
-  const sheet = () => root.container.queryAll(i => i.type === 'BottomSheet')[0]?.props;
-  return { ...fx, root, get, type, press, tasks, sheet, subtasks: () => tasks().filter(t => t.parentUid === 'a').map(t => t.title).sort() };
+  return { ...fx, ...handles(root), tasks, subtasks: () => tasks().filter(t => t.parentUid === 'a').map(t => t.title).sort() };
 }
 
 test('pasted lines are added one by one, and the field is empty again', async () => {
@@ -53,5 +82,159 @@ test('pasted lines are added one by one, and the field is empty again', async ()
   await press('details-done');
   expect(subtasks()).toEqual(['Sub', 'one', 'three', 'two']);
   expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'Work', 'shop']);
+  await act(async () => root.unmount());
+});
+
+describe('text that is left when Done is tapped', () => {
+  test('is added as if Return had been pressed', async () => {
+    const { root, get, type, press, source, subtasks, sheets } = await open();
+    await type('subtask-input', ' Call back ');
+    await type('tag-field', '#shop ');
+    await press('details-done');
+    expect(subtasks()).toEqual(['Call back', 'Sub']);
+    expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'shop']);
+    expect([get('subtask-input')?.text.value ?? '', get('tag-field')?.text.value ?? '']).toEqual(['', '']);
+    expect(sheets()).toEqual([]);
+    await act(async () => root.unmount());
+  });
+
+  test('does nothing if it is only spaces, and is no change', async () => {
+    const { root, type, press, source, subtasks, canSwipe } = await open();
+    const dispatch = jest.spyOn(source, 'dispatch');
+    await type('subtask-input', '  ');
+    await type('tag-field', ' ');
+    expect(canSwipe()).toBe(true);
+    await press('details-done');
+    expect(subtasks()).toEqual(['Sub']);
+    expect(dispatch).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+  });
+
+  test.each([['Home', ['home']], ['work', ['home', 'Work']]])('takes "%s" as the tag there is', async (typed, tags) => {
+    const { root, type, press, source } = await open();
+    await type('tag-field', typed);
+    await press('details-done');
+    expect(source.getSnapshot().ui.tasks.a.tags).toEqual(tags);
+    await act(async () => root.unmount());
+  });
+
+  test.each(['subtask-input', 'tag-field'])('Cancel asks about it in %s, and drops it', async id => {
+    const { root, type, press, tasks, isAsking, canSwipe, sheets } = await open();
+    const before = tasks();
+    expect(canSwipe()).toBe(true);
+    await type(id, 'Left');
+    expect(canSwipe()).toBe(false);
+    await press('details-cancel');
+    expect(isAsking()).toBe(true);
+    await press('details-keep');
+    expect(sheets()).toHaveLength(1);
+    await press('details-cancel');
+    await press('details-discard');
+    expect(sheets()).toEqual([]);
+    expect(tasks()).toEqual(before);
+    await act(async () => root.unmount());
+  });
+
+  test('text that is taken out again, or added, is asked about no longer', async () => {
+    const { root, type, canSwipe } = await open();
+    await type('tag-field', 'Left');
+    await type('tag-field', '');
+    expect(canSwipe()).toBe(true);
+    // Applied already: Return empties the field and changes nothing.
+    await type('tag-field', 'home\n');
+    expect(canSwipe()).toBe(true);
+    await act(async () => root.unmount());
+  });
+
+  test('opening a subtask adds it, too', async () => {
+    const { root, get, type, press, subtasks } = await open();
+    await type('subtask-input', 'Second');
+    await press('subtask-s');
+    expect(get('details-title').text.value).toBe('Sub');
+    // The one below starts with empty fields.
+    expect(get('tag-field').text.value).toBe('');
+    await press('details-cancel');
+    await press('details-done');
+    expect(subtasks()).toEqual(['Second', 'Sub']);
+    await act(async () => root.unmount());
+  });
+});
+
+describe('a tag that is left in the card sheet', () => {
+  async function openCard() {
+    const { workspace, ids } = await makeWorkspace({
+      boards: [{ title: 'Board', labels: [{ title: 'Bug', color: 'FF0000' }], columns: [{ title: 'Todo', cards: [{ title: 'Card' }] }] }],
+    });
+    const session = workspace.boardSession(ids.Board);
+    const root = createRoot();
+    await act(async () => root.render(withWorkspace(workspace, <CardDetailsSheet session={session} cardId={ids.Card} onClose={() => {}} />)));
+    const labels = () => session.card(ids.Card)!.labelIds.map(id => session.getSnapshot().labels.find(l => l.id === id)!.title);
+    return { ...handles(root), session, labels, title: () => session.card(ids.Card)!.title };
+  }
+
+  test('that the board has is applied', async () => {
+    const { root, type, press, labels, sheets } = await openCard();
+    await type('card-labels-field', 'bug');
+    await press('card-done');
+    expect(labels()).toEqual(['Bug']);
+    expect(sheets()).toEqual([]);
+    await act(async () => root.unmount());
+  });
+
+  test('that is new gets its New Tag page, and Done then saves everything', async () => {
+    const { root, get, type, press, labels, sheets, title } = await openCard();
+    await type('card-title', 'Changed');
+    await type('card-labels-field', 'Fresh');
+    await press('card-done');
+    expect(sheets()).toHaveLength(2);
+    expect(get('new-label-title').text.value).toBe('Fresh');
+    expect(title()).toBe('Card');
+    await press('create-card-label');
+    await press('card-done');
+    expect(sheets()).toEqual([]);
+    expect([title(), labels()]).toEqual(['Changed', ['Fresh']]);
+    await act(async () => root.unmount());
+  });
+
+  test('that is new and whose page is cancelled is dropped, and Done closes', async () => {
+    const { root, type, press, labels, sheets } = await openCard();
+    await type('card-labels-field', 'Fresh');
+    await press('card-done');
+    await press('cancel-new-label');
+    await press('card-done');
+    expect(sheets()).toEqual([]);
+    expect(labels()).toEqual([]);
+    await act(async () => root.unmount());
+  });
+
+  test('is dropped by Discard, without a page', async () => {
+    const { root, type, press, labels, sheets, isAsking } = await openCard();
+    await type('card-labels-field', 'Fresh');
+    await press('card-cancel');
+    expect(isAsking()).toBe(true);
+    await press('card-discard');
+    expect(sheets()).toEqual([]);
+    expect(labels()).toEqual([]);
+    await act(async () => root.unmount());
+  });
+});
+
+test('Add Tags for selected reminders: Done adds what is left, and is on for it', async () => {
+  const fx = await listFixture([{ uid: 'a', title: 'Alpha' }]);
+  const apply = jest.fn(() => true);
+  const root = createRoot();
+  await act(async () => root.render(
+    <ListPanel panel={{ kind: 'tag' }} source={fx.source} account={fx.account} meta={fx.meta} accent="#007AFF" ids={['a']} moving={false}
+      saveList={async () => {}} runMove={jest.fn()} apply={apply} onClose={() => {}} />,
+  ));
+  const { type, press, isOff } = handles(root);
+  expect(isOff('panel-done')).toBe(true);
+  await type('tag-field', '  ');
+  expect(isOff('panel-done')).toBe(true);
+  await type('tag-field', 'soon\n');
+  await type('tag-field', 'later');
+  expect(isOff('panel-done')).toBe(false);
+  await press('panel-done');
+  expect(apply).toHaveBeenCalledWith(['a'], { tags: ['soon', 'later'] });
   await act(async () => root.unmount());
 });

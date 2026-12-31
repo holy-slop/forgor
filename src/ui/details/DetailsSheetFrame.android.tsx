@@ -9,7 +9,7 @@ import { FormContext } from '../components/Form';
 import { useEditingActivity } from '../editingActivity';
 import { ROW_SIDE_INSET, useColors } from '../theme';
 import type { FrameProps, SheetHeaderProps } from './frameProps';
-import { LastLetters } from './lastLetters';
+import { SheetFieldsContext, useSheetFields } from './sheetFields';
 
 export type { HeaderTestIDs } from './frameProps';
 
@@ -44,7 +44,7 @@ export function SheetHeader({
       <Dialog isPresented={confirming} title="Discard changes?" onDismiss={() => setConfirming(false)}
         confirm={{
           label: 'Discard', accessibilityLabel: 'Discard Changes', role: 'destructive', testID: testIDs.discard,
-          onPress: () => { setConfirming(false); onCancel(); },
+          onPress: () => { setConfirming(false); onCancel(true); },
         }}
         cancel={{ label: 'Keep Editing', testID: testIDs.keep, onPress: () => setConfirming(false) }} />
     </Row>
@@ -66,7 +66,8 @@ export function SheetBody({ children }: { children: ReactNode }) {
 /**
  * The details sheet shared by tasks and cards: Cancel, "Details" and Done over the form's sections. Edits
  * stay a draft until Done. Without changes every way to close it does; with changes it asks before
- * discarding them. `dismissDisabled` alone keeps it open without a question.
+ * discarding them. Text left in Add Tag or Add Subtask is a change too, and Done adds it. `dismissDisabled`
+ * alone keeps it open without a question.
  */
 export function DetailsSheetFrame({ isPresented, onCancel, onDismiss, ...props }: FrameProps) {
   useEditingActivity((props.editing ?? true) && isPresented);
@@ -79,28 +80,28 @@ export function DetailsSheetFrame({ isPresented, onCancel, onDismiss, ...props }
 }
 
 function Frame({
-  onCancel, onDone, doneDisabled = false, cancelDisabled = false, dirty, isDirty, dismissDisabled = false, formDisabled = false, tint,
+  onCancel, onDone, doneDisabled = false, cancelDisabled = false, dirty: isDraftDirty, isDirty, dismissDisabled = false, formDisabled = false, tint,
   footer, testIDPrefix, cancelTestID, title = 'Details', cancelLabel, children,
 }: Omit<FrameProps, 'isPresented' | 'onDismiss'>) {
+  const { fields, hasText } = useSheetFields();
+  const dirty = isDraftDirty || hasText;
   // With changes the header's own guard asks. This one must not come after it, as the last one is used.
   useSheetGuard(dismissDisabled && !dirty, () => {});
-  const [fields] = useState(() => new Set<() => void>());
-  const hear = () => fields.forEach(report => report());
   const done = () => {
-    hear();
+    fields.finish();
     onDone();
   };
   const form = useMemo(() => ({ disabled: formDisabled, tint }), [formDisabled, tint]);
   return (
     <Column modifiers={[fillMaxSize()]}>
       <SheetHeader title={title} cancelLabel={cancelLabel} onCancel={onCancel} onDone={done} doneDisabled={doneDisabled}
-        cancelDisabled={cancelDisabled} dirty={dirty} isDirty={isDirty && (() => { hear(); return isDirty(); })} testIDs={{
+        cancelDisabled={cancelDisabled} dirty={dirty} isDirty={isDirty && (() => { fields.hear(); return fields.hasText() || isDirty(); })} testIDs={{
           cancel: cancelTestID ?? `${testIDPrefix}-cancel`, done: `${testIDPrefix}-done`,
           discard: `${testIDPrefix}-discard`, keep: `${testIDPrefix}-keep`,
         }} />
-      <LastLetters.Provider value={fields}>
+      <SheetFieldsContext.Provider value={fields}>
         <FormContext.Provider value={form}><SheetBody>{children}</SheetBody></FormContext.Provider>
-      </LastLetters.Provider>
+      </SheetFieldsContext.Provider>
       {footer}
     </Column>
   );
