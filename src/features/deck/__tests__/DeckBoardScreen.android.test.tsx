@@ -69,9 +69,10 @@ const titles = (column: string) => fx.session.cardsOf(column).map(c => c.title);
 const swipes = (id: string) => screen.all('SwipeAction').filter(a => a.props.testID.endsWith('-' + id))
   .map(({ props: { side, label } }) => `${side} ${label}`);
 const swipe = (testID: string) => act(async () => screen.all('SwipeAction').find(a => a.props.testID === testID)!.props.onPress());
-const change = (run: (tx: any) => void) => act(async () => { fx.workspace.store.transact(run); });
+/** `then` runs before the screen has been drawn again. */
+const change = (run: (tx: any) => void, then?: () => void) => act(async () => { fx.workspace.store.transact(run); then?.(); });
 /** As a sync does it. */
-const removeCard = (id: string) => change(tx => tx.remove('cards', id));
+const removeCard = (id: string, then?: () => void) => change(tx => tx.remove('cards', id), then);
 const setReadOnly = () => change(tx => tx.put('boards', fx.board, { ...tx.get('boards', fx.board).data, canEdit: false, canManage: false }));
 
 const fields = () => screen.all('TitleField');
@@ -247,6 +248,51 @@ describe('Columns', () => {
     expect((await fx.meta.getBoardPrefs(fx.board))?.currentColumnId).toBe(fx.columns.done);
   });
 
+  describe('a jump that a finger stops', () => {
+    const jump = async () => {
+      await show({}, 'columns');
+      await screen.press('jump-menu');
+      await screen.press('jump-' + fx.columns.done);
+      await act(async () => pages().onScrollInProgressChange(true));
+    };
+    const said = () => [screen.spoken('board-pages'), screen.spoken('add-card')];
+
+    test.each(['the call ends first', 'the pager rests first'])('before the next page leaves the board on the one shown (%s)', async order => {
+      await jump();
+      const rest = [() => arrive(), () => pages().onScrollInProgressChange(false)];
+      for (const step of order.startsWith('the call') ? rest : rest.reverse()) await act(async () => step());
+      expect(said()).toEqual(['Page 1 of 3', 'New card in To do']);
+      expect((await fx.meta.getBoardPrefs(fx.board))?.currentColumnId).toBe(fx.columns.todo);
+      expect(mockPager.animateScrollToPage).toHaveBeenCalledTimes(1);
+    });
+
+    test('halfway leaves it on the page in between', async () => {
+      await jump();
+      await act(async () => { pages().onCurrentPageChange(1); arrive(); });
+      await act(async () => { pages().onScrollInProgressChange(false); pages().onSettledPageChange(1); });
+      expect(said()).toEqual(['Page 2 of 3', 'New card in In progress']);
+    });
+
+    test('a second jump on the way goes on to its own page', async () => {
+      await jump();
+      const stopFirst = arrive;
+      await act(async () => pages().onCurrentPageChange(1));
+      await screen.press('jump-menu');
+      await screen.press('jump-' + fx.columns.todo);
+      await act(async () => { stopFirst(); pages().onScrollInProgressChange(false); pages().onScrollInProgressChange(true); });
+      expect(said()[0]).toBe('Page 1 of 3');
+      await act(async () => { pages().onCurrentPageChange(0); pages().onScrollInProgressChange(false); arrive(); });
+      expect(said()[0]).toBe('Page 1 of 3');
+      expect(mockPager.animateScrollToPage.mock.calls).toEqual([[2], [0]]);
+    });
+
+    test('without animations the end can come before the page', async () => {
+      await jump();
+      await act(async () => arrive());
+      expect(said()[0]).toBe('Page 3 of 3');
+    });
+  });
+
   test('a swipe selects the column it goes to, without scrolling again', async () => {
     await show({}, 'columns');
     await act(async () => pages().onCurrentPageChange(1));
@@ -374,18 +420,41 @@ describe('typing', () => {
     expect(titles(fx.columns.todo)).toHaveLength(4);
   });
 
-  test('a board that has become read-only says so once, and not each time the window loses the focus', async () => {
+  test.each([['a card', 'Book a studio'], ['a new card', 'a long thought']])('on a board that becomes read-only the text of %s stays until the field is left', async (what, text) => {
     const app = watchApp();
+    await show();
+    if (what === 'a card') await edit(fx.cards.photographer);
+    else {
+      await screen.press('add-card');
+      await send('focus');
+    }
+    await send('text', text);
+    const { uid } = field();
+    await setReadOnly();
+    expect(field()).toMatchObject({ uid });
+    expect(list().editing).toBe(uid);
+    // To be copied. The board takes no more changes, and says nothing by itself.
+    await send('return', text);
+    await app.loseFocus();
+    expect(field()).toMatchObject({ uid });
+    expect(screen.has('notice-ok')).toBe(false);
+    expect(await screen.back()).toBe(true);
+    expect(fields()).toHaveLength(0);
+    expect(screen.texts()).toContain('This board is read-only.');
+    await screen.press('notice-ok');
+    await app.loseFocus();
+    expect(screen.has('notice-ok')).toBe(false);
+    expect(titles(fx.columns.todo)).toEqual(['Draft the announcement', 'Order team T-shirts', 'Book a photographer', 'Plan the Q1 roadmap']);
+    expect(await screen.back()).toBe(false);
+  });
+
+  test('the arrow leaves a board that has become read-only while typing', async () => {
     await show();
     await edit(fx.cards.photographer);
     await send('text', 'Book a studio');
     await setReadOnly();
-    expect(fields()).toHaveLength(0);
-    expect(screen.texts()).toContain('This board is read-only.');
-    await app.loseFocus();
-    await screen.press('notice-ok');
-    await app.loseFocus();
-    expect(screen.has('notice-ok')).toBe(false);
+    await screen.press('screen-back');
+    expect(goBack).toHaveBeenCalledTimes(1);
   });
 
   test('Back after a sync deletes the edited card leaves the screen, and the typed title is offered for a new card', async () => {
@@ -421,6 +490,87 @@ describe('typing', () => {
     await screen.press('card-info-' + fx.cards.photographer);
     expect(onOpen).toHaveBeenCalledWith(fx.board, fx.cards.photographer);
     expect(fx.session.card(fx.cards.photographer)!.title).toBe('Book a studio');
+  });
+
+  /** As a sync does it. */
+  const moveAway = (id: string, then?: () => void) =>
+    change(tx => tx.put('cards', id, { ...tx.get('cards', id).data, columnId: fx.columns.doing }), then);
+  const todo = () => {
+    const [announcement, tshirts, photographer, roadmap] = fx.session.cardsOf(fx.columns.todo).map(c => c.id);
+    return { announcement, tshirts, photographer, roadmap };
+  };
+    const shownIn = (column: string) => {
+    const own = new Set(fx.session.cardsOf(column).map(c => c.id));
+    return keys().filter(key => own.has(key) || key.startsWith('deck-'));
+  };
+
+  describe.each([['deleted', removeCard], ['moved to another column', moveAway]] as const)('when the card above is %s', (_what, goes) => {
+    test('a new card stays where it is, on the screen and in the stored order', async () => {
+      await show();
+      const { announcement, tshirts, photographer, roadmap } = todo();
+      await edit(announcement);
+      await send('return', 'Draft the announcement');
+      await send('text', 'new');
+      const key: string = list().editing;
+      await goes(announcement);
+      expect(shownIn(fx.columns.todo)).toEqual([key, tshirts, photographer, roadmap]);
+      expect(field().uid).toBe(key);
+      await screen.back();
+      expect(titles(fx.columns.todo)).toEqual(['new', 'Order team T-shirts', 'Book a photographer', 'Plan the Q1 roadmap']);
+    });
+
+    test('it stays below the cards that are left above it', async () => {
+      await show();
+      const { announcement, tshirts, photographer, roadmap } = todo();
+      await edit(photographer);
+      await send('return', 'Book a photographer');
+      await send('text', 'new');
+      const key: string = list().editing;
+      // One came in above it since it was started.
+      await act(async () => { fx.session.moveCard(roadmap, fx.columns.todo, 0); });
+      await goes(tshirts);
+      await goes(photographer);
+      expect(shownIn(fx.columns.todo)).toEqual([roadmap, announcement, key]);
+    });
+
+    test('two cards typed ahead of JavaScript stay there, too', async () => {
+      await show();
+      const { announcement } = todo();
+      await edit(announcement);
+      const { move, line, uid, onTitle } = field();
+      const tell = (kind: TitleEvent['kind'], ahead: number, text: string) =>
+        onTitle({ n: ++count, move, line: line + ahead, kind, row: ahead ? `+${move}.${line + ahead}` : uid, text, to: null });
+      await goes(announcement, () => {
+        tell('return', 0, 'Draft the announcement');
+        tell('return', 1, 'egg');
+        tell('text', 2, 'ham');
+      });
+      await screen.back();
+      expect(titles(fx.columns.todo)).toEqual(['egg', 'ham', 'Order team T-shirts', 'Book a photographer', 'Plan the Q1 roadmap']);
+    });
+
+    test('and one below a new card that goes', async () => {
+      await show();
+      const { announcement } = todo();
+      await edit(announcement);
+      await send('return', 'Draft the announcement');
+      await send('return', 'egg');
+      await send('text', 'ham');
+      await goes(announcement);
+      await goes(fx.session.cardsOf(fx.columns.todo)[0].id);
+      await screen.back();
+      expect(titles(fx.columns.todo)).toEqual(['ham', 'Order team T-shirts', 'Book a photographer', 'Plan the Q1 roadmap']);
+    });
+  });
+
+  test('a new card from the + button stays last when others come', async () => {
+    await show();
+    await screen.press('add-card');
+    await send('focus');
+    await send('text', 'last');
+    await act(async () => { fx.session.createCard(fx.columns.todo, 'from elsewhere'); });
+    await screen.back();
+    expect(titles(fx.columns.todo).slice(-2)).toEqual(['from elsewhere', 'last']);
   });
 
   test('a title tapped in a search closes the search once it has the focus', async () => {
@@ -586,4 +736,13 @@ test('an empty board opens Board Settings on Add Column', async () => {
   await screen.type('settings-name', 'First');
   await screen.press('settings-save');
   expect(fx.session.getSnapshot().columns.map(c => c.title)).toEqual(['First']);
+});
+
+test('without the right to manage the board nothing offers to add a column', async () => {
+  await show();
+  for (const id of Object.values(fx.columns)) await act(async () => fx.session.deleteColumn(id));
+  await change(tx => tx.put('boards', fx.board, { ...tx.get('boards', fx.board).data, canManage: false }));
+  expect(screen.has('board-settings')).toBe(false);
+  expect(screen.has('add-column')).toBe(false);
+  expect(screen.texts()).toContain('No Columns');
 });

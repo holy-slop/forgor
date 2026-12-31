@@ -2,7 +2,7 @@ import { Box, Column, HorizontalPager, Row, Surface, Shape, Text, type Horizonta
 import {
   align, background, clip, fillMaxSize, fillMaxWidth, padding, semantics, Shapes, size, testID, weight, type ModifierConfig,
 } from '@expo/ui/jetpack-compose/modifiers';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 
 import { Sheet, spoken, systemBarsPadding, turnedOff } from '../../../modules/forgor-compose';
 import type { ColumnView } from '../../data/store/boardSession';
@@ -59,8 +59,13 @@ function Pages({ columns, current, select, children }: {
   const index = columns.findIndex(column => column.id === current.id);
   /** Where the pager is or is going, and the column there. */
   const at = useRef({ index, id: current.id });
-  /** Moving by itself: the pages it passes are not the user's choice. */
-  const isJumping = useRef(false);
+  /** The page the pager really shows. */
+  const page = useRef(index);
+  /** Jumps under way: the pages the pager passes then are not the user's choice. */
+  const jumps = useRef(0);
+  /** `moving` until the pager rests after a jump, which a finger may have stopped on another page. */
+  const jump = useRef<'none' | 'moving' | 'rests'>('none');
+  const ended = useRef(() => {});
   useEffect(() => {
     const from = at.current;
     if (from.index === index && from.id === current.id) return;
@@ -68,21 +73,43 @@ function Pages({ columns, current, select, children }: {
     if (from.index === index) return;
     // The same column in another place shows no movement.
     const isSame = from.id === current.id;
-    isJumping.current = !isSame;
-    const move = isSame ? pager.current?.scrollToPage(index) : pager.current?.animateScrollToPage(index);
-    // The user can stop it with a finger.
-    move?.catch(() => {}).finally(() => { isJumping.current = false; });
+    if (isSame) {
+      pager.current?.scrollToPage(index).catch(() => {});
+      return;
+    }
+    jumps.current++;
+    jump.current = 'moving';
+    pager.current?.animateScrollToPage(index).catch(() => {}).finally(() => {
+      jumps.current--;
+      ended.current();
+    });
   }, [index, current.id]);
-  const settle = (page: number) => {
-    const column = columns[page];
+  const settle = (to: number) => {
+    const column = columns[to];
     if (!column || column.id === at.current.id) return;
-    at.current = { index: page, id: column.id };
+    at.current = { index: to, id: column.id };
     select(column.id);
+  };
+  /** Of the call's end and the pager's rest either can come first. */
+  const endJump = () => {
+    if (jumps.current || jump.current !== 'rests') return;
+    jump.current = 'none';
+    settle(page.current);
+  };
+  useLayoutEffect(() => { ended.current = endJump; });
+  const show = (to: number) => {
+    page.current = to;
+    if (!jumps.current) settle(to);
   };
   return (
     <HorizontalPager ref={pager} initialPage={index} modifiers={[testID('board-pager'), weight(1), fillMaxWidth()]}
-      onCurrentPageChange={page => { if (!isJumping.current) settle(page); }}
-      onSettledPageChange={page => { if (!isJumping.current) settle(page); }}>
+      onCurrentPageChange={show}
+      onSettledPageChange={show}
+      onScrollInProgressChange={isScrolling => {
+        if (jump.current === 'none') return;
+        jump.current = isScrolling ? 'moving' : 'rests';
+        endJump();
+      }}>
       {columns.map(column => <Column key={column.id} modifiers={[fillMaxSize()]}>{children(column)}</Column>)}
     </HorizontalPager>
   );
@@ -102,7 +129,7 @@ export function DeckBoardScreen(props: BoardProps) {
   const { readOnly } = entry;
   const inColumns = view === 'columns';
 
-  const addColumn = readOnly ? (
+  const addColumn = !board.canManage ? (
     <EmptyState symbol="rectangle.stack" title="No Columns" message="This board has no columns yet." />
   ) : (
     <EmptyState symbol="rectangle.stack.badge.plus" title="Add Column" message="Create a column to hold cards."

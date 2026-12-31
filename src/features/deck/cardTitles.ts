@@ -3,8 +3,11 @@ import type { Card, Task, VisibleRow } from '../../model';
 import { initialState, type Action, type State } from '../../model/reducer';
 import { insertCard } from './board';
 
-/** The row of a card that isn't stored yet: right below the card `after`, or at `index` once that one is gone. */
-interface Draft { uid: string; column: string; after?: string; index: number; title: string }
+/** The cards above a row, from the top. A row is right below the last of them that is still in the column. */
+type Above = readonly string[];
+
+/** The row of a card that isn't stored yet. Without `above` it is the column's last, whatever comes. */
+interface Draft { uid: string; column: string; above?: Above; title: string }
 
 /**
  * A board's titles as the keyboard hand-off of the task lists works with them (`useKeyboardHandoff`), where
@@ -28,8 +31,10 @@ export class CardTitles {
   private readonly listeners = new Set<() => void>();
   private draft?: Draft;
   private editing?: string;
-  /** Where the user was last. A row started below a card that is gone comes last there. */
+  /** Where the user was last. */
   private column?: string;
+  /** The cards down to the edited one, as long as it is there and then as they were: the next row goes below them. */
+  private place?: Above;
   private count = 0;
   private version = 0;
   private cached?: { of: object; version: number; ui: State; readOnly: boolean };
@@ -48,6 +53,7 @@ export class CardTitles {
   getSnapshot = (): { ui: State; readOnly: boolean } => {
     const of = this.session.getSnapshot();
     if (this.cached?.of === of && this.cached.version === this.version) return this.cached;
+    this.remember();
     const tasks: Record<string, Task> = {};
     for (const { cards } of of.columns) {
       for (const card of cards) {
@@ -72,6 +78,24 @@ export class CardTitles {
     return row;
   }
 
+  /** Notes where the draft and the edited card are now, for when the cards above go away. */
+  private remember() {
+    const { draft, editing, column } = this;
+    if (draft?.above) {
+      const cards = this.session.cardsOf(draft.column);
+      draft.above = cards.slice(0, below(draft.above, cards)).map(card => card.id);
+    }
+    if (editing === undefined || column === undefined) return;
+    this.place = this.downTo(editing, column) ?? this.place;
+  }
+
+  /** The cards of a column from the top down to this one. */
+  private downTo(uid: string, column: string): Above | undefined {
+    const cards = this.session.cardsOf(column);
+    const at = cards.findIndex(card => this.rowOf(card).uid === uid);
+    return at < 0 ? undefined : cards.slice(0, at + 1).map(card => card.id);
+  }
+
   private card(uid: string): Card | undefined {
     return this.session.card(this.cards.get(uid) ?? uid);
   }
@@ -80,12 +104,14 @@ export class CardTitles {
     return this.draft?.uid === uid ? this.draft.column : this.card(uid)?.columnId;
   }
 
-  /** The row being edited, if it still can be and the board has it in the column in which that began. */
+  /**
+   * The row being edited, if the board has it in the column in which that began. Also on a board that has
+   * become read-only: what was typed stays there, to be copied, until the user leaves it.
+   */
   edited(): { uid: string; column: string } | undefined {
     const { editing: uid, column } = this;
     if (uid === undefined || column === undefined) return undefined;
-    const { board, columns } = this.session.getSnapshot();
-    const isThere = board.canEdit && columns.some(c => c.id === column && (this.draft?.uid === uid || c.cards.some(card => this.rowOf(card).uid === uid)));
+    const isThere = this.session.getSnapshot().columns.some(c => c.id === column && (this.draft?.uid === uid || c.cards.some(card => this.rowOf(card).uid === uid)));
     return isThere ? { uid, column } : undefined;
   }
 
@@ -98,8 +124,7 @@ export class CardTitles {
   draftIn(column: string, shown: readonly Card[]): { uid: string; at: number } | undefined {
     const { draft } = this;
     if (draft?.column !== column) return undefined;
-    const after = shown.findIndex(card => card.id === draft.after);
-    return { uid: draft.uid, at: after >= 0 ? after + 1 : Math.min(draft.index, shown.length) };
+    return { uid: draft.uid, at: below(draft.above, shown) };
   }
 
   /** The rows of a column (else of the one the user is in) from top to bottom, as Backspace goes through them. */
@@ -121,19 +146,20 @@ export class CardTitles {
   private edit(uid: string) {
     this.editing = uid;
     this.column = this.columnOf(uid) ?? this.column;
+    this.place = undefined;
     this.known.set(uid, this.card(uid)?.title.trim() ?? '');
   }
 
   /** Starts a blank row, or one with the title of a card that is gone. */
-  private start(column: string, place: Pick<Draft, 'after' | 'index'>, title = '') {
-    this.draft = { uid: 'deck-' + this.count++, column, title, ...place };
+  private start(column: string, above?: Above, title = '') {
+    this.draft = { uid: 'deck-' + this.count++, column, title, above };
     this.edit(this.draft.uid);
   }
 
   /** The + button: a new card at the end of `column`. */
   add(column: string): { uid: string; title: string } {
     const title = this.session.getSnapshot().recoveredTitle ?? '';
-    this.start(column, { index: Infinity }, title);
+    this.start(column, undefined, title);
     this.changed();
     return { uid: this.editing!, title };
   }
@@ -177,21 +203,23 @@ export class CardTitles {
       case 'submitEdit': {
         const { uid, title } = action;
         const wasEditing = this.editing === uid;
-        const column = this.columnOf(uid) ?? this.column;
+        // Where the user typed, also if the card has just gone from there.
+        const column = wasEditing ? this.column : this.columnOf(uid) ?? this.column;
         this.save(uid, title);
+        const place = (column === undefined ? undefined : this.downTo(uid, column)) ?? (wasEditing ? this.place : undefined);
         // Left blank.
         if (this.draft?.uid === uid) this.dropDraft();
         if (wasEditing) this.editing = undefined;
         if (action.type === 'submitEdit' && title.trim() && column !== undefined) {
           this.dropDraft();
-          this.start(column, { after: this.card(uid)?.id, index: Infinity });
+          this.start(column, place);
         }
         break;
       }
       case 'addAtEnd':
         if (this.column === undefined) return false;
         this.dropDraft();
-        this.start(this.column, { index: Infinity });
+        this.start(this.column);
         break;
       case 'delete': {
         const card = this.card(action.uid);
@@ -222,3 +250,13 @@ export class CardTitles {
 }
 
 const taskOf = (uid: string, title: string, sortOrder = 0): Task => ({ uid, title, sortOrder, completed: false, tags: [] });
+
+/** The place right below the last of the cards `above` that is among `cards`. */
+function below(above: Above | undefined, cards: readonly Card[]): number {
+  if (!above) return cards.length;
+  for (let i = above.length - 1; i >= 0; i--) {
+    const at = cards.findIndex(card => card.id === above[i]);
+    if (at >= 0) return at + 1;
+  }
+  return 0;
+}
