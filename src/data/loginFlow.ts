@@ -1,4 +1,5 @@
 import { HttpError, normalizeServer, type NextcloudAccount } from './account';
+import { withLimit } from './requestLimit';
 
 /**
  * Nextcloud Login Flow v2 (https://docs.nextcloud.com/server/latest/developer_manual/client_apis/LoginFlow/).
@@ -25,12 +26,15 @@ export interface LoginFlowStart {
   pollToken: string;
 }
 
-/** `check` sees the server's answer before anything else does; what it throws ends the login. */
+/**
+ * `check` sees the server's answer before anything else does; what it throws ends the login. A server that
+ * stays silent is given up (`requestLimit.ts`).
+ */
 export async function startLoginFlow(
   serverInput: string, userAgent: string, signal?: AbortSignal, check?: (answer: Response) => void,
 ): Promise<LoginFlowStart> {
   const server = normalizeServer(serverInput);
-  const res = await fetch(`${server}/index.php/login/v2`, {
+  const res = await withLimit(fetch)(`${server}/index.php/login/v2`, {
     method: 'POST',
     signal,
     headers: { 'User-Agent': userAgent, Accept: 'application/json' },
@@ -61,7 +65,8 @@ const sleep = (ms: number, signal?: AbortSignal) =>
 /**
  * Asks once whether access was granted: the account, or undefined while it wasn't. The server gives the
  * account only once. Uses the server the user typed (not the one in the poll answer): a misconfigured
- * `overwrite.cli.url` can make Nextcloud report http://localhost there.
+ * `overwrite.cli.url` can make Nextcloud report http://localhost there. It has no time limit of its own: a request
+ * given up could be the one that gets the account.
  */
 export async function askLoginFlow(start: LoginFlowStart, signal?: AbortSignal): Promise<NextcloudAccount | undefined> {
   const res = await fetch(start.pollEndpoint, {
@@ -94,9 +99,9 @@ export async function pollLoginFlow(
   throw new Error('Login flow timed out (20 minutes)');
 }
 
-/** Deletes the app password on the server (sign out). */
+/** Deletes the app password on the server (sign out). Sign Out waits for it, so a server that stays silent is given up. */
 export async function revokeAppPassword(account: NextcloudAccount, authorization: string): Promise<void> {
-  const res = await fetch(`${account.server}/ocs/v2.php/core/apppassword`, {
+  const res = await withLimit(fetch)(`${account.server}/ocs/v2.php/core/apppassword`, {
     method: 'DELETE',
     headers: { Authorization: authorization, 'OCS-APIRequest': 'true' },
   });

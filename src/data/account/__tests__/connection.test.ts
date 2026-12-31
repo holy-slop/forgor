@@ -7,7 +7,9 @@ import { MemoryListCollections } from '../../demo/collections';
 import { createDemoServer, DEMO_RECORDS, type DemoServer } from '../../demo/server';
 import { AuthError, HttpError, OfflineError } from '../../errors';
 import { LocalMeta, MemoryKeyValueStore } from '../../local';
+import { revokeAppPassword } from '../../loginFlow';
 import { MemoryTodoStore } from '../../memoryStore';
+import { SILENCE_LIMIT_MS } from '../../requestLimit';
 import { createCard, updateCard } from '../../store/boards';
 import { deleteTasks, reorderLists, updateList, updateTask } from '../../store/lists';
 import type { Row } from '../../store/types';
@@ -210,6 +212,27 @@ test('sign out Remove deletes the account\'s rows; with unsent changes it warns 
   expect(connection.pending()).toEqual({ lists: 0, boards: 0, unsent: 0 });
   // Nothing of it reached the server.
   expect(server.writes()).toEqual([]);
+});
+
+test('signing out ends though the server never answers the revocation', async () => {
+  const { connection, revoke, storage, log } = connect(await open(), cloud());
+  await connection.signIn('cloud.example');
+  revoke.mockImplementation(async (account) => void (await revokeAppPassword(account, 'Basic x')));
+  const fetched = jest.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}));
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
+  try {
+    let isOver = false;
+    void connection.signOut('remove').then(() => { isOver = true; });
+    await jest.advanceTimersByTimeAsync(SILENCE_LIMIT_MS);
+    expect(isOver).toBe(true);
+  } finally {
+    jest.useRealTimers();
+    fetched.mockRestore();
+  }
+  expect(revoke).toHaveBeenCalledTimes(1);
+  expect(log).toHaveBeenCalledWith(expect.stringMatching(/^account: revoking failed: /));
+  expect(storage.account).toBeNull();
+  expect(connection.state).toEqual({ kind: 'none' });
 });
 
 test('sign out Keep turns the account\'s rows into device items with formerRemote', async () => {

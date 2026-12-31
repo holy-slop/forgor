@@ -245,6 +245,14 @@ describe('failures', () => {
     expect(seen).toEqual({ error: 'Forgor couldn’t reach this server. Check the address and your connection.' });
   });
 
+  test('a server that never answers the first request', async () => {
+    start = () => new Promise(() => {});
+    const seen = login();
+    await pass(60_000);
+    expect(seen).toEqual({ error: 'Forgor couldn’t reach this server. Check the address and your connection.' });
+    expect(browser.openBrowserAsync).not.toHaveBeenCalled();
+  });
+
   test('a page that isn’t Nextcloud', async () => {
     start = () => new Response('<html>', { status: 200 });
     const seen = login();
