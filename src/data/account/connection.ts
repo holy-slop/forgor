@@ -263,9 +263,9 @@ export class AccountConnection {
 
   /**
    * Signs out (or disconnects the demo server): syncing stops (a running pass finishes first), the
-   * account's lists and boards are removed or kept (`choice`) and stored, then the app password is
-   * revoked (a failure is logged: signing out works offline too) and the stored account forgotten,
-   * or the demo's records cleared. A failure leaves the state as it was, so Sign Out can be tried
+   * account's lists and boards are removed or kept (`choice`) and stored, then the stored account is
+   * forgotten and its app password revoked (a failure is logged: signing out works offline too), or
+   * the demo's records cleared. A failure leaves the state as it was, so Sign Out can be tried
    * again (every step repeats harmlessly).
    */
   signOut(choice: 'remove' | 'keep'): Promise<void> {
@@ -279,8 +279,9 @@ export class AccountConnection {
       await this.workspace.leave(backend, choice === 'remove' ? 'remove' : { keep: account ? accountKey(account) : server!.account });
       await this.workspace.persisted();
       if (account) {
-        await this.options.revoke(account).catch((error) => this.log(`account: revoking failed: ${errorCategory(error)}`));
+        // First: a silent server can take a minute, and the app may be ended meanwhile.
         await this.options.storage.forget();
+        await this.options.revoke(account).catch((error) => this.log(`account: revoking failed: ${errorCategory(error)}`));
       } else {
         await server?.clear();
         await this.workspace.store.records.batch([], [DEMO_CONNECTED, DEMO_SEEDING]);

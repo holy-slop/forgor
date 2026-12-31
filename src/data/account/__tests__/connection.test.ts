@@ -235,6 +235,63 @@ test('signing out ends though the server never answers the revocation', async ()
   expect(connection.state).toEqual({ kind: 'none' });
 });
 
+test('ending the app while Sign Out waits for a silent server leaves nobody signed in', async () => {
+  const records = new MemorySyncStore();
+  const workspace = await device(records);
+  opened.push(workspace);
+  const { connection, revoke, storage } = connect(workspace, cloud());
+  await connection.signIn('cloud.example');
+  let answer: () => void = () => {};
+  const revoking = new Promise<void>((started) => {
+    revoke.mockImplementation(() => new Promise((resolve) => { answer = () => resolve(undefined); started(); }));
+  });
+  const leaving = connection.signOut('remove');
+  await revoking;
+  // The app password goes with the account as it was in memory.
+  expect(revoke).toHaveBeenCalledWith(ALICE);
+  expect(storage.account).toBeNull();
+
+  // The next start, over what is stored now.
+  const next = await device(records);
+  opened.push(next);
+  const restarted = connect(next, cloud(), { storage });
+  await restarted.connection.restore();
+  expect(restarted.connection.state).toEqual({ kind: 'none' });
+  answer();
+  await leaving;
+});
+
+test('an account signed in while the last one is being revoked is neither forgotten nor revoked', async () => {
+  let as = ALICE;
+  const { connection, revoke, storage } = connect(await open(), cloud(), { as: () => as });
+  await connection.signIn('cloud.example');
+  let answer: () => void = () => {};
+  const revoking = new Promise<void>((started) => {
+    revoke.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve(undefined); started(); }));
+  });
+  const leaving = connection.signOut('keep');
+  await revoking;
+  as = BOB;
+  const entering = connection.signIn('cloud.example');
+  answer();
+  await Promise.all([leaving, entering]);
+  expect(storage.account).toEqual(BOB);
+  expect(revoke.mock.calls).toEqual([[ALICE]]);
+  expect(connection.state).toEqual({ kind: 'nextcloud', loginName: 'bob', server: SERVER });
+});
+
+test('Sign Out fails if the account can\'t be forgotten, and can be tried again', async () => {
+  const { connection, revoke, storage } = connect(await open(), cloud());
+  await connection.signIn('cloud.example');
+  storage.forget.mockRejectedValueOnce(new Error('Keychain unavailable'));
+  await expect(connection.signOut('keep')).rejects.toThrow('Keychain unavailable');
+  expect(connection.state).toEqual({ kind: 'nextcloud', loginName: 'alice', server: SERVER });
+  await connection.signOut('keep');
+  expect(storage.account).toBeNull();
+  expect(revoke).toHaveBeenLastCalledWith(ALICE);
+  expect(connection.state).toEqual({ kind: 'none' });
+});
+
 test('sign out Keep turns the account\'s rows into device items with formerRemote', async () => {
   const server = cloud();
   const workspace = await open();
