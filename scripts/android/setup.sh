@@ -3,7 +3,7 @@
 # own Java:
 #
 #   ~/Android/jdk-17   Temurin JDK 17 (Debian 13 has no package for it)
-#   ~/Android/Sdk      the Android SDK, only the packages used here (about 9 GB)
+#   ~/Android/Sdk      the Android SDK, only the packages used here; about 8 GB with the JDK
 #
 #   scripts/android/setup.sh                    # everything for builds and the API 35 emulator
 #   scripts/android/setup.sh <sdk package>...   # only these SDK packages (emulator.sh start 24)

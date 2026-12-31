@@ -82,7 +82,7 @@ The props are documented in `modules/forgor-compose/src/ReorderableList.tsx` and
 ## Sheets
 
 - **Refusing to close.** `@expo/ui`'s sheet can only switch gestures off, and nobody hears of the attempt. `Sheet` asks the last `useSheetGuard` or `useSheetBack` that was added (`modules/forgor-compose/src/sheetHandlers.ts`).
-- **`dismissDisabled`** (`src/ui/details/DetailsSheetFrame.android.tsx`) silences the swipe and Back alike. A page inside a sheet therefore needs its own `useBack` to go back to the page before it, also when nothing was changed.
+- **`dismissDisabled`** (`src/ui/details/DetailsSheetFrame.android.tsx`) alone silences the swipe and Back alike. With `isDirty` passed as well, Back works as Cancel (`useSheetBack` in `SheetHeader`): that is how Back leaves a subtask. Any other page inside a sheet needs its own `useBack` to go back to the page before it, also when nothing was changed.
 - **Height.** A sheet is as high as its content. Give it content that fills the height.
 - **A closing sheet** shows its last content until it is gone. A question or notice that must go at once belongs beside the sheet, not in it.
 - **A field that changes its place** among its siblings is a new one to Compose: focus and keyboard go. If something can appear above a field, such as an error, put it in a `Column` that is always there (`src/ui/details/SettingsSheet.android.tsx`).

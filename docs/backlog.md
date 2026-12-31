@@ -12,10 +12,21 @@ Refactors, and faults we know of. Add an entry with its scope and starting files
 - After an answer in Sync Issues that failed, the message is lost if the conflict changed meanwhile. (`features/conflicts/useSyncIssues.ts`)
 - "Deleted here, changed in the cloud" for a list doesn't record what changed, as a board's does, so an answer already chosen stays when something else is added. (`data/engine/lists.ts`, compare `data/engine/boardHolds.ts`)
 - "Tap Add to resume your title" can show on a board that has become read-only and so has no +. (`data/store/boardSession.ts` `recoverTitle`)
-
 - A listing of all lists or all boards that always times out shows no message, also on pull to refresh: that part just doesn't sync, while the other does. (`data/engine/engine.ts`, `data/sync/scheduler.ts`)
+- The same for a single list or board: if its answer takes the server more than 60 s to begin, which a very long list on a slow server could need, it is given up at every pass and stops syncing without a message. (`data/requestLimit.ts`)
 - Delete Board doesn't say that the people a board is shared with lose it, as moving it does. (`features/deck/useBoardSettings.ts`)
 - Deleting a list, or moving it to the device, doesn't say that the people it is shared with lose it; the listing doesn't ask for its shares. (`data/workspace.ts`, `data/caldav/collections.ts`)
+- Delete Column doesn't say that the column's archived cards are deleted as well. (`features/deck/useBoardSettings.ts`)
+- A tag without a colour, as an old Deck can have, can be created again but not renamed: the empty colour goes out as it was read, and Deck refuses it. (`data/deck/client.ts` `updateLabel`)
+- Done on a card while one of its comments is being edited drops that edit without asking. (`features/deck/useCardDetails.ts`, `useDiscussion.ts`)
+- In Add Tags for selected reminders, Cancel (on Android Back, too) doesn't ask about a tag whose letters JavaScript hasn't heard yet. The details sheets ask the field first on Android. (`features/tasks/ListPanel.tsx`, `ListPanel.android.tsx`)
+- "This board is read-only." can appear late, when the board is opened the next time, if the screen was left before it was shown. (`data/store/boardSession.ts` `notice`, `features/deck/useDeckNotices.tsx`)
+- What was typed in a title before its list turned read-only is refused without a message when the screen or the app is left. (`features/tasks/useTypedTitles.ts`)
+- A letter typed right after accepting a date chip, before the field has the shorter title, brings the date phrase back. (`features/tasks/useEditableTitle.ts` `acceptSuggestion`)
+- A reminder made with Return in a tag or custom list that it doesn't match disappears from there once its row is left. It is still in its list. (`features/smart/useSmartRows.tsx`)
+- After a sync deleted the reminder being edited, or while a folded one hides it, the list's session still names it as the edited one. Android's screens check for it; on iOS no effect is known. (`data/store/listSession.ts` `editingUid`)
+- Sync Issues can open by itself over a confirmation question asked from a row or from Home, as those don't count as editing. (`ui/editingActivity.ts`)
+- An image in a card's description is loaded from wherever it is, so opening a shared card tells that host the reader's address and the time. Load only images from the account's server, or on a tap. (`features/deck/editor/extensions.ts`)
 
 ## Android
 
@@ -28,6 +39,8 @@ Accepted for now. Those about typing need JavaScript to be busy at that moment.
 - After leaving a long description, the field below shifts for a few frames. (`SteadyPlace.kt`)
 - A dragged column has square top corners in Board Settings. (`features/deck/BoardSettings.android.tsx`)
 - TalkBack doesn't say how deep a subtask is. (`features/tasks/TaskRow.android.tsx`)
+- After Return TalkBack also says "<title> deleted", because the one field is emptied for the next row. (`TitleFieldView.kt`)
+- Android 7 (API 24): after leaving the description editor with Back the keyboard stays open, with the cursor in the card's title. (`features/deck/CardDescriptionField.android.tsx`)
 - **Sign-in:** a redirect to another address on the same host isn't recognised and ends in an error; a Wi-Fi login page is taken for the server's new address; a poll answer of JSON `null` is polled on until the 20 minutes are over. (`features/auth/browserLogin.android.ts`)
 - `ClockField` has no JVM test for how the dial goes on after a skipped hour, which also ignores a held hand. (`ClockFieldView.kt`)
 - Sheets lose their draft when the display size or language changes. Keeping it needs drafts that outlive the activity.
@@ -35,11 +48,12 @@ Accepted for now. Those about typing need JavaScript to be busy at that moment.
 ## iOS
 
 - Two lines pasted over a selected text that is the same as the second ("Milk", "Eggs" over "Eggs") are taken for a word with its Return and become "MilkEggs". The field doesn't report the selection from before the edit. (`ui/lineEdit.ts` `brokenText`)
-- Return in Add Tag or Add Subtask and Done right after it, while JavaScript is busy: if Done is heard first, that line is lost, as the field is empty already. Android reads such lines from the field. (`ui/details/useAddField.ts`)
+- Return in Add Tag or Add Subtask and Done right after it: if Done were heard first, that line would be lost, as the field is empty already. Very unlikely, because both are heard in the order of their times, also while JavaScript is busy; and not new. Android reads such lines from the field. (`ui/details/useAddField.ts`)
 - In a smart list, a new row jumps to the end of its section when the row above leaves. Android keeps it in place. (`above` in `features/smart/sections.ts`, `features/smart/useSmartRows.tsx`)
 
 ## Refactors and follow-ups
 
+- No checks run on a push, so a change made for one system can break the other unnoticed: a GitHub workflow with `npx jest --ci`, `npm run typecheck` and `npx expo lint`. (`.github/workflows/`)
 - Both Roots turn a route's text into a screen on their own. (`Root.tsx`, `Root.android.tsx` `destination`)
 - `PRODID` says "Forgor for iOS" on Android too. (`model/vtodo.ts`)
 - A stored account whose restore fails at launch (`makeAdapter` throws) stays signed in but unconnected, with no Sign In Again, until the next launch: retry or offer Sign In Again (`data/account/connection.ts` `restore`).
