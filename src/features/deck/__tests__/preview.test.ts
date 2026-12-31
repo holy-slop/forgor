@@ -1,7 +1,7 @@
 import { Lexer } from 'marked';
 
 import { headlessEditor } from '../editor/__tests__/headless';
-import { shortPreview } from '../preview';
+import { linksIn, preview, shortPreview } from '../preview';
 
 test.each([
   ['__go__now', 'gonow'],
@@ -59,4 +59,17 @@ test('without Segmenter keeps joined families and combining sequences whole', ()
 
 test('the source bound never exposes half a surrogate pair', () => {
   expect(shortPreview('a'.repeat(1999) + '😀', 2100)).toBe('a'.repeat(1999) + '…');
+});
+
+test('keeps all of a long text when asked to', () => {
+  const source = 'A line of the plan.\n\n'.repeat(300) + '**The end**';
+  expect(preview(source).endsWith('…')).toBe(true);
+  expect(preview(source, Infinity)).toMatch(/^(A line of the plan\.\s+){300}The end$/);
+  expect(preview(source, Infinity)).not.toContain('…');
+});
+
+test('finds the links of a text once each, with what they show', () => {
+  expect(linksIn('See [**Writing** tips](https://example.com/tips) and\n\n- <https://example.org>\n- [Writing tips](https://example.com/tips)\n- [nothing](<>)'))
+    .toEqual([{ text: 'Writing tips', href: 'https://example.com/tips' }, { text: 'https://example.org', href: 'https://example.org' }]);
+  expect(linksIn('No link')).toEqual([]);
 });

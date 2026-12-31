@@ -6,7 +6,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type LayoutChangeEvent, StyleSheet, Text, type TextStyle, View } from 'react-native';
 
-import { shortPreview } from '../preview';
+import { preview, shortPreview } from '../preview';
 import DescriptionEditorDom from './DescriptionEditorDom';
 import { openLinkNatively } from './links';
 
@@ -78,11 +78,16 @@ const DocumentWebView = memo(function DocumentWebView({
 });
 
 /** Give it a new `key` for a new document, so that it starts over: native preview, estimated height. */
-export function DescriptionView({ markdown, docKey, placeholder, onPress, testID, previewStyle, textZoom }: DescriptionEditorProps & {
+export function DescriptionView({ markdown, docKey, placeholder, onPress, testID, previewStyle, textZoom, patience }: DescriptionEditorProps & {
   /** The text style of the WebView's body, for the native preview. */
   previewStyle: TextStyle;
   /** How much the WebView enlarges its text by itself; only Android's does. */
   textZoom?: number;
+  /**
+   * Set where the phone may have no WebView that works: after this long without it (ms) the native text is
+   * shown in full, and a tap on it is `onPress` too.
+   */
+  patience?: number;
 }) {
   const [ready, setReady] = useState(false);
   const [height, setHeight] = useState(() => estimateHeight(markdown));
@@ -106,13 +111,20 @@ export function DescriptionView({ markdown, docKey, placeholder, onPress, testID
   });
   const onPressText = useCallback(async () => press.current?.(), []);
 
+  const [isLate, setLate] = useState(false);
+  useEffect(() => {
+    if (ready || patience === undefined) return;
+    const timer = setTimeout(() => setLate(true), patience);
+    return () => clearTimeout(timer);
+  }, [ready, patience]);
+
   // Until the WebView reports ready (~1 s on first load), show the text natively instead of a blank.
-  const preview = ready ? null : (
+  const text = ready ? null : (
     <Text
       dynamicTypeRamp="body"
       style={previewStyle}
-      pointerEvents="none">
-      {(markdown && shortPreview(markdown)) || placeholder || ''}
+      {...(patience === undefined ? { pointerEvents: 'none' as const } : { onPress })}>
+      {(markdown && (isLate ? preview(markdown, Infinity) : shortPreview(markdown))) || placeholder || ''}
     </Text>
   );
 
@@ -124,7 +136,7 @@ export function DescriptionView({ markdown, docKey, placeholder, onPress, testID
             setReady={setReady} setHeight={setHeight} onPressText={onPressText} />
         ) : null}
       </View>
-      {preview}
+      {text}
     </View>
   );
 }

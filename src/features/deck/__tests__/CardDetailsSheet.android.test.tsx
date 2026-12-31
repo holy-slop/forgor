@@ -15,6 +15,8 @@ import { ANNOUNCEMENT, launchPlan } from './helpers/launch';
 jest.mock('expo', () => jest.requireActual('../../../__tests__/helpers/androidTree').mockExpo());
 jest.mock('../../../../modules/forgor-compose');
 jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
+const mockOpen = jest.fn();
+jest.mock('../../../platform/openLinkNatively', () => ({ openLinkNatively: (href: string) => mockOpen(href) }));
 let mockRich: DescriptionEditorProps | undefined;
 jest.mock('../editor/DescriptionEditor', () => ({
   DescriptionEditor: (props: DescriptionEditorProps) => {
@@ -376,6 +378,23 @@ describe('the description', () => {
     expect(writes).toEqual([]);
   });
 
+  test('is one element for TalkBack, which finds nothing in a WebView here', async () => {
+    const source = '## Goal\n\nTell **everyone**, see [Tips](https://example.com/tips)';
+    await show('analytics', {}, () => fx.session.updateCard(fx.cards.analytics, { description: source }));
+    expect(screen.spoken('card-description')).toMatch(/^Goal\s+Tell everyone, see Tips$/);
+    expect(screen.modifier('card-description', 'spoken')).toMatchObject({ button: true });
+    // What is below it stays silent.
+    expect(screen.modifier('card-description', 'unspoken')).toBeDefined();
+    const links = screen.modifier('card-description', 'spokenActions') as unknown as { labels: string[]; eventListener(event: object): void };
+    expect(links.labels).toEqual(['Open Tips']);
+    links.eventListener({ label: 'Open Tips' });
+    expect(mockOpen).toHaveBeenCalledWith('https://example.com/tips');
+    await screen.press('card-description');
+    expect(textOf('markdown-description')).toBe(source);
+    await focus('markdown-description', true);
+    expect(screen.has('card-description')).toBe(false);
+  });
+
   test('an empty one is the field, which stays while it is typed in', async () => {
     await show('analytics');
     const { autoFocus } = screen.get('markdown-description').props;
@@ -550,4 +569,10 @@ describe('Archive and Delete', () => {
     expect(screen.has('archive-card')).toBe(false);
     expect(screen.has('delete-card')).toBe(true);
   });
+});
+
+test('TalkBack reads nothing twice, my own comments neither', async () => {
+  await show();
+  expect(screen.texts()).toContain('You');
+  expect(screen.saidTwice()).toEqual([]);
 });

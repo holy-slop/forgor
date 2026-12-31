@@ -70,9 +70,10 @@ function blocks(tokens: Token[]): string {
   }).filter(line => line !== undefined).join('\n');
 }
 
-export function preview(markdown: string) {
+/** The text of Markdown without its marks, line by line. */
+export function preview(markdown: string, limit = 2000) {
   const lexer = createLexer();
-  let source = markdown.slice(0, 2000);
+  let source = markdown.slice(0, limit);
   if (source.length < markdown.length) {
     const blank = source.lastIndexOf('\n\n');
     const end = blank > 0 ? blank : source.lastIndexOf('\n');
@@ -89,6 +90,17 @@ export function preview(markdown: string) {
   }
   const text = blocks(lexer.lex(source)).replace(/\n{3,}/g, '\n\n').trim();
   return source.length < markdown.length ? text + '…' : text;
+}
+
+/** The links in Markdown, each once, with the text they show. */
+export function linksIn(markdown: string): { text: string; href: string }[] {
+  const links = new Map<string, string>();
+  dialect.walkTokens(createLexer().lex(markdown), token => {
+    if (token.type !== 'link' || !token.href) return;
+    const text = inline(token.tokens ?? []) || token.href;
+    if (!links.has(text)) links.set(text, token.href);
+  });
+  return [...links].map(([text, href]) => ({ text, href }));
 }
 
 function excerpt(text: string, budget: number) {

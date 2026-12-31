@@ -47,3 +47,28 @@ it('shows the text until the WebView is ready, then passes on its links, taps an
   expect(press).toHaveBeenCalledTimes(1);
   await act(async () => root.unmount());
 });
+
+it('shows the whole text, in its lines, when no WebView comes', async () => {
+  jest.useFakeTimers();
+  try {
+    const root = createRoot();
+    const press = jest.fn();
+    const markdown = '## Goal\n\n' + '- One more point of a long list\n'.repeat(30) + '\nThe **end**';
+    await act(async () => root.render(<DescriptionEditor docKey="A" markdown={markdown} testID="doc" onPress={press} />));
+    const text = () => String(root.container.queryAll(node => node.type === 'Text')[0]?.children[0] ?? '');
+    expect(text()).toMatch(/^Goal One more .*…$/);
+    await act(async () => jest.advanceTimersByTime(4000));
+    expect(text()).toMatch(/^Goal\n+One more point of a long list\n[^]*The end$/);
+    // Without a WebView nobody else would pass the tap on.
+    const [shown] = root.container.queryAll(node => node.type === 'Text');
+    expect(shown.props.pointerEvents).not.toBe('none');
+    await act(async () => (shown.props.onClick ?? shown.props.onPress)({ nativeEvent: {} }));
+    expect(press).toHaveBeenCalledTimes(1);
+    // A slow one may still come.
+    await act(async () => dom().onReady('A'));
+    expect(text()).toBe('');
+    await act(async () => root.unmount());
+  } finally {
+    jest.useRealTimers();
+  }
+});

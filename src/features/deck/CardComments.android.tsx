@@ -4,7 +4,7 @@ import {
 } from '@expo/ui/jetpack-compose/modifiers';
 import { useCallback, useRef, useState } from 'react';
 
-import { followTap, keepVisible, spokenActions, unspoken } from '../../../modules/forgor-compose';
+import { followTap, keepVisible, spoken, spokenActions, unspoken } from '../../../modules/forgor-compose';
 import type { Comment } from '../../model';
 import { copyText } from '../../platform/clipboard';
 import { BarButton } from '../../ui/components/BarButton';
@@ -84,8 +84,9 @@ function CommentRow({ comment, now, canEdit, onEdit, onDelete }: {
     <Column verticalArrangement={{ spacedBy: 4 }} modifiers={[
       testID('comment-' + id),
       ...(open ? [
-        semantics({ contentDescription: `${author}, ${message}, comment options` }), combinedClickable({ onLongClick: open }),
+        semantics({ contentDescription: `${author}, ${message}, comment options` }), spoken({ state: commentAge(createdAt, now) }), combinedClickable({ onLongClick: open }),
         spokenActions([...(canEdit ? [{ label: 'Edit comment', onPress: onEdit }] : []), { label: 'Delete comment', onPress: onDelete }]),
+        unspoken(),
       ] : []),
       ...rowChrome(10),
     ]}>
