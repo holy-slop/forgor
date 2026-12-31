@@ -16,7 +16,10 @@ export function setLocation(tx: Tx, table: 'lists' | 'boards', id: string, backe
   if (!row || row.sync?.deleted) return;
   const sync = row.sync;
   if (backend === null) {
-    if (sync && !sync.relocating) tx.setSync(table, id, { ...sync, relocating: { from: sync.backend, to: null } });
+    if (sync && !sync.relocating) {
+      const { stays: _stays, ...rest } = sync; // a new try: what was said of the last one is over
+      tx.setSync(table, id, { ...rest, relocating: { from: sync.backend, to: null } });
+    }
     else if (sync?.relocating?.back) tx.setSync(table, id, { ...sync, relocating: { from: sync.backend, to: null, sent: true } });
     return;
   }
@@ -69,12 +72,12 @@ function movedBack(former: FormerRemote): FormerRemote {
 /**
  * The list or board deleted here (a tombstone while synced). A refusal of an earlier change of it
  * (a rename, say) no longer applies, nor its failed attempts: the delete is a new change, sent and
- * refused on its own.
+ * refused on its own. So is what was said of an earlier try (`stays`).
  */
 export function removeContainer(tx: Tx, table: 'lists' | 'boards', id: string): void {
   const sync = tx.raw(table, id)?.sync;
-  if (sync && !sync.deleted && (sync.refused || sync.attempts !== undefined)) {
-    const { refused: _refused, attempts: _attempts, ...rest } = sync;
+  if (sync && !sync.deleted && (sync.refused || sync.attempts !== undefined || sync.stays)) {
+    const { refused: _refused, attempts: _attempts, stays: _stays, ...rest } = sync;
     tx.setSync(table, id, rest);
   }
   tx.remove(table, id);

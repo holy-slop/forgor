@@ -72,7 +72,7 @@ const connection = () => ({
 
 function faults(): DemoFaults {
   return {
-    online: true, setOnline: jest.fn(), subscribe: () => () => {}, failNextMove: jest.fn(), hideList: jest.fn(),
+    online: true, setOnline: jest.fn(), subscribe: () => () => {}, failNextMove: jest.fn(), addUnseen: jest.fn(), hideList: jest.fn(),
     lists: () => [{ id: 'a', name: 'Reminders' }],
   };
 }
@@ -139,7 +139,7 @@ describe('the ⋮ menu', () => {
     expect(menu()).toEqual([...NEW, 'home-edit-start', 'demo-menu']);
     await screen.press('home-menu');
     await screen.press('demo-menu');
-    expect(menu()).toEqual(['demo-menu-back', 'demo-offline', 'demo-fail-move', 'demo-hide-list']);
+    expect(menu()).toEqual(['demo-menu-back', 'demo-offline', 'demo-fail-move', 'demo-add-unseen', 'demo-hide-list']);
     await screen.press('demo-hide-list');
     expect(menu()).toEqual(['demo-hide-list-back', 'demo-hide-list-0']);
     await screen.press('demo-hide-list-0');

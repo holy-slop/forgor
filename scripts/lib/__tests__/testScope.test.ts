@@ -293,6 +293,7 @@ describe('testScopedLists', () => {
         return info(url, patch.displayName ?? 'Spike Test');
       },
       deleteList: async (url) => void calls.push(['delete', url]),
+      holdsOther: async () => false,
     };
     const writes = () => calls.filter(([op]) => op !== 'list');
     return { calls, writes, made, lists: testScopedLists(inner, async () => all()) };
@@ -405,6 +406,7 @@ describe('a list moving to the device through the guards (nc:lists)', () => {
         deletes.push(url);
         await collections.deleteList(url);
       },
+      holdsOther: (url) => collections.holdsOther(url),
     };
     const lookup = () => collections.listTaskLists();
     const guarded = testScopedLists(recording, lookup);

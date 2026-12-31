@@ -11,7 +11,7 @@ import type { Workspace } from '../workspace';
 import { MemoryListCollections, type ListCollectionsState } from './collections';
 import { seedConflicts } from './conflictSeed';
 import { createDemoDeckStore } from './deckBoard';
-import { DEMO_LIST, DEMO_LISTS } from './sampleTasks';
+import { DEMO_LIST, DEMO_LISTS, demoEvent, WORK } from './sampleTasks';
 import { createDemoStore } from './store';
 
 /** The records the demo server's state lives in: the task store, the list collections, the Deck server. */
@@ -41,6 +41,11 @@ export interface DemoFaults {
   failNextMove(): void;
   /** The list (by its URL, `lists()`'s id) leaves the listings until the demo server is rebuilt, as if unshared elsewhere. */
   hideList(id: string): void;
+  /**
+   * Another app adds what Forgor doesn't show: a calendar event to the list Work (else the first
+   * listed one). Each call adds more.
+   */
+  addUnseen(): void;
   /** The lists Hide a List can hide: the listed ones, in listing order. */
   lists(): { id: string; name: string }[];
 }
@@ -217,6 +222,13 @@ export async function createDemoServer(options: DemoServerOptions): Promise<Demo
     },
     hideList(id) {
       lists.hidden.add(id);
+      tell();
+    },
+    addUnseen() {
+      const listed = lists.all().filter((list) => !lists.hidden.has(list.url));
+      const list = listed.find((l) => l.url === WORK.url) ?? listed[0];
+      const uid = defaultNewUid();
+      if (list) todos.seed(uid, demoEvent(uid, now()), list.url);
       tell();
     },
     lists: () => lists.all().filter((list) => !lists.hidden.has(list.url)).map((list) => ({ id: list.url, name: list.displayName })),

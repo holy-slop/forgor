@@ -260,7 +260,45 @@ describe('Nextcloud lists backend: containers', () => {
     expect(await backend.removeList({ href: LIST })).toEqual({ ok: true, value: undefined });
     expect(await backend.removeList({ href: LIST })).toEqual({ ok: true, value: undefined });
     expect(await backend.removeList({ href: OTHER })).toEqual(expect.objectContaining({ ok: false, outcome: 'refused' }));
-    expect(lists.calls).toEqual(['DELETE', 'DELETE', 'DELETE']);
+    expect(lists.calls).toEqual(['DELETE', 'DELETE']); // the missing list is found gone by the check before it
+  });
+
+  describe('removeList asks what else the list holds directly before the DELETE', () => {
+    const check = async (seed: Partial<TaskListInfo>, answer: () => Promise<boolean>) => {
+      const { backend, lists } = setup([listEntry(LIST, 'Tasks', seed)]);
+      const asked = jest.spyOn(lists, 'holdsOther').mockImplementation(async () => {
+        lists.calls.push('REPORT');
+        return answer();
+      });
+      await backend.listContainers();
+      lists.calls.length = 0;
+      return { result: await backend.removeList({ href: LIST }), calls: lists.calls, asked, backend };
+    };
+
+    it.each([[undefined], [[]], [['VEVENT', 'VTODO']], [['VTODO', 'VJOURNAL']]])('components %j: asked', async (components) => {
+      expect(await check({ components }, async () => true)).toMatchObject({
+        result: { ok: false, outcome: 'refused', holdsOther: true, message: expect.stringContaining('events or journal entries') }, calls: ['REPORT'],
+      });
+      expect(await check({ components }, async () => false)).toMatchObject({ result: { ok: true }, calls: ['REPORT', 'DELETE'] });
+    });
+
+    it('a list for reminders only isn’t asked about', async () => {
+      const { result, calls, backend, asked } = await check({ components: ['VTODO'] }, async () => true);
+      expect(result).toEqual({ ok: true, value: undefined });
+      expect(calls).toEqual(['DELETE']);
+      expect(await backend.holdsOther({ href: LIST })).toBe(false);
+      expect(asked).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [new HttpError('x', 500), 'transient'], [new HttpError('x', 403), 'transient'], [new HttpError('x', 412), 'transient'],
+      [new Error('odd'), 'transient'], [new TypeError('Network request failed'), 'offline'], [new HttpError('x', 401), 'auth'],
+    ])('a check that fails sends no DELETE (%s: %s)', async (error, outcome) => {
+      const { result, calls } = await check({}, async () => { throw error; });
+      expect(result).toMatchObject({ ok: false, outcome });
+      expect(result).not.toHaveProperty('holdsOther');
+      expect(calls).toEqual(['REPORT']);
+    });
   });
 });
 

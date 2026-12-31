@@ -10,10 +10,11 @@ import { optionId, useContainerLocation, useLocationRow, type LocationRowProps }
  * backend. A change applies at once (not on Done). Moving a synced one to the device asks first,
  * because the backend's copy goes for every device: "Move to This iPhone?".
  */
-export function LocationRow({ value, options, onChange, testID, name }: LocationRowProps) {
-  const { asking, setAsking, onDevice, choose, confirm, label, question } = useLocationRow({ value, options, onChange, name });
+export function LocationRow({ value, options, onChange, check, testID, name }: LocationRowProps) {
+  const { asking, setAsking, onDevice, choose, confirm, label, title, question, refused } =
+    useLocationRow({ value, options, onChange, check, name });
   return (
-    <Alert title={`Move to This ${DEVICE_NAME}?`} isPresented={asking} onIsPresentedChange={setAsking}>
+    <Alert title={title} isPresented={asking} onIsPresentedChange={setAsking}>
       <Alert.Trigger>
         <PickerRow label="Location" value={label} icon={onDevice ? 'iphone' : 'icloud.fill'}
           color={onDevice ? '#8E8E93' : '#007AFF'} testID={testID}>
@@ -28,10 +29,10 @@ export function LocationRow({ value, options, onChange, testID, name }: Location
         <Text>{question}</Text>
       </Alert.Message>
       <Alert.Actions>
-        <Button label="Cancel" role="cancel" testID="location-cancel" onPress={() => setAsking(false)}
-          modifiers={[accessibilityLabel('Cancel')]} />
-        <Button label={`Move to This ${DEVICE_NAME}`} role="destructive" testID="location-confirm" onPress={confirm}
-          modifiers={[accessibilityLabel(`Move to This ${DEVICE_NAME}`)]} />
+        <Button label={refused ? 'OK' : 'Cancel'} role="cancel" testID="location-cancel" onPress={() => setAsking(false)}
+          modifiers={[accessibilityLabel(refused ? 'OK' : 'Cancel')]} />
+        {refused ? null : <Button label={`Move to This ${DEVICE_NAME}`} role="destructive" testID="location-confirm" onPress={confirm}
+          modifiers={[accessibilityLabel(`Move to This ${DEVICE_NAME}`)]} />}
       </Alert.Actions>
     </Alert>
   );

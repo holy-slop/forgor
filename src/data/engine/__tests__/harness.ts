@@ -21,8 +21,9 @@ import type { BoardSync, CardSync, ColumnSync, CommentSync, LabelSync, TaskSync 
 export const HOME = 'memory://demo/';
 /** The demo adapter's id: `sync.backend` of the rows it syncs. */
 export const BACKEND = 'demo';
-export const WORK = listEntry(`${HOME}work/`, 'Work', { color: '#007AFF', order: 1 });
-export const PERSONAL = listEntry(`${HOME}personal/`, 'Personal', { color: '#34C759', order: 2 });
+/** Lists as the app and the Tasks web app make them: for reminders only, so a delete needs no check for events. */
+export const WORK = listEntry(`${HOME}work/`, 'Work', { color: '#007AFF', order: 1, components: ['VTODO'] });
+export const PERSONAL = listEntry(`${HOME}personal/`, 'Personal', { color: '#34C759', order: 2, components: ['VTODO'] });
 
 export interface Harness {
   records: MemorySyncStore;
@@ -67,7 +68,7 @@ const uidFor = (list: string, title: string, i: number) =>
 
 /**
  * The list server as the adapter reaches it: each call goes into the todo store's `calls` log
- * ("PROPFIND", "MKCALENDAR <slug>", "PROPPATCH <slug> <props>", "DELETE <slug>/") and through its
+ * ("PROPFIND", "MKCALENDAR <slug>", "PROPPATCH <slug> <props>", "DELETE <slug>/", "REPORT-other <slug>/") and through its
  * fault hooks (`failNext`, `failWhen`, `failAfter`, `gate`), and listings carry the todo store's
  * ctags as change tokens. `lists` itself stays the raw server: tests act as another client on it.
  */
@@ -91,6 +92,7 @@ function loggedLists(lists: MemoryListCollections, todos: MemoryTodoStore & CalD
     updateList: (url, patch) =>
       send(`PROPPATCH ${slugOf(url)} ${Object.keys(patch).join(',')}`, async () => tagged(await lists.updateList(url, patch))),
     deleteList: (url) => send(`DELETE ${slugOf(url)}/`, () => lists.deleteList(url)),
+    holdsOther: (url) => send(`REPORT-other ${slugOf(url)}/`, () => lists.holdsOther(url)),
   };
 }
 

@@ -71,3 +71,7 @@ export function instrument<T extends MemoryTodoStore>(store: T): T & CalDavFault
   };
   return faults;
 }
+
+/** A calendar event as another client stores it beside a list's reminders (`component`: or a journal entry). */
+export const eventIcs = (uid: string, component: 'VEVENT' | 'VJOURNAL' = 'VEVENT'): string =>
+  todoIcs({ UID: uid, SUMMARY: 'Dentist', DTSTAMP: '20261201T090000Z', DTSTART: '20261224T090000Z' }).replace(/VTODO/g, component);

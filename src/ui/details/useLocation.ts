@@ -1,6 +1,7 @@
-import { useContext, useState, useSyncExternalStore } from 'react';
+import { useContext, useRef, useState, useSyncExternalStore } from 'react';
 
-import type { Location } from '../../data/workspace';
+import { DEVICE_NAME } from '../../data/deviceName';
+import type { Location, MoveCheck } from '../../data/workspace';
 import { WorkspaceContext } from '../WorkspaceContext';
 
 export interface LocationRowProps {
@@ -8,6 +9,8 @@ export interface LocationRowProps {
   value: string | null;
   options: readonly Location[];
   onChange(id: string | null): void;
+  /** Asked before the question of a move to the device: why it can't move. */
+  check?(): Promise<MoveCheck>;
   testID: string;
   /** The list's or board's name, for the question. */
   name: string;
@@ -16,24 +19,42 @@ export interface LocationRowProps {
 /** The menu item's testID: `location-option-device`, or `location-option-<backend id>`. */
 export const optionId = (id: string | null) => 'location-option-' + (id ?? 'device');
 
-/** What the row shows, and the question before a move to the device. */
-export function useLocationRow({ value, options, onChange, name }: Omit<LocationRowProps, 'testID'>) {
+/**
+ * What the row shows, and the question before a move to the device. What `check` finds out comes
+ * first: meanwhile the row says so, and what can't move is told instead of asked (`refused`).
+ */
+export function useLocationRow({ value, options, onChange, check, name }: Omit<LocationRowProps, 'testID'>) {
   const [asking, setAsking] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [found, setFound] = useState<MoveCheck>({});
+  const working = useRef(false);
   // A value no option offers (its backend isn't connected now) shows the device, not the first option.
   const current = options.find((o) => o.id === value) ?? options.find((o) => o.id === null);
   const onDevice = !current || current.id === null;
   const choose = (id: string | null) => {
-    if (id === value) return;
-    if (id === null) setAsking(true);
+    if (id === value || working.current) return;
+    if (id === null) void ask();
     else onChange(id);
+  };
+  const ask = async () => {
+    working.current = true;
+    setChecking(true);
+    const result = (await check?.().catch(() => undefined)) ?? {};
+    working.current = false;
+    setChecking(false);
+    setFound(result);
+    setAsking(true);
   };
   const confirm = () => {
     setAsking(false);
     onChange(null);
   };
   return {
-    asking, setAsking, onDevice, choose, confirm, label: current?.label ?? '',
-    question: `"${name}" will be deleted from ${onDevice ? 'its server' : current.label}, and your other devices will lose it.`,
+    asking, setAsking, onDevice, choose, confirm, label: checking ? 'Checking…' : current?.label ?? '',
+    /** It can't move: `question` says why, and there is nothing to confirm. */
+    refused: !!found.refused,
+    title: found.refused ? `“${name}” Can’t Be Moved` : `Move to This ${DEVICE_NAME}?`,
+    question: found.refused ?? `"${name}" will be deleted from ${onDevice ? 'its server' : current.label}, and your other devices will lose it.`,
   };
 }
 
@@ -51,5 +72,5 @@ export function useContainerLocation(kind: 'list' | 'board', id: string) {
     return !row?.sync || row.sync.deleted || (row.sync.relocating && !row.sync.relocating.back) ? null : row.sync.backend;
   });
   if (!workspace || options.length < 2) return undefined;
-  return { value, options, onChange: (to: string | null) => workspace.setLocation(kind, id, to) };
+  return { value, options, onChange: (to: string | null) => workspace.setLocation(kind, id, to), check: () => workspace.checkMove(kind, id) };
 }

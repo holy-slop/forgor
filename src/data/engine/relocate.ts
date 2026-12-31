@@ -247,6 +247,14 @@ async function relocate<L extends { token?: string }>(ctx: EngineContext, mover:
   await ctx.stored();
   if (!movingOf(ctx, rowOf(ctx, kind, id)) || rowOf(ctx, kind, id)?.sync?.held) return 'next'; // answered or changed meanwhile
   const result = await mover.remove(sync, listed);
+  if (!result.ok && result.holdsOther) {
+    // It holds more than reminders (#56): the server has it, so the move is over and what waited is sent.
+    ctx.log('sync: relocation refused: the list holds more than tasks');
+    setRelocating(ctx, kind, id, (_r, s) => ({ ...without(s, 'relocating'), stays: 'move' }));
+    await reviewListsReadOnly(ctx, pass);
+    ctx.stall();
+    return 'next';
+  }
   if (!result.ok && result.outcome !== 'gone') return failed(ctx, pass, kind, id, result);
   await settle(ctx, kind, id);
   return 'next';

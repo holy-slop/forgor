@@ -528,6 +528,14 @@ test.each<[string, Partial<Conflict>, string[], RegExp, string]>([
     options: [{ id: 'device', label: 'Keep on This iPhone' }, { id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard My Change' }],
     detail: { reason: 'relocating' },
   }, ['Keep on This iPhone', 'Try Again', 'Discard My Change'], /didn’t accept this move/, 'Move not accepted'],
+  ['a list not deleted as it also holds events (#56)', {
+    owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' },
+    options: [{ id: 'retry', label: 'Keep List' }], detail: { reason: 'refused', holdsOther: 'delete' },
+  }, ['Keep List'], /^This list also holds events or journal entries\. Deleting it would delete them too, so it stays where it is\.$/, 'Not deleted: it also holds events'],
+  ['a list not moved to This iPhone as it also holds events (#56)', {
+    owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' },
+    options: [{ id: 'retry', label: 'Keep List' }], detail: { reason: 'refused', holdsOther: 'move' },
+  }, ['Keep List'], /Moving it would delete them too/, 'Not moved: it also holds events'],
   ['a move the server refused', {
     owner: { kind: 'transfer', id: 't' }, kind: 'readOnly', object: { type: 'task', key: 'u', title: 'Report', where: 'Work' },
     options: [{ id: 'retry', label: 'Try Again' }, { id: 'cancel', label: 'Cancel Move' }],

@@ -5,7 +5,7 @@ import { useDemoMenu, type DemoMenuProps } from './useDemoMenu';
 
 /**
  * Home's Demo submenu, while the demo server is connected: go offline and back, fail the next
- * move between lists, hide a list (gone once every list is hidden), so offline edits and
+ * move between lists, add what Forgor doesn't show (an event), hide a list (gone once every list is hidden), so offline edits and
  * recoveries can be tried on the phone without an account (a fresh demo server brings the
  * conflicts). Every item runs `onChange` (a sync pass) after its change.
  */
@@ -21,6 +21,11 @@ export function DemoMenu({ faults, onChange }: DemoMenuProps) {
       <Button label="Fail Next Move" systemImage="arrow.right.circle" testID="demo-fail-move"
         modifiers={[accessibilityLabel('Fail Next Move')]} onPress={() => {
           faults.failNextMove();
+          changed();
+        }} />
+      <Button label="Add Unseen Items" systemImage="archivebox" testID="demo-add-unseen"
+        modifiers={[accessibilityLabel('Add Unseen Items')]} onPress={() => {
+          faults.addUnseen();
           changed();
         }} />
       {/* Nothing left to hide: no empty submenu. */}

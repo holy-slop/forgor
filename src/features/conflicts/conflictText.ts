@@ -1,4 +1,5 @@
 import { DEVICE_NAME } from '../../data/deviceName';
+import { holdsOtherText } from '../../data/losses';
 import type { StorageIssue } from '../../data/store/localStore';
 import type { Conflict } from '../../data/sync/conflicts';
 import { formatValue, type FormatContext } from './format';
@@ -29,18 +30,20 @@ const DESTRUCTIVE: ReadonlySet<string> = new Set(['accept', 'delete', 'discard',
 /**
  * readOnly has several causes: the producer says which (`detail.reason`: a board's refused create
  * or refused change too); a task's is a refused move, and so is a list's or board's whose reason
- * is `relocating` (its move to This iPhone).
+ * is `relocating` (its move to This iPhone). `holdsOther`: a list that wasn't deleted or moved, as
+ * more than reminders would have gone with it.
  */
-export type ReadOnlyCause = 'unreadable' | 'createRefused' | 'move' | 'becameReadOnly' | 'refused' | 'other';
+export type ReadOnlyCause = 'unreadable' | 'createRefused' | 'move' | 'becameReadOnly' | 'holdsOther' | 'refused' | 'other';
 
 export function readOnlyCause(conflict: Conflict): ReadOnlyCause {
   const reason = conflict.detail?.reason;
+  if (conflict.detail?.holdsOther) return 'holdsOther';
   if (reason === 'unreadable') return 'unreadable';
   if (conflict.object.type === 'task' || reason === 'relocating') return 'move';
   return reason === undefined ? 'other' : reason;
 }
 
-const READ_ONLY_TEXT: Record<ReadOnlyCause, (noun: string) => string> = {
+const READ_ONLY_TEXT: Record<Exclude<ReadOnlyCause, 'holdsOther'>, (noun: string) => string> = {
   unreadable: (noun) => `This ${noun}’s saved changes can’t be read on this device, so they can’t be sent.`,
   createRefused: (noun) => `The server didn’t create this ${noun}, so it and its changes can’t be sent.`,
   move: () => 'The server didn’t accept this move.',
@@ -49,7 +52,7 @@ const READ_ONLY_TEXT: Record<ReadOnlyCause, (noun: string) => string> = {
   other: (noun) => `The server didn’t accept changes to this ${noun} (it may be read-only or no longer yours).`,
 };
 
-const READ_ONLY_SHORT: Record<ReadOnlyCause, string> = {
+const READ_ONLY_SHORT: Record<Exclude<ReadOnlyCause, 'holdsOther'>, string> = {
   unreadable: 'Saved changes can’t be read',
   createRefused: 'Not created by the server',
   move: 'Move not accepted',
@@ -79,8 +82,10 @@ function conflictText(conflict: Conflict): string {
       return conflict.detail?.reason === 'relocating'
         ? `You moved this ${noun} to This ${DEVICE_NAME}, but things in it were added or changed in the cloud.`
         : `You deleted this ${noun} here, but things in it were added or changed in the cloud.`;
-    case 'readOnly':
-      return READ_ONLY_TEXT[readOnlyCause(conflict)](noun);
+    case 'readOnly': {
+      const cause = readOnlyCause(conflict);
+      return cause === 'holdsOther' ? holdsOtherText(conflict.detail!.holdsOther!) : READ_ONLY_TEXT[cause](noun);
+    }
   }
 }
 
@@ -100,8 +105,11 @@ function whatHappened(conflict: Conflict): string {
       return 'Moved here and in the cloud';
     case 'containerGone':
       return isContainer(type) ? 'Deleted in the cloud' : `Its ${PLACES[type]} was deleted in the cloud`;
-    case 'readOnly':
-      return READ_ONLY_SHORT[readOnlyCause(conflict)];
+    case 'readOnly': {
+      const cause = readOnlyCause(conflict);
+      if (cause === 'holdsOther') return `Not ${conflict.detail!.holdsOther === 'move' ? 'moved' : 'deleted'}: it also holds events`;
+      return READ_ONLY_SHORT[cause];
+    }
   }
 }
 

@@ -11,7 +11,7 @@ import { makeWorkspace } from '../store/__tests__/fixtures';
 import { conflictId } from '../sync/conflicts';
 import { MemorySyncStore } from '../sync/store';
 import { Workspace } from '../workspace';
-import { listEntry, todoIcs } from './helpers/caldav';
+import { listEntry, todoIcs, eventIcs } from './helpers/caldav';
 
 describe('Workspace', () => {
   it('makeWorkspace seeds lists, tasks, boards, columns, cards and labels', async () => {
@@ -339,6 +339,75 @@ const rename = (workspace: Workspace, listId: string, uid: string, title: string
 describe('Workspace with a backend', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
+
+  describe('a list that also holds an event (#56)', () => {
+    const TEXT = {
+      delete: 'This list also holds events or journal entries. Deleting it would delete them too, so it stays where it is.',
+      move: 'This list also holds events or journal entries. Moving it would delete them too, so it stays where it is.',
+    };
+    async function mixed(event = true) {
+      const { workspace } = await makeWorkspace();
+      const server = demo({ m: 'buy milk' });
+      if (event) server.todos.seed('ev', eventIcs('ev'), WORK.url);
+      const network = { online: true };
+      server.todos.network = network;
+      server.lists.network = network;
+      await workspace.connect(server.adapter);
+      await settle();
+      const id = listIdOf(workspace, 'Work');
+      await workspace.meta.setGroups([{ id: 'g', name: 'G', listIds: [id] }]);
+      return { workspace, server, network, id, live: () => !workspace.store.getState().tables.lists.get(id)?.sync?.deleted };
+    }
+
+    it('online: says at once why it can’t be deleted or moved, and changes nothing', async () => {
+      const { workspace, id, live } = await mixed();
+      expect(await workspace.deleteList(id)).toBe(TEXT.delete);
+      expect(await workspace.checkMove('list', id)).toEqual({ refused: TEXT.move });
+      await settle(1000);
+      expect(live()).toBe(true);
+      expect(workspace.conflicts.getSnapshot().conflicts).toEqual([]);
+      workspace.dispose();
+    });
+
+    it('offline: it goes, and comes back in its group once the server is asked', async () => {
+      const { workspace, server, network, id, live } = await mixed();
+      network.online = false;
+      expect(await workspace.checkMove('list', id)).toEqual({});
+      expect(await workspace.deleteList(id)).toBeUndefined();
+      expect(live()).toBe(false);
+      network.online = true;
+      await workspace.sync();
+      await settle();
+      expect(live()).toBe(true);
+      expect(workspace.conflicts.getSnapshot().conflicts).toMatchObject([{ kind: 'readOnly', detail: { holdsOther: 'delete' } }]);
+      expect((await workspace.meta.getGroups())[0].listIds).toEqual([id]);
+      expect(server.lists.all()).toHaveLength(1);
+      workspace.dispose();
+    });
+
+    it('a check that isn’t answered in time doesn’t hold the delete up', async () => {
+      const { workspace, server, id, live } = await mixed();
+      jest.spyOn(server.adapter.lists!, 'holdsOther').mockReturnValue(new Promise(() => undefined));
+      const deleted = workspace.deleteList(id);
+      await jest.advanceTimersByTimeAsync(7_999);
+      expect(live()).toBe(true);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(await deleted).toBeUndefined();
+      expect(live()).toBe(false);
+      workspace.dispose();
+    });
+
+    it('without events it goes, and leaves its group once the server deleted it', async () => {
+      const { workspace, server, id } = await mixed(false);
+      expect(await workspace.checkMove('list', id)).toEqual({});
+      await workspace.deleteList(id);
+      await workspace.sync();
+      await settle();
+      expect(server.lists.all()).toEqual([]);
+      expect((await workspace.meta.getGroups())[0].listIds).toEqual([]);
+      workspace.dispose();
+    });
+  });
 
   it('connect pulls the demo lists into the store; a user edit triggers a pass (debounced) that sends it', async () => {
     const { workspace } = await makeWorkspace();

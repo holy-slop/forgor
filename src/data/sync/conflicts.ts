@@ -55,8 +55,10 @@ export interface Conflict {
   /**
    * E.g. new children, texts available to Copy. `keys`: the affected objects' keys, in the same
    * order. `reason`: why a `readOnly` conflict exists, where its owner has several causes.
+   * `holdsOther`: a list wasn't deleted or moved as it holds more than reminders (#56; its reason is
+   * `refused`, as earlier versions have no text for a new one).
    */
-  detail?: { affected?: string[]; keys?: string[]; texts?: string[]; reason?: ConflictReason };
+  detail?: { affected?: string[]; keys?: string[]; texts?: string[]; reason?: ConflictReason; holdsOther?: 'delete' | 'move' };
   detectedAt: string;
 }
 

@@ -15,6 +15,8 @@ export interface TaskListInfo {
   /** #RRGGBB */
   color?: string;
   ctag?: string;
+  /** What the calendar may hold as the server lists it (`VTODO`, `VEVENT`, …); absent when unknown. */
+  components?: string[];
 }
 
 /** The task-list operations the lists adapter sends; mutations return the resulting list metadata, except deletion. */
@@ -27,4 +29,6 @@ export interface ListCollections {
   createList(input: Pick<TaskListInfo, 'displayName' | 'color' | 'icon' | 'order'>, slug?: string): Promise<TaskListInfo>;
   updateList(url: string, patch: Partial<Pick<TaskListInfo, 'displayName' | 'color' | 'icon' | 'order'>>): Promise<TaskListInfo>;
   deleteList(url: string): Promise<void>;
+  /** The calendar holds something other than reminders now (an event, a journal entry), which deleting it would delete too. */
+  holdsOther(url: string): Promise<boolean>;
 }

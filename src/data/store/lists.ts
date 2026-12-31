@@ -46,9 +46,21 @@ export function reorderLists(tx: Tx, ids: readonly string[]): void {
   ids.forEach((id, order) => updateList(tx, id, { order }));
 }
 
+/**
+ * The list and its tasks go. A synced list's stay as tombstones until its delete is done on the server
+ * (also a task not sent yet), as it can still come back: refused, or kept (#29, #56). Then it is as it
+ * was, so the tasks deleted before it are noted.
+ */
 export function deleteList(tx: Tx, id: string): void {
-  for (const rid of tx.state().index.taskIdByUid.get(id)?.values() ?? []) tx.remove('tasks', rid);
+  const sync = tx.get('lists', id)?.sync;
+  const before = sync ? [...tx.state().tables.tasks].flatMap(([rid, row]) => (row.data.listId === id && row.sync?.deleted ? [rid] : [])) : [];
+  for (const rid of tx.state().index.taskIdByUid.get(id)?.values() ?? []) {
+    if (sync && !tx.raw('tasks', rid)?.sync) tx.setSync('tasks', rid, { backend: sync.backend });
+    tx.remove('tasks', rid);
+  }
   removeContainer(tx, 'lists', id);
+  const deleted = tx.raw('lists', id)?.sync;
+  if (deleted && before.length) tx.setSync('lists', id, { ...deleted, deletedBefore: before });
 }
 
 function writeTask(tx: Tx, listId: string, uid: string, task: Task, before: Task | undefined, id: string | undefined): void {

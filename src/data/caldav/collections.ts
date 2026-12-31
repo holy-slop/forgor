@@ -86,6 +86,12 @@ function changes(patch: Patch, create = false) {
     (remove ? '<d:remove><d:prop><f:list-icon/></d:prop></d:remove>' : '');
 }
 
+/** Finds the calendar's objects of one kind, by address only: the server answers it from its index, without reading them. */
+const findObjects = (component: string) => xml('c:calendar-query', `<d:prop><d:getetag/></d:prop>
+  <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="${component}"/></c:comp-filter></c:filter>`);
+/** What a calendar can hold beside reminders. */
+const OTHER_COMPONENTS = ['VEVENT', 'VJOURNAL'];
+
 // Resolve prefixes in scope, including Sabre's per-property xmlns:x1 declarations.
 function qualify(node: Element, inherited: Record<string, string>) {
   const scope = { ...inherited };
@@ -146,8 +152,8 @@ function parseList(row: Element, home: string): TaskListInfo[] {
     return children(stat, 'd:prop');
   });
   const get = (name: string) => props.flatMap(p => children(p, name))[0];
-  if (!children(get('d:resourcetype'), 'c:calendar').length ||
-      !children(get('c:supported-calendar-component-set'), 'c:comp').some(c => c.attributes?.name === 'VTODO')) return [];
+  const components = children(get('c:supported-calendar-component-set'), 'c:comp').map(c => String(c.attributes?.name));
+  if (!children(get('d:resourcetype'), 'c:calendar').length || !components.includes('VTODO')) return [];
   if (slugOf(url).startsWith('app-generated--')) return [];
   const privileges = children(get('d:current-user-privilege-set'), 'd:privilege');
   const order = value(get('a:calendar-order'))?.trim();
@@ -157,6 +163,7 @@ function parseList(row: Element, home: string): TaskListInfo[] {
     readOnly: !privileges.some(p => children(p, 'd:write').length || children(p, 'd:write-content').length),
     order: order && Number.isSafeInteger(Number(order)) ? Number(order) : undefined,
     icon: value(get('f:list-icon'))?.trim() || undefined,
+    components,
   }];
 }
 
@@ -173,17 +180,22 @@ export class CalDavCollections implements ListCollections {
     }
   }
 
+  private async send(method: string, url: string, body?: string) {
+    const response = await this.client.fetch(url, {
+      method, body, redirect: 'error',
+      headers: {
+        ...this.client.headers,
+        ...(body ? { 'Content-Type': 'application/xml; charset=utf-8' } : {}),
+        ...(method === 'PROPFIND' || method === 'REPORT' ? { Depth: '1' } : {}),
+      },
+    });
+    if (!response.ok) throw new HttpError(`${method} failed (HTTP ${response.status})`, response.status);
+    return response;
+  }
+
   private async request(method: string, url: string, body?: string) {
     try {
-      const response = await this.client.fetch(url, {
-        method, body, redirect: 'error',
-        headers: {
-          ...this.client.headers,
-          ...(body ? { 'Content-Type': 'application/xml; charset=utf-8' } : {}),
-          ...(method === 'PROPFIND' ? { Depth: '1' } : {}),
-        },
-      });
-      if (!response.ok) throw new HttpError(`${method} failed (HTTP ${response.status})`, response.status);
+      const response = await this.send(method, url, body);
       if (method === 'PROPFIND') return responses(await response.text()).flatMap(row => parseList(row, url)).sort(compareLists);
       if (response.status === 207) {
         const rows = responses(await response.text());
@@ -233,6 +245,20 @@ export class CalDavCollections implements ListCollections {
     const body = changes(patch);
     if (body) await this.request('PROPPATCH', target, xml('d:propertyupdate', body));
     return this.readBack(target);
+  }
+
+  /** One request for each kind; any object in an answer counts, whatever its row says. An answer that can't be read throws. */
+  async holdsOther(url: string) {
+    const target = collectionUrl(await this.home(), url);
+    try {
+      for (const component of OTHER_COMPONENTS) {
+        const response = await this.send('REPORT', target, findObjects(component));
+        if (responses(await response.text()).length) return true;
+      }
+      return false;
+    } catch (error) {
+      throw toAppError(error);
+    }
   }
 
   async deleteList(url: string) {

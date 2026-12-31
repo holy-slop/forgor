@@ -146,6 +146,11 @@ export class MemoryTodoStore implements TodoStore {
     this.touch(url);
   }
 
+  /** The list holds an object without a reminder (an event, a journal entry), as `ListCollections.holdsOther` finds them. */
+  holdsOther(collectionUrl: string): boolean {
+    return [...this.objects].some(([url, o]) => collectionOf(url) === collectionUrl && !/^BEGIN:VTODO\s*$/m.test(o.ics));
+  }
+
   icsOf(uid: string, collectionUrl = this.collectionUrl): string | undefined {
     return this.objects.get(`${collectionUrl}${uid}.ics`)?.ics;
   }

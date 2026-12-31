@@ -137,6 +137,18 @@ test('Delete List (Home or List Settings) deletes it with its tasks, settings an
   expect(await deletion.remove(ids.A)).toBe('Could not delete the list. Try again.');
 });
 
+test('a list its server won’t let go of (it also holds events) stays, and Home says why', async () => {
+  const { services, deletion, box, names, root, ids } = await mount();
+  jest.spyOn(services.account, 'deleteList').mockResolvedValue('It holds events.');
+  let result: string | undefined;
+  await act(async () => { result = await deletion.remove(ids.B); });
+  expect(result).toBe('It holds events.');
+  await act(async () => { result = await box.view.remove({ kind: 'List', item: box.view.lists.find(l => l.id === ids.B)! }); });
+  expect(result).toBe('It holds events.');
+  expect(names()).toContain('B');
+  await act(async () => root.unmount());
+});
+
 test('a read-only list is not deleted or moved', async () => {
   const { ids, deletion, box, names, root } = await mount({}, (workspace) => workspace.store.transact((tx) => {
     tx.put('lists', 'r', { id: 'r', name: 'R', color: '#007AFF', order: 9, readOnly: true });

@@ -143,7 +143,8 @@ export function useHome(services: HomeServices, active: boolean) {
     // The groups keep their places among the lists that stay.
     const positions = new Map(placeGroups(rows, shownGroups(), listId).map(g => [g.id, g.position]));
     try {
-      await account.deleteList(listId);
+      const refused = await account.deleteList(listId);
+      if (refused) return refused;
     } catch (e) {
       return errorText(e) || 'Could not delete the list. Try again.';
     }

@@ -610,7 +610,23 @@ Content-Type: application/xml; charset=utf-8
 
 ### B.3 Delete a task list (trash bin)
 
-**How Forgor uses this** — Keep permanent deletion for throwaway test cleanup.
+**How Forgor uses this** — Never delete a calendar that holds events or journal entries; keep permanent deletion for throwaway test cleanup.
+
+Before each `DELETE` Forgor asks for what else the calendar holds (`CalDavCollections.holdsOther`), once for `VEVENT` and once for `VJOURNAL`:
+
+```
+REPORT https://cloud.example.com/remote.php/dav/calendars/{user}/{slug}/
+Depth: 1
+
+<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:prop><d:getetag/></d:prop>
+  <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"/></c:comp-filter></c:filter>
+</c:calendar-query>
+```
+
+- `207` with one `d:response` per object, none when there is none. A filter on the component alone is answered from the index (`calendarobjects.componenttype`) without reading the objects; asking for "anything but VTODO" would read them all **[src]**. Not tried on a server yet ([how to](live-scripts.md#trying-the-check-for-events)).
+- No check for a list whose `supported-calendar-component-set` is only `VTODO`: the server refuses anything else in it, and the set can't be changed later (B.2) **[src]**. An unknown set is checked.
+- Objects in the trash bin don't count, as they don't show in a query.
 
 ```
 DELETE https://cloud.example.com/remote.php/dav/calendars/{user}/{slug}/
@@ -931,7 +947,7 @@ These are Forgor decisions. The server provides no guarantee that a request whos
 
 A create (`If-None-Match: *` at a file name claimed on the device) that meets a 412 reads that file: the same UID is an earlier try that landed (adopted when it matches a candidate, else merged); another UID takes a fresh file name (`taken`, once per pass); a vacant file is tried again twice, then the failure counts as transient (decision 10).
 
-**Lists** — A list is created at an address claimed on the device and stored, marked `attempted`, before its MKCALENDAR. A 405 or 409 means the address is taken: after a try that may have landed the list there is adopted, otherwise another address is claimed and stored before the next try (at most three). Its tasks go out once the list is confirmed (its create answered, or listed). Before a list's DELETE, its tasks are read again when they were never read or the ctag moved since (`contentToken`); a task Forgor didn't know (new, or another ETag) asks first (`containerDeleteChanged`). A list missing from discovery or turned read-only with unsent work becomes `containerGone` or `readOnly`.
+**Lists** — A list is created at an address claimed on the device and stored, marked `attempted`, before its MKCALENDAR. A 405 or 409 means the address is taken: after a try that may have landed the list there is adopted, otherwise another address is claimed and stored before the next try (at most three). Its tasks go out once the list is confirmed (its create answered, or listed). Before a list's DELETE, its tasks are read again when they were never read or the ctag moved since (`contentToken`); a task Forgor didn't know (new, or another ETag) asks first (`containerDeleteChanged`). Directly before the DELETE the calendar is asked for events and journal entries (B.3): with any it isn't deleted, and an answer that fails or can't be read sends no DELETE. A list missing from discovery or turned read-only with unsent work becomes `containerGone` or `readOnly`.
 
 **Deck** — Deck has no conditional writes (A.6), so the sync engine reads before every write and keeps no op queue: what waits to be sent is a row's state against its stored base. Each pass lists the boards (a 404 means the server has no Deck app: no boards, and the boards step skips quietly), then reads every board whose `lastModified` changed or that has changes to send. Every board, column, tag and card write reads the item fresh in the same pass, merges base, local and fresh, and writes only the fields that differ from the fresh read; nothing is written when the cloud already has the result. A card edit is a GET of the card, then the tag assign and remove calls, then one full PUT built from that read plus the merged fields (so owner, start date, type and order survive). A change the cloud makes between that read and the write can still be overwritten: this race window cannot be closed on the client. Within a board the pass sends column and tag creates, renames and order first, then card moves and the cards' other changes, then column and tag deletes, then comments. Deck answers a missing id with 403 or 404; tell gone from forbidden by reading the container again (a card GET that 404s is looked up in the stack listing: still listed, it is read at its place; absent, the edit is `editedDeleted`: Restore with My Edits, as a new card, or Accept Deletion). Deck answers some refusals with a 500 and a readable message ("Operation not allowed. This board is archived.", "Label does not exist"): the transport maps the known ones to fixed wording (`DeckRefusal`, never the body itself) and they refuse the change at once. Offline and sign-in failures end the pass without counting an attempt; other 5xx, 408, 429 and non-HTTP errors count an attempt and refuse the change on the fifth (`MAX_ATTEMPTS`); any other 4xx refuses it at once. A refused change waits in a `readOnly` conflict with Try Again and Discard My Change (which rolls it back).
 

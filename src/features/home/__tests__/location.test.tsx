@@ -168,3 +168,27 @@ test('LocationRow shows the matching option\'s label, or the device, when the va
   expect(shown()).not.toContain('Nextcloud');
   await act(async () => root.unmount());
 });
+
+test('a list that can’t move says why instead of asking', async () => {
+  const root = createRoot();
+  const onChange = jest.fn();
+  let answer: (check: { refused?: string }) => void = () => {};
+  const options = [{ id: null, label: 'On This iPhone' }, { id: 'demo', label: 'Demo Server' }];
+  await act(async () => root.render(<LocationRow value="demo" options={options} onChange={onChange} testID="location-row" name="Work"
+    check={() => new Promise((resolve) => { answer = resolve; })} />));
+  const find = (id: string) => root.container.queryAll((i) => i.props.testID === id)[0]?.props;
+  const alert = () => root.container.queryAll((i) => i.type === 'Alert')[0];
+  const texts = (node: any) => node.queryAll((i: any) => typeof i.props.children === 'string').map((i: any) => i.props.children);
+  await act(async () => find('location-option-device').onPress());
+  expect(texts(root.container)).toContain('Checking…');
+  expect(alert().props.isPresented).toBe(false);
+  await act(async () => answer({ refused: 'It holds events.' }));
+  expect(alert().props).toMatchObject({ isPresented: true, title: '“Work” Can’t Be Moved' });
+  expect(texts(alert().queryAll((i: any) => i.type === 'Message')[0])).toEqual(['It holds events.']);
+  expect(find('location-confirm')).toBeUndefined();
+  expect(find('location-cancel').label).toBe('OK');
+  await act(async () => find('location-cancel').onPress());
+  expect(alert().props.isPresented).toBe(false);
+  expect(onChange).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
+});

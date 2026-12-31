@@ -39,7 +39,7 @@ function groupOf(conflict: Conflict): Group {
   if (conflict.kind === 'containerGone') return 'gone';
   if (conflict.kind !== 'readOnly') return 'conflicts';
   const cause = readOnlyCause(conflict);
-  return cause === 'refused' || cause === 'createRefused' || cause === 'move' ? 'refused' : 'read-only';
+  return cause === 'refused' || cause === 'createRefused' || cause === 'move' || cause === 'holdsOther' ? 'refused' : 'read-only';
 }
 
 /** How a conflict's values read: a parent of a task in a list by its title. */

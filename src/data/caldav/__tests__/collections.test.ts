@@ -150,6 +150,39 @@ it('patches only given fields, checks every status, and deletes normally', async
   expect(JSON.stringify(send.mock.calls[1])).not.toContain('No-Trashbin');
 });
 
+const hit = `<d:response><d:href>/remote.php/dav/calendars/u/tasks/ev.ics</d:href>${stat('<d:getetag>"1"</d:getetag>')}</d:response>`;
+
+it('says what a listed calendar may hold', async () => {
+  send.mockResolvedValue(reply(multi(row('mixed') + row('tasks').replace('<cal:comp name="VEVENT"/>', ''))));
+  expect((await lists.listTaskLists()).map((list) => list.components)).toEqual([['VEVENT', 'VTODO'], ['VTODO']]);
+});
+
+it('asks for events and journal entries by address only', async () => {
+  const url = HOME + 'tasks/';
+  send.mockImplementation(async () => reply(multi('')));
+  expect(await lists.holdsOther(url)).toBe(false);
+  expect(send.mock.calls.map(([to, init]) => [to, init.method, init.headers.Depth])).toEqual([[url, 'REPORT', '1'], [url, 'REPORT', '1']]);
+  const [events, journals] = send.mock.calls.map(([, init]) => init.body);
+  expect(events).toContain('<c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"/></c:comp-filter>');
+  expect(journals).toContain('<c:comp-filter name="VJOURNAL"/>');
+  expect(events + journals).not.toContain('calendar-data');
+});
+
+it.each([['an event', [hit]], ['a journal entry', ['', hit]], ['a row without a readable status', ['<d:response><d:href>x</d:href></d:response>']]])(
+  'a calendar with %s holds more than reminders', async (_name, answers) => {
+    for (const rows of answers) send.mockResolvedValueOnce(reply(multi(rows)));
+    expect(await lists.holdsOther(HOME + 'tasks/')).toBe(true);
+  });
+
+it.each([['no multistatus', () => reply('<html/>', 200)], ['an empty body', () => reply('', 207)], ['a refusal', () => reply('', 403)], ['a server error', () => reply('', 500)]])(
+  'an answer that says nothing (%s) is a failure, not an empty calendar', async (_name, answer) => {
+    send.mockImplementation(async () => answer());
+    await expect(lists.holdsOther(HOME + 'tasks/')).rejects.toMatchObject({ name: 'HttpError' });
+    send.mockReset();
+    send.mockResolvedValueOnce(reply(multi(''))).mockResolvedValueOnce(answer());
+    await expect(lists.holdsOther(HOME + 'tasks/')).rejects.toMatchObject({ name: 'HttpError' });
+  });
+
 it('rejects unsafe targets and maps authentication errors', async () => {
   await expect(lists.deleteList(HOME + '../')).rejects.toThrow();
   expect(send).not.toHaveBeenCalled();

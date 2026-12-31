@@ -13,6 +13,13 @@ export interface SyncMeta {
   attempts?: number;
   /** On a list or board: the user moved it to this device; the engine deletes it on `backend` first (`engine/relocate.ts`, #55). */
   relocating?: Relocating;
+  /**
+   * On a list: its delete, or its move to this device, was refused because it holds more than
+   * reminders (#56). It is whole and synced again; the user hasn't answered the conflict that says so.
+   */
+  stays?: 'delete' | 'move';
+  /** On a deleted list: the ids of its tasks deleted before it, which stay deleted if the list comes back. */
+  deletedBefore?: string[];
 }
 
 /**

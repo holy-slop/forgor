@@ -311,6 +311,20 @@ describe('the demo server', () => {
     expect(await title()).toBe('Pay the rent');
   });
 
+  it('Add Unseen Items: Work holds an event, so it can’t be deleted, also after a restart', async () => {
+    const records = new MemorySyncStore();
+    const server = await createDemoServer({ now: () => NOW, records, timers: manualTimers().timers });
+    const work = async (from: typeof server) => (await from.adapter.lists!.listContainers()).find((l) => l.fields.name === 'Work')!.ref;
+    expect(await server.adapter.lists!.holdsOther(await work(server))).toBe(false);
+    server.faults.addUnseen();
+    const tasks = await server.adapter.lists!.readContents(await work(server));
+    expect(tasks.map((t) => t.task.title)).not.toContain('Team lunch');
+    await server.save();
+    const again = await createDemoServer({ now: () => NOW, records, timers: manualTimers().timers });
+    expect(await again.adapter.lists!.removeList(await work(again))).toMatchObject({ ok: false, holdsOther: true });
+    expect(await work(again)).toBeDefined();
+  });
+
   it('Fail Next Move fails one move; Hide a List leaves the list out of the listing', async () => {
     const records = new MemorySyncStore();
     const server = await createDemoServer({ now: () => NOW, records, timers: manualTimers().timers });

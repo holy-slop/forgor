@@ -32,7 +32,7 @@ jest.mock('../../smart/SmartEditor', () => ({}));
 jest.mock('../../tasks/details/TaskDetailsSheet', () => ({ TaskDetailsSheet: 'Sheet' }));
 jest.mock('../../../ui/components/NoticeAlert', () => ({ NoticeAlert: 'NoticeAlert', NEXT_NOTICE_DELAY_MS: 400 }));
 
-const ITEMS = ['demo-offline', 'demo-fail-move', 'demo-hide-list'];
+const ITEMS = ['demo-offline', 'demo-fail-move', 'demo-add-unseen', 'demo-hide-list'];
 
 let workspace: Workspace;
 let run: jest.Mock;
@@ -59,6 +59,7 @@ function fakeFaults(): DemoFaults & { hidden: string[] } {
     },
     hidden: [],
     failNextMove: jest.fn(),
+    addUnseen: jest.fn(),
     hideList(id: string) {
       this.hidden.push(id);
       tell();

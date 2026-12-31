@@ -22,7 +22,10 @@ export interface TaskRef extends TaskAddress { etag: string }
 export interface RemoteTask { ref: TaskRef; task: Task; origin: { ics: string } }
 
 export type Outcome = 'stale' | 'gone' | 'taken' | 'refused' | 'offline' | 'auth' | 'transient';
-export type WriteResult<T> = { ok: true; value: T } | { ok: false; outcome: Outcome; message?: string };
+/**
+ * `holdsOther` (`removeList`): refused here, before the DELETE, as the list holds more than reminders.
+ */
+export type WriteResult<T> = { ok: true; value: T } | { ok: false; outcome: Outcome; message?: string; holdsOther?: true };
 
 export interface ListsBackend {
   readonly supports: { listIcons: boolean; subtasks: boolean; recurrence: boolean };
@@ -40,6 +43,16 @@ export interface ListsBackend {
   createList(ref: ListRef, fields: ListFields, attempt: { attempted: boolean; claim(ref: ListRef): Promise<void> }): Promise<WriteResult<RemoteList>>;
   /** `iconRefused`: the server refused the icon (a dead property); the rest was saved. */
   updateList(ref: ListRef, patch: Partial<ListFields>): Promise<WriteResult<RemoteList & { iconRefused?: boolean }>>;
+  /**
+   * The list holds more than reminders now (events, journal entries), which deleting it would delete
+   * too. No request when it was listed as one for reminders only. Throws when it can't be told.
+   */
+  holdsOther(ref: ListRef): Promise<boolean>;
+  /**
+   * Asks `holdsOther` directly before the DELETE, whoever deletes: a list that does is refused
+   * (`holdsOther`), and a check that fails sends no DELETE (offline and sign-in as such, a missing
+   * list is gone already, anything else is a failure another try may get past).
+   */
   removeList(ref: ListRef): Promise<WriteResult<void>>;
   /** The address a new task gets (`fresh`: a new file name after a collision). */
   claimTask(list: ListRef, uid: string, fresh?: boolean): TaskAddress;

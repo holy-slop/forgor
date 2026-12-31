@@ -176,6 +176,7 @@ export function testScopedLists(lists: ListCollections, lookup: TaskListLookup):
   const made = new Set<string>();
   return {
     listTaskLists: () => lists.listTaskLists(),
+    holdsOther: (url) => lists.holdsOther(url),
     async createList(input, slug) {
       assertTestName(input.displayName);
       if (input.displayName === TEST_LIST_NAME) throw new OutsideTestScopeError('the standing test list is never created here');

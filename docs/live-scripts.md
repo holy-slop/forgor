@@ -23,3 +23,12 @@
 | `npm run nc:boards` | Sync a throwaway board **Spike Test <timestamp>** through the sync engine: create with columns and a tag, a card with a due date and the tag, a merge with another client, a description clash kept as a copy, a move, a comment posted once, delete; then a device board **Spike Test Relocate <timestamp>** moved to Nextcloud and back |
 | `npm run nc:deck-integration` | Exercise columns, cards, labels, due queries and comments on an existing board named exactly **Spike Test** |
 | `npm run nc:fixtures` | Read the test list and **replace** the local fixture directory `src/model/__tests__/fixtures/nextcloud/` |
+
+## Trying the check for events
+
+Whether the server answers the REPORT before a list's DELETE ([#56](conflicts.md#lists), [B.3](nextcloud-api.md#b3-delete-a-task-list-trash-bin)) as expected has only been read in its source. To try it, with the owner's OK for the run:
+
+1. In the web app's Calendar, create a calendar **Spike Test Events <date>** and put one event in it. Lists the scripts make take reminders only, so they can't hold one.
+2. Run a short script with `tsx` that builds `CalDavCollections` as `nc:lists` does, wraps it in `testScopedLists`, finds the calendar by that exact `serverDisplayName` and prints only `components` and the answer of `holdsOther(url)`. It only reads. Expect `VEVENT` among the components and `true`.
+3. Delete the event in the web app and run it again: `false`. A reminder added to the calendar changes nothing.
+4. For the whole path, call the adapter's `removeList` (`createListsBackend` over the same wrapper) while the event is there: `holdsOther: true` and no DELETE. The wrapper would refuse the DELETE anyway, as this run didn't create the calendar. Delete the calendar in the web app afterwards.

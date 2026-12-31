@@ -10,8 +10,9 @@ import { optionId, useContainerLocation, useLocationRow, type LocationRowProps }
  * change applies at once (not on Done). Moving a synced one to the device asks first, because the
  * backend's copy goes for every device: "Move to This Device?".
  */
-export function LocationRow({ value, options, onChange, testID, name }: LocationRowProps) {
-  const { asking, setAsking, onDevice, choose, confirm, label, question } = useLocationRow({ value, options, onChange, name });
+export function LocationRow({ value, options, onChange, check, testID, name }: LocationRowProps) {
+  const { asking, setAsking, onDevice, choose, confirm, label, title, question, refused } =
+    useLocationRow({ value, options, onChange, check, name });
   return (
     <>
       <PickerRow label="Location" value={label} icon={onDevice ? 'iphone' : 'icloud.fill'}
@@ -20,9 +21,9 @@ export function LocationRow({ value, options, onChange, testID, name }: Location
           <MenuItem key={o.id ?? 'device'} testID={optionId(o.id)} label={o.label} selected={o.id === value} onPress={() => choose(o.id)} />
         ))}
       </PickerRow>
-      <Dialog isPresented={asking} title={`Move to This ${DEVICE_NAME}?`} message={question} onDismiss={() => setAsking(false)}
-        confirm={{ label: 'Move', accessibilityLabel: `Move to This ${DEVICE_NAME}`, role: 'destructive', testID: 'location-confirm', onPress: confirm }}
-        cancel={{ label: 'Cancel', testID: 'location-cancel', onPress: () => setAsking(false) }} />
+      <Dialog isPresented={asking} title={title} message={question} onDismiss={() => setAsking(false)}
+        confirm={refused ? { label: 'OK', testID: 'location-cancel', onPress: () => setAsking(false) } : { label: 'Move', accessibilityLabel: `Move to This ${DEVICE_NAME}`, role: 'destructive', testID: 'location-confirm', onPress: confirm }}
+        cancel={refused ? undefined : { label: 'Cancel', testID: 'location-cancel', onPress: () => setAsking(false) }} />
     </>
   );
 }

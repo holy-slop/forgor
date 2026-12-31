@@ -7,17 +7,19 @@ import { hasComments } from './engine/contentRows';
 import { SyncEngine } from './engine/engine';
 import { errorCategory } from './errorText';
 import type { LocalMeta } from './local';
+import { holdsOtherText } from './losses';
 import { BoardSession } from './store/boardSession';
 import { createBoard, deleteBoard, deleteLabel, mergeLabel, setBoardLocation, updateLabel } from './store/boards';
 import { createList, deleteList, moveTasks, reorderLists, retagAllTasks, setListLocation, updateList } from './store/lists';
 import { ListSession } from './store/listSession';
 import { LocalStore, storageIssue, type StorageIssue, type StorageIssues } from './store/localStore';
-import type { TableName } from './store/types';
+import { listConfirmed, type ListSync } from './engine/types';
+import type { SyncMeta, TableName } from './store/types';
 import { ConflictCenter, type Resolution } from './sync/conflicts';
 import type { Connectivity } from './sync/connectivity';
 import { SyncScheduler, type SyncTarget } from './sync/scheduler';
 import type { SyncStore } from './sync/store';
-import type { Timers } from './timers';
+import { realTimers, type Timers } from './timers';
 
 export interface WorkspaceOptions {
   records: SyncStore;
@@ -62,11 +64,21 @@ const DEVICE: Location = { id: null, label: `On This ${DEVICE_NAME}` };
 /** A board on the device keeps everything. */
 const ALL_BOARD_FEATURES: BoardsBackend['supports'] = { comments: true, labels: true, doneColumns: true };
 
+/** What was found out before a list or board moves to this device (`Workspace.checkMove`). */
+export interface MoveCheck {
+  /** It can't move, and why. */
+  refused?: string;
+}
+
+/** How long a delete or a move waits for its check; then it goes on as if offline (the engine checks again). */
+const CHECK_MS = 8_000;
+
 /** A connected backend: its engine, the scheduler driving it, and the hooks to undo. */
 interface Connection {
   backend: ConnectedBackend;
   /** What its boards part can store (comments only with every comment call, as the engine syncs them). */
   boards?: BoardsBackend['supports'];
+  adapter: BackendAdapter;
   engine: SyncEngine;
   scheduler: SyncScheduler;
   /** Resolves once the engine's pass in progress (if any) has ended. */
@@ -254,6 +266,7 @@ export class Workspace implements StorageIssues {
     this.connection = {
       backend: { id: adapter.id, label: adapter.label, lists: !!adapter.lists, boards: !!adapter.boards },
       boards: adapter.boards && { ...adapter.boards.supports, comments: hasComments(adapter.boards) },
+      adapter,
       engine,
       scheduler,
       settled: () => running.catch(() => undefined),
@@ -411,10 +424,52 @@ export class Workspace implements StorageIssues {
     this.store.transact((tx) => reorderLists(tx, ids));
   }
 
-  async deleteList(id: string): Promise<void> {
+  /**
+   * Deletes the list. Resolves with why not when its server says at once that it holds more than
+   * reminders (#56); unknown now (offline, no answer), it goes, and the engine checks before it deletes
+   * anything. A synced list can still come back, so its device metadata (its group, its icon) stays
+   * until the engine is done with it (`onListRemoved`).
+   */
+  async deleteList(id: string): Promise<string | void> {
+    if (await this.listHoldsOther(id)) return holdsOtherText('delete');
     this.store.transact((tx) => deleteList(tx, id));
     this.dropListSession(id);
-    await this.meta.removeList(id);
+    if (!this.store.getState().tables.lists.has(id)) await this.meta.removeList(id);
+  }
+
+  /** What there is to say before the list or board moves to this device (nothing: `{}`). */
+  async checkMove(kind: 'list' | 'board', id: string): Promise<MoveCheck> {
+    return kind === 'list' && (await this.listHoldsOther(id)) ? { refused: holdsOtherText('move') } : {};
+  }
+
+  /** The list's server says now that it holds more than reminders (#56). False when that isn't known. */
+  private async listHoldsOther(id: string): Promise<boolean> {
+    const sync = this.store.getState().tables.lists.get(id)?.sync as ListSync | undefined;
+    const lists = this.reachable(sync)?.lists;
+    if (!sync || !lists || sync.deleted || !listConfirmed(sync)) return false;
+    return (await this.answerOf(lists.holdsOther({ href: sync.remote!.href }))) ?? false;
+  }
+
+  /** The adapter that syncs the row, while it is connected and not known offline. */
+  private reachable(sync: SyncMeta | undefined): BackendAdapter | undefined {
+    const connection = this.connection;
+    return sync && connection?.adapter.id === sync.backend && !this.statusSnapshot.offline ? connection.adapter : undefined;
+  }
+
+  /** The answer, or undefined when the request fails or takes too long. */
+  private async answerOf<T>(request: Promise<T>): Promise<T | undefined> {
+    let cancel: () => void = () => undefined;
+    const late = new Promise<undefined>((resolve) => {
+      cancel = (this.timers ?? realTimers).set(() => resolve(undefined), CHECK_MS);
+    });
+    try {
+      return await Promise.race([request, late]);
+    } catch (error) {
+      this.log?.(`check before a delete or move failed: ${errorCategory(error)}`);
+      return undefined;
+    } finally {
+      cancel();
+    }
   }
 
   /** A list gone from the device: its cached session lets go (a route that holds it keeps its last state). */

@@ -21,6 +21,7 @@ function withCtags(lists: ListCollections, todos: MemoryTodoStore): ListCollecti
     createList: async (input, slug) => tagged(await lists.createList(input, slug)),
     updateList: async (url, patch) => tagged(await lists.updateList(url, patch)),
     deleteList: (url) => lists.deleteList(url),
+    holdsOther: async (url) => (await lists.holdsOther(url)) || todos.holdsOther(url),
   };
 }
 
@@ -81,6 +82,7 @@ export function createDemoAdapter(servers: DemoServers, options: DemoAdapterOpti
           createList: after((input, slug) => lists.createList(input, slug), served),
           updateList: after((url, patch) => lists.updateList(url, patch), served),
           deleteList: after((url) => lists.deleteList(url), served),
+          holdsOther: (url) => lists.holdsOther(url),
         } : lists,
         todos: served ? servedTodos(servers.todos, served) : servers.todos,
         home: async () => DEMO_HOME,

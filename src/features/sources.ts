@@ -52,8 +52,11 @@ export interface AccountSource {
   updateList(listId: string, patch: Partial<Pick<TaskList, 'name' | 'color' | 'icon' | 'order'>>): void;
   /** Gives the lists these orders: 0, 1, 2, … in the order given. */
   reorderLists(listIds: readonly string[]): void;
-  /** Deletes the list with its tasks and its device settings, and takes it out of its group. */
-  deleteList(listId: string): Promise<void>;
+  /**
+   * Deletes the list with its tasks and its device settings, and takes it out of its group. Resolves
+   * with why not, to show, when its server has more in it than reminders.
+   */
+  deleteList(listId: string): Promise<string | void>;
   /**
    * Renames (`to`) or removes (`null`) a tag on every reminder of the writable lists, on the labels
    * of the boards the user can manage, and in the recent tags. `to` is already cleaned

@@ -7,7 +7,6 @@ Refactors, and faults we know of. Add an entry with its scope and starting files
 ### Data loss: the owner decides
 
 - **Moving a board to the device** deletes it on the server with its archived cards and their comments, which Forgor never reads, and drops start dates, assigned people and attachments. The question before it doesn't say so. (`data/engine/relocate.ts`, `ui/details/useLocation.ts`)
-- **Moving a list to the device, or Delete List,** deletes the whole calendar, with any events in it. Forgor reads only the tasks and doesn't notice the events. (`data/engine/lists.ts` `sendDelete`, `data/caldav/objects.ts`)
 
 ### Others
 

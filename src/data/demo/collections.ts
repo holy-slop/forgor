@@ -55,7 +55,7 @@ export class MemoryListCollections implements ListCollections {
     if (this.lists.has(url)) throw new HttpError('Collection exists', 405);
     const list = { ...input, url, readOnly: false, serverDisplayName: input.displayName,
       color: input.color && listColor(input.color), icon: input.icon || undefined,
-      order: input.order ?? nextOrder([...this.lists.values()]) };
+      order: input.order ?? nextOrder([...this.lists.values()]), components: ['VTODO'] };
     this.lists.set(url, list);
     this.onCreate?.(url);
     this.changed?.();
@@ -79,6 +79,13 @@ export class MemoryListCollections implements ListCollections {
     this.lists.set(url, list);
     this.changed?.();
     return { ...list };
+  }
+
+  /** Its objects are in the todo store: `createDemoAdapter` asks that too. */
+  async holdsOther(url: string) {
+    this.reach();
+    if (!this.lists.has(url)) throw new HttpError('List missing', 404);
+    return false;
   }
 
   async deleteList(url: string) {

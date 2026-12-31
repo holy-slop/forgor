@@ -216,6 +216,18 @@ describe('the same choices as on iOS', () => {
     }
   });
 
+  test.each(['delete', 'move'] as const)('for a list kept as it also holds events (%s)', async (holdsOther) => {
+    const conflict = base('a', {
+      owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' },
+      options: [{ id: 'retry', label: 'Keep List' }], detail: { reason: 'refused', holdsOther },
+    });
+    await show(fakeCenter([conflict]));
+    const row = androidRow('a');
+    expect(row).toEqual(await iosConflict(conflict));
+    expect(row.header).toContain('events or journal entries');
+    expect(row.items).toMatchObject([{ label: 'Keep List', red: false }]);
+  });
+
   test('for the choice made and the reason it failed', async () => {
     const conflict = deleted('a');
     await show(fakeCenter([conflict], () => { throw new ResolutionRefused('This list is read-only.'); }));

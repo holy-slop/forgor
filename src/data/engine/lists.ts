@@ -21,6 +21,13 @@ import { inTableOrder, rowsFrom, rowsIn, type TaskEntry } from './rows';
 const RECREATE: ConflictOption = { id: 'recreate', label: 'Recreate List' };
 const DELETE: ConflictOption = { id: 'delete', label: 'Delete Anyway' };
 
+/**
+ * The one answer to #56. Its id is `retry`, which an earlier version of the app that reads the
+ * conflict knows and which changes nothing there either (it has no text for another reason, so the
+ * reason stays `refused` and `detail.holdsOther` tells it apart).
+ */
+const STAYS: ConflictOption = { id: 'retry', label: 'Keep List' };
+
 type Field = keyof ListFields;
 
 const idOf = (listId: string, kind: ContainerKind) => containerId('lists', listId, kind);
@@ -423,7 +430,9 @@ async function sendUpdate(ctx: EngineContext, backend: ListsBackend, id: string,
  * #29: before the DELETE, a list whose tasks were never read, or whose token changed since they
  * were (`contentToken`), is read; tasks the device doesn't know (new, or another etag) hold the
  * delete on `containerDeleteChanged`. Delete Anyway (`force`) skips the check. A failed check
- * counts an attempt like a failed DELETE (`failed`: the fifth refuses it).
+ * counts an attempt like a failed DELETE (`failed`: the fifth refuses it). A list that holds more
+ * than reminders is never deleted (#56, checked by the backend directly before the DELETE, also with
+ * `force`): it comes back whole at once, and its `readOnly` conflict says why (`stays`).
  */
 async function sendDelete(ctx: EngineContext, backend: ListsBackend, id: string, pass: Pass): Promise<boolean> {
   const sync = syncOf(listRow(ctx, id)!);
@@ -458,6 +467,13 @@ async function sendDelete(ctx: EngineContext, backend: ListsBackend, id: string,
   await ctx.stored();
   if (!listRow(ctx, id)?.sync?.deleted) return true;
   const result = await backend.removeList({ href });
+  if (!result.ok && result.holdsOther) {
+    ctx.log('sync: list delete refused: it holds more than tasks');
+    ctx.write((tx) => {
+      if (tx.raw('lists', id)?.sync?.deleted) bringBack(ctx, tx, id, { stays: 'delete' });
+    });
+    return true;
+  }
   if (!result.ok) return failed(ctx, 'lists', id, result, 'delete');
   await forgetList(ctx, id);
   return true;
@@ -505,6 +521,11 @@ function readOnlyConflict(ctx: EngineContext, tables: Tables, id: string, row: R
   });
   // A refused delete: keeping a list the user deleted on this iPhone answers nothing, so no device.
   if (sync.deleted) return sync.refused && listConfirmed(sync) ? make('refused', [RETRY, DISCARD_MINE]) : undefined;
+  // Not deleted or moved, as it holds more than reminders (#56): a note to answer, nothing waits on it.
+  if (sync.stays) {
+    const note = make('refused', [STAYS]);
+    return { ...note, detail: { reason: 'refused', holdsOther: sync.stays } };
+  }
   // A refused move to the device (`relocate.ts`, which its reason routes the answer to): Discard My Change ends the move.
   if (sync.relocating?.refused) return make('relocating', [DEVICE, RETRY, DISCARD_MINE]);
   if (!listConfirmed(sync)) return sync.refused ? make('createRefused', [DEVICE, RETRY, DISCARD]) : undefined;
@@ -600,6 +621,7 @@ export async function resolveList(ctx: EngineContext, conflict: Conflict, resolu
       throw unsupported();
     case 'readOnly':
       if (chosen === 'device') return keepOnDevice(ctx, id);
+      if (chosen === 'retry' && conflict.detail?.holdsOther) return seen(ctx, id);
       if (chosen === 'retry') return retry(ctx, id);
       if (chosen === 'discard') return conflict.detail?.reason === 'createRefused' ? forgetList(ctx, id, { discard: true }) : discardWork(ctx, id, conflict.detail?.reason);
       throw unsupported();
@@ -608,16 +630,29 @@ export async function resolveList(ctx: EngineContext, conflict: Conflict, resolu
   }
 }
 
+/** Keep List (#56): the note was read. The list is as it was already. */
+function seen(ctx: EngineContext, id: string): void {
+  ctx.write((tx) => {
+    const sync = tx.raw('lists', id)?.sync;
+    if (sync?.stays) tx.setSync('lists', id, without(sync, 'stays'));
+  });
+}
+
 /** Keep List (#29): the list and its tasks are back, nothing is deleted; the delete's failed attempts are forgotten. */
 function restore(ctx: EngineContext, id: string): void {
-  ctx.write((tx) => {
-    const row = tx.raw('lists', id);
-    if (!row?.sync) return;
-    tx.putRow('lists', id, { data: row.data, sync: without(syncOf(row), 'deleted', 'held', 'force', 'attempts'), origin: row.origin });
-    for (const [taskId, task] of taskRows(ctx, tx.state().tables, id)) {
-      if (task.sync?.deleted) tx.setSync('tasks', taskId, without(task.sync, 'deleted'));
-    }
-  });
+  ctx.write((tx) => bringBack(ctx, tx, id));
+}
+
+/** A deleted list and the tasks that went with it are back; tasks deleted before it stay deleted (`deletedBefore`). */
+function bringBack(ctx: EngineContext, tx: Tx, id: string, mark: Pick<ListSync, 'stays'> = {}): void {
+  const row = tx.raw('lists', id);
+  if (!row?.sync) return;
+  const sync = syncOf(row);
+  const before = new Set(sync.deletedBefore);
+  tx.setSync('lists', id, { ...without(sync, 'deleted', 'deletedBefore', 'held', 'force', 'refused', 'attempts'), ...mark });
+  for (const [taskId, task] of taskRows(ctx, tx.state().tables, id)) {
+    if (task.sync?.deleted && !before.has(taskId)) tx.setSync('tasks', taskId, without(task.sync, 'deleted'));
+  }
 }
 
 /**
@@ -701,10 +736,7 @@ function discardWork(ctx: EngineContext, id: string, reason: ConflictReason | un
     tx.putRow('lists', id, { data, sync: without(sync, 'refused', 'attempts'), origin: row.origin });
     if (sync.deleted && sync.refused) {
       // A refused delete: the list and its tasks come back.
-      tx.setSync('lists', id, without(syncOf(tx.raw('lists', id)!), 'deleted', 'held', 'force'));
-      for (const [taskId, task] of taskRows(ctx, tx.state().tables, id)) {
-        if (task.sync?.deleted) tx.setSync('tasks', taskId, without(task.sync, 'deleted'));
-      }
+      bringBack(ctx, tx, id);
     }
     const tables = tx.state().tables;
     const href = sync.remote?.href;

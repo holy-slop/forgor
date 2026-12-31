@@ -105,3 +105,10 @@ export function seedExtras(now: Date, seed: (name: string, ics: string, collecti
   repeat('filter', 'Replace water filter', 5, 'MONTHLY');
   repeat('lunch', 'Pack lunch', [2, 1, 0, 0, 0, 0, 3][weekday], 'WEEKLY;BYDAY=MO,TU,WE,TH,FR');
 }
+
+/** A calendar event on `now`'s day, as a calendar app stores it in a list that takes both. */
+export function demoEvent(uid: string, now: Date): string {
+  const stamp = now.toISOString().replace(/[-:]|\.\d+/g, '');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Forgor//Demo//EN', 'BEGIN:VEVENT', `UID:${uid}`, `DTSTAMP:${stamp}`,
+    `DTSTART:${stamp}`, 'SUMMARY:Team lunch', 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n');
+}
