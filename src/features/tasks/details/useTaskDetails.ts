@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { childrenOf, tagIndex } from '../../../model';
 import { useTagColor } from '../../../ui/TagColorContext';
-import { DEFAULT_LIST_COLOR } from '../../../ui/theme';
+import { listColor } from '../../../ui/shownColor';
 import { LIST_UNAVAILABLE } from '../listLogic';
 import { tagOptions, type TaskDraft } from './draft';
 import { DetailsSession, frameDirty, type DetailsEnv, type DetailsTarget } from './session';
@@ -36,7 +36,7 @@ export function useTaskDetails({ env, target, onUnavailable }: Omit<TaskDetailsP
   const locked = f.busy;
   const available = lists.some(l => l.id === f.owner);
   const disabledForm = locked || snap.readOnly || !!retry || !available;
-  const accent = lists.find(l => l.id === chosen)?.color || DEFAULT_LIST_COLOR;
+  const accent = listColor(lists.find(l => l.id === chosen)?.color);
   // Native events can arrive after a child has replaced the displayed form.
   const active = () => session.snapshot().uid === uid;
   const patch = (change: Partial<TaskDraft>) => { if (active()) session.patch(change); };

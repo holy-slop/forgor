@@ -1,4 +1,5 @@
 import { tagKey } from '../model/tags';
+import { labelColor } from './shownColor';
 
 /** iOS system colours that read on light and dark backgrounds, with their names (New Tag swatches). */
 export const TAG_SWATCHES: readonly (readonly [name: string, hex: string])[] = [
@@ -24,6 +25,6 @@ function hash(text: string) {
 export function tagColor(tag: string, deckLabels: readonly { title: string; color: string }[]): string {
   const k = tagKey(tag);
   const label = deckLabels.find(l => tagKey(l.title) === k);
-  if (label) return '#' + label.color.replace(/^#/, '');
+  if (label) return labelColor(label.color);
   return TAG_PALETTE[hash(k) % TAG_PALETTE.length];
 }

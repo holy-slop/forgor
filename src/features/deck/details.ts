@@ -1,5 +1,6 @@
 import type { CardEdit } from '../../data/store/boardSession';
 import { foldText, tagKey, type Card, type Label } from '../../model';
+import { labelColor } from '../../ui/shownColor';
 
 /** What the card details sheet edits before Done. */
 export interface CardDraft {
@@ -89,7 +90,7 @@ export function labelIdsOf(labels: readonly Label[], titles: readonly string[],
 /** The label's own colour for a pill. */
 export function labelColorOf(labels: readonly Label[], title: string): string | undefined {
   const label = findLabel(labels, title);
-  return label && '#' + label.color.replace(/^#/, '');
+  return label && labelColor(label.color);
 }
 
 /**

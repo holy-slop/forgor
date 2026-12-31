@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 import { taskKey, updateTask, type Task, type VisibleRow, type TaskItem } from '../../model';
-import { DEFAULT_LIST_COLOR } from '../../ui/theme';
+import { listColor } from '../../ui/shownColor';
 import type { AccountSource, ListSource } from '../sources';
 import { useKeyboardHandoff, type TitleEditing } from '../tasks/useKeyboardHandoff';
 import { useRowActions, type RowActions } from '../tasks/useRowActions';
@@ -248,7 +248,7 @@ export function useSmartRows(
       controller={account.listSource(l.id)}
       rows={rows.get(l.id) ?? []}
       register={register}
-      accent={l.color || DEFAULT_LIST_COLOR}
+      accent={listColor(l.color)}
     />
   ));
   return {

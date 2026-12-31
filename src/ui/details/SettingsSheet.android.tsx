@@ -5,6 +5,7 @@ import {
 import { useMemo, useState, type ReactElement } from 'react';
 
 import { spoken } from '../../../modules/forgor-compose';
+import { hexColor } from '../color';
 import { Badge } from '../components/Badge';
 import { FormContext, FormRow, FormSection } from '../components/Form';
 import { Glyph } from '../components/Glyph';
@@ -47,9 +48,10 @@ export function SettingsSheet({
   const field = useNativeState(name);
   // Else a field that opens focused starts in front of its text.
   const selection = useNativeState({ start: name.length, end: name.length });
-  const { ids, draft, changed, update, accent, preview, off, save } = useSettingsDraft({
+  const { ids, draft, changed, update, accent: raw, preview, off, save } = useSettingsDraft({
     name, color, icon, badge, badgeColor, saveDisabled, disabled: blocked, testIDs, onChange, onSave,
   });
+  const accent = hexColor(raw);
   const [custom, setCustom] = useState(false);
   const colors = useColors();
   const form = useMemo(() => ({ disabled: blocked, tint }), [blocked, tint]);
@@ -95,7 +97,7 @@ export function SettingsSheet({
           </Column>
           <FormRow label="Custom Colour" testID={ids.color} value={isSwatch ? undefined : draft.color.toUpperCase()}
             leading={<Glyph name="paintpalette" />} onPress={() => setCustom(true)}
-            trailing={isSwatch ? undefined : <Box modifiers={[size(24, 24), clip(Shapes.Circle), background(draft.color)]} />} />
+            trailing={isSwatch ? undefined : <Box modifiers={[size(24, 24), clip(Shapes.Circle), background(hexColor(draft.color))]} />} />
         </FormSection>
       ) : null}
     </>

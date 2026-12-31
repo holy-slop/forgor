@@ -79,7 +79,7 @@ export interface CardPatch {
 }
 
 export function mapLabel(raw: RawLabel): DeckLabel {
-  return { id: raw.id, title: raw.title, color: raw.color };
+  return { id: raw.id, title: raw.title, color: raw.color ?? '' };
 }
 
 /** A label assigned twice (Deck allows it, E.6) is shown once. */

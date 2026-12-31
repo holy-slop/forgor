@@ -129,7 +129,7 @@ export function HomeScreen({ services, navigate, active, issues, faults, nextclo
         const { board } = item;
         return (
           <Row id={'deck-' + board.id} title={board.title} icon="rectangle.stack.fill" edit={editing} editing={editing}
-            color={board.color ? '#' + board.color.replace(/^#/, '') : undefined}
+            color={board.color}
             action={() => {
               if (!editing) navigate('deck:' + board.id);
               else setBoardSettings(services.boards.session(board.id));

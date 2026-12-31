@@ -3,6 +3,7 @@ import { DeviceEventEmitter } from 'react-native';
 import type { createRoot } from 'test-renderer';
 
 import type { AddKeyboard } from '../../../modules/forgor-compose/__mocks__';
+import { checkColors } from './nativeColors';
 
 /*
  * For tests of Compose views. The real JavaScript of `@expo/ui` runs, down to its native views, which
@@ -15,12 +16,20 @@ import type { AddKeyboard } from '../../../modules/forgor-compose/__mocks__';
  *
  *   jest.mock('@expo/ui/jetpack-compose', () => jest.requireActual('<this folder>/androidTree').mockNativeTexts());
  *
+ * A colour the real view would throw for throws here too (`nativeColors.ts`).
+ *
  * `androidTree(root)` then finds elements by testID (a modifier in Compose), presses them and Back.
  */
 
 /** A text field's ref has the native view's functions. */
 const textField = (view: string) => function TextField({ ref, ...props }: { ref?: Ref<unknown> }) {
+  checkColors(view, props);
   useImperativeHandle(ref, () => ({ focus: async () => {}, blur: async () => {}, clear: async () => {} }), []);
+  return createElement(view, props);
+};
+
+const plain = (view: string) => function NativeView(props: object) {
+  checkColors(view, props);
   return createElement(view, props);
 };
 
@@ -32,7 +41,7 @@ export const mockExpo = () => {
     ...expo,
     requireNativeModule: (name: string) => name === 'ExpoUI'
       ? Object.assign(expo.requireNativeModule(name), { getMaterialColors }) : expo.requireNativeModule(name),
-    requireNativeView: (_module: string, view: string) => view.includes('TextField') ? textField(view) : view,
+    requireNativeView: (_module: string, view: string) => view.includes('TextField') ? textField(view) : plain(view),
   };
 };
 

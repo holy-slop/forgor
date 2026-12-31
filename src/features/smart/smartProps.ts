@@ -4,7 +4,7 @@ import type { SmartListDefinition } from '../../data/local';
 import type { DueCard } from '../../data/store/selectors';
 import type { TaskList } from '../../model';
 import { clearAgeLabel } from '../../ui/components/confirm';
-import { DEFAULT_LIST_COLOR } from '../../ui/color';
+import { listColor } from '../../ui/shownColor';
 import type { HomeServices } from '../home/useHome';
 import type { DetailsTarget } from '../tasks/details/session';
 import type { Section } from './sections';
@@ -42,7 +42,7 @@ export const emptyResults = (search?: boolean) => search
 export function sectionHeading(group: Section, list: TaskList | undefined, add: boolean) {
   return {
     title: group.title ?? list?.name ?? 'Reminders',
-    color: list?.color || DEFAULT_LIST_COLOR,
+    color: listColor(list?.color),
     plus: add && !list?.readOnly && !!(list || group.day),
   };
 }

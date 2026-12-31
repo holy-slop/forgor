@@ -1,5 +1,6 @@
 import { createElement, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 
+import { checkColors } from '../../../src/__tests__/helpers/nativeColors';
 import type { AddEvent, AddFieldHandle, AddFieldProps } from '../src/AddField';
 import type { RefreshBoxProps } from '../src/RefreshBox';
 import type { ReorderableListProps } from '../src/ReorderableList';
@@ -23,6 +24,8 @@ import type { SwipeAction, SwipeRowProps } from '../src/SwipeRow';
  * - `is24HourFormat` is a `jest.fn` that says no.
  * - `ClockField` is the real one, down to a `ClockFieldView` element.
  * - `ColorField` and `RefreshBox` are elements with their props.
+ *
+ * A colour the real view would throw for throws here too.
  */
 
 export function ReorderableList<T>({ ref, ...props }: ReorderableListProps<T>) {
@@ -35,6 +38,7 @@ export function ReorderableList<T>({ ref, ...props }: ReorderableListProps<T>) {
 }
 
 export function SwipeRow({ start = [], end = [], startFullSwipe = false, endFullSwipe = false, enabled = true, children }: SwipeRowProps) {
+  checkColors('SwipeRow', { start, end });
   const show = (side: string, actions: SwipeAction[]) => enabled && actions.map(action =>
     createElement('SwipeAction', { key: side + action.id, side, ...action }));
   return createElement('SwipeRow', { startFullSwipe, endFullSwipe }, show('start', start), children, show('end', end));
@@ -121,10 +125,12 @@ export function AddField({ ref, ...props }: AddFieldProps) {
   // The props of the last render, as in the real one.
   useLayoutEffect(() => { native.props = props; });
   useImperativeHandle(ref, () => native, [native]);
+  checkColors('AddField', props);
   return createElement('AddField', { ...props, native });
 }
 
-export function Sheet({ isPresented, onClose, onDismiss, children }: SheetProps) {
+export function Sheet({ isPresented, onClose, onDismiss, containerColor, children }: SheetProps) {
+  checkColors('Sheet', { containerColor });
   const { ask, onBack, handlers } = useSheetHandlers();
   // As in the real one, a new sheet each time.
   const [id, setId] = useState(0);
@@ -152,9 +158,13 @@ export function Sheet({ isPresented, onClose, onDismiss, children }: SheetProps)
     createElement(SheetContext.Provider, { value: handlers }, children));
 }
 
-export const ColorField = 'ColorField';
+export function ColorField(props: { color: string; onChange(color: string): void }) {
+  checkColors('ColorField', props);
+  return createElement('ColorField', props);
+}
 
 export function RefreshBox(props: RefreshBoxProps) {
+  checkColors('RefreshBox', props);
   return createElement('RefreshBox', props);
 }
 

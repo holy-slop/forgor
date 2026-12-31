@@ -3,6 +3,7 @@ import { background, clip, fillMaxWidth, Shapes, size, testID, weight } from '@e
 import { useState } from 'react';
 
 import { ColorField } from '../../../modules/forgor-compose';
+import { hexColor } from '../color';
 import { Dialog } from '../components/Dialog';
 
 /** `#RRGGBB` of what was typed, with or without the `#`; undefined while it isn't a colour. */
@@ -10,7 +11,7 @@ const hexOf = (typed: string) => /^#?[0-9a-f]{6}$/i.test(typed.trim()) ? '#' + t
 
 /** Any colour, by touch or as a hex code: Android has no colour picker of its own. Mount it to open it. */
 export function ColorDialog({ color, onPick, onClose }: { color: string; onPick(hex: string): void; onClose(): void }) {
-  const [picked, setPicked] = useState(hexOf(color) ?? '#007AFF');
+  const [picked, setPicked] = useState(hexColor(color));
   const [valid, setValid] = useState(true);
   const text = useNativeState(picked);
   return (

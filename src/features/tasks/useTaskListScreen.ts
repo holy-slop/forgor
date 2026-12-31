@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from
 import type { LocalMeta } from '../../data/local';
 import type { VisibleRow } from '../../model';
 import { useNoticeQueue } from '../../ui/components/useNoticeQueue';
-import { DEFAULT_LIST_COLOR } from '../../ui/theme';
+import { listColor } from '../../ui/shownColor';
 import type { Draft } from '../home/useHome';
 import type { AccountSource, ListSource } from '../sources';
 import type { DetailsTarget } from './details/session';
@@ -41,7 +41,7 @@ export function useTaskListScreen({ source, account, meta, sync, title, color }:
   const listId = source.listId;
   const info = lists.find((l) => l.id === listId);
   const name = info?.name ?? title;
-  const accent = info?.color || color || DEFAULT_LIST_COLOR;
+  const accent = listColor(info?.color || color);
   const snap = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const state = snap.ui;
   const { readOnly } = snap;
