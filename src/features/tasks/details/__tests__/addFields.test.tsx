@@ -14,20 +14,41 @@ import { TaskDetailsSheet } from '../TaskDetailsSheet';
  */
 
 let mockWrites: (() => void)[] | undefined;
+/** What the UI thread told JavaScript, which it hasn't heard yet. */
+const mockLate: (() => void)[] = [];
+jest.mock('react-native-worklets', () => ({
+  scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => { mockLate.push(() => fn(...args)); },
+}));
 jest.mock('@expo/ui/swift-ui', () => {
   const React = jest.requireActual('react');
   const wrapper = ({ children }: any) => children ?? null;
   return new Proxy({
     TextField: function TextField({ ref, ...props }: any) {
-      const [handle] = React.useState(() => ({ blur: async () => {}, focus: async () => {}, clear: async () => { props.text.value = ''; } }));
+      const [handle] = React.useState(() => ({
+        blur: async () => {}, focus: async () => {},
+        // Settles once the field is empty.
+        clear: () => new Promise<void>(resolve => {
+          props.text.value = '';
+          if (mockWrites) mockWrites.push(resolve); else resolve();
+        }),
+      }));
       React.useImperativeHandle(ref, () => handle, [handle]);
       return React.createElement('TextField', props);
     },
-    // What JavaScript writes is there only a moment later.
-    useNativeState: (initial: string) => React.useState(() => {
-      let value = initial;
-      return { get value() { return value; }, set value(next: string) { if (mockWrites) mockWrites.push(() => { value = next; }); else value = next; } };
-    })[0],
+    // What JavaScript writes is there only a moment later. The state is released with its field, and throws from then on.
+    useNativeState: (initial: unknown) => {
+      const [[state, release]] = React.useState(() => {
+        let value = initial;
+        let isReleased = false;
+        const check = () => { if (isReleased) throw new Error('SharedObject.NotFoundException'); };
+        return [{
+          get value() { check(); return value; },
+          set value(next: unknown) { check(); if (mockWrites) mockWrites.push(() => { value = next; }); else value = next; },
+        }, () => { isReleased = true; }];
+      });
+      React.useEffect(() => release, [release]);
+      return state;
+    },
     ConfirmationDialog: Object.assign((props: any) => React.createElement('Dialog', props), { Trigger: wrapper, Actions: wrapper, Message: wrapper }),
     Menu: ({ children }: any) => children ?? null,
     Alert: Object.assign(() => null, { Trigger: () => null, Actions: wrapper, Message: wrapper }),
@@ -127,6 +148,67 @@ describe('text that is left when Done is tapped', () => {
     }
     expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'Work']);
     expect(subtasks()).toEqual(['Sub', 'left']);
+    await act(async () => root.unmount());
+  });
+
+  test('is added though it is what a suggestion was tapped for just before', async () => {
+    const { root, get, type, press, source } = await open();
+    await act(async () => get('tag-field').onFocusChange(true));
+    await type('tag-field', 'wo');
+    await press('tag-option-0');
+    await type('tag-field', 'wo');
+    await press('details-done');
+    expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'Work', 'wo']);
+    await act(async () => root.unmount());
+  });
+
+  test('is not what a suggestion was tapped for, if that is heard again before the field is empty', async () => {
+    const { root, get, type, press, source } = await open();
+    await act(async () => get('tag-field').onFocusChange(true));
+    await type('tag-field', 'wo');
+    mockWrites = [];
+    try {
+      await press('tag-option-0');
+      await act(async () => get('tag-field').onTextChange('wo'));
+    } finally {
+      await act(async () => mockWrites!.splice(0).forEach(write => write()));
+      mockWrites = undefined;
+    }
+    await press('details-done');
+    expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'Work']);
+    await act(async () => root.unmount());
+  });
+
+  test.each(['tag-field', 'subtask-input'])('a letter in %s heard after a subtask was opened is there once', async id => {
+    const { root, get, type, press, source, subtasks } = await open();
+    await type(id, 'Sec');
+    // It goes in on the UI thread while JavaScript is at the tap.
+    const g = globalThis as { __RUNTIME_KIND?: number };
+    g.__RUNTIME_KIND = 2;
+    try {
+      get(id).text.value = 'Seco';
+      get(id).onTextChange('Seco');
+    } finally {
+      delete g.__RUNTIME_KIND;
+    }
+    await press('subtask-s');
+    expect(mockLate).toHaveLength(1);
+    await act(async () => mockLate.splice(0).forEach(hear => hear()));
+    await press('details-cancel');
+    await press('details-done');
+    // The tap had read it from the field.
+    if (id === 'tag-field') expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'Seco']);
+    else expect(subtasks()).toEqual(['Seco', 'Sub']);
+    await act(async () => root.unmount());
+  });
+
+  test('a suggestion whose tap is heard after a subtask was opened throws nothing', async () => {
+    const { root, get, type, press } = await open();
+    await act(async () => get('tag-field').onFocusChange(true));
+    await type('tag-field', 'wo');
+    const tap = get('tag-option-0').onPress;
+    await press('subtask-s');
+    await act(async () => tap());
     await act(async () => root.unmount());
   });
 
@@ -236,6 +318,19 @@ describe('a tag that is left in the card sheet', () => {
     await press('card-done');
     expect(sheets()).toEqual([]);
     expect(labels()).toEqual([]);
+    await act(async () => root.unmount());
+  });
+
+  test('that is pasted again after its page was cancelled is asked for again', async () => {
+    const { root, type, press, sheets, canSwipe } = await openCard();
+    await type('card-labels-field', 'Fresh');
+    await press('card-done');
+    await press('cancel-new-label');
+    expect(canSwipe()).toBe(true);
+    await type('card-labels-field', 'Fresh');
+    expect(canSwipe()).toBe(false);
+    await press('card-done');
+    expect(sheets()).toHaveLength(2);
     await act(async () => root.unmount());
   });
 

@@ -307,6 +307,20 @@ test('several new tags at once get their New Tag pages one after another, each o
   expect(session.card(id)!.labelIds.map((label) => labels.find((l) => l.id === label)!.title)).toEqual(['Fresh', 'Later']);
 });
 
+test('a new tag that comes in the moment the page closes gets its own page, which closes', async () => {
+  await setup();
+  const page = () => view.container.queryAll((i: Node) => i.type === 'Sheet').at(-1)!.props;
+  await act(async () => byType('Tags').onCreate('Fresh'));
+  await act(async () => {
+    byId('cancel-new-label').onPress();
+    byType('Tags').onCreate('Soon');
+  });
+  expect(page().isPresented).toBe(true);
+  expect(byId('new-label-title').text.value).toBe('Soon');
+  await press('cancel-new-label');
+  expect(page().isPresented).toBe(false);
+});
+
 test.each(['cancel-new-label', 'create-card-label'])('a second tap on %s while the page slides away is not for the next new tag', async (id) => {
   const { session } = await setup();
   const page = () => view.container.queryAll((i: Node) => i.type === 'Sheet').at(-1)!.props;

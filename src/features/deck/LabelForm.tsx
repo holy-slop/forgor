@@ -10,9 +10,11 @@ import { labelIdsOf } from './details';
 
 /** What the New Tag page shows. Each opening starts a new form; the last one stays rendered while the sheet slides away. */
 export function useLabelPage(name: string | undefined) {
-  const [shown, setShown] = useState({ name: name ?? '', open: name !== undefined, seq: 0 });
-  if ((name !== undefined) !== shown.open) {
-    setShown({ name: name ?? shown.name, open: name !== undefined, seq: shown.seq + (name !== undefined ? 1 : 0) });
+  const open = name !== undefined;
+  const [shown, setShown] = useState({ name: name ?? '', open, seq: 0 });
+  // Another name can follow at once, without a closed page between.
+  if (open !== shown.open || (open && name !== shown.name)) {
+    setShown({ name: name ?? shown.name, open, seq: shown.seq + (open ? 1 : 0) });
   }
   return shown;
 }

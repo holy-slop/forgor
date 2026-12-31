@@ -36,7 +36,7 @@ export function FieldText({
   useEffect(() => {
     if (resetKey) field.current?.clear().catch(() => {});
   }, [resetKey]);
-  const typed = useAddField({ text, before }, clearOnSubmit ? line => onSubmitText?.(line) : undefined);
+  const typed = useAddField(field, { text, before }, clearOnSubmit ? line => onSubmitText?.(line) : undefined);
   // The worklet strips the newline (or empties the field) on the UI thread before it is drawn.
   const onReturnText = useReturnKey(text, clearOnSubmit ? 'clear' : 'keep', (value, returned, lines) => {
     typed.hear();

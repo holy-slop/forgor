@@ -36,13 +36,10 @@ export function TagCombobox({
   const { text, before } = useFieldState('');
   const field = useRef<TextFieldRef>(null);
   const { shown, setTyped, setFocused, apply, submit } = useTagCombobox({ applied, current, onChange, options, onCreate, known }, {
-    clear: () => {
-      typed.empty();
-      field.current?.clear().catch(() => {});
-    },
+    clear: () => typed.empty(),
     blur: () => { field.current?.blur().catch(() => {}); },
   });
-  const typed = useAddField({ text, before }, submit);
+  const typed = useAddField(field, { text, before }, submit);
   const onTextChange = useReturnKey(text, 'clear', (value, returned, lines) => {
     typed.hear();
     if (returned) (lines ?? [value.replace(/\n/g, '')]).forEach(submit);
