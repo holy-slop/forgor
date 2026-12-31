@@ -55,13 +55,15 @@ const idle = () => () => {};
 type Discardable = Exclude<StorageIssue['kind'], 'saving'>;
 const NONE: ReadonlySet<Discardable> = new Set();
 
+const CHANGED = 'This changed meanwhile. Choose again.';
+
 /**
  * What Sync Issues shows and does, for the views of both systems: the rows in their groups, the choices
  * made so far and Done, which applies them.
  *
  * With `rechecks` (Android) Done looks once more at the moment it applies: it takes the choices as last
  * tapped rather than as last drawn, leaves out a conflict that changed or went meanwhile (also while an
- * earlier one was applied; its row then asks again), and does nothing on a second tap or once the sheet is
+ * earlier one was applied; its row then says so and asks again), and does nothing on a second tap or once the sheet is
  * closing.
  */
 export function useSyncIssues({ center, storage, isPresented, onClose, rechecks = false }: Omit<SyncIssuesProps, 'taskTitle'> & { rechecks?: boolean }) {
@@ -71,7 +73,9 @@ export function useSyncIssues({ center, storage, isPresented, onClose, rechecks 
   const subscribeStorage = useCallback((listener: () => void) => storage?.subscribeStorage(listener) ?? idle(), [storage]);
   const issues = useSyncExternalStore(subscribeStorage, () => storage?.storageIssues() ?? NO_STORAGE_ISSUES);
   const [drafts, setDrafts] = useState<Record<string, ConflictDraft>>({});
+  // Like the choices these go by `draftKey`: why applying it failed, and the conflicts whose answer Done left out.
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [changed, setChanged] = useState<ReadonlySet<string>>(new Set());
   // Discard chosen, per storage issue kind (unreadable saved items, a demo server reset).
   const [discards, setDiscards] = useState<ReadonlySet<Discardable>>(NONE);
   const [discardErrors, setDiscardErrors] = useState<Partial<Record<Discardable, string>>>({});
@@ -112,12 +116,16 @@ export function useSyncIssues({ center, storage, isPresented, onClose, rechecks 
     working.current = true;
     setBusy(true);
     const failed: Record<string, string> = {};
+    const skipped = new Set<string>();
     for (const { id, key, resolution } of rechecks ? readyIn(conflicts, latest.current) : ready) {
-      if (rechecks && !center.getSnapshot().conflicts.some((c) => draftKey(c) === key)) continue;
+      if (rechecks && !center.getSnapshot().conflicts.some((c) => draftKey(c) === key)) {
+        skipped.add(id);
+        continue;
+      }
       try {
         await center.resolve(id, resolution);
       } catch (err) {
-        failed[id] = 'Couldn’t apply this: ' + (err instanceof ResolutionRefused ? err.message : errorText(err));
+        failed[key] = 'Couldn’t apply this: ' + (err instanceof ResolutionRefused ? err.message : errorText(err));
       }
     }
     const discardFailed: Partial<Record<Discardable, string>> = {};
@@ -143,6 +151,8 @@ export function useSyncIssues({ center, storage, isPresented, onClose, rechecks 
     const kept = (all: Record<string, ConflictDraft>) => Object.fromEntries(Object.entries(all).filter(([key]) => keys.has(key)));
     latest.current = kept(latest.current);
     setDrafts(kept);
+    const asking = left.filter((c) => skipped.has(c.id)).map(draftKey);
+    setChanged((all) => new Set([...all, ...asking].filter((key) => keys.has(key))));
     if (!left.length && !(storage?.storageIssues().length)) onClose();
   }
 
@@ -150,7 +160,9 @@ export function useSyncIssues({ center, storage, isPresented, onClose, rechecks 
     groups, issues, busy, canApply: !busy && (ready.length > 0 || discarding), done,
     rowOf: (conflict: Conflict) => {
       const key = draftKey(conflict);
-      return { key, draft: draftOf(key), error: errors[conflict.id], onDraft: (next: ConflictDraft) => setDraft(key, next) };
+      const draft = draftOf(key);
+      const error = errors[key] ?? (changed.has(key) && !draft.choice ? CHANGED : undefined);
+      return { key, draft, error, onDraft: (next: ConflictDraft) => setDraft(key, next) };
     },
     storageRowOf: ({ kind }: StorageIssue) => kind === 'saving' ? { discard: false } : {
       discard: discards.has(kind), error: discardErrors[kind], onDiscard: choose(kind),

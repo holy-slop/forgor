@@ -1,10 +1,11 @@
 import { Button, HStack, Image, Menu, Section, Spacer, Text, VStack } from '@expo/ui/swift-ui';
-import { accessibilityLabel, buttonStyle, foregroundStyle, lineLimit } from '@expo/ui/swift-ui/modifiers';
+import { accessibilityLabel, buttonStyle, font, foregroundStyle, lineLimit } from '@expo/ui/swift-ui/modifiers';
 
 import type { StorageIssue } from '../../data/store/localStore';
 import { rowChrome, secondaryText } from '../../ui/theme';
-import { small } from './ConflictRow';
 import { GREEN, ORANGE, STORAGE_DETAIL, STORAGE_HEADER } from './conflictText';
+
+const small = font({ textStyle: 'footnote' });
 
 /**
  * A storage issue in Sync Issues, laid out like a conflict row: the status icon, the issue's

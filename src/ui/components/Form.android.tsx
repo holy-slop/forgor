@@ -11,10 +11,10 @@ import { ROW_HEIGHT, ROW_SIDE_INSET, useColors } from '../theme';
 export const FormContext = createContext<{ disabled: boolean; tint?: string }>({ disabled: false });
 
 /** A group of rows on a card, in a sheet's page. */
-export function FormSection({ title, footer, children }: { title?: string; footer?: string; children: ReactNode }) {
+export function FormSection({ title, footer, testID: id, children }: { title?: string; footer?: string; testID?: string; children: ReactNode }) {
   const { surfaceBright, onSurface, onSurfaceVariant } = useColors();
   return (
-    <Column modifiers={[fillMaxWidth()]}>
+    <Column modifiers={[...(id ? [testID(id)] : []), fillMaxWidth()]}>
       {title ? (
         <Text color={onSurfaceVariant} style={{ typography: 'titleSmall' }}
           modifiers={[spoken({ heading: true }), padding(ROW_SIDE_INSET, 0, ROW_SIDE_INSET, 8)]}>

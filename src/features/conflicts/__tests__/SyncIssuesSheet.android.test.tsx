@@ -16,6 +16,7 @@ import { copyText } from '../../../platform/clipboard';
 import { editingActivity } from '../../../ui/editingActivity';
 import { SyncIssuesSheet } from '../SyncIssuesSheet';
 import { useConflictPrompt } from '../useConflictPrompt';
+import { MOVING_ON } from './helpers/movingOn';
 
 /**
  * Sync Issues in Compose. What a row says and offers is held against iOS's own rows, for every conflict of
@@ -84,7 +85,7 @@ async function show(center: ReturnType<typeof fakeCenter> | ConflictCenter, stor
   await act(async () => render(true));
   const mounted = root;
   cleanUp.push(() => act(async () => mounted.unmount()));
-  return onClose;
+  return Object.assign(onClose, { reopen: () => act(async () => render(true)) });
 }
 const isOpen = () => screen.all('Sheet').length > 0;
 const open = (id: string) => screen.press('conflict-option-' + id);
@@ -260,6 +261,17 @@ describe('the same choices as on iOS', () => {
       deleted('d'), base('m', { kind: 'moveClash', options: KEEP }), base('f', { fields: url('a', 'b') }),
     ]), { storageIssues: () => issues, subscribeStorage: () => () => {}, discardUnreadable: async () => {} });
     expect(rows()).toEqual([...['f', 'd', 'm', 'r', 'g', 'b'].map(id => 'conflict-section-' + id), 'storage-issue-saving']);
+    const sections = screen.testIDs().filter(id => id.startsWith('sync-issues-'));
+    expect(sections).toEqual(['conflicts', 'refused', 'gone', 'read-only', 'storage'].map(id => 'sync-issues-' + id));
+    const within = (section: string) => screen.get('sync-issues-' + section).queryAll(i => i === screen.get('conflict-section-r') || i === screen.get('storage-issue-saving')).length;
+    expect(['conflicts', 'refused', 'storage'].map(within)).toEqual([0, 1, 1]);
+  });
+
+  test('from files with the same exports', () => {
+    for (const file of ['ConflictRow', 'StorageIssueRow', 'SyncIssuesSheet']) {
+      const names = (extension: string) => Object.keys(jest.requireActual(`../${file}.${extension}`));
+      expect(names('android.tsx')).toEqual(names('tsx'));
+    }
   });
 });
 
@@ -318,6 +330,7 @@ describe('answering', () => {
     });
     expect(center.resolve).not.toHaveBeenCalled();
     expect(canApply()).toBe(false);
+    expect(screen.texts('conflict-section-a').at(-1)).toBe('This changed meanwhile. Choose again.');
     expect(screen.texts('conflict-option-a')).toEqual(['Choose']);
     expect(screen.all('DropdownMenuView').some(menu => menu.props.expanded)).toBe(false);
     expect(androidRow('a').items[1].label).toBe('Cloud: newer');
@@ -336,6 +349,59 @@ describe('answering', () => {
     expect(rows()).toEqual(['conflict-section-b']);
     expect(screen.texts('conflict-option-b')).toEqual(['Choose']);
     expect(isOpen()).toBe(true);
+  });
+
+  test.each(MOVING_ON)('nothing is chosen for %s; a sync that changes nothing keeps the choice', async (_name, start) => {
+    const { h, option, conflict, moveOn } = await start();
+    const { reopen } = await show(h.center);
+    const { id } = conflict();
+    await choose(id, option);
+    await act(async () => void await h.pass());
+    expect(canApply()).toBe(true);
+    await screen.press('conflict-later');
+    await reopen();
+    expect(canApply()).toBe(true);
+    await screen.press('conflict-later');
+    await act(moveOn);
+    await reopen();
+    expect(screen.texts('conflict-option-' + id)).toEqual(['Choose']);
+    expect(canApply()).toBe(false);
+  });
+
+  const CHANGED = 'This changed meanwhile. Choose again.';
+  test('an answer that Done leaves out says so under its row, until there is another one', async () => {
+    const newer = base('b', { fields: url('mine', 'newer') });
+    const center = fakeCenter([deleted('a'), base('b', { fields: url('mine', 'cloud') }), deleted('c'), deleted('d')], id => {
+      if (id === 'a') center.set(all => all.filter(c => c.id !== 'c').map(c => c.id === 'b' ? newer : c));
+    });
+    const { reopen } = await show(center);
+    for (const [id, option] of [['a', 'keep'], ['b', 'cloud'], ['c', 'delete']]) await choose(id, option);
+    await screen.press('conflict-done');
+    expect(center.resolve.mock.calls.map(([id]) => id)).toEqual(['a']);
+    expect(rows()).toEqual(['conflict-section-b', 'conflict-section-d']);
+    const lines = () => screen.texts('conflict-section-b').slice(2);
+    expect(lines()).toEqual([CHANGED]);
+    expect(screen.texts('conflict-section-d')).toHaveLength(2);
+    // It stays while the row waits, also when Done applies another one.
+    await screen.press('conflict-later');
+    await reopen();
+    await choose('d', 'keep');
+    await screen.press('conflict-done');
+    expect(lines()).toEqual([CHANGED]);
+    await choose('b', 'cloud');
+    expect(lines()).toEqual([]);
+    await screen.press('conflict-done');
+    expect(center.resolve).toHaveBeenLastCalledWith('b', { kind: 'fields', choices: { url: 'cloud' } });
+  });
+
+  test('why an answer failed goes when the conflict changes', async () => {
+    const center = fakeCenter([deleted('a')], () => { throw new ResolutionRefused('This list is read-only.'); });
+    await show(center);
+    await choose('a', 'keep');
+    await screen.press('conflict-done');
+    expect(screen.texts('conflict-section-a')).toHaveLength(3);
+    await act(async () => center.set(() => [deleted('a', { detail: { affected: ['New'], keys: ['n'] } })]));
+    expect(screen.texts('conflict-section-a')).toHaveLength(2);
   });
 
   test('Copy Text copies and answers nothing', async () => {

@@ -7,6 +7,7 @@ import { MemorySyncStore } from '../../../data/sync/store';
 import { flakyStore } from '../../../data/store/__tests__/fixtures';
 import { copyText } from '../../../platform/clipboard';
 import { SyncIssuesSheet } from '../SyncIssuesSheet';
+import { MOVING_ON } from './helpers/movingOn';
 
 /** Spec "Conflict editor" / Sync Issues: one row per issue with a menu; Done applies what has its choice. */
 
@@ -460,6 +461,18 @@ test('a refused resolution shows its message under its row; another failure says
   await press('conflict-done');
   expect(texts()).toContain('Couldn’t apply this: Something went wrong.');
   expect(texts().some((t: unknown) => typeof t === 'string' && t.includes('internal detail'))).toBe(false);
+});
+
+test.each(MOVING_ON)('nothing is chosen for %s', async (_name, start) => {
+  const { h, option, conflict, moveOn } = await start();
+  await render(h.center);
+  await choose(conflict().id, option);
+  await act(async () => void await h.pass());
+  expect(doneDisabled()).toBe(false);
+  await press('conflict-later');
+  await act(moveOn);
+  expect(menuLabel(conflict().id)).toEqual(['Choose']);
+  expect(doneDisabled()).toBe(true);
 });
 
 test('Later closes without resolving', async () => {

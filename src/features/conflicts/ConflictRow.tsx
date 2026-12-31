@@ -8,8 +8,7 @@ import { copyLabel, copyTexts, GREEN, headerText, itemsOf, ORANGE, subtitleText 
 import { resolutionOf, type ConflictDraft } from './draft';
 import type { FormatContext } from './format';
 
-export const small = font({ textStyle: 'footnote' });
-export { GREEN, ORANGE, readOnlyCause, type ReadOnlyCause } from './conflictText';
+const small = font({ textStyle: 'footnote' });
 
 /**
  * One conflict in the editor, as one row: a status icon (orange warning, green check once

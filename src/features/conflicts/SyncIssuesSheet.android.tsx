@@ -16,7 +16,7 @@ export function SyncIssuesSheet({ taskTitle, ...props }: SyncIssuesProps) {
       title="Sync Issues" cancelLabel="Later" testIDPrefix="conflict" cancelTestID="conflict-later" editing={false}
       doneDisabled={!canApply} dismissDisabled={busy} formDisabled={busy}>
       {groups.map(group => (
-        <FormSection key={group.id}>
+        <FormSection key={group.id} testID={`sync-issues-${group.id}`}>
           {group.rows.map(conflict => {
             const { key, ...row } = rowOf(conflict);
             return <ConflictRow key={key} conflict={conflict} format={formatFor(conflict, taskTitle)} {...row} />;
@@ -24,7 +24,7 @@ export function SyncIssuesSheet({ taskTitle, ...props }: SyncIssuesProps) {
         </FormSection>
       ))}
       {issues.length ? (
-        <FormSection>
+        <FormSection testID="sync-issues-storage">
           {issues.map(issue => <StorageIssueRow key={issue.kind} issue={issue} {...storageRowOf(issue)} />)}
         </FormSection>
       ) : null}

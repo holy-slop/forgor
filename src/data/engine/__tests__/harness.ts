@@ -99,8 +99,9 @@ function loggedLists(lists: MemoryListCollections, todos: MemoryTodoStore & CalD
  * store, with the memory servers behind it. `seed.lists` are the server's lists (Work and Personal
  * by default); `seed.tasks` maps a list's name to the titles of tasks the server has in it.
  * `seed.deck`: the adapter has a boards part too, over `h.deck` (empty: tests seed it).
+ * `seed.now`: the device's clock, which stands still by default.
  */
-export async function harness(seed: { lists?: TaskListInfo[]; tasks?: Record<string, string[]>; deck?: boolean } = {}): Promise<Harness> {
+export async function harness(seed: { lists?: TaskListInfo[]; tasks?: Record<string, string[]>; deck?: boolean; now?: () => Date } = {}): Promise<Harness> {
   const infos = seed.lists ?? [WORK, PERSONAL];
   const names = new Map(infos.map((info) => [info.url, info.displayName]));
   const todos = instrument(new MemoryTodoStore(infos[0]?.url ?? WORK.url, infos.slice(1).map((info) => info.url)));
@@ -117,7 +118,7 @@ export async function harness(seed: { lists?: TaskListInfo[]; tasks?: Record<str
     });
   }
   const records = new MemorySyncStore();
-  const now = () => new Date('2026-12-25T10:00:00.000Z');
+  const now = seed.now ?? (() => new Date('2026-12-25T10:00:00.000Z'));
   const notices: Harness['notices'] = [];
   const removed: string[] = [];
   const removedBoards: string[] = [];
