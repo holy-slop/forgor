@@ -87,7 +87,7 @@ export function Row({ title, icon, color, count, status, id, action, indent, exp
     <ComposeRow verticalAlignment="center" modifiers={[fillMaxWidth()]}>
       <ComposeRow verticalAlignment="center" horizontalArrangement={{ spacedBy: 16 }} modifiers={[
         testID(id), weight(1), ...(opensEditor ? [semantics({ contentDescription: 'Edit ' + title })] : []),
-        spoken({ button: true, disabled: !!inactive, ...(folds && { state: expanded ? 'Expanded' : 'Collapsed' }) }),
+        spoken({ button: true, disabled: !!inactive, ...(folds && { state: expanded ? 'Expanded' : 'Collapsed' }), ...(opensEditor && status && { state: status }) }),
         ...(inactive ? [] : [clickable(action)]), defaultMinSize({ minHeight: ROW_HEIGHT }),
         padding(ROW_SIDE_INSET + (indent ? 28 : 0), 6, editing ? 0 : ROW_SIDE_INSET, 6), ...(inactive ? [alpha(0.38)] : []), ...(opensEditor ? [unspoken()] : []),
       ]}>

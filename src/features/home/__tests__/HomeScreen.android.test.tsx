@@ -389,6 +389,8 @@ describe('the settings sheet', () => {
       await screen.press('delete-list-0');
       await screen.press('confirm-delete');
       expect(screen.texts('list-0')).toContain('Checking…');
+      // The row's texts are silent in Edit mode, so its state says it.
+      expect(screen.modifier('list-0', 'spoken')).toMatchObject({ state: 'Checking…' });
       expect(screen.isEnabled('list-0')).toBe(false);
       expect(screen.has('delete-list-0')).toBe(false);
       await act(async () => answer('It holds events.'));
