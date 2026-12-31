@@ -13,6 +13,11 @@ Refactors, and faults we know of. Add an entry with its scope and starting files
 - "Deleted here, changed in the cloud" for a list doesn't record what changed, as a board's does, so an answer already chosen stays when something else is added. (`data/engine/lists.ts`, compare `data/engine/boardHolds.ts`)
 - "Tap Add to resume your title" can show on a board that has become read-only and so has no +. (`data/store/boardSession.ts` `recoverTitle`)
 
+- A listing of all lists or all boards that always times out shows no message, also on pull to refresh: that part just doesn't sync, while the other does. (`data/engine/engine.ts`, `data/sync/scheduler.ts`)
+- Delete Board doesn't say that the people a board is shared with lose it, as moving it does. (`features/deck/useBoardSettings.ts`)
+- Deleting a list, or moving it to the device, doesn't say that the people it is shared with lose it; the listing doesn't ask for its shares. (`data/workspace.ts`, `data/caldav/collections.ts`)
+- Requests outside `accountFetch` have no time limit. Sign Out waits for the app password to be revoked, so with a server that stays silent it never ends, and on iOS neither does starting a sign-in, which has no Cancel. Android's sign-in has one. Sync isn't affected. (`data/loginFlow.ts`, `data/account/connection.ts` `signOut`)
+
 ## Android
 
 Accepted for now. Those about typing need JavaScript to be busy at that moment.
