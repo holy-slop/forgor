@@ -261,6 +261,18 @@ test('Add Tags adds them to each and remembers them', async () => {
   expect(note).toHaveBeenCalledWith(['soon']);
 });
 
+test('Add Tags: Done takes tags that are not drawn or not heard of yet', async () => {
+  await show();
+  await select('trip');
+  await screen.press('bulk-tag');
+  const field = screen.keyboard('tag-field');
+  await act(async () => field.type('soon\nlater\n'));
+  field.isStalled = true;
+  field.type('home\n');
+  await screen.press('panel-done');
+  expect(tasks().trip.tags).toEqual(['soon', 'later', 'home']);
+});
+
 describe('List Settings', () => {
   const open = async () => {
     await screen.press('more-menu');

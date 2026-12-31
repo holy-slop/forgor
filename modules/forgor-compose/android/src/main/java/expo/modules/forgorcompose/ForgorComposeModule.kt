@@ -209,6 +209,15 @@ class ForgorComposeModule : Module() {
       Events("onPick")
     }
 
+    View(AddFieldView::class) {
+      Events("onGlobalEvent", "onAdd")
+
+      OnViewDidUpdateProps { view: AddFieldView -> view.propsDidUpdate() }
+
+      AsyncFunction("use") { view: AddFieldView, line: Int, used: String -> view.use(line, used) }
+      AsyncFunction("blur") { view: AddFieldView -> view.blur() }
+    }
+
     View(TitleFieldView::class) {
       Events("onGlobalEvent", "onTitle")
 

@@ -6,6 +6,7 @@ import { followTap, keepVisible } from '../../../../modules/forgor-compose';
 import { FieldPlaceholder } from '../../../ui/components/FieldPlaceholder';
 import { FormContext } from '../../../ui/components/Form';
 import { useReturnKey } from '../../../ui/returnKey';
+import { AddTextField } from '../../../ui/details/AddTextField';
 import { useLastLetters } from '../../../ui/details/lastLetters';
 import { ROW_HEIGHT, ROW_SIDE_INSET, TITLE_TEXT, useColors } from '../../../ui/theme';
 import { ROW_GAP } from '../TaskRowControls';
@@ -14,15 +15,38 @@ import type { FieldTextProps } from './fieldProps';
 /**
  * A plain text field for the details sheet, as a row of a `FormSection`: no autocapitalisation (product
  * decision), a placeholder, optional multi-line. `onChange` receives every edit; `onSubmitText` (Return) the
- * current text, after which `clearOnSubmit` empties the field (add-a-tag, add-a-subtask rows).
+ * current text. With `clearOnSubmit` it is a field that adds things (`AddTextField`), and only `onSubmitText` is told.
  *
  * Long text wraps in every field. In one that isn't `multiline`, Return ends editing. `joins`: line breaks in
  * pasted text become spaces.
  *
  * `leading` is a control on the first line, as in a list's row (`CompletionCircle`); null for none now.
  */
-export function FieldText({
-  testID, label, initial = '', placeholder, multiline, autoFocus, url, clearOnSubmit, resetKey, onChange, onSubmitText, joins, leading,
+export function FieldText(props: FieldTextProps & { joins?: boolean; leading?: ReactNode }) {
+  return props.clearOnSubmit ? <AddText {...props} /> : <EditText {...props} />;
+}
+
+const rowOf = (disabled: boolean) => [
+  followTap(), fillMaxWidth(), defaultMinSize({ minHeight: ROW_HEIGHT }), ...(disabled ? [alpha(0.38)] : []),
+];
+
+function AddText({ testID, label, placeholder, onSubmitText }: FieldTextProps) {
+  const { disabled, tint } = useContext(FormContext);
+  const [focused, setFocused] = useState(false);
+  // What was added stands above the field and pushes it behind the keyboard.
+  const [added, setAdded] = useState(0);
+  return (
+    <Box contentAlignment="centerStart" modifiers={[
+      keepVisible(focused && added > 0, added), ...rowOf(disabled), padding(ROW_SIDE_INSET, 12, ROW_SIDE_INSET, 12),
+    ]}>
+      <AddTextField testID={testID} label={label} placeholder={placeholder} cursorColor={tint} onFocus={setFocused}
+        onAdd={line => { setAdded(n => n + 1); onSubmitText?.(line); }} />
+    </Box>
+  );
+}
+
+function EditText({
+  testID, label, initial = '', placeholder, multiline, autoFocus, url, resetKey, onChange, onSubmitText, joins, leading,
 }: FieldTextProps & { joins?: boolean; leading?: ReactNode }) {
   const { disabled, tint } = useContext(FormContext);
   const { onSurface, primary } = useColors();
@@ -38,17 +62,12 @@ export function FieldText({
   useEffect(() => {
     if (resetKey) field.current?.clear().catch(() => {});
   }, [resetKey]);
-  const [focused, setFocused] = useState(false);
-  // What was added stands above the field and pushes it behind the keyboard.
-  const [added, setAdded] = useState(0);
-  // Return comes as "\n", which the worklet takes out again (or empties the field) before it is drawn.
-  const onLine = useReturnKey(text, clearOnSubmit ? 'clear' : joins ? 'space' : 'keep', (value, returned) => {
+  // Return comes as "\n", which the worklet takes out again before it is drawn.
+  const onLine = useReturnKey(text, joins ? 'space' : 'keep', (value, returned) => {
     const line = joins ? value.replace(/\n/g, ' ').trim() : value.replace(/\n/g, '');
     if (!returned) tell(value);
-    else if (onSubmitText) {
-      setAdded(n => n + 1);
-      onSubmitText(line);
-    } else {
+    else if (onSubmitText) onSubmitText(line);
+    else {
       tell(line);
       field.current?.blur().catch(() => {});
     }
@@ -57,7 +76,6 @@ export function FieldText({
     <BasicTextField ref={field} value={text} selection={selection} autoFocus={autoFocus} enabled={!disabled} cursorColor={tint ?? primary}
       textStyle={{ ...TITLE_TEXT, color: onSurface }}
       keyboardOptions={{ capitalization: 'none', ...(url && { keyboardType: 'uri', autoCorrectEnabled: false }) }}
-      onFocusChanged={setFocused}
       // Only a multi-line field keeps its newlines.
       onValueChange={multiline ? tell : onLine}
       modifiers={[tagged(testID), semantics({ contentDescription: label }), fillMaxWidth()]}>
@@ -66,8 +84,7 @@ export function FieldText({
   );
   return (
     <Box contentAlignment="centerStart" modifiers={[
-      keepVisible(focused && added > 0, added), followTap(), fillMaxWidth(), defaultMinSize({ minHeight: ROW_HEIGHT }),
-      ...(leading === undefined ? [padding(ROW_SIDE_INSET, 12, ROW_SIDE_INSET, 12)] : []), ...(disabled ? [alpha(0.38)] : []),
+      ...rowOf(disabled), ...(leading === undefined ? [padding(ROW_SIDE_INSET, 12, ROW_SIDE_INSET, 12)] : []),
     ]}>
       {leading === undefined ? input : (
         <Row verticalAlignment="top">

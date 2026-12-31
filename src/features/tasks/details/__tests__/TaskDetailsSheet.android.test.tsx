@@ -168,6 +168,66 @@ describe('the draft', () => {
   });
 });
 
+describe('adding with Return', () => {
+  const added = () => Object.values(fx.source.getSnapshot().ui.tasks).map(t => t.title).filter(t => t !== 'Milk');
+
+  test('two lines before anything is drawn', async () => {
+    await show();
+    await act(async () => { screen.keyboard('tag-field').type('shop\nhome\n'); screen.keyboard('subtask-input').type('One\nTwo\n'); });
+    await screen.press('details-done');
+    expect(task().tags).toEqual(['shop', 'home']);
+    expect(added().sort()).toEqual(['One', 'Two']);
+  });
+
+  test('Done, Cancel and Back that are heard before Return', async () => {
+    await show();
+    const tags = screen.keyboard('tag-field');
+    const subtasks = screen.keyboard('subtask-input');
+    tags.isStalled = subtasks.isStalled = true;
+    tags.type('shop\nhome\nle');
+    subtasks.type('One\nTwo\nle');
+    await screen.press('details-cancel');
+    expect(isAsking()).toBe(true);
+    await screen.press('details-keep');
+    await screen.press('details-done');
+    await act(async () => { tags.deliver(); subtasks.deliver(); });
+    // What has had no Return is dropped, as on iOS.
+    expect(task().tags).toEqual(['shop', 'home']);
+    expect(added().sort()).toEqual(['One', 'Two']);
+  });
+
+  test('a suggestion and a removed pill build on what was just added', async () => {
+    await show([{ uid: 'milk', title: 'Milk', tags: ['old'] }, { uid: 'bread', title: 'Bread', tags: ['shop'] }]);
+    const tags = screen.keyboard('tag-field');
+    await act(async () => { tags.focus(true); tags.type('sh'); });
+    const option = screen.modifier('tag-option-0', 'clickable')!.eventListener as (e: unknown) => void;
+    const remove = screen.modifier('tag-remove-old', 'clickable')!.eventListener as (e: unknown) => void;
+    // The option takes "sh"; the letters after it are the next tag.
+    await act(async () => { option({}); tags.type('home\n'); remove({}); });
+    await screen.press('details-done');
+    expect(task().tags).toEqual(['shop', 'home']);
+  });
+
+  test('Return in the empty field ends adding tags, but not subtasks', async () => {
+    await show();
+    await submit('tag-field', '');
+    await submit('subtask-input', ' ');
+    expect(screen.keyboard('tag-field').blur).toHaveBeenCalledTimes(1);
+    expect(screen.keyboard('subtask-input').blur).not.toHaveBeenCalled();
+    await screen.press('details-done');
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  test('TalkBack, corrections and a form that is off', async () => {
+    await show();
+    expect([screen.spoken('tag-field'), screen.spoken('subtask-input')]).toEqual(['Add Tag', 'Add subtask']);
+    expect(screen.get('tag-field').props.autoCorrect).toBe(false);
+    expect(screen.get('subtask-input').props.autoCorrect).not.toBe(false);
+    await setReadOnly();
+    expect(screen.get('tag-field').props.enabled).toBe(false);
+  });
+});
+
 // In Compose a field that moves among its siblings is a new one: the focus and the keyboard would go.
 test.each([['tag-field', 'shop'], ['subtask-input', 'Compare prices']])('%s stays in its place when something is added', async (id, text) => {
   await show();
@@ -328,7 +388,7 @@ test('fields and suggestions stay above the keyboard', async () => {
       if (found) return found;
     }
   };
-  const focus = (id: string, value: boolean) => act(async () => screen.get(id).props.onFocusChanged({ nativeEvent: { value } }));
+  const focus = (id: string, value: boolean) => act(async () => screen.keyboard(id).focus(value));
   expect(around('details-notes', 'followTap')).toBeDefined();
   expect(around('tag-field', 'keepVisible')).toMatchObject({ active: false });
   await focus('tag-field', true);

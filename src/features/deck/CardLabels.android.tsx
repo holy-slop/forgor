@@ -7,14 +7,15 @@ import { labelColorOf, labelIdsOf, labelOptions, labelTitles } from './details';
 import { LabelForm, useLabelPage } from './LabelForm';
 
 /** The card's Tags: the board's labels in the shared tag field. A new name goes to `onCreate`, because a label needs a colour. */
-export function CardLabels({ labels, cards, applied, recent, accent, onChange, onCreate }: CardLabelsProps) {
+export function CardLabels({ labels, cards, applied, current = () => applied, recent, accent, onChange, onCreate }: CardLabelsProps) {
   const titles = labelTitles(labels, applied);
   return (
     <FormSection title="Tags">
       <TagCombobox
         testID="card-labels"
         applied={titles}
-        onChange={next => onChange(labelIdsOf(labels, next, applied))}
+        current={() => labelTitles(labels, current())}
+        onChange={next => onChange(labelIdsOf(labels, next, current()))}
         options={typed => labelOptions(labels, cards, titles, typed, recent)}
         known={labels.map(label => label.title)}
         color={title => labelColorOf(labels, title) ?? accent}
@@ -26,11 +27,11 @@ export function CardLabels({ labels, cards, applied, recent, accent, onChange, o
 }
 
 /** The New Tag page over the card's sheet, shown while `name` is set. Done creates the label at once. */
-export function NewLabelSheet({ name, session, onCreated, onClose, alert }: NewLabelProps) {
+export function NewLabelSheet({ name, session, onCreated, onClose, onDismiss, alert }: NewLabelProps) {
   const shown = useLabelPage(name);
   const { surfaceContainer } = useColors();
   return (
-    <Sheet isPresented={name !== undefined} onClose={onClose} containerColor={surfaceContainer}>
+    <Sheet isPresented={name !== undefined} onClose={onClose} onDismiss={onDismiss} containerColor={surfaceContainer}>
       <LabelForm key={shown.seq} initial={shown.name} session={session} onClose={onClose} alert={name !== undefined ? alert : null}
         onDone={id => {
           onCreated(id);

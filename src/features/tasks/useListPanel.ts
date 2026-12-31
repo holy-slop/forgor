@@ -36,7 +36,13 @@ export function useListPanel({
   const [error, setError] = useState('');
   const [due, setDue] = useState<string | null>();
   const patch = datePatch(due);
-  const [tags, setTags] = useState<string[]>([]);
+  const [tags, showTags] = useState<string[]>([]);
+  // As of the last event, which may not have been drawn yet.
+  const latestTags = useRef(tags);
+  const setTags = (next: string[]) => {
+    latestTags.current = next;
+    showTags(next);
+  };
   const [list, setList] = useState(listId);
   const plan = panel.kind === 'move' ? (batch ?? planMove(snap.ui.tasks, ids, listId, list)) : undefined;
   const refused = plan && blocksMove(plan, snap.ui.tasks, snap.refusedEdit?.uid);
@@ -96,13 +102,13 @@ export function useListPanel({
           : destructive
             ? 'delete'
             : panel.kind === 'tag'
-              ? { tags }
+              ? { tags: latestTags.current }
               : (patch ?? {}),
       )
     )
       throw new Error('Changes could not be saved.');
     // Best effort: a failed write only loses the recency hint.
-    if (panel.kind === 'tag') meta.noteTagsUsed(tags).catch(() => {});
+    if (panel.kind === 'tag') meta.noteTagsUsed(latestTags.current).catch(() => {});
   }
   const done = destructive ? 'Delete' : batch?.message ? 'Retry' : 'Done';
   return {
@@ -117,7 +123,7 @@ export function useListPanel({
       onClose(success.current);
       if (deleted.current) onDeleted?.();
     },
-    due, setDue, tags, setTags, list, setList, refused,
+    due, setDue, tags, setTags, latestTags: () => latestTags.current, list, setList, refused,
     /** What the tag combobox lists. */
     tagField: {
       options: (typed: string) => tagOptions({ known: knownTags, recent: recentTags, applied: tags, typed }),

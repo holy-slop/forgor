@@ -1,5 +1,6 @@
-import { createElement, Fragment, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { createElement, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 
+import type { AddEvent, AddFieldHandle, AddFieldProps } from '../src/AddField';
 import type { RefreshBoxProps } from '../src/RefreshBox';
 import type { ReorderableListProps } from '../src/ReorderableList';
 import type { SheetProps } from '../src/Sheet';
@@ -14,6 +15,7 @@ import type { SwipeAction, SwipeRowProps } from '../src/SwipeRow';
  *   passed (call `onMove(from, to)` for a drop) and `scrollToKey`, a `jest.fn`.
  *   The row named by `editing` keeps its elements when that names another row, as in the real one.
  * - `TitleField` is an element with its props and, as `handle`, `jest.fn`s for what its `ref` offers.
+ * - `AddField` is an element with its props and, as `native`, an `AddKeyboard`: what its user does.
  * - `SwipeRow` shows its content and, unless disabled, a `SwipeAction` element per action with the
  *   action's own fields (`testID`, `onPress`, …) and its `side`.
  * - `Sheet` shows its content while presented, inside a `Sheet` element whose `leave('swipe' | 'back' |
@@ -42,6 +44,84 @@ export function TitleField({ ref, ...props }: TitleFieldProps) {
   const [handle] = useState<TitleFieldHandle>(() => ({ blur: jest.fn(async () => {}), setTitle: jest.fn(async () => {}) }));
   useImperativeHandle(ref, () => handle, [handle]);
   return createElement('TitleField', { ...props, handle });
+}
+
+/** The Android add field (AddLines.kt), as far as JavaScript can tell. */
+export class AddKeyboard implements AddFieldHandle {
+  /** What the user sees in the field. */
+  text = '';
+  /** Keeps the events until `deliver`, as when JavaScript is busy. */
+  isStalled = false;
+  /** Keeps the calls of `use` until `carryOut`. */
+  isLate = false;
+  props!: AddFieldProps;
+  readonly blur = jest.fn(async () => {});
+  private n = 0;
+  private line = 0;
+  private uses = 0;
+  private left: AddEvent[] = [];
+  private events: AddEvent[] = [];
+  private calls: [number, string][] = [];
+
+  /** Letters, and Return for each line break. */
+  type(keys: string) {
+    for (const part of keys.split(/(\n)/).filter(Boolean)) {
+      if (part === '\n') {
+        const event = this.event(++this.n, 'return');
+        this.left.push(event);
+        this.line++;
+        this.text = '';
+        this.tell(event);
+      } else {
+        this.text += part;
+        this.tell(this.event(++this.n, 'text'));
+      }
+    }
+  }
+
+  focus(focused: boolean) {
+    this.tell(this.event(++this.n, focused ? 'focus' : 'blur'));
+  }
+
+  deliver() {
+    this.isStalled = false;
+    for (const event of this.events.splice(0)) this.props.onAdd(event);
+  }
+
+  async use(line: number, text: string) {
+    this.calls.push([line, text]);
+    if (!this.isLate) this.carryOut();
+  }
+
+  carryOut() {
+    for (const [line, text] of this.calls.splice(0)) {
+      this.uses++;
+      if (line === this.line && this.text.startsWith(text)) this.text = this.text.slice(text.length);
+    }
+    this.publish();
+  }
+
+  private event(n: number, kind: AddEvent['kind']): AddEvent {
+    return { n, line: this.line, uses: this.uses, kind, text: this.text };
+  }
+
+  private publish() {
+    if (this.props.typed) this.props.typed.value = [...this.left.filter(e => e.n > this.props.heard), this.event(this.n, 'text')];
+  }
+
+  private tell(event: AddEvent) {
+    this.publish();
+    if (this.isStalled) this.events.push(event);
+    else this.props.onAdd(event);
+  }
+}
+
+export function AddField({ ref, ...props }: AddFieldProps) {
+  const [native] = useState(() => new AddKeyboard());
+  // The props of the last render, as in the real one.
+  useLayoutEffect(() => { native.props = props; });
+  useImperativeHandle(ref, () => native, [native]);
+  return createElement('AddField', { ...props, native });
 }
 
 export function Sheet({ isPresented, onClose, onDismiss, children }: SheetProps) {

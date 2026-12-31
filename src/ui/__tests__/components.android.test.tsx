@@ -167,7 +167,7 @@ test('TagCombobox: options show while focused; a pill removes its tag', async ()
   }
   await show(<Tags />);
   expect(screen.has('tags-option-0')).toBe(false);
-  await act(async () => screen.get('tags-field').props.onFocusChanged({ nativeEvent: { value: true } }));
+  await act(async () => screen.keyboard('tags-field').focus(true));
   await screen.press('tags-option-0');
   expect(screen.spoken('tags-remove-home')).toBe('Remove home');
   await screen.press('tags-remove-home');

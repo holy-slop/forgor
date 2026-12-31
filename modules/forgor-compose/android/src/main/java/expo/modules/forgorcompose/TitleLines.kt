@@ -8,7 +8,7 @@ import expo.modules.kotlin.types.OptimizedRecord
 internal const val ZWSP = "\u200B"
 
 /** One press of Return may arrive as the keyboard's action and as a newline, but not this far apart. */
-private const val ONE_PRESS_MILLIS = 30L
+internal const val ONE_PRESS_MILLIS = 30L
 
 /** A row that Backspace can reach. */
 @OptimizedRecord

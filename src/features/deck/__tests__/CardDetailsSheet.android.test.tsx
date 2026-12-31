@@ -179,7 +179,7 @@ describe('the draft', () => {
 
   test('a new tag gets a colour first, then joins the draft', async () => {
     await show();
-    await type('card-labels-field', 'Urgent\n');
+    await screen.type('card-labels-field', 'Urgent\n');
     expect(isOpen()).toBe(true);
     await screen.press('create-card-label');
     const created = fx.session.getSnapshot().labels.find(l => l.title === 'Urgent')!;
@@ -190,9 +190,44 @@ describe('the draft', () => {
     expect(await fx.meta.getRecentLabels()).toEqual(['Urgent']);
   });
 
+  test('two known tags returned before anything is drawn', async () => {
+    await show('analytics');
+    await act(async () => screen.keyboard('card-labels-field').type('Later\nDesign\n'));
+    await screen.press('card-done');
+    expect(card('analytics')!.labelIds).toHaveLength(2);
+  });
+
+  test('Done that is heard before Return takes a known tag', async () => {
+    await show('analytics');
+    const field = screen.keyboard('card-labels-field');
+    field.isStalled = true;
+    field.type('Later\n');
+    await screen.press('card-done');
+    await act(async () => field.deliver());
+    expect(card('analytics')!.labelIds).toHaveLength(1);
+    expect(isOpen()).toBe(false);
+  });
+
+  test.each(['done', 'cancel'])('%s that is heard before Return stays for new tags, one page after another', async how => {
+    await show('analytics');
+    const field = screen.keyboard('card-labels-field');
+    field.isStalled = true;
+    field.type('Urgent\nSoon\n');
+    await screen.press('card-' + how);
+    await act(async () => field.deliver());
+    expect(screen.all('Sheet')).toHaveLength(2);
+    await screen.press('create-card-label');
+    expect(screen.all('Sheet')).toHaveLength(2);
+    await screen.press('create-card-label');
+    expect(screen.all('Sheet')).toHaveLength(1);
+    await screen.press('card-done');
+    expect(isOpen()).toBe(false);
+    expect(fx.session.getSnapshot().labels.filter(l => card('analytics')!.labelIds.includes(l.id)).map(l => l.title).sort()).toEqual(['Soon', 'Urgent']);
+  });
+
   test('Back in a clean New Tag page returns to the card', async () => {
     await show();
-    await type('card-labels-field', 'Urgent\n');
+    await screen.type('card-labels-field', 'Urgent\n');
     expect(screen.all('Sheet')).toHaveLength(2);
     await screen.back();
     expect(screen.all('Sheet')).toHaveLength(1);

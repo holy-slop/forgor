@@ -60,6 +60,8 @@ export function useTaskDetails({ env, target, onUnavailable }: Omit<TaskDetailsP
     presented, uid, chosen, lists, accent, locked, dirty, isDirty: () => !missing && frameDirty(latest()), cancel, patch, nested: f.nested, readOnly: snap.readOnly,
     /** What the form shows; undefined when the reminder is gone. */
     draft: missing ? undefined : draft,
+    /** The draft as of the last event, for an edit that builds on it. */
+    latestDraft: () => latest().draft,
     done: () => { if (active()) void session.done(); },
     doneDisabled: missing || locked || snap.readOnly || !available,
     formDisabled: missing ? locked : disabledForm,

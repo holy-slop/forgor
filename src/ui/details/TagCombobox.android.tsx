@@ -1,15 +1,14 @@
-import { BasicTextField, Box, Column, FlowRow, Row, type TextFieldRef, useNativeState } from '@expo/ui/jetpack-compose';
+import { Box, Column, FlowRow, Row } from '@expo/ui/jetpack-compose';
 import {
   alpha, clickable, clip, defaultMinSize, fillMaxWidth, padding, semantics, Shapes, testID as tagged,
 } from '@expo/ui/jetpack-compose/modifiers';
 import { useContext, useRef } from 'react';
 
-import { keepVisible, spoken } from '../../../modules/forgor-compose';
-import { FieldPlaceholder } from '../components/FieldPlaceholder';
+import { followTap, keepVisible, spoken } from '../../../modules/forgor-compose';
 import { FormContext } from '../components/Form';
 import { TagPill } from '../components/TagPill';
-import { useReturnKey } from '../returnKey';
-import { ROW_SIDE_INSET, TITLE_TEXT, TOUCH, useColors } from '../theme';
+import { ROW_SIDE_INSET, TOUCH } from '../theme';
+import { AddTextField, type AddTextFieldHandle } from './AddTextField';
 import { useTagCombobox, type TagComboboxProps } from './useTagCombobox';
 
 /**
@@ -20,23 +19,13 @@ import { useTagCombobox, type TagComboboxProps } from './useTagCombobox';
  * first), else through `addTag`. String-based so task tags and Deck labels share it. Render it inside a
  * `FormSection`.
  */
-export function TagCombobox({ applied, onChange, options, color, placeholder, onCreate, known, testID }: TagComboboxProps) {
+export function TagCombobox({ applied, current = () => applied, onChange, options, color, placeholder, onCreate, known, testID }: TagComboboxProps) {
   const { disabled } = useContext(FormContext);
-  const { onSurface, primary } = useColors();
-  const text = useNativeState('');
-  const selection = useNativeState({ start: 0, end: 0 });
-  const field = useRef<TextFieldRef>(null);
-  const { shown, setTyped, setFocused, apply, submit } = useTagCombobox({ applied, onChange, options, onCreate, known }, {
-    clear: () => { field.current?.clear().catch(() => {}); },
-    blur: () => { field.current?.blur().catch(() => {}); },
+  const field = useRef<AddTextFieldHandle>(null);
+  const { shown, setTyped, setFocused, apply, submit } = useTagCombobox({ applied, current, onChange, options, onCreate, known }, {
+    clear: () => field.current?.clear(),
+    blur: () => field.current?.blur(),
   });
-  // A multi-line field: Return comes as "\n", which the worklet takes out again, and the keyboard stays up
-  // while several tags are added (`useReturnKey`).
-  const onValueChange = useReturnKey(text, 'clear', (value, returned) => {
-    if (returned) submit(value.replace(/\n/g, ''));
-    else setTyped(value);
-  }, selection);
-
   const dim = disabled ? [alpha(0.38)] : [];
   return (
     <>
@@ -48,7 +37,7 @@ export function TagCombobox({ applied, onChange, options, color, placeholder, on
               <Box key={tag} contentAlignment="center" modifiers={[
                 tagged(`${testID}-remove-${tag}`), defaultMinSize({ minWidth: TOUCH, minHeight: TOUCH }), clip(Shapes.RoundedCorner(16)),
                 semantics({ contentDescription: `Remove ${tag}` }), spoken({ button: true, disabled }),
-                ...(disabled ? [] : [clickable(() => onChange(applied.filter(t => t !== tag)))]), padding(4, 0, 4, 0),
+                ...(disabled ? [] : [clickable(() => onChange(current().filter(t => t !== tag)))]), padding(4, 0, 4, 0),
               ]}>
                 <TagPill tag={tag} color={color(tag)} />
               </Box>
@@ -58,13 +47,9 @@ export function TagCombobox({ applied, onChange, options, color, placeholder, on
       </Column>
       {/* With the options, which would be behind the keyboard. */}
       <Column modifiers={[keepVisible(shown.length > 0)]}>
-        <Box contentAlignment="centerStart" modifiers={[fillMaxWidth(), defaultMinSize({ minHeight: 56 }), padding(ROW_SIDE_INSET, 8, ROW_SIDE_INSET, 8), ...dim]}>
-          <BasicTextField ref={field} value={text} selection={selection} enabled={!disabled} cursorColor={primary}
-            textStyle={{ ...TITLE_TEXT, color: onSurface }} keyboardOptions={{ capitalization: 'none', autoCorrectEnabled: false }}
-            onFocusChanged={setFocused} onValueChange={onValueChange}
-            modifiers={[tagged(`${testID}-field`), semantics({ contentDescription: placeholder }), fillMaxWidth()]}>
-            <FieldPlaceholder>{placeholder}</FieldPlaceholder>
-          </BasicTextField>
+        <Box contentAlignment="centerStart" modifiers={[followTap(), fillMaxWidth(), defaultMinSize({ minHeight: 56 }), padding(ROW_SIDE_INSET, 8, ROW_SIDE_INSET, 8), ...dim]}>
+          <AddTextField ref={field} testID={`${testID}-field`} label={placeholder} placeholder={placeholder} autoCorrect={false}
+            onAdd={submit} onText={setTyped} onFocus={setFocused} />
         </Box>
         {shown.map((tag, i) => (
           <Row key={tag} verticalAlignment="center" modifiers={[

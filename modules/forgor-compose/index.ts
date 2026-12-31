@@ -1,4 +1,5 @@
 export { is24HourFormat } from './src/clock';
+export { AddField, type AddEvent, type AddFieldHandle, type AddFieldProps } from './src/AddField';
 export { ClockField } from './src/ClockField';
 export { ColorField } from './src/ColorField';
 export { Held } from './src/Held';

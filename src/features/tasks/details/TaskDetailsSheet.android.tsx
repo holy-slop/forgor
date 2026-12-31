@@ -20,7 +20,7 @@ export function TaskDetailsSheet({ env, target, onClose, onUnavailable }: TaskDe
 
 function Presentation({ env, target, onClose, onUnavailable }: TaskDetailsProps & { target: DetailsTarget }) {
   const {
-    presented, uid, chosen, lists, accent, locked, dirty, isDirty, cancel, patch, nested, readOnly, draft, done, doneDisabled, formDisabled,
+    presented, uid, chosen, lists, accent, locked, dirty, isDirty, cancel, patch, nested, readOnly, draft, latestDraft, done, doneDisabled, formDisabled,
     notice, tags, subtasks, openSubtask, chooseList,
   } = useTaskDetails({ env, target, onUnavailable });
   return (
@@ -56,10 +56,11 @@ function Presentation({ env, target, onClose, onUnavailable }: TaskDetailsProps 
             <RepeatPicker value={draft.recurrence} due={draft.due} accent={accent} onChange={recurrence => patch({ recurrence })} />
           ) : null}
           <FormSection title="Tags">
-            <TagCombobox testID="tag" applied={draft.tags} onChange={applied => patch({ tags: applied })} placeholder="Add Tag" {...tags} />
+            <TagCombobox testID="tag" applied={draft.tags} current={() => latestDraft()?.tags ?? []}
+              onChange={applied => patch({ tags: applied })} placeholder="Add Tag" {...tags} />
           </FormSection>
           <SubtaskList subtasks={subtasks} pending={draft.newSubtasks} accent={accent} onOpen={openSubtask}
-            onAdd={title => patch({ newSubtasks: [...draft.newSubtasks, title] })} />
+            onAdd={title => patch({ newSubtasks: [...(latestDraft()?.newSubtasks ?? []), title] })} />
           <ListPicker value={chosen} lists={lists} onChange={chooseList} />
           {readOnly ? <FormSection><FormRow label="This list is read-only." /></FormSection> : null}
         </>

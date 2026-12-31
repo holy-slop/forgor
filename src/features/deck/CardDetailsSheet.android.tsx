@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+
 import { copyText } from '../../platform/clipboard';
 import { Badge } from '../../ui/components/Badge';
 import { FormRow, FormSection } from '../../ui/components/Form';
@@ -24,21 +26,34 @@ export function CardDetailsSheet({ session, cardId, onClose, meta }: CardDetails
 function Presentation({ session, id, onClose, meta }: Omit<CardDetailsProps, 'cardId'> & { id: string }) {
   const {
     closed, card, columns, labels, archivable, accent, draft, dirty, isDirty, column, discussion, recentLabels, unsent, patch, close, done,
-    remove, removal, alert, newLabel, setNewLabel, addLabel,
+    remove, removal, alert, newLabel, setNewLabel, addLabel, latestLabels,
   } = useCardDetails({ session, id, meta });
+  // The new tags waiting for their New Tag page. The next one may be typed before the first one's page is open.
+  const newLabels = useRef<string[]>([]);
+  const create = (name: string) => {
+    if (newLabels.current.includes(name)) return;
+    newLabels.current.push(name);
+    if (newLabels.current.length === 1) setNewLabel(name);
+  };
+  const next = () => {
+    newLabels.current.shift();
+    if (newLabels.current.length) setNewLabel(newLabels.current[0]);
+  };
+  // The sheet stays for them, also when Done or Cancel was tapped before Return was heard.
+  const unlessCreating = (leave: () => void) => () => { if (!newLabels.current.length) leave(); };
   return (
     <>
       <DetailsSheetFrame
         testIDPrefix="card"
         isPresented={!closed}
-        onCancel={close}
-        onDone={done}
+        onCancel={unlessCreating(close)}
+        onDone={unlessCreating(done)}
         onDismiss={onClose}
         dirty={dirty}
         isDirty={isDirty}
         doneDisabled={!draft}
         tint={accent}
-        footer={<NewLabelSheet name={newLabel} session={session} alert={alert} onClose={() => setNewLabel(undefined)} onCreated={addLabel} />}>
+        footer={<NewLabelSheet name={newLabel} session={session} alert={alert} onClose={() => setNewLabel(undefined)} onDismiss={next} onCreated={addLabel} />}>
         {!card || !draft ? (
           <FormSection>
             <FormRow label="This card is no longer on the board." />
@@ -63,8 +78,8 @@ function Presentation({ session, id, onClose, meta }: Omit<CardDetailsProps, 'ca
                 onChange={description => patch({ description })} />
             </FormSection>
             <DueDatePicker value={cardDueToPicker(draft.due)} accent={accent} onChange={due => patch({ due: pickerToCardDue(due) })} />
-            <CardLabels labels={labels} cards={columns.flatMap(c => c.cards)} accent={accent} applied={draft.labelIds} recent={recentLabels}
-              onChange={labelIds => patch({ labelIds })} onCreate={setNewLabel} />
+            <CardLabels labels={labels} cards={columns.flatMap(c => c.cards)} accent={accent} applied={draft.labelIds} current={latestLabels}
+              recent={recentLabels} onChange={labelIds => patch({ labelIds })} onCreate={create} />
             {discussion ? <FormSection title="Comments"><Comments accent={accent} discussion={discussion} /></FormSection> : null}
             <FormSection>
               <PickerRow label="Column" value={column?.title ?? 'Choose'} icon="rectangle.stack" color={accent} testID="card-column">

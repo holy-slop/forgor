@@ -2,6 +2,8 @@ import { act, createElement, useImperativeHandle, useState, type Ref } from 'rea
 import { DeviceEventEmitter } from 'react-native';
 import type { createRoot } from 'test-renderer';
 
+import type { AddKeyboard } from '../../../modules/forgor-compose/__mocks__';
+
 /*
  * For tests of Compose views. The real JavaScript of `@expo/ui` runs, down to its native views, which
  * these mocks turn into elements with the native view's name:
@@ -91,7 +93,11 @@ export function androidTree(root: Root) {
     await act(async () => handler());
   };
 
+  /** The user of an `AddField`. */
+  const keyboard = (id: string) => get(id).props.native as AddKeyboard;
+
   return {
+    keyboard,
     all, has, get, testIDs, press,
     isEnabled: (id: string) => handlerOf(id) !== undefined,
     /** Every text on the screen, or in the element with this testID. */
@@ -101,8 +107,9 @@ export function androidTree(root: Root) {
     modifier: (id: string, type: string) => modifiersOf(get(id)).find(m => m.$type === type) as Record<string, unknown> | undefined,
     /** The very same array until the element is drawn again. */
     modifiersOf: (id: string) => get(id).props.modifiers as unknown,
-    /** Types into a text field, as the native view reports it. */
+    /** Types into a text field, as the native view reports it. In an `AddField` it goes on where that is. */
     type: (id: string, text: string) => act(async () => {
+      if (get(id).type === 'AddField') return keyboard(id).type(text);
       const native = nativeTexts.get(get(id).props.value);
       if (native) native.value = text;
       get(id).props.onValueChange({ nativeEvent: { text } });
