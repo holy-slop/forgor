@@ -189,3 +189,69 @@ test('the frame is dirty after an edit, a chosen list or an unfinished move', as
   expect(s.snapshot()).toMatchObject({ owner: fx.a, chosen: fx.b, retry: 'move' });
   expect(frameDirty(s.snapshot())).toBe(true);
 });
+
+test('subtasks added before a render all arrive, also the same title twice', async () => {
+  const { s, account, a } = await setup();
+  s.patch({ typedSubtask: 'a' });
+  s.addSubtask('a');
+  s.addSubtask('b');
+  s.addSubtask('b');
+  expect(s.snapshot().draft).toMatchObject({ newSubtasks: ['a', 'b', 'b'], typedSubtask: '' });
+  await s.done();
+  const added = account.tasks().filter((t) => t.listId === a && t.task.parentUid === 'p' && t.task.uid !== 'c');
+  expect(added.map((t) => t.task.title).sort()).toEqual(['a', 'b', 'b']);
+});
+
+test('Done creates the text still in Add Subtask once, also when a move fails first', async () => {
+  const fx = await setup();
+  const { s } = failing(fx, 1);
+  const milk = () => fx.account.tasks().filter((t) => t.task.title === 'milk');
+  s.choose(fx.b);
+  s.patch({ typedSubtask: 'milk' });
+  await s.done();
+  expect(s.snapshot()).toMatchObject({ retry: 'move', draft: { newSubtasks: [], typedSubtask: '' } });
+  expect(milk()).toMatchObject([{ listId: fx.a, task: { parentUid: 'p' } }]);
+  await s.done();
+  expect(milk()).toMatchObject([{ listId: fx.b, task: { parentUid: 'p' } }]);
+  expect(fx.close).toHaveBeenCalledTimes(1);
+});
+
+test('a refused save keeps the text still in Add Subtask', async () => {
+  const { s, controller } = await setup();
+  const dispatch = controller.dispatch;
+  jest.spyOn(controller, 'dispatch').mockImplementationOnce(() => dispatch({ type: 'startEditing', uid: 'missing' }));
+  s.patch({ typedSubtask: 'milk' });
+  await s.done();
+  expect(s.snapshot()).toMatchObject({ busy: false, draft: { newSubtasks: [], typedSubtask: 'milk' } });
+});
+
+test('a refused subtask adds nothing and creates nothing twice', async () => {
+  const fx = await setup();
+  const { s } = failing(fx, 1);
+  const titles = () => fx.account.tasks().map((t) => t.task.title).sort();
+  s.choose(fx.b);
+  s.patch({ typedSubtask: 'milk' });
+  const saving = s.done();
+  // Return comes while Done runs: Done has already taken the typed text.
+  s.addSubtask('milk');
+  s.addSubtask('late');
+  await saving;
+  expect(s.snapshot()).toMatchObject({ retry: 'move', busy: false, draft: { newSubtasks: [], typedSubtask: '' } });
+  s.addSubtask('milk');
+  s.addSubtask('later');
+  expect(s.snapshot().draft?.newSubtasks).toEqual([]);
+  await s.done();
+  expect(fx.close).toHaveBeenCalledTimes(1);
+  expect(titles()).toEqual(['Child', 'Other', 'Parent', 'milk']);
+});
+
+test('a read-only list refuses a subtask and keeps the typed text', async () => {
+  const { s, workspace, account, a, close } = await setup();
+  s.patch({ typedSubtask: 'milk' });
+  workspace.store.transact((tx) => tx.put('lists', a, { ...tx.get('lists', a)!.data, readOnly: true }));
+  s.addSubtask('milk');
+  await s.done();
+  expect(s.snapshot().draft).toMatchObject({ newSubtasks: [], typedSubtask: 'milk' });
+  expect(account.tasks().map((t) => t.task.title)).not.toContain('milk');
+  expect(close).not.toHaveBeenCalled();
+});

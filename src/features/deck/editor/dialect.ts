@@ -1,4 +1,4 @@
-// Shared by TipTap and the native preview, without importing the DOM editor.
+// Shared by TipTap and the text previews (`preview.ts`), without importing the DOM editor.
 export const underlineTokenizer = {
   name: 'underline',
   level: 'inline' as const,

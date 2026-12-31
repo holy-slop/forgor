@@ -66,6 +66,9 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/forgor-build" \
             CODE_SIGNING_ALLOWED=NO
 
+      - name: Check that the app has no development tools
+        run: scripts/check-release-app.sh "$RUNNER_TEMP/forgor-build/Build/Products/Release-iphoneos/Forgor.app"
+
       - name: Package the unsigned IPA
         run: |
           app="$RUNNER_TEMP/forgor-build/Build/Products/Release-iphoneos/Forgor.app"

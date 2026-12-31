@@ -7,6 +7,7 @@ import { rowKey, useCardEntry, type CardEntry } from '../CardEntry';
 import { launchPlan } from './helpers/launch';
 
 const mockFields = new Map<string, EditableTitleProps>();
+jest.mock('../../../../modules/native-drag');
 jest.mock('../../tasks/EditableTitle', () => ({
   EditableTitle: (props: EditableTitleProps) => { mockFields.set(props.uid, props); return null; },
 }));

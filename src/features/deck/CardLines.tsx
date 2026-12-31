@@ -2,7 +2,7 @@ import { HStack, Image, Text } from '@expo/ui/swift-ui';
 import { font, foregroundStyle, lineLimit } from '@expo/ui/swift-ui/modifiers';
 import { useMemo } from 'react';
 
-import { TagPill } from '../../ui/components/TagPill';
+import { TagPills } from '../../ui/components/TagPill';
 import { formatDue } from '../../ui/dateFormat';
 import { secondaryText } from '../../ui/theme';
 import { cardLabels } from './board';
@@ -38,9 +38,7 @@ export function CardLines({ card, labels, session }: CardLinesProps) {
           ) : null}
         </HStack>
       ) : null}
-      {pills.length ? (
-        <HStack spacing={4}>{pills.map(label => <TagPill key={label.id} tag={label.title} color={label.color} />)}</HStack>
-      ) : null}
+      <TagPills tags={pills} />
     </>
   );
 }

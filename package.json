@@ -22,6 +22,7 @@
     "expo": "~58.1.5",
     "expo-build-properties": "~58.0.12",
     "expo-clipboard": "~58.0.4",
+    "expo-dev-client": "~58.0.23",
     "expo-network": "~58.0.6",
     "expo-secure-store": "~58.0.4",
     "expo-sqlite": "~58.0.20",
@@ -51,7 +52,8 @@
     "typescript": "~6.0.3"
   },
   "scripts": {
-    "start": "expo start",
+    "start": "npm run dev --",
+    "dev": "APP_VARIANT=development expo start --dev-client",
     "ios": "expo run:ios",
     "test": "jest",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.android.json",
@@ -62,6 +64,21 @@
     "nc:deck-integration": "tsx scripts/deck-integration.ts",
     "nc:lists": "tsx scripts/lists-integration.ts",
     "nc:boards": "tsx scripts/boards-integration.ts"
+  },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "exclude": [
+          "expo-dev-client",
+          "expo-dev-launcher",
+          "expo-dev-menu",
+          "expo-dev-menu-interface",
+          "expo-json-utils",
+          "expo-manifests",
+          "expo-updates-interface"
+        ]
+      }
+    }
   },
   "private": true
 }

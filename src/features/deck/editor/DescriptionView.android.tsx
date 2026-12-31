@@ -1,5 +1,5 @@
 /**
- * What both systems' `DescriptionEditor` put into their `RNHostView`: the WebView that renders the
+ * What `DescriptionEditor` puts into its `RNHostView`: the WebView that renders the
  * description (`DescriptionEditorDom.tsx`, TipTap), sized to its content, and the text shown natively
  * until that has loaded.
  */
@@ -21,7 +21,7 @@ export interface DescriptionEditorProps {
   placeholder?: string;
 }
 
-export const LINE_HEIGHT = 22;
+const LINE_HEIGHT = 22;
 const MIN_HEIGHT = 44;
 /** Estimate up to 12 lines for the card details before the editor has measured itself. */
 const PREVIEW_LINES = 12;
@@ -94,7 +94,7 @@ export function DescriptionView({ markdown, docKey, placeholder, onPress, testID
 }) {
   const [ready, setReady] = useState(false);
   const [height, setHeight] = useState(() => estimateHeight(markdown));
-  // The WebView mounts once SwiftUI or Compose has placed its container (a layout with a width): before that,
+  // The WebView mounts once Compose has placed its container (a layout with a width): before that,
   // `RNHostView`'s content has no native view yet for Expo's prop messages to reach.
   const [placed, setPlaced] = useState(false);
   const onLayout = useCallback((event: LayoutChangeEvent) => {
@@ -155,5 +155,5 @@ const styles = StyleSheet.create({
   pending: { opacity: 0, position: 'absolute' },
 });
 
-/** The part of `previewStyle` both systems share: where `.de-inline` (`styles.ts`) puts the text. */
+/** Where `.de-inline` (`styles.ts`) puts the text. */
 export const PREVIEW_PLACE = { left: 0, right: 0, paddingVertical: 2 } satisfies TextStyle;

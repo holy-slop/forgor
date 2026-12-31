@@ -13,7 +13,9 @@ jest.mock('react', () => ({
   useRef: (current: unknown) => ({ current }),
   useEffect: jest.fn(),
   useContext: () => undefined,
+  useLayoutEffect: jest.fn(),
 }));
+jest.mock('../../../../../modules/native-drag', () => ({ EntryField: 'EntryField' }));
 jest.mock('@expo/ui/swift-ui', () => new Proxy({}, {
   get: (_, name) => name === 'useNativeState' ? jest.fn() : name,
 }));
@@ -118,7 +120,7 @@ test('details use shared row treatment', () => {
 test('the subtask button includes the space before the chevron', () => {
   const rows = controls(SubtaskList({
     subtasks: [{ uid: 'a', title: 'Child', tags: [], completed: false, sortOrder: 1 }],
-    pending: [], onOpen: jest.fn(), onAdd: jest.fn(), accent,
+    pending: [], typed: '', onOpen: jest.fn(), onAdd: jest.fn(), onType: jest.fn(), accent,
   }));
   const label = rows.get('subtask-a')?.children;
   expect(isValidElement<Props>(label) && label.props.modifiers).toEqual([{ name: 'contentShape', value: 'rectangle' }]);

@@ -111,7 +111,7 @@ const rowText = ({ row, lines, typed, write }: RowProps) => ({
 function Row(props: RowProps) {
   const { uid, row, lines, field, typed, hasFocus } = props;
   const [text] = useState(() => rowText(props));
-  const { attach, onLine, onFocusChange, suggestion } = useEditableTitle(props, text, hasFocus);
+  const { attach, onLine, onFocusChange, suggestion } = useEditableTitle(props, text, { hasFocus });
 
   const editor = {
     change: (title: string) => {

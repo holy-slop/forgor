@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { addTag, findTag } from '../../model';
 
@@ -18,16 +18,25 @@ export interface TagComboboxProps {
 
 /** What the add field does; `field` is the system's own text field. */
 export function useTagCombobox(
-  { applied, current = () => applied, onChange, options, onCreate, known = [] }: Pick<TagComboboxProps, 'applied' | 'current' | 'onChange' | 'options' | 'onCreate' | 'known'>,
+  { applied, current, onChange, options, onCreate, known = [] }: Pick<TagComboboxProps, 'applied' | 'current' | 'onChange' | 'options' | 'onCreate' | 'known'>,
   field: { clear(): void; blur(): void },
 ) {
+  // The next tag can come before the render that shows the last one.
+  const latest = useRef(applied);
+  useLayoutEffect(() => { latest.current = applied; });
+  const now = current ?? (() => latest.current);
+  const change = (tags: string[]) => {
+    latest.current = tags;
+    onChange(tags);
+  };
+
   const [typed, setTyped] = useState('');
   const [focused, setFocused] = useState(false);
   const shown = focused ? options(typed) : [];
 
   // An option row: the field still holds what was typed, so clear it natively too.
   const apply = (tag: string) => {
-    onChange(addTag(current(), tag, true));
+    change(addTag(now(), tag, true));
     setTyped('');
     field.clear();
   };
@@ -40,12 +49,13 @@ export function useTagCombobox(
       field.blur();
       return;
     }
-    const applied = current();
+    const applied = now();
     const existing = findTag([...applied, ...known, ...options(name)], name);
     if (existing && applied.includes(existing)) return;
-    if (existing) return onChange(addTag(applied, existing, true));
+    if (existing) return change(addTag(applied, existing, true));
     if (onCreate) onCreate(name);
-    else onChange(addTag(applied, name));
+    else change(addTag(applied, name));
   };
-  return { shown, setTyped, setFocused, apply, submit };
+  const remove = (tag: string) => change(now().filter(t => t !== tag));
+  return { shown, setTyped, setFocused, apply, submit, remove };
 }

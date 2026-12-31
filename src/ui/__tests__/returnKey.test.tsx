@@ -23,15 +23,13 @@ describe('lineEdit', () => {
     // Typing writes nothing.
     ['Alp', 'title', { submit: false }],
     [ZWSP, 'title', { submit: false }],
-    // Add-a-tag / add-a-subtask rows empty on Return.
-    ['work\n', 'clear', { submit: true, write: '' }],
-    ['', 'clear', { submit: false }],
-    ['wo', 'clear', { submit: false }],
+    // Android's one-line fields in sheets.
     ['ab\nc', 'keep', { submit: true, write: 'abc' }],
     ['', 'keep', { submit: false }],
     // Card title: a newline becomes a space, then trimmed.
     [' Card\n', 'space', { submit: true, write: 'Card' }],
     ['a\nb', 'space', { submit: true, write: 'a b' }],
+    ['', 'space', { submit: false }],
   ])('%j in %s mode', (value, mode, expected) => {
     expect(lineEdit(value, mode)).toEqual(expected);
   });
@@ -133,7 +131,7 @@ test('Backspace on the placeholder character puts it back before JS hears of it'
 });
 
 test('typing leaves the native text alone', async () => {
-  const { text, seen, out, root } = await setup('clear');
+  const { text, seen, out, root } = await setup('space');
   text.value = 'wo';
   out.fn('wo');
   expect(text.value).toBe('wo');
@@ -142,16 +140,16 @@ test('typing leaves the native text alone', async () => {
 });
 
 test('the worklet is stable across renders and always calls the latest handler', async () => {
-  const { text, out, root } = await setup('clear');
+  const { text, out, root } = await setup('space');
   const first = out.fn;
   const later: string[] = [];
   await act(async () =>
-    root.render(<Probe text={text} mode="clear" onLine={(value) => later.push(value)} />),
+    root.render(<Probe text={text} mode="space" onLine={(value) => later.push(value)} />),
   );
   expect(out.fn).toBe(first);
   out.fn('tag\n');
   expect(later).toEqual(['tag\n']);
-  expect(text.value).toBe('');
+  expect(text.value).toBe('tag');
   await act(async () => root.unmount());
 });
 
@@ -178,16 +176,6 @@ describe('with the text before the edit', () => {
     edit('a on\ne');
     expect(text.value).toBe('a one');
     expect(told[2]).toEqual(['a one\n', true]);
-    await act(async () => root.unmount());
-  });
-
-  test('and empty the field that adds things', async () => {
-    const { text, told, edit, root } = await start('clear');
-    edit('one\r\ntwo');
-    expect(text.value).toBe('');
-    expect(told).toEqual([['one\r\ntwo', true, ['one', 'two']]]);
-    edit('x\n');
-    expect(told[1]).toEqual(['x\n', true]);
     await act(async () => root.unmount());
   });
 

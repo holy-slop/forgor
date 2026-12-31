@@ -88,6 +88,15 @@ export class DetailsSession {
     this.update({ draft: next });
   }
 
+  /**
+   * Return in Add Subtask. Adds to the current draft, because the next one can come before a render.
+   * The field reports edits only, not that Return emptied it.
+   */
+  addSubtask(title: string) {
+    const { draft } = this.current;
+    if (draft) this.patch({ newSubtasks: [...draft.newSubtasks, title], typedSubtask: '' });
+  }
+
   /** The list the task is saved to on Done. */
   choose(chosen: string) {
     if (this.editable && chosen !== this.current.chosen) this.update({ chosen });

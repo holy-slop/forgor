@@ -11,6 +11,7 @@ jest.mock('@expo/ui/swift-ui', () => ({
 jest.mock('@expo/ui/swift-ui/modifiers', () => ({
   accessibilityLabel: jest.fn(), font: jest.fn(), autocorrectionDisabled: jest.fn(), textInputAutocapitalization: jest.fn(),
 }));
+jest.mock('../../../../../modules/native-drag');
 
 it('shows the draft, and a new key starts over from its text', () => {
   const { window } = new JSDOM();
@@ -33,6 +34,7 @@ it('reports every change as typed, and focus, without a submit', () => {
   const field = mockTextField.mock.calls.at(-1)![0];
   expect(field).toMatchObject({ axis: 'vertical', onFocusChange: focus });
   expect(field.onSubmit).toBeUndefined();
+  expect(field.modifiers).toContainEqual({ endEditingOnTapOutside: true });
   field.onTextChange('line\r\n  ');
   expect(change).toHaveBeenCalledWith('line\r\n  ');
   act(() => root.unmount());

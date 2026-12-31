@@ -5,6 +5,7 @@ import { displayColor, filterCards, hasDoneColumn, runLeading } from './board';
 import type { Actions, BoardProps, Panel } from './boardProps';
 import { useCardEntry } from './CardEntry';
 import { useBoardPrefs } from './useBoardPrefs';
+import { useCardDrop } from './useCardDrop';
 import { useCardRemoval } from './useCardRemoval';
 import { useColumnPages } from './useColumnPages';
 import { useDeckNotices } from './useDeckNotices';
@@ -31,6 +32,9 @@ export function useBoardScreen({ session, meta, onOpen, sync }: BoardProps) {
   });
   const { prefs, setPrefs, view, selected } = useBoardPrefs(session, meta, columns, notify);
   const { current, target, layout } = useColumnPages(columns, view, selected);
+  const remember = (id: string) => setPrefs(prev => ({ view: prev?.view ?? 'list', currentColumnId: id }));
+  // Only iOS drags cards to other columns. Without a drop this just selects.
+  const drops = useCardDrop({ session, view, selected, remember });
   const entryColumn = entry.active?.column;
   const editing = entryColumn === undefined ? undefined : columns.find(c => c.id === entryColumn);
   const doneColumn = hasDoneColumn(columns);
@@ -57,11 +61,11 @@ export function useBoardScreen({ session, meta, onOpen, sync }: BoardProps) {
   }
   function select(id: string) {
     entry.close();
-    setPrefs(prev => ({ view: prev?.view ?? 'list', currentColumnId: id }));
+    drops.goTo(id);
   }
   function setView(next: BoardPrefs['view']) {
     entry.close();
-    setPrefs({ view: next, currentColumnId: selected });
+    setPrefs({ view: next, currentColumnId: drops.take() ?? selected });
   }
   function openSearch() {
     // The search field takes the keyboard; an open card entry ends (and keeps its draft) first.
@@ -103,9 +107,15 @@ export function useBoardScreen({ session, meta, onOpen, sync }: BoardProps) {
   const ready = !!prefs;
   const showBubble = !!(ready && !gone && target && !editing && search === undefined);
 
+  /** The + button. */
+  function addCard() {
+    const column = drops.unselected() ?? target?.id;
+    if (column !== undefined) entry.start(column);
+  }
+
   return {
     board, columns, accent, removed: !!snapshot.removed, gone, typed: gone ? snapshot.recoveredTitle : undefined, panel, show, settings, setSettings, openSettings,
     search, setSearch, searchKey, openSearch, filtering, shown, cardCount, alert, removal, entry, editing,
-    view, setView, select, current, target, refresh, actions, ready, showBubble,
+    view, setView, select, current, target, refresh, actions, ready, showBubble, drops, addCard,
   };
 }

@@ -77,6 +77,8 @@ export function useTaskDetails({ env, target, onUnavailable }: Omit<TaskDetailsP
     },
     subtasks: childrenOf(snap.ui.tasks, uid),
     openSubtask: (child: string) => { if (active()) session.open(child); },
+    /** Return in Add Subtask. */
+    addSubtask: (title: string) => { if (active()) session.addSubtask(title); },
     chooseList: (listId: string) => { if (active()) session.choose(listId); },
   };
 }

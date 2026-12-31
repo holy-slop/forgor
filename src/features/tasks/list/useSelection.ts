@@ -1,18 +1,18 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { ListSource } from '../../sources';
 import { bulkEdit, clearTasks, type Bulk } from '../listLogic';
 
 /** Multi-select state: undefined while not selecting. */
 export function useSelection() {
   const [selection, setSelection] = useState<Set<string>>();
-  function toggle(uid: string) {
+  const toggle = useCallback((uid: string) => {
     setSelection((prev) => {
       if (!prev) return prev;
       const next = new Set(prev);
       if (!next.delete(uid)) next.add(uid);
       return next;
     });
-  }
+  }, []);
   return { selection, setSelection, toggle };
 }
 

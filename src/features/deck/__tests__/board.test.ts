@@ -1,7 +1,8 @@
 import type { Card, Column } from '../../../model';
 import {
-  pageDots, badgeBackground, badgeInk, boardSelection, cardLabels, dropIndex, dueBoundary, dueChip, entryRows, entryStillVisible,
-  insertCard, filterCards, hasDoneColumn, loadSelection, preview, rememberSelection, runLeading, rowLeading, type LeadingAction,
+  pageDots, badgeBackground, badgeInk, boardSelection, cardDrop, cardLabels, dropIndex, dueBoundary, dueChip, entryRows, entryStillVisible,
+  insertCard, filterCards, hasDoneColumn, loadSelection, preview, rememberSelection, runLeading, rowLeading, type ColumnView,
+  type LeadingAction,
 } from '../board';
 import { launchPlan } from './helpers/launch';
 
@@ -43,6 +44,34 @@ test('remember the view and the column id per board, and fall back to the first 
 
 test('convert SwiftUI gaps to final indices, skip no-ops', () => {
   expect([0,1,2,3].map(to => dropIndex(1, to))).toEqual([0, undefined, undefined, 2]);
+});
+
+describe('cardDrop', () => {
+  const columns = [['A', 'a1', 'a2', 'a3'], ['B'], ['C', 'c1', 'c2']]
+    .map(([id, ...cards]) => ({ id, title: id, cards: cards.map(card => ({ id: card })) }) as unknown as ColumnView);
+
+  test.each<[string, string, string | undefined, number]>([
+    ['a1', 'A', 'a3', 1],
+    ['a1', 'A', undefined, 2],
+    ['a3', 'A', 'a1', 0],
+    ['a1', 'B', undefined, 0],
+    ['a1', 'C', 'c2', 1],
+    ['a1', 'C', undefined, 2],
+  ])('%s to %s before %s: index %i', (id, collection, before, index) => {
+    expect(cardDrop(columns, { id, collection, before })).toEqual({ cardId: id, columnId: collection, index });
+  });
+
+  test.each<[string, string, string, string | undefined]>([
+    ['in place', 'a2', 'A', 'a3'],
+    ['in place at the end', 'a3', 'A', undefined],
+    ['an unknown card', 'x', 'A', 'a3'],
+    ['an unknown column', 'a1', 'X', undefined],
+    ['an unknown next card', 'a1', 'C', 'x'],
+    ['a next card in another column', 'a1', 'C', 'a3'],
+    ['before itself', 'a1', 'A', 'a1'],
+  ])('%s: nothing', (_, id, collection, before) => {
+    expect(cardDrop(columns, { id, collection, before })).toBeUndefined();
+  });
 });
 
 test('a column and a card can be created together, then reopened after a move', async () => {

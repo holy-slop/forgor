@@ -27,6 +27,13 @@ import { TaskSwipeActions } from './TaskSwipeActions';
 const taskRowChrome = rowChrome(10);
 const small = font({ textStyle: 'footnote' });
 
+/** `row` is a new object after every change in the list, so it is compared by what it holds. */
+function sameProps({ row: a, ...prev }: TaskRowProps, { row: b, ...next }: TaskRowProps) {
+  return a.uid === b.uid && a.depth === b.depth && a.hasChildren === b.hasChildren &&
+    a.isCollapsed === b.isCollapsed && a.task === b.task &&
+    (Object.keys({ ...prev, ...next }) as (keyof typeof prev)[]).every((key) => Object.is(prev[key], next[key]));
+}
+
 /**
  * One Reminders-style row: completion circle, title (tap to edit), optional notes/due line,
  * disclosure chevron. Swipe actions wrap the whole row.
@@ -182,4 +189,4 @@ export const TaskRow = memo(function TaskRow({
       <TaskSwipeActions uid={uid} depth={depth} canIndent={canIndent} actions={actions} />
     </SwipeActions>
   );
-});
+}, sameProps);

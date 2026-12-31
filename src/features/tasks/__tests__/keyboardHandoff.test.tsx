@@ -4,18 +4,19 @@ import { listFixture } from '../../__tests__/helpers/workspaceSource';
 import { renderList } from './helpers/listScreen';
 
 /**
- * The keyboard hand-off through the real rows, title editors and recycled `List.ForEach` (rows
- * keyed by slot, as on the device). The native TextField is a stub whose focus and text events the
- * test sends, as UIKit would. Fake timers never run, so the 800 ms fallbacks cannot do the work.
+ * The keyboard hand-off through the real rows and title editors. The native TextField is a stub whose
+ * appearance, focus and text events the test sends, as SwiftUI and UIKit would. Fake timers run only
+ * where a test says so, so the 800 ms fallbacks cannot do the work.
  */
 
+jest.mock('../../../../modules/native-drag');
 jest.mock('@expo/ui/swift-ui', () => {
   const React = jest.requireActual('react');
   const host = (name: string) => function Host(props: any) {
     return React.createElement(name, props);
   };
   return {
-    List: Object.assign(host('List'), { ForEach: jest.requireActual('@expo/ui/swift-ui').List.ForEach }),
+    List: 'List',
     // A stable handle, like the native view's: the ref attaches once per mount.
     TextField: function TextField({ ref, ...props }: any) {
       const [handle] = React.useState(() => ({
@@ -56,7 +57,8 @@ async function setup(sort: 'manual' | 'title') {
   const controller = fx.source;
   const field = (uid: string): any =>
     root.container.queryAll((i) => i.type === 'TextField' && i.props.testID === 'title-input-' + uid)[0]?.props;
-  const button = (id: string): any => root.container.queryAll((i) => i.props.testID === id)[0]?.props;
+  const button = (id: string): any =>
+    root.container.queryAll((i) => i.type === id || i.props.testID === id)[0]?.props;
   const uids = () => Object.keys(controller.getSnapshot().ui.tasks);
   return { root, controller, field, button, uids };
 }
@@ -99,14 +101,40 @@ test.each([
 });
 
 test('on iOS typed titles are saved in the background only, not when the app loses the focus', async () => {
-  const listen = jest.spyOn(AppState, 'addEventListener');
-  try {
-    const { root } = await setup('manual');
-    const events = listen.mock.calls.map(([event]) => event);
-    expect(events).toContain('change');
-    expect(events).not.toContain('blur');
-    await act(async () => root.unmount());
-  } finally {
-    listen.mockRestore();
-  }
+  // A mock of Jest's preset already. Restoring it would leave the tests below without subscriptions.
+  const listen = jest.mocked(AppState.addEventListener);
+  listen.mockClear();
+  const { root } = await setup('manual');
+  const events = listen.mock.calls.map(([event]) => event);
+  expect(events).toContain('change');
+  expect(events).not.toContain('blur');
+  await act(async () => root.unmount());
+});
+
+// Every row is mounted, but the native List builds its view only near the screen: + in a long list.
+test('a new row below the screen stays until its field appears and takes focus', async () => {
+  const { root, controller, field, button } = await setup('manual');
+  const wait = () => act(async () => { jest.advanceTimersByTime(5000); });
+  await act(async () => button('Add').onPress());
+  const uid = controller.getSnapshot().ui.editingUid!;
+  expect(field(uid)).toBeDefined();
+  await wait();
+  expect(controller.getSnapshot().ui.editingUid).toBe(uid);
+  // Scrolled into view.
+  await act(async () => field(uid).modifiers.find((m: any) => m.$type === 'onAppear').eventListener({}));
+  await act(async () => field(uid).onFocusChange(true));
+  await wait();
+  expect(controller.getSnapshot().ui.editingUid).toBe(uid);
+  await act(async () => root.unmount());
+  expect(controller.getSnapshot().ui.tasks[uid]).toBeUndefined();
+});
+
+test('a new row whose field appears without getting focus goes after the deadline', async () => {
+  const { root, field, button, uids } = await setup('manual');
+  await act(async () => button('Add').onPress());
+  const uid = uids().find((id) => !['a', 'b'].includes(id))!;
+  await act(async () => field(uid).modifiers.find((m: any) => m.$type === 'onAppear').eventListener({}));
+  await act(async () => { jest.advanceTimersByTime(801); });
+  expect(uids().sort()).toEqual(['a', 'b']);
+  await act(async () => root.unmount());
 });

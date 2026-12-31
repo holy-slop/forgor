@@ -5,7 +5,7 @@
  *
  * Expo's DOM wrapper keeps the props of the *first* mount and reloads the WebView when its content
  * process dies (R1 saw reloads in development too). So every load (the first, a new `docKey`, a
- * reload) announces itself with `onLoading`, and React Native shows its native preview until
+ * reload) announces itself with `onLoading`, and React Native shows the raw text until
  * `onReady`.
  */
 import type { Editor } from '@tiptap/core';
@@ -74,7 +74,7 @@ export class EditorController {
       if (generation !== this.generation) return;
       await this.actions().onReady(docKey);
     } catch {
-      // A broken bridge: React Native keeps showing its preview.
+      // A broken bridge: React Native keeps showing the raw text.
     }
   }
 }

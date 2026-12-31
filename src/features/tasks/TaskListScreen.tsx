@@ -9,12 +9,14 @@ import {
   scrollDismissesKeyboard,
   toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
+import { dragContainer } from '../../../modules/native-drag';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { BottomSearchField } from '../../ui/components/BottomSearchField';
 import { GoneNotice } from '../../ui/components/GoneNotice';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
 import { NoticeAlert } from '../../ui/components/NoticeAlert';
 import { TaskDetailsSheet } from './details/TaskDetailsSheet';
+import { dropTask } from './list/dropTask';
 import { ListRowsSection } from './list/ListRowsSection';
 import { ListSettingsGate } from './list/ListSettingsGate';
 import { ListPanel } from './ListPanel';
@@ -26,11 +28,13 @@ export function TaskListScreen(props: TaskListScreenProps) {
   const {
     name, accent, state, readOnly, gone, typed, local, sort, notices, env, details, openDetails, closeDetails, panel, open, closePanel, icon,
     selection, toggle, select, selectAll, completeSelected, ids, apply, search, setSearch, searchKey, openSearch,
-    batch, runMove, moving, retiringUid, refresh, rows, targets, shown, filtering, locked, showBubble, editable,
+    batch, runMove, moving, retiringUid, refresh, rows, targets, shown, locked, showBubble, editable,
     rowActions, addTask, setPreferences,
   } = useTaskListScreen(props);
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
   if (!local.ready) return <ListSettingsGate error={local.error} retry={local.retry} />;
+  // A drop goes between the rows as drawn: in another order or a search result that is no place in the list.
+  const draggable = editable && sort === 'manual' && search === undefined && !state.editingUid && !retiringUid;
   return (
     <Toolbar
       modifiers={[
@@ -50,6 +54,8 @@ export function TaskListScreen(props: TaskListScreenProps) {
             // SwiftUI otherwise leaves a removed row on screen ~0.7 s (e.g. Backspace on an empty
             // row); a short ease-out when the row count changes removes it promptly (owner-approved).
             animation(Animation.easeOut({ duration: 0.2 }), shown.length),
+            // Always there: adding or removing it would reset the list's content.
+            dragContainer({ nesting: true, enabled: draggable, onMove: (move) => dropTask(source, rows, move) }),
           ]}
         >
           <ListHeading title={name} color={accent} onGeometry={onHeadingGeometry} />
@@ -57,10 +63,8 @@ export function TaskListScreen(props: TaskListScreenProps) {
           <ListRowsSection
             controller={source}
             shown={shown}
-            rows={rows}
             targets={targets}
             editable={editable}
-            reorderable={sort === 'manual' && !filtering}
             editingUid={state.editingUid}
             retiringUid={retiringUid}
             actions={rowActions}

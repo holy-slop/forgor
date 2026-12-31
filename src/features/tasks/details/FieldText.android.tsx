@@ -1,6 +1,6 @@
 import { BasicTextField, Box, Column, Row, type TextFieldRef, useNativeState } from '@expo/ui/jetpack-compose';
 import { alpha, defaultMinSize, fillMaxWidth, padding, semantics, testID as tagged, weight } from '@expo/ui/jetpack-compose/modifiers';
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useRef, useState, type ReactNode } from 'react';
 
 import { followTap, keepVisible } from '../../../../modules/forgor-compose';
 import { FieldPlaceholder } from '../../../ui/components/FieldPlaceholder';
@@ -12,6 +12,13 @@ import { ROW_HEIGHT, ROW_SIDE_INSET, TITLE_TEXT, useColors } from '../../../ui/t
 import { ROW_GAP } from '../TaskRowControls';
 import type { FieldTextProps } from './fieldProps';
 
+interface Props extends FieldTextProps {
+  clearOnSubmit?: boolean;
+  onSubmitText?: (text: string) => void;
+  joins?: boolean;
+  leading?: ReactNode;
+}
+
 /**
  * A plain text field for the details sheet, as a row of a `FormSection`: no autocapitalisation (product
  * decision), a placeholder, optional multi-line. `onChange` receives every edit; `onSubmitText` (Return) the
@@ -22,7 +29,7 @@ import type { FieldTextProps } from './fieldProps';
  *
  * `leading` is a control on the first line, as in a list's row (`CompletionCircle`); null for none now.
  */
-export function FieldText(props: FieldTextProps & { joins?: boolean; leading?: ReactNode }) {
+export function FieldText(props: Props) {
   return props.clearOnSubmit ? <AddText {...props} /> : <EditText {...props} />;
 }
 
@@ -30,7 +37,7 @@ const rowOf = (disabled: boolean) => [
   followTap(), fillMaxWidth(), defaultMinSize({ minHeight: ROW_HEIGHT }), ...(disabled ? [alpha(0.38)] : []),
 ];
 
-function AddText({ testID, label, placeholder, onSubmitText }: FieldTextProps) {
+function AddText({ testID, label, placeholder, onSubmitText }: Props) {
   const { disabled, tint } = useContext(FormContext);
   const [focused, setFocused] = useState(false);
   // What was added stands above the field and pushes it behind the keyboard.
@@ -46,8 +53,8 @@ function AddText({ testID, label, placeholder, onSubmitText }: FieldTextProps) {
 }
 
 function EditText({
-  testID, label, initial = '', placeholder, multiline, autoFocus, url, resetKey, onChange, onSubmitText, joins, leading,
-}: FieldTextProps & { joins?: boolean; leading?: ReactNode }) {
+  testID, label, initial = '', placeholder, multiline, autoFocus, url, onChange, onSubmitText, joins, leading,
+}: Props) {
   const { disabled, tint } = useContext(FormContext);
   const { onSurface, primary } = useColors();
   const text = useNativeState(initial);
@@ -59,9 +66,6 @@ function EditText({
     onChange?.(value);
   };
   useSheetField({ report() { if (!onSubmitText && text.value !== told.current) tell(text.value); } });
-  useEffect(() => {
-    if (resetKey) field.current?.clear().catch(() => {});
-  }, [resetKey]);
   // Return comes as "\n", which the worklet takes out again before it is drawn.
   const onLine = useReturnKey(text, joins ? 'space' : 'keep', (value, returned) => {
     const line = joins ? value.replace(/\n/g, ' ').trim() : value.replace(/\n/g, '');

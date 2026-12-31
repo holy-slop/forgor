@@ -28,11 +28,10 @@ export const ZWSP = '\u200B';
  * What the field does with Return:
  * - `title`: keep the text without the newline; an empty field keeps `ZWSP` (also put back when
  *   Backspace empties the field). Of several pasted lines it keeps the first;
- * - `clear`: empty the field (add-a-tag, add-a-subtask rows);
- * - `keep`: keep the text without the newline;
+ * - `keep`: keep the text without the newline (Android's one-line fields in sheets);
  * - `space`: the newline becomes a space, then the text is trimmed (card title).
  */
-export type ReturnMode = 'title' | 'clear' | 'keep' | 'space';
+export type ReturnMode = 'title' | 'keep' | 'space';
 
 export interface LineEdit {
   /** The value held a newline: Return was pressed (or multi-line text was pasted). */
@@ -82,14 +81,13 @@ export function brokenText(before: string, value: string): BrokenText | undefine
   return { joined, lines: parts.map((part) => part.trim()).filter((part) => part !== '') };
 }
 
-/** Pure, and a worklet, so it runs on either thread. `before`: the text before this edit, in the modes `title` and `clear`. */
+/** Pure, and a worklet, so it runs on either thread. `before`: the text before this edit, in the mode `title`. */
 export function lineEdit(value: string, mode: ReturnMode, before?: string): LineEdit {
   'worklet';
   const broken = before === undefined ? undefined : brokenText(before, value);
-  if (broken && broken.lines.length > 1) return { submit: true, write: mode === 'title' ? broken.lines[0] : '', lines: broken.lines };
+  if (broken && broken.lines.length > 1) return { submit: true, write: broken.lines[0], lines: broken.lines };
   if (broken || value.indexOf('\n') !== -1) {
     const returned = broken && { returned: broken.joined + '\n' };
-    if (mode === 'clear') return { submit: true, write: '', ...returned };
     if (mode === 'space') return { submit: true, write: value.replace(/\n/g, ' ').trim() };
     if (mode === 'keep') return { submit: true, write: value.replace(/\n/g, '') };
     const title = (broken ? broken.joined : value).replace(/[\n\u200B]/g, '');
@@ -122,7 +120,7 @@ type Deliver = (value: string, submit: boolean, lines?: string[]) => void;
 type ScheduleOnRN = <A extends unknown[]>(fn: (...args: A) => void, ...args: A) => void;
 
 /**
- * `react-native-worklets` is in Expo Go, but its JS needs the native module, which Jest lacks.
+ * The JS of `react-native-worklets` needs its native module, which Jest lacks.
  * Without it `@expo/ui` treats the worklet as a plain JS callback (TextField/index.tsx
  * `isWorkletFunction`), and the same code then runs on the JS thread.
  */

@@ -437,9 +437,9 @@ function List({ source, hands }: ScreenProps) {
   const state = useSyncExternalStore(source.subscribe, source.getSnapshot).ui;
   const latest: LatestList = useRef({ state, rows: [] as VisibleRow[] });
   const { drafts, retiringUid, retiring, editing } = useKeyboardHandoff(source, latest);
-  const { rows, targets, shown } = useListRows({ state, retiring, retiringUid, lingering: none, sort: 'manual', ready: true });
+  const { rows, shown } = useListRows({ state, retiring, retiringUid, lingering: none, sort: 'manual', ready: true });
   useLayoutEffect(() => { latest.current = { state, rows }; }, [state, rows, latest]);
-  const actions = useRowActions({ controller: source, latest, targets, editing, drafts, linger: () => {}, readOnly: false, accent: '' });
+  const actions = useRowActions({ controller: source, latest, editing, drafts, linger: () => {}, readOnly: false, accent: '' });
   useImperativeHandle(hands, () => ({
     tap: uid => { if (rows.some(r => r.uid === uid)) actions.startEditing(uid); },
     add: () => { editing.handOffToNewRow(); source.dispatch({ type: 'addAtEnd' }); },

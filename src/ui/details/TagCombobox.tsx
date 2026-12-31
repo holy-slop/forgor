@@ -1,17 +1,11 @@
-import { Button, HStack, ScrollView, Spacer, TextField, type TextFieldRef } from '@expo/ui/swift-ui';
-import {
-  accessibilityLabel,
-  autocorrectionDisabled,
-  buttonStyle,
-  textFieldStyle,
-  textInputAutocapitalization,
-} from '@expo/ui/swift-ui/modifiers';
-import { useRef } from 'react';
+import { Button, HStack, ScrollView, Spacer } from '@expo/ui/swift-ui';
+import { accessibilityLabel, buttonStyle } from '@expo/ui/swift-ui/modifiers';
 
+import { EntryField } from '../../../modules/native-drag';
 import { TagPill } from '../components/TagPill';
-import { useFieldState, useReturnKey } from '../returnKey';
 import { rowChrome, rowHitShape } from '../theme';
-import { useAddField } from './useAddField';
+import { useSheetField } from './sheetFields';
+import { useEntryField } from './useEntryField';
 import { useTagCombobox, type TagComboboxProps } from './useTagCombobox';
 
 /**
@@ -24,7 +18,7 @@ import { useTagCombobox, type TagComboboxProps } from './useTagCombobox';
  */
 export function TagCombobox({
   applied,
-  current = () => applied,
+  current,
   onChange,
   options,
   color,
@@ -33,18 +27,33 @@ export function TagCombobox({
   known,
   testID,
 }: TagComboboxProps) {
-  const { text, before } = useFieldState('');
-  const field = useRef<TextFieldRef>(null);
-  const { shown, setTyped, setFocused, apply, submit } = useTagCombobox({ applied, current, onChange, options, onCreate, known }, {
-    clear: () => typed.empty(),
-    blur: () => { field.current?.blur().catch(() => {}); },
+  const { shown, setTyped, setFocused, apply, submit, remove } = useTagCombobox({ applied, current, onChange, options, onCreate, known }, {
+    clear() {
+      clear();
+      tell('');
+    },
+    // The field does that itself.
+    blur() {},
   });
-  const typed = useAddField(field, { text, before }, submit);
-  const onTextChange = useReturnKey(text, 'clear', (value, returned, lines) => {
-    typed.hear();
-    if (returned) (lines ?? [value.replace(/\n/g, '')]).forEach(submit);
-    else setTyped(value);
-  }, undefined, before);
+  // Done adds what is left in the field.
+  const tell = useSheetField({
+    add() {
+      const left = text();
+      clear();
+      tell('');
+      submit(left);
+    },
+  });
+  const { field, clear, text, onSubmit, onChangeText } = useEntryField({
+    add(tag) {
+      tell('');
+      submit(tag);
+    },
+    change(typed) {
+      tell(typed);
+      setTyped(typed);
+    },
+  });
 
   return (
     <>
@@ -55,7 +64,7 @@ export function TagCombobox({
               <Button
                 key={tag}
                 testID={`${testID}-remove-${tag}`}
-                onPress={() => onChange(current().filter((t) => t !== tag))}
+                onPress={() => remove(tag)}
                 modifiers={[buttonStyle('plain'), accessibilityLabel(`Remove ${tag}`)]}
               >
                 <TagPill tag={tag} color={color(tag)} />
@@ -64,23 +73,18 @@ export function TagCombobox({
           </HStack>
         </ScrollView>
       ) : null}
-      <TextField
+      <EntryField
         ref={field}
         testID={`${testID}-field`}
-        text={text}
+        label={placeholder}
         placeholder={placeholder}
-        // A vertical-axis field inserts "\n" on Return instead of resigning: that is the submit,
-        // so the keyboard stays up while several tags are added (`useReturnKey`).
-        axis="vertical"
+        entries={applied.length}
+        autocorrect={false}
+        blurOnEmptyReturn
+        onSubmit={onSubmit}
+        onChangeText={onChangeText}
         onFocusChange={setFocused}
-        onTextChange={onTextChange}
-        modifiers={[
-          ...rowChrome(10),
-          textFieldStyle('plain'),
-          textInputAutocapitalization('never'),
-          autocorrectionDisabled(true),
-          accessibilityLabel(placeholder),
-        ]}
+        modifiers={rowChrome(10)}
       />
       {shown.map((tag, i) => (
         <Button

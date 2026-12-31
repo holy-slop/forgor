@@ -36,12 +36,12 @@ cd "$ROOT"
 [ -d node_modules ] || die 'node_modules is missing; run npm ci'
 
 # What prebuild reads: the config, the config plugins (ours and those of the installed packages), the
-# images named in app.json, and whether to sign with our own key (plugins/withReleaseSigning.js). By
-# name and content, so that a renamed file counts too.
+# images named in app.json, the variant (app.config.js), and whether to sign with our own key
+# (plugins/withReleaseSigning.js). By name and content, so that a renamed file counts too.
 STAMP=android/.forgor-prebuild
-sources=(app.json package-lock.json assets)
+sources=(app.json app.config.js package-lock.json assets)
 [ ! -d plugins ] || sources+=(plugins)
-inputs="$(find "${sources[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum)${FORGOR_KEYSTORE:+ signed}"
+inputs="$(find "${sources[@]}" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum)${FORGOR_KEYSTORE:+ signed}${APP_VARIANT:+ $APP_VARIANT}"
 if [ "$(cat "$STAMP" 2>/dev/null)" != "$inputs" ]; then
   echo '== expo prebuild'
   CI=1 EXPO_NO_GIT_STATUS=1 npx expo prebuild --platform android --no-install --clean 9>&-

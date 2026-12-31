@@ -13,12 +13,26 @@ import { TaskDetailsSheet } from '../TaskDetailsSheet';
  * `CardDetailsSheet.android.test.tsx` and `ListPanel.android.test.tsx`.
  */
 
+/** While set, an add field is emptied only when the test says so. */
 let mockWrites: (() => void)[] | undefined;
-/** What the UI thread told JavaScript, which it hasn't heard yet. */
-const mockLate: (() => void)[] = [];
-jest.mock('react-native-worklets', () => ({
-  scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => { mockLate.push(() => fn(...args)); },
-}));
+jest.mock('../../../../../modules/native-drag', () => {
+  const React = jest.requireActual('react');
+  return {
+    ...jest.requireActual('../../../../../modules/native-drag/__mocks__'),
+    // Holds a text of its own, as the native field does, and tells of edits only.
+    EntryField: function EntryField({ ref, ...props }: any) {
+      const [text] = React.useState(() => ({ value: props.initialText ?? '' }));
+      React.useImperativeHandle(ref, () => ({
+        blur: async () => {},
+        clear: () => new Promise<void>(resolve => {
+          const empty = () => { text.value = ''; resolve(); };
+          if (mockWrites) mockWrites.push(empty); else empty();
+        }),
+      }), [text]);
+      return React.createElement('EntryField', { ...props, text });
+    },
+  };
+});
 jest.mock('@expo/ui/swift-ui', () => {
   const React = jest.requireActual('react');
   const wrapper = ({ children }: any) => children ?? null;
@@ -76,7 +90,13 @@ function handles(root: ReturnType<typeof createRoot>) {
     root, get,
     type: (id: string, value: string) => act(async () => {
       get(id).text.value = value;
-      get(id).onTextChange(value);
+      (get(id).onChangeText ?? get(id).onTextChange)(value);
+    }),
+    /** Return in an add field, which has emptied itself by the time it tells. */
+    enter: (id: string) => act(async () => {
+      const text = get(id).text.value.trim();
+      get(id).text.value = '';
+      if (text) get(id).onSubmit(text);
     }),
     press: (id: string) => act(async () => get(id).onPress()),
     /** The sheets, the last opened last. */
@@ -111,6 +131,25 @@ test('pasted lines are added one by one, and the field is empty again', async ()
   await act(async () => root.unmount());
 });
 
+test.each(['subtask-input', 'tag-field'])('lines pasted in %s are there once, also when Return is quicker than the field is emptied', async id => {
+  const { root, get, type, enter, press, source, subtasks } = await open();
+  mockWrites = [];
+  try {
+    await type(id, 'one\ntwo');
+    await type(id, 'one\ntwo more');
+    await enter(id);
+  } finally {
+    await act(async () => mockWrites!.splice(0).forEach(write => write()));
+    mockWrites = undefined;
+  }
+  expect(get(id).text.value).toBe('');
+  await type(id, 'one');
+  await press('details-done');
+  if (id === 'tag-field') expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'one', 'two', 'more']);
+  else expect(subtasks()).toEqual(['Sub', 'more', 'one', 'one', 'two']);
+  await act(async () => root.unmount());
+});
+
 describe('text that is left when Done is tapped', () => {
   test('is added as if Return had been pressed', async () => {
     const { root, get, type, press, source, subtasks, sheets } = await open();
@@ -121,15 +160,6 @@ describe('text that is left when Done is tapped', () => {
     expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'shop']);
     expect([get('subtask-input')?.text.value ?? '', get('tag-field')?.text.value ?? '']).toEqual(['', '']);
     expect(sheets()).toEqual([]);
-    await act(async () => root.unmount());
-  });
-
-  test.each(['subtask-input', 'tag-field'])('is added when Done is heard before the first letter in %s', async id => {
-    const { root, get, press, source, subtasks } = await open();
-    get(id).text.value = 'left';
-    await press('details-done');
-    if (id === 'tag-field') expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'left']);
-    else expect(subtasks()).toEqual(['Sub', 'left']);
     await act(async () => root.unmount());
   });
 
@@ -169,7 +199,7 @@ describe('text that is left when Done is tapped', () => {
     mockWrites = [];
     try {
       await press('tag-option-0');
-      await act(async () => get('tag-field').onTextChange('wo'));
+      await act(async () => get('tag-field').onChangeText('wo'));
     } finally {
       await act(async () => mockWrites!.splice(0).forEach(write => write()));
       mockWrites = undefined;
@@ -179,26 +209,16 @@ describe('text that is left when Done is tapped', () => {
     await act(async () => root.unmount());
   });
 
-  test.each(['tag-field', 'subtask-input'])('a letter in %s heard after a subtask was opened is there once', async id => {
+  test.each(['tag-field', 'subtask-input'])('a letter in %s heard after a subtask was opened changes nothing', async id => {
     const { root, get, type, press, source, subtasks } = await open();
     await type(id, 'Sec');
-    // It goes in on the UI thread while JavaScript is at the tap.
-    const g = globalThis as { __RUNTIME_KIND?: number };
-    g.__RUNTIME_KIND = 2;
-    try {
-      get(id).text.value = 'Seco';
-      get(id).onTextChange('Seco');
-    } finally {
-      delete g.__RUNTIME_KIND;
-    }
+    const late = get(id).onChangeText;
     await press('subtask-s');
-    expect(mockLate).toHaveLength(1);
-    await act(async () => mockLate.splice(0).forEach(hear => hear()));
+    await act(async () => late('Seco'));
     await press('details-cancel');
     await press('details-done');
-    // The tap had read it from the field.
-    if (id === 'tag-field') expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'Seco']);
-    else expect(subtasks()).toEqual(['Seco', 'Sub']);
+    if (id === 'tag-field') expect(source.getSnapshot().ui.tasks.a.tags).toEqual(['home', 'Sec']);
+    else expect(subtasks()).toEqual(['Sec', 'Sub']);
     await act(async () => root.unmount());
   });
 
@@ -250,12 +270,13 @@ describe('text that is left when Done is tapped', () => {
   });
 
   test('text that is taken out again, or added, is asked about no longer', async () => {
-    const { root, type, canSwipe } = await open();
+    const { root, type, enter, canSwipe } = await open();
     await type('tag-field', 'Left');
     await type('tag-field', '');
     expect(canSwipe()).toBe(true);
     // Applied already: Return empties the field and changes nothing.
-    await type('tag-field', 'home\n');
+    await type('tag-field', 'home');
+    await enter('tag-field');
     expect(canSwipe()).toBe(true);
     await act(async () => root.unmount());
   });
@@ -370,11 +391,12 @@ test('Add Tags for selected reminders: Done adds what is left, and is on for it'
     <ListPanel panel={{ kind: 'tag' }} source={fx.source} account={fx.account} meta={fx.meta} accent="#007AFF" ids={['a']} moving={false}
       saveList={async () => {}} runMove={jest.fn()} apply={apply} onClose={() => {}} />,
   ));
-  const { type, press, isOff } = handles(root);
+  const { type, enter, press, isOff } = handles(root);
   expect(isOff('panel-done')).toBe(true);
   await type('tag-field', '  ');
   expect(isOff('panel-done')).toBe(true);
-  await type('tag-field', 'soon\n');
+  await type('tag-field', 'soon');
+  await enter('tag-field');
   await type('tag-field', 'later');
   expect(isOff('panel-done')).toBe(false);
   await press('panel-done');

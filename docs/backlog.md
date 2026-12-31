@@ -30,6 +30,8 @@ Refactors, and faults we know of. Add an entry with its scope and starting files
 
 ## Android
 
+**Open difference from iOS: dragging to another level or column.** On iOS a drag makes a task a subtask, takes it out of one, and brings a card to another column. On Android it stays among siblings or in the column; Indent, Outdent and Move to do the rest. The shared part is ready: `moveTask` (`model/`, [contract](../src/model/CONTRACT.md)) and `dropTask` take a new parent, and `useCardDrop` with `BoardSession.moveCard` a new column. What is missing is Kotlin: `ReorderableList` reports only the rows a drag went between, not a level or a column, and it can't turn the pages of Columns.
+
 Accepted for now. Those about typing need JavaScript to be busy at that moment.
 
 - **Titles, while JavaScript is busy.** A title passed through with Backspace and Return is written back whole and can undo a rename from sync. After a sync deletes the row that Backspace went into, the field can show less than is stored. In flat lists and All a few rare sequences end in another row or drop the text. `CAN_LOSE` in `features/tasks/__tests__/titleTyping.android.test.tsx` names those the default runs meet; other seeds find more ([Compose](compose-ui.md#what-jest-shows-and-what-it-doesnt)). A paste of several lines meets these more often than the same lines typed, about 1.3 to 3.5 times in three sequences with Backspace right behind the paste, also those that store fewer reminders. (`TitleLines.kt`)
@@ -48,7 +50,7 @@ Accepted for now. Those about typing need JavaScript to be busy at that moment.
 ## iOS
 
 - Two lines pasted over a selected text that is the same as the second ("Milk", "Eggs" over "Eggs") are taken for a word with its Return and become "MilkEggs". The field doesn't report the selection from before the edit. (`ui/lineEdit.ts` `brokenText`)
-- Return in Add Tag or Add Subtask and Done right after it: if Done were heard first, that line would be lost, as the field is empty already. Very unlikely, because both are heard in the order of their times, also while JavaScript is busy; and not new. Android reads such lines from the field. (`ui/details/useAddField.ts`)
+- Several lines pasted into Add Tag or Add Subtask become one entry if UIKit's one-line field turns their line breaks into spaces, which it probably does; not checked on a phone. JavaScript adds one entry per line as soon as the breaks reach it. Otherwise the Swift field has to report the pasted text itself (`shouldChangeCharactersIn`). (`modules/native-drag/ios/EntryField.swift`, `ui/details/useEntryField.ts`)
 - In a smart list, a new row jumps to the end of its section when the row above leaves. Android keeps it in place. (`above` in `features/smart/sections.ts`, `features/smart/useSmartRows.tsx`)
 
 ## Refactors and follow-ups
@@ -67,4 +69,5 @@ Accepted for now. Those about typing need JavaScript to be busy at that moment.
 - `AccountConnection.closing` is per connection: a Fast Refresh remount that makes a new connection with the demo connected doesn't wait for the old one's save and disconnect (dev only; `data/account/connection.ts` `dispose`, `restore`).
 - A re-run of Root's launch effect opens a second `Workspace` over the same store before the first one is disposed (dev only, from before the local-first rebuild; `Root.tsx`).
 - Rename the `controller` variables in the smart and tasks hooks to `source`, the name the screens' sources go by now (`features/smart/useSmartRows.tsx`, `features/tasks/`).
+- (iOS) In right-to-left layouts the entry field draws the submitted text at the left edge instead of the right (`modules/native-drag/ios/EntryField.swift` `SubmittedTextField`).
 - Remove `ConflictCenter.moveOwner` (only tests call it) together with the old-to-new id map its `resolve` reads (`data/sync/conflicts.ts`).

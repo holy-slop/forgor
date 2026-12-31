@@ -53,6 +53,9 @@ const clean = (value: string) => value.replace(/[\n\u200B]/g, '');
 /**
  * The rules of the in-place title editor for one row; both systems' `EditableTitle` draw it. `text` is
  * what the native field holds. `hasFocus`: the field already has the focus, from the row before.
+ *
+ * `registersOnAppear`, on iOS: a row far down is mounted long before the lazy List shows it. Its field registers
+ * only once it is there, because a registered field that gets no focus ends the new row's edit (the deadline).
  */
 export function useEditableTitle({
   onDue,
@@ -65,7 +68,7 @@ export function useEditableTitle({
   onBlurTitle,
   onFocusTitle,
   onBackspaceEmpty,
-}: EditableTitleProps, text: TextState, hasFocus = false) {
+}: EditableTitleProps, text: TextState, { hasFocus = false, registersOnAppear = false }: { hasFocus?: boolean; registersOnAppear?: boolean } = {}) {
   const [suggestion, setSuggestion] = useState<{ input: string; title: string; due: string }>();
   // A focused title is being edited: the conflict editor doesn't open over it.
   const [focused, setFocused] = useState(hasFocus);
@@ -138,6 +141,12 @@ export function useEditableTitle({
     }
   }, [text]);
   const handle = useRef<NativeField | undefined>(undefined);
+  const appeared = useRef(!registersOnAppear);
+  function appear() {
+    if (appeared.current || !handle.current) return;
+    appeared.current = true;
+    registerField?.(uid, handle.current);
+  }
   const attach = useCallback(
     (native: FieldRef | null) => {
       field.current = native;
@@ -147,7 +156,7 @@ export function useEditableTitle({
         return;
       }
       handle.current = { blur: () => native.blur(), current: readNative, ...(native.settle && { settle: native.settle }) };
-      registerField?.(uid, handle.current);
+      if (appeared.current) registerField?.(uid, handle.current);
     },
     [registerField, uid, readNative],
   );
@@ -155,6 +164,7 @@ export function useEditableTitle({
   const onFocusChange = (focused: boolean) => {
     setFocused(focused);
     if (registerField && (!handle.current || (focused && !field.current))) return;
+    if (focused) appear();
     if (blocked?.()) {
       if (focused) field.current?.blur().catch(() => {});
       return;
@@ -173,9 +183,10 @@ export function useEditableTitle({
     } else onBlurTitle(uid, readNative() ?? drafts.get(uid) ?? '', handle.current);
   };
 
-  /** Focuses the field with the caret at the end. The selection is sent first; both calls run in order. */
+  /** The field is on the screen: focuses it with the caret at the end. The selection is sent first; both calls run in order. */
   const focusAtEnd = () => {
     const native = field.current;
+    appear();
     if (!native || blocked?.() || removed.current) return;
     const end = text.value.length;
     native.setSelection?.(end, end).catch(() => {});

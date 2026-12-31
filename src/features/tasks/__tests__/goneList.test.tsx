@@ -166,6 +166,7 @@ describe('a board', () => {
     expect(session.getSnapshot().notice).toContain('Tap Add to resume');
     await act(async () => byId(root, 'add-card').onPress());
     expect(fields(root)[0].text.value).toBe('A new card');
+    await act(async () => fields(root)[0].onFocusChange(true));
     await act(async () => fields(root)[0].onFocusChange(false));
     expect(session.cardsOf(columns.todo).at(-1)?.title).toBe('A new card');
     await act(async () => root.unmount());

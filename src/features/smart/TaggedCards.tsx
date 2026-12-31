@@ -5,7 +5,7 @@ import { Fragment } from 'react';
 import type { ColumnView } from '../../data/store/boardSession';
 import type { Card, Label } from '../../model';
 import { HeldMark } from '../../ui/components/HeldMark';
-import { TagPill } from '../../ui/components/TagPill';
+import { TagPills } from '../../ui/components/TagPill';
 import { rowChrome, rowHitShape, SECONDARY, secondaryText } from '../../ui/theme';
 import { useHeld } from '../conflicts/useHeldItems';
 import { displayColor, type LeadingAction } from '../deck/board';
@@ -39,11 +39,7 @@ function TaggedCardRow({ card, accent, columns, labels, held, onLead, onOpen }: 
         <VStack alignment="leading" spacing={2} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' }), rowHitShape()]}>
           <Text modifiers={[foregroundStyle(done ? SECONDARY : 'primary')]}>{card.title}</Text>
           {due ? <Text modifiers={[small, overdue ? foregroundStyle('red') : secondaryText]}>{due}</Text> : null}
-          {pills.length ? (
-            <HStack spacing={4}>
-              {pills.map((label) => <TagPill key={label.id} tag={label.title} color={label.color} />)}
-            </HStack>
-          ) : null}
+          <TagPills tags={pills} />
         </VStack>
       </Button>
       {held ? <HeldMark kind="card" id={card.id} /> : null}

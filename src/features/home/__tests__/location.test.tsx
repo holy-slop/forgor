@@ -13,6 +13,7 @@ import { HomeEditor } from '../Editor';
 
 /** List Settings and Board Settings: the Location row, shown while a backend that has the part is connected. */
 
+jest.mock('../../../../modules/native-drag');
 jest.mock('react-native', () => ({
   useWindowDimensions: () => ({ fontScale: 1 }), PlatformColor: (name: string) => 'platform:' + name,
 }));

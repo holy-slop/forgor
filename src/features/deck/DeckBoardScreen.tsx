@@ -1,14 +1,14 @@
 import {
-  BottomSheet, Button, HStack, Image, List, Menu, Picker, Spacer, TabView, Text, Toolbar, ToolbarItem, VStack, ZStack,
+  BottomSheet, Button, Group, HStack, Image, List, Menu, Picker, Spacer, Text, Toolbar, ToolbarItem, VStack, ZStack,
 } from '@expo/ui/swift-ui';
 import {
   accessibilityElement, accessibilityLabel, Animation, animation, disabled, buttonStyle, fixedSize, font, foregroundStyle, frame,
-  glassEffect, lineLimit, listStyle, navigationTitle, padding, pickerStyle, refreshable, scrollDismissesKeyboard, tabViewStyle,
-  tag, tint,
+  glassEffect, hidden, lineLimit, listStyle, navigationTitle, padding, pickerStyle, refreshable, scrollDismissesKeyboard, tag, tint,
   toolbarTitleDisplayMode,
 } from '@expo/ui/swift-ui/modifiers';
-import { Fragment, useMemo, type ComponentProps } from 'react';
+import { Fragment, useMemo, type ComponentProps, type ReactElement } from 'react';
 
+import { dragContainer, dropZone } from '../../../modules/native-drag';
 import type { ColumnView } from '../../data/store/boardSession';
 import { AddBubble, AddBubbleInset } from '../../ui/components/AddBubble';
 import { BottomSearchField } from '../../ui/components/BottomSearchField';
@@ -21,6 +21,7 @@ import type { BoardProps } from './boardProps';
 import { BoardSettings } from './BoardSettings';
 import { BoardSheet } from './BoardSheet';
 import { Cards, Column } from './Cards';
+import { ColumnPager } from './ColumnPager';
 import { useBoardScreen } from './useBoardScreen';
 
 /** Lifts the page dots level with the centre of the + bubble, clear of it to the left. */
@@ -41,14 +42,35 @@ export function PageDots({ count, current, modifiers = [] }: {
   );
 }
 
-/** A column's title, like a task list's section heading: no card count, no menu (both in Settings). */
-function Header({ column, accent, chrome = true }: { column: ColumnView; accent: string; chrome?: boolean }) {
+/**
+ * A column's title, like a task list's section heading: no card count, no menu (both in Settings).
+ * As a row of the List view (`row`) it takes drops: the card becomes the column's first.
+ */
+function Header({ column, accent, row = true }: { column: ColumnView; accent: string; row?: boolean }) {
   return (
     <Text modifiers={[
-      ...(chrome ? rowChrome(10) : []), font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle(accent), lineLimit(2),
+      ...(row ? rowChrome(10) : []), font({ textStyle: 'title2', weight: 'bold' }), foregroundStyle(accent), lineLimit(2),
+      ...(row ? [dropZone(column.id)] : []),
     ]}>
       {column.title}
     </Text>
+  );
+}
+
+const JUMP_ICON = { systemName: 'rectangle.stack', size: 22 } as const;
+
+/**
+ * The line above a column's cards in Columns: its title and, at the right, Jump. A page shows the
+ * title and moves with its column, Jump stays above the pages. Each keeps the other's place free,
+ * so the two lie on each other like one line, however large the text is.
+ */
+function TitleLine({ column, accent, jump }: { column: ColumnView; accent: string; jump?: ReactElement }) {
+  return (
+    <HStack modifiers={[padding({ horizontal: 16, bottom: 6 })]}>
+      <Group modifiers={[hidden(!!jump)]}><Header column={column} accent={accent} row={false} /></Group>
+      <Spacer />
+      {jump ?? <Image {...JUMP_ICON} modifiers={[hidden()]} />}
+    </HStack>
   );
 }
 
@@ -69,7 +91,7 @@ export function DeckBoardScreen(props: BoardProps) {
   const {
     board, columns, accent, removed, gone, typed, panel, show, settings, setSettings, openSettings, search, setSearch, searchKey, openSearch,
     filtering, shown, cardCount, alert, removal, entry, editing, view, setView, select, current, target, refresh, actions, ready,
-    showBubble,
+    showBubble, drops, addCard,
   } = useBoardScreen(props);
   const { titleInBar, onHeadingGeometry } = useTitleInBar();
 
@@ -80,11 +102,15 @@ export function DeckBoardScreen(props: BoardProps) {
   );
   // Dragging the list lowers the keyboard, as on a task list.
   const listModifiers = [listStyle('plain'), scrollDismissesKeyboard('interactively'), refreshable(refresh)];
+  // Off where a drop has no clear place, or under a sheet. Always there: adding or removing it would
+  // reset the content of the list or the pages.
+  const draggable = active && board.canEdit && !removed && !gone && !entry.active && search === undefined && !panel && !settings;
+  const drag = dragContainer({ enabled: draggable, onMove: drops.onMove });
   // One element while it stays: a new one would render every Columns page again (`Column`).
   const insetShown = showBubble || search !== undefined;
   const inset = useMemo(() => insetShown ? <AddBubbleInset /> : null, [insetShown]);
   const jump = (
-    <Menu label={<Image systemName="rectangle.stack" size={22} color={accent} />} testID="jump-menu"
+    <Menu label={<Image {...JUMP_ICON} color={accent} />} testID="jump-menu"
       modifiers={[buttonStyle('borderless'), tint(accent), accessibilityLabel('Jump to column')]}>
       {columns.map(c => (
         <Button key={c.id} label={c.title} testID={`jump-${c.id}`}
@@ -104,7 +130,7 @@ export function DeckBoardScreen(props: BoardProps) {
           ) : !ready ? (
             <LoadingState color={accent} />
           ) : view === 'list' ? (
-            <List modifiers={[...listModifiers, animation(Animation.easeOut({ duration: 0.2 }), cardCount + entry.draftRows())]}>
+            <List modifiers={[...listModifiers, animation(Animation.easeOut({ duration: 0.2 }), cardCount + entry.draftRows()), drag]}>
               <ListHeading title={board.title} color={accent} onGeometry={onHeadingGeometry} />
               {!columns.length ? addColumn : null}
               {shown.map(column => filtering && !column.cards.length ? null : (
@@ -121,21 +147,17 @@ export function DeckBoardScreen(props: BoardProps) {
           ) : !current ? (
             <List modifiers={listModifiers}>{addColumn}</List>
           ) : (
-            <VStack spacing={0}>
-              <HStack modifiers={[padding({ horizontal: 16, vertical: 6 })]}>
-                <Header column={current} accent={accent} chrome={false} />
-                <Spacer />
-                {jump}
-              </HStack>
-              <TabView selection={current.id} onSelectionChange={v => select(String(v))}
-                modifiers={[tabViewStyle({ type: 'page', indexDisplayMode: 'never' }), frame({ maxHeight: Infinity })]}>
-                {shown.map(column => (
-                  <TabView.Tab key={column.id} value={column.id} label={column.title}>
+            // The space above is outside the pages, so that they don't reach under the navigation bar.
+            <ZStack alignment="top" modifiers={[padding({ top: 6 })]}>
+              <ColumnPager columns={shown} current={current.id} onSelect={select} onSwipeStart={drops.onSwipeStart}
+                onRest={drops.onRest} modifiers={[drag]} page={column => (
+                  <VStack spacing={0} modifiers={[dropZone(column.id)]}>
+                    <TitleLine column={column} accent={accent} />
                     <Column column={column} actions={actions} entry={entry} filtering={filtering} inset={inset} />
-                  </TabView.Tab>
-                ))}
-              </TabView>
-            </VStack>
+                  </VStack>
+                )} />
+              <TitleLine column={current} accent={accent} jump={jump} />
+            </ZStack>
           )}
         </VStack>
         {/* Hidden while typing, like the + bubble: the keyboard would lift them over the entry row. */}
@@ -151,7 +173,7 @@ export function DeckBoardScreen(props: BoardProps) {
         ) : null}
         {showBubble && target ? (
           <AddBubble testID="add-card" label={'New card in ' + target.title} color={accent}
-            onPress={() => entry.start(target.id)} />
+            onPress={addCard} />
         ) : null}
         <BoardSheet panel={panel} show={show} actions={actions} select={select} alert={active ? alert : null} />
         <BottomSheet isPresented={!!settings} onIsPresentedChange={shown => { if (!shown) setSettings(undefined); }}>

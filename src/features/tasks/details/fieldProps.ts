@@ -9,11 +9,7 @@ export interface FieldTextProps {
   multiline?: boolean;
   autoFocus?: boolean;
   url?: boolean;
-  clearOnSubmit?: boolean;
-  /** Changing it empties the field (a suggestion was used instead of typing). */
-  resetKey?: number;
   onChange?: (text: string) => void;
-  onSubmitText?: (text: string) => void;
 }
 
 export interface ListPickerProps {
@@ -25,6 +21,9 @@ export interface ListPickerProps {
 export interface SubtaskListProps {
   subtasks: readonly Task[];
   pending: readonly string[];
+  /** iOS: the text still in the field is part of the draft. Android's field keeps it itself, for Done (`sheetFields.ts`). */
+  typed?: string;
+  onType?: (text: string) => void;
   onOpen: (uid: string) => void;
   onAdd: (title: string) => void;
   accent: string;

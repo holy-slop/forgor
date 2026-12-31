@@ -2,7 +2,7 @@ import { fillMaxSize, testID } from '@expo/ui/jetpack-compose/modifiers';
 import { useMemo, type ReactElement } from 'react';
 
 import { ReorderableList } from '../../../../modules/forgor-compose';
-import { applyFlatMove } from '../../../model';
+import { applyFlatMove, type VisibleRow } from '../../../model';
 import { useHeld } from '../../conflicts/useHeldItems';
 import type { ListRow } from '../listLogic';
 import { rowsAround } from '../rowsAround';
@@ -26,6 +26,10 @@ export function ListRowsSection({
   controller, shown, rows, targets, editable, reorderable, editingUid, actions, onInfo, selection, onSelect,
   heading, end, bottomInset, onFirstRowVisibleChange,
 }: ListRowsProps & {
+  /** All the list's rows, of which `shown` may be a search's result. */
+  rows: VisibleRow[];
+  /** Rows can be dragged: manual sort and no search. A move between filtered rows would land among hidden siblings. */
+  reorderable: boolean;
   heading: ReactElement;
   end: ReactElement;
   /** Kept free below the last row, and below a row scrolled into view, for the + button. */

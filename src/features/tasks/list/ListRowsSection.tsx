@@ -1,19 +1,21 @@
-import { List } from '@expo/ui/swift-ui';
-import { applyFlatMove, type VisibleRow } from '../../../model';
+import { DragRows } from '../../../../modules/native-drag';
+import { isOverdue, localDayOf, type VisibleRow } from '../../../model';
 import { useHeld } from '../../conflicts/useHeldItems';
 import { TaskRow } from '../TaskRow';
 import type { ListRowsProps } from './rowsProps';
 
 const keyExtractor = (row: VisibleRow) => row.uid;
+const depth = (row: VisibleRow) => row.depth;
 
-/** The reminders of a list screen: one `TaskRow` per displayed row, with drag to reorder and swipe to delete. */
+/**
+ * The reminders of a list screen: one draggable `TaskRow` per displayed row (the screen's `List` has the
+ * `dragContainer`). Every row is mounted, not only those near the screen, so `TaskRow` must skip the unchanged ones.
+ */
 export function ListRowsSection({
   controller,
   shown,
-  rows,
   targets,
   editable,
-  reorderable,
   editingUid,
   retiringUid,
   actions,
@@ -22,28 +24,10 @@ export function ListRowsSection({
   onSelect,
 }: ListRowsProps) {
   const held = useHeld();
+  const now = new Date();
+  const today = localDayOf(now);
   return (
-    <List.ForEach
-      data={shown}
-      keyExtractor={keyExtractor}
-      estimatedItemSize={50}
-      onMove={
-        editable && reorderable
-          ? ([i], destination) => {
-              const current = controller.getSnapshot().ui.tasks;
-              const tasks = applyFlatMove(current, rows, i, destination, 'reparent');
-              if (tasks !== current) controller.dispatch({ type: 'setTasks', tasks });
-            }
-          : undefined
-      }
-      onDelete={
-        editable
-          ? (indices) => {
-              for (const i of indices) if (shown[i]) actions.remove(shown[i].uid);
-            }
-          : undefined
-      }
-    >
+    <DragRows collection="list" data={shown} keyExtractor={keyExtractor} depth={depth}>
       {({ item }) => (
         <TaskRow
           row={item}
@@ -53,10 +37,12 @@ export function ListRowsSection({
           onInfo={onInfo}
           collapsedCount={item.collapsedCount}
           held={held.task(controller.listId, item.uid)}
+          today={today}
+          overdue={!item.task.completed && !!item.task.due && isOverdue(item.task.due, now)}
           selected={selection?.has(item.uid)}
           onSelect={selection ? onSelect : undefined}
         />
       )}
-    </List.ForEach>
+    </DragRows>
   );
 }

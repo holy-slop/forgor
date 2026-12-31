@@ -326,13 +326,12 @@ export function useCardEntry(session: BoardSession, options: {
 const inColumn = (columnId: string, f?: EntryField) => f && f.column === columnId ? f : undefined;
 
 /**
- * The entry looks the same to column `columnId` in `a` and `b`: the same editors there, the same
- * rendering, and an entry open (or not) in both, since no column can be reordered during one. A
- * column whose cards are unchanged as well needn't render again (`Cards`): typing cards into one
- * column of a large board then renders that column alone.
+ * The entry looks the same to column `columnId` in `a` and `b`: the same editors there and the
+ * same rendering. A column whose cards are unchanged as well needn't render again (`Cards`): typing
+ * cards into one column of a large board then renders that column alone.
  */
 export function sameEntryFor(a: CardEntry, b: CardEntry, columnId: string): boolean {
-  return a.editor === b.editor && !a.active === !b.active && inColumn(columnId, a.active) === inColumn(columnId, b.active)
+  return a.editor === b.editor && inColumn(columnId, a.active) === inColumn(columnId, b.active)
     && inColumn(columnId, a.retiring) === inColumn(columnId, b.retiring);
 }
 

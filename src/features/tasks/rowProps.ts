@@ -20,6 +20,12 @@ export interface TaskRowProps {
   onInfo?: (uid: string) => void;
   /** The task waits on an unresolved conflict (`isHeld`): a warning symbol in the trailing area. */
   held?: boolean;
+  /**
+   * iOS: the day it is and whether the task is overdue. The row reads the clock itself; these only make it
+   * render again when its due text or colour is out of date.
+   */
+  today?: string;
+  overdue?: boolean;
 }
 
 /** Text pieces of the metadata line; tags are shown as pills instead. */

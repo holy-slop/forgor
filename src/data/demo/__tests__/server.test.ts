@@ -4,7 +4,7 @@ import { MemoryDeckServer } from '../../deck/memoryServer';
 import { LocalMeta, MemoryKeyValueStore } from '../../local';
 import { MemoryTodoStore } from '../../memoryStore';
 import { updateCard } from '../../store/boards';
-import { updateTask } from '../../store/lists';
+import { moveTasks, updateTask } from '../../store/lists';
 import { MemorySyncStore, type SyncStore } from '../../sync/store';
 import type { Timers } from '../../timers';
 import { Workspace } from '../../workspace';
@@ -338,6 +338,36 @@ describe('the demo server', () => {
     expect(await kinds()).toEqual(['share', 'archived', 'attachment', 'archived', 'attachment', 'attachment', 'attachment', 'person', 'start']);
   });
 
+  it('Fail Next Move shows the refused move as an issue; Try Again sends it', async () => {
+    const records = new MemorySyncStore();
+    const clock = manualTimers();
+    const server = await createDemoServer({ now: () => NOW, records, timers: clock.timers });
+    device = await deviceOver(records, clock.timers);
+    await device.connect(server.adapter);
+    await device.sync({ full: true });
+    const reminders = listIdOf(device, 'Reminders');
+    const groceries = listIdOf(device, 'Groceries');
+    const onServer = async (list: string) => {
+      const found = (await server.adapter.lists!.listContainers()).find((l) => l.fields.name === list)!;
+      return (await server.adapter.lists!.readContents(found.ref)).some((t) => t.task.uid === DEMO_TASKS.payRent);
+    };
+    server.faults.failNextMove();
+    device.store.transact((tx) => void moveTasks(tx, reminders, DEMO_TASKS.payRent, groceries));
+    await device.sync();
+    const { conflicts } = device.conflicts.getSnapshot();
+    expect(conflicts).toEqual([expect.objectContaining({
+      kind: 'readOnly', object: expect.objectContaining({ title: 'Groceries' }), detail: { reason: 'refused', texts: ['Groceries', 'Pay rent'] },
+    })]);
+    // Not retried by itself.
+    await device.sync();
+    expect(await onServer('Reminders')).toBe(true);
+    await device.conflicts.resolve(conflicts[0].id, { kind: 'option', option: 'retry' });
+    await device.sync();
+    expect(device.conflicts.getSnapshot().conflicts).toEqual([]);
+    expect(await onServer('Groceries')).toBe(true);
+    expect(await onServer('Reminders')).toBe(false);
+  });
+
   it('Fail Next Move fails one move; Hide a List leaves the list out of the listing', async () => {
     const records = new MemorySyncStore();
     const server = await createDemoServer({ now: () => NOW, records, timers: manualTimers().timers });
@@ -345,7 +375,7 @@ describe('the demo server', () => {
     const [from, to] = lists;
     const task = (await server.adapter.lists!.readContents(from.ref))[0];
     server.faults.failNextMove();
-    expect(await server.adapter.lists!.moveTask!(task.ref, to.ref)).toMatchObject({ ok: false, outcome: 'transient' });
+    expect(await server.adapter.lists!.moveTask!(task.ref, to.ref)).toMatchObject({ ok: false, outcome: 'refused' });
     expect(await server.adapter.lists!.moveTask!(task.ref, to.ref)).toMatchObject({ ok: true });
     server.faults.hideList(to.ref.href);
     expect((await server.adapter.lists!.listContainers()).map((l) => l.ref.href)).not.toContain(to.ref.href);

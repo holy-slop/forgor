@@ -24,7 +24,7 @@ export function TaskDetailsSheet({ env, target, onClose, onUnavailable }: TaskDe
 function Presentation({ env, target, onClose, onUnavailable }: TaskDetailsProps & { target: DetailsTarget }) {
   const {
     presented, uid, chosen, lists, accent, locked, dirty, cancel, patch, nested, readOnly, draft, latestDraft, done, doneDisabled, formDisabled,
-    notice, tags, subtasks, openSubtask, chooseList,
+    notice, tags, subtasks, openSubtask, addSubtask, chooseList,
   } = useTaskDetails({ env, target, onUnavailable });
   return (
     <DetailsSheetFrame
@@ -98,9 +98,11 @@ function Presentation({ env, target, onClose, onUnavailable }: TaskDetailsProps 
           <SubtaskList
             subtasks={subtasks}
             pending={draft.newSubtasks}
+            typed={draft.typedSubtask}
             accent={accent}
             onOpen={openSubtask}
-            onAdd={(title) => patch({ newSubtasks: [...(latestDraft()?.newSubtasks ?? []), title] })}
+            onAdd={addSubtask}
+            onType={(typedSubtask) => patch({ typedSubtask })}
           />
           <ListPicker
             value={chosen}

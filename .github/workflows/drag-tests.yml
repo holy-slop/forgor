@@ -1,0 +1,82 @@
+name: Drag tests
+
+# Real drags and typing in a small app around modules/native-drag, on iOS simulators.
+# Started by hand, on the branch that has the change.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drag-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ios26, runner: macos-26, ios: '26.' }
+          # GitHub often has no machine for this one ("The job was not acquired by Runner"): rerun it.
+          - { name: ios27, runner: xcode-27, ios: '27.' }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 70
+    defaults:
+      run: { working-directory: modules/native-drag/ios-tests }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - name: Generate the project
+        run: |
+          xcodebuild -version
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --quiet
+      - name: Build
+        run: |
+          xcodebuild build-for-testing -project DragTests.xcodeproj -scheme DragTests \
+            -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" \
+            -IDEBuildingContinueBuildingAfterErrors=YES > build.log 2>&1 \
+            || { grep -E 'error:' build.log | sort -u | head -40; exit 1; }
+      - name: Start a simulator
+        env:
+          IOS: ${{ matrix.ios }}
+        run: |
+          runtime=$(xcrun simctl list runtimes -j | python3 -c '
+          import json, os, sys
+          found = [r for r in json.load(sys.stdin)["runtimes"]
+                   if r["platform"] == "iOS" and r["version"].startswith(os.environ["IOS"]) and r["isAvailable"]
+                   and any(d["name"] == "iPhone 17" for d in r["supportedDeviceTypes"])]
+          print(max(found, key=lambda r: [int(x) for x in r["version"].split(".")])["identifier"])')
+          echo "$runtime"
+          udid=$(xcrun simctl create DragTests 'iPhone 17' "$runtime")
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          # The software keyboard, as on a phone, without its first-use introduction.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl spawn "$udid" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+      - name: Test
+        run: |
+          xcrun simctl io "$UDID" recordVideo --codec h264 --force tests.mp4 & video=$!
+          set +e
+          xcodebuild test-without-building -project DragTests.xcodeproj -scheme DragTests \
+            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath result.xcresult > test.log 2>&1
+          status=$?
+          kill -INT $video; wait $video
+          grep -E 'Test Case.*(passed|failed)|error:|Executed' test.log
+          xcrun xcresulttool export attachments --path result.xcresult --output-path shots > /dev/null
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            modules/native-drag/ios-tests/tests.mp4
+            modules/native-drag/ios-tests/shots
+            modules/native-drag/ios-tests/*.log
+          retention-days: 7

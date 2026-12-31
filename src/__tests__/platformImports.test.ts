@@ -1,9 +1,9 @@
 /**
- * Each platform's bundle must not reach the other's UI toolkit: this walks the imports from `App.tsx`,
+ * Each platform's bundle must not reach the other's UI toolkit or native code: this walks the imports from `App.tsx`,
  * resolving platform files as Metro does, and lists what each platform would load. Type-only imports
  * are erased from the bundle, so they don't count.
  */
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 
@@ -96,14 +96,24 @@ test('an import that cannot be resolved fails the walk', () => {
 });
 
 // Each also expects its own toolkit, so a walk that stops short cannot pass with an empty list.
-test('Android reaches Compose and never SwiftUI', () => {
+test('Android reaches Compose and never SwiftUI, the Swift add-on or the development client', () => {
   const modules = reached('android').map(i => i.module);
   expect(modules).toContain('@expo/ui/jetpack-compose');
-  expect(modules.filter(m => m.startsWith('@expo/ui/swift-ui'))).toEqual([]);
+  expect(modules.filter(m => /^@expo\/ui\/swift-ui|native-drag|^expo-dev-/.test(m))).toEqual([]);
 });
 
 test('iOS reaches SwiftUI and never Compose or the Kotlin module', () => {
   const modules = reached('ios').map(i => i.module);
   expect(modules).toContain('@expo/ui/swift-ui');
+  expect(modules.filter(m => m.endsWith('modules/native-drag'))).not.toEqual([]);
   expect(modules.filter(m => /jetpack-compose|forgor-compose|material-symbols/.test(m))).toEqual([]);
+});
+
+test('the model and the data layer import neither UI nor platform code', () => {
+  const files = ['src/model', 'src/data'].flatMap(dir => readdirSync(join(ROOT, dir), { recursive: true, encoding: 'utf8' })
+    .filter(name => /\.tsx?$/.test(name) && !name.includes('__tests__')).map(name => join(ROOT, dir, name)));
+  const imports = files.flatMap(file => importsOf(readFileSync(file, 'utf8'), file)
+    .map(module => ({ from: relative(ROOT, file), module: module.startsWith('.') ? relative(ROOT, join(dirname(file), module)) : module })));
+  expect(imports.length).toBeGreaterThan(100);
+  expect(imports.filter(({ module }) => /^(react|react-native|@expo|expo|modules)($|[/-])|^src\/(?!model|data)/.test(module))).toEqual([]);
 });

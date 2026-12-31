@@ -1,7 +1,7 @@
 import { Image, HStack, Text } from '@expo/ui/swift-ui';
 import { accessibilityLabel, font, foregroundStyle, lineLimit } from '@expo/ui/swift-ui/modifiers';
 import { isOverdue, type Task } from '../../model';
-import { TagPill } from '../../ui/components/TagPill';
+import { TagPills } from '../../ui/components/TagPill';
 import { useTagColor } from '../../ui/TagColorContext';
 import { formatDue } from '../../ui/dateFormat';
 import { SECONDARY, secondaryText } from '../../ui/theme';
@@ -11,15 +11,9 @@ const small = font({ textStyle: 'footnote' });
 export { rowMetadata };
 
 /** Tags as coloured pills; a component of its own so the colour context is read where it renders. */
-function TagPills({ tags }: { tags: string[] }) {
+function TaskTags({ tags }: { tags: string[] }) {
   const colorOf = useTagColor();
-  return (
-    <HStack spacing={4}>
-      {tags.map((tag) => (
-        <TagPill key={tag} tag={tag} color={colorOf(tag)} />
-      ))}
-    </HStack>
-  );
+  return <TagPills tags={tags.map((tag) => ({ id: tag, title: tag, color: colorOf(tag) }))} />;
 }
 
 export function TaskRowDetails({ task, count }: { task: Task; count?: number }) {
@@ -45,7 +39,7 @@ export function TaskRowDetails({ task, count }: { task: Task; count?: number }) 
           ) : null}
         </HStack>
       ) : null}
-      {task.tags.length ? <TagPills tags={task.tags} /> : null}
+      {task.tags.length ? <TaskTags tags={task.tags} /> : null}
       {metadata ? <Text modifiers={[small, secondaryText]}>{metadata}</Text> : null}
     </>
   );

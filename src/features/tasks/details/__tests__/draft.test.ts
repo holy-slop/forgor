@@ -74,6 +74,18 @@ describe('draftFromTask / applyDraft', () => {
     expect(added[0].sortOrder).toBeGreaterThan(1024);
     expect(added[1].sortOrder).toBeGreaterThan(added[0].sortOrder);
   });
+
+  it('adds the text still in Add Subtask last, unless it is blank', () => {
+    const tasks: TaskMap = { a: base() };
+    const titles = (typedSubtask: string) => {
+      const out = applyDraft(tasks, 'a', { ...draftFromTask(tasks.a), newSubtasks: ['a'], typedSubtask }, NOW);
+      return Object.values(out).filter((t) => t.parentUid === 'a')
+        .sort((x, y) => x.sortOrder - y.sortOrder).map((t) => t.title);
+    };
+    expect(titles(' milk ')).toEqual(['a', 'milk']);
+    expect(titles('  ')).toEqual(['a']);
+    expect(applyDraft(tasks, 'a', { ...draftFromTask(tasks.a), typedSubtask: ' ' }, NOW)).toBe(tasks);
+  });
 });
 
 describe('isDraftDirty', () => {
@@ -87,6 +99,11 @@ describe('isDraftDirty', () => {
 
   it('ignores blank new subtasks, which Done does not create', () => {
     expect(isDraftDirty({ ...opened, newSubtasks: [' ', ''] })).toBe(false);
+  });
+
+  it('counts text in Add Subtask, unless it is blank', () => {
+    expect(isDraftDirty({ ...opened, typedSubtask: 'milk' })).toBe(true);
+    expect(isDraftDirty({ ...opened, typedSubtask: '  ' })).toBe(false);
   });
 
   it('is dirty after any field changes or a subtask is added', () => {

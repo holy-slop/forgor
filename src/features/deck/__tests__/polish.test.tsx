@@ -13,6 +13,7 @@ import { launchPlan } from './helpers/launch';
 import { withWorkspace } from '../../__tests__/helpers/withWorkspace';
 import { setBoardLocation } from '../../../data/store/boards';
 
+jest.mock('../../../../modules/native-drag');
 jest.mock('../../../platform/clipboard', () => ({ copyText: jest.fn() }));
 jest.mock('../../tasks/TaskRowControls', () => ({ CompletionCircle: 'Circle', InfoButton: 'InfoButton' }));
 jest.mock('../../tasks/EditableTitle', () => ({ EditableTitle: 'EditableTitle' }));
@@ -24,7 +25,8 @@ jest.mock('react-native', () => ({
   AppState: { addEventListener: () => ({ remove() {} }) },
 }));
 jest.mock('@expo/ui/swift-ui/modifiers', () => new Proxy({}, {
-  get: (_, key) => key === 'shapes'
+  get: (_, key) => key === 'scrollPosition' ? (state: object, options: object) => ({ scrollPosition: { state, ...options } })
+    : key === 'shapes'
     ? { rectangle: () => 'rectangle', circle: () => 'circle', roundedRectangle: () => 'roundedRectangle' }
     : key === 'Animation' ? { easeOut: (value: unknown) => ({ easeOut: value }) }
     : (value: unknown) => ({ [key]: value }),
@@ -40,11 +42,13 @@ jest.mock('@expo/ui/swift-ui', () => new Proxy({
       data.map((item: unknown, index: number) =>
         jest.requireActual('react').createElement(jest.requireActual('react').Fragment, { key: index }, children({ item, index })))),
   }),
-  TabView: Object.assign((props: object) => jest.requireActual('react').createElement('TabView', props), { Tab: 'Tab' }),
   Toolbar: Object.assign(({ children }: React.PropsWithChildren) => children, { Content: 'Content' }),
   ContextMenu: Object.assign(({ children }: React.PropsWithChildren) => children, { Trigger: 'Trigger', Items: 'Items' }),
   SwipeActions: Object.assign(({ children }: React.PropsWithChildren) => children, { Actions: 'Actions' }),
-  useNativeState: (value: string) => ({ value }),
+  useNativeState: (initial: string) => jest.requireActual('react').useState(() => {
+    const state = { value: initial, set(next: string) { state.value = next; } };
+    return state;
+  })[0],
 }, { get: (obj, key) => Reflect.get(obj, key) ?? key }));
 
 /** No card entry open: a column shows just its cards. */
@@ -325,11 +329,14 @@ test.each(['list', 'columns'] as const)('column header has no count (%s view)', 
   expect(columns.length).toBeGreaterThan(0);
   const header = root.container.queryAll(i => i.type === 'Text' && i.props.children === columns[0].title)[0];
   expect(header).toBeDefined();
-  // Nothing numeric beside the title: in Columns view it shares a row with Jump only.
-  const siblings = header.parent!.type === 'HStack' ? header.parent!.children : [];
-  expect(siblings.filter(c => typeof c !== 'string' && c.type === 'Text' && /^\d+$/.test(String(c.props.children))))
-    .toHaveLength(0);
-  if (view === 'columns') expect(header.parent!.queryAll(i => i.props.testID === 'jump-menu')).toHaveLength(1);
+  // Nothing beside the title: in Columns view its line, and the one with Jump over it, hold no other text.
+  if (view === 'columns') {
+    const lines = root.container.queryAll(i => i.type === 'HStack' && i.children.some(c => typeof c !== 'string'
+      && c.type === 'Group' && c.children.some(t => typeof t !== 'string' && t.props.children === columns[0].title)));
+    expect(lines.map(line => line.queryAll(i => i.type === 'Text').map(i => i.props.children)))
+      .toEqual([[columns[0].title], [columns[0].title]]);
+    expect(lines.map(line => line.queryAll(i => i.props.testID === 'jump-menu').length)).toEqual([0, 1]);
+  }
   expect(root.container.queryAll(i => (i.props.modifiers ?? []).some((m: { accessibilityLabel?: string }) =>
     /^\d+ cards?$/.test(m.accessibilityLabel ?? '')))).toHaveLength(0);
   // The column ••• menu moved to Board Settings.
@@ -339,15 +346,23 @@ test.each(['list', 'columns'] as const)('column header has no count (%s view)', 
 test('columns view has no add page', async () => {
   const { root, session, all } = await renderBoard('columns');
   const { columns: stacks } = session.getSnapshot();
-  const tabView = root.container.queryAll(i => i.type === 'TabView')[0];
-  const values = tabView.queryAll(i => i.type === 'Tab').map(i => i.props.value);
-  expect(values).toEqual(stacks.map(s => String(s.id)));
-  expect(tabView.props.selection).toBe(String(stacks[0].id));
+  const pager = () => root.container.queryAll(i => i.type === 'ScrollView' && i.props.axes === 'horizontal')[0];
+  const position = () => pager().props.modifiers.find((m: object) => 'scrollPosition' in m).scrollPosition;
+  const pages = pager().queryAll(i => i.type === 'Group')
+    .map(i => i.props.modifiers.find((m: object) => 'id' in m)?.id).filter(Boolean);
+  expect(pages).toEqual(stacks.map(s => s.id));
+  expect(position().state.value).toBe(stacks[0].id);
   expect(all('jump-add')).toHaveLength(0);
   expect(all('jump-').map(i => i.props.testID)).toEqual(['jump-menu', ...stacks.map(s => 'jump-' + s.id)]);
   // Paging selects a real column.
-  await act(async () => tabView.props.onSelectionChange(String(stacks[1].id)));
-  expect(root.container.queryAll(i => i.type === 'TabView')[0].props.selection).toBe(String(stacks[1].id));
+  await act(async () => {
+    position().state.value = stacks[1].id;
+    position().onChange(stacks[1].id);
+  });
+  expect(all('add-card')[0].props.modifiers).toContainEqual({ accessibilityLabel: 'New card in ' + stacks[1].title });
+  // Jump scrolls to its column.
+  await act(async () => all('jump-' + stacks[0].id)[0].props.onPress());
+  expect(position().state.value).toBe(stacks[0].id);
 });
 
 test('jump has no text label', async () => {
