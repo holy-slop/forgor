@@ -153,9 +153,10 @@ export function useHome(services: HomeServices, active: boolean) {
     // among the lists that stay, as Home shows them now: the check before the delete can take seconds.
     const now = latestRows.current;
     const positions = new Map(placeGroups(now, groupsIn(now), listId).map(g => [g.id, g.position]));
+    // The list is gone by now, so a device that can't store or read its groups is no failure to delete it.
     const stored = await meta.updateGroups<Group>(gs => gs.map(g => positions.has(g.id) ? { ...g, position: positions.get(g.id) } : g))
-      .catch(() => meta.getGroups());
-    setGroups(stored);
+      .catch(() => meta.getGroups()).catch(() => undefined);
+    if (stored) setGroups(stored);
     return undefined;
   }
 

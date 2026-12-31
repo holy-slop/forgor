@@ -172,6 +172,20 @@ test('groups moved while the server is asked keep their new places after the lis
   await act(async () => root.unmount());
 });
 
+test('a list that is gone counts as deleted, also when the device’s groups can’t be read then', async () => {
+  const { ids, services, box, names, root } = await mount();
+  const remove = services.account.deleteList;
+  jest.spyOn(services.account, 'deleteList').mockImplementation(async id => {
+    await remove(id);
+    for (const call of ['updateGroups', 'getGroups'] as const) jest.spyOn(services.meta, call).mockRejectedValue(new Error('disk'));
+  });
+  let result: string | undefined = 'pending';
+  await act(async () => { result = await box.view.remove({ kind: 'List', item: box.view.lists.find(l => l.id === ids.B)! }); });
+  expect(result).toBeUndefined();
+  expect(names()).not.toContain('B');
+  await act(async () => root.unmount());
+});
+
 test('a read-only list is not deleted or moved', async () => {
   const { ids, deletion, box, names, root } = await mount({}, (workspace) => workspace.store.transact((tx) => {
     tx.put('lists', 'r', { id: 'r', name: 'R', color: '#007AFF', order: 9, readOnly: true });

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 
 import type { AccountConnection } from '../../data/account/connection';
 import type { DemoFaults } from '../../data/demo';
-import { errorCategory } from '../../data/errorText';
+import { errorCategory, errorText } from '../../data/errorText';
 import type { BoardSession } from '../../data/store/boardSession';
 import { selectBoards } from '../../data/store/selectors';
 import { useEditingActivity } from '../../ui/editingActivity';
@@ -100,7 +100,7 @@ export function useHomeScreen({ services, active, nextcloud, log }: Pick<HomeScr
       inCheck.current.add(id);
       setChecking([...inCheck.current]);
     }
-    void remove(target).then((failure) => {
+    void remove(target).catch(errorText).then((failure) => {
       if (id !== undefined) {
         inCheck.current.delete(id);
         setChecking([...inCheck.current]);

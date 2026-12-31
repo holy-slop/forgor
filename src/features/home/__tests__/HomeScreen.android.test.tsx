@@ -384,6 +384,19 @@ describe('the settings sheet', () => {
       expect(screen.all('Sheet')).toEqual([]);
     });
 
+    test('a failure nobody expected unlocks them, too', async () => {
+      await show();
+      mockHome.remove.mockRejectedValueOnce(new Error('disk'));
+      await screen.press('home-menu');
+      await screen.press('home-edit-start');
+      await screen.press('list-0');
+      await screen.press('settings-delete');
+      await screen.press('confirm-delete');
+      expect(screen.texts()).toContain('Something went wrong.');
+      expect(screen.texts('settings-delete')).toEqual(['Delete List']);
+      for (const id of ['settings-delete', 'settings-save', 'settings-cancel']) expect(screen.isEnabled(id)).toBe(true);
+    });
+
     test('deleted with a swipe, its row says so and does nothing meanwhile', async () => {
       await begin('swipe');
       await screen.press('delete-list-0');
