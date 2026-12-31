@@ -20,7 +20,7 @@ jest.mock('../platform/connectivity', () => ({
 jest.mock('../platform/appState', () => ({ onForeground: () => () => {}, onBackground: () => () => {} }));
 jest.mock('../platform/accountStorage', () => ({ loadStoredAccount: jest.fn(), storeAccount: jest.fn(), forgetAccount: jest.fn() }));
 jest.mock('../features/auth/browserLogin', () => ({ browserLogin: jest.fn() }));
-// A list screen as Task 7 will make it, with the parts that take Back: search, and a sheet with a draft.
+// A list screen with only the parts that take Back: search, and a sheet with a draft.
 jest.mock('../features/tasks/TaskListScreen', () => ({ TaskListScreen: (props: { title: string }) => mockListScreen(props) }));
 
 const Control = 'Control' as unknown as ComponentType<{ testID: string; onPress(): void }>;

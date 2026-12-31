@@ -17,7 +17,7 @@ const MenuContext = createContext<MenuState & { level: number }>({ path: [], ope
 
 /**
  * A menu at the element that opens it: `trigger` gets the function that does. Its items are `MenuItem`,
- * `MenuDivider` and `Submenu`. Material has no nested menus on a phone, so a `Submenu` takes the place of
+ * `MenuHeader`, `MenuDivider` and `Submenu`. Material has no nested menus on a phone, so a `Submenu` takes the place of
  * the items, with a row to go back. Back closes the whole menu.
  */
 export function Menu({ trigger, modifiers, children }: {
@@ -71,6 +71,18 @@ export function MenuItem({ label, icon, iconColor, testID: id, accessibilityLabe
       {icon ? <DropdownMenuItem.LeadingIcon><Glyph name={icon} tint={iconColor} /></DropdownMenuItem.LeadingIcon> : null}
       {selected ? <DropdownMenuItem.TrailingIcon><Glyph name="checkmark" /></DropdownMenuItem.TrailingIcon> : null}
     </DropdownMenuItem>
+  );
+}
+
+/** What the items are about, above them. */
+export function MenuHeader({ children }: { children: string }) {
+  const { path, level } = useContext(MenuContext);
+  const { onSurfaceVariant } = useColors();
+  if (path.length !== level) return null;
+  return (
+    <Box modifiers={[padding(12, 8, 12, 8)]}>
+      <Text color={onSurfaceVariant} style={{ typography: 'bodyMedium' }}>{children}</Text>
+    </Box>
   );
 }
 

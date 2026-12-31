@@ -16,7 +16,21 @@ export type ConflictOwner =
  * Why a `readOnly` conflict exists (the editor's copy): the server refused to create the list or
  * board, the list became read-only, the server refused its writes, or its records can't be read.
  */
-export type ConflictReason = 'createRefused' | 'becameReadOnly' | 'refused' | 'unreadable' | 'relocating';
+export const CONFLICT_REASONS = ['createRefused', 'becameReadOnly', 'refused', 'unreadable', 'relocating'] as const;
+export type ConflictReason = (typeof CONFLICT_REASONS)[number];
+
+export const CONFLICT_OBJECTS = ['task', 'list', 'card', 'stack', 'label', 'board', 'comment'] as const;
+
+/** Every kind there is. Each needs its options in the editor on both systems, and an example in the demo's seed. */
+export const CONFLICT_KINDS = [
+  'fields',
+  'editedDeleted',
+  'deletedEdited',
+  'moveClash',
+  'containerGone',
+  'containerDeleteChanged',
+  'readOnly',
+] as const;
 
 export interface ConflictOption {
   id: string;
@@ -28,19 +42,12 @@ export interface Conflict {
   id: string;
   owner: ConflictOwner;
   object: {
-    type: 'task' | 'list' | 'card' | 'stack' | 'label' | 'board' | 'comment';
+    type: (typeof CONFLICT_OBJECTS)[number];
     key: string;
     title: string;
     where: string;
   };
-  kind:
-    | 'fields'
-    | 'editedDeleted'
-    | 'deletedEdited'
-    | 'moveClash'
-    | 'containerGone'
-    | 'containerDeleteChanged'
-    | 'readOnly';
+  kind: (typeof CONFLICT_KINDS)[number];
   /** kind 'fields' */
   fields?: FieldConflict[];
   /** The other kinds: two or three named choices, the first one is "mine". */
@@ -86,16 +93,8 @@ export class ResolutionRefused extends Error {
 export type ConflictResolver = (conflict: Conflict, resolution: Resolution) => Promise<void>;
 
 const PREFIX = 'conflict/';
-const OBJECT_TYPES = ['task', 'list', 'card', 'stack', 'label', 'board', 'comment'];
-const KINDS = [
-  'fields',
-  'editedDeleted',
-  'deletedEdited',
-  'moveClash',
-  'containerGone',
-  'containerDeleteChanged',
-  'readOnly',
-];
+const OBJECT_TYPES: readonly string[] = CONFLICT_OBJECTS;
+const KINDS: readonly string[] = CONFLICT_KINDS;
 
 /** Kinds earlier versions recorded that now merge by themselves (#17 orphan, #36 labelGone): their rows go. */
 const RETIRED_KINDS = ['orphan', 'labelGone'];
