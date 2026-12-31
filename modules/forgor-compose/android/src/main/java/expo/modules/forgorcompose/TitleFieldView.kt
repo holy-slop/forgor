@@ -169,9 +169,11 @@ class TitleFieldView(context: Context, appContext: AppContext) :
     val view = LocalView.current
     LaunchedEffect(line, autoFocus) {
       if (autoFocus && line != asked) {
+        // After Return the user goes on typing: TalkBack may be on a key of the keyboard and has to stay there.
+        val isOpened = asked?.first != line.first
         asked = line
         focus.requestFocus()
-        view.bringSpokenFocus()
+        if (isOpened) view.bringSpokenFocus()
       }
     }
     val keyboard = LocalSoftwareKeyboardController.current
