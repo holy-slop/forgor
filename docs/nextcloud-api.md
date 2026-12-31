@@ -631,7 +631,9 @@ Depth: 1
 ```
 
 - `207` with one `d:response` per object, none when there is none. A filter on the component alone is answered from the index (`calendarobjects.componenttype`) without reading the objects; asking for "anything but VTODO" would read them all **[src]**. Not tried on a server yet ([how to](live-scripts.md#trying-the-check-for-events)).
-- No check for a list whose `supported-calendar-component-set` is only `VTODO`: the server refuses anything else in it, and the set can't be changed later (B.2) **[src]**. An unknown set is checked.
+- Every list is asked about, also one whose `supported-calendar-component-set` is only `VTODO`: the server checks the set on a `PUT`, but a WebDAV `MOVE` of an object from another calendar goes through `Calendar::moveInto`, which doesn't look at it, so such a list can hold an event **[src]**.
+- Kinds other than `VEVENT` and `VJOURNAL` aren't asked about. Sabre refuses a `PUT` of an object without a `VEVENT`, `VTODO` or `VJOURNAL` **[src]**, so none is expected (known gap, [conflicts.md](conflicts.md) #56).
+- `{DAV:}owner` in the listing is the owner's principal for a calendar shared with the user, unlike `{DAV:}current-user-principal`. A `DELETE` there only removes the user's share: the calendar and its events stay with the owner **[src]**. Forgor refuses it all the same, in words that fit (`TaskListInfo.shared`).
 - Objects in the trash bin don't count, as they don't show in a query.
 
 ```

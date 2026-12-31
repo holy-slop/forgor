@@ -275,19 +275,31 @@ describe('Nextcloud lists backend: containers', () => {
       return { result: await backend.removeList({ href: LIST }), calls: lists.calls, asked, backend };
     };
 
-    it.each([[undefined], [[]], [['VEVENT', 'VTODO']], [['VTODO', 'VJOURNAL']]])('components %j: asked', async (components) => {
+    it.each([[undefined], [[]], [['VTODO']], [['VEVENT', 'VTODO']], [['VTODO', 'VJOURNAL']]])('components %j: asked', async (components) => {
       expect(await check({ components }, async () => true)).toMatchObject({
         result: { ok: false, outcome: 'refused', holdsOther: true, message: expect.stringContaining('events or journal entries') }, calls: ['REPORT'],
       });
       expect(await check({ components }, async () => false)).toMatchObject({ result: { ok: true }, calls: ['REPORT', 'DELETE'] });
     });
 
-    it('a list for reminders only isn’t asked about', async () => {
-      const { result, calls, backend, asked } = await check({ components: ['VTODO'] }, async () => true);
-      expect(result).toEqual({ ok: true, value: undefined });
-      expect(calls).toEqual(['DELETE']);
-      expect(await backend.holdsOther({ href: LIST })).toBe(false);
-      expect(asked).not.toHaveBeenCalled();
+    it('another client can move an event into a list for reminders only (WebDAV MOVE checks no components): asked too', async () => {
+      expect(await check({ components: ['VTODO'] }, async () => true)).toMatchObject({ result: { ok: false, holdsOther: true }, calls: ['REPORT'] });
+    });
+
+    it('a list shared with the user: a DELETE would only take it from them, and the answer says so', async () => {
+      const { result, backend } = await check({ shared: true }, async () => true);
+      expect(result).toMatchObject({ ok: false, holdsOther: true, shared: true, message: expect.stringContaining('shared with you') });
+      expect(await backend.holdsOther({ href: LIST })).toBe('shared');
+      expect((await check({}, async () => true)).result).not.toHaveProperty('shared');
+    });
+
+    it('no DELETE once it isn’t wanted any more, asked after the check', async () => {
+      const { backend, lists } = setup([listEntry(LIST, 'Tasks')]);
+      let wanted = true;
+      jest.spyOn(lists, 'holdsOther').mockImplementation(async () => { wanted = false; return false; });
+      lists.calls.length = 0;
+      expect(await backend.removeList({ href: LIST }, () => wanted)).toMatchObject({ ok: false, unwanted: true });
+      expect(lists.calls).toEqual([]);
     });
 
     it.each([

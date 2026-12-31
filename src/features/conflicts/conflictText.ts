@@ -88,7 +88,7 @@ function conflictText(conflict: Conflict): string {
       return `You deleted this ${noun} here, but things in it were added or changed in the cloud.`;
     case 'readOnly': {
       const cause = readOnlyCause(conflict);
-      return cause === 'holdsOther' ? holdsOtherText(conflict.detail!.holdsOther!) : READ_ONLY_TEXT[cause](noun);
+      return cause === 'holdsOther' ? holdsOtherText(conflict.detail!.holdsOther!, conflict.detail!.shared) : READ_ONLY_TEXT[cause](noun);
     }
   }
 }

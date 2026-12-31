@@ -470,7 +470,7 @@ describe('deletes', () => {
     expect(listSync(h, id)?.deleted).toEqual({ reason: 'user' });
     expect(tasksOf(h, id).every((r) => r.sync?.deleted)).toBe(true);
 
-    expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'DELETE work/'], failures: [] });
+    expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'REPORT-other work/', 'DELETE work/'], failures: [] });
     expect(row(h, id)).toBeUndefined();
     expect(tasksOf(h, id)).toEqual([]);
     expect(h.removed).toEqual([id]);
@@ -496,7 +496,7 @@ describe('deletes', () => {
     // Delete Anyway: no check, even after another cloud change.
     await h.center.resolve(cid, option('delete'));
     h.todos.seed('added-2', todoIcs({ UID: 'added-2', SUMMARY: 'Added again' }), WORK.url);
-    expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'DELETE work/'], failures: [] });
+    expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'REPORT-other work/', 'DELETE work/'], failures: [] });
     expect(row(h, id)).toBeUndefined();
     expect(tasksOf(h, id)).toEqual([]);
     expect(conflicts(h)).toEqual([]);
@@ -520,14 +520,14 @@ describe('deletes', () => {
   it('a delete whose token is unchanged goes out without reading the tasks', async () => {
     const { h, id } = await pulled();
     h.edit((tx) => deleteList(tx, id));
-    expect((await passCalls(h)).calls).toEqual(['PROPFIND', 'DELETE work/']);
+    expect((await passCalls(h)).calls).toEqual(['PROPFIND', 'REPORT-other work/', 'DELETE work/']);
 
     // A changed token whose contents turn out the same: read, then deleted without asking.
     const second = await pulled([]);
     second.h.todos.seed('brief', todoIcs({ UID: 'brief', SUMMARY: 'Brief' }), WORK.url);
     second.h.todos.tamperDelete(`${WORK.url}brief.ics`);
     second.h.edit((tx) => deleteList(tx, second.id));
-    expect((await passCalls(second.h)).calls).toEqual(['PROPFIND', 'REPORT', 'DELETE work/']);
+    expect((await passCalls(second.h)).calls).toEqual(['PROPFIND', 'REPORT', 'REPORT-other work/', 'DELETE work/']);
     expect(conflicts(second.h)).toEqual([]);
   });
 

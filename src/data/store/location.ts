@@ -18,7 +18,7 @@ export function setLocation(tx: Tx, table: 'lists' | 'boards', id: string, backe
   const said = told ? { told: [...told] } : {};
   if (backend === null) {
     if (sync && !sync.relocating) {
-      const { stays: _stays, ...rest } = sync; // a new try: what was said of the last one is over
+      const { stays: _stays, staysShared: _staysShared, ...rest } = sync; // a new try: what was said of the last one is over
       tx.setSync(table, id, { ...rest, relocating: { from: sync.backend, to: null, ...said } });
     }
     else if (sync?.relocating?.back) tx.setSync(table, id, { ...sync, relocating: { from: sync.backend, to: null, sent: true, ...said } });
@@ -78,7 +78,7 @@ function movedBack(former: FormerRemote): FormerRemote {
 export function removeContainer(tx: Tx, table: 'lists' | 'boards', id: string): void {
   const sync = tx.raw(table, id)?.sync;
   if (sync && !sync.deleted && (sync.refused || sync.attempts !== undefined || sync.stays)) {
-    const { refused: _refused, attempts: _attempts, stays: _stays, ...rest } = sync;
+    const { refused: _refused, attempts: _attempts, stays: _stays, staysShared: _staysShared, ...rest } = sync;
     tx.setSync(table, id, rest);
   }
   tx.remove(table, id);

@@ -69,7 +69,8 @@ const escapeText = (s: string) => s
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const findLists = xml('d:propfind', `<d:prop><d:resourcetype/><d:displayname/>
   <c:supported-calendar-component-set/><a:calendar-color/><a:calendar-order/>
-  <cs:getctag/><f:list-icon/><d:current-user-privilege-set/></d:prop>`);
+  <cs:getctag/><f:list-icon/><d:current-user-privilege-set/>
+  <d:owner/><d:current-user-principal/></d:prop>`);
 
 function changes(patch: Patch, create = false) {
   let set = '';
@@ -89,7 +90,7 @@ function changes(patch: Patch, create = false) {
 /** Finds the calendar's objects of one kind, by address only: the server answers it from its index, without reading them. */
 const findObjects = (component: string) => xml('c:calendar-query', `<d:prop><d:getetag/></d:prop>
   <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="${component}"/></c:comp-filter></c:filter>`);
-/** What a calendar can hold beside reminders. */
+/** What a calendar can hold beside reminders, as far as Nextcloud's own apps and most clients go (docs/conflicts.md #56). */
 const OTHER_COMPONENTS = ['VEVENT', 'VJOURNAL'];
 
 // Resolve prefixes in scope, including Sabre's per-property xmlns:x1 declarations.
@@ -157,6 +158,9 @@ function parseList(row: Element, home: string): TaskListInfo[] {
   if (slugOf(url).startsWith('app-generated--')) return [];
   const privileges = children(get('d:current-user-privilege-set'), 'd:privilege');
   const order = value(get('a:calendar-order'))?.trim();
+  const principal = (name: string) => value(children(get(name), 'd:href')[0])?.trim().replace(/\/$/, '');
+  const owner = principal('d:owner');
+  const user = principal('d:current-user-principal');
   return [{
     ...taskListInfoOf({ url, displayName: value(get('d:displayname')),
       calendarColor: value(get('a:calendar-color'))?.trim(), ctag: value(get('cs:getctag')) }),
@@ -164,6 +168,7 @@ function parseList(row: Element, home: string): TaskListInfo[] {
     order: order && Number.isSafeInteger(Number(order)) ? Number(order) : undefined,
     icon: value(get('f:list-icon'))?.trim() || undefined,
     components,
+    ...(owner && user && owner !== user ? { shared: true as const } : {}),
   }];
 }
 

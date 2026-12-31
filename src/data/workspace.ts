@@ -441,7 +441,8 @@ export class Workspace implements StorageIssues {
    * until the engine is done with it (`onListRemoved`).
    */
   async deleteList(id: string): Promise<string | void> {
-    if (await this.listHoldsOther(id)) return holdsOtherText('delete');
+    const other = await this.listHoldsOther(id);
+    if (other) return holdsOtherText('delete', other === 'shared');
     this.lists.get(id)?.deleteHere();
     this.store.transact((tx) => deleteList(tx, id));
     this.dropListSession(id);
@@ -450,7 +451,10 @@ export class Workspace implements StorageIssues {
 
   /** What there is to say before the list or board moves to this device (nothing: `{}`). */
   async checkMove(kind: 'list' | 'board', id: string): Promise<MoveCheck> {
-    if (kind === 'list') return (await this.listHoldsOther(id)) ? { refused: holdsOtherText('move') } : {};
+    if (kind === 'list') {
+      const other = await this.listHoldsOther(id);
+      return other ? { refused: holdsOtherText('move', other === 'shared') } : {};
+    }
     const sync = this.store.getState().tables.boards.get(id)?.sync as BoardSync | undefined;
     if (!sync?.remote) return {}; // not on a server yet
     const boards = this.reachable(sync)?.boards;
@@ -459,7 +463,7 @@ export class Workspace implements StorageIssues {
   }
 
   /** The list's server says now that it holds more than reminders (#56). False when that isn't known. */
-  private async listHoldsOther(id: string): Promise<boolean> {
+  private async listHoldsOther(id: string): Promise<false | 'own' | 'shared'> {
     const sync = this.store.getState().tables.lists.get(id)?.sync as ListSync | undefined;
     const lists = this.reachable(sync)?.lists;
     if (!sync || !lists || sync.deleted || !listConfirmed(sync)) return false;

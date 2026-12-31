@@ -17,6 +17,8 @@ export interface TaskListInfo {
   ctag?: string;
   /** What the calendar may hold as the server lists it (`VTODO`, `VEVENT`, …); absent when unknown. */
   components?: string[];
+  /** Someone else's, shared with the user: a DELETE only removes their share. Absent when it is theirs, or not told. */
+  shared?: true;
 }
 
 /** The task-list operations the lists adapter sends; mutations return the resulting list metadata, except deletion. */

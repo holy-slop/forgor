@@ -234,3 +234,13 @@ it('breaks equal calendar orders and names by URL', async () => {
   send.mockResolvedValue(reply(multi(row('z') + row('a'))));
   expect((await lists.listTaskLists()).map(item => item.url)).toEqual([HOME + 'a/', HOME + 'z/']);
 });
+
+it('a list whose owner is someone else is shared with the user', async () => {
+  const href = (name: string) => `<d:href>/remote.php/dav/principals/users/${name}/</d:href>`;
+  const people = (owner: string) => stat(`<d:owner>${href(owner)}</d:owner><d:current-user-principal>${href('demo')}</d:current-user-principal>`) + '</d:response>';
+  const shown = (name: string, owner: string) => row(name).replace('</d:response>', people(owner));
+  send.mockResolvedValueOnce(reply(multi(shown('mine', 'demo') + shown('theirs', 'alex') + row('unsaid'))));
+  const found = await lists.listTaskLists();
+  expect(send.mock.calls[0][1].body).toContain('<d:owner/><d:current-user-principal/>');
+  expect(found.map((list) => [list.url.slice(HOME.length), list.shared]).sort()).toEqual([['mine/', undefined], ['theirs/', true], ['unsaid/', undefined]]);
+});

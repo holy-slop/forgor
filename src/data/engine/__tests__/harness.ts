@@ -21,7 +21,7 @@ import type { BoardSync, CardSync, ColumnSync, CommentSync, LabelSync, TaskSync 
 export const HOME = 'memory://demo/';
 /** The demo adapter's id: `sync.backend` of the rows it syncs. */
 export const BACKEND = 'demo';
-/** Lists as the app and the Tasks web app make them: for reminders only, so a delete needs no check for events. */
+/** Lists as the app and the Tasks web app make them: for reminders only. */
 export const WORK = listEntry(`${HOME}work/`, 'Work', { color: '#007AFF', order: 1, components: ['VTODO'] });
 export const PERSONAL = listEntry(`${HOME}personal/`, 'Personal', { color: '#34C759', order: 2, components: ['VTODO'] });
 

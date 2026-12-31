@@ -18,6 +18,8 @@ export interface SyncMeta {
    * reminders (#56). It is whole and synced again; the user hasn't answered the conflict that says so.
    */
   stays?: 'delete' | 'move';
+  /** Beside `stays`: the list is someone else's, shared with the user. */
+  staysShared?: true;
   /** On a deleted list: the ids of its tasks deleted before it, which stay deleted if the list comes back. */
   deletedBefore?: string[];
 }

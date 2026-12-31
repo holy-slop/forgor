@@ -89,10 +89,10 @@ function createIcs(task: Task, origin?: { ics: string }): string {
 export function createListsBackend(transport: ListsTransport): ListsBackend {
   const { lists, todos, includeList } = transport;
   let home: string | undefined;
-  /** The lists the last listing gave as ones for reminders only: the server refuses anything else in them. */
-  let tasksOnly: ReadonlySet<string> = new Set();
+  /** The lists the last listing gave as someone else's. */
+  let shared: ReadonlySet<string> = new Set();
 
-  const holdsOther = async (href: string) => !tasksOnly.has(href) && lists.holdsOther(href);
+  const holdsOther = async (href: string) => (await lists.holdsOther(href)) && (shared.has(href) ? 'shared' : 'own');
 
   const listed = async (href: string) => (await lists.listTaskLists()).find((info) => info.url === href);
 
@@ -125,7 +125,7 @@ export function createListsBackend(transport: ListsTransport): ListsBackend {
 
     async listContainers() {
       const infos = await lists.listTaskLists();
-      tasksOnly = new Set(infos.filter(({ components }) => components?.length && components.every((c) => c === 'VTODO')).map((info) => info.url));
+      shared = new Set(infos.filter((info) => info.shared).map((info) => info.url));
       home = transport.home ? withSlash(await transport.home()) : infos[0] ? infos[0].url.replace(/[^/]+\/$/, '') : home;
       return infos.filter((info) => !includeList || includeList(info)).map(remoteList);
     },
@@ -226,15 +226,20 @@ export function createListsBackend(transport: ListsTransport): ListsBackend {
 
     holdsOther: (ref) => holdsOther(ref.href),
 
-    async removeList(ref) {
+    async removeList(ref, wanted) {
       try {
-        if (await holdsOther(ref.href)) return { ok: false, outcome: 'refused', message: holdsOtherText('delete'), holdsOther: true };
+        const other = await holdsOther(ref.href);
+        if (other) {
+          const theirs = other === 'shared';
+          return { ok: false, outcome: 'refused', message: holdsOtherText('delete', theirs), holdsOther: true, ...(theirs ? { shared: true } : {}) };
+        }
       } catch (error) {
         if (statusOf(error) === 404) return ok(undefined); // already gone
         const failed = failure(error);
         // Not known, so not deleted. The server refused the question, not the delete: another try may be answered.
         return failed.outcome === 'offline' || failed.outcome === 'auth' ? failed : { ...failed, outcome: 'transient' };
       }
+      if (wanted && !wanted()) return { ok: false, outcome: 'stale', unwanted: true };
       try {
         await lists.deleteList(ref.href);
       } catch (error) {

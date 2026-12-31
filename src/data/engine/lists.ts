@@ -467,11 +467,12 @@ async function sendDelete(ctx: EngineContext, backend: ListsBackend, id: string,
   }
   await ctx.stored();
   if (!listRow(ctx, id)?.sync?.deleted) return true;
-  const result = await backend.removeList({ href });
+  const result = await backend.removeList({ href }, () => !!listRow(ctx, id)?.sync?.deleted);
+  if (!result.ok && result.unwanted) return true; // kept while the check was out
   if (!result.ok && result.holdsOther) {
     ctx.log('sync: list delete refused: it holds more than tasks');
     ctx.write((tx) => {
-      if (tx.raw('lists', id)?.sync?.deleted) bringBack(ctx, tx, id, { stays: 'delete' });
+      if (tx.raw('lists', id)?.sync?.deleted) bringBack(ctx, tx, id, { stays: 'delete', ...(result.shared ? { staysShared: true } : {}) });
     });
     return true;
   }
@@ -525,7 +526,7 @@ function readOnlyConflict(ctx: EngineContext, tables: Tables, id: string, row: R
   // Not deleted or moved, as it holds more than reminders (#56): a note to answer, nothing waits on it.
   if (sync.stays) {
     const note = make('refused', [STAYS]);
-    return { ...note, detail: { reason: 'refused', holdsOther: sync.stays } };
+    return { ...note, detail: { reason: 'refused', holdsOther: sync.stays, ...(sync.staysShared ? { shared: true } : {}) } };
   }
   // A refused move to the device (`relocate.ts`, which its reason routes the answer to): Discard My Change ends the move.
   if (sync.relocating?.refused) return make('relocating', [DEVICE, RETRY, DISCARD_MINE]);
@@ -637,7 +638,7 @@ export async function resolveList(ctx: EngineContext, conflict: Conflict, resolu
 function seen(ctx: EngineContext, id: string): void {
   ctx.write((tx) => {
     const sync = tx.raw('lists', id)?.sync;
-    if (sync?.stays) tx.setSync('lists', id, without(sync, 'stays'));
+    if (sync?.stays) tx.setSync('lists', id, without(sync, 'stays', 'staysShared'));
   });
 }
 
@@ -647,7 +648,7 @@ function restore(ctx: EngineContext, id: string): void {
 }
 
 /** A deleted list and the tasks that went with it are back; tasks deleted before it stay deleted (`deletedBefore`). */
-function bringBack(ctx: EngineContext, tx: Tx, id: string, mark: Pick<ListSync, 'stays'> = {}): void {
+function bringBack(ctx: EngineContext, tx: Tx, id: string, mark: Pick<ListSync, 'stays' | 'staysShared'> = {}): void {
   const row = tx.raw('lists', id);
   if (!row?.sync) return;
   const sync = syncOf(row);

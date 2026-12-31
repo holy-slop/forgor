@@ -3,9 +3,15 @@
  * how the screens and Sync Issues say it (docs/conflicts.md #55, #56).
  */
 
-/** Why a list wasn't deleted, or moved to this device: it holds more than reminders (#56). */
-export function holdsOtherText(what: 'delete' | 'move'): string {
-  return `This list also holds events or journal entries. ${what === 'delete' ? 'Deleting' : 'Moving'} it would delete them too, so it stays where it is.`;
+/**
+ * Why a list wasn't deleted, or moved to this device: it holds more than reminders (#56). `shared`: it
+ * is someone else's, and deleting it would only take it from the user.
+ */
+export function holdsOtherText(what: 'delete' | 'move', shared = false): string {
+  const verb = what === 'delete' ? 'Deleting' : 'Moving';
+  return shared
+    ? `This list is shared with you and also holds events or journal entries. ${verb} it would remove them for you too, so it stays where it is.`
+    : `This list also holds events or journal entries. ${verb} it would delete them too, so it stays where it is.`;
 }
 
 /** Kinds of losses, in the order they are named, with one and several of them. */

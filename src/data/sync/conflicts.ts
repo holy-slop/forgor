@@ -56,10 +56,10 @@ export interface Conflict {
    * E.g. new children, texts available to Copy. `keys`: the affected objects' keys, in the same
    * order. `reason`: why a `readOnly` conflict exists, where its owner has several causes.
    * `holdsOther`: a list wasn't deleted or moved as it holds more than reminders (#56; its reason is
-   * `refused`, as earlier versions have no text for a new one).
+   * `refused`, as earlier versions have no text for a new one); `shared`: that list is someone else's.
    * `losses`: what a board's move to the device would delete that the user wasn't told (#55, `losses.ts`); with `changed` the cloud also changed it after its pull.
    */
-  detail?: { affected?: string[]; keys?: string[]; texts?: string[]; reason?: ConflictReason; holdsOther?: 'delete' | 'move'; losses?: string[]; changed?: true };
+  detail?: { affected?: string[]; keys?: string[]; texts?: string[]; reason?: ConflictReason; holdsOther?: 'delete' | 'move'; shared?: true; losses?: string[]; changed?: true };
   detectedAt: string;
 }
 

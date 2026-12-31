@@ -23,9 +23,10 @@ export interface RemoteTask { ref: TaskRef; task: Task; origin: { ics: string } 
 
 export type Outcome = 'stale' | 'gone' | 'taken' | 'refused' | 'offline' | 'auth' | 'transient';
 /**
- * `holdsOther` (`removeList`): refused here, before the DELETE, as the list holds more than reminders.
+ * `holdsOther` (`removeList`): refused here, before the DELETE, as the list holds more than reminders
+ * (`shared`: it is someone else's). `unwanted`: no DELETE was sent, as the caller no longer wanted it.
  */
-export type WriteResult<T> = { ok: true; value: T } | { ok: false; outcome: Outcome; message?: string; holdsOther?: true };
+export type WriteResult<T> = { ok: true; value: T } | { ok: false; outcome: Outcome; message?: string; holdsOther?: true; shared?: true; unwanted?: true };
 
 export interface ListsBackend {
   readonly supports: { listIcons: boolean; subtasks: boolean; recurrence: boolean };
@@ -45,15 +46,18 @@ export interface ListsBackend {
   updateList(ref: ListRef, patch: Partial<ListFields>): Promise<WriteResult<RemoteList & { iconRefused?: boolean }>>;
   /**
    * The list holds more than reminders now (events, journal entries), which deleting it would delete
-   * too. No request when it was listed as one for reminders only. Throws when it can't be told.
+   * too: `own`, or `shared` when it is someone else's and a DELETE only takes it from the user. Asked
+   * for every list, also one listed for reminders only: another client can move an event into it.
+   * Throws when it can't be told.
    */
-  holdsOther(ref: ListRef): Promise<boolean>;
+  holdsOther(ref: ListRef): Promise<false | 'own' | 'shared'>;
   /**
    * Asks `holdsOther` directly before the DELETE, whoever deletes: a list that does is refused
    * (`holdsOther`), and a check that fails sends no DELETE (offline and sign-in as such, a missing
-   * list is gone already, anything else is a failure another try may get past).
+   * list is gone already, anything else is a failure another try may get past). `wanted` is asked after
+   * the check: the user can have changed their mind while it was out.
    */
-  removeList(ref: ListRef): Promise<WriteResult<void>>;
+  removeList(ref: ListRef, wanted?: () => boolean): Promise<WriteResult<void>>;
   /** The address a new task gets (`fresh`: a new file name after a collision). */
   claimTask(list: ListRef, uid: string, fresh?: boolean): TaskAddress;
   createTask(address: TaskAddress, task: Task, origin?: { ics: string }): Promise<WriteResult<RemoteTask>>;

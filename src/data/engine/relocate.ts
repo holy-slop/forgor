@@ -169,7 +169,8 @@ interface Mover<L extends { token?: string }> {
   sameFields(now: L, pulled: Pulled): boolean;
   /** What the delete would delete that the user doesn't see here (a board's; a list's `remove` checks itself, #56). Throws when it can't be told. */
   losses?(listed: L): Promise<string[]>;
-  remove(sync: SyncMeta, listed: L): Promise<WriteResult<void>>;
+  /** `wanted`: asked again after a check of its own (a list's), directly before the DELETE. */
+  remove(sync: SyncMeta, listed: L, wanted: () => boolean): Promise<WriteResult<void>>;
 }
 
 const listMover = (ctx: EngineContext, backend: ListsBackend): Mover<RemoteList> => ({
@@ -187,7 +188,7 @@ const listMover = (ctx: EngineContext, backend: ListsBackend): Mover<RemoteList>
   listAgain: async (sync) => (await backend.listContainers()).find((cloud) => cloud.ref.href === (sync as ListSync).remote!.href),
   sameFields: (now, pulled) => now.fields.name === pulled.fields.name && sameColor(now.fields.color, pulled.fields.color)
     && (now.fields.icon ?? '') === pulled.fields.icon,
-  remove: (sync) => backend.removeList({ href: (sync as ListSync).remote!.href }),
+  remove: (sync, _listed, wanted) => backend.removeList({ href: (sync as ListSync).remote!.href }, wanted),
 });
 
 const boardMover = (backend: BoardsBackend): Mover<RemoteBoard> => ({
@@ -264,16 +265,18 @@ async function relocate<L extends { token?: string }>(ctx: EngineContext, mover:
   } catch (error) {
     return failedCheck(ctx, pass, kind, id, error);
   }
-  if (!movingOf(ctx, rowOf(ctx, kind, id)) || rowOf(ctx, kind, id)?.sync?.held) return 'next'; // answered or changed meanwhile
+  const wanted = () => !!movingOf(ctx, rowOf(ctx, kind, id)) && !rowOf(ctx, kind, id)?.sync?.held;
+  if (!wanted()) return 'next'; // answered or changed meanwhile
   if (losses.length) {
     await ask(ctx, kind, id, losses);
     return 'next';
   }
-  const result = await mover.remove(sync, listed);
+  const result = await mover.remove(sync, listed, wanted);
+  if (!result.ok && result.unwanted) return 'next'; // moved back or deleted here while the check was out: nothing was sent
   if (!result.ok && result.holdsOther) {
     // It holds more than reminders (#56): the server has it, so the move is over and what waited is sent.
     ctx.log('sync: relocation refused: the list holds more than tasks');
-    setRelocating(ctx, kind, id, (_r, s) => ({ ...without(s, 'relocating'), stays: 'move' }));
+    setRelocating(ctx, kind, id, (_r, s) => ({ ...without(s, 'relocating'), stays: 'move', ...(result.shared ? { staysShared: true } : {}) }));
     await reviewListsReadOnly(ctx, pass);
     ctx.stall();
     return 'next';

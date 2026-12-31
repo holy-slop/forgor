@@ -183,11 +183,53 @@ it('an empty calendar that could hold events is deleted, and moves', async () =>
   }
 });
 
-it('a list for reminders only is deleted without the check', async () => {
-  const { h, id } = await start({ event: false, lists: [WORK, PERSONAL] });
+it.each(['delete', 'move'] as const)('an event moved into a list for reminders only by another client keeps it too (%s)', async (what) => {
+  const { h, id } = await start({ lists: [WORK, PERSONAL] });
+  h.edit((tx) => (what === 'delete' ? deleteList(tx, id) : setListLocation(tx, id, null)));
+  await h.pass();
+  await expectKept(h, id, what);
+});
+
+it('a list shared with the user says so', async () => {
+  const { h, id } = await start({ lists: [{ ...MIXED, shared: true }, PERSONAL] });
   h.edit((tx) => deleteList(tx, id));
   await h.pass();
-  expect(h.todos.calls.filter((call) => call.endsWith(' work/'))).toEqual(['DELETE work/']);
+  await expectKept(h, id, 'delete');
+  expect(conflicts(h)[0].detail).toMatchObject({ shared: true });
+  await choose(h, conflicts(h)[0], 'retry');
+  expect(row(h, id)?.sync).not.toHaveProperty('staysShared');
+});
+
+it('moved back to the account while the check is out: no DELETE, and it keeps syncing', async () => {
+  const { h, id } = await start({ event: false });
+  h.edit((tx) => setListLocation(tx, id, null));
+  h.todos.failWhen = (call) => {
+    if (call.startsWith('REPORT-other')) h.edit((tx) => setListLocation(tx, id, BACKEND));
+    return false;
+  };
+  await h.pass();
+  expect(deletes(h)).toEqual([]);
+  h.edit((tx) => updateTask(tx, id, uidOf(h, id, 'Call'), { title: 'Call Ann' }));
+  await h.pass();
+  expect(row(h, id)?.sync?.relocating).toBeUndefined();
+  expect(h.cloudTask('Work', 'Call Ann')).toBeDefined();
+  expect(h.todos.calls.filter((call) => call.startsWith('MKCALENDAR'))).toEqual([]);
+  expect(conflicts(h)).toEqual([]);
+});
+
+it('deleted here while the check of its move is out: the delete is its own, with its own check', async () => {
+  const { h, id } = await start({ event: false });
+  h.edit((tx) => setListLocation(tx, id, null));
+  h.todos.failWhen = (call) => {
+    if (call.startsWith('REPORT-other')) h.edit((tx) => deleteList(tx, id));
+    return false;
+  };
+  await h.pass();
+  expect(deletes(h)).toEqual([]);
+  h.todos.failWhen = undefined;
+  await h.pass();
+  expect(h.todos.calls.filter((call) => call.endsWith(' work/'))).toEqual(['REPORT-other work/', 'REPORT-other work/', 'DELETE work/']);
+  expect(row(h, id)).toBeUndefined();
 });
 
 it('deleted again after Keep List was not answered: asked anew once it is refused again', async () => {
