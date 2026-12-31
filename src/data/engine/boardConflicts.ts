@@ -6,7 +6,7 @@ import type { DataOf, Row, SyncMeta, Tables, Tx } from '../store/types';
 import type { Conflict, ConflictOption, ConflictReason, Resolution } from '../sync/conflicts';
 import {
   BOARDS, chooseFields, containerId, containerObject, createAgain as createAgainOn, DEVICE, deviceBoard, DISCARD, DISCARD_MINE, dropConflicts,
-  reconcile, removeAnyway, RETRY, reviewFields, reviewKept as reviewKeptContainer, type ContainerKind,
+  reconcile, removeAnyway, RETRY, reviewFields, reviewKept as reviewKeptContainer, unchecked, type ContainerKind,
 } from './containers';
 import {
   cardDirty, columnDirty, commentDirty, contentTables, contentsOf, dropHeld, labelDirty, leaveComments, leavesOnKeep, readBoardAgain,
@@ -230,9 +230,10 @@ function readOnlyConflict(tables: Tables, id: string, row: Row<Board>): Conflict
     id: idOf(id, 'readOnly'), owner: BOARDS, object: objectOf(id, row.data.title), kind: 'readOnly', options,
     detail: { texts: pendingWork(tables, id, { deletes: false }).texts, reason },
   });
-  if (sync.relocating?.refused) return make('relocating', [DEVICE, RETRY, DISCARD_MINE]); // a refused move to the device (`relocate.ts`)
+  if (sync.relocating?.refused) return unchecked(make('relocating', [DEVICE, RETRY, DISCARD_MINE]), sync.relocating.unchecked && 'move'); // a refused move to the device (`relocate.ts`)
   if (!sync.remote) return sync.refused ? make('createRefused', [DEVICE, RETRY, DISCARD]) : undefined;
-  return sync.refused || refusedContent(tables, id) ? make('refused', [RETRY, DISCARD_MINE]) : undefined;
+  if (!sync.refused && !refusedContent(tables, id)) return undefined;
+  return unchecked(make('refused', [RETRY, DISCARD_MINE]), sync.refused?.unchecked && (sync.deleted ? 'delete' : 'archive'));
 }
 
 const refused = (row: Row<unknown>) => !!row.sync?.refused;

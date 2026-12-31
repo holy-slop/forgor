@@ -403,7 +403,7 @@ async function sendRemoval(ctx: EngineContext, backend: BoardsBackend, id: strin
       const outcome = outcomeOf(error);
       if (endsPass(outcome)) throw error;
       // Counts like the removal it is for (decision 10); gone: the next listing settles it.
-      return failed(ctx, 'boards', id, failure(error, outcome), sync.deleted ? 'delete' : 'archive');
+      return failed(ctx, 'boards', id, { ...failure(error, outcome), unchecked: true }, sync.deleted ? 'delete' : 'archive');
     }
     if (contents === 'gone') {
       await forgetBoard(ctx, id); // removed in the cloud meanwhile

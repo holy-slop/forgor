@@ -228,6 +228,17 @@ describe('the same choices as on iOS', () => {
     expect(row.items).toMatchObject([{ label: 'Keep List', red: false }]);
   });
 
+  test('for a board that couldn’t be checked before its move', async () => {
+    const conflict = base('a', {
+      owner: { kind: 'boards' }, kind: 'readOnly', object: { type: 'board', key: 'u', title: 'Plans', where: 'Boards' },
+      options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard My Change' }], detail: { reason: 'relocating', unchecked: 'move' },
+    });
+    await show(fakeCenter([conflict]));
+    const row = androidRow('a');
+    expect(row).toEqual(await iosConflict(conflict));
+    expect(row.header).toBe('Forgor couldn’t check what else is on this board, so it wasn’t moved.');
+  });
+
   test('for a board whose move would delete more than was said', async () => {
     const conflict = base('a', {
       owner: { kind: 'boards' }, kind: 'containerDeleteChanged', object: { type: 'board', key: 'u', title: 'Plans', where: 'Boards' },

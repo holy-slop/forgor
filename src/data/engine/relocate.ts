@@ -331,7 +331,7 @@ function failedCheck(ctx: EngineContext, pass: Pass, kind: Kind, id: string, err
   ctx.log(`sync: relocation check failed: ${errorCategory(error)}`);
   const outcome = outcomeOf(error);
   if (endsPass(outcome)) throw error;
-  return failed(ctx, pass, kind, id, { outcome: outcome === 'refused' ? 'transient' : outcome });
+  return failed(ctx, pass, kind, id, { outcome: outcome === 'refused' ? 'transient' : outcome, unchecked: true });
 }
 
 /**
@@ -341,7 +341,7 @@ function failedCheck(ctx: EngineContext, pass: Pass, kind: Kind, id: string, err
  * iPhone / Try Again / Discard My Change). Otherwise the attempt counts and the step stops until
  * the backoff's next pass.
  */
-async function failed(ctx: EngineContext, pass: Pass, kind: Kind, id: string, result: { outcome: Outcome }): Promise<Next> {
+async function failed(ctx: EngineContext, pass: Pass, kind: Kind, id: string, result: { outcome: Outcome; unchecked?: true }): Promise<Next> {
   const { outcome } = result;
   ctx.log(`sync: relocation delete failed: ${outcome}`);
   if (endsPass(outcome)) throw passError(outcome);
@@ -355,7 +355,7 @@ async function failed(ctx: EngineContext, pass: Pass, kind: Kind, id: string, re
   }
   // A refusal answers that the delete didn't happen; a fifth transient failure may have landed (`sent` stays).
   const done = outcome === 'refused' ? (['attempts', 'force', 'sent'] as const) : (['attempts', 'force'] as const);
-  setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: { ...without(r, ...done), refused: true } }));
+  setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: { ...without(r, ...done), refused: true, ...(result.unchecked ? { unchecked: true } : {}) } }));
   await (kind === 'lists' ? reviewListsReadOnly : reviewBoardsReadOnly)(ctx, pass);
   return 'next';
 }
@@ -375,7 +375,7 @@ export function failedRead(ctx: EngineContext, kind: Kind, id: string): void {
     ctx.stall();
     return;
   }
-  setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: { ...without(r, 'failedReads', 'attempts', 'force'), refused: true } }));
+  setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: { ...without(r, 'failedReads', 'attempts', 'force'), refused: true, unchecked: true } }));
 }
 
 /** The reads the move waits for went through: the count of failed ones starts over. */
@@ -403,7 +403,7 @@ export async function resolveRelocation(ctx: EngineContext, kind: Kind, conflict
   const chosen = resolution.kind === 'option' ? resolution.option : undefined;
   if (conflict.kind === 'readOnly') {
     if (chosen === 'device') return KEEP[kind](ctx, id);
-    if (chosen === 'retry') return setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: without(r, 'refused', 'attempts', 'failedReads') }));
+    if (chosen === 'retry') return setRelocating(ctx, kind, id, (r, s) => ({ ...s, relocating: without(r, 'refused', 'unchecked', 'attempts', 'failedReads') }));
     if (chosen === 'discard') return setRelocating(ctx, kind, id, (_r, s) => moveEnded(s));
     throw new Error(`Unsupported resolution for a ${conflict.kind} conflict.`);
   }

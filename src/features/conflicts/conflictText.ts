@@ -31,19 +31,23 @@ const DESTRUCTIVE: ReadonlySet<string> = new Set(['accept', 'delete', 'discard',
  * readOnly has several causes: the producer says which (`detail.reason`: a board's refused create
  * or refused change too); a task's is a refused move, and so is a list's or board's whose reason
  * is `relocating` (its move to This iPhone). `holdsOther`: a list that wasn't deleted or moved, as
- * more than reminders would have gone with it.
+ * more than reminders would have gone with it. `unchecked`: a removal or move that wasn't sent, as Forgor
+ * couldn't find out what else would have gone.
  */
-export type ReadOnlyCause = 'unreadable' | 'createRefused' | 'move' | 'becameReadOnly' | 'holdsOther' | 'refused' | 'other';
+export type ReadOnlyCause = 'unreadable' | 'createRefused' | 'move' | 'becameReadOnly' | 'holdsOther' | 'unchecked' | 'refused' | 'other';
 
 export function readOnlyCause(conflict: Conflict): ReadOnlyCause {
   const reason = conflict.detail?.reason;
   if (conflict.detail?.holdsOther) return 'holdsOther';
+  if (conflict.detail?.unchecked) return 'unchecked';
   if (reason === 'unreadable') return 'unreadable';
   if (conflict.object.type === 'task' || reason === 'relocating') return 'move';
   return reason === undefined ? 'other' : reason;
 }
 
-const READ_ONLY_TEXT: Record<Exclude<ReadOnlyCause, 'holdsOther'>, (noun: string) => string> = {
+const NOT_DONE = { delete: 'deleted', archive: 'archived', move: 'moved' } as const;
+
+const READ_ONLY_TEXT: Record<Exclude<ReadOnlyCause, 'holdsOther' | 'unchecked'>, (noun: string) => string> = {
   unreadable: (noun) => `This ${noun}’s saved changes can’t be read on this device, so they can’t be sent.`,
   createRefused: (noun) => `The server didn’t create this ${noun}, so it and its changes can’t be sent.`,
   move: () => 'The server didn’t accept this move.',
@@ -52,7 +56,7 @@ const READ_ONLY_TEXT: Record<Exclude<ReadOnlyCause, 'holdsOther'>, (noun: string
   other: (noun) => `The server didn’t accept changes to this ${noun} (it may be read-only or no longer yours).`,
 };
 
-const READ_ONLY_SHORT: Record<Exclude<ReadOnlyCause, 'holdsOther'>, string> = {
+const READ_ONLY_SHORT: Record<Exclude<ReadOnlyCause, 'holdsOther' | 'unchecked'>, string> = {
   unreadable: 'Saved changes can’t be read',
   createRefused: 'Not created by the server',
   move: 'Move not accepted',
@@ -93,6 +97,7 @@ function conflictText(conflict: Conflict): string {
       return `You deleted this ${noun} here, but things in it were added or changed in the cloud.`;
     case 'readOnly': {
       const cause = readOnlyCause(conflict);
+      if (cause === 'unchecked') return `Forgor couldn’t check what else is ${type === 'board' ? 'on' : 'in'} this ${noun}, so it wasn’t ${NOT_DONE[conflict.detail!.unchecked!]}.`;
       return cause === 'holdsOther' ? holdsOtherText(conflict.detail!.holdsOther!, conflict.detail!.shared) : READ_ONLY_TEXT[cause](noun);
     }
   }
@@ -118,6 +123,7 @@ function whatHappened(conflict: Conflict): string {
     case 'readOnly': {
       const cause = readOnlyCause(conflict);
       if (cause === 'holdsOther') return `Not ${conflict.detail!.holdsOther === 'move' ? 'moved' : 'deleted'}: it also holds events`;
+      if (cause === 'unchecked') return `Not ${NOT_DONE[conflict.detail!.unchecked!]}: couldn’t be checked`;
       return READ_ONLY_SHORT[cause];
     }
   }

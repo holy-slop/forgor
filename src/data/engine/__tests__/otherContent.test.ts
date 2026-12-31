@@ -241,3 +241,17 @@ it('deleted again after Keep List was not answered: asked anew once it is refuse
   await h.pass();
   await expectKept(h, id, 'move');
 });
+
+it.each(['delete', 'move'] as const)('a list whose check never goes through says so (%s), and Try Again checks again', async (what) => {
+  const { h, id } = await start({ event: false });
+  h.edit((tx) => (what === 'delete' ? deleteList(tx, id) : setListLocation(tx, id, null)));
+  h.todos.failWhen = (call) => (call.startsWith('REPORT-other') ? new HttpError('x', 500) : false);
+  for (let i = 0; i < 5; i++) await h.pass();
+  expect(deletes(h)).toEqual([]);
+  expect(conflicts(h)).toMatchObject([{ kind: 'readOnly', detail: { unchecked: what } }]);
+  h.todos.failWhen = (call) => (call.startsWith('DELETE') ? new HttpError('x', 403) : false);
+  await choose(h, conflicts(h)[0], 'retry');
+  await h.pass();
+  expect(conflicts(h)).toMatchObject([{ kind: 'readOnly' }]);
+  expect(conflicts(h)[0].detail).not.toHaveProperty('unchecked');
+});

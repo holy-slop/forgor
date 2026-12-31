@@ -481,7 +481,7 @@ describe('gone and removed', () => {
       expect(h.engine.stalled()).toBe(true);
     }
     expect(await h.pass()).toEqual([]);
-    expect(boardRow(h, id)?.sync?.refused).toEqual({ message: expect.any(String), attempts: 5 });
+    expect(boardRow(h, id)?.sync?.refused).toEqual({ message: expect.any(String), attempts: 5, unchecked: true });
     expect(boardRow(h, id)?.data.archived).toBe(true);
     expect(conflictOf(h, id, 'readOnly')).toEqual(expect.objectContaining({ detail: expect.objectContaining({ reason: 'refused' }) }));
     expect(h.deck.board(remote)?.archived).toBe(false);

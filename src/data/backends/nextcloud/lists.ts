@@ -237,7 +237,7 @@ export function createListsBackend(transport: ListsTransport): ListsBackend {
         if (statusOf(error) === 404) return ok(undefined); // already gone
         const failed = failure(error);
         // Not known, so not deleted. The server refused the question, not the delete: another try may be answered.
-        return failed.outcome === 'offline' || failed.outcome === 'auth' ? failed : { ...failed, outcome: 'transient' };
+        return failed.outcome === 'offline' || failed.outcome === 'auth' ? { ...failed, unchecked: true } : { ...failed, outcome: 'transient', unchecked: true };
       }
       if (wanted && !wanted()) return { ok: false, outcome: 'stale', unwanted: true };
       try {

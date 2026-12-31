@@ -533,6 +533,18 @@ test.each<[string, Partial<Conflict>, string[], RegExp, string]>([
     options: [{ id: 'device', label: 'Keep on This iPhone' }, { id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard My Change' }],
     detail: { reason: 'relocating' },
   }, ['Keep on This iPhone', 'Try Again', 'Discard My Change'], /didn’t accept this move/, 'Move not accepted'],
+  ['a board not moved as Forgor couldn’t check it (#55)', {
+    owner: { kind: 'boards' }, kind: 'readOnly', object: { type: 'board', key: 'u', title: 'Plans', where: 'Boards' },
+    options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard My Change' }], detail: { reason: 'relocating', unchecked: 'move' },
+  }, ['Try Again', 'Discard My Change'], /^Forgor couldn’t check what else is on this board, so it wasn’t moved\.$/, 'Not moved: couldn’t be checked'],
+  ['a list not deleted as Forgor couldn’t check it (#56)', {
+    owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Plans', where: 'Lists' },
+    options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard My Change' }], detail: { reason: 'refused', unchecked: 'delete' },
+  }, ['Try Again', 'Discard My Change'], /^Forgor couldn’t check what else is in this list, so it wasn’t deleted\.$/, 'Not deleted: couldn’t be checked'],
+  ['a board not archived as Forgor couldn’t check it (#47)', {
+    owner: { kind: 'boards' }, kind: 'readOnly', object: { type: 'board', key: 'u', title: 'Plans', where: 'Boards' },
+    options: [{ id: 'retry', label: 'Try Again' }, { id: 'discard', label: 'Discard My Change' }], detail: { reason: 'refused', unchecked: 'archive' },
+  }, ['Try Again', 'Discard My Change'], /couldn’t check what else is on this board, so it wasn’t archived\.$/, 'Not archived: couldn’t be checked'],
   ['a list not deleted as it also holds events (#56)', {
     owner: { kind: 'collections' }, kind: 'readOnly', object: { type: 'list', key: 'u', title: 'Work', where: 'Lists' },
     options: [{ id: 'retry', label: 'Keep List' }], detail: { reason: 'refused', holdsOther: 'delete' },

@@ -563,7 +563,7 @@ describe('deletes', () => {
     }
     // The fifth refuses: the delete stays, and waits on its readOnly conflict.
     expect(await passCalls(h)).toEqual({ calls: ['PROPFIND', 'REPORT'], failures: [] });
-    expect(listSync(h, id)?.refused).toEqual({ message: expect.any(String), attempts: 5 });
+    expect(listSync(h, id)?.refused).toEqual({ message: expect.any(String), attempts: 5, unchecked: true });
     expect(listSync(h, id)?.deleted).toBeDefined();
     expect(conflictOf(h, id, 'readOnly')).toEqual(expect.objectContaining({ detail: expect.objectContaining({ reason: 'refused' }) }));
     expect((await h.lists.listTaskLists()).map((l) => l.url)).toContain(WORK.url);

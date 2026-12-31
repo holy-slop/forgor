@@ -1,6 +1,7 @@
 import { HttpError } from '../../errors';
 import type { DeckRequest } from '../../deck/transport';
-import { setBoardLocation } from '../../store/boards';
+import { deleteBoard, setBoardLocation, updateBoard } from '../../store/boards';
+import type { Tx } from '../../store/types';
 import type { Conflict } from '../../sync/conflicts';
 import { BACKEND, boardRow, harness, type Harness } from './harness';
 
@@ -139,10 +140,11 @@ it.each([['a server error', () => new HttpError('x', 500)], ['a refusal', () => 
       expect(conflicts(h)).toEqual([]);
     }
     await h.pass();
-    expect(conflicts(h)).toMatchObject([{ kind: 'readOnly', detail: { reason: 'relocating' } }]);
+    expect(conflicts(h)).toMatchObject([{ kind: 'readOnly', detail: { reason: 'relocating', unchecked: 'move' } }]);
     expect(deleted(h, remote)).toBe(false);
     h.deckFaults.before = undefined;
     await choose(h, conflicts(h)[0], 'retry');
+    expect(syncOf(h, id)?.relocating).not.toHaveProperty('unchecked');
     await h.pass();
     expect(deleted(h, remote)).toBe(false);
     expect(conflicts(h)).toMatchObject([{ kind: 'containerDeleteChanged', detail: { losses: [expect.stringMatching(/^archived:/)] } }]);
@@ -199,4 +201,29 @@ it('a board shared with others asks before they lose it, also when it is shared 
   await choose(h, conflicts(h)[0], 'delete');
   await h.pass();
   expect(deleted(h, remote)).toBe(true);
+});
+
+it.each([
+  ['the listing before it', (req: DeckRequest) => req.method === 'GET' && req.path.startsWith('/boards?'), 'move'],
+  ['the DELETE itself', (req: DeckRequest) => req.method === 'DELETE', undefined],
+] as const)('what kept the move from happening: %s', async (_name, fails, unchecked) => {
+  const { h, move } = await start();
+  move();
+  let listings = 0;
+  h.deckFaults.before = (req) => {
+    if (!fails(req)) return undefined;
+    return req.method === 'GET' && ++listings % 2 === 1 ? undefined : new HttpError('x', 500); // the pass's own listing goes through
+  };
+  for (let i = 0; i < 5; i++) await h.pass();
+  expect(conflicts(h)).toMatchObject([{ kind: 'readOnly', detail: { reason: 'relocating' } }]);
+  expect(conflicts(h)[0].detail?.unchecked).toBe(unchecked);
+});
+
+it.each([['delete', deleteBoard], ['archive', (tx: Tx, id: string) => updateBoard(tx, id, { archived: true })]] as const)('a board whose contents can’t be read before its %s says it couldn’t be checked', async (what, remove) => {
+  const { h, id, remote, todo } = await start();
+  h.edit((tx) => remove(tx, id));
+  await h.deckCloud.createCard(remote, todo, { title: 'Added', order: 1 });
+  h.deckFaults.before = (req) => (req.path.endsWith('/stacks') ? new HttpError('x', 500) : undefined);
+  for (let i = 0; i < 5; i++) await h.pass();
+  expect(conflicts(h)).toMatchObject([{ kind: 'readOnly', detail: { reason: 'refused', unchecked: what } }]);
 });

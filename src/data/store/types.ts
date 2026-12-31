@@ -6,7 +6,8 @@ export interface SyncMeta {
   base?: unknown;
   deleted?: { reason: 'user' | 'clear' };
   held?: string;
-  refused?: { message: string; attempts: number };
+  /** `unchecked` (a list's or board's removal): the check before it kept failing, so it was never sent. */
+  refused?: { message: string; attempts: number; unchecked?: true };
   uncertain?: unknown[];
   sent?: { at: string; known: string[] };
   acceptedParent?: string;
@@ -30,7 +31,8 @@ export interface SyncMeta {
  * `force`: Delete Anyway was chosen, so the delete goes out unchecked; `attempts`: transient
  * failures of the delete (decision 10); `failedReads`: failed reads the move waits for in a row (a
  * board's comments), five refuse it too; `refused`: the delete was refused (or failed five times),
- * so the move waits on the item's `readOnly` conflict. `sent`: the delete was stored as sent before
+ * so the move waits on the item's `readOnly` conflict; `unchecked`: what failed was a read or check
+ * before the delete, which was never sent. `sent`: the delete was stored as sent before
  * it went out (decision 8), so it may have landed even when its answer was lost. `back`: the user
  * chose the backend again after the delete was sent; the next listing settles it (still listed:
  * the move just ends; missing: the item is created there again), and until then it stays here.
@@ -45,6 +47,7 @@ export interface Relocating {
   attempts?: number;
   failedReads?: number;
   refused?: true;
+  unchecked?: true;
   sent?: true;
   back?: true;
   told?: string[];

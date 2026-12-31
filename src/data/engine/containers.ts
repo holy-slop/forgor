@@ -248,6 +248,11 @@ export const deviceBoard = (board: Board): Board => ({ ...board, archived: false
 /** The writes a failed container write may have been. */
 export type ContainerOp = 'create' | 'update' | 'archive' | 'delete';
 
+/** The `readOnly` conflict of a removal or move that was never sent, as the check before it kept failing (`what`: which). */
+export function unchecked(conflict: ConflictRecord, what: 'delete' | 'archive' | 'move' | undefined): ConflictRecord {
+  return what ? { ...conflict, detail: { ...conflict.detail, unchecked: what } } : conflict;
+}
+
 /**
  * A failed list or board write. Offline and sign-in end the pass; a refusal (or the fifth
  * transient failure) marks the container `refused` (its conflict follows in its step's
@@ -256,7 +261,7 @@ export type ContainerOp = 'create' | 'update' | 'archive' | 'delete';
  * counts and the push stops (false) until the backoff's next pass.
  */
 export function failed(
-  ctx: EngineContext, table: ContainerTable, id: string, result: { outcome: Outcome; message?: string }, op: ContainerOp,
+  ctx: EngineContext, table: ContainerTable, id: string, result: { outcome: Outcome; message?: string; unchecked?: true }, op: ContainerOp,
 ): boolean {
   const { outcome } = result;
   ctx.log(`sync: ${NOUNS[table]} ${op} failed: ${outcome}`);
@@ -278,6 +283,7 @@ export function failed(
       // again: no Delete Anyway, nothing holds it), Discard My Change brings the container back.
       delete next.force;
       delete next.held;
+      if (result.unchecked) next.refused = { ...next.refused!, unchecked: true };
     }
     tx.putRow(table, id, { data: row.data, sync: next, origin: row.origin });
   });

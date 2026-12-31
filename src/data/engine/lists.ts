@@ -8,7 +8,7 @@ import type { Conflict, ConflictOption, ConflictReason, Resolution } from '../sy
 import {
   chooseFields, COLLECTIONS, containerId, containerObject, createAgain as createAgainOn, DEVICE, deviceList, DISCARD, DISCARD_MINE, dropConflicts,
   failed, heldFields, holdFields as holdContainerFields, KEEP, reconcile, removeAnyway, RETRY, reviewFields, reviewKept,
-  type ContainerKind,
+  unchecked, type ContainerKind,
 } from './containers';
 import { liftOrphans } from './holds';
 import { leaveSource, movesOut } from './moves';
@@ -452,7 +452,7 @@ async function sendDelete(ctx: EngineContext, backend: ListsBackend, id: string,
         await forgetList(ctx, id); // deleted in the cloud meanwhile
         return true;
       }
-      return failed(ctx, 'lists', id, failure(error, outcome), 'delete'); // counts like the DELETE it is for (decision 10)
+      return failed(ctx, 'lists', id, { ...failure(error, outcome), unchecked: true }, 'delete'); // counts like the DELETE it is for (decision 10)
     }
     const row = listRow(ctx, id);
     if (!row?.sync?.deleted) return true; // kept meanwhile
@@ -522,14 +522,14 @@ function readOnlyConflict(ctx: EngineContext, tables: Tables, id: string, row: R
     detail: { texts: pendingWork(ctx, tables, id, { deletes: false }).texts, reason },
   });
   // A refused delete: keeping a list the user deleted on this iPhone answers nothing, so no device.
-  if (sync.deleted) return sync.refused && listConfirmed(sync) ? make('refused', [RETRY, DISCARD_MINE]) : undefined;
+  if (sync.deleted) return sync.refused && listConfirmed(sync) ? unchecked(make('refused', [RETRY, DISCARD_MINE]), sync.refused.unchecked && 'delete') : undefined;
   // Not deleted or moved, as it holds more than reminders (#56): a note to answer, nothing waits on it.
   if (sync.stays) {
     const note = make('refused', [STAYS]);
     return { ...note, detail: { reason: 'refused', holdsOther: sync.stays, ...(sync.staysShared ? { shared: true } : {}) } };
   }
   // A refused move to the device (`relocate.ts`, which its reason routes the answer to): Discard My Change ends the move.
-  if (sync.relocating?.refused) return make('relocating', [DEVICE, RETRY, DISCARD_MINE]);
+  if (sync.relocating?.refused) return unchecked(make('relocating', [DEVICE, RETRY, DISCARD_MINE]), sync.relocating.unchecked && 'move');
   if (!listConfirmed(sync)) return sync.refused ? make('createRefused', [DEVICE, RETRY, DISCARD]) : undefined;
   // A read-only list never sends its order (#27): a reorder alone asks nothing.
   if (sync.base?.readOnly && pendingWork(ctx, tables, id, { deletes: true, order: false }).count > 0) return make('becameReadOnly', [DEVICE, DISCARD]);
