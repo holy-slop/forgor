@@ -4,6 +4,7 @@ import { createRoot } from 'test-renderer';
 import { DescriptionEditor } from '../DescriptionEditor';
 import type { DescriptionEditorDomProps } from '../DescriptionEditorDom';
 
+jest.mock('../../../../../modules/forgor-compose');
 jest.mock('@expo/ui/jetpack-compose', () => ({
   RNHostView: 'RNHostView',
   useMaterialColors: () => ({ onSurfaceVariant: '#444444' }),

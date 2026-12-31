@@ -1,5 +1,4 @@
-import { useWindowDimensions } from 'react-native';
-
+import { useFontScale } from '../../../modules/forgor-compose';
 import { AddBubble, BUBBLE } from '../../ui/components/AddBubble';
 import { BottomSearchField } from '../../ui/components/BottomSearchField';
 import { ListHeading, useTitleInBar } from '../../ui/components/ListHeading';
@@ -23,7 +22,7 @@ export function TaskListScreen(props: TaskListScreenProps) {
     batch, runMove, moving, editing, refresh, rows, targets, shown, filtering, locked, showBubble, editable,
     rowActions, addTask, setPreferences,
   } = useTaskListScreen(props);
-  const { fontScale } = useWindowDimensions();
+  const fontScale = useFontScale();
   const { titleInBar, onFirstRowVisibleChange } = useTitleInBar();
   const goBack = useGoBack();
   /** Saves the title being edited, or drops a blank row. */

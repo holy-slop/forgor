@@ -3,13 +3,13 @@
  * iOS (`DescriptionView`). Links open outside the app; a tap elsewhere calls `onPress`.
  */
 import { RNHostView, useMaterialColors } from '@expo/ui/jetpack-compose';
-import { useWindowDimensions } from 'react-native';
 
+import { useFontScale } from '../../../../modules/forgor-compose';
 import { type DescriptionEditorProps, DescriptionView, PREVIEW_PLACE } from './DescriptionView';
 
 export function DescriptionEditor(props: DescriptionEditorProps) {
   const { onSurfaceVariant } = useMaterialColors();
-  const { fontScale } = useWindowDimensions();
+  const fontScale = useFontScale();
   // A new document starts over: native preview, estimated height. So does another font size, which a WebView
   // takes on only when it is made.
   return (

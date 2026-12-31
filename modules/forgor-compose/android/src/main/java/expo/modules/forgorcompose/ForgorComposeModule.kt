@@ -1,5 +1,7 @@
 package expo.modules.forgorcompose
 
+import android.content.ComponentCallbacks
+import android.content.res.Configuration
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -51,6 +53,7 @@ private const val TURNED_OFF = "turnedOff"
 private const val SPOKEN_ACTIONS = "spokenActions"
 private const val END_FOCUS_WITH_KEYBOARD = "endFocusWithKeyboard"
 private const val STEADY_SCROLL = "steadyScroll"
+private const val ON_FONT_SCALE = "onFontScale"
 private const val OFF_ALPHA = 0.38f
 
 @OptimizedRecord
@@ -108,10 +111,23 @@ private fun Modifier.onFirstLine(): Modifier {
 }
 
 class ForgorComposeModule : Module() {
+  private val context get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+
+  /** Hears of a new font size at once; React Native looks at it only when the app comes to the foreground. */
+  private val configuration = object : ComponentCallbacks {
+    override fun onConfigurationChanged(newConfig: Configuration) = sendEvent(ON_FONT_SCALE)
+
+    @Deprecated("Deprecated in Java")
+    override fun onLowMemory() = Unit
+  }
+
   override fun definition() = ModuleDefinition {
     Name("ForgorCompose")
 
+    Events(ON_FONT_SCALE)
+
     OnCreate {
+      context.registerComponentCallbacks(configuration)
       ModifierRegistry.register(SYSTEM_BARS_PADDING) { map, _, converterContext, _ ->
         val params = recordFromMap<SystemBarsPaddingParams>(map, converterContext)
         val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
@@ -159,6 +175,7 @@ class ForgorComposeModule : Module() {
     }
 
     OnDestroy {
+      appContext.reactContext?.unregisterComponentCallbacks(configuration)
       ModifierRegistry.unregister(SYSTEM_BARS_PADDING)
       ModifierRegistry.unregister(SPOKEN)
       ModifierRegistry.unregister(END_FOCUS_BELOW)
@@ -172,8 +189,10 @@ class ForgorComposeModule : Module() {
     }
 
     Function("is24HourFormat") {
-      DateFormat.is24HourFormat(appContext.reactContext ?: throw Exceptions.ReactContextLost())
+      DateFormat.is24HourFormat(context)
     }
+
+    Function("fontScale") { context.resources.configuration.fontScale }
 
     View(ReorderableListView::class) {
       // onGlobalEvent carries the events of `modifiers`.

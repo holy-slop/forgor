@@ -2,6 +2,7 @@ export { is24HourFormat } from './src/clock';
 export { AddField, type AddEvent, type AddFieldHandle, type AddFieldProps } from './src/AddField';
 export { ClockField } from './src/ClockField';
 export { ColorField } from './src/ColorField';
+export { useFontScale } from './src/fontScale';
 export { Held } from './src/Held';
 export { RefreshBox, type RefreshBoxProps } from './src/RefreshBox';
 export { ReorderableList, type ReorderableListHandle, type ReorderableListProps } from './src/ReorderableList';

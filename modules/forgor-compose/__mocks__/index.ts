@@ -1,4 +1,5 @@
 import { createElement, Fragment, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { useWindowDimensions } from 'react-native';
 
 import { checkColors } from '../../../src/__tests__/helpers/nativeColors';
 import type { AddEvent, AddFieldHandle, AddFieldProps } from '../src/AddField';
@@ -22,6 +23,7 @@ import type { SwipeAction, SwipeRowProps } from '../src/SwipeRow';
  * - `Sheet` shows its content while presented, inside a `Sheet` element whose `leave('swipe' | 'back' |
  *   'scrim')` does what the user's attempt to close it would.
  * - `is24HourFormat` is a `jest.fn` that says no.
+ * - `useFontScale` is that of React Native's `useWindowDimensions`.
  * - `ClockField` is the real one, down to a `ClockFieldView` element.
  * - `ColorField` and `RefreshBox` are elements with their props.
  *
@@ -169,6 +171,7 @@ export function RefreshBox(props: RefreshBoxProps) {
 }
 
 export const is24HourFormat = jest.fn(() => false);
+export const useFontScale = () => useWindowDimensions().fontScale;
 
 export { ClockField } from '../src/ClockField';
 export { Held } from '../src/Held';

@@ -1,9 +1,8 @@
 import { Box, Column, Row, Text, TextButton } from '@expo/ui/jetpack-compose';
 import { fillMaxWidth, padding, semantics, testID as withTestID, weight, width } from '@expo/ui/jetpack-compose/modifiers';
 import { useContext, type ReactNode } from 'react';
-import { useWindowDimensions } from 'react-native';
 
-import { onFirstLine, spoken } from '../../../modules/forgor-compose';
+import { onFirstLine, spoken, useFontScale } from '../../../modules/forgor-compose';
 import { FormContext } from '../../ui/components/Form';
 import { Glyph } from '../../ui/components/Glyph';
 import { Menu, MenuHeader } from '../../ui/components/Menu';
@@ -38,7 +37,7 @@ export function IssueRow({ status, testID, title, subtitle, error, menu }: {
   const { disabled } = useContext(FormContext);
   const { onSurface, onSurfaceVariant, error: red } = useColors();
   const isChosen = status === 'Chosen';
-  const isLarge = useWindowDimensions().fontScale > 1.3;
+  const isLarge = useFontScale() > 1.3;
   const isLong = !isLarge && (menu?.chosen?.length ?? 0) > LONG_CHOICE;
   const button = menu ? (
     <Box contentAlignment="centerEnd" modifiers={isLong ? [width(CHOICE_WIDTH)] : []}>
